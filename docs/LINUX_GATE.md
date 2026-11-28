@@ -662,8 +662,12 @@ The three load-sensitive ones are kept on purpose: they are the only gate on
 the pump's THREAD (`loop()`'s idle wait), which the stepped run bypasses. A
 sabotage that made the 1 ms nap 30 ms passed T2s untouched and failed T2's
 starvation bound (313,592 of 387,320 frames silent). Measured margins: the
-steady run's starvation and lateness were **0** in every run above; the
-post-seek windows delivered 23,240 frames each.
+in **60 runs under 24 spinners on 12 cores** (the final binary, 60/60 green),
+T2s read exactly 0/0 every time, while the threaded steady run was clean in 56,
+took 1–2 catch-ups in 3, and **one reposition in 1** — the run the old exact
+zero would have failed. Worst threaded starvation was 4,498 of ~387,000 frames
+(1.2%, against the 5% bound) and the worst lateness 2 of 500 blocks (against
+25); every post-seek window delivered 23,240 frames.
 
 **If one of the three fails:** read T2's `steady:` and `seek …:` lines. Zero
 `bad`, with silent frames or catch-ups climbing, is a pump that was not

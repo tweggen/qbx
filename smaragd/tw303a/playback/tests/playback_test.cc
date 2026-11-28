@@ -2546,10 +2546,13 @@ int main()
     // MEASURED (QBX-204, 12-core dev box), the steady run's 500 stamps. The
     // sabotages are one-line patches to twlivepump.cc:
     //                                           T2s (stepped)    T2 (threaded)
-    //   this pump                               repos 0, catch 0 repos 0, catch 0
-    //                                                            (idle, and in 30
-    //                                                            runs of 30 under
-    //                                                            24 spinners)
+    //   this pump, idle                         repos 0, catch 0 repos 0, catch 0
+    //   this pump, 60 runs under 24 spinners    repos 0, catch 0 56 runs 0/0; 3
+    //     on 12 cores (the final binary)        in all 60        runs 1-2 catch-
+    //                                                            ups; 1 run ONE
+    //                                                            reposition, which
+    //                                                            the old exact
+    //                                                            zero failed on
     //   A: a reposition on every new stamp      repos 500        repos 494
     //   B: fill-until-full (the original bug)   repos 500,       repos 279,
     //                                           catch 500        catch 279
