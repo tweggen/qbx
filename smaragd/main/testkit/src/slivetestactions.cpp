@@ -225,7 +225,8 @@ QStringList SAssertFrozenLaneAction::knownAttributes() const
              QStringLiteral( "minResyncFrames" ),    QStringLiteral( "maxResyncFrames" ),
              QStringLiteral( "minCatchUps" ),
              QStringLiteral( "minCatchUpResyncFrames" ),
-             QStringLiteral( "maxCatchUpResyncFrames" ) };
+             QStringLiteral( "maxCatchUpResyncFrames" ),
+             QStringLiteral( "minForcedLateCatchUpFrames" ) };
 }
 
 SApplyResult SAssertFrozenLaneAction::apply( SProject * )
@@ -244,12 +245,14 @@ SApplyResult SAssertFrozenLaneAction::apply( SProject * )
     const qint64 resync = lm ? (qint64) lm->pumpResyncFrames() : 0;
     const qint64 cups   = lm ? (qint64) lm->pumpCatchUps() : 0;
     const qint64 cuRes  = lm ? (qint64) lm->pumpCatchUpResyncFrames() : 0;
+    const qint64 forced = lm ? (qint64) lm->pumpForcedLateCatchUpFrames() : 0;
     // Fields APPENDED (QBX-323), never inserted: assertions match substrings.
     const QString desc = QStringLiteral( "stallFrames=%1 discardedMissFrames=%2 "
                                          "warmReroots=%3 coldReroots=%4 resyncFrames=%5 "
-                                         "catchUps=%6 catchUpResyncFrames=%7" )
+                                         "catchUps=%6 catchUpResyncFrames=%7 "
+                                         "forcedLateCatchUpFrames=%8" )
                              .arg( stall ).arg( disc ).arg( warm ).arg( cold ).arg( resync )
-                             .arg( cups ).arg( cuRes );
+                             .arg( cups ).arg( cuRes ).arg( forced );
     bool ok = true;
     auto check = [&]( const char *what, qint64 v, qint64 lo, qint64 hi ) {
         if( lo >= 0 && v < lo ) {
@@ -268,6 +271,7 @@ SApplyResult SAssertFrozenLaneAction::apply( SProject * )
     check( "resyncFrames", resync, minResync_, maxResync_ );
     check( "catchUps", cups, minCatchUps_, -1 );
     check( "catchUpResyncFrames", cuRes, minCatchUpResync_, maxCatchUpResync_ );
+    check( "forcedLateCatchUpFrames", forced, minForcedLate_, -1 );
     if( !ok ) return { false, nullptr };
     qDebug() << "assert-frozen-lane: OK -" << desc;
     return { true, nullptr };
@@ -286,6 +290,7 @@ void SAssertFrozenLaneAction::writeXml( QDomElement &elem ) const
     put( "minCatchUps", minCatchUps_ );
     put( "minCatchUpResyncFrames", minCatchUpResync_ );
     put( "maxCatchUpResyncFrames", maxCatchUpResync_ );
+    put( "minForcedLateCatchUpFrames", minForcedLate_ );
 }
 
 bool SAssertFrozenLaneAction::readXml( const QDomElement &elem, int )
@@ -302,6 +307,7 @@ bool SAssertFrozenLaneAction::readXml( const QDomElement &elem, int )
     minCatchUps_      = get( "minCatchUps" );
     minCatchUpResync_ = get( "minCatchUpResyncFrames" );
     maxCatchUpResync_ = get( "maxCatchUpResyncFrames" );
+    minForcedLate_    = get( "minForcedLateCatchUpFrames" );
     return true;
 }
 

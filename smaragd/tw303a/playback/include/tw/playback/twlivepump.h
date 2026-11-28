@@ -135,6 +135,11 @@ public:
     // meets it. Safe from any thread; one atomic on the pump path.
     void forceLateForTest( std::int64_t frames )
     { lateReqForTest_.store( frames, std::memory_order_release ); }
+    // The frames skipped by catch-ups that ENDED a forced lateness - the
+    // witness only the seam can produce (a natural catch-up, e.g. the one a
+    // playback start usually has, never counts here).
+    std::uint64_t forcedLateCatchUpFrames() const
+    { return forcedLateCatchUpFrames_.load( std::memory_order_relaxed ); }
     // The position the last block was rendered at (diagnostics and tests).
     offset_t      lastPosition()      const { return lastPos_.load( std::memory_order_relaxed ); }
     void resetStats();
@@ -202,6 +207,7 @@ private:
     // until once it has been taken up (< 0 == not holding). Pump thread only.
     std::atomic<std::int64_t> lateReqForTest_{ 0 };
     offset_t          lateUntil_   = -1;
+    bool              lateReleased_ = false;   // the hold ended on this call
     std::uint64_t     runId_ = 0;
     bool              loggedShallowRing_ = false;
 
@@ -221,6 +227,7 @@ private:
     std::atomic<std::uint64_t> resyncFrames_{ 0 };
     std::atomic<std::uint64_t> resyncs_{ 0 };
     std::atomic<std::uint64_t> catchUpResyncFrames_{ 0 };
+    std::atomic<std::uint64_t> forcedLateCatchUpFrames_{ 0 };
     std::atomic<offset_t>      lastPos_{ 0 };
 };
 

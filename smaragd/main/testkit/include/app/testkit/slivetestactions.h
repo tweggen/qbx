@@ -74,7 +74,9 @@ private:
  * (`warmReroots` / `coldReroots`), and live-input frames the pump dropped to
  * resync after a stall (`resyncFrames`), and - QBX-323 - the pump's own
  * catch-ups (`catchUps`) and the input frames it dropped to repay the positions
- * they skipped (`catchUpResyncFrames`). Every bound is unchecked unless given;
+ * they skipped (`catchUpResyncFrames`), and the frames skipped by catch-ups
+ * that ended an `inject-pump-late` (`forcedLateCatchUpFrames`, the seam's own
+ * witness). Every bound is unchecked unless given;
  * min* and max* are separate claims, and the values are printed either way.
  */
 class SAssertFrozenLaneAction : public SAction
@@ -95,6 +97,7 @@ private:
     qint64 minResync_ = -1, maxResync_ = -1;
     qint64 minCatchUps_ = -1;
     qint64 minCatchUpResync_ = -1, maxCatchUpResync_ = -1;
+    qint64 minForcedLate_ = -1;
 };
 
 /**

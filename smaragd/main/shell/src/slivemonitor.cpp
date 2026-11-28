@@ -1698,6 +1698,11 @@ std::uint64_t SLiveMonitor::pumpCatchUps() const
     return pump_ ? pump_->catchUps() : 0;
 }
 
+std::uint64_t SLiveMonitor::pumpForcedLateCatchUpFrames() const
+{
+    return pump_ ? pump_->forcedLateCatchUpFrames() : 0;
+}
+
 bool SLiveMonitor::forcePumpLateForTest( qint64 frames )
 {
     if( !pump_ ) return false;

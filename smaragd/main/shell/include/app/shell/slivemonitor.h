@@ -261,6 +261,8 @@ public:
     /// catch-ups it made; 0 without a pump.
     std::uint64_t pumpCatchUpResyncFrames() const;
     std::uint64_t pumpCatchUps() const;
+    /// QBX-323: LiveGraphPump::forcedLateCatchUpFrames() - the seam's witness.
+    std::uint64_t pumpForcedLateCatchUpFrames() const;
     /// TEST SEAM (QBX-323): LiveGraphPump::forceLateForTest(). False without
     /// a pump.
     bool forcePumpLateForTest( qint64 frames );
