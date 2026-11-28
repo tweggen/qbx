@@ -628,6 +628,48 @@ silent block near frame 132096 in
 `test-output/master_insert_while_monitoring/master_insert_while_monitoring.wav`
 (that is B), and for an onset later than ~6823 (that is C).
 
+## `playback_test` L1a T2 — exact counts moved off the clock; three LOOSE bounds remain (QBX-204)
+
+**Never seen in CI, and not excluded.** Before QBX-214 the threaded T2 asserted
+`repositions == 0` over 500 blocks of a pump thread racing a 1 ms sleep, and
+it failed one run in six under 24 spinners on the 12-core dev box (and once in
+a full `./ci/gates.sh`): a pump the OS did not wake in time fell behind and
+repositioned with the design working. At `2406c2b9` that no longer
+reproduced — **30/30** under 24 spinners and **6/6** with the test pinned to
+two cores beside four spinners, every steady run reading `repositions=0
+catchUps=0` — but it was still a claim about the scheduler.
+
+**The counts are now asserted EXACTLY on a stepped clock (T2s)**: the same
+plan, ring and consumer, with each RT block being "stamp, let the pump render
+until it idles, consume", no sleep. Zero repositions and zero catch-ups over
+500 stamps, every frame delivered and right, one reposition per seek, none
+for a static clock, one per `requestReposition()`. Nothing there depends on
+timing, so **a failure in T2s is a real defect.** A pump that repositions on
+every stamp fails it with 500 of 500.
+
+**What the threaded T2 still asserts, and which of it is load-sensitive:**
+
+| assertion | load-sensitive? |
+|---|---|
+| `bad == 0` — every delivered frame is the right frame (steady, and after each seek) | no |
+| `maxPending <= DEPTH - 1` — never further ahead than the lead | no |
+| the pump thread joins | no |
+| **starvation** under 5% of frames | **yes** |
+| **late blocks** (repositions + catch-ups) under 5% of the 500 | **yes** |
+| **after each seek** the 30 realtime blocks deliver at least one frame | **yes**, very weakly |
+
+The three load-sensitive ones are kept on purpose: they are the only gate on
+the pump's THREAD (`loop()`'s idle wait), which the stepped run bypasses. A
+sabotage that made the 1 ms nap 30 ms passed T2s untouched and failed T2's
+starvation bound (313,592 of 387,320 frames silent). Measured margins: the
+steady run's starvation and lateness were **0** in every run above; the
+post-seek windows delivered 23,240 frames each.
+
+**If one of the three fails:** read T2's `steady:` and `seek …:` lines. Zero
+`bad`, with silent frames or catch-ups climbing, is a pump that was not
+scheduled — compare with T2s in the same run, which must be clean. A non-zero
+`bad`, or any T2s failure, is a defect.
+
 ## Running the comparison yourself
 
 ```bash
