@@ -2070,12 +2070,38 @@ Three further things about it are deliberate:
   Same shape as the per-show "New track" item: the text and the shortcut are
   read from the persistent action so there is one spelling of each, and the
   shortcut is `WidgetShortcut`, i.e. display only.
-* **THE CLICK IS NOT SNAPPED**, and that is untouched pre-existing behaviour
-  rather than a decision this ticket took. The file DROP (`dropEvent`) and
-  "New MIDI clip" above it both call `alignTime()`, so this item is the odd
-  one out. `insert_sample_menu.qxa` PINS the raw offset with an off-grid click
-  at 96137, so whoever changes it next is making a decision rather than a side
-  effect.
+* **THE CLICK IS SNAPPED (QBX-218).** QBX-209 left it raw on purpose — the
+  file DROP (`dropEvent`) and "New MIDI clip" above it both call
+  `alignTime()`, so this item was the odd one out — and pinned the raw offset
+  so that changing it would be a decision. The author decided on 2026-11-28
+  that it snaps: `insertSampleFile_()` takes the offset through `alignTime()`,
+  as `ctNewMidiClip()` does, so it honours the grid division and the
+  snap-to-grid toggle the same way. `insert_sample_menu.qxa` gates it at an
+  OFF-GRID click (96137 lands on 96000; an on-grid click passes either way),
+  and with snap-to-grid disabled at 200137, which stays raw — the second half
+  is what tells "the grid's snap" from a rounding of its own.
+
+**WHAT "INSERT SAMPLE" READS ON THE KEYBOARD PATH (QBX-218 AC4).** Ctrl+Return
+is the persistent `actInsertSample_` (window shortcut on the arranger), which
+runs the same slot, `ctInsertSample()`, as the menu item, with no click of its
+own. Both read `getLastClickTrack()` and `getLastClickOffset()`, and the offset
+has exactly two writers: `SMVActualView::updateLastClickVars()` — called by
+`mousePressEvent` and `contextMenuEvent`, so any press on the LANE area — and
+the `tkAimMenu` test seam, which writes it as that press would. So the shortcut
+inserts at the time of the PIXEL under the pointer when the lane area was LAST
+PRESSED (`getTimeOf(x)`, unsnapped): not where the pointer is now, not the
+locator. By reading, not measured: a right-click on a track HEAD
+(`popupTrackMenu`) moves `lastClickTrack_` but not the offset, which stays
+where the last lane press left it. Since the snap is in `insertSampleFile_()`,
+the one function both paths reach, that offset is snapped too. MEASURED with a
+throwaway probe (a real `click-lane`, then `actInsertSample_->trigger()`, which
+is what a shortcut activation does): a click asked at 250000 left
+`getLastClickOffset()` at 249600 — pixel-quantised and off the grid — and the
+clip landed on 240000. Before ANY press both members are UNINITIALISED (the
+probe read `0xbebebebebebebebe` under `glibc.malloc.perturb`), so Ctrl+Return
+in a fresh arranger reads garbage — a separate defect, filed on its own. No
+seam delivers Ctrl+Return, so the keyboard half is carried by the shared
+function rather than gated.
 
 
 **"ADD LINK" GOES THROUGH ONE AS WELL (QBX-217), AND IT COST THREE THINGS, NOT
