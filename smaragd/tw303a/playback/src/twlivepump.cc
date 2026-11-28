@@ -69,6 +69,7 @@ void LiveGraphPump::resetStats()
     resyncFrames_.store( 0, std::memory_order_relaxed );
     resyncs_.store( 0, std::memory_order_relaxed );
     catchUpResyncFrames_.store( 0, std::memory_order_relaxed );
+    forcedLateCatchUpFrames_.store( 0, std::memory_order_relaxed );
 }
 
 // --------------------------------------------------------------- the thread
@@ -81,6 +82,7 @@ void LiveGraphPump::start()
     resyncDebt_  = 0;
     catchUpDebt_ = 0;       // QBX-323: likewise for skipped positions
     lateUntil_   = -1;
+    lateReleased_ = false;
     waiter_.open();
     running_.store( true, std::memory_order_release );
     thread_ = std::thread( [this] { loop(); } );
@@ -283,13 +285,15 @@ bool LiveGraphPump::renderOneBlock()
                 }
                 if( lateUntil_ >= 0 ) {
                     if( nf < lateUntil_ ) return false;
-                    lateUntil_ = -1;
+                    lateUntil_    = -1;
+                    lateReleased_ = true;
                 }
             }
 
             if( !havePos_ ) {
                 want = nf;
             } else if( nextPos_ < nf ) {
+                const bool fromSeam = lateReleased_;
                 // FELL BEHIND, or a seek forward past everything we covered.
                 //
                 // A LITTLE behind is a CATCH-UP (QBX-214): the same timeline,
@@ -303,9 +307,12 @@ bool LiveGraphPump::renderOneBlock()
                 // seek) re-rendering the gap would cost more than that, so it
                 // stays a reposition.
                 if( !reposition &&
-                    nf - nextPos_ <= (offset_t)audio::twPluginSlotProcessor::kLiveCatchUpMaxFrames )
+                    nf - nextPos_ <= (offset_t)audio::twPluginSlotProcessor::kLiveCatchUpMaxFrames ) {
                     catchUp = true;
-                else
+                    if( fromSeam )
+                        forcedLateCatchUpFrames_.fetch_add( (std::uint64_t)( nf - nextPos_ ),
+                                                            std::memory_order_relaxed );
+                } else
                     reposition = true;
                 want = nf;
             } else if( nextPos_ > nf + lead + (offset_t)block ) {
@@ -316,6 +323,8 @@ bool LiveGraphPump::renderOneBlock()
             } else if( forced ) {
                 want = nf;
             }
+
+            lateReleased_ = false;
 
             // THE PACE. Everything inside [nf, nf + lead) is covered; anything
             // beyond it is latency the user pays for nothing. Idle instead.

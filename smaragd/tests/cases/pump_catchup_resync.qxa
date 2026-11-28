@@ -20,8 +20,12 @@
   WHAT IS MEASURED: the DRIFT of the monitored lag between a window before the
   injection (48000) and one after it (168000), which reads one block (1024)
   when the skipped positions are not repaid and 0 when they are; and, as the
-  witness only the injection can produce, the counters - at least one
-  catch-up, and at least one block of input dropped for it.
+  witness only the injection can produce, `forcedLateCatchUpFrames` - the
+  frames skipped by the catch-up that ENDED the forced lateness (1024 on
+  every run measured). The totals are bounded only from below: a playback
+  start usually has a catch-up of its own (one block, in 79 of 80 measured
+  runs of this case, and not in every run of its siblings), so they read 2
+  and 2048 here and can honestly read 1 and 1024.
 
   THE FIXTURE is frozen_stall_resync's: the armed track carries
   test_sawtooth.wav through a 0.25 gain, the unarmed one test_autosaw.wav at
@@ -66,7 +70,8 @@
                             startFrame="168000" frameCount="24000"
                             refStartFrame="48000" maxDriftFrames="64"
                             maxFrames="24000" searchFrames="24000"/>
-    <assert-frozen-lane minCatchUps="1" minCatchUpResyncFrames="1024"/>
+    <assert-frozen-lane minForcedLateCatchUpFrames="1024" minCatchUps="1"
+                        minCatchUpResyncFrames="1024"/>
 
     <arm-track trackPath="0" armed="0"/>
     <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"/>
