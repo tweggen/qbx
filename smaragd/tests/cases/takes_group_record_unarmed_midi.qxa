@@ -43,6 +43,19 @@
     The fixture's notes are OFF the quarter grid for exactly that reason:
     tick 100 (frame 2500) and tick 2000 (frame 50000, inside the pass window).
 
+  - `C_g` ON THE ARMED LANES (second press, group 2). The first press has one
+    armed lane, whose own `C` IS `C_g`, so it cannot tell whether the
+    recorder hands the extent to its armed lanes too. The second arms two
+    lanes whose own `C` differ, and the narrower one must fold in a clip its
+    pass never touched.
+
+  SABOTAGED (QBX-191), each arm alone, each failed this case: the verb's
+  `armed` ignored; the group extent not handed to the planner; the recorder
+  enumerating no members; an empty event pass refused; quantise applied to an
+  un-armed member; `replace` applied to one; `readXml` ignoring `armed=`; the
+  planner's other-kind classification removed; the armed lanes not given
+  `C_g`.
+
   THE PUNCH IS WHAT MAKES THE NUMBERS EXACT, as in `record_mixed_band_punch`:
   the MIDI take ends at the out point, so the pass is the MARKERS - [48000,
   96000) - and `C_g` is the closed form [0, 192000): the armed lane's own
@@ -201,10 +214,52 @@
     <undo count="1"/>
     <assert-take-column clip="1,0" shape="none"/>
     <assert-midi-events scope="clip" clip="1,0" kind="noteon" count="2"/>
+
+    <!-- ==== `C_g` GOVERNS THE ARMED LANES TOO (second press) ===============
+
+         Plan 53 §3.4's "ONE rule for EVERY member, armed or not": the recorder
+         hands the group extent to its ARMED lanes as well. The first press
+         cannot show it - one armed lane, whose own `C` IS `C_g`. Here two
+         lanes of group 2 are armed: track 3 holds [0, 192000), track 4 only
+         [120000, 192000), which the pass [48000, 96000) does not touch. `C_g`
+         is track 3's `C`, [0, 192000), so track 4 must fold its clip in and
+         come out with a column of the same extent: without `C_g` its pass
+         would land as a plain clip at 48000 beside the untouched one, and the
+         two armed lanes would not be twins. -->
+    <arm-track trackPath="0" armed="0"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <set-monitor-mode trackPath="3" mode="off"/>
+    <set-monitor-mode trackPath="4" mode="off"/>
+    <set-track-input trackPath="3" input="midi:capture:any"/>
+    <set-track-input trackPath="4" input="midi:capture:any"/>
+    <insert-midi-clip trackPath="3" timePos="0" duration="7680" name="Keys"/>
+    <insert-midi-clip trackPath="4" timePos="120000" duration="2880" name="Keys"/>
+    <assert-clip-window clip="4,0" startTime="120000" duration="72000"/>
+    <set-edit-group trackPath="3" group="2"/>
+    <set-edit-group trackPath="4" group="2"/>
+    <set-locator position="0"/>
+    <arm-track trackPath="3" armed="1"/>
+    <arm-track trackPath="4" armed="1"/>
+    <record-start/>
+    <midi-in-replay filePath="../midi_perf4.txt" startFrame="54000"/>
+    <wait-ms ms="3000"/>
+
+    <!-- Two armed lanes, and no un-armed member in group 2. -->
+    <assert-midi-recorded trackPath="3" contains="members=0"/>
+    <assert-take-column clip="3,0" shape="direct" takes="2" activeTake="1"
+                        extents="0-192000;48000-96000" duration="192000"/>
+    <assert-take-column clip="4,0" shape="direct" takes="2" activeTake="1"
+                        duration="192000"/>
+    <assert-clip-window clip="3,0" startTime="0"/>
+    <assert-clip-window clip="4,0" startTime="0"/>
+    <assert-clip-window clip="4,1" expectReject="true"/>
+    <!-- Group 1 was not part of this press. -->
+    <assert-take-column clip="1,0" shape="none"/>
   </actions>
 
   <assertions>
-    <assert-track-count equals="3"/>
+    <assert-track-count equals="5"/>
   </assertions>
 
 </SActionScript>

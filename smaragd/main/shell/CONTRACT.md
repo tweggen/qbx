@@ -2154,7 +2154,7 @@ recorder relies on rather than duplicates. Its `describe()` reports the calls
 as `members=`, so a case can tell "never asked" from "asked and left alone".
 **Gated** by `takes_group_record_unarmed_midi.qxa` (the event twin of
 `takes_group_record_unarmed`, plus an AUDIO member that is asked and stays
-untouched). The mixed case — one audio and one MIDI lane both ARMED in one
+untouched, and a second press whose two armed lanes have different own extents, so the ARMED lanes are shown to take `C_g` as well). The mixed case — one audio and one MIDI lane both ARMED in one
 group, so each recorder enumerates an ARMED lane of the other kind as an
 un-armed member — is not gated: it is `record_mixed_band_punch` with an edit
 group, which the ticket names as the follow-up.
