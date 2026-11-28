@@ -1,5 +1,6 @@
 #include "app/pluginui/splugineffectstrip.h"
 #include "app/pluginui/spluginappeditors.h"
+#include "app/pluginui/spluginedittoggle.h"
 #include "app/model/suifonts.h"
 #include "app/objects/track/spluginchain.h"
 #include "app/objects/track/spluginslot.h"
@@ -176,6 +177,10 @@ SPluginEffectStrip::SPluginEffectStrip(STrack *track, QWidget *parent)
     : QWidget(parent), track_(track)
 {
     pluginChain_ = track ? track->getPluginChain() : nullptr;
+
+    // The Edit toggle's activation history and gesture snapshots (QBX-208),
+    // installed once for the app by whichever strip comes first.
+    spluginedittoggle::ensureInstalled();
 
     setAcceptDrops(true);
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
@@ -518,7 +523,7 @@ void SPluginEffectStrip::rebuildUI()
         connect(removeBtn, &QPushButton::clicked, this,
                 [this, slotIndex]() { onRemovePluginClicked(slotIndex); });
         connect(editBtn, &QPushButton::clicked, this,
-                [this, slotIndex]() { openParamEditor(slotIndex); });
+                [this, slotIndex]() { toggleParamEditor(slotIndex); });
         if (reloadBtn) {
             connect(reloadBtn, &QPushButton::clicked, this,
                     [this, slotIndex]() { onReloadPluginClicked(slotIndex); });
@@ -681,7 +686,7 @@ bool SPluginEffectStrip::eventFilter(QObject *watched, QEvent *event)
         for (size_t i = 0; i < pluginWidgets_.size(); ++i) {
             if (pluginWidgets_[i].container == watched ||
                 pluginWidgets_[i].nameLabel == watched) {
-                openParamEditor((int) i);
+                toggleParamEditor((int) i);
                 return true;
             }
         }
@@ -821,7 +826,7 @@ bool SPluginEffectStrip::runRowCommand( int slotIndex, const QString &command )
 
     if( command == QLatin1String( "edit" ) ) {
         if( !pw.editBtn || !pw.editBtn->isEnabled() ) return false;
-        openParamEditor( slotIndex );
+        toggleParamEditor( slotIndex );
         return true;
     }
     if( command == QLatin1String( "bypass" ) ) {
@@ -858,10 +863,55 @@ bool SPluginEffectStrip::driveRowDoubleClick( int slotIndex )
     // A REAL event to the REAL container, so this strip's own event filter is
     // what dispatches it. Nothing is asserted around the filter: remove the
     // installEventFilter() call and this stops opening anything.
-    QMouseEvent ev( QEvent::MouseButtonDblClick, QPointF( 1, 1 ),
-                    c->mapToGlobal( QPointF( 1, 1 ) ),
+    //
+    // THE WHOLE SEQUENCE Qt delivers (QBX-208): press, release, double-click,
+    // release. The first press is what takes the edit toggle's gesture
+    // snapshot (spluginedittoggle.h); a double-click event alone would leave
+    // the toggle reading whatever the previous input found in front.
+    const QPointF local( 1, 1 );
+    const QPointF global = c->mapToGlobal( local );
+    QMouseEvent press( QEvent::MouseButtonPress, local, global,
+                       Qt::LeftButton, Qt::LeftButton, Qt::NoModifier );
+    QCoreApplication::sendEvent( c, &press );
+    QMouseEvent release( QEvent::MouseButtonRelease, local, global,
+                         Qt::LeftButton, Qt::NoButton, Qt::NoModifier );
+    QCoreApplication::sendEvent( c, &release );
+    QMouseEvent ev( QEvent::MouseButtonDblClick, local, global,
                     Qt::LeftButton, Qt::LeftButton, Qt::NoModifier );
     QCoreApplication::sendEvent( c, &ev );
+    QMouseEvent release2( QEvent::MouseButtonRelease, local, global,
+                          Qt::LeftButton, Qt::NoButton, Qt::NoModifier );
+    QCoreApplication::sendEvent( c, &release2 );
+    return true;
+}
+
+bool SPluginEffectStrip::driveEditButton( int slotIndex )
+{
+    if( slotIndex < 0 || slotIndex >= (int) pluginWidgets_.size() ) return false;
+    QPushButton *b = pluginWidgets_[ slotIndex ].editBtn;
+    // A HIDDEN button cannot be clicked (the compact row hides it), nor a
+    // greyed one; QAbstractButton would take the events either way.
+    if( !b || b->isHidden() || !b->isEnabled() ) return false;
+    const QPointF local( 1, 1 );
+    const QPointF global = b->mapToGlobal( local );
+    QMouseEvent press( QEvent::MouseButtonPress, local, global,
+                       Qt::LeftButton, Qt::LeftButton, Qt::NoModifier );
+    QCoreApplication::sendEvent( b, &press );
+    QMouseEvent release( QEvent::MouseButtonRelease, local, global,
+                         Qt::LeftButton, Qt::NoButton, Qt::NoModifier );
+    QCoreApplication::sendEvent( b, &release );
+    return true;
+}
+
+bool SPluginEffectStrip::driveRowRightPress( int slotIndex )
+{
+    if( slotIndex < 0 || slotIndex >= (int) pluginWidgets_.size() ) return false;
+    QWidget *c = pluginWidgets_[ slotIndex ].container;
+    if( !c ) return false;
+    const QPointF local( 1, 1 );
+    QMouseEvent press( QEvent::MouseButtonPress, local, c->mapToGlobal( local ),
+                       Qt::RightButton, Qt::RightButton, Qt::NoModifier );
+    QCoreApplication::sendEvent( c, &press );
     return true;
 }
 
@@ -997,6 +1047,75 @@ void SPluginEffectStrip::openParamEditor(int slotIndex)
     }
 
     ensureParamEditor(slotIndex, showWindow);
+}
+
+QWidget *SPluginEffectStrip::openEditorWindowFor( SPluginSlot *slot, bool *floating )
+{
+    if( floating ) *floating = false;
+    if( !slot ) return nullptr;
+    // openParamEditor()'s order: an app editor, then the native one, then the
+    // slider list. At most one of them is open for a slot.
+    if( QWidget *w = spluginappeditors::windowFor( slot ) ) return w;
+    if( QWidget *w = SPluginNativeEditor::windowFor( slot ) ) {
+        if( floating ) *floating = SPluginNativeEditor::isFloatingFor( slot );
+        return w;
+    }
+    return genericEditorRegistry().value( slot ).data();
+}
+
+QString SPluginEffectStrip::editToggleDecisionFor( SPluginSlot *slot, QWidget *front )
+{
+    bool floating = false;
+    QWidget *w = openEditorWindowFor( slot, &floating );
+    const bool inFront = w && front && w->window() == front->window();
+    return spluginedittoggle::decisionName(
+        spluginedittoggle::decide( w != nullptr, floating, inFront ) );
+}
+
+void SPluginEffectStrip::toggleParamEditor( int slotIndex )
+{
+    SPluginSlot *slot = pluginChain_ ? pluginChain_->getSlotAt( slotIndex ) : nullptr;
+    if( !slot ) { openParamEditor( slotIndex ); return; }
+
+    QWidget *front = spluginedittoggle::frontAtGesture();
+    const QString decision = editToggleDecisionFor( slot, front );
+    TW_LOGI( "pluginui",
+             "edit toggle: slot %d -> %s (in front at the press: %s; last "
+             "activation %lld ms before the press, grace %lld ms)",
+             slotIndex, decision.toUtf8().constData(),
+             front ? front->metaObject()->className() : "none",
+             (long long) spluginedittoggle::gestureActivationGapMs(),
+             (long long) spluginedittoggle::kActivationGraceMs );
+
+    if( decision == QLatin1String( "open" ) ) {
+        openParamEditor( slotIndex );
+    } else if( decision == QLatin1String( "close" ) ||
+               decision == QLatin1String( "close-floating" ) ) {
+        // Whichever kind is open; the other two are no-ops.
+        spluginappeditors::closeFor( slot );
+        SPluginNativeEditor::closeFor( slot );
+        closeGenericEditorFor( slot );
+    } else {
+        spluginedittoggle::raiseWindow( openEditorWindowFor( slot ),
+                                        !SApplication::app().isTestCaseMode() );
+    }
+}
+
+QString SPluginEffectStrip::describeEditToggle( int slotIndex ) const
+{
+    SPluginSlot *slot = pluginChain_ ? pluginChain_->getSlotAt( slotIndex ) : nullptr;
+    if( !slot ) return QString();
+    QWidget *front = spluginedittoggle::frontWindowAt( spluginedittoggle::nowMs() );
+    bool floating = false;
+    QWidget *w = openEditorWindowFor( slot, &floating );
+    const char *frontName = !front ? "none"
+                          : ( w && w->window() == front->window() ) ? "editor" : "other";
+    return QStringLiteral( "decision=%1|open=%2|floating=%3|front=%4|raises=%5" )
+        .arg( editToggleDecisionFor( slot, front ) )
+        .arg( w ? 1 : 0 )
+        .arg( floating ? 1 : 0 )
+        .arg( QLatin1String( frontName ) )
+        .arg( spluginedittoggle::raiseCount() );
 }
 
 QString SPluginEffectStrip::editorKindFor( int slotIndex )
