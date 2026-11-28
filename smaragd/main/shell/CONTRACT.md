@@ -2139,11 +2139,28 @@ fixture under `replace`: the member is untouched down to its single child).
 `takes_group_record_crossing.qxa` drives the verb directly for the arithmetic a
 recorder cannot make exact.
 
+**THE MIDI RECORDER DOES THE SAME (QBX-191).** `SMidiRecorder::commit_` carries
+a copy of the block above, for events: per armed lane in an edit group under a
+takes mode it unites `srecplan::columnExtentFor` (with `Context::kind = Event`)
+over the passes that PLACE something — a pass with no events is never
+submitted for the armed lane, so it widens nothing — passes `C_g` to the armed
+lanes' `place-midi-recording` as `groupStart`/`groupLength`, and submits one
+`place-midi-recording armed="0"` per un-armed member per pass, with NO events
+(the structure-only plan never calls `placePass`), inside the same commit
+scope. Members are enumerated WHATEVER THEY HOLD: an audio lane in the group
+gets a call too, and the planner's `columnsFor` classifies its clips as
+`OtherKind` and leaves them alone — plan 53 §3.4's kind filter, which this
+recorder relies on rather than duplicates. Its `describe()` reports the calls
+as `members=`, so a case can tell "never asked" from "asked and left alone".
+**Gated** by `takes_group_record_unarmed_midi.qxa` (the event twin of
+`takes_group_record_unarmed`, plus an AUDIO member that is asked and stays
+untouched). The mixed case — one audio and one MIDI lane both ARMED in one
+group, so each recorder enumerates an ARMED lane of the other kind as an
+un-armed member — is not gated: it is `record_mixed_band_punch` with an edit
+group, which the ticket names as the follow-up.
+
 **NOT gated**, three things, measured rather than assumed:
 
-- The MIDI recorder does none of this — `place-midi-recording` has no `armed=`
-  and no group extent, so a MIDI pass on a grouped lane leaves its members out
-  of step. QBX-191; the `takeStamp` half of P4 did land for both kinds.
 - **The pass-wide snap's MEMBER edges.** Both new live cases are PUNCHED, and a
   punch span is the markers exactly — §3.5 rule 3 — so neither reaches the snap
   at all. A case that did would have to land a non-punched press within one

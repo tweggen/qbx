@@ -375,11 +375,13 @@ bool SRemoveMidiTakeAction::readXml( const QDomElement &, int )
 SPlaceMidiRecordingAction::SPlaceMidiRecordingAction(
     const QList<int> &trackPath, offset_t timePos, qint64 durationTicks,
     std::vector<SEvent> events, const QString &mode, const QString &quantize,
-    const QString &name, const QString &takeStamp )
+    const QString &name, const QString &takeStamp, bool armed,
+    offset_t groupStart, length_t groupLength )
     : trackPath_( trackPath ), timePos_( timePos ),
       durationTicks_( durationTicks ), events_( std::move( events ) ),
       mode_( mode ), quantize_( quantize ), clipName_( name ),
-      takeStamp_( takeStamp )
+      takeStamp_( takeStamp ), armed_( armed ), groupStart_( groupStart ),
+      groupLength_( groupLength )
 {
 }
 
@@ -494,7 +496,16 @@ SApplyResult SPlaceMidiRecordingAction::apply( SProject *project )
         QList<QList<int>> landed;
         srecplan::Context ctx;
         ctx.mode   = srecplan::modeFromString( mode );
-        ctx.armed  = true;
+        // AN UN-ARMED EDIT-GROUP MEMBER (QBX-191) plans the structure only;
+        // the planner never calls `placePass` for it, so `verbs` carrying
+        // an empty event table is never read.
+        ctx.armed  = armed_;
+        // THE GROUP EXTENT `C_g`, absent unless the recorder named one -- the
+        // event half of `place-recording`'s, and the same rule.
+        if( groupLength_ > 0 ) {
+            ctx.group.a = groupStart_;
+            ctx.group.b = groupStart_ + (offset_t) groupLength_;
+        }
         ctx.kind   = SContentKind::Event;
         // THE RECORDER'S STAMP (plan 53 §8 P4, QBX-182). Empty for every
         // hand-written pass, so no existing fixture gains a take name.
@@ -518,7 +529,13 @@ SApplyResult SPlaceMidiRecordingAction::apply( SProject *project )
         // rest of the same performance unquantised. `take = -1` is the ACTIVE
         // take, which after the plan is the pass on a column and the clip
         // itself on a plain placement -- i.e. exactly the notes just recorded.
-        if( !quantize_.isEmpty() && quantize_ != QStringLiteral( "off" )
+        //
+        // NOT FOR AN UN-ARMED MEMBER (QBX-191): the planner notes its column
+        // as landed, but the member recorded nothing, and its active take is
+        // the material it already had -- quantising that would rewrite the
+        // user's part as a side effect of someone else's pass.
+        if( armed_
+            && !quantize_.isEmpty() && quantize_ != QStringLiteral( "off" )
             && SQuantizeNotesAction::gridTicks( quantize_,
                                                 project->tempoMap().ppq() ) > 0 ) {
             for( const QList<int> &target : landed )
@@ -528,6 +545,14 @@ SApplyResult SPlaceMidiRecordingAction::apply( SProject *project )
         }
         return composite.apply( project );
     }
+
+    // `overdub` AND `replace` NEVER TOUCH AN UN-ARMED LANE (plan 53 G9). The
+    // recorder submits members under the takes modes only, so this is a
+    // script's call; it succeeds and changes nothing, as `place-recording`'s
+    // planners do for the same input. (An empty composite applies as
+    // success.)
+    if( !armed_ )
+        return composite.apply( project );
 
     const std::vector<Column> cols =
         eventColumns( lane, timePos_, timePos_ + (offset_t) durationFrames );
@@ -631,6 +656,16 @@ void SPlaceMidiRecordingAction::writeXml( QDomElement &elem ) const
     // appear, or the round-trip audit fails.
     if( !takeStamp_.isEmpty() )
         elem.setAttribute( "takeStamp", takeStamp_ );
+    // Same rule: armed="1" is the default, so only the un-armed case writes,
+    // and the group extent only when there is one.
+    if( !armed_ )
+        elem.setAttribute( "armed", "0" );
+    if( groupLength_ > 0 ) {
+        elem.setAttribute( "groupStart", QString::fromStdString(
+                               Fraction( (int64_t) groupStart_, 1 ).toString() ) );
+        elem.setAttribute( "groupLength", QString::fromStdString(
+                               Fraction( (int64_t) groupLength_, 1 ).toString() ) );
+    }
     writeEvents( elem, events_ );
 }
 
@@ -644,6 +679,12 @@ bool SPlaceMidiRecordingAction::readXml( const QDomElement &elem, int )
     quantize_      = elem.attribute( "quantize", "off" );
     clipName_      = elem.attribute( "name", "" );
     takeStamp_     = elem.attribute( "takeStamp", "" );
+    // Anything but "0" is armed, which keeps every existing call armed.
+    armed_         = elem.attribute( "armed", "1" ) != QLatin1String( "0" );
+    groupStart_    = (offset_t) parseFractionOrDouble(
+        elem.attribute( "groupStart", "0" ).toStdString() ).toDouble();
+    groupLength_   = (length_t) parseFractionOrDouble(
+        elem.attribute( "groupLength", "0" ).toStdString() ).toDouble();
     events_        = readEvents( elem );
     return true;
 }

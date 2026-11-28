@@ -196,9 +196,9 @@ action.
   recording over the middle of a part leaves the part's own bars silent
   (QBX-189). The planner is right; the column's `resolveEventClip` cannot
   express two takes at once, and the event path has no `twCompColumn`.
-- **No caller passes `Context::group` on the EVENT side** (QBX-191). The
-  planner handles a group extent for either kind — nothing in it branches on
-  `Context::kind` for this — but `place-midi-recording` carries no `armed=` or
-  `groupStart=`/`groupLength=` and `SMidiRecorder` enumerates no members, so a
-  MIDI pass on a grouped lane leaves its members out of step. The `takeStamp`
-  half of P4 did land for both kinds.
+- **`Context::group` on the EVENT side** arrived with QBX-191:
+  `place-midi-recording` carries `armed=`/`groupStart=`/`groupLength=` and
+  `SMidiRecorder` enumerates the members, exactly as the audio side does. The
+  planner needed nothing for it — nothing in its group handling branches on
+  `Context::kind` — and the kind filter is `columnsFor`'s `OtherKind`, which
+  `takes_group_record_unarmed_midi` asserts with an audio member in the group.
