@@ -661,7 +661,7 @@ every stamp fails it with 500 of 500.
 The three load-sensitive ones are kept on purpose: they are the only gate on
 the pump's THREAD (`loop()`'s idle wait), which the stepped run bypasses. A
 sabotage that made the 1 ms nap 30 ms passed T2s untouched and failed T2's
-starvation bound (313,592 of 387,320 frames silent). Measured margins: the
+starvation bound (313,592 of 387,320 frames silent). Measured margins:
 in **60 runs under 24 spinners on 12 cores** (the final binary, 60/60 green),
 T2s read exactly 0/0 every time, while the threaded steady run was clean in 56,
 took 1–2 catch-ups in 3, and **one reposition in 1** — the run the old exact
