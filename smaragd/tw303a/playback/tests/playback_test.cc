@@ -2347,7 +2347,8 @@ int main()
     // PROPOSAL 21 L1a — ORCHESTRATOR REVIEW FIXES.
     //
     // T1 the ring consumed as a STREAM by a VARIABLE-block RT (fix 1);
-    // T2 the pump PACED ON THE CLOCK, threaded (fix 2);
+    // T2 the pump PACED ON THE CLOCK (fix 2): T2s stepped, every count exact;
+    //    T2 threaded, the frames and the thread (QBX-204);
     // T3 both of them end to end through the real render callback;
     // T4 the live lane REFUSES a device whose rate is not the project's (fix 3).
     // ==================================================================
@@ -2521,6 +2522,194 @@ int main()
         }
     }
 
+    // --- T2s: the pump's PACING, on a stepped clock (QBX-204) -------------
+    //
+    // WHAT SEPARATES THE PUMP DESIGNS IS A COUNT, AND A COUNT TAKEN AGAINST A
+    // SLEEPING CLOCK MEASURES THE SCHEDULER. T2 below used to assert
+    // `repositions == 0` over 500 blocks of a threaded pump against a 1 ms
+    // pretend RT. A pump thread the OS does not wake in time falls behind and
+    // repositions (since QBX-214: catches up) with the design working
+    // perfectly: it failed one run in six under 24 spinners on 12 cores
+    // (2026-10-20). After QBX-214's precise waiter it no longer reproduced at
+    // that load (30/30, and 6/6 with the test pinned to two cores beside four
+    // spinners), but it was still a claim about the scheduler, and the
+    // property it stood for — the design's — was never in doubt.
+    //
+    // Here the same plan, ring and consumer run with no sleep and no thread
+    // racing another. Every RT block is: stamp the clock, let the pump do all
+    // a wake does (renderOneBlock() until it idles — loop() with the wait
+    // taken out), then consume. The decision under test is the pump's own and
+    // only the timing is gone, so every count is asserted EXACTLY. The pump
+    // runs on a thread of its own because renderOneBlock() marks its caller a
+    // live thread, and that marker is sticky (see the L1a AC2 note above).
+    //
+    // MEASURED (QBX-204, 12-core dev box), the steady run's 500 stamps. The
+    // sabotages are one-line patches to twlivepump.cc:
+    //                                           T2s (stepped)    T2 (threaded)
+    //   this pump, idle                         repos 0, catch 0 repos 0, catch 0
+    //   this pump, 60 runs under 24 spinners    repos 0, catch 0 56 runs 0/0; 3
+    //     on 12 cores (the final binary)        in all 60        runs 1-2 catch-
+    //                                                            ups; 1 run ONE
+    //                                                            reposition, which
+    //                                                            the old exact
+    //                                                            zero failed on
+    //   A: a reposition on every new stamp      repos 500        repos 494
+    //   B: fill-until-full (the original bug)   repos 500,       repos 279,
+    //                                           catch 500        catch 279
+    //   C: loop()'s 1 ms nap made 30 ms         repos 0, catch 0 repos 18, and
+    //                                           (cannot see it)  313,592 of 387,320
+    //                                                            frames silent
+    // So T2s is the gate on the DECISION, and only the threaded run's loose
+    // starvation bound sees C, a defect of the THREAD (which is why T2 keeps
+    // it). A and B fail both runs on several assertions each.
+    {
+        printf("\n=== 21 L1a T2s: the pump PACES on the clock (stepped, no sleep) ===\n");
+
+        const length_t BLOCK = 1024;
+        const length_t LEAD  = 4 * BLOCK;
+        const std::uint32_t DEPTH = 6;          // ceil(LEAD/BLOCK) + 2
+
+        auto plan = std::make_shared<twLivePlan>();
+        plan->blockFrames = BLOCK;
+        plan->sampleRate  = (int)env.getSRate();
+        plan->leadFrames  = LEAD;
+        plan->outputTrack = 0;
+        plan->transport.playing = true;
+        {
+            twLiveTrackPlan t;
+            t.name     = "ramp";
+            t.channels = 1;
+            t.input    = std::make_shared<RampInput>();
+            plan->tracks.push_back(std::move(t));
+        }
+        CHECK(plan->finalize(), "L1a T2s: the plan finalizes");
+        CHECK(plan->requiredRingDepth() == DEPTH,
+              "L1a T2s: requiredRingDepth is ceil(lead/block) + 2");
+
+        twLiveMixRing   ring;
+        twLiveMixReader reader;
+        twLiveMixState  fade;
+        ring.reset(1, (std::uint32_t)BLOCK, DEPTH);
+        twEngineClock clock;
+        LiveGraphPump pump(ring, clock);
+        pump.setPlan(plan);
+
+        // The same irregular grid T2 uses.
+        const std::size_t BLOCKS[] = { 480, 1056, 33, 2048, 1024, 7 };
+        std::vector<float> out(4096, 0.0f);
+        float *outs[1] = { out.data() };
+        twLiveMixGate g; g.haveRoot = false;
+
+        std::int64_t want = 0;
+        std::size_t  bad = 0, summedFrames = 0, silentFrames = 0;
+        std::uint32_t maxPending = 0;
+
+        struct Window {
+            std::uint64_t repositions = 0, catchUps = 0;
+            std::size_t   bad = 0, summed = 0, silent = 0;
+            std::uint32_t maxPending = 0;
+        };
+        Window steady, fwdCont, backCont;
+        std::uint64_t seekFwd = 0, seekBack = 0, still = 0, requested = 0;
+
+        std::thread th([&] {
+            auto wake = [&] { while (pump.renderOneBlock()) {} };
+            auto runBlocks = [&](int count) {
+                for (int i = 0; i < count; ++i) {
+                    const std::size_t n = BLOCKS[i % 6];
+                    clock.stamp(want - (std::int64_t)BLOCK, want, 0);
+                    wake();
+                    maxPending = std::max(maxPending, ring.pending());
+                    std::fill(out.begin(), out.begin() + (std::ptrdiff_t)n, 0.0f);
+                    g.wantPos = want;
+                    twLiveStreamStats st;
+                    twlive::mixStream(outs, 1, n, want, g, ring, reader, fade, st);
+                    for (std::size_t k = 0; k < n; ++k) {
+                        const float expect = rampAt(want + (std::int64_t)k);
+                        if (out[k] == 0.0f)        ++silentFrames;
+                        else if (out[k] != expect) ++bad;
+                        else                       ++summedFrames;
+                    }
+                    want += (std::int64_t)n;
+                }
+            };
+            // The RT standing still: stamping where it is, consuming nothing.
+            auto holdStill = [&](int ticks) {
+                for (int i = 0; i < ticks; ++i) {
+                    clock.stamp(want - (std::int64_t)BLOCK, want, 0);
+                    wake();
+                }
+            };
+            auto window = [&](int count) {
+                pump.resetStats();
+                bad = summedFrames = silentFrames = 0;
+                maxPending = 0;
+                runBlocks(count);
+                Window w;
+                w.repositions = pump.repositions();
+                w.catchUps    = pump.catchUps();
+                w.bad = bad; w.summed = summedFrames; w.silent = silentFrames;
+                w.maxPending  = maxPending;
+                return w;
+            };
+
+            runBlocks(40);                       // warm up: the adoption reposition
+            steady = window(500);
+
+            pump.resetStats();
+            want += 2000000;                     // far past the covered range
+            holdStill(20);
+            seekFwd = pump.repositions();
+            fwdCont = window(30);
+
+            pump.resetStats();
+            want = 4096;                         // back, far behind the lead
+            holdStill(20);
+            seekBack = pump.repositions();
+            backCont = window(30);
+
+            pump.resetStats();
+            holdStill(20);
+            still = pump.repositions();
+
+            pump.resetStats();
+            pump.requestReposition();
+            holdStill(20);
+            requested = pump.repositions();
+        });
+        th.join();
+
+        printf("     stepped steady: 500 blocks, %zu summed frames, %zu silent, %zu bad, "
+               "maxPending=%u, repositions=%llu, catchUps=%llu\n",
+               steady.summed, steady.silent, steady.bad, (unsigned)steady.maxPending,
+               (unsigned long long)steady.repositions,
+               (unsigned long long)steady.catchUps);
+
+        CHECK(steady.repositions == 0,
+              "L1a T2s: a steady run causes NO repositions — the old fill-until-full "
+              "pump repositioned on every clock stamp (numbers in the header)");
+        CHECK(steady.catchUps == 0,
+              "L1a T2s: ...and NO catch-ups: a pump woken at every stamp is never late");
+        CHECK(steady.bad == 0 && steady.silent == 0 && steady.summed > 0,
+              "L1a T2s: every frame is delivered, and is the RIGHT frame");
+        CHECK(steady.maxPending <= DEPTH - 1,
+              "L1a T2s: the pump never runs further ahead than its lead "
+              "(occupancy <= ceil(lead/block) + 1)");
+
+        CHECK(seekFwd == 1, "L1a T2s: a seek FORWARD is exactly one reposition");
+        CHECK(fwdCont.repositions == 0 && fwdCont.catchUps == 0 &&
+              fwdCont.bad == 0 && fwdCont.silent == 0 && fwdCont.summed > 0,
+              "L1a T2s: ...and continuity resumes at the new position, every frame");
+        CHECK(seekBack == 1, "L1a T2s: a seek BACK is exactly one reposition");
+        CHECK(backCont.repositions == 0 && backCont.catchUps == 0 &&
+              backCont.bad == 0 && backCont.silent == 0 && backCont.summed > 0,
+              "L1a T2s: ...and continuity resumes there too, every frame");
+        CHECK(still == 0,
+              "L1a T2s control: a clock that does not move causes NO reposition");
+        CHECK(requested == 1,
+              "L1a T2s: requestReposition() forces exactly one, with no clock jump");
+    }
+
     // --- T2: the pump paced on the clock, threaded ---------------------
     {
         printf("\n=== 21 L1a T2: the pump PACES on the clock (threaded) ===\n");
@@ -2598,17 +2787,11 @@ int main()
             }
         };
 
-        // The RT STANDING STILL: stamping where it is and consuming nothing. It
-        // is how every reposition below is COUNTED, and the reason is not
-        // convenience. A seek makes the pump shed the run it had queued and
-        // re-cover a whole lead; if the RT keeps advancing through that
-        // refill it can outrun the pump once more and earn a second, perfectly
-        // correct reposition — so a window that spans the refill measures the
-        // refill, not the seek. With the clock static the pump repositions
-        // once, renders up to its lead and then idles, which makes "exactly
-        // one" deterministic. Continuity after the seek is then asserted
-        // separately, over a moving window, which is the other half of the
-        // claim and the half a still window cannot make.
+        // The RT STANDING STILL: stamping where it is and consuming nothing,
+        // so the pump can take a seek and re-cover its lead before the moving
+        // window below starts. (It once also made "exactly one reposition"
+        // countable here; that only held if the pump was woken inside the 20
+        // ticks, so the count moved to T2s — QBX-204.)
         auto holdStill = [&](int ticks) {
             for (int i = 0; i < ticks; ++i) {
                 clock.stamp(want - (std::int64_t)BLOCK, want, 0);
@@ -2633,9 +2816,6 @@ int main()
         CHECK(bad == 0,
               "L1a T2: every frame the stream delivered is the RIGHT frame "
               "(contiguous positions, no duplication)");
-        CHECK(reposSteady == 0,
-              "L1a T2: a steady run causes NO repositions — the old fill-until-full "
-              "pump repositioned on every clock stamp");
         CHECK(maxPending <= DEPTH - 1,
               "L1a T2: the pump never runs further ahead than its lead "
               "(occupancy <= ceil(lead/block) + 1)");
@@ -2645,57 +2825,62 @@ int main()
         CHECK(silentFrames * 20 < summedFrames,
               "L1a T2: starvation stays under 5% of frames on an idle box "
               "(reported above; a loose bound on purpose)");
-        // QBX-214: a late wake-up is now a CATCH-UP, not a reposition, so the
-        // assertion above no longer sees one. This line keeps T2 able to: it is
-        // reported above and bounded as loosely as the starvation, because a
-        // 1 ms pretend RT on a loaded box is exactly what makes a pump late
-        // (QBX-204's symptom, which the catch-up masks rather than explains).
-        CHECK(catchSteady * 20 < 500ULL,
-              "L1a T2: the pump is late (a catch-up) in under 5% of blocks "
-              "(reported above; a loose bound on purpose)");
+        // QBX-204: THE EXACT COUNT IS T2s's, NOT THIS RUN's. `repositions == 0`
+        // used to be asserted here, over a pump thread racing a 1 ms sleep, and
+        // it failed whenever the OS did not wake the pump in time (one run in
+        // six under load, measured before QBX-214) — a measurement of the
+        // scheduler. T2s above asserts it, and catchUps == 0, exactly, with no
+        // clock. What only THIS run can see is the thread: loop()'s idle wait
+        // and its wake-up. So the late blocks of either kind — a catch-up
+        // (QBX-214) or a reposition — are bounded here as loosely as the
+        // starvation, a ceiling proportional to the run: a pump that
+        // repositions on every stamp makes one per block (500; numbers in
+        // T2s's header), this one makes 0. Load-sensitive in principle and
+        // listed as such in docs/LINUX_GATE.md.
+        CHECK((reposSteady + catchSteady) * 20 < 500ULL,
+              "L1a T2: the pump is late (a reposition or a catch-up) in under 5% "
+              "of blocks (reported above; a loose bound on purpose)");
 
-        // ONE SEEK FORWARD, then ONE SEEK BACK. Each is exactly one reposition.
+        // ONE SEEK FORWARD, then ONE SEEK BACK, then the explicit request — on
+        // the THREAD. Their exact counts ("exactly one reposition" each, and
+        // none for a clock that stands still) are T2s's: here they depended on
+        // the pump being woken inside a 20 ms window, which is the scheduler
+        // again (QBX-204). What is asserted here is what no amount of lateness
+        // can excuse: after each seek the stream resumes at the new position
+        // and every frame it delivers is the right one. The counts are printed.
+        auto seekWindow = [&](const char *what) {
+            const std::uint64_t r = pump.repositions();
+            pump.resetStats();
+            bad = summedFrames = silentFrames = 0;
+            runBlocks(30, /*realtime=*/true);
+            printf("     %s: %llu reposition(s) at the seek; after it %zu summed, "
+                   "%zu silent, %zu bad, repositions=%llu, catchUps=%llu\n",
+                   what, (unsigned long long)r, summedFrames, silentFrames, bad,
+                   (unsigned long long)pump.repositions(),
+                   (unsigned long long)pump.catchUps());
+        };
+
         pump.resetStats();
         want += 2000000;                       // far past the covered range
         holdStill(20);
-        CHECK(pump.repositions() == 1, "L1a T2: a seek FORWARD is exactly one reposition");
-
-        pump.resetStats();
-        bad = summedFrames = silentFrames = 0;
-        runBlocks(30, /*realtime=*/true);
-        CHECK(pump.repositions() == 0 && bad == 0 && summedFrames > 0,
-              "L1a T2: ...and continuity resumes at the new position");
+        seekWindow("seek forward");
+        CHECK(bad == 0 && summedFrames > 0,
+              "L1a T2: after a seek FORWARD the stream resumes at the new position, "
+              "every frame right");
 
         pump.resetStats();
         want = 4096;                           // back, far behind the lead
         holdStill(20);
-        CHECK(pump.repositions() == 1, "L1a T2: a seek BACK is exactly one reposition");
-
-        pump.resetStats();
-        bad = summedFrames = silentFrames = 0;
-        runBlocks(30, /*realtime=*/true);
-        CHECK(pump.repositions() == 0 && bad == 0 && summedFrames > 0,
-              "L1a T2: ...and continuity resumes there too");
-
-        // The explicit request the app will use (design D2), independent of any
-        // drift the clock happens to show.
-        //
-        // Measured with the RT STANDING STILL — stamping the same nextFrame and
-        // consuming nothing. That is not a convenience: it removes the refill
-        // transient from the window, so what is asserted is the REQUEST and not
-        // how fast the pump can re-cover its lead afterwards. With the clock
-        // static the pump repositions once, renders up to its lead, and then
-        // idles, so "exactly one" is deterministic rather than a race.
-        pump.resetStats();
-        holdStill(20);
-        CHECK(pump.repositions() == 0,
-              "L1a T2 control: a clock that does not move causes NO reposition");
+        seekWindow("seek back");
+        CHECK(bad == 0 && summedFrames > 0,
+              "L1a T2: ...and after a seek BACK too");
 
         pump.resetStats();
         pump.requestReposition();
         holdStill(20);
-        CHECK(pump.repositions() == 1,
-              "L1a T2: requestReposition() forces exactly one, with no clock jump");
+        seekWindow("requestReposition");
+        CHECK(bad == 0 && summedFrames > 0,
+              "L1a T2: ...and after requestReposition() too");
 
         pump.stop();
         CHECK(!pump.running(), "L1a T2: the pump thread joins");
