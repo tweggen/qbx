@@ -226,7 +226,9 @@ public:
                                qint64 durationTicks, std::vector<SEvent> events,
                                const QString &mode, const QString &quantize,
                                const QString &name,
-                               const QString &takeStamp = QString() );
+                               const QString &takeStamp = QString(),
+                               bool armed = true, offset_t groupStart = 0,
+                               length_t groupLength = 0 );
 
     QString name() const override
     { return QStringLiteral( "place-midi-recording" ); }
@@ -234,7 +236,8 @@ public:
     { return { QStringLiteral( "trackPath" ), QStringLiteral( "timePos" ),
                QStringLiteral( "durationTicks" ), QStringLiteral( "mode" ),
                QStringLiteral( "quantize" ), QStringLiteral( "name" ),
-               QStringLiteral( "takeStamp" ) }; }
+               QStringLiteral( "takeStamp" ), QStringLiteral( "armed" ),
+               QStringLiteral( "groupStart" ), QStringLiteral( "groupLength" ) }; }
     SApplyResult apply( SProject *project ) override;
     void writeXml( QDomElement &elem ) const override;
     bool readXml( const QDomElement &elem, int version ) override;
@@ -270,11 +273,44 @@ private:
      * `cleanup-takes` treat every recorded MIDI take as part of the user's
      * arrangement.
      *
-     * THE GROUP HALF OF P4 IS NOT HERE. `place-midi-recording` has no
-     * `armed=` and no `groupStart=`/`groupLength=`: the MIDI recorder does not
-     * enumerate the un-armed members of an edit group, which is QBX-191.
+     * THE GROUP HALF OF P4 is the three members below (QBX-191).
      */
     QString             takeStamp_;
+    /**
+     * AN UN-ARMED EDIT-GROUP MEMBER (plan 53 §3.4, D4 (a), QBX-191) -- the
+     * event half of `place-recording armed="0"`, and the same meaning.
+     *
+     * `SMidiRecorder` submits the pass for every member of an armed lane's
+     * edit group that the press did NOT arm, under a takes mode only, with
+     * `armed="0"` and the group extent `C_g` below. The takes planners turn
+     * that into the STRUCTURE-ONLY plan: the member gets the same column the
+     * armed lane gets and no new take, so `seditgroups::correspondingClip`
+     * (startTime AND duration, exactly) still pairs the lanes afterwards.
+     *
+     * SUCH A CALL CARRIES NO EVENTS, and needs none: the structure-only plan
+     * never calls `placePass`, so the empty event table the verb set holds is
+     * never read. Two things this verb does on an ARMED pass are skipped for
+     * an un-armed one, both because the member recorded nothing:
+     *
+     *   - INPUT QUANTISE. The planner reports the member's new column as
+     *     "landed", and quantising its active take would rewrite the
+     *     material the member already had -- the user's part, not a pass.
+     *   - `overdub` / `replace`. They never touch an un-armed lane (G9), so
+     *     the call is a no-op. The recorder never sends one; a script can.
+     *
+     * Anything but `armed="0"` is armed, so every existing call and script is.
+     */
+    bool                armed_ = true;
+    /**
+     * THE GROUP EXTENT `C_g`, in project frames (plan 53 D4 (a)). Computed by
+     * the RECORDER with `srecplan::columnExtentFor`, united over the armed
+     * members, and handed to the planner as `Context::group`. `groupLength`
+     * 0 = no group for this pass, which is every call written before QBX-191.
+     * The ARMED lanes of a group carry it too (§3.4's "ONE rule for EVERY
+     * member, armed or not"), exactly as on the audio side.
+     */
+    offset_t            groupStart_  = 0;
+    length_t            groupLength_ = 0;
     /**
      * THE PLAN, HELD, for the reason `SPlaceRecordingAction::plan_` is held: a
      * child's inverse may BORROW the child. `merge-columns`' inverse is an

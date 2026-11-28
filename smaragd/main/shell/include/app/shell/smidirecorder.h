@@ -315,6 +315,12 @@ private:
     int preMsgs_        = 0;
     int uncaught_       = 0;
     int lastTracks_     = 0;
+    /// `members=` in `describe()` (QBX-191): how many `place-midi-recording
+    /// armed="0"` calls the last commit submitted for un-armed edit-group
+    /// members, one per member per pass -- refused or not. It counts the
+    /// ENUMERATION, so a case can tell "the member was never asked" from
+    /// "the member was asked and the planner left it alone" (the kind filter).
+    int lastGroupMembers_ = 0;
 };
 
 #endif // _SMIDIRECORDER_H_

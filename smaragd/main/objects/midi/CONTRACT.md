@@ -272,10 +272,15 @@ name, and this module may not depend on that one. The name is decision D5's
 origin marker, so an audio-only version of it would make every recorded MIDI
 take look to P6's `cleanup-takes` like part of the user's arrangement.
 
-**THE GROUP HALF OF P4 IS NOT HERE.** This verb has no `armed=` and no
-`groupStart=`/`groupLength=`, and `SMidiRecorder` enumerates no edit-group
-members, so a MIDI pass on a grouped lane leaves its members out of step with
-the armed one (`seditgroups::correspondingClip` matches `startTime` AND
-duration, exactly). The planner itself handles a group extent for either kind —
-nothing in it branches on `Context::kind` for this — so what is missing is the
-verb's attributes and the recorder's enumeration. QBX-191.
+**THE GROUP HALF OF P4 (QBX-191).** `place-midi-recording` carries `armed=`
+and `groupStart=`/`groupLength=` with `place-recording`'s meaning, and
+`SMidiRecorder` enumerates the un-armed members of an armed lane's edit group
+and submits the pass for each with `armed="0"`, the group extent and NO events,
+so the members stay the armed lane's twins (`seditgroups::correspondingClip`
+matches `startTime` AND duration, exactly). The planner needed nothing new.
+With `armed="0"` the verb does two things differently, both because the member
+recorded nothing: it appends NO input quantise (the planner reports the
+member's column as landed, and quantising its active take would move the
+member's own notes), and `overdub`/`replace` — which do not go through the
+planner for events — do nothing at all (G9). Gated by
+`takes_group_record_unarmed_midi`.

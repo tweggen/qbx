@@ -777,6 +777,10 @@ foreach(_rec record_offset_zero record_loop_takes record_loop_late_start record_
               # under `takes`, and gains NOTHING under `replace` (G9).
               takes_group_record_unarmed
               record_mode_replace_group
+              # ...and the EVENT twin of the first (QBX-191): the MIDI
+              # recorder's own member enumeration, with an audio member in the
+              # group for the kind filter.
+              takes_group_record_unarmed_midi
               # P6's two FEEDBACK cells (plan 53 Q11/Q12 / QBX-184). Both need
               # a real press: where the locator ends up and whether the take
               # lanes opened are properties of what stop() did, and neither is

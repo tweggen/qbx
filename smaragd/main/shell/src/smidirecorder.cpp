@@ -9,12 +9,15 @@
 #include <QUndoStack>
 
 #include "app/actions/sactionhistory.h"
+#include "app/model/seditgroups.h"
 #include "app/model/slink.h"
+#include "app/model/sobjectpath.h"
 #include "app/model/splacements.h"
 #include "app/model/sproject.h"
 #include "app/model/sprojectprops.h"
 #include "app/objects/midi/smidirecordactions.h"
 #include "app/objects/midi/smidisequence.h"
+#include "app/objects/recplan/srecordplanner.h"
 #include "app/objects/track/strack.h"
 #include "app/objects/track/srecordmode.h"
 #include "app/servicesui/soptions.h"
@@ -653,6 +656,116 @@ void SMidiRecorder::commit_()
     // marker would make every recorded MIDI take look like arrangement.
     const QString stamp =
         QTime::currentTime().toString( QStringLiteral( "HH:mm" ) );
+
+    // check_root_resolution: suspect QBX-247 -- the pass lands where collectArmed_ looked; QBX-247 decides which roots that is, and this must use the SAME one
+    SObject *mixer = splacements::rootContainer( project );
+
+    // A pass's window, as the verb will see it: the length in TICKS the
+    // recorder submits, and the same frame conversion `place-midi-recording`
+    // applies to it (THE tempo map, floored), so the span `columnExtentFor`
+    // is asked about below is the span the planner then plans.
+    auto passTicks = [&]( qint64 pass ) -> qint64 {
+        const qint64 ps = passStart( pass );
+        const qint64 pe = passEnd( pass );
+        return map.framesToTickLen( std::max<qint64>( pe - ps, 1 ),
+                                    (int) rate ).ticks().floorToInt();
+    };
+    auto spanOf = [&]( qint64 pass ) -> srecplan::Span {
+        qint64 ticks = passTicks( pass );
+        if( ticks <= 0 ) ticks = map.barTicks();    // the verb's own default
+        srecplan::Span sp;
+        sp.a = (offset_t) passPlacement( pass );
+        sp.b = sp.a + (offset_t)
+            map.ticksToFrames( TickLen( Fraction( ticks, 1 ) ), (int) rate )
+               .floorToInt();
+        return sp;
+    };
+
+    // ---- EDIT GROUPS: `C_g`, and the members this press did NOT arm -------
+    //
+    // The event half of SAudioRecorder::commitPlacement_()'s block of the same
+    // name (plan 53 §3.4's un-armed-members bullet, D4 (a); QBX-191), and the
+    // same rule: the recorder is the only party that sees every armed lane of
+    // the pass, so the GROUP EXTENT is its to compute -- the union of the armed
+    // members' own column extents `C`, from `srecplan::columnExtentFor` rather
+    // than from a second copy of §3.1's rule living here.
+    //
+    // COMPUTED BEFORE ANYTHING IS SUBMITTED, because the first thing the plan
+    // does is change the lanes it was computed from.
+    //
+    // ONLY PASSES THAT PLACE SOMETHING COUNT. A pass with no events is never
+    // submitted for the armed lane (below), so it widens nothing and must not
+    // restructure a member either.
+    //
+    // THE KIND FILTER COMES FROM THE PLANNER, not from here (plan 53 §3.4: "a
+    // MIDI-armed member of an audio lane's group is a no-op for the audio
+    // recorder, and the reverse"). A member is enumerated whatever it holds;
+    // `columnsFor` classifies its audio clips as `OtherKind`, which the takes
+    // planners leave alone, so an audio member gains nothing from an event
+    // pass. `takes_group_record_unarmed_midi` asserts it.
+    struct GroupPlan {
+        srecplan::GroupExtent ext;
+        QString               mode;     ///< the armed lanes' mode
+        std::vector<qint64>   passes;   ///< the passes that placed, in order
+        QList<QList<int>>     unarmed;
+    };
+    QHash<int, GroupPlan> groups;
+    for( std::size_t ai = 0; ai < armed_.size(); ++ai ) {
+        auto it = byTrackPass.find( ai );
+        if( it == byTrackPass.end() ) continue;
+        SObject *lane = splacements::laneAt( mixer, armed_[ai].path );
+        const int gid = lane ? lane->getEditGroup() : 0;
+        if( gid == 0 ) continue;
+        const QString mode =
+            srecmode::resolveMode( mixer, armed_[ai].track, project );
+        const srecplan::Mode m = srecplan::modeFromString( mode );
+        // TAKES MODES ONLY (§3.4). `overdub` and `replace` never touch an
+        // un-armed lane (G9) -- and for events they do not even go through the
+        // planner -- so they contribute no bars and enumerate no members.
+        if( m != srecplan::Mode::Takes && m != srecplan::Mode::TakesSplit )
+            continue;
+        GroupPlan &gp = groups[ gid ];
+        if( gp.mode.isEmpty() ) gp.mode = mode;
+        else if( gp.mode != mode ) {
+            // Same answer as the audio recorder, and logged for the same
+            // reason: the members can only be given one mode.
+            TW_LOGW( "shell", "[MIDI-REC] edit group %d has armed lanes in "
+                              "modes '%s' and '%s'; its un-armed members "
+                              "follow '%s'", gid,
+                     gp.mode.toStdString().c_str(), mode.toStdString().c_str(),
+                     gp.mode.toStdString().c_str() );
+        }
+        srecplan::Context ctx;
+        ctx.mode = m;
+        ctx.kind = SContentKind::Event;
+        const srecplan::LaneSnapshot snap =
+            srecplan::snapshot( lane, armed_[ai].path );
+        for( const auto &pp : it->second ) {
+            if( pp.second.empty() ) continue;
+            const srecplan::GroupExtent c =
+                srecplan::columnExtentFor( snap, spanOf( pp.first ), ctx );
+            if( c.present() ) gp.ext.unite( c.a, c.b );
+            if( std::find( gp.passes.begin(), gp.passes.end(), pp.first )
+                == gp.passes.end() )
+                gp.passes.push_back( pp.first );
+        }
+    }
+    for( auto it = groups.begin(); it != groups.end(); ++it ) {
+        if( !it.value().ext.present() ) continue;
+        std::sort( it.value().passes.begin(), it.value().passes.end() );
+        QList<SObject *> members;
+        seditgroups::membersOf( mixer, it.key(), members );
+        for( SObject *m : members ) {
+            const QList<int> mp = strackpath::pathOf( mixer, m );
+            if( mp.isEmpty() ) continue;
+            bool isArmed = false;
+            for( const Armed &a : armed_ )
+                if( a.path == mp ) { isArmed = true; break; }
+            if( isArmed ) continue;        // it submits for itself, below
+            it.value().unarmed.append( mp );
+        }
+    }
+
     // As in the audio recorder: open the scope here as well, so a commit that
     // did not come through SApplication::stopRecording() is still one step
     // (QBX-165). Re-entrant, so the common path just nests.
@@ -665,10 +778,7 @@ void SMidiRecorder::commit_()
             std::vector<SEvent> &ev = pp.second;
             if( ev.empty() ) continue;
             std::stable_sort( ev.begin(), ev.end() );
-            const qint64 ps  = passStart( pass );
-            const qint64 pe  = passEnd( pass );
-            const qint64 len = map.framesToTickLen( std::max<qint64>( pe - ps, 1 ),
-                                                    (int) rate ).ticks().floorToInt();
+            const qint64 len = passTicks( pass );
             for( const SEvent &e : ev )
                 ( e.kind == twEventKind::NoteOn ? notes : others ) += 1;
             // PER ARMED LANE (plan 53 §5.3, P3), exactly as the audio
@@ -677,14 +787,21 @@ void SMidiRecorder::commit_()
             // resolve one itself -- `objects/midi` may not depend on
             // `objects/track`, where the folder walk lives -- so the recorder
             // submits the verb with the answer already in it.
-            const QString laneMode = srecmode::resolveMode(
-                // check_root_resolution: suspect QBX-247 -- the pass lands where collectArmed_ looked; QBX-247 decides which roots that is, and this must use the SAME one
-                splacements::rootContainer( project ), armed_[ai].track,
-                project );
+            const QString laneMode =
+                srecmode::resolveMode( mixer, armed_[ai].track, project );
+            // THE GROUP EXTENT GOVERNS THE ARMED LANES TOO (§3.4's "ONE rule
+            // for EVERY member, armed or not"), as on the audio side.
+            SObject *lane = splacements::laneAt( mixer, armed_[ai].path );
+            const int gid = lane ? lane->getEditGroup() : 0;
+            const GroupPlan *gp = ( gid != 0 && groups.contains( gid ) )
+                                      ? &groups[ gid ] : nullptr;
+            const offset_t gStart = gp ? gp->ext.a : 0;
+            const length_t gLen   = gp ? gp->ext.length() : 0;
             app_->submitAction( new SPlaceMidiRecordingAction(
                 armed_[ai].path, (offset_t) passPlacement( pass ), len, ev,
                 laneMode, quantize_,
-                QStringLiteral( "MIDI Recording" ), stamp ) );
+                QStringLiteral( "MIDI Recording" ), stamp, true, gStart,
+                gLen ) );
             ++placements;
             if( std::find( seenPasses.begin(), seenPasses.end(), pass )
                 == seenPasses.end() ) {
@@ -693,6 +810,38 @@ void SMidiRecorder::commit_()
             }
         }
     }
+    // ---- THE UN-ARMED EDIT-GROUP MEMBERS (plan 53 §3.4, D4 (a)) ----------
+    //
+    // SAME PASS WINDOW, SAME GROUP EXTENT, `armed="0"`, NO EVENTS: the takes
+    // planners turn that into the structure-only plan -- mode A gives the
+    // member the same column `C_g` with no new take on it, mode B the same
+    // EDGES -- and never call `placePass`, so the member's call needs no notes
+    // (the audio side has to pass an armed lane's FILE for the same call; an
+    // event pass has nothing to read). Inside the same commit scope, so the
+    // whole press is one undo step. No stamp and no quantise: the member
+    // gained no take, and `place-midi-recording` quantises nothing for it.
+    int memberCalls = 0;
+    for( auto it = groups.cbegin(); it != groups.cend(); ++it ) {
+        const GroupPlan &gp = it.value();
+        if( !gp.ext.present() || gp.unarmed.isEmpty() ) continue;
+        SActionHistory *hist = app_->actionHistory();
+        const int before = hist ? hist->rejectedCount() : 0;
+        for( const QList<int> &mp : gp.unarmed )
+            for( qint64 pass : gp.passes ) {
+                app_->submitAction( new SPlaceMidiRecordingAction(
+                    mp, (offset_t) passPlacement( pass ), passTicks( pass ),
+                    std::vector<SEvent>(), gp.mode, quantize_,
+                    QStringLiteral( "MIDI Recording" ), QString(), false,
+                    gp.ext.a, gp.ext.length() ) );
+                ++memberCalls;
+            }
+        const int after = hist ? hist->rejectedCount() : before;
+        if( after > before )
+            TW_LOGW( "shell", "[MIDI-REC] %d un-armed edit-group member(s) of "
+                              "group %d did not take the structure (mode '%s')",
+                     after - before, it.key(), gp.mode.toStdString().c_str() );
+    }
+
     app_->endRecordCommit();
 
     lastPlacements_ = placements;
@@ -700,6 +849,7 @@ void SMidiRecorder::commit_()
     lastEvents_     = others;
     lastPassCount_  = passes;
     lastTracks_     = (int) armed_.size();
+    lastGroupMembers_ = memberCalls;
 
     // Arm state is deliberately untouched (item e, mirrors SAudioRecorder):
     // the armed track(s) stay armed once the take is placed, ready for the
@@ -713,7 +863,7 @@ QString SMidiRecorder::describe() const
     return QStringLiteral( "rec=%1 start=%2 stop=%3 tracks=%4 ports=%5 mode=%6 "
                            "quantize=%7 msgs=%8 placements=%9 passes=%10 "
                            "notes=%11 events=%12 clamped=%13 anchored=%14 "
-                           "pre=%15 uncaught=%16 catch=%17" )
+                           "pre=%15 uncaught=%16 catch=%17 members=%18" )
         .arg( active_ ? "on" : "off" )
         .arg( (qlonglong) recordStart_ )
         .arg( (qlonglong) stopFrame_ )
@@ -733,5 +883,8 @@ QString SMidiRecorder::describe() const
         // mechanism and not just its result.
         .arg( preMsgs_ )
         .arg( uncaught_ )
-        .arg( (qlonglong) catchFrames_ );
+        .arg( (qlonglong) catchFrames_ )
+        // QBX-191, APPENDED (never inserted -- assert-* match substrings):
+        // the un-armed edit-group member calls of the last commit.
+        .arg( lastGroupMembers_ );
 }

@@ -467,6 +467,12 @@ const Fixture kFixtures[] = {
       "<e k='note' t='0' d='480' ch='0' key='60' v='100'/>"
       "<e k='cc' t='480' ch='0' p='7' v='64'/>"
       "</place-midi-recording>" },
+    // An UN-ARMED edit-group member's call (QBX-191): no events at all, and
+    // the three attributes the recorder's group block adds.
+    { "place-midi-recording",
+      "<place-midi-recording trackPath='1' timePos='48000'"
+      " durationTicks='1920' mode='takes' quantize='off' name='MIDI Recording'"
+      " armed='0' groupStart='0' groupLength='192000'/>" },
     { "assert-midi-recorded",
       "<assert-midi-recorded trackPath='1,0' clips='1' takes='3' minTakes='2'"
       " passes='3' minPasses='2' notes='8' minNotes='4' events='2'"
