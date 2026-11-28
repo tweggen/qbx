@@ -23,9 +23,9 @@
   witness only the injection can produce, `forcedLateCatchUpFrames` - the
   frames skipped by the catch-up that ENDED the forced lateness (1024 on
   every run measured). The totals are bounded only from below: a playback
-  start usually has a catch-up of its own (one block, in 40 of 40 runs of
-  this case, but not in every run of its siblings), so they read 2 and 2048
-  here and can honestly read less.
+  start usually has a catch-up of its own (one block, in 79 of 80 measured
+  runs of this case, and not in every run of its siblings), so they read 2
+  and 2048 here and can honestly read 1 and 1024.
 
   THE FIXTURE is frozen_stall_resync's: the armed track carries
   test_sawtooth.wav through a 0.25 gain, the unarmed one test_autosaw.wav at
