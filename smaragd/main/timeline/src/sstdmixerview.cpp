@@ -821,15 +821,20 @@ void SStdMixerView::insertSampleFile_( STrack *track, const QString &filePath )
     const QList<int> trackPath = strackpath::pathOf( root, track );
     if( trackPath.isEmpty() ) return;
 
-    // THE CLICK POSITION IS NOT SNAPPED, and that is pre-existing behaviour
-    // this change deliberately leaves alone: the file DROP beside it
-    // (dropEvent) and "New MIDI clip" above it both call alignTime(), so this
-    // item is the odd one out. Changing it is a behaviour change for the user
-    // and not what QBX-209 is about, so the new case PINS the raw offset --
-    // whoever changes it next will see the assertion and be making a decision
-    // rather than a side effect.
+    // THE CLICK IS SNAPPED (QBX-218), through alignTime() exactly as
+    // ctNewMidiClip() one item away and the file DROP (dropEvent) do, so the
+    // grid setting means the same thing for every way of putting a clip on
+    // this surface. QBX-209 left it raw on purpose and pinned the raw offset;
+    // the author decided on 2026-11-28 that it snaps.
+    //
+    // The snap lives HERE, not in ctInsertSample(), because this is the one
+    // function both entry points reach: the menu item and the Ctrl+Return
+    // shortcut run the same slot, and the queued (scripted) answer and the
+    // chooser's answer both end here. On the shortcut path the offset is
+    // whatever the LAST PRESS on the lane area left behind -- see the
+    // timeline CONTRACT, "Insert sample" -- and it is snapped the same way.
     stimeline::submitFor( this, new SAddSampleAction(
-        trackPath, filePath, qContent_->getLastClickOffset() ) );
+        trackPath, filePath, alignTime( qContent_->getLastClickOffset() ) ) );
 }
 
 // "ADD LINK" GOES THROUGH A VERB (QBX-217), as "Insert sample" (QBX-209) and

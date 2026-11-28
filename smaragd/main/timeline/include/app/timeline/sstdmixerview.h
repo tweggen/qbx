@@ -1096,8 +1096,9 @@ public slots:
     void ctUngroupTrack();   // dissolve the clicked folder, promoting its children
     void ctInsertSample();
     // QBX-207: a two-bar MIDI clip on the clicked lane, at the clicked
-    // position. Unlike ctInsertSample() beside it, this goes through the
-    // `insert-midi-clip` VERB and is therefore undoable.
+    // position, snapped. Goes through the `insert-midi-clip` VERB, as
+    // ctInsertSample() beside it goes through `add-sample` (QBX-209); both
+    // snap the click with alignTime() (QBX-218).
     void ctNewMidiClip();
     void ctRemoveSample();
     void ctSplitSample();

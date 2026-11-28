@@ -22,6 +22,36 @@
   a refusal - which is why the item had no gate at all before. The verb queues
   the answer the chooser would have given; everything after the chooser is
   production code, so a broken menu item still fails this case.
+
+  QBX-218: IT SNAPS. Until then "Insert sample" placed the clip at the RAW
+  click offset while the file drop and "New MIDI clip" one item away both
+  snapped with alignTime(), and this case pinned the raw 96137 on purpose so
+  that changing it would be a decision. The author decided on 2026-11-28 that
+  it snaps; insertSampleFile_() now takes the offset through alignTime().
+  Block 2 gates it at an OFF-GRID click (an on-grid one passes either way and
+  proves nothing), and block 6 shows the snap is the GRID's and not a rounding
+  of its own: with snap-to-grid disabled the same kind of click stays raw.
+
+  THE KEYBOARD PATH (QBX-218 AC4), MEASURED. Ctrl+Return runs the same slot,
+  ctInsertSample(), with no click of its own, and reads the same two members
+  the menu does: getLastClickTrack() and getLastClickOffset(). The offset is
+  left by the LAST PRESS on the lane area - SMVActualView::updateLastClickVars(),
+  which mousePressEvent and contextMenuEvent call - and nothing else in
+  production writes it (tkAimMenu, this case's seam, writes it the way that
+  press does). So the shortcut inserts at the time of the PIXEL under the
+  pointer when the lane was last pressed (getTimeOf(x), unsnapped), not where
+  the pointer is now and not at the locator, and that time is snapped in
+  insertSampleFile_(), which both paths reach. Measured with a throwaway probe
+  that did a real click-lane and then triggered the persistent Ctrl+Return
+  QAction (what a shortcut activation does): a click asked at 250000 left
+  getLastClickOffset() = 249600 (pixel-quantised, off the grid) and the clip
+  landed on 240000. Before ANY press the two members are UNINITIALISED - the
+  probe read 0xbebebebebebebebe under glibc.malloc.perturb - so Ctrl+Return in
+  a fresh arranger reads garbage; that is a separate defect, filed apart. By
+  reading, not measured: a right-click on a track HEAD (popupTrackMenu) moves
+  the track but leaves the offset where the last lane press put it. This case
+  drives the menu only: no seam delivers Ctrl+Return, so the keyboard half
+  rests on the shared function, not on a gate.
 -->
 <SActionScript version="1" name="insert_sample_menu">
 
@@ -34,14 +64,15 @@
     <assert-arranger-menu trackPath="0" at="96000" contains="insert-sample=1"/>
 
     <!-- ========= 2. CLICKING IT PLACES THE FILE ======================= -->
-    <!-- 96137 is deliberately OFF the bar grid. "Insert sample" does not snap
-         and never did, while the file DROP beside it and "New MIDI clip"
-         above it both call alignTime(); this assertion PINS the raw offset so
-         that whoever changes it next is making a decision rather than a side
-         effect. test_sawtooth.wav is 192000 frames. -->
+    <!-- 96137 is deliberately OFF the grid (the default "Beat" division is
+         24000 frames at 120 BPM, 48 kHz), so the clip lands on 96000 only
+         because insertSampleFile_() snaps it with alignTime() (QBX-218). Until
+         QBX-218 this asserted the raw 96137, as a pin; with the alignTime()
+         call removed it fails "startTime expected 96000 got 96137".
+         test_sawtooth.wav is 192000 frames. -->
     <queue-sample-file path="../test_sawtooth.wav"/>
     <arranger-menu trackPath="0" at="96137" item="insert-sample"/>
-    <assert-clip-window clip="0,0" startTime="96137" duration="192000"/>
+    <assert-clip-window clip="0,0" startTime="96000" duration="192000"/>
 
     <!-- ========= 3. IT IS UNDOABLE, AND IT UNDOES ITSELF ============== -->
     <!-- The rename in front of the insert is what makes this bite. With no
@@ -92,6 +123,17 @@
     <assert-clip-window clip="1,0" startTime="0" duration="192000"/>
     <arranger-menu trackPath="1" at="384000" item="insert-sample"/>
     <assert-clip-window clip="1,1" expectReject="true"/>
+
+    <!-- ========= 6. THE SNAP IS THE GRID'S ========================= -->
+    <!-- QBX-218. With snap-to-grid off alignTime() returns its input, so the
+         same off-grid click stays where it was. This is what tells "snaps
+         through alignTime()" from "rounds to a beat by itself": an
+         implementation that rounded on its own would put this clip on 192000
+         and fail here while passing block 2. -->
+    <snap-to-grid-disable/>
+    <queue-sample-file path="../test_sawtooth.wav"/>
+    <arranger-menu trackPath="1" at="200137" item="insert-sample"/>
+    <assert-clip-window clip="1,1" startTime="200137" duration="192000"/>
   </actions>
 
   <assertions>
