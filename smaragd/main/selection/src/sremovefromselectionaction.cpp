@@ -1,6 +1,7 @@
 #include "app/selection/sremovefromselectionaction.h"
 #include "app/model/sappcontext.h"
 #include "app/model/sproject.h"
+#include "app/model/splacements.h"
 #include "app/selection/sselectionmanager.h"
 #include "app/actions/sactionregistry.h"
 #include "app/model/sobjectpath.h"
@@ -17,16 +18,21 @@ SApplyResult SRemoveFromSelectionAction::apply(SProject *project)
 
     SAppContext &app = SAppContext::get();
 
-    // Validate all paths before applying
+    // THE ROOT pathRoot_ NAMES, in all three places (QBX-334, as QBX-328 did
+    // for toggle-selection; selection CONTRACT inv. 3). This validated
+    // against the master and edited the ACTIVE tab's list whatever its root.
+    // rootNamed() fails closed on a root nobody registered.
+    if (!splacements::rootNamed(project, pathRoot_)) return {false, nullptr};
+
     SSelectionManager mgr;
     for (const QList<int> &path : paths_) {
-        if (!mgr.isPathValid(path, project)) {
+        if (!mgr.isPathValid(path, project, pathRoot_)) {
             return {false, nullptr};
         }
     }
 
-    // Apply: remove paths from selection
-    app.removeSelectionFromPaths(paths_);
+    // Apply: remove paths from THAT root's selection
+    app.removeSelectionFromPathsFor(paths_, pathRoot_);
 
     // Inverse: add these paths back via registry (avoid circular include)
     SAction *inverse = SActionRegistry::instance().create(QStringLiteral("add-to-selection"));
@@ -43,7 +49,9 @@ void SRemoveFromSelectionAction::writeXml(QDomElement &elem) const
 {
     QStringList pathStrs;
     for (const QList<int> &path : paths_) {
-        pathStrs << strackpath::pathToString(path);
+        // Qualified, as set-selection writes (QBX-245): the root readXml
+        // parsed into pathRoot_ must survive the write.
+        pathStrs << strackpath::qualifiedToString(pathRoot_, path);
     }
     elem.setAttribute("paths", pathStrs.join("|"));
 }

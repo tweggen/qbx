@@ -60,6 +60,15 @@ public:
     virtual void toggleSelectionFromPathsFor( const QList<QList<int>> &paths,
                                               const QString &root )
     { (void) root; toggleSelectionFromPaths( paths ); }
+    // add-to-selection / remove-from-selection's root-carrying forms
+    // (QBX-334), as toggle-selection's above: resolve `paths` in `root` and
+    // edit THAT root's list, not the active one's.
+    virtual void addSelectionFromPathsFor( const QList<QList<int>> &paths,
+                                           const QString &root )
+    { (void) root; addSelectionFromPaths( paths ); }
+    virtual void removeSelectionFromPathsFor( const QList<QList<int>> &paths,
+                                              const QString &root )
+    { (void) root; removeSelectionFromPaths( paths ); }
     virtual void addSelectionFromPaths( const QList<QList<int>> &paths ) = 0;
     virtual void removeSelectionFromPaths( const QList<QList<int>> &paths ) = 0;
     virtual void toggleSelectionFromPaths( const QList<QList<int>> &paths ) = 0;

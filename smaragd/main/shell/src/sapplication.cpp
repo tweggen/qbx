@@ -2049,6 +2049,33 @@ void SApplication::toggleSelectionFromPathsFor(const QList<QList<int>> &paths,
     }
 }
 
+// add-to-selection / remove-from-selection's root-carrying forms (QBX-334),
+// the same rule as toggleSelectionFromPathsFor above: resolve in `root`, edit
+// `root`'s OWN list. The bare forms resolve against the master and edit the
+// ACTIVE list, so an add of "Drums:1,0" from the master tab selected the
+// master's own 1,0.
+void SApplication::addSelectionFromPathsFor(const QList<QList<int>> &paths,
+                                            const QString &root)
+{
+    SSelectionManager mgr;
+    const SSelectionList links = mgr.pathsToLinks( paths, currentProject_, root );
+    for( SLink *link : links ) {
+        if( link && !selectionListFor( root ).contains( link ) )
+            addSelectedSLink( link, root );
+    }
+}
+
+void SApplication::removeSelectionFromPathsFor(const QList<QList<int>> &paths,
+                                               const QString &root)
+{
+    SSelectionManager mgr;
+    const SSelectionList links = mgr.pathsToLinks( paths, currentProject_, root );
+    for( SLink *link : links ) {
+        if( link && selectionListFor( root ).contains( link ) )
+            unselectSLink( link, root );
+    }
+}
+
 QList<QList<int>> SApplication::getCurrentSelectionPaths() const
 {
     SSelectionManager mgr;

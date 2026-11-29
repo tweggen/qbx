@@ -65,6 +65,9 @@ const Fixture kFixtures[] = {
     { "set-selection", "<set-selection paths='Drums:0,0'/>" },
     // QBX-328: toggle-selection wrote its paths bare too.
     { "toggle-selection", "<toggle-selection paths='Drums:0,0'/>" },
+    // QBX-334: and so did add-to-selection and remove-from-selection.
+    { "add-to-selection", "<add-to-selection paths='Drums:0,0'/>" },
+    { "remove-from-selection", "<remove-from-selection paths='Drums:0,0'/>" },
     { "set-feel-flow-mode",
       "<set-feel-flow-mode trackPath='Drums:0' mode='trained'/>" },
     { "learn-feel-flow", "<learn-feel-flow trackPath='Drums:0'/>" },

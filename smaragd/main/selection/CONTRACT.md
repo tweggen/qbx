@@ -66,9 +66,28 @@ Invariants:
    and the `toggle-selection` row of `action_roundtrip_test`. NOT gated: a
    submitter that roots at the ACTIVE tab instead of the holder — a click
    always lands in the active tab, which holds the clip, so no gesture can
-   tell the two apart. Still open: `add-to-selection` /
-   `remove-from-selection` ignore their root the same way; no UI path
-   submits them today.
+   tell the two apart.
+   **ADD-TO-SELECTION AND REMOVE-FROM-SELECTION (QBX-334).** They ignored
+   their root the same way, measured on main from the master tab: an add of
+   `Drums:1,0` added the MASTER's 1,0 to the master's list and left Drums'
+   untouched; a remove of `Drums:0,0` took the master's 0,0 out; and both
+   verbs REFUSED `Drums:2,0`, a path only the arrangement holds, because they
+   validated against the master. They now follow toggle-selection's three
+   rules: `rootNamed( pathRoot_ )` guard, validation in `pathRoot_`, and the
+   edit in that root's own list (`SAppContext::addSelectionFromPathsFor` /
+   `removeSelectionFromPathsFor`), with qualified paths in `writeXml`. Gated
+   by `arrangement_add_remove_selection.qxa` (the arrangement-only path is
+   what gates the validation half) and the two rows of
+   `action_roundtrip_test` (the write half: remove-from-selection's inverse
+   is built from its own `writeXml`, but `applyPropagatingRoot` re-roots it,
+   so no undo can see a bare write). The `rootNamed` guard is
+   belt-and-braces here exactly as in set-selection, and NOT gated: put back
+   as a master guard it fails nothing, since `isPathValid()` already refuses
+   an unregistered root (measured). Still NOT decided: whether a selection
+   verb should refuse an EMPTY path. `isPathValid()` accepts it (it resolves
+   to the root itself) and `pathsToLinks()` then drops it, so each verb
+   accepts it as a no-op; no document says which is meant. No UI path
+   submits add/remove today.
 4. `SSelectionManager::allClipPaths(SObject *root)` (AC-a3) walks EVERY child
    — recursing into a lane (`SObject::isPathContainer()`) rather than
    counting it as a clip, indices matching `childAt()`/`indexOfChild()`
