@@ -438,7 +438,7 @@ void SPressArrangerKeyAction::writeXml( QDomElement &elem ) const
 
 bool SPressArrangerKeyAction::readXml( const QDomElement &elem, int /*version*/ )
 {
-    key_ = elem.attribute( "key" );
+    key_ = elem.attribute( "key", QStringLiteral( "ctrl+return" ) );
     takenBy_ = elem.attribute( "takenBy" );
     if( !knownArrangerKey_( key_ ) ) {
         qWarning() << "press-arranger-key: key must be ctrl+return or"

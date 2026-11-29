@@ -286,8 +286,8 @@ public:
 // press is delivered. The only route a script has to a WindowShortcut QAction
 // such as "Insert sample" (Ctrl+Return) as the KEY reaches it.
 //
-//   key     = "ctrl+return" | "ctrl+enter"  (required; anything else is
-//                                            REJECTED on read)
+//   key     = "ctrl+return" | "ctrl+enter"  (default ctrl+return; anything
+//                                            else is REJECTED on read)
 //   takenBy = ""   when set, the press is REFUSED unless a QAction took the
 //                  key and its text (mnemonic '&' removed) equals this, so a
 //                  case can tell "the slot ran and did nothing" from "the key
@@ -304,7 +304,7 @@ public:
     bool readXml( const QDomElement &elem, int version ) override;
 
 private:
-    QString key_;
+    QString key_ = QStringLiteral( "ctrl+return" );
     QString takenBy_;
 };
 
