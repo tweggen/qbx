@@ -2,7 +2,9 @@
 #define SINSERTPLUGINACTION_H
 
 #include "app/actions/saction.h"
+#include "app/model/sautomationlane.h"
 #include <QList>
+#include <QPair>
 #include <QPointer>
 #include <QtGlobal>
 #include <vector>
@@ -11,6 +13,7 @@ namespace audio {
 struct twPluginDescriptor;
 }
 class SObject;
+class STrack;
 
 // Action: insert a plugin at a given slot index on a track.
 // Path: "/mixer/track[trackIdx]/plugins"
@@ -63,6 +66,26 @@ public:
     // slot with set-plugin-sidechain afterwards.
     void setSidechain(SObject *source, bool preFader);
 
+    // THE SLOT'S PARAMETER AUTOMATION (QBX-327): set only on the inverse of a
+    // remove-plugin. A `param:` lane is OWNER-HELD on the slot (model/
+    // sobject.h, design 3.3) and is in neither the descriptor nor the state
+    // blob, so the NEW slot the undo builds came back unautomated. Unlike the
+    // model children these are VALUES -- target, recovery name, mode and the
+    // point table -- copied out of the dying slot here, so nothing needs a pin
+    // and nothing is shared with the slot they came from: each undo writes a
+    // fresh lane onto the slot it builds, BEFORE the link is parented, which
+    // is the load path's order (setChannelCount() pushes them to the
+    // processor). Live state, NOT serialized, like the model children.
+    void setAutomationLanes(const QList<SAutomationLane *> &lanes);
+
+    // ...and the ARRANGER ROWS that showed them (STrack::shownAutomation_,
+    // keyed by slot index): the removal drops a removed slot's rows
+    // (STrack::remapShownLaneSlots_), so the undo puts each back at the
+    // position it held in the track's list, under the index the slot lands at.
+    // Called BEFORE the slot is unlinked: it reads `slotIndex`'s rows from
+    // `track`'s list as the removal finds it.
+    void setShownRowsOf(const STrack &track, int slotIndex);
+
 private:
     QString trackPath_;
     int slotIndex_;
@@ -94,6 +117,17 @@ private:
     quint64 slotId_ = 0;
     // See setModelChildren(). Each non-null entry holds one reference.
     QList<QPointer<SObject>> modelChildren_;
+
+    // See setAutomationLanes().
+    struct CarriedLane {
+        QString                       target;
+        QString                       paramName;
+        SAutomationMode               mode = SAutomationMode::Trim;
+        std::vector<SAutomationPoint> points;
+    };
+    std::vector<CarriedLane> lanes_;
+    // See setShownRowsOf(): each row's target and its position in the list.
+    QList<QPair<int, QString>> shownRows_;
 
     // See setSidechain().
     bool              scSet_ = false;

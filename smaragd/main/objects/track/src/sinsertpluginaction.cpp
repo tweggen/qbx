@@ -63,6 +63,29 @@ void SInsertPluginAction::setSidechain(SObject *source, bool preFader)
     scPre_    = preFader;
 }
 
+void SInsertPluginAction::setAutomationLanes(const QList<SAutomationLane *> &lanes)
+{
+    lanes_.clear();
+    for (const SAutomationLane *l : lanes) {
+        if (!l) continue;
+        CarriedLane c;
+        c.target    = l->target();
+        c.paramName = l->paramName();
+        c.mode      = l->mode();
+        c.points    = l->points();
+        lanes_.push_back(std::move(c));
+    }
+}
+
+void SInsertPluginAction::setShownRowsOf(const STrack &track, int slotIndex)
+{
+    shownRows_.clear();
+    const QList<STrack::ShownAutomationLane> &rows = track.shownAutomationLanes();
+    for (int i = 0; i < rows.size(); ++i)
+        if (rows[i].slotIndex == slotIndex && slotIndex >= 0)
+            shownRows_.append(qMakePair(i, rows[i].target));
+}
+
 // Module-path resolution lives on SPluginSlot (M4): the LOAD path needs exactly
 // the same rule, and a second copy here is how the two would drift.
 SApplyResult SInsertPluginAction::apply(SProject *project)
@@ -187,6 +210,18 @@ SApplyResult SInsertPluginAction::apply(SProject *project)
     for (const QPointer<SObject> &c : modelChildren_)
         if (c) slot->adoptChild(*c);
 
+    // QBX-327: the removed slot's automation comes back with it, BEFORE the
+    // link is parented -- the load path's order: lanes first, then
+    // setChannelCount() (from slotInserted, and again below) pushes them to
+    // the processor it creates.
+    for (const CarriedLane &c : lanes_) {
+        SAutomationLane *l = slot->ensureAutomationLane(c.target);
+        if (!l) continue;
+        l->setParamName(c.paramName);
+        l->setMode(c.mode);
+        l->setPoints(c.points);
+    }
+
     // Add to chain
     // IMPORTANT: SLink must be constructed with parent=NULL, then setParent() called after.
     // This avoids triggering childEvent() during construction on an incompletely-initialized object.
@@ -221,6 +256,21 @@ SApplyResult SInsertPluginAction::apply(SProject *project)
     // built. The slotInserted signal above already did this for the normal
     // path; doing it again is idempotent and covers a track whose width moved.
     slot->setChannelCount(track->getChannels());
+
+    // QBX-327: ...and the arranger rows that showed them, AFTER the link is
+    // in place, because slotInserted renumbers the list for the new index.
+    // Each goes back to the position it held, so the rows read as they did.
+    if (!shownRows_.isEmpty()) {
+        QList<STrack::ShownAutomationLane> rows = track->shownAutomationLanes();
+        for (const QPair<int, QString> &r : shownRows_) {
+            STrack::ShownAutomationLane l;
+            l.target    = r.second;
+            l.slotIndex = actualIndex;
+            if (rows.contains(l)) continue;
+            rows.insert(qBound(0, r.first, int(rows.size())), l);
+        }
+        track->setShownAutomationLanes(rows);
+    }
 
     // Create inverse action
     SAction *inverse = new SRemovePluginAction(trackPath_, actualIndex);
