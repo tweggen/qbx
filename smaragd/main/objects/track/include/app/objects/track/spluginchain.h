@@ -3,10 +3,12 @@
 
 #include "app/model/sobject.h"
 
+#include <QPointer>
 #include <functional>
 
 class twComponent;
 class SPluginSlot;
+class STrack;
 class SProjectLoader;
 class QDomElement;
 
@@ -41,6 +43,32 @@ public:
 
     // Reorder slots
     void reorderSlot( int fromIndex, int toIndex );
+
+    // THE TRACK THAT OWNS THIS CHAIN (QBX-225), set by STrack when it wires
+    // the chain (constructor and adoption alike) and cleared when it lets an
+    // old one go. A chain is deliberately not an SLink child of its track, so
+    // nothing in the object tree answers "whose inserts are these?" -- and an
+    // insert MOVED to another track (move-plugin) has to be found again by
+    // whatever addresses it: the native and generic editor windows derive
+    // their (track, slot index) from SPluginSlot::ownerTrack(), which reads
+    // this. A QPointer, so a track that dies first is never dereferenced.
+    void    setOwnerTrack( STrack *track );
+    STrack *ownerTrack() const;
+
+    // MOVE one slot to another chain, keeping the SAME slot object (QBX-225).
+    // The slot is pinned across the hand-over, unlinked from `from` (which
+    // emits slotRemoved: the old track drops its insert by identity), linked
+    // under `to` (slotInserted: the new track sets the width and appends the
+    // insert) and moved to `toIndex` through reorderSlot(), exactly as
+    // insert-plugin lands a slot anywhere but the end. Everything the slot
+    // OWNS travels with it: its live plugin instance and state, its `param:`
+    // automation lanes, its sidechain, its slot id and its model children.
+    // `toIndex` is the slot's FINAL index and is clamped to [0, count]; the
+    // caller has validated the instrument rule. Returns the final index, or
+    // -1 when there is no slot at `fromIndex`. `from` must not be `to`
+    // (use reorderSlot()).
+    static int moveSlotBetween( SPluginChain &from, int fromIndex,
+                                SPluginChain &to, int toIndex );
 
     // Where the DSP component for this chain comes from (proposal 08 M4).
     //
@@ -78,6 +106,7 @@ protected:
 private:
     std::shared_ptr<twComponent> getChainComponent();
     ComponentProvider componentProvider_;
+    QPointer<QObject> owner_;   // an STrack; QObject so the header names no more
 };
 
 #endif

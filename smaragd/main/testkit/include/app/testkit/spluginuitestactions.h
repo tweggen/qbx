@@ -159,6 +159,45 @@ private:
     QString activation_;
 };
 
+// plugin-strip-drag — THE DRAG OF AN INSERT (QBX-225), through
+// SPluginEffectStrip::driveRowDrag(): a real press and move on the source
+// row (the strip's own filter starts the drag and builds the payload), then
+// real drag-enter / drag-move / drop events on the destination row or the
+// destination strip's empty space. Only QDrag::exec() -- a modal loop, a hang
+// headless -- is replaced. Both strips are REAL SPluginEffectStrips built off
+// screen; a drag within one track uses ONE strip, as a user's does.
+//   trackPath           the SOURCE lane (any lane spelling, `$master`, ...)
+//   slotIndex = 0       the row grabbed
+//   destTrack = ""      the destination lane; empty = the source's own strip
+//   destSlot  = -1      the row dropped on; < 0 = below the rows (append)
+//   copy      = 0       1 holds Ctrl (Cmd on macOS): a copy
+//   compact   = 0       build both strips in the mixer's compact shape
+//   expect    = 1       0 asserts the gesture is NOT accepted (no drag, or a
+//                       target that refuses the drop). A drop that is accepted
+//                       but whose VERB refuses counts as accepted: state that
+//                       with nestedRejects="1" and assert the model.
+class SPluginStripDragAction : public SAction {
+public:
+    QString name() const override { return QStringLiteral( "plugin-strip-drag" ); }
+    QStringList knownAttributes() const override
+    {
+        return { "trackPath", "slotIndex", "destTrack", "destSlot", "copy",
+                 "compact", "expect" };
+    }
+    SApplyResult apply( SProject *project ) override;
+    void writeXml( QDomElement &elem ) const override;
+    bool readXml( const QDomElement &elem, int version ) override;
+
+private:
+    QString trackPath_;
+    int     slotIndex_ = 0;
+    QString destTrack_;
+    int     destSlot_  = -1;
+    int     copy_      = 0;
+    int     compact_   = 0;
+    int     expect_    = 1;
+};
+
 // assert-plugin-edit-toggle — what an Edit gesture beginning NOW would do to a
 // slot's editor (QBX-208), without doing it:
 //   decision=<open|close|raise|close-floating>|open=0|1|floating=0|1|

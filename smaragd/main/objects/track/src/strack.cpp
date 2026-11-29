@@ -1783,6 +1783,10 @@ void STrack::connectPluginChain( SPluginChain *chain )
 {
     if( !chain ) return;
 
+    // QBX-225: the chain knows its track, so a slot does (SPluginSlot::
+    // ownerTrack), which is how an editor window finds a MOVED insert again.
+    chain->setOwnerTrack( this );
+
     QObject::connect( chain, SIGNAL( slotInserted( int, SPluginSlot & ) ),
                       this, SLOT( onPluginSlotInserted( int, SPluginSlot & ) ) );
     QObject::connect( chain, SIGNAL( slotRemoved( int, SPluginSlot & ) ),
@@ -1811,6 +1815,7 @@ void STrack::adoptPluginChain( SPluginChain *chain )
     if( old ) {
         QObject::disconnect( old, nullptr, this, nullptr );
         old->setComponentProvider( nullptr );
+        if( old->ownerTrack() == this ) old->setOwnerTrack( nullptr );
     }
     // Dropping our reference is what retires the constructor's empty chain: its
     // refcount reaches zero and SObject::removeRef() posts the deleteLater. It
@@ -2158,8 +2163,32 @@ SLink *STrack::instantiateFromDomElement(
     return new SLink( *track );
 }
 
+// THE SHOWN-LANE LIST FOLLOWS ITS SLOTS (QBX-225). `shownAutomation_` names a
+// `param:` lane by SLOT INDEX (a view preference, see ShownAutomationLane), and
+// nothing renumbered it when the chain changed shape, so a reorder or a removal
+// left the arranger showing a lane row for whatever plugin had moved into the
+// index. Each structural change of the chain renumbers it the way the chain's
+// own order changed; a removed slot's entries go with it (a move to another
+// track carries them over itself, smovepluginactions.cpp).
+void STrack::remapShownLaneSlots_( const std::function<int( int )> &map )
+{
+    if( shownAutomation_.isEmpty() ) return;
+    QList<ShownAutomationLane> out;
+    for( const ShownAutomationLane &l : shownAutomation_ ) {
+        if( l.slotIndex < 0 ) { out.append( l ); continue; }
+        const int n = map( l.slotIndex );
+        if( n < 0 ) continue;
+        ShownAutomationLane m = l;
+        m.slotIndex = n;
+        out.append( m );
+    }
+    shownAutomation_ = out;
+}
+
 void STrack::onPluginSlotInserted( int index, SPluginSlot &slot )
 {
+    remapShownLaneSlots_( [index]( int i ) { return i >= index ? i + 1 : i; } );
+
     // BEFORE the bus guard, and UniqueConnection because a track whose bus count
     // grows re-runs this path: the slot has no way to invalidate the pages above
     // itself (proposal 08 M5 — see SPluginSlot::audioInvalidated()), so this
@@ -2213,7 +2242,15 @@ void STrack::onPluginSlotRemoved( int index, SPluginSlot &slot )
     //
     // peekInsert (not getInsert) because this is a teardown path — it must
     // never INSTANTIATE a plugin just to look up what to erase.
-    (void)index;
+    remapShownLaneSlots_( [index]( int i ) {
+        return i == index ? -1 : ( i > index ? i - 1 : i );
+    } );
+    // A slot that LEAVES may live on in another chain (move-plugin, QBX-225):
+    // its invalidations are that track's business now, not ours.
+    QObject::disconnect( &slot, SIGNAL( audioInvalidated() ),
+                         this, SLOT( onPluginSlotAudioInvalidated() ) );
+    QObject::disconnect( &slot, SIGNAL( audioInvalidatedRange( qint64, qint64 ) ),
+                         this, SLOT( onPluginSlotAudioInvalidatedRange( qint64, qint64 ) ) );
     if( cpDspChain_ ) {
         cpDspChain_->removePlugin( slot.peekInsert() );
     }
@@ -2246,6 +2283,13 @@ void STrack::onPluginSlotsReordered( int fromIndex, int toIndex )
     // alone wires plugins_ in ITS existing order, so the reorder was inaudible
     // AND it left plugins_ permanently out of step with the model — which is
     // what made a later removal target the wrong insert.
+    // QList::move semantics, the chain's own (SObject::moveChildToIndex).
+    remapShownLaneSlots_( [fromIndex, toIndex]( int i ) {
+        if( i == fromIndex ) return toIndex;
+        if( fromIndex < toIndex && i > fromIndex && i <= toIndex ) return i - 1;
+        if( toIndex < fromIndex && i >= toIndex && i < fromIndex ) return i + 1;
+        return i;
+    } );
     if( cpDspChain_ ) {
         cpDspChain_->reorderPlugin( fromIndex, toIndex );
     }

@@ -262,6 +262,7 @@ private:
     // The model address, DERIVED, never cached. Both return an empty/-1 "cannot
     // address this any more", which is a real state: the track can be deleted
     // or the slot removed while the window is up.
+    STrack *currentTrack() const;
     QString currentTrackPath() const;
     int     currentSlotIndex() const;
 

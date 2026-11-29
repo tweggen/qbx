@@ -923,6 +923,16 @@ const Fixture kFixtures[] = {
     // given, so the fixture gives it.
     { "set-plugin-sidechain",
       "<set-plugin-sidechain trackPath='0' slot='1' source='$send:Verb' tap='post'/>" },
+    // QBX-225: move and copy an insert, and the drag that submits them. Both
+    // verbs REJECT an element naming no destination, so they need a fixture;
+    // the drag's rows give every attribute a non-default value.
+    { "move-plugin",
+      "<move-plugin trackPath='Drums:0' slotIndex='2' destTrack='$send:Verb' destIndex='1'/>" },
+    { "copy-plugin",
+      "<copy-plugin trackPath='0,1' slotIndex='1' destTrack='$master' destIndex='0'/>" },
+    { "plugin-strip-drag",
+      "<plugin-strip-drag trackPath='0' slotIndex='1' destTrack='2' destSlot='0'"
+      " copy='1' compact='1' expect='0'/>" },
     { "clear-plugin-sidechain",
       "<clear-plugin-sidechain trackPath='0' slot='1'/>" },
     { "assert-plugin-sidechain",
@@ -1233,6 +1243,17 @@ const LaneRow kLaneRows[] = {
     // is editable (M3) -- the same answer remove-plugin and set-plugin-bypass
     // already give, which is what this verb's items submit.
     { "plugin-row-command",    Accept, "the master chain is editable (M3)" },
+    // QBX-225. An EFFECT may move or be copied onto or off a system lane's
+    // chain, as insert-plugin accepts one there; an INSTRUMENT is refused onto
+    // one in the verb (refuseSystemLane), as insert-plugin refuses it. Gate:
+    // plugin_drag_refusals.
+    { "move-plugin",           Conditional,
+      "QBX-225: effects on any chain (M3); an INSTRUMENT is refused onto a "
+      "system lane, as insert-plugin refuses one" },
+    { "copy-plugin",           Conditional, "QBX-225: as move-plugin" },
+    { "plugin-strip-drag",     Accept,
+      "QBX-225: the drag's own seam; what it submits is move-plugin or "
+      "copy-plugin, which carry the policy" },
     // Proposal 56 Q0. Not refused FOR THE LANE: it addresses a slot, and a
     // system lane can never hold the instrument it needs -- insert-plugin
     // refuses an instrument there (master_refuses_instrument) -- so on a

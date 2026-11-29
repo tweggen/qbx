@@ -4,6 +4,7 @@
 #include "tw/mix/twmixer.h"
 #include "tw/graph/twcomponent.h"
 #include "app/model/slink.h"
+#include "app/objects/track/strack.h"
 #include "app/persistence/sprojectloader.h"
 #include <QDomElement>
 #include <QTextStream>
@@ -28,6 +29,10 @@ void SPluginChain::childEvent( QChildEvent *event )
         SLink *link = qobject_cast<SLink *>( event->child() );
         if( link ) {
             if( SPluginSlot *slot = dynamic_cast<SPluginSlot *>( &link->getSObject() ) ) {
+                // QBX-225: the slot learns which chain holds it BEFORE anyone
+                // hears of the insert, so a listener asking it already gets
+                // the new answer.
+                slot->setOwnerChain( this );
                 const int index = indexOfChild( link );
                 if( index >= 0 ) emit slotInserted( index, *slot );
             }
@@ -57,7 +62,10 @@ void SPluginChain::childEvent( QChildEvent *event )
             ? dynamic_cast<SPluginSlot *>( &link->getSObject() )
             : nullptr;
         SObject::childEvent( event );
-        if( slot ) emit slotRemoved( index, *slot );
+        if( slot ) {
+            if( slot->ownerChain() == this ) slot->setOwnerChain( nullptr );
+            emit slotRemoved( index, *slot );
+        }
         return;
     }
 
@@ -108,6 +116,44 @@ void SPluginChain::reorderSlot( int fromIndex, int toIndex )
     // calling moveChildToIndex() directly moves the model and leaves the audio
     // in the old order, which then makes every later slot index a lie.
     emit slotsReordered( fromIndex, toIndex );
+}
+
+void SPluginChain::setOwnerTrack( STrack *track )
+{
+    owner_ = track;
+}
+
+STrack *SPluginChain::ownerTrack() const
+{
+    return qobject_cast<STrack *>( owner_.data() );
+}
+
+int SPluginChain::moveSlotBetween( SPluginChain &from, int fromIndex,
+                                   SPluginChain &to, int toIndex )
+{
+    if( &from == &to ) return -1;
+    SLink *oldLink = from.childAt( fromIndex );
+    SPluginSlot *slot = from.getSlotAt( fromIndex );
+    if( !oldLink || !slot ) return -1;
+
+    // PINNED across the hand-over: the old link is the slot's only reference,
+    // and deleting it would otherwise post the slot's deletion.
+    slot->addRef();
+    delete oldLink;   // ChildRemoved -> slotRemoved -> the old track lets go
+
+    // SLink with parent=NULL first, then setParent(): insert-plugin's rule (a
+    // childEvent on a half-built link).
+    SLink *link = new SLink( *slot, nullptr );
+    const int landing = to.childCount();
+    link->setParent( &to );   // ChildAdded -> slotInserted -> the new track wires it
+    slot->removeRef();        // the new link holds it now
+
+    int finalIndex = toIndex;
+    if( finalIndex < 0 || finalIndex > landing ) finalIndex = landing;
+    // reorderSlot(), NOT moveChildToIndex(): setParent() APPENDED the insert
+    // to the DSP chain, which has to make the same move.
+    if( finalIndex != landing ) to.reorderSlot( landing, finalIndex );
+    return finalIndex;
 }
 
 std::shared_ptr<twComponent> SPluginChain::getChainComponent()

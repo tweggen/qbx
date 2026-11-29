@@ -125,6 +125,28 @@ Invariants:
     (`attachPlugin()` tries embedded first, proposal 33 D1), so a plugin that
     can embed behaves exactly as a VST3 one does.
 
+11. **An insert is DRAGGED (QBX-225).** A left press on a row and a move past
+    `QApplication::startDragDistance()` start a `QDrag` whose payload
+    (`insertMimeType()`) names the insert by its track's qualified spec, its
+    slot index, the slot's address and this process. Every row is draggable,
+    the instrument's too. A drop is answered by the row it reached (the
+    strip's event filter on the row container — never geometry) or by the
+    strip's own empty space (append). The drop re-resolves the payload and
+    refuses, logged, a slot that is no longer the one grabbed. Then:
+    within the chain → `reorder-plugin` to the dropped-on row (an effect
+    dropped on the instrument's row lands behind it); onto another strip →
+    `move-plugin`; with Ctrl held (Qt's ControlModifier, which is Cmd on
+    macOS) → `copy-plugin`. The strip RESTATES NO RULE: the instrument, key,
+    return and cycle refusals are the verbs' (docs/ACTIONS.md), so a drop the
+    verb refuses is accepted by the strip and changes nothing. A move relinks
+    the SAME slot, so the editor windows keyed by the slot stay open; every
+    editor (native, generic, the sampler's) derives its (track, slot index)
+    from `SPluginSlot::ownerTrack()`/`indexInChain()` at each commit, because
+    the track it was opened on is no longer the slot's after a move. The
+    gesture seam is `driveRowDrag()`: the real press and move to the real
+    row, then real drag events to the target, with only `QDrag::exec()` (a
+    modal loop, a hang headless) replaced by a capture of its payload.
+
 How to test:
 - `qxa.plugin_bypass_and_param` — a bypass toggle and a parameter edit each
   change the rendered level, and each undoes (invariants 3 and 6).
@@ -167,8 +189,17 @@ How to test:
   the only gate on the `STrack::adoptPluginChain()` half of invariant 6's wiring
   (a loaded chain's slots never emit `slotInserted` at anyone).
 - `qxa.render_sawtooth_with_effects` covers the hosted chain audibly.
-- Still manual: that the strip and the editor LOOK right, the drag-to-reorder
-  gesture, the browser dialog, and `QMenu::exec()` itself — including the one
+- `qxa.plugin_drag_move`, `qxa.plugin_drag_copy`, `qxa.plugin_drag_routing`,
+  `qxa.plugin_drag_refusals`, `qxa.plugin_drag_instrument` — invariant 11,
+  through `plugin-strip-drag` (`driveRowDrag`): a reorder, a move across chains
+  with its automation lane, its shown lane row and its open editor, a copy that
+  keeps a non-default parameter and leaves automation behind, a return that
+  follows, a key that travels and is copied, an instrument moved and DEEP-copied
+  (the copy's program edited, the original's unchanged), undo of each, and every
+  refusal by its own text.
+- Still manual: that the strip and the editor LOOK right, the real `QDrag`
+  (its pixmap, the cursor, the platform's modifier for copy reaching the drop),
+  the browser dialog, and `QMenu::exec()` itself — including the one
   claim that follows from the row menu accepting its event, that the mixer
   strip's TRACK menu no longer answers over a plugin row. (The double-click
   gesture came off this list with QBX-201: `plugin-row-command
@@ -505,11 +536,10 @@ inside our container — and keyboard/focus routing, host-driven resize, and a
 real window on a scaled monitor — remains hand-verification only. The DPI
 ARITHMETIC is no longer in that list: `hostSizeFor()`/`nativeSizeFor()` are pure
 and gated by `plugin_editor_geometry_test`, which is what the half-size Retina
-bug needed and did not have. The drop handler's
-`dragSourceIndex_` is never assigned by any drag START — `startDragFromPlugin()`
-was declared and never defined — so drag-to-reorder cannot fire today even
-though `reorder-plugin` behind it is tested; that is pre-existing and untouched
-by M5.
+bug needed and did not have. (This paragraph used to record that the drop
+handler's `dragSourceIndex_` was never assigned by any drag START, so
+drag-to-reorder could not fire at all. QBX-225 built the drag; see invariant
+11.)
 
 ## The plugin latency badge (proposal 21 L5)
 

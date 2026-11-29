@@ -20,6 +20,7 @@ class QPushButton;
 class QLabel;
 class QDragMoveEvent;
 class QDropEvent;
+class QMimeData;
 
 // FX strip widget for a track. Shows the ordered list of plugins with:
 // - Bypass toggle for each                (set-plugin-bypass action)
@@ -27,7 +28,9 @@ class QDropEvent;
 // - Reload button on a Missing/Unsupported slot   (SPluginSlot::reloadPlugin())
 // - Remove button for each                (remove-plugin action)
 // - Add button to insert new plugins      (insert-plugin action)
-// - Drag-to-reorder                       (reorder-plugin action)
+// - Drag an insert (QBX-225): within the chain to reorder it (reorder-plugin),
+//   onto ANOTHER strip to move it there (move-plugin), Ctrl/Cmd-drag to copy
+//   it with its full state (copy-plugin). See CONTRACT.md invariant 11.
 // - A PER-ROW CONTEXT MENU carrying Edit, Bypass, Reload and Remove
 //   (QBX-201), which is the only route to Remove and Reload in COMPACT mode
 //   and is what stops a right-click aimed at a plugin reaching the MIXER
@@ -171,6 +174,26 @@ public:
     /// -1 when there is no such row.
     int rowMinimumWidth( int slotIndex ) const;
 
+    /// THE DRAG GESTURE SEAM (QBX-225). A REAL left press and a real move past
+    /// the drag distance on row `slotIndex`'s container -- so this strip's own
+    /// event filter is what starts the drag and builds its mime payload -- and
+    /// then the drop a user would make: real QDragEnterEvent / QDragMoveEvent /
+    /// QDropEvent delivered to row `targetRow` of `target` (its container), or
+    /// to `target` itself for `targetRow` < 0 (the empty space under the rows:
+    /// append). `copy` holds Ctrl (Cmd on macOS) through press, move and drop.
+    ///
+    /// The ONE thing replaced is QDrag::exec(), which is a modal loop and a
+    /// hang headless: while this runs, the drag start hands its payload here
+    /// instead of executing it. Everything else -- the threshold, the payload,
+    /// the target's acceptance, the drop's decision and the verb it submits --
+    /// is the production path. Returns false when no drag started, or when the
+    /// target did not accept the enter, the move or the drop.
+    bool driveRowDrag( int slotIndex, SPluginEffectStrip *target, int targetRow,
+                       bool copy );
+
+    /// The mime type an insert drag carries (QBX-225).
+    static const char *insertMimeType();
+
     static bool isGenericEditorOpenFor( SPluginSlot *slot );
     static void closeGenericEditorFor( SPluginSlot *slot );
 
@@ -310,6 +333,14 @@ private:
     /// connection needs a non-const receiver; both call sites that show or
     /// trigger a menu call BOTH, so the wiring is never a second spelling.
     void connectRowMenu_( int slotIndex, QMenu &menu );
+    // --- the drag (QBX-225) --------------------------------------------------
+    // Start a drag of row `row` -- QDrag::exec(), or the seam's capture.
+    void startRowDrag_( int row );
+    QMimeData *makeRowMime_( int row ) const;
+    // A drag event arriving at this strip, at row `row` (-1 = no row: the
+    // strip's own empty space). Accepts or refuses it; for a Drop, decides and
+    // submits the verb. Returns whether the event was accepted.
+    bool handleInsertDrag_( QEvent *ev, int row );
     // "0" for the first track: the comma-separated index path from the root
     // mixer that every plugin action takes (app/model/sobjectpath.h). Empty when
     // the track is not in the current project's mixer.
@@ -323,7 +354,9 @@ private:
     QPushButton  *addEffectBtn_ = nullptr;
     bool          compact_ = false;
     std::vector<PluginWidget> pluginWidgets_;
-    int dragSourceIndex_ = -1;
+    // The press a drag may grow out of (QBX-225): its row and global position.
+    int    pressRow_ = -1;
+    QPoint pressGlobal_;
 
 };
 

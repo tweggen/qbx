@@ -696,3 +696,16 @@ a SEND lane, because a hidden default would have kept it out of both walks
 and nothing in the UI can un-hide a lane. Gated by `laneorder_test` (through
 `slaneorder::arrangerOptions()` and `SMixerPane::walkOptions()`, never a copy of
 them) and `qxa.send_lane_rows`.
+
+## Moving and copying an insert (QBX-225)
+
+`move-plugin` and `copy-plugin` (smovepluginactions.cpp) live here, not in
+objects/track, because their refusals are routing questions: a moved or copied
+KEYED slot must be a legal key on the destination (set-plugin-sidechain's rules,
+asked of `routingGraph()` and `sarrangements::reaches`), and the returns that
+read a MOVED slot follow it (`setAuxSource` to the destination, in the same
+step), subject to add-return-track's rules for the new edge. Each end of either
+verb names its own root, because a move may cross arrangements and the inverse
+swaps the ends. A copy deep-duplicates the slot's model children through
+`sobjectclone::deepCopy` (app/persistence): a save and a load of the one object,
+its own SLink targets shared. Gates: `plugin_drag_*`.

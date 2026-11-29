@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<SActionScript version="1" name="plugin_drag_copy_missing">
+  <!-- QBX-225: A COPY OF A MISSING INSERT CARRIES ITS STORED STATE CHUNK,
+       VERBATIM (pluginui CONTRACT inv. 4, the author's rule of 2026-11-28).
+
+       The fixture is plugin_missing_placeholder's: a project naming a plugin
+       this machine does not have (uid tw.nobody.ships.this.plugin), whose
+       <state> decodes to the ASCII "SMARAGD-M4-STATE-VERBATIM". A Missing
+       slot has no live instance, so the state chunk is the ONLY state there
+       is: this is the case that fails when the copy drops it (a copy at the
+       placeholder's empty state, watched failing). The ORIGINAL is removed
+       before the save, so the chunk in the file can only be the copy's. -->
+  <setup project="new"/>
+  <actions>
+    <load-project path="../plugin_missing_placeholder.qxp"/>
+    <add-track index="-1"/>
+    <plugin-strip-drag trackPath="0" slotIndex="0" destTrack="1" copy="1"/>
+    <assert-plugin-strip trackPath="1" slotCount="1" slotIndex="0"
+                         contains="name=Nonexistent Reverb (missing)|state=Missing|"/>
+    <remove-plugin trackPath="0" slotIndex="0"/>
+    <assert-plugin-strip trackPath="0" slotCount="0"/>
+    <save-project path="../../build/plugin_drag_copy_missing.qxp"/>
+    <assert-file-contains path="../../build/plugin_drag_copy_missing.qxp"
+                          text="uid='tw.nobody.ships.this.plugin'"/>
+    <assert-file-contains path="../../build/plugin_drag_copy_missing.qxp"
+                          text="U01BUkFHRC1NNC1TVEFURS1WRVJCQVRJTQ=="/>
+  </actions>
+  <assertions>
+    <assert-track-count equals="2"/>
+  </assertions>
+</SActionScript>

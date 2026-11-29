@@ -1146,6 +1146,85 @@ static const bool s_reg_pluginrowcommand =
           [] { return new SPluginRowCommandAction; } ),
       true );
 
+// --- plugin-strip-drag (QBX-225) ---------------------------------------------
+
+SApplyResult SPluginStripDragAction::apply( SProject *project )
+{
+    // Each end by its OWN spelling, which is how the strip names a track too
+    // (specOf): system lanes included, `$master` and `$send:<name>`.
+    auto laneOf = [project]( const QString &spec ) -> STrack * {
+        QString root;
+        return dynamic_cast<STrack *>(
+            project ? splacements::laneBySpec( project, spec, root ) : nullptr );
+    };
+    STrack *src = laneOf( trackPath_ );
+    STrack *dst = destTrack_.isEmpty() ? src : laneOf( destTrack_ );
+    if( !src || !dst ) {
+        qWarning() << "plugin-strip-drag: no lane at" << ( src ? destTrack_ : trackPath_ );
+        return { false, nullptr };
+    }
+    // Parented to the real main window, as plugin-row-command's strip is.
+    SMainWindow *host = mainWindowForStrip_();
+    if( !host ) {
+        qWarning() << "plugin-strip-drag: no main window to parent the strips to";
+        return { false, nullptr };
+    }
+    auto from = std::make_unique<SPluginEffectStrip>( src, host );
+    from->setCompact( compact_ != 0 );
+    std::unique_ptr<SPluginEffectStrip> other;
+    SPluginEffectStrip *to = from.get();
+    if( dst != src ) {
+        other = std::make_unique<SPluginEffectStrip>( dst, host );
+        other->setCompact( compact_ != 0 );
+        to = other.get();
+    }
+
+    const bool ok = from->driveRowDrag( slotIndex_, to, destSlot_, copy_ != 0 );
+    // The rows a drop rebuilt were deleteLater()'d; deliver that before the
+    // strips go, so nothing outlives them by accident.
+    QCoreApplication::sendPostedEvents( nullptr, QEvent::DeferredDelete );
+    other.reset();
+    from.reset();
+
+    if( ok != ( expect_ != 0 ) ) {
+        qWarning() << "plugin-strip-drag FAILED: drag of" << trackPath_ << "row" << slotIndex_
+                   << "onto" << ( destTrack_.isEmpty() ? trackPath_ : destTrack_ )
+                   << "row" << destSlot_ << ( copy_ ? "(copy)" : "(move)")
+                   << "was accepted:" << ok << "expected" << ( expect_ != 0 );
+        return { false, nullptr };
+    }
+    return { true, nullptr };   // the verb the drop submitted is its own undo entry
+}
+
+void SPluginStripDragAction::writeXml( QDomElement &elem ) const
+{
+    elem.setAttribute( "trackPath", trackPath_ );
+    elem.setAttribute( "slotIndex", slotIndex_ );
+    if( !destTrack_.isEmpty() ) elem.setAttribute( "destTrack", destTrack_ );
+    elem.setAttribute( "destSlot", destSlot_ );
+    elem.setAttribute( "copy", copy_ );
+    elem.setAttribute( "compact", compact_ );
+    elem.setAttribute( "expect", expect_ );
+}
+
+bool SPluginStripDragAction::readXml( const QDomElement &elem, int /*version*/ )
+{
+    trackPath_ = elem.attribute( "trackPath" );
+    slotIndex_ = elem.attribute( "slotIndex", "0" ).toInt();
+    destTrack_ = elem.attribute( "destTrack" );
+    destSlot_  = elem.attribute( "destSlot", "-1" ).toInt();
+    copy_      = elem.attribute( "copy", "0" ).toInt();
+    compact_   = elem.attribute( "compact", "0" ).toInt();
+    expect_    = elem.attribute( "expect", "1" ).toInt();
+    return !trackPath_.isEmpty();
+}
+
+static const bool s_reg_pluginstripdrag =
+    ( SActionRegistry::instance().registerType(
+          QStringLiteral( "plugin-strip-drag" ),
+          [] { return new SPluginStripDragAction; } ),
+      true );
+
 // --- assert-plugin-edit-toggle (QBX-208) -----------------------------------
 
 SApplyResult SAssertPluginEditToggleAction::apply( SProject *project )

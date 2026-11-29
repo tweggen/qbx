@@ -892,22 +892,34 @@ void SPluginNativeEditor::handleRestart()
 // native window must address the model exactly as the same edit from the strip
 // would. Neither result is stored.
 
+// The track that holds the slot NOW (QBX-225): move-plugin takes a slot to
+// another track with this window open, so the track it was opened on is only
+// the fallback, for a slot that is in no chain at the moment.
+STrack *SPluginNativeEditor::currentTrack() const
+{
+    if( slot_ )
+        if( STrack *t = slot_->ownerTrack() ) return t;
+    return track_.data();
+}
+
 QString SPluginNativeEditor::currentTrackPath() const
 {
-    if( !track_ ) return QString();
+    STrack *track = currentTrack();
+    if( !track ) return QString();
     SProject *project = SApplication::app().getCurrentProject();
     if( !project ) return QString();
     // Qualified by the root that holds the track, exactly as the strip
     // addresses it (QBX-231): the master-only pathOf() this was answered ""
     // for a track in an arrangement, and every edit from the window was lost.
     // Empty means the track has left the project.
-    return splacements::specOf( project, track_ );
+    return splacements::specOf( project, track );
 }
 
 int SPluginNativeEditor::currentSlotIndex() const
 {
-    if( !track_ || !slot_ ) return -1;
-    SPluginChain *chain = track_->getPluginChain();
+    STrack *track = currentTrack();
+    if( !track || !slot_ ) return -1;
+    SPluginChain *chain = track->getPluginChain();
     if( !chain ) return -1;
     for( int i = 0; i < chain->getSlotCount(); ++i )
         if( chain->getSlotAt( i ) == slot_.data() ) return i;

@@ -1,0 +1,114 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<SActionScript version="1" name="plugin_drag_instrument">
+
+  <!-- QBX-225: AN INSTRUMENT MAY BE DRAGGED ONTO A TRACK WITH NO INSTRUMENT
+       (author, 2026-11-29). A MOVE takes the instrument's own model object
+       with it; a COPY DEEP-DUPLICATES it, so editing the copy leaves the
+       original alone. Gestures through `plugin-strip-drag` on real strips.
+
+       The instrument is NassauDigital, whose program is an SSamplerProgram:
+       a MODEL CHILD of its slot (proposal 56 B4), in neither the descriptor
+       nor the state blob. The fixture is sampler_remove_plugin_undo's: one
+       zone over every key with a FILE layer (test_stereo.wav), a second zone
+       above it whose root key is edited, a note at tick 40 = frame 1000.
+       Ids: zone 1, its layer 2; zone 3, its layer 4.
+
+         0  Synth  NassauDigital in slot 0, a MIDI clip with the note
+         1  Empty  no inserts, the same note
+
+       1  COPY. Track 1 gets a program EQUAL to the original's, installed on
+          its own instances, and it SOUNDS the note. Then the copy is edited
+          (zone 1's root key): the copy differs from the original's capture,
+          the ORIGINAL STILL EQUALS IT. A copy that shared the original's
+          program object fails here (watched failing). Undo of the edit and
+          of the copy; the original is untouched throughout.
+       2  MOVE. The program goes with the slot: track 1 has it, equal and
+          installed, track 0 has none; track 1 sounds the note and track 0 is
+          silent. One undo brings it back, and track 0 sounds again. -->
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+    <set-track-name trackPath="0" name="Synth"/>
+    <insert-plugin trackPath="0" slotIndex="0"
+                   format="tw" uid="tw.native.nassaudigital"
+                   name="NassauDigital" vendor="Nassau"
+                   path="" nIn="0" nOut="2"/>
+    <insert-midi-clip trackPath="0" timePos="0" duration="3840" name="Hit"/>
+    <add-note clip="0,0" tick="40" dur="960" key="60" velocity="127" channel="0"/>
+    <add-zone trackPath="0" slotIndex="0" keyLo="0" keyHi="99" rootKey="60" mode="oneshot">
+      <layer src="file:../test_stereo.wav"/>
+    </add-zone>
+    <add-zone trackPath="0" slotIndex="0" keyLo="100" keyHi="127" rootKey="110">
+      <layer src="test:high"/>
+    </add-zone>
+    <set-zone trackPath="0" slotIndex="0" zone="3" rootKey="112"/>
+    <wait-sampler-generations trackPath="0" slotIndex="0" timeoutMs="15000"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" zoneIds="1;3" nextId="5"
+                            installed="1" capture="original"/>
+
+    <!-- Track 1 plays the same note at 4 s, so one render hears each alone. -->
+    <add-track index="-1"/>
+    <set-track-name trackPath="1" name="Empty"/>
+    <insert-midi-clip trackPath="1" timePos="192000" duration="3840" name="Hit"/>
+    <add-note clip="1,0" tick="40" dur="960" key="60" velocity="127" channel="0"/>
+
+    <render filename="pdi_start.wav" format="wav" quality="10" durationSec="5.5"/>
+    <assert-audio-energy filename="pdi_start.wav" startFrame="1000" frameCount="1024"
+                         channel="0" minRms="0.45" maxRms="0.55"/>
+    <assert-audio-energy filename="pdi_start.wav" startFrame="193000" frameCount="1024"
+                         channel="0" minRms="0.0" maxRms="0.00001"/>
+
+    <!-- ====================== 1: COPY ================================== -->
+    <plugin-strip-drag trackPath="0" slotIndex="0" destTrack="1" copy="1"/>
+    <assert-plugin-strip trackPath="1" slotCount="1" slotIndex="0" contains="kind=instrument"/>
+    <wait-sampler-generations trackPath="1" slotIndex="0" timeoutMs="15000"/>
+    <assert-sampler-program trackPath="1" slotIndex="0" exists="1"
+                            equalsCaptured="original" installed="1"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" exists="1"
+                            equalsCaptured="original" installed="1"/>
+    <render filename="pdi_copied.wav" format="wav" quality="10" durationSec="5.5"/>
+    <assert-audio-energy filename="pdi_copied.wav" startFrame="1000" frameCount="1024"
+                         channel="0" minRms="0.45" maxRms="0.55"/>
+    <assert-audio-energy filename="pdi_copied.wav" startFrame="193000" frameCount="1024"
+                         channel="0" minRms="0.45" maxRms="0.55"/>
+
+    <!-- INDEPENDENT: edit the copy, the original keeps its program. -->
+    <set-zone trackPath="1" slotIndex="0" zone="1" rootKey="48"/>
+    <assert-sampler-program trackPath="1" slotIndex="0" differsFromCaptured="original"
+                            installed="1"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="original"
+                            installed="1"/>
+    <undo count="1"/>
+    <assert-sampler-program trackPath="1" slotIndex="0" equalsCaptured="original"/>
+    <undo count="1"/>
+    <assert-plugin-strip trackPath="1" slotCount="0"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" exists="1"
+                            equalsCaptured="original" installed="1"/>
+
+    <!-- ====================== 2: MOVE ================================== -->
+    <plugin-strip-drag trackPath="0" slotIndex="0" destTrack="1"/>
+    <drain-pending-deletes/>
+    <assert-plugin-strip trackPath="0" slotCount="0"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" exists="0"/>
+    <assert-sampler-program trackPath="1" slotIndex="0" exists="1"
+                            equalsCaptured="original" installed="1"/>
+    <render filename="pdi_moved.wav" format="wav" quality="10" durationSec="5.5"/>
+    <assert-audio-energy filename="pdi_moved.wav" startFrame="1000" frameCount="1024"
+                         channel="0" minRms="0.0" maxRms="0.00001"/>
+    <assert-audio-energy filename="pdi_moved.wav" startFrame="193000" frameCount="1024"
+                         channel="0" minRms="0.45" maxRms="0.55"/>
+    <undo count="1"/>
+    <assert-plugin-strip trackPath="1" slotCount="0"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" exists="1"
+                            equalsCaptured="original" installed="1"/>
+    <render filename="pdi_back.wav" format="wav" quality="10" durationSec="5.5"/>
+    <assert-file-identical actual="pdi_back.wav" expected="pdi_start.wav"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="2"/>
+  </assertions>
+
+</SActionScript>
