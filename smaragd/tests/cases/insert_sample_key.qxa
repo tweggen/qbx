@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-324, and the gate QBX-218's Ctrl+Return snap did not have.
+
+  "Insert sample" is bound to Ctrl+Return and Ctrl+Enter: the persistent
+  actInsertSample_, a WindowShortcut, whose slot ctInsertSample() starts with
+  getLastClickTrack() and dereferences it (acceptsClips()). Nothing in a key
+  press says WHERE: the track and the offset are whatever the LAST PRESS on the
+  lane area left in SMVActualView (updateLastClickVars). Before any press those
+  members were UNINITIALISED - the constructor set none of them - and the slot
+  read garbage: measured 0xbebebebebebebebe under glibc.malloc.perturb=65, a
+  crash on the dereference. They now have default member initialisers
+  (nullptr / -1 / 0), which every reader treats as "no press yet".
+
+  THE SEAM. `press-arranger-key` sends the key through the SHORTCUT MAP, as a
+  keystroke goes and as the select-all seam does: a ShortcutOverride is offered
+  to the lane area first, and only when nothing claims it does the enabled
+  window QAction bound to that key fire, instead of the press. takenBy="Insert
+  sample" refuses the step unless that action is what took the key, so "the
+  slot ran and did nothing" can never be "the key never reached the slot".
+
+  THIS CASE ALSO RUNS UNDER THE POISONED HEAP (qxa.poisoned_heap.insert_sample_key,
+  smaragd/CMakeLists.txt). Block 1 is why: on a fresh glibc heap the members
+  read zero by luck and the unfixed build passes it; with the heap filled with
+  0xbe the unfixed build dies in block 1. With an initialiser dropped the
+  poisoned variant fails and the plain one may still pass - the plain run
+  proves nothing about block 1 on its own.
+
+  THE WITNESS FOR "DID NOTHING" is the queued chooser answer. ctInsertSample()
+  takes it (one shot) only AFTER the lane checks, so a slot that refused keeps
+  it, and the NEXT successful insert uses it with no second queue-sample-file.
+  Block 2 places its clip from the answer queued before block 1's refusal.
+
+  NOT GATED: the slot's own acceptsClips() check. A key reaches it only with a
+  system lane as the last-pressed track, and no press can make one so: the
+  master has no row in the arranger (click-lane "$master" is refused, measured),
+  and the arranger-menu seam that aims it there writes state a hand cannot.
+-->
+<SActionScript version="1" name="insert_sample_key">
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+
+    <!-- ========= 1. NO PRESS YET: THE KEY DOES NOTHING =============== -->
+    <!-- No lane of this arranger has been pressed. The slot runs (takenBy
+         says the Insert sample action took the key) and returns at the
+         null last-click track: no clip, no crash, and the queued answer is
+         left for block 2. -->
+    <queue-sample-file path="../test_sawtooth.wav"/>
+    <press-arranger-key key="ctrl+return" takenBy="Insert sample"/>
+    <assert-clip-window clip="0,0" expectReject="true"/>
+
+    <!-- ========= 2. AFTER A PRESS IT INSERTS, SNAPPED (QBX-218) ====== -->
+    <!-- The press asked at 250000 leaves getLastClickOffset() at the time of
+         the PIXEL it landed on (measured 249600 in QBX-218: off the grid),
+         and insertSampleFile_() snaps it with alignTime() to the default Beat
+         grid (24000 frames at 120 BPM, 48 kHz): 240000. Without the
+         alignTime() call the clip lands on the raw pixel time. No second
+         queue-sample-file: the answer block 1 left queued is the one used,
+         which is what says block 1's slot refused before taking it.
+         test_sawtooth.wav is 192000 frames. -->
+    <click-lane trackPath="0" time="250000"/>
+    <press-arranger-key key="ctrl+return" takenBy="Insert sample"/>
+    <assert-clip-window clip="0,0" startTime="240000" duration="192000"/>
+
+    <!-- ========= 3. CTRL+ENTER IS THE SAME ACTION ==================== -->
+    <!-- The keypad binding, off the grid again: 610000 is 25.4 beats, so it
+         snaps to 600000. -->
+    <queue-sample-file path="../test_sawtooth.wav"/>
+    <click-lane trackPath="0" time="610000"/>
+    <press-arranger-key key="ctrl+enter" takenBy="Insert sample"/>
+    <assert-clip-window clip="0,1" startTime="600000" duration="192000"/>
+
+    <!-- ========= 4. THE KEYBOARD INSERT IS ONE UNDO STEP ============= -->
+    <undo count="1"/>
+    <assert-clip-window clip="0,1" expectReject="true"/>
+    <assert-clip-window clip="0,0" startTime="240000" duration="192000"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="1"/>
+  </assertions>
+
+</SActionScript>

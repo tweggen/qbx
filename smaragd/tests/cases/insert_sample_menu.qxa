@@ -52,6 +52,10 @@
   the track but leaves the offset where the last lane press put it. This case
   drives the menu only: no seam delivers Ctrl+Return, so the keyboard half
   rests on the shared function, not on a gate.
+
+  Correction, QBX-324: the members are initialised now, and the keyboard half
+  is gated in insert_sample_key.qxa through `press-arranger-key`, which
+  delivers Ctrl+Return through the shortcut map.
 -->
 <SActionScript version="1" name="insert_sample_menu">
 
