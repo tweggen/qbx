@@ -18,7 +18,7 @@ Invariants:
 > `.qxa` case headers and code comments all cite these by bare number, so a
 > renumber silently redirects every one of them. **Document order is therefore
 > not number order, and that is deliberate — allocate the next free number
-> (currently 67), append, and do not tidy.**
+> (currently 69), append, and do not tidy.**
 >
 > Numbers 23-37 were each issued TWICE between 2026-08-20 and 2026-09-06: the
 > `### inv. N` heading block restarted at 24 while the plain list already ran to
@@ -2207,3 +2207,65 @@ stored range is saved to them as well; a range the view made up or the user
 cleared is not stored, and a tempo change does not store it. Not converted
 mid-drag: a tempo change cannot arrive during one from the UI.
 
+### inv. 68 — A RUBBER BAND ON EMPTY LANE SPACE SELECTS THE CLIPS IT INTERSECTS, AS ONE ROOTED `set-selection` (QBX-229)
+
+**The gesture.** A LEFT press on EMPTY space below the ruler — a composite
+lane with no clip under the pointer, a take lane with nothing of its own there,
+or the space below the last lane — ARMS a band (`SMVActualView::armBand`). It
+becomes a band only once the pointer has travelled more than the release's own
+click threshold (`SMV_CLICK_THRESHOLD_PX`, 4 px Manhattan), so a press that does
+not travel is still a CLICK and positions the cursor exactly as before; the two
+can never both claim one press. A press on a clip, in the ruler (the range
+drag) or claimed by an automation lane (its own Shift-marquee) arms nothing.
+The press's other effects are untouched: on a lane it still applies the track
+click semantics (`applyTrackSelectionClick`) at once, because it cannot know
+yet which gesture it is, and the band edits the CLIP list, a separate one. A
+double-click below the last lane still adds a track: its leading press arms a
+band that never travels.
+
+**The modifiers (author's decision, 2026-11-28).** A plain band REPLACES the
+selection with what it banded — nothing banded is an empty selection, so a band
+over nothing CLEARS it. A Shift-band TOGGLES each banded clip against the
+selection, the Shift-click rule. Ctrl/Cmd is NOT a selection modifier on the
+arranger (it stays duplicate-drag on a clip), so a Ctrl-band is a plain band;
+only the Shift bit of the PRESS's modifiers is read.
+
+**What is banded — INTERSECTING, not contained**, the piano roll's marquee rule
+(`noteRect().intersects()`), and across every row the band's vertical span
+touches: a clip is banded when its extent [start, end) intersects the band's
+frames [a, b] (`start <= b && end > a`; a clip without a duration extends
+forever, as `STrack::getTopMostSLinkAt` treats it) on a row that offers it.
+A row offers what a CLICK on it could select, and nothing else
+(`SMVActualView::linksInBand`):
+- a composite lane, the track's OWN clips — child tracks are lanes and are
+  skipped, so a folder's lane bands the folder's own clips and a COLLAPSED
+  folder's children, having no rows, are not banded;
+- a take lane, the take STACKS that have that take, as their own link (a click
+  on a take lane selects the stack, inv. 23);
+- an automation lane, or a row naming no link (the master lane), nothing.
+A clip on several touched rows is banded once.
+
+**The band never snaps.** Both corners are the UNSNAPPED frame under the pixel
+(clamped at 0). The anchor is held in frames and lane-space y, not pixels, so a
+drag past the canvas edge that pans the view keeps the far corner where it was.
+
+**The commit is ONE undoable `set-selection`, rooted at the view's own
+arrangement (`stimeline::submitFor`), for both flavours** — the Shift toggle is
+computed here and submitted as the resulting set. It is not a
+`toggle-selection`, deliberately: `SToggleSelectionAction::apply` validates and
+toggles against the MASTER whatever its root, so a Shift-band in an arrangement
+tab would have toggled the master's clips at the same indices. A band that
+would leave the selection as it is submits NOTHING and costs no undo step.
+
+Gate: `arranger_rubber_band.qxa`, through `band-select` —
+`SStdMixerView::bandSelect`, which sends the real press / move / release with
+the modifiers held and refuses when the press armed no band. Sections: a plain
+multi-lane replace; a Shift-band that adds and removes in one, and one that
+only removes; one undo per band; an empty band clearing (one step) and an
+empty Shift-band pushing none; a click that stays a click; a press on a clip
+arming nothing; a corner the beat snap would have moved off a clip; a band
+lying wholly on a take lane selecting the stack; and a band and a Shift-band in
+an arrangement tab, with the master's selection unchanged. NOT gated: the
+drawn rectangle (paint only), the edge pan under a held band (the seam grows
+the canvas so the move never reaches the edge), and a band whose vertical span
+crosses a collapsed folder (the rule above, stated rather than witnessed).

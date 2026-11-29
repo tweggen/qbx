@@ -131,6 +131,66 @@ static const bool s_reg_doubleclicklane =
           [] { return new SDoubleClickLaneAction; } ),
       true );
 
+// --- band-select (QBX-229) ---------------------------------------------------
+
+SApplyResult SBandSelectAction::apply( SProject * /*project*/ )
+{
+    SMainWindow *win = mainWindow_();
+    if( !win ) {
+        qWarning() << "band-select: no main window";
+        return { false, nullptr };
+    }
+    Qt::KeyboardModifiers mods = Qt::NoModifier;
+    if( !parseModifiers_( modifiers_, mods, "band-select" ) ) {
+        return { false, nullptr };
+    }
+    if( !win->bandSelect( fromTrack_, fromTakeRow_, fromTime_,
+                          toTrack_, toTakeRow_, toTime_, mods ) ) {
+        qWarning() << "band-select: no band from" << fromTrack_ << fromTime_
+                   << "to" << toTrack_ << toTime_
+                   << "(no such lane, or the press landed on something that"
+                      " is not empty space)";
+        return { false, nullptr };
+    }
+    // The band submitted its own set-selection, which carries the inverse.
+    return { true, nullptr };
+}
+
+void SBandSelectAction::writeXml( QDomElement &elem ) const
+{
+    elem.setAttribute( "fromTrack", fromTrack_ );
+    if( fromTakeRow_ >= 0 ) elem.setAttribute( "fromTakeRow", fromTakeRow_ );
+    elem.setAttribute( "fromTime", QString::number( (qint64) fromTime_ ) );
+    elem.setAttribute( "toTrack", toTrack_ );
+    if( toTakeRow_ >= 0 ) elem.setAttribute( "toTakeRow", toTakeRow_ );
+    elem.setAttribute( "toTime", QString::number( (qint64) toTime_ ) );
+    if( !modifiers_.isEmpty() ) elem.setAttribute( "modifiers", modifiers_ );
+}
+
+bool SBandSelectAction::readXml( const QDomElement &elem, int /*version*/ )
+{
+    fromTrack_ = elem.attribute( "fromTrack", "0" );
+    toTrack_   = elem.attribute( "toTrack", "0" );
+    bool ok1 = false, ok2 = false, ok3 = false, ok4 = false;
+    fromTakeRow_ = elem.attribute( "fromTakeRow", "-1" ).toInt( &ok1 );
+    toTakeRow_   = elem.attribute( "toTakeRow", "-1" ).toInt( &ok2 );
+    fromTime_ = (offset_t) elem.attribute( "fromTime", "0" ).toLongLong( &ok3 );
+    toTime_   = (offset_t) elem.attribute( "toTime", "0" ).toLongLong( &ok4 );
+    if( !ok1 || !ok2 || !ok3 || !ok4 || fromTime_ < 0 || toTime_ < 0 ) {
+        qWarning() << "band-select: invalid take row or time";
+        return false;
+    }
+    modifiers_ = elem.attribute( "modifiers", "" );
+    Qt::KeyboardModifiers ignored;
+    return parseModifiers_( modifiers_, ignored, "band-select" );
+}
+
+static const bool s_reg_bandselect =
+    ( SActionRegistry::instance().registerType(
+          QStringLiteral( "band-select" ),
+          [] { return new SBandSelectAction; } ),
+      true );
+
 // --- split-selection -----------------------------------------------------
 
 SApplyResult SSplitSelectionAction::apply( SProject * /*project*/ )

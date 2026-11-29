@@ -4308,6 +4308,20 @@ bool SMainWindow::clickLane( const QString &trackPath, offset_t time,
     return v->clickLane( track, time, mods );
 }
 
+bool SMainWindow::bandSelect( const QString &fromTrack, int fromTakeRow,
+                              offset_t fromTime, const QString &toTrack,
+                              int toTakeRow, offset_t toTime,
+                              Qt::KeyboardModifiers mods )
+{
+    SStdMixerView *v = ensureArranger_();
+    if( !v ) return false;
+    STrack *from = trackAtPath_( fromTrack );
+    STrack *to = trackAtPath_( toTrack );
+    if( !from || !to ) return false;
+    return v->bandSelect( from, fromTakeRow, fromTime, to, toTakeRow, toTime,
+                          mods );
+}
+
 bool SMainWindow::doubleClickLane( const QString &trackPath, offset_t time,
                                    Qt::KeyboardModifiers mods )
 {
