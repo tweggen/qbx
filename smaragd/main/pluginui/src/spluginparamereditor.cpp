@@ -7,6 +7,9 @@
 #include "app/model/sautomationlane.h"
 #include "app/model/sdefaultreset.h"
 #include "app/model/sobjectpath.h"
+#include "app/model/splacements.h"
+#include "app/model/sproject.h"
+#include "app/objects/track/strack.h"
 #include "tw/plugins/twplugin.h"
 #include "tw/plugins/twpluginslotproc.h"
 
@@ -207,12 +210,12 @@ void SPluginParamEditor::onParamSliderChanged( int sliderIndex )
     // A qualified owner path names its own root; the recorder's Target
     // carries it (proposal 09 §3) so the pass commits in that arrangement.
     {
-        const strackpath::QualifiedPath q_ = strackpath::parseQualified( trackPath_ );
+        const strackpath::QualifiedPath q_ = strackpath::parseQualified( currentTrackPath() );
         t.ownerPath = q_.idx;
         t.pathRoot  = q_.root;
     }
     t.target = QStringLiteral( "param:%1" ).arg( info.id );
-    t.slotIndex = slotIndex_;
+    t.slotIndex = currentSlotIndex();
     if( SApplication::app().isPlaying()
         && SApplication::app().automationRecorder().writeTick(
                t, value, SApplication::app().getGlobalLocatorPos() ) )
@@ -222,9 +225,32 @@ void SPluginParamEditor::onParamSliderChanged( int sliderIndex )
     // instance, stales the slot's cached pages (without which the edit is
     // inaudible) and lands one coalesced entry on the undo stack per drag.
     SSetPluginParamAction *act =
-        new SSetPluginParamAction( trackPath_, slotIndex_, info.id, value );
+        new SSetPluginParamAction( currentTrackPath(), currentSlotIndex(), info.id, value );
     act->setGesture( paramGesture_ );
     SApplication::app().submitAction( act );
+}
+
+// THE ADDRESS IS DERIVED, never remembered (QBX-225): move-plugin takes a slot
+// to ANOTHER track with its window still open, and the path this editor was
+// built with would then aim the next edit at whatever plugin took the old
+// place. The slot knows its chain and the chain its track; the stored pair is
+// only the fallback for a slot that is in no chain right now.
+QString SPluginParamEditor::currentTrackPath() const
+{
+    if( slot_ ) {
+        if( STrack *t = slot_->ownerTrack() ) {
+            const QString spec = splacements::specOf(
+                SApplication::app().getCurrentProject(), t );
+            if( !spec.isEmpty() ) return spec;
+        }
+    }
+    return trackPath_;
+}
+
+int SPluginParamEditor::currentSlotIndex() const
+{
+    const int i = slot_ ? slot_->indexInChain() : -1;
+    return i >= 0 ? i : slotIndex_;
 }
 
 void SPluginParamEditor::onParamsChanged()
@@ -321,11 +347,11 @@ void SPluginParamEditor::onMeterTick( offset_t pos, qint64 /*nowMs*/,
     // A qualified owner path names its own root; the recorder's Target
     // carries it (proposal 09 §3) so the pass commits in that arrangement.
     {
-        const strackpath::QualifiedPath q_ = strackpath::parseQualified( trackPath_ );
+        const strackpath::QualifiedPath q_ = strackpath::parseQualified( currentTrackPath() );
         t.ownerPath = q_.idx;
         t.pathRoot  = q_.root;
     }
-    t.slotIndex = slotIndex_;
+    t.slotIndex = currentSlotIndex();
 
     bool any = false;
     for( ParamWidget &pw : params_ ) {

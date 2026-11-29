@@ -1,0 +1,137 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<SActionScript version="1" name="plugin_drag_move">
+
+  <!-- QBX-225: DRAGGING AN INSERT REORDERS IT WITHIN ITS CHAIN, AND MOVES IT
+       ONTO ANOTHER CHAIN, AS ONE UNDO STEP EACH.
+
+       Every gesture below goes through `plugin-strip-drag`: a real press and
+       a real move past the drag distance on the grabbed row of a real
+       SPluginEffectStrip (its own event filter starts the drag and builds the
+       payload), then real drag-enter / drag-move / drop events on the target
+       row of the target strip. Only QDrag::exec() is replaced, because it is a
+       modal loop.
+
+       The tree, with test_autosaw.wav (RMS A in [0.2240, 0.2379] at unity)
+       on both tracks, at different TIMES so one render measures each alone:
+         0  A   clip at 0 s;  "Gain A" (tw.test.clap.gain, gain 1) in slot 0,
+                              "Gain B" (the same plugin, gain 2) in slot 1
+         1  B   clip at 4 s;  no inserts
+       So A plays at 2A over [0.5 s, 1 s) and B at A over [4.5 s, 5 s).
+
+       1  REORDER: Gain B dragged onto row 0 of its own strip. The strip shows
+          the new order, the arranger's shown lane of Gain B's parameter
+          follows it from @1 to @0 (STrack's renumbering), and one undo puts
+          both back.
+       2  MOVE ACROSS CHAINS: Gain B, now with a `param:0` READ lane at 1.5,
+          dragged onto B's empty strip. ONE undo entry. What the slot owns
+          travels: B plays at 1.5 A (the LANE, not the static 2), the lane is
+          on B slot 0, the shown lane row went with it; A is back at unity.
+       3  THE OPEN EDITOR FOLLOWS: a generic editor opened on Gain B while it
+          sat at A slot 1 is driven after the move. Its edit reaches B slot 0
+          — and NOT A slot 0, which is what the address it was opened with
+          now names (watched failing with the derivation removed).
+       4  UNDO of each, back to the start. -->
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+    <set-track-name trackPath="0" name="A"/>
+    <add-sample trackPath="0" filePath="../test_autosaw.wav" timePos="0"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="clap" uid="tw.test.clap.gain"
+                   name="Gain A" vendor="Smaragd" path="twtestclap.clap" nIn="2" nOut="2"/>
+    <insert-plugin trackPath="0" slotIndex="1" format="clap" uid="tw.test.clap.gain"
+                   name="Gain B" vendor="Smaragd" path="twtestclap.clap" nIn="2" nOut="2"/>
+    <set-plugin-param trackPath="0" slotIndex="1" paramId="0" value="2.0"/>
+
+    <add-track index="-1"/>
+    <set-track-name trackPath="1" name="B"/>
+    <add-sample trackPath="1" filePath="../test_autosaw.wav" timePos="192000"/>
+
+    <render filename="pdm_start.wav" format="wav" quality="10" durationSec="5.5"/>
+    <assert-audio-energy filename="pdm_start.wav" channel="0" startFrame="24000"
+                         frameCount="24000" minRms="0.4480" maxRms="0.4758"/>
+    <assert-audio-energy filename="pdm_start.wav" channel="0" startFrame="216000"
+                         frameCount="24000" minRms="0.2240" maxRms="0.2379"/>
+
+    <!-- ====================== 1: REORDER ================================ -->
+    <set-lane-view automationTrack="0" automationTarget="param:0" automationSlot="1"
+                   showAutomation="1"/>
+    <assert-lane-view trackPath="0" automation="param:0@1"/>
+
+    <plugin-strip-drag trackPath="0" slotIndex="1" destSlot="0"/>
+    <assert-plugin-strip trackPath="0" slotCount="2" slotIndex="0" contains="name=Gain B|"/>
+    <assert-plugin-strip trackPath="0" slotIndex="1" contains="name=Gain A|"/>
+    <assert-lane-view trackPath="0" automation="param:0@0"/>
+
+    <undo count="1"/>
+    <assert-plugin-strip trackPath="0" slotCount="2" slotIndex="0" contains="name=Gain A|"/>
+    <assert-plugin-strip trackPath="0" slotIndex="1" contains="name=Gain B|"/>
+    <assert-lane-view trackPath="0" automation="param:0@1"/>
+
+    <!-- ====================== 2: MOVE ACROSS CHAINS ===================== -->
+    <add-automation-lane owner="0" slotIndex="1" target="param:0" mode="read" name="Gain"/>
+    <add-automation-point owner="0" slotIndex="1" target="param:0"
+                          time="0" value="1.5" curve="step"/>
+    <!-- The generic editor of Gain B, opened while it is A slot 1 (section 3). -->
+    <plugin-generic-editor trackPath="0" slotIndex="1" action="open-via-strip"/>
+
+    <plugin-strip-drag trackPath="0" slotIndex="1" destTrack="1" destSlot="-1"/>
+    <assert-plugin-strip trackPath="0" slotCount="1" slotIndex="0" contains="name=Gain A|"/>
+    <assert-plugin-strip trackPath="1" slotCount="1" slotIndex="0" contains="name=Gain B|"/>
+    <!-- The lane is the SLOT's, so it is on B now and nowhere on A. -->
+    <assert-automation-value owner="1" slotIndex="0" target="param:0" time="1000"
+                             value="1.5" mode="read" pointCount="1"/>
+    <assert-automation-value owner="0" slotIndex="1" target="param:0" time="1000"
+                             value="1.5" expectReject="true"/>
+    <assert-lane-view trackPath="0" automation=""/>
+    <assert-lane-view trackPath="1" automation="param:0@0"/>
+    <!-- And the editor window survived the move. -->
+    <plugin-generic-editor trackPath="1" slotIndex="0" action="assert" expectOpen="1"/>
+
+    <render filename="pdm_moved.wav" format="wav" quality="10" durationSec="5.5"/>
+    <assert-audio-energy filename="pdm_moved.wav" channel="0" startFrame="24000"
+                         frameCount="24000" minRms="0.2240" maxRms="0.2379"/>
+    <!-- 1.5 A: the lane. A remove + insert loses the lane and plays 2 A. -->
+    <assert-audio-energy filename="pdm_moved.wav" channel="0" startFrame="216000"
+                         frameCount="24000" minRms="0.3360" maxRms="0.3569"/>
+
+    <!-- ====================== 3: THE OPEN EDITOR FOLLOWS ================ -->
+    <remove-automation-lane owner="1" slotIndex="0" target="param:0"/>
+    <plugin-editor-set-param trackPath="1" slotIndex="0" paramId="0" value="0.5"/>
+    <render filename="pdm_edited.wav" format="wav" quality="10" durationSec="5.5"/>
+    <!-- A untouched: an editor still aimed at "A, slot 0" moves Gain A here. -->
+    <assert-audio-energy filename="pdm_edited.wav" channel="0" startFrame="24000"
+                         frameCount="24000" minRms="0.2240" maxRms="0.2379"/>
+    <assert-audio-energy filename="pdm_edited.wav" channel="0" startFrame="216000"
+                         frameCount="24000" minRms="0.1120" maxRms="0.1190"/>
+
+    <!-- ====================== 4: UNDO =================================== -->
+    <!-- The edit, the lane removal, then the move: ONE entry. -->
+    <undo count="2"/>
+    <assert-plugin-strip trackPath="1" slotCount="1" slotIndex="0" contains="name=Gain B|"/>
+    <undo count="1"/>
+    <assert-plugin-strip trackPath="0" slotCount="2" slotIndex="1" contains="name=Gain B|"/>
+    <assert-plugin-strip trackPath="1" slotCount="0"/>
+    <assert-automation-value owner="0" slotIndex="1" target="param:0" time="1000"
+                             value="1.5" mode="read" pointCount="1"/>
+    <assert-lane-view trackPath="0" automation="param:0@1"/>
+    <assert-lane-view trackPath="1" automation=""/>
+    <render filename="pdm_undone.wav" format="wav" quality="10" durationSec="5.5"/>
+    <assert-audio-energy filename="pdm_undone.wav" channel="0" startFrame="24000"
+                         frameCount="24000" minRms="0.3360" maxRms="0.3569"/>
+    <assert-audio-energy filename="pdm_undone.wav" channel="0" startFrame="216000"
+                         frameCount="24000" minRms="0.2240" maxRms="0.2379"/>
+
+    <!-- REDO re-runs the forward move. -->
+    <redo count="1"/>
+    <assert-plugin-strip trackPath="1" slotCount="1" slotIndex="0" contains="name=Gain B|"/>
+    <assert-automation-value owner="1" slotIndex="0" target="param:0" time="1000"
+                             value="1.5" mode="read" pointCount="1"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="2"/>
+  </assertions>
+
+</SActionScript>

@@ -7,6 +7,7 @@
 #include <QHash>
 #include <QPointer>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include "app/model/sobject.h"
@@ -962,6 +963,9 @@ signals:
 protected:
     
 private:
+    // Renumber shownAutomation_'s `param:` entries after the chain changed
+    // shape (QBX-225): `map` gives an entry's new slot index, or -1 to drop it.
+    void remapShownLaneSlots_( const std::function<int( int )> &map );
     void checkDurationChanged();
     /**
      * Point slot 0's processor at THIS track's feed when slot 0 is an

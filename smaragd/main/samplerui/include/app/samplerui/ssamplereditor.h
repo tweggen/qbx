@@ -92,7 +92,9 @@ public:
 
     // --- what the window is looking at -------------------------------------
     SPluginSlot     *slot() const { return slot_.data(); }
-    STrack          *track() const { return track_.data(); }
+    STrack          *track() const { return currentTrack(); }
+    // The track that holds the slot now (QBX-225); see the .cpp.
+    STrack          *currentTrack() const;
     // The instance's program object, or null when it has none yet.
     SSamplerProgram *program() const;
     // The view shown: the program's, else the per-user default for a new

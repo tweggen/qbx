@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-225: THE ROUTING A DRAGGED INSERT CARRIES (the author's answers of
+  2026-11-29). Every gesture is `plugin-strip-drag` on real strips.
+
+  The tree:
+    0    Kick        tw.test.clap.split in slot 0; its aux bus 1 feeds ...
+    1    Kick Aux 1  ... the return track R
+    2    Bass        tw.test.clap.duck in slot 0, KEYED from Kick (pre)
+    3    Other       no inserts
+
+  A  A MOVED insert that feeds a return: THE RETURN FOLLOWS. Kick's split
+     dragged onto Other; R now reads Other slot 0, routed on the LIVE plugs;
+     one undo brings both back.
+  B  A MOVED keyed insert keeps its KEY (same source, same tap), wired.
+  C  A COPIED keyed insert carries the key too; the original keeps its own.
+  D  A COPIED insert that feeds a return does NOT take the return: the copy
+     is a new slot with no id, and R keeps reading the original.
+-->
+<SActionScript version="1" name="plugin_drag_routing">
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+    <set-track-name trackPath="0" name="Kick"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="clap" uid="tw.test.clap.split"
+                   name="Smaragd Test Split" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <add-return-track trackPath="0" slot="0" bus="1"/>
+    <assert-return-track trackPath="1" source="0" slot="0" bus="1" routed="1"/>
+
+    <add-track index="-1"/>
+    <set-track-name trackPath="2" name="Bass"/>
+    <insert-plugin trackPath="2" slotIndex="0" format="clap" uid="tw.test.clap.duck"
+                   name="Smaragd Test Duck" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <set-plugin-sidechain trackPath="2" slot="0" source="0" tap="post"/>
+    <assert-plugin-sidechain trackPath="2" slot="0" keyed="1" source="0" tap="post" wired="1"/>
+
+    <add-track index="-1"/>
+    <set-track-name trackPath="3" name="Other"/>
+
+    <!-- ===================== A: THE RETURN FOLLOWS ====================== -->
+    <plugin-strip-drag trackPath="0" slotIndex="0" destTrack="3" destSlot="-1"/>
+    <assert-plugin-strip trackPath="0" slotCount="0"/>
+    <assert-plugin-strip trackPath="3" slotCount="1" slotIndex="0"
+                         contains="name=Smaragd Test Split|"/>
+    <assert-return-track trackPath="1" isReturn="1" source="3" slot="0" bus="1" routed="1"/>
+    <undo count="1"/>
+    <assert-plugin-strip trackPath="3" slotCount="0"/>
+    <assert-return-track trackPath="1" isReturn="1" source="0" slot="0" bus="1" routed="1"/>
+    <redo count="1"/>
+    <assert-return-track trackPath="1" isReturn="1" source="3" slot="0" bus="1" routed="1"/>
+    <undo count="1"/>
+
+    <!-- ===================== B: A MOVED KEY TRAVELS ===================== -->
+    <plugin-strip-drag trackPath="2" slotIndex="0" destTrack="3" destSlot="-1"/>
+    <assert-plugin-strip trackPath="2" slotCount="0"/>
+    <assert-plugin-sidechain trackPath="3" slot="0" keyed="1" source="0" tap="post" wired="1"/>
+    <undo count="1"/>
+    <assert-plugin-strip trackPath="3" slotCount="0"/>
+    <assert-plugin-sidechain trackPath="2" slot="0" keyed="1" source="0" tap="post" wired="1"/>
+
+    <!-- ===================== C: A COPIED KEY ============================ -->
+    <plugin-strip-drag trackPath="2" slotIndex="0" destTrack="3" destSlot="-1" copy="1"/>
+    <assert-plugin-sidechain trackPath="3" slot="0" keyed="1" source="0" tap="post" wired="1"/>
+    <assert-plugin-sidechain trackPath="2" slot="0" keyed="1" source="0" tap="post" wired="1"/>
+    <undo count="1"/>
+    <assert-plugin-strip trackPath="3" slotCount="0"/>
+    <assert-plugin-sidechain trackPath="2" slot="0" keyed="1" source="0" tap="post" wired="1"/>
+
+    <!-- ===================== D: A COPY TAKES NO RETURN ================== -->
+    <plugin-strip-drag trackPath="0" slotIndex="0" destTrack="3" destSlot="-1" copy="1"/>
+    <assert-plugin-strip trackPath="3" slotCount="1" slotIndex="0"
+                         contains="name=Smaragd Test Split|"/>
+    <assert-return-track trackPath="1" isReturn="1" source="0" slot="0" bus="1" routed="1"/>
+    <undo count="1"/>
+    <assert-log level="warn" contains="[ROUTE] cycle" minCount="0" maxCount="0"/>
+  </actions>
+</SActionScript>

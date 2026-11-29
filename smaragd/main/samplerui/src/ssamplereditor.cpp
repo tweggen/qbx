@@ -280,19 +280,29 @@ SSamplerEditor::View SSamplerEditor::view() const
     return static_cast<View>( ssamplerwiring::newInstanceView() );
 }
 
+// The track holding the slot NOW (QBX-225): a move-plugin takes an instrument
+// to another track with this window open, and the track it was opened on is
+// then only the fallback, for a slot that is in no chain at the moment.
+STrack *SSamplerEditor::currentTrack() const
+{
+    if( slot_ )
+        if( STrack *t = slot_->ownerTrack() ) return t;
+    return track_.data();
+}
+
 QString SSamplerEditor::currentTrackPath() const
 {
     SProject *project = SApplication::app().getCurrentProject();
-    if( !track_ || !project ) return QString();
+    if( !currentTrack() || !project ) return QString();
     // Qualified by the root that holds the track (QBX-231/246): empty when the
     // track has left the project.
-    return splacements::specOf( project, track_ );
+    return splacements::specOf( project, currentTrack() );
 }
 
 int SSamplerEditor::currentSlotIndex() const
 {
-    if( !track_ || !slot_ ) return -1;
-    SPluginChain *chain = track_->getPluginChain();
+    if( !currentTrack() || !slot_ ) return -1;
+    SPluginChain *chain = currentTrack()->getPluginChain();
     if( !chain ) return -1;
     for( int i = 0; i < chain->getSlotCount(); ++i )
         if( chain->getSlotAt( i ) == slot_.data() ) return i;
@@ -344,7 +354,7 @@ void SSamplerEditor::refresh()
     padView_->refreshFromModel();
     mapView_->refreshFromModel();
     zoneView_->refreshFromModel();
-    QString name = track_ ? track_->getSName() : QString();
+    QString name = currentTrack() ? currentTrack()->getSName() : QString();
     const QString inst = slot_ ? QString::fromStdString( slot_->getDescriptor().name ) : QString();
     setWindowTitle( name.isEmpty() ? inst : QStringLiteral( "%1 - %2" ).arg( name, inst ) );
     syncTap();
@@ -591,9 +601,9 @@ void SSamplerEditor::syncTap()
     QString port;
     int channel = -1;
     if( closed_ ) return;
-    if( track_ && track_->hasMidiTrackInput() ) {
-        port    = track_->trackInputMidiPort();
-        channel = track_->trackInputMidiChannel();
+    if( currentTrack() && currentTrack()->hasMidiTrackInput() ) {
+        port    = currentTrack()->trackInputMidiPort();
+        channel = currentTrack()->trackInputMidiChannel();
     }
     if( sink_ && port == tapPort_ && channel == tapChannel_ ) return;
     releaseTap_();

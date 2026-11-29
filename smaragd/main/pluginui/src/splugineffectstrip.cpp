@@ -18,8 +18,12 @@
 #include "app/objects/track/sremovepluginaction.h"
 #include "app/objects/track/sreorderpluginaction.h"
 #include "app/objects/track/ssetpluginbypassaction.h"
+#include "app/objects/mixer/smovepluginactions.h"
 #include "tw/core/twlog.h"
+#include <QApplication>
 #include <QCoreApplication>
+#include <QDrag>
+#include <QPointer>
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QCheckBox>
@@ -350,10 +354,12 @@ void SPluginEffectStrip::rebuildUI()
                   "border-radius: 2px; padding: 4px; }"
                 : "QWidget#pluginSlotRow { border: 1px solid #ccc; "
                   "border-radius: 2px; padding: 4px; }");
-        // Not draggable: nothing may move in front of the instrument and the
-        // instrument may not leave slot 0, so reorder-plugin would refuse the
-        // drop anyway - better not to offer the grab.
-        container->setCursor(isInstrumentRow ? Qt::ArrowCursor : Qt::OpenHandCursor);
+        // EVERY ROW IS DRAGGABLE (QBX-225). The instrument row used to offer
+        // no grab, because within its own chain it can only stay in slot 0;
+        // since the author's answer of 2026-11-29 it may be MOVED or COPIED
+        // onto a track that has no instrument, so it offers the grab too and
+        // a drop inside its own chain is refused by reorder-plugin.
+        container->setCursor(Qt::OpenHandCursor);
         container->setAcceptDrops(true);
 
         // THE ROW STACKS IN COMPACT MODE (QBX-201), and keeps its single line
@@ -682,6 +688,43 @@ QString SPluginEffectStrip::chainLatencyText() const
 
 bool SPluginEffectStrip::eventFilter(QObject *watched, QEvent *event)
 {
+    // THE DRAG (QBX-225): a left press on a row, then a move past the
+    // platform's drag distance, starts it; drag events arriving at a row are
+    // answered here, so the row is known from the widget the event reached
+    // and never from geometry.
+    switch (event->type()) {
+    case QEvent::MouseButtonPress:
+    case QEvent::MouseMove:
+    case QEvent::DragEnter:
+    case QEvent::DragMove:
+    case QEvent::Drop: {
+        int row = -1;
+        for (size_t i = 0; i < pluginWidgets_.size(); ++i)
+            if (pluginWidgets_[i].container == watched ||
+                pluginWidgets_[i].nameLabel == watched) { row = (int) i; break; }
+        if (row < 0) break;
+        if (event->type() == QEvent::MouseButtonPress) {
+            auto *me = static_cast<QMouseEvent *>(event);
+            if (me->button() == Qt::LeftButton) {
+                pressRow_ = row;
+                pressGlobal_ = me->globalPosition().toPoint();
+            }
+            break;   // never consumed: the double-click needs its press
+        }
+        if (event->type() == QEvent::MouseMove) {
+            auto *me = static_cast<QMouseEvent *>(event);
+            if (pressRow_ < 0 || !(me->buttons() & Qt::LeftButton)) break;
+            if ((me->globalPosition().toPoint() - pressGlobal_).manhattanLength()
+                < QApplication::startDragDistance()) break;
+            startRowDrag_(pressRow_);
+            return true;
+        }
+        handleInsertDrag_(event, row);
+        return true;
+    }
+    default:
+        break;
+    }
     if (event->type() == QEvent::MouseButtonDblClick) {
         for (size_t i = 0; i < pluginWidgets_.size(); ++i) {
             if (pluginWidgets_[i].container == watched ||
@@ -1242,49 +1285,215 @@ void SPluginEffectStrip::onPluginSlotsReordered()
     rebuildUI();
 }
 
+// --- the drag (QBX-225) -------------------------------------------------------
+//
+// THE PAYLOAD names the insert by ADDRESS (the source track's qualified spec
+// and the slot index) plus the slot's identity and this process, so a drop
+// can check that the insert it is asked about is still the one that was
+// grabbed -- and a drag from another process is never accepted.
+
+namespace {
+
+// One live drag capture, set only while driveRowDrag() runs: the drag start
+// hands its payload here instead of entering QDrag::exec()'s modal loop.
+QMimeData **sDragCapture = nullptr;
+
+struct InsertPayload {
+    QString     track;
+    int         slot = -1;
+    quintptr    identity = 0;
+    bool        ok = false;
+};
+
+InsertPayload readPayload(const QMimeData *mime)
+{
+    InsertPayload p;
+    if (!mime || !mime->hasFormat(QLatin1String(SPluginEffectStrip::insertMimeType())))
+        return p;
+    const QStringList f = QString::fromUtf8(
+        mime->data(QLatin1String(SPluginEffectStrip::insertMimeType()))).split(QLatin1Char('\n'));
+    if (f.size() != 4) return p;
+    if (f[0].toLongLong() != QCoreApplication::applicationPid()) return p;
+    p.identity = (quintptr) f[1].toULongLong();
+    p.track = f[2];
+    p.slot = f[3].toInt();
+    p.ok = !p.track.isEmpty() && p.slot >= 0;
+    return p;
+}
+
+bool copyModifier(Qt::KeyboardModifiers m)
+{
+    // Qt::ControlModifier IS Cmd on macOS, so this is "Ctrl/Cmd" everywhere.
+    return m & Qt::ControlModifier;
+}
+
+}  // namespace
+
+const char *SPluginEffectStrip::insertMimeType()
+{
+    return "application/x-qbx-plugin-insert";
+}
+
+QMimeData *SPluginEffectStrip::makeRowMime_(int row) const
+{
+    if (row < 0 || row >= (int) pluginWidgets_.size()) return nullptr;
+    const QString track = trackPathString();
+    if (track.isEmpty() || !pluginWidgets_[row].slot) return nullptr;
+    auto *mime = new QMimeData();
+    const QString payload = QStringLiteral("%1\n%2\n%3\n%4")
+        .arg(QCoreApplication::applicationPid())
+        .arg((qulonglong) reinterpret_cast<quintptr>(pluginWidgets_[row].slot))
+        .arg(track)
+        .arg(row);
+    mime->setData(QLatin1String(insertMimeType()), payload.toUtf8());
+    mime->setText(storedName(pluginWidgets_[row].slot));
+    return mime;
+}
+
+void SPluginEffectStrip::startRowDrag_(int row)
+{
+    pressRow_ = -1;
+    QMimeData *mime = makeRowMime_(row);
+    if (!mime) return;
+    if (sDragCapture) {
+        // The seam (driveRowDrag): the payload is what is under test, the
+        // modal loop is what no headless run may enter.
+        delete *sDragCapture;
+        *sDragCapture = mime;
+        return;
+    }
+    QPointer<SPluginEffectStrip> self(this);
+    // Parented to the STRIP, not to the row: a drop on this very chain
+    // rebuilds the rows while the drag is still on the stack.
+    QDrag *drag = new QDrag(this);
+    drag->setMimeData(mime);
+    if (QWidget *c = pluginWidgets_[row].container) drag->setPixmap(c->grab());
+    drag->exec(Qt::MoveAction | Qt::CopyAction, Qt::MoveAction);
+    if (self) drag->deleteLater();
+}
+
+bool SPluginEffectStrip::handleInsertDrag_(QEvent *ev, int row)
+{
+    auto *de = static_cast<QDropEvent *>(ev);   // DragEnter and DragMove are QDropEvents
+    const InsertPayload p = readPayload(de->mimeData());
+    const QString here = trackPathString();
+    if (!p.ok || here.isEmpty() || !pluginChain_) { de->ignore(); return false; }
+    const bool copy = copyModifier(de->modifiers());
+
+    if (ev->type() != QEvent::Drop) {
+        de->setDropAction(copy ? Qt::CopyAction : Qt::MoveAction);
+        de->accept();
+        return true;
+    }
+
+    // THE DROP. The grabbed insert must still be where the payload says, and
+    // be the same slot object -- compared as an ADDRESS, never dereferenced,
+    // because a slot removed since the grab may be gone.
+    SProject *project = SApplication::app().getCurrentProject();
+    QString root;
+    STrack *srcTrack = dynamic_cast<STrack *>(
+        project ? splacements::laneBySpec(project, p.track, root) : nullptr);
+    SPluginChain *srcChain = srcTrack ? srcTrack->getPluginChain() : nullptr;
+    SPluginSlot *slot = srcChain ? srcChain->getSlotAt(p.slot) : nullptr;
+    if (!slot || reinterpret_cast<quintptr>(slot) != p.identity) {
+        TW_LOGW("pluginui", "[fx strip] drop refused: the dragged insert is no "
+                "longer at %s slot %d", p.track.toUtf8().constData(), p.slot);
+        de->ignore();
+        return false;
+    }
+
+    de->setDropAction(copy ? Qt::CopyAction : Qt::MoveAction);
+    de->accept();
+    if (copy) {
+        // A copy lands AT the row it was dropped on, pushing that row down;
+        // on the empty space it is appended.
+        SApplication::app().submitAction(
+            new SCopyPluginAction(p.track, p.slot, here, row));
+    } else if (srcChain == pluginChain_) {
+        // Within the chain: the dropped-on row is the slot's new index
+        // (reorder-plugin's own semantics), the empty space the last one.
+        const int n = pluginChain_->getSlotCount();
+        int to = row < 0 ? n - 1 : row;
+        // An effect dropped on the instrument's row lands right behind it --
+        // insert-plugin's clamp -- rather than being refused for asking for
+        // the one place nothing may go.
+        if (to == 0 && !slot->isInstrument() && track_ && track_->instrumentSlot())
+            to = 1;
+        if (to != p.slot)
+            SApplication::app().submitAction(
+                new SReorderPluginAction(here, p.slot, to));
+    } else {
+        SApplication::app().submitAction(
+            new SMovePluginAction(p.track, p.slot, here, row));
+    }
+    return true;
+}
+
+bool SPluginEffectStrip::driveRowDrag(int slotIndex, SPluginEffectStrip *target,
+                                      int targetRow, bool copy)
+{
+    if (!target) return false;
+    if (slotIndex < 0 || slotIndex >= (int) pluginWidgets_.size()) return false;
+    QWidget *c = pluginWidgets_[slotIndex].container;
+    if (!c) return false;
+    const Qt::KeyboardModifiers mods = copy ? Qt::ControlModifier : Qt::NoModifier;
+
+    // THE GRAB: a real press and a real move past the drag distance, to the
+    // real row, so the filter is what starts the drag. The capture replaces
+    // QDrag::exec() and nothing else.
+    QMimeData *mime = nullptr;
+    sDragCapture = &mime;
+    const QPointF local(2, 2);
+    QMouseEvent press(QEvent::MouseButtonPress, local, c->mapToGlobal(local),
+                      Qt::LeftButton, Qt::LeftButton, mods);
+    QCoreApplication::sendEvent(c, &press);
+    const QPointF far(2, 2 + QApplication::startDragDistance() + 4);
+    QMouseEvent move(QEvent::MouseMove, far, c->mapToGlobal(far),
+                     Qt::NoButton, Qt::LeftButton, mods);
+    QCoreApplication::sendEvent(c, &move);
+    sDragCapture = nullptr;
+    // A drag that does not start leaves the button "down"; let it go.
+    QMouseEvent release(QEvent::MouseButtonRelease, far, c->mapToGlobal(far),
+                        Qt::LeftButton, Qt::NoButton, mods);
+    QCoreApplication::sendEvent(c, &release);
+    pressRow_ = -1;
+    if (!mime) return false;
+    std::unique_ptr<QMimeData> hold(mime);
+
+    // THE DROP, where a user would make it.
+    if (targetRow >= (int) target->pluginWidgets_.size()) return false;
+    QWidget *to = targetRow >= 0 ? target->pluginWidgets_[targetRow].container
+                                 : static_cast<QWidget *>(target);
+    QPointer<QWidget> guard(to);
+    const QPoint at(2, 2);
+    const Qt::DropActions actions = Qt::MoveAction | Qt::CopyAction;
+    QDragEnterEvent enter(at, actions, mime, Qt::LeftButton, mods);
+    enter.ignore();
+    QCoreApplication::sendEvent(to, &enter);
+    if (!enter.isAccepted() || !guard) return false;
+    QDragMoveEvent over(at, actions, mime, Qt::LeftButton, mods);
+    over.ignore();
+    QCoreApplication::sendEvent(to, &over);
+    if (!over.isAccepted() || !guard) return false;
+    QDropEvent drop(QPointF(at), actions, mime, Qt::LeftButton, mods);
+    drop.ignore();
+    QCoreApplication::sendEvent(to, &drop);
+    return drop.isAccepted();
+}
+
 void SPluginEffectStrip::dragEnterEvent(QDragEnterEvent *event)
 {
-    // Accept drags from our own plugin containers
-    if (event->source() == this || (event->source() && event->source()->parent() == this)) {
-        event->acceptProposedAction();
-    }
+    // The strip's own empty space (below the rows, the Add buttons): a drop
+    // there appends. A drag over a ROW is answered by eventFilter().
+    handleInsertDrag_(event, -1);
 }
 
 void SPluginEffectStrip::dragMoveEvent(QDragMoveEvent *event)
 {
-    if (event->source() == this || (event->source() && event->source()->parent() == this)) {
-        event->acceptProposedAction();
-    }
+    handleInsertDrag_(event, -1);
 }
 
 void SPluginEffectStrip::dropEvent(QDropEvent *event)
 {
-    if (dragSourceIndex_ < 0) {
-        return;
-    }
-
-    // Find the target position based on drop position
-    QWidget *targetWidget = childAt(mapFromGlobal(QCursor::pos()));
-    int targetIndex = -1;
-
-    for (size_t i = 0; i < pluginWidgets_.size(); ++i) {
-        if (pluginWidgets_[i].container == targetWidget ||
-            pluginWidgets_[i].container->isAncestorOf(targetWidget)) {
-            targetIndex = (int)i;
-            break;
-        }
-    }
-
-    if (targetIndex >= 0 && targetIndex != dragSourceIndex_) {
-        // Through the ACTION. This used to call pluginChain_->reorderSlot()
-        // directly — a model mutation with no undo entry (CONTRACT invariant 3).
-        const QString trackPath = trackPathString();
-        if (!trackPath.isEmpty()) {
-            SApplication::app().submitAction(
-                new SReorderPluginAction(trackPath, dragSourceIndex_, targetIndex));
-        }
-    }
-
-    dragSourceIndex_ = -1;
-    event->acceptProposedAction();
+    handleInsertDrag_(event, -1);
 }

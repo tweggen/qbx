@@ -1,0 +1,162 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-225: EVERY DRAG OF AN INSERT THAT MUST NOT LAND IS REFUSED BY ITS VERB,
+  WITH A MESSAGE ONLY THAT REFUSAL PRODUCES, AND NOTHING CHANGES.
+
+  Each gesture is `plugin-strip-drag` on real strips. The DROP is accepted
+  (the strip does not restate the rules), and the verb it submits is
+  refused: `nestedRejects="1"` says exactly one refusal happened inside the
+  gesture, and the strips and routes asserted after it say nothing moved.
+
+  The tree:
+    0    Kick        tw.test.clap.split in slot 0; its aux bus 1 feeds ...
+    1    Kick Aux 1  ... the return R, which SENDS to the send lane Verb
+    2    Bass        tw.test.clap.duck in slot 0, keyed from Kick
+    3    Drums       a folder, holding
+    3,0  Snare       no inserts
+    4    Hats        a duck keyed from Drums
+    5    Synth       tw.native.303 (an instrument)
+    6    Keys        tw.native.303 (an instrument)
+    7    Plain       tw.test.clap.gain (no routing at all)
+    $send:Verb       a send lane
+    Arr:0            a track in the arrangement Arr
+
+  And THE ACCEPTED NEIGHBOURS, or "refuse everything" would pass: a plain
+  effect onto the master, into another arrangement and onto the send lane;
+  an instrument onto a track with no instrument.
+-->
+<SActionScript version="1" name="plugin_drag_refusals">
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+    <set-track-name trackPath="0" name="Kick"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="clap" uid="tw.test.clap.split"
+                   name="Smaragd Test Split" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <add-return-track trackPath="0" slot="0" bus="1"/>
+    <add-track index="-1"/>
+    <set-track-name trackPath="2" name="Bass"/>
+    <insert-plugin trackPath="2" slotIndex="0" format="clap" uid="tw.test.clap.duck"
+                   name="Smaragd Test Duck" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <set-plugin-sidechain trackPath="2" slot="0" source="0"/>
+    <add-track index="-1"/>
+    <set-track-name trackPath="3" name="Drums"/>
+    <add-track index="-1"/>
+    <set-track-name trackPath="4" name="Snare"/>
+    <reparent-track source="4" destParent="3" destIndex="-1"/>
+    <add-track index="-1"/>
+    <set-track-name trackPath="4" name="Hats"/>
+    <insert-plugin trackPath="4" slotIndex="0" format="clap" uid="tw.test.clap.duck"
+                   name="Smaragd Test Duck" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <set-plugin-sidechain trackPath="4" slot="0" source="3"/>
+    <add-track index="-1"/>
+    <set-track-name trackPath="5" name="Synth"/>
+    <insert-plugin trackPath="5" slotIndex="0" format="tw" uid="tw.native.303"
+                   name="Smaragd 303" vendor="Smaragd" path="" nIn="0" nOut="1"/>
+    <add-track index="-1"/>
+    <set-track-name trackPath="6" name="Keys"/>
+    <insert-plugin trackPath="6" slotIndex="0" format="tw" uid="tw.native.303"
+                   name="Smaragd 303" vendor="Smaragd" path="" nIn="0" nOut="1"/>
+    <add-track index="-1"/>
+    <set-track-name trackPath="7" name="Plain"/>
+    <insert-plugin trackPath="7" slotIndex="0" format="clap" uid="tw.test.clap.gain"
+                   name="Test Gain" vendor="Smaragd" path="twtestclap.clap" nIn="2" nOut="2"/>
+    <add-send-lane sendName="Verb"/>
+    <add-send track="1" dest="Verb" level="0" pre="false" enabled="true"/>
+    <create-arrangement name="Arr"/>
+    <add-track arrangement="Arr" index="-1"/>
+
+    <assert-return-track trackPath="1" source="0" slot="0" bus="1" routed="1"/>
+    <assert-plugin-sidechain trackPath="2" slot="0" keyed="1" source="0" wired="1"/>
+    <assert-plugin-sidechain trackPath="4" slot="0" keyed="1" source="3" wired="1"/>
+
+    <!-- ===================== A KEY THAT WOULD BE ILLEGAL ================ -->
+    <!-- Onto the key source itself: a self edge. -->
+    <plugin-strip-drag trackPath="2" slotIndex="0" destTrack="0" nestedRejects="1"/>
+    <assert-log contains="the insert is keyed from Kick and cannot key its own track (a self edge)"/>
+    <!-- The copy carries the key, so it is refused alike. -->
+    <plugin-strip-drag trackPath="2" slotIndex="0" destTrack="0" copy="1" nestedRejects="1"/>
+    <!-- Into a routing cycle: Hats is keyed from Drums, and Snare is IN Drums. -->
+    <plugin-strip-drag trackPath="4" slotIndex="0" destTrack="3,0" nestedRejects="1"/>
+    <assert-log contains="keying Snare from Drums would close a routing CYCLE -- Snare already reaches Drums"/>
+    <!-- Into another arrangement. -->
+    <plugin-strip-drag trackPath="2" slotIndex="0" destTrack="Arr:0" nestedRejects="1"/>
+    <assert-log contains="the insert is keyed from Kick , which is not in the destination's arrangement"/>
+
+    <!-- ===================== A RETURN THAT COULD NOT FOLLOW ============= -->
+    <!-- Onto the return itself: a self edge. -->
+    <plugin-strip-drag trackPath="0" slotIndex="0" destTrack="1" nestedRejects="1"/>
+    <assert-log contains="the insert feeds Kick Aux 1 and cannot move onto it (a self edge)"/>
+    <!-- Onto the master. -->
+    <plugin-strip-drag trackPath="0" slotIndex="0" destTrack="$master" nestedRejects="1"/>
+    <assert-log contains="and the MASTER lane cannot feed a return track"/>
+    <!-- Into a cycle: R sends to Verb, so Verb feeding R closes one. -->
+    <plugin-strip-drag trackPath="0" slotIndex="0" destTrack="$send:Verb" nestedRejects="1"/>
+    <assert-log contains="the return Kick Aux 1 following the insert would close a routing CYCLE -- Kick Aux 1 already reaches Verb"/>
+    <!-- Into another arrangement. -->
+    <plugin-strip-drag trackPath="0" slotIndex="0" destTrack="Arr:0" nestedRejects="1"/>
+    <assert-log contains="which cannot follow it into another arrangement"/>
+
+    <!-- ===================== THE INSTRUMENT RULE ======================== -->
+    <plugin-strip-drag trackPath="5" slotIndex="0" destTrack="6" nestedRejects="1"/>
+    <assert-log contains="Keys already has an instrument in slot 0, and a track has at most one"/>
+    <plugin-strip-drag trackPath="5" slotIndex="0" destTrack="6" copy="1" nestedRejects="1"/>
+    <plugin-strip-drag trackPath="5" slotIndex="0" destTrack="$master" nestedRejects="1"/>
+    <assert-log contains="an instrument cannot go onto the system lane"/>
+    <!-- Within its own chain an instrument stays in slot 0 (reorder-plugin). -->
+    <insert-plugin trackPath="5" slotIndex="1" format="clap" uid="tw.test.clap.gain"
+                   name="Test Gain" vendor="Smaragd" path="twtestclap.clap" nIn="2" nOut="2"/>
+    <plugin-strip-drag trackPath="5" slotIndex="0" destSlot="1" nestedRejects="1"/>
+    <assert-log contains="is an instrument; it cannot be moved and nothing may move in front of it"/>
+    <!-- ...and an effect dropped on the instrument's row lands behind it. -->
+    <insert-plugin trackPath="5" slotIndex="2" format="clap" uid="tw.test.clap.gain"
+                   name="Gain Two" vendor="Smaragd" path="twtestclap.clap" nIn="2" nOut="2"/>
+    <plugin-strip-drag trackPath="5" slotIndex="2" destSlot="0"/>
+    <assert-plugin-strip trackPath="5" slotCount="3" slotIndex="0" contains="name=♪ Smaragd 303|"/>
+    <assert-plugin-strip trackPath="5" slotIndex="1" contains="name=Gain Two|"/>
+    <undo count="1"/>
+
+    <!-- ===================== THE GESTURE ITSELF ========================= -->
+    <!-- No row 9: no drag starts. -->
+    <plugin-strip-drag trackPath="7" slotIndex="9" destTrack="3,0" expect="0"/>
+
+    <!-- ===================== NOTHING MOVED ============================== -->
+    <assert-plugin-strip trackPath="0" slotCount="1" slotIndex="0" contains="name=Smaragd Test Split|"/>
+    <assert-plugin-strip trackPath="1" slotCount="0"/>
+    <assert-plugin-strip trackPath="2" slotCount="1"/>
+    <assert-plugin-strip trackPath="3,0" slotCount="0"/>
+    <assert-plugin-strip trackPath="4" slotCount="1"/>
+    <assert-plugin-strip trackPath="6" slotCount="1"/>
+    <assert-plugin-strip trackPath="Arr:0" slotCount="0"/>
+    <assert-return-track trackPath="1" source="0" slot="0" bus="1" routed="1"/>
+    <assert-plugin-sidechain trackPath="2" slot="0" keyed="1" source="0" wired="1"/>
+    <assert-plugin-sidechain trackPath="4" slot="0" keyed="1" source="3" wired="1"/>
+
+    <!-- ===================== THE ACCEPTED NEIGHBOURS ==================== -->
+    <!-- A plain effect into another arrangement, onto the send lane, onto
+         the master: each accepted, each undone. -->
+    <plugin-strip-drag trackPath="7" slotIndex="0" destTrack="Arr:0"/>
+    <assert-plugin-strip trackPath="Arr:0" slotCount="1" slotIndex="0" contains="name=Test Gain|"/>
+    <assert-plugin-strip trackPath="7" slotCount="0"/>
+    <undo count="1"/>
+    <assert-plugin-strip trackPath="7" slotCount="1"/>
+    <assert-plugin-strip trackPath="Arr:0" slotCount="0"/>
+    <plugin-strip-drag trackPath="7" slotIndex="0" destTrack="$send:Verb" copy="1"/>
+    <undo count="1"/>
+    <plugin-strip-drag trackPath="7" slotIndex="0" destTrack="$master"/>
+    <undo count="1"/>
+    <!-- An instrument onto a track with none: Plain's gain gives way behind
+         it, and the instrument is slot 0. -->
+    <plugin-strip-drag trackPath="6" slotIndex="0" destTrack="7" destSlot="0"/>
+    <assert-plugin-strip trackPath="7" slotCount="2" slotIndex="0" contains="kind=instrument"/>
+    <assert-plugin-strip trackPath="6" slotCount="0"/>
+    <undo count="1"/>
+    <assert-plugin-strip trackPath="6" slotCount="1" slotIndex="0" contains="kind=instrument"/>
+    <assert-plugin-strip trackPath="7" slotCount="1" slotIndex="0" contains="kind=effect"/>
+    <assert-log level="warn" contains="[ROUTE] cycle" minCount="0" maxCount="0"/>
+  </actions>
+</SActionScript>

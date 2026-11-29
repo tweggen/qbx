@@ -131,10 +131,12 @@ set(APP_CORE_FILES
     # --- app/persistence
     persistence/include/app/persistence/sloadprojectaction.h
     persistence/include/app/persistence/sprojectloader.h
+    persistence/include/app/persistence/sobjectclone.h
     persistence/include/app/persistence/ssaveprojectaction.h
     persistence/include/app/persistence/spurgeunusedclipsaction.h
     persistence/src/sloadprojectaction.cpp
     persistence/src/sprojectloader.cpp
+    persistence/src/sobjectclone.cpp
     persistence/src/ssaveprojectaction.cpp
     persistence/src/spurgeunusedclipsaction.cpp
     # --- app/selection
@@ -379,10 +381,12 @@ set(APP_OBJECTS_FILES
     objects/mixer/include/app/objects/mixer/ssendtapactions.h
     objects/mixer/include/app/objects/mixer/sreturntrackactions.h
     objects/mixer/include/app/objects/mixer/ssidechainactions.h
+    objects/mixer/include/app/objects/mixer/smovepluginactions.h
     objects/mixer/src/ssendlaneactions.cpp
     objects/mixer/src/ssendtapactions.cpp
     objects/mixer/src/sreturntrackactions.cpp
     objects/mixer/src/ssidechainactions.cpp
+    objects/mixer/src/smovepluginactions.cpp
     objects/mixer/src/sreparenttrackaction.cpp
     objects/mixer/src/srestoretrackaction.cpp
     objects/mixer/src/sstdmixer.cpp

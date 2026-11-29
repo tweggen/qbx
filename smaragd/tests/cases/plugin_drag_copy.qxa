@@ -1,0 +1,114 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<SActionScript version="1" name="plugin_drag_copy">
+
+  <!-- QBX-225: A CTRL/CMD-DRAG COPIES AN INSERT WITH ITS FULL STATE (author,
+       2026-11-28), NOT A FRESH DEFAULT INSTANCE; ONE UNDO STEP; THE COPY IS
+       INDEPENDENT; ITS AUTOMATION IS NOT COPIED (author, 2026-11-29).
+
+       Through `plugin-strip-drag copy="1"`, which holds Ctrl (Cmd on macOS)
+       through the real press, move and drop on real strips.
+
+       The tree, test_autosaw.wav (RMS A in [0.2240, 0.2379] at unity) on
+       both tracks at different times, so one render measures each alone:
+         0  A   clip at 0 s;  "Gain A" (tw.test.clap.gain) at gain 2
+         1  B   clip at 4 s;  no inserts
+
+       1  COPY ONTO ANOTHER CHAIN. B plays at 2 A, which only the COPIED STATE
+          gives: a fresh instance is at its default gain 1 and plays A. A keeps
+          its insert. NO RENDER runs between the gain edit and the copy, on
+          purpose: an ACTIVE CLAP plugin takes a parameter edit only at its
+          next process(), so its state chunk still says 1 here (measured) and
+          only the host's parameter mirror says 2 — the copy must carry the
+          live values too (SPluginSlot::adoptParamValuesFrom, watched failing
+          without it). The chunk alone is gated by plugin_drag_copy_missing.
+       2  INDEPENDENT. Gain on the copy to 0.5: B at 0.5 A, A still at 2 A.
+       3  UNDO, one entry per gesture: the copy goes, A is untouched.
+       4  STATE ONLY, NOT AUTOMATION. A's insert gains a `param:0` READ lane at
+          1.5; a copy onto B carries the STATIC 2 (B at 2 A) and no lane.
+       5  A COPY WITHIN ITS OWN CHAIN lands at the row it was dropped on and
+          carries the state too: with the gain at 0.75 the two in series play
+          0.5625 A (a default copy would leave 0.75 A). -->
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+    <set-track-name trackPath="0" name="A"/>
+    <add-sample trackPath="0" filePath="../test_autosaw.wav" timePos="0"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="clap" uid="tw.test.clap.gain"
+                   name="Gain A" vendor="Smaragd" path="twtestclap.clap" nIn="2" nOut="2"/>
+    <set-plugin-param trackPath="0" slotIndex="0" paramId="0" value="2.0"/>
+
+    <add-track index="-1"/>
+    <set-track-name trackPath="1" name="B"/>
+    <add-sample trackPath="1" filePath="../test_autosaw.wav" timePos="192000"/>
+
+    <!-- ====================== 1: COPY ONTO ANOTHER CHAIN ================ -->
+    <plugin-strip-drag trackPath="0" slotIndex="0" destTrack="1" destSlot="-1" copy="1"/>
+    <assert-plugin-strip trackPath="0" slotCount="1" slotIndex="0" contains="name=Gain A|"/>
+    <assert-plugin-strip trackPath="1" slotCount="1" slotIndex="0" contains="name=Gain A|"/>
+    <render filename="pdc_copied.wav" format="wav" quality="10" durationSec="5.5"/>
+    <assert-audio-energy filename="pdc_copied.wav" channel="0" startFrame="24000"
+                         frameCount="24000" minRms="0.4480" maxRms="0.4758"/>
+    <!-- 2 A: the original's state. A default instance plays A. -->
+    <assert-audio-energy filename="pdc_copied.wav" channel="0" startFrame="216000"
+                         frameCount="24000" minRms="0.4480" maxRms="0.4758"/>
+
+    <!-- ====================== 2: INDEPENDENT ============================ -->
+    <set-plugin-param trackPath="1" slotIndex="0" paramId="0" value="0.5"/>
+    <render filename="pdc_indep.wav" format="wav" quality="10" durationSec="5.5"/>
+    <assert-audio-energy filename="pdc_indep.wav" channel="0" startFrame="24000"
+                         frameCount="24000" minRms="0.4480" maxRms="0.4758"/>
+    <assert-audio-energy filename="pdc_indep.wav" channel="0" startFrame="216000"
+                         frameCount="24000" minRms="0.1120" maxRms="0.1190"/>
+
+    <!-- ====================== 3: UNDO =================================== -->
+    <undo count="1"/>
+    <assert-plugin-strip trackPath="1" slotCount="1"/>
+    <undo count="1"/>
+    <assert-plugin-strip trackPath="1" slotCount="0"/>
+    <assert-plugin-strip trackPath="0" slotCount="1" slotIndex="0" contains="name=Gain A|"/>
+    <render filename="pdc_undone.wav" format="wav" quality="10" durationSec="5.5"/>
+    <assert-audio-energy filename="pdc_undone.wav" channel="0" startFrame="24000"
+                         frameCount="24000" minRms="0.4480" maxRms="0.4758"/>
+    <assert-audio-energy filename="pdc_undone.wav" channel="0" startFrame="216000"
+                         frameCount="24000" minRms="0.2240" maxRms="0.2379"/>
+    <redo count="1"/>
+    <assert-plugin-strip trackPath="1" slotCount="1" slotIndex="0" contains="name=Gain A|"/>
+    <undo count="1"/>
+
+    <!-- ====================== 4: STATE ONLY, NOT AUTOMATION ============= -->
+    <add-automation-lane owner="0" slotIndex="0" target="param:0" mode="read" name="Gain"/>
+    <add-automation-point owner="0" slotIndex="0" target="param:0"
+                          time="0" value="1.5" curve="step"/>
+    <plugin-strip-drag trackPath="0" slotIndex="0" destTrack="1" destSlot="-1" copy="1"/>
+    <assert-automation-value owner="1" slotIndex="0" target="param:0" time="1000"
+                             value="1.5" expectReject="true"/>
+    <assert-automation-value owner="0" slotIndex="0" target="param:0" time="1000"
+                             value="1.5" mode="read" pointCount="1"/>
+    <render filename="pdc_nolane.wav" format="wav" quality="10" durationSec="5.5"/>
+    <assert-audio-energy filename="pdc_nolane.wav" channel="0" startFrame="24000"
+                         frameCount="24000" minRms="0.3360" maxRms="0.3569"/>
+    <assert-audio-energy filename="pdc_nolane.wav" channel="0" startFrame="216000"
+                         frameCount="24000" minRms="0.4480" maxRms="0.4758"/>
+    <undo count="1"/>
+    <remove-automation-lane owner="0" slotIndex="0" target="param:0"/>
+
+    <!-- ====================== 5: A COPY WITHIN ITS OWN CHAIN ============ -->
+    <set-plugin-param trackPath="0" slotIndex="0" paramId="0" value="0.75"/>
+    <plugin-strip-drag trackPath="0" slotIndex="0" destSlot="0" copy="1"/>
+    <assert-plugin-strip trackPath="0" slotCount="2" slotIndex="0" contains="name=Gain A|"/>
+    <assert-plugin-strip trackPath="0" slotIndex="1" contains="name=Gain A|"/>
+    <render filename="pdc_twice.wav" format="wav" quality="10" durationSec="5.5"/>
+    <!-- 0.75 x 0.75 = 0.5625 A; a default copy gives 0.75 A (0.168..0.178). -->
+    <assert-audio-energy filename="pdc_twice.wav" channel="0" startFrame="24000"
+                         frameCount="24000" minRms="0.1260" maxRms="0.1338"/>
+    <undo count="1"/>
+    <assert-plugin-strip trackPath="0" slotCount="1"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="2"/>
+  </assertions>
+
+</SActionScript>

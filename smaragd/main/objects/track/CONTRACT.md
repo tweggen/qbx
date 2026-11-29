@@ -1092,3 +1092,22 @@ answer with a pre-edit length under worker contention; see
 main/model/CONTRACT.md's section on `sautofade` for why that is the
 `takes_group_broadcast` flake in the audio, and why blocking is safe on this
 thread.
+
+## An insert that MOVES between chains (QBX-225)
+
+1. **A chain knows its track, and a slot its chain.** `STrack::connectPluginChain`
+   sets `SPluginChain::setOwnerTrack(this)` (constructor and adoption alike);
+   `SPluginChain::childEvent` sets `SPluginSlot::setOwnerChain()` on link and
+   clears it on unlink. `SPluginSlot::ownerTrack()`/`indexInChain()` are what an
+   editor window asks at each commit, because `move-plugin` takes a slot to
+   another track with its window open.
+2. **`SPluginChain::moveSlotBetween()` relinks the SAME slot object**: pinned,
+   unlinked from one chain (slotRemoved: the old track drops its insert by
+   identity and DISCONNECTS the slot's invalidation signals from itself), linked
+   under the other (slotInserted: width, insert, routing pass), then moved to its
+   index through `reorderSlot()`. Nothing the slot owns is rebuilt.
+3. **The shown-lane list follows its slots.** `shownAutomation_` names a `param:`
+   lane by slot INDEX; `remapShownLaneSlots_` renumbers it on every insert,
+   removal and reorder of the chain (a removed slot's entries are dropped), so the
+   arranger never shows a lane row for whatever plugin moved into an index.
+   `move-plugin` carries the moved slot's entries to the destination itself.

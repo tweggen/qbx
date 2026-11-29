@@ -97,8 +97,13 @@ private:
     QString formatValue( const audio::twPluginParamInfo &info, double v ) const;
 
     SPluginSlot *slot_;
+    // The address this editor was opened with: the FALLBACK only. Every
+    // commit asks currentTrackPath()/currentSlotIndex(), which follow the
+    // slot through a reorder and a move to another track (QBX-225).
     QString      trackPath_;
     int          slotIndex_;
+    QString      currentTrackPath() const;
+    int          currentSlotIndex() const;
     // True while onParamsChanged() writes the sliders, so the resulting
     // valueChanged never turns an external change back into a new action.
     bool         applyingExternal_ = false;

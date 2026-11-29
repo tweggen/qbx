@@ -4,6 +4,8 @@
 #include "app/model/slink.h"
 #include "app/model/sappcontext.h"
 #include "app/persistence/sprojectloader.h"
+#include "app/objects/track/spluginchain.h"
+#include "app/objects/track/strack.h"
 #include "tw/plugins/twplugin.h"
 #include "tw/plugins/twplugininsert.h"
 #include "tw/plugins/twpluginslotproc.h"
@@ -730,6 +732,33 @@ void SPluginSlot::onAutomationChanged( SAutomationLane &lane,
     emit audioInvalidatedRange( (qint64) start, (qint64) end );
 }
 
+// --- the owner (QBX-225) ------------------------------------------------------
+
+SPluginChain *SPluginSlot::ownerChain() const
+{
+    return qobject_cast<SPluginChain *>( ownerChain_.data() );
+}
+
+void SPluginSlot::setOwnerChain( SPluginChain *chain )
+{
+    ownerChain_ = chain;
+}
+
+STrack *SPluginSlot::ownerTrack() const
+{
+    SPluginChain *c = ownerChain();
+    return c ? c->ownerTrack() : nullptr;
+}
+
+int SPluginSlot::indexInChain() const
+{
+    SPluginChain *c = ownerChain();
+    if( !c ) return -1;
+    for( int i = 0; i < c->getSlotCount(); ++i )
+        if( c->getSlotAt( i ) == this ) return i;
+    return -1;
+}
+
 void SPluginSlot::setBypass( bool bypass )
 {
     if( bypass_ != bypass ) {
@@ -781,6 +810,29 @@ void SPluginSlot::saveState( std::vector<std::uint8_t> &state )
         }
     }
     state = savedState_;
+}
+
+std::size_t SPluginSlot::adoptParamValuesFrom( const SPluginSlot &src )
+{
+    if( getSlotState() != audio::twPluginSlotState::Active ||
+        src.getSlotState() != audio::twPluginSlotState::Active )
+        return 0;
+    audio::twPlugin *from = src.proc_ ? src.proc_->plugin() : nullptr;
+    audio::twPlugin *mine = proc_ ? proc_->plugin() : nullptr;
+    if( !from || !mine ) return 0;
+    std::size_t n = 0;
+    const std::size_t count = from->paramCount();
+    for( std::size_t i = 0; i < count; ++i ) {
+        const audio::twPluginParamInfo info = from->paramInfo( i );
+        const double v = from->getParam( info.id );
+        if( mine->getParam( info.id ) == v ) continue;
+        // Every instance, as set-plugin-param writes them (dual-mono lockstep).
+        for( audio::twPlugin *p : proc_->plugins() )
+            if( p ) p->setParam( info.id, v );
+        ++n;
+    }
+    if( n > 0 ) notifyPluginEdited();
+    return n;
 }
 
 void SPluginSlot::restoreState( const std::vector<std::uint8_t> &state )

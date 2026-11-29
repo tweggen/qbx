@@ -24,6 +24,8 @@ class twPluginSlotProcessor;
 
 class SApplication;
 class SProjectLoader;
+class SPluginChain;
+class STrack;
 
 /**
  * A model object wrapping one plugin insert in a track's effect chain.
@@ -150,6 +152,19 @@ public:
     // the slot was re-attached and is Active now. UI thread only.
     bool reattachIfAvailable();
 
+    // THE CHAIN THAT HOLDS THIS SLOT NOW, and its track (QBX-225). Kept by
+    // SPluginChain::childEvent (set on link, cleared on unlink), so it follows
+    // a move-plugin to another track. The editor windows derive their address
+    // from it instead of remembering the track they were opened on: a window
+    // that kept the OLD track would aim its next edit at whatever plugin moved
+    // into the old index. Null while the slot is in no chain (removed, alive
+    // on the undo stack) or in a chain no track owns yet (a load in progress).
+    SPluginChain *ownerChain() const;
+    void          setOwnerChain( SPluginChain *chain );
+    STrack       *ownerTrack() const;
+    // The slot's index in ownerChain(), or -1.
+    int           indexInChain() const;
+
     // Bypass control
     void setBypass( bool bypass );
     bool getBypass() const { return bypass_; }
@@ -175,6 +190,18 @@ public:
     // verbatim, which is what keeps a user's settings across opening the project
     // on a machine where the plugin is not installed.
     void saveState( std::vector<std::uint8_t> &state );
+
+    // THE LIVE PARAMETER VALUES OF `src`, written into this slot's instances
+    // wherever they differ (QBX-225's copy-plugin, after restoreState()). The
+    // state chunk alone is not the plugin's whole present state: a CLAP
+    // plugin that is ACTIVE takes a set-plugin-param only at its next
+    // process(), so with the transport stopped its state chunk still holds the
+    // value from before the edit while getParam() (the host's mirror) already
+    // reads the new one -- measured: a gain set to 2.0 and copied before any
+    // render came out at 1.0. Both slots must be Active and have instances.
+    // Returns how many parameters were written; notifyPluginEdited() follows
+    // when any were. UI thread.
+    std::size_t adoptParamValuesFrom( const SPluginSlot &src );
     void restoreState( const std::vector<std::uint8_t> &state );
     const std::vector<std::uint8_t> &getSavedState() const { return savedState_; }
 
@@ -432,6 +459,7 @@ private:
     bool                          scSet_ = false;
     bool                          scPre_ = true;
     QString                       scState_;   // last announced key state
+    QPointer<SObject>             ownerChain_;   // see ownerChain()
     std::shared_ptr<twComponent>  keyHold_;   // see applyKey()
     // The instance initializer, shared with every factory makeFactory() hands
     // out, so a later setInstanceInitializer() reaches the next rebuild.
