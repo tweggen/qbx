@@ -111,11 +111,23 @@ private:
 //   command    = ""        `edit` | `bypass` | `reload` | `remove`. Required
 //                          for gesture="menu"; ignored for "double-click",
 //                          which has only one meaning.
-//   gesture    = "menu"    `menu` runs the item's own code path;
-//                          `double-click` delivers the real event to the row
+//   gesture    = "menu"    `menu` sends the right-press that begins a context-
+//                          menu gesture, then runs the item's own code path;
+//                          `double-click` delivers the real press, release,
+//                          double-click, release to the row; `button` a real
+//                          press and release to the row's Edit button (the
+//                          full row only: the compact row hides it)
 //   compact    = "1"       build the strip the way the MIXER mounts it, which
 //                          is where these affordances are the only ones there
 //                          are. "0" is the Track Detail dock's full row.
+//   activation = ""        QBX-208: an activation history written into
+//                          spluginedittoggle just before the gesture's press,
+//                          "who@ms,who@ms" oldest first, who = editor | main |
+//                          none, ms relative to the press (negative). It is
+//                          the input a real session's focusWindowChanged
+//                          writes; the rule that reads it is the product's.
+//                          "editor@-500,main@-10" is a user working in the
+//                          editor who then clicks Edit in the main window.
 //   expect     = "1"       what the seam must return: 1 = the row offered the
 //                          command, 0 = it refused. A refusal is a real claim
 //                          — `edit` and `bypass` on a Missing slot have
@@ -130,7 +142,7 @@ public:
     QStringList knownAttributes() const override
     {
         return { "trackPath", "trackIndex", "slotIndex", "command",
-                 "gesture", "compact", "expect" };
+                 "gesture", "compact", "expect", "activation" };
     }
     SApplyResult apply( SProject *project ) override;
     void writeXml( QDomElement &elem ) const override;
@@ -144,6 +156,43 @@ private:
     QString gesture_    = QStringLiteral( "menu" );
     int     compact_    = 1;
     int     expect_     = 1;
+    QString activation_;
+};
+
+// assert-plugin-edit-toggle — what an Edit gesture beginning NOW would do to a
+// slot's editor (QBX-208), without doing it:
+//   decision=<open|close|raise|close-floating>|open=0|1|floating=0|1|
+//   front=<editor|other|none>|raises=<n>
+// read from SPluginEffectStrip::describeEditToggle(), which calls the very
+// decision function the toggle calls. `raises` counts the raise branch's runs
+// (it shows nothing under --test-case), so "the buried editor was raised" is
+// assertable as a count that moved.
+//   trackPath / trackIndex / slotIndex   as plugin-row-command
+//   activation = ""   as plugin-row-command's, relative to now
+//   contains   = ""   substring the description must hold
+//   absent     = ""   substring it must not
+class SAssertPluginEditToggleAction : public SAction {
+public:
+    QString name() const override
+    {
+        return QStringLiteral( "assert-plugin-edit-toggle" );
+    }
+    QStringList knownAttributes() const override
+    {
+        return { "trackPath", "trackIndex", "slotIndex", "activation",
+                 "contains", "absent" };
+    }
+    SApplyResult apply( SProject *project ) override;
+    void writeXml( QDomElement &elem ) const override;
+    bool readXml( const QDomElement &elem, int version ) override;
+
+private:
+    QString trackPath_;
+    int     trackIndex_ = 0;
+    int     slotIndex_  = 0;
+    QString activation_;
+    QString contains_;
+    QString absent_;
 };
 
 // assert-plugin-editor-kind — WHICH editor a double-click would open for a

@@ -59,6 +59,12 @@ void closeFor( SPluginSlot *slot )
     if( e && e->close ) e->close( slot );
 }
 
+QWidget *windowFor( SPluginSlot *slot )
+{
+    const Entry *e = entryFor( slot );
+    return ( e && e->window ) ? e->window( slot ) : nullptr;
+}
+
 QStringList registeredUids()
 {
     QStringList out = table().keys();
