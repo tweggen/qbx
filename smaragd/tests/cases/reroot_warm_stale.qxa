@@ -18,6 +18,11 @@
   `maxDiscardedMissFrames="0"` is the RT-side witness that the warm page was
   actually served: a cold re-root's miss is counted there (remedy 3 absorbed
   it), so a warm-up that waited for the wrong page would read non-zero.
+  QBX-325: `minRerootHandoffs="1"` - a warm re-root hands the pages it warmed
+  to the pull, and the pull takes the one under the playhead from there
+  rather than through the cache's try-lock. The bound on discarded misses
+  stays 0 over the WHOLE run; the deterministic proof of the handoff is
+  reroot_handoff_locked.
 -->
 <SActionScript version="1" name="reroot_warm_stale">
 
@@ -61,7 +66,7 @@
     <toggle-playback play="0"/>
 
     <assert-frozen-lane minWarmReroots="1" maxColdReroots="0"
-                        maxDiscardedMissFrames="0"/>
+                        maxDiscardedMissFrames="0" minRerootHandoffs="1"/>
 
     <arm-track trackPath="0" armed="0"/>
     <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"/>

@@ -226,7 +226,8 @@ QStringList SAssertFrozenLaneAction::knownAttributes() const
              QStringLiteral( "minCatchUps" ),
              QStringLiteral( "minCatchUpResyncFrames" ),
              QStringLiteral( "maxCatchUpResyncFrames" ),
-             QStringLiteral( "minForcedLateCatchUpFrames" ) };
+             QStringLiteral( "minForcedLateCatchUpFrames" ),
+             QStringLiteral( "minRerootHandoffs" ) };
 }
 
 SApplyResult SAssertFrozenLaneAction::apply( SProject * )
@@ -246,13 +247,15 @@ SApplyResult SAssertFrozenLaneAction::apply( SProject * )
     const qint64 cups   = lm ? (qint64) lm->pumpCatchUps() : 0;
     const qint64 cuRes  = lm ? (qint64) lm->pumpCatchUpResyncFrames() : 0;
     const qint64 forced = lm ? (qint64) lm->pumpForcedLateCatchUpFrames() : 0;
-    // Fields APPENDED (QBX-323), never inserted: assertions match substrings.
+    const qint64 hand   = (qint64) audio::AudioEngine::rerootHandoffsAdopted();
+    // Fields APPENDED (QBX-323, QBX-325), never inserted: assertions match
+    // substrings.
     const QString desc = QStringLiteral( "stallFrames=%1 discardedMissFrames=%2 "
                                          "warmReroots=%3 coldReroots=%4 resyncFrames=%5 "
                                          "catchUps=%6 catchUpResyncFrames=%7 "
-                                         "forcedLateCatchUpFrames=%8" )
+                                         "forcedLateCatchUpFrames=%8 rerootHandoffs=%9" )
                              .arg( stall ).arg( disc ).arg( warm ).arg( cold ).arg( resync )
-                             .arg( cups ).arg( cuRes ).arg( forced );
+                             .arg( cups ).arg( cuRes ).arg( forced ).arg( hand );
     bool ok = true;
     auto check = [&]( const char *what, qint64 v, qint64 lo, qint64 hi ) {
         if( lo >= 0 && v < lo ) {
@@ -272,6 +275,7 @@ SApplyResult SAssertFrozenLaneAction::apply( SProject * )
     check( "catchUps", cups, minCatchUps_, -1 );
     check( "catchUpResyncFrames", cuRes, minCatchUpResync_, maxCatchUpResync_ );
     check( "forcedLateCatchUpFrames", forced, minForcedLate_, -1 );
+    check( "rerootHandoffs", hand, minHandoffs_, -1 );
     if( !ok ) return { false, nullptr };
     qDebug() << "assert-frozen-lane: OK -" << desc;
     return { true, nullptr };
@@ -291,6 +295,7 @@ void SAssertFrozenLaneAction::writeXml( QDomElement &elem ) const
     put( "minCatchUpResyncFrames", minCatchUpResync_ );
     put( "maxCatchUpResyncFrames", maxCatchUpResync_ );
     put( "minForcedLateCatchUpFrames", minForcedLate_ );
+    put( "minRerootHandoffs", minHandoffs_ );
 }
 
 bool SAssertFrozenLaneAction::readXml( const QDomElement &elem, int )
@@ -308,6 +313,7 @@ bool SAssertFrozenLaneAction::readXml( const QDomElement &elem, int )
     minCatchUpResync_ = get( "minCatchUpResyncFrames" );
     maxCatchUpResync_ = get( "maxCatchUpResyncFrames" );
     minForcedLate_    = get( "minForcedLateCatchUpFrames" );
+    minHandoffs_      = get( "minRerootHandoffs" );
     return true;
 }
 
@@ -372,6 +378,43 @@ bool SInjectFrozenMissAction::readXml( const QDomElement &elem, int )
     bool ok = false;
     blocks_ = elem.attribute( "blocks", "1" ).toInt( &ok );
     return ok && blocks_ >= 0;
+}
+
+// --- set-reroot-cache-hold (QBX-325 test seam) ------------------------------
+
+QStringList SSetRerootCacheHoldAction::knownAttributes() const
+{
+    return { QStringLiteral( "ms" ), QStringLiteral( "at" ) };
+}
+
+SApplyResult SSetRerootCacheHoldAction::apply( SProject * )
+{
+    std::shared_ptr<twSpeaker> spk = SApplication::app().getSpeaker();
+    if( !spk ) {
+        qWarning() << "set-reroot-cache-hold: no speaker";
+        return { false, nullptr };
+    }
+    spk->setRerootCacheHoldForTest( ms_, atProbe_ );
+    qWarning() << "set-reroot-cache-hold: TEST FAULT - the next re-root below the master"
+               << "finds the new root's page cache locked for" << ms_ << "ms from"
+               << ( atProbe_ ? "its warm/cold probe" : "its publication" );
+    return { true, nullptr };
+}
+
+void SSetRerootCacheHoldAction::writeXml( QDomElement &elem ) const
+{
+    elem.setAttribute( "ms", QString::number( ms_ ) );
+    elem.setAttribute( "at", atProbe_ ? "probe" : "publish" );
+}
+
+bool SSetRerootCacheHoldAction::readXml( const QDomElement &elem, int )
+{
+    bool ok = false;
+    ms_ = elem.attribute( "ms", "100" ).toInt( &ok );
+    const QString at = elem.attribute( "at", "publish" );
+    if( at != "publish" && at != "probe" ) return false;
+    atProbe_ = ( at == "probe" );
+    return ok && ms_ > 0;
 }
 
 // --- set-reroot-stale (QBX-320 test seam) -----------------------------------
@@ -1166,6 +1209,9 @@ static const bool s_reg_live_test_actions = (
     SActionRegistry::instance().registerType(
         QStringLiteral( "set-reroot-stale" ),
         []{ return new SSetRerootStaleAction; } ),
+    SActionRegistry::instance().registerType(
+        QStringLiteral( "set-reroot-cache-hold" ),
+        []{ return new SSetRerootCacheHoldAction; } ),
     SActionRegistry::instance().registerType(
         QStringLiteral( "assert-audio-onset" ),
         []{ return new SAssertAudioOnsetAction; } ),

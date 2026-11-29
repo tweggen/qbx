@@ -123,6 +123,10 @@ length_t AudioEngine::pullBlock(float* const* outChannels, std::size_t nChannels
         pageFrameOffset_ = 0;
         cachedPageValidFrames_ = 0;
         rtHeldRoot_ = root;
+        // QBX-325: a re-root may have handed this root's warmed pages over;
+        // updateFrozenPage() takes them from there instead of looking them up
+        // (property 8).
+        rtHandoffActive_ = true;
     }
 
     // Adopt a pending live seek (requestSeek). We are the RT pull thread — the
@@ -138,6 +142,10 @@ length_t AudioEngine::pullBlock(float* const* outChannels, std::size_t nChannels
         pageFrameOffset_ = 0;
         cachedPageValidFrames_ = 0;
         resetResamplers();
+        // QBX-325: the re-root's seek drops the page held above, so its
+        // handoff must stay usable past it (property 8). Any seek may use an
+        // armed handoff: only a CURRENT page covering the position is served.
+        rtHandoffActive_ = true;
     }
 
     // Tier 1 Enhancement: Use frozen pages for state-continuous rendering
@@ -523,7 +531,18 @@ void AudioEngine::updateFrozenPage(uint64_t desiredPos, twComponent *root) {
         // Lock-free cache lookup (read-only audio thread).
         // Audio thread never allocates pages, only reads existing ones.
         // Read-ahead thread allocates and freezes pages; this just reads the cache.
-        auto page = root->getPageIfExists(pageStartPos);
+        // QBX-325: a page a re-root HANDED over is taken from there, without
+        // the cache's try-lock (property 8); every other page is looked up.
+        std::shared_ptr<twOutputPage> page;
+        const bool handed = [&] {
+            const std::shared_ptr<twOutputPage> *h =
+                rerootHandoffFor(root, pageStartPos, epochNow, widthNow);
+            if (!h) return false;
+            page = *h;   // refcount increment: lock-free, no allocation
+            rerootHandoffsAdopted_.fetch_add(1, std::memory_order_relaxed);
+            return true;
+        }();
+        if (!handed) page = root->getPageIfExists(pageStartPos);
         if (page && page->validAspects != 0 &&
             page->contentEpoch.load() >= epochNow &&
             twPageWidthUsable(page.get(), widthNow) &&
@@ -706,18 +725,70 @@ void AudioEngine::configureResampling(uint32_t inRate, uint32_t outRate) {
     ensureResampleBuffers(width, (std::size_t) maxInputFrames);
 }
 
+std::atomic<std::uint64_t> AudioEngine::rerootHandoffsAdopted_{0};
+
+const std::shared_ptr<twOutputPage> *
+AudioEngine::rerootHandoffFor(twComponent *root, offset_t pageStartPos,
+                              uint64_t epochNow, idx_t widthNow)
+{
+    // PULL THREAD, inside the block's pullSeq_ scope (updateFrozenPage). The
+    // seq_cst load pairs with the setter's revoke-then-await: a block that
+    // reads true here is one the setter waits out before it touches
+    // handoffPages_ again, so reading them here races nothing.
+    if (!rtHandoffActive_) return nullptr;
+    if (!handoffReady_.load(std::memory_order_seq_cst) ||
+        handoffRoot_.load(std::memory_order_relaxed) != root) {
+        rtHandoffActive_ = false;
+        return nullptr;
+    }
+    for (const auto &pg : handoffPages_) {
+        // The fast path's own acceptance, nothing looser.
+        if (pg && pg->validAspects != 0 && pg->startPosition == pageStartPos &&
+            pg->contentEpoch.load() >= epochNow &&
+            twPageWidthUsable(pg.get(), widthNow))
+            return &pg;
+    }
+    // The playhead has left what was handed (or it went stale): from here on
+    // the cache is the only source, as before the re-root.
+    rtHandoffActive_ = false;
+    return nullptr;
+}
+
 std::shared_ptr<twComponent> AudioEngine::frozenRoot() const
 {
     std::shared_ptr<twComponent> r = std::atomic_load( &frozenDemandRoot_ );
     return r ? r : synthOutput_;
 }
 
-void AudioEngine::setFrozenDemandRoot( const std::shared_ptr<twComponent> &root )
+void AudioEngine::setFrozenDemandRoot( const std::shared_ptr<twComponent> &root,
+                                      std::shared_ptr<twOutputPage> warmPage,
+                                      std::shared_ptr<twOutputPage> warmNextPage )
 {
     // Main thread. A no-op when nothing moves, because the drop below is not
     // free: it costs the RT its held page and the readahead its frontier.
     std::shared_ptr<twComponent> old = std::atomic_load( &frozenDemandRoot_ );
     if( old == root ) return;
+
+    // THE HANDOFF (QBX-325, property 8), armed BEFORE the root is published so
+    // that the first block to read the new root already finds it. Revoke any
+    // earlier one first and wait until no block can still be copying it; only
+    // then are handoffPages_ ours to overwrite. If the pull is stalled past the
+    // bound the handoff is skipped and the re-root behaves as before it.
+    handoffReady_.store( false, std::memory_order_seq_cst );
+    bool handoffArmed = false;
+    if( warmPage && readaheadThread_.joinable() ) {
+        if( pullSeq_.awaitQuiescent() ) {
+            handoffPages_[0] = std::move( warmPage );
+            handoffPages_[1] = std::move( warmNextPage );
+            handoffRoot_.store( root ? root.get() : synthOutput_.get(),
+                                std::memory_order_relaxed );
+            handoffReady_.store( true, std::memory_order_seq_cst );
+            handoffArmed = true;
+        } else {
+            TW_LOGW( "playback", "[PLAYBACK] re-root handoff skipped: the pull did "
+                     "not leave its block within the bound (QBX-325)" );
+        }
+    }
 
     // PUBLISH (QBX-287; CONTRACT "The frozen lane RE-ROOTS", property 6). The
     // owning handle first, for the readahead's next pass; then the raw pointer
@@ -732,6 +803,8 @@ void AudioEngine::setFrozenDemandRoot( const std::shared_ptr<twComponent> &root 
         // Everything parked earlier was replaced before this store, so the
         // pull, now past a block boundary after it, cannot hold any of them.
         retiredRoots_.clear();
+        // Likewise a revoked handoff: no block still to come reads it.
+        if( !handoffArmed ) { handoffPages_[0].reset(); handoffPages_[1].reset(); }
     } else {
         TW_LOGW( "playback", "[PLAYBACK] frozen-root swap: the pull did not leave "
                  "its block within the bound; the old root is kept alive until a "
@@ -898,13 +971,25 @@ void AudioEngine::readaheadLoop() {
             // restarts at the end of the CONTIGUOUS run of the new root's
             // current pages from the playhead's page, and at pageStart only
             // when that run is empty -- one store, never a dip.
+            //
+            // READ WITH THE BLOCKING READER (QBX-325). This probe used
+            // getPageIfExists(), the RT's try-lock, which answers "no page"
+            // whenever another thread holds the cache lock -- under load, the
+            // demand workers freezing this very root. A probe that misses the
+            // warmed pages stores the frontier at pageStart, behind the
+            // playhead, and the pull's frontier test then underruns a WARM
+            // re-root for a block. This is not the RT: it may wait out the
+            // short critical section (twcomponent.h, QBX-223).
             const uint64_t epochNow = root->contentEpochNow();
             uint64_t restartAt = (uint64_t) pageStart;
             std::shared_ptr<twOutputPage> lastCurrent;
+            const auto run = root->getPagesInRange(
+                pageStart, pageStart + (offset_t) (READAHEAD_PAGES * pageSize));
             for (int i = 0; i < READAHEAD_PAGES; ++i) {
-                auto pg = root->getPageIfExists((offset_t) restartAt);
-                if (!pg || pg->validAspects == 0 || pg->contentEpoch.load() < epochNow ||
-                    (uint64_t) pg->startPosition != restartAt)
+                std::shared_ptr<twOutputPage> pg;
+                for (const auto &c : run)
+                    if (c && (uint64_t) c->startPosition == restartAt) { pg = c; break; }
+                if (!pg || pg->validAspects == 0 || pg->contentEpoch.load() < epochNow)
                     break;
                 lastCurrent = pg;
                 restartAt += pageSize;

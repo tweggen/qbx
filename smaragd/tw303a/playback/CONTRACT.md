@@ -646,7 +646,7 @@ plug for the closure exclusion to work through.
 
 `AudioEngine::setFrozenDemandRoot()` installs the mixer's `twMixer` — the bus
 sum, BELOW the master chain — and every frozen-lane use of `synthOutput_` goes
-through the published root (property 6). Seven properties are contractual:
+through the published root (property 6). Eight properties are contractual:
 
 1. **`graphChannels()` still reports `synthOutput_`'s width.** That number is
    the PROJECT's width and feeds twSpeaker's device rule. A re-rooting says
@@ -782,6 +782,84 @@ through the published root (property 6). Seven properties are contractual:
    `qxa.master_insert_monitor_clock` (the gesture as a user makes it). NOT
    gated on its own: the no-dip restart - it closes a window of microseconds
    between two stores, which no case forces.
+
+8. **A warm re-root reaches its pages WITHOUT A TRY-LOCK (QBX-325).** Property
+   7 makes the new root's pages current. It does not make them reachable,
+   because three readers at a re-root used `twComponent::getPageIfExists()`, a
+   try-lock on the root's cache that answers "no page" whenever another thread
+   holds the lock. Under load that thread is a demand worker freezing this very
+   root, and it gets descheduled. `reroot_warm_stale` failed about 1 % of runs
+   at 36 to 72 spinners on 12 cores with the re-root WARM and one or two blocks
+   discarded right after the publication. In the one failure classified by a
+   probe, the pull's lookup had SERVED a current page and the block was still
+   short, at the frontier test. The three readers, and what each does now:
+   - **The readahead's root-change restart probe** (`readaheadLoop`, "Frozen
+     root changed") walks the new root's contiguous current pages and stores
+     the frontier at their end (property 7's no-dip restart). A missed
+     try-lock stored it at the page START, behind the playhead, and
+     `pullBlock`'s `readaheadPos > pos` test underran a warm re-root. It now
+     reads with `getPagesInRange()`, the blocking reader. It is not the RT,
+     so it may wait out the critical section.
+   - **twSpeaker's warm-up and its warm/cold probe** (`currentRootPageAt`).
+     These run on the main thread. A missed try-lock counted a warm re-root
+     cold and handed nothing over, so they also read with `getPagesInRange()`.
+   - **The pull's own lookup** must stay non-blocking. Instead, the re-root
+     HANDS it the pages: `setFrozenDemandRoot(root, warmPage, warmNextPage)`
+     carries the page under the playhead and the next one, as the probe
+     found them current. `updateFrozenPage()` takes a handed page in place of
+     the lookup if the fast path would accept it (valid, own start position,
+     current epoch, usable width). Otherwise it looks up as before.
+     `rtHandoffActive_` is set by the root change and by the seek seam, and
+     cleared the first time the playhead reaches a page the handoff does not
+     hold.
+
+   **The handoff is published like the root (property 6).** The setter stores
+   `handoffReady_ = false` seq_cst and waits for `pullSeq_` to go quiescent.
+   Only then does it write `handoffPages_` and `handoffRoot_` and store
+   `handoffReady_ = true`, and all of that happens BEFORE the root pointer is
+   published, so the first block that reads the new root already finds the
+   handoff. The pull reads the pages only inside a block that loaded
+   `handoffReady_` true (seq_cst), so it never races a write. Taking one is a
+   `shared_ptr` copy: a refcount increment, lock-free, with no allocation. The
+   handed pages are references themselves, so none of them can die on the RT
+   while the handoff is armed. They are released at the next root change,
+   after its quiescence. If the pull is stalled past the bound, the handoff is
+   skipped and logged, and the re-root behaves as it did before QBX-325.
+
+   **After QBX-325, `getPageIfExists()` is read only by the RT in these
+   paths.** The readahead's restart probe and twSpeaker's warm-up and probe
+   use the blocking reader (twcomponent.h, QBX-223). The readahead's
+   per-window "already current?" checks (`existing = root->getPageIfExists`)
+   still use the try-lock. A miss there only fails to ADVANCE the frontier,
+   never lowers it, so they are not this property's.
+
+   Gates, all deterministic through `set-reroot-cache-hold`, which holds the
+   new root's cache lock (`CacheLockForTests`) for 150 ms on a helper thread:
+   - `qxa.reroot_handoff_locked` (`at="publish"`, held from before the
+     publication): no short pull and `rerootHandoffs` >= 1;
+   - `qxa.reroot_probe_locked` (`at="probe"`, held from before the warm/cold
+     probe): warm, handed;
+   - `qxa.reroot_warm_stale`: warm, no discarded miss over the whole run,
+     handed.
+   Sabotage, measured (3 idle runs each, every result identical across runs):
+   - the handoff removed: `reroot_handoff_locked` reads
+     `discardedMissFrames=7168 rerootHandoffs=0`; the other two fail only on
+     their `minRerootHandoffs` witness;
+   - the restart probe back on the try-lock, VERBATIM: `reroot_handoff_locked`
+     reads `discardedMissFrames=8192` with `rerootHandoffs=2`, meaning the pull
+     HAD its pages and the frontier stopped it. A first attempt that kept the
+     blocking `getPagesInRange()` and only swapped in a try-lock read inside
+     it bit NOTHING, because the blocking call had already waited the hold
+     out. A sabotage must revert the reader, not just the read;
+   - the warm/cold probe back on the try-lock: `reroot_probe_locked` reads
+     `coldReroots=1 rerootHandoffs=0 discardedMissFrames=7168`;
+     `reroot_handoff_locked` does not bite, because its hold starts after the
+     probe;
+   - the warm-up skipped (a COLD re-root): all three fail with `coldReroots=1`.
+   NOT gated: a missed try-lock in the readahead's per-window check (it only
+   delays the frontier), and the RT-side drop of a handed page that the cache
+   has evicted meanwhile. That one is the same last-reference question as any
+   held page and is unchanged by this property.
 
 **Ownership order is asymmetric**, because the guard fires on whoever is not the
 pump: **entering** a closure re-roots FIRST and then takes ownership; **leaving**

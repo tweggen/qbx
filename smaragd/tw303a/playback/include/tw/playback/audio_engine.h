@@ -260,7 +260,23 @@ public:
      * for the RT pull to finish the one block that may still be reading the old
      * root, so that the old root is never released under it.
      */
-    void setFrozenDemandRoot( const std::shared_ptr<twComponent> &root );
+    void setFrozenDemandRoot( const std::shared_ptr<twComponent> &root,
+                              std::shared_ptr<twOutputPage> warmPage = nullptr,
+                              std::shared_ptr<twOutputPage> warmNextPage = nullptr );
+    /// QBX-325: `warmPage` and `warmNextPage`, when given, are the new root's
+    /// page under the playhead and the one after it, already CURRENT
+    /// (twSpeaker's re-root warm-up made and probed them). They are HANDED to
+    /// the pull with the re-root, so the blocks after it reach them without
+    /// the RT's lookup, which is a try-lock on the root's cache
+    /// (twComponent::getPageIfExists) and misses whenever a demand worker
+    /// freezing that root holds the lock. See the playback CONTRACT, "The
+    /// frozen lane RE-ROOTS", property 8.
+    ///
+    /// Process-wide count of pages the pull took from a re-root handoff
+    /// instead of the cache. Cumulative; a gate's witness that the handoff,
+    /// not a lucky lookup, served the blocks after a re-root.
+    static std::uint64_t rerootHandoffsAdopted()
+    { return rerootHandoffsAdopted_.load(std::memory_order_relaxed); }
 
     /// Whether the readahead thread is running, i.e. whether a re-root lands
     /// on a lane that is already serving pages (QBX-320: only then is there a
@@ -314,6 +330,27 @@ private:
     //    retiredRoots_ (main thread only) and released at the next setter call
     //    that does observe a quiescent pull, or with the engine.
     std::shared_ptr<twComponent> frozenDemandRoot_;
+    // THE RE-ROOT HANDOFF (QBX-325; CONTRACT "The frozen lane RE-ROOTS",
+    // property 8). handoffPages_ are written by the MAIN thread only while
+    // handoffReady_ is false AND the pull has been seen quiescent after that
+    // store, so no block can be reading them; the pull reads them only inside
+    // a block that loaded handoffReady_ true, and copies one (a refcount
+    // increment: lock-free, no allocation). They are references themselves,
+    // so a handed page cannot die on the RT while the handoff is armed; they
+    // are released at the next root change.
+    std::shared_ptr<twOutputPage> handoffPages_[2];
+    std::atomic<twComponent *>    handoffRoot_{nullptr};
+    std::atomic<bool>             handoffReady_{false};
+    static std::atomic<std::uint64_t> rerootHandoffsAdopted_;
+    // Pull thread only: set by a root change and by a seek, cleared once the
+    // playhead reaches a page the handoff does not hold.
+    bool rtHandoffActive_ = false;
+    // Pull thread: the handed page for `pageStartPos`, if it is one the fast
+    // path would accept; nullptr otherwise.
+    const std::shared_ptr<twOutputPage> *rerootHandoffFor( twComponent *root,
+                                                           offset_t pageStartPos,
+                                                           uint64_t epochNow,
+                                                           idx_t widthNow );
     std::atomic<twComponent *> rtFrozenRoot_{nullptr};
     twRtQuiescence pullSeq_;   // the handshake (twrtquiescence.h)
     std::vector<std::shared_ptr<twComponent>> retiredRoots_;

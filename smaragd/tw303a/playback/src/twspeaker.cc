@@ -40,6 +40,7 @@ twSpeaker::~twSpeaker()
     backend_->closeDevice();
     deviceRunning_.store(false, std::memory_order_relaxed);
     deviceState_.store(DeviceState::CLOSED, std::memory_order_release);
+    if (rerootCacheHold_.joinable()) rerootCacheHold_.join();   // QBX-325 seam
 }
 
 std::shared_ptr<audio::AudioEngine> twSpeaker::engineSnapshot() const
@@ -374,6 +375,20 @@ bool twSpeaker::isPlaying()
     return isPlaying_;
 }
 
+// The new root's page at `ps` if it is CURRENT, read with the BLOCKING reader
+// (QBX-325). Main thread: getPageIfExists() is the RT's try-lock and answers
+// "no page" whenever a demand worker holds the cache lock, which under load
+// counted warm re-roots cold and kept the warm-up re-demanding pages it had.
+static std::shared_ptr<twOutputPage> currentRootPageAt(twComponent &root, offset_t ps)
+{
+    const uint64_t epochNow = root.contentEpochNow();
+    for (const auto &pg : root.getPagesInRange(ps, ps + 1))
+        if (pg && pg->startPosition == ps && pg->validAspects != 0 &&
+            pg->contentEpoch.load() >= epochNow)
+            return pg;
+    return nullptr;
+}
+
 void twSpeaker::setLiveMasterClosure(
     bool closure, const std::shared_ptr<twComponent> &frozenRootUnderMaster)
 {
@@ -403,24 +418,39 @@ void twSpeaker::setLiveMasterClosure(
             // until SLiveMonitor publishes the linear one, and the root above
             // the master runs exactly those processors.)
             const std::shared_ptr<twComponent> &nr = liveFrozenRootUnderMaster_;
+            std::shared_ptr<twOutputPage> rerootPage, rerootNext;
             if (nr && e->readaheadActive()) {
                 if (staleRerootForTest_.exchange(false, std::memory_order_relaxed))
                     nr->bumpContentEpoch();
                 warmRerootTarget(*e, nr);
+                startRerootCacheHold(nr, true);   // QBX-325 seam, `atProbe`
                 // Probed apart from the warm-up, so a gate sees a cold re-root
                 // whether or not the warm-up ran.
                 const offset_t cap = (offset_t) twOutputPage::FRAME_CAPACITY;
                 const offset_t ps  = twFloorAlign((offset_t) e->currentPosition(), cap);
-                auto pg = nr->getPageIfExists(ps);
-                const bool current = pg && pg->validAspects != 0 &&
-                                     pg->contentEpoch.load() >= nr->contentEpochNow() &&
-                                     pg->startPosition == ps;
+                auto pg = currentRootPageAt(*nr, ps);
+                const bool current = pg != nullptr;
                 (current ? warmReroots_ : coldReroots_).fetch_add(1, std::memory_order_relaxed);
+                if (current) {
+                    rerootPage = std::move(pg);
+                    // The warm-up made the next page current too; hand it on
+                    // if it still is.
+                    rerootNext = currentRootPageAt(*nr, ps + cap);
+                }
                 if (!current)
                     TWSPK_LOG( "re-root below the master published COLD: the new root's "
                                "page at %lld is not current (QBX-320)", (long long) ps );
             }
-            e->setFrozenDemandRoot(liveFrozenRootUnderMaster_);
+            // QBX-325 TEST SEAM: hold the new root's cache lock across the
+            // publication, taken BEFORE the root is published so the pull's
+            // first block cannot get in first.
+            startRerootCacheHold(liveFrozenRootUnderMaster_, false);
+            // QBX-325: hand the warmed pages to the pull with the re-root, so
+            // the blocks after it reach them without the cache's try-lock
+            // (CONTRACT "The frozen lane RE-ROOTS", property 8). Only CURRENT
+            // pages: a cold re-root has nothing worth handing over.
+            e->setFrozenDemandRoot(liveFrozenRootUnderMaster_, std::move(rerootPage),
+                                  std::move(rerootNext));
         }
         liveMasterClosure_.store(closure, std::memory_order_release);
         return;
@@ -430,6 +460,29 @@ void twSpeaker::setLiveMasterClosure(
                                          : std::shared_ptr<twComponent>();
     if (auto e = engineSnapshot())
         e->setFrozenDemandRoot(liveFrozenRootUnderMaster_);
+}
+
+void twSpeaker::startRerootCacheHold(const std::shared_ptr<twComponent> &root,
+                                     bool atProbe)
+{
+    // TEST SEAM (QBX-325), main thread. A helper thread holds the root's
+    // cache lock for the armed time; we return once it HOLDS it.
+    if (!root || rerootCacheHoldMs_.load(std::memory_order_relaxed) <= 0 ||
+        rerootCacheHoldAtProbe_.load(std::memory_order_relaxed) != atProbe)
+        return;
+    const int holdMs = rerootCacheHoldMs_.exchange(0, std::memory_order_relaxed);
+    if (holdMs <= 0) return;
+    if (rerootCacheHold_.joinable()) rerootCacheHold_.join();
+    std::atomic<bool> held{false};
+    rerootCacheHold_ = std::thread([root, holdMs, &held] {
+        twComponent::CacheLockForTests lock(*root);
+        held.store(true, std::memory_order_release);
+        std::this_thread::sleep_for(std::chrono::milliseconds(holdMs));
+    });
+    while (!held.load(std::memory_order_acquire)) std::this_thread::yield();
+    TWSPK_LOG( "re-root cache hold: TEST FAULT - the new root's page cache is locked "
+               "for %d ms from %s (QBX-325)", holdMs,
+               atProbe ? "before the warm/cold probe" : "before the publication" );
 }
 
 void twSpeaker::warmRerootTarget(audio::AudioEngine &engine,
@@ -443,12 +496,7 @@ void twSpeaker::warmRerootTarget(audio::AudioEngine &engine,
     const offset_t cap = (offset_t) twOutputPage::FRAME_CAPACITY;
     const auto t0 = std::chrono::steady_clock::now();
     const auto deadline = t0 + std::chrono::milliseconds(kBoundMs);
-    auto isCurrent = [&](offset_t ps) {
-        auto pg = root->getPageIfExists(ps);
-        return pg && pg->validAspects != 0 &&
-               pg->contentEpoch.load() >= root->contentEpochNow() &&
-               pg->startPosition == ps;
-    };
+    auto isCurrent = [&](offset_t ps) { return currentRootPageAt(*root, ps) != nullptr; };
     int demands = 0;
     bool warm = false;
     // Re-read the playhead on every pass: it keeps moving while we wait, and

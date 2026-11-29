@@ -427,6 +427,18 @@ public:
     void setStaleRerootForTest(bool on) {
         staleRerootForTest_.store(on, std::memory_order_relaxed);
     }
+    /// TEST SEAM (QBX-325): at the next re-root below the master, a helper
+    /// thread HOLDS the new root's page-cache lock (twComponent::
+    /// CacheLockForTests) from right before the publication for `ms`
+    /// milliseconds, so every RT try-lock lookup on that root misses for that
+    /// long - the state a descheduled readahead worker leaves the cache in,
+    /// made certain instead of likely. One-shot. `atProbe` takes the hold
+    /// earlier, right after the warm-up and before the warm/cold probe, so the
+    /// probe itself has to read through it.
+    void setRerootCacheHoldForTest(int ms, bool atProbe = false) {
+        rerootCacheHoldAtProbe_.store(atProbe, std::memory_order_relaxed);
+        rerootCacheHoldMs_.store(ms < 0 ? 0 : ms, std::memory_order_relaxed);
+    }
 
 public:
     // THE FROZEN LANE. Unchanged in every respect except one: when the device is
@@ -573,6 +585,11 @@ private:
     std::atomic<int>           attachHoldMsForTest_{ 0 };   // QBX-275 seam
     std::atomic<int>           forcedMisses_{ 0 };          // QBX-320 seam
     std::atomic<bool>          staleRerootForTest_{ false };// QBX-320 seam
+    std::atomic<int>           rerootCacheHoldMs_{ 0 };     // QBX-325 seam
+    std::atomic<bool>          rerootCacheHoldAtProbe_{ false };
+    // Starts the seam's hold if one is armed for this point (main thread).
+    void startRerootCacheHold(const std::shared_ptr<twComponent> &root, bool atProbe);
+    std::thread                rerootCacheHold_;            // main thread only
     std::atomic<std::uint64_t> discardedMissFrames_{ 0 };   // QBX-320 remedy 3
     std::atomic<std::uint64_t> warmReroots_{ 0 };           // QBX-320 remedy 2
     std::atomic<std::uint64_t> coldReroots_{ 0 };

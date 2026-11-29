@@ -78,6 +78,13 @@ worth stating:
   rather than blocking, so it cannot stall the UI and cannot deadlock against
   a freeze in flight. A lost try-lock is indistinguishable from an absent
   page, which is why `twLevelProbe` keeps the previous tick's page.
+  **Sanctioned only where a miss is harmless.** A reader that turns "no page"
+  into a DECISION must not use it off the RT: the readahead's root-change
+  restart probe stored its frontier behind the playhead on a lost try-lock,
+  and twSpeaker's re-root probe counted a warm re-root cold. Both now read
+  with `getPagesInRange()`, and the RT's own lookup is spared the try-lock
+  at a re-root by a page handoff (QBX-325; playback CONTRACT, "The frozen
+  lane RE-ROOTS", property 8).
 - **Reading a page's samples while a worker re-freezes it in place is an
   ACCEPTED race**, not a bug to fix: `getOrAllocatePage` re-renders into the
   same buffer and `validFrames` is a plain `uint32_t`. `samples` is sized once
