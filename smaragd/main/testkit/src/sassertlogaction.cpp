@@ -4,6 +4,7 @@
 
 #include <QDebug>
 #include <QDomElement>
+#include <QHash>
 
 #include <atomic>
 #include <vector>
@@ -14,6 +15,9 @@ namespace {
 // moves it, the action reads it, and both are on the main thread — the atomic
 // is only so that nothing here is a data race if a future runner is not.
 std::atomic<uint64_t> g_windowStart{ 0 };
+// Where the most recent action of each verb started, for `since` (QBX-333).
+// Main thread only, as the runner is.
+QHash<QString, uint64_t> g_verbStart;
 
 bool parseLevel( const QString &spec, tw::LogLevel &out )
 {
@@ -33,7 +37,9 @@ void SAssertLogAction::beginAction( const QString &verb )
     // An assert-log does not move the window: two of them in a row must both
     // examine the action they follow, not each other.
     if( verb == QLatin1String("assert-log") ) return;
-    g_windowStart.store( tw::TwLog::instance().nextSeq() );
+    const uint64_t at = tw::TwLog::instance().nextSeq();
+    g_windowStart.store( at );
+    g_verbStart.insert( verb, at );
 }
 
 uint64_t SAssertLogAction::windowStart()
@@ -63,7 +69,16 @@ SApplyResult SAssertLogAction::apply( SProject * /*project*/ )
     }
 
     tw::TwLog &log = tw::TwLog::instance();
-    const uint64_t from = windowStart();
+    uint64_t from = windowStart();
+    if( !since_.isEmpty() ) {
+        const auto it = g_verbStart.constFind( since_ );
+        if( it == g_verbStart.constEnd() ) {
+            qWarning() << "SAssertLogAction: since=" << since_
+                       << "names no action this run has started";
+            return { false, nullptr };
+        }
+        from = it.value();
+    }
     const uint64_t to   = log.nextSeq();
 
     // Drained in chunks: the window can legitimately span a whole render, and
@@ -108,6 +123,7 @@ void SAssertLogAction::writeXml( QDomElement &elem ) const
     elem.setAttribute( "minCount", QString::number( minCount_ ) );
     elem.setAttribute( "maxCount", QString::number( maxCount_ ) );
     if( !level_.isEmpty() ) elem.setAttribute( "level", level_ );
+    if( !since_.isEmpty() ) elem.setAttribute( "since", since_ );
 }
 
 bool SAssertLogAction::readXml( const QDomElement &elem, int /*version*/ )
@@ -120,6 +136,7 @@ bool SAssertLogAction::readXml( const QDomElement &elem, int /*version*/ )
     minCount_ = elem.attribute( "minCount", "1" ).toInt( &ok1 );
     maxCount_ = elem.attribute( "maxCount", "-1" ).toInt( &ok2 );
     level_    = elem.attribute( "level", "" );
+    since_    = elem.attribute( "since", "" );
     if( !ok1 || !ok2 ) {
         qWarning() << "SAssertLogAction::readXml: invalid minCount/maxCount";
         return false;

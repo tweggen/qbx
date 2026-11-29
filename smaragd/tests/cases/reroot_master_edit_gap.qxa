@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-333: AN EDIT ON THE MASTER LANE DOES NOT COOL A WARM RE-ROOT.
+
+  reroot_warm_stale kept failing about 1 % of runs under load after QBX-325,
+  always warm (warmReroots=1), one 1024-frame block discarded, rerootHandoffs=0:
+  the RT had been handed the warmed page and rejected it, because the new
+  root's content epoch had moved on past the page's (16 against 17). The bump
+  came from the case's own next action. The plan flips to a Closure on
+  SLiveMonitor's 40 ms tick, and when that tick fires in the event pump right
+  after the master `insert-plugin`, the `set-plugin-param` on the master runs
+  after the publication and before the pull's first block. A master lane edit
+  is delegated to its mixer (proposal 45 D11), and the mixer staled its whole
+  summing chain, the BUS SUM included: the very component a Closure re-roots
+  the frozen lane to, although nothing on the master lane is below it.
+
+  `set-reroot-master-edit` makes that order certain: it runs the master lane's
+  own invalidation (STrack::invalidateRenderPath, the route a master insert's
+  parameter, its bypass and the master fader share) between the re-root's
+  warm/cold probe and its publication. The master chain and the rewire above
+  it must still go stale; the bus sum must not, so the handed page is still
+  current when the pull reads it.
+
+  The fixture is reroot_warm_stale's without the stale seam, so the warm-up
+  has nothing to repair and the only way to a discarded block is the edit.
+  `expect="fired"` is the witness that the edit really ran: without it a seam
+  that never fired would pass this case on main.
+-->
+<SActionScript version="1" name="reroot_master_edit_gap">
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+    <set-track-input trackPath="0" input="audio:file:3"/>
+    <set-monitor-mode trackPath="0" mode="on"/>
+    <insert-plugin trackPath="0" slotIndex="0"
+                   format="clap" uid="tw.test.clap.gain"
+                   name="Smaragd Test Gain" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <set-plugin-param trackPath="0" slotIndex="0" paramId="0" value="0.25"/>
+
+    <add-track index="-1"/>
+    <add-sample trackPath="1" filePath="../test_autosaw.wav" timePos="0"/>
+    <add-sample trackPath="1" filePath="../test_autosaw.wav" timePos="192000"/>
+    <set-track-volume trackPath="1" volume="-60"/>
+
+    <arm-track trackPath="0" armed="1"/>
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead minAdvance="4096" timeoutMs="30000"/>
+    <wait-ms ms="2600"/>
+
+    <!-- THE SEAM: the master lane is edited in the re-root's gap. -->
+    <set-reroot-master-edit/>
+
+    <!-- THE GESTURE: the plan flips to a Closure and the frozen lane re-roots
+         below the master, with the transport rolling. -->
+    <insert-plugin trackPath="$master" slotIndex="0"
+                   format="clap" uid="tw.test.clap.gain"
+                   name="Smaragd Test Gain" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <set-plugin-param trackPath="$master" slotIndex="0" paramId="0" value="2.0"/>
+
+    <wait-ms ms="2600"/>
+    <assert-log level="warn" contains="the RT pops the ring only" minCount="1"
+                since="insert-plugin"/>
+    <set-reroot-master-edit expect="fired"/>
+
+    <toggle-playback play="0"/>
+
+    <assert-frozen-lane minWarmReroots="1" maxColdReroots="0"
+                        maxStallFrames="0" maxDiscardedMissFrames="0"
+                        minRerootHandoffs="1"/>
+
+    <arm-track trackPath="0" armed="0"/>
+    <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="2"/>
+  </assertions>
+
+</SActionScript>

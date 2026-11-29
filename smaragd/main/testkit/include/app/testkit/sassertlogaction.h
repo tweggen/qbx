@@ -29,6 +29,13 @@
  *             how a case pins "this warning no longer happens".
  * - level:    "" (any, default) or error|warn|info|debug|trace: only records
  *             AT that level count.
+ * - since:    "" (default: the window below) or the name of an EARLIER verb
+ *             of this run: the window then starts where the most recent action
+ *             of that name started, and runs to here (QBX-333). For a line
+ *             whose action is not fixed - one logged by a timer that may fire
+ *             in the event pump after any of several actions - so that no
+ *             single preceding action can hold it. A verb not yet seen in the
+ *             run is a refusal, never an empty window.
  *
  * THE WINDOW: records logged since the previous action STARTED (the runner
  * marks each boundary; consecutive assert-logs share one window, so two of
@@ -50,7 +57,8 @@ public:
     QString name() const override { return QStringLiteral("assert-log"); }
     QStringList knownAttributes() const override {
         return {QStringLiteral("contains"), QStringLiteral("minCount"),
-                QStringLiteral("maxCount"), QStringLiteral("level")};
+                QStringLiteral("maxCount"), QStringLiteral("level"),
+                QStringLiteral("since")};
     }
     SApplyResult apply( SProject *project ) override;
     void writeXml( QDomElement &elem ) const override;
@@ -71,6 +79,7 @@ private:
     int     minCount_ = 1;
     int     maxCount_ = -1;
     QString level_;
+    QString since_;
 };
 
 #endif
