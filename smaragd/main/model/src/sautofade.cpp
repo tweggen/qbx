@@ -43,13 +43,6 @@ length_t framesOf( const SProject *project )
     return n;
 }
 
-void seedInto( SProject *project )
-{
-    if( !project ) return;
-    project->setProp( QString::fromLatin1( SProjectProps::AutoFadeMs ),
-                      SProjectProps::autoFadeMsSeed() );
-}
-
 bool isSeamless( SClipWindow &left, SClipWindow &right )
 {
     // The same content OBJECT, not an equal path (see the header).

@@ -91,8 +91,8 @@ inline bool isRecordMode( const QString &m )
 // moves every byte-identity golden and every per-second RMS gate in the suite.
 //
 // So: the READ default is autoFadeMsDefault(), which is ZERO, and the 3 ms the
-// feature promises is autoFadeMsSeed(), written once into a project at the
-// moment it is CREATED (sautofade::seedInto, called only from the fresh-project
+// feature promises is the SEED, SOpt::AutoFadeMs, written once into a project at
+// the moment it is CREATED (sautofadeseed::seedInto, called only from the fresh-project
 // paths -- never after a load, the srecordmodeseed.h rule). A new project
 // fades; an old project is untouched; and nothing has to remember which,
 // because the file says.
@@ -102,9 +102,9 @@ inline constexpr char AutoFadeMs[] = "autoFadeMs";   // double, milliseconds
 /// Every project file written before plan 53 is one of these.
 inline double autoFadeMsDefault() { return 0.0; }
 
-/// What a BRAND-NEW project is created with (D3a (a)): 3 ms, long enough to
-/// kill the click of a hard edge and short enough to be inaudible as a fade.
-inline double autoFadeMsSeed() { return 3.0; }
+// What a BRAND-NEW project is created with is NOT spelled here (QBX-192): it
+// is the user's `SOpt::AutoFadeMs` (default 3 ms), read by
+// `sautofadeseed::seedInto` in shell, because model may not see SSettings.
 
 // WHETHER THE AUDIO DEVICE IS OPENED AT THE PROJECT RATE (QBX-296, the
 // author's decision of 2026-11-09: per project, not per user). True: qbx asks

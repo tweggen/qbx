@@ -87,6 +87,11 @@ QVariant SOpt::def( const QString &key )
     // nobody looked at would rearrange the arranger behind the user's back.
     if( key == LocatorAfterRecord )   return QStringLiteral( "return" );
     if( key == TakesExpandOnLanding ) return QStringLiteral( "landing" );
+    // The auto-fade SEED (plan 53 P5, D3a (a)): 3 ms, long enough to kill the
+    // click of a hard clip edge and short enough to be inaudible as a fade.
+    // This is the one place the number lives; `SProjectProps` keeps only the
+    // READ default, which is 0 (see soptions.h for why the two differ).
+    if( key == AutoFadeMs )           return 3.0;
     // Transport polish (proposal 21 L5). Both bar counts are 0 because a
     // count-in or a pre-roll nobody asked for delays every take; the click
     // level is a comfortable -6 dBFS accent, with the ordinary beat at 0.7 of

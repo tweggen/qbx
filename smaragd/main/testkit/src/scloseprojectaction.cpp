@@ -1,6 +1,6 @@
 #include "app/testkit/scloseprojectaction.h"
-#include "app/model/sautofade.h"
 #include "app/shell/srecordmodeseed.h"
+#include "app/shell/sautofadeseed.h"
 
 #include <QCoreApplication>
 #include <QDomElement>
@@ -49,7 +49,7 @@ SApplyResult SCloseProjectAction::apply( SProject *project )
         // ...and the auto-fade seed, for the same reason: this verb's whole
         // point is that it builds its replacement through the REAL new-project
         // path (plan 53 §5.2), so every seed fileNew applies has to be here.
-        sautofade::seedInto( fresh );
+        sautofadeseed::seedInto( fresh );
         fresh->setSampleBaseDir( baseDir );
         fresh->setRootComponent( new SStdMixer( fresh ) );
         app.setCurrentProject( fresh );

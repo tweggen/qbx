@@ -79,8 +79,8 @@
 #include "app/servicesui/srecordingprogress.h"
 #include "app/servicesui/slogview.h"
 #include "app/servicesui/soptions.h"
-#include "app/model/sautofade.h"
 #include "app/shell/srecordmodeseed.h"
+#include "app/shell/sautofadeseed.h"
 #include "app/shell/sunusedrecordingsview.h"
 #include "app/objects/cut/scut.h"
 #include "app/objects/wave/splainwave.h"
@@ -1087,12 +1087,13 @@ void SMainWindow::fileNew()
     // MERGES over what is already there. A seed there would make every project
     // saved before plan 53 read the user's INI value instead of "takes".
     srecmodeseed::seedInto( currentProject_ );
-    // ...and the 3 ms PLAYBACK AUTO-FADE (plan 53 P5, decision D3a (a)). The
+    // ...and the PLAYBACK AUTO-FADE (plan 53 P5, decision D3a (a)), from the
+    // user's INI since QBX-192 (SOpt::AutoFadeMs, 3 ms by default). The
     // same rule and the same reason: a seed on the fileOpen path would make
     // every project saved before plan 53 read 3 ms — the property load merges
     // over whatever is already there — and every one of them would render
     // differently than it does today.
-    sautofade::seedInto( currentProject_ );
+    sautofadeseed::seedInto( currentProject_ );
 
     createDocksToolbars();    
     // (void) efl;

@@ -6,6 +6,7 @@
 class QTreeWidget;
 class QStackedWidget;
 class QComboBox;
+class QDoubleSpinBox;
 class QCheckBox;
 class QLabel;
 class QListWidget;
@@ -17,7 +18,9 @@ class QLineEdit;
 
 // Per-user preferences dialog: a category tree on the left, one option page per
 // category on the right (QStackedWidget), with OK / Cancel / Apply. Reads from
-// and writes to SSettings. Categories: Mouse navigation, Audio, Log, Plugins.
+// and writes to SSettings. Categories: Mouse navigation, Event Editor, Audio,
+// MIDI, Log, Plugins, Media, Mixing, Recording -- in that order, which is the
+// order of both the tree and the stack.
 //
 // The tree item and the stack page for a category MUST be added in the same
 // order: the mapping is by top-level index, nothing else.
@@ -62,6 +65,31 @@ public:
     // describe string could make; this exists so the round trip through the
     // REAL dialog -- load, Apply, re-read -- is assertable too.
     QString describeMixingPage() const;
+    // Same house pattern for the Recording page (QBX-192): the four per-user
+    // plan-53 settings as the INI spells them, `recordModeShown=` (the label
+    // the record-mode combo is showing, in plan 53's vocabulary), and the
+    // page's own position: `page=` (the page currently showing), `treeIndex=`
+    // and `stackIndex=` (where the Recording tree item and the Recording
+    // stack page sit). The last two must be EQUAL -- the tree and the stack
+    // map by index and nothing else -- and must stay 8, because the page was
+    // APPENDED and every page above it keeps its number. Never parsed by
+    // production code; fields are appended, never inserted.
+    QString describeRecordingPage() const;
+    // A TEST SEAM for the Recording page (QBX-192), used only by the
+    // `set-recording-options` verb. Sets one control as the user would:
+    // `field` is a describe field name (autoFadeMs, recordMode,
+    // locatorAfterRecord, expandOnLanding) and `value` its INI spelling.
+    // Returns an empty string on success, otherwise why it was refused -- a
+    // combo value the combo does not offer, an out-of-range number -- so a
+    // case cannot drive the page into a state the mouse cannot reach.
+    QString setRecordingControl( const QString &field, const QString &value );
+    // The Recording page's own share of apply(), public for the same verb.
+    // apply() calls exactly this; the verb calls it ALONE, because the whole
+    // apply() also writes the Audio page's device keys and resizes the log
+    // ring, and a case has no business doing either to the developer's real
+    // smaragd.ini (options_last_page.qxa records the same reason for using
+    // Cancel). The wiring of this call into apply() is checked by hand.
+    void applyRecordingPage();
     // The tree item label of the page currently showing (e.g. "Audio"), for
     // headless coverage of AC-b1's remembered-page round trip. Never parsed
     // by production code.
@@ -116,6 +144,7 @@ private:
     QWidget *buildPluginsPage();
     QWidget *buildMediaPage();
     QWidget *buildMixingPage();
+    QWidget *buildRecordingPage();
     void loadMousePage();
     void loadEventEditorPage();
     void loadAudioPage();
@@ -124,6 +153,7 @@ private:
     void loadPluginsPage();
     void loadMediaPage();
     void loadMixingPage();
+    void loadRecordingPage();
     void applyMousePage();
     void applyEventEditorPage();
     void applyAudioPage();
@@ -193,6 +223,13 @@ private:
     QComboBox *soloScope_ = nullptr;
     // Mixing page (QBX-260): whether a monitor mode needs the record arm.
     QComboBox *monitorArming_ = nullptr;
+    // Recording page (QBX-192): plan 53's per-user seeds and preferences.
+    // Behaviour, not hardware, which is why none of it is on the Audio page.
+    QWidget        *recordingPage_      = nullptr;
+    QDoubleSpinBox *autoFadeMs_         = nullptr;   // SOpt::AutoFadeMs
+    QComboBox      *recordMode_         = nullptr;   // SOpt::MidiRecordMode
+    QComboBox      *locatorAfterRecord_ = nullptr;   // SOpt::LocatorAfterRecord
+    QComboBox      *expandOnLanding_    = nullptr;   // SOpt::TakesExpandOnLanding
     QLabel    *logPathLabel_;
 
     // MIDI page (proposal 37 P7b). `midiVirtualBtn_` is DISABLED where the

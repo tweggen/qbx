@@ -1806,3 +1806,37 @@ page uses it rather than re-deriving it:
   `falling back to the legacy pull at <pos>` with the reason.
   `assert-clip-channels` has no fallback on purpose — the pull's content-epoch
   caveat is what that verb was written to avoid.
+
+## `assert-recording-options` / `set-recording-options` (QBX-192)
+
+The Options -> Recording page's pair, built on the house pattern: the REAL
+`SOptionsDialog`, off screen, never shown, never closed through `done()` (so
+neither writes `ui/optionsLastPage`).
+
+* `assert-recording-options` matches `contains=` / `absent=` against
+  `describeRecordingPage()`, honouring `initialPage`. The dump is
+  `autoFadeMs=|recordMode=|recordModeShown=|locatorAfterRecord=|expandOnLanding=|page=|treeIndex=|stackIndex=`,
+  fields APPENDED, never inserted.
+* `set-recording-options` sets the named controls through
+  `setRecordingControl()` — which REFUSES a value no control offers, so a case
+  cannot reach a state the mouse cannot — and then calls `applyRecordingPage()`
+  ALONE. Not the whole `apply()`: that also writes the Audio page's device
+  keys and resizes the log ring, in the developer's real INI. The cost is that
+  the wiring of `applyRecordingPage()` into `apply()` is gated by nothing
+  headless; it is a one-line call, and the PR's hand check covers it.
+* **NO CASE CO-OWNS A KEY TO TEST THE PAGE.** When the page was built, all four
+  of its keys already had an owning case, and `set-recording-options` writes
+  the real INI exactly as `set-option` does. So each owner carries the page's
+  round trip for its own key — load, Apply, disk (`assert-settings-file`), the
+  product obeying it:
+
+  | key | owning case |
+  |---|---|
+  | `audio/autoFadeMs` | `auto_fade_seed.qxa` (to a fresh project's render) |
+  | `midi/recordMode` | `record_mode_ini_seed.qxa` (and shown word vs stored spelling) |
+  | `transport/locatorAfterRecord` | `record_locator_stay.qxa` |
+  | `takes/expandOnLanding` | `takes_auto_expand.qxa` |
+
+  `options_recording_page.qxa` owns nothing and writes nothing; it gates the
+  page's position (appended at 8, `treeIndex == stackIndex`, every page above
+  at its old number), that all four controls exist, and the seam's refusals.

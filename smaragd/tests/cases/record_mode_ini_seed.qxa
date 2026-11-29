@@ -9,6 +9,17 @@
   SOpt default at the end, and NO OTHER CASE MAY READ OR WRITE IT.
   midi_record_modes.qxa, which used to drive that key, no longer touches it.
 
+  THE OPTIONS -> RECORDING PAGE DOES NOT TAKE THE KEY OVER (QBX-192, decided
+  2026-11-28). The page edits four INI keys and every one of them already had
+  an owning case, so instead of a fifth case co-owning them, each OWNER carries
+  the page's round trip for its own key - this case for `midi/recordMode`,
+  auto_fade_seed for `audio/autoFadeMs`, record_locator_stay and
+  takes_auto_expand for the two P6 keys - and options_recording_page.qxa
+  gates only the page's structure and writes nothing. So here the seed is
+  driven THROUGH the page (`set-recording-options`, the page's own controls
+  and Apply), the disk is read back, a fresh dialog is checked to load it, and
+  the combo is checked to SHOW plan 53's word while it STORES the INI's.
+
   WHY THE KEY IS `midi/recordMode` AND NOT A NEW ONE. It predates plan 53 and
   already means exactly this — "how should a recorded pass combine with what is
   there" — in a three-value vocabulary (new-take | overdub | replace). Plan 53
@@ -48,7 +59,9 @@
     <!-- The project the runner made was built before this case set anything,
          so it carries whatever the ambient INI said. Nothing is asserted about
          it; the case starts measuring after it has set the key itself. -->
-    <set-option key="midi/recordMode" value="replace"/>
+    <set-recording-options recordMode="replace"/>
+    <assert-settings-file contains="recordMode=replace"/>
+    <assert-recording-options contains="|recordMode=replace|recordModeShown=Replace|"/>
 
     <!-- A FRESH project through the real new-project path picks the seed up. -->
     <close-project/>
@@ -71,26 +84,42 @@
     <assert-record-mode project="overdub"/>
 
     <!-- overdub maps to itself through the seed. -->
-    <set-option key="midi/recordMode" value="overdub"/>
+    <set-recording-options recordMode="overdub"/>
+    <assert-settings-file contains="recordMode=overdub"/>
     <close-project/>
     <assert-record-mode project="overdub"/>
 
     <!-- new-take is the INI's own spelling for plan 53's `takes`, and because
          that EQUALS the default the seed writes no property at all — which is
          what keeps a new project byte-identical to a pre-plan-53 one. -->
-    <set-option key="midi/recordMode" value="new-take"/>
+    <set-recording-options recordMode="new-take"/>
+    <assert-settings-file contains="recordMode=new-take"/>
+    <!-- THE TWO VOCABULARIES, held apart: the INI says `new-take`, the
+         combo says plan 53's word. -->
+    <assert-recording-options contains="|recordMode=new-take|recordModeShown=Takes|"/>
     <close-project/>
     <assert-record-mode project="takes"/>
+
+    <!-- The page offers plan 53's WORDS but stores only the INI's spellings,
+         so `takes` is not a value its control can be set to. Refused, and
+         nothing is written. -->
+    <set-recording-options recordMode="takes" expectReject="true"/>
+    <assert-settings-file contains="recordMode=new-take"/>
 
     <!-- An INI value no build understands lands on the default rather than
          pinning the project to a mode no planner knows. -->
     <set-option key="midi/recordMode" value="nonsense"/>
     <close-project/>
     <assert-record-mode project="takes"/>
+    <!-- ...and the Options page KEEPS it rather than showing the first item,
+         so opening the dialog and pressing Apply cannot rewrite a value the
+         user never touched. -->
+    <assert-recording-options contains="|recordMode=nonsense|recordModeShown=nonsense (from smaragd.ini)|"/>
 
     <!-- RESTORE THE KEY to its SOpt default, so the INI comes back
          byte-identical and the next case finds what it expects. -->
-    <set-option key="midi/recordMode" value="new-take"/>
+    <set-recording-options recordMode="new-take"/>
+    <assert-settings-file contains="recordMode=new-take"/>
   </actions>
 
 </SActionScript>

@@ -537,6 +537,7 @@ set(APP_UI_FILES
     shell/include/app/shell/smainwindow.h
     shell/include/app/shell/ssecretstore.h
     shell/include/app/shell/srecordmodeseed.h
+    shell/include/app/shell/sautofadeseed.h
     shell/include/app/shell/ssettings.h
     shell/src/sautomationrecorder.cpp
     shell/src/sapplication.cpp
@@ -561,6 +562,7 @@ set(APP_UI_FILES
     shell/src/ssecretstore.cpp
     shell/src/ssecretstorebackend.h
     shell/src/srecordmodeseed.cpp
+    shell/src/sautofadeseed.cpp
     shell/src/ssettings.cpp
     # --- app/testkit
     testkit/include/app/testkit/sactionrunner.h
