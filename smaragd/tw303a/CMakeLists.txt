@@ -1309,6 +1309,9 @@ add_executable(warp_bench sources/tests/warp_bench.cc)
 target_link_libraries(warp_bench PRIVATE tw_sources tw_sidecar)
 tw_module_test(mix_test                     mix/tests/mix_test.cc                       tw_mix)
 tw_module_test(panlaw_test                  mix/tests/panlaw_test.cc                    tw_mix)
+# QBX-196: twCompColumn::xfadeSpanOf, the crossfade query a painter asks, is
+# the fade the column RENDERS -- measured in a frozen page at every clamp.
+tw_module_test(compcolumn_test              mix/tests/compcolumn_test.cc                tw_mix)
 tw_module_test(schedule_test                schedule/tests/schedule_test.cc             tw_schedule tw_pages)
 tw_module_test(events_test                  events/tests/events_test.cc                 tw_events)
 # The committed SMF corpus (type 0 with running status, a multi-track type 1 with

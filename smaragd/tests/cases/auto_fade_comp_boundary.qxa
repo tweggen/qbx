@@ -23,7 +23,7 @@
   own) that was gated before this feature existed.
 
   WHERE IT IS IMPLEMENTED, and why that is the whole design: in
-  `clampedXfade_nolock`, the ONE function both `planPage` and `freezePage` ask
+  `xfadeSpanOf`, the ONE function both `planPage` and `freezePage` ask
   what a boundary's crossfade is. Two frames of that answer disagreeing between
   the plan and the render is proposal 19 Inv-1's failure, and a fallback
   written anywhere else could produce it. Every clamp therefore applies to the
