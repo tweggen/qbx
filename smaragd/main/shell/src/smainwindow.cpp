@@ -4393,6 +4393,20 @@ bool SMainWindow::clickLane( const QString &trackPath, offset_t time,
     return v->clickLane( track, time, mods );
 }
 
+bool SMainWindow::bandSelect( const QString &fromTrack, int fromTakeRow,
+                              offset_t fromTime, const QString &toTrack,
+                              int toTakeRow, offset_t toTime,
+                              Qt::KeyboardModifiers mods )
+{
+    SStdMixerView *v = ensureArranger_();
+    if( !v ) return false;
+    STrack *from = trackAtPath_( fromTrack );
+    STrack *to = trackAtPath_( toTrack );
+    if( !from || !to ) return false;
+    return v->bandSelect( from, fromTakeRow, fromTime, to, toTakeRow, toTime,
+                          mods );
+}
+
 bool SMainWindow::doubleClickLane( const QString &trackPath, offset_t time,
                                    Qt::KeyboardModifiers mods )
 {
@@ -5764,19 +5778,33 @@ QString SMainWindow::describeTakeLane( const QString &trackPath, int takeRow,
     // takes the mark back out of the span and leaves every other number alone.
     // So the height is reported directly: a tick pair is ~30 % of the band, a
     // full-height line ~95 %.
+    //
+    // ...AND HOW WIDE EACH ONE IS (QBX-196), in columns, in x order. A comp
+    // boundary that crossfades is drawn as a BAND as wide as the fade the
+    // audio applies, and a band is one RUN: `cutMarkRuns` and `cutMarkPcts`
+    // would report a 3 ms auto-fade and a hard cut identically and say
+    // nothing about the extent. Pixels rather than frames, because pixels are
+    // what is drawn; a case sets the zoom so that frames per pixel is exact.
     int markCols = 0, markRuns = 0, markTallest = 0;
-    QStringList markPcts;
+    QStringList markPcts, markWidths;
     bool inMark = false;
+    int markRunStart = -1;
     for( int x = 0; x < img.width(); ++x ) {
-        if( markPerCol[x] <= 0 ) { inMark = false; continue; }
+        if( markPerCol[x] <= 0 ) {
+            if( inMark ) markWidths << QString::number( x - markRunStart );
+            inMark = false;
+            continue;
+        }
         ++markCols;
         if( markPerCol[x] > markTallest ) markTallest = markPerCol[x];
         if( !inMark ) {
             inMark = true;
             ++markRuns;
+            markRunStart = x;
             markPcts << QString::number( pct( x, spanFirst ) );
         }
     }
+    if( inMark ) markWidths << QString::number( img.width() - markRunStart );
     const int markHeightPct = bandH > 0
         ? (int) qRound( 100.0 * markTallest / bandH ) : 0;
 
@@ -5785,7 +5813,8 @@ QString SMainWindow::describeTakeLane( const QString &trackPath, int takeRow,
                     " firstGapStartPct=%11 firstGapEndPct=%12 waveMeanPct=%13"
                     " cutMarkCols=%14 cutMarkRuns=%15 cutMarkPcts=%16"
                     " cutMarkHeightPct=%17"
-                    " waveColor=#%18 bodyColor=#%19 cutMarkColor=#%20" )
+                    " waveColor=#%18 bodyColor=#%19 cutMarkColor=#%20"
+                    " cutMarkWidths=%21" )
         .arg( row ).arg( dimmed ? 1 : 0 ).arg( top ).arg( bandH )
         .arg( spanFirst ).arg( spanLast ).arg( cols ).arg( materialCols )
         .arg( gapCols ).arg( gapRuns )
@@ -5798,7 +5827,12 @@ QString SMainWindow::describeTakeLane( const QString &trackPath, int takeRow,
         .arg( markHeightPct )
         .arg( (uint) ( waveRgb & 0xffffff ), 6, 16, QChar( '0' ) )
         .arg( (uint) ( bodyRgb & 0xffffff ), 6, 16, QChar( '0' ) )
-        .arg( (uint) ( markRgb & 0xffffff ), 6, 16, QChar( '0' ) );
+        .arg( (uint) ( markRgb & 0xffffff ), 6, 16, QChar( '0' ) )
+        // APPENDED, never inserted: the assert-* verbs match substrings, and a
+        // field placed inside the string would break every assertion that
+        // spans the seam.
+        .arg( markWidths.isEmpty() ? QStringLiteral( "-" )
+                                   : markWidths.join( QLatin1Char( ',' ) ) );
 }
 
 QString SMainWindow::describeLaneOverlay( const QString &trackPath, int w, int h,

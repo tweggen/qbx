@@ -377,6 +377,17 @@ picture — an envelope that stops at the extent inside a waveform that does not
   a boundary `nextCompEdgeAfter` already found; that walk still ignores
   crossfades. Gate: `compcolumn_test` (tw303a/mix), which measures the fade in
   a frozen page at every clamp and requires the query to equal it.
+- **A boundary that crossfades is drawn as a BAND** (QBX-196, plan 53 §4.4):
+  `drawCutMarks` asks `compXfadeAt` at the edge the run walk found
+  (`nextCompEdgeAfter` from the column before the run) and draws the same two
+  TICKS as a line, across every visible column whose frame lies in the span.
+  A fade narrower than a pixel covers no column and stays a line, and so do an
+  extent edge (not a segment) and any boundary the clamps take to zero. Gate:
+  `take_comp_xfade_band.qxa`, which puts each band's width (`assert-take-lane
+  cutMarkWidths`) beside the same span pinned frame for frame in the rendered
+  audio against a hard-cut reference. It covers the seeded 3 ms auto-fade with
+  no declared `xfade`, a neighbour clamp, and an incoming extent that starts at
+  the boundary (a line).
 
 Still unwindowed by the extent, deliberately: `resolveEventClip` (plan 53 P3,
 MIDI parity — an event column needs the RECORD cut, not just its position
