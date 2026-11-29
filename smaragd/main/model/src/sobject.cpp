@@ -1274,7 +1274,7 @@ void SObject::invalidateRenderPath()
         // call site is what stops the next edit kind from being silently
         // inaudible again.
         if (SObject *owner = renderPathOwner()) {
-            owner->invalidateRenderPath();
+            owner->invalidateRenderPathForOwned(this);
             // ...and THIS lane's routing dependents (proposal 55 D7): a send
             // lane may itself feed a send lane, and the owner's own walk only
             // ever finds the owner.
@@ -1363,7 +1363,7 @@ void SObject::invalidateRenderPathRange( offset_t start, offset_t end )
         // positions, so no mapping is needed -- unlike a clip window, which is
         // why mapChildRangesToSelf exists for the ordinary walk.
         if (SObject *owner = renderPathOwner()) {
-            owner->invalidateRenderPathRange( start, end );
+            owner->invalidateRenderPathRangeForOwned( this, start, end );
             owner->invalidateRoutingDependents(
                 { { this, { { start, end } } } }, false );
         }

@@ -1147,6 +1147,11 @@ a root that owns routing (`SStdMixer`, `objects/mixer` inv. 29) overrides it.
 When the walk cannot find the edited object and falls to `renderPathOwner()`
 (45 D11, a system lane), the owner is handed the object itself as well, so a
 send lane's OWN routing dependents are reached from an edit on that lane.
+The owner's walk itself is asked through `invalidateRenderPathForOwned( lane )`
+and its range twin (QBX-333), whose default is the owner's ordinary
+`invalidateRenderPath[Range]()`. The owner may scope it by WHICH lane it owns:
+`SStdMixer` leaves its bus sum out for the master lane (`objects/mixer`
+inv. 14).
 
 **Proposal 55 M2 adds two virtuals beside it.** `routingInputsChanged()` is
 asked of the root that holds a lane (`splacements::rootHolding`) when
