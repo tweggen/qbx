@@ -76,7 +76,10 @@ private:
  * catch-ups (`catchUps`) and the input frames it dropped to repay the positions
  * they skipped (`catchUpResyncFrames`), and the frames skipped by catch-ups
  * that ended an `inject-pump-late` (`forcedLateCatchUpFrames`, the seam's own
- * witness). Every bound is unchecked unless given;
+ * witness), and - QBX-325 - the re-root handoffs the pull adopted
+ * (`rerootHandoffs`, AudioEngine::rerootHandoffsAdopted: the first block after
+ * a warm re-root held the warmed page instead of looking it up). Every bound
+ * is unchecked unless given;
  * min* and max* are separate claims, and the values are printed either way.
  */
 class SAssertFrozenLaneAction : public SAction
@@ -98,6 +101,7 @@ private:
     qint64 minCatchUps_ = -1;
     qint64 minCatchUpResync_ = -1, maxCatchUpResync_ = -1;
     qint64 minForcedLate_ = -1;
+    qint64 minHandoffs_ = -1;   // QBX-325
 };
 
 /**
@@ -139,6 +143,30 @@ public:
 
 private:
     int blocks_ = 1;
+};
+
+/**
+ * `set-reroot-cache-hold` - TEST SEAM (QBX-325): at the next re-root below the
+ * master a helper thread holds the new root's page-cache lock for `ms`
+ * milliseconds from right before the publication, so every RT try-lock lookup
+ * on that root misses for that long (twSpeaker::setRerootCacheHoldForTest).
+ * `at` = "publish" (default) or "probe": from right after the warm-up, so the
+ * warm/cold probe has to read through the lock too.
+ */
+class SSetRerootCacheHoldAction : public SAction
+{
+public:
+    SSetRerootCacheHoldAction() = default;
+    QString name() const override
+    { return QStringLiteral( "set-reroot-cache-hold" ); }
+    QStringList knownAttributes() const override;
+    SApplyResult apply( SProject *project ) override;
+    void writeXml( QDomElement &elem ) const override;
+    bool readXml( const QDomElement &elem, int version ) override;
+
+private:
+    int ms_ = 100;
+    bool atProbe_ = false;
 };
 
 /**

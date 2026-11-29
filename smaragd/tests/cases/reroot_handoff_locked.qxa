@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-325: A WARM RE-ROOT HANDS ITS PAGES TO THE PULL.
+
+  reroot_warm_stale failed about 1 % of runs under 36-72 spinners on 12 cores
+  with the re-root WARM (warmReroots=1, coldReroots=0) and one or two blocks
+  discarded right after the publication. Two readers at a re-root used the
+  page cache's TRY-LOCK (twComponent::getPageIfExists): the pull's own lookup,
+  and the readahead's root-change restart probe, which stored the frontier at
+  the page START, behind the playhead, whenever it missed - and the pull's
+  frontier test then underran a warm root. The warm-up makes the pages exist;
+  it cannot make a try-lock succeed.
+
+  `set-reroot-cache-hold` holds the new root's cache lock from right before
+  the publication for 150 ms (about seven blocks), which at this fixture's
+  re-root position (129024..131072) covers the playhead's page and the
+  crossing into the next one. Both readers must therefore get by without a
+  try-lock: the pull takes the pages the re-root HANDED it, and the restart
+  probe reads with the blocking reader (playback CONTRACT, "The frozen lane
+  RE-ROOTS", property 8). `rerootHandoffs` is the witness that the handoff,
+  not a lookup that happened to win, served the blocks.
+
+  Measured (QBX-325, sabotage): handoff removed -> discardedMissFrames=7168,
+  rerootHandoffs=0 on 3 of 3 runs; restart probe back on the try-lock ->
+  discardedMissFrames=8192 with rerootHandoffs=2 on 3 of 3 (the pull HAD its
+  pages; the frontier stopped it). stallFrames is bounded too: a short pull
+  landing before the closure flag is published is a stall, not a discard.
+-->
+<SActionScript version="1" name="reroot_handoff_locked">
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+    <set-track-input trackPath="0" input="audio:file:3"/>
+    <set-monitor-mode trackPath="0" mode="on"/>
+    <insert-plugin trackPath="0" slotIndex="0"
+                   format="clap" uid="tw.test.clap.gain"
+                   name="Smaragd Test Gain" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <set-plugin-param trackPath="0" slotIndex="0" paramId="0" value="0.25"/>
+
+    <add-track index="-1"/>
+    <add-sample trackPath="1" filePath="../test_autosaw.wav" timePos="0"/>
+    <add-sample trackPath="1" filePath="../test_autosaw.wav" timePos="192000"/>
+    <set-track-volume trackPath="1" volume="-60"/>
+
+    <arm-track trackPath="0" armed="1"/>
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead minAdvance="4096" timeoutMs="30000"/>
+    <wait-ms ms="2600"/>
+
+    <!-- THE SEAM: the new root's page cache is LOCKED across the re-root, so
+         every RT lookup on it misses for 150 ms (about seven blocks). -->
+    <set-reroot-cache-hold ms="150"/>
+
+    <!-- THE GESTURE: the plan flips to a Closure and the frozen lane re-roots
+         below the master, with the transport rolling. -->
+    <insert-plugin trackPath="$master" slotIndex="0"
+                   format="clap" uid="tw.test.clap.gain"
+                   name="Smaragd Test Gain" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <set-plugin-param trackPath="$master" slotIndex="0" paramId="0" value="2.0"/>
+
+    <wait-ms ms="2600"/>
+    <assert-log level="warn" contains="the RT pops the ring only" minCount="1"/>
+
+    <toggle-playback play="0"/>
+
+    <assert-frozen-lane minWarmReroots="1" maxColdReroots="0"
+                        maxStallFrames="0" maxDiscardedMissFrames="0"
+                        minRerootHandoffs="1"/>
+
+    <arm-track trackPath="0" armed="0"/>
+    <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="2"/>
+  </assertions>
+
+</SActionScript>
