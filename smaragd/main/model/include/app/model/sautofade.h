@@ -48,7 +48,8 @@ namespace sautofade {
  * ZERO IS THE READ DEFAULT AND THAT IS THE WHOLE SAFETY PROPERTY (D3a (a)):
  * no project file written before plan 53 carries the key, so every one of them
  * answers 0 here and renders exactly as it always did. The 3 ms the feature
- * promises arrives through `seedInto` at creation, never through this read.
+ * promises arrives through `sautofadeseed::seedInto` (shell) at creation,
+ * never through this read.
  */
 double msOf( const SProject *project );
 
@@ -62,30 +63,15 @@ double msOf( const SProject *project );
  */
 length_t framesOf( const SProject *project );
 
-/**
- * Write the 3 ms seed onto a BRAND-NEW project (D3a (a)).
- *
- * CALL IT ONLY FOR A FRESH PROJECT, NEVER AFTER A LOAD — the same rule, for
- * the same reason, as `srecmodeseed::seedInto` (see
- * app/shell/srecordmodeseed.h, which states it at length): `fileOpen`'s
- * `new SProject()` is the empty shell the loader fills, and property loading
- * MERGES over whatever is already there, so a seed written on that path would
- * survive for every file that LACKS the key — i.e. for every project saved
- * before plan 53.
- *
- * `auto_fade_seed.qxa` gates what a .qxa CAN gate about it: that a fresh
- * project through the real new-project path does fade, and that a file which
- * STATES a value wins over the seed. It cannot gate the fileOpen hazard
- * directly, because `SLoadProjectAction` loads into the CURRENT project and
- * clears the arrangements but not the properties — the same limitation
- * `record_mode_ini_seed.qxa` records for the record mode, and for the same
- * reason.
- *
- * It lives here rather than beside the record-mode seed because it reads no
- * INI and therefore needs nothing from the app layers; the shell calls it from
- * the same two places.
+/*
+ * THE SEED IS NOT HERE ANY MORE (QBX-192). A brand-new project's auto-fade
+ * comes from the user's INI (`SOpt::AutoFadeMs`, default 3 ms), and reading
+ * the INI needs `SSettings`, which is in shell -- a layer `model` may not see.
+ * So the seed is `sautofadeseed::seedInto` in app/shell/sautofadeseed.h,
+ * beside `srecmodeseed::seedInto`, which lives there for the same reason. It
+ * keeps the rule it had here: call it only for a FRESH project, never after a
+ * load.
  */
-void seedInto( SProject *project );
 
 /**
  * IS THE JOIN BETWEEN THESE TWO ABUTTING WINDOWS SEAMLESS? (D3b (a).)

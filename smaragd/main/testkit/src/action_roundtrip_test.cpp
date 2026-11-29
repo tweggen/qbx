@@ -768,6 +768,14 @@ const Fixture kFixtures[] = {
       "<assert-midi-options contains='backend=capture' absent='virtual=no'"
       " outputPorts='1' inputPorts='1'/>" },
     { "set-option", "<set-option key='midi/outOffsetMs' value='120'/>" },
+    // QBX-192. Every attribute of both is written only when given, so the
+    // fixtures name all of them.
+    { "assert-recording-options",
+      "<assert-recording-options contains='autoFadeMs=3.0' absent='page=Audio'"
+      " initialPage='8'/>" },
+    { "set-recording-options",
+      "<set-recording-options autoFadeMs='5' recordMode='overdub'"
+      " locatorAfterRecord='stay' expandOnLanding='armed'/>" },
     // --- the MIDI-in verbs (proposal 21 L0) ---------------------------------
     // The field form and the raw-bytes form are exclusive (bytes= suppresses
     // the fields on write), so the fixture uses the field form plus cc, and

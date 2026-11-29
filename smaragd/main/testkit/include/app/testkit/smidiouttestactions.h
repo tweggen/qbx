@@ -1,6 +1,8 @@
 #ifndef _SMIDIOUTTESTACTIONS_H_
 #define _SMIDIOUTTESTACTIONS_H_
 
+#include <QList>
+#include <QPair>
 #include <QString>
 
 #include "app/actions/saction.h"
@@ -211,6 +213,69 @@ private:
     // remembered, or page 0 if nothing is).
     int     page_   = -1;
     QString result_ = QStringLiteral( "ok" );   // "ok" | "cancel"
+};
+
+// assert-recording-options - the Options -> Recording page (QBX-192), the
+// house pattern: the REAL SOptionsDialog built off screen and never shown, and
+// a substring check against SOptionsDialog::describeRecordingPage().
+//
+//   contains / absent   substrings of the dump (at least one required)
+//   initialPage         the dialog ctor's argument; omitted = no explicit page,
+//                       as Edit -> Options opens it
+class SAssertRecordingOptionsAction : public SAction
+{
+public:
+    SAssertRecordingOptionsAction() = default;
+
+    QString name() const override
+    { return QStringLiteral( "assert-recording-options" ); }
+    QStringList knownAttributes() const override
+    {
+        return { QStringLiteral( "contains" ), QStringLiteral( "absent" ),
+                 QStringLiteral( "initialPage" ) };
+    }
+    SApplyResult apply( SProject *project ) override;
+    void writeXml( QDomElement &elem ) const override;
+    bool readXml( const QDomElement &elem, int version ) override;
+
+private:
+    QString contains_;
+    QString absent_;
+    int     initialPage_ = -2;   // -2 = not given (build with no page)
+};
+
+// set-recording-options - set controls on the Options -> Recording page the
+// way the user would, then APPLY that page (QBX-192).
+//
+// Builds the REAL SOptionsDialog off screen, so the page's load path runs
+// first, sets each named control through SOptionsDialog::setRecordingControl
+// (which refuses a value the control does not offer), and calls
+// applyRecordingPage() -- the page's own share of apply(), and nothing else:
+// the whole apply() also writes the Audio page's device keys and resizes the
+// log ring. What reaches the INI is therefore exactly what the page writes;
+// read it back with `assert-settings-file` (the on-disk spelling, e.g.
+// `autoFadeMs=5`) and `assert-recording-options` (a fresh dialog's load).
+//
+// Attributes, each optional but at least one required, in the INI's own
+// vocabulary: autoFadeMs (0..100), recordMode (new-take | overdub | replace),
+// locatorAfterRecord (return | stay), expandOnLanding (never | landing |
+// armed). It writes the developer's real smaragd.ini exactly as set-option
+// does, so the same rule holds: only the case that OWNS a key may set it.
+class SSetRecordingOptionsAction : public SAction
+{
+public:
+    SSetRecordingOptionsAction() = default;
+
+    QString name() const override
+    { return QStringLiteral( "set-recording-options" ); }
+    QStringList knownAttributes() const override;
+    SApplyResult apply( SProject *project ) override;
+    void writeXml( QDomElement &elem ) const override;
+    bool readXml( const QDomElement &elem, int version ) override;
+
+private:
+    // field -> value, in the describe() field order; only the given ones.
+    QList<QPair<QString, QString>> fields_;
 };
 
 // wait-ms - pump the event loop for a wall-clock duration.

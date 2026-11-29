@@ -1247,11 +1247,20 @@ load MERGES the file's keys over it, so a value in `defaults()` is what EVERY
 PROJECT EVER SAVED reads — no file written before plan 53 carries the key.
 Putting 3 ms there (D3a option (b)) would move every byte-identity golden and
 every per-second RMS gate in the suite. So `autoFadeMsDefault()` is 0,
-`autoFadeMsSeed()` is 3.0, and `seedInto` is called ONLY where a project is
+the seed is 3 ms, and the seed is written ONLY where a project is
 created with no file behind it: `SMainWindow`'s fileNew path and
 `close-project`'s fresh project. Never after a load — the rule
 `app/shell/srecordmodeseed.h` states at length for the record mode, for the
 same reason and with the same consequence if broken.
+
+*(Correction, QBX-192, 2026-11-28: the seed is no longer in this module. It
+was the literal `SProjectProps::autoFadeMsSeed()` written by
+`sautofade::seedInto`; it is now the user's INI key `SOpt::AutoFadeMs`
+(`audio/autoFadeMs`, default 3 ms, edited on Options -> Recording), and
+reading the INI needs `SSettings`, which model may not see. So the seed is
+`sautofadeseed::seedInto` in `app/shell/sautofadeseed.h`, beside the
+record-mode seed; everything else about the auto-fade stays here, because
+both of its consumers need it.)*
 
 **IT READS DURATIONS WITH THE BLOCKING FORM**, and so does its caller for the
 placement length. `getDuration()` / `duration()` take the try-lock snapshot and

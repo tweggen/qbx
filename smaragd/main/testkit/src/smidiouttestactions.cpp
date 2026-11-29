@@ -483,6 +483,94 @@ bool SCloseOptionsDialogAction::readXml( const QDomElement &elem, int )
     return true;
 }
 
+// ---------------------------------------------------- assert-recording-options
+
+SApplyResult SAssertRecordingOptionsAction::apply( SProject * )
+{
+    // Off screen, never shown (the house pattern). The ctor builds the
+    // Recording page, and building it runs loadRecordingPage(), which is the
+    // load path under test.
+    SOptionsDialog dialog( nullptr, initialPage_ == -2 ? -1 : initialPage_ );
+    const QString desc = dialog.describeRecordingPage();
+
+    QStringList problems;
+    if( !contains_.isEmpty() && !desc.contains( contains_ ) )
+        problems << QString( "expected to contain '%1'" ).arg( contains_ );
+    if( !absent_.isEmpty() && desc.contains( absent_ ) )
+        problems << QString( "expected NOT to contain '%1'" ).arg( absent_ );
+    if( !problems.isEmpty() ) {
+        qWarning().noquote() << "assert-recording-options: FAILED -"
+                             << problems.join( "; " ) << "in" << desc;
+        return { false, nullptr };
+    }
+    qDebug().noquote() << "assert-recording-options: OK" << desc;
+    return { true, nullptr };
+}
+
+void SAssertRecordingOptionsAction::writeXml( QDomElement &elem ) const
+{
+    if( !contains_.isEmpty() ) elem.setAttribute( "contains", contains_ );
+    if( !absent_.isEmpty() )   elem.setAttribute( "absent", absent_ );
+    if( initialPage_ != -2 )   elem.setAttribute( "initialPage", initialPage_ );
+}
+
+bool SAssertRecordingOptionsAction::readXml( const QDomElement &elem, int )
+{
+    contains_    = elem.attribute( "contains", QString() );
+    absent_      = elem.attribute( "absent", QString() );
+    initialPage_ = elem.attribute( "initialPage", "-2" ).toInt();
+    // Neither, and the verb asserts nothing (the minClips lesson).
+    return !contains_.isEmpty() || !absent_.isEmpty();
+}
+
+// ------------------------------------------------------ set-recording-options
+
+namespace {
+const char *const kRecordingFields[] = {
+    "autoFadeMs", "recordMode", "locatorAfterRecord", "expandOnLanding" };
+}
+
+QStringList SSetRecordingOptionsAction::knownAttributes() const
+{
+    QStringList out;
+    for( const char *f : kRecordingFields ) out << QString::fromLatin1( f );
+    return out;
+}
+
+SApplyResult SSetRecordingOptionsAction::apply( SProject * )
+{
+    SOptionsDialog dialog( nullptr );
+    for( const auto &f : fields_ ) {
+        const QString why = dialog.setRecordingControl( f.first, f.second );
+        if( !why.isEmpty() ) {
+            // Nothing is applied when any control refuses: a half-applied page
+            // is a state no Apply press produces.
+            qWarning().noquote() << "set-recording-options: refused -" << why;
+            return { false, nullptr };
+        }
+    }
+    dialog.applyRecordingPage();
+    qDebug().noquote() << "set-recording-options: applied"
+                       << dialog.describeRecordingPage();
+    return { true, nullptr };   // Not undoable: a per-user preference.
+}
+
+void SSetRecordingOptionsAction::writeXml( QDomElement &elem ) const
+{
+    for( const auto &f : fields_ ) elem.setAttribute( f.first, f.second );
+}
+
+bool SSetRecordingOptionsAction::readXml( const QDomElement &elem, int )
+{
+    fields_.clear();
+    for( const char *f : kRecordingFields ) {
+        const QString key = QString::fromLatin1( f );
+        if( elem.hasAttribute( key ) )
+            fields_.append( { key, elem.attribute( key ) } );
+    }
+    return !fields_.isEmpty();
+}
+
 // --------------------------------------------------------------------- wait-ms
 
 SApplyResult SWaitMsAction::apply( SProject * )
@@ -527,6 +615,12 @@ static const bool s_reg_midi_out_verbs = (
     SActionRegistry::instance().registerType(
         QStringLiteral( "close-options-dialog" ),
         []{ return new SCloseOptionsDialogAction; } ),
+    SActionRegistry::instance().registerType(
+        QStringLiteral( "assert-recording-options" ),
+        []{ return new SAssertRecordingOptionsAction; } ),
+    SActionRegistry::instance().registerType(
+        QStringLiteral( "set-recording-options" ),
+        []{ return new SSetRecordingOptionsAction; } ),
     SActionRegistry::instance().registerType(
         QStringLiteral( "wait-ms" ),
         []{ return new SWaitMsAction; } ),
