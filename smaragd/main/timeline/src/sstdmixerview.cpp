@@ -77,6 +77,7 @@
 #include "app/objects/cut/ssplitclipaction.h"
 #include "app/objects/cut/sduplicateclipaction.h"
 #include "app/selection/ssetselectionaction.h"
+#include "app/selection/sselectionmanager.h"
 #include "app/objects/cut/sresizeclipaction.h"
 #include "app/objects/mixer/screateassetaction.h"
 #include "app/objects/mixer/sextractarrangementaction.h"
@@ -167,6 +168,11 @@ static STakeStack *takeStackOfLink( SLink *lk )
 {
     return stakes::columnOfLink( lk );
 }
+
+// How far (Manhattan, px) a press may travel and still be a CLICK: the release
+// positions the cursor only within it, and a rubber band (QBX-229) exists only
+// beyond it, so the two gestures can never both claim one press.
+static const int SMV_CLICK_THRESHOLD_PX = 4;
 
 // THE WINDOW A CLIP GESTURE EDITS — resolved ONCE per gesture, proposal 42 M1.
 //
@@ -705,6 +711,8 @@ void SMVActualView::paintEvent( QPaintEvent * )
             lastPaintedCursorX_ = -1;   // off-screen: nothing to erase later
         }
     }
+    // The rubber band, over everything (QBX-229).
+    if( bandActive_ ) drawBand( p );
 }
 
 /**
@@ -2757,6 +2765,21 @@ void SMVActualView::mouseReleaseEvent( QMouseEvent *ev )
         return;
     }
 
+    // QBX-229: a band that became one commits ONE selection action and does
+    // not move the cursor; an armed band that never travelled is a click and
+    // falls through to the cursor positioning below, exactly as before.
+    if( bandArmed_ ) {
+        const bool active = bandActive_
+            || ( ev->pos() - lastClickPos_ ).manhattanLength() > SMV_CLICK_THRESHOLD_PX;
+        bandArmed_ = bandActive_ = false;
+        if( active ) {
+            commitBand( ev->pos() );
+            update();
+            return;
+        }
+        update();
+    }
+
     // W2: finalize a warp-marker drag (revert + one undoable action).
     if( markerDragArmed_ ) {
         finishMarkerDrag();
@@ -3059,7 +3082,7 @@ void SMVActualView::mouseReleaseEvent( QMouseEvent *ev )
         // Check that the mouse didn't move significantly (within 4 pixels).
         // This distinguishes a click from a small drag (so we don't seek while
         // editing).
-        const int CLICK_THRESHOLD = 4;
+        const int CLICK_THRESHOLD = SMV_CLICK_THRESHOLD_PX;
         QPoint delta = ev->pos() - lastClickPos_;
         if( delta.manhattanLength() <= CLICK_THRESHOLD ) {
             // No range drag and minimal mouse movement = pure click.
@@ -3874,6 +3897,21 @@ void SMVActualView::mouseMoveEvent( QMouseEvent *ev )
             armFollowHold();
             setLeftOffset( (offset_t)( ((double)currentOffset)/secondWidth_*srate) );
         }
+    }
+
+    // QBX-229: an armed band owns the drag. It becomes a band only past the
+    // release's own click threshold, so a press that does not travel is still
+    // a click (cursor) and draws nothing. The edge pan above has already run,
+    // which is why the anchor is held in frames rather than pixels.
+    if( bandArmed_ ) {
+        if( !bandActive_
+            && ( ev->pos() - lastClickPos_ ).manhattanLength() > SMV_CLICK_THRESHOLD_PX )
+            bandActive_ = true;
+        if( bandActive_ ) {
+            bandCur_ = ev->pos();
+            update();
+        }
+        return;
     }
 
     // Ge the current track.
@@ -4780,6 +4818,7 @@ void SMVActualView::mousePressEvent( QMouseEvent *ev )
 	      ev->button() );
     updateLastClickVars( ev->pos() );
     clipDragTakeIndex_ = -1;   // reset; the take-lane branch below may re-arm it
+    bandArmed_ = bandActive_ = false;   // QBX-229: only an empty-space press arms one
 
     // The top ruler band hosts the time-range selector.
     if( ev->pos().y() < SMV_TIME_RULER_HEIGHT ) {
@@ -4870,8 +4909,14 @@ void SMVActualView::mousePressEvent( QMouseEvent *ev )
                     compSwipeTake_  = clickRow->takeRow;
                     compSwipeFrom_  = lastClickOffset_;
                     update();
+                    return;
                 }
             }
+            // Nothing of this take row under the pointer: the take lane shows
+            // nothing here (a plain cut on the track is drawn on the composite
+            // lane only), so it is empty space and the press arms a BAND
+            // (QBX-229). It used to do nothing at all.
+            armBand( ev->pos(), ev->modifiers() );
             return;
         }
     }
@@ -4890,6 +4935,11 @@ void SMVActualView::mousePressEvent( QMouseEvent *ev )
             // Ctrl = toggle, Shift = range-select from the last selected
             // track. Runs whether or not the click also landed on a clip.
             smv_.applyTrackSelectionClick( lastClickTrack_, ev->modifiers() );
+            // EMPTY lane space arms a rubber band (QBX-229, inv. 68). The
+            // track selection above is left exactly as it was: the press
+            // cannot know yet whether this is a click or a band, and the
+            // band changes the CLIP selection, a separate list.
+            if( !lastClickSLink_ ) armBand( ev->pos(), ev->modifiers() );
             if( lastClickSLink_ ) {
                 // From the EVENT, not QGuiApplication::keyboardModifiers().
                 // The live-keyboard read was both less correct (it reports the
@@ -5039,10 +5089,130 @@ void SMVActualView::mousePressEvent( QMouseEvent *ev )
                     update();
                 }
             }
+        } else {
+            // No lane here at all (below the last one, or the master lane's
+            // row, which names no clip): empty space, so a band (QBX-229).
+            armBand( ev->pos(), ev->modifiers() );
         }
         // Note: cursor seeking is now deferred to mouseReleaseEvent so it only
         // happens on a click (no drag).
     }
+}
+
+// ---------------------------------------------------------------------------
+// RUBBER-BAND CLIP SELECTION (QBX-229, CONTRACT inv. 68)
+// ---------------------------------------------------------------------------
+
+void SMVActualView::armBand( const QPoint &pos, Qt::KeyboardModifiers mods )
+{
+    if( !smv_.getModel() ) return;
+    if( pos.y() < SMV_TIME_RULER_HEIGHT ) return;   // the ruler is the range drag's
+    bandArmed_ = true;
+    bandActive_ = false;
+    bandMods_ = mods;
+    // UNSNAPPED (the band never snaps): the frame under the pixel, clamped
+    // to the timeline's start, and the y in lane space so a vertical scroll
+    // cannot move the anchor either.
+    const offset_t t = getTimeOf( pos.x() );
+    bandAnchorTime_ = t < 0 ? 0 : t;
+    bandAnchorLaneY_ = pos.y() - SMV_TIME_RULER_HEIGHT + (int) upperLeftY_;
+    bandCur_ = pos;
+}
+
+void SMVActualView::drawBand( QPainter &p )
+{
+    const QPoint a( getXPosOfOffset( bandAnchorTime_ ),
+                    bandAnchorLaneY_ + SMV_TIME_RULER_HEIGHT - (int) upperLeftY_ );
+    const QRect r = QRect( a, bandCur_ ).normalized();
+    p.save();
+    p.setPen( QColor( 250, 210, 90 ) );          // the piano roll's marquee pen
+    p.setBrush( QColor( 250, 210, 90, 40 ) );
+    p.drawRect( r );
+    p.restore();
+}
+
+// A clip is BANDED when the band covers some point a click would have
+// selected it from: its row lies (partly) inside the band's vertical span and
+// its extent [start, end) INTERSECTS the band's frames [a, b]. Intersecting,
+// not contained -- the piano roll's marquee rule (noteRect().intersects()).
+// What counts as "a click would select it" follows the press path exactly:
+//   - a composite lane offers the track's OWN clips (child tracks are lanes,
+//     skipped as STrack::getTopMostSLinkAt skips them), so a folder's lane
+//     bands the folder's own clips and a COLLAPSED folder's children, having
+//     no rows, are not banded;
+//   - a take row offers only the take STACKS that have that take (the click
+//     selects the stack's own link, never a take);
+//   - automation rows and rows that name no link (the master lane) offer
+//     nothing.
+QList<SLink *> SMVActualView::linksInBand( offset_t a, offset_t b,
+                                          int laneY0, int laneY1 ) const
+{
+    QList<SLink *> out;
+    if( a > b ) std::swap( a, b );
+    if( laneY0 > laneY1 ) std::swap( laneY0, laneY1 );
+    for( int r = 0; r < smv_.rowCount(); ++r ) {
+        const int top = smv_.rowTop( r );
+        const int h = smv_.rowHeight( r );
+        if( top > laneY1 || top + h <= laneY0 ) continue;
+        const STrackRow *row = smv_.rowAt( r );
+        if( !row || !row->track || !row->link ) continue;
+        if( row->subKind == SubLaneKind::Automation ) continue;
+        for( SLink *lk : row->track->childLinks() ) {
+            if( !lk || dynamic_cast<STrack *>( &lk->getSObject() ) ) continue;
+            if( !lk->hasStartTime() ) continue;
+            if( row->takeRow >= 0 ) {
+                STakeStack *stack = takeStackOfLink( lk );
+                if( !stack || !stack->takeAt( row->takeRow ) ) continue;
+            }
+            const offset_t s = lk->getStartTime();
+            if( s > b ) continue;
+            if( lk->getSObject().hasDuration()
+                && s + (offset_t) lk->getSObject().getDuration() <= a )
+                continue;
+            if( !out.contains( lk ) ) out.append( lk );
+        }
+    }
+    return out;
+}
+
+// ONE undoable `set-selection`, rooted at THIS view's arrangement, for both
+// flavours: a plain band REPLACES the root's selection with what it banded
+// (nothing banded = an empty selection); a Shift-band TOGGLES each banded clip
+// against it, the Shift-click rule applied to many clips at once. The toggle
+// is computed here and submitted as the resulting set rather than as a
+// `toggle-selection`, because toggle-selection resolves every path against
+// the MASTER whatever its root, and a band in an arrangement tab must select
+// in that tab. A band that would leave the selection as it is submits
+// nothing, so it costs no undo step.
+void SMVActualView::commitBand( const QPoint &pos )
+{
+    SProject *proj = smv_.getModel() ? &smv_.getModel()->getProject() : nullptr;
+    if( !proj ) return;
+    offset_t t = getTimeOf( pos.x() );
+    if( t < 0 ) t = 0;
+    const int laneY = pos.y() - SMV_TIME_RULER_HEIGHT + (int) upperLeftY_;
+    const QList<SLink *> banded =
+        linksInBand( bandAnchorTime_, t, bandAnchorLaneY_, laneY );
+
+    const QString root = smv_.rootName();
+    const SSelectionList &current = SApplication::app().selectionListFor( root );
+    SSelectionList result;
+    if( bandMods_ & Qt::ShiftModifier ) {
+        for( SLink *lk : current )
+            if( !banded.contains( lk ) ) result.append( lk );
+        for( SLink *lk : banded )
+            if( !current.contains( lk ) ) result.append( lk );
+    } else {
+        for( SLink *lk : banded ) result.append( lk );
+    }
+
+    bool same = result.size() == current.size();
+    for( SLink *lk : result ) if( same && !current.contains( lk ) ) same = false;
+    if( same ) return;
+
+    SSelectionManager mgr;
+    stimeline::submitFor( &smv_,
+        new SSetSelectionAction( mgr.linksToPaths( result, proj, root ) ) );
 }
 
 void SStdMixerView::setTimeGridSpec( const STimeGridSpec &newSpec )
@@ -6090,6 +6260,42 @@ bool SStdMixerView::clickLane( STrack *t, offset_t time,
     send( QEvent::MouseButtonPress,   Qt::LeftButton, Qt::LeftButton );
     send( QEvent::MouseButtonRelease, Qt::LeftButton, Qt::NoButton );
     return true;
+}
+
+bool SStdMixerView::bandSelect( STrack *from, int fromTakeRow, offset_t fromTime,
+                                STrack *to, int toTakeRow, offset_t toTime,
+                                Qt::KeyboardModifiers mods )
+{
+    if( !from || !to || !qContent_ ) return false;
+    const int r0 = rowIndexOfTakeRow( from, fromTakeRow );
+    const int r1 = rowIndexOfTakeRow( to, toTakeRow );
+    if( r0 < 0 || r1 < 0 ) return false;
+    const int x0 = qContent_->getXPosOfOffset( fromTime );
+    const int x1 = qContent_->getXPosOfOffset( toTime );
+    const int y0 = qContent_->laneTop( r0 ) + rowHeight( r0 ) / 2;
+    const int y1 = qContent_->laneTop( r1 ) + rowHeight( r1 ) / 2;
+    if( x0 < 0 || x1 < 0 || y0 < 0 || y1 < 0 ) return false;
+
+    // Never shown in test mode: grow the canvas so both corners are inside it
+    // (clickLane's reasoning) -- and so the move never reaches the edge pan.
+    const int needW = qMax( x0, x1 ) + 64;
+    const int needH = qMax( y0, y1 ) + 64;
+    if( qContent_->width() < needW || qContent_->height() < needH )
+        qContent_->resize( qMax( qContent_->width(), needW ),
+                           qMax( qContent_->height(), needH ) );
+
+    auto send = [&]( QEvent::Type type, int x, int y, Qt::MouseButton button,
+                     Qt::MouseButtons buttons ) {
+        const QPointF local( x, y );
+        QMouseEvent ev( type, local, qContent_->mapToGlobal( local ), button,
+                        buttons, mods );
+        QApplication::sendEvent( qContent_, &ev );
+    };
+    send( QEvent::MouseButtonPress, x0, y0, Qt::LeftButton, Qt::LeftButton );
+    const bool armed = qContent_->bandArmed();
+    send( QEvent::MouseMove, x1, y1, Qt::NoButton, Qt::LeftButton );
+    send( QEvent::MouseButtonRelease, x1, y1, Qt::LeftButton, Qt::NoButton );
+    return armed;
 }
 
 // The double-click twin of clickLane() above, and to dragClipEdge()'s

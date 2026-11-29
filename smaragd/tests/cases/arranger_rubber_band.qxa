@@ -1,0 +1,152 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-229: RUBBER-BAND CLIP SELECTION in the arranger (timeline CONTRACT
+  inv. 68). A left press on EMPTY lane space, dragged past the click
+  threshold, draws a band; its release selects the clips the band
+  INTERSECTS, across lanes and take lanes.
+
+    plain band  = REPLACE the selection with what it banded (nothing banded
+                  = an empty selection);
+    Shift-band  = TOGGLE each banded clip, the Shift-click rule;
+    Ctrl        = not a selection modifier (it stays duplicate-drag on a clip).
+
+  Every band is driven by band-select, which sends the REAL press / move /
+  release to SMVActualView, so the hit test and the commit under test are the
+  production ones. Each band is ONE undoable set-selection rooted at the view's
+  own arrangement, and a band that would change nothing submits nothing.
+
+  Snapping is left ON (the project default) for the whole case, because the
+  band must NOT snap: section E's corner sits 1600 frames before a clip's end,
+  where the beat snap (24000 frames at 120 BPM) would round it onto the end and
+  miss the clip. Every frame value is a multiple of 1600, the arranger's
+  default frames-per-pixel, so no corner moves in the pixel round trip.
+
+  Fixture (master), every clip test_sawtooth.wav = 192000 frames:
+    0,0  A  track 0  [0,      192000)
+    0,1  B  track 0  [480000, 672000)
+    1,0  C  track 1  [96000,  288000)   (a two-take STACK from section H on)
+    2,0  D  track 2  [480000, 672000)
+         track 3     empty
+-->
+<SActionScript version="1" name="arranger_rubber_band">
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-sample trackPath="0" filePath="../test_sawtooth.wav" timePos="0"/>
+    <add-sample trackPath="0" filePath="../test_sawtooth.wav" timePos="480000"/>
+    <add-sample trackPath="1" filePath="../test_sawtooth.wav" timePos="96000"/>
+    <add-sample trackPath="2" filePath="../test_sawtooth.wav" timePos="480000"/>
+    <assert-clip-window clip="0,1" startTime="480000"/>
+    <assert-clip-window clip="1,0" startTime="96000"/>
+    <assert-clip-window clip="2,0" startTime="480000"/>
+
+    <!-- ===== A: a PLAIN, MULTI-LANE band REPLACES the selection =========
+         Frames [160000, 400000] over tracks 0..3: A (ends 192000) and C
+         (from 96000) intersect it; B and D start at 480000 and do not. D was
+         selected before and must be gone - a replace, not an add. -->
+    <set-selection paths="2,0"/>
+    <band-select fromTrack="3" fromTime="400000" toTrack="0" toTime="160000"/>
+    <assert-selection paths="0,0;1,0"/>
+    <!-- The press still did what a press on empty lane space always did: it
+         selected that lane's TRACK. The band changes the clip list only. -->
+    <assert-track-selection paths="3" primary="3"/>
+
+    <!-- ===== B: a SHIFT-band TOGGLES - adding AND removing in one ========
+         Frames [240000, 560000] over tracks 1..3: C (selected) and D (not)
+         are both banded, so C leaves and D joins; A, outside the band, stays. -->
+    <band-select fromTrack="3" fromTime="560000" toTrack="1" toTime="240000"
+                 modifiers="shift"/>
+    <assert-selection paths="0,0;2,0"/>
+
+    <!-- A Shift-band that only REMOVES: D alone, which is selected. -->
+    <band-select fromTrack="3" fromTime="640000" toTrack="2" toTime="560000"
+                 modifiers="shift"/>
+    <assert-selection paths="0,0"/>
+
+    <!-- ===== C: each band is exactly ONE undo step ======================= -->
+    <undo count="1"/>
+    <assert-selection paths="0,0;2,0"/>
+    <undo count="1"/>
+    <assert-selection paths="0,0;1,0"/>
+    <undo count="1"/>
+    <assert-selection paths="2,0"/>
+    <redo count="3"/>
+    <assert-selection paths="0,0"/>
+
+    <!-- ===== D: a band that hits NOTHING ================================
+         Plain: it replaces the selection with nothing, so it CLEARS it -
+         and that, too, is one undoable step. -->
+    <band-select fromTrack="3" fromTime="800000" toTrack="2" toTime="1000000"/>
+    <assert-selection count="0"/>
+    <undo count="1"/>
+    <assert-selection paths="0,0"/>
+    <redo count="1"/>
+    <assert-selection count="0"/>
+    <!-- Shift: it toggles nothing, so it changes nothing and pushes NO step:
+         the next undo still takes back the clearing band above. -->
+    <band-select fromTrack="3" fromTime="800000" toTrack="2" toTime="1000000"
+                 modifiers="shift"/>
+    <assert-selection count="0"/>
+    <undo count="1"/>
+    <assert-selection paths="0,0"/>
+
+    <!-- ===== F: a CLICK on empty space is still a click, not a band ======
+         Zero travel never reaches the band, so the clip selection is left
+         alone (a band would have cleared it). -->
+    <click-lane trackPath="3" time="400000"/>
+    <assert-selection paths="0,0"/>
+    <!-- ...and a press ON a clip arms no band at all: band-select refuses
+         it (and the press is the ordinary clip click, selecting C). -->
+    <band-select fromTrack="1" fromTime="160000" toTrack="1" toTime="160000"
+                 expectReject="true"/>
+    <assert-selection paths="1,0"/>
+
+    <!-- ===== E: the band does NOT snap ==================================
+         Corner at 190400, 1600 frames inside A's end (192000). Unsnapped the
+         band reaches A; snapped to the nearest beat (192000) it would not. -->
+    <band-select fromTrack="3" fromTime="400000" toTrack="0" toTime="190400"/>
+    <assert-selection paths="0,0;1,0"/>
+
+    <!-- ===== H: a TAKE LANE bands its STACK ==============================
+         C becomes a two-take stack and track 1 shows its take lanes. A band
+         that lies ENTIRELY on take 1's lane - pressed on that lane's empty
+         space past C's end - selects the stack's own link, exactly what a
+         click on that take lane selects. -->
+    <add-take clip="1,0" filePath="../test_sawtooth.wav" startOffset="0"/>
+    <set-lane-view toggleTakesRow="1"/>
+    <set-selection paths="2,0"/>
+    <band-select fromTrack="1" fromTakeRow="1" fromTime="400000"
+                 toTrack="1" toTakeRow="1" toTime="200000"/>
+    <assert-selection paths="1,0"/>
+
+    <!-- ===== I: a band in an ARRANGEMENT TAB selects in THAT root ========
+         The tab's selection list is the one the band edits; the master's
+         stays exactly as section H left it. The Shift half is the witness for
+         submitting the toggle as a ROOTED set-selection: toggle-selection
+         resolves against the master whatever its root, and would have toggled
+         the master's own 0,0 here. -->
+    <create-arrangement name="Drums"/>
+    <add-track arrangement="Drums" index="-1"/>
+    <add-track arrangement="Drums" index="-1"/>
+    <add-sample trackPath="Drums:0" filePath="../test_sawtooth.wav" timePos="0"/>
+    <open-arrangement-tab name="Drums"/>
+    <band-select fromTrack="Drums:1" fromTime="400000"
+                 toTrack="Drums:0" toTime="96000"/>
+    <assert-selection root="Drums" paths="Drums:0,0"/>
+    <assert-selection root="" paths="1,0"/>
+    <band-select fromTrack="Drums:1" fromTime="400000"
+                 toTrack="Drums:0" toTime="96000" modifiers="shift"/>
+    <assert-selection root="Drums" count="0"/>
+    <assert-selection root="" paths="1,0"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="4"/>
+  </assertions>
+
+</SActionScript>
