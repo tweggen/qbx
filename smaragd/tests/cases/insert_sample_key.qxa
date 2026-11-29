@@ -20,11 +20,13 @@
   slot ran and did nothing" can never be "the key never reached the slot".
 
   THIS CASE ALSO RUNS UNDER THE POISONED HEAP (qxa.poisoned_heap.insert_sample_key,
-  smaragd/CMakeLists.txt). Block 1 is why: on a fresh glibc heap the members
-  read zero by luck and the unfixed build passes it; with the heap filled with
-  0xbe the unfixed build dies in block 1. With an initialiser dropped the
-  poisoned variant fails and the plain one may still pass - the plain run
-  proves nothing about block 1 on its own.
+  smaragd/CMakeLists.txt). Block 1 is why: whether the unfixed member reads
+  zero depends on whether its heap block was ever used before, which no plain
+  run controls. With the heap filled with 0xbe it never reads zero. MEASURED
+  with lastClickTrack_'s initialiser dropped: the poisoned variant dies in
+  block 1 (bus error); on this box the plain run died too (SIGSEGV), but
+  QBX-218's probe read the same member as 0x0 on a plain run, so only the
+  poisoned variant is the gate.
 
   THE WITNESS FOR "DID NOTHING" is the queued chooser answer. ctInsertSample()
   takes it (one shot) only AFTER the lane checks, so a slot that refused keeps
