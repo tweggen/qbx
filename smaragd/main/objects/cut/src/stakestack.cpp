@@ -1325,18 +1325,83 @@ static void drawCutMarks( QPainter &p, const QRect &vr, SRenderContext &ctx,
     const int tick = qMax( 2, vr.height() / 6 );
     const int yTop = vr.top();
     const int yBot = vr.bottom() - tick + 1;
-    p.setPen( ctx.clipColors().cutMark );
+    const QColor markColor = ctx.clipColors().cutMark;
+    p.setPen( markColor );
     auto mark = [&]( int x ) {
         if( x < vr.left() || x > vr.right() ) return;
         p.drawLine( x, yTop, x, yTop + tick - 1 );
         p.drawLine( x, yBot, x, yBot + tick - 1 );
     };
+    // A CROSSFADE'S BAND (QBX-196): the same two ticks, as wide as the fade.
+    // STILL TICKS and not a full-height block, for the reason the header gives
+    // the line: an opaque band down the whole lane would leave its columns
+    // with no body pixel, and every classifier would read the fade as a GAP.
+    auto band = [&]( int x0, int x1 ) {        // [x0, x1], viewport-clipped
+        x0 = qMax( x0, vr.left() );
+        x1 = qMin( x1, vr.right() );
+        if( x1 < x0 ) return;
+        p.fillRect( QRect( x0, yTop, x1 - x0 + 1, tick ), markColor );
+        p.fillRect( QRect( x0, yBot, x1 - x0 + 1, tick ), markColor );
+    };
+
+    // The column frame under pixel column `i` of `vr`: the SAME forward map
+    // `compRuns` walked to find the boundaries, so a band and the run edge it
+    // sits on are placed by one mapping.
+    const offset_t base = lk.getStartTime();
+    const auto posOf = [&ctx, &vr, base]( int i ) -> offset_t {
+        return ctx.getTimeOf( vr.left() + i ) - base;
+    };
 
     // INSIDE: one mark per run boundary. Run 0 starts at the left edge of the
     // visible rect, which is NOT a boundary of anything -- it is where the
     // viewport happens to begin -- so the walk starts at 1.
-    for( size_t i = 1; i < runs.size(); ++i )
-        mark( vr.left() + runs[ i ].c0 );
+    //
+    // A BOUNDARY THAT CROSSFADES IS DRAWN AS A BAND over the span the AUDIO
+    // fades (plan 53 §4.4, QBX-196). The span is `STakeStack::compXfadeAt`,
+    // which is `twCompColumn::xfadeSpanOf` -- the function the render asks
+    // -- and NEVER `twCompSegment::xfade`: the project auto-fade stands in for
+    // a boundary that declares none, and the length is clamped to the
+    // neighbouring boundaries and to both takes' extents. A painter reading
+    // the attribute would draw no band at all on a new project's boundaries
+    // and too wide a one wherever a clamp bites.
+    //
+    // The boundary's own frame is the first comp edge past the column before
+    // the run starts -- `nextCompEdgeAfter`, the walk `compRuns` itself
+    // answers with -- so the band is asked about the edge the run walk found,
+    // not about a position this function guessed. An EXTENT edge is no
+    // segment and answers a hard cut, which is what the render does there.
+    //
+    // A band covers the visible columns whose frame lies inside the span, by
+    // the same forward map the runs were found with. A fade narrower than one
+    // pixel covers none and keeps the LINE: at a zoom where 3 ms is a sliver,
+    // the line is the honest picture of it.
+    const int w = vr.width();
+    for( size_t i = 1; i < runs.size(); ++i ) {
+        const int c = runs[ i ].c0;
+        const offset_t edge = st.nextCompEdgeAfter( posOf( c - 1 ) );
+        const twCompColumn::XfadeSpan xf =
+            ( edge >= 0 ) ? st.compXfadeAt( edge ) : twCompColumn::XfadeSpan{};
+        if( xf.len > 0 ) {
+            const offset_t xs = xf.start;
+            const offset_t xe = xf.start + (offset_t) xf.len;
+            const auto inSpan = [&]( int j ) {
+                const offset_t f = posOf( j );
+                return f >= xs && f < xe;
+            };
+            // The map is monotone, so the covered columns are one contiguous
+            // run. A scan of the whole width, not a walk outward from `c`: at
+            // a coarse zoom the fade can sit wholly on one side of the
+            // boundary column, and a scan cannot miss that.
+            int j0 = -1, j1 = -2;
+            for( int j = 0; j < w; ++j )
+                if( inSpan( j ) ) { if( j0 < 0 ) j0 = j; j1 = j; }
+            if( j1 >= j0 ) {
+                band( vr.left() + j0, vr.left() + j1 );
+                continue;
+            }
+        }
+        mark( vr.left() + c );
+    }
 
     // THE COLUMN'S OWN EDGES, told apart from a VIEWPORT CLAMP by TIME and not
     // by geometry. The clip loop hands this renderer a rect already cut down to
@@ -1355,7 +1420,6 @@ static void drawCutMarks( QPainter &p, const QRect &vr, SRenderContext &ctx,
     // of the material, the column's own frame 0 is nowhere on screen, and no
     // edge mark is drawn -- which is right, because that clip edge is a WINDOW
     // edge and not a cut in the material.
-    const offset_t base = lk.getStartTime();
     const offset_t t0   = ctx.getTimeOf( vr.left() );
     const offset_t px   = qAbs( ctx.getTimeOf( vr.left() + 1 ) - t0 );
     const offset_t tol  = 2 * px + 1;

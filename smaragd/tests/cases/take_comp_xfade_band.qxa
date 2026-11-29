@@ -1,0 +1,174 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  A COMP BOUNDARY THAT CROSSFADES IS DRAWN AS A BAND AS WIDE AS THE FADE THE
+  AUDIO APPLIES (plan 53 §4.4, QBX-196). The sibling of take_comp_backdrop.qxa,
+  which gates the comp result and the cut marks as LINES.
+
+  WHAT A BAND MUST NOT BE. `twCompSegment::xfade` is not the fade the audio
+  applies. The render asks `twCompColumn::xfadeSpanOf`, which:
+    - stands the project AUTO-FADE in for a boundary that declares none, so on
+      a new project almost every boundary fades, at the seeded 3 ms, while its
+      `xfade` attribute reads 0;
+    - clamps to HALF THE DISTANCE to each neighbouring boundary;
+    - clamps to BOTH TAKES' EXTENTS.
+  A painter that reads the attribute is right only where nothing clamps and
+  no auto-fade applies. So the boundaries below are the ones where it would be
+  WRONG, and each band width is asserted next to the same span measured in the
+  rendered AUDIO, frame for frame.
+
+  THE PROJECT. `close-project` builds the replacement through the REAL
+  new-project path, which is the only way a .qxa reaches the 3 ms seed (see
+  auto_fade_seed.qxa); the runner's own `setup project="new"` does not seed.
+  3 ms at 48 kHz is 144 frames.
+
+  THE COLUMN, 4 s, three takes:
+    take 0  test_sawtooth.wav, full extent [0, 192000), active
+    take 1  test_gapsaw.wav,   full extent [0, 192000)
+    take 2  test_sawtooth.wav, PARTIAL extent [144000, 192000)
+  map `0:0 ; 48000:1 ; 100000:0 (xfade 4000) ; 100600:1 ; 144000:2`.
+
+  Each boundary, with the fade the rule gives it:
+    B1  48000   no xfade declared, auto-fade 144     -> [47928, 48072)  144
+    B2  100000  declared 4000, next boundary 600 on  -> [99700, 100300) 600
+    B3  100600  no xfade declared, auto-fade 144     -> [100528, 100672) 144
+    B4  144000  incoming take 2 STARTS here: the extent clamp takes even
+                the auto-fade to 0                   -> a hard cut, a LINE
+
+  THE ZOOM is 6000 px/s, so one pixel is EXACTLY 8 frames
+  (SMVActualView::getTimeOf: x / secondWidth * 48000), and every scroll below
+  is a multiple of 8. So 144 frames is 18 columns and 600 is 75, whatever the
+  phase: a band covers the columns whose frame lies inside the span. A
+  painter reading `xfade` would draw lines at B1 and B3 and a 500-column band
+  at B2 (4000 / 8). A painter that missed the extent clamp would draw an
+  18-column band at B4.
+
+  NO BOUNDARY SITS ON A BAR LINE (every 96000 frames at the default 120 BPM,
+  4/4). `grid-disable` leaves the bar lines, and one drawn through a band
+  splits it into two runs. That was measured on the first draft, which had B2
+  at 96000 and read `cutMarkWidths=36,38,19`.
+
+  WHY `widthTolerance` STAYS AT ITS DEFAULT OF 1 FOR THE BANDS. The pixel to
+  frame map (`SMVActualView::getTimeOf`) truncates a double:
+  12566 / 6000 * 48000 comes out as 100527.99..., i.e. 100527, so the column
+  whose exact frame is B3's first (100528) reads one frame BEFORE the span and
+  is left out. That was measured: B3 draws 17 columns, not 18. That column is
+  where the ruler says it is, and the band is drawn where the ruler says. The
+  line at B4 has no such slack and is asserted at exactly 1.
+
+  THE AUDIO, against a HARD-CUT reference of the same map (auto-fade off,
+  B2's xfade 0). Inside a fade the two renders differ, and outside it they are
+  identical. At the span's first frame the incoming weight is exactly 0, so
+  that frame is identical too. So for a span [s, e):
+    identical up to s inclusive, differs at s + 1, differs at e - 1,
+    identical from e.
+  That pins both ends to the frame, and it is the same number the band is
+  asserted against, so the picture and the sound are measured against each
+  other on one fixture.
+
+  THE MARKS STAY TICKS (plan 53 §4.4 correction (j)). A band is the same two
+  short ticks as a line, only wider. An opaque full-height band would leave
+  its columns with no body pixel, and every pixel classifier would read the
+  fade as a gap. `maxCutMarkHeightPct` holds that shut for the bands as
+  take_comp_backdrop.qxa does for the lines, and `gapRuns="0"` says the
+  bands made no hole.
+-->
+<SActionScript version="1" name="take_comp_xfade_band">
+
+  <setup project="new"/>
+
+  <actions>
+    <snap-to-grid-disable/>
+    <close-project/>
+    <add-track index="-1"/>
+    <add-sample trackIndex="0" filePath="../test_sawtooth.wav" timePos="0"/>
+    <add-take clip="0,0" filePath="../test_gapsaw.wav" index="-1" activate="0"/>
+    <add-take clip="0,0" filePath="../test_sawtooth.wav" startOffset="144000"
+              index="-1" activate="0" at="144000" length="48000"/>
+    <assert-take-column clip="0,0" shape="direct" takes="3" activeTake="0"
+                        extents="0-192000;0-192000;144000-192000"
+                        duration="192000"/>
+
+    <set-comp-segment clip="0,0" at="0" take="0"/>
+    <set-comp-segment clip="0,0" at="48000" take="1"/>
+    <set-comp-segment clip="0,0" at="100000" take="0"/>
+    <set-comp-segment clip="0,0" at="100600" take="1"/>
+    <set-comp-segment clip="0,0" at="144000" take="2"/>
+    <set-comp-xfade clip="0,0" at="100000" xfade="4000"/>
+    <assert-take-column clip="0,0"
+                        comp="0:0;48000:1;100000:0:4000;100600:1;144000:2"/>
+
+    <!-- THE PICTURE, one boundary (or pair) per view. The grid must be off
+         after every layout change (see take_comp_backdrop.qxa). -->
+    <set-lane-view secondWidth="6000" scrollX="44800"/>
+    <grid-disable/>
+    <assert-take-lane trackPath="0" takeRow="-1"
+                      grabWidth="900" grabHeight="600"
+                      grabPng="take_comp_xfade_band_b1.png"
+                      gapRuns="0" cutMarkRuns="1" cutMarkWidths="18"
+                      minCutMarkHeightPct="20" maxCutMarkHeightPct="55"/>
+
+    <set-lane-view secondWidth="6000" scrollX="97600"/>
+    <grid-disable/>
+    <assert-take-lane trackPath="0" takeRow="-1"
+                      grabWidth="900" grabHeight="600"
+                      grabPng="take_comp_xfade_band_b2b3.png"
+                      gapRuns="0" cutMarkRuns="2" cutMarkWidths="75,18"
+                      minCutMarkHeightPct="20" maxCutMarkHeightPct="55"/>
+
+    <set-lane-view secondWidth="6000" scrollX="140800"/>
+    <grid-disable/>
+    <assert-take-lane trackPath="0" takeRow="-1"
+                      grabWidth="900" grabHeight="600"
+                      grabPng="take_comp_xfade_band_b4.png"
+                      gapRuns="0" cutMarkRuns="1" cutMarkWidths="1"
+                      widthTolerance="0"
+                      minCutMarkHeightPct="20" maxCutMarkHeightPct="55"/>
+
+    <!-- THE SOUND, the comped render under the seeded auto-fade... -->
+    <render filename="xb_comp.wav" format="wav" quality="10" durationSec="4.5"/>
+    <!-- ...and the HARD CUT of the same map. -->
+    <set-property key="autoFadeMs" value="[0.0]"/>
+    <set-comp-xfade clip="0,0" at="100000" xfade="0"/>
+    <render filename="xb_hard.wav" format="wav" quality="10" durationSec="4.5"/>
+
+    <!-- B1 [47928, 48072): the auto-fade, 144 frames, no xfade declared. -->
+    <assert-file-identical actual="xb_comp.wav" expected="xb_hard.wav"
+                           startFrame="47000" frameCount="929"/>
+    <assert-file-identical actual="xb_comp.wav" expected="xb_hard.wav"
+                           startFrame="47929" frameCount="1" expectReject="true"/>
+    <assert-file-identical actual="xb_comp.wav" expected="xb_hard.wav"
+                           startFrame="48071" frameCount="1" expectReject="true"/>
+    <assert-file-identical actual="xb_comp.wav" expected="xb_hard.wav"
+                           startFrame="48072" frameCount="928"/>
+
+    <!-- B2 [99700, 100300): declared 4000, clamped to the 600-frame gap. -->
+    <assert-file-identical actual="xb_comp.wav" expected="xb_hard.wav"
+                           startFrame="98000" frameCount="1701"/>
+    <assert-file-identical actual="xb_comp.wav" expected="xb_hard.wav"
+                           startFrame="99701" frameCount="1" expectReject="true"/>
+    <assert-file-identical actual="xb_comp.wav" expected="xb_hard.wav"
+                           startFrame="100299" frameCount="1" expectReject="true"/>
+    <!-- ...and nothing between the two fades: B2 ends at 100300, B3 starts at
+         100528 with its own first frame unweighted. -->
+    <assert-file-identical actual="xb_comp.wav" expected="xb_hard.wav"
+                           startFrame="100300" frameCount="229"/>
+
+    <!-- B3 [100528, 100672): the auto-fade again. -->
+    <assert-file-identical actual="xb_comp.wav" expected="xb_hard.wav"
+                           startFrame="100529" frameCount="1" expectReject="true"/>
+    <assert-file-identical actual="xb_comp.wav" expected="xb_hard.wav"
+                           startFrame="100671" frameCount="1" expectReject="true"/>
+    <assert-file-identical actual="xb_comp.wav" expected="xb_hard.wav"
+                           startFrame="100672" frameCount="1328"/>
+
+    <!-- B4: a HARD CUT under a live auto-fade, because take 2 has no material
+         before 144000. Identical to the reference across the boundary. -->
+    <assert-file-identical actual="xb_comp.wav" expected="xb_hard.wav"
+                           startFrame="143000" frameCount="2000"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="1"/>
+  </assertions>
+
+</SActionScript>
