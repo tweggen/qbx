@@ -1,0 +1,202 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-326. FILE -> PROJECT SETTINGS...: THE PER-SONG VALUES, EDITED IN ONE
+  MODAL DIALOG, WRITTEN AS ONE UNDO STEP PER APPLY, AND READ BY EVERY OTHER
+  CONTROL THAT ALREADY HAD THEM.
+
+  The author decided (2026-11-28/29): a per-song SProjectProps value gets its
+  control on a Project settings surface, never on the per-user Options dialog
+  and never on a clip panel; the surface is a MODAL dialog under File, built
+  like SOptionsDialog; every change goes through UNDOABLE set-property
+  actions, one composite per Apply; and the toolbar and menu controls that
+  already existed stay, reading the one stored value. The dialog holds six:
+  autoFadeMs, deviceAtProjectRate, recordMode, snapToGrid, gridVisible,
+  rulerMode.
+
+  The dialog is built OFF SCREEN and never shown (a modal exec() headless is
+  a hang, not a refusal): `set-project-settings` builds the REAL dialog on the
+  open project, so its load path runs, sets the named controls through the
+  dialog's own seam (which refuses a value a control does not offer), and
+  clicks the REAL Apply / OK / Cancel button. `assert-project-settings` builds
+  a FRESH one each time, so what it shows is what its load path read NOW.
+
+  WHAT EACH SECTION GATES
+    1. THE MENU ITEM. It is under File, right after Render..., enabled with a
+       project and GREYED with none (the state fileClose leaves), and its
+       triggered() reaches the slot that opens the dialog.
+    2. THE LOAD reads each key the way its consumer does: a scripted project
+       has no autoFadeMs, recordMode or deviceAtProjectRate key at all, and
+       the dialog shows 0 ms, Takes and true, their read defaults.
+    3. ONE APPLY WRITES ALL SIX, and the toolbar's S and G, the File menu's
+       device-rate toggle and the transport readout's bars/time follow
+       through propertyChanged (the surfaces are BOUND first and the seam
+       forces no refresh, so a value that reaches them arrived by signal).
+    4. THE AUTO-FADE IS AUDIBLE IN THE OPEN PROJECT. A render before and a
+       render after the Apply differ in exactly the 288 frames a 6 ms fade
+       touches at each edge, and nowhere else. The re-render is
+       SApplication's propertyChanged wire to sautofade::reapplyAll, which
+       bumps each lane's chain BEFORE invalidating it.
+    5. ONE UNDO RESTORES ALL SIX, and only the Apply: the add-sample before it
+       is still there. The three keys that were absent are ABSENT again (an
+       unset, not the default written into the file), the surfaces follow,
+       and the render is byte-identical to the one before the Apply. Redo
+       brings all six back.
+    6. THE TOOLBAR, THE OTHER WAY. A click on S and on the device-rate toggle
+       is what a FRESH dialog loads, and a later Apply of another field does
+       not write them back. The ruler menu's toggle writes the property
+       directly, as set-property does here.
+    7. AN APPLY THAT CHANGED NOTHING ADDS NO UNDO STEP, and Cancel writes
+       nothing.
+    8. THE SEAM REFUSES what the controls do not offer.
+
+  Writes no INI key: every value here lives in the project.
+-->
+<SActionScript version="1" name="project_settings_dialog">
+
+  <setup project="new"/>
+
+  <actions>
+    <!-- ===== 1. THE MENU ITEM ======================================== -->
+    <!-- The first read BINDS the palette and the File menu to the project. -->
+    <assert-project-surfaces contains="snap=1|grid=1|deviceRate=1|settingsEnabled=1|"/>
+    <assert-project-surfaces contains=";Render...[on];Project Settings...[on];Set Audio Device to Project Rate"/>
+    <!-- Greyed with no project. -->
+    <assert-project-surfaces noProject="1" contains="|settingsEnabled=0|"/>
+    <assert-project-surfaces noProject="1" contains=";Project Settings...[off];"/>
+    <!-- ...and the next ordinary read binds again. -->
+    <assert-project-surfaces contains="|settingsEnabled=1|"/>
+    <!-- The item reaches the slot, which builds the dialog on the open
+         project and, under test-case, does not exec() it. -->
+    <project-surface-trigger item="projectSettings"/>
+    <assert-log contains="[PROJECT-SETTINGS] would open (test mode, not shown): autoFadeMs=0.0|deviceAtProjectRate=true|"/>
+
+    <!-- ===== 2. THE LOAD: the read defaults of three absent keys ======= -->
+    <assert-property key="autoFadeMs" equals=""/>
+    <assert-property key="recordMode" equals=""/>
+    <assert-property key="deviceAtProjectRate" equals=""/>
+    <assert-project-settings contains="autoFadeMs=0.0|deviceAtProjectRate=true|recordMode=takes|recordModeShown=Takes|snapToGrid=true|gridVisible=true|rulerMode=bars|page=Playback|pages=Playback;Recording;Timeline|dirty="/>
+    <assert-project-settings initialPage="2" contains="|page=Timeline|"/>
+    <assert-transport-readout contains="mode=bars"/>
+
+    <!-- A clip to hear the auto-fade on, and the render before. -->
+    <add-track index="-1"/>
+    <add-sample trackIndex="0" filePath="../test_stereo.wav" timePos="0"/>
+    <assert-clip-window clip="0,0" startTime="0" duration="144000"/>
+    <render filename="ps_before.wav" format="wav" quality="10" durationSec="3.5"/>
+
+    <!-- ===== 3. ONE APPLY WRITES ALL SIX ============================== -->
+    <set-project-settings autoFadeMs="6" deviceAtProjectRate="false"
+                          recordMode="overdub" snapToGrid="false"
+                          gridVisible="false" rulerMode="time"/>
+    <assert-property key="autoFadeMs" equals="6"/>
+    <assert-property key="deviceAtProjectRate" equals="false"/>
+    <assert-property key="recordMode" equals="overdub"/>
+    <assert-property key="snapToGrid" equals="false"/>
+    <assert-property key="gridVisible" equals="false"/>
+    <assert-property key="rulerMode" equals="time"/>
+    <!-- The other controls follow. -->
+    <assert-project-surfaces contains="snap=0|grid=0|deviceRate=0|"/>
+    <assert-transport-readout contains="mode=time"/>
+    <!-- A fresh dialog loads what is stored, and nothing is dirty. -->
+    <assert-project-settings contains="autoFadeMs=6.0|deviceAtProjectRate=false|recordMode=overdub|recordModeShown=Overdub|snapToGrid=false|gridVisible=false|rulerMode=time|"/>
+    <assert-project-settings absent="|dirty=a"/>
+
+    <!-- ===== 4. AUDIBLE IN THE OPEN PROJECT =========================== -->
+    <render filename="ps_six.wav" format="wav" quality="10" durationSec="3.5"/>
+    <!-- 6 ms at 48 kHz = 288 frames at each edge. Both halves of each fade
+         move, which a 3 ms fade or none would not... -->
+    <assert-file-identical actual="ps_six.wav" expected="ps_before.wav"
+                           startFrame="0" frameCount="144" expectReject="true"/>
+    <assert-file-identical actual="ps_six.wav" expected="ps_before.wav"
+                           startFrame="144" frameCount="144" expectReject="true"/>
+    <assert-file-identical actual="ps_six.wav" expected="ps_before.wav"
+                           startFrame="143712" frameCount="144" expectReject="true"/>
+    <assert-file-identical actual="ps_six.wav" expected="ps_before.wav"
+                           startFrame="143856" frameCount="144" expectReject="true"/>
+    <!-- ...and nothing between them moves: 6 ms, not more. -->
+    <assert-file-identical actual="ps_six.wav" expected="ps_before.wav"
+                           startFrame="288" frameCount="143424"/>
+
+    <!-- ===== 5. ONE UNDO RESTORES ALL SIX ============================= -->
+    <undo/>
+    <assert-property key="autoFadeMs" equals=""/>
+    <assert-property key="deviceAtProjectRate" equals=""/>
+    <assert-property key="recordMode" equals=""/>
+    <assert-property key="snapToGrid" equals="true"/>
+    <assert-property key="gridVisible" equals="true"/>
+    <assert-property key="rulerMode" equals="bars"/>
+    <!-- ...and only the Apply: the clip is still there. -->
+    <assert-clip-window clip="0,0" startTime="0" duration="144000"/>
+    <assert-project-surfaces contains="snap=1|grid=1|deviceRate=1|"/>
+    <assert-transport-readout contains="mode=bars"/>
+    <assert-project-settings contains="autoFadeMs=0.0|deviceAtProjectRate=true|recordMode=takes|"/>
+    <render filename="ps_undone.wav" format="wav" quality="10" durationSec="3.5"/>
+    <assert-file-identical actual="ps_undone.wav" expected="ps_before.wav"/>
+
+    <redo/>
+    <assert-property key="autoFadeMs" equals="6"/>
+    <assert-property key="deviceAtProjectRate" equals="false"/>
+    <assert-property key="recordMode" equals="overdub"/>
+    <assert-property key="snapToGrid" equals="false"/>
+    <assert-property key="gridVisible" equals="false"/>
+    <assert-property key="rulerMode" equals="time"/>
+    <assert-project-surfaces contains="snap=0|grid=0|deviceRate=0|"/>
+    <render filename="ps_redone.wav" format="wav" quality="10" durationSec="3.5"/>
+    <assert-file-identical actual="ps_redone.wav" expected="ps_six.wav"/>
+
+    <!-- ===== 6. THE TOOLBAR, THE OTHER WAY ============================ -->
+    <project-surface-trigger item="snap"/>
+    <project-surface-trigger item="deviceRate"/>
+    <assert-property key="snapToGrid" equals="true"/>
+    <assert-property key="deviceAtProjectRate" equals="true"/>
+    <assert-project-surfaces contains="snap=1|grid=0|deviceRate=1|"/>
+    <!-- A fresh dialog loads the toolbar's values, not the last Apply's. -->
+    <assert-project-settings contains="|deviceAtProjectRate=true|"/>
+    <assert-project-settings contains="|snapToGrid=true|gridVisible=false|"/>
+    <!-- The ruler menu's Time display: Bars writes the property itself. -->
+    <set-property key="rulerMode" value='["bars"]'/>
+    <assert-project-settings contains="|rulerMode=bars|"/>
+    <!-- An Apply of ANOTHER field writes only that field. -->
+    <set-project-settings gridVisible="true"/>
+    <assert-property key="gridVisible" equals="true"/>
+    <assert-property key="snapToGrid" equals="true"/>
+    <assert-property key="deviceAtProjectRate" equals="true"/>
+    <assert-property key="rulerMode" equals="bars"/>
+    <assert-property key="recordMode" equals="overdub"/>
+    <assert-property key="autoFadeMs" equals="6"/>
+    <assert-project-surfaces contains="snap=1|grid=1|deviceRate=1|"/>
+
+    <!-- ===== 7. NOTHING CHANGED, NOTHING WRITTEN ====================== -->
+    <!-- Open and OK: no field touched, so no undo step. The next undo must
+         therefore take back the gridVisible Apply above, and nothing else
+         (the toolbar clicks are not undoable, as before). -->
+    <set-project-settings button="ok"/>
+    <undo/>
+    <assert-property key="gridVisible" equals="false"/>
+    <assert-property key="snapToGrid" equals="true"/>
+    <assert-property key="deviceAtProjectRate" equals="true"/>
+    <assert-property key="recordMode" equals="overdub"/>
+    <!-- Cancel writes nothing. -->
+    <set-project-settings recordMode="replace" button="cancel"/>
+    <assert-property key="recordMode" equals="overdub"/>
+    <!-- OK writes what was changed. -->
+    <set-project-settings recordMode="takes-split" button="ok"/>
+    <assert-property key="recordMode" equals="takes-split"/>
+    <assert-project-settings contains="|recordMode=takes-split|"/>
+
+    <!-- ===== 8. THE SEAM REFUSES WHAT THE CONTROLS DO NOT OFFER ======= -->
+    <set-project-settings recordMode="new-take" expectReject="true"/>
+    <set-project-settings rulerMode="seconds" expectReject="true"/>
+    <set-project-settings snapToGrid="yes" expectReject="true"/>
+    <set-project-settings autoFadeMs="101" expectReject="true"/>
+    <set-project-settings autoFadeMs="-1" expectReject="true"/>
+    <set-project-settings autoFadeMs="3,5" expectReject="true"/>
+    <assert-property key="recordMode" equals="takes-split"/>
+    <assert-property key="autoFadeMs" equals="6"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="1"/>
+  </assertions>
+
+</SActionScript>

@@ -154,3 +154,14 @@ property and turns it into a live-plan rebuild, so the click joins the live lane
 while the transport rolls. That is the shape a toggle verb should have — the
 verb owns the STATE, the shell owns what the state MEANS — and it is why the
 action needed no knowledge of the pump, the plan or the audio device.
+
+## `set-property` is undoable on request (QBX-326)
+
+`SSetPropertyAction` stays NON-undoable by default, which is what the toolbar's
+device-rate toggle and every case written before QBX-326 mean. With
+`undoable` (ctor argument, XML `undoable="1"`) its inverse is an undoable
+set-property built from the state BEFORE the write: the old value when the key
+was there, `unset` (remove it, `SProject::removeProp`) when it was not. File ->
+Project Settings... submits one `SCompositeAction` of these per Apply, so one
+undo step restores every key that Apply changed. `knownAttributes()` is now
+declared: `key`, `value`, `undoable`, `unset`.

@@ -250,7 +250,10 @@ void SApplication::onProjectPropertyChangedForLive( const QString &key,
     // every Stop unless the live lane holds it, so nothing is re-opened here:
     // that would cut off a performer who is being monitored.
     if( key == QLatin1String( SProjectProps::DeviceAtProjectRate ) && t3Env_ )
-        t3Env_->setDeviceAtProjectRate( value.toBool() );
+        // Invalid = the key was REMOVED (an undo, QBX-326): its default.
+        t3Env_->setDeviceAtProjectRate(
+            value.isValid() ? value.toBool()
+                            : SProjectProps::deviceAtProjectRateDefault() );
     if( key == QLatin1String( SProjectProps::Metronome ) )
         liveLanesChanged();
     // THE PLAYBACK AUTO-FADE IS A PLAN-REBUILD TRIGGER TOO (plan 53 P5).

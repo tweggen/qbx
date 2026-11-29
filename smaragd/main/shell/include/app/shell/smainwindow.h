@@ -663,6 +663,31 @@ public:
     //   dragRange             — a REAL drag in the active arranger's ruler
     //                           band, from `from` to `to` (frames).
     QString describeTransportReadout();
+    //   describeProjectSurfaces — the OTHER controls of the per-song values
+    //                           File -> Project Settings... edits (QBX-326),
+    //                           read off the real QActions:
+    //                           `snap=<0|1>|grid=<0|1>|deviceRate=<0|1>`
+    //                           (each one's isChecked()), then
+    //                           `|settingsEnabled=<0|1>` (the Project
+    //                           Settings... item's isEnabled()), then
+    //                           `|fileMenu=<item[on|off];...>`, the File
+    //                           menu's item texts with '&' removed, in order.
+    //                           Fields APPENDED, never inserted. THE FIRST
+    //                           READ BINDS the palette to the app's project
+    //                           (a --test-case run never routes its project
+    //                           through this window); after that a value
+    //                           arrives only through propertyChanged, so the
+    //                           seam forces no refresh. `noProject` instead
+    //                           syncs the palette and the menu with NO
+    //                           project, the state fileClose() leaves, and
+    //                           the next ordinary read re-binds.
+    QString describeProjectSurfaces( bool noProject = false );
+    //   triggerProjectSurface — click one of those controls as the user
+    //                           would: "snap", "grid", "deviceRate" or
+    //                           "projectSettings". A DISABLED action is
+    //                           refused (false), as QMenu/QToolButton refuse
+    //                           it -- QAction::trigger() would not.
+    bool triggerProjectSurface( const QString &which );
     //   describeStatusBar     — the status bar's permanent widgets as they
     //                           are shown: the mode label, then the solo
     //                           indicator's own describe() (QBX-257), then
@@ -949,6 +974,11 @@ protected slots:
     void toggleGrid();
     void toggleMetronome();
     void toggleDeviceAtProjectRate( bool on );
+    // File -> Project Settings... (QBX-326): the modal per-song dialog on the
+    // APP's current project. Does nothing with no project. Under
+    // --test-case it builds the dialog, LOGS that it would open it, and
+    // never exec()s it: a modal exec() headless is a hang, not a refusal.
+    void openProjectSettings();
     void toggleCycle();
     // Right-click on the transport toolbar's metronome button: "Click while
     // recording" (SOpt::ClickWhileRecording) and "Count in while recording"
@@ -1108,6 +1138,11 @@ private:
     // File->"Set Audio Device to Project Rate", the per-project property
     // SProjectProps::DeviceAtProjectRate (QBX-296); disabled with no project.
     QAction *actDeviceAtProjectRate_ = nullptr;
+    // File->"Project Settings..." (QBX-326); disabled with no project.
+    QAction *actProjectSettings_ = nullptr;
+    // The project the palette and the File menu were last synced to, so the
+    // test seam binds once rather than re-syncing (and so forcing) per read.
+    QPointer<SProject> paletteProject_;
     QToolBar *qTBTransport_;
     // Proposal 34: master level meter, right of the tempo box. Mono today (the
     // sink duplicates one bus); stereo comes for free when the mixer grows a

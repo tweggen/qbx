@@ -1845,3 +1845,21 @@ neither writes `ui/optionsLastPage`).
   `options_recording_page.qxa` owns nothing and writes nothing; it gates the
   page's position (appended at 8, `treeIndex == stackIndex`, every page above
   at its old number), that all four controls exist, and the seam's refusals.
+
+## The Project Settings verbs (QBX-326)
+
+`assert-project-settings` / `set-project-settings` are the house pattern over
+`SProjectSettingsDialog` (servicesui inv. 13): the REAL dialog built off
+screen on the current project, never shown. `set-project-settings` sets the
+named controls through `setControl()` (which REFUSES what no control offers;
+nothing is pressed then) and CLICKS the named button (`apply`, `ok`,
+`cancel`) through the real `QDialogButtonBox`, so the button wiring is
+exercised. What Apply submits reaches the real undo stack, so the plain
+`undo` / `redo` verbs take it back as Ctrl+Z does.
+
+`assert-project-surfaces` / `project-surface-trigger` are the OTHER controls
+of the same values, through `SMainWindow` (shell inv. 75): the first read
+BINDS the palette, after which a value seen arrived by signal.
+
+None of them writes an INI key; the values live in the project, so the case
+(`project_settings_dialog.qxa`) is not RUN_SERIAL.

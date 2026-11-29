@@ -128,6 +128,7 @@
 #include "app/objects/track/sfeelflowpose.h"
 #include "app/objects/track/strack.h"
 #include "app/servicesui/soptionsdialog.h"
+#include "app/servicesui/sprojectsettingsdialog.h"
 
 #include "tw/playback/twspeaker.h"
 #include "tw/devices/audio_input.h"
@@ -2259,6 +2260,19 @@ SMainWindow::SMainWindow()
     qFileMenu_->addSeparator();
     qFileMenu_->addAction( "&Render...", this, SLOT( onRenderTriggered() ) );
     qFileMenu_->addSeparator();
+    // The per-SONG settings (QBX-326), the twin of Edit -> Options for what
+    // travels with the project. Disabled with no project (syncPaletteToProject).
+    actProjectSettings_ = qFileMenu_->addAction( "&Project Settings..." );
+    // NoRole, or macOS takes it away: Qt's TextHeuristicRole gives any item
+    // whose text contains "setting" the PreferencesRole and moves it into the
+    // application menu, where it would collide with Options (Cmd-,).
+    actProjectSettings_->setMenuRole( QAction::NoRole );
+    actProjectSettings_->setEnabled( false );
+    actProjectSettings_->setToolTip(
+        "Settings that belong to this project and are saved with it: the "
+        "auto-fade, the device rate, the record mode, snap, grid and ruler." );
+    QObject::connect( actProjectSettings_, SIGNAL( triggered() ),
+                      this, SLOT( openProjectSettings() ) );
     // Per project (QBX-296). The text carries the rate: syncPaletteToProject.
     actDeviceAtProjectRate_ = qFileMenu_->addAction( "Set Audio &Device to Project Rate" );
     actDeviceAtProjectRate_->setCheckable( true );
@@ -3580,6 +3594,8 @@ void SMainWindow::syncPaletteToProject( SProject *project )
     if( actSaveAs_ ) actSaveAs_->setEnabled( en );
     if( tempoSpin_ ) tempoSpin_->setEnabled( en );
     if( actDeviceAtProjectRate_ ) actDeviceAtProjectRate_->setEnabled( en );
+    if( actProjectSettings_ ) actProjectSettings_->setEnabled( en );
+    paletteProject_ = project;
 
     if( !project ) return;
 
@@ -3615,18 +3631,86 @@ void SMainWindow::syncPaletteToProject( SProject *project )
 
     // The previous project (if any) was deleted by closeProject(), which
     // auto-removed its connections, so we only need to connect the new one.
+    // UniqueConnection: the test seam (describeProjectSurfaces) may sync the
+    // same project again after a no-project read.
     QObject::connect( project, SIGNAL( propertyChanged( QString, QVariant ) ),
-                      this, SLOT( onProjectPropertyChanged( QString, QVariant ) ) );
+                      this, SLOT( onProjectPropertyChanged( QString, QVariant ) ),
+                      Qt::UniqueConnection );
+}
+
+void SMainWindow::openProjectSettings()
+{
+    // The APP's project: a --test-case run never binds one into this window.
+    SProject *project = SApplication::app().getCurrentProject();
+    if( !project ) return;
+    SProjectSettingsDialog dlg( project, this );
+    if( SApplication::app().isTestCaseMode() ) {
+        // A modal exec() headless is a hang, not a refusal (the QFileDialog
+        // lesson). Say what WOULD have opened, so a case can gate the menu
+        // item's wire to this slot, and stop.
+        TW_LOGI( "ui.shell", "[PROJECT-SETTINGS] would open (test mode, not shown): %s",
+                 dlg.describe().toUtf8().constData() );
+        return;
+    }
+    dlg.exec();   // Apply/OK submit one undoable composite each
+}
+
+QString SMainWindow::describeProjectSurfaces( bool noProject )
+{
+    SProject *app = SApplication::app().getCurrentProject();
+    if( noProject ) {
+        syncPaletteToProject( nullptr );
+    } else if( paletteProject_.data() != app ) {
+        // THE FIRST READ BINDS (see the header); later reads force nothing.
+        syncPaletteToProject( app );
+    }
+    auto on = []( const QAction *a ) {
+        return QString( a && a->isChecked() ? "1" : "0" );
+    };
+    QStringList items;
+    for( QAction *a : qFileMenu_->actions() ) {
+        if( a->isSeparator() ) continue;
+        QString t = a->text();
+        t.remove( '&' );
+        items << t + ( a->isEnabled() ? "[on]" : "[off]" );
+    }
+    return QStringLiteral( "snap=" ) + on( actSnapToGrid_ )
+         + QStringLiteral( "|grid=" ) + on( actGrid_ )
+         + QStringLiteral( "|deviceRate=" ) + on( actDeviceAtProjectRate_ )
+         + QStringLiteral( "|settingsEnabled=" )
+         + ( actProjectSettings_ && actProjectSettings_->isEnabled() ? "1" : "0" )
+         + QStringLiteral( "|fileMenu=" ) + items.join( ';' );
+}
+
+bool SMainWindow::triggerProjectSurface( const QString &which )
+{
+    // Bound first, as a read would: a click on an unbound (disabled) palette
+    // is not something a user with a project open can do.
+    if( paletteProject_.data() != SApplication::app().getCurrentProject() )
+        syncPaletteToProject( SApplication::app().getCurrentProject() );
+    QAction *a = nullptr;
+    if( which == QLatin1String( "snap" ) )                 a = actSnapToGrid_;
+    else if( which == QLatin1String( "grid" ) )            a = actGrid_;
+    else if( which == QLatin1String( "deviceRate" ) )      a = actDeviceAtProjectRate_;
+    else if( which == QLatin1String( "projectSettings" ) ) a = actProjectSettings_;
+    if( !a || !a->isEnabled() ) return false;
+    a->trigger();   // a checkable action toggles, then emits triggered(checked)
+    return true;
 }
 
 void SMainWindow::onProjectPropertyChanged( const QString &key, const QVariant &value )
 {
-    if( key == SProjectProps::SnapToGrid )       actSnapToGrid_->setChecked( value.toBool() );
-    else if( key == SProjectProps::GridVisible ) actGrid_->setChecked( value.toBool() );
-    else if( key == SProjectProps::Metronome )   actMetronome_->setChecked( value.toBool() );
-    else if( key == SProjectProps::Cycle )       actCycle_->setChecked( value.toBool() );
+    // An INVALID value is a REMOVED key (SProject::removeProp, QBX-326: the
+    // undo of a Project Settings Apply on a key that was never set), which
+    // reads its default again -- not false.
+    auto b = [&value]( bool def ) { return value.isValid() ? value.toBool() : def; };
+    if( key == SProjectProps::SnapToGrid )       actSnapToGrid_->setChecked( b( true ) );
+    else if( key == SProjectProps::GridVisible ) actGrid_->setChecked( b( true ) );
+    else if( key == SProjectProps::Metronome )   actMetronome_->setChecked( b( false ) );
+    else if( key == SProjectProps::Cycle )       actCycle_->setChecked( b( false ) );
     else if( key == SProjectProps::DeviceAtProjectRate && actDeviceAtProjectRate_ )
-        actDeviceAtProjectRate_->setChecked( value.toBool() );
+        actDeviceAtProjectRate_->setChecked(
+            b( SProjectProps::deviceAtProjectRateDefault() ) );
 
     // Cycle toggle or a change to the range markers updates the live loop region.
     if( key == SProjectProps::Cycle || key == SProjectProps::RangeValid

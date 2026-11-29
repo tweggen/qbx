@@ -776,6 +776,21 @@ const Fixture kFixtures[] = {
     { "set-recording-options",
       "<set-recording-options autoFadeMs='5' recordMode='overdub'"
       " locatorAfterRecord='stay' expandOnLanding='armed'/>" },
+    // QBX-326. Optional attributes are written only when given, so the
+    // fixtures name all of them.
+    { "set-property",
+      "<set-property key='autoFadeMs' value='[6]' undoable='1'/>" },
+    { "assert-project-settings",
+      "<assert-project-settings contains='autoFadeMs=6.0' absent='dirty=autoFadeMs'"
+      " initialPage='2'/>" },
+    { "set-project-settings",
+      "<set-project-settings autoFadeMs='5' deviceAtProjectRate='false'"
+      " recordMode='overdub' snapToGrid='false' gridVisible='false'"
+      " rulerMode='time' button='ok'/>" },
+    { "assert-project-surfaces",
+      "<assert-project-surfaces contains='snap=1' absent='settingsEnabled=0'"
+      " noProject='1'/>" },
+    { "project-surface-trigger", "<project-surface-trigger item='snap'/>" },
     // --- the MIDI-in verbs (proposal 21 L0) ---------------------------------
     // The field form and the raw-bytes form are exclusive (bytes= suppresses
     // the fields on write), so the fixture uses the field form plus cc, and

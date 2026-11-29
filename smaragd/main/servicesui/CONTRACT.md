@@ -126,6 +126,41 @@ Invariants:
     page's round trip for its own key and `options_recording_page.qxa` gates
     only the structure and writes nothing (testkit/CONTRACT.md has the table).
 
+13. **File -> Project Settings... (`SProjectSettingsDialog`, QBX-326) is the
+    per-SONG twin of the Options dialog, and the only home a per-song value
+    gets a control on** (the author's rule of 2026-11-28/29: never an Options
+    page, never a clip panel). A MODAL dialog built like `SOptionsDialog` — a
+    category tree mapped to a stack by index (0 Playback, 1 Recording,
+    2 Timeline), OK / Cancel / Apply — over six `SProjectProps` keys of the
+    open project: `autoFadeMs`, `deviceAtProjectRate`, `recordMode`,
+    `snapToGrid`, `gridVisible`, `rulerMode`. Four rules:
+    - **Writes are undoable, one step per Apply.** Apply submits ONE
+      `SCompositeAction` of `set-property undoable="1"` children; a single
+      Ctrl+Z takes the whole Apply back, and an absent key comes back ABSENT
+      (an `unset` inverse), never as its default written into the file.
+    - **Only what the user changed is written.** The baseline is what the
+      CONTROLS showed after the load (a 2.75 ms project shows 2.8 and an
+      untouched spin box must not write 2.8), refreshed after each Apply. An
+      untouched dialog writes nothing and adds no undo step, so OK cannot
+      overwrite a value the toolbar set, nor seed `recordMode` /
+      `autoFadeMs` / `deviceAtProjectRate` (deliberately not in
+      `defaults()`) into a project that never had them.
+    - **It loads the CURRENT value, every time it is built**, each key read
+      the way its consumer reads it (`sautofade::msOf`, the `*Default()`
+      helpers). It caches nothing across openings.
+    - **The controls that already existed stay**: the palette's S and G, File
+      -> Set Audio Device to Project Rate, the ruler menu's Time display:
+      Bars and the transport readout. They and the dialog read the one stored
+      property; neither holds a copy.
+    The auto-fade re-renders the open project through
+    `SApplication::onProjectPropertyChangedForLive` -> `sautofade::
+    reapplyAll` (bump each lane's chain, THEN invalidate), which predates the
+    dialog; `project_settings_dialog.qxa` gates it with a render. A combo
+    value the dialog does not offer (a hand-edited file) is kept as an extra
+    item, as on the Recording page. `describe()`, `setControl()` and
+    `clickButton()` are the seams `assert-project-settings` and
+    `set-project-settings` drive.
+
 How to test: `ctest -R qxa.log_dock_scale` covers the log dock's scale
 requirement numerically (300k records, asserts the worst drain tick). The
 other dialogs are manual; the headless render action bypasses them by design.

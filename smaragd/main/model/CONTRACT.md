@@ -1326,3 +1326,15 @@ is not a reason to offer to bin it.
 renders it, `cleanup-takes files="1"` acts on it, and
 `assert-unused-recordings` asserts it — one function, so the display and the
 sweep cannot disagree about which files are orphans.
+
+## `SProject::removeProp`: a key can be taken away again (QBX-326)
+
+`removeProp(key)` removes a property and emits `propertyChanged(key,
+QVariant())`; with the key absent it is a no-op with no signal. It exists for
+the inverse of an UNDOABLE `set-property` on a key the project never had:
+`recordMode`, `autoFadeMs` and `deviceAtProjectRate` are deliberately not in
+`SProjectProps::defaults()`, so "what it was" is "no key", and writing the read
+default back instead would put a key into the file that was never there.
+A listener that needs the VALUE must therefore read `prop(key, default)` (or
+treat an invalid argument as the default), never `value.toBool()` straight
+off the signal.
