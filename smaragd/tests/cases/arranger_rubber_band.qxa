@@ -127,9 +127,10 @@
     <!-- ===== I: a band in an ARRANGEMENT TAB selects in THAT root ========
          The tab's selection list is the one the band edits; the master's
          stays exactly as section H left it. The Shift half is the witness for
-         submitting the toggle as a ROOTED set-selection: toggle-selection
-         resolves against the master whatever its root, and would have toggled
-         the master's own 0,0 here. -->
+         submitting the toggle as a ROOTED set-selection. (When this was
+         written toggle-selection resolved against the master whatever its
+         root and would have toggled the master's own 0,0 here; QBX-328 fixed
+         the verb, and arrangement_clip_click_select.qxa pins it.) -->
     <create-arrangement name="Drums"/>
     <add-track arrangement="Drums" index="-1"/>
     <add-track arrangement="Drums" index="-1"/>

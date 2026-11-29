@@ -17,14 +17,21 @@
         tab's list. Section E drives it from the MASTER tab with a Drums path,
         so "toggle in the active list" (the rejected design) and "toggle in
         the named root" answer differently there; sections B-D cannot tell
-        them apart, because a click's root IS the active tab's.
+        them apart, because a click's root IS the active tab's. Section F
+        toggles a path only Drums has, for the VALIDATION half.
+
+  NOT gated here, and not reachable by a gesture: a submitter rooting the
+  click at the ACTIVE tab rather than the clip's holder. The arranger a click
+  lands in is always the active tab, and it holds the clip, so the two roots
+  never differ (sabotaged: nothing fails).
 
   Every click is click-lane: the real press/release into SMVActualView, so the
   hit test and the submit under test are the production ones.
 
   Fixture, every clip test_sawtooth.wav = 192000 frames at frame 0:
     master   0,0  1,0              (master selection: 1,0 throughout A-D)
-    Drums    Drums:0,0  Drums:1,0  (a second arrangement, its own tree)
+    Drums    Drums:0,0  Drums:1,0  (a second arrangement, its own tree;
+                                    Drums:2,0 joins in section F)
 -->
 <SActionScript version="1" name="arrangement_clip_click_select">
 
@@ -79,6 +86,15 @@
     <toggle-selection paths="1,0"/>
     <assert-selection root="" count="0"/>
     <assert-selection root="Drums" paths="Drums:0,0"/>
+
+    <!-- ===== F: validation asks the NAMED root too =====================
+         Drums:2,0 exists only in Drums (the master has two tracks), so a
+         toggle that validated against the master would refuse it. -->
+    <add-track arrangement="Drums" index="-1"/>
+    <add-sample trackPath="Drums:2" filePath="../test_sawtooth.wav" timePos="0"/>
+    <toggle-selection paths="Drums:2,0"/>
+    <assert-selection root="Drums" paths="Drums:0,0;Drums:2,0"/>
+    <assert-selection root="" count="0"/>
   </actions>
 
   <assertions>
