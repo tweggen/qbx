@@ -500,6 +500,7 @@ set(APP_UI_FILES
     servicesui/include/app/servicesui/slogview.h
     servicesui/include/app/servicesui/soptions.h
     servicesui/include/app/servicesui/soptionsdialog.h
+    servicesui/include/app/servicesui/sprojectsettingsdialog.h
     servicesui/include/app/servicesui/srecordingprogress.h
     servicesui/include/app/servicesui/srenderdialog.h
     servicesui/include/app/servicesui/srenderprogress.h
@@ -510,6 +511,7 @@ set(APP_UI_FILES
     servicesui/src/slogview.cpp
     servicesui/src/soptions.cpp
     servicesui/src/soptionsdialog.cpp
+    servicesui/src/sprojectsettingsdialog.cpp
     servicesui/src/srecordingprogress.cpp
     servicesui/src/srenderdialog.cpp
     servicesui/src/srenderprogress.cpp
@@ -578,6 +580,7 @@ set(APP_UI_FILES
     testkit/include/app/testkit/sassertclipchannelsaction.h
     testkit/include/app/testkit/sdemandedpage.h
     testkit/include/app/testkit/sassertpropertyaction.h
+    testkit/include/app/testkit/sprojectsettingsactions.h
     testkit/include/app/testkit/soutputdevicetestactions.h
     testkit/include/app/testkit/smainactiontestactions.h
     testkit/include/app/testkit/sasserttrackchannelsaction.h
@@ -653,6 +656,7 @@ set(APP_UI_FILES
     testkit/src/sassertclipchannelsaction.cpp
     testkit/src/sdemandedpage.cpp
     testkit/src/sassertpropertyaction.cpp
+    testkit/src/sprojectsettingsactions.cpp
     testkit/src/soutputdevicetestactions.cpp
     testkit/src/smainactiontestactions.cpp
     testkit/src/sasserttrackchannelsaction.cpp

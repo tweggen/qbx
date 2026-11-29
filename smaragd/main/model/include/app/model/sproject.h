@@ -226,6 +226,14 @@ public:
     QVariant prop( const QString &key, const QVariant &defaultValue = QVariant() ) const;
     void setProp( const QString &key, const QVariant &value );
     bool hasProp( const QString &key ) const;
+    // Remove a key altogether, so it reads its *Default() helper again
+    // (QBX-326: the inverse of an undoable set-property on a key that was
+    // never set -- recordMode, autoFadeMs, deviceAtProjectRate are not in
+    // defaults() -- must put the project back to "no key", not write the
+    // default into the file). Emits propertyChanged( key, QVariant() ): a
+    // listener that cares about the VALUE must read prop( key, default ), not
+    // the signal's argument. A no-op, with no signal, when the key is absent.
+    void removeProp( const QString &key );
     const QVariantMap &properties() const { return properties_; }
 
     // --- Live asset registry (proposal 05 feature (b)) -------------------

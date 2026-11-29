@@ -2814,3 +2814,39 @@ The verb leaves no undo step, so the history deletes it after the submit.
 seams emit `aboutToShow()` and call `QAction::trigger()`, which is what a
 popup does on the way. The dialog's `exec()` path (OK with boxes ticked) is
 hand-verified. Its widget surface is gated by `purge_unused_clips_dialog_test`.
+
+## inv. 75 — File > "Project Settings..." opens the per-song dialog on the APP's project, and never exec()s headless (QBX-326)
+
+The item sits under File after Render..., before Set Audio Device to Project
+Rate. It is greyed with no project, by `syncPaletteToProject` (the one place
+Save as..., the tempo box and the device-rate toggle are greyed too), and its
+`menuRole` is `NoRole`: Qt's text heuristic would otherwise give an item
+containing "setting" the PreferencesRole on macOS and move it into the
+application menu beside Options.
+
+`openProjectSettings()` reads `SApplication::getCurrentProject()`, not
+`currentProject_`, for the reason `onRecordTriggered()` gives. Under
+`--test-case` it builds the dialog, logs `[PROJECT-SETTINGS] would open (test
+mode, not shown): <describe>` and returns: `exec()` headless is a hang. The
+dialog itself is `servicesui` inv. 13.
+
+**THE TEST SEAM BINDS ONCE.** A `--test-case` run never routes its project
+through this window, so the palette is unbound and disabled for the whole run.
+`describeProjectSurfaces()` binds it (`syncPaletteToProject(app project)`) on
+its first read and records the project in `paletteProject_`; later reads force
+nothing, so a checked state seen after that arrived through `propertyChanged`
+-> `onProjectPropertyChanged`. `noProject` syncs with nullptr (what
+`fileClose()` does) and the next read re-binds; the `propertyChanged`
+connection is `Qt::UniqueConnection` so a re-bind does not double it.
+`triggerProjectSurface()` refuses a disabled action itself, since
+`QAction::trigger()` would not.
+
+**A REMOVED KEY IS ITS DEFAULT.** `onProjectPropertyChanged` and
+`SApplication::onProjectPropertyChangedForLive` read an INVALID value as the
+key's read default, because the undo of an Apply on a key the project never
+had REMOVES it (`SProject::removeProp` emits `propertyChanged(key,
+QVariant())`), and `QVariant().toBool()` is false, which for
+`deviceAtProjectRate` is the wrong answer.
+
+**NOT GATED.** No case opens the real `QMenu` or `exec()`s the dialog; the
+modal path (Apply, OK, the toolbar following, Ctrl+Z) is the PR's hand check.

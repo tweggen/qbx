@@ -212,6 +212,13 @@ bool SProject::hasProp( const QString &key ) const
     return properties_.contains( key );
 }
 
+void SProject::removeProp( const QString &key )
+{
+    if( !properties_.contains( key ) ) return;
+    properties_.remove( key );
+    emit propertyChanged( key, QVariant() );
+}
+
 SObject *SProject::masterRoot() const
 {
     if( soRoot_ ) {
