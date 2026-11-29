@@ -187,6 +187,49 @@ offset_t STakeStack::nextCompEdgeAfter( offset_t columnPos ) const
     return edge;
 }
 
+twCompColumn::TakeExtent STakeStack::compExtentOf_( int i ) const
+{
+    // Clamped exactly as `twCompColumn::setInputExtent` clamps it, so the
+    // column and `compXfadeAt` hold the same extent and not merely similar
+    // ones.
+    twCompColumn::TakeExtent e;
+    e.start = takeExtentStart( i );
+    if( e.start < 0 ) e.start = 0;
+    e.len = takeExtentLength( i );
+    return e;
+}
+
+int64_t STakeStack::compAutoXfade_() const
+{
+    // Clamped as `twCompColumn::setAutoXfade` clamps it, for the same reason.
+    const int64_t f = (int64_t) sautofade::framesOf( getProjectSafe() );
+    return f > 0 ? f : 0;
+}
+
+twCompColumn::XfadeSpan STakeStack::compXfadeAt( offset_t columnPos ) const
+{
+    // THE RENDER'S OWN RULE (QBX-196): `xfadeSpanOf` is the body of
+    // `twCompColumn::xfadeSpan_nolock`, which `runAt_nolock` asks for every
+    // boundary of every page. Asked here with the state `ensureCompColumn`
+    // hands the column -- the map, the active take, `compExtentOf_` and
+    // `compAutoXfade_` -- so a picture drawn from this answer is the fade that
+    // is heard, clamps and auto-fade included, and never a reading of
+    // `twCompSegment::xfade`.
+    const std::vector<twCompSegment> &segs = compMap_.segments();
+    for( size_t i = 0; i < segs.size(); ++i ) {
+        if( (offset_t) segs[ i ].at < columnPos ) continue;
+        if( (offset_t) segs[ i ].at > columnPos ) break;
+        return twCompColumn::xfadeSpanOf(
+            compMap_, activeTake_, nTakes(), compAutoXfade_(), i,
+            [this]( int t ) { return compExtentOf_( t ); } );
+    }
+    // Not a segment boundary -- an extent edge, or nowhere: the render cuts
+    // hard there, and so does the answer.
+    twCompColumn::XfadeSpan cut;
+    cut.start = columnPos;
+    return cut;
+}
+
 length_t STakeStack::derivedDuration() const
 {
     length_t d = 0;
@@ -552,9 +595,10 @@ std::shared_ptr<twCompColumn> STakeStack::ensureCompColumn()
     // THE EXTENTS, after setTakes (which rebuilds the entry list) and before
     // the map: the column is the ONE object that honours them (invariant 1′),
     // and it needs them in place before anything asks it to plan a page.
-    for( int i = 0; i < nTakes(); ++i )
-        cpComp_->setInputExtent( i, takeExtentStart( i ),
-                                 takeExtentLength( i ) );
+    for( int i = 0; i < nTakes(); ++i ) {
+        const twCompColumn::TakeExtent e = compExtentOf_( i );
+        cpComp_->setInputExtent( i, e.start, e.len );
+    }
     // THE PROJECT'S AUTO-FADE (plan 53 P5, D3a): the length a boundary with no
     // crossfade of its own gets. Set before the map, with the extents, because
     // the column clamps it against both — and set on EVERY ask, like the takes
@@ -567,7 +611,7 @@ std::shared_ptr<twCompColumn> STakeStack::ensureCompColumn()
     // proposal 43 N2). So the auto-fade reaches exactly the joins that exist,
     // and a project written before plan 53 — whose property reads 0 — renders
     // through here byte for byte as it did.
-    cpComp_->setAutoXfade( (int64_t) sautofade::framesOf( getProjectSafe() ) );
+    cpComp_->setAutoXfade( compAutoXfade_() );
     // EACH TAKE'S OWN GAIN (QBX-185), after setTakes for the same reason the
     // extents are and on every ask for the same reason the auto-fade is: a
     // `set-clip-volume take=` edit is picked up by the next resolve rather

@@ -183,6 +183,17 @@ bool SPluginNativeEditor::isOpenFor( SPluginSlot *slot )
     return registry().value( slot ).data() != nullptr;
 }
 
+QWidget *SPluginNativeEditor::windowFor( SPluginSlot *slot )
+{
+    return registry().value( slot ).data();
+}
+
+bool SPluginNativeEditor::isFloatingFor( SPluginSlot *slot )
+{
+    SPluginNativeEditor *w = registry().value( slot ).data();
+    return w && w->isFloating();
+}
+
 void SPluginNativeEditor::closeFor( SPluginSlot *slot )
 {
     if( SPluginNativeEditor *w = registry().value( slot ).data() )

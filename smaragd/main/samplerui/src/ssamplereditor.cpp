@@ -97,6 +97,7 @@ const bool s_registered = [] {
     };
     e.isOpen = []( SPluginSlot *slot ) { return SSamplerEditor::isOpenFor( slot ); };
     e.close  = []( SPluginSlot *slot ) { SSamplerEditor::closeFor( slot ); };
+    e.window = []( SPluginSlot *slot ) -> QWidget * { return SSamplerEditor::editorFor( slot ); };
     spluginappeditors::registerEditor( ssamplerwiring::nassauDigitalUid(), e );
     return true;
 }();

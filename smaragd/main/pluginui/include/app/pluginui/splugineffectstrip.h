@@ -59,6 +59,36 @@ public:
     // asserting around the dispatch.
     void openParamEditor( int slotIndex );
 
+    // THE EDIT GESTURE (QBX-208): what the row's Edit button, its double-click
+    // and its menu's Edit item all call. Closed -> openParamEditor(); open and
+    // IN FRONT when the gesture began -> closed; open but buried -> raised and
+    // activated; open as a floating CLAP window -> closed (a plain toggle).
+    // "In front" is spluginedittoggle::frontAtGesture() -- see that header for
+    // why it cannot be "is the active window now".
+    void toggleParamEditor( int slotIndex );
+
+    // The open editor window of `slot`, whichever kind (app, native, generic),
+    // or nullptr. `floating` is set for a floating CLAP editor. The ONE lookup
+    // toggleParamEditor() decides on.
+    static QWidget *openEditorWindowFor( SPluginSlot *slot, bool *floating = nullptr );
+
+    // The decision toggleParamEditor() would take for `slot` if the gesture
+    // had found `front` in front. One function, called by the toggle and by
+    // describeEditToggle(), so the seam cannot report a second copy of it.
+    static QString editToggleDecisionFor( SPluginSlot *slot, QWidget *front );
+
+    // FOR THE TESTKIT: `decision=<open|close|raise|close-floating>|open=0|1|
+    // floating=0|1|front=<editor|other|none>|raises=<n>` for row `slotIndex`,
+    // as a gesture beginning NOW would find it (frontWindowAt(nowMs())).
+    QString describeEditToggle( int slotIndex ) const;
+
+    // Gesture seams (QBX-208): a REAL press/release to the row's Edit button
+    // (refused when the button is hidden -- the compact row -- or greyed), and
+    // a real right-button press on the row, which is how a context-menu
+    // gesture begins.
+    bool driveEditButton( int slotIndex );
+    bool driveRowRightPress( int slotIndex );
+
     // Static, symmetric with SPluginNativeEditor::isOpenFor()/closeFor()
     // (spluginnativeeditor.h): the generic editor's dialog lives in a
     // MODULE-LEVEL registry keyed by slot (splugineffectstrip.cpp), not on
