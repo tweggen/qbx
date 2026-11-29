@@ -81,6 +81,15 @@ Invariants:
    portable port NAME (`STrack::midiOutPort`), `midi/portId/<name>` maps it to
    the backend id `open()` wants. Unmapped falls back to matching the backend's
    own id/name list, then to the name verbatim.
+9. **In a `--test-case` run the two device-id READERS answer `"default"`**
+   (`SSettings::setTestMode`, set in `main.cpp` beside the forced test
+   backends; QBX-329, first fixed in acf7cbde). `audioDeviceId()` and
+   `audioInputDeviceId()` ignore the file, and nothing is written, so the
+   developer's selection survives. A device id is a settings KEY as well as
+   what a backend opens (`audio/recordingOffsetMs/<device>`, the latency
+   caches), so forcing the backends alone left the suite measuring the
+   developer's CHOICE. The setters and `value()` on the raw keys still reach
+   the file. Gate: `record_input_device_test_mode.qxa`.
 
 
 7. **Docks are created in the CONSTRUCTOR, with a stable objectName**, or
@@ -378,7 +387,8 @@ start and a record stop MEAN in the app.
     answers, so nothing downstream can tell the two apart and the resolved name
     is LOGGED at every start for that reason; and **a headless case must NAME
     its device** (`set-track-input`), because the third rung is a per-user
-    preference the suite does not set — `record_offset_zero` relied on it and
+    preference the suite does not set (since QBX-329 a test run reads that
+    rung as `"default"`, inv. 9, which is still a real user preference's key) — `record_offset_zero` relied on it and
     silently stopped gating anything the day the machine's owner picked an
     input device in Options. Do NOT "fix" a miss by falling back to
     `"default"`: the number is a physical correction for ONE device's latency

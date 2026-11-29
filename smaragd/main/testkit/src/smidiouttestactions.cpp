@@ -7,6 +7,7 @@
 #include <QDomElement>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QMap>
 #include <QStringList>
 #include <QTextStream>
 #include <QThread>
@@ -432,11 +433,44 @@ bool SAssertMidiOptionsAction::readXml( const QDomElement &elem, int )
 
 // ------------------------------------------------------------------ set-option
 
+namespace {
+// The keys `set-option restoreAtExit="1"` has touched, each with its state
+// before the first such write. A function-local static constructed AFTER
+// SSettings::instance(), so static destruction (reverse order) runs this
+// destructor while SSettings is still alive.
+struct SOptionExitRestore {
+    struct Saved { bool existed; QVariant value; };
+    QMap<QString, Saved> saved;
+
+    SOptionExitRestore() { (void) SSettings::instance(); }
+    ~SOptionExitRestore()
+    {
+        SSettings &st = SSettings::instance();
+        for( auto it = saved.cbegin(); it != saved.cend(); ++it ) {
+            if( it->existed ) st.setValue( it.key(), it->value );
+            else              st.remove( it.key() );
+        }
+    }
+    static SOptionExitRestore &get()
+    {
+        static SOptionExitRestore r;
+        return r;
+    }
+};
+}
+
 SApplyResult SSetOptionAction::apply( SProject * )
 {
     if( key_.isEmpty() ) {
         qWarning() << "set-option: no key given";
         return { false, nullptr };
+    }
+    if( restoreAtExit_ ) {
+        SOptionExitRestore &r = SOptionExitRestore::get();
+        if( !r.saved.contains( key_ ) ) {
+            SSettings &st = SSettings::instance();
+            r.saved.insert( key_, { st.contains( key_ ), st.value( key_ ) } );
+        }
     }
     SSettings::instance().setValue( key_, value_ );
     return { true, nullptr };   // Not undoable: a per-user preference.
@@ -446,12 +480,14 @@ void SSetOptionAction::writeXml( QDomElement &elem ) const
 {
     elem.setAttribute( "key", key_ );
     elem.setAttribute( "value", value_ );
+    if( restoreAtExit_ ) elem.setAttribute( "restoreAtExit", "1" );
 }
 
 bool SSetOptionAction::readXml( const QDomElement &elem, int )
 {
     key_   = elem.attribute( "key", "" );
     value_ = elem.attribute( "value", "" );
+    restoreAtExit_ = elem.attribute( "restoreAtExit", "0" ) == QStringLiteral( "1" );
     return true;
 }
 

@@ -209,6 +209,16 @@ int main( int argc, char *argv[] )
         if (qEnvironmentVariableIsEmpty("SMARAGD_AUDIO_INPUT_BACKEND"))
             qputenv("SMARAGD_AUDIO_INPUT_BACKEND", "null");
 
+        // ... and the DEVICE IDS, one rung up (QBX-329): what the developer
+        // happens to have selected in Options must not decide what the suite
+        // measures. Forcing the backends was not enough, because a device id
+        // is also a settings KEY -- `audio/recordingOffsetMs/<device>` is
+        // keyed on the input id, and the recorder falls back to the setting.
+        // SSettings answers "default" in test mode and writes nothing, so the
+        // developer's own selection survives. Gated by
+        // record_input_device_test_mode.qxa.
+        SSettings::setTestMode(true);
+
 #ifdef Q_OS_LINUX
         // Same intent as the previous argv rewrite, minus the undefined
         // behaviour: that version built `new char*[argc + 2]`, filled every slot

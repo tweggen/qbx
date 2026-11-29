@@ -868,27 +868,48 @@ void SOptionsDialog::onAudioInputDeviceSelected( int index )
 
 void SOptionsDialog::onOpenDriverPanel()
 {
-    auto spk = SApplication::app().getSpeaker();
-    audio::AudioBackend *backend = spk ? spk->getBackend() : nullptr;
-    if( !backend ) return;
+    // THE PANEL FOLLOWS THE SELECTION, NOT WHATEVER HAPPENS TO BE OPEN
+    // (QBX-329, first found and fixed in acf7cbde, which never reached main).
+    // The button's visibility follows the COMBO (loadAudioPage), but this used
+    // to ask `twSpeaker::getBackend()->openControlPanel()`: the backend the
+    // dispatcher last ROUTED. A device change takes effect on the next Play,
+    // so selecting an ASIO driver and pressing this before playing asked the
+    // WASAPI backend, which rightly answered "no panel" for a driver that has
+    // one. Any Options control acting on "the audio device" must say which it
+    // means, the one SELECTED or the one OPEN; this one means the selected one,
+    // exactly as onMeasureLoopback() does.
+    const QString outId = audioDevice_->currentData().toString();
 
-    // The device must be OPEN for the driver to have a panel to show: the
-    // panel belongs to an instantiated driver, not to a CLSID. When nothing is
-    // playing there is no open device, so say that rather than appearing to do
-    // nothing.
-    if( backend->getConfig().sampleRate == 0 ) {
+    if( !outId.startsWith( QStringLiteral( "asio:" ), Qt::CaseInsensitive ) ) {
         QMessageBox::information(
             this, "Driver Control Panel",
-            "The audio device is not open yet.\n\n"
-            "Press Play once (or arm a track) so the driver is running, then "
-            "open this panel." );
+            "This device has no driver control panel of its own.\n\n"
+            "A shared-mode endpoint is configured in the system's own Sound "
+            "settings, not by the application." );
+        return;
+    }
+
+    // A FRESH backend opened on the selected id, as the loopback measurement
+    // does. On ASIO that is free: the registry hands back the same underlying
+    // driver the speaker may already hold (proposal 35), so this shows the
+    // panel of the driver the user picked, without waiting for a Play and
+    // without disturbing the speaker. Rate 0 == no preference: a rate here is
+    // an instruction, and ASIO would SET it (QBX-296).
+    std::unique_ptr<audio::AudioBackend> be = audio::createAudioBackend();
+    if( !be || be->openDevice( outId.toStdString(), 0 ) != 0 ) {
+        QMessageBox::warning(
+            this, "Driver Control Panel",
+            "That device would not open, so it has no panel to show.\n\n"
+            "Another application may be holding the driver; ASIO allows only "
+            "one at a time." );
         return;
     }
 
     // BLOCKS for as long as the user leaves the driver's window open. That is
     // the driver's call being modal, not a choice here; every host behaves
     // this way.
-    const int rc = backend->openControlPanel();
+    const int rc = be->openControlPanel();
+    be->closeDevice();
     if( rc != 0 ) {
         QMessageBox::information(
             this, "Driver Control Panel",

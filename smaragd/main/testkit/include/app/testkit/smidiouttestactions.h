@@ -161,6 +161,15 @@ private:
 // NOTE it writes the developer's real smaragd.ini, exactly as the Options
 // dialog would. A case that changes a value must set it back, and only one
 // case in the suite may own any given key.
+//
+// `restoreAtExit="1"` (QBX-329) is for a key that is a REAL user preference
+// the case must still write, such as `audio/inputDeviceId`: the key's state
+// before the FIRST such write in the process -- its value, or its absence --
+// is put back when the process exits, PASS or FAIL. A trailing set-option
+// cannot do that: it writes a value the case chose rather than the one the
+// developer had, and a case that fails never reaches it. The restore runs
+// from a static destructor, which std::exit() (the --test-case way out)
+// runs; a crash skips it, and nothing else can help there.
 class SSetOptionAction : public SAction
 {
 public:
@@ -168,7 +177,8 @@ public:
 
     QString name() const override { return QStringLiteral( "set-option" ); }
     QStringList knownAttributes() const override
-    { return { QStringLiteral( "key" ), QStringLiteral( "value" ) }; }
+    { return { QStringLiteral( "key" ), QStringLiteral( "value" ),
+               QStringLiteral( "restoreAtExit" ) }; }
     SApplyResult apply( SProject *project ) override;
     void writeXml( QDomElement &elem ) const override;
     bool readXml( const QDomElement &elem, int version ) override;
@@ -176,6 +186,7 @@ public:
 private:
     QString key_;
     QString value_;
+    bool    restoreAtExit_ = false;
 };
 
 // close-options-dialog - drive the REAL SOptionsDialog's close path (AC-b1),

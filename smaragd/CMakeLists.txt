@@ -761,6 +761,11 @@ endforeach()
 #
 # record_offset_zero WRITES audio/recordingOffsetMs/qxa-record-input through
 # set-option and puts it back; it OWNS that key, and no other case reads it.
+# (Every take READS some `recordingOffsetMs/<device>` key, though: a case that
+# names no device reads `recordingOffsetMs/default`, a real user preference.
+# That is why the record cases name `qxa-record-input`, and why a test run
+# answers "default" for audio/inputDeviceId whatever the developer picked --
+# SSettings::setTestMode, QBX-329, gated by record_input_device_test_mode.)
 # The device name is deliberately one no real device can have, and the case's
 # tracks NAME it through set-track-input, because the recorder resolves the
 # offset key from the armed track's input first and the app-wide
@@ -809,7 +814,13 @@ foreach(_rec record_offset_zero record_loop_takes record_loop_late_start record_
               unused_recordings_list
               # The record dialog follows the RECORDING (QBX-290): a real
               # press, a MIDI-only take and a mixed one in the same window.
-              record_dialog_follows_take)
+              record_dialog_follows_take
+              # A test run does not inherit the developer's input device
+              # (QBX-329): the take takes the SETTINGS rung of the device
+              # resolution, with audio/inputDeviceId written to a value no
+              # device has, and must still resolve "default". It owns that
+              # key and restores it at exit, PASS or FAIL.
+              record_input_device_test_mode)
     if(TEST qxa.${_rec})
         set_tests_properties(qxa.${_rec} PROPERTIES
             RUN_SERIAL TRUE

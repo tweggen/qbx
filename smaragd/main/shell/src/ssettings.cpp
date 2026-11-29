@@ -49,8 +49,19 @@ void SSettings::remove( const QString &key )
     emit changed( key );
 }
 
+namespace {
+// Not a member: process-wide, and set before any SSettings exists.
+bool g_testMode = false;
+}
+
+void SSettings::setTestMode( bool on ) { g_testMode = on; }
+bool SSettings::testMode() { return g_testMode; }
+
 QString SSettings::audioDeviceId() const
 {
+    // See the header: a test run uses the DEFAULT device, never whatever the
+    // developer last picked. Read-only -- the stored value is left alone.
+    if( g_testMode ) return QStringLiteral( "default" );
     return value( "audio/deviceId" ).toString();
 }
 
@@ -61,6 +72,9 @@ void SSettings::setAudioDeviceId( const QString &id )
 
 QString SSettings::audioInputDeviceId() const
 {
+    // The same rule, and this is the reader that bit: the recorder's settings
+    // fallback, and with it `audio/recordingOffsetMs/<device>`, key on it.
+    if( g_testMode ) return QStringLiteral( "default" );
     return value( "audio/inputDeviceId" ).toString();
 }
 
