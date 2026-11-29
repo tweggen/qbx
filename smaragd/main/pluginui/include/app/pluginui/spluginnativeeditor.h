@@ -94,6 +94,13 @@ public:
     static bool isOpenFor( SPluginSlot *slot );
     static void closeFor( SPluginSlot *slot );
 
+    // The open window for this slot, or nullptr (QBX-208's toggle compares it
+    // with the window that was in front when the Edit gesture began). For a
+    // FLOATING editor this is the never-shown dialog, not the plugin's own
+    // window; isFloatingFor() says which.
+    static QWidget *windowFor( SPluginSlot *slot );
+    static bool     isFloatingFor( SPluginSlot *slot );
+
     // The smallest size this slot's open native container may be squeezed to,
     // or an invalid QSize when no editor is open.
     //

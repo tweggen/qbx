@@ -1304,6 +1304,7 @@ const LaneRow kLaneRows[] = {
     { "assert-midi-events",        Accept, "read-only" },
     { "assert-midi-recorded",      Accept, "read-only" },
     { "assert-plugin-editor-kind", Accept, "read-only" },
+    { "assert-plugin-edit-toggle", Accept, "read-only" },
     { "assert-plugin-strip",       Accept, "read-only" },
     { "assert-recorded-clip",      Accept, "read-only" },
     { "assert-system-lane",        Accept, "read-only; it exists FOR system lanes" },

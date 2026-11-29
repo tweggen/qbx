@@ -1,0 +1,192 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<SActionScript version="1" name="plugin_edit_toggle">
+
+  <!-- QBX-208: Edit on a plugin entry TOGGLES its editor window, by the
+       author's rule (QBX-208 log, 2026-11-28):
+
+         closed                       -> open it;
+         open and IN FRONT            -> close it;
+         open but buried              -> raise and activate it, never close it;
+         open as a floating CLAP one  -> close it (a plain toggle).
+
+       "In front" is NOT "the active window now": the press that starts any
+       Edit gesture activates the main window first, so the editor is never
+       active when the handler runs. It is the window that was active just
+       before this gesture's own press activated the main window, within
+       spluginedittoggle::kActivationGraceMs (100 ms). See spluginedittoggle.h.
+
+       HOW A HEADLESS CASE CAN SAY ANYTHING ABOUT ACTIVATION. A test-case run
+       never maps a window, so nothing ever becomes active. The `activation=`
+       attribute writes the activation HISTORY (the input the product's
+       focusWindowChanged handler writes in a real session) just before the
+       gesture's press, "who@ms" oldest first, ms relative to the press:
+
+         editor@-500,main@-10    the user was in the editor and clicked Edit:
+                                 the press's own activation of the main window
+                                 is 10 ms old, so the editor was in front;
+         editor@-2000,main@-1000 the user clicked the main window a second ago
+                                 and then reached for Edit: the editor is open
+                                 but not in front;
+         editor@-500             the X11 order, where the window manager
+                                 focuses the main window only AFTER the press
+                                 is delivered: the history has not moved yet,
+                                 and the editor is still the active window.
+
+       Everything else is the product's: the gesture's real press taking the
+       snapshot through the app-wide input filter, the rule, the decision and
+       the branch. assert-plugin-edit-toggle reports the decision through the
+       SAME function the toggle calls, and `raises=` counts the raise branch's
+       runs (it puts nothing on screen in a test-case run, so the count is the
+       only witness that it ran).
+
+       Each editor kind has its own window lookup, so each is gated: the
+       native CLAP GUI (tw.test.clap.gui, creates no real window), the generic
+       slider list (stereoskew has no GUI), and the app-side sampler editor
+       (NassauDigital). And each gesture takes its press differently, so each
+       is gated: the Edit button (full row), the double-click (its FIRST
+       press), the context menu (the right-press that opens it).
+
+       NOT GATED HERE: a floating CLAP editor (no fixture floats), the popup
+       exclusion (no popup is ever open headless), and what a real window
+       manager does with raise() and activateWindow(). The PR names the hand
+       check. -->
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+    <add-sample trackIndex="0" filePath="../test_sawtooth.wav" timePos="0"/>
+    <insert-plugin trackPath="0" slotIndex="0"
+                   format="clap" uid="tw.test.clap.gui"
+                   name="Smaragd Test GUI" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <insert-plugin trackPath="0" slotIndex="1"
+                   format="clap" uid="tw.test.clap.stereoskew"
+                   name="Smaragd Test Stereo Skew" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <assert-plugin-editor-kind trackIndex="0" slotIndex="0" expect="native"/>
+    <assert-plugin-editor-kind trackIndex="0" slotIndex="1" expect="generic"/>
+
+    <!-- ========== 1. NATIVE, THE EDIT BUTTON (Track Detail's full row) == -->
+
+    <!-- closed -> open -->
+    <assert-plugin-edit-toggle trackIndex="0" slotIndex="0"
+                               contains="decision=open|open=0|"/>
+    <plugin-row-command trackIndex="0" slotIndex="0" gesture="button" compact="0"/>
+    <plugin-native-editor trackIndex="0" slotIndex="0" action="assert" expectOpen="1"/>
+
+    <!-- The button is hidden on the mixer's compact row, so the seam refuses
+         there exactly as a user could not click it. -->
+    <plugin-row-command trackIndex="0" slotIndex="0" gesture="button" compact="1"
+                        expect="0"/>
+    <plugin-native-editor trackIndex="0" slotIndex="0" action="assert" expectOpen="1"/>
+
+    <!-- open but buried -> raised, still open. raises= moves from 0 to 1. -->
+    <assert-plugin-edit-toggle trackIndex="0" slotIndex="0"
+                               activation="editor@-2000,main@-1000"
+                               contains="decision=raise|open=1|floating=0|front=other|raises=0"/>
+    <plugin-row-command trackIndex="0" slotIndex="0" gesture="button" compact="0"
+                        activation="editor@-2000,main@-1000"/>
+    <plugin-native-editor trackIndex="0" slotIndex="0" action="assert" expectOpen="1"/>
+    <assert-plugin-edit-toggle trackIndex="0" slotIndex="0" contains="|raises=1"/>
+
+    <!-- Another application in front of everything: buried as well. -->
+    <assert-plugin-edit-toggle trackIndex="0" slotIndex="0"
+                               activation="editor@-2000,none@-1000,main@-10"
+                               contains="decision=raise|open=1|floating=0|front=none"/>
+
+    <!-- THE GRACE IS A BOUND, and both sides of it are asserted: 150 ms is
+         the user's own earlier click on the main window, 50 ms is the press's
+         own activation. -->
+    <assert-plugin-edit-toggle trackIndex="0" slotIndex="0"
+                               activation="editor@-2000,main@-150"
+                               contains="decision=raise|"/>
+    <assert-plugin-edit-toggle trackIndex="0" slotIndex="0"
+                               activation="editor@-2000,main@-50"
+                               contains="decision=close|open=1|floating=0|front=editor"/>
+    <!-- The X11 order: the main window is focused only after the press. -->
+    <assert-plugin-edit-toggle trackIndex="0" slotIndex="0"
+                               activation="main@-3000,editor@-500"
+                               contains="decision=close|open=1|floating=0|front=editor"/>
+
+    <!-- open and in front -> closed, through the real press. raises= stays. -->
+    <plugin-row-command trackIndex="0" slotIndex="0" gesture="button" compact="0"
+                        activation="editor@-500,main@-10"/>
+    <plugin-native-editor trackIndex="0" slotIndex="0" action="assert" expectOpen="0"/>
+    <assert-plugin-edit-toggle trackIndex="0" slotIndex="0"
+                               contains="decision=open|open=0|floating=0|"/>
+    <assert-plugin-edit-toggle trackIndex="0" slotIndex="0" contains="|raises=1"/>
+
+    <!-- ...and the X11 order closes it too, through the gesture. -->
+    <plugin-row-command trackIndex="0" slotIndex="0" gesture="button" compact="0"/>
+    <plugin-native-editor trackIndex="0" slotIndex="0" action="assert" expectOpen="1"/>
+    <plugin-row-command trackIndex="0" slotIndex="0" gesture="button" compact="0"
+                        activation="main@-3000,editor@-500"/>
+    <plugin-native-editor trackIndex="0" slotIndex="0" action="assert" expectOpen="0"/>
+
+    <!-- ========== 2. NATIVE, THE DOUBLE-CLICK (the mixer's compact row) == -->
+    <plugin-row-command trackIndex="0" slotIndex="0" gesture="double-click"/>
+    <plugin-native-editor trackIndex="0" slotIndex="0" action="assert" expectOpen="1"/>
+    <plugin-row-command trackIndex="0" slotIndex="0" gesture="double-click"
+                        activation="editor@-2000,main@-1000"/>
+    <plugin-native-editor trackIndex="0" slotIndex="0" action="assert" expectOpen="1"/>
+    <assert-plugin-edit-toggle trackIndex="0" slotIndex="0" contains="|raises=2"/>
+    <plugin-row-command trackIndex="0" slotIndex="0" gesture="double-click"
+                        activation="editor@-500,main@-10"/>
+    <plugin-native-editor trackIndex="0" slotIndex="0" action="assert" expectOpen="0"/>
+
+    <!-- ========== 3. NATIVE, THE CONTEXT MENU ========================== -->
+    <plugin-row-command trackIndex="0" slotIndex="0" command="edit"/>
+    <plugin-native-editor trackIndex="0" slotIndex="0" action="assert" expectOpen="1"/>
+    <plugin-row-command trackIndex="0" slotIndex="0" command="edit"
+                        activation="editor@-2000,main@-1000"/>
+    <plugin-native-editor trackIndex="0" slotIndex="0" action="assert" expectOpen="1"/>
+    <assert-plugin-edit-toggle trackIndex="0" slotIndex="0" contains="|raises=3"/>
+    <plugin-row-command trackIndex="0" slotIndex="0" command="edit"
+                        activation="editor@-500,main@-10"/>
+    <plugin-native-editor trackIndex="0" slotIndex="0" action="assert" expectOpen="0"/>
+
+    <!-- ========== 4. THE GENERIC SLIDER LIST =========================== -->
+    <plugin-row-command trackIndex="0" slotIndex="1" command="edit"/>
+    <plugin-generic-editor trackIndex="0" slotIndex="1" action="assert" expectOpen="1"/>
+    <assert-plugin-edit-toggle trackIndex="0" slotIndex="1"
+                               activation="editor@-500,main@-10"
+                               contains="decision=close|open=1|floating=0|front=editor"/>
+    <plugin-row-command trackIndex="0" slotIndex="1" command="edit"
+                        activation="editor@-2000,main@-1000"/>
+    <plugin-generic-editor trackIndex="0" slotIndex="1" action="assert" expectOpen="1"/>
+    <assert-plugin-edit-toggle trackIndex="0" slotIndex="1" contains="|raises=4"/>
+    <plugin-row-command trackIndex="0" slotIndex="1" command="edit"
+                        activation="editor@-500,main@-10"/>
+    <plugin-generic-editor trackIndex="0" slotIndex="1" action="assert" expectOpen="0"/>
+
+    <!-- ========== 5. THE APP-SIDE SAMPLER EDITOR ======================= -->
+    <add-track index="-1"/>
+    <insert-plugin trackPath="1" slotIndex="0"
+                   format="tw" uid="tw.native.nassaudigital"
+                   name="NassauDigital" vendor="Nassau"
+                   path="" nIn="0" nOut="2"/>
+    <assert-plugin-editor-kind trackIndex="1" slotIndex="0" expect="app"/>
+    <plugin-row-command trackPath="1" slotIndex="0" command="edit"/>
+    <assert-sampler-editor trackPath="1" slotIndex="0" open="1"/>
+    <assert-plugin-edit-toggle trackPath="1" slotIndex="0"
+                               activation="editor@-500,main@-10"
+                               contains="decision=close|open=1|floating=0|front=editor"/>
+    <plugin-row-command trackPath="1" slotIndex="0" command="edit"
+                        activation="editor@-2000,main@-1000"/>
+    <assert-sampler-editor trackPath="1" slotIndex="0" open="1"/>
+    <assert-plugin-edit-toggle trackPath="1" slotIndex="0" contains="|raises=5"/>
+    <plugin-row-command trackPath="1" slotIndex="0" command="edit"
+                        activation="editor@-500,main@-10"/>
+    <assert-sampler-editor trackPath="1" slotIndex="0" open="0"/>
+
+    <!-- Closed again, so the next Edit opens it. -->
+    <assert-plugin-edit-toggle trackPath="1" slotIndex="0"
+                               contains="decision=open|open=0|"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="2"/>
+  </assertions>
+
+</SActionScript>

@@ -254,6 +254,28 @@ public:
     offset_t nextCompEdgeAfter( offset_t columnPos ) const;
 
     /**
+     * THE CROSSFADE THE AUDIO APPLIES AT A COMP BOUNDARY (QBX-196), as a span
+     * in column frames, `[start, start + len)`; `len == 0` is a hard cut.
+     *
+     * A SEPARATE QUESTION, asked at a boundary `nextCompEdgeAfter` already
+     * found — that walk keeps ignoring crossfades. `columnPos` must be a
+     * segment's own `at`: an EXTENT edge, or a position that is no boundary,
+     * answers a hard cut there, which is what the render does (an extent edge
+     * is never crossfaded).
+     *
+     * NOT `twCompSegment::xfade`, and that is the whole point. The answer is
+     * `twCompColumn::xfadeSpanOf` — the function `twCompColumn::runAt_nolock`
+     * calls for `planPage` and `freezePage` — asked with the SAME state
+     * `ensureCompColumn` pushes into the column (the map, the active take, the
+     * extents through `compExtentOf_`, the auto-fade through
+     * `compAutoXfade_`). So it folds in the project auto-fade where a
+     * boundary declares none, and both clamps, and it reads the CURRENT model
+     * rather than the state the column was last resolved with. No lock, and
+     * no column is built for it.
+     */
+    twCompColumn::XfadeSpan compXfadeAt( offset_t columnPos ) const;
+
+    /**
      * Move a take's extent. The ONE writer, so the partial-take cache and the
      * column's own length cannot drift from the links they are derived from.
      * `len < 0` keeps the take's current length.
@@ -504,6 +526,12 @@ private:
     // and no golden should have to prove that.
     std::shared_ptr<twCompColumn> cpComp_;
     std::shared_ptr<twCompColumn> ensureCompColumn();
+    // The two inputs of the crossfade rule `ensureCompColumn` and
+    // `compXfadeAt` must agree on, read in ONE place each (QBX-196): take
+    // `i`'s extent as the column receives it, and the project auto-fade in
+    // frames.
+    twCompColumn::TakeExtent compExtentOf_( int i ) const;
+    int64_t compAutoXfade_() const;
     // Guards against per-take forwarding storms while setDurationAll/
     // applyWindowAll mutate every take; they emit ONE durationChanged after.
     bool forwardSuppressed_ = false;
