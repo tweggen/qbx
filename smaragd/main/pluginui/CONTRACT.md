@@ -110,12 +110,33 @@ Invariants:
    a control that is being recorded, which must show the hand and not the
    curve.
 
+10. **Edit TOGGLES the plugin's window (QBX-208).** The row's Edit button, its
+    double-click and its menu's Edit item all call
+    `SPluginEffectStrip::toggleParamEditor()`, in the mixer and in the Track
+    Detail dock alike: closed → `openParamEditor()`; open and IN FRONT →
+    closed; open but buried → raised and activated (never closed: a click
+    must not close a window the user cannot see); a FLOATING CLAP editor →
+    closed (a plain toggle; the host can neither raise nor read it). "In
+    front" is not "the active window now", because the press that starts the
+    gesture activates the main window first: it is the window active just
+    before that press's own activation, within `kActivationGraceMs` (100 ms)
+    — `spluginedittoggle.h` holds the history, the press snapshot and the
+    rule. A CLAP GUI floats only when embedding is refused
+    (`attachPlugin()` tries embedded first, proposal 33 D1), so a plugin that
+    can embed behaves exactly as a VST3 one does.
 
 How to test:
 - `qxa.plugin_bypass_and_param` — a bypass toggle and a parameter edit each
   change the rendered level, and each undoes (invariants 3 and 6).
 - `qxa.plugin_remove_restores_param` — undoing a removal restores the plugin's
   PARAMETERS, not just the slot.
+- `qxa.plugin_edit_toggle` — invariant 10: closed → open, in front →
+  closed, buried → still open and raised, through the Edit button, the
+  double-click and the menu, for the native, the generic and the app editor,
+  with the 100 ms grace asserted on both sides. Activation is the one input
+  written by the case (`activation=`); the rule and the decision are the
+  product's. Not reachable headless: a floating editor, the popup exclusion,
+  and what a real window manager does with raise().
 - `qxa.plugin_editor_persistence` — D2's project half: the flag starts false,
   opening sets it, it survives save+load, closing clears it, and the real
   post-load walk opens NOTHING in a test-case run (watched failing with the

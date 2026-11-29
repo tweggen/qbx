@@ -471,11 +471,13 @@ set(APP_UI_FILES
     # --- app/pluginui
     pluginui/include/app/pluginui/spluginappeditors.h
     pluginui/include/app/pluginui/spluginbrowserdialog.h
+    pluginui/include/app/pluginui/spluginedittoggle.h
     pluginui/include/app/pluginui/splugineffectstrip.h
     pluginui/include/app/pluginui/spluginnativeeditor.h
     pluginui/include/app/pluginui/spluginparamereditor.h
     pluginui/src/spluginappeditors.cpp
     pluginui/src/spluginbrowserdialog.cpp
+    pluginui/src/spluginedittoggle.cpp
     pluginui/src/splugineffectstrip.cpp
     pluginui/src/spluginnativeeditor.cpp
     pluginui/src/spluginparamereditor.cpp
@@ -535,6 +537,7 @@ set(APP_UI_FILES
     shell/include/app/shell/smainwindow.h
     shell/include/app/shell/ssecretstore.h
     shell/include/app/shell/srecordmodeseed.h
+    shell/include/app/shell/sautofadeseed.h
     shell/include/app/shell/ssettings.h
     shell/src/sautomationrecorder.cpp
     shell/src/sapplication.cpp
@@ -559,6 +562,7 @@ set(APP_UI_FILES
     shell/src/ssecretstore.cpp
     shell/src/ssecretstorebackend.h
     shell/src/srecordmodeseed.cpp
+    shell/src/sautofadeseed.cpp
     shell/src/ssettings.cpp
     # --- app/testkit
     testkit/include/app/testkit/sactionrunner.h

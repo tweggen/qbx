@@ -308,7 +308,9 @@ public:
                  QStringLiteral( "minCutMarkCols" ),
                  QStringLiteral( "cutMarkPcts" ),
                  QStringLiteral( "minCutMarkHeightPct" ),
-                 QStringLiteral( "maxCutMarkHeightPct" ) };
+                 QStringLiteral( "maxCutMarkHeightPct" ),
+                 QStringLiteral( "cutMarkWidths" ),
+                 QStringLiteral( "widthTolerance" ) };
     }
     SApplyResult apply( SProject *project ) override;
     void writeXml( QDomElement &elem ) const override;
@@ -343,6 +345,12 @@ private:
     // column edge only moves `spanLast` one column in, which takes the mark
     // back out of the span and leaves every other number untouched.
     int     minCutMarkHeightPct_ = -1;
+    // HOW WIDE each mark is, in columns and in x order (QBX-196): a crossfade
+    // draws a BAND as wide as the fade the audio applies, a hard cut a line.
+    // Compared entry by entry with `widthTolerance_`; the NUMBER of entries
+    // must match exactly, like `cutMarkPcts_`.
+    QString cutMarkWidths_;
+    int     widthTolerance_   = 1;
     int     maxCutMarkHeightPct_ = -1;
     int     spanFirst_        = -1;
     int     spanLast_         = -1;

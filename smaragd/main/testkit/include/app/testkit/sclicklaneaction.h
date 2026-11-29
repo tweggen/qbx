@@ -68,6 +68,48 @@ private:
     QString  modifiers_;
 };
 
+// band-select — one real RUBBER-BAND drag across the arranger's lanes
+// (QBX-229): press on empty space, move, release, with the modifiers held.
+//
+//   fromTrack   = "0"    index-path of the lane the PRESS lands on (a root
+//                         qualifier works, as everywhere: "Drums:0")
+//   fromTakeRow = "-1"   < 0 the composite lane; >= 0 that take sub-lane
+//   fromTime    = "0"    project frame of the press
+//   toTrack     = "0"    the lane the RELEASE lands on
+//   toTakeRow   = "-1"
+//   toTime      = "0"    project frame of the release
+//   modifiers   = ""     "", "shift", "ctrl", "alt" or combinations with '+'
+//
+// Runs SMVActualView::mousePressEvent/mouseMoveEvent/mouseReleaseEvent via
+// SStdMixerView::bandSelect, each corner vertically centred on its row and
+// turned into pixels by the arranger's own zoom/scroll. REFUSED when the
+// press did not arm a band (it landed on a clip, say) -- the release is still
+// sent, so the refused gesture is whatever that press really was. Not
+// undoable itself: the band submits its own set-selection, which is.
+class SBandSelectAction : public SAction {
+public:
+    QString name() const override { return QStringLiteral( "band-select" ); }
+    QStringList knownAttributes() const override
+    {
+        return { QStringLiteral( "fromTrack" ), QStringLiteral( "fromTakeRow" ),
+                 QStringLiteral( "fromTime" ), QStringLiteral( "toTrack" ),
+                 QStringLiteral( "toTakeRow" ), QStringLiteral( "toTime" ),
+                 QStringLiteral( "modifiers" ) };
+    }
+    SApplyResult apply( SProject *project ) override;
+    void writeXml( QDomElement &elem ) const override;
+    bool readXml( const QDomElement &elem, int version ) override;
+
+private:
+    QString  fromTrack_ = QStringLiteral( "0" );
+    int      fromTakeRow_ = -1;
+    offset_t fromTime_ = 0;
+    QString  toTrack_ = QStringLiteral( "0" );
+    int      toTakeRow_ = -1;
+    offset_t toTime_ = 0;
+    QString  modifiers_;
+};
+
 // split-selection — the split command ('s' / "Split object"), run exactly as
 // a real keypress or menu click runs it: SStdMixerView::ctSplitSample().
 // Splits every clip in the CURRENT SELECTION whose extent strictly contains

@@ -42,6 +42,9 @@ struct Entry {
         open;
     std::function<bool( SPluginSlot *slot )> isOpen;
     std::function<void( SPluginSlot *slot )> close;
+    // The open editor's top-level window, or nullptr (QBX-208: the Edit
+    // toggle compares it with the window in front when the gesture began).
+    std::function<QWidget *( SPluginSlot *slot )> window;
 };
 
 // Register the editor for plugins whose descriptor uid is `uid`. A second
@@ -56,6 +59,7 @@ bool hasEditorFor( const SPluginSlot *slot );
 bool openFor( STrack *track, SPluginSlot *slot, QWidget *parentForPosition, bool showWindow );
 bool isOpenFor( SPluginSlot *slot );
 void closeFor( SPluginSlot *slot );
+QWidget *windowFor( SPluginSlot *slot );
 
 // The uids registered, sorted (for a describer).
 QStringList registeredUids();

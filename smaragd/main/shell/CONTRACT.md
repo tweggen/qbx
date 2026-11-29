@@ -2201,6 +2201,16 @@ would start rendering with a 3 ms fade at every clip edge. `srecordmodeseed.h`
 states the same rule for the record mode at length; the auto-fade's version of
 getting it wrong is louder, because it changes the AUDIO rather than a mode.
 
+*(Correction, QBX-192, 2026-11-28: the seed is now
+`sautofadeseed::seedInto` in `app/shell/sautofadeseed.h`, and it reads the
+user's `SOpt::AutoFadeMs` (`audio/autoFadeMs`, default 3 ms, clamped to the
+Options control's 0..100) instead of a literal — which is why it moved out of
+`model`, exactly as the record-mode seed sits here because it reads the INI.
+Same two call sites, same never-after-a-load rule. Unlike the record-mode seed
+it always writes the property, because the auto-fade's read default (0) is not
+its seed default (3). `auto_fade_seed.qxa` owns the key and gates it through to
+a fresh project's render.)*
+
 For the same reason `SProjectProps::AutoFadeMs` is deliberately absent from
 `SProjectProps::defaults()` and its read default is 0. There is then no default
 to be merged over, which makes the hazard structurally impossible rather than

@@ -381,6 +381,32 @@ private:
     void loadRangeFromProject();
     // --------------------------------------------------------------------
 
+    // --- rubber-band clip selection (QBX-229, inv. 68) ------------------
+    // ARMED by a left press on EMPTY lane space (no clip under the pointer,
+    // below the ruler, not claimed by an automation lane); it becomes a band
+    // only once the pointer has moved past the click threshold, so a click
+    // still positions the cursor exactly as before. The anchor is kept in
+    // UNSNAPPED frames and lane-space y, so a drag past the canvas edge that
+    // pans the view keeps the band's far corner where it was in time.
+    void armBand( const QPoint &pos, Qt::KeyboardModifiers mods );
+    void drawBand( QPainter & );
+    void commitBand( const QPoint &pos );
+    bool     bandArmed_ = false;
+    bool     bandActive_ = false;
+    offset_t bandAnchorTime_ = 0;
+    int      bandAnchorLaneY_ = 0;   // lane space: view y - ruler + upperLeftY_
+    QPoint   bandCur_;
+    Qt::KeyboardModifiers bandMods_ = Qt::NoModifier;
+public:
+    // The clips a band covering frames [a, b] and lane-space rows
+    // [laneY0, laneY1] selects, in row order. See inv. 68 for the rule.
+    QList<SLink *> linksInBand( offset_t a, offset_t b,
+                                int laneY0, int laneY1 ) const;
+    // TEST SEAM: whether the last press armed a band (it is still held).
+    bool bandArmed() const { return bandArmed_; }
+private:
+    // --------------------------------------------------------------------
+
     // --- zoom / horizontal pan persistence (fix/track-list-polish m) -----
     // Restores what a previous save left in the project's property dict, or
     // this widget's own hard-coded defaults when there is nothing saved (a
@@ -755,6 +781,19 @@ public:
     // existing clip to address.
     bool doubleClickLane( STrack *t, offset_t time,
                           Qt::KeyboardModifiers mods = Qt::NoModifier );
+    // TEST ENTRY POINT (QBX-229): one REAL rubber-band drag — press at
+    // (`fromTime` on `from`'s lane), move, release at (`toTime` on `to`'s
+    // lane), each vertically centred on its row, with `mods` held throughout.
+    // A take row >= 0 aims that take sub-lane (which exists only while the
+    // track's take lanes are shown), < 0 the composite lane. Runs
+    // SMVActualView::mousePressEvent/mouseMoveEvent/mouseReleaseEvent, so the
+    // band is made, hit-tested and committed by the production code. Returns
+    // false — after still sending the release, so no gesture is left held —
+    // when the PRESS did not arm a band (it landed on a clip, a ruler, an
+    // automation lane...): a case cannot band from a place a hand cannot.
+    bool bandSelect( STrack *from, int fromTakeRow, offset_t fromTime,
+                     STrack *to, int toTakeRow, offset_t toTime,
+                     Qt::KeyboardModifiers mods = Qt::NoModifier );
 
     // TEST ENTRY POINT (AC-g1): send a REAL QWheelEvent to the canvas, exactly
     // as a physical wheel notch would, so `wheel-scroll` exercises the actual

@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  A NEW PROJECT FADES AT 3 ms; A FILE THAT STATES OTHERWISE WINS.
+  A NEW PROJECT FADES AT WHAT THE USER'S INI SAYS (3 ms by default); A FILE
+  THAT STATES OTHERWISE WINS.
 
   Plan 53 P5 (QBX-183), decision D3a (a). The auto-fade is SEEDED into a
   project at the moment it is created and is NOT a read-default. Those are two
@@ -16,8 +17,9 @@
       yet. An old project is untouched because the file says so, and nothing
       has to remember which kind it is holding.
 
-  So `SProjectProps::autoFadeMsDefault()` is ZERO and `autoFadeMsSeed()` is
-  3.0, and the seed has exactly two call sites: `SMainWindow`'s fileNew path
+  So `SProjectProps::autoFadeMsDefault()` is ZERO and the seed is the user's
+  `SOpt::AutoFadeMs` (`audio/autoFadeMs`, default 3.0; QBX-192 - before it
+  the seed was a literal), and the seed has exactly two call sites: `SMainWindow`'s fileNew path
   and `close-project`'s fresh project. Never `fileOpen`. It is the rule
   `srecordmodeseed.h` states at length for the record mode, and this case is
   `record_mode_ini_seed.qxa`'s shape for the auto-fade.
@@ -43,6 +45,23 @@
   So this case gates the SUBSTANCE, the way that one does: a file that STATES a
   value wins over the seed. An implementation that seeded after the merge, on
   the load path, would read 3 ms below and fail.
+
+  THE SEED READS THE INI (QBX-192). The last section sets `audio/autoFadeMs`
+  to 6 ms THROUGH the Options -> Recording page (`set-recording-options`, the
+  page's own control and Apply), checks the disk and a fresh dialog, builds a
+  fresh project, and asserts its RENDER fades for 288 frames and not 144 - the
+  only gate that catches the seed still reading a literal, because every
+  other case's fresh project would sound the same either way. Then 0 through
+  the page, and a fresh project renders byte-identical to the unfaded file.
+
+  THIS CASE OWNS THE `audio/autoFadeMs` INI KEY. set-option's rule is one
+  owning case per key, because the key lives in the developer's real
+  smaragd.ini: RUN_SERIAL, the key is SET before the first fresh project (so
+  a stale INI cannot make the 3 ms half pass or fail for no reason), restored
+  to its SOpt default (3) at the end, and NO OTHER CASE MAY WRITE IT. The
+  Options page's round trip for this key lives here, not in
+  options_recording_page.qxa, for the reason record_mode_ini_seed.qxa's
+  header gives: each of the page's four keys already had an owner.
 -->
 <SActionScript version="1" name="auto_fade_seed">
 
@@ -50,6 +69,10 @@
 
   <actions>
     <snap-to-grid-disable/>
+
+    <!-- THE DEFAULT, STATED rather than assumed: the seed reads the INI now. -->
+    <set-option key="audio/autoFadeMs" value="3"/>
+    <assert-recording-options contains="autoFadeMs=3.0|"/>
 
     <!-- A FRESH PROJECT THROUGH THE REAL NEW-PROJECT PATH. This is where the
          seed runs, and the clips below are placed into the seeded project. -->
@@ -89,6 +112,46 @@
     <!-- The loaded project renders the UNFADED file, byte for byte, although
          the project it was loaded into had just been seeded at 3 ms. -->
     <assert-file-identical actual="sd_reload.wav" expected="sd_zero.wav"/>
+
+    <!-- ===== THE SEED READS THE INI KEY (QBX-192) ===================== -->
+    <!-- 6 ms, through the Options page. On disk, and loaded back. -->
+    <set-recording-options autoFadeMs="6"/>
+    <assert-settings-file contains="autoFadeMs=6"/>
+    <assert-recording-options contains="autoFadeMs=6.0|"/>
+
+    <close-project/>
+    <add-track index="-1"/>
+    <add-sample trackIndex="0" filePath="../test_stereo.wav" timePos="0"/>
+    <assert-clip-window clip="0,0" startTime="0" duration="144000"/>
+    <render filename="sd_ini6.wav" format="wav" quality="10" durationSec="3.5"/>
+
+    <!-- 6 ms at 48 kHz is 288 frames at each edge. The two windows that only
+         a 6 ms fade touches, [144, 288) and [143712, 143856), must move: a
+         seed still reading the 3 ms literal leaves them identical. -->
+    <assert-file-identical actual="sd_ini6.wav" expected="sd_zero.wav"
+                           startFrame="144" frameCount="144"
+                           expectReject="true"/>
+    <assert-file-identical actual="sd_ini6.wav" expected="sd_zero.wav"
+                           startFrame="143712" frameCount="144"
+                           expectReject="true"/>
+    <!-- ...and nothing between the fades moves, which pins the length from
+         above: 6 ms, not more. -->
+    <assert-file-identical actual="sd_ini6.wav" expected="sd_zero.wav"
+                           startFrame="288" frameCount="143424"/>
+
+    <!-- 0 through the page: a fresh project has NO auto-fade, byte for
+         byte. -->
+    <set-recording-options autoFadeMs="0"/>
+    <assert-settings-file contains="autoFadeMs=0"/>
+    <close-project/>
+    <add-track index="-1"/>
+    <add-sample trackIndex="0" filePath="../test_stereo.wav" timePos="0"/>
+    <render filename="sd_ini0.wav" format="wav" quality="10" durationSec="3.5"/>
+    <assert-file-identical actual="sd_ini0.wav" expected="sd_zero.wav"/>
+
+    <!-- RESTORE THE KEY to its SOpt default. This case owns it. -->
+    <set-recording-options autoFadeMs="3"/>
+    <assert-settings-file contains="autoFadeMs=3"/>
   </actions>
 
   <assertions>

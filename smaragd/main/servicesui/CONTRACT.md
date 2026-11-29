@@ -100,6 +100,32 @@ Invariants:
     index 1, so it had silently been opening Event Editor instead of Audio;
     fixed to `2` alongside this change.
 
+12. **The Recording page (QBX-192) is the home of plan 53's four per-user
+    settings, and it is APPENDED at index 8.** Two are SEEDS a NEW project is
+    created with — `audio/autoFadeMs` (`SOpt::AutoFadeMs`, ms, 0..100, default
+    3) and `midi/recordMode` — and their labels say "for new projects",
+    because a project's own value is per-song and changing the seed must not
+    look as if it changed the open project (D3a (a)). The open project's own
+    auto-fade is NOT on any Options page: per-song values get a control only
+    on a Project settings surface, which is QBX-326. The other two are the P6
+    preferences a stopped take reads (`transport/locatorAfterRecord`,
+    `takes/expandOnLanding`). Not on the Audio page, which is hardware and
+    calibration. The combos SHOW plan 53's words and STORE the INI's —
+    "Takes" stores `new-take`, the spelling `SMidiRecorder` reads and
+    `srecordmodeseed.cpp` maps — and a value no combo offers (a hand-edited
+    INI) is KEPT as an extra item labelled "(from smaragd.ini)" rather than
+    replaced, so opening the dialog and pressing Apply cannot rewrite a
+    preference nobody touched. `describeRecordingPage()` reports the four
+    values, the label shown for the record mode, and the page's `treeIndex` /
+    `stackIndex`; `setRecordingControl()` and the public `applyRecordingPage()`
+    are the seam `set-recording-options` drives. That verb applies the page
+    ALONE, never the whole `apply()`, because the whole one also writes the
+    Audio page's device keys and resizes the log ring in the developer's real
+    INI; that `apply()` calls `applyRecordingPage()` is checked by hand. Each
+    of the four keys already had an owning case, so each owner gates the
+    page's round trip for its own key and `options_recording_page.qxa` gates
+    only the structure and writes nothing (testkit/CONTRACT.md has the table).
+
 How to test: `ctest -R qxa.log_dock_scale` covers the log dock's scale
 requirement numerically (300k records, asserts the worst drain tick). The
 other dialogs are manual; the headless render action bypasses them by design.
@@ -121,7 +147,9 @@ capture. The defaults are the two that cannot destroy anything: new-take
 (the previous performance is still take 0) and off (a performance nobody
 asked to have quantised arrives as played). **Known debt: neither has a UI
 control yet** - the Options MIDI page does not show them, and a headless
-case reaches them through `set-option`.
+case reaches them through `set-option`. *(Correction, QBX-192, 2026-11-28:
+`midi/recordMode` now has one, on the Recording page — invariant 12 — as the
+seed of a new project's record mode. `midi/recordQuantize` still has none.)*
 
 ## Transport polish (proposal 21 L5)
 

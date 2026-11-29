@@ -198,6 +198,23 @@ inline constexpr const char *MidiRecordCatchRangeMs = "midi/recordCatchRangeMs";
 inline constexpr const char *LocatorAfterRecord   = "transport/locatorAfterRecord";
 inline constexpr const char *TakesExpandOnLanding = "takes/expandOnLanding";
 
+// THE PLAYBACK AUTO-FADE A NEW PROJECT IS SEEDED WITH (plan 53 P5, decision
+// D3a (a); QBX-192), in MILLISECONDS, 0..100, 0 = a new project has none.
+//
+// It is the value a NEW project is CREATED with -- the seed -- and NOT the
+// value any existing project reads. A project's own auto-fade is the per-song
+// property `SProjectProps::AutoFadeMs`, written into it once at creation by
+// `sautofadeseed::seedInto` (shell, beside the record-mode seed and for the
+// same reason) and from then on travelling with the file. Changing this key
+// therefore changes nothing that is already open or saved: an open project
+// keeps the length it was created with, and an old file keeps whatever it
+// states. That is the whole of D3a (a), and why the Options control is
+// labelled "for new projects".
+//
+// Under `audio/` because it is about what you HEAR; the page that edits it is
+// Options -> Recording, beside the other plan-53 seeds and preferences.
+inline constexpr const char *AutoFadeMs           = "audio/autoFadeMs";
+
 // TRANSPORT POLISH (proposal 21 L5). All three are GLOBAL and per-user rather
 // than per project, for the reason the MIDI-recording pair are: "how loud do I
 // want the click" and "how many bars do I want before a take" are properties of

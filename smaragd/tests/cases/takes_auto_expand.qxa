@@ -20,6 +20,14 @@
   smaragd.ini). RUN_SERIAL, restored to its SOpt default at the end, and NO
   OTHER CASE MAY READ OR WRITE IT.
 
+  THE OPTIONS -> RECORDING ROUND TRIP FOR THIS KEY LIVES HERE TOO (QBX-192).
+  The `never` and `armed` sections set the key through the page itself
+  (`set-recording-options`, which applies the page's own controls), check the
+  disk, and check a fresh dialog loads it back - so the value the recorder
+  obeys below is the one the page wrote. options_recording_page.qxa, which
+  gates the page's structure, writes none of the page's four keys: each one
+  already had an owning case, and each owner carries its own round trip.
+
   WHAT IS ASSERTED, AND WHERE FROM. `assert-lane-view takesExpanded=` reads
   the TRACK's own flag (`STrack::takesExpanded`), not the arranger — which is
   the right instrument twice over: it needs no arranger, so it works headless,
@@ -121,7 +129,13 @@
     <assert-lane-view trackPath="2" takesExpanded="0"/>
 
     <!-- ========== `never`: not even one track =========================== -->
-    <set-option key="takes/expandOnLanding" value="never"/>
+    <!-- Set THROUGH the Options -> Recording page (QBX-192) rather than with
+         set-option: the control writes the key, the disk holds it, a fresh
+         dialog loads it back, and the recorder below reads it. One owner for
+         the key, so the page's round trip for it lives here. -->
+    <set-recording-options expandOnLanding="never"/>
+    <assert-settings-file contains="expandOnLanding=never"/>
+    <assert-recording-options contains="|expandOnLanding=never|"/>
     <arm-track trackPath="0" armed="0"/>
     <arm-track trackPath="1" armed="1"/>
 
@@ -143,7 +157,9 @@
     <assert-lane-view trackPath="0" takesExpanded="1"/>
 
     <!-- ========== `armed`: the armed lane ============================== -->
-    <set-option key="takes/expandOnLanding" value="armed"/>
+    <set-recording-options expandOnLanding="armed"/>
+    <assert-settings-file contains="expandOnLanding=armed"/>
+    <assert-recording-options contains="|expandOnLanding=armed|"/>
     <arm-track trackPath="1" armed="0"/>
     <arm-track trackPath="2" armed="1"/>
 
@@ -227,8 +243,10 @@
     <record-stop nestedRejects="1"/>
     <assert-lane-view trackPath="0" takesExpanded="1"/>
 
-    <!-- —— RESTORE THE KEY. This case owns it. —— -->
-    <set-option key="takes/expandOnLanding" value="landing"/>
+    <!-- —— RESTORE THE KEY. This case owns it. Through the page, so the
+         page's write of the DEFAULT is gated too. —— -->
+    <set-recording-options expandOnLanding="landing"/>
+    <assert-settings-file contains="expandOnLanding=landing"/>
   </actions>
 
   <assertions>

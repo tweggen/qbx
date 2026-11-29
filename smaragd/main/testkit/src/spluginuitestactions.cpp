@@ -17,6 +17,7 @@
 #include "app/objects/track/spluginslot.h"
 #include "app/pluginui/splugineffectstrip.h"
 #include "app/pluginui/spluginbrowserdialog.h"
+#include "app/pluginui/spluginedittoggle.h"
 #include "app/pluginui/spluginnativeeditor.h"
 // SOpt is where every option KEY is spelled, once (testkit already holds that
 // edge for assert-media-options). Restoring the browser's remembered format
@@ -977,6 +978,55 @@ static const bool s_reg_assertpluginbrowser =
           [] { return new SAssertPluginBrowserAction; } ),
       true );
 
+// --- the Edit toggle's activation history (QBX-208) -------------------------
+
+namespace {
+
+// Write an activation history into spluginedittoggle, relative to NOW, from
+// "who@ms,who@ms" (oldest first): who = editor (the slot's open editor
+// window), main (the main window), none (another application). ms is the
+// offset from the gesture's press, so negative. This is the INPUT the
+// focusWindowChanged handler writes in a real session -- nothing else of the
+// rule is stood in for. False on a malformed list or an `editor` entry for a
+// slot with no open editor.
+bool writeActivationHistory_( const QString &spec, SPluginSlot *slot )
+{
+    if( spec.trimmed().isEmpty() ) return true;
+    const std::int64_t now = spluginedittoggle::nowMs();
+    for( const QString &part : spec.split( QLatin1Char( ',' ), Qt::SkipEmptyParts ) ) {
+        const QStringList kv = part.trimmed().split( QLatin1Char( '@' ) );
+        bool ok = false;
+        const std::int64_t at = kv.size() == 2 ? kv[ 1 ].toLongLong( &ok ) : 0;
+        if( !ok ) {
+            qWarning() << "activation: malformed entry" << part << "(want who@ms)";
+            return false;
+        }
+        QWidget *w = nullptr;
+        if( kv[ 0 ] == QLatin1String( "editor" ) ) {
+            w = SPluginEffectStrip::openEditorWindowFor( slot );
+            if( !w ) {
+                qWarning() << "activation: `editor` named, but the slot has no open editor";
+                return false;
+            }
+        } else if( kv[ 0 ] == QLatin1String( "main" ) ) {
+            w = mainWindowForStrip_();
+        } else if( kv[ 0 ] != QLatin1String( "none" ) ) {
+            qWarning() << "activation: who must be editor|main|none, got" << kv[ 0 ];
+            return false;
+        }
+        spluginedittoggle::noteActivation( w, now + at );
+    }
+    return true;
+}
+
+SPluginSlot *slotOf_( STrack *track, int slotIndex )
+{
+    SPluginChain *chain = track ? track->getPluginChain() : nullptr;
+    return chain ? chain->getSlotAt( slotIndex ) : nullptr;
+}
+
+}  // namespace
+
 // --- plugin-row-command ----------------------------------------------------
 
 SApplyResult SPluginRowCommandAction::apply( SProject *project )
@@ -1008,10 +1058,22 @@ SApplyResult SPluginRowCommandAction::apply( SProject *project )
     // The MIXER's mount applies compact after construction; so does this.
     strip->setCompact( compact_ != 0 );
 
+    // The history the gesture's press will read (QBX-208), written last so
+    // nothing runs between it and the press.
+    if( !writeActivationHistory_( activation_, slotOf_( track, slotIndex_ ) ) )
+        return { false, nullptr };
+
     bool ok = false;
     if( gesture_ == QLatin1String( "double-click" ) ) {
         ok = strip->driveRowDoubleClick( slotIndex_ );
+    } else if( gesture_ == QLatin1String( "button" ) ) {
+        // A real press and release on the row's Edit button: refused on the
+        // compact row, which hides it.
+        ok = strip->driveEditButton( slotIndex_ );
     } else if( gesture_ == QLatin1String( "menu" ) ) {
+        // A context-menu gesture BEGINS with the right-press on the row
+        // (QBX-208): that press is what the Edit toggle reads.
+        strip->driveRowRightPress( slotIndex_ );
         if( command_.isEmpty() ) {
             qWarning() << "plugin-row-command: gesture=menu needs a command"
                           " (edit|bypass|reload|remove)";
@@ -1024,10 +1086,20 @@ SApplyResult SPluginRowCommandAction::apply( SProject *project )
         // modal loop, the accept) is what no headless case can reach.
         ok = strip->triggerRowMenuItem( slotIndex_, command_ );
     } else {
-        qWarning() << "plugin-row-command: gesture must be menu|double-click,"
+        qWarning() << "plugin-row-command: gesture must be menu|double-click|button,"
                       " got" << gesture_;
         return { false, nullptr };
     }
+
+    // AN EDIT MAY HAVE CLOSED A WINDOW (QBX-208's toggle). The native and the
+    // generic dialogs are WA_DeleteOnClose, so close() only POSTS the deletion
+    // and their registries say "open" until it runs; a --test-case run does
+    // not deliver it by itself. Drain exactly that, as plugin-native-editor's
+    // own `close` does, so the next verb sees what a user's next click would.
+    const bool reachesEdit = gesture_ != QLatin1String( "menu" ) ||
+                             command_ == QLatin1String( "edit" );
+    if( reachesEdit )
+        QCoreApplication::sendPostedEvents( nullptr, QEvent::DeferredDelete );
 
     // The strip goes before the check, deliberately: everything this verb
     // claims has to outlive it -- the model for bypass/remove/reload, the
@@ -1052,6 +1124,7 @@ void SPluginRowCommandAction::writeXml( QDomElement &elem ) const
     elem.setAttribute( "gesture", gesture_ );
     elem.setAttribute( "compact", compact_ );
     elem.setAttribute( "expect", expect_ );
+    if( !activation_.isEmpty() ) elem.setAttribute( "activation", activation_ );
 }
 
 bool SPluginRowCommandAction::readXml( const QDomElement &elem, int /*version*/ )
@@ -1063,6 +1136,7 @@ bool SPluginRowCommandAction::readXml( const QDomElement &elem, int /*version*/ 
     gesture_    = elem.attribute( "gesture", "menu" );
     compact_    = elem.attribute( "compact", "1" ).toInt();
     expect_     = elem.attribute( "expect", "1" ).toInt();
+    activation_ = elem.attribute( "activation" );
     return true;
 }
 
@@ -1070,6 +1144,70 @@ static const bool s_reg_pluginrowcommand =
     ( SActionRegistry::instance().registerType(
           QStringLiteral( "plugin-row-command" ),
           [] { return new SPluginRowCommandAction; } ),
+      true );
+
+// --- assert-plugin-edit-toggle (QBX-208) -----------------------------------
+
+SApplyResult SAssertPluginEditToggleAction::apply( SProject *project )
+{
+    STrack *track = trackPath_.isEmpty() ? trackAt( project, pathRoot_, trackIndex_ )
+                                         : trackAtPath( project, pathRoot_, trackPath_ );
+    if( !track ) {
+        qWarning() << "assert-plugin-edit-toggle: no track";
+        return { false, nullptr };
+    }
+    SMainWindow *host = mainWindowForStrip_();
+    if( !host ) {
+        qWarning() << "assert-plugin-edit-toggle: no main window";
+        return { false, nullptr };
+    }
+    auto strip = std::make_unique<SPluginEffectStrip>( track, host );
+    if( !writeActivationHistory_( activation_, slotOf_( track, slotIndex_ ) ) )
+        return { false, nullptr };
+    const QString got = strip->describeEditToggle( slotIndex_ );
+    if( got.isEmpty() ) {
+        qWarning() << "assert-plugin-edit-toggle: no slot" << slotIndex_;
+        return { false, nullptr };
+    }
+    if( !contains_.isEmpty() && !got.contains( contains_ ) ) {
+        qWarning() << "assert-plugin-edit-toggle FAILED: expected" << contains_
+                   << "in" << got;
+        return { false, nullptr };
+    }
+    if( !absent_.isEmpty() && got.contains( absent_ ) ) {
+        qWarning() << "assert-plugin-edit-toggle FAILED:" << absent_
+                   << "must be absent from" << got;
+        return { false, nullptr };
+    }
+    qInfo() << "assert-plugin-edit-toggle OK:" << got;
+    return { true, nullptr };
+}
+
+void SAssertPluginEditToggleAction::writeXml( QDomElement &elem ) const
+{
+    if( !trackPath_.isEmpty() ) elem.setAttribute( "trackPath", trackPath_ );
+    elem.setAttribute( "trackIndex", trackIndex_ );
+    elem.setAttribute( "slotIndex", slotIndex_ );
+    if( !activation_.isEmpty() ) elem.setAttribute( "activation", activation_ );
+    if( !contains_.isEmpty() ) elem.setAttribute( "contains", contains_ );
+    if( !absent_.isEmpty() ) elem.setAttribute( "absent", absent_ );
+}
+
+bool SAssertPluginEditToggleAction::readXml( const QDomElement &elem, int /*version*/ )
+{
+    trackPath_  = elem.attribute( "trackPath" );
+    trackIndex_ = elem.attribute( "trackIndex", "0" ).toInt();
+    slotIndex_  = elem.attribute( "slotIndex", "0" ).toInt();
+    activation_ = elem.attribute( "activation" );
+    contains_   = elem.attribute( "contains" );
+    absent_     = elem.attribute( "absent" );
+    return true;
+}
+
+static const bool s_reg_assertplugineditoggle =
+    ( SActionRegistry::instance().registerType(
+          QStringLiteral( "assert-plugin-edit-toggle" ),
+          [] { return new SAssertPluginEditToggleAction; } ),
       true );
 
 // --- simulate-plugin-scan (QBX-302) -----------------------------------------

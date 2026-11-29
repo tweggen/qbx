@@ -130,54 +130,19 @@ offset_t twCompColumn::nextTakeEdgeAfter_nolock( int t, offset_t pos ) const
 
 int twCompColumn::takeAt_nolock( offset_t pos ) const
 {
-    const int t = map_.takeAt( (int64_t) pos );
-    const int chosen = ( t >= 0 ) ? t : activeTake_;
-    return ( chosen >= 0 && chosen < (int) takes_.size() ) ? chosen : -1;
+    return takeAtOf( map_, activeTake_, (int) takes_.size(), pos );
 }
 
-int64_t twCompColumn::clampedXfade_nolock( size_t segIndex ) const
+twCompColumn::XfadeSpan twCompColumn::xfadeSpan_nolock( size_t segIndex ) const
 {
-    const std::vector<twCompSegment> &segs = map_.segments();
-    if( segIndex == 0 || segIndex >= segs.size() ) return 0;
-    int64_t x = segs[ segIndex ].xfade;
-    // THE PROJECT'S AUTO-FADE IS THE FALLBACK (plan 53 P5): a boundary that
-    // declares no crossfade of its own gets the auto-fade's length, and one
-    // that declares a crossfade keeps it. Here and nowhere else, because this
-    // is the single function planPage and freezePage both ask — so the plan
-    // and the render cannot disagree about whether a boundary fades.
-    if( x <= 0 ) x = autoXfade_;
-    if( x <= 0 ) return 0;
-    // Half the distance to each neighbouring boundary: two crossfades may
-    // TOUCH and can never overlap, so at most two takes are ever live.
-    const int64_t prevGap = segs[ segIndex ].at - segs[ segIndex - 1 ].at;
-    if( x > prevGap ) x = prevGap;
-    if( segIndex + 1 < segs.size() ) {
-        const int64_t nextGap = segs[ segIndex + 1 ].at - segs[ segIndex ].at;
-        if( x > nextGap ) x = nextGap;
-    }
-    // AND TO BOTH TAKES' EXTENTS (plan 53 §4.1). The fade is centred on `at`,
-    // so it spans [at - x/2, at + x/2): the OUTGOING take must have material
-    // up to the right end and the INCOMING one from the left end. Each bound
-    // is therefore twice the material that take has on its own side.
-    const offset_t at = (offset_t) segs[ segIndex ].at;
-    const int takeOut = takeAt_nolock( at - 1 );
-    const int takeIn  = segs[ segIndex ].take;
-    if( takeOut >= 0 && (size_t) takeOut < takes_.size() ) {
-        const TakeEntry &e = takes_[ (size_t) takeOut ];
-        if( e.exLen >= 0 ) {
-            const int64_t room = 2 * (int64_t) ( e.exStart
-                                                 + (offset_t) e.exLen - at );
-            if( x > room ) x = room;
-        }
-    }
-    if( takeIn >= 0 && (size_t) takeIn < takes_.size() ) {
-        const TakeEntry &e = takes_[ (size_t) takeIn ];
-        if( e.exLen >= 0 ) {
-            const int64_t room = 2 * (int64_t) ( at - e.exStart );
-            if( x > room ) x = room;
-        }
-    }
-    return x < 0 ? 0 : x;
+    // THE PUBLIC RULE, asked with this column's own state (QBX-196). The body
+    // lives in the header so that a painter asking `xfadeSpanOf` with the
+    // model's state and this render are one computation, never two.
+    return xfadeSpanOf( map_, activeTake_, (int) takes_.size(), autoXfade_,
+                        segIndex, [this]( int t ) {
+                            const TakeEntry &e = takes_[ (size_t) t ];
+                            return TakeExtent{ e.exStart, e.exLen };
+                        } );
 }
 
 twCompColumn::CompRun twCompColumn::runAt_nolock( offset_t pos,
@@ -191,9 +156,10 @@ twCompColumn::CompRun twCompColumn::runAt_nolock( offset_t pos,
     // Every position at which the contributing SET changes: a crossfade's two
     // ends, and a boundary with no crossfade.
     for( size_t i = 0; i < segs.size(); ++i ) {
-        const int64_t x = clampedXfade_nolock( i );
+        const XfadeSpan span = xfadeSpan_nolock( i );
+        const int64_t x = span.len;
         const offset_t at = (offset_t) segs[ i ].at;
-        const offset_t xs = (offset_t) ( at - x / 2 );
+        const offset_t xs = span.start;
         const offset_t xe = (offset_t) ( xs + x );
 
         if( x > 0 && pos >= xs && pos < xe ) {

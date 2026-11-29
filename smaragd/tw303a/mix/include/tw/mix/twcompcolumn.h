@@ -148,7 +148,7 @@ public:
      * IT IS A FALLBACK AND NOTHING ELSE. A boundary with `xfade > 0` keeps its
      * own length — `set-comp-xfade` is the override and an explicit crossfade
      * always wins — and the value set here is then not read at all. It is
-     * applied in `clampedXfade_nolock`, the ONE place both `planPage` and
+     * applied in `xfadeSpanOf`, the ONE place both `planPage` and
      * `freezePage` ask what a boundary's crossfade is, so an auto-fade can
      * never make the plan and the render disagree (proposal 19 Inv-1).
      *
@@ -172,6 +172,73 @@ public:
      * than stored: the list is authoritative.
      */
     void setInputGain( int takeIndex, const TakeGain &gain );
+
+    // --- THE CROSSFADE AT A BOUNDARY, AS THE AUDIO APPLIES IT (QBX-196) ----
+    //
+    // A painter that wants to draw a comp boundary's crossfade needs the
+    // EFFECTIVE span, which is not `twCompSegment::xfade`: the project
+    // auto-fade stands in for a boundary that declares none, and the length
+    // is clamped to half the distance to each neighbouring boundary and to
+    // both takes' extents. Before this the rule was private, so a picture had
+    // either to draw a line (understating every fade) or to compute its own
+    // version (misstating it wherever a clamp bites) — plan 53 §4.4's
+    // "picture = sound" forbids the second.
+    //
+    // So the rule is PUBLISHED HERE, AS THE FUNCTION THE RENDER CALLS, not
+    // beside it. `runAt_nolock` — the one walk `planPage` and `freezePage`
+    // both make — asks `xfadeSpanOf` through `xfadeSpan_nolock` with the
+    // column's own state, and a model-side caller asks the SAME template with
+    // the state it pushes into the column (`STakeStack::compXfadeAt`). One
+    // body, two callers, no copy.
+    //
+    // WHY A STATIC OVER INPUTS AND NOT AN INSTANCE QUERY. The column's state
+    // lives under `mutex()`, which `freezePage` holds for a whole page render
+    // on a worker thread: a GUI-thread query of the instance would block the
+    // paint behind a freeze. And the instance answers for the state it was
+    // last handed, which lags the model until the next resolve. The inputs
+    // are the model's own, so a model-side caller asks with the CURRENT state
+    // and takes no lock at all.
+
+    /** A take's extent, column frames. `len < 0` = unbounded (setInputExtent). */
+    struct TakeExtent {
+        offset_t start = 0;
+        length_t len   = -1;
+    };
+
+    /**
+     * A crossfade's span in column frames: `[start, start + len)`, centred on
+     * its boundary. `len == 0` is a HARD CUT, and `start` is then the boundary
+     * itself.
+     */
+    struct XfadeSpan {
+        offset_t start = 0;
+        int64_t  len   = 0;
+    };
+
+    /**
+     * The take sounding at `pos` with the degenerate case folded in (an empty
+     * map, or a position before the first segment, means `activeTake`), or -1
+     * when that index is not a take. The body of `takeAt_nolock`.
+     */
+    static int takeAtOf( const twCompMap &map, int activeTake, int nTakes,
+                         offset_t pos )
+    {
+        const int t = map.takeAt( (int64_t) pos );
+        const int chosen = ( t >= 0 ) ? t : activeTake;
+        return ( chosen >= 0 && chosen < nTakes ) ? chosen : -1;
+    }
+
+    /**
+     * THE CROSSFADE AT SEGMENT `segIndex`'s LEFT BOUNDARY, exactly as
+     * `freezePage` renders it — the rule documented at `xfadeSpan_nolock`.
+     * `extentOf( t )` returns take `t`'s `TakeExtent` for `0 <= t < nTakes`.
+     * Segment 0, and an index past the end, have no boundary to fade across
+     * and answer a hard cut.
+     */
+    template <class ExtentOf>
+    static XfadeSpan xfadeSpanOf( const twCompMap &map, int activeTake,
+                                  int nTakes, int64_t autoXfade,
+                                  size_t segIndex, ExtentOf extentOf );
 
     idx_t getOutputChannels() const override { return channels_; }
 
@@ -240,8 +307,12 @@ private:
      * at T is the case — the outgoing take ends exactly there — and a fade
      * that ignored the extent would fade out of silence, i.e. fade DOWN the
      * incoming take over material that is all there is.
+     *
+     * The body is the public `xfadeSpanOf` (QBX-196), asked here with this
+     * column's own state, so what a painter is told and what is rendered are
+     * one computation.
      */
-    int64_t clampedXfade_nolock( size_t segIndex ) const;
+    XfadeSpan xfadeSpan_nolock( size_t segIndex ) const;
 
     /** Does take `t` have material at column position `pos`? */
     bool takeLiveAt_nolock( int t, offset_t pos ) const;
@@ -279,5 +350,63 @@ private:
     int                      activeTake_ = -1;
     int64_t                  autoXfade_ = 0;   // plan 53 P5; 0 = none
 };
+
+template <class ExtentOf>
+twCompColumn::XfadeSpan twCompColumn::xfadeSpanOf( const twCompMap &map,
+                                                   int activeTake, int nTakes,
+                                                   int64_t autoXfade,
+                                                   size_t segIndex,
+                                                   ExtentOf extentOf )
+{
+    const std::vector<twCompSegment> &segs = map.segments();
+    XfadeSpan span;
+    if( segIndex >= segs.size() ) return span;
+    const offset_t at = (offset_t) segs[ segIndex ].at;
+    span.start = at;
+    if( segIndex == 0 ) return span;
+    int64_t x = segs[ segIndex ].xfade;
+    // THE PROJECT'S AUTO-FADE IS THE FALLBACK (plan 53 P5): a boundary that
+    // declares no crossfade of its own gets the auto-fade's length, and one
+    // that declares a crossfade keeps it. Here and nowhere else, because this
+    // is the single function planPage and freezePage both ask — so the plan
+    // and the render cannot disagree about whether a boundary fades.
+    if( x <= 0 ) x = autoXfade;
+    if( x <= 0 ) return span;
+    // Half the distance to each neighbouring boundary: two crossfades may
+    // TOUCH and can never overlap, so at most two takes are ever live.
+    const int64_t prevGap = segs[ segIndex ].at - segs[ segIndex - 1 ].at;
+    if( x > prevGap ) x = prevGap;
+    if( segIndex + 1 < segs.size() ) {
+        const int64_t nextGap = segs[ segIndex + 1 ].at - segs[ segIndex ].at;
+        if( x > nextGap ) x = nextGap;
+    }
+    // AND TO BOTH TAKES' EXTENTS (plan 53 §4.1). The fade is centred on `at`,
+    // so it spans [at - x/2, at + x/2): the OUTGOING take must have material
+    // up to the right end and the INCOMING one from the left end. Each bound
+    // is therefore twice the material that take has on its own side.
+    const int takeOut = takeAtOf( map, activeTake, nTakes, at - 1 );
+    const int takeIn  = segs[ segIndex ].take;
+    if( takeOut >= 0 && takeOut < nTakes ) {
+        const TakeExtent e = extentOf( takeOut );
+        if( e.len >= 0 ) {
+            const int64_t room = 2 * (int64_t) ( e.start
+                                                 + (offset_t) e.len - at );
+            if( x > room ) x = room;
+        }
+    }
+    if( takeIn >= 0 && takeIn < nTakes ) {
+        const TakeExtent e = extentOf( takeIn );
+        if( e.len >= 0 ) {
+            const int64_t room = 2 * (int64_t) ( at - e.start );
+            if( x > room ) x = room;
+        }
+    }
+    if( x < 0 ) x = 0;
+    // CENTRED ON THE BOUNDARY, with the odd frame on the incoming side: the
+    // span runAt_nolock has always walked, `[at - x/2, at - x/2 + x)`.
+    span.start = (offset_t) ( at - x / 2 );
+    span.len   = x;
+    return span;
+}
 
 #endif // _TW_COMPCOLUMN_H_

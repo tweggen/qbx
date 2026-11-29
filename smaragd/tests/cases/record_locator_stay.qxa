@@ -20,6 +20,12 @@
   smaragd.ini: this case is RUN_SERIAL, it restores the key to its SOpt
   default at the end, and NO OTHER CASE MAY READ OR WRITE IT.
 
+  THE OPTIONS -> RECORDING ROUND TRIP FOR THIS KEY LIVES HERE TOO (QBX-192):
+  the page loads `return` from the INI, and `stay` is set through the page's
+  own control and Apply, checked on disk, and then obeyed by the recorder.
+  options_recording_page.qxa gates the page's structure and writes none of
+  its four keys, because each already had an owning case.
+
   THE TRANSPORT IS STOPPED WHEN record-start RUNS, and that is what makes
   `return` assertable EXACTLY. `recordStart_` is where the transport WAS when
   the capture began, not where the locator was last set: with a running
@@ -52,6 +58,8 @@
          from an interrupted earlier run of this very case could otherwise
          leave the key at `stay` and make this half pass for no reason. —— -->
     <set-option key="transport/locatorAfterRecord" value="return"/>
+    <!-- ...and the Options page LOADS what the INI says (QBX-192). -->
+    <assert-recording-options contains="|locatorAfterRecord=return|"/>
 
     <set-locator position="480000"/>
     <record-start/>
@@ -62,8 +70,13 @@
     <!-- Back to where the take began. -->
     <assert-locator position="480000"/>
 
-    <!-- —— `stay`: the locator is left where the take stopped. —— -->
-    <set-option key="transport/locatorAfterRecord" value="stay"/>
+    <!-- —— `stay`: the locator is left where the take stopped. Set
+         THROUGH the Options -> Recording page (QBX-192): the control writes
+         the key, the disk holds it, a fresh dialog loads it back, and the
+         recorder below obeys it. —— -->
+    <set-recording-options locatorAfterRecord="stay"/>
+    <assert-settings-file contains="locatorAfterRecord=stay"/>
+    <assert-recording-options contains="|locatorAfterRecord=stay|"/>
 
     <set-locator position="960000"/>
     <record-start/>
@@ -79,8 +92,10 @@
          locator rule and not about a press that never happened. -->
     <assert-clip-window clip="0,1"/>
 
-    <!-- —— RESTORE THE KEY. This case owns it. —— -->
-    <set-option key="transport/locatorAfterRecord" value="return"/>
+    <!-- —— RESTORE THE KEY. This case owns it. Through the page, so the
+         page's write of the default is gated as well. —— -->
+    <set-recording-options locatorAfterRecord="return"/>
+    <assert-settings-file contains="locatorAfterRecord=return"/>
   </actions>
 
   <assertions>

@@ -193,7 +193,7 @@ three things follow from it: a run never straddles an extent edge (so plan and
 freeze ask the same question in the same order, proposal 19 Inv-1), a take with
 no material at a position **declares no page dependency** there (declaring one
 would have the scheduler build a lazy reader for a window the take does not
-have), and `clampedXfade_nolock` clamps a crossfade to BOTH takes' extents —
+have), and `xfadeSpanOf` clamps a crossfade to BOTH takes' extents —
 W1's boundary at `T` has no outgoing material past it, and a fade that ignored
 that would fade down the only material there is.
 
@@ -356,14 +356,38 @@ picture — an envelope that stops at the extent inside a waveform that does not
   take renderers read its loop, stretch and colours from it.
 - `nextCompEdgeAfter` ignores CROSSFADES, deliberately. A crossfade is a BLEND
   that a per-column envelope cannot express; `twCompColumn` splits runs at its
-  two ends because it has to MIX them. **And P7's cut marks do not draw one
+  two ends because it has to MIX them. **And P7's cut marks did not draw one
   either**: the span a band would have to cover is not `twCompSegment::xfade`
-  but `twCompColumn::clampedXfade_nolock`, which folds in P5's project
-  auto-fade as the fallback and clamps against both neighbouring boundaries and
-  both takes' extents — private to `tw303a/mix`, and a painter recomputing it
-  would be the parallel interpretation this whole section forbids. A boundary is
-  a line, which understates a fade but never misstates it; exposing the clamped
-  length is a public-header change and has its own ticket.
+  but the clamped span, which folds in P5's project auto-fade as the fallback
+  and clamps against both neighbouring boundaries and both takes' extents —
+  then private to `tw303a/mix`, and a painter recomputing it would be the
+  parallel interpretation this whole section forbids. So P7 drew a line, which
+  understates a fade but never misstates it.
+- **The clamped span is PUBLIC since QBX-196**, as the function the render
+  itself calls: `twCompColumn::xfadeSpanOf` is the body of the column's
+  `xfadeSpan_nolock`, which `runAt_nolock` asks for `planPage` and
+  `freezePage`. The model asks the same template through
+  `STakeStack::compXfadeAt( boundary )`, with the state `ensureCompColumn`
+  pushes into the column — the map, the active take, `compExtentOf_` and
+  `compAutoXfade_`, each read in one place for both — so the answer is the
+  fade that is heard. It is a static over inputs rather than an instance query
+  on purpose: the column's state is under the mutex `freezePage` holds for a
+  whole page render, which a paint must not wait on, and the instance knows only
+  the state of its last resolve. `compXfadeAt` is a SEPARATE question asked at
+  a boundary `nextCompEdgeAfter` already found; that walk still ignores
+  crossfades. Gate: `compcolumn_test` (tw303a/mix), which measures the fade in
+  a frozen page at every clamp and requires the query to equal it.
+- **A boundary that crossfades is drawn as a BAND** (QBX-196, plan 53 §4.4):
+  `drawCutMarks` asks `compXfadeAt` at the edge the run walk found
+  (`nextCompEdgeAfter` from the column before the run) and draws the same two
+  TICKS as a line, across every visible column whose frame lies in the span.
+  A fade narrower than a pixel covers no column and stays a line, and so do an
+  extent edge (not a segment) and any boundary the clamps take to zero. Gate:
+  `take_comp_xfade_band.qxa`, which puts each band's width (`assert-take-lane
+  cutMarkWidths`) beside the same span pinned frame for frame in the rendered
+  audio against a hard-cut reference. It covers the seeded 3 ms auto-fade with
+  no declared `xfade`, a neighbour clamp, and an incoming extent that starts at
+  the boundary (a line).
 
 Still unwindowed by the extent, deliberately: `resolveEventClip` (plan 53 P3,
 MIDI parity — an event column needs the RECORD cut, not just its position
@@ -1539,7 +1563,7 @@ model.
 and the map — so a change to the project property is picked up by the next
 resolve and there is no stale copy of the length anywhere.
 
-It is applied in `clampedXfade_nolock`, which is the ONE function both
+It is applied in `xfadeSpanOf`, which is the ONE function both
 `planPage` and `freezePage` ask what a boundary's crossfade is. That placement
 is the design: two frames of disagreement between the plan and the render is
 proposal 19 Inv-1's failure, and a fallback written anywhere else could produce

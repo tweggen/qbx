@@ -214,6 +214,12 @@ public:
     // a clip if one covers `time`, empty lane space otherwise.
     bool clickLane( const QString &trackPath, offset_t time,
                     Qt::KeyboardModifiers mods = Qt::NoModifier );
+    // TEST ENTRY POINT (QBX-229): one real rubber-band drag across the
+    // arranger's lanes; see SStdMixerView::bandSelect. False when either
+    // track path names no lane, or the press did not arm a band.
+    bool bandSelect( const QString &fromTrack, int fromTakeRow, offset_t fromTime,
+                     const QString &toTrack, int toTakeRow, offset_t toTime,
+                     Qt::KeyboardModifiers mods = Qt::NoModifier );
 
     // TEST ENTRY POINT (AC-g1): a real QWheelEvent to the arranger canvas —
     // see SStdMixerView::wheelScroll. `mods` picks the gesture the wheel

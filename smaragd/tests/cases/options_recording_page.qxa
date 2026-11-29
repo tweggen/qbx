@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-192. THE OPTIONS -> RECORDING PAGE: WHERE IT SITS, WHAT IT SHOWS, AND
+  WHAT ITS CONTROLS REFUSE.
+
+  Plan 53 left four per-user settings with an SOpt key, a documented default
+  and no control anywhere: the two SEEDS a new project is created with
+  (`audio/autoFadeMs`, `midi/recordMode`) and the two P6 preferences a stopped
+  take reads (`transport/locatorAfterRecord`, `takes/expandOnLanding`). This
+  page is their one home. Not the Audio page: that one is devices, latency and
+  calibration, and these are behaviour. And not the open project's own
+  auto-fade, which is a per-SONG property whose control is QBX-326's Project
+  settings surface.
+
+  THIS CASE OWNS NO INI KEY AND WRITES NOTHING (decided 2026-11-28, recorded in
+  record_mode_ini_seed.qxa's header and in thinktank). Every one of the page's
+  four keys already had an owning case when the page was built, and
+  set-option's rule is one owner per key, because the key lives in the
+  developer's real smaragd.ini. So the round trip - the page LOADS the INI,
+  Apply WRITES it, the product OBEYS it - is gated once per key, in the case
+  that owns it:
+
+    audio/autoFadeMs              auto_fade_seed.qxa (through to the render)
+    midi/recordMode               record_mode_ini_seed.qxa (and the
+                                  shown-word / stored-spelling split)
+    transport/locatorAfterRecord  record_locator_stay.qxa
+    takes/expandOnLanding         takes_auto_expand.qxa
+
+  What is left for this case is what no single key owns, and it reads no
+  VALUE, so it holds whatever the INI on the machine says:
+
+    - THE PAGE WAS APPENDED. The tree and the stack are mapped by top-level
+      index and nothing else, and openOptionsDialogAt( 2 ) and
+      SOpt::OptionsLastPage both name pages. So the Recording tree item and
+      the Recording stack page must both be at 8, and every page above them
+      must still open under its old number. A page inserted mid-tree moves
+      one of those; a page added to the tree and the stack at different
+      places makes treeIndex and stackIndex disagree.
+    - ALL FOUR CONTROLS ARE THERE.
+    - THE SEAM REFUSES WHAT THE MOUSE CANNOT DO: a value no control offers,
+      a number outside 0..100, a control that does not exist. A refused set
+      applies nothing, so these write nothing either.
+
+  Not RUN_SERIAL: it writes no key, and RUN_SERIAL cases (every owner above)
+  never overlap it. The dialog is built off screen and never shown (the house
+  pattern), and never closed through done(), so it does not write
+  ui/optionsLastPage either.
+-->
+<SActionScript version="1" name="options_recording_page">
+
+  <setup project="new"/>
+
+  <actions>
+    <!-- The page, at the end of the tree and the stack alike. -->
+    <assert-recording-options initialPage="8"
+                              contains="|page=Recording|treeIndex=8|stackIndex=8"/>
+
+    <!-- Every page above it keeps its number. -->
+    <assert-recording-options initialPage="0" contains="|page=Mouse navigation|"/>
+    <assert-recording-options initialPage="1" contains="|page=Event Editor|"/>
+    <assert-recording-options initialPage="2" contains="|page=Audio|"/>
+    <assert-recording-options initialPage="3" contains="|page=MIDI|"/>
+    <assert-recording-options initialPage="4" contains="|page=Log|"/>
+    <assert-recording-options initialPage="5" contains="|page=Plugins|"/>
+    <assert-recording-options initialPage="6" contains="|page=Media|"/>
+    <assert-recording-options initialPage="7" contains="|page=Mixing|"/>
+    <!-- ...and there is nothing after it: 9 is out of range and falls back
+         to page 0, as an out-of-range explicit page always has. -->
+    <assert-recording-options initialPage="9" contains="|page=Mouse navigation|"/>
+
+    <!-- All four controls, in the order the describe string promises. -->
+    <assert-recording-options contains="autoFadeMs="/>
+    <assert-recording-options contains="|recordMode="/>
+    <assert-recording-options contains="|recordModeShown="/>
+    <assert-recording-options contains="|locatorAfterRecord="/>
+    <assert-recording-options contains="|expandOnLanding="/>
+    <!-- No control reads `?`, which is what a missing widget reports. -->
+    <assert-recording-options absent="=?"/>
+
+    <!-- The seam refuses what the controls do not offer. Each is refused
+         BEFORE Apply, so none of them writes a key. -->
+    <set-recording-options recordMode="takes" expectReject="true"/>
+    <set-recording-options locatorAfterRecord="home" expectReject="true"/>
+    <set-recording-options expandOnLanding="always" expectReject="true"/>
+    <set-recording-options autoFadeMs="101" expectReject="true"/>
+    <set-recording-options autoFadeMs="-1" expectReject="true"/>
+    <set-recording-options autoFadeMs="3,5" expectReject="true"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="0"/>
+  </assertions>
+
+</SActionScript>

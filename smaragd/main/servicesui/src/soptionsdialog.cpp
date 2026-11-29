@@ -15,6 +15,7 @@
 #include <QTreeWidget>
 #include <QStackedWidget>
 #include <QComboBox>
+#include <QDoubleSpinBox>
 #include <QCheckBox>
 #include <QDialogButtonBox>
 #include <QDir>
@@ -74,6 +75,11 @@ SOptionsDialog::SOptionsDialog( QWidget *parent, int initialPage )
     // number, and SOpt::OptionsLastPage remembers a page -- so a category
     // inserted anywhere but the end silently moves pages other code names.
     tree_->addTopLevelItem( new QTreeWidgetItem( QStringList( "Mixing" ) ) );
+    // APPENDED too (QBX-192), for the same reason. describeRecordingPage()
+    // reports where this item and its stack page ended up, and
+    // options_recording_page.qxa holds both at 8 and every page above it at
+    // its old number.
+    tree_->addTopLevelItem( new QTreeWidgetItem( QStringList( "Recording" ) ) );
 
     stack_ = new QStackedWidget;
     stack_->addWidget( buildMousePage() );        // index 0
@@ -84,6 +90,7 @@ SOptionsDialog::SOptionsDialog( QWidget *parent, int initialPage )
     stack_->addWidget( buildPluginsPage() );      // index 5
     stack_->addWidget( buildMediaPage() );        // index 6
     stack_->addWidget( buildMixingPage() );       // index 7
+    stack_->addWidget( buildRecordingPage() );    // index 8
 
     QObject::connect( tree_, &QTreeWidget::currentItemChanged,
                       this, [this]( QTreeWidgetItem *cur, QTreeWidgetItem * ) {
@@ -974,6 +981,7 @@ void SOptionsDialog::apply()
     applyLogPage();
     applyPluginsPage();
     applyMixingPage();
+    applyRecordingPage();
 }
 
 // ------------------------------------------------------------- Mixing page
@@ -1048,6 +1056,185 @@ QString SOptionsDialog::describeMixingPage() const
          + QStringLiteral( "|monitorArming=" )
          + ( monitorArming_ ? monitorArming_->currentData().toString()
                             : QStringLiteral( "?" ) );
+}
+
+// ---------------------------------------------------------- Recording page
+// QBX-192. Plan 53's four per-user settings, which until now had an SOpt key
+// and a documented default and no control anywhere. Two are SEEDS -- what a
+// NEW project starts with -- and say so in their label, because a label that
+// read "Auto-fade" would promise to change the open project and would not do
+// it (D3a (a): a project's own auto-fade is a per-song property, and its
+// control is QBX-326's Project settings surface, never this per-user page).
+// The other two are preferences P6 (QBX-184) reads when a take stops.
+//
+// The combos SHOW plan 53's words and STORE the INI's. For the record mode
+// the two differ -- the INI's `new-take` is plan 53's `takes`, a mapping
+// srecordmodeseed.cpp owns -- and a combo that showed the INI spelling would
+// teach users a word the rest of the product no longer uses, while one that
+// stored plan 53's would write a spelling the MIDI recorder does not read.
+
+namespace {
+
+// Select the item whose DATA is `value`. A value the combo does not offer --
+// an INI edited by hand, or a spelling a later build added -- is KEPT as an
+// extra item rather than silently replaced by the first one, so opening the
+// dialog and pressing Apply cannot rewrite a preference the user never
+// touched (the "a restore must not write" rule).
+// How many items a Recording combo offers BY CONSTRUCTION, stored on it when
+// it is built, so the test seam can tell those from one selectOrKeep() added.
+constexpr const char *kOffered = "qbxOfferedItems";
+
+void selectOrKeep( QComboBox *c, const QString &value )
+{
+    int i = c->findData( value );
+    if( i < 0 ) {
+        c->addItem( QStringLiteral( "%1 (from smaragd.ini)" ).arg( value ), value );
+        i = c->count() - 1;
+    }
+    c->setCurrentIndex( i );
+}
+
+} // namespace
+
+QWidget *SOptionsDialog::buildRecordingPage()
+{
+    QWidget *page = new QWidget;
+    recordingPage_ = page;
+    QFormLayout *form = new QFormLayout( page );
+
+    autoFadeMs_ = new QDoubleSpinBox;
+    autoFadeMs_->setRange( 0.0, 100.0 );
+    autoFadeMs_->setDecimals( 1 );
+    autoFadeMs_->setSingleStep( 0.5 );
+    autoFadeMs_->setSuffix( QStringLiteral( " ms" ) );
+    autoFadeMs_->setSpecialValueText( QStringLiteral( "off" ) );   // shown at 0
+    autoFadeMs_->setToolTip(
+        "How long the automatic fade at every clip edge is in a project you "
+        "create from now on. It removes the click a hard edge makes. The "
+        "project you have open, and every project you saved before, keep "
+        "their own value. 0 means new projects have no auto-fade." );
+    form->addRow( "Auto-fade for new projects:", autoFadeMs_ );
+
+    recordMode_ = new QComboBox;
+    recordMode_->addItem( "Takes", "new-take" );
+    recordMode_->addItem( "Overdub", "overdub" );
+    recordMode_->addItem( "Replace", "replace" );
+    recordMode_->setToolTip(
+        "The record mode a project you create from now on starts in. Takes "
+        "keeps every pass as a take you can go back to; Overdub adds to what "
+        "is there; Replace records over it. Each project then keeps its own "
+        "mode." );
+    form->addRow( "Record mode for new projects:", recordMode_ );
+
+    locatorAfterRecord_ = new QComboBox;
+    locatorAfterRecord_->addItem( "Return to where the take started", "return" );
+    locatorAfterRecord_->addItem( "Stay where the take stopped", "stay" );
+    locatorAfterRecord_->setToolTip(
+        "Where the playhead goes when you stop recording: back to the start "
+        "of the take, ready to hear it, or left where you stopped, ready to "
+        "punch in the next phrase." );
+    form->addRow( "Locator after a take:", locatorAfterRecord_ );
+
+    expandOnLanding_ = new QComboBox;
+    expandOnLanding_->addItem( "Never", "never" );
+    expandOnLanding_->addItem( "Tracks that got a take", "landing" );
+    expandOnLanding_->addItem( "Every armed track", "armed" );
+    expandOnLanding_->setToolTip(
+        "Whether a track's take lanes open by themselves when a recording "
+        "lands on it, so you can see the take you just made. Only up to two "
+        "tracks open; when a take lands on more, the lanes stay as they are "
+        "and the status bar says so." );
+    form->addRow( "Expand take lanes on landing:", expandOnLanding_ );
+
+    for( QComboBox *c : { recordMode_, locatorAfterRecord_, expandOnLanding_ } )
+        c->setProperty( kOffered, c->count() );
+
+    loadRecordingPage();
+    return page;
+}
+
+void SOptionsDialog::loadRecordingPage()
+{
+    SSettings &s = SSettings::instance();
+    autoFadeMs_->setValue(
+        s.value( SOpt::AutoFadeMs, SOpt::def( SOpt::AutoFadeMs ) ).toDouble() );
+    selectOrKeep( recordMode_,
+        s.value( SOpt::MidiRecordMode,
+                 SOpt::def( SOpt::MidiRecordMode ) ).toString() );
+    selectOrKeep( locatorAfterRecord_,
+        s.value( SOpt::LocatorAfterRecord,
+                 SOpt::def( SOpt::LocatorAfterRecord ) ).toString() );
+    selectOrKeep( expandOnLanding_,
+        s.value( SOpt::TakesExpandOnLanding,
+                 SOpt::def( SOpt::TakesExpandOnLanding ) ).toString() );
+}
+
+void SOptionsDialog::applyRecordingPage()
+{
+    // The writes are all this does. Nothing here is live: the two seeds are
+    // read when a project is CREATED (sautofadeseed / srecmodeseed), the
+    // MIDI recorder reads the record mode at each record start, and the
+    // audio recorder reads the other two when a take stops. So an open
+    // project is unchanged by Apply, which is what the labels promise.
+    SSettings &s = SSettings::instance();
+    s.setValue( SOpt::AutoFadeMs, autoFadeMs_->value() );
+    s.setValue( SOpt::MidiRecordMode, recordMode_->currentData().toString() );
+    s.setValue( SOpt::LocatorAfterRecord,
+                locatorAfterRecord_->currentData().toString() );
+    s.setValue( SOpt::TakesExpandOnLanding,
+                expandOnLanding_->currentData().toString() );
+}
+
+QString SOptionsDialog::setRecordingControl( const QString &field,
+                                             const QString &value )
+{
+    QComboBox *combo = nullptr;
+    if( field == QLatin1String( "autoFadeMs" ) ) {
+        bool ok = false;
+        const double ms = value.toDouble( &ok );   // C locale, never strtod
+        if( !ok || ms < autoFadeMs_->minimum() || ms > autoFadeMs_->maximum() )
+            return QStringLiteral( "autoFadeMs=%1 is not a number in 0..100" )
+                .arg( value );
+        autoFadeMs_->setValue( ms );
+        return QString();
+    }
+    if( field == QLatin1String( "recordMode" ) )         combo = recordMode_;
+    if( field == QLatin1String( "locatorAfterRecord" ) ) combo = locatorAfterRecord_;
+    if( field == QLatin1String( "expandOnLanding" ) )    combo = expandOnLanding_;
+    if( !combo ) return QStringLiteral( "no Recording control named '%1'" ).arg( field );
+    const int i = combo->findData( value );
+    // Only what the combo offers by construction: an item selectOrKeep()
+    // added for a hand-edited INI is not one the user can choose to set.
+    if( i < 0 || i >= combo->property( kOffered ).toInt() )
+        return QStringLiteral( "%1 offers no '%2'" ).arg( field, value );
+    combo->setCurrentIndex( i );
+    return QString();
+}
+
+QString SOptionsDialog::describeRecordingPage() const
+{
+    auto data = []( const QComboBox *c ) {
+        return c ? c->currentData().toString() : QStringLiteral( "?" );
+    };
+    return QStringLiteral( "autoFadeMs=" )
+         + ( autoFadeMs_ ? QString::number( autoFadeMs_->value(), 'f', 1 )
+                         : QStringLiteral( "?" ) )
+         + QStringLiteral( "|recordMode=" ) + data( recordMode_ )
+         + QStringLiteral( "|recordModeShown=" )
+         + ( recordMode_ ? recordMode_->currentText() : QStringLiteral( "?" ) )
+         + QStringLiteral( "|locatorAfterRecord=" ) + data( locatorAfterRecord_ )
+         + QStringLiteral( "|expandOnLanding=" ) + data( expandOnLanding_ )
+         + QStringLiteral( "|page=" ) + currentPageName()
+         + QStringLiteral( "|treeIndex=" )
+         + QString::number( [this] {
+               for( int i = 0; i < tree_->topLevelItemCount(); ++i )
+                   if( tree_->topLevelItem( i )->text( 0 )
+                       == QLatin1String( "Recording" ) )
+                       return i;
+               return -1;
+           }() )
+         + QStringLiteral( "|stackIndex=" )
+         + QString::number( recordingPage_ ? stack_->indexOf( recordingPage_ ) : -1 );
 }
 
 // ---------------------------------------------------------------- Log page

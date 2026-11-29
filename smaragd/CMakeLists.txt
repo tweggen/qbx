@@ -345,6 +345,20 @@ if(TEST qxa.record_mode_ini_seed)
     set_tests_properties(qxa.record_mode_ini_seed PROPERTIES RUN_SERIAL TRUE)
 endif()
 
+# --- the auto-fade INI seed (plan 53 P5 / QBX-192) ----------------------------
+#
+# auto_fade_seed OWNS the `audio/autoFadeMs` key, the seed a NEW project's
+# auto-fade is read from since QBX-192: it sets the key through the Options ->
+# Recording page, renders a fresh project at 6 ms and at 0, and restores the
+# SOpt default (3) at the end. One owner per key, for set-option's reason.
+#
+# RUN_SERIAL for the shared INI and nothing else; it renders offline and is
+# not a wall-clock test. options_recording_page, which gates the page's
+# structure, writes none of its keys and so stays parallel.
+if(TEST qxa.auto_fade_seed)
+    set_tests_properties(qxa.auto_fade_seed PROPERTIES RUN_SERIAL TRUE)
+endif()
+
 # --- the plugin browser's Format filter (QBX-78) -----------------------------
 #
 # plugin_browser_format_filter OWNS `plugins/browserFormat`, for the same

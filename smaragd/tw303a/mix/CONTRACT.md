@@ -345,6 +345,19 @@ against 0.18332 is not a tolerance question. The second half separates too
 (0.44931 against 0.40766), and the case asserts that nothing OUTSIDE the
 crossfade moved.
 
+**THE CLAMPED SPAN IS PUBLIC (QBX-196), AS THE RENDER'S OWN FUNCTION.**
+`twCompColumn::xfadeSpanOf( map, activeTake, nTakes, autoXfade, segIndex,
+extentOf )` answers the span `[start, start + len)` a boundary actually fades
+over — auto-fade fallback, neighbour clamp and both extent clamps folded in —
+and it is not a copy of the rule: `runAt_nolock` asks it, through
+`xfadeSpan_nolock`, with the column's own state, so a painter that asks it with
+the same inputs draws what is heard. A static over inputs, not an instance
+query, because the instance's state is under the mutex `freezePage` holds for a
+whole page, and a paint must not wait behind a freeze. Gate: `compcolumn_test`,
+which freezes a page over two constant takes at each clamp, reads the fade back
+out of the samples, and requires the query, the render and the rule's
+hand-derived number to agree.
+
 ## A take column applies its takes' own gain, per region (QBX-185)
 
 `twTrackMix::ClipEntry` carries four gain factors for a clip — a static linear
