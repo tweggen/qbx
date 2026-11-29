@@ -507,6 +507,18 @@ SApplyResult SAssertTakeLaneAction::apply( SProject * )
         }
     }
 
+    QString markWidths;
+    {
+        const QString key = QStringLiteral( "cutMarkWidths=" );
+        const int i = rep.indexOf( key );
+        if( i >= 0 ) {
+            const int j = i + key.size();
+            int k = j;
+            while( k < rep.size() && !rep[k].isSpace() ) ++k;
+            markWidths = rep.mid( j, k - j );
+        }
+    }
+
     auto fail = [&]( const QString &what ) {
         qWarning() << "assert-take-lane FAILED:" << trackPath_
                    << "take" << takeRow_ << "-" << what << "|" << rep;
@@ -583,6 +595,28 @@ SApplyResult SAssertTakeLaneAction::apply( SProject * )
                                  .arg( pctTolerance_ )
                                  .arg( markPcts ).arg( cutMarkPcts_ ) );
     }
+    if( !cutMarkWidths_.isEmpty() ) {
+        const QStringList want =
+            cutMarkWidths_.split( QLatin1Char( ',' ), Qt::SkipEmptyParts );
+        const QStringList got =
+            markWidths.split( QLatin1Char( ',' ), Qt::SkipEmptyParts );
+        if( want.size() != got.size() )
+            return fail( QStringLiteral( "expected cut marks %1 columns wide,"
+                                         " got %2 - a different NUMBER of"
+                                         " marks" )
+                             .arg( cutMarkWidths_ ).arg( markWidths ) );
+        for( int i = 0; i < want.size(); ++i )
+            if( qAbs( want[i].toInt() - got[i].toInt() ) > widthTolerance_ )
+                return fail( QStringLiteral( "cut mark %1 is %2 columns wide,"
+                                             " expected %3 +/- %4 (all: %5"
+                                             " against %6) - a crossfade's band"
+                                             " must be as wide as the fade the"
+                                             " AUDIO applies, a hard cut a"
+                                             " line" )
+                                 .arg( i ).arg( got[i] ).arg( want[i] )
+                                 .arg( widthTolerance_ )
+                                 .arg( markWidths ).arg( cutMarkWidths_ ) );
+    }
     if( minCutMarkHeightPct_ >= 0 && markHigh < minCutMarkHeightPct_ )
         return fail( QStringLiteral( "the tallest cut mark is %1%% of the lane"
                                      " band, expected at least %2%%" )
@@ -635,6 +669,10 @@ void SAssertTakeLaneAction::writeXml( QDomElement &elem ) const
         elem.setAttribute( "minCutMarkHeightPct", minCutMarkHeightPct_ );
     if( maxCutMarkHeightPct_ >= 0 )
         elem.setAttribute( "maxCutMarkHeightPct", maxCutMarkHeightPct_ );
+    if( !cutMarkWidths_.isEmpty() ) {
+        elem.setAttribute( "cutMarkWidths", cutMarkWidths_ );
+        elem.setAttribute( "widthTolerance", widthTolerance_ );
+    }
 }
 
 bool SAssertTakeLaneAction::readXml( const QDomElement &elem, int )
@@ -663,6 +701,8 @@ bool SAssertTakeLaneAction::readXml( const QDomElement &elem, int )
         elem.attribute( "minCutMarkHeightPct", "-1" ).toInt();
     maxCutMarkHeightPct_ =
         elem.attribute( "maxCutMarkHeightPct", "-1" ).toInt();
+    cutMarkWidths_    = elem.attribute( "cutMarkWidths" );
+    widthTolerance_   = elem.attribute( "widthTolerance", "1" ).toInt();
     return true;
 }
 
