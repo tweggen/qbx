@@ -39,6 +39,26 @@ public:
     // exactly what the migration case needs a listener to see.
     void     remove( const QString &key );
 
+    // A --test-case RUN MUST NOT INHERIT THE DEVELOPER'S DEVICE SELECTION
+    // (QBX-329). When test mode is on, audioDeviceId() and audioInputDeviceId()
+    // answer "default" whatever the settings file holds, and NOTHING is
+    // written: the stored value is left alone, so the developer's own choice
+    // survives the suite. main.cpp turns it on beside the forced test backends.
+    //
+    // A device id is not only what a backend OPENS; it is also a settings KEY:
+    // `audio/recordingOffsetMs/<device>` and the latency caches are keyed on
+    // it. Forcing the backends isolated the suite from the developer's
+    // hardware, not from their CHOICE of it, and a case that took the
+    // recorder's settings fallback read the offset of whatever input the
+    // developer had last picked in Options -> Audio (acf7cbde, 2026-08-18:
+    // record_offset_zero failed 10 runs out of 10 on one machine).
+    // record_input_device_test_mode.qxa is the gate.
+    //
+    // Only the two readers are affected. The setters, and value() on the raw
+    // keys, still reach the file.
+    static void setTestMode( bool on );
+    static bool testMode();
+
     // Selected audio output device id (backend-specific; empty == system
     // default). Matches AudioDeviceInfo::id from the audio backend.
     QString audioDeviceId() const;

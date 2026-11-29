@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-329 (first found and fixed in acf7cbde, which never reached main).
+  A TEST-CASE RUN DOES NOT INHERIT THE DEVELOPER'S INPUT DEVICE.
+
+  The user offset a take applies is read as `audio/recordingOffsetMs/<device>`,
+  where <device> is what SAudioRecorder::start() resolves: the armed track's
+  own input device first, then whatever the live monitor has open, then the
+  app-wide `audio/inputDeviceId` SETTING, then "default". This case names NO
+  track input, so it takes the settings rung on purpose, and it first writes
+  `audio/inputDeviceId` to a value no real device can have, as though the
+  developer had picked an input in Edit > Options > Audio.
+
+  In a test run SSettings::audioInputDeviceId() answers "default" whatever the
+  file holds (SSettings::setTestMode, set in main.cpp beside the forced
+  backends), so the monitor opens "default", the recorder resolves "default",
+  and the take reads `audio/recordingOffsetMs/default`. Without test mode the
+  take resolves `qxa-inherited-input`, which is the developer's choice
+  deciding what the suite measures, and inputDevice= below fails.
+
+  WHAT IT DOES NOT ASSERT: the offset VALUE. `recordingOffsetMs/default` is a
+  real user preference, the calibration of the system default input, and a
+  case may neither write it nor assume it is 0 on a developer's machine.
+  inputDevice= names the key the offset was read under, which is the claim;
+  record_offset_zero gates that the term read under a key is applied.
+
+  THE KEY IS RESTORED, PASS OR FAIL. `restoreAtExit="1"` puts the key's prior
+  state (its value, or its absence) back when the process exits, so the
+  developer's own selection survives even a failing run. This case OWNS
+  `audio/inputDeviceId`; no other case writes it.
+
+  Env as every record case (smaragd/CMakeLists.txt): the paced file input,
+  which ignores the device id, so the id selects a settings key and nothing
+  else.
+-->
+<SActionScript version="1" name="record_input_device_test_mode">
+
+  <setup project="new"/>
+
+  <actions>
+    <set-option key="audio/inputDeviceId" value="qxa-inherited-input"
+                restoreAtExit="1"/>
+
+    <add-track index="-1"/>
+    <set-monitor-mode trackPath="0" mode="off"/>
+
+    <arm-track trackPath="0" armed="1"/>
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead minAdvance="4096" timeoutMs="30000"/>
+    <wait-ms ms="500"/>
+    <record-start/>
+    <wait-ms ms="1000"/>
+    <record-stop/>
+
+    <assert-recorded-clip trackPath="0" clips="1" passes="1"
+                          inputDevice="default"
+                          inputLatencyFrames="4800"
+                          outputLatencyFrames="1024"/>
+
+    <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="1"/>
+  </assertions>
+
+</SActionScript>

@@ -296,6 +296,11 @@ MIDI-out assertions (proposal 37 P7b):
       `midi/outOffsetMs`. Both are RUN_SERIAL, because the pump reads those
       values at every transport start and a concurrent playback case would
       inherit them.
+      A key that is a REAL preference the developer chose (QBX-329:
+      `audio/inputDeviceId`, owned by record_input_device_test_mode) is
+      written with `restoreAtExit="1"`, which puts back the key's prior value
+      or absence when the process exits, PASS or FAIL; a trailing set-option
+      would write the case's value, and a failing case never reaches it.
 
 Event assertions (proposal 37 P1):
   assert-midi-events has TWO scopes and they are not the same object.
