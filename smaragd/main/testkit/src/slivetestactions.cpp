@@ -227,7 +227,8 @@ QStringList SAssertFrozenLaneAction::knownAttributes() const
              QStringLiteral( "minCatchUpResyncFrames" ),
              QStringLiteral( "maxCatchUpResyncFrames" ),
              QStringLiteral( "minForcedLateCatchUpFrames" ),
-             QStringLiteral( "minRerootHandoffs" ) };
+             QStringLiteral( "minRerootHandoffs" ),
+             QStringLiteral( "minSupersededRootDemands" ) };
 }
 
 SApplyResult SAssertFrozenLaneAction::apply( SProject * )
@@ -248,14 +249,16 @@ SApplyResult SAssertFrozenLaneAction::apply( SProject * )
     const qint64 cuRes  = lm ? (qint64) lm->pumpCatchUpResyncFrames() : 0;
     const qint64 forced = lm ? (qint64) lm->pumpForcedLateCatchUpFrames() : 0;
     const qint64 hand   = (qint64) audio::AudioEngine::rerootHandoffsAdopted();
-    // Fields APPENDED (QBX-323, QBX-325), never inserted: assertions match
-    // substrings.
+    const qint64 supd   = (qint64) audio::AudioEngine::supersededRootDemands();
+    // Fields APPENDED (QBX-323, QBX-325, QBX-336), never inserted: assertions
+    // match substrings.
     const QString desc = QStringLiteral( "stallFrames=%1 discardedMissFrames=%2 "
                                          "warmReroots=%3 coldReroots=%4 resyncFrames=%5 "
                                          "catchUps=%6 catchUpResyncFrames=%7 "
                                          "forcedLateCatchUpFrames=%8 rerootHandoffs=%9" )
                              .arg( stall ).arg( disc ).arg( warm ).arg( cold ).arg( resync )
-                             .arg( cups ).arg( cuRes ).arg( forced ).arg( hand );
+                             .arg( cups ).arg( cuRes ).arg( forced ).arg( hand )
+                         + QStringLiteral( " supersededRootDemands=%1" ).arg( supd );
     bool ok = true;
     auto check = [&]( const char *what, qint64 v, qint64 lo, qint64 hi ) {
         if( lo >= 0 && v < lo ) {
@@ -276,6 +279,7 @@ SApplyResult SAssertFrozenLaneAction::apply( SProject * )
     check( "catchUpResyncFrames", cuRes, minCatchUpResync_, maxCatchUpResync_ );
     check( "forcedLateCatchUpFrames", forced, minForcedLate_, -1 );
     check( "rerootHandoffs", hand, minHandoffs_, -1 );
+    check( "supersededRootDemands", supd, minSuperseded_, -1 );
     if( !ok ) return { false, nullptr };
     qDebug() << "assert-frozen-lane: OK -" << desc;
     return { true, nullptr };
@@ -296,6 +300,7 @@ void SAssertFrozenLaneAction::writeXml( QDomElement &elem ) const
     put( "maxCatchUpResyncFrames", maxCatchUpResync_ );
     put( "minForcedLateCatchUpFrames", minForcedLate_ );
     put( "minRerootHandoffs", minHandoffs_ );
+    put( "minSupersededRootDemands", minSuperseded_ );
 }
 
 bool SAssertFrozenLaneAction::readXml( const QDomElement &elem, int )
@@ -314,6 +319,7 @@ bool SAssertFrozenLaneAction::readXml( const QDomElement &elem, int )
     maxCatchUpResync_ = get( "maxCatchUpResyncFrames" );
     minForcedLate_    = get( "minForcedLateCatchUpFrames" );
     minHandoffs_      = get( "minRerootHandoffs" );
+    minSuperseded_    = get( "minSupersededRootDemands" );
     return true;
 }
 
@@ -445,6 +451,50 @@ void SSetRerootStaleAction::writeXml( QDomElement &elem ) const
 bool SSetRerootStaleAction::readXml( const QDomElement &elem, int )
 {
     stale_ = elem.attribute( "stale", "1" ) != QLatin1String( "0" );
+    return true;
+}
+
+// --- set-readahead-hold (QBX-336 test seam) ---------------------------------
+
+QStringList SSetReadaheadHoldAction::knownAttributes() const
+{
+    return { QStringLiteral( "hold" ) };
+}
+
+SApplyResult SSetReadaheadHoldAction::apply( SProject * )
+{
+    std::shared_ptr<twSpeaker> spk = SApplication::app().getSpeaker();
+    if( !spk ) {
+        qWarning() << "set-readahead-hold: no speaker";
+        return { false, nullptr };
+    }
+    if( hold_ ) {
+        if( !spk->holdReadaheadPassForTest( 2000 ) ) {
+            qWarning() << "set-readahead-hold: the readahead did not park within 2 s"
+                          " (is the transport rolling?)";
+            spk->releaseReadaheadPassForTest();
+            return { false, nullptr };
+        }
+        qWarning() << "set-readahead-hold: TEST FAULT - the readahead is parked with"
+                      " its copy of the frozen root";
+        return { true, nullptr };
+    }
+    if( !spk->releaseReadaheadPassForTest() ) {
+        qWarning() << "set-readahead-hold: nothing was parked";
+        return { false, nullptr };
+    }
+    qWarning() << "set-readahead-hold: released - the parked pass goes on with the root it copied";
+    return { true, nullptr };
+}
+
+void SSetReadaheadHoldAction::writeXml( QDomElement &elem ) const
+{
+    elem.setAttribute( "hold", hold_ ? "1" : "0" );
+}
+
+bool SSetReadaheadHoldAction::readXml( const QDomElement &elem, int )
+{
+    hold_ = elem.attribute( "hold", "1" ) != QLatin1String( "0" );
     return true;
 }
 
@@ -1209,6 +1259,9 @@ static const bool s_reg_live_test_actions = (
     SActionRegistry::instance().registerType(
         QStringLiteral( "set-reroot-stale" ),
         []{ return new SSetRerootStaleAction; } ),
+    SActionRegistry::instance().registerType(
+        QStringLiteral( "set-readahead-hold" ),
+        []{ return new SSetReadaheadHoldAction; } ),
     SActionRegistry::instance().registerType(
         QStringLiteral( "set-reroot-cache-hold" ),
         []{ return new SSetRerootCacheHoldAction; } ),

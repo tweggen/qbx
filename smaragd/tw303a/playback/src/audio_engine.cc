@@ -726,6 +726,7 @@ void AudioEngine::configureResampling(uint32_t inRate, uint32_t outRate) {
 }
 
 std::atomic<std::uint64_t> AudioEngine::rerootHandoffsAdopted_{0};
+std::atomic<std::uint64_t> AudioEngine::supersededRootDemands_{0};
 
 const std::shared_ptr<twOutputPage> *
 AudioEngine::rerootHandoffFor(twComponent *root, offset_t pageStartPos,
@@ -752,6 +753,41 @@ AudioEngine::rerootHandoffFor(twComponent *root, offset_t pageStartPos,
     // the cache is the only source, as before the re-root.
     rtHandoffActive_ = false;
     return nullptr;
+}
+
+bool AudioEngine::holdReadaheadPassForTest( int timeoutMs )
+{
+    std::unique_lock<std::mutex> lk( passHoldMutex_ );
+    passHoldState_ = 1;
+    passHoldArmed_.store( true, std::memory_order_release );
+    readaheadCv_.notify_one();
+    return passHoldCv_.wait_for( lk, std::chrono::milliseconds( timeoutMs ),
+                                 [this] { return passHoldState_ == 2; } );
+}
+
+bool AudioEngine::releaseReadaheadPassForTest()
+{
+    std::lock_guard<std::mutex> lk( passHoldMutex_ );
+    passHoldArmed_.store( false, std::memory_order_release );
+    const bool wasParked = passHoldState_ == 2;
+    passHoldState_ = wasParked ? 3 : 0;
+    passHoldCv_.notify_all();
+    return wasParked;
+}
+
+void AudioEngine::parkPassForTest_()
+{
+    // Readahead thread. Holds no lock of the graph's while parked: the pass
+    // has its root copy and nothing else, exactly as a descheduled one would.
+    std::unique_lock<std::mutex> lk( passHoldMutex_ );
+    if( passHoldState_ != 1 ) return;
+    passHoldArmed_.store( false, std::memory_order_release );
+    passHoldState_ = 2;
+    passHoldCv_.notify_all();
+    passHoldCv_.wait_for( lk, std::chrono::seconds( 10 ),
+                          [this] { return passHoldState_ == 3 ||
+                                          !readaheadRunning_.load( std::memory_order_relaxed ); } );
+    passHoldState_ = 0;
 }
 
 std::shared_ptr<twComponent> AudioEngine::frozenRoot() const
@@ -912,6 +948,7 @@ void AudioEngine::stopReadahead() {
 
     readaheadRunning_ = false;
     readaheadCv_.notify_all();
+    { std::lock_guard<std::mutex> lk( passHoldMutex_ ); passHoldCv_.notify_all(); }
     readaheadThread_.join();
 }
 
@@ -947,6 +984,7 @@ void AudioEngine::readaheadLoop() {
         // one, the root is destroyed on this thread, never on the RT.
         const std::shared_ptr<twComponent> root = frozenRoot();
         if (!root || !readaheadRunning_.load(std::memory_order_relaxed)) continue;
+        if (passHoldArmed_.load(std::memory_order_acquire)) parkPassForTest_();
 
         uint64_t currentPos = currentPos_.load(std::memory_order_relaxed);
         offset_t pageStart = twFloorAlign( (offset_t) currentPos, (offset_t) pageSize );
@@ -1007,6 +1045,34 @@ void AudioEngine::readaheadLoop() {
         }
         lastRoot = root;
         firstRoot = false;
+
+        // THE PASS'S ROOT MAY BE SUPERSEDED BEFORE ITS DEMAND (QBX-336). The
+        // copy above is taken once per pass, and a pass descheduled after it
+        // would otherwise demand the OLD root after a re-root has been
+        // published. Into a Closure that is the rewire, ABOVE the master
+        // chain: SLiveMonitor has by then retired the master lane's queued
+        // nodes and made its processors live-owned, so the nodes this demand
+        // plans are ones no retirement saw, and a worker freezing them runs
+        // the pump's processors (liveOwnedRefusals 3-4, about once in 40-340
+        // runs of reroot_warm_stale under load). The scheduler asks this
+        // under its expansion lock, which is the only place the answer cannot
+        // go stale before the nodes exist (CONTRACT "The frozen lane
+        // RE-ROOTS", property 10). Refused, the pass ends; the next one,
+        // 20 ms later, copies the published root and restarts its chain.
+        //
+        // Compared through rtFrozenRoot_, the raw pointer the setter stores
+        // right after the owning handle and before it returns: no refcount is
+        // taken under the scheduler's lock, so the comparison can never be the
+        // last owner of a root and destroy a subgraph there.
+        const std::function<bool()> stillOurRoot = [this, raw = root.get()] {
+            return rtFrozenRoot_.load(std::memory_order_seq_cst) == raw;
+        };
+        auto noteSupersededDemand = [](uint64_t pos) {
+            supersededRootDemands_.fetch_add(1, std::memory_order_relaxed);
+            TW_LOGI( "playback", "[READAHEAD] demand at %llu refused: the root this pass "
+                     "copied is no longer the published one (QBX-336)",
+                     (unsigned long long) pos );
+        };
 
         // fix/loop-behaviour, issue h. Loop state, read once per tick so the
         // wrap detector and the two-range window below agree on the same
@@ -1134,7 +1200,12 @@ void AudioEngine::readaheadLoop() {
                 if (!covered) {
                     const int n = (int)((wantEnd - pos) / pageSize);
                     pendingDemand_ = scheduler_->requestGraphPages(
-                        root, pos, n, /*priority*/ 9);
+                        root, pos, n, /*priority*/ 9, stillOurRoot);
+                    if (pendingDemand_->superseded()) {
+                        noteSupersededDemand(pos);
+                        pendingDemand_.reset();
+                        break;   // the next pass copies the published root
+                    }
                     pendingDemandStart_ = pos;
                     pendingDemandEnd_ = wantEnd;
                     pendingDemandEpoch_ = epochNow;
@@ -1245,7 +1316,12 @@ void AudioEngine::readaheadLoop() {
                         const int n = (int)((wantEnd - pos) / pageSize);
                         if (n > 0) {
                             pending = scheduler_->requestGraphPages(
-                                root, pos, n, /*priority*/ 9);
+                                root, pos, n, /*priority*/ 9, stillOurRoot);
+                            if (pending->superseded()) {
+                                noteSupersededDemand(pos);
+                                pending.reset();
+                                return false;
+                            }
                             pendingStart = pos;
                             pendingEnd = wantEnd;
                             pendingEpoch = epochNow;

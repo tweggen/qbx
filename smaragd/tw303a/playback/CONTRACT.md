@@ -646,7 +646,7 @@ plug for the closure exclusion to work through.
 
 `AudioEngine::setFrozenDemandRoot()` installs the mixer's `twMixer` — the bus
 sum, BELOW the master chain — and every frozen-lane use of `synthOutput_` goes
-through the published root (property 6). Eight properties are contractual:
+through the published root (property 6). These properties are contractual:
 
 1. **`graphChannels()` still reports `synthOutput_`'s width.** That number is
    the PROJECT's width and feeds twSpeaker's device rule. A re-rooting says
@@ -860,6 +860,60 @@ through the published root (property 6). Eight properties are contractual:
    delays the frontier), and the RT-side drop of a handed page that the cache
    has evicted meanwhile. That one is the same last-reference question as any
    held page and is unchanged by this property.
+
+10. **A readahead pass does not demand a root that was superseded after it
+   copied it (QBX-336).** Property 6 has the readahead take ONE owning copy of
+   the root per pass. A pass that copied the REWIRE and was descheduled before
+   its demand issued that demand after the flip into a Closure: after
+   `setFrozenDemandRoot()` had published the bus sum, after
+   `SLiveMonitor::retireMasterLaneNodes()` had retired the master lane's
+   nodes, and after `setMasterLaneOwned(true)`. Its nodes were planned AFTER
+   the retirement, so no retirement saw them, and the workers freezing those
+   rewire pages ran the master insert, which by then was the pump's: one
+   `liveOwnedRefusals` per demanded page (3 or 4, the first at the playhead's
+   page), about once in 40 to 340 runs of `reroot_warm_stale` under load. It
+   was first suspected to be a node already RUNNING at the flip; it is not —
+   `retireComponentNodes()` waits for running nodes, and a diagnostic build
+   showed every refused render inside a node EXPANDED after the flip.
+
+   The readahead now hands the scheduler a `stillWanted` predicate —
+   "is `rtFrozenRoot_` still the root this pass copied?" — and
+   `CaptureRevalidator::requestGraphPages(..., stillWanted)` asks it under
+   `expansionMutex_`, the lock `retireComponentNodes()` also holds. The setter
+   stores the root before the retirement takes that lock, so there are only
+   two outcomes: the demand is planned before the retirement, which then drops
+   or waits for its nodes, or it sees the new root and is REFUSED (nothing
+   planned, `GraphDemand::superseded()`, counted in
+   `AudioEngine::supersededRootDemands`). Asked anywhere outside that lock the
+   question has a third outcome, which is the race. The refused pass ends; the
+   next one, 20 ms later, copies the published root and restarts its chain
+   (property 6). The flip itself waits for nothing new. The comparison reads
+   the raw `rtFrozenRoot_`, so no refcount is taken under the scheduler's lock
+   and the question can never be a root's last owner.
+
+   Gates:
+   - `qxa.reroot_readahead_old_root`: `set-readahead-hold` parks the readahead
+     right after its root copy, across the master insert and the flip, and
+     then lets the pass go on with the rewire. `liveOwnedRefusals="0"`, and
+     `minSupersededRootDemands="1"` is the witness that the refusal, not a
+     lucky schedule, kept the master insert clear.
+   - `schedule_test`'s QBX-336 section: a refused demand plans and renders
+     nothing; a retirement started while `stillWanted()` runs cannot complete
+     before the demand is planned.
+   Sabotage, measured (3 idle runs each, every result identical across runs):
+   - the readahead not passing the predicate: the case reads
+     `liveOwnedRefusals 3` and `supersededRootDemands=0` (main's behaviour);
+   - the scheduler never refusing: the same, and `schedule_test` fails its
+     QBX-336 section;
+   - the rejected design, the question asked BEFORE `expansionMutex_`: the
+     qxa case still PASSES (its parked pass is released after the flip, so an
+     unlocked check catches it too) and only `schedule_test`'s "a retirement
+     cannot run while stillWanted() is being asked" fails. That unit check is
+     the only gate on WHERE the question is asked;
+   - the seam never parking: the case fails on its `minSupersededRootDemands`
+     witness alone.
+   NOT gated: the cycling branch's refusal (`tryPage`), which is the same call
+   with the same predicate; no case parks a pass while a loop is active.
 
 **Ownership order is asymmetric**, because the guard fires on whoever is not the
 pump: **entering** a closure re-roots FIRST and then takes ownership; **leaving**

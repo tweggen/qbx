@@ -738,7 +738,10 @@ foreach(_mc master_closure_linear_ring master_closure_heard_ring
             pump_catchup_resync
             # QBX-325: reroot_warm_stale's fixture with the new root's cache
             # lock held across the re-root (set-reroot-cache-hold).
-            reroot_handoff_locked reroot_probe_locked)
+            reroot_handoff_locked reroot_probe_locked
+            # QBX-336: reroot_warm_stale's fixture with the readahead parked
+            # across the flip (set-readahead-hold).
+            reroot_readahead_old_root)
     if(TEST qxa.${_mc})
         set_tests_properties(qxa.${_mc} PROPERTIES
             RUN_SERIAL TRUE

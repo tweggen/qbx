@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-336: A READAHEAD PASS THAT COPIED THE OLD ROOT DOES NOT DEMAND IT AFTER
+  THE CLOSURE FLIP.
+
+  reroot_warm_stale's gesture, with the readahead parked across the flip.
+  The readahead takes ONE owning copy of the frozen root per pass (playback
+  CONTRACT, "The frozen lane RE-ROOTS", property 6). A pass that copied the
+  REWIRE - the root above the master chain - and was descheduled before its
+  demand used to issue that demand after SLiveMonitor had re-rooted the lane
+  below the master, retired the master lane's queued nodes and made its
+  processors live-owned. Its nodes were planned after the retirement, so
+  nothing retired them, and a worker freezing those rewire pages ran the
+  master insert, now the pump's: liveOwnedRefusals 4 under load, about once
+  in 40 to 340 runs of reroot_warm_stale (QBX-336). Before the fix this case
+  reads liveOwnedRefusals 4 on every run.
+
+  `set-readahead-hold hold="1"` parks the readahead right after its next root
+  copy, before the master insert is made; the insert stales the rewire's
+  pages; the flip happens on SLiveMonitor's edit tick while it is parked (the
+  assert-log is the witness that it did); `hold="0"` lets the pass go on with
+  the OLD root. The demand is now refused at expansion, under the scheduler's
+  expansion lock, because the root it names is no longer the published one:
+  `minSupersededRootDemands="1"` is the witness that the refusal, and not a
+  lucky schedule, kept the master insert clear.
+-->
+<SActionScript version="1" name="reroot_readahead_old_root">
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+    <set-track-input trackPath="0" input="audio:file:3"/>
+    <set-monitor-mode trackPath="0" mode="on"/>
+    <insert-plugin trackPath="0" slotIndex="0"
+                   format="clap" uid="tw.test.clap.gain"
+                   name="Smaragd Test Gain" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <set-plugin-param trackPath="0" slotIndex="0" paramId="0" value="0.25"/>
+
+    <add-track index="-1"/>
+    <add-sample trackPath="1" filePath="../test_autosaw.wav" timePos="0"/>
+    <add-sample trackPath="1" filePath="../test_autosaw.wav" timePos="192000"/>
+    <set-track-volume trackPath="1" volume="-60"/>
+
+    <arm-track trackPath="0" armed="1"/>
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead minAdvance="4096" timeoutMs="30000"/>
+    <wait-ms ms="2600"/>
+
+    <!-- THE SEAM: the readahead holds its copy of the REWIRE across the flip. -->
+    <set-readahead-hold hold="1"/>
+
+    <!-- THE GESTURE: the master insert stales the rewire and flips the plan to
+         a Closure; the lane re-roots below the master. -->
+    <insert-plugin trackPath="$master" slotIndex="0"
+                   format="clap" uid="tw.test.clap.gain"
+                   name="Smaragd Test Gain" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <set-plugin-param trackPath="$master" slotIndex="0" paramId="0" value="2.0"/>
+
+    <wait-ms ms="400"/>
+    <assert-log level="warn" contains="the RT pops the ring only" minCount="1"/>
+
+    <!-- The parked pass goes on with the OLD root. -->
+    <set-readahead-hold hold="0"/>
+    <wait-ms ms="2000"/>
+
+    <toggle-playback play="0"/>
+
+    <arm-track trackPath="0" armed="0"/>
+    <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"/>
+    <assert-frozen-lane minSupersededRootDemands="1"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="2"/>
+  </assertions>
+
+</SActionScript>

@@ -439,6 +439,17 @@ public:
         rerootCacheHoldAtProbe_.store(atProbe, std::memory_order_relaxed);
         rerootCacheHoldMs_.store(ms < 0 ? 0 : ms, std::memory_order_relaxed);
     }
+    /// TEST SEAM (QBX-336): park the running engine's readahead after its
+    /// next root copy (AudioEngine::holdReadaheadPassForTest) / let it go on
+    /// with that copy. Both false when there is no engine.
+    bool holdReadaheadPassForTest(int timeoutMs) {
+        auto e = engineSnapshot();
+        return e && e->holdReadaheadPassForTest(timeoutMs);
+    }
+    bool releaseReadaheadPassForTest() {
+        auto e = engineSnapshot();
+        return e && e->releaseReadaheadPassForTest();
+    }
 
 public:
     // THE FROZEN LANE. Unchanged in every respect except one: when the device is

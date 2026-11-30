@@ -278,6 +278,26 @@ public:
     static std::uint64_t rerootHandoffsAdopted()
     { return rerootHandoffsAdopted_.load(std::memory_order_relaxed); }
 
+    /// QBX-336: process-wide count of readahead demands REFUSED because the
+    /// root the pass had copied was no longer the published one by the time
+    /// the scheduler would have planned it (CONTRACT "The frozen lane
+    /// RE-ROOTS", property 10). Cumulative; a gate's witness that the refusal,
+    /// not a lucky schedule, kept a superseded root's nodes out of the graph.
+    static std::uint64_t supersededRootDemands()
+    { return supersededRootDemands_.load(std::memory_order_relaxed); }
+
+    /// TEST SEAM (QBX-336): PARK the readahead's next pass right after it
+    /// took its one owning copy of the root (property 6), and keep it parked
+    /// until released - the state a readahead descheduled between that copy
+    /// and its demand leaves behind, made certain instead of rare. A re-root
+    /// published meanwhile is NOT seen by the parked pass: released, it goes
+    /// on with the OLD root. `holdReadaheadPassForTest` arms the hold and
+    /// returns once the readahead is parked (false if it did not park within
+    /// `timeoutMs`); `releaseReadaheadPassForTest` lets it go (false if nothing
+    /// was parked). A parked pass gives up by itself after 10 s.
+    bool holdReadaheadPassForTest( int timeoutMs );
+    bool releaseReadaheadPassForTest();
+
     /// Whether the readahead thread is running, i.e. whether a re-root lands
     /// on a lane that is already serving pages (QBX-320: only then is there a
     /// held page and a frontier for the new root to be cold against).
@@ -330,6 +350,12 @@ private:
     //    retiredRoots_ (main thread only) and released at the next setter call
     //    that does observe a quiescent pull, or with the engine.
     std::shared_ptr<twComponent> frozenDemandRoot_;
+    // QBX-336 test seam: 0 idle, 1 armed, 2 parked, 3 released.
+    std::mutex              passHoldMutex_;
+    std::condition_variable passHoldCv_;
+    int                     passHoldState_ = 0;
+    std::atomic<bool>       passHoldArmed_{false};
+    void parkPassForTest_();
     // THE RE-ROOT HANDOFF (QBX-325; CONTRACT "The frozen lane RE-ROOTS",
     // property 8). handoffPages_ are written by the MAIN thread only while
     // handoffReady_ is false AND the pull has been seen quiescent after that
@@ -342,6 +368,7 @@ private:
     std::atomic<twComponent *>    handoffRoot_{nullptr};
     std::atomic<bool>             handoffReady_{false};
     static std::atomic<std::uint64_t> rerootHandoffsAdopted_;
+    static std::atomic<std::uint64_t> supersededRootDemands_;
     // Pull thread only: set by a root change and by a seek, cleared once the
     // playhead reaches a page the handoff does not hold.
     bool rtHandoffActive_ = false;
