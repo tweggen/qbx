@@ -1,8 +1,9 @@
 # Proposal 57 — Adding and removing zones in the sampler editor
 
 **Ticket:** QBX-331. **Status:** PROPOSED (2026-11-29); §7 answered by the
-author on 2026-11-30; **Z1 built** (QBX-331, see "Z1 as built" at the end); Z2
-not built. Written against `origin/main` `fb006914`.
+author on 2026-11-30; **Z1 built** (QBX-331, see "Z1 as built" at the end);
+**Z2 built** (QBX-338, see "Z2 as built" at the end), with §7 q5 answered.
+Written against `origin/main` `fb006914`.
 
 **Why.** The NassauDigital editor (proposal 56 Q7, QBX-279) can edit a zone but
 cannot make or delete one. Today a zone is added in four ways:
@@ -33,8 +34,9 @@ both edits in the editor.
    - otherwise the **last key played**.
 3. **A new zone's contents:**
    - **one empty layer**: silent, and hatched by the Map view as a velocity gap
-     until a sample is dropped or an asset linked *(not so as built: a layer
-     with no sample covers its velocities, so no gap is drawn; §7 q5)*;
+     until a sample is dropped or an asset linked *(not so in Z1, where a
+     layer with no sample covered its velocities; the author confirmed the
+     hatching on 2026-11-30, §7 q5, and Z2 builds it)*;
    - `rootKey` = the zone's **lowest** key;
    - velocity **1..127** (answered 2026-11-30, §7 q4; it was 0..127), and the
      core's defaults for everything else.
@@ -159,7 +161,9 @@ status line says which zones the new one overlaps, and changes nothing else.
     (which moves `held_` and `chord_`).
 - **Right-click menu** on the Key view, the Map view and the Zone view:
   - **one builder**, `SSamplerEditor::buildZoneMenu( View, int key, int vel )`,
-    shown with `popup()`;
+    shown with `popup()`; *(as built: the views' `contextMenuEvent` runs
+    `openZoneMenu`, which selects first and calls it; the Zone view passes no
+    key, so its New zone answers without a click)*
   - its items:
     - `New zone C3–G3` (the label names the resolved range);
     - `Delete zone 7` or `Delete 3 zones`;
@@ -209,7 +213,7 @@ New `sampler-editor` actions, all driving the real widgets:
 ## 3. Invariants (samplerui CONTRACT)
 
 - **7 (amended).** Key, Pad and Map display and select. **The only
-  exceptions:** the right-click menu of Key and Map adds and deletes zones
+  exceptions:** the right-click menu of Key and Map (and Zone) adds and deletes zones
   (proposal 57, Z2). Nothing else in these views writes, and QBX-280 still owns
   edge dragging. *Z1 amends nothing here: its buttons and its key live in the
   editor's top bar and window, not in Key, Pad or Map, so invariant 7 gains
@@ -392,6 +396,13 @@ above have been changed to it.
    Marking a layer with no sample would be a second kind of mark (or a change
    to invariant 8), which is the author's call.
 
+   **Answered by the author, 2026-11-30: hatch it.** The Map view shows a
+   layer that has no sample as a velocity GAP, hatched like a velocity no
+   layer covers, since both play nothing. This amends samplerui invariant 8
+   and the gap rule (DESIGN §2's "a velocity no layer covers plays nothing
+   and is marked"): a gap is now a velocity no layer WITH A SAMPLE covers. The
+   playing rule is unchanged. Built in Z2 (QBX-338, "Z2 as built").
+
 ## Z1 as built (QBX-331, 2026-11-30)
 
 **Code:** `SSamplerEditor::newZoneRange( clickedKey )` (§2.1 with the last
@@ -464,3 +475,67 @@ unselected zone selecting it first (§7 q2); invariant 7's amendment; the
 over click, the clicked key, a disabled item refusing, the label computing
 its own range). The nassau-digital DESIGN §13 entry (§6, "Docs, in both") is
 not written yet either.
+
+## Z2 as built (QBX-338, 2026-11-30)
+
+**Code:** `SSamplerViewBase::contextMenuEvent` with each view's own hit test
+`menuTargetAt` (Key: the key and the zones covering it; Map: the cell and the
+rectangles holding it, or nothing outside the grid; Zone: no key and no zone;
+Pad: no menu); `SSamplerEditor::openZoneMenu` (select first, then the builder,
+then `popup()`); `buildZoneMenu( view, key, vel )`, the one builder, whose
+items call `newZone( key )` and `deleteZones()`; `updateZoneMenu_()`, which
+labels and greys them from `newZoneRange( key )` and `zonesToDelete()` and is
+re-run on every refresh and tap poll while the menu is open. The left click
+and the right-click share one hit-test answer (`zonesOnKey`, `zonesOnCell`).
+Seams `sampler-editor action="menu"` (`rightClick`: a real
+`QContextMenuEvent` to the view shown; only `popup()` is skipped) and
+`action="menu-trigger"` (`triggerMenuItem`: by label prefix, refusing a greyed
+item); `describe()` appends `menu=<item:0|1:label;…>`. samplerui CONTRACT
+invariant 7 amended (the menu is its one exception), invariant 8 amended (§7
+q5), invariant 16 names the menu's key.
+
+**The gap rule (§7 q5):** `ssamplerzones::velocityGaps` reads only the layers
+with a sample (non-empty `src`; a linked asset's `link:<n>` counts).
+
+**Labels:** `New zone C3–G3`, `New zone E3` (one key), `Delete zone 7`,
+`Delete 3 zones`; a greyed item's label is followed by ` — ` and its reason.
+
+**Gates:** `sampler_q9_zone_menu` (Z2.1–Z2.4) and `sampler_q9_empty_layer_gap`
+(§7 q5, both ways). Both fail on `origin/main`: the menu case at its first
+`menu=` assertion (the seams and the field do not exist there), the gap case
+at exactly the three assertions the new rule changes (an empty layer is a
+gap; the gap comes back on undo; an empty layer beside a sampled one closes
+nothing).
+
+**Sabotage (Z2):** 19 arms, each restored from the harness's own saved bytes
+and touched; **all 19 bite, each failing first in its own section** (the
+lowest failing action of the case lies in the section the arm targets; the
+other five `sampler_q9`/`sampler_q7` editor cases stayed green under every
+arm).
+
+| Arm | First fails in |
+|---|---|
+| B1 the click preferred over the held keys | zone_menu, held-over-click |
+| B2 the click preferred over the chord | zone_menu, chord-over-click |
+| B3 the click rule skipped (the last key answers) | zone_menu, clicked key |
+| B4 the label from `newZoneRange( -1 )`, not the clicked key | zone_menu, clicked key (label) |
+| B5 New zone item never greyed | zone_menu, disabled |
+| B6 Delete item never greyed | zone_menu, disabled |
+| B7 `menu-trigger` does not refuse a greyed item | zone_menu, disabled |
+| B8 New zone's reason in the label unconditionally | zone_menu, clicked key (`absent=`) |
+| B9 Delete's reason in the label unconditionally | zone_menu, select-first (`absent=`) |
+| B10 no select-first | zone_menu, select-first |
+| B11 select-first on a zone already selected | zone_menu, select-first (no step) |
+| B12 the Pad view gets a menu | zone_menu, Pad |
+| B13 the Map view has no menu | zone_menu, select-first (Map) |
+| B14 the New zone item not wired | zone_menu, clicked key (result) |
+| B15 the menu stays open after a choice | zone_menu, clicked key (closed) |
+| B16 the Zone view passes a clicked key | zone_menu, disabled |
+| B17 the open menu not re-labelled on a tap poll | zone_menu, chord-over-click (keys let go with it open) |
+| G1 an empty layer covers its window (the old rule) | empty_layer_gap, New zone's gap |
+| G2 a linked asset counts as no sample | empty_layer_gap, asset |
+
+**Not gated:** the popup on screen and a real mouse right-click (the seam
+sends the real event to the view and skips only `popup()`); that the labels
+and the hatching can be read. Hand check: §5 step 3, plus a right-click on the
+Zone view, and the hatching of a New zone until a sample is dropped on it.

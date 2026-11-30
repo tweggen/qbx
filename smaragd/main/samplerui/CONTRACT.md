@@ -81,26 +81,50 @@ Files: `ssamplereditor.h` (the window, its registry, the tap, the seams),
    (`ssamplerwiring::newInstanceView`, `SOpt::SamplerDefaultView`, default
    `key`); the resolver gives a program object it CREATES the same view.
 
-7. **KEY, PAD AND MAP DISPLAY AND SELECT ONLY** (the author, 2026-11-03).
-   A press on the Key view selects the zones covering the key, on the Map view
-   the zones whose rectangle holds (key, velocity): one `select-zones
-   mode="replace"` each, undoable (the scripted verb's rule). A pad press is
-   `set-sampler-view padBank pad`; a bank button the same, keeping the pad when
-   it exists in the new bank and falling back to pad 0 when it does not (bank
-   F's pads 12..15 have no key without a `<Pads>` row). Nothing else in these
-   views writes. Dragging zone edges in the Map view is QBX-280. *Proposal 57
-   Z1 (QBX-331) adds and deletes zones from the editor's TOP BAR (the New zone
-   and Delete zone buttons) and from the WINDOW's Delete/Backspace action
-   (invariants 16–18); none of that lives in Key, Pad or Map, so this
-   invariant stands as written. Z2's right-click menu on Key and Map will be
-   its only exception.*
+7. **KEY, PAD AND MAP DISPLAY AND SELECT; THE ZONE MENU IS THE ONE
+   EXCEPTION** (the author, 2026-11-03; amended by proposal 57 Z2, QBX-338,
+   the author's answers of 2026-11-29 and 2026-11-30). A press on the Key view
+   selects the zones covering the key, on the Map view the zones whose
+   rectangle holds (key, velocity): one `select-zones mode="replace"` each,
+   undoable (the scripted verb's rule). A pad press is `set-sampler-view
+   padBank pad`; a bank button the same, keeping the pad when it exists in the
+   new bank and falling back to pad 0 when it does not (bank F's pads 12..15
+   have no key without a `<Pads>` row). Dragging zone edges in the Map view is
+   QBX-280.
+   **The exception: a right-click on the Key, Map or Zone view opens the zone
+   menu**, which adds and deletes zones; nothing else in Key, Pad or Map
+   writes. The Pad view has no menu (the author, 2026-11-30, plan 57 §7 q3).
+   * The view resolves the click with its OWN hit test (`menuTargetAt`): the
+     clicked key (Key, Map; none on the Zone view or outside the Map grid) and
+     the zones under it, the same answer a left click there selects.
+   * A right-click on a zone that is NOT selected selects it first, with that
+     left click's `select-zones` (its own undo step), so Delete deletes what
+     was pointed at; on zones already selected, or on no zone, the selection
+     is kept (the author, 2026-11-30, §7 q2).
+   * ONE BUILDER, `SSamplerEditor::buildZoneMenu( view, key, vel )`, shown
+     with `popup()` (never `exec()`). Its two items call what the top bar
+     calls: **New zone** `newZone( key )` (invariant 16's rule 3 is this key),
+     labelled `New zone C3–G3` / `New zone E3` from `newZoneRange( key )`;
+     **Delete** `deleteZones()`, labelled `Delete zone 7` / `Delete 3 zones`.
+     A refused item is greyed and its label carries the reason after ` — `.
+     The labels are re-read on every refresh and tap poll while the menu is
+     open, so a key played with it open re-labels New zone with what it would
+     now make.
+   *Proposal 57 Z1 (QBX-331) adds the TOP BAR's New zone and Delete zone
+   buttons and the WINDOW's Delete/Backspace action (invariants 16–18); they
+   live outside Key, Pad and Map.*
 
 8. **WHAT A VIEW DRAWS IS `ssamplerzones`, AND SO IS WHAT `describe()`
    REPORTS.** Every value comes from `twSamplerProgramModel::value()` (the
    core's text, parsed with the C locale). THE VELOCITY GAP (DESIGN §2): the
-   velocities of `[zone.velLo, zone.velHi]` outside every layer's window, the
-   window clamped into the zone's; a zone with no layer is one gap. The Map
-   view hatches each gap across its zone's keys; it never invents a fill.
+   velocities of `[zone.velLo, zone.velHi]` outside the window of every layer
+   THAT HAS A SAMPLE, the window clamped into the zone's; a zone with no layer
+   is one gap. **A layer with no sample (an empty `src`) closes no gap**: it
+   plays nothing, like a velocity no layer covers (the author, 2026-11-30,
+   proposal 57 §7 q5); a linked asset (`src` `link:<n>`) is a sample. So New
+   zone's empty layer is hatched until a sample is dropped on it or an asset
+   linked. This is what the view MARKS; what plays is unchanged. The Map view
+   hatches each gap across its zone's keys; it never invents a fill.
 
 9. **THE ZONE VIEW'S KNOBS ARE THE EDITING SURFACE.** Rows Amp (level, pan,
    tune), Drive (drive, driveMix), Filter (cutoff, resonance,
@@ -180,11 +204,13 @@ Files: `ssamplereditor.h` (the window, its registry, the tap, the seams),
 16. **ONE RANGE RULE** (proposal 57 §2.1; the author, 2026-11-29 and
     2026-11-30). Every New-zone entry point resolves its keys through
     `SSamplerEditor::newZoneRange( clickedKey )`, so the button, its tooltip,
-    `describe()`'s `newZone=` and (Z2) the menu and its label cannot disagree.
+    `describe()`'s `newZone=` and the zone menu's New zone item and its label
+   (invariant 7) cannot disagree.
     In order: the keys HELD on the tap (lowest..highest; the held keys, not
     the chord, which may hold a key already let go); else the LAST CHORD
     (`chord_`, kept after the keys are released, until another key is held);
-    else the right-clicked key (Z2; the button passes none); else the
+    else the right-clicked key (the Key and Map views' menu; the button and
+   the Zone view's menu pass none); else the
     program's last key played (`lastKey()`); else refused, *"Hold the keys the
     new zone should cover, or play one key."* The New zone button is enabled
     exactly when it does not refuse, with the reason as its tooltip while it
@@ -224,10 +250,12 @@ geometry or a grab (sizes are asserted as constraints, minimum == maximum).
   inserted into: `open view page pageSize pageFixed sizes fixedAll program
   bank pad padKeys selected held tap zones gaps zoneShown knobs completions
   xml xmlStatus undoIndex title status windowType newZone deleteZones buttons
-  deleteKey`. `newZone=<lo-hi:rule|refused:reason>` and
+  deleteKey menu`. `newZone=<lo-hi:rule|refused:reason>` and
   `deleteZones=<ids|refused:reason>` come from the functions the edits call;
   `buttons=zone-new:<0|1>:<tooltip>;zone-delete:<0|1>:<tooltip>` and
-  `deleteKey=<0|1>` are the widgets' own state.
+  `deleteKey=<0|1>` are the widgets' own state; `menu=<item:0|1:label;…>`
+  (proposal 57 Z2) is the open zone menu's actions as a user sees them
+  (`zone-new`, `zone-delete`), empty while none is open.
 * `clickView` / `clickBank` (a real `QPushButton::click`), `clickPad` /
   `clickKey` / `clickMap` (a real mouse press at the target's position in the
   view SHOWN — a hidden view refuses, as a user cannot click it),
@@ -241,7 +269,13 @@ geometry or a grab (sizes are asserted as constraints, minimum == maximum).
   (Delete or Backspace with the focus on the view shown or in the XML pane,
   through the shortcut map as Qt does: a `ShortcutOverride` to the focus
   widget first, which travels up to the window; the window's action fires
-  only when nobody accepted it, else the key press goes to the widget).
+  only when nobody accepted it, else the key press goes to the widget);
+  since Z2 `rightClick` (a real `QContextMenuEvent` to the view SHOWN, at a
+  key, a (key, velocity), the Zone view's corner or a pad's cell, so the view's
+  own hit test and handler run and only `popup()` is skipped; the Pad view
+  opens nothing) and `triggerMenuItem` (the open menu's item whose label
+  starts with `item`; a GREYED item is refused here, as a menu refuses it,
+  since `QAction::trigger()` would not; the menu closes as an item is chosen).
 * The testkit verbs: `sampler-editor` (trigger), `assert-sampler-editor`
   (describe, the registry, the flag), `sampler-hold-keys` (injects into the
   capture MIDI input, then `pollTap`).
@@ -258,6 +292,8 @@ geometry or a grab (sizes are asserted as constraints, minimum == maximum).
 | `sampler_q7_select_views` | what the views are handed (zones, gaps with clamping, a layerless zone, a closed gap, pad keys with a reassigned pad); Key and Map presses select (undoable, editing nothing); pad and bank presses; bank F's keyless pads |
 | `sampler_q9_zone_new` | proposal 57 Z1.1, Z1.2: each rule of `newZoneRange` in its own section with the later rules' inputs present and losing (held keys over a stale chord and a last key; the chord over a last key; the last key with no chord; refused, the button greyed with its reason and the reason absent when it is not); rootKey, `velLo=1 velHi=127`, one empty layer, the new zone selected, overlap allowed and named; one undo removes it and gives back the selection, the redo the same ids |
 | `sampler_q9_zone_delete` | proposal 57 Z1.3, Z1.4: greyed with nothing selected (reason both ways, key and button do nothing); three of five selected out of order go in one step, one undo restores them and the selection in its order; the Delete key with the focus on a view, Backspace on one clicked zone; in the XML pane both keys edit the text and delete no zone; `remove-zone` of an unknown id refused |
+| `sampler_q9_zone_menu` | proposal 57 Z2.1–Z2.4: no menu on the Pad view or on a view not shown; on the Zone view with nothing to make or delete both items greyed with their reasons and `menu-trigger` refusing both (nothing changes, no step); the clicked key (no chord, a different last key) offers and makes E3, the reason absent; a right-click on an unselected zone selects it first (one step), on a selected zone or empty grid keeps it (no step), and the menu deletes it; the Key view too, and `Delete 2 zones`; held keys beat the click, the last chord beats the click (the keys let go with the menu open re-label it), each label equal to the zone it makes; the menu closes after a choice |
+| `sampler_q9_empty_layer_gap` | proposal 57 §7 q5: New zone's empty layer is one gap over 1..127; a file dropped on it closes it, the undo opens it again; a linked asset closes it; an empty layer beside a sampled one on 0..63 leaves 64..127 a gap, and its sample closes it |
 | `sampler_q9_zone_library` | proposal 57 Z1.5: on a library instance New zone is an overlay `add-zone` with the overlay's next id, selected; Delete of a base zone and an overlay zone records two `hide-zone`s; each one undo step (`libraryEqualsCaptured`) |
 | `sampler_q7_drop` | a file on an empty key, on a covered key, on a key two zones cover (refused, unchanged), on a Map rectangle and on empty Map grid, an asset as one composite (one undo), on a pad, on the Zone view's zone with and without a layer; media and unknown payloads and a hidden view refused |
 
@@ -290,10 +326,11 @@ blank). The full list is in proposal 56 §11 "Q7 as built".
 - Proposal 57 Z1: a real click on the buttons and a real key from the keyboard
   (the seams click the button and send the key through the shortcut map as
   Qt does, but no window is active in a test-case run); that the focus moves
-  to a view on a click (`ClickFocus`) is the author's hand check. A new
-  zone's empty layer is NOT drawn as a velocity gap (a layer with no sample
-  covers its window; invariant 8 unchanged; proposal 57 §7 q5). The clicked
-  key (rule 3 of invariant 16) has no entry point before Z2 and is ungated.
+  to a view on a click (`ClickFocus`) is the author's hand check.
+- Proposal 57 Z2: the menu on screen (`popup()` runs on no headless path; the
+  seam sends the real `QContextMenuEvent` and skips only the popup) and a
+  real mouse right-click; that the labels read well. That the hatched empty layer is VISIBLE is the author's hand check, as for
+  every gap (Q7.4).
 - Clicking a zone in the Key or Map view is an undo step (`select-zones`)
   while a held key is not; that split follows the author's answer for held
   keys and Q1's verb for the rest.

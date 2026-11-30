@@ -143,7 +143,7 @@ const Fixture kFixtures[] = {
       "<sampler-editor trackPath='Drums:0' slotIndex='1' action='drop' view='map' bank='2'"
       " pad='7' key='60' vel='90' knob='zone.cutoff' values='1000;2000' press='0'"
       " text='&lt;set-zone/&gt;' cursor='4' choice='set-zone' payload='file:a.wav'"
-      " target='key:60' focus='xml' expect='0'/>" },
+      " target='key:60' focus='xml' item='New zone' expect='0'/>" },
     { "assert-sampler-editor",
       "<assert-sampler-editor trackPath='Drums:0' slotIndex='1' open='1' flag='0'"
       " contains='|view=pad|' absent='|tap=1|'/>" },

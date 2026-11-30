@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  PROPOSAL 57 section 7 q5 (the author, 2026-11-30; QBX-338): A LAYER WITH NO
+  SAMPLE IS A VELOCITY GAP in the Map view, like a velocity no layer covers:
+  both play nothing (samplerui CONTRACT invariant 8, amended). The playing
+  rule is unchanged; this is what the Map view marks.
+
+  THE RULE: the gaps of a zone are the velocities of [zone.velLo, zone.velHi]
+  that no layer WITH A SAMPLE covers (a file src, or a linked asset), each
+  window clamped into the zone's. A layer whose src is empty closes nothing.
+
+  Read through describe()'s gaps=, which reports from the function the Map
+  view hatches from (ssamplerzones), with the Map view shown. Both ways:
+    * New zone's one empty layer: the zone is one gap, 1..127;
+    * a file dropped on it (the drop's set-layer src): no gap; the undo puts
+      the gap back; an asset dropped on it (src link:N): no gap either;
+    * an empty layer over the whole zone beside a sampled one on 0..63 does
+      not close 64..127: only the sampled window counts.
+
+  Zones (ids from nextId): 1 = keys 36..47 with a sampled layer (no gap);
+  3 = New zone over 60..64 (empty layer 4); 5 = keys 72..83, layer 6 sampled
+  on 0..63, layer 7 empty on 0..127.
+-->
+<SActionScript version="1" name="sampler_q9_empty_layer_gap">
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+    <insert-plugin trackPath="0" slotIndex="0"
+                   format="tw" uid="tw.native.nassaudigital"
+                   name="NassauDigital" vendor="Nassau"
+                   path="" nIn="0" nOut="2"/>
+    <create-file-asset filePath="../test_stereo.wav" srcOffset="0" length="24000" assetName="Hit"/>
+    <add-zone trackPath="0" slotIndex="0" keyLo="36" keyHi="47"><layer src="test:a"/></add-zone>
+    <set-track-input trackPath="0" input="midi:capture:any"/>
+    <plugin-row-command trackPath="0" slotIndex="0" command="edit" gesture="menu" compact="0"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="view" view="map"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|page=map|"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|gaps=|zoneShown="/>
+
+    <!-- NEW ZONE'S EMPTY LAYER IS A GAP over the whole zone, 1..127. -->
+    <sampler-hold-keys trackPath="0" slotIndex="0" keys="60;64"/>
+    <sampler-hold-keys trackPath="0" slotIndex="0" release="60;64"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="zone-new"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" zoneIds="1;3" selected="3"
+                            scope="layer" id="4" attr="src" value=""/>
+    <assert-sampler-editor trackPath="0" slotIndex="0"
+                           contains="|zones=1:36-47/0-127;3:60-64/1-127|gaps=3:1-127|"/>
+
+    <!-- A FILE DROPPED ON IT: layer 4 has a sample, the gap is gone. -->
+    <sampler-editor trackPath="0" slotIndex="0" action="drop"
+                    payload="file:../test_stereo.wav" target="map:62:64"/>
+    <assert-sampler-program trackPath="0" slotIndex="0"
+                            scope="layer" id="4" attr="src" value="file:../test_stereo.wav"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|gaps=|zoneShown="/>
+    <!-- The undo takes the sample away, and the gap comes back. -->
+    <undo/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|gaps=3:1-127|"/>
+
+    <!-- AN ASSET DROPPED ON IT links it (src link:N): no gap either. -->
+    <sampler-editor trackPath="0" slotIndex="0" action="drop" payload="asset:Hit" target="map:62:64"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" xmlContains="src=&quot;link:"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|gaps=|zoneShown="/>
+
+    <!-- AN EMPTY LAYER CLOSES NOTHING beside a sampled one: layer 6 sampled
+         on 0..63, layer 7 empty on 0..127; the gap is 64..127. -->
+    <add-zone trackPath="0" slotIndex="0" keyLo="72" keyHi="83">
+      <layer src="test:b" velLo="0" velHi="63"/>
+      <layer velLo="0" velHi="127"/>
+    </add-zone>
+    <assert-sampler-program trackPath="0" slotIndex="0" zoneIds="1;3;5"
+                            scope="layer" id="7" attr="src" value=""/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|gaps=5:64-127|"/>
+    <!-- Its sample on the empty layer closes it. -->
+    <set-layer trackPath="0" slotIndex="0" layer="7" src="test:c"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|gaps=|zoneShown="/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="1"/>
+  </assertions>
+
+</SActionScript>

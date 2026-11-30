@@ -7,6 +7,7 @@
 #include "tw/sampler/twsamplerprogrammodel.h"
 
 #include <QButtonGroup>
+#include <QContextMenuEvent>
 #include <QDial>
 #include <QDragEnterEvent>
 #include <QDragMoveEvent>
@@ -55,6 +56,26 @@ bool isBlackKey( int key )
     case 1: case 3: case 6: case 8: case 10: return true;
     default: return false;
     }
+}
+
+// The zones under a press or a right-click: on the Key view those covering the
+// key, on the Map view those whose rectangle holds (key, velocity). ONE answer
+// for the left click (which selects them) and the right-click (which selects
+// them first, proposal 57 Z2).
+QVector<std::uint32_t> zonesOnKey( const SSamplerEditor *ed, int key )
+{
+    QVector<std::uint32_t> ids;
+    if( const twSamplerProgramModel *m = modelOf( ed ) )
+        for( std::uint32_t id : m->zonesCoveringKey( key ) ) ids.append( id );
+    return ids;
+}
+
+QVector<std::uint32_t> zonesOnCell( const SSamplerEditor *ed, int key, int vel )
+{
+    QVector<std::uint32_t> ids;
+    for( const ssamplerzones::ZoneInfo &z : zonesOf( ed ) )
+        if( z.covers( key, vel ) ) ids.append( z.id );
+    return ids;
 }
 
 // Submit select-zones replacing the selection, from a view's own press.
@@ -112,6 +133,21 @@ void SSamplerViewBase::dropEvent( QDropEvent *e )
     e->acceptProposedAction();
     lastDropOk_ = editor_->dropOn( payload, key, zone, &lastDropWhy_ );
     if( !lastDropOk_ ) editor_->setStatus( lastDropWhy_ );
+}
+
+// THE RIGHT-CLICK (proposal 57 Z2): the view's own hit test, then the editor's
+// one handler, which selects first and pops the one builder's menu up.
+void SSamplerViewBase::contextMenuEvent( QContextMenuEvent *e )
+{
+    SSamplerProgram::View view = SSamplerProgram::View::Key;
+    int key = -1, vel = -1;
+    QVector<std::uint32_t> pointed;
+    if( !menuTargetAt( e->pos(), &view, &key, &vel, &pointed ) ) {
+        e->ignore();
+        return;
+    }
+    e->accept();
+    editor_->openZoneMenu( view, key, vel, pointed, e->globalPos() );
 }
 
 // =============================================================== key =====
@@ -183,11 +219,17 @@ void SSamplerKeyView::mousePressEvent( QMouseEvent *e )
 {
     const int key = keyAt( e->position().toPoint() );
     if( key < 0 || e->button() != Qt::LeftButton ) return;
-    const twSamplerProgramModel *m = modelOf( editor_ );
-    QVector<std::uint32_t> ids;
-    if( m )
-        for( std::uint32_t id : m->zonesCoveringKey( key ) ) ids.append( id );
-    selectZones( editor_, ids );
+    selectZones( editor_, zonesOnKey( editor_, key ) );
+}
+
+bool SSamplerKeyView::menuTargetAt( const QPoint &pos, SSamplerProgram::View *view, int *key,
+                                    int *vel, QVector<std::uint32_t> *pointed ) const
+{
+    *view = SSamplerProgram::View::Key;
+    *key  = keyAt( pos );
+    *vel  = -1;
+    if( *key >= 0 ) *pointed = zonesOnKey( editor_, *key );
+    return true;
 }
 
 bool SSamplerKeyView::dropTargetAt( const QPoint &pos, int *key, std::uint32_t *zone ) const
@@ -410,10 +452,24 @@ void SSamplerMapView::mousePressEvent( QMouseEvent *e )
     if( e->button() != Qt::LeftButton ) return;
     int key = 0, vel = 0;
     if( !cellAt( e->position().toPoint(), &key, &vel ) ) return;
-    QVector<std::uint32_t> ids;
-    for( const ssamplerzones::ZoneInfo &z : zonesOf( editor_ ) )
-        if( z.covers( key, vel ) ) ids.append( z.id );
-    selectZones( editor_, ids );
+    selectZones( editor_, zonesOnCell( editor_, key, vel ) );
+}
+
+bool SSamplerMapView::menuTargetAt( const QPoint &pos, SSamplerProgram::View *view, int *key,
+                                    int *vel, QVector<std::uint32_t> *pointed ) const
+{
+    *view = SSamplerProgram::View::Map;
+    int k = 0, v = 0;
+    if( cellAt( pos, &k, &v ) ) {
+        *key     = k;
+        *vel     = v;
+        *pointed = zonesOnCell( editor_, k, v );
+    } else {
+        // Outside the grid (the axes): a menu, with no key and no zone.
+        *key = -1;
+        *vel = -1;
+    }
+    return true;
 }
 
 bool SSamplerMapView::dropTargetAt( const QPoint &pos, int *key, std::uint32_t *zone ) const
@@ -677,6 +733,17 @@ QString SSamplerZoneView::describeKnobs() const
         parts << QStringLiteral( "%1=%2" ).arg( k.id, k.dial->isEnabled() ? k.value->text()
                                                                          : QStringLiteral( "-" ) );
     return parts.join( QLatin1Char( ',' ) );
+}
+
+// The Zone view shows the FIRST selected zone, so there is nothing to select
+// first, and it has no key to pass (newZoneRange answers without a click).
+bool SSamplerZoneView::menuTargetAt( const QPoint &, SSamplerProgram::View *view, int *key,
+                                     int *vel, QVector<std::uint32_t> * ) const
+{
+    *view = SSamplerProgram::View::Zone;
+    *key  = -1;
+    *vel  = -1;
+    return true;
 }
 
 bool SSamplerZoneView::dropTargetAt( const QPoint &, int *key, std::uint32_t *zone ) const

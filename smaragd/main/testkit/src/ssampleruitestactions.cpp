@@ -76,7 +76,8 @@ QStringList SSamplerEditorAction::knownAttributes() const
              QStringLiteral( "key" ),       QStringLiteral( "vel" ),       QStringLiteral( "knob" ),
              QStringLiteral( "values" ),    QStringLiteral( "press" ),     QStringLiteral( "text" ),
              QStringLiteral( "cursor" ),    QStringLiteral( "choice" ),    QStringLiteral( "payload" ),
-             QStringLiteral( "target" ),    QStringLiteral( "expect" ),    QStringLiteral( "focus" ) };
+             QStringLiteral( "target" ),    QStringLiteral( "expect" ),    QStringLiteral( "focus" ),
+             QStringLiteral( "item" ) };
 }
 
 SApplyResult SSamplerEditorAction::apply( SProject *project )
@@ -146,6 +147,12 @@ SApplyResult SSamplerEditorAction::apply( SProject *project )
                 return { false, nullptr };
             }
             ok = true;
+        } else if( action_ == QLatin1String( "menu" ) ) {
+            // A right-click on the view shown (proposal 57 Z2): the view's own
+            // hit test and handler, then the one builder; no popup.
+            ok = ed->rightClick( view_, key_, vel_, pad_ );
+        } else if( action_ == QLatin1String( "menu-trigger" ) ) {
+            ok = ed->triggerMenuItem( item_ );
         } else {
             qWarning().noquote() << "sampler-editor: unknown action" << action_;
             return { false, nullptr };
@@ -179,6 +186,7 @@ void SSamplerEditorAction::writeXml( QDomElement &elem ) const
     if( !payload_.isEmpty() ) elem.setAttribute( "payload", payload_ );
     if( !target_.isEmpty() ) elem.setAttribute( "target", target_ );
     if( !focus_.isEmpty() ) elem.setAttribute( "focus", focus_ );
+    if( !item_.isEmpty() ) elem.setAttribute( "item", item_ );
     elem.setAttribute( "expect", QString::number( expect_ ) );
 }
 
@@ -207,6 +215,7 @@ bool SSamplerEditorAction::readXml( const QDomElement &elem, int )
     payload_   = elem.attribute( "payload" );
     target_    = elem.attribute( "target" );
     focus_     = elem.attribute( "focus" );
+    item_      = elem.attribute( "item" );
     expect_    = elem.attribute( "expect", "1" ).toInt();
     return true;
 }

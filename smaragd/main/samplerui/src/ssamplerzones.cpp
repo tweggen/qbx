@@ -40,11 +40,18 @@ QVector<QPair<int, int>> velocityGaps( int zoneVelLo, int zoneVelHi,
 {
     QVector<QPair<int, int>> out;
     if( zoneVelHi < zoneVelLo ) return out;
+    // A LAYER WITH NO SAMPLE covers nothing: it plays nothing, like a velocity
+    // no layer covers, so the Map view marks what only such layers cover as a
+    // gap too (the author, 2026-11-30, proposal 57 §7 q5). A linked asset's
+    // src is `link:<n>`, so it counts as a sample.
+    QVector<LayerInfo> sounding;
+    for( const LayerInfo &l : layers )
+        if( !l.src.isEmpty() ) sounding.append( l );
     int v = zoneVelLo;
     while( v <= zoneVelHi ) {
         // The furthest velocity reachable from v through windows covering v.
         int coveredTo = -1;
-        for( const LayerInfo &l : layers ) {
+        for( const LayerInfo &l : sounding ) {
             const int lo = std::max( l.velLo, zoneVelLo );
             const int hi = std::min( l.velHi, zoneVelHi );
             if( lo <= v && v <= hi ) coveredTo = std::max( coveredTo, hi );
@@ -55,7 +62,7 @@ QVector<QPair<int, int>> velocityGaps( int zoneVelLo, int zoneVelHi,
         }
         // v is a gap: it runs to the first velocity a window starts at.
         int next = zoneVelHi + 1;
-        for( const LayerInfo &l : layers ) {
+        for( const LayerInfo &l : sounding ) {
             const int lo = std::max( l.velLo, zoneVelLo );
             const int hi = std::min( l.velHi, zoneVelHi );
             if( lo > v && lo <= hi ) next = std::min( next, lo );

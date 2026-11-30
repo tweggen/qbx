@@ -45,6 +45,13 @@
 // (a composite), so one undo step. The XML pane keeps Delete and Backspace
 // while it has the focus (it accepts their ShortcutOverride).
 //
+// THE RIGHT-CLICK ZONE MENU (proposal 57 Z2, QBX-338) on the Key, Map and Zone
+// views (not Pad): ONE builder, buildZoneMenu(), shown with popup(). Its New
+// zone item asks newZoneRange( the clicked key ), so its label and its result
+// cannot disagree; a right-click on a zone that is not selected selects it
+// first (select-zones, as a click). This and the top bar are the only places
+// Key and Map write (samplerui CONTRACT invariant 7).
+//
 // Every seam below exists so a headless case can drive the REAL widget and
 // read back what it shows (the arranger-menu precedent): nothing here is ever
 // asserted through geometry or a grab.
@@ -66,6 +73,7 @@
 class QAction;
 class QButtonGroup;
 class QLabel;
+class QMenu;
 class QPlainTextEdit;
 class QPushButton;
 class QStackedWidget;
@@ -141,6 +149,20 @@ public:
     bool newZone( int clickedKey, QString *why );
     bool deleteZones( QString *why );
 
+    // --- the right-click zone menu (proposal 57 Z2, QBX-338) ---------------
+    // THE RIGHT-CLICK, as the Key, Map and Zone views run it from their
+    // contextMenuEvent with what their own hit test found: `key` the clicked
+    // key (-1: none, the Zone view or outside the Map grid), `vel` the
+    // clicked velocity (Map only), `pointed` the zones under the click (what a
+    // left click there would select). Selects `pointed` first when one of
+    // them is not selected (select-zones mode="replace", its own undo step);
+    // then buildZoneMenu() and popup() at `globalPos`.
+    void openZoneMenu( View view, int key, int vel, const QVector<std::uint32_t> &pointed,
+                       const QPoint &globalPos );
+    // THE ONE BUILDER: the menu's two items, wired to newZone( key ) and
+    // deleteZones(), labelled and greyed from the functions they call.
+    QMenu *buildZoneMenu( View view, int key, int vel );
+
     // --- THE SEAMS (samplerui/CONTRACT.md; the testkit's sampler-editor and
     // assert-sampler-editor verbs) ------------------------------------------
     // One line, `|`-separated fields, APPENDED to and never inserted into:
@@ -154,7 +176,8 @@ public:
     //   newZone=<lo-hi:held|chord|click|last | refused:reason>|
     //   deleteZones=<ids ; | refused:reason>|
     //   buttons=zone-new:<0|1>:<tooltip>;zone-delete:<0|1>:<tooltip>|
-    //   deleteKey=<0|1>
+    //   deleteKey=<0|1>|
+    //   menu=<item:0|1:label;…, empty while no zone menu is open> (Z2)
     QString describe() const;
 
     // Click a view button: "key" | "pad" | "map" | "zone".
@@ -200,6 +223,16 @@ public:
     // QAction fire, else the key press goes to the focus widget. False for an
     // unknown key or focus.
     bool pressKey( const QString &key, const QString &focus );
+    // A RIGHT-CLICK on the view shown (proposal 57 Z2): a real
+    // QContextMenuEvent at `key` (Key view), (`key`, `vel`) (Map view), the
+    // view's corner (Zone view) or pad `pad`'s cell (Pad view), so the view's
+    // own hit test and handler run; only popup() is skipped. True when a zone
+    // menu opened (false: a view not shown, the Pad view, a bad target).
+    bool rightClick( const QString &view, int key, int vel, int pad );
+    // Trigger the open zone menu's item whose label starts with `item`. A
+    // GREYED item is refused here, as a menu refuses it (QAction::trigger
+    // would not). True when an item was triggered; the menu then closes.
+    bool triggerMenuItem( const QString &item );
 
     // --- for the views --------------------------------------------------------
     QSet<int>     heldKeys() const { return held_; }
@@ -235,6 +268,7 @@ private:
     QWidget *pageFor_( View v ) const;
     QWidget *knobById_( const QString &id ) const;
     void updateZoneButtons_();
+    void updateZoneMenu_();
     void runZoneEdit_( bool create );
 
     QPointer<STrack>          track_;
@@ -255,6 +289,15 @@ private:
     QPushButton      *zoneDelete_ = nullptr;
     QAction          *deleteKey_ = nullptr;
     bool              lastZoneEditOk_ = false;   // what the last button/key edit did
+    // THE ZONE MENU (Z2): built by buildZoneMenu, open from the build until
+    // it is hidden or an item is triggered; its clicked key is kept, so a tap
+    // poll while it is open re-labels it from the same newZoneRange( key ).
+    QMenu            *zoneMenu_ = nullptr;
+    QAction          *menuNew_ = nullptr;
+    QAction          *menuDelete_ = nullptr;
+    int               menuKey_ = -1;
+    bool              menuOpen_ = false;
+    bool              suppressPopup_ = false;   // the rightClick seam: no popup()
 
     // THE TAP (hand selection): this window's own sink, held while it is open.
     audio::MidiInFanout       *fanout_ = nullptr;

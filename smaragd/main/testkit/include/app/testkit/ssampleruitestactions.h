@@ -37,6 +37,12 @@
 //          | keypress       press `key` = "Delete" | "Backspace" with `focus` =
 //                           "view" | "xml", through the shortcut map:
 //                           ShortcutOverride first, then the window's action
+//          | menu           right-click the view shown (proposal 57 Z2): `view`
+//                           key|map|zone|pad at `key` (Key), `key`+`vel`
+//                           (Map), `pad` (Pad, which has no menu: false); a
+//                           real QContextMenuEvent, no popup
+//          | menu-trigger   choose the open zone menu's item whose label starts
+//                           with `item`; a greyed item is refused
 //   expect = "1"            what the gesture must return ("0": a refusal)
 // REJECTED when there is no such slot or (for every action but open) no open
 // editor. Not undoable itself: what the gesture submits is.
@@ -58,6 +64,7 @@ private:
     int     key_  = -1;
     QString keyText_;   // `key` as written: a number, or keypress's key name
     QString focus_;
+    QString item_;      // menu-trigger: the prefix of the item's label
     int     vel_  = -1;
     QString knob_;
     QString values_;

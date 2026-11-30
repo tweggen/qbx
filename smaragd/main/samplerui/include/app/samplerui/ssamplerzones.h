@@ -16,7 +16,11 @@
 // pickLayers reads the layer's own velLo..velHi, and the zone's bounds keep a
 // note outside the zone from reaching it at all), so the gaps of a zone are
 // the velocities in [zone.velLo, zone.velHi] outside every layer's window. A
-// zone with no layer is one gap over its whole range.
+// zone with no layer is one gap over its whole range. A LAYER WITH NO SAMPLE
+// (an empty src) covers nothing: it plays nothing either, so what only such
+// layers cover is a gap too (the author, 2026-11-30, proposal 57 §7 q5); a
+// linked asset (src `link:<n>`) is a sample. What PLAYS is not changed by
+// this: it is what the Map view marks.
 
 #include <QPair>
 #include <QString>
@@ -56,7 +60,8 @@ struct ZoneInfo {
 // Every zone in program order.
 QVector<ZoneInfo> zones( const audio::twSamplerProgramModel &m );
 
-// The gaps of one zone from its bounds and its layers' windows (the rule above).
+// The gaps of one zone from its bounds and the windows of its layers that
+// have a sample (the rule above).
 QVector<QPair<int, int>> velocityGaps( int zoneVelLo, int zoneVelHi,
                                        const QVector<LayerInfo> &layers );
 

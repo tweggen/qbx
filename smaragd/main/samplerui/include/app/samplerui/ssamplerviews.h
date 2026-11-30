@@ -11,6 +11,11 @@
 // Every view takes a drop of `application/x-smaragd-resource` and resolves the
 // position to a key, a pad's key or a zone with ITS OWN hit test, then hands it
 // to SSamplerEditor::dropOn().
+//
+// A RIGHT-CLICK on the Key, Map or Zone view opens the editor's zone menu
+// (proposal 57 Z2, QBX-338): the view resolves the click with its own hit
+// test (menuTargetAt) and hands it to SSamplerEditor::openZoneMenu(). The Pad
+// view has none (the author, 2026-11-30).
 
 #include <QPoint>
 #include <QString>
@@ -18,6 +23,8 @@
 #include <QWidget>
 
 #include <cstdint>
+
+#include "app/objects/sampler/ssamplerprogram.h"
 
 class QButtonGroup;
 class QDial;
@@ -40,8 +47,15 @@ protected:
     void dragEnterEvent( QDragEnterEvent *e ) override;
     void dragMoveEvent( QDragMoveEvent *e ) override;
     void dropEvent( QDropEvent *e ) override;
+    void contextMenuEvent( QContextMenuEvent *e ) override;
     // Resolve a drop position: a key (>= 0) or a zone id; false = nothing there.
     virtual bool dropTargetAt( const QPoint &pos, int *key, std::uint32_t *zone ) const = 0;
+    // Resolve a right-click: the view, the clicked key (-1: none) and
+    // velocity (-1: none), and the zones under it (what a left click there
+    // selects). False: this view has no zone menu (the default: Pad).
+    virtual bool menuTargetAt( const QPoint &, SSamplerProgram::View *, int *, int *,
+                               QVector<std::uint32_t> * ) const
+    { return false; }
 
     SSamplerEditor *editor_;
     bool            lastDropOk_ = false;
@@ -68,6 +82,8 @@ protected:
     void paintEvent( QPaintEvent *e ) override;
     void mousePressEvent( QMouseEvent *e ) override;
     bool dropTargetAt( const QPoint &pos, int *key, std::uint32_t *zone ) const override;
+    bool menuTargetAt( const QPoint &pos, SSamplerProgram::View *view, int *key, int *vel,
+                       QVector<std::uint32_t> *pointed ) const override;
 };
 
 // PAD: a 4×4 grid (pad 1 bottom left, as on an MPC) and the bank switcher
@@ -115,6 +131,8 @@ protected:
     void paintEvent( QPaintEvent *e ) override;
     void mousePressEvent( QMouseEvent *e ) override;
     bool dropTargetAt( const QPoint &pos, int *key, std::uint32_t *zone ) const override;
+    bool menuTargetAt( const QPoint &pos, SSamplerProgram::View *view, int *key, int *vel,
+                       QVector<std::uint32_t> *pointed ) const override;
 };
 
 // ZONE: the knob rows of the zone the selection names first — Amp, Drive,
@@ -151,6 +169,8 @@ public:
 
 protected:
     bool dropTargetAt( const QPoint &pos, int *key, std::uint32_t *zone ) const override;
+    bool menuTargetAt( const QPoint &pos, SSamplerProgram::View *view, int *key, int *vel,
+                       QVector<std::uint32_t> *pointed ) const override;
 
 private:
     void onDial_( int index );
