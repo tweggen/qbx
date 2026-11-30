@@ -198,10 +198,12 @@ public:
     // process(), so with the transport stopped its state chunk still holds the
     // value from before the edit while getParam() (the host's mirror) already
     // reads the new one -- measured: a gain set to 2.0 and copied before any
-    // render came out at 1.0. Since QBX-332 the CLAP backend flushes its queue
-    // inside saveState(), so for CLAP this is belt and braces; a VST3 plugin's
-    // processor still sees an edit only at its next process() (no flush yet),
-    // and that is what keeps this call load-bearing. Both slots must be Active
+    // render came out at 1.0. Since QBX-332 (CLAP) and QBX-335 (VST3, a
+    // zero-sample process()) both backends flush their queue inside
+    // saveState(), so this is belt and braces wherever the flush can run. It
+    // is kept for where it cannot: a VST3 instance not yet prepared (process()
+    // is illegal before activation, so its edits wait in the ring) and a VST3
+    // plugin that declines the bufferless call. Both slots must be Active
     // and have instances.
     // Returns how many parameters were written; notifyPluginEdited() follows
     // when any were. UI thread.

@@ -82,7 +82,12 @@ Invariants:
    probe executable needs nothing. Gated by `sampler_test` part A.
 2. process() is realtime: no allocation, no locks, no Qt. Everything a render
    needs is sized in prepare(): twPluginInsert's scratch and pointer arrays,
-   twClapPlugin's per-port buffers and its event vector.
+   twClapPlugin's per-port buffers and its event vector. The ONE exception is
+   a per-instance non-concurrency lock that a format's flush needs —
+   twClapPlugin::guiMutex_ (invariant 49) and twVst3Plugin::processMutex_
+   (invariant 22, QBX-335) — taken once per process() call, uncontended unless
+   the main thread is flushing that same instance, and never held across
+   anything but the plugin's own process().
 3. saveState()/loadState() blobs round-trip through project files — versioned
    and tolerant of unknown trailing data. The CLAP backend wraps the plugin's
    opaque chunk in an 8-byte frame ('TWCP', u16 version, u16 reserved); the
@@ -150,6 +155,8 @@ Invariants:
    without the flush is the pre-edit value, which save-project wrote to the
    file and remove-plugin's inverse restored. Invariant 49 is what makes that
    flush legal on an active plugin. Gate: qxa.plugin_param_unrendered_state.
+   The VST3 backend has the same flush, as a zero-sample process() under its
+   own processMutex_ (invariant 22, QBX-335).
 8. The registry is thread-safe and its results are handed out BY VALUE.
    plugins() and scanStats() return copies under a mutex because a scan runs on
    a worker thread and REPLACES the descriptor list wholesale; a const& into
@@ -427,6 +434,48 @@ Invariants:
    overflow raises the same resync flag. tests/twtestvst3.cpp deliberately
    IGNORES setParamNormalized, so a regression here fails a level assertion in
    plugins_test rather than going unnoticed.
+
+   Because the ring is the only route, a value set with the transport stopped
+   lives ONLY in the ring until the next process(), and IComponent::getState
+   reads the processor — so saveState() FLUSHES THE RING FIRST (QBX-335, the
+   VST3 half of invariant 7's QBX-332 note): twVst3Plugin::flushQueuedEdits()
+   calls process() with numSamples = 0, numInputs = numOutputs = 0, no buffers
+   and the queued points in inputParameterChanges — VST3's documented
+   parameter-only call. Without it save-project wrote the pre-edit value and
+   remove-plugin's inverse restored it (measured: gain 0.5 set, removed,
+   undone -> back at 1.0). The rules it keeps:
+   - NON-CONCURRENCY. VST3 forbids two process() calls at once, and the flush
+     runs on the main thread while a freeze worker may be rendering. Every
+     process() entry (both overloads and processBuses(), which all funnel into
+     processImpl_) takes twVst3Plugin::processMutex_ for its whole duration,
+     unconditionally, after the pass-through early returns; the flush takes it
+     BLOCKING (a read that skipped the flush would store the stale value, and
+     the wait is bounded by one process() call). Uncontended it costs one
+     std::mutex lock+unlock per process() call: 5.2-5.8 ns measured (QBX-335,
+     Linux dev box, g++ 15 -O2, 7 x 20M pairs), once per chunk of up to 4096
+     frames.
+   - LOCK ORDER hostMutex_ -> processMutex_, and only flushQueuedEdits() holds
+     both. hostMutex_ is taken first so the flush cannot overlap an activation
+     transition, and under it the flush runs only while active_, processing_
+     and not processFailed_ — process() is illegal otherwise, and the edits
+     then wait in the ring for the first real process() as before (every slot
+     is prepared when it is wired, so that is the window between instantiation
+     and the first prepare() only). prepare(), reset(), setRouted*() take
+     hostMutex_ alone; process() takes processMutex_ alone. Nothing the plugin
+     can call back into from process() takes either: twVst3ComponentHandler's
+     callbacks record into atomics or its own leaf editMutex_.
+   - NOTHING QUEUED, NO LOCK. The ring is checked first; only the main thread
+     produces edits and a concurrent process() can only EMPTY the ring, so an
+     empty ring seen there cannot be wrong in the direction that matters.
+   - A DECLINED FLUSH LOSES NOTHING. A plugin that returns an error from the
+     bufferless call is logged, not disabled, and resyncAll_ is raised so the
+     next real process() re-sends every parameter from the mirror.
+   Gates: qxa.plugin_param_unrendered_state_vst3 (remove+undo and save+reload
+   with no render after the edit) and plugins_test's "VST3 parameter flush":
+   the chunk carries an unrendered edit, and 2000 flushes against a thread
+   rendering the same instance never overlap a process() — TestGain counts
+   itself in and out of process(), holds its flush open 20 us, and latches into
+   failing every later block when it finds two calls at once.
 23. HOST OBJECTS HANDED TO A VST3 PLUGIN ARE EITHER BORROWED OR OWNED, AND THE
    TWO MUST NOT BE CONFLATED (M6). twVst3Borrowed (host context, parameter
    queues, memory streams) belongs to the plugin INSTANCE, lives as long as it,

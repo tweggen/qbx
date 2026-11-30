@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<SActionScript version="1" name="plugin_param_unrendered_state_vst3">
+
+  <!-- QBX-335, the VST3 twin of plugin_param_unrendered_state (QBX-332, CLAP).
+       A set-plugin-param on a VST3 plugin, with NO render after it, must be in
+       the PROCESSOR's state chunk (IComponent::getState) the moment the host
+       reads one. twVst3Plugin::setParam() updates the host mirror, queues the
+       edit for the next process() and tells the controller - but
+       ProcessData::inputParameterChanges is the only route to the processor
+       (plugins/CONTRACT.md invariant 22), and with the transport stopped
+       nothing calls process(). Before the fix the chunk therefore still held
+       the value from BEFORE the edit, and every reader of the chunk stored
+       that stale value: save-project wrote it to the file and remove-plugin
+       built its inverse from it. The fix flushes the queued edits with a
+       zero-sample process() inside twVst3Plugin::saveState(), under the
+       processMutex_ every process() takes (invariant 7's VST3 half).
+
+       The fixture is TW Test VST3 Gain (twtestvst3.cpp TestGain), which
+       IGNORES its controller and applies a parameter only from
+       inputParameterChanges, so a value that never reached the processor
+       cannot be heard. Gain (param id 0) is the normalized value itself,
+       default 1. Over the sawtooth's first second channel 0 reads gain times
+       the unprocessed 0.0667:
+
+           0.0167   gain 0.25
+           0.0333   gain 0.5
+           0.0667   gain 1.0  (the default)
+
+       The two sections are INDEPENDENT on purpose: each reads the chunk of a
+       plugin whose last edit was never rendered, and the first section's only
+       render comes AFTER its own read. The save section is last because
+       load-project replaces the project. Both energy bands are two-sided, so
+       silence from a broken chain fails them as surely as the stale value. -->
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+    <add-sample trackIndex="0" filePath="../test_sawtooth.wav" timePos="0"/>
+
+    <insert-plugin trackPath="0" slotIndex="0"
+                   format="vst3" uid="455457545453535654334741494E0000"
+                   name="TW Test VST3 Gain" vendor="Smaragd"
+                   path="twtestvst3.vst3" nIn="2" nOut="2"/>
+
+    <!-- Section 1: remove + undo. Gain 1.0 -> 0.5 with nothing rendered, then
+         the removal reads the chunk for its inverse. Stale, it would bring the
+         plugin back at 1.0 (0.0667). -->
+    <set-plugin-param trackPath="0" slotIndex="0" paramId="0" value="0.5"/>
+    <remove-plugin trackPath="0" slotIndex="0"/>
+    <undo count="1"/>
+
+    <render filename="ppusv3_undone.wav" format="wav" quality="10" durationSec="1.5"/>
+    <assert-audio-energy filename="ppusv3_undone.wav"
+                         startFrame="0" frameCount="48000"
+                         channel="0" minRms="0.0310" maxRms="0.0357"/>
+
+    <!-- Section 2: save + reload. The plugin has just rendered at 0.5, so its
+         chunk is current; 0.5 -> 0.25 with nothing rendered, then save. Stale,
+         the file would carry gain 0.5 and the reload play at 0.0333. The blob
+         is our 'TWV3' frame, then the component chunk (length 12: the
+         fixture's 'TW3V' magic and its little-endian double gain), then an
+         empty controller chunk: gain 0.25 is ...AAAANA/..., gain 0.5
+         ...AAAAOA/.... -->
+    <set-plugin-param trackPath="0" slotIndex="0" paramId="0" value="0.25"/>
+    <save-project path="../../build/plugin_param_unrendered_state_vst3.qxp"/>
+    <assert-file-contains path="../../build/plugin_param_unrendered_state_vst3.qxp"
+                          text="VFdWMwEAAAAMAAAAVjNXVAAAAAAAANA/"/>
+    <assert-file-contains path="../../build/plugin_param_unrendered_state_vst3.qxp"
+                          text="VFdWMwEAAAAMAAAAVjNXVAAAAAAAAOA/" absent="true"/>
+
+    <load-project path="../../build/plugin_param_unrendered_state_vst3.qxp"/>
+    <render filename="ppusv3_reloaded.wav" format="wav" quality="10" durationSec="1.5"/>
+    <assert-audio-energy filename="ppusv3_reloaded.wav"
+                         startFrame="0" frameCount="48000"
+                         channel="0" minRms="0.0155" maxRms="0.0179"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="1"/>
+  </assertions>
+
+</SActionScript>
