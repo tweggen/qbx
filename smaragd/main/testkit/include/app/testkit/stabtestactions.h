@@ -89,4 +89,36 @@ private:
     qint64   tolerance_ = 0;
 };
 
+// <assert-arrangement-visits root="Arr" from="0" to="384000"
+//                            contains="..." absent="..." count="2"/>
+//
+// Proposal 58 R0: the PASSES a recording over master [from, to) would cut for
+// arrangement `root` -- `splayhead::visits`, the function both recorders call,
+// never a recomputation (the seam rule). Each visit is described as
+//
+//     [a,b)@pos u=<unitRate> l=<loops> r=<regionA>..<regionB>
+//
+// joined by "; ", plus a leading "n=<count> ". `contains`/`absent` are
+// substrings of that string; `count` (checked when given) is the number of
+// visits. The string is always logged, so a case can be measured with an
+// assertion that cannot match. Reads the model only: it opens nothing.
+class SAssertArrangementVisitsAction : public SAction {
+public:
+    QString name() const override { return QStringLiteral( "assert-arrangement-visits" ); }
+    SApplyResult apply( SProject *project ) override;
+    void writeXml( QDomElement &elem ) const override;
+    bool readXml( const QDomElement &elem, int version ) override;
+    QStringList knownAttributes() const override
+    { return { QStringLiteral("root"), QStringLiteral("from"),
+               QStringLiteral("to"), QStringLiteral("contains"),
+               QStringLiteral("absent"), QStringLiteral("count") }; }
+private:
+    QString root_;
+    qint64  from_ = 0;
+    qint64  to_   = 0;
+    QString contains_;
+    QString absent_;
+    int     count_ = -1;
+};
+
 #endif  // STABTESTACTIONS_H

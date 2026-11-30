@@ -690,9 +690,22 @@ asset builds a capture. The blocking siblings — `seekTo`,
 `mapTimelineToComponentPos`, `resolveClip` — are freeze/edit-path calls and
 stay as they are.
 
-`STakeStack` overrides it to step into the **ACTIVE** take only. The base's
+`STakeStack` overrides it to step into **the take that SOUNDS there**:
+`takeIndexAt( clipRel )` when the column `resolvesThroughComp()`, the active
+take otherwise (proposal 58 R0, QBX-330). It used to step into the active take
+only, which was right until the column began to be HEARD through the comp map
+(audio since plan 53, events since QBX-189): an arrangement placed on a comped
+column then had its tab cursor follow a take nobody heard, and a recording
+into it would have cut its passes in the wrong places (answer 5 of proposal
+58: a comp edge that cuts the mapping is a pass boundary). The degenerate
+column, no map and every take full, steps exactly as before. The base's
 `childLinks()` fallback would descend into every take and report an inactive
-one's material as audible.
+one's material as audible. Gated by `arr_cursor_comp`.
+
+`SCut::windowStep()` also reports what the traversal COVERS (proposal 58 R0):
+`unitRate` (no stretch and no warp anchors) and the content span — the loop
+span when the window loops, else the window — so a pass that lands there can
+span the loop as a cycle pass spans the cycle.
 
 ## Preview READINESS is the CAPTURE, not the aspect page
 
