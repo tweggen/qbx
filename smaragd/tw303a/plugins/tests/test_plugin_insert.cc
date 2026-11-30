@@ -1220,6 +1220,79 @@ static int testVst3Backend()
     return 0;
 }
 
+
+// QBX-335: a VST3 edit with NO render after it must be in the processor's
+// state chunk (twVst3Plugin::flushQueuedEdits, a zero-sample process() inside
+// saveState()), and that flush must never run concurrently with a real
+// process(), which processMutex_ supplies. TestGain is the detector for the
+// second half: a process() that finds another already inside latches, and
+// from then on every process() with audio fails, so the instance passes audio
+// through (see the top of twtestvst3.cpp).
+static int testVst3ParamFlush()
+{
+    std::cout << "=== VST3 parameter flush (QBX-335) ===" << std::endl;
+
+    tw303aEnvironment env;
+    auto             &registry = pluginRegistry();
+    twPluginDescriptor desc;
+    desc.format = "vst3";
+    desc.uid    = "";
+    desc.path   = TW_TESTVST3_PATH;
+    desc.name   = "TW Test VST3 Gain";
+    std::unique_ptr<twPlugin> plugin = registry.instantiate( desc );
+    if( !check( plugin != nullptr, "flush: the VST3 gain instantiates" ) )
+        return 1;
+
+    const std::uint32_t n = 512;
+    std::vector<float>  inL( n, 0.5f ), inR( n, -0.25f ), outL( n ), outR( n );
+    const float *ins[2]  = { inL.data(), inR.data() };
+    float       *outs[2] = { outL.data(), outR.data() };
+    plugin->prepare( 48000, twPluginInsert::kChunkFrames );
+    plugin->process( ins, outs, n );
+
+    // The component chunk's double: 8-byte frame, u32 length, 4-byte magic.
+    auto chunkGain = []( const std::vector<std::uint8_t> &b ) {
+        double g = -1.0;
+        if( b.size() >= 8 + 4 + 12 ) std::memcpy( &g, b.data() + 8 + 4 + 4, sizeof( g ) );
+        return g;
+    };
+
+    // (a) the unrendered edit is in the chunk.
+    plugin->setParam( 0, 0.5 );
+    check( nearly( chunkGain( plugin->saveState() ), 0.5 ),
+           "flush: a setParam with no process() after it is in the component chunk" );
+    plugin->setParam( 0, 0.25 );
+    check( nearly( chunkGain( plugin->saveState() ), 0.25 ),
+           "flush: and so is the next one" );
+
+    // (b) non-concurrency: one thread renders continuously while this one
+    // edits and reads state. Any overlap latches the fixture into failing.
+    std::atomic<bool> stop{ false };
+    std::thread render( [&]() {
+        std::vector<float> l( n, 0.5f ), r( n, -0.25f ), ol( n ), orr( n );
+        const float *ri[2] = { l.data(), r.data() };
+        float       *ro[2] = { ol.data(), orr.data() };
+        while( !stop.load( std::memory_order_acquire ) )
+            plugin->process( ri, ro, n );
+    } );
+    for( int i = 0; i < 2000; ++i ) {
+        plugin->setParam( 0, ( i & 1 ) ? 0.5 : 0.25 );
+        (void)plugin->saveState();
+    }
+    stop.store( true, std::memory_order_release );
+    render.join();
+
+    plugin->setParam( 0, 0.5 );
+    plugin->process( ins, outs, n );
+    bool halved = true;
+    for( std::uint32_t i = 0; i < n; ++i )
+        halved = halved && nearly( outL[i], inL[i] * 0.5f, 1e-5 ) &&
+                 nearly( outR[i], inR[i] * 0.5f, 1e-5 );
+    check( halved, "flush: no parameter flush ever ran concurrently with a process() "
+                   "(the fixture still renders, so it never saw two at once)" );
+    return 0;
+}
+
 #endif  // TW_TESTVST3_PATH
 
 // ===========================================================================
@@ -3584,6 +3657,7 @@ int testPluginInsert()
 #endif
 #ifdef TW_TESTVST3_PATH
     testVst3Backend();
+    testVst3ParamFlush();
 #else
     std::cout << "=== VST3 backend: SKIPPED (built without TW_HAVE_VST3) ===" << std::endl;
 #endif

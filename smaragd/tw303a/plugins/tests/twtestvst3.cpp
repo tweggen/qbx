@@ -29,6 +29,16 @@
 // IEditController::setParamNormalized and stops there will see NO level change
 // here, because this plugin never consults its controller from process().
 //
+// It is also a NON-CONCURRENCY DETECTOR (QBX-335). VST3 forbids two process()
+// calls on one instance at once, and the host's parameter flush (a process()
+// with numSamples = 0, twVst3Plugin::flushQueuedEdits) runs on the main thread
+// while a freeze worker may be rendering. Every process() counts itself in and
+// out; one that finds another already inside latches overlapped_, and from then
+// on every process() with audio returns kResultFalse — which the host answers
+// by passing audio through, so a level assertion sees it. The parameter flush
+// holds itself open for kFlushHoldUs so an unserialized host overlaps a render
+// thread almost surely within a few hundred flushes.
+//
 // Shape: a SINGLE component (IComponent + IAudioProcessor + IEditController on
 // one object). The SPLIT shape — connection points, getControllerClassId,
 // setComponentState, a separate controller lifecycle — is TestSine's job,
@@ -46,6 +56,8 @@
 #include "pluginterfaces/vst/ivstparameterchanges.h"
 #include "pluginterfaces/vst/vstspeaker.h"
 
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <new>
@@ -329,12 +341,30 @@ public:
         return kResultOk;
     }
 
+    // Counts one process() in and out; see the non-concurrency note at the top.
+    struct InProcess {
+        explicit InProcess( TestGain &g ) : g_( g )
+        {
+            if( g_.inProcess_.fetch_add( 1, std::memory_order_acq_rel ) != 0 )
+                g_.overlapped_.store( true, std::memory_order_release );
+        }
+        ~InProcess() { g_.inProcess_.fetch_sub( 1, std::memory_order_acq_rel ); }
+        TestGain &g_;
+    };
+
     tresult PLUGIN_API process( Vst::ProcessData &data ) override
     {
+        InProcess counted( *this );
         if( data.numSamples <= 0 ) {
+            // The parameter flush. Held open on purpose (kFlushHoldUs).
+            const auto until = std::chrono::steady_clock::now() +
+                               std::chrono::microseconds( kFlushHoldUs );
+            while( std::chrono::steady_clock::now() < until ) {}
             applyParamsUpTo( data, data.numSamples );
             return kResultOk;
         }
+        if( overlapped_.load( std::memory_order_acquire ) )
+            return kResultFalse;   // latched: the host ran two process() at once
         if( !data.inputs || !data.outputs || data.numInputs < 1 || data.numOutputs < 1 )
             return kResultOk;
         if( data.symbolicSampleSize != Vst::kSample32 ) return kResultFalse;
@@ -633,6 +663,10 @@ private:
     bool   processing_     = false;
     double gain_           = 1.0;   // what process() uses
     double controllerGain_ = 1.0;   // what setParamNormalized wrote; unused on purpose
+    // The non-concurrency detector (QBX-335; see the top of the file).
+    static constexpr int kFlushHoldUs = 20;
+    std::atomic<int>  inProcess_{ 0 };
+    std::atomic<bool> overlapped_{ false };
 };
 
 // --- TestSine: the SPLIT component/controller instrument (proposal 37 P2) -----

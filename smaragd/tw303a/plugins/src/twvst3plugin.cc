@@ -21,6 +21,13 @@
 // mirror — parameters are last-value-wins, so a full resync always substitutes
 // for a backlog.
 //
+// With the transport stopped nothing calls process(), so the ring is also the
+// only place a just-set value lives: the PROCESSOR still holds the old one, and
+// IComponent::getState hands back a chunk that disagrees with getParam().
+// saveState() therefore flushes the ring first, with a zero-sample process()
+// (parameter changes only), under processMutex_, which every process() holds
+// for its whole duration (QBX-335, flushQueuedEdits()).
+//
 // PARAMETER DOMAIN. VST3 parameters are NORMALIZED to [0,1] at the interface, and
 // that is exactly what this backend exposes: twPluginParamInfo carries
 // min = 0, max = 1, default = defaultNormalizedValue. Converting to plain units
@@ -214,6 +221,10 @@ private:
     };
 
     void pushEdit( std::uint32_t id, double v );
+    // QBX-335: hand every host->plugin edit still queued in the ring to the
+    // PROCESSOR now, through a zero-sample process(), so a state read made
+    // right after a setParam() sees it. Main thread; see its definition.
+    void flushQueuedEdits();
     // Returns the value the mirror held BEFORE the write. Main thread; proposal 33.
     double applyGuiEdit( std::uint32_t id, double v );
 
@@ -301,6 +312,20 @@ private:
     // hostMutex_ serializes the activation TRANSITIONS. process() never takes
     // it — it only reads the flags, which is why they are atomic.
     mutable std::mutex         hostMutex_;
+    // processMutex_ makes process() NON-CONCURRENT with flushQueuedEdits()'s
+    // zero-sample process() (QBX-335), the VST3 twin of twClapPlugin's
+    // guiMutex_ (plugins/CONTRACT.md invariants 7 and 49). VST3 forbids two
+    // process() calls at once, and both touch the same paramChanges_ / event
+    // lists / bus buffers. Every process() takes it for its whole duration,
+    // UNCONDITIONALLY: whether a flush is pending cannot be tested without
+    // racing a process() already in flight. Uncontended it is one lock/unlock
+    // per chunk (measured in QBX-335; see the CONTRACT). Lock order: hostMutex_
+    // -> processMutex_, and only flushQueuedEdits() takes both; process() takes
+    // processMutex_ alone, prepare()/reset()/setRouted*() hostMutex_ alone.
+    // Nothing a plugin can call back into from process() takes either lock
+    // (twVst3ComponentHandler's callbacks record into atomics or its own leaf
+    // editMutex_), so a plugin cannot re-enter it.
+    std::mutex                 processMutex_;
     std::atomic<bool>          active_{ false };
     std::atomic<bool>          processing_{ false };
     std::atomic<bool>          processFailed_{ false };
@@ -1390,6 +1415,10 @@ void twVst3Plugin::processImpl_( const float *const *in,
         return;
     }
 
+    // NON-CONCURRENCY WITH flushQueuedEdits() (QBX-335) — see processMutex_.
+    // Held to the end: drainOutputEvents() reads outEventList_ too.
+    std::lock_guard<std::mutex> processLock( processMutex_ );
+
     drainEditsIntoChanges();
     buildInputEvents( hostEvents, nframes );
     outEventList_.clear();
@@ -1513,6 +1542,77 @@ void twVst3Plugin::processImpl_( const float *const *in,
 
 // --- state --------------------------------------------------------------------
 
+// QBX-335, the VST3 half of QBX-332. setParam() updates the mirror, queues the
+// edit for the next process() and tells the controller — and the controller is
+// not the processor (invariant 22). With the transport stopped nothing calls
+// process(), so the processor still holds the PRE-edit value and
+// IComponent::getState hands back a chunk that disagrees with getParam():
+// save-project wrote that stale value to the file and remove-plugin built its
+// inverse from it (measured: gain 0.5 set, removed, undone -> back at 1.0).
+//
+// The remedy is VST3's own parameter flush: process() with numSamples = 0, no
+// audio buses, and the queued changes in inputParameterChanges. It must not run
+// concurrently with a real process(), which is what processMutex_ supplies, and
+// it is legal only while the processor is ACTIVE and PROCESSING — hostMutex_ is
+// taken first so that cannot change underneath it (order hostMutex_ ->
+// processMutex_). An instance that was never prepared cannot be flushed, and
+// its edits wait in the ring for the first process() as before; every slot in
+// a project is prepared when it is wired, so that is the window between
+// instantiation and the first prepare() only. The lock is taken BLOCKING: a
+// state read that went ahead without the flush would store the stale value,
+// which is the defect, and the wait is bounded by one process() call.
+void twVst3Plugin::flushQueuedEdits()
+{
+    if( !processor_ )
+        return;
+    // Nothing queued -- the common case -- costs no lock. Only this thread
+    // produces edits, and a concurrent process() can only EMPTY the ring, so a
+    // "nothing queued" seen here cannot be wrong in the direction that matters.
+    if( ringRead_.load( std::memory_order_acquire ) == ringWrite_.load( std::memory_order_acquire ) &&
+        !resyncAll_.load( std::memory_order_acquire ) )
+        return;
+
+    std::lock_guard<std::mutex> host( hostMutex_ );
+    if( !active_.load( std::memory_order_acquire ) ||
+        !processing_.load( std::memory_order_acquire ) ||
+        processFailed_.load( std::memory_order_acquire ) )
+        return;   // not processing: process() is illegal, the ring keeps them
+
+    std::lock_guard<std::mutex> proc( processMutex_ );
+    drainEditsIntoChanges();
+    if( paramChanges_.getParameterCount() == 0 )
+        return;
+    inEventList_.clear();
+    outEventList_.clear();
+
+    // The documented flush shape: no buffers at all, numSamples 0.
+    Vst::ProcessData data{};
+    data.processMode            = Vst::kRealtime;
+    data.symbolicSampleSize     = Vst::kSample32;
+    data.numSamples             = 0;
+    data.numInputs              = 0;
+    data.numOutputs             = 0;
+    data.inputs                 = nullptr;
+    data.outputs                = nullptr;
+    data.inputParameterChanges  = &paramChanges_;
+    data.outputParameterChanges = nullptr;
+    data.inputEvents            = &inEventList_;
+    data.outputEvents           = eventBusesOut_ > 0 ? &outEventList_ : nullptr;
+    data.processContext         = nullptr;
+
+    if( processor_->process( data ) != kResultOk ) {
+        // Not a reason to disable the instance — a plugin may simply decline a
+        // bufferless call. The drained edits must not be lost, though: the
+        // next real process() re-sends every parameter from the mirror.
+        TW_LOGW( "plugins", "[vst3] '%s' declined a parameter flush (process with "
+                 "0 samples); its state chunk may lag the last edit until it renders",
+                 uid_.c_str() );
+        resyncAll_.store( true, std::memory_order_release );
+    }
+    // Anything the plugin emitted has no consumer here: no block, no sink.
+    outEventList_.clear();
+}
+
 std::vector<std::uint8_t> twVst3Plugin::saveState() const
 {
     std::vector<std::uint8_t> blob( kStateHeaderSize, 0 );
@@ -1521,6 +1621,11 @@ std::vector<std::uint8_t> twVst3Plugin::saveState() const
     putU16le( blob.data() + 6, 0 );   // reserved
 
     std::vector<std::uint8_t> comp, ctrl;
+
+    // Edits still queued for the next process() first, or the component chunk
+    // is the value from before them (QBX-335, flushQueuedEdits()). Logically
+    // const: afterwards the processor says what getParam() already reported.
+    const_cast<twVst3Plugin *>( this )->flushQueuedEdits();
 
     if( component_ ) {
         twVst3MemStream s;
