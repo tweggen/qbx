@@ -47,6 +47,10 @@
  *                 column has a length of its own, and the whole point of the
  *                 field is that it is NOT max_i( tEnd_i ) — a column longer
  *                 than its takes reach is exactly the state that needs it.
+ *   `eventBuilds` how many times an EVENT column has synthesised its
+ *                 sequence from its takes (QBX-189). Pins that a collect
+ *                 with nothing changed does not rebuild, and that each
+ *                 trigger rebuilds exactly once at the next collect.
  *   `placements`  expected refcount of the COLUMN object. A column belongs to
  *                 exactly ONE placement (proposal 42); two placements share one
  *                 `activeTake_`, so comping either comps both — which is
@@ -83,6 +87,9 @@ private:
     QString extents_;
     bool hasExtents_ = false;
     qint64 duration_ = -1;
+    // How many times the column has synthesised its EVENT sequence
+    // (QBX-189, `STakeStack::eventCompBuilds`); -1 = not asserted.
+    int eventBuilds_ = -1;
 };
 
 #endif // _SASSERTTAKECOLUMNACTION_H_

@@ -391,11 +391,13 @@ picture — an envelope that stops at the extent inside a waveform that does not
 
 Still unwindowed by the extent, deliberately: `resolveEventClip` (plan 53 P3,
 MIDI parity — an event column needs the RECORD cut, not just its position
-moved).
+moved). **Correction (QBX-189): windowed since**, by the synthesised sequence
+described under "`resolveEventClip` on a column" below.
 
 Notes:
-- A stack of EVENT takes forwards `resolveEventClip()` to its active take,
-  exactly as the audio delegation forwards the component and the position map.
+- A DEGENERATE stack of EVENT takes forwards `resolveEventClip()` to its
+  active take, exactly as the audio delegation forwards the component and the
+  position map; a comped or partial one synthesises (QBX-189, below).
   Without it a MIDI column would be routed into the track's event clip set
   (its `contentKind()` says Event) and answer with an empty record — a
   silently mute column.
@@ -1143,6 +1145,10 @@ re-derives the links, and the base answers false.
 
 ## `resolveEventClip` on a column is EXTENT-SHIFTED, and resolves the ACTIVE take only
 
+**Superseded for a comped or partial column by QBX-189 — see the next
+section.** What follows still describes the DEGENERATE column (no map, every
+take full), where the shift is zero.
+
 The track inserts a column as ONE clip and hands positions in the COLUMN's
 frames; a take answers in its own, where zero is its extent start. Unshifted, a
 recording over bars 8–16 of a 32-bar part SOUNDED AT BAR 0 — measured, the feed
@@ -1156,6 +1162,45 @@ That needs the event equivalent of `twCompColumn` and this seam cannot express
 it — `twEventClipResolved` is one sequence per clip, and two takes are two
 sequences. **QBX-189**, with the fix sketched (the column synthesises one
 sequence from its takes through an internal `twEventClipSet`).
+
+## A comped or partial EVENT column SYNTHESISES one sequence (QBX-189)
+
+Under the audio side's own resolution rule (`resolvesThroughComp()`: a map OR
+a partial take), `STakeStack::resolveEventClip` returns ONE `twEventSeq` built
+from every take, in COLUMN frames, with an identity map — the event twin of
+`twCompColumn`. The degenerate column keeps the active-take path above.
+
+- **Runs.** The column is walked as `twCompColumn::runAt_nolock` walks it,
+  through the same `twCompColumn::takeAtOf`: the map's take where it names
+  one, else `activeTake_`, and SILENCE wherever that take has no material. A
+  run ends at every map boundary and at the chosen take's extent edges;
+  adjacent runs of the SAME take are ONE run (a boundary that does not change
+  the take does not cut a note).
+- **One clip per run** in a private `twEventClipSet`, resolved through that
+  take's own `resolveEventClip` shifted into the take's frames — so its window,
+  slip, loop, transpose and velocity apply unchanged — and the whole column is
+  collected once.
+- **A note held where its take stops answering** (a map boundary or its
+  extent end) gets a SYNTHESISED note-off AT THAT BOUNDARY: the run's clip edge.
+  Not at the column's end and not at its own end.
+- **A note that began before its run** (its take's note held across a boundary
+  INTO the run) is not attacked there — a clip passing its own left edge does
+  not attack either — and, the take's table storing notes WITH their length, no
+  release of it is generated. The collect's chase at 0 is dropped likewise.
+- **`xfade` has no event meaning**: a comp crossfade on an event column is a
+  HARD SWITCH at the boundary. Overlapping the two takes over the fade would
+  attack both performances, which is a doubling, not a fade.
+- **Cached**, because the track resolves the column once per collect, i.e. once
+  per page. A generation counter is bumped by every mutation of what the column
+  sounds — `setCompMap`, `setActiveTake`, `insertTake`, `removeTake`,
+  `setTakeExtent`, `setColumnDuration`, `applyColumnLength_`,
+  `onTakeCutChanged`, a tempo re-derivation of `duration_`, the loader — and by
+  each take's `eventsChanged`, now connected for that alone. It is NOT
+  forwarded as the column's own: the dirty-range walk up from the take already
+  invalidates the rendered pages (a forward was added, sabotaged away, and
+  `midi_comp_audible_render` still heard the edit). The next collect rebuilds
+  once. `assert-take-column eventBuilds=` is
+  the seam; `midi_comp_audible.qxa` pins each trigger.
 
 ## A clip FADE is audio-only, and it is a third factor in the mix's product
 

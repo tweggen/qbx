@@ -1,0 +1,261 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-189. AN EVENT TAKE COLUMN SOUNDS ITS COMP MAP: every take is heard over
+  the span the map gives it, in ONE collect, and not only the active take.
+
+  WHAT MAIN DID. `STakeStack::resolveEventClip` resolved through the ACTIVE
+  take alone (plan 53 P3 extent-shifted it, QBX-181), so wherever the active
+  take had no material the column played SILENCE instead of the take the map
+  names there. Measured on main with this fixture: the feed over the column
+  held take 1's notes (72, 74, 76) and NOTHING of take 0, although the map
+  says take 0 answers over [0, 768000) and [1536000, 3072000). Record over the
+  middle of a MIDI part under the default mode and the rest of the part went
+  quiet.
+
+  THE FIX. A comped or partial event column SYNTHESISES one sequence from its
+  takes: one clip per run of the map in an internal twEventClipSet, each run
+  clipped to its take's extent and resolved through that take's own
+  resolveEventClip (window, slip, loop, transpose, velocity), collected over
+  the column and handed back with an identity map. A degenerate column (no
+  map, every take full) keeps the old path byte for byte, as the audio side
+  keeps the active take's component there.
+
+  THE NUMBERS ARE CLOSED FORMS. PPQ 960, 4/4, 120 BPM, 48 kHz: one tick is 25
+  frames, one bar 3840 ticks = 96000 frames.
+
+    take 0 "Part"  bars 0-32   [0, 3072000)
+        60  tick     0 -> 0        heard: take 0's own span
+        67  tick 15000 -> 375000   lasts to 399000; across a SAME-take boundary
+        65  tick 30000 -> 750000   lasts to 786000; held across the comp
+                                   boundary into take 1's span
+        62  tick 30720 -> 768000   NOT heard: take 1 answers there
+        71  tick 61000 -> 1525000  NOT heard, its note-off neither: it starts
+                                   in take 1's span and ends at 1549000, in
+                                   take 0's own again
+        64  tick 76800 -> 1920000  heard: take 0 answers again after the pass
+    take 1 "R"     bars 8-16   [768000, 1536000)
+        72  tick     0 -> 768000
+        74  tick   960 -> 792000
+        76  tick 30000 -> 1518000  lasts to 1554000; held across the take's
+                                   EXTENT END
+
+  map 0:0; 768000:1; 1536000:0, active take 1.
+
+  THE TWO POINTS THE TICKET NAMED, settled and gated here:
+    * a note still held where its take stops answering gets a SYNTHESISED
+      note-off AT THAT BOUNDARY (65 at 768000, 76 at 1536000), not at the
+      column's end and not at its own real end;
+    * a comp `xfade` has no event meaning: on an event column a crossfade is a
+      HARD SWITCH at the boundary (section D).
+
+  THE REBUILD IS MEASURED, not assumed: `assert-take-column eventBuilds=` is
+  how many times this column has synthesised its sequence. A collect with
+  nothing changed must not rebuild (the track resolves the column once per
+  collect, i.e. once per page); a comp map change, a take switch, a take's
+  window or events changing, and a tempo change each rebuild exactly once at
+  the next collect.
+-->
+<SActionScript version="1" name="midi_comp_audible">
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+
+    <insert-midi-clip trackPath="0" timePos="0" duration="122880" name="Part"/>
+    <add-note clip="0,0" tick="0"     dur="480"  key="60" velocity="100" channel="0"/>
+    <add-note clip="0,0" tick="15000" dur="960"  key="67" velocity="100" channel="0"/>
+    <add-note clip="0,0" tick="30000" dur="1440" key="65" velocity="100" channel="0"/>
+    <add-note clip="0,0" tick="30720" dur="480"  key="62" velocity="100" channel="0"/>
+    <add-note clip="0,0" tick="61000" dur="960"  key="71" velocity="100" channel="0"/>
+    <add-note clip="0,0" tick="76800" dur="480"  key="64" velocity="100" channel="0"/>
+
+    <place-midi-recording trackPath="0" timePos="768000" durationTicks="30720"
+                          mode="takes" name="R">
+      <n tick="0"     dur="480"  key="72" velocity="100" channel="0"/>
+      <n tick="960"   dur="480"  key="74" velocity="100" channel="0"/>
+      <n tick="30000" dur="1440" key="76" velocity="100" channel="0"/>
+    </place-midi-recording>
+    <assert-take-column clip="0,0" shape="direct" takes="2" activeTake="1"
+                        extents="0-3072000;768000-1536000"
+                        comp="0:0;768000:1;1536000:0" duration="3072000"/>
+
+    <!-- ===== A. THE ACCEPTANCE: both takes, in ONE collect ============== -->
+    <assert-midi-events scope="feed" trackPath="0" kind="noteon" count="7"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteon" at="0"       key="60" count="1"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteon" at="375000"  key="67" count="1"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteon" at="750000"  key="65" count="1"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteon" at="768000"  key="72" count="1"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteon" at="792000"  key="74" count="1"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteon" at="1518000" key="76" count="1"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteon" at="1920000" key="64" count="1"/>
+    <!-- take 0's note INSIDE the pass window is not heard: the map gives that
+         span to take 1. -->
+    <assert-midi-events scope="feed" trackPath="0" key="62" count="0"/>
+    <!-- A note that began where its take was not answering is not attacked
+         where it starts answering - a clip passing its own left edge does not
+         attack either - and no release of it is sent. -->
+    <assert-midi-events scope="feed" trackPath="0" key="71" count="0"/>
+    <!-- THE HELD NOTES. 65 is cut at the comp boundary, 76 at its take's
+         extent end - each by a synthesised off, and by nothing else. -->
+    <assert-midi-events scope="feed" trackPath="0" kind="noteoff-synth" at="768000"  key="65" count="1"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteoff"                    key="65" count="1"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteoff-synth" at="1536000" key="76" count="1"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteoff"                    key="76" count="1"/>
+    <!-- 67 crosses NO take change (section E splits its span in two): its own
+         real note-off. -->
+    <assert-midi-events scope="feed" trackPath="0" kind="noteoff-real" at="399000" key="67" count="1"/>
+    <!-- One build for the first collect above, and NONE for the fourteen
+         collects after it. -->
+    <assert-take-column clip="0,0" eventBuilds="1"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteon" count="7"/>
+    <assert-take-column clip="0,0" eventBuilds="1"/>
+
+    <!-- ===== B. select-take changes the pass window, nothing else ======== -->
+    <!-- Take 0 is full-extent, so this is the clear: take 0 everywhere. The
+         bars OUTSIDE the pass window keep sounding; inside it take 0's 62
+         replaces take 1's notes, and 65 now runs to its own end. -->
+    <select-take clip="0,0" take="0"/>
+    <assert-take-column clip="0,0" activeTake="0" comp=""/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteon" count="6"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteon" at="0"       key="60" count="1"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteon" at="768000"  key="62" count="1"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteon" at="1920000" key="64" count="1"/>
+    <assert-midi-events scope="feed" trackPath="0" key="72" count="0"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteoff-real" at="786000" key="65" count="1"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteoff-synth" count="0"/>
+    <assert-take-column clip="0,0" eventBuilds="2"/>
+
+    <!-- ...and back: take 1 inside its window, take 0 around it, exactly A. -->
+    <select-take clip="0,0" take="1"/>
+    <assert-take-column clip="0,0" activeTake="1" comp="0:0;768000:1;1536000:0"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteon" count="7"/>
+    <assert-midi-events scope="feed" trackPath="0" key="62" count="0"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteon" at="1920000" key="64" count="1"/>
+    <assert-take-column clip="0,0" eventBuilds="3"/>
+
+    <!-- ===== C. THE EXTENT, with no map at all ========================== -->
+    <!-- `whole` isolates take 1: the map is cleared, so take 1 answers the
+         WHOLE column. What sounds is take 1 where it has material and SILENCE
+         everywhere else - the audio side's rule (twCompColumn): a take is
+         never asked for material outside its extent. 76 is cut at 1536000 by
+         the EXTENT now, since no map boundary is there. -->
+    <select-take clip="0,0" take="1" whole="1"/>
+    <assert-take-column clip="0,0" activeTake="1" comp=""/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteon" count="3"/>
+    <assert-midi-events scope="feed" trackPath="0" key="60" count="0"/>
+    <assert-midi-events scope="feed" trackPath="0" key="64" count="0"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteoff-synth" at="1536000" key="76" count="1"/>
+    <assert-take-column clip="0,0" eventBuilds="4"/>
+
+    <!-- A TAKE SWITCH ALONE, the map staying empty: `whole` on take 0 changes
+         only `activeTake_` (setCompMap sees an equal map and does nothing), so
+         this is the setActiveTake trigger in isolation. -->
+    <select-take clip="0,0" take="0" whole="1"/>
+    <assert-take-column clip="0,0" activeTake="0" comp=""/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteon" count="6"/>
+    <assert-midi-events scope="feed" trackPath="0" key="72" count="0"/>
+    <assert-take-column clip="0,0" eventBuilds="5"/>
+
+    <!-- ===== D. A COMP CROSSFADE IS A HARD SWITCH ======================== -->
+    <!-- 96000 frames centred on 768000 would be [720000, 816000) on the audio
+         side. Events do not crossfade: take 0's 62 at 768000 is NOT heard and
+         65 is still cut exactly AT the boundary - not at its end, and not at
+         the far edge of the fade. -->
+    <set-comp-map clip="0,0">
+      <seg at="0" take="0"/>
+      <seg at="768000" take="1" xfade="96000"/>
+      <seg at="1536000" take="0"/>
+    </set-comp-map>
+    <assert-take-column clip="0,0" comp="0:0;768000:1:96000;1536000:0"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteon" count="7"/>
+    <assert-midi-events scope="feed" trackPath="0" key="62" count="0"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteoff-synth" at="768000" key="65" count="1"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteoff" key="65" count="1"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteon" at="768000" key="72" count="1"/>
+    <assert-midi-events scope="feed" trackPath="0" key="71" count="0"/>
+    <assert-take-column clip="0,0" eventBuilds="6"/>
+
+    <!-- ===== E. TWO SEGMENTS, ONE TAKE: one run, not two ================= -->
+    <!-- A boundary that does not change the take is not a place to cut a
+         note: 67 crosses 384000 and still ends at its own 399000. -->
+    <set-comp-map clip="0,0">
+      <seg at="0" take="0"/>
+      <seg at="384000" take="0"/>
+      <seg at="768000" take="1"/>
+      <seg at="1536000" take="0"/>
+    </set-comp-map>
+    <assert-take-column clip="0,0" comp="0:0;384000:0;768000:1;1536000:0"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteoff-real" at="399000" key="67" count="1"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteoff" key="67" count="1"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteon" count="7"/>
+    <assert-take-column clip="0,0" eventBuilds="7"/>
+
+    <!-- ===== F. A TAKE'S OWN EVENTS CHANGE ============================== -->
+    <!-- A note added to take 0 after the pass is heard at once. Nothing about
+         the column's shape moved, so this is the take's eventsChanged and
+         nothing else. -->
+    <add-note clip="0,0" take="0" tick="92160" dur="480" key="69" velocity="100" channel="0"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteon" at="2304000" key="69" count="1"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteon" count="8"/>
+    <assert-take-column clip="0,0" eventBuilds="8"/>
+    <undo/>
+    <assert-midi-events scope="feed" trackPath="0" key="69" count="0"/>
+    <assert-take-column clip="0,0" eventBuilds="9"/>
+    <redo/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteon" at="2304000" key="69" count="1"/>
+    <assert-take-column clip="0,0" eventBuilds="10"/>
+
+    <!-- ===== G. THE TEMPO ================================================ -->
+    <!-- Halve it: every musical position doubles in frames, and the column's
+         synthesised sequence has to follow its takes. -->
+    <set-tempo bpm="60"/>
+    <assert-take-column clip="0,0" extents="0-6144000;1536000-3072000"
+                        comp="0:0;768000:0;1536000:1;3072000:0"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteon" count="8"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteon" at="1536000" key="72" count="1"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteon" at="3840000" key="64" count="1"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteoff-synth" at="1536000" key="65" count="1"/>
+    <assert-midi-events scope="feed" trackPath="0" key="62" count="0"/>
+    <!-- One tempo edit, one rebuild - however many of the column's triggers
+         it fires on its way (each take's window and events, the map's
+         re-derivation): they only invalidate, the collect builds. -->
+    <assert-take-column clip="0,0" eventBuilds="11"/>
+    <set-tempo bpm="120"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteon" at="768000" key="72" count="1"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteon" at="1920000" key="64" count="1"/>
+    <assert-take-column clip="0,0" eventBuilds="12"/>
+
+    <!-- ===== H. ONE UNDO OF THE PASS: a plain clip again ================= -->
+    <undo/>
+    <undo/>
+    <undo/>
+    <undo/>
+    <undo/>
+    <undo/>
+    <undo/>
+    <undo/>
+    <undo/>
+    <undo/>
+    <assert-take-column clip="0,0" shape="none"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteon" count="6"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteon" at="768000" key="62" count="1"/>
+    <redo/>
+    <redo/>
+    <redo/>
+    <redo/>
+    <redo/>
+    <redo/>
+    <redo/>
+    <redo/>
+    <redo/>
+    <redo/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="1"/>
+  </assertions>
+
+  <verify-undo/>
+
+</SActionScript>

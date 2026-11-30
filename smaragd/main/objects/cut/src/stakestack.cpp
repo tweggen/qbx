@@ -9,12 +9,15 @@
 #include "app/persistence/sprojectloader.h"
 #include "tw/graph/twcomponent.h"
 #include "tw/core/twfraction.h"
+#include "tw/events/tweventclipset.h"
+#include "tw/events/tweventseq.h"
 #include "tw/events/twtempomap.h"
 
 #include <QDomElement>
 #include <QPainter>
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 
 // ---------------------------------------------------------------------------
@@ -116,7 +119,13 @@ SLink *STakeStack::insertTake( SClipWindow &window, int atIndex,
         duration_ = (length_t) ( tStart + (offset_t) len );
     QObject::connect( &obj, SIGNAL( durationChanged( length_t ) ),
                       this, SLOT( onTakeCutChanged( length_t ) ) );
+    // Its EVENTS too (QBX-189): a note edit on a take changes nothing a
+    // durationChanged announces, and the synthesised sequence holds the
+    // take's events.
+    QObject::connect( &obj, SIGNAL( eventsChanged( offset_t ) ),
+                      this, SLOT( onTakeEventsChanged( offset_t ) ) );
     refreshPartial_();
+    invalidateEventComp_();
     return lk;
 }
 
@@ -154,6 +163,7 @@ void STakeStack::setTakeExtent( int index, offset_t tStart, length_t len )
     if( tStart + (offset_t) len > (offset_t) duration_ )
         duration_ = (length_t) ( tStart + (offset_t) len );
     refreshPartial_();
+    invalidateEventComp_();
 }
 
 offset_t STakeStack::nextCompEdgeAfter( offset_t columnPos ) const
@@ -245,6 +255,7 @@ void STakeStack::setColumnDuration( length_t duration )
     if( duration < 0 ) duration = 0;
     duration_ = duration;
     refreshPartial_();
+    invalidateEventComp_();
 }
 
 void STakeStack::refreshPartial_()
@@ -263,6 +274,8 @@ void STakeStack::removeTake( int index )
     if( SObject *take = takeObjectAt( index ) ) {
         QObject::disconnect( take, SIGNAL( durationChanged( length_t ) ),
                              this, SLOT( onTakeCutChanged( length_t ) ) );
+        QObject::disconnect( take, SIGNAL( eventsChanged( offset_t ) ),
+                             this, SLOT( onTakeEventsChanged( offset_t ) ) );
     }
     delete lk;                                 // refcount release → deleteLater
     if( activeTake_ == index ) {
@@ -306,6 +319,7 @@ void STakeStack::removeTake( int index )
     // span whose only take just went away is a span that plays SILENCE — not
     // a reason to move the clip's right edge under the user.
     refreshPartial_();
+    invalidateEventComp_();
     // Track resync (updateClip resets the clip state chain; the render path
     // to the root is re-frozen, siblings keep their caches). Blocking read:
     // never the stale try-lock duration (proposal 19 Phase 2b).
@@ -317,6 +331,7 @@ void STakeStack::setActiveTake( int index )
     if( index < -1 || index >= childCount() ) return;
     if( index == activeTake_ ) return;
     activeTake_ = index;                       // the mutation …
+    invalidateEventComp_();
     emit activeTakeChanged( index );
     // … then the notification (proposal 15 ordering): the track's slot runs
     // updateClip (content-epoch bump + state-chain reset — our component
@@ -332,6 +347,7 @@ void STakeStack::setCompMap( const twCompMap &map )
     if( next == compMap_ ) return;
     compMap_ = next;                           // the mutation ...
     syncCompTicks_();
+    invalidateEventComp_();
     // ... then the notification, in the SAME order and by the SAME route
     // `setActiveTake` uses (proposal 15 ordering): the track's slot runs
     // updateClip -- a content-epoch bump and a state-chain reset, because our
@@ -382,6 +398,7 @@ bool STakeStack::rederiveMusicalPositions()
         if( derived > 0 && derived != duration_ ) {
             duration_ = derived;
             refreshPartial_();
+            invalidateEventComp_();
             moved = true;
         }
     }
@@ -474,6 +491,7 @@ void STakeStack::applyColumnLength_( length_t duration, bool wholeWindow,
     }
     forwardSuppressed_ = false;
     refreshPartial_();
+    invalidateEventComp_();
     // Emit the value we just set on the COLUMN — NOT getDuration(), which used
     // to read the active take via SCut::getSnapshot()'s try-lock and could
     // return the stale pre-edit duration when a background revalidation worker
@@ -555,6 +573,7 @@ void STakeStack::onTakeCutChanged( length_t )
     // A take's own duration IS its extent length, so this is also where a
     // column learns it has become (or stopped being) partial.
     refreshPartial_();
+    invalidateEventComp_();
     // Blocking read: never the stale try-lock duration (proposal 19 Phase 2b).
     emit durationChanged( getDurationBlocking() );
 }
@@ -721,18 +740,39 @@ bool STakeStack::windowStep( offset_t clipRel, SWindowStep &out ) const
 
 twEventClipResolved STakeStack::resolveEventClip( offset_t clipPos )
 {
-    // SHIFTED BY THE ACTIVE TAKE'S EXTENT (plan 53 §4.1's P3 row, QBX-181).
-    //
-    // The track inserts a column as ONE clip spanning the column, and hands
-    // this `clipPos` in the COLUMN's frames. The take answers in its OWN
-    // frames, where zero is where ITS window starts -- which under invariant
-    // 1' is the extent start, not the column's origin. Unshifted, a recording
-    // over bars 8-16 of a 32-bar part sounded at bar 0: measured before this,
-    // the feed over the union column gave the pass's notes at frames 0 and
-    // 24000 where they were played at 768000 and 792000.
-    //
-    // The whole fix is composing the two maps, which is the event twin of
-    // `mapTimelineToComponentPos` on the audio side.
+    // THE RESOLUTION RULE, the audio side's own (plan 53 §4.1): a map OR a
+    // partial take goes through the comp; no map and every take full is the
+    // DEGENERATE case and keeps the original path, byte for byte -- the same
+    // split `getRootComponent` makes between `ensureCompColumn` and the active
+    // take's component.
+    if( resolvesThroughComp() ) {
+        // QBX-189. ONE sequence, synthesised from every take along the map,
+        // already in COLUMN frames -- so the map is the identity (null).
+        //
+        // What this replaces resolved through the ACTIVE take alone, extent-
+        // shifted (QBX-181): wherever that take had no material the column
+        // played SILENCE instead of the take the map names. Measured on main
+        // with `midi_comp_audible.qxa`'s fixture: the feed held the pass's
+        // notes and none of the part's, although the map gives the part
+        // everything outside the pass.
+        //
+        // Cached: a collect resolves the column once per PAGE, and the build
+        // collects the whole column.
+        const unsigned long long gen = eventCompGen_.load();
+        std::lock_guard<std::mutex> lock( eventCompMutex_ );
+        if( !eventCompSeq_ || eventCompSeqGen_ != gen ) {
+            eventCompSeq_ = buildEventComp_();
+            eventCompSeqGen_ = gen;
+        }
+        twEventClipResolved out;
+        out.seq = eventCompSeq_;
+        return out;
+    }
+
+    // THE DEGENERATE COLUMN: every take full-extent, so the active take's
+    // extent starts at 0 and the shift below composes nothing. Kept as it was
+    // (QBX-181) rather than special-cased away, so a column that is partial
+    // for an instant mid-edit cannot take a third path.
     const int active = activeTake_;
     SObject *take = takeObjectAt( active );
     if( !take ) return twEventClipResolved{};
@@ -756,20 +796,121 @@ twEventClipResolved STakeStack::resolveEventClip( offset_t clipPos )
         return inner( takePos );
     };
     return out;
+}
 
-    // WHAT THIS STILL DOES NOT DO, and why it is not done here. The COMP MAP
-    // is not consulted: wherever the active take has no material the column
-    // plays SILENCE rather than the take the map names, so a mode A recording
-    // over the middle of a part leaves the part's own bars silent. That needs
-    // what the audio side has and the event side does not -- a `twCompColumn`
-    // equivalent -- and this seam cannot express it: `resolveEventClip`
-    // returns ONE sequence per clip, and two takes are two sequences. The fix
-    // is for the column to SYNTHESISE one sequence from its takes (each
-    // take's events shifted into column frames and masked by the map and the
-    // extents, which an internal `twEventClipSet` can collect), and that is
-    // its own change with its own gates. Filed as QBX-189 rather than
-    // half-built; plan 53 §4.1 already said "the event path has no
-    // twCompColumn to do that in".
+std::shared_ptr<const twEventSeq> STakeStack::buildEventComp_()
+{
+    eventCompBuilds_.fetch_add( 1 );
+    const int n = nTakes();
+    const offset_t colEnd = (offset_t) duration_;
+
+    // 1. THE RUNS: which take sounds over which span of the column. The rule
+    //    is `twCompColumn`'s, through its own public `takeAtOf`: the map's
+    //    take where it says one, else the active take, and SILENCE wherever
+    //    that take has no material (outside its extent). A run ends at every
+    //    map boundary and at the chosen take's extent edges, which is
+    //    `runAt_nolock`'s walk with no crossfade in it.
+    //
+    //    `xfade` IS IGNORED, deliberately: notes do not crossfade, so a comp
+    //    crossfade on an event column is a HARD SWITCH at the boundary (the
+    //    ticket's second point; `rederiveMusicalPositions` already treats the
+    //    number as meaningless here). Two takes overlapping over a fade would
+    //    attack both takes' notes in it -- a doubled performance, not a fade.
+    struct Run { int take; offset_t a; offset_t b; };
+    std::vector<Run> runs;
+    const std::vector<twCompSegment> &segs = compMap_.segments();
+    for( offset_t pos = 0; pos < colEnd; ) {
+        const int t = twCompColumn::takeAtOf( compMap_, activeTake_, n, pos );
+        offset_t next = colEnd;
+        for( const twCompSegment &sg : segs )
+            if( (offset_t) sg.at > pos ) { next = std::min( next, (offset_t) sg.at ); break; }
+        bool sounding = false;
+        if( t >= 0 ) {
+            const offset_t s = takeExtentStart( t );
+            const offset_t e = takeExtentEnd( t );
+            if( pos < s )      next = std::min( next, s );
+            else if( pos < e ) { next = std::min( next, e ); sounding = true; }
+        }
+        // ONE CLIP PER CONTIGUOUS RUN OF ONE TAKE, not one per segment: a
+        // boundary that does not change the take is not a place to cut a
+        // note, and a clip edge synthesises a note-off for everything held
+        // there.
+        if( sounding ) {
+            if( !runs.empty() && runs.back().take == t && runs.back().b == pos )
+                runs.back().b = next;
+            else
+                runs.push_back( Run{ t, pos, next } );
+        }
+        if( next <= pos ) break;            // defensive: no progress
+        pos = next;
+    }
+
+    // 2. ONE CLIP PER RUN in a private set, each resolved through its take's
+    //    OWN resolveEventClip -- which already applies the take's window,
+    //    slip, loop, transpose and velocity -- shifted from the run's frames
+    //    into the take's (zero at its extent start). The clip edges are what
+    //    give a note still held where its take stops answering its
+    //    synthesised note-off AT THAT BOUNDARY, rather than at the column's
+    //    end or its own (the ticket's first point).
+    twEventClipSet set;
+    for( size_t i = 0; i < runs.size(); ++i ) {
+        SObject *take = takeObjectAt( runs[ i ].take );
+        if( !take ) continue;
+        const int64_t shift =
+            (int64_t) ( runs[ i ].a - takeExtentStart( runs[ i ].take ) );
+        set.insertClip(
+            reinterpret_cast<const void *>( (uintptr_t) ( i + 1 ) ),
+            (int64_t) runs[ i ].a, (int64_t) ( runs[ i ].b - runs[ i ].a ),
+            [take, shift]( int64_t clipPos ) {
+                twEventClipResolved r = take->resolveEventClip( clipPos + shift );
+                const twEventMapPosFn inner = r.map;
+                r.map = [inner, shift]( int64_t p ) -> twEventMapping {
+                    const int64_t takePos = p + shift;
+                    if( !inner ) return twEventMapping{ takePos, INT64_MAX };
+                    return inner( takePos );
+                };
+                return r;
+            } );
+    }
+
+    // 3. COLLECT THE WHOLE COLUMN once, so every event lands in COLUMN frames
+    //    (the window starts at 0), and keep it as a flat note-on / note-off
+    //    stream: `twEventSeq::stateAt` pairs an open note-on with its note-off
+    //    FIFO, and keeping the offs keeps their `twEventSynthesisedOff` flag,
+    //    so the feed still says which releases the column invented.
+    //
+    //    A note that began BEFORE its run (its take's note held across a
+    //    boundary INTO the run) is not attacked there, exactly as a clip
+    //    passing its own left edge does not attack one: the take's table
+    //    stores notes WITH their length, so the note-on lies outside the run
+    //    and no release for it is generated either. The collect's chase at 0
+    //    -- what is held at the column's very start -- is dropped for the same
+    //    reason: a sequence has no "before 0" to put it in.
+    twEventBlock block;
+    if( colEnd > 0 ) set.collect( 0, (int64_t) colEnd, block );
+    twEventSeqBuilder b;
+    b.reserve( block.events.size() );
+    for( const twEvent &e : block.events ) {
+        twEvent out = e;
+        out.noteId = -1;                    // the outer collect mints its own
+        if( e.payloadSize ) {
+            const uint8_t *pl = block.payload( e );
+            b.addWithPayload( out, pl, pl ? e.payloadSize : 0 );
+        } else {
+            b.add( out );
+        }
+    }
+    return b.build();
+}
+
+void STakeStack::onTakeEventsChanged( offset_t )
+{
+    // Drop the synthesised sequence, and only that. NOT forwarded as our own
+    // eventsChanged, and that is measured: the rendered pages are already
+    // invalidated by the dirty-range walk up from the take
+    // (`mapChildRangesToSelf`), so with a forward added and then removed
+    // `midi_comp_audible_render` still hears a note added to a take at once.
+    invalidateEventComp_();
 }
 
 offset_t STakeStack::mapTimelineToComponentPos( offset_t off )
@@ -998,6 +1139,7 @@ int STakeStack::readPostChildrenAttributes( QDomElement &element )
     else
         duration_ = derivedDuration();
     refreshPartial_();
+    invalidateEventComp_();
     return 0;
 }
 

@@ -66,13 +66,19 @@ SApplyResult SAssertTakeColumnAction::apply( SProject *project )
     }
     const qint64 gotDuration =
         column ? (qint64) column->getDurationBlocking() : -1;
+    // How many times the column has SYNTHESISED its event sequence (QBX-189).
+    const int gotEventBuilds = column ? column->eventCompBuilds() : 0;
 
     const QString detail =
         QString( "clip %1: shape=%2 takes=%3 activeTake=%4 placements=%5" )
             .arg( clip_ ).arg( gotShape ).arg( gotTakes ).arg( gotActive )
             .arg( gotPlace )
         + QString( " comp=[%1] extents=[%2] duration=%3" )
-              .arg( gotComp ).arg( gotExtents ).arg( gotDuration );
+              .arg( gotComp ).arg( gotExtents ).arg( gotDuration )
+        // APPENDED, never inserted: assert-* matches substrings, and a field
+        // placed between two existing ones breaks every assertion spanning
+        // the seam.
+        + QString( " eventBuilds=%1" ).arg( gotEventBuilds );
 
     if( !shape_.isEmpty()
         && shape_.compare( gotShape, Qt::CaseInsensitive ) != 0 ) {
@@ -110,6 +116,8 @@ SApplyResult SAssertTakeColumnAction::apply( SProject *project )
         { "activeTake", activeTake_, gotActive },
         { "placements", placements_, gotPlace },
         { "linkObjectRefs", linkObjectRefs_, gotLinkRefs },
+        // 'e': not the activeTake sentinel's first letter (see below).
+        { "eventBuilds", eventBuilds_, gotEventBuilds },
     };
     for( const Check &c : checks ) {
         // CAUTION, and the reason this is a comment rather than a refactor:
@@ -142,6 +150,7 @@ void SAssertTakeColumnAction::writeXml( QDomElement &elem ) const
     if( hasExtents_ ) elem.setAttribute( "extents", extents_ );
     if( duration_ >= 0 ) elem.setAttribute( "duration",
                                             QString::number( duration_ ) );
+    if( eventBuilds_ >= 0 ) elem.setAttribute( "eventBuilds", eventBuilds_ );
     if( takeAtPos_ >= 0 ) {
         elem.setAttribute( "takeAtPos", QString::number( takeAtPos_ ) );
         elem.setAttribute( "expectTake", expectTake_ );
@@ -163,6 +172,7 @@ bool SAssertTakeColumnAction::readXml( const QDomElement &elem, int )
     duration_   = elem.attribute( "duration", "-1" ).toLongLong();
     takeAtPos_  = elem.attribute( "takeAtPos", "-1" ).toLongLong();
     expectTake_ = elem.attribute( "expectTake", "-2" ).toInt();
+    eventBuilds_ = elem.attribute( "eventBuilds", "-1" ).toInt();
     return true;
 }
 
