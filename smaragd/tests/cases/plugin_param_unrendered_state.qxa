@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<SActionScript version="1" name="plugin_param_unrendered_state">
+
+  <!-- QBX-332: a set-plugin-param on an ACTIVE CLAP plugin, with NO render
+       after it, must be in the plugin's state chunk the moment the host reads
+       one. twClapPlugin::setParam() only updates the host mirror and queues the
+       edit for the next process() while the plugin is active, and with the
+       transport stopped nothing calls process(). Before the fix the chunk
+       therefore still held the value from BEFORE the edit, and every reader of
+       the chunk stored that stale value: save-project wrote it to the file and
+       remove-plugin built its inverse from it. (copy-plugin had worked round it
+       since QBX-225 by also copying the live values; this case does not touch
+       copy-plugin.) The fix flushes the queued edits through params->flush()
+       inside twClapPlugin::saveState(), under guiMutex_ (plugins/CONTRACT.md
+       invariants 7 and 49).
+
+       The fixture is tw.test.clap.stereoskew, out[0] = in[0]*0.5*gain +
+       in[1]*gain, both buses fed the same mono material, gain (param id 0)
+       default 1. Over the sawtooth's first second channel 0 reads 1.5 x gain
+       times the unprocessed 0.0667:
+
+           0.0500   gain 0.5
+           0.1000   gain 1.0  (the default)
+           0.2000   gain 2.0
+
+       The two sections are INDEPENDENT on purpose: each reads the chunk of a
+       plugin whose last edit was never rendered, and the first section's only
+       render comes AFTER its own read. The save section is last because
+       load-project replaces the project. -->
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+    <add-sample trackIndex="0" filePath="../test_sawtooth.wav" timePos="0"/>
+
+    <insert-plugin trackPath="0" slotIndex="0"
+                   format="clap" uid="tw.test.clap.stereoskew"
+                   name="Smaragd Test Stereo Skew" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+
+    <!-- Section 1: remove + undo. Gain 1.0 -> 2.0 with nothing rendered, then
+         the removal reads the chunk for its inverse. Stale, it would bring the
+         plugin back at 1.0 (0.1000). -->
+    <set-plugin-param trackPath="0" slotIndex="0" paramId="0" value="2.0"/>
+    <remove-plugin trackPath="0" slotIndex="0"/>
+    <undo count="1"/>
+
+    <render filename="ppus_undone.wav" format="wav" quality="10" durationSec="1.5"/>
+    <assert-audio-energy filename="ppus_undone.wav"
+                         startFrame="0" frameCount="48000"
+                         channel="0" minRms="0.185" maxRms="0.215"/>
+
+    <!-- Section 2: save + reload. The plugin has just rendered at 2.0, so its
+         chunk is current; 2.0 -> 0.5 with nothing rendered, then save. Stale,
+         the file would carry gain 2.0 and the reload play at 0.2000. The blob
+         is our 8-byte 'TWCP' frame plus the fixture's two little-endian
+         doubles (gain, report 0.0): gain 0.5 is ...AADgPw..., gain 2.0
+         ...AAAAQA.... -->
+    <set-plugin-param trackPath="0" slotIndex="0" paramId="0" value="0.5"/>
+    <save-project path="../../build/plugin_param_unrendered_state.qxp"/>
+    <assert-file-contains path="../../build/plugin_param_unrendered_state.qxp"
+                          text="VFdDUAEAAAAAAAAAAADgPwAAAAAAAAAA"/>
+    <assert-file-contains path="../../build/plugin_param_unrendered_state.qxp"
+                          text="VFdDUAEAAAAAAAAAAAAAQAAAAAAAAAAA" absent="true"/>
+
+    <load-project path="../../build/plugin_param_unrendered_state.qxp"/>
+    <render filename="ppus_reloaded.wav" format="wav" quality="10" durationSec="1.5"/>
+    <assert-audio-energy filename="ppus_reloaded.wav"
+                         startFrame="0" frameCount="48000"
+                         channel="0" minRms="0.045" maxRms="0.055"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="1"/>
+  </assertions>
+
+</SActionScript>
