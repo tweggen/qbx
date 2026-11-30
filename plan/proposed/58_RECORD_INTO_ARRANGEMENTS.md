@@ -1,7 +1,8 @@
 # Proposal 58 — Recording into an arrangement
 
 **Tickets:** QBX-330 (the report), QBX-247 (the defect class); this plan closes
-both. **Status:** PROPOSED (2026-11-30). Nothing built. Written against
+both. **Status:** PROPOSED (2026-11-30); §9 answered by the author the same day
+(all five as proposed, logged on QBX-247). Nothing built. Written against
 `origin/main` `3c3ae78e`, which already contains QBX-189 (#424). Line numbers
 below are from that commit.
 
@@ -58,9 +59,19 @@ and the five placement sites behind them are all seven of the remaining
 6. **One piece.** MIDI and audio ship together. There is no MIDI-only interim,
    and this plan comes before any code.
 
-Still open, each with a proposed answer: **a** (audio into a stretched or
-warped placement), **c** (what the growing clip shows), **e** (where a take
-starts when recording begins before the first placement). See §9.
+**The author's answers to §9 (2026-11-30)**, all as proposed:
+7. **a.** An audio lane whose visit is stretched or warped is **skipped with a
+   reason**; MIDI lanes of the same press still record.
+8. **c.** The growing clip **grows on the arrangement's lane**, in arrangement
+   frames, and **overwrites itself at each wrap**. If growing it would make the
+   master re-render mid-take, arrangement lanes grow **nothing** instead.
+9. **e.** A take that starts before the first placement starts where the
+   arrangement starts being heard: **the punch-in rule**.
+10. **g.** An armed track of an arrangement no placement reaches is **skipped
+    with `'<Arr>' is not placed in the master`**; the press is refused if
+    nothing else is armed.
+11. **h.** **QBX-283's hold stays**: the master hears the new take only after
+    the disarm, and the **status line says so**.
 
 ---
 
@@ -185,7 +196,7 @@ answers this statically (§2.2, `reachable()`). Such a lane is **skipped with a
 reason** in the recorder's skip report (`skipped_`, the plan 53 Q11 channel):
 "'Arr' is not placed in the master, so nothing can be recorded into it". If
 every armed lane is skipped, `start()` refuses with that reason. This is
-proposal 9 below; it was not asked, so it is listed in §9 too.
+answer 10 (§9 g).
 
 ### 2.2 The walk: `splayhead::derivedRun`, beside `derivedPos`
 
@@ -339,9 +350,13 @@ region first, then maps.
     `record_loop_late_start` pins for the master.
   - Entries of one root share their root's list, as master entries share
     theirs. The edit-group extent and member calls (:870ff) run per root.
-- **A non-unit-rate visit cannot be placed linearly.** See open question a;
-  the proposal is to refuse that lane with a reason.
-- **The growing clip** follows open question c.
+- **A non-unit-rate visit cannot be placed linearly**, so that lane is skipped
+  with a reason (answer 7).
+- **The growing clip** grows on the arrangement lane, in arrangement frames,
+  seated at the current visit's landing frame and overwriting itself at each
+  wrap (answer 8). R3 first measures that the master's placements stay on
+  their held capture while it grows (`assert-capture-hold held=1`); if they do
+  not, arrangement lanes grow nothing.
 - **`applyLandingFeedback_`** resolves each landed lane in its own root.
 - Submits carry `setPathRoot( root )`.
 - `sampler` entries (proposal 56 Q6) are unchanged: they land in the
@@ -366,6 +381,11 @@ recaptures. That is the author's decision of 2026-11-07, applied, not a new
 one. It also keeps a growing clip (§2.5, c) from re-rendering the master
 mid-take. The plan states it (§9 h) because a user will meet it, and gates it
 in G-held so it cannot change silently.
+
+**The status line (answer 11).** When a press placed a take into an
+arrangement whose track is still armed, the recording status line says
+`recorded into '<Arr>'; disarm to hear it in the master`. The same string
+is appended to the recorder's `describe()` so a case can read it.
 
 ## 3. Invariants
 
@@ -437,7 +457,8 @@ measurable. R3 confirms that by measurement before relying on it.
 | `arr_record_audio_late` | Audio from 48000: the first pass carries leading silence up to the derived start; nothing before 96000 is in any take. | refused | S4; S10 a loop pass spans only what it traversed (extent ≠ loop) |
 | `arr_record_audio_stretched` | A stretched placement: the audio lane is skipped with its reason (a, as proposed), and a MIDI lane in the same arrangement in the same press records. | refused | S11 no unit-rate check (an audio take is placed) |
 | `arr_record_undo` | One undo removes every take of a mixed master + `Arr` press; `verify-undo` compares every root (QBX-246). | refused | S12 a second commit scope per root (two undos) |
-| `arr_record_held` | After the stop with `Arr:0` still armed, the master plays the previous capture; after the disarm it plays the take (§2.7). | refused | none new: this pins QBX-283's consequence |
+| `arr_record_held` | After the stop with `Arr:0` still armed, the master plays the previous capture and the status says "disarm to hear it in the master"; after the disarm it plays the take (§2.7, answer 11). | refused | S14 no status note (assert the string, both directions: absent after a master-only take) |
+| `arr_record_audio_growing` | Mid-take, the growing clip sits on `Arr:0` (not on a master lane) at the visit's landing frame and its duration resets at the wrap; the master placement stays held (`assert-capture-hold held=1`) (answer 8). | refused | S15 growing clip seated on the master lane / at the master frame |
 | `arr_cursor_comp` (R0) | `assert-view-playhead root="Arr"` over a comped master column follows the **comp's** take, not the active one. | the cursor follows the active take | S6 |
 | `arr_visits_seam` (R0) | A describe seam, `assert-arrangement-visits root= from= to= contains=`, prints the visit list the recorders use: the same function, not a recomputation (the thinktank seam rule). It covers a loop, a gap, a second placement and a stretch. | the verb does not exist | S13 seam builds its own walk (must fail: the seam reads `splayhead::visits`) |
 
@@ -502,12 +523,15 @@ Measured from the sites above:
 - R2: about 120.
 - R3: about 250, mostly `commitPlacement_` and the growing clip.
 
-Fourteen cases, thirteen sabotage arms. Wall-clock cases at about 6 s each,
+Sixteen cases, fifteen sabotage arms. Wall-clock cases at about 6 s each,
 RUN_SERIAL: about 90 s added to the suite.
 
-## 9. Open questions for the author
+## 9. The author's answers (2026-11-30)
 
-- **a. Audio into a stretched or warped placement.** *Proposed: refuse that
+All five were answered as proposed below (answers 7–11 at the top, logged on
+QBX-247). The text is kept with its reasoning so a later reader can see why.
+
+- **a. Audio into a stretched or warped placement.** *Answered as proposed: refuse that
   lane with a reason* ("'Arr' is stretched where it is placed; audio cannot be
   recorded through a stretch"), while MIDI lanes of the same press record.
   - *Why:* a placement that stretches by `s` plays the arrangement's frame `x`
@@ -518,7 +542,7 @@ RUN_SERIAL: about 90 s added to the suite.
     needs `place-recording` to carry a stretch, and the take would sound
     grain-stretched inside the arrangement. That is a feature, not a fix.
 - **c. What the growing clip shows during an audio take on an arrangement
-  track.** *Proposed: it grows on the arrangement's lane, in arrangement
+  track.** *Answered as proposed: it grows on the arrangement's lane, in arrangement
   frames, seated at the current visit's landing frame (§2.3). A loop visit
   overwrites itself at each wrap, exactly as the master's cycle preview does
   (`saudiorecorder.cpp:468–:493`).*
@@ -529,7 +553,7 @@ RUN_SERIAL: about 90 s added to the suite.
   - It cannot disturb the master: QBX-283 holds every placement's capture
     while the track is armed. R3 measures that, and if it does not hold, the
     fallback is to grow nothing for arrangement lanes.
-- **e. A take that starts before the first placement.** *Proposed: yes, it
+- **e. A take that starts before the first placement.** *Answered as proposed: yes, it
   starts where the arrangement starts being heard,* `pos(v.a)` of the first
   visit. For an unslipped, non-looping placement that is the window's start;
   for a loop it is the loop start (§2.3).
@@ -538,14 +562,14 @@ RUN_SERIAL: about 90 s added to the suite.
     in point is not the take's, and the take begins at the in point. Answer
     2 already drops the input; this only says where the take's left edge is.
 - **g. (new) An armed arrangement track that no placement reaches.**
-  *Proposed: skip that lane with "'Arr' is not placed in the master"* (§2.1),
+  *Answered as proposed: skip that lane with "'Arr' is not placed in the master"* (§2.1),
   and refuse the press if nothing else is armed.
   - *Why:* answer 2 drops every input for it, so recording would silently
     produce nothing. A refusal says so where the user pressed. The
     alternative, recording in arrangement time = master time, is mapping
     (b), which the author rejected.
 - **h. (new, a consequence) The master hears the new take only after the
-  disarm** (§2.7, QBX-283). *Proposed: keep it,* and say it in the recording
+  disarm** (§2.7, QBX-283). *Answered as proposed: keep it,* and say it in the recording
   status line ("recorded into 'Arr'; disarm to hear it in the master").
   - The alternative is to recapture at the stop while still armed. That
     re-opens QBX-283's decision, which is the author's.
