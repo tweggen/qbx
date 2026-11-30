@@ -465,9 +465,14 @@ detect_vcpkg() {
     VCPKG_DIR=""
     VCPKG_TRIPLET="${VCPKG_TARGET_TRIPLET:-x64-mingw-dynamic}"
 
-    local root cand
-    # 1) Known locations.
-    for root in "$VCPKG_ROOT" "$HOME/vcpkg" /c/vcpkg /c/Users/*/vcpkg; do
+    local root cand vroot="${VCPKG_ROOT:-}"
+    # A VCPKG_ROOT set in Windows' own environment arrives as C:\...; give
+    # the tests below the MSYS spelling.
+    if [ -n "$vroot" ] && command -v cygpath &>/dev/null; then
+        vroot="$(cygpath -u "$vroot")"
+    fi
+    # 1) Known locations, including a vcpkg checkout beside this repo.
+    for root in "$vroot" "$SCRIPT_DIR/../vcpkg" "$HOME/vcpkg" /c/vcpkg /c/Users/*/vcpkg; do
         [ -n "$root" ] || continue
         [ -f "$root/scripts/buildsystems/vcpkg.cmake" ] || continue
         VCPKG_DIR="$root"
@@ -550,7 +555,8 @@ setup_extra_cmake_args() {
         echo "vcpkg: $VCPKG_DIR (triplet $VCPKG_TRIPLET)"
     else
         echo "Warning: vcpkg not found; render deps (libsndfile/libvorbis) will be missing."
-        echo "         Install vcpkg + libs for x64-mingw-dynamic, or set VCPKG_ROOT."
+        echo "         Install vcpkg + libs for x64-mingw-dynamic, or set VCPKG_ROOT"
+        echo "         (now: '${VCPKG_ROOT:-unset}'; it must hold scripts/buildsystems/vcpkg.cmake)."
     fi
     return 0
 }

@@ -12,10 +12,13 @@ set -Eeuo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-VCPKG_ROOT="$ROOT/vcpkg"
-export VCPKG_ROOT
-
 export QBX_PARENT="${QBX_PARENT:-$ROOT/..}"
+
+# vcpkg lives beside the repos, in ../vcpkg, unless the caller says otherwise.
+# (This used to be "$ROOT/vcpkg", a vcpkg INSIDE the qbx checkout, which does
+# not exist, so every ci/build.sh below reported vcpkg as missing.)
+VCPKG_ROOT="${VCPKG_ROOT:-$(cd "$QBX_PARENT" && pwd)/vcpkg}"
+export VCPKG_ROOT
 
 current=""
 trap '[ "$BASH_SUBSHELL" -eq 0 ] && { echo "install-all: FAILED in $current" >&2; trap - ERR; }' ERR

@@ -43,7 +43,7 @@ What the scripts handle automatically (logic lives in `_env.sh`, which
   `Tools/Ninja`, and `Tools/CMake*/bin` to `PATH`, so CMake/Ninja find
   `gcc`/`g++`/`ninja` without you naming the compiler.
 - **vcpkg wiring (Windows):** auto-detects a vcpkg install (`$VCPKG_ROOT`,
-  `~/vcpkg`, `/c/vcpkg`, …) and passes `-DCMAKE_TOOLCHAIN_FILE` +
+  a `vcpkg` beside the qbx checkout, `~/vcpkg`, `/c/vcpkg`, …) and passes `-DCMAKE_TOOLCHAIN_FILE` +
   `-DVCPKG_TARGET_TRIPLET=x64-mingw-dynamic` so the render deps
   (libsndfile/libvorbis) are found.
 
@@ -275,7 +275,10 @@ toolchain on PATH, wires up vcpkg, and — if the render deps are missing — ru
 The auto-install only triggers when the libs are absent (a one-time cost on a
 fresh machine; it can take several minutes as vcpkg builds them with Qt's g++).
 It requires a **vcpkg clone** to already exist — the script looks in
-`$VCPKG_ROOT`, `~/vcpkg`, `/c/vcpkg`, `/c/Users/*/vcpkg`, and on `PATH`. If you
+`$VCPKG_ROOT` (either spelling, `C:\vcpkg` or `/c/vcpkg`), a `vcpkg` beside the
+qbx checkout, `~/vcpkg`, `/c/vcpkg`, `/c/Users/*/vcpkg`, and on `PATH`.
+`ci/install-all.sh` and `ci/clean-all.sh` set `VCPKG_ROOT` to `../vcpkg` (beside
+the repos) unless you have set it. If you
 don't have one yet:
 
 ```bash
