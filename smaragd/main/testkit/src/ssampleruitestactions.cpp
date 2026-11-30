@@ -76,7 +76,7 @@ QStringList SSamplerEditorAction::knownAttributes() const
              QStringLiteral( "key" ),       QStringLiteral( "vel" ),       QStringLiteral( "knob" ),
              QStringLiteral( "values" ),    QStringLiteral( "press" ),     QStringLiteral( "text" ),
              QStringLiteral( "cursor" ),    QStringLiteral( "choice" ),    QStringLiteral( "payload" ),
-             QStringLiteral( "target" ),    QStringLiteral( "expect" ) };
+             QStringLiteral( "target" ),    QStringLiteral( "expect" ),    QStringLiteral( "focus" ) };
 }
 
 SApplyResult SSamplerEditorAction::apply( SProject *project )
@@ -134,6 +134,18 @@ SApplyResult SSamplerEditorAction::apply( SProject *project )
             ok = ed->xmlApply();
         } else if( action_ == QLatin1String( "drop" ) ) {
             ok = ed->dropResource( payload_, target_ );
+        } else if( action_ == QLatin1String( "zone-new" ) ) {
+            ok = ed->clickZoneNew();
+        } else if( action_ == QLatin1String( "zone-delete" ) ) {
+            ok = ed->clickZoneDelete();
+        } else if( action_ == QLatin1String( "keypress" ) ) {
+            if( !ed->pressKey( keyText_, focus_ ) ) {
+                qWarning().noquote() << "sampler-editor: keypress needs key = Delete|Backspace and "
+                                        "focus = view|xml, not"
+                                     << keyText_ << focus_;
+                return { false, nullptr };
+            }
+            ok = true;
         } else {
             qWarning().noquote() << "sampler-editor: unknown action" << action_;
             return { false, nullptr };
@@ -156,7 +168,7 @@ void SSamplerEditorAction::writeXml( QDomElement &elem ) const
     if( !view_.isEmpty() ) elem.setAttribute( "view", view_ );
     if( bank_ >= 0 ) elem.setAttribute( "bank", QString::number( bank_ ) );
     if( pad_ >= 0 ) elem.setAttribute( "pad", QString::number( pad_ ) );
-    if( key_ >= 0 ) elem.setAttribute( "key", QString::number( key_ ) );
+    if( !keyText_.isEmpty() ) elem.setAttribute( "key", keyText_ );
     if( vel_ >= 0 ) elem.setAttribute( "vel", QString::number( vel_ ) );
     if( !knob_.isEmpty() ) elem.setAttribute( "knob", knob_ );
     if( !values_.isEmpty() ) elem.setAttribute( "values", values_ );
@@ -166,6 +178,7 @@ void SSamplerEditorAction::writeXml( QDomElement &elem ) const
     if( !choice_.isEmpty() ) elem.setAttribute( "choice", choice_ );
     if( !payload_.isEmpty() ) elem.setAttribute( "payload", payload_ );
     if( !target_.isEmpty() ) elem.setAttribute( "target", target_ );
+    if( !focus_.isEmpty() ) elem.setAttribute( "focus", focus_ );
     elem.setAttribute( "expect", QString::number( expect_ ) );
 }
 
@@ -177,7 +190,13 @@ bool SSamplerEditorAction::readXml( const QDomElement &elem, int )
     view_      = elem.attribute( "view" );
     bank_      = elem.attribute( "bank", "-1" ).toInt();
     pad_       = elem.attribute( "pad", "-1" ).toInt();
-    key_       = elem.attribute( "key", "-1" ).toInt();
+    // `key` is a number for key/map and a key NAME for keypress.
+    keyText_   = elem.attribute( "key" );
+    {
+        bool good = false;
+        key_ = keyText_.toInt( &good );
+        if( !good ) key_ = -1;
+    }
     vel_       = elem.attribute( "vel", "-1" ).toInt();
     knob_      = elem.attribute( "knob" );
     values_    = elem.attribute( "values" );
@@ -187,6 +206,7 @@ bool SSamplerEditorAction::readXml( const QDomElement &elem, int )
     choice_    = elem.attribute( "choice" );
     payload_   = elem.attribute( "payload" );
     target_    = elem.attribute( "target" );
+    focus_     = elem.attribute( "focus" );
     expect_    = elem.attribute( "expect", "1" ).toInt();
     return true;
 }

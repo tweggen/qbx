@@ -88,7 +88,12 @@ Files: `ssamplereditor.h` (the window, its registry, the tap, the seams),
    `set-sampler-view padBank pad`; a bank button the same, keeping the pad when
    it exists in the new bank and falling back to pad 0 when it does not (bank
    F's pads 12..15 have no key without a `<Pads>` row). Nothing else in these
-   views writes. Dragging zone edges in the Map view is QBX-280.
+   views writes. Dragging zone edges in the Map view is QBX-280. *Proposal 57
+   Z1 (QBX-331) adds and deletes zones from the editor's TOP BAR (the New zone
+   and Delete zone buttons) and from the WINDOW's Delete/Backspace action
+   (invariants 16–18); none of that lives in Key, Pad or Map, so this
+   invariant stands as written. Z2's right-click menu on Key and Map will be
+   its only exception.*
 
 8. **WHAT A VIEW DRAWS IS `ssamplerzones`, AND SO IS WHAT `describe()`
    REPORTS.** Every value comes from `twSamplerProgramModel::value()` (the
@@ -172,6 +177,43 @@ Files: `ssamplereditor.h` (the window, its registry, the tap, the seams),
 15. **NO PRODUCT NAME IN USER-VISIBLE TEXT** (`check_product_name`). The
     window title is the track's name and the instrument's descriptor name.
 
+16. **ONE RANGE RULE** (proposal 57 §2.1; the author, 2026-11-29 and
+    2026-11-30). Every New-zone entry point resolves its keys through
+    `SSamplerEditor::newZoneRange( clickedKey )`, so the button, its tooltip,
+    `describe()`'s `newZone=` and (Z2) the menu and its label cannot disagree.
+    In order: the keys HELD on the tap (lowest..highest; the held keys, not
+    the chord, which may hold a key already let go); else the LAST CHORD
+    (`chord_`, kept after the keys are released, until another key is held);
+    else the right-clicked key (Z2; the button passes none); else the
+    program's last key played (`lastKey()`); else refused, *"Hold the keys the
+    new zone should cover, or play one key."* The New zone button is enabled
+    exactly when it does not refuse, with the reason as its tooltip while it
+    is greyed; it is re-read on every refresh and every tap poll.
+
+17. **EACH EDIT IS ONE SUBMIT, SO ONE UNDO STEP.** New zone is ONE
+    `SCompositeAction`: `add-zone id keyLo keyHi rootKey=keyLo velLo=1
+    velHi=127` with one empty `<layer/>` — the id predicted as the drop
+    predicts it (the program's `nextId`, on a library the overlay's next id)
+    — then `select-zones mode="replace"` on it; one undo removes the zone and
+    gives back the previous selection. Velocity starts at 1 (the author,
+    2026-11-30): a velocity-0 note-on is a note-off. Overlap is allowed and
+    named in the status line; the view does not change. Delete zones is a
+    `remove-zone` per selected zone that EXISTS (`selectedZones()`, in
+    selection order; the raw list keeps removed ids for their undo and
+    `remove-zone` refuses an unknown one), one submit, nothing else, no
+    prompt: the removed zones drop out of the selection and come back with
+    the undo (objects/sampler). Greyed with nothing selected, reason *"Select
+    the zones to delete first (click them, or hold their keys)."* On a library
+    instance both go through the verbs' overlay paths (`add-zone` an overlay
+    add, `remove-zone` a `hide-zone`).
+
+18. **THE XML PANE OWNS DELETE AND BACKSPACE WHILE IT HAS THE FOCUS.** The keys
+    are a window-wide `QAction` (`WindowShortcut`), enabled with the Delete
+    zone button. `QPlainTextEdit` accepts their `ShortcutOverride`, so Qt never
+    fires the action while the pane has the focus, and the key edits the text.
+    The four views take the focus on a click (`Qt::ClickFocus`), so a zone
+    clicked after typing moves the focus out of the pane.
+
 ## Seams (off screen, the arranger-menu precedent)
 
 No headless case can look at a widget, so the window has a DESCRIBE seam and
@@ -181,7 +223,11 @@ geometry or a grab (sizes are asserted as constraints, minimum == maximum).
 * `describe()` — one line of `|`-separated fields, APPENDED to and never
   inserted into: `open view page pageSize pageFixed sizes fixedAll program
   bank pad padKeys selected held tap zones gaps zoneShown knobs completions
-  xml xmlStatus undoIndex title status`.
+  xml xmlStatus undoIndex title status windowType newZone deleteZones buttons
+  deleteKey`. `newZone=<lo-hi:rule|refused:reason>` and
+  `deleteZones=<ids|refused:reason>` come from the functions the edits call;
+  `buttons=zone-new:<0|1>:<tooltip>;zone-delete:<0|1>:<tooltip>` and
+  `deleteKey=<0|1>` are the widgets' own state.
 * `clickView` / `clickBank` (a real `QPushButton::click`), `clickPad` /
   `clickKey` / `clickMap` (a real mouse press at the target's position in the
   view SHOWN — a hidden view refuses, as a user cannot click it),
@@ -189,7 +235,13 @@ geometry or a grab (sizes are asserted as constraints, minimum == maximum).
   of a press, so the production slots mint and drop the token), `xmlType`
   (text and cursor, then the typing's own handler), `xmlAcceptCompletion`
   (the completer's own `activated`), `xmlApply` (the Apply button),
-  `dropResource` (a real `QDragEnterEvent` + `QDropEvent`), `pollTap`.
+  `dropResource` (a real `QDragEnterEvent` + `QDropEvent`), `pollTap`;
+  since proposal 57 Z1 `clickZoneNew` / `clickZoneDelete` (a real
+  `QPushButton::click`, which does nothing on a greyed button) and `pressKey`
+  (Delete or Backspace with the focus on the view shown or in the XML pane,
+  through the shortcut map as Qt does: a `ShortcutOverride` to the focus
+  widget first, which travels up to the window; the window's action fires
+  only when nobody accepted it, else the key press goes to the widget).
 * The testkit verbs: `sampler-editor` (trigger), `assert-sampler-editor`
   (describe, the registry, the flag), `sampler-hold-keys` (injects into the
   capture MIDI input, then `pollTap`).
@@ -204,6 +256,9 @@ geometry or a grab (sizes are asserted as constraints, minimum == maximum).
 | `sampler_q7_xml_pane` | Q7.3: one apply is one undo step (`undoIndex`), the address implied (on a second instance on track 1: the verbs' own `trackPath` default is "0", so track 0 cannot show it) or written; five refusals add no step and say why; verb and attribute completion, the address and written attributes left out, nothing inside a value or outside a tag, the cursor deciding |
 | `sampler_q7_knobs` | one drag one step, two drags two, no press one step per move; layer knobs; several selected zones in one step; the verbs' gesture merge without the widget, and what never merges (relative, other targets, other parameters) |
 | `sampler_q7_select_views` | what the views are handed (zones, gaps with clamping, a layerless zone, a closed gap, pad keys with a reassigned pad); Key and Map presses select (undoable, editing nothing); pad and bank presses; bank F's keyless pads |
+| `sampler_q9_zone_new` | proposal 57 Z1.1, Z1.2: each rule of `newZoneRange` in its own section with the later rules' inputs present and losing (held keys over a stale chord and a last key; the chord over a last key; the last key with no chord; refused, the button greyed with its reason and the reason absent when it is not); rootKey, `velLo=1 velHi=127`, one empty layer, the new zone selected, overlap allowed and named; one undo removes it and gives back the selection, the redo the same ids |
+| `sampler_q9_zone_delete` | proposal 57 Z1.3, Z1.4: greyed with nothing selected (reason both ways, key and button do nothing); three of five selected out of order go in one step, one undo restores them and the selection in its order; the Delete key with the focus on a view, Backspace on one clicked zone; in the XML pane both keys edit the text and delete no zone; `remove-zone` of an unknown id refused |
+| `sampler_q9_zone_library` | proposal 57 Z1.5: on a library instance New zone is an overlay `add-zone` with the overlay's next id, selected; Delete of a base zone and an overlay zone records two `hide-zone`s; each one undo step (`libraryEqualsCaptured`) |
 | `sampler_q7_drop` | a file on an empty key, on a covered key, on a key two zones cover (refused, unchanged), on a Map rectangle and on empty Map grid, an asset as one composite (one undo), on a pad, on the Zone view's zone with and without a layer; media and unknown payloads and a hidden view refused |
 
 ### Sabotages (QBX-279)
@@ -232,6 +287,13 @@ blank). The full list is in proposal 56 §11 "Q7 as built".
 - The knob step (1000 per range, linear except cutoff) is coarse for wide
   ranges such as the envelope times (`kMaxTime`); a value typed in the XML
   pane is exact.
+- Proposal 57 Z1: a real click on the buttons and a real key from the keyboard
+  (the seams click the button and send the key through the shortcut map as
+  Qt does, but no window is active in a test-case run); that the focus moves
+  to a view on a click (`ClickFocus`) is the author's hand check. A new
+  zone's empty layer is NOT drawn as a velocity gap (a layer with no sample
+  covers its window; invariant 8 unchanged; proposal 57 §7 q5). The clicked
+  key (rule 3 of invariant 16) has no entry point before Z2 and is ungated.
 - Clicking a zone in the Key or Map view is an undo step (`select-zones`)
   while a held key is not; that split follows the author's answer for held
   keys and Q1's verb for the rest.
