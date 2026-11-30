@@ -277,7 +277,8 @@ fresh machine; it can take several minutes as vcpkg builds them with Qt's g++).
 It requires a **vcpkg clone** to already exist — the script looks in
 `$VCPKG_ROOT` (either spelling, `C:\vcpkg` or `/c/vcpkg`), a `vcpkg` beside the
 qbx checkout, `~/vcpkg`, `/c/vcpkg`, `/c/Users/*/vcpkg`, and on `PATH`.
-`ci/install-all.sh` and `ci/clean-all.sh` keep a `VCPKG_ROOT` you have set. If you
+`ci/install-all.sh` and `ci/clean-all.sh` set `VCPKG_ROOT` to `../vcpkg` (beside
+the repos) unless you have set it. If you
 don't have one yet:
 
 ```bash

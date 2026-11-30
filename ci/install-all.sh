@@ -14,21 +14,11 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 export QBX_PARENT="${QBX_PARENT:-$ROOT/..}"
 
-# Keep a VCPKG_ROOT the caller already has. Without one, use a vcpkg checkout
-# beside the repos or inside this one, if there is one; otherwise leave it
-# unset, and _env.sh's detect_vcpkg searches ~/vcpkg, /c/vcpkg and PATH. This
-# used to assign "$ROOT/vcpkg" unconditionally, which overwrote the caller's
-# own VCPKG_ROOT with a directory that usually does not exist, so every
-# ci/build.sh below reported vcpkg as missing.
-if [ -z "${VCPKG_ROOT:-}" ]; then
-	for cand in "$QBX_PARENT/vcpkg" "$ROOT/vcpkg"; do
-		if [ -f "$cand/scripts/buildsystems/vcpkg.cmake" ]; then
-			VCPKG_ROOT="$cand"
-			break
-		fi
-	done
-fi
-if [ -n "${VCPKG_ROOT:-}" ]; then export VCPKG_ROOT; fi
+# vcpkg lives beside the repos, in ../vcpkg, unless the caller says otherwise.
+# (This used to be "$ROOT/vcpkg", a vcpkg INSIDE the qbx checkout, which does
+# not exist, so every ci/build.sh below reported vcpkg as missing.)
+VCPKG_ROOT="${VCPKG_ROOT:-$(cd "$QBX_PARENT" && pwd)/vcpkg}"
+export VCPKG_ROOT
 
 current=""
 trap '[ "$BASH_SUBSHELL" -eq 0 ] && { echo "install-all: FAILED in $current" >&2; trap - ERR; }' ERR
