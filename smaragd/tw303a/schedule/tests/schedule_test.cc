@@ -638,6 +638,63 @@ int main()
               "100 randomized interleavings: the not-produced count stays in range");
     }
 
+    // ---- QBX-336: a demand asked "still wanted?" under the expansion lock --
+    //
+    // The readahead copies its root once per pass, and a pass that copied the
+    // rewire before a Closure flip must not plan it after SLiveMonitor retired
+    // the master lane's nodes. requestGraphPages(..., stillWanted) asks under
+    // the lock retireComponentNodes() also takes, so a retirement is either
+    // wholly before the question or wholly after the planning.
+    {
+        tw303aEnvironment env;
+        CapturePagePool pool(16);
+        CaptureRevalidator reval(&pool, 4);
+
+        auto src = std::make_shared<CountingSource>(env);
+        src->init();
+        auto other = std::make_shared<CountingSource>(env);
+        other->init();
+
+        // S-1: refused - nothing planned, nothing rendered, done at once.
+        auto d = reval.requestGraphPages(src, 0, 3, 9, [] { return false; });
+        CHECK(d->done() && d->superseded(),
+              "a demand whose stillWanted() answers false comes back done and superseded");
+        std::this_thread::sleep_for(60ms);
+        CHECK(src->plans.load() == 0 && src->renders() == 0,
+              "a superseded demand plans and renders nothing");
+
+        // S-2: wanted - an ordinary demand.
+        auto d2 = reval.requestGraphPages(src, 0, 2, 9, [] { return true; });
+        CHECK(waitDemand(d2) && !d2->superseded() && d2->notProduced() == 0 &&
+              src->renders() == 2,
+              "a demand whose stillWanted() answers true is planned and produced");
+
+        // S-3: THE QUESTION IS ASKED UNDER THE EXPANSION LOCK. A retirement
+        // started while stillWanted() runs cannot complete until the demand
+        // has finished planning; asked before the lock, it would.
+        std::atomic<bool> retireReturned{false};
+        bool retiredDuringQuestion = true;
+        std::thread retirer;
+        auto d3 = reval.requestGraphPages(other, 0, 1, 9, [&] {
+            retirer = std::thread([&] {
+                reval.retireComponentNodes({ (const twComponent *) src.get() });
+                retireReturned.store(true);
+            });
+            std::this_thread::sleep_for(150ms);
+            retiredDuringQuestion = retireReturned.load();
+            return true;
+        });
+        // Joinable only if the question was asked at all; a build that never
+        // asks it fails S-1 above and must not abort here.
+        const bool asked = retirer.joinable();
+        if (asked) retirer.join();
+        CHECK(asked, "stillWanted() is asked");
+        CHECK(!retiredDuringQuestion,
+              "retireComponentNodes() cannot run while stillWanted() is being asked");
+        CHECK(retireReturned.load(), "and it does run once the demand is planned");
+        CHECK(waitDemand(d3) && !d3->superseded(), "the wanted demand completes");
+    }
+
     // ---- Test 11: a prep RETRY is silent; a STUCK object reports once -----
     //
     // QBX-259. revalPrepPreview() returning false is the designed retry, and

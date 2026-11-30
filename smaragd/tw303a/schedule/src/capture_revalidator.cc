@@ -431,10 +431,24 @@ int CaptureRevalidator::GraphDemand::notProduced() const {
     return notProduced_;
 }
 
+bool CaptureRevalidator::GraphDemand::superseded() const {
+    std::lock_guard<std::mutex> l(m_);
+    return superseded_;
+}
+
 std::shared_ptr<CaptureRevalidator::GraphDemand>
 CaptureRevalidator::requestGraphPages(std::shared_ptr<twComponent> root,
                                       offset_t startPos, int nPages,
                                       int priority) {
+    return requestGraphPages(std::move(root), startPos, nPages, priority,
+                             std::function<bool()>());
+}
+
+std::shared_ptr<CaptureRevalidator::GraphDemand>
+CaptureRevalidator::requestGraphPages(std::shared_ptr<twComponent> root,
+                                      offset_t startPos, int nPages,
+                                      int priority,
+                                      const std::function<bool()> &stillWanted) {
     auto demand = std::make_shared<GraphDemand>();
     demand->priority_ = priority;
     if (!root || nPages <= 0 || shutdown_) return demand;   // vacuously done
@@ -442,6 +456,14 @@ CaptureRevalidator::requestGraphPages(std::shared_ptr<twComponent> root,
     // Serialize expansions; planPage() below takes component mutexes, so
     // queueLock_ is only ever taken in short bursts inside expandNode_.
     std::lock_guard<std::mutex> ex(expansionMutex_);
+
+    // QBX-336: asked under the lock retireComponentNodes() also holds, so the
+    // answer cannot change between the question and the planning (see the
+    // header). The handle is not published yet, so no demand->m_ is needed.
+    if (stillWanted && !stillWanted()) {
+        demand->superseded_ = true;
+        return demand;
+    }
 
     const uint64_t cap = twOutputPage::FRAME_CAPACITY;
     std::vector<std::shared_ptr<PageNode>> roots;

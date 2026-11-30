@@ -745,7 +745,10 @@ foreach(_mc master_closure_linear_ring master_closure_heard_ring
             reroot_handoff_locked reroot_probe_locked
             # QBX-333: the same fixture with a master lane edit forced into
             # the re-root's gap (set-reroot-master-edit).
-            reroot_master_edit_gap)
+            reroot_master_edit_gap
+            # QBX-336: reroot_warm_stale's fixture with the readahead parked
+            # across the flip (set-readahead-hold).
+            reroot_readahead_old_root)
     if(TEST qxa.${_mc})
         set_tests_properties(qxa.${_mc} PROPERTIES
             RUN_SERIAL TRUE

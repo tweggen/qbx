@@ -218,7 +218,12 @@ void SLiveMonitor::retireMasterLaneNodes( SStdMixer *mixer )
     // ENTERING-flip assertion in 5 runs of 8 before this call.
     //
     // Re-rooting the frozen lane (AC3.1) stops the readahead DEMANDING root
-    // pages, but it cannot un-queue the ones already demanded. Those nodes are
+    // pages, but it cannot un-queue the ones already demanded. (Nor, by
+    // itself, a demand from a readahead pass that copied the old root before
+    // the re-root and issues it after this retirement: that one the scheduler
+    // refuses under its expansion lock, QBX-336 - playback CONTRACT, "The
+    // frozen lane RE-ROOTS", property 10. A node already RUNNING here is not a
+    // hole: retireComponentNodes() waits for it.) Those nodes are
     // sitting in the scheduler at priority 9, and they execute on worker
     // threads AFTER the re-rooting -- freezing REWIRE pages, which runs the
     // master lane's processors, which by then are live-owned. The guard fires,

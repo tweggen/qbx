@@ -102,6 +102,7 @@ private:
     qint64 minCatchUpResync_ = -1, maxCatchUpResync_ = -1;
     qint64 minForcedLate_ = -1;
     qint64 minHandoffs_ = -1;   // QBX-325
+    qint64 minSuperseded_ = -1; // QBX-336
 };
 
 /**
@@ -217,6 +218,31 @@ public:
 
 private:
     bool stale_ = true;
+};
+
+/**
+ * `set-readahead-hold` - TEST SEAM (QBX-336). `hold="1"` parks the running
+ * engine's readahead right after its next pass took its copy of the frozen
+ * root, and returns once it is parked (refused if it does not park within
+ * 2 s). `hold="0"` releases it: the pass goes on with the root it copied, even
+ * if a re-root was published meanwhile (refused if nothing was parked). This
+ * is the window in which a readahead descheduled between its root copy and its
+ * demand demands the OLD root after the Closure flip (playback CONTRACT, "The
+ * frozen lane RE-ROOTS", property 10).
+ */
+class SSetReadaheadHoldAction : public SAction
+{
+public:
+    SSetReadaheadHoldAction() = default;
+    QString name() const override
+    { return QStringLiteral( "set-readahead-hold" ); }
+    QStringList knownAttributes() const override;
+    SApplyResult apply( SProject *project ) override;
+    void writeXml( QDomElement &elem ) const override;
+    bool readXml( const QDomElement &elem, int version ) override;
+
+private:
+    bool hold_ = true;
 };
 
 /**

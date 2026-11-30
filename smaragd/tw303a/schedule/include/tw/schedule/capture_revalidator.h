@@ -241,6 +241,11 @@ public:
         // producer has been taken out of the graph is the failure mode this
         // replaces.
         int notProduced() const;
+
+        // QBX-336: the demand was REFUSED before anything was planned, because
+        // the caller's `stillWanted` answered false under the expansion lock
+        // (see requestGraphPages). Vacuously done; no page was demanded.
+        bool superseded() const;
     private:
         friend class CaptureRevalidator;
         mutable std::mutex m_;
@@ -248,6 +253,7 @@ public:
         int  outstanding_ = 0;
         int  notProduced_ = 0;
         bool aborted_ = false;
+        bool superseded_ = false;
         int  priority_ = 5;
     };
 
@@ -263,6 +269,31 @@ public:
         offset_t startPos,
         int nPages,
         int priority = 5);
+
+    /**
+     * The same, asked ONLY IF `stillWanted()` answers true when it is called
+     * under the expansion lock, i.e. after every retireComponentNodes() that
+     * started before this demand has returned and before any that starts after
+     * it can begin. Answering false refuses the demand: nothing is planned and
+     * the handle comes back done with superseded() true.
+     *
+     * QBX-336: the readahead copies its root once per pass, so a pass that
+     * copied the rewire before a Closure flip and was descheduled before its
+     * demand would plan the rewire's pages AFTER SLiveMonitor had retired the
+     * master lane's nodes and made its processors live-owned - nodes no
+     * retirement can see, freezing through the pump's processors. Asked here,
+     * "is this still the published root?" has only two answers, both safe: the
+     * demand either lands before the retirement (which then drops or waits for
+     * its nodes) or sees the new root and is refused. Asked anywhere outside
+     * this lock it has a third, which is the race. `stillWanted` must be cheap
+     * and must not call back into this revalidator.
+     */
+    std::shared_ptr<GraphDemand> requestGraphPages(
+        std::shared_ptr<twComponent> root,
+        offset_t startPos,
+        int nPages,
+        int priority,
+        const std::function<bool()> &stillWanted);
 
     /**
      * Retire a revalidatable object that is about to be destroyed.

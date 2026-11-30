@@ -440,6 +440,17 @@ public:
         rerootCacheHoldAtProbe_.store(atProbe, std::memory_order_relaxed);
         rerootCacheHoldMs_.store(ms < 0 ? 0 : ms, std::memory_order_relaxed);
     }
+    /// TEST SEAM (QBX-336): park the running engine's readahead after its
+    /// next root copy (AudioEngine::holdReadaheadPassForTest) / let it go on
+    /// with that copy. Both false when there is no engine.
+    bool holdReadaheadPassForTest(int timeoutMs) {
+        auto e = engineSnapshot();
+        return e && e->holdReadaheadPassForTest(timeoutMs);
+    }
+    bool releaseReadaheadPassForTest() {
+        auto e = engineSnapshot();
+        return e && e->releaseReadaheadPassForTest();
+    }
     /// TEST SEAM (QBX-333), MAIN THREAD: run `edit` once, at the next re-root
     /// below the master, after the warm/cold probe has taken the pages it
     /// hands to the pull and before the publication. It is where an edit made
