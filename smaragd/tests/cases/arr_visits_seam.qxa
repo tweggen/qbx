@@ -26,6 +26,10 @@
   (`kVisitStep`) finds the short excursion; with no cap the bisection lands on
   either side of it and the middle visit disappears.
 
+  A range that ends just past a wrap - inside the walk's last, partial step -
+  still finds the wrap: [191000, 192500), shorter than one step, is two
+  visits, not one.
+
   A second window [100000, 150000) asks about a range that starts INSIDE a
   cycle: its one visit starts at Arr 4000, not at the loop start (where a take
   LANDS is the recorder's business; this is where the material was heard).
@@ -72,6 +76,11 @@
     <place-asset assetName="BrrLate" trackPath="3" timePos="200000"/>
     <assert-arrangement-visits root="Brr" from="0" to="400000" count="3"
         contains="n=3 [100000,200000)@0 u=1 l=0 r=0..192000; [200000,210000)@96000 u=1 l=0 r=96000..106000; [210000,292000)@110000 u=1 l=0 r=0..192000"/>
+
+    <!-- A range that ends JUST PAST a wrap, inside one step: the break in
+         the last, partial step is found too. -->
+    <assert-arrangement-visits root="Arr" from="191000" to="192500" count="2"
+        contains="n=2 [191000,192000)@95000 u=1 l=1 r=0..96000; [192000,192500)@0 u=1 l=1 r=0..96000"/>
 
     <assert-arrangement-visits root="Arr" from="100000" to="150000" count="1"
         contains="n=1 [100000,150000)@4000 u=1 l=1"/>

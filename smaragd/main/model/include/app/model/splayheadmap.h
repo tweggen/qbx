@@ -267,8 +267,14 @@ inline QList<Visit> visits( SProject *project, const QString &rootName,
         offset_t cur = m;
         // Grow the visit step by step while the mapping continues.
         for( ;; ) {
-            const offset_t next = std::min<offset_t>( cur + kVisitStep, m1 );
-            if( next >= m1 ) { cur = m1; break; }
+            // The LAST frame of the range is checked too: a step clipped to
+            // the range's end used to be taken on trust, so a break inside
+            // the final partial step was never seen -- a range ending just
+            // past a loop's wrap came back as ONE visit. (Found by the growing
+            // clip of an audio take, which asks this every tick for the few
+            // frames since the last one.)
+            if( cur >= m1 - 1 ) { cur = m1; break; }
+            const offset_t next = std::min<offset_t>( cur + kVisitStep, m1 - 1 );
             const Run rn = derivedRun( project, rootName, next );
             if( detail::continues( r, cur, rn, next ) ) {
                 cur = next;
