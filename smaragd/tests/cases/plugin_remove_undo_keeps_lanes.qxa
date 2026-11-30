@@ -1,0 +1,156 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<SActionScript version="1" name="plugin_remove_undo_keeps_lanes">
+
+  <!-- QBX-327: UNDOING remove-plugin BRINGS THE SLOT'S PARAMETER AUTOMATION
+       BACK - the lanes, their points and mode, and the arranger rows that
+       showed them.
+
+       remove-plugin's inverse re-creates a NEW slot from the descriptor and
+       the saved state chunk. A `param:` lane is in neither: lanes are
+       owner-held on the SObject (model/sobject.h, design 3.3), so they died
+       with the old slot and the undo brought the plugin back unautomated.
+       The automation_plugin_param case says "the inverse of remove-plugin
+       brings both back" and never undid.
+
+       THE FIXTURE. Two tw.test.clap.gain slots (param 0, range 0..4, default
+       1). Slot 0 stays at its default and is there so the removed slot sits at
+       index 1: the arranger rows are keyed by SLOT INDEX, and a slot 0 in
+       front is what makes "the row came back under the right index" a
+       question. Slot 1 carries a READ lane that is never at the default:
+
+           frame [0, 70000)       gain 0.5
+           frame [70000, ...)     gain 2.0
+
+       Both windows below are whole periods of the 480 Hz ../test_autosaw.wav
+       (see automation_plugin_param), so the rms is a closed form: 0.230956 per
+       unit of gain - 0.115478 before the step and 0.461913 after it, two-sided
+       bands of 1 %. (Not higher: at gain 3 the 0.4-peak saw clips in the
+       rendered file and the rms falls out of its closed form.) An undo that brings the slot back WITHOUT its lane plays it
+       flat at whatever its state chunk holds, which no single gain can put into
+       both bands at once; and the lane itself is read back through
+       assert-automation-value, so an empty lane cannot pass either.
+
+       THE PIN CONVENTION: every removal is followed by drain-pending-deletes,
+       so the removed slot (and anything only it owned) is really freed before
+       the undo, as the app's event loop would free it. Without the drain a
+       scripted run keeps the dead slot alive, and an inverse that merely
+       POINTED at it would pass.
+
+       THE AUTOMATION IS NOT RENDERED FROM set-plugin-param, so QBX-332 (a CLAP
+       state chunk lagging set-plugin-param until the next process()) cannot
+       reach this case: the lane reaches the plugin as chased events. -->
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+    <add-sample trackIndex="0" filePath="../test_autosaw.wav" timePos="0"/>
+
+    <insert-plugin trackPath="0" slotIndex="0" format="clap"
+                   uid="tw.test.clap.gain" name="Gain A" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <insert-plugin trackPath="0" slotIndex="1" format="clap"
+                   uid="tw.test.clap.gain" name="Gain B" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+
+    <add-automation-lane owner="0" slotIndex="1" target="param:0" mode="read"
+                         name="Gain"/>
+    <add-automation-point owner="0" slotIndex="1" target="param:0"
+                          time="0" value="0.5" curve="step"/>
+    <add-automation-point owner="0" slotIndex="1" target="param:0"
+                          time="70000" value="2.0" curve="step"/>
+
+    <!-- Both slots' lanes shown as arranger rows, slot 0's first. -->
+    <set-lane-view automationTrack="0" automationTarget="param:0" automationSlot="0"
+                   showAutomation="1"/>
+    <set-lane-view automationTrack="0" automationTarget="param:0" automationSlot="1"
+                   showAutomation="1"/>
+    <assert-lane-view trackPath="0" automation="param:0@0;param:0@1"/>
+
+    <render filename="pruk_before.wav" format="wav" quality="10" durationSec="2.0"/>
+    <assert-audio-energy filename="pruk_before.wav" channel="0"
+                         startFrame="69000" frameCount="1000"
+                         minRms="0.11432" maxRms="0.11663"/>
+    <assert-audio-energy filename="pruk_before.wav" channel="0"
+                         startFrame="70000" frameCount="1000"
+                         minRms="0.45729" maxRms="0.46654"/>
+
+    <!-- ===================================================== remove, undo -->
+    <remove-plugin trackPath="0" slotIndex="1"/>
+    <drain-pending-deletes/>
+    <assert-lane-view trackPath="0" automation="param:0@0"/>
+    <render filename="pruk_removed.wav" format="wav" quality="10" durationSec="2.0"/>
+    <assert-audio-energy filename="pruk_removed.wav" channel="0"
+                         startFrame="69000" frameCount="1000"
+                         minRms="0.22865" maxRms="0.23327"/>
+    <assert-audio-energy filename="pruk_removed.wav" channel="0"
+                         startFrame="70000" frameCount="1000"
+                         minRms="0.22865" maxRms="0.23327"/>
+
+    <undo/>
+    <assert-automation-value owner="0" slotIndex="1" target="param:0"
+                             time="69999" value="0.5" tolerance="1e-9"
+                             mode="read" pointCount="2"/>
+    <assert-automation-value owner="0" slotIndex="1" target="param:0"
+                             time="70000" value="2.0" tolerance="1e-9"/>
+    <assert-lane-view trackPath="0" automation="param:0@0;param:0@1"/>
+    <render filename="pruk_undo1.wav" format="wav" quality="10" durationSec="2.0"/>
+    <assert-audio-energy filename="pruk_undo1.wav" channel="0"
+                         startFrame="69000" frameCount="1000"
+                         minRms="0.11432" maxRms="0.11663"/>
+    <assert-audio-energy filename="pruk_undo1.wav" channel="0"
+                         startFrame="70000" frameCount="1000"
+                         minRms="0.45729" maxRms="0.46654"/>
+    <assert-file-identical actual="pruk_undo1.wav" expected="pruk_before.wav"/>
+
+    <!-- ================================= redo the removal, then undo again
+         A redo re-runs the FORWARD remove-plugin on the slot the first undo
+         built, and its fresh inverse replaces the first (QBX-276): the lanes
+         must be captured again from THAT slot. -->
+    <redo/>
+    <drain-pending-deletes/>
+    <assert-lane-view trackPath="0" automation="param:0@0"/>
+    <undo/>
+    <assert-automation-value owner="0" slotIndex="1" target="param:0"
+                             time="69999" value="0.5" tolerance="1e-9"
+                             mode="read" pointCount="2"/>
+    <assert-automation-value owner="0" slotIndex="1" target="param:0"
+                             time="70000" value="2.0" tolerance="1e-9"/>
+    <assert-lane-view trackPath="0" automation="param:0@0;param:0@1"/>
+    <render filename="pruk_undo2.wav" format="wav" quality="10" durationSec="2.0"/>
+    <assert-file-identical actual="pruk_undo2.wav" expected="pruk_before.wav"/>
+
+    <!-- The restored lane is LIVE on the restored slot, not a frozen copy: an
+         edit after the undo is heard, and undoing that edit is too. -->
+    <add-automation-point owner="0" slotIndex="1" target="param:0"
+                          time="70000" value="1.0" curve="step"/>
+    <render filename="pruk_edited.wav" format="wav" quality="10" durationSec="2.0"/>
+    <assert-audio-energy filename="pruk_edited.wav" channel="0"
+                         startFrame="70000" frameCount="1000"
+                         minRms="0.22865" maxRms="0.23327"/>
+    <undo/>
+    <render filename="pruk_edit_undone.wav" format="wav" quality="10" durationSec="2.0"/>
+    <assert-file-identical actual="pruk_edit_undone.wav" expected="pruk_before.wav"/>
+
+    <!-- Balance the stack for verify-undo, which compares undo and redo
+         COUNTS. The point edit cleared the redo of the removal, so redoing the
+         edit empties the redo stack; verify-undo then walks the history back to
+         the empty project and forward again. -->
+    <redo/>
+    <render filename="pruk_edit_redone.wav" format="wav" quality="10" durationSec="2.0"/>
+    <assert-file-identical actual="pruk_edit_redone.wav" expected="pruk_edited.wav"/>
+
+    <!-- ...and end on a removal, so verify-undo's walk back starts by undoing
+         one (the slot as edited, lanes and all) and its walk forward ends by
+         redoing it. -->
+    <remove-plugin trackPath="0" slotIndex="1"/>
+    <drain-pending-deletes/>
+    <assert-lane-view trackPath="0" automation="param:0@0"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="1"/>
+  </assertions>
+
+  <verify-undo/>
+</SActionScript>
