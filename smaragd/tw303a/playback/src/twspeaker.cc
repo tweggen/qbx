@@ -440,6 +440,13 @@ void twSpeaker::setLiveMasterClosure(
                 if (!current)
                     TWSPK_LOG( "re-root below the master published COLD: the new root's "
                                "page at %lld is not current (QBX-320)", (long long) ps );
+                // QBX-333 TEST SEAM: an edit in the gap between the probe and
+                // the pull's first block, made certain instead of rare.
+                if (rerootGapEditForTest_) {
+                    std::function<void()> edit = std::move(rerootGapEditForTest_);
+                    rerootGapEditForTest_ = nullptr;
+                    edit();
+                }
             }
             // QBX-325 TEST SEAM: hold the new root's cache lock across the
             // publication, taken BEFORE the root is published so the pull's

@@ -861,6 +861,45 @@ through the published root (property 6). Eight properties are contractual:
    has evicted meanwhile. That one is the same last-reference question as any
    held page and is unchanged by this property.
 
+9. **An edit on the master lane does not cool a warm re-root (QBX-333).**
+   Property 8 hands the pull pages that were current at the probe. They stay
+   current only if nothing bumps the new root's content epoch before the
+   pull's first block, and the commonest edit there is the user's own next
+   one: SLiveMonitor flips the plan to a Closure on its 40 ms tick, so an
+   insert on the master followed at once by a parameter edit on it (exactly
+   `reroot_warm_stale`'s gesture) runs the edit between the publication and
+   the first block whenever the tick falls between the two. A master lane
+   edit reaches its mixer through the D11 delegation, and the mixer staled its
+   whole summing chain, the BUS SUM included, although the bus sum is BELOW
+   the master lane (proposal 45 D3) and is the very root this section
+   re-roots to. The handed page (epoch 16) was then older than the root (17),
+   the RT rejected it, and one block was discarded: `reroot_warm_stale`'s
+   remaining ~1 % under load after QBX-325, every one `warmReroots=1
+   discardedMissFrames=1024 rerootHandoffs=0`. The rule now lives in the
+   mixer (`SStdMixer::invalidateRenderPathForOwned`, objects/mixer CONTRACT
+   inv. 14): a master lane edit stales the master chain, the rewire and every
+   container of the mixer, and NOT the bus sum. An edit BELOW the master in
+   the same gap (an unarmed track's fader, say) still stales the sum, and
+   rightly: that re-root does go cold, and remedies 1 and 3 bound what it
+   costs. NOT gated.
+
+   Gate: `qxa.reroot_master_edit_gap`, deterministic through
+   `set-reroot-master-edit`, which runs the master lane's own invalidation
+   between the probe and the publication. On main it reads
+   `discardedMissFrames=1024 rerootHandoffs=0` on every run; `expect="fired"`
+   is the witness that the edit ran.
+   Sabotage (3 idle runs each, identical): the mixer's override disabled, the
+   bus-sum skip removed, and `SObject`'s delegation put back on the owner's
+   plain walk each read `discardedMissFrames=1024 rerootHandoffs=0`; the seam
+   made never to fire fails `expect="fired"`. THE SAME RACE made the cases'
+   `assert-log "the RT pops the ring only"` miss: the tick logs it after the
+   insert as readily as during the wait, so the five cases with that gesture
+   read it `since="insert-plugin"`. Natural rate of `reroot_warm_stale` after
+   both (heavy.lock, QBX-325's counts): idle 20/20, 36 spinners 120/120, 72
+   spinners 100/100, against 119/120 and 99/100 before. At a 1 % rate a clean
+   220 has about a 1-in-9 chance, so that alone does not prove the rate is
+   zero; the deterministic gate is the proof of the mechanism.
+
 **Ownership order is asymmetric**, because the guard fires on whoever is not the
 pump: **entering** a closure re-roots FIRST and then takes ownership; **leaving**
 one releases ownership FIRST and then re-roots back.

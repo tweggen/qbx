@@ -1139,6 +1139,22 @@ public slots:
     virtual SObject *renderPathOwner() const { return nullptr; }
 
     /**
+     * THE D11 DELEGATION's two entry points: `owned`, a lane whose render path
+     * this object owns (renderPathOwner() answered us), was edited. The
+     * default is the ordinary walk from here, which is right for any owner
+     * that is not told more. QBX-333: SStdMixer overrides them, because its
+     * master lane sits ABOVE its bus sum (tracks -> sum -> master chain ->
+     * rewire, proposal 45 D3) and the ordinary walk stales the sum too -- the
+     * one component a Closure re-roots the frozen lane to, so a master insert
+     * edit made right after the plan flip turned a warm re-root cold.
+     */
+    virtual void invalidateRenderPathForOwned( SObject *owned )
+    { (void) owned; invalidateRenderPath(); }
+    virtual void invalidateRenderPathRangeForOwned( SObject *owned,
+                                                    offset_t start, offset_t end )
+    { (void) owned; invalidateRenderPathRange( start, end ); }
+
+    /**
      * How many SLinks (plus any explicit pin, e.g. SProject::registerAsset's
      * addRef()) currently reference this object — main-thread read of the
      * same counter addRef()/removeRef() maintain (proposal 41 M2). A

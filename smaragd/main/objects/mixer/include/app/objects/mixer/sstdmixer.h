@@ -261,6 +261,15 @@ public:
     void bumpRenderChainEpoch() override;
     void bumpRenderChainEpochRange( offset_t start, offset_t end ) override;
 
+    // QBX-333: an edit on the MASTER LANE stales everything from the master
+    // chain up -- the chain, the gain stage, the rewire and every container
+    // of this mixer -- and NOT the bus sum below it, which no master lane
+    // edit can change. Any other owned lane (a send lane feeds the sum) takes
+    // the ordinary walk.
+    void invalidateRenderPathForOwned( SObject *owned ) override;
+    void invalidateRenderPathRangeForOwned( SObject *owned,
+                                            offset_t start, offset_t end ) override;
+
 signals:
     void nBussesChanged( int n );
     void trackInserted( int newIndex, STrack &pt );
@@ -515,6 +524,9 @@ private:
 
     std::vector<std::shared_ptr<twMixer> > cpMixers_;
     std::shared_ptr<twRewire> cpRewire_;
+    // True while a master lane edit walks from here (QBX-333): the render
+    // chain bumps then leave the bus sum alone. Main thread, like every walk.
+    bool masterLaneEditWalk_ = false;
     int nBusses_;
     int channels_ = 1;      // see setChannels()
 

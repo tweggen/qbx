@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-333: `assert-log since="<verb>"` opens its window where the most recent
+  action of that verb started, instead of at the action right before it.
+
+  The four re-root cases assert the Closure line "since" the master insert,
+  because SLiveMonitor's 40 ms tick logs it after whichever action it happens
+  to follow. Whether the line lands in the insert's window or the wait's is a
+  matter of timing there, so those cases cannot show `since` working. This one
+  can: `set-reroot-stale stale="0"` logs a fixed line in its OWN action (it
+  arms nothing), and a wait follows it.
+
+  1. The default window (the wait) does NOT hold the line - the premise.
+  2. since="set-reroot-stale" does.
+  3. A verb this run never started is a refusal, never an empty window that
+     passes a minCount="0".
+-->
+<SActionScript version="1" name="assert_log_since">
+
+  <setup project="new"/>
+
+  <actions>
+    <set-reroot-stale stale="0"/>
+    <wait-ms ms="20"/>
+
+    <assert-log level="warn" contains="set-reroot-stale: TEST FAULT"
+                minCount="0" maxCount="0"/>
+    <assert-log level="warn" contains="set-reroot-stale: TEST FAULT"
+                minCount="1" maxCount="1" since="set-reroot-stale"/>
+    <assert-log level="warn" contains="set-reroot-stale: TEST FAULT"
+                minCount="0" since="no-such-verb" expectReject="true"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="0"/>
+  </assertions>
+
+</SActionScript>

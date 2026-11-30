@@ -103,9 +103,14 @@
          master edit, not the whole run. Placed at the end of the case, after
          dump-playback-capture, they would have read the DUMP's window and
          found nothing, which is how the first draft of this case failed. -->
-    <assert-log level="warn" contains="the RT pops the ring only" minCount="1"/>
+    <!-- QBX-333: since the master insert, not since the wait. The Closure line
+         is logged by SLiveMonitor's 40 ms tick, which can fire in the event
+         pump right after the insert as well as during the wait; a window of
+         one action missed it on about 1 % of loaded runs. -->
+    <assert-log level="warn" contains="the RT pops the ring only" minCount="1"
+                since="insert-plugin"/>
     <assert-log level="warn" contains="live monitoring is off"
-                minCount="0" maxCount="0"/>
+                minCount="0" maxCount="0" since="insert-plugin"/>
 
     <toggle-playback play="0"/>
 

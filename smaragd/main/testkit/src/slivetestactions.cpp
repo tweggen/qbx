@@ -12,6 +12,7 @@
 #include "app/model/sobjectpath.h"
 #include "app/model/splacements.h"
 #include "app/model/sproject.h"
+#include "app/objects/mixer/sstdmixer.h"
 #include "app/objects/track/strack.h"
 #include "app/shell/sapplication.h"
 #include "app/shell/slivemonitor.h"
@@ -415,6 +416,69 @@ bool SSetRerootCacheHoldAction::readXml( const QDomElement &elem, int )
     if( at != "publish" && at != "probe" ) return false;
     atProbe_ = ( at == "probe" );
     return ok && ms_ > 0;
+}
+
+// --- set-reroot-master-edit (QBX-333 test seam) ------------------------------
+
+// How many armed edits have run (main thread: the seam fires inside
+// twSpeaker::setLiveMasterClosure, which SLiveMonitor calls there).
+static int s_rerootMasterEditsFired = 0;
+
+QStringList SSetRerootMasterEditAction::knownAttributes() const
+{
+    return { QStringLiteral( "expect" ) };
+}
+
+SApplyResult SSetRerootMasterEditAction::apply( SProject * )
+{
+    if( expectFired_ ) {
+        if( s_rerootMasterEditsFired < 1 ) {
+            qWarning() << "set-reroot-master-edit FAILED: the armed master lane edit"
+                       << "never ran - no re-root below the master reached its gap";
+            return { false, nullptr };
+        }
+        qDebug() << "set-reroot-master-edit: OK - the edit ran"
+                 << s_rerootMasterEditsFired << "time(s)";
+        return { true, nullptr };
+    }
+    std::shared_ptr<twSpeaker> spk = SApplication::app().getSpeaker();
+    if( !spk ) {
+        qWarning() << "set-reroot-master-edit: no speaker";
+        return { false, nullptr };
+    }
+    // Resolved when it FIRES, not here: the case arms the seam before the
+    // insert that makes the master a Closure.
+    spk->setRerootGapEditForTest( [] {
+        SProject *p = SApplication::app().getCurrentProject();
+        // The master root on purpose: a re-root below the master happens only
+        // on the master mixer, the one wired to the device.
+        SStdMixer *m = dynamic_cast<SStdMixer *>( splacements::rootNamed( p, QString() ) );
+        STrack *lane = m ? m->masterLane() : nullptr;
+        if( !lane ) {
+            qWarning() << "set-reroot-master-edit: no master lane to edit";
+            return;
+        }
+        qWarning() << "set-reroot-master-edit: TEST FAULT - the master lane is edited"
+                   << "between the re-root's probe and its publication";
+        ++s_rerootMasterEditsFired;
+        lane->invalidateRenderPath();
+    } );
+    qWarning() << "set-reroot-master-edit: TEST FAULT armed - the next re-root below the"
+               << "master is followed by an edit on the master lane before it is published";
+    return { true, nullptr };
+}
+
+void SSetRerootMasterEditAction::writeXml( QDomElement &elem ) const
+{
+    if( expectFired_ ) elem.setAttribute( "expect", "fired" );
+}
+
+bool SSetRerootMasterEditAction::readXml( const QDomElement &elem, int )
+{
+    const QString e = elem.attribute( "expect", "" );
+    if( !e.isEmpty() && e != QLatin1String( "fired" ) ) return false;
+    expectFired_ = !e.isEmpty();
+    return true;
 }
 
 // --- set-reroot-stale (QBX-320 test seam) -----------------------------------
@@ -1212,6 +1276,9 @@ static const bool s_reg_live_test_actions = (
     SActionRegistry::instance().registerType(
         QStringLiteral( "set-reroot-cache-hold" ),
         []{ return new SSetRerootCacheHoldAction; } ),
+    SActionRegistry::instance().registerType(
+        QStringLiteral( "set-reroot-master-edit" ),
+        []{ return new SSetRerootMasterEditAction; } ),
     SActionRegistry::instance().registerType(
         QStringLiteral( "assert-audio-onset" ),
         []{ return new SAssertAudioOnsetAction; } ),
