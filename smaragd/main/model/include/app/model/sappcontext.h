@@ -55,6 +55,11 @@ public:
     { (void) root; setSelectionFromPaths( paths ); }
     virtual QList<QList<int>> getCurrentSelectionPathsFor( const QString &root ) const
     { (void) root; return getCurrentSelectionPaths(); }
+    // toggle-selection's root-carrying form (QBX-328): resolve `paths` in
+    // `root` and toggle each link in THAT root's list, not the active one's.
+    virtual void toggleSelectionFromPathsFor( const QList<QList<int>> &paths,
+                                              const QString &root )
+    { (void) root; toggleSelectionFromPaths( paths ); }
     virtual void addSelectionFromPaths( const QList<QList<int>> &paths ) = 0;
     virtual void removeSelectionFromPaths( const QList<QList<int>> &paths ) = 0;
     virtual void toggleSelectionFromPaths( const QList<QList<int>> &paths ) = 0;

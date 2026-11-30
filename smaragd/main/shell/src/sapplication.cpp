@@ -373,6 +373,14 @@ void SApplication::addSelectedSLink( SLink *lk, const QString &root )
     setActiveSelectionRoot( keep );
 }
 
+void SApplication::unselectSLink( SLink *lk, const QString &root )
+{
+    const QString keep = activeSelectionRoot_;
+    setActiveSelectionRoot( root );
+    unselectSLink( lk );
+    setActiveSelectionRoot( keep );
+}
+
 void SApplication::clearSelection( const QString &root )
 {
     const QString keep = activeSelectionRoot_;
@@ -2028,18 +2036,58 @@ void SApplication::toggleSelectionFromPaths(const QList<QList<int>> &paths)
     }
 }
 
+// toggle-selection's root-carrying form (QBX-328). The paths resolve in
+// `root` and the links toggle in `root`'s OWN list: the bare form above
+// resolves against the master and toggles in the ACTIVE list, so a toggle
+// over "Drums:1,0" driven from the master tab toggled the master's own 1,0.
+void SApplication::toggleSelectionFromPathsFor(const QList<QList<int>> &paths,
+                                               const QString &root)
+{
+    SSelectionManager mgr;
+    const SSelectionList links = mgr.pathsToLinks( paths, currentProject_, root );
+    for( SLink *link : links ) {
+        if( !link ) continue;
+        if( selectionListFor( root ).contains( link ) ) unselectSLink( link, root );
+        else                                             addSelectedSLink( link, root );
+    }
+}
+
 QList<QList<int>> SApplication::getCurrentSelectionPaths() const
 {
     SSelectionManager mgr;
     return mgr.linksToPaths(*selectionList_, currentProject_);
 }
 
+// THE ROOT THAT HOLDS THE CLIP (QBX-328), the same rule a widget follows for a
+// track (QBX-231/245): specOf() qualifies the clip's path with whichever root
+// reaches it, and the qualifier becomes the action's pathRoot_, so the action
+// -- and the inverse that inherits its root -- resolve in that root and edit
+// that root's list. Mapping against the master, as these did before, gave an
+// arrangement clip the EMPTY path, which set-selection accepted as valid: a
+// click in an arrangement tab selected nothing there and CLEARED the master's
+// selection. False, submitting nothing, when no root reaches the clip.
+static bool clipSelectionSpec_( SProject *project, SLink *link,
+                                QList<QList<int>> &paths, QString &root )
+{
+    paths.clear();
+    root.clear();
+    if( !project || !link ) return false;
+    const QString spec = splacements::specOf( project, &link->getSObject() );
+    if( spec.isEmpty() ) return false;
+    const strackpath::QualifiedPath q = strackpath::parseQualified( spec );
+    if( q.idx.isEmpty() ) return false;
+    root = q.root;
+    paths << q.idx;
+    return true;
+}
+
 void SApplication::submitSetSelectionAction(SLink *link)
 {
-    if (!link) return;
-    SSelectionManager mgr;
-    QList<QList<int>> paths = mgr.linksToPaths({link}, currentProject_);
+    QList<QList<int>> paths;
+    QString root;
+    if( !clipSelectionSpec_( currentProject_, link, paths, root ) ) return;
     SAction *action = new SSetSelectionAction(paths);
+    action->setPathRoot( root );
     submitAction(action);
 }
 
@@ -2054,10 +2102,11 @@ void SApplication::submitAddSelectionAction(SLink *link)
 
 void SApplication::submitToggleSelectionAction(SLink *link)
 {
-    if (!link) return;
-    SSelectionManager mgr;
-    QList<QList<int>> paths = mgr.linksToPaths({link}, currentProject_);
+    QList<QList<int>> paths;
+    QString root;
+    if( !clipSelectionSpec_( currentProject_, link, paths, root ) ) return;
     SAction *action = new SToggleSelectionAction(paths);
+    action->setPathRoot( root );
     submitAction(action);
 }
 

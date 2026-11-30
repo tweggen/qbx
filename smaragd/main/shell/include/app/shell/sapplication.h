@@ -84,6 +84,7 @@ public:
     // Drums' list whichever tab happens to be active. The bare forms above
     // mean the active root and are what the UI uses.
     void addSelectedSLink( SLink *lk, const QString &root );
+    void unselectSLink( SLink *lk, const QString &root );
     void clearSelection( const QString &root );
     const SSelectionList &selectionListFor( const QString &root ) const;
 
@@ -130,6 +131,8 @@ public:
     void setSelectionFromPathsFor(const QList<QList<int>> &paths,
                                   const QString &root) override;
     QList<QList<int>> getCurrentSelectionPathsFor(const QString &root) const override;
+    void toggleSelectionFromPathsFor(const QList<QList<int>> &paths,
+                                     const QString &root) override;
     void addSelectionFromPaths(const QList<QList<int>> &paths) override;
     void removeSelectionFromPaths(const QList<QList<int>> &paths) override;
     void toggleSelectionFromPaths(const QList<QList<int>> &paths) override;

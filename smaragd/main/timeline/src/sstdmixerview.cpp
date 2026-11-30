@@ -5180,10 +5180,11 @@ QList<SLink *> SMVActualView::linksInBand( offset_t a, offset_t b,
 // (nothing banded = an empty selection); a Shift-band TOGGLES each banded clip
 // against it, the Shift-click rule applied to many clips at once. The toggle
 // is computed here and submitted as the resulting set rather than as a
-// `toggle-selection`, because toggle-selection resolves every path against
-// the MASTER whatever its root, and a band in an arrangement tab must select
-// in that tab. A band that would leave the selection as it is submits
-// nothing, so it costs no undo step.
+// `toggle-selection`: one set-selection is one undo step for the whole band.
+// (It was also written so because toggle-selection then resolved every path
+// against the MASTER whatever its root; QBX-328 made the verb honour its
+// root.) A band that would leave the selection as it is submits nothing, so
+// it costs no undo step.
 void SMVActualView::commitBand( const QPoint &pos )
 {
     SProject *proj = smv_.getModel() ? &smv_.getModel()->getProject() : nullptr;

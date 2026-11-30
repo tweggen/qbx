@@ -49,6 +49,26 @@ Invariants:
    and the next reader of `root` here would inherit the master — but the
    honest statement is that today only the refusal downstream of it is
    witnessed.
+   **TOGGLE-SELECTION AND THE CLICK SUBMITTERS (QBX-328).** Measured on
+   main before the fix: a plain click on a clip in an arrangement tab
+   selected NOTHING there and CLEARED the master's selection.
+   `SApplication::submitSetSelectionAction` / `submitToggleSelectionAction`
+   mapped the clicked link against the master; `pathOf()` answers the EMPTY
+   path for an object the master does not hold, and `isPathValid()` accepts
+   the empty path (it resolves to the root itself), so set-selection cleared
+   the master list and added nothing. The submitters now qualify the clip by
+   the root that HOLDS it (`splacements::specOf`) and root the action there;
+   a clip no root reaches submits nothing. `SToggleSelectionAction` resolved
+   against the master and toggled in the ACTIVE list whatever its root; it
+   now guards with `rootNamed( pathRoot_ )`, validates in `pathRoot_`,
+   toggles in that root's own list (`SAppContext::toggleSelectionFromPathsFor`)
+   and writes its paths qualified. Gated by `arrangement_clip_click_select.qxa`
+   and the `toggle-selection` row of `action_roundtrip_test`. NOT gated: a
+   submitter that roots at the ACTIVE tab instead of the holder — a click
+   always lands in the active tab, which holds the clip, so no gesture can
+   tell the two apart. Still open: `add-to-selection` /
+   `remove-from-selection` ignore their root the same way; no UI path
+   submits them today.
 4. `SSelectionManager::allClipPaths(SObject *root)` (AC-a3) walks EVERY child
    — recursing into a lane (`SObject::isPathContainer()`) rather than
    counting it as a clip, indices matching `childAt()`/`indexOfChild()`
