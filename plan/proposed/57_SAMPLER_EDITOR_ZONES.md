@@ -391,3 +391,76 @@ above have been changed to it.
    no gap for it and nothing is hatched. Z1 leaves the gap rule as it is.
    Marking a layer with no sample would be a second kind of mark (or a change
    to invariant 8), which is the author's call.
+
+## Z1 as built (QBX-331, 2026-11-30)
+
+**Code:** `SSamplerEditor::newZoneRange( clickedKey )` (§2.1 with the last
+chord), `zonesToDelete()`, `newZone()`, `deleteZones()`; the top bar's
+`zone-new` and `zone-delete` buttons; the window's `zone-delete-key` action
+(Delete and Backspace, `WindowShortcut`); the four views take `ClickFocus`.
+Seams `sampler-editor action="zone-new" | "zone-delete" | "keypress"`;
+`describe()` appends `newZone`, `deleteZones`, `buttons`, `deleteKey`.
+samplerui CONTRACT invariants 16–18; invariant 7 gains only a note (Z1 adds
+nothing to Key, Pad or Map).
+
+**Corrections from the build** (also marked in place above):
+- Delete takes `selectedZones()`, not `rawSelection()` (§2.3).
+- The views take the focus on a click (§2.4), or a zone clicked after typing
+  in the XML pane left the focus in the pane.
+- The new zone's empty layer is not drawn as a gap (§7 q5, open).
+
+**Gates:** `sampler_q9_zone_new` (Z1.1, Z1.2), `sampler_q9_zone_delete`
+(Z1.3, Z1.4), `sampler_q9_zone_library` (Z1.5). All three fail on
+`origin/main` (the seams do not exist there). `sampler_q9_zone_menu` is Z2's.
+
+**Sabotage (Z1.6):** 23 arms, each restored from the harness's own saved
+bytes and touched; **all 23 bite.** For the six rule arms (A2–A7) the first
+failing action of `sampler_q9_zone_new` was read back: each fails first in
+its own section, and every section before it passes (A7 in the refused
+section, A6 in the last-key section, A4 and A5 in the chord section, A2 and
+A3 in the held section).
+
+| Arm | Failed |
+|---|---|
+| A1 the range ignores the high key | zone_new, zone_library |
+| A2 the held rule skipped | zone_new (held section), zone_library (rule label) |
+| A3 the chord preferred over the held keys | zone_new (held section), zone_library (rule label) |
+| A4 the chord rule skipped | zone_new (chord section) |
+| A5 the last key preferred over the chord | zone_new (chord section) |
+| A6 the last-key rule skipped | zone_new (last-key section) |
+| A7 no refusal (key 60 instead) | zone_new (refused section) |
+| A8 rootKey 60 | zone_new, zone_library |
+| A9 `velLo=0` | zone_new, zone_library |
+| A10 no `select-zones` in the New composite | zone_new |
+| A11 New as two submits | zone_new, zone_library (one-undo) |
+| A12 Delete removes only the first selected zone | zone_delete, zone_library |
+| A13 Delete as N submits | zone_delete, zone_library (one-undo) |
+| A14 Delete reads the raw selection | zone_delete (greyed after the delete) |
+| A15 the window takes Delete from the XML pane (a filter that refuses the pane's ShortcutOverride) | zone_delete (Z1.4) |
+| A16 New zone never greyed | zone_new |
+| A17 Delete zone never greyed | zone_delete |
+| A18 New zone's reason in the tooltip unconditionally | zone_new (`absent=`) |
+| A19 Delete zone's reason in the tooltip unconditionally | zone_delete (`absent=`) |
+| A20 the key action not added to the window | zone_delete (the Delete key) |
+| A21 Backspace not bound | zone_delete (Backspace) |
+| A22 the key action never greyed | zone_delete (`deleteKey=`) |
+| A23 on a library, the program's nextId instead of the overlay's | zone_library |
+
+The plan's arms for the click (held over click, chord over click) and for the
+menu are Z2's: the click has no entry point before the menu.
+
+**Not gated:** a real click on the buttons and a real keystroke (no window is
+active in a test-case run; the seams click the button and send the key
+through the shortcut map as Qt does); that a click on a view moves the focus
+out of the XML pane; whether a person can read the buttons and tooltips. Hand
+check, as §5 (steps 1, 2, 4 and 5; step 3 is Z2's), plus: type in the XML
+pane, click a zone in the Map view, press Delete: the zone goes.
+
+**What remains for Z2:** the right-click menu on the Key, Map and Zone views
+(one builder `buildZoneMenu`, shown with `popup()`); the `menu` and
+`menu-trigger` seams and the `menu=` describe field; a right-click on an
+unselected zone selecting it first (§7 q2); invariant 7's amendment; the
+`sampler_q9_zone_menu` case and its sabotage arms (held over click, chord
+over click, the clicked key, a disabled item refusing, the label computing
+its own range). The nassau-digital DESIGN §13 entry (§6, "Docs, in both") is
+not written yet either.
