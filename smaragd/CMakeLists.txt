@@ -1058,6 +1058,33 @@ foreach(_mrec midi_record_placement midi_record_modes midi_record_loop_takes
     endif()
 endforeach()
 
+# --- recording into an ARRANGEMENT (proposal 58, QBX-330, QBX-247) -----------
+#
+# Real-time takes, like the two blocks above: RUN_SERIAL and
+# SMARAGD_CAPTURE_SPEED=1. The MIDI cases need no audio input; the audio ones
+# record test_position.wav, which encodes every frame's own index, so
+# `assert-recorded-clip take= sourceAtStartFrame=` can say which captured frame
+# a take begins with. NO input latency is set: the closed forms in the cases'
+# headers are derived without one.
+foreach(_arr arr_record_midi_master arr_record_midi_tab
+              arr_record_midi_two_placements arr_record_midi_master_cycle
+              arr_record_midi_comp arr_record_midi_unplaced arr_record_held)
+    if(TEST qxa.${_arr})
+        set_tests_properties(qxa.${_arr} PROPERTIES
+            RUN_SERIAL TRUE
+            ENVIRONMENT "SMARAGD_RENDER_TIMEOUT_MS=180000;SMARAGD_CAPTURE_SPEED=1")
+    endif()
+endforeach()
+foreach(_arr arr_record_audio_loop arr_record_audio_late
+              arr_record_audio_stretched arr_record_audio_growing
+              arr_record_undo)
+    if(TEST qxa.${_arr})
+        set_tests_properties(qxa.${_arr} PROPERTIES
+            RUN_SERIAL TRUE
+            ENVIRONMENT "SMARAGD_RENDER_TIMEOUT_MS=180000;SMARAGD_CAPTURE_SPEED=1;SMARAGD_AUDIO_INPUT_BACKEND=file:../test_position.wav")
+    endif()
+endforeach()
+
 # --- recording into NassauDigital (proposal 56 Q6, QBX-272) ------------------
 #
 # The three that RECORD (a real-time-paced take from the file input into the

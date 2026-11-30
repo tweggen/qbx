@@ -2860,3 +2860,79 @@ QVariant())`), and `QVariant().toBool()` is false, which for
 
 **NOT GATED.** No case opens the real `QMenu` or `exec()`s the dialog; the
 modal path (Apply, OK, the toolbar following, Ctrl+Z) is the PR's hand check.
+
+## inv. 76 — a take recorded into an ARRANGEMENT lands in it, through its placement (proposal 58, QBX-247, QBX-330)
+
+The author's decisions of 2026-11-30, recorded on QBX-247: recording into an
+arrangement works, for MIDI and for audio, and the master's time is mapped
+into the arrangement's through the placement — with the walk the
+arrangement tab's cursor takes (`splayhead::visits`, model CONTRACT
+§splayheadmap), so a take and the cursor cannot disagree about where the
+arrangement is heard.
+
+1. **Every root is collected.** Both recorders walk the master and then every
+   arrangement **sorted by name** (`srecroots::all`; `arrangements()` is a
+   QHash, and the collection order is the contract between capture and
+   placement). Each armed entry carries its root, and every site that indexes
+   its path resolves THAT root: the lane, the mode (`srecmode::resolveMode`),
+   the edit group and its members (a group is a group in one root), the
+   growing clip, the landing feedback, and the root on the submitted verb
+   (`setPathRoot`). The seven `check_root_resolution: suspect QBX-247`
+   markers are gone.
+2. **A pass is a traversal.** An arrangement lane's material is cut into the
+   arrangement's PASSES (`srecroots::passes`): one per traversal of its
+   region, whatever caused it — a loop wrap, a second placement, the master's
+   cycle, a comp edge on a master take column. Input while the arrangement is
+   not heard is DROPPED and counted (`SMidiRecorder::describe()` `dropped=`).
+3. **Where a pass lands.** An EVENT pass bounded by a loop lands at the loop
+   start and spans the loop (plan 53 §3.1 step 5's cycle rule), so the passes
+   of one loop are takes on one column; any other pass lands where it was
+   first heard (the punch-in rule). An AUDIO pass always lands where it was
+   first heard, with the loop's END as its extent when a loop bounds it: the
+   capture frames in front of it were played while the arrangement was not
+   heard. The master's plain-pass snap is not applied to arrangement passes —
+   they are cut at exact model positions.
+4. **What is refused, and said.** An armed lane in an arrangement no placement
+   reaches is skipped with "'<Arr>' is not placed in the master"
+   (`splayhead::reachable`), and a press with nothing else armed is refused
+   with it; an AUDIO pass through a stretch or warp is not placed and its lane
+   says "'<Arr>' is stretched where it is placed; audio cannot be recorded
+   through a stretch"; MIDI records through a stretch. The "Cannot Record"
+   box shows `SApplication::recordRefusal()` — the reason of the recorder
+   that had something armed — instead of the audio recorder's message
+   whatever was armed.
+5. **The growing clip** of an audio take on an arrangement lane grows in the
+   arrangement, in its frames, and starts over at each pass — only while
+   every placement of the arrangement is HELD on its last good capture
+   (QBX-283, `srecroots::held`); otherwise the lane grows nothing, because the
+   clip would re-render the master mid-take.
+6. **After the take**, the recorder leaves the arm as it was, so a held
+   arrangement keeps playing its previous capture in the master until the
+   disarm (QBX-283, the author's decision, kept) — and the press says so:
+   "recorded into '<Arr>'; disarm to hear it in the master", logged and shown
+   on the status line, only for an arrangement that IS held.
+7. **One press, one undo step**, across roots, as before (plan 53 §5.4).
+
+**Two defects found on the way, both fixed here because the path runs through
+them.** (a) `place-recording` and `place-midi-recording` resolved their LANE in
+their root but built their plan as a composite with NO root, and a composite
+hands its children its own root: a pass for `Arr:0` landed on the master's
+lane 0. Both set the plan's root now. (b) Every clip added to a lane
+invalidates [0, INT64_MAX), and `SCut::mapChildRangesToSelf` warped that
+range through a stretched placement BEFORE clamping it — an int64 overflow, the
+Fraction red-line assert (abort) in a debug build. It clamps to the window's
+own source span first.
+
+Gates: `arr_record_midi_master`, `arr_record_midi_tab`,
+`arr_record_midi_two_placements`, `arr_record_midi_master_cycle`,
+`arr_record_midi_comp`, `arr_record_midi_unplaced`, `arr_record_audio_loop`,
+`arr_record_audio_late`, `arr_record_audio_stretched`,
+`arr_record_audio_growing`, `arr_record_held`, `arr_record_undo`,
+`arr_stretched_placement_edit` (plus R0's `arr_visits_seam` and
+`arr_cursor_comp`).
+
+**NOT GATED.** The growing clip's PAINT (only its model state is asserted); a
+partial skip in a MIXED press (one MIDI lane refused for an unplaced
+arrangement while another records) is logged and in `describe()`, but not
+shown on the status line; the status note after a punch-out that ends the take
+by itself (it is raised from `SApplication::stopRecording`).

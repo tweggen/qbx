@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Proposal 58 answer 3 (QBX-330, QBX-247): TWO PLACEMENTS THAT DO NOT
+  OVERLAP. Each visit of the arrangement is a pass, landing as a take on one
+  column, like a loop cycle.
+
+  Arr's asset ArrOnce windows Arr 0..96000, NO loop, and sits on master lane
+  0 TWICE: at 96000 and at 240000. The take runs from master 48000 and
+  arr_perf.txt plays from 72000 (see its header):
+
+    note  master   heard as
+    60     72000   nothing (before the first placement)   DROPPED
+    62    120000   visit 1, Arr 24000
+    64    168000   visit 1, Arr 72000
+    65    216000   nothing (between the placements)       DROPPED
+    67    252000   visit 2, Arr 12000
+
+  So: ONE column at Arr 0 (each visit lands where it was first heard, Arr 0 -
+  the punch-in rule, answer 9), TWO takes, three notes, two dropped. A
+  recorder that treated the two visits as one pass would give one take; one
+  that mapped master frames straight through (mapping (b)) would put every
+  note past Arr 96000.
+-->
+<SActionScript version="1" name="arr_record_midi_two_placements">
+
+  <setup project="new"/>
+
+  <actions>
+    <snap-to-grid-disable/>
+    <add-track index="-1"/>
+    <create-arrangement name="Arr"/>
+    <add-track arrangement="Arr" index="-1"/>
+    <insert-plugin trackPath="Arr:0" slotIndex="0"
+                   format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="0" nOut="2"
+                   isInstrument="true"/>
+    <add-track arrangement="Arr" index="-1"/>
+    <insert-midi-clip trackPath="Arr:1" timePos="0" duration="15360" name="Held"/>
+    <create-asset container="Arr:" startOffset="0" duration="96000" assetName="ArrOnce"/>
+    <place-asset assetName="ArrOnce" trackPath="0" timePos="96000"/>
+    <place-asset assetName="ArrOnce" trackPath="0" timePos="240000"/>
+    <assert-arrangement-visits root="Arr" from="48000" to="336000" count="2"
+        contains="n=2 [96000,192000)@0 u=1 l=0 r=0..96000; [240000,336000)@0 u=1 l=0 r=0..96000"/>
+
+    <set-monitor-mode trackPath="Arr:0" mode="off"/>
+    <set-track-input trackPath="Arr:0" input="midi:capture:any"/>
+    <set-locator position="48000"/>
+    <arm-track trackPath="Arr:0" armed="1"/>
+
+    <record-start/>
+    <midi-in-replay filePath="../arr_perf.txt" startFrame="72000"/>
+    <wait-ms ms="300"/>
+    <record-stop/>
+
+    <assert-midi-recorded trackPath="Arr:0" clips="1" passes="2" notes="3"
+                          contains="dropped=2 into=Arr"/>
+    <assert-take-column clip="Arr:0,0" takes="2"/>
+    <assert-midi-events scope="clip" clip="Arr:0,0" take="0" kind="noteon" count="2"/>
+    <assert-midi-events scope="clip" clip="Arr:0,0" take="0" kind="noteon" key="62"
+                        at="24000" tolerance="4096" count="1"/>
+    <assert-midi-events scope="clip" clip="Arr:0,0" take="0" kind="noteon" key="64"
+                        at="72000" tolerance="4096" count="1"/>
+    <assert-midi-events scope="clip" clip="Arr:0,0" take="1" kind="noteon" count="1"/>
+    <assert-midi-events scope="clip" clip="Arr:0,0" take="1" kind="noteon" key="67"
+                        at="12000" tolerance="4096" count="1"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="1"/>
+    <assert-track-count root="Arr" equals="2"/>
+  </assertions>
+
+</SActionScript>

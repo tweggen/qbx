@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Proposal 58 answer 11 (QBX-330, QBX-247): WHAT THE MASTER PLAYS AFTER A
+  TAKE INTO AN ARRANGEMENT, and the status line that says so.
+
+  QBX-283 keeps every placement of an arrangement on its last good capture
+  while a track it hears is armed and monitored, and the recorder leaves the
+  arm as it was. So after the stop the master still plays the arrangement
+  WITHOUT the take until the disarm recaptures it - the author's decision,
+  kept - and the press SAYS so: "recorded into 'Arr'; disarm to hear it in
+  the master".
+
+  Both directions: a take on a MASTER lane says nothing of the kind; a take
+  into a held Arr does; the hold is on after the stop and off after the
+  disarm.
+-->
+<SActionScript version="1" name="arr_record_held">
+
+  <setup project="new"/>
+
+  <actions>
+    <snap-to-grid-disable/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <create-arrangement name="Arr"/>
+    <add-track arrangement="Arr" index="-1"/>
+    <insert-plugin trackPath="Arr:0" slotIndex="0"
+                   format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="0" nOut="2"
+                   isInstrument="true"/>
+    <add-track arrangement="Arr" index="-1"/>
+    <insert-midi-clip trackPath="Arr:1" timePos="0" duration="15360" name="Held"/>
+    <create-asset container="Arr:" startOffset="0" duration="96000" assetName="ArrLoop"/>
+    <place-asset assetName="ArrLoop" trackPath="0" timePos="96000"/>
+    <drag-clip-edge track="0" clip="0" edge="end" toTime="384000" half="upper"/>
+
+    <!-- A MASTER take first: no arrangement, no note about one. -->
+    <set-monitor-mode trackPath="1" mode="off"/>
+    <set-track-input trackPath="1" input="midi:capture:any"/>
+    <set-locator position="48000"/>
+    <arm-track trackPath="1" armed="1"/>
+    <record-start/>
+    <midi-in-replay filePath="../arr_perf.txt" startFrame="72000"/>
+    <record-stop/>
+    <assert-midi-recorded trackPath="1" clips="1"/>
+    <assert-log since="record-stop" contains="disarm to hear it in the master"
+                minCount="0" maxCount="0"/>
+    <arm-track trackPath="1" armed="0"/>
+
+    <!-- Now into Arr, monitored: the placement is held. -->
+    <set-track-input trackPath="Arr:0" input="midi:capture:any"/>
+    <set-monitor-mode trackPath="Arr:0" mode="on"/>
+    <set-locator position="48000"/>
+    <arm-track trackPath="Arr:0" armed="1"/>
+    <record-start/>
+    <midi-in-replay filePath="../arr_perf.txt" startFrame="72000"/>
+    <wait-ms ms="300"/>
+    <record-stop/>
+    <assert-log since="record-stop"
+                contains="recorded into 'Arr'; disarm to hear it in the master"/>
+    <assert-midi-recorded trackPath="Arr:0" clips="1" passes="2" notes="4"/>
+    <assert-capture-hold assetName="ArrLoop" held="1"/>
+    <arm-track trackPath="Arr:0" armed="0"/>
+    <assert-capture-hold assetName="ArrLoop" held="0"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="2"/>
+    <assert-track-count root="Arr" equals="2"/>
+  </assertions>
+
+</SActionScript>

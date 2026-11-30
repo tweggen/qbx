@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Proposal 58 answer 5 (QBX-330, QBX-247): AN ARRANGEMENT ON A MASTER TAKE
+  COLUMN. A comp boundary that cuts the mapping is a pass boundary; each
+  stretch the comp map gives the arrangement is its own pass.
+
+  Master lane 0 holds a column of two windows of Arr, both at master 0:
+    take 0 = ArrA, Arr 0..192000      take 1 = ArrB, Arr 192000..384000
+  Take 0 is active and the comp map gives take 1 everything from 96000 on.
+  The take runs from master 48000, arr_perf.txt from 72000:
+
+    note  master   heard as (through the COMP, which is what sounds)
+    60     72000   take 0's stretch, Arr 72000
+    62    120000   take 1's stretch, Arr 312000
+    64    168000   take 1's stretch, Arr 360000
+    65    216000   nothing: the column ends at 192000      DROPPED
+    67    252000   nothing                                  DROPPED
+
+  Two passes that do not overlap in the arrangement: TWO clips on Arr:0, the
+  first where it was first heard (Arr 48000, the record start) and the second
+  at Arr 288000 (= 192000 + 96000, where the comp edge hands over). Stepping
+  into the ACTIVE take (main's windowStep) makes it one pass, one clip, with
+  the notes at Arr 120000 and 168000.
+-->
+<SActionScript version="1" name="arr_record_midi_comp">
+
+  <setup project="new"/>
+
+  <actions>
+    <snap-to-grid-disable/>
+    <add-track index="-1"/>
+    <create-arrangement name="Arr"/>
+    <add-track arrangement="Arr" index="-1"/>
+    <insert-plugin trackPath="Arr:0" slotIndex="0"
+                   format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="0" nOut="2"
+                   isInstrument="true"/>
+    <add-track arrangement="Arr" index="-1"/>
+    <insert-midi-clip trackPath="Arr:1" timePos="0" duration="15360" name="Held"/>
+
+    <create-asset container="Arr:" startOffset="0" duration="192000" assetName="ArrA"/>
+    <create-asset container="Arr:" startOffset="192000" duration="192000" assetName="ArrB"/>
+    <place-asset assetName="ArrA" trackPath="0" timePos="0"/>
+    <place-asset assetName="ArrB" trackPath="0" timePos="0"/>
+    <merge-columns clips="0,0;0,1"/>
+    <select-take clip="0,0" take="0"/>
+    <set-comp-segment clip="0,0" at="0" take="0"/>
+    <set-comp-segment clip="0,0" at="96000" take="1"/>
+
+    <set-monitor-mode trackPath="Arr:0" mode="off"/>
+    <set-track-input trackPath="Arr:0" input="midi:capture:any"/>
+    <set-locator position="48000"/>
+    <arm-track trackPath="Arr:0" armed="1"/>
+
+    <record-start/>
+    <midi-in-replay filePath="../arr_perf.txt" startFrame="72000"/>
+    <wait-ms ms="300"/>
+    <record-stop/>
+
+    <assert-midi-recorded trackPath="Arr:0" clips="2" passes="2" notes="3"
+                          contains="dropped=2 into=Arr"/>
+    <assert-clip-window clip="Arr:0,0" startTime="48000" duration="48000"/>
+    <assert-midi-events scope="clip" clip="Arr:0,0" kind="noteon" key="60"
+                        at="24000" tolerance="4096" count="1"/>
+    <assert-clip-window clip="Arr:0,1" startTime="288000" duration="96000"/>
+    <assert-midi-events scope="clip" clip="Arr:0,1" kind="noteon" key="62"
+                        at="24000" tolerance="4096" count="1"/>
+    <assert-midi-events scope="clip" clip="Arr:0,1" kind="noteon" key="64"
+                        at="72000" tolerance="4096" count="1"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="1"/>
+    <assert-track-count root="Arr" equals="2"/>
+  </assertions>
+
+</SActionScript>

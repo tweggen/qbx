@@ -8,9 +8,12 @@
 #include <QList>
 #include <QObject>
 #include <QPointer>
+#include <QHash>
 #include <QString>
+#include <QStringList>
 
 #include "app/shell/srecordplacement.h"
+#include "app/shell/srecordroots.h"
 #include "tw/core/twtypes.h"
 
 class QTimer;
@@ -96,6 +99,8 @@ public:
     bool isActive() const { return active_; }
     double recordedSeconds() const;
     QString errorMessage() const { return error_; }
+    /// The arrangements the last commit placed a take into (proposal 58).
+    QStringList lastArrangements() const { return lastArrangements_; }
 
     // ---- what the placement did, for the UI and for assert-recorded-clip --
     const SRecordPlacement &placement() const { return placement_; }
@@ -142,9 +147,10 @@ public:
      * refusal, and is why plan 53 made this row wait for P1.
      */
     struct SkippedLane {
-        QList<int> path;    ///< the lane, as a path from the root mixer
+        QList<int> path;    ///< the lane, as a path from its root
         QString    file;    ///< its capture file; still on disk
         QString    why;     ///< one line, already user-facing
+        QString    root;    ///< that root ("" = the master; proposal 58)
     };
 
     /** The lanes the LAST pass skipped. Reset at the start of every pass. */
@@ -180,7 +186,12 @@ private slots:
 private:
     struct Armed {
         STrack           *track = nullptr;
-        QList<int>        path;
+        QList<int>        path;              // relative to `rootObj`
+        // THE ROOT THE TRACK WAS FOUND IN (proposal 58, QBX-247): "" and the
+        // master root, or an arrangement's name and root. Every site that
+        // indexes `path` resolves THIS, never the master.
+        QString           root;
+        SObject          *rootObj = nullptr;
         SCut             *cut   = nullptr;   // the growing clip (borrowed)
         SLink            *link  = nullptr;   // its placement (borrowed)
         QString           file;
@@ -248,8 +259,15 @@ private:
      * own, and `SStdMixerView::onArrangementChangedRows` is already the slot
      * that rebuilds take rows for exactly this class of change.
      */
-    void applyLandingFeedback_( const QList<QList<int>> &landed,
-                                int takesPerLane );
+    // `landed` holds indices into armed_: a path alone no longer says which
+    // root it is in (proposal 58).
+    void applyLandingFeedback_( const QList<int> &landed, int takesPerLane );
+    // Proposal 58 answer 8: are EVERY placement of arrangement `root` held on
+    // its last good capture (QBX-283)? Only then may a growing clip appear in
+    // it, because otherwise the master would re-render the take mid-take.
+    bool arrangementHeld_( const QString &root ) const;
+    // ...and the growing clip of an arrangement lane, once per tick.
+    void growArrangements_( length_t shown );
 
     /**
      * HOW MANY TRACKS MAY OPEN THEMSELVES (plan 53 Q11's "<= 2 tracks").
@@ -302,6 +320,19 @@ private:
     offset_t punchIn_ = 0, punchOut_ = 0;
     bool     cycle_ = false;
     offset_t cycleIn_ = 0, cycleOut_ = 0;
+
+    // Proposal 58: why armed lanes were left out at the collection (answer
+    // 10), the arrangements the last commit placed a take into, and the
+    // passes each arrangement's growing clip has walked so far.
+    QStringList skips_;
+    QStringList lastArrangements_;
+    struct Grow {
+        bool                   started = false;
+        std::int64_t           grownTo = 0;
+        QList<srecroots::Pass> passes;
+    };
+    QHash<QString, Grow> grow_;
+    srecroots::MasterCycle masterCycle_() const;
 };
 
 #endif // _SAUDIORECORDER_H_

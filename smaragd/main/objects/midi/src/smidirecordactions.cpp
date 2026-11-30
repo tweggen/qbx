@@ -447,6 +447,13 @@ SApplyResult SPlaceMidiRecordingAction::apply( SProject *project )
     // the inverse this returns.
     delete plan_;                       // a redo re-plans from scratch
     plan_ = new SCompositeAction();
+    // THE PLAN ACTS IN THIS VERB'S ROOT (proposal 58, QBX-247). The lane was
+    // resolved there above, but the children -- `insert-midi-clip`,
+    // `add-midi-take`, the quantise -- are built with bare index paths, and a
+    // composite hands them ITS root (scompositeaction.cpp), which was empty:
+    // a pass recorded into `Arr:0` landed on the MASTER's lane 0. Measured
+    // with a hand-written `place-midi-recording trackPath="Arr:0"`.
+    plan_->setPathRoot( pathRoot_ );
     SCompositeAction &composite = *plan_;
     QList<int>       clipPath;      // what `quantize` will address
 

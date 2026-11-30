@@ -304,6 +304,16 @@ public:
     /// recorder that refused to start (nothing armed for it) is not an error
     /// of the take: both refusing is startRecording() returning false.
     QString recordingError() const;
+    /**
+     * WHY A PRESS WAS REFUSED, for the "Cannot Record" box (proposal 58
+     * §2.6). The reason of each recorder that had something ARMED: a recorder
+     * whose only complaint is that nothing was armed FOR IT is not the
+     * reason, so a MIDI-only press that was refused says what the MIDI
+     * recorder said ("'Arr' is not placed in the master"), never the audio
+     * recorder's "no armed tracks". Both reasons, joined, when both had
+     * something armed; "no armed tracks" when neither did.
+     */
+    QString recordRefusal() const;
 
     /// --- the per-press recording macro (plan 53 §5.4) -------------------
     ///
@@ -507,6 +517,16 @@ public:
      * ONCE PER PASS, never once per lane.
      */
     void notifyTakesLanded( int takeCount, int trackCount, bool expanded );
+
+    /**
+     * A TAKE WENT INTO AN ARRANGEMENT WHOSE TRACK IS STILL ARMED (proposal 58
+     * answer 11). QBX-283 keeps every placement of an arrangement on its last
+     * good capture while a track it hears is armed, so the master hears the
+     * new take only after the disarm -- the author's decision, kept, and SAID:
+     * logged (the gate reads the line) and emitted for the status bar, once
+     * per press, naming every such arrangement.
+     */
+    void notifyRecordedIntoArrangements( const QStringList &roots );
     // Give the next audio-output failure its own chance to notify (called
     // when the user changes the output device selection in Options).
     void clearAudioOutputFailureNotice() { audioDeviceFailureNotified_ = false; }
@@ -645,6 +665,7 @@ signals:
     // blocks nothing, so this is emitted under --test-case as well.
     void recordingLanesSkipped( int count, const QString &firstWhy );
     void takesLanded( int takeCount, int trackCount, bool expanded );
+    void recordedIntoArrangements( const QString &message );
 
 public slots:
     // Set the status/mode line. Emits statusModeChanged only when it changes.

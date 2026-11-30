@@ -5,6 +5,9 @@
 #include <algorithm>
 #include <map>
 
+#include <QPair>
+#include <QSet>
+
 #include <QTimer>
 #include <QUndoStack>
 
@@ -23,6 +26,7 @@
 #include "app/servicesui/soptions.h"
 #include "app/shell/sapplication.h"
 #include "app/shell/smidiinputhub.h"
+#include "app/shell/srecordroots.h"
 #include "app/shell/ssettings.h"
 
 #include "tw/core/twlog.h"
@@ -116,21 +120,40 @@ bool SMidiRecorder::collectArmed_()
     ports_.clear();
     SProject *project = app_ ? app_->getCurrentProject() : nullptr;
     if( !project ) return false;
-    std::vector<std::pair<STrack *, QList<int> > > found;
-    // check_root_resolution: suspect QBX-247 -- this reason was WRONG: arm-track resolves splacements::rootNamed(), so a track in an arrangement CAN be armed and is then never collected, and start() refuses with "no armed tracks"
-    collectArmedMidi( project->masterRoot(), QList<int>(), found );
-    for( const auto &pr : found ) {
-        Armed a;
-        a.track   = pr.first;
-        a.path    = pr.second;
-        a.channel = pr.first->trackInputMidiChannel();
-        a.portIndex = portIndexFor_( pr.first->trackInputMidiPort() );
-        if( a.portIndex < 0 ) {
-            TW_LOGW( "shell", "[MREC] no MIDI input port '%s' for an armed track",
-                     pr.first->trackInputMidiPort().toStdString().c_str() );
+    skips_.clear();
+    // EVERY ROOT, the master first and then the arrangements by name
+    // (proposal 58, QBX-247): `arm-track` arms a track in whatever root its
+    // path names, so the collection has to look in every one of them, and in
+    // an order that does not depend on a QHash.
+    for( const srecroots::Root &r : srecroots::all( project ) ) {
+        std::vector<std::pair<STrack *, QList<int> > > found;
+        collectArmedMidi( r.obj, QList<int>(), found );
+        // AN ARRANGEMENT NO PLACEMENT REACHES CAN NEVER BE HEARD (answer 10), so
+        // every note played into it would be dropped: the lane is left out WITH A
+        // REASON rather than recording nothing in silence.
+        if( !found.empty() && !r.name.isEmpty()
+            && !splayhead::reachable( project, r.name ) ) {
+            const QString why = srecroots::notPlacedReason( r.name );
+            TW_LOGW( "shell", "[MREC] %u armed track(s) skipped: %s",
+                     (unsigned) found.size(), why.toStdString().c_str() );
+            skips_.append( why );
             continue;
         }
-        armed_.push_back( a );
+        for( const auto &pr : found ) {
+            Armed a;
+            a.track   = pr.first;
+            a.path    = pr.second;
+            a.root    = r.name;
+            a.rootObj = r.obj;
+            a.channel = pr.first->trackInputMidiChannel();
+            a.portIndex = portIndexFor_( pr.first->trackInputMidiPort() );
+            if( a.portIndex < 0 ) {
+                TW_LOGW( "shell", "[MREC] no MIDI input port '%s' for an armed track",
+                         pr.first->trackInputMidiPort().toStdString().c_str() );
+                continue;
+            }
+            armed_.push_back( a );
+        }
     }
     return !armed_.empty();
 }
@@ -226,7 +249,8 @@ bool SMidiRecorder::start()
         return false;
     }
     if( !collectArmed_() ) {
-        error_ = QStringLiteral( "no armed MIDI tracks" );
+        error_ = skips_.isEmpty() ? QStringLiteral( "no armed MIDI tracks" )
+                                  : skips_.first();
         if( wasPreCapturing ) timer_->stop();
         return false;
     }
@@ -501,10 +525,73 @@ void SMidiRecorder::commit_()
         return punch_ ? punchA : (qint64) recordStart_;
     };
 
+    // ---- RECORDING INTO AN ARRANGEMENT (proposal 58, QBX-247) ------------
+    //
+    // Everything above this line is in the MASTER's frames, and a master
+    // lane's events keep exactly that path. An arrangement lane's events go
+    // one step further: through the PASSES of its root -- one per traversal
+    // of the arrangement's region, whatever caused it (answers 2-5) -- which
+    // `srecroots::passes` cuts with the walk the arrangement tab's cursor
+    // takes. A note played while the arrangement was not heard belongs to no
+    // pass and is DROPPED (answer 2), and counted.
+    //
+    // WHERE A PASS LANDS: a pass bounded by the loop of the window that holds
+    // the root lands at the LOOP START and spans the loop, as a cycle pass
+    // spans the cycle (plan 53 §3.1 step 5), so the passes become takes on
+    // one column; any other pass lands where it was first heard -- the
+    // punch-in rule (answer 9) -- and spans what it traversed.
+    srecroots::MasterCycle cyc;
+    cyc.on  = cycle_ && loopLen > 0;
+    cyc.in  = (int64_t) cycleIn_;
+    cyc.out = (int64_t) cycleOut_;
+    const qint64 takeA = std::min<qint64>(
+        punch_ ? punchA : (qint64) recordStart_, passStart( 0 ) );
+    const qint64 takeB = std::max<qint64>( takeA, passEnd( passOf( stopAbs ) ) );
+    QHash<QString, QList<srecroots::Pass> > rootPasses;
+    QHash<QString, QList<srecroots::Landing> > rootLandings;
+    dropped_ = 0;
+    for( const Armed &a : armed_ ) {
+        if( a.root.isEmpty() || rootPasses.contains( a.root ) ) continue;
+        const QList<srecroots::Pass> ps =
+            srecroots::passes( project, a.root, cyc, takeA, takeB );
+        QList<srecroots::Landing> ls;
+        for( const srecroots::Pass &p : ps )
+            ls.append( srecroots::landingOf( project, a.root, cyc, p ) );
+        rootPasses.insert( a.root, ps );
+        rootLandings.insert( a.root, ls );
+    }
+
     for( std::size_t ai = 0; ai < armed_.size(); ++ai ) {
         const Armed &a = armed_[ai];
         if( a.portIndex < 0 || a.portIndex >= (int) ports_.size() ) continue;
         const PortIn &port = ports_[(std::size_t) a.portIndex];
+        const QList<srecroots::Pass> *arrPasses =
+            a.root.isEmpty() ? nullptr : &rootPasses[ a.root ];
+        const QList<srecroots::Landing> *arrLandings =
+            a.root.isEmpty() ? nullptr : &rootLandings[ a.root ];
+        // An arrangement event at unwrapped master frames [startF, endF):
+        // its pass, and its position in that pass's window. False = dropped.
+        auto toArrangement = [&]( qint64 startF, qint64 endF, qint64 &pass,
+                                  offset_t &relStart, length_t &len ) -> bool {
+            const int pi = srecroots::passIndexOf( *arrPasses, startF );
+            if( pi < 0 ) { ++dropped_; return false; }
+            const srecroots::Pass &p = (*arrPasses)[ pi ];
+            if( endF > p.ub ) endF = p.ub;
+            if( endF < startF ) endF = startF;
+            const offset_t s = srecroots::arrangementFrame( project, a.root,
+                                                            cyc, p, startF );
+            offset_t e = s;
+            if( endF > startF )
+                e = p.unitRate
+                    ? p.pos + (offset_t) ( endF - p.ua )
+                    : std::max<offset_t>(
+                          srecroots::arrangementFrame( project, a.root, cyc,
+                                                       p, endF - 1 ) + 1, s );
+            pass     = pi;
+            relStart = s - (*arrLandings)[ pi ].at;
+            len      = (length_t) ( e - s );
+            return true;
+        };
 
         std::vector<OpenNote> open;
         auto emit_ = [&]( qint64 startF, qint64 endF, int key, int ch,
@@ -547,6 +634,20 @@ void SMidiRecorder::commit_()
             if( startF >= pe ) return;
             if( endF > pe ) endF = pe;                       // held across a wrap
             if( endF < startF ) endF = startF;
+            if( arrPasses ) {
+                qint64 ap = 0; offset_t rel = 0; length_t ln = 0;
+                if( !toArrangement( startF, endF, ap, rel, ln ) ) return;
+                SEvent e;
+                e.kind    = twEventKind::NoteOn;
+                e.channel = ch;
+                e.key     = key;
+                e.value   = vel;
+                e.value2  = relVel;
+                e.t   = map.framesToTickLen( rel, (int) rate ).ticks().floorToInt();
+                e.dur = map.framesToTickLen( ln, (int) rate ).ticks().floorToInt();
+                byTrackPass[ai][ap].push_back( e );
+                return;
+            }
             SEvent e;
             e.kind    = twEventKind::NoteOn;
             e.channel = ch;
@@ -628,6 +729,14 @@ void SMidiRecorder::commit_()
             qint64 at = f - passStart( pass );
             if( at < 0 ) at = 0;
             if( f >= passEnd( pass ) ) continue;
+            if( arrPasses ) {
+                qint64 ap = 0; offset_t rel = 0; length_t ln = 0;
+                const qint64 fa = passStart( pass ) + at;
+                if( !toArrangement( fa, fa, ap, rel, ln ) ) continue;
+                e.t = map.framesToTickLen( rel, (int) rate ).ticks().floorToInt();
+                byTrackPass[ai][ap].push_back( e );
+                continue;
+            }
             e.t = map.framesToTickLen( at, (int) rate ).ticks().floorToInt();
             byTrackPass[ai][pass].push_back( e );
         }
@@ -647,7 +756,6 @@ void SMidiRecorder::commit_()
     // Loop record is still one place-midi-recording per pass, exactly as loop
     // AUDIO record is one place-recording per pass; they now share the step.
     int placements = 0, notes = 0, others = 0, passes = 0;
-    std::vector<qint64> seenPasses;
     // THE TAKE'S NAME CARRIES THE WALL-CLOCK MINUTE (plan 53 §8 P4, QBX-182),
     // taken ONCE for the whole press, exactly as the audio recorder does -- so
     // the two halves of a mixed press stamp the same minute. It is decision
@@ -657,24 +765,30 @@ void SMidiRecorder::commit_()
     const QString stamp =
         QTime::currentTime().toString( QStringLiteral( "HH:mm" ) );
 
-    // check_root_resolution: suspect QBX-247 -- the pass lands where collectArmed_ looked; QBX-247 decides which roots that is, and this must use the SAME one
-    SObject *mixer = splacements::rootContainer( project );
-
-    // A pass's window, as the verb will see it: the length in TICKS the
-    // recorder submits, and the same frame conversion `place-midi-recording`
-    // applies to it (THE tempo map, floored), so the span `columnExtentFor`
-    // is asked about below is the span the planner then plans.
-    auto passTicks = [&]( qint64 pass ) -> qint64 {
-        const qint64 ps = passStart( pass );
-        const qint64 pe = passEnd( pass );
-        return map.framesToTickLen( std::max<qint64>( pe - ps, 1 ),
+    // A pass's window, as the verb will see it: WHERE it lands and its length
+    // in TICKS, with the same frame conversion `place-midi-recording` applies
+    // (THE tempo map, floored), so the span `columnExtentFor` is asked about
+    // below is the span the planner then plans. A master lane's pass is the
+    // master's pass; an arrangement lane's is its root's (proposal 58), which
+    // lands in the ARRANGEMENT's frames.
+    auto passAt = [&]( std::size_t ai, qint64 pass ) -> offset_t {
+        if( armed_[ai].root.isEmpty() ) return (offset_t) passPlacement( pass );
+        return rootLandings[ armed_[ai].root ][ (int) pass ].at;
+    };
+    auto passTicks = [&]( std::size_t ai, qint64 pass ) -> qint64 {
+        qint64 frames = 0;
+        if( armed_[ai].root.isEmpty() )
+            frames = passEnd( pass ) - passStart( pass );
+        else
+            frames = (qint64) rootLandings[ armed_[ai].root ][ (int) pass ].len;
+        return map.framesToTickLen( std::max<qint64>( frames, 1 ),
                                     (int) rate ).ticks().floorToInt();
     };
-    auto spanOf = [&]( qint64 pass ) -> srecplan::Span {
-        qint64 ticks = passTicks( pass );
+    auto spanOf = [&]( std::size_t ai, qint64 pass ) -> srecplan::Span {
+        qint64 ticks = passTicks( ai, pass );
         if( ticks <= 0 ) ticks = map.barTicks();    // the verb's own default
         srecplan::Span sp;
-        sp.a = (offset_t) passPlacement( pass );
+        sp.a = passAt( ai, pass );
         sp.b = sp.a + (offset_t)
             map.ticksToFrames( TickLen( Fraction( ticks, 1 ) ), (int) rate )
                .floorToInt();
@@ -689,6 +803,9 @@ void SMidiRecorder::commit_()
     // the pass, so the GROUP EXTENT is its to compute -- the union of the armed
     // members' own column extents `C`, from `srecplan::columnExtentFor` rather
     // than from a second copy of §3.1's rule living here.
+    //
+    // A GROUP IS A GROUP IN ONE ROOT (proposal 58): its id is looked up, and
+    // its members enumerated, in the root that holds the armed lane.
     //
     // COMPUTED BEFORE ANYTHING IS SUBMITTED, because the first thing the plan
     // does is change the lanes it was computed from.
@@ -706,25 +823,31 @@ void SMidiRecorder::commit_()
     struct GroupPlan {
         srecplan::GroupExtent ext;
         QString               mode;     ///< the armed lanes' mode
-        std::vector<qint64>   passes;   ///< the passes that placed, in order
+        QString               root;     ///< the root the group lives in
+        SObject              *rootObj = nullptr;
+        /// the passes that placed, in order: where each lands and its ticks
+        std::vector<std::pair<offset_t, qint64> > spans;
         QList<QList<int>>     unarmed;
     };
-    QHash<int, GroupPlan> groups;
+    QHash<QPair<QString, int>, GroupPlan> groups;
     for( std::size_t ai = 0; ai < armed_.size(); ++ai ) {
         auto it = byTrackPass.find( ai );
         if( it == byTrackPass.end() ) continue;
-        SObject *lane = splacements::laneAt( mixer, armed_[ai].path );
+        SObject *root = armed_[ai].rootObj;
+        SObject *lane = splacements::laneAt( root, armed_[ai].path );
         const int gid = lane ? lane->getEditGroup() : 0;
         if( gid == 0 ) continue;
         const QString mode =
-            srecmode::resolveMode( mixer, armed_[ai].track, project );
+            srecmode::resolveMode( root, armed_[ai].track, project );
         const srecplan::Mode m = srecplan::modeFromString( mode );
         // TAKES MODES ONLY (§3.4). `overdub` and `replace` never touch an
         // un-armed lane (G9) -- and for events they do not even go through the
         // planner -- so they contribute no bars and enumerate no members.
         if( m != srecplan::Mode::Takes && m != srecplan::Mode::TakesSplit )
             continue;
-        GroupPlan &gp = groups[ gid ];
+        GroupPlan &gp = groups[ qMakePair( armed_[ai].root, gid ) ];
+        gp.root = armed_[ai].root;
+        gp.rootObj = root;
         if( gp.mode.isEmpty() ) gp.mode = mode;
         else if( gp.mode != mode ) {
             // Same answer as the audio recorder, and logged for the same
@@ -743,24 +866,29 @@ void SMidiRecorder::commit_()
         for( const auto &pp : it->second ) {
             if( pp.second.empty() ) continue;
             const srecplan::GroupExtent c =
-                srecplan::columnExtentFor( snap, spanOf( pp.first ), ctx );
+                srecplan::columnExtentFor( snap, spanOf( ai, pp.first ), ctx );
             if( c.present() ) gp.ext.unite( c.a, c.b );
-            if( std::find( gp.passes.begin(), gp.passes.end(), pp.first )
-                == gp.passes.end() )
-                gp.passes.push_back( pp.first );
+            const std::pair<offset_t, qint64> sp(
+                passAt( ai, pp.first ), passTicks( ai, pp.first ) );
+            if( std::find( gp.spans.begin(), gp.spans.end(), sp )
+                == gp.spans.end() )
+                gp.spans.push_back( sp );
         }
     }
     for( auto it = groups.begin(); it != groups.end(); ++it ) {
         if( !it.value().ext.present() ) continue;
-        std::sort( it.value().passes.begin(), it.value().passes.end() );
+        std::sort( it.value().spans.begin(), it.value().spans.end() );
         QList<SObject *> members;
-        seditgroups::membersOf( mixer, it.key(), members );
+        seditgroups::membersOf( it.value().rootObj, it.key().second, members );
         for( SObject *m : members ) {
-            const QList<int> mp = strackpath::pathOf( mixer, m );
+            const QList<int> mp = strackpath::pathOf( it.value().rootObj, m );
             if( mp.isEmpty() ) continue;
             bool isArmed = false;
             for( const Armed &a : armed_ )
-                if( a.path == mp ) { isArmed = true; break; }
+                if( a.root == it.value().root && a.path == mp ) {
+                    isArmed = true;
+                    break;
+                }
             if( isArmed ) continue;        // it submits for itself, below
             it.value().unarmed.append( mp );
         }
@@ -769,16 +897,19 @@ void SMidiRecorder::commit_()
     // As in the audio recorder: open the scope here as well, so a commit that
     // did not come through SApplication::stopRecording() is still one step
     // (QBX-165). Re-entrant, so the common path just nests.
+    QSet<QString> seen;
+    lastArrangements_.clear();
     app_->beginRecordCommit();
     for( std::size_t ai = 0; ai < armed_.size(); ++ai ) {
         auto it = byTrackPass.find( ai );
         if( it == byTrackPass.end() ) continue;
+        SObject *root = armed_[ai].rootObj;
         for( auto &pp : it->second ) {
             const qint64 pass = pp.first;
             std::vector<SEvent> &ev = pp.second;
             if( ev.empty() ) continue;
             std::stable_sort( ev.begin(), ev.end() );
-            const qint64 len = passTicks( pass );
+            const qint64 len = passTicks( ai, pass );
             for( const SEvent &e : ev )
                 ( e.kind == twEventKind::NoteOn ? notes : others ) += 1;
             // PER ARMED LANE (plan 53 §5.3, P3), exactly as the audio
@@ -788,24 +919,33 @@ void SMidiRecorder::commit_()
             // `objects/track`, where the folder walk lives -- so the recorder
             // submits the verb with the answer already in it.
             const QString laneMode =
-                srecmode::resolveMode( mixer, armed_[ai].track, project );
+                srecmode::resolveMode( root, armed_[ai].track, project );
             // THE GROUP EXTENT GOVERNS THE ARMED LANES TOO (§3.4's "ONE rule
             // for EVERY member, armed or not"), as on the audio side.
-            SObject *lane = splacements::laneAt( mixer, armed_[ai].path );
+            SObject *lane = splacements::laneAt( root, armed_[ai].path );
             const int gid = lane ? lane->getEditGroup() : 0;
-            const GroupPlan *gp = ( gid != 0 && groups.contains( gid ) )
-                                      ? &groups[ gid ] : nullptr;
+            const QPair<QString, int> gk( armed_[ai].root, gid );
+            const GroupPlan *gp = ( gid != 0 && groups.contains( gk ) )
+                                      ? &groups[ gk ] : nullptr;
             const offset_t gStart = gp ? gp->ext.a : 0;
             const length_t gLen   = gp ? gp->ext.length() : 0;
-            app_->submitAction( new SPlaceMidiRecordingAction(
-                armed_[ai].path, (offset_t) passPlacement( pass ), len, ev,
+            SAction *act = new SPlaceMidiRecordingAction(
+                armed_[ai].path, passAt( ai, pass ), len, ev,
                 laneMode, quantize_,
                 QStringLiteral( "MIDI Recording" ), stamp, true, gStart,
-                gLen ) );
+                gLen );
+            // THE ROOT THE LANE IS IN (QBX-249: it lives in pathRoot_, and the
+            // verb, its inverse and the undo all read it from there).
+            act->setPathRoot( armed_[ai].root );
+            app_->submitAction( act );
             ++placements;
-            if( std::find( seenPasses.begin(), seenPasses.end(), pass )
-                == seenPasses.end() ) {
-                seenPasses.push_back( pass );
+            if( !armed_[ai].root.isEmpty()
+                && !lastArrangements_.contains( armed_[ai].root ) )
+                lastArrangements_.append( armed_[ai].root );
+            const QString key = armed_[ai].root + QLatin1Char( '#' )
+                              + QString::number( pass );
+            if( !seen.contains( key ) ) {
+                seen.insert( key );
                 ++passes;
             }
         }
@@ -827,19 +967,22 @@ void SMidiRecorder::commit_()
         SActionHistory *hist = app_->actionHistory();
         const int before = hist ? hist->rejectedCount() : 0;
         for( const QList<int> &mp : gp.unarmed )
-            for( qint64 pass : gp.passes ) {
-                app_->submitAction( new SPlaceMidiRecordingAction(
-                    mp, (offset_t) passPlacement( pass ), passTicks( pass ),
+            for( const auto &sp : gp.spans ) {
+                SAction *act = new SPlaceMidiRecordingAction(
+                    mp, sp.first, sp.second,
                     std::vector<SEvent>(), gp.mode, quantize_,
                     QStringLiteral( "MIDI Recording" ), QString(), false,
-                    gp.ext.a, gp.ext.length() ) );
+                    gp.ext.a, gp.ext.length() );
+                act->setPathRoot( gp.root );
+                app_->submitAction( act );
                 ++memberCalls;
             }
         const int after = hist ? hist->rejectedCount() : before;
         if( after > before )
             TW_LOGW( "shell", "[MIDI-REC] %d un-armed edit-group member(s) of "
                               "group %d did not take the structure (mode '%s')",
-                     after - before, it.key(), gp.mode.toStdString().c_str() );
+                     after - before, it.key().second,
+                     gp.mode.toStdString().c_str() );
     }
 
     app_->endRecordCommit();
@@ -863,7 +1006,8 @@ QString SMidiRecorder::describe() const
     return QStringLiteral( "rec=%1 start=%2 stop=%3 tracks=%4 ports=%5 mode=%6 "
                            "quantize=%7 msgs=%8 placements=%9 passes=%10 "
                            "notes=%11 events=%12 clamped=%13 anchored=%14 "
-                           "pre=%15 uncaught=%16 catch=%17 members=%18" )
+                           "pre=%15 uncaught=%16 catch=%17 members=%18 "
+                           "dropped=%19 into=%20 skipped=%21" )
         .arg( active_ ? "on" : "off" )
         .arg( (qlonglong) recordStart_ )
         .arg( (qlonglong) stopFrame_ )
@@ -886,5 +1030,12 @@ QString SMidiRecorder::describe() const
         .arg( (qlonglong) catchFrames_ )
         // QBX-191, APPENDED (never inserted -- assert-* match substrings):
         // the un-armed edit-group member calls of the last commit.
-        .arg( lastGroupMembers_ );
+        .arg( lastGroupMembers_ )
+        // Proposal 58, APPENDED: notes and events dropped because the
+        // arrangement was not heard when they were played (answer 2), the
+        // arrangements the last commit placed a take into, and the reasons
+        // armed lanes were left out at the collection (answer 10).
+        .arg( dropped_ )
+        .arg( lastArrangements_.join( QLatin1Char( ',' ) ) )
+        .arg( skips_.join( QStringLiteral( "; " ) ) );
 }

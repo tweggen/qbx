@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Proposal 58 answer 8 (QBX-330, QBX-247): THE GROWING CLIP OF AN AUDIO TAKE
+  ON AN ARRANGEMENT TRACK grows on the ARRANGEMENT's lane, in its frames,
+  seated where the pass was first heard, and starts over at each new pass -
+  while every placement of the arrangement is HELD on its last good capture
+  (QBX-283), so that it cannot re-render the master mid-take.
+
+  Env, set on the CTest entry: SMARAGD_AUDIO_INPUT_BACKEND=file:../test_position.wav,
+  SMARAGD_CAPTURE_SPEED=1; RUN_SERIAL.
+
+  arr_record_audio_loop.qxa's fixture, with Arr:0 MONITORED (mode on), which
+  is what makes its track live-owned and the placement held. The take runs
+  from master 48000:
+
+    - at master 132000 (cycle 1, about 36000 into it): ONE growing clip, on
+      Arr:0, at Arr 0, the master lane untouched, and ArrLoop held;
+    - at master 216000 (cycle 2, about 24000 into it): still one clip at Arr
+      0, and short - the pass started over at the wrap (without that it would
+      be about 120000 long).
+
+  The fallback (nothing grows when a placement is not held) is
+  arr_record_audio_loop.qxa's, where the track is not monitored.
+-->
+<SActionScript version="1" name="arr_record_audio_growing">
+
+  <setup project="new"/>
+
+  <actions>
+    <snap-to-grid-disable/>
+    <add-track index="-1"/>
+    <create-arrangement name="Arr"/>
+    <add-track arrangement="Arr" index="-1"/>
+    <add-track arrangement="Arr" index="-1"/>
+    <insert-midi-clip trackPath="Arr:1" timePos="0" duration="15360" name="Held"/>
+    <create-asset container="Arr:" startOffset="0" duration="96000" assetName="ArrLoop"/>
+    <place-asset assetName="ArrLoop" trackPath="0" timePos="96000"/>
+    <drag-clip-edge track="0" clip="0" edge="end" toTime="384000" half="upper"/>
+
+    <set-track-input trackPath="Arr:0" input="audio:qxa-record-input:1"/>
+    <set-monitor-mode trackPath="Arr:0" mode="on"/>
+    <set-locator position="48000"/>
+    <arm-track trackPath="Arr:0" armed="1"/>
+    <assert-capture-hold assetName="ArrLoop" held="1"/>
+
+    <record-start/>
+    <!-- Positions, not wall-clock: the transport's start lag varies, and a
+         look taken by the clock could land on either side of the wrap. -->
+    <wait-playhead position="132000" minAdvance="4096" timeoutMs="20000"/>
+    <wait-ms ms="100"/>
+    <assert-recorded-clip trackPath="Arr:0" clips="1" growing="true"
+                          startFrame="0" startTolerance="0"
+                          minDurationFrames="16000" maxDurationFrames="56000"/>
+    <assert-clip-window clip="0,0" startTime="96000" duration="288000"/>
+    <assert-capture-hold assetName="ArrLoop" held="1"/>
+    <!-- Cycle 2, about 24000 frames in: the clip started over at the wrap.
+         Without that it would be about 120000 long. -->
+    <wait-playhead position="216000" minAdvance="4096" timeoutMs="20000"/>
+    <wait-ms ms="100"/>
+    <assert-recorded-clip trackPath="Arr:0" clips="1" growing="true"
+                          startFrame="0" startTolerance="0"
+                          minDurationFrames="4000" maxDurationFrames="48000"/>
+    <record-stop/>
+    <assert-recorded-clip trackPath="Arr:0" clips="1" takes="2" passes="2"/>
+    <arm-track trackPath="Arr:0" armed="0"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="1"/>
+    <assert-track-count root="Arr" equals="2"/>
+  </assertions>
+
+</SActionScript>

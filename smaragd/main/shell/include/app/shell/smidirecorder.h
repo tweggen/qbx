@@ -7,6 +7,7 @@
 #include <QList>
 #include <QObject>
 #include <QString>
+#include <QStringList>
 
 #include "app/shell/splayheadclock.h"
 #include "tw/core/twtypes.h"
@@ -14,6 +15,7 @@
 
 class QTimer;
 class SApplication;
+class SObject;
 class STrack;
 
 /**
@@ -142,6 +144,10 @@ public:
 
     bool isActive() const { return active_; }
     QString errorMessage() const { return error_; }
+    /// The arrangements the last commit placed a take into (proposal 58).
+    QStringList lastArrangements() const { return lastArrangements_; }
+    /// Why armed lanes were left out of the last collection (answer 10).
+    QStringList skippedReasons() const { return skips_; }
 
     /// Where the take was told to begin, in project frames.
     offset_t recordStartFrame() const { return recordStart_; }
@@ -222,9 +228,14 @@ private:
 
     struct Armed {
         STrack    *track = nullptr;
-        QList<int> path;
+        QList<int> path;              // relative to `rootObj`
         int        portIndex = -1;
         int        channel   = -1;    // -1 = any
+        // THE ROOT THE TRACK WAS FOUND IN (proposal 58, QBX-247): "" and the
+        // master root, or an arrangement's name and root. Every site that
+        // indexes `path` resolves THIS, never the master.
+        QString    root;
+        SObject   *rootObj = nullptr;
     };
 
     // One port's pre-capture buffer, kept across `start()`'s own
@@ -321,6 +332,13 @@ private:
     /// ENUMERATION, so a case can tell "the member was never asked" from
     /// "the member was asked and the planner left it alone" (the kind filter).
     int lastGroupMembers_ = 0;
+    // Proposal 58: why armed lanes were left out at the collection (answer
+    // 10: an arrangement no placement reaches), the notes and events dropped
+    // because the arrangement was not heard when they were played (answer
+    // 2), and the arrangements the last commit placed a take into.
+    QStringList skips_;
+    int         dropped_ = 0;
+    QStringList lastArrangements_;
 };
 
 #endif // _SMIDIRECORDER_H_

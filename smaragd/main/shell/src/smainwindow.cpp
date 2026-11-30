@@ -1991,19 +1991,17 @@ void SMainWindow::onRecordTriggered()
     if( !SApplication::app().startRecording() ) {
         // A modal headless is a HANG, not a refusal (a scripted press-record
         // with nothing armed must come back).
+        // THE REFUSING RECORDER'S REASON (proposal 58 §2.6). This used to
+        // show the AUDIO recorder's message whatever was armed, so a MIDI-only
+        // press that was refused always said "no armed tracks".
+        const QString why = SApplication::app().recordRefusal();
         if( SApplication::app().isTestCaseMode() ) {
-            TW_LOGW( "ui.shell", "Cannot Record: %s",
-                     SApplication::app().audioRecorder()
-                         ? SApplication::app().audioRecorder()->errorMessage().toUtf8().constData()
-                         : "recording could not start" );
+            TW_LOGW( "ui.shell", "Cannot Record: %s", why.toUtf8().constData() );
             return;
         }
         QMessageBox::information(
             this, "Cannot Record",
-            SApplication::app().audioRecorder()
-                ? QStringLiteral( "Recording could not start: %1" )
-                      .arg( SApplication::app().audioRecorder()->errorMessage() )
-                : QStringLiteral( "Recording could not start." ) );
+            QStringLiteral( "Recording could not start: %1" ).arg( why ) );
         return;
     }
     actRecord_->setIcon( QIcon( QPixmap( (const char **)recon_xpm ) ) );
@@ -2793,6 +2791,10 @@ void SMainWindow::buildStatusBar()
     QObject::connect( &SApplication::app(),
                       SIGNAL( takesLanded( int, int, bool ) ),
                       this, SLOT( onTakesLanded( int, int, bool ) ) );
+    // Proposal 58 answer 11, through the same transient message area.
+    QObject::connect( &SApplication::app(),
+                      SIGNAL( recordedIntoArrangements( const QString & ) ),
+                      this, SLOT( onRecordedIntoArrangements( const QString & ) ) );
 
     // THE SOLO INDICATOR (QBX-257), its own permanent widget for the reasons
     // the two notes above give: modeLabel_ belongs to the mixer view's
@@ -3043,6 +3045,15 @@ void SMainWindow::onTakesLanded( int takeCount, int trackCount, bool expanded )
         tr( "Recorded %n take(s) on %1 track(s). Press T on a track to show "
             "its take lanes.", "", takeCount ).arg( trackCount ),
         15000 );
+}
+
+void SMainWindow::onRecordedIntoArrangements( const QString &message )
+{
+    // The text is the app's, so the log line the gate reads and the status
+    // line the user reads cannot say different things.
+    QString m = message;
+    if( !m.isEmpty() ) m[0] = m[0].toUpper();
+    statusBar()->showMessage( m + QLatin1Char( '.' ), 15000 );
 }
 
 void SMainWindow::onRecordingLanesSkipped( int count, const QString &firstWhy )

@@ -6,6 +6,9 @@
 #include <vector>
 
 #include <QDateTime>
+#include <QPair>
+#include <QSet>
+#include <functional>
 #include <QHash>
 #include <QTime>
 #include <QDir>
@@ -21,6 +24,7 @@
 #include "app/model/splacements.h"
 #include "app/model/sproject.h"
 #include "app/model/srecordingfiles.h"
+#include "app/model/sarrangements.h"
 #include "app/model/sprojectprops.h"
 #include "app/objects/cut/scut.h"
 #include "app/objects/cut/splacerecordingaction.h"
@@ -143,21 +147,41 @@ bool SAudioRecorder::collectArmed_()
     armed_.clear();
     SProject *project = app_ ? app_->getCurrentProject() : nullptr;
     if( !project ) return false;
-    std::vector<std::pair<STrack *, QList<int> > > found;
-    // check_root_resolution: suspect QBX-247 -- this reason was WRONG: arm-track resolves splacements::rootNamed(), so a track in an arrangement CAN be armed and is then never collected, and start() refuses with "no armed tracks"
-    collectArmed( project->masterRoot(), QList<int>(), found );
-    for( const auto &pr : found ) {
-        Armed a;
-        a.track = pr.first;
-        a.path  = pr.second;
-        a.mask  = pr.first->getRecordingChannels();
-        int slot = -1;
-        if( SSamplerProgram *prog = ssamplerwiring::recordTargetOf( pr.first, &slot ) ) {
-            a.sampler     = prog;
-            a.samplerSlot = slot;
-            a.mask        = prog->recordInputMask();
+    skips_.clear();
+    // EVERY ROOT, the master first and then the arrangements by name
+    // (proposal 58, QBX-247), exactly as SMidiRecorder::collectArmed_ looks:
+    // `arm-track` arms a track in whatever root its path names.
+    for( const srecroots::Root &r : srecroots::all( project ) ) {
+        std::vector<std::pair<STrack *, QList<int> > > found;
+        collectArmed( r.obj, QList<int>(), found );
+        // AN ARRANGEMENT NO PLACEMENT REACHES CAN NEVER BE HEARD (answer 10):
+        // its lanes are left out WITH A REASON. Not a take INTO AN INSTRUMENT
+        // (proposal 56 Q6): that lands in the instance and is placed on no
+        // timeline, so where the arrangement is heard does not matter to it.
+        const bool unplaced = !r.name.isEmpty()
+                              && !splayhead::reachable( project, r.name );
+        for( const auto &pr : found ) {
+            Armed a;
+            a.track   = pr.first;
+            a.path    = pr.second;
+            a.root    = r.name;
+            a.rootObj = r.obj;
+            a.mask    = pr.first->getRecordingChannels();
+            int slot = -1;
+            if( SSamplerProgram *prog = ssamplerwiring::recordTargetOf( pr.first, &slot ) ) {
+                a.sampler     = prog;
+                a.samplerSlot = slot;
+                a.mask        = prog->recordInputMask();
+            }
+            if( unplaced && !a.sampler ) {
+                const QString why = srecroots::notPlacedReason( r.name );
+                TW_LOGW( "shell", "[REC] armed track skipped: %s",
+                         why.toStdString().c_str() );
+                if( !skips_.contains( why ) ) skips_.append( why );
+                continue;
+            }
+            armed_.push_back( a );
         }
-        armed_.push_back( a );
     }
     return !armed_.empty();
 }
@@ -174,10 +198,12 @@ bool SAudioRecorder::start()
     SProject *project = app_ ? app_->getCurrentProject() : nullptr;
     if( !project ) { error_ = QStringLiteral( "no project" ); return false; }
     if( !collectArmed_() ) {
-        error_ = QStringLiteral( "no armed tracks" );
-        TW_LOGW( "shell", "[REC] start refused: no armed tracks" );
+        error_ = skips_.isEmpty() ? QStringLiteral( "no armed tracks" )
+                                  : skips_.first();
+        TW_LOGW( "shell", "[REC] start refused: %s", error_.toStdString().c_str() );
         return false;
     }
+    grow_.clear();
 
     recordStart_ = app_->getGlobalLocatorPos();
     wasPlaying_  = app_->isPlaying();
@@ -306,8 +332,6 @@ bool SAudioRecorder::start()
 void SAudioRecorder::placeGrowingClips_()
 {
     SProject *project = app_->getCurrentProject();
-    // check_root_resolution: suspect QBX-247 -- the pass lands where collectArmed_ looked; QBX-247 decides which roots that is, and this must use the SAME one
-    SObject *mixer = splacements::rootContainer( project );
     for( Armed &a : armed_ ) {
         // A take into a sampler grows in no lane: it lands in the instrument,
         // and only when it stops (DESIGN §7: "the sample is playable when
@@ -325,13 +349,28 @@ void SAudioRecorder::placeGrowingClips_()
         // cannot hold one, and `acceptsClips()` is true for every other lane.
         // This is correctness against the next lane kind, not a fix for
         // something a case can reach today.
-        SObject *lane = splacements::placementLaneAt( mixer, a.path,
+        SObject *lane = splacements::placementLaneAt( a.rootObj, a.path,
                                                       "place-recording" );
         if( !lane ) continue;
+        // AN ARRANGEMENT LANE GROWS ONLY WHILE ITS PLACEMENTS ARE HELD
+        // (proposal 58 answer 8). A clip added inside the arrangement is an
+        // edit of it, and a placement that is NOT held on its last good
+        // capture (QBX-283) would re-render the master mid-take -- with the
+        // take in it. Then the lane grows nothing, and says so.
+        if( !a.root.isEmpty() && !arrangementHeld_( a.root ) ) {
+            TW_LOGI( "shell", "[REC] no growing clip in '%s': a placement of "
+                              "it is not held, and growing one would "
+                              "re-render the master",
+                     a.root.toStdString().c_str() );
+            continue;
+        }
         SCut *cut = new SCut( project, *content_ );
         cut->setSName( QStringLiteral( "Recording" ) );
         SLink *link = new SLink( *cut, NULL );
-        link->setStartTime( recordStart_ );
+        // An arrangement lane's clip is SEATED by the first tick that has a
+        // pass to show (growArrangements_); until then it is empty.
+        link->setStartTime( a.root.isEmpty() ? recordStart_ : (offset_t) 0 );
+        if( !a.root.isEmpty() ) cut->setDuration( 0 );
         link->setParent( lane );
         a.cut  = cut;
         a.link = link;
@@ -428,7 +467,7 @@ void SAudioRecorder::reseatClips_()
     const offset_t at = (offset_t) std::max<std::int64_t>(
         placement_.placementFrame( trimmed_ ), 0 );
     for( Armed &a : armed_ )
-        if( a.link ) a.link->setStartTime( at );
+        if( a.link && a.root.isEmpty() ) a.link->setStartTime( at );
 }
 
 void SAudioRecorder::poll()
@@ -478,7 +517,7 @@ void SAudioRecorder::poll()
                                                         + (std::int64_t) shown
                                                         - inLoop );
             for( Armed &a : armed_ ) {
-                if( !a.link || !a.cut ) continue;
+                if( !a.link || !a.cut || !a.root.isEmpty() ) continue;
                 if( a.link->getStartTime() != (offset_t) cycleIn_ )
                     a.link->setStartTime( (offset_t) cycleIn_ );
                 if( a.cut->getSrcStart() != Fraction( passSrcOffset ) )
@@ -488,8 +527,9 @@ void SAudioRecorder::poll()
             }
         } else if( shown > 0 ) {
             for( Armed &a : armed_ )
-                if( a.cut ) a.cut->setDuration( shown );
+                if( a.cut && a.root.isEmpty() ) a.cut->setDuration( shown );
         }
+        growArrangements_( shown );
     }
 
     // PUNCH-OUT. The take ends by itself once its placement passes the out
@@ -600,9 +640,7 @@ void SAudioRecorder::snapPassWide_( std::int64_t *a, std::int64_t *b ) const
     if( n <= 0 ) return;
 
     SProject *project = app_ ? app_->getCurrentProject() : nullptr;
-    // check_root_resolution: suspect QBX-247 -- the pass lands where collectArmed_ looked; QBX-247 decides which roots that is, and this must use the SAME one
-    SObject *mixer = splacements::rootContainer( project );
-    if( !mixer ) return;
+    if( !project ) return;
 
     // Every child edge on every ARMED lane -- AND, in a takes mode, on the
     // un-armed members of an armed lane's edit group (plan 53 §3.5, §8 M5,
@@ -616,6 +654,12 @@ void SAudioRecorder::snapPassWide_( std::int64_t *a, std::int64_t *b ) const
     QList<SObject *> lanes;
     for( const Armed &arm : armed_ ) {
         if( arm.sampler ) continue;    // its lane gains nothing (Q6)
+        // THE MASTER'S PLAIN PASS ONLY (proposal 58): the snap is about the
+        // device clock's quantisation of the record START, in master frames.
+        // An arrangement's passes are cut at exact model positions (a
+        // placement's edge, a loop's wrap) by the walk and are not snapped.
+        if( !arm.root.isEmpty() ) continue;
+        SObject *mixer = arm.rootObj;
         SObject *lane = splacements::laneAt( mixer, arm.path );
         if( !lane ) continue;
         if( !lanes.contains( lane ) ) lanes.append( lane );
@@ -715,11 +759,12 @@ void SAudioRecorder::commitPlacement_()
     // them as covering columns and stack a take on them.
     removeGrowingClips_();
 
+    lastArrangements_.clear();
     lastFiles_.clear();
     for( const Armed &a : armed_ ) lastFiles_.append( a.file );
     // The lanes this pass actually placed on; Q11's auto-expand reads it after
     // the commit scope closes.
-    QList<QList<int>> landed;
+    QList<int> landed;                 // indices into armed_
     // Reset per pass: a cycle or punch pass is never snapped and must report
     // 0 rather than the previous plain pass's delta.
     snapDeltaA_ = 0;
@@ -837,8 +882,81 @@ void SAudioRecorder::commitPlacement_()
     // that function alone would leave a punch-out's placements unwrapped --
     // one undo step per segment per track. The scope is re-entrant, so when
     // stopRecording DID call us this just nests.
-    // check_root_resolution: suspect QBX-247 -- the pass lands where collectArmed_ looked; QBX-247 decides which roots that is, and this must use the SAME one
-    SObject *mixer = splacements::rootContainer( project );
+    // ---- RECORDING INTO AN ARRANGEMENT (proposal 58, QBX-247) ------------
+    //
+    // `segs` above is the MASTER's plan, and a master lane keeps exactly it.
+    // An arrangement lane is planned in ITS root's frames: the capture's
+    // master span is cut into the arrangement's PASSES -- one per traversal
+    // of its region, whatever caused it (answers 2-5) -- by the walk the
+    // arrangement tab's cursor takes, and every pass is one segment.
+    //
+    // WHERE A PASS LANDS. Where it was first HEARD -- the punch-in rule
+    // (answer 9) -- and a pass bounded by a LOOP keeps the loop's end as its
+    // extent, so the passes of one loop are alternatives for the same bars.
+    // It does NOT land at the loop start the way an event pass does
+    // (srecroots::landingOf): the capture frames in front of where it was
+    // first heard were played while the arrangement was NOT heard, and
+    // input there is dropped (answer 2).
+    //
+    // A PASS THROUGH A STRETCH OR A WARP CANNOT BE PLACED LINEARLY: a frame of
+    // the master is not a frame of the arrangement there. It is not placed,
+    // and the lane says why (answer 7).
+    const srecroots::MasterCycle cyc = masterCycle_();
+    std::int64_t uA = firstPlace, uB = firstPlace + placeable;
+    if( punch_ && !cycle_ ) {
+        uA = std::max<std::int64_t>( uA, (std::int64_t) punchIn_ );
+        uB = std::min<std::int64_t>( uB, (std::int64_t) punchOut_ );
+    }
+    struct RootPlan {
+        std::vector<Seg> segs;
+        bool             stretched = false;
+        bool             heard     = false;
+    };
+    QHash<QString, RootPlan> rootPlans;
+    for( const Armed &a : armed_ ) {
+        if( a.root.isEmpty() || a.sampler || rootPlans.contains( a.root ) )
+            continue;
+        RootPlan rp;
+        const QList<srecroots::Pass> ps =
+            uB > uA ? srecroots::passes( project, a.root, cyc, uA, uB )
+                    : QList<srecroots::Pass>();
+        for( const srecroots::Pass &p : ps ) {
+            rp.heard = true;
+            if( !p.unitRate ) { rp.stretched = true; continue; }
+            Seg sg;
+            sg.at        = p.pos;
+            sg.srcOffset = (offset_t) ( trimmed_ + ( p.ua - firstPlace ) );
+            sg.len       = (length_t) ( p.ub - p.ua );
+            sg.extent    = ( p.loops && p.regionB > p.regionA )
+                               ? (length_t) ( p.regionB - p.pos ) : 0;
+            rp.segs.push_back( sg );
+        }
+        TW_LOGI( "shell", "[REC] '%s': %u pass(es) from the capture's "
+                          "[%lld, %lld)%s",
+                 a.root.toStdString().c_str(), (unsigned) rp.segs.size(),
+                 (long long) uA, (long long) uB,
+                 rp.stretched ? " (stretched passes not placed)" : "" );
+        rootPlans.insert( a.root, rp );
+    }
+    // THE PASS COUNT a press reports is the one its lanes were given: the
+    // master's plan for a master lane, an arrangement's for an arrangement
+    // lane (the larger, when a press holds both).
+    {
+        int n = 0;
+        for( const Armed &a : armed_ ) {
+            if( a.sampler ) continue;
+            n = std::max( n, a.root.isEmpty()
+                                 ? (int) segs.size()
+                                 : (int) rootPlans.value( a.root ).segs.size() );
+        }
+        lastPassCount_ = n;
+    }
+    const std::vector<Seg> noSegs;
+    auto segsFor = [&]( const Armed &a ) -> const std::vector<Seg> & {
+        if( a.root.isEmpty() ) return segs;
+        auto it = rootPlans.constFind( a.root );
+        return it == rootPlans.constEnd() ? noSegs : it.value().segs;
+    };
 
     // THE TAKE'S NAME CARRIES THE WALL-CLOCK MINUTE (plan 53 §8 P4, QBX-182),
     // taken ONCE for the whole press so that every lane of a band take agrees.
@@ -858,16 +976,24 @@ void SAudioRecorder::commitPlacement_()
     //
     // COMPUTED BEFORE ANYTHING IS SUBMITTED, because the first thing the plan
     // does is change the lanes it was computed from.
+    //
+    // A GROUP IS A GROUP IN ONE ROOT (proposal 58): its id is looked up, and
+    // its members enumerated, in the root that holds the armed lane, and it
+    // is planned over THAT root's segments.
     struct GroupPlan {
         srecplan::GroupExtent ext;
         QString               mode;     ///< the armed lanes' mode (see below)
         QString               file;     ///< an armed member's capture
+        QString               root;     ///< the root the group lives in
+        SObject              *rootObj = nullptr;
+        const std::vector<Seg> *segs = nullptr;
         QList<QList<int>>     unarmed;
     };
-    QHash<int, GroupPlan> groups;
+    QHash<QPair<QString, int>, GroupPlan> groups;
     for( const Armed &a : armed_ ) {
         if( a.sampler ) continue;      // lands in the instrument (Q6)
         if( !QFileInfo( a.file ).exists() ) continue;
+        SObject *mixer = a.rootObj;
         SObject *lane = splacements::laneAt( mixer, a.path );
         const int gid = lane ? lane->getEditGroup() : 0;
         if( gid == 0 ) continue;
@@ -879,7 +1005,10 @@ void SAudioRecorder::commitPlacement_()
         // `record_mode_replace_group` is the gate for exactly that.
         if( m != srecplan::Mode::Takes && m != srecplan::Mode::TakesSplit )
             continue;
-        GroupPlan &gp = groups[ gid ];
+        GroupPlan &gp = groups[ qMakePair( a.root, gid ) ];
+        gp.root    = a.root;
+        gp.rootObj = mixer;
+        gp.segs    = &segsFor( a );
         if( gp.mode.isEmpty() ) { gp.mode = mode; gp.file = a.file; }
         else if( gp.mode != mode ) {
             // TWO ARMED MEMBERS OF ONE GROUP IN DIFFERENT MODES. Each plans
@@ -897,7 +1026,7 @@ void SAudioRecorder::commitPlacement_()
         ctx.mode = m;
         ctx.kind = SContentKind::Audio;
         const srecplan::LaneSnapshot snap = srecplan::snapshot( lane, a.path );
-        for( const Seg &sg : segs ) {
+        for( const Seg &sg : segsFor( a ) ) {
             srecplan::Span sp;
             sp.a      = sg.at;
             sp.b      = sg.at + (offset_t) sg.len;
@@ -910,13 +1039,16 @@ void SAudioRecorder::commitPlacement_()
     for( auto it = groups.begin(); it != groups.end(); ++it ) {
         if( !it.value().ext.present() ) continue;
         QList<SObject *> members;
-        seditgroups::membersOf( mixer, it.key(), members );
+        seditgroups::membersOf( it.value().rootObj, it.key().second, members );
         for( SObject *m : members ) {
-            const QList<int> mp = strackpath::pathOf( mixer, m );
+            const QList<int> mp = strackpath::pathOf( it.value().rootObj, m );
             if( mp.isEmpty() ) continue;
             bool isArmed = false;
             for( const Armed &a : armed_ )
-                if( a.path == mp ) { isArmed = true; break; }
+                if( a.root == it.value().root && a.path == mp ) {
+                    isArmed = true;
+                    break;
+                }
             if( isArmed ) continue;        // it submits for itself, below
             it.value().unarmed.append( mp );
         }
@@ -933,7 +1065,7 @@ void SAudioRecorder::commitPlacement_()
                      a.file.toStdString().c_str() );
             skipped_.append( { a.path, a.file,
                                QStringLiteral( "its capture file was never "
-                                               "written" ) } );
+                                               "written" ), a.root } );
             continue;
         }
 
@@ -958,7 +1090,8 @@ void SAudioRecorder::commitPlacement_()
                 TW_LOGW( "shell", "[REC] the instrument refused the recording: %s",
                          a.file.toStdString().c_str() );
                 skipped_.append( { a.path, a.file,
-                                   QStringLiteral( "the instrument refused the recording" ) } );
+                                   QStringLiteral( "the instrument refused the recording" ),
+                                   a.root } );
             } else {
                 TW_LOGI( "shell", "[REC] recorded into NassauDigital slot %d: %s "
                                   "[%lld, +%lld)",
@@ -971,7 +1104,26 @@ void SAudioRecorder::commitPlacement_()
         // verb with the answer (plan 53 §5.3). `place-recording` cannot
         // resolve one: `objects/cut` may not depend on `objects/track`, where
         // the folder walk lives (srecordmode.h says so at length).
+        SObject *mixer = a.rootObj;
         const QString mode = srecmode::resolveMode( mixer, a.track, project );
+
+        // AN ARRANGEMENT LANE THAT GOT NO PASS (proposal 58) says why: every
+        // pass went through a stretch (answer 7), or the arrangement was not
+        // heard at all while the take ran (answer 2: that input is dropped).
+        if( !a.root.isEmpty() ) {
+            const RootPlan rp = rootPlans.value( a.root );
+            QString why;
+            if( rp.stretched ) why = srecroots::stretchedReason( a.root );
+            else if( !rp.heard )
+                why = QStringLiteral( "'%1' was not heard while recording" )
+                          .arg( a.root );
+            if( !why.isEmpty() ) {
+                TW_LOGW( "shell", "[REC] lane skipped: %s",
+                         why.toStdString().c_str() );
+                skipped_.append( { a.path, a.file, why, a.root } );
+            }
+            if( rp.segs.empty() ) continue;
+        }
 
         // THE GROUP EXTENT GOVERNS THE ARMED LANES TOO (plan 53 §3.4's "ONE
         // rule for EVERY member, armed or not"): an armed lane whose own `C`
@@ -980,8 +1132,9 @@ void SAudioRecorder::commitPlacement_()
         // of the SAME extent -- which is what `correspondingClip` matches on.
         SObject *lane = splacements::laneAt( mixer, a.path );
         const int gid = lane ? lane->getEditGroup() : 0;
-        const GroupPlan *gp = ( gid != 0 && groups.contains( gid ) )
-                                  ? &groups[ gid ] : nullptr;
+        const QPair<QString, int> gk( a.root, gid );
+        const GroupPlan *gp = ( gid != 0 && groups.contains( gk ) )
+                                  ? &groups[ gk ] : nullptr;
         const offset_t gStart = gp ? gp->ext.a : 0;
         const length_t gLen   = gp ? gp->ext.length() : 0;
 
@@ -1003,17 +1156,25 @@ void SAudioRecorder::commitPlacement_()
         // not wait for it.
         SActionHistory *hist = app_->actionHistory();
         const int rejectedBefore = hist ? hist->rejectedCount() : 0;
-        for( const Seg &s : segs )
-            app_->submitAction( new SPlaceRecordingAction(
+        for( const Seg &s : segsFor( a ) ) {
+            SAction *act = new SPlaceRecordingAction(
                 a.path, a.file, s.at, s.srcOffset, s.len, mode, s.extent,
-                true, gStart, gLen, stamp ) );
+                true, gStart, gLen, stamp );
+            // THE ROOT THE LANE IS IN (QBX-249: it lives in pathRoot_, and the
+            // verb, its inverse and the undo all read it from there).
+            act->setPathRoot( a.root );
+            app_->submitAction( act );
+        }
         const int rejectedAfter = hist ? hist->rejectedCount() : rejectedBefore;
         // WHICH LANES GAINED A TAKE (plan 53 Q11). Same sampling, same reason
         // as the refusal below it reads -- a lane that refused is exactly a
         // lane that gained nothing, so the two answers come from one
         // measurement rather than from two that could disagree.
-        if( rejectedAfter == rejectedBefore && lane )
-            landed.append( a.path );
+        if( rejectedAfter == rejectedBefore && lane ) {
+            landed.append( (int) ( &a - armed_.data() ) );
+            if( !a.root.isEmpty() && !lastArrangements_.contains( a.root ) )
+                lastArrangements_.append( a.root );
+        }
         if( rejectedAfter > rejectedBefore ) {
             // The mode is named because it is the actionable half: the same
             // lane under `takes` would have taken the pass, and the user's way
@@ -1026,7 +1187,7 @@ void SAudioRecorder::commitPlacement_()
             TW_LOGW( "shell", "[REC] lane refused the pass: %s (mode '%s')",
                      a.file.toStdString().c_str(),
                      mode.toStdString().c_str() );
-            skipped_.append( { a.path, a.file, why } );
+            skipped_.append( { a.path, a.file, why, a.root } );
         }
     }
     // ---- THE UN-ARMED EDIT-GROUP MEMBERS (plan 53 §3.4, D4 (a)) ----------
@@ -1049,10 +1210,13 @@ void SAudioRecorder::commitPlacement_()
         SActionHistory *hist = app_->actionHistory();
         const int before = hist ? hist->rejectedCount() : 0;
         for( const QList<int> &mp : gp.unarmed )
-            for( const Seg &s : segs )
-                app_->submitAction( new SPlaceRecordingAction(
+            for( const Seg &s : *gp.segs ) {
+                SAction *act = new SPlaceRecordingAction(
                     mp, gp.file, s.at, s.srcOffset, s.len, gp.mode, s.extent,
-                    false, gp.ext.a, gp.ext.length(), QString() ) );
+                    false, gp.ext.a, gp.ext.length(), QString() );
+                act->setPathRoot( gp.root );
+                app_->submitAction( act );
+            }
         const int after = hist ? hist->rejectedCount() : before;
         if( after > before )
             // NOT in `skipped_`: that list is about capture files nobody used,
@@ -1061,7 +1225,8 @@ void SAudioRecorder::commitPlacement_()
             // rather than reported as an unused recording.
             TW_LOGW( "shell", "[REC] %d un-armed edit-group member(s) of group "
                               "%d did not take the structure (mode '%s')",
-                     after - before, it.key(), gp.mode.toStdString().c_str() );
+                     after - before, it.key().second,
+                     gp.mode.toStdString().c_str() );
     }
 
     app_->endRecordCommit();
@@ -1085,7 +1250,13 @@ void SAudioRecorder::commitPlacement_()
     // across passes. `landing` -- the default -- expands only what actually
     // gained a take, so an armed lane that refused does not open to show
     // nothing.
-    applyLandingFeedback_( landed, (int) segs.size() );
+    {
+        int perLane = 0;
+        for( int i : landed )
+            perLane = std::max( perLane,
+                                (int) segsFor( armed_[(std::size_t) i] ).size() );
+        applyLandingFeedback_( landed, perLane );
+    }
 
     // ONE REPORT PER PASS, never one per lane: a band punch across eight lanes
     // that all refuse must not produce eight of anything. Logged always, and
@@ -1114,7 +1285,7 @@ void SAudioRecorder::commitPlacement_()
     armed_.clear();
 }
 
-void SAudioRecorder::applyLandingFeedback_( const QList<QList<int>> &landed,
+void SAudioRecorder::applyLandingFeedback_( const QList<int> &landed,
                                             int takesPerLane )
 {
     SProject *project = app_ ? app_->getCurrentProject() : nullptr;
@@ -1132,29 +1303,29 @@ void SAudioRecorder::applyLandingFeedback_( const QList<QList<int>> &landed,
     // not, which is what punching one phrase repeatedly wants. `landing` --
     // the default -- opens only what gained a take, so a lane that refused the
     // pass does not open to show nothing.
-    QList<QList<int>> want;
+    // THE LANES, AS TRACKS (proposal 58): a path alone does not say which
+    // root it is in, so each one is resolved in its own entry's root here.
+    QList<STrack *> want;
+    auto add = [&]( const Armed &a ) {
+        STrack *t = dynamic_cast<STrack *>(
+            splacements::laneAt( a.rootObj, a.path ) );
+        if( t && !want.contains( t ) ) want.append( t );
+    };
     if( how == QLatin1String( "armed" ) ) {
-        for( const Armed &a : armed_ )
-            if( !want.contains( a.path ) ) want.append( a.path );
+        for( const Armed &a : armed_ ) add( a );
     } else {
-        for( const QList<int> &p : landed )
-            if( !want.contains( p ) ) want.append( p );
+        for( int i : landed )
+            if( i >= 0 && i < (int) armed_.size() ) add( armed_[(std::size_t) i] );
     }
     if( want.isEmpty() ) return;
 
     const int tracks = (int) want.size();
     const int takes  = tracks * ( takesPerLane > 0 ? takesPerLane : 1 );
 
-    // check_root_resolution: suspect QBX-247 -- the pass lands where collectArmed_ looked; QBX-247 decides which roots that is, and this must use the SAME one
-    SObject *mixer = splacements::rootContainer( project );
-    if( !mixer ) return;
-
     if( tracks <= kMaxAutoExpandTracks ) {
         int opened = 0;
-        for( const QList<int> &p : want ) {
-            STrack *t =
-                dynamic_cast<STrack *>( splacements::laneAt( mixer, p ) );
-            if( !t || t->takesExpanded() ) continue;
+        for( STrack *t : want ) {
+            if( t->takesExpanded() ) continue;
             t->setTakesExpanded( true );
             ++opened;
         }
@@ -1183,6 +1354,72 @@ QStringList SAudioRecorder::unusedRecordings() const
     return out;
 }
 
+// ------------------------------------------- recording into an arrangement --
+
+srecroots::MasterCycle SAudioRecorder::masterCycle_() const
+{
+    srecroots::MasterCycle c;
+    c.on  = cycle_ && cycleOut_ > cycleIn_;
+    c.in  = (std::int64_t) cycleIn_;
+    c.out = (std::int64_t) cycleOut_;
+    return c;
+}
+
+bool SAudioRecorder::arrangementHeld_( const QString &root ) const
+{
+    return srecroots::held( app_ ? app_->getCurrentProject() : nullptr, root );
+}
+
+void SAudioRecorder::growArrangements_( length_t shown )
+{
+    // THE GROWING CLIP OF AN ARRANGEMENT LANE (proposal 58 answer 8): the
+    // pass being recorded NOW, in the arrangement's frames, seated where that
+    // pass was first heard and overwritten at each new pass -- the master's
+    // cycle preview above, with the arrangement's passes for the cycle's.
+    // The passes are walked INCREMENTALLY, one tick's worth at a time, and a
+    // pass the tick boundary cut in two is joined again.
+    if( !placement_.anchored || !content_ ) return;
+    SProject *project = app_ ? app_->getCurrentProject() : nullptr;
+    if( !project ) return;
+    const std::int64_t firstPlace = placement_.placementFrame( trimmed_ );
+    const std::int64_t uEnd = firstPlace + (std::int64_t) shown;
+    const srecroots::MasterCycle cyc = masterCycle_();
+    for( Armed &a : armed_ ) {
+        if( a.root.isEmpty() || !a.cut || !a.link ) continue;
+        Grow &g = grow_[ a.root ];
+        if( !g.started ) { g.started = true; g.grownTo = firstPlace; }
+        if( uEnd > g.grownTo ) {
+            QList<srecroots::Pass> np =
+                srecroots::passes( project, a.root, cyc, g.grownTo, uEnd );
+            if( !g.passes.isEmpty() && !np.isEmpty() ) {
+                srecroots::Pass &last = g.passes.last();
+                const srecroots::Pass &f = np.first();
+                if( last.ub == f.ua && last.masterPass == f.masterPass
+                    && last.unitRate && f.unitRate
+                    && f.pos == last.pos + (offset_t) ( last.ub - last.ua ) ) {
+                    last.ub = f.ub;
+                    np.removeFirst();
+                }
+            }
+            g.passes += np;
+            g.grownTo = uEnd;
+        }
+        // Nothing heard yet, or heard through a stretch (answer 7: that pass
+        // will not be placed, so it is not previewed either).
+        if( g.passes.isEmpty() || !g.passes.last().unitRate ) {
+            if( a.cut->getDuration() != 0 ) a.cut->setDuration( 0 );
+            continue;
+        }
+        const srecroots::Pass &p = g.passes.last();
+        const offset_t at  = p.pos;
+        const offset_t src = (offset_t) ( trimmed_ + ( p.ua - firstPlace ) );
+        const length_t len = (length_t) ( p.ub - p.ua );
+        if( a.link->getStartTime() != at ) a.link->setStartTime( at );
+        if( a.cut->getSrcStart() != Fraction( src ) ) a.cut->setStartOffset( src );
+        if( a.cut->getDuration() != len ) a.cut->setDuration( len );
+    }
+}
+
 QString SAudioRecorder::describe() const
 {
     // `skipped`/`unused` are here because `describe()` is the only surface a
@@ -1193,7 +1430,8 @@ QString SAudioRecorder::describe() const
     // the PR says so.
     return QStringLiteral( "rec=%1 start=%2 p0=%3 anchored=%4 inLat=%5 outLat=%6 "
                            "userOff=%7 comp=%8 trim=%9 passes=%10 dev=%11 "
-                           "snapA=%12 skipped=%13 unused=%14" )
+                           "snapA=%12 skipped=%13 unused=%14 into=%15 "
+                           "skips=%16" )
         .arg( active_ ? "on" : "off" )
         .arg( (qlonglong) recordStart_ )
         .arg( (qlonglong) placement_.p0 )
@@ -1207,5 +1445,9 @@ QString SAudioRecorder::describe() const
         .arg( deviceName_.isEmpty() ? QStringLiteral( "-" ) : deviceName_ )
         .arg( (qlonglong) snapDeltaA_ )
         .arg( (int) skipped_.size() )
-        .arg( (int) unusedRecordings().size() );
+        .arg( (int) unusedRecordings().size() )
+        // Proposal 58, APPENDED: the arrangements the last commit placed a
+        // take into, and why armed lanes were left out at the collection.
+        .arg( lastArrangements_.join( QLatin1Char( ',' ) ) )
+        .arg( skips_.join( QStringLiteral( "; " ) ) );
 }

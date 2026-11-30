@@ -112,7 +112,9 @@ void SUnusedRecordingsView::onRecordingLanesSkipped( int count,
             QStringLiteral( "%1 — %2 (%3)" )
                 .arg( file )
                 .arg( sl.why )
-                .arg( strackpath::pathToString( sl.path ) ) );
+                .arg( ( sl.root.isEmpty() ? QString()
+                                          : sl.root + QLatin1Char( ':' ) )
+                      + strackpath::pathToString( sl.path ) ) );
     }
     refresh();
 }
