@@ -133,6 +133,10 @@ public:
     QList<QList<int>> getCurrentSelectionPathsFor(const QString &root) const override;
     void toggleSelectionFromPathsFor(const QList<QList<int>> &paths,
                                      const QString &root) override;
+    void addSelectionFromPathsFor(const QList<QList<int>> &paths,
+                                  const QString &root) override;
+    void removeSelectionFromPathsFor(const QList<QList<int>> &paths,
+                                     const QString &root) override;
     void addSelectionFromPaths(const QList<QList<int>> &paths) override;
     void removeSelectionFromPaths(const QList<QList<int>> &paths) override;
     void toggleSelectionFromPaths(const QList<QList<int>> &paths) override;
