@@ -4393,6 +4393,13 @@ bool SMainWindow::clickLane( const QString &trackPath, offset_t time,
     return v->clickLane( track, time, mods );
 }
 
+bool SMainWindow::pressArrangerKey( const QString &key, QString *taken )
+{
+    SStdMixerView *v = ensureArranger_();
+    if( !v ) return false;
+    return v->tkPressKey( key, taken );
+}
+
 bool SMainWindow::bandSelect( const QString &fromTrack, int fromTakeRow,
                               offset_t fromTime, const QString &toTrack,
                               int toTakeRow, offset_t toTime,

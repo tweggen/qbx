@@ -199,10 +199,14 @@ endforeach()
 #   mixerview_outliving_connections  QBX-301: the same window kept the old
 #                      master VIEW wired to SApplication's locator signals; a
 #                      locator tick read the freed mixer through rootName().
+#   insert_sample_key  QBX-324: Ctrl+Return before any lane press read
+#                      SMVActualView's uninitialised last-click track and
+#                      dereferenced it (0xbebebebebebebebe under the perturb).
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     foreach(_name transport_readout transport_readout_width_is_stable
                   folder_sum_preview take_comp_backdrop
-                  live_skip_reasons mixerview_outliving_connections)
+                  live_skip_reasons mixerview_outliving_connections
+                  insert_sample_key)
         if(TEST qxa.${_name})
             add_test(NAME qxa.poisoned_heap.${_name}
                 COMMAND $<TARGET_FILE:smaragd>
