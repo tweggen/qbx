@@ -1,0 +1,127 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  PROPOSAL 57 Z1.1, Z1.2 (QBX-331): THE NEW ZONE BUTTON of the NassauDigital
+  editor's top bar.
+
+  ONE RANGE RULE (newZoneRange, samplerui CONTRACT invariant 16), in order:
+    1. the keys HELD on the instance's device MIDI input: lowest..highest;
+    2. else the LAST CHORD (the editor's chord_, which persists after the
+       keys are released; the author, 2026-11-30);
+    3. else the right-clicked key (Z2's menu only; the button passes none);
+    4. else the LAST KEY PLAYED (SSamplerProgram::lastKey);
+    5. else REFUSED, with a reason, and the button greyed with it.
+  Each section below puts the inputs of the LATER rules in place and shows
+  they lose, so a sabotage of one rule can fail only its own section:
+    * last key: no chord and no key held (the editor opened after the key);
+    * chord: lastKey present and different (chord 55;48 gives 48..55, the
+      last key alone 48..48);
+    * held: a STALE chord present and different (50;57;62 played, 62 let go:
+      held 50..57, chord 50..62, last key 62..62).
+
+  A new zone is ONE submit (invariant 17): add-zone keyLo keyHi rootKey=lo
+  velLo=1 velHi=127 with one empty layer and an explicit id, then select-zones
+  mode="replace" on that id. One undo removes it and gives back the previous
+  selection; the redo gives the same ids. Velocity 1..127, not 0..127 (the
+  author, 2026-11-30): a velocity-0 note-on is a note-off. Overlap with an
+  existing zone is allowed and named in the status line.
+
+  Zones (ids from nextId): 1 = keys 36..47, 3 = keys 60..71.
+  The new ones: 5 (layer 6) on the last key, 7 (layer 8) on the chord,
+  9 (layer 10) on the held keys.
+-->
+<SActionScript version="1" name="sampler_q9_zone_new">
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+    <insert-plugin trackPath="0" slotIndex="0"
+                   format="tw" uid="tw.native.nassaudigital"
+                   name="NassauDigital" vendor="Nassau"
+                   path="" nIn="0" nOut="2"/>
+    <add-zone trackPath="0" slotIndex="0" keyLo="36" keyHi="47"><layer src="test:a"/></add-zone>
+    <add-zone trackPath="0" slotIndex="0" keyLo="60" keyHi="71"><layer src="test:d"/></add-zone>
+    <set-track-input trackPath="0" input="midi:capture:any"/>
+    <plugin-row-command trackPath="0" slotIndex="0" command="edit" gesture="menu" compact="0"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|tap=1|"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" zoneIds="1;3" lastKey="-1" capture="two"/>
+
+    <!-- 5. REFUSED: nothing held, no chord, no key played. The button is
+         greyed with the reason, the gesture refuses, nothing changes. -->
+    <assert-sampler-editor trackPath="0" slotIndex="0"
+                           contains="|newZone=refused:Hold the keys the new zone should cover, or play one key.|"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0"
+                           contains="|buttons=zone-new:0:Hold the keys the new zone should cover, or play one key.;"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="zone-new" expect="0"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="two" nextId="5"/>
+
+    <!-- 4. THE LAST KEY PLAYED: key 64 played while the editor was closed,
+         so its tap holds no chord. Zone 3 covers 64: overlap is allowed. -->
+    <sampler-editor trackPath="0" slotIndex="0" action="close"/>
+    <midi-in-event kind="noteon" key="64" velocity="100" channel="0"/>
+    <midi-in-event kind="noteoff" key="64" channel="0"/>
+    <wait-ms ms="100"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" lastKey="64"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="open"/>
+    <select-zones trackPath="0" slotIndex="0" zones="1"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|held=|"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|newZone=64-64:last|"/>
+    <!-- The reason is in the tooltip only while the button is greyed. -->
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|buttons=zone-new:1:"
+                           absent="Hold the keys the new zone should cover"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="zone-new"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" zoneIds="1;3;5" selected="5"
+                            scope="zone" id="5" attr="rootKey" value="64"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|zones=1:36-47/0-127;3:60-71/0-127;5:64-64/1-127|"/>
+    <!-- THE VELOCITY FLOOR: 1..127, written. -->
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="5" attr="velLo" value="1"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="5" attr="velHi" value="127"/>
+    <!-- ONE EMPTY LAYER: no src. -->
+    <assert-sampler-program trackPath="0" slotIndex="0" xmlContains="&lt;layer id=&quot;6&quot; src=&quot;&quot; start="/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="overlaps zone 3"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|view=key|"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" capture="last"/>
+    <!-- ONE UNDO removes the zone AND gives back the previous selection. -->
+    <undo/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="two" ignoreNextId="1" nextId="7"
+                            selected="1"/>
+    <redo/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="last" selected="5"/>
+
+    <!-- 2. THE LAST CHORD beats the last key: 55 then 48 played together and
+         let go. The chord is 48..55; the last key, 48, alone would give 48..48. -->
+    <sampler-hold-keys trackPath="0" slotIndex="0" keys="55;48"/>
+    <sampler-hold-keys trackPath="0" slotIndex="0" release="48;55"/>
+    <wait-ms ms="100"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" lastKey="48"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|held=|"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|newZone=48-55:chord|"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="zone-new"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" zoneIds="1;3;5;7" selected="7"
+                            scope="zone" id="7" attr="rootKey" value="48"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains=";7:48-55/1-127|"/>
+
+    <!-- 1. THE HELD KEYS beat a STALE chord: 50, 57 and 62 played, 62 let go
+         while 50 and 57 are still held. Held 50..57; the chord 50..62; the
+         last key 62. -->
+    <sampler-hold-keys trackPath="0" slotIndex="0" keys="50;57;62"/>
+    <sampler-hold-keys trackPath="0" slotIndex="0" release="62"/>
+    <wait-ms ms="100"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" lastKey="62"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|held=50;57|"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|newZone=50-57:held|"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="zone-new"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" zoneIds="1;3;5;7;9" selected="9"
+                            scope="zone" id="9" attr="rootKey" value="50"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains=";9:50-57/1-127|"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="overlaps zone 7"/>
+    <sampler-hold-keys trackPath="0" slotIndex="0" release="50;57"/>
+    <!-- Let go, the chord they leave (50..62) is what the button offers now. -->
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|newZone=50-62:chord|"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="1"/>
+  </assertions>
+
+</SActionScript>

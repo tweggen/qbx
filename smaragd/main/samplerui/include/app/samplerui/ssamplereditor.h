@@ -39,6 +39,12 @@
 // DRAG AND DROP of `application/x-smaragd-resource` (`file:` and `asset:`) onto
 // a key, a pad or a zone; see dropResource().
 //
+// ADDING AND DELETING ZONES (proposal 57 Z1, QBX-331): the top bar's New zone
+// and Delete zone buttons and the window's Delete/Backspace action. A new
+// zone's keys come from ONE function, newZoneRange(); each edit is ONE submit
+// (a composite), so one undo step. The XML pane keeps Delete and Backspace
+// while it has the focus (it accepts their ShortcutOverride).
+//
 // Every seam below exists so a headless case can drive the REAL widget and
 // read back what it shows (the arranger-menu precedent): nothing here is ever
 // asserted through geometry or a grab.
@@ -57,6 +63,7 @@
 #include "app/objects/track/strack.h"
 #include "tw/devices/midi_in_fanout.h"
 
+class QAction;
 class QButtonGroup;
 class QLabel;
 class QPlainTextEdit;
@@ -110,6 +117,30 @@ public:
     // could not be built or was refused.
     bool submitVerbXml( const QString &xml, quint64 gesture, QString *why );
 
+    // --- adding and deleting zones (proposal 57 Z1, QBX-331) ----------------
+    // A new zone's keys, THE ONE RANGE RULE every entry point uses
+    // (samplerui CONTRACT invariant 16), in order:
+    //   1. the keys HELD on the tap: lowest..highest           rule "held"
+    //   2. else the LAST CHORD (chord_, kept after release)    rule "chord"
+    //   3. else `clickedKey` (a right-click, Z2; -1 = none)     rule "click"
+    //   4. else the program's LAST KEY PLAYED                  rule "last"
+    //   5. else refused: `why` says what to do.
+    struct ZoneRange {
+        int     lo = -1;
+        int     hi = -1;
+        QString rule;
+        QString why;
+        bool ok() const { return lo >= 0; }
+    };
+    ZoneRange newZoneRange( int clickedKey ) const;
+    // The zones Delete removes: every selected zone that exists, in selection
+    // order. Empty, with `why`, when there is none.
+    QVector<std::uint32_t> zonesToDelete( QString *why ) const;
+    // The two edits, as the buttons and the key run them: ONE submit each.
+    // False and `why` on a refusal.
+    bool newZone( int clickedKey, QString *why );
+    bool deleteZones( QString *why );
+
     // --- THE SEAMS (samplerui/CONTRACT.md; the testkit's sampler-editor and
     // assert-sampler-editor verbs) ------------------------------------------
     // One line, `|`-separated fields, APPENDED to and never inserted into:
@@ -119,7 +150,11 @@ public:
     //   held=<keys ;>|tap=<0|1>|zones=<id:kLo-kHi/vLo-vHi;…>|
     //   gaps=<id:lo-hi,…;…>|zoneShown=<id|->|knobs=<id=value,…>|
     //   completions=<a,b,…>|xml=<pane text>|xmlStatus=<text>|undoIndex=<n>|
-    //   title=<window title>
+    //   title=<window title>|status=<text>|windowType=<tool|window>|
+    //   newZone=<lo-hi:held|chord|click|last | refused:reason>|
+    //   deleteZones=<ids ; | refused:reason>|
+    //   buttons=zone-new:<0|1>:<tooltip>;zone-delete:<0|1>:<tooltip>|
+    //   deleteKey=<0|1>
     QString describe() const;
 
     // Click a view button: "key" | "pad" | "map" | "zone".
@@ -154,6 +189,17 @@ public:
     // Drain the hand-selection tap now (what the poll does). Returns how many
     // messages it took.
     int  pollTap();
+    // Click the top bar's New zone / Delete zone button (QPushButton::click,
+    // which does nothing on a greyed button). True when the click submitted.
+    bool clickZoneNew();
+    bool clickZoneDelete();
+    // Press `key` ("Delete" | "Backspace") with the focus on `focus` ("view":
+    // the view shown | "xml": the XML pane's text). AS QT DOES: a
+    // ShortcutOverride to the focus widget first (it travels up to the
+    // window); only when nobody accepted it does a matching enabled window
+    // QAction fire, else the key press goes to the focus widget. False for an
+    // unknown key or focus.
+    bool pressKey( const QString &key, const QString &focus );
 
     // --- for the views --------------------------------------------------------
     QSet<int>     heldKeys() const { return held_; }
@@ -188,6 +234,8 @@ private:
     void applyHandSelection_();
     QWidget *pageFor_( View v ) const;
     QWidget *knobById_( const QString &id ) const;
+    void updateZoneButtons_();
+    void runZoneEdit_( bool create );
 
     QPointer<STrack>          track_;
     QPointer<SPluginSlot>     slot_;
@@ -203,6 +251,10 @@ private:
     SSamplerZoneView *zoneView_ = nullptr;
     SSamplerXmlPane  *xmlPane_ = nullptr;
     QLabel           *status_ = nullptr;
+    QPushButton      *zoneNew_ = nullptr;
+    QPushButton      *zoneDelete_ = nullptr;
+    QAction          *deleteKey_ = nullptr;
+    bool              lastZoneEditOk_ = false;   // what the last button/key edit did
 
     // THE TAP (hand selection): this window's own sink, held while it is open.
     audio::MidiInFanout       *fanout_ = nullptr;

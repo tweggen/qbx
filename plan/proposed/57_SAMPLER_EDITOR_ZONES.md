@@ -1,7 +1,8 @@
 # Proposal 57 — Adding and removing zones in the sampler editor
 
-**Ticket:** QBX-331. **Status:** PROPOSED (2026-11-29), not built. Written
-against `origin/main` `fb006914`.
+**Ticket:** QBX-331. **Status:** PROPOSED (2026-11-29); §7 answered by the
+author on 2026-11-30; **Z1 built** (QBX-331, see "Z1 as built" at the end); Z2
+not built. Written against `origin/main` `fb006914`.
 
 **Why.** The NassauDigital editor (proposal 56 Q7, QBX-279) can edit a zone but
 cannot make or delete one. Today a zone is added in four ways:
@@ -27,13 +28,16 @@ both edits in the editor.
    - the lowest to the highest key **held** on the instance's device MIDI
      input (DESIGN §7: "setting a range is done by playing its lowest and
      highest key");
-   - with no key held, the **right-clicked key**;
+   - with no key held, the **last chord** (answered 2026-11-30, §7 q1);
+   - else the **right-clicked key**;
    - otherwise the **last key played**.
 3. **A new zone's contents:**
    - **one empty layer**: silent, and hatched by the Map view as a velocity gap
-     until a sample is dropped or an asset linked;
+     until a sample is dropped or an asset linked *(not so as built: a layer
+     with no sample covers its velocities, so no gap is drawn; §7 q5)*;
    - `rootKey` = the zone's **lowest** key;
-   - velocity 0..127, and the core's defaults for everything else.
+   - velocity **1..127** (answered 2026-11-30, §7 q4; it was 0..127), and the
+     core's defaults for everything else.
 4. **Delete** removes **every selected zone** in **one undo step**, with **no
    confirmation**, and leaves the selection empty.
 
@@ -94,21 +98,31 @@ verbs from `buildVerb()` and submits them once.
 by every entry point:
 
 1. Keys are held (`held_` not empty): `lo = min(held_)`, `hi = max(held_)`.
-2. Else `clickedKey >= 0` (a right-click on the Key view or the Map view):
+2. Else **the last chord** (`chord_` not empty): `lo = min(chord_)`,
+   `hi = max(chord_)`. `chord_` is every key held since the last all-up, in
+   order; it persists after the keys are released, until another key is held
+   (the author, 2026-11-30, §7 q1). This is the one-handed path for the
+   button: play the range, let go, click.
+3. Else `clickedKey >= 0` (a right-click on the Key view or the Map view, Z2):
    `lo = hi = clickedKey`.
-3. Else `lastKey() >= 0`: `lo = hi = lastKey()`.
-4. Else refused: *"Hold the keys the new zone should cover, or play one
+4. Else `lastKey() >= 0`: `lo = hi = lastKey()`.
+5. Else refused: *"Hold the keys the new zone should cover, or play one
    key."*
 
-Rule 1 comes before the click. A user who holds C3 and G3 and right-clicks
-anywhere gets C3..G3: the hands choose, as DESIGN §7 says. Overlap with existing
+Rule 1 comes before the chord and the click. A user who holds C3 and G3 and
+right-clicks anywhere gets C3..G3: the hands choose, as DESIGN §7 says. While
+keys are held the chord contains them, but it may contain more (a key let go
+while others stay down): the HELD keys decide then, not the chord. Since the
+chord persists, rule 2 answers whenever the editor's tap has seen a key since
+it opened, so rules 3 and 4 answer only for an editor whose tap has seen none
+(the last key was played while it was closed, or the tap was re-acquired). Overlap with existing
 zones is **allowed** (DESIGN §2: overlapping zones are how layering is done); the
 status line says which zones the new one overlaps, and changes nothing else.
 
 ### 2.2 New zone
 
 - **The composite:**
-  - `add-zone keyLo=lo keyHi=hi rootKey=lo velLo=0 velHi=127` with one
+  - `add-zone keyLo=lo keyHi=hi rootKey=lo velLo=1 velHi=127` with one
     `<layer/>` and no `src`;
   - then `select-zones mode="replace" zones="<the id it takes>"`.
 
@@ -121,8 +135,11 @@ status line says which zones the new one overlaps, and changes nothing else.
 
 ### 2.3 Delete zones
 
-- **The composite:** one `remove-zone` per id in `rawSelection()`, in
-  selection order.
+- **The composite:** one `remove-zone` per id in `selectedZones()`, in
+  selection order. *(Correction from the build: the plan said
+  `rawSelection()`, which keeps the ids of zones that no longer exist;
+  `remove-zone` refuses an unknown id, so one stale id would have refused the
+  whole composite.)*
 - **When greyed:** with nothing selected, with this reason: *"Select the zones
   to delete first (click them, or hold their keys)."*
 - **Selection:** the selection is empty afterwards. Removed zones drop out of
@@ -139,7 +156,7 @@ status line says which zones the new one overlaps, and changes nothing else.
   - each is enabled exactly when its function would not refuse, and its
     tooltip carries the reason when it is greyed;
   - they refresh on `programChanged`, `selectionChanged` and every tap poll
-    that changes `held_`.
+    (which moves `held_` and `chord_`).
 - **Right-click menu** on the Key view, the Map view and the Zone view:
   - **one builder**, `SSamplerEditor::buildZoneMenu( View, int key, int vel )`,
     shown with `popup()`;
@@ -150,13 +167,18 @@ status line says which zones the new one overlaps, and changes nothing else.
   - **A right-click on a zone that is not selected** first selects it
     (`select-zones mode="replace"`, its own undo step, as a left click is).
     The menu then deletes what the user pointed at. A right-click on a zone
-    already in the selection keeps the selection. This is a proposed reading;
-    see §7 q2.
+    already in the selection keeps the selection. **Answered yes by the
+    author, 2026-11-30 (§7 q2).**
   - The Pad view gets **no menu**, because the author's answer named Key, Map
     and Zone. A pad's zone is created by a drop or a recording, as now.
+    **Confirmed "not now" by the author, 2026-11-30 (§7 q3).**
 - **Delete / Backspace:**
   - a window-scoped `QAction` (shortcut context `WindowShortcut`) that triggers
-    Delete zones;
+    Delete zones, enabled exactly when the Delete zone button is;
+  - the four views take the focus on a click (`Qt::ClickFocus`; a plain
+    `QWidget` takes none), so a click on a zone moves the focus out of the
+    XML pane and the key then deletes. *(Added in the build: without it a
+    zone clicked after typing in the pane left the focus in the pane.)*
   - the **XML pane must keep the keys** for editing text. `QPlainTextEdit`
     accepts the `ShortcutOverride` for Delete and Backspace, so the action does
     not fire while the pane has focus. That is gated, not assumed (§5, Z1.4).
@@ -174,9 +196,13 @@ New `sampler-editor` actions, all driving the real widgets:
 | `keypress` | `key` = `Delete` / `Backspace`, with `focus` = `view` \| `xml`; goes through the shortcut map: ShortcutOverride first, then the window's QAction |
 
 **New `describe()` fields, appended:**
-- `menu=<item:enabled:label;…>`
-- `newZone=<lo-hi|refused:reason>`
-- `deleteZones=<ids|refused:reason>`
+- `newZone=<lo-hi:rule|refused:reason>` (Z1; `rule` = `held` \| `chord` \|
+  `click` \| `last`, which rule of §2.1 answered)
+- `deleteZones=<ids|refused:reason>` (Z1)
+- `buttons=zone-new:<enabled>:<tooltip>;zone-delete:<enabled>:<tooltip>` and
+  `deleteKey=<0|1>` (Z1: the buttons' and the key action's state, so the
+  greying and its reason are asserted on the widgets, not on the function)
+- `menu=<item:enabled:label;…>` (Z2)
 
 `expect="0"` asserts a refusal, as for the existing actions.
 
@@ -184,8 +210,10 @@ New `sampler-editor` actions, all driving the real widgets:
 
 - **7 (amended).** Key, Pad and Map display and select. **The only
   exceptions:** the right-click menu of Key and Map adds and deletes zones
-  (proposal 57). Nothing else in these views writes, and QBX-280 still owns
-  edge dragging.
+  (proposal 57, Z2). Nothing else in these views writes, and QBX-280 still owns
+  edge dragging. *Z1 amends nothing here: its buttons and its key live in the
+  editor's top bar and window, not in Key, Pad or Map, so invariant 7 gains
+  only a note saying so; the menu's amendment comes with Z2.*
 - **16 (new). ONE RANGE RULE.** Every New-zone entry point resolves its range
   through `newZoneRange()`, so the button, the menu and its label cannot
   disagree.
@@ -209,19 +237,30 @@ Cases `sampler_q9_zone_new.qxa`, `sampler_q9_zone_delete.qxa`,
 `sampler_q9_zone_menu.qxa` and `sampler_q9_zone_library.qxa`. "q9" follows
 proposal 56's Q-numbering; rename if the author prefers.
 
-**New zone**
-- **Held range:** `sampler-hold-keys keys="48;55"`, then `zone-new`.
-  - `zones=` gains `48-55/0-127`, with rootKey 48 and one layer with no src.
-  - `gaps=` shows the hatched gap.
+**New zone.** Each rule of §2.1 has its own section, and in each the inputs
+of the LATER rules are present and lose, so a sabotage of one rule can fail
+only its own section:
+- **Held range, a stale chord present:** play 50, 57 and 62, let 62 go while
+  50 and 57 stay down. Held is 50..57, the chord 50..62, the last key 62:
+  `zone-new` makes 50..57.
+  - `zones=` gains `50-57/1-127`, with rootKey 50 and one layer with no src.
   - `selected=` is the new id.
-- **Held keys win over the click:** a right-click on key 60 while 48 and 55 are
-  held makes 48..55. This needs a fixture where the click and the held keys
-  disagree.
-- **Clicked key:** with nothing held, a menu at key 62 makes 62..62.
-- **Last key played:** with nothing held and no click, the button makes the
-  zone on `lastKey`.
-- **Refused:** nothing held, no click and no key played; the button is greyed
-  with its reason.
+- **The last chord, the last key present:** play 55 then 48 and let both go.
+  The chord is 48..55, the last key 48 (48..48): `zone-new` makes 48..55.
+- **Held keys win over the click (Z2):** a right-click on key 60 while 48 and
+  55 are held makes 48..55. **The chord wins over the click (Z2):** a chord
+  48..55 let go, then a right-click on key 60 makes 48..55. Both need a
+  fixture where the click and the hands disagree.
+- **Clicked key (Z2):** with nothing held and NO chord (an editor whose tap
+  has seen no key since it opened) and a different last key, a menu at key 62
+  makes 62..62.
+- **Last key played:** with nothing held, no chord (the key was played while
+  the editor was closed) and no click, the button makes the zone on
+  `lastKey`.
+- **Refused:** nothing held, no chord, no click and no key played; the button
+  is greyed with its reason.
+- **The velocity floor:** the zone's `velLo` is 1 and `velHi` 127 as the core
+  writes them.
 - **Overlap is allowed:** over an existing zone, both zones remain.
 - **Undo and redo:** one undo restores the program (`equalsCaptured`) and the
   previous selection; the redo gives the same id.
@@ -255,8 +294,16 @@ touched:
 | Arm | Should fail |
 |---|---|
 | The range ignores the high key | the held-range case |
-| The click is preferred over the held keys | the held-over-click case |
+| The held rule skipped (the chord answers) | the held-range case (stale chord) |
+| The chord preferred over the held keys | the held-range case (stale chord) |
+| The chord rule skipped | the chord case (the last key answers) |
+| The last key preferred over the chord | the chord case |
+| The last-key rule skipped | the last-key case (refused) |
+| No refusal (a default key instead) | the refused case |
+| The click is preferred over the held keys (Z2) | the held-over-click case |
+| The click is preferred over the chord (Z2) | the chord-over-click case |
 | rootKey is set to 60 | the held-range case |
+| `velLo=0` | the velocity-floor assertion |
 | No `select-zones` in the New composite | the selection assertion |
 | Delete removes only the first selected zone | the delete case |
 | Delete is submitted as N separate submits | the one-undo assertion |
@@ -314,20 +361,33 @@ call the builder the handler calls). Both go to the hand check.
 Two PRs, Z2 stacked on Z1 only if Z1 is still open when Z2 starts; otherwise
 from main.
 
-## 7. Open questions for the author
+## 7. The author's answers (2026-11-30)
 
-1. **Held keys or the last chord?** Holding two keys and clicking a button
-   needs one hand on the keyboard and one on the mouse. The editor already
-   keeps the *last chord* (`chord_`), which persists after the keys are
-   released. Should New zone use the last chord when nothing is held (rule
-   1b, before the click)? Proposed: **no**, keep the answer as given. The
-   right-click on the key is the one-handed path, and a stale chord would
-   surprise.
-2. **Right-click on an unselected zone selects it first** (§2.4), as most
-   editors do, at the cost of one extra undo step. Or should it act on the old
-   selection?
-3. **The Pad view:** should it get the menu too, with New zone on the pad's
-   key, a one-key zone? Proposed: **not now**; a drop or a recording already
-   creates a pad's zone.
-4. **Velocity 0..127 or 1..127?** Velocity 0 is a note-off on the wire, so 0
-   never plays. The core's default is 0..127, and the plan keeps it.
+The four questions this plan asked, with the author's answers (logged on
+QBX-331, 2026-11-30). Where an answer differs from the proposal, the sections
+above have been changed to it.
+
+1. **Held keys or the last chord? — The last chord, yes.** When no key is
+   held, New zone uses the last chord (`chord_`, which persists after the
+   keys are released) BEFORE the clicked key. The rule order is held keys →
+   last chord → clicked key → last key → refused (§2.1). The plan had
+   proposed "no".
+2. **A right-click on an unselected zone selects it first** — yes, as
+   proposed in §2.4 (Z2).
+3. **The Pad view gets no menu, not now** — as proposed.
+4. **Velocity 1..127**, not 0..127: New zone writes `velLo=1 velHi=127`
+   (§2.2). Velocity 0 is a note-off on the wire, so a zone starting at 0
+   claims a velocity that never plays. The core's own use of velocity 0 (its
+   defaults, its schema range, its crossfade edge) is QBX-337, filed for
+   triage; this plan does not wait for it and does not touch nassau-digital.
+
+**Left open by the build (Z1), for the author:**
+
+5. **The new zone's empty layer is not drawn as a gap.** The answers of
+   2026-11-29 (item 3 at the top) say the empty layer is "hatched by the Map
+   view as a velocity gap until a sample is dropped". The Map view's gap is
+   DESIGN §2's "a velocity no layer covers" (samplerui invariant 8): a layer
+   with no `src` still covers its velocity window, so `ssamplerzones` reports
+   no gap for it and nothing is hatched. Z1 leaves the gap rule as it is.
+   Marking a layer with no sample would be a second kind of mark (or a change
+   to invariant 8), which is the author's call.

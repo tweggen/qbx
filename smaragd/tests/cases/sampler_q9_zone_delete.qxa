@@ -1,0 +1,107 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  PROPOSAL 57 Z1.3, Z1.4 (QBX-331): THE DELETE ZONE BUTTON and the
+  Delete / Backspace key of the NassauDigital editor.
+
+  Delete removes EVERY selected zone (the ids that exist, in selection order)
+  in ONE submit, so one undo step: a remove-zone per zone and nothing else
+  (samplerui CONTRACT invariant 17). No prompt; the selection is empty after
+  it, and one undo gives back every zone at its index with its layers, and
+  the selection with them (objects/sampler: a removed zone drops out of the
+  selection and comes back with its undo). With nothing selected the button
+  and the key do nothing, and the button is greyed with its reason.
+
+  The key is a window-wide QAction (Delete and Backspace). The seam sends it
+  as Qt does: a ShortcutOverride to the focus widget first, and only when
+  nobody accepts it does the window's shortcut fire; otherwise the key press
+  goes to the focus widget. THE XML PANE OWNS THE KEYS while it has the focus
+  (invariant 18): there Delete and Backspace edit the text and delete no zone.
+
+  Zones (ids from nextId): 1 = 36..47, 3 = 48..59, 5 = 60..71, 7 = 72..83,
+  9 = 84..95, each with one layer.
+-->
+<SActionScript version="1" name="sampler_q9_zone_delete">
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+    <insert-plugin trackPath="0" slotIndex="0"
+                   format="tw" uid="tw.native.nassaudigital"
+                   name="NassauDigital" vendor="Nassau"
+                   path="" nIn="0" nOut="2"/>
+    <add-zone trackPath="0" slotIndex="0" keyLo="36" keyHi="47"><layer src="test:a"/></add-zone>
+    <add-zone trackPath="0" slotIndex="0" keyLo="48" keyHi="59"><layer src="test:b"/></add-zone>
+    <add-zone trackPath="0" slotIndex="0" keyLo="60" keyHi="71"><layer src="test:c"/></add-zone>
+    <add-zone trackPath="0" slotIndex="0" keyLo="72" keyHi="83"><layer src="test:d"/></add-zone>
+    <add-zone trackPath="0" slotIndex="0" keyLo="84" keyHi="95"><layer src="test:e"/></add-zone>
+    <plugin-row-command trackPath="0" slotIndex="0" command="edit" gesture="menu" compact="0"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" zoneIds="1;3;5;7;9" selected="" capture="five"/>
+
+    <!-- NOTHING SELECTED: greyed, with the reason; the button and the key
+         do nothing. -->
+    <assert-sampler-editor trackPath="0" slotIndex="0"
+                           contains="|deleteZones=refused:Select the zones to delete first (click them, or hold their keys).|"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0"
+                           contains=";zone-delete:0:Select the zones to delete first (click them, or hold their keys).|deleteKey=0"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="zone-delete" expect="0"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="keypress" key="Delete" focus="view"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="five"/>
+
+    <!-- THREE OF FIVE, selected out of program order: all three go in one
+         step, and the reason is gone from the tooltip. -->
+    <select-zones trackPath="0" slotIndex="0" zones="7;1;5"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|deleteZones=7;1;5|"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains=";zone-delete:1:"
+                           absent="Select the zones to delete first"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|deleteKey=1"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="zone-delete"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" zoneIds="3;9" selected=""/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|status=Deleted 3 zones"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains=";zone-delete:0:"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" capture="two"/>
+    <!-- ONE UNDO gives back all three, at their indices with their layers,
+         and the selection in its order. -->
+    <undo/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="five" selected="7;1;5"/>
+    <redo/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="two" selected=""/>
+    <undo/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="five" selected="7;1;5"/>
+
+    <!-- THE DELETE KEY, the focus on a view: the window's action fires. -->
+    <sampler-editor trackPath="0" slotIndex="0" action="keypress" key="Delete" focus="view"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="two" selected=""/>
+    <undo/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="five" selected="7;1;5"/>
+
+    <!-- BACKSPACE, on one zone a click on the Key view selected. -->
+    <sampler-editor trackPath="0" slotIndex="0" action="key" key="50"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" selected="3"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="keypress" key="Backspace" focus="view"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" zoneIds="1;5;7;9" selected=""/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|status=Deleted zone 3"/>
+    <undo/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="five" selected="3"/>
+
+    <!-- THE XML PANE KEEPS THE KEYS: with the focus in it, Delete deletes
+         the character after the cursor and Backspace the one before; the
+         selected zone stays. -->
+    <sampler-editor trackPath="0" slotIndex="0" action="xml-type" text="abc" cursor="0"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="keypress" key="Delete" focus="xml"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|xml=bc|"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="xml-type" text="abc" cursor="-1"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="keypress" key="Backspace" focus="xml"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|xml=ab|"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="five" selected="3"/>
+
+    <!-- THE SCRIPT PATH REFUSES TOO: remove-zone of an unknown id. -->
+    <remove-zone trackPath="0" slotIndex="0" zone="42" expectReject="true"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="five"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="1"/>
+  </assertions>
+
+</SActionScript>

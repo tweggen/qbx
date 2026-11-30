@@ -32,6 +32,11 @@
 //          | xml-apply      press Apply
 //          | drop           drop `payload` on `target` ("key:<k>", "pad:<p>",
 //                           "map:<k>:<v>", "zone")
+//          | zone-new       click the top bar's New zone button (proposal 57 Z1)
+//          | zone-delete    click the Delete zone button
+//          | keypress       press `key` = "Delete" | "Backspace" with `focus` =
+//                           "view" | "xml", through the shortcut map:
+//                           ShortcutOverride first, then the window's action
 //   expect = "1"            what the gesture must return ("0": a refusal)
 // REJECTED when there is no such slot or (for every action but open) no open
 // editor. Not undoable itself: what the gesture submits is.
@@ -51,6 +56,8 @@ private:
     int     bank_ = -1;
     int     pad_  = -1;
     int     key_  = -1;
+    QString keyText_;   // `key` as written: a number, or keypress's key name
+    QString focus_;
     int     vel_  = -1;
     QString knob_;
     QString values_;

@@ -20,6 +20,8 @@
 #include "tw/core/twlog.h"
 #include "tw/sampler/twsamplerprogrammodel.h"
 
+#include <QAction>
+#include <QApplication>
 #include <QButtonGroup>
 #include <QCloseEvent>
 #include <QCoreApplication>
@@ -29,9 +31,12 @@
 #include <QDropEvent>
 #include <QHBoxLayout>
 #include <QHash>
+#include <QKeyEvent>
+#include <QKeySequence>
 #include <QLabel>
 #include <QMimeData>
 #include <QMouseEvent>
+#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QStackedWidget>
 #include <QTimer>
@@ -199,8 +204,29 @@ SSamplerEditor::SSamplerEditor( STrack *track, SPluginSlot *slot, QWidget *paren
             }
         } );
     }
+    // ADDING AND DELETING ZONES (proposal 57 Z1, QBX-331): in the top bar, not
+    // in Key, Pad or Map, which display and select only (invariant 7).
+    zoneNew_ = new QPushButton( tr( "New zone" ), this );
+    zoneNew_->setObjectName( QStringLiteral( "zone-new" ) );
+    zoneDelete_ = new QPushButton( tr( "Delete zone" ), this );
+    zoneDelete_->setObjectName( QStringLiteral( "zone-delete" ) );
+    bar->addSpacing( 12 );
+    bar->addWidget( zoneNew_ );
+    bar->addWidget( zoneDelete_ );
+    connect( zoneNew_, &QPushButton::clicked, this, [this]() { runZoneEdit_( true ); } );
+    connect( zoneDelete_, &QPushButton::clicked, this, [this]() { runZoneEdit_( false ); } );
     bar->addStretch( 1 );
     outer->addLayout( bar );
+
+    // DELETE / BACKSPACE: a window-wide action, enabled with the button. The
+    // XML pane keeps both keys while it has the focus: QPlainTextEdit accepts
+    // their ShortcutOverride, so the action does not fire there (invariant 18).
+    deleteKey_ = new QAction( tr( "Delete zone" ), this );
+    deleteKey_->setObjectName( QStringLiteral( "zone-delete-key" ) );
+    deleteKey_->setShortcuts( { QKeySequence( Qt::Key_Delete ), QKeySequence( Qt::Key_Backspace ) } );
+    deleteKey_->setShortcutContext( Qt::WindowShortcut );
+    addAction( deleteKey_ );
+    connect( deleteKey_, &QAction::triggered, this, [this]() { runZoneEdit_( false ); } );
 
     stack_    = new QStackedWidget( this );
     keyView_  = new SSamplerKeyView( this, stack_ );
@@ -212,6 +238,12 @@ SSamplerEditor::SSamplerEditor( STrack *track, SPluginSlot *slot, QWidget *paren
     stack_->addWidget( mapView_ );
     stack_->addWidget( zoneView_ );
     outer->addWidget( stack_, 0, Qt::AlignLeft );
+    // A click on a view takes the focus (a plain QWidget takes none), so a
+    // zone clicked after typing in the XML pane moves the focus out of the
+    // pane and Delete then deletes zones, not characters.
+    for( QWidget *v : { (QWidget *) keyView_, (QWidget *) padView_, (QWidget *) mapView_,
+                        (QWidget *) zoneView_ } )
+        v->setFocusPolicy( Qt::ClickFocus );
 
     xmlPane_ = new SSamplerXmlPane( this, this );
     outer->addWidget( xmlPane_ );
@@ -358,6 +390,7 @@ void SSamplerEditor::refresh()
     const QString inst = slot_ ? QString::fromStdString( slot_->getDescriptor().name ) : QString();
     setWindowTitle( name.isEmpty() ? inst : QStringLiteral( "%1 - %2" ).arg( name, inst ) );
     syncTap();
+    updateZoneButtons_();
 }
 
 QVector<std::uint32_t> SSamplerEditor::selectedZones() const
@@ -580,6 +613,177 @@ bool SSamplerEditor::dropOn( const QString &payload, int key, std::uint32_t zone
     return submitCounted( comp, QStringLiteral( "drop" ), why );
 }
 
+// ---------------------------------------------------------------- new / delete
+
+// THE ONE RANGE RULE (proposal 57 §2.1, samplerui CONTRACT invariant 16; the
+// author's answers of 2026-11-29 and 2026-11-30): the hands choose. Every
+// New-zone entry point (the button, Z2's menu and its label) asks this.
+SSamplerEditor::ZoneRange SSamplerEditor::newZoneRange( int clickedKey ) const
+{
+    ZoneRange r;
+    auto span = [&r]( const QList<int> &keys, const char *rule ) {
+        r.lo   = *std::min_element( keys.begin(), keys.end() );
+        r.hi   = *std::max_element( keys.begin(), keys.end() );
+        r.rule = QString::fromLatin1( rule );
+    };
+    SSamplerProgram *p = program();
+    if( !held_.isEmpty() ) {
+        // The HELD keys, not the chord: a key let go while others stay down is
+        // still in the chord.
+        span( held_.values(), "held" );
+    } else if( !chord_.isEmpty() ) {
+        // The last chord, kept after the keys are released (2026-11-30).
+        span( QList<int>( chord_.begin(), chord_.end() ), "chord" );
+    } else if( clickedKey >= 0 && clickedKey <= 127 ) {
+        span( { clickedKey }, "click" );
+    } else if( p && p->lastKey() >= 0 ) {
+        span( { p->lastKey() }, "last" );
+    } else {
+        r.why = tr( "Hold the keys the new zone should cover, or play one key." );
+    }
+    return r;
+}
+
+QVector<std::uint32_t> SSamplerEditor::zonesToDelete( QString *why ) const
+{
+    // The ids that EXIST, in selection order: the raw list keeps removed ids
+    // (for their undo), and remove-zone refuses an unknown one.
+    const QVector<std::uint32_t> ids = selectedZones();
+    if( ids.isEmpty() && why )
+        *why = tr( "Select the zones to delete first (click them, or hold their keys)." );
+    return ids;
+}
+
+// NEW ZONE (proposal 57 §2.2): ONE composite, add-zone with one empty layer and
+// an explicit id, then select-zones on that id, so one undo removes the zone
+// and gives back the previous selection. Velocity 1..127 (the author,
+// 2026-11-30): a velocity-0 note-on is a note-off, so 0 never plays.
+bool SSamplerEditor::newZone( int clickedKey, QString *why )
+{
+    const ZoneRange r = newZoneRange( clickedKey );
+    if( !r.ok() ) {
+        if( why ) *why = r.why;
+        return false;
+    }
+    const audio::twSamplerProgramModel emptyModel;
+    SSamplerProgram *prog = program();
+    const audio::twSamplerProgramModel &m = prog ? prog->model() : emptyModel;
+    // The id the add takes, as the drop predicts it (QBX-265, QBX-282): the
+    // program's nextId, or on a library instance the overlay's next id.
+    const std::uint32_t id = ( prog && prog->isLibrary() ) ? prog->library()->nextOverlayId() : m.nextId();
+
+    QStringList overlaps;
+    for( const ssamplerzones::ZoneInfo &z : ssamplerzones::zones( m ) )
+        if( z.keyLo <= r.hi && r.lo <= z.keyHi ) overlaps << QString::number( z.id );
+
+    const QString trackPath = currentTrackPath();
+    const int     slotIndex = currentSlotIndex();
+    QDomDocument doc;
+    QDomElement add = verbElement( doc, QStringLiteral( "add-zone" ),
+                                   { { QStringLiteral( "id" ), QString::number( id ) },
+                                     { QStringLiteral( "keyLo" ), QString::number( r.lo ) },
+                                     { QStringLiteral( "keyHi" ), QString::number( r.hi ) },
+                                     { QStringLiteral( "rootKey" ), QString::number( r.lo ) },
+                                     { QStringLiteral( "velLo" ), QStringLiteral( "1" ) },
+                                     { QStringLiteral( "velHi" ), QStringLiteral( "127" ) } } );
+    add.appendChild( doc.createElement( QStringLiteral( "layer" ) ) );
+    SAction *addAct = buildVerb( add, trackPath, slotIndex, why );
+    if( !addAct ) return false;
+    SAction *selAct = buildVerb( verbElement( doc, QStringLiteral( "select-zones" ),
+                                              { { QStringLiteral( "mode" ), QStringLiteral( "replace" ) },
+                                                { QStringLiteral( "zones" ), QString::number( id ) } } ),
+                                 trackPath, slotIndex, why );
+    if( !selAct ) {
+        delete addAct;
+        return false;
+    }
+    auto *comp = new SCompositeAction( { addAct, selAct } );
+    if( !submitCounted( comp, QStringLiteral( "new zone" ), why ) ) return false;
+
+    const QString range = r.lo == r.hi ? ssamplerzones::keyName( r.lo )
+                                       : QStringLiteral( "%1–%2" ).arg( ssamplerzones::keyName( r.lo ),
+                                                                             ssamplerzones::keyName( r.hi ) );
+    QString text = tr( "New zone %1 over %2." ).arg( id ).arg( range );
+    if( overlaps.size() == 1 )
+        text += QLatin1Char( ' ' ) + tr( "It overlaps zone %1." ).arg( overlaps.front() );
+    else if( overlaps.size() > 1 )
+        text += QLatin1Char( ' ' ) + tr( "It overlaps zones %1." ).arg( overlaps.join( QStringLiteral( ", " ) ) );
+    setStatus( text );
+    return true;
+}
+
+// DELETE ZONES (proposal 57 §2.3): one remove-zone per selected zone, in ONE
+// submit, and nothing else: a removed zone drops out of the selection by
+// itself and comes back with the undo (objects/sampler). No prompt (the
+// author).
+bool SSamplerEditor::deleteZones( QString *why )
+{
+    const QVector<std::uint32_t> ids = zonesToDelete( why );
+    if( ids.isEmpty() ) return false;
+    const QString trackPath = currentTrackPath();
+    const int     slotIndex = currentSlotIndex();
+    QDomDocument doc;
+    QList<SAction *> verbs;
+    for( std::uint32_t id : ids ) {
+        SAction *a = buildVerb( verbElement( doc, QStringLiteral( "remove-zone" ),
+                                             { { QStringLiteral( "zone" ), QString::number( id ) } } ),
+                                trackPath, slotIndex, why );
+        if( !a ) {
+            qDeleteAll( verbs );
+            return false;
+        }
+        verbs.append( a );
+    }
+    const bool ok = verbs.size() == 1
+                        ? submitCounted( verbs.front(), verbs.front()->name(), why )
+                        : submitCounted( new SCompositeAction( verbs ), QStringLiteral( "delete zones" ), why );
+    if( !ok ) return false;
+    const QString undo = QKeySequence( QKeySequence::Undo ).toString( QKeySequence::NativeText );
+    if( ids.size() == 1 )
+        setStatus( tr( "Deleted zone %1. %2 restores it." ).arg( ids.front() ).arg( undo ) );
+    else
+        setStatus( tr( "Deleted %1 zones (%2). %3 restores them." )
+                       .arg( ids.size() )
+                       .arg( idList( ids ).replace( QLatin1Char( ';' ), QStringLiteral( ", " ) ) )
+                       .arg( undo ) );
+    return true;
+}
+
+void SSamplerEditor::runZoneEdit_( bool create )
+{
+    QString why;
+    lastZoneEditOk_ = create ? newZone( -1, &why ) : deleteZones( &why );
+    if( !lastZoneEditOk_ ) setStatus( why );
+}
+
+// Each button is enabled exactly when its edit would not refuse, and its
+// tooltip carries the reason while it is greyed (proposal 57 §2.4).
+void SSamplerEditor::updateZoneButtons_()
+{
+    if( !zoneNew_ || !zoneDelete_ || !deleteKey_ ) return;
+    const ZoneRange r = newZoneRange( -1 );
+    QString newTip;
+    if( r.ok() )
+        newTip = r.lo == r.hi
+                     ? tr( "New zone on %1" ).arg( ssamplerzones::keyName( r.lo ) )
+                     : tr( "New zone over %1–%2" ).arg( ssamplerzones::keyName( r.lo ),
+                                                            ssamplerzones::keyName( r.hi ) );
+    else
+        newTip = r.why;
+    if( zoneNew_->isEnabled() != r.ok() ) zoneNew_->setEnabled( r.ok() );
+    if( zoneNew_->toolTip() != newTip ) zoneNew_->setToolTip( newTip );
+
+    QString why;
+    const QVector<std::uint32_t> ids = zonesToDelete( &why );
+    const bool canDelete = !ids.isEmpty();
+    const QString delTip = !canDelete ? why
+                         : ids.size() == 1 ? tr( "Delete zone %1" ).arg( ids.front() )
+                                           : tr( "Delete %1 zones" ).arg( ids.size() );
+    if( zoneDelete_->isEnabled() != canDelete ) zoneDelete_->setEnabled( canDelete );
+    if( zoneDelete_->toolTip() != delTip ) zoneDelete_->setToolTip( delTip );
+    if( deleteKey_->isEnabled() != canDelete ) deleteKey_->setEnabled( canDelete );
+}
+
 // ---------------------------------------------------------------- the tap
 
 void SSamplerEditor::releaseTap_()
@@ -651,6 +855,8 @@ int SSamplerEditor::pollTap()
         }
     }
     if( changed ) applyHandSelection_();
+    // The held keys and the chord decide New zone's range (newZoneRange).
+    updateZoneButtons_();
     return n;
 }
 
@@ -717,6 +923,10 @@ QString SSamplerEditor::describe() const
     SActionHistory *h = SApplication::app().actionHistory();
     const int undoIndex = ( h && h->undoStack() ) ? h->undoStack()->index() : -1;
 
+    const ZoneRange newRange = newZoneRange( -1 );
+    QString delWhy;
+    const QVector<std::uint32_t> delIds = zonesToDelete( &delWhy );
+
     return QStringLiteral( "open=1" )
         + QStringLiteral( "|view=" ) + viewName( v )
         + QStringLiteral( "|page=" ) + viewName( page )
@@ -745,7 +955,20 @@ QString SSamplerEditor::describe() const
         + QStringLiteral( "|title=" ) + windowTitle()
         + QStringLiteral( "|status=" ) + statusText()
         + QStringLiteral( "|windowType=" )
-        + ( windowType() == Qt::Tool ? QStringLiteral( "tool" ) : QStringLiteral( "window" ) );
+        + ( windowType() == Qt::Tool ? QStringLiteral( "tool" ) : QStringLiteral( "window" ) )
+        // Proposal 57 Z1 (QBX-331), appended: what New zone and Delete would do,
+        // from the functions the edits call, and the widgets' own state.
+        + QStringLiteral( "|newZone=" )
+        + ( newRange.ok() ? QStringLiteral( "%1-%2:%3" ).arg( newRange.lo ).arg( newRange.hi ).arg( newRange.rule )
+                          : QStringLiteral( "refused:" ) + newRange.why )
+        + QStringLiteral( "|deleteZones=" )
+        + ( delIds.isEmpty() ? QStringLiteral( "refused:" ) + delWhy : idList( delIds ) )
+        + QStringLiteral( "|buttons=zone-new:%1:%2;zone-delete:%3:%4" )
+              .arg( zoneNew_->isEnabled() ? 1 : 0 )
+              .arg( zoneNew_->toolTip() )
+              .arg( zoneDelete_->isEnabled() ? 1 : 0 )
+              .arg( zoneDelete_->toolTip() )
+        + QStringLiteral( "|deleteKey=%1" ).arg( deleteKey_->isEnabled() ? 1 : 0 );
 }
 
 bool SSamplerEditor::clickView( const QString &v )
@@ -759,6 +982,81 @@ bool SSamplerEditor::clickView( const QString &v )
 }
 
 bool SSamplerEditor::clickBank( int bank ) { return padView_->clickBank( bank ); }
+
+bool SSamplerEditor::clickZoneNew()
+{
+    lastZoneEditOk_ = false;
+    zoneNew_->click();   // nothing on a greyed button, as for a user
+    return lastZoneEditOk_;
+}
+
+bool SSamplerEditor::clickZoneDelete()
+{
+    lastZoneEditOk_ = false;
+    zoneDelete_->click();
+    return lastZoneEditOk_;
+}
+
+namespace {
+
+// The window QAction a key would trigger when no widget on the way up took the
+// ShortcutOverride (spianorollview.cpp's helper, for the same seam).
+QAction *shortcutThatWouldWin( QWidget *focus, const QKeySequence &seq )
+{
+    QWidget *win = focus->window();
+    for( QAction *a : win->findChildren<QAction *>() ) {
+        if( !a->isEnabled() || !a->shortcuts().contains( seq ) ) continue;
+        for( QObject *o : a->associatedObjects() ) {
+            QWidget *w = qobject_cast<QWidget *>( o );
+            if( !w || w->window() != win || !w->isEnabled() ) continue;
+            switch( a->shortcutContext() ) {
+            case Qt::WidgetShortcut:
+                if( w == focus ) return a;
+                break;
+            case Qt::WidgetWithChildrenShortcut:
+                if( w == focus || w->isAncestorOf( focus ) ) return a;
+                break;
+            default:   // WindowShortcut, ApplicationShortcut
+                return a;
+            }
+        }
+    }
+    return nullptr;
+}
+
+}  // namespace
+
+bool SSamplerEditor::pressKey( const QString &key, const QString &focus )
+{
+    int qtKey = 0;
+    if( key == QLatin1String( "Delete" ) ) qtKey = Qt::Key_Delete;
+    else if( key == QLatin1String( "Backspace" ) ) qtKey = Qt::Key_Backspace;
+    else return false;
+    QWidget *target = nullptr;
+    if( focus == QLatin1String( "view" ) ) target = stack_->currentWidget();
+    else if( focus == QLatin1String( "xml" ) )
+        target = xmlPane_->findChild<QPlainTextEdit *>( QStringLiteral( "xmlEdit" ) );
+    if( !target ) return false;
+
+    // THROUGH THE SHORTCUT MAP, as a real key: the focus widget is offered a
+    // ShortcutOverride first (QApplication carries it up to the window); only
+    // when nobody accepted it does a matching window shortcut fire, and then
+    // the key press is never delivered.
+    QKeyEvent over( QEvent::ShortcutOverride, qtKey, Qt::NoModifier );
+    over.ignore();
+    QApplication::sendEvent( target, &over );
+    if( !over.isAccepted() ) {
+        if( QAction *a = shortcutThatWouldWin( target, QKeySequence( QKeyCombination( Qt::Key( qtKey ) ) ) ) ) {
+            a->trigger();
+            return true;
+        }
+    }
+    QKeyEvent press( QEvent::KeyPress, qtKey, Qt::NoModifier );
+    QApplication::sendEvent( target, &press );
+    QKeyEvent release( QEvent::KeyRelease, qtKey, Qt::NoModifier );
+    QApplication::sendEvent( target, &release );
+    return true;
+}
 
 namespace {
 
