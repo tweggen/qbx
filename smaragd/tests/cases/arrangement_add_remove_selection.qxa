@@ -1,0 +1,118 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-334: add-to-selection and remove-from-selection act in the root their
+  pathRoot_ NAMES, whichever tab is active, and leave every other root's
+  selection exactly as it was. The same rule QBX-328 gave toggle-selection
+  (selection CONTRACT inv. 3).
+
+  Measured on main before the fix (this script, run against it):
+    add-to-selection "Drums:1,0" from the master tab validated the path
+        against the MASTER tree, where 1,0 exists, and added the master's own
+        1,0 to the ACTIVE list; Drums' list was untouched.
+    add-to-selection "Drums:2,0" was REFUSED: the master has two tracks, so
+        2,0 does not resolve there.
+    remove-from-selection "Drums:0,0" removed the master's 0,0 from the
+        master's list and left Drums' 0,0 selected.
+    remove-from-selection "Drums:2,0" was REFUSED, as the add was.
+
+  Every section is driven from the MASTER tab, so "act on the active list"
+  (the defect) and "act on the named root's list" answer differently. The
+  arrangement-only paths (Drums:2,0) are what gate the VALIDATION half: with
+  a path both roots hold, a verb validating against the master would still
+  pass (QBX-328's S2 lesson).
+
+  NOT gated here: the write side. The undo below cannot see a remove
+  inverse built from a BARE writeXml, because applyPropagatingRoot hands the
+  inverse the forward action's root anyway. The add-to-selection and
+  remove-from-selection rows of action_roundtrip_test are that gate.
+  Nor the rootNamed() existence guard: section G's refusal holds with a
+  master guard too, because isPathValid() already refuses a root nobody
+  registered (measured; the same belt-and-braces line set-selection has).
+
+  Fixture, every clip test_sawtooth.wav at frame 0:
+    master   0,0  1,0
+    Drums    Drums:0,0  Drums:1,0  Drums:2,0   (Drums:2,0 exists only there)
+-->
+<SActionScript version="1" name="arrangement_add_remove_selection">
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-sample trackPath="0" filePath="../test_sawtooth.wav" timePos="0"/>
+    <add-sample trackPath="1" filePath="../test_sawtooth.wav" timePos="0"/>
+
+    <create-arrangement name="Drums"/>
+    <add-track arrangement="Drums" index="-1"/>
+    <add-track arrangement="Drums" index="-1"/>
+    <add-track arrangement="Drums" index="-1"/>
+    <add-sample trackPath="Drums:0" filePath="../test_sawtooth.wav" timePos="0"/>
+    <add-sample trackPath="Drums:1" filePath="../test_sawtooth.wav" timePos="0"/>
+    <add-sample trackPath="Drums:2" filePath="../test_sawtooth.wav" timePos="0"/>
+    <open-arrangement-tab name="Drums"/>
+    <set-selection paths="Drums:0,0"/>
+    <activate-tab name="Arrangement"/>
+    <set-selection paths="0,0"/>
+    <assert-selection root="Drums" paths="Drums:0,0"/>
+    <assert-selection root="" paths="0,0"/>
+
+    <!-- ===== A: add-to-selection, a path BOTH roots hold ================
+         On main this added the master's 1,0 to the master's list. -->
+    <add-to-selection paths="Drums:1,0"/>
+    <assert-selection root="Drums" paths="Drums:0,0;Drums:1,0"/>
+    <assert-selection root="" paths="0,0"/>
+
+    <!-- ===== B: add-to-selection, a path ONLY Drums holds ===============
+         On main this was refused: validated against the master. -->
+    <add-to-selection paths="Drums:2,0"/>
+    <assert-selection root="Drums" paths="Drums:0,0;Drums:1,0;Drums:2,0"/>
+    <assert-selection root="" paths="0,0"/>
+
+    <!-- ===== C: remove-from-selection, a path BOTH roots hold ===========
+         The master's 0,0 is selected, so a remove that edits the active list
+         would take it out. -->
+    <remove-from-selection paths="Drums:0,0"/>
+    <assert-selection root="Drums" paths="Drums:1,0;Drums:2,0"/>
+    <assert-selection root="" paths="0,0"/>
+
+    <!-- ===== D: remove-from-selection, a path ONLY Drums holds ========== -->
+    <remove-from-selection paths="Drums:2,0"/>
+    <assert-selection root="Drums" paths="Drums:1,0"/>
+    <assert-selection root="" paths="0,0"/>
+
+    <!-- ===== E: UNDO lands in Drums too =================================
+         D's inverse is an add-to-selection built from D's own writeXml; C's
+         is the same. Both inherit the forward action's root. -->
+    <undo count="1"/>
+    <assert-selection root="Drums" paths="Drums:1,0;Drums:2,0"/>
+    <assert-selection root="" paths="0,0"/>
+    <undo count="1"/>
+    <assert-selection root="Drums" paths="Drums:0,0;Drums:1,0;Drums:2,0"/>
+    <assert-selection root="" paths="0,0"/>
+    <!-- ...and B's inverse, a remove-from-selection, takes Drums:2,0 out of
+         Drums, not the master's nothing. -->
+    <undo count="1"/>
+    <assert-selection root="Drums" paths="Drums:0,0;Drums:1,0"/>
+    <assert-selection root="" paths="0,0"/>
+
+    <!-- ===== F: a BARE path still means the master ===================== -->
+    <add-to-selection paths="1,0"/>
+    <assert-selection root="" paths="0,0;1,0"/>
+    <assert-selection root="Drums" paths="Drums:0,0;Drums:1,0"/>
+    <remove-from-selection paths="0,0"/>
+    <assert-selection root="" paths="1,0"/>
+    <assert-selection root="Drums" paths="Drums:0,0;Drums:1,0"/>
+
+    <!-- ===== G: a root nobody registered is refused =================== -->
+    <add-to-selection paths="Nope:0,0" expectReject="true"/>
+    <remove-from-selection paths="Nope:0,0" expectReject="true"/>
+    <assert-selection root="" paths="1,0"/>
+    <assert-selection root="Drums" paths="Drums:0,0;Drums:1,0"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="2"/>
+  </assertions>
+
+</SActionScript>

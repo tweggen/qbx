@@ -143,6 +143,13 @@ Invariants:
    CLAP permits only in that state. Ring overflow raises a resync flag and the
    next drain re-sends every parameter from the mirror; parameters are
    last-value-wins, so that is always a correct substitute for a backlog.
+   While the plugin IS active the queue waits for the next process(), and with
+   the transport stopped none comes — so saveState() FLUSHES IT FIRST
+   (QBX-332, twClapPlugin::flushQueuedEdits()): params->flush() under
+   hostMutex_ then guiMutex_, the lock taken blocking because a chunk read
+   without the flush is the pre-edit value, which save-project wrote to the
+   file and remove-plugin's inverse restored. Invariant 49 is what makes that
+   flush legal on an active plugin. Gate: qxa.plugin_param_unrendered_state.
 8. The registry is thread-safe and its results are handed out BY VALUE.
    plugins() and scanStats() return copies under a mutex because a scan runs on
    a worker thread and REPLACES the descriptor list wholesale; a const& into

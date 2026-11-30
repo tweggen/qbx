@@ -467,16 +467,25 @@ private:
     // RangeMove snapshot: press time and original bounds, so a body-drag shifts
     // the whole selection by (now - press) while preserving its length.
     offset_t rangeMovePressT_ = 0, rangeMoveAnchorStart_ = 0, rangeMoveAnchorEnd_ = 0;
-    int lastClickTrackIdx_;
-    STrack *lastClickTrack_;
-    SLink *lastClickSLink_;
-    offset_t lastClickOffset_;
+    // THE LAST PRESS, AND WHAT STANDS IN FOR ONE BEFORE ANY (QBX-324). Every
+    // member below has a default initialiser because readers run before the
+    // first press: Ctrl+Return (ctInsertSample, a WindowShortcut), "New MIDI
+    // clip" and the per-show menu builder all start by reading the last-click
+    // track, and the constructor sets none of these. Without the initialisers
+    // they were whatever the heap held -- measured 0xbebebebebebebebe under
+    // glibc.malloc.perturb -- so Ctrl+Return in an arranger nobody had clicked
+    // dereferenced garbage. nullptr / -1 / 0 mean "no press yet", which every
+    // reader already treats as "nothing to act on".
+    int lastClickTrackIdx_ = -1;
+    STrack *lastClickTrack_ = nullptr;
+    SLink *lastClickSLink_ = nullptr;
+    offset_t lastClickOffset_ = 0;
     QPoint lastClickPos_;
-    offset_t lastClickSelStartOffset_;
-    bool lastClickedStart_, lastClickedEnd_;
+    offset_t lastClickSelStartOffset_ = 0;
+    bool lastClickedStart_ = false, lastClickedEnd_ = false;
     bool lastClickedEndUpper_ = false;   // right edge band AND cursor in upper lane half
     bool lastClickedStartUpper_ = false; // left edge band AND cursor in upper lane half
-    length_t lastClickDuration_;
+    length_t lastClickDuration_ = 0;
 
     // Loop-marker grab handles. loopMarkerAt() hit-tests the small boxes the cut
     int fadeHandleAt( const QPoint &, int rowIdx, SLink * ) const;
@@ -763,6 +772,18 @@ public:
     // it is the only route to a lane click that hits no clip at all.
     bool clickLane( STrack *t, offset_t time,
                     Qt::KeyboardModifiers mods = Qt::NoModifier );
+    // TEST ENTRY POINT (QBX-324): one REAL key press on the lane area, sent
+    // through the SHORTCUT MAP as Qt sends a keystroke: a ShortcutOverride is
+    // offered to the lane area (the widget a lane press gives focus) first;
+    // when nothing accepts it, the enabled QAction of this window bound to
+    // that key fires INSTEAD and the press is never delivered; only when no
+    // action matches does the KeyPress reach the lane area. So a case reaches
+    // a WindowShortcut-context QAction (actInsertSample_ on Ctrl+Return) the
+    // way the key does, and would see another binding take the key first.
+    // `key` is "ctrl+return" or "ctrl+enter" (the two bindings of "Insert
+    // sample"); false for anything else. Returns the text of the QAction that
+    // took the key in `taken` (empty when the press was delivered instead).
+    bool tkPressKey( const QString &key, QString *taken = nullptr );
     // TEST ENTRY POINT (QBX-215): drag a time-range selection in the ruler
     // band from `from` to `to` with real press/move/release events, so the
     // range is made by beginRangeDrag/updateRangeDrag/endRangeDrag - grid

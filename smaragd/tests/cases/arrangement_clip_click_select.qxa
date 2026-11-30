@@ -1,0 +1,104 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-328: a CLIP CLICK and a SHIFT-CLICK in an ARRANGEMENT TAB select in
+  THAT root, and the master's selection is left exactly as it was.
+
+  Two sites decide it, and this case pins both:
+
+    SApplication::submitSetSelectionAction / submitToggleSelectionAction
+        turn the clicked link into a path. They must qualify it by the root
+        that HOLDS the clip (splacements::specOf), not map it against the
+        master: an arrangement clip has no path in the master, so the click
+        submitted a master-rooted selection of nothing.
+
+    SToggleSelectionAction::apply
+        must validate, resolve and toggle in the root its pathRoot_ names
+        (selection CONTRACT inv. 3), not in the master tree and the ACTIVE
+        tab's list. Section E drives it from the MASTER tab with a Drums path,
+        so "toggle in the active list" (the rejected design) and "toggle in
+        the named root" answer differently there; sections B-D cannot tell
+        them apart, because a click's root IS the active tab's. Section F
+        toggles a path only Drums has, for the VALIDATION half.
+
+  NOT gated here, and not reachable by a gesture: a submitter rooting the
+  click at the ACTIVE tab rather than the clip's holder. The arranger a click
+  lands in is always the active tab, and it holds the clip, so the two roots
+  never differ (sabotaged: nothing fails).
+
+  Every click is click-lane: the real press/release into SMVActualView, so the
+  hit test and the submit under test are the production ones.
+
+  Fixture, every clip test_sawtooth.wav = 192000 frames at frame 0:
+    master   0,0  1,0              (master selection: 1,0 throughout A-D)
+    Drums    Drums:0,0  Drums:1,0  (a second arrangement, its own tree;
+                                    Drums:2,0 joins in section F)
+-->
+<SActionScript version="1" name="arrangement_clip_click_select">
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-sample trackPath="0" filePath="../test_sawtooth.wav" timePos="0"/>
+    <add-sample trackPath="1" filePath="../test_sawtooth.wav" timePos="0"/>
+    <set-selection paths="1,0"/>
+
+    <create-arrangement name="Drums"/>
+    <add-track arrangement="Drums" index="-1"/>
+    <add-track arrangement="Drums" index="-1"/>
+    <add-sample trackPath="Drums:0" filePath="../test_sawtooth.wav" timePos="0"/>
+    <add-sample trackPath="Drums:1" filePath="../test_sawtooth.wav" timePos="0"/>
+    <open-arrangement-tab name="Drums"/>
+    <assert-selection root="Drums" count="0"/>
+    <assert-selection root="" paths="1,0"/>
+
+    <!-- ===== A: a plain CLICK selects the clip in Drums ================= -->
+    <click-lane trackPath="Drums:0" time="96000"/>
+    <assert-selection root="Drums" paths="Drums:0,0"/>
+    <assert-selection root="" paths="1,0"/>
+
+    <!-- ===== B: a SHIFT-CLICK on another clip ADDS it, in Drums ========= -->
+    <click-lane trackPath="Drums:1" time="96000" modifiers="shift"/>
+    <assert-selection root="Drums" paths="Drums:0,0;Drums:1,0"/>
+    <assert-selection root="" paths="1,0"/>
+
+    <!-- ===== C: a SHIFT-CLICK on a selected clip REMOVES it, in Drums === -->
+    <click-lane trackPath="Drums:0" time="96000" modifiers="shift"/>
+    <assert-selection root="Drums" paths="Drums:1,0"/>
+    <assert-selection root="" paths="1,0"/>
+
+    <!-- ===== D: UNDO of the toggle toggles back IN DRUMS ================
+         The inverse inherits the forward action's root (applyPropagatingRoot),
+         so it must resolve against Drums too. -->
+    <undo count="1"/>
+    <assert-selection root="Drums" paths="Drums:0,0;Drums:1,0"/>
+    <assert-selection root="" paths="1,0"/>
+
+    <!-- ===== E: a scripted toggle-selection lands in the root it NAMES ==
+         Driven from the MASTER tab, so the active list is the master's and a
+         toggle that edits the active list would edit the wrong one. -->
+    <activate-tab name="Arrangement"/>
+    <toggle-selection paths="Drums:1,0"/>
+    <assert-selection root="Drums" paths="Drums:0,0"/>
+    <assert-selection root="" paths="1,0"/>
+    <!-- ...and a bare path still means the master. -->
+    <toggle-selection paths="1,0"/>
+    <assert-selection root="" count="0"/>
+    <assert-selection root="Drums" paths="Drums:0,0"/>
+
+    <!-- ===== F: validation asks the NAMED root too =====================
+         Drums:2,0 exists only in Drums (the master has two tracks), so a
+         toggle that validated against the master would refuse it. -->
+    <add-track arrangement="Drums" index="-1"/>
+    <add-sample trackPath="Drums:2" filePath="../test_sawtooth.wav" timePos="0"/>
+    <toggle-selection paths="Drums:2,0"/>
+    <assert-selection root="Drums" paths="Drums:0,0;Drums:2,0"/>
+    <assert-selection root="" count="0"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="2"/>
+  </assertions>
+
+</SActionScript>

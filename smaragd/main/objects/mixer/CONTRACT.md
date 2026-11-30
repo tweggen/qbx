@@ -229,6 +229,16 @@ views) — the renderer/editor factory extraction is the Phase 6 fix.
     subsumes the other: 13 carries an ordinary track edit PAST the master, 14
     carries a master edit DOWN to the rewire. Each is watched failing with the
     other reverted.
+    **A master edit goes DOWN to the rewire and not BELOW the master (QBX-333).**
+    `SObject` hands the edited lane to `invalidateRenderPathForOwned()`, and
+    for the master lane the mixer runs its ordinary walk with the bus sum
+    left out of `bumpRenderChainEpoch[Range]()`: the lane's chain and gain
+    stage, the rewire and every container of the mixer still go stale. The
+    sum holds nothing the master lane does (D3), and it is the root a Closure
+    re-roots the frozen lane to, so staling it made a master insert edit right
+    after the plan flip discard the re-root's first block. A send lane takes
+    the ordinary walk: it feeds the sum. Gate: `reroot_master_edit_gap`;
+    `master_insert_heard` and `master_fader_heard` still gate the rewire half.
 
 15. **`remove-arrangement` PINS ITS ROOT, and its inverse re-registers THE SAME
     object** (proposal 45 AC1.6). Rebuilding an empty root by name loses every

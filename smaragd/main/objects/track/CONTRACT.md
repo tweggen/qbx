@@ -723,6 +723,28 @@ enforced by `check_layering.py`: `tw/sampler` is not in this slice's
    `qxa.sampler_remove_plugin_undo` (`objects/sampler/CONTRACT.md`). NOT
    GATED: the explicit detach of the child links (removing it passes the
    case; it is defensive against the deferred delete).
+   **`remove-plugin` + undo KEEPS the slot's automation** (QBX-327). A
+   `param:` lane is owner-held on the slot (`model/sobject.h`, design 3.3),
+   in neither the descriptor nor the blob, so the undo used to bring the
+   slot back unautomated -- and playing at whatever value the last chase had
+   left in its state chunk. Unlike the model children the lanes travel as
+   VALUES: `SInsertPluginAction::setAutomationLanes()` copies target,
+   recovery name, mode and points out of the dying slot, so nothing is
+   pinned and nothing points into it; the inverse writes them onto the new
+   slot BEFORE its link is parented (the load path's order: the
+   `setChannelCount()` from `slotInserted` pushes them to the processor).
+   The removal also drops the slot's ARRANGER ROWS
+   (`STrack::remapShownLaneSlots_`); `setShownRowsOf()` carries them and the
+   inverse re-inserts each at the position it held, under the index the slot
+   lands at, AFTER parenting (which renumbers the list). Each redo re-runs the
+   forward removal, which captures again from the slot the last undo built.
+   Live state, not XML. Gated by `qxa.plugin_remove_undo_keeps_lanes`
+   (lanes, points and mode read back, the render byte-identical to before
+   the removal, the rows, a redo/undo cycle and `verify-undo`). Sabotaged:
+   dropping the lanes, restoring them after the processor push, dropping the
+   rows, and holding the lanes by unpinned pointer (fails with and without
+   `drain-pending-deletes`: since QBX-306 a removed slot dies in a queued
+   functor the runner's per-action `processEvents()` delivers).
 
 ## The PUPPET POSE (proposal 40 M3e AC 4)
 

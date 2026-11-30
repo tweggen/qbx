@@ -5180,10 +5180,11 @@ QList<SLink *> SMVActualView::linksInBand( offset_t a, offset_t b,
 // (nothing banded = an empty selection); a Shift-band TOGGLES each banded clip
 // against it, the Shift-click rule applied to many clips at once. The toggle
 // is computed here and submitted as the resulting set rather than as a
-// `toggle-selection`, because toggle-selection resolves every path against
-// the MASTER whatever its root, and a band in an arrangement tab must select
-// in that tab. A band that would leave the selection as it is submits
-// nothing, so it costs no undo step.
+// `toggle-selection`: one set-selection is one undo step for the whole band.
+// (It was also written so because toggle-selection then resolved every path
+// against the MASTER whatever its root; QBX-328 made the verb honour its
+// root.) A band that would leave the selection as it is submits nothing, so
+// it costs no undo step.
 void SMVActualView::commitBand( const QPoint &pos )
 {
     SProject *proj = smv_.getModel() ? &smv_.getModel()->getProject() : nullptr;
@@ -6259,6 +6260,76 @@ bool SStdMixerView::clickLane( STrack *t, offset_t time,
     };
     send( QEvent::MouseButtonPress,   Qt::LeftButton, Qt::LeftButton );
     send( QEvent::MouseButtonRelease, Qt::LeftButton, Qt::NoButton );
+    return true;
+}
+
+namespace {
+// The QAction this window's shortcut map would fire for `seq` while `focus`
+// has the focus, or null (QBX-324). Qt's matcher (QShortcutMap) is private, so
+// this approximates it with the rules that decide the arranger's bindings: the
+// action is enabled, bound to an enabled widget of the same window, reachable
+// from `focus` by its context, and that widget would be SHOWN with the window
+// (isVisibleTo): a QTabWidget hides the pages it is not showing, and a real
+// keystroke never reaches a hidden arranger's WindowShortcut. The window
+// itself is never shown in a --test-case run, which is why it is
+// isVisibleTo( window ) and not isVisible(). The piano roll keeps its own copy
+// (eventui may not depend on timeline, nor timeline on eventui).
+QAction *shortcutThatWouldWin( QWidget *focus, const QKeySequence &seq )
+{
+    QWidget *win = focus->window();
+    for( QAction *a : win->findChildren<QAction *>() ) {
+        if( !a->isEnabled() || !a->shortcuts().contains( seq ) ) continue;
+        for( QObject *o : a->associatedObjects() ) {
+            QWidget *w = qobject_cast<QWidget *>( o );
+            if( !w || w->window() != win || !w->isEnabled() ) continue;
+            if( w != win && !w->isVisibleTo( win ) ) continue;
+            switch( a->shortcutContext() ) {
+            case Qt::WidgetShortcut:
+                if( w == focus ) return a;
+                break;
+            case Qt::WidgetWithChildrenShortcut:
+                if( w == focus || w->isAncestorOf( focus ) ) return a;
+                break;
+            default:   // WindowShortcut, ApplicationShortcut
+                return a;
+            }
+        }
+    }
+    return nullptr;
+}
+}  // namespace
+
+bool SStdMixerView::tkPressKey( const QString &key, QString *taken )
+{
+    if( taken ) taken->clear();
+    if( !qContent_ ) return false;
+    Qt::Key qtKey;
+    const Qt::KeyboardModifiers mods = Qt::ControlModifier;
+    if( key == QLatin1String( "ctrl+return" ) )      qtKey = Qt::Key_Return;
+    else if( key == QLatin1String( "ctrl+enter" ) )  qtKey = Qt::Key_Enter;
+    else {
+        qWarning() << "press-arranger-key: unknown key name:" << key;
+        return false;
+    }
+    // THE SHORTCUT MAP FIRST, as a real keystroke goes (QBX-221's rule for a
+    // key seam): the focus widget is offered a ShortcutOverride; only if it
+    // declines does a matching shortcut fire, and then the press itself is
+    // never delivered.
+    QKeyEvent over( QEvent::ShortcutOverride, qtKey, mods );
+    over.ignore();
+    QApplication::sendEvent( qContent_, &over );
+    if( !over.isAccepted() ) {
+        if( QAction *a = shortcutThatWouldWin(
+                qContent_, QKeySequence( QKeyCombination( mods, qtKey ) ) ) ) {
+            if( taken ) *taken = a->text();
+            a->trigger();
+            return true;
+        }
+    }
+    QKeyEvent press( QEvent::KeyPress, qtKey, mods );
+    QApplication::sendEvent( qContent_, &press );
+    QKeyEvent release( QEvent::KeyRelease, qtKey, mods );
+    QApplication::sendEvent( qContent_, &release );
     return true;
 }
 

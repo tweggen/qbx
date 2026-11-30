@@ -19,7 +19,9 @@
 // be in flight) setParam() drains through params->flush() directly instead, so
 // an edit made while the transport is idle is not deferred indefinitely; the
 // active_ flag is read under hostMutex_, which prepare()/deactivate also take,
-// so that decision cannot race with activation.
+// so that decision cannot race with activation. While it IS active, a state
+// read must not wait for a render that may never come: saveState() flushes the
+// queue first, under guiMutex_ (QBX-332, flushQueuedEdits()).
 //
 // Ring overflow is not a lost edit: it raises resyncAll_, and the next drain
 // re-sends *every* parameter from the mirror. Parameters are last-value-wins, so
@@ -213,6 +215,11 @@ private:
     // the main-thread params->flush() that collects it when nothing is
     // rendering. Main thread only; called by twClapEditor::poll().
     twEditorFeedback guiDrain( bool &guiWasDestroyed );
+
+    // QBX-332: push every host->plugin edit still queued in the ring into the
+    // plugin NOW, through params->flush(), so a state read made right after a
+    // setParam() sees it. Main thread; see saveState() for why it is needed.
+    void flushQueuedEdits();
 
     // --- event plumbing ----------------------------------------------------
     struct ParamEdit {
@@ -1337,6 +1344,48 @@ twEditorFeedback twClapPlugin::guiDrain( bool &guiWasDestroyed )
     return fb;
 }
 
+// QBX-332. While the plugin is ACTIVE, setParam() only updates the mirror and
+// queues the edit for the next process() (invariant 7) -- and with the
+// transport stopped nothing calls process(). So the plugin itself still holds
+// the PRE-edit value, and clap.state's save() hands back a chunk that disagrees
+// with getParam(): save-project wrote that stale value to the file and
+// remove-plugin built its inverse from it (measured: gain 2.0 set, removed,
+// undone -> back at 1.0).
+//
+// Flushing is the remedy rather than carrying the mirror beside the chunk
+// (copy-plugin's QBX-225 workaround): it fixes every reader of the chunk in one
+// place, changes no file or action format, and keeps the chunk the plugin's own
+// word -- including any state it derives from a parameter, which a mirror
+// replayed later could not reproduce.
+//
+// Legality is invariant 49's: CLAP forbids flush() concurrent with process(),
+// and guiMutex_ is what supplies non-concurrency on this engine, exactly as for
+// guiDrain()'s flush. Unlike guiDrain() this takes the lock BLOCKING: a state
+// read that went ahead without the flush would store the stale value, which is
+// the defect, and the wait is bounded by one process() call (at most the prepared
+// maximum block). hostMutex_ is taken first so the flush cannot overlap an
+// activation transition either; the order hostMutex_ -> guiMutex_ is the only
+// one in this file (process() takes guiMutex_ alone, prepare() and setParam()
+// hostMutex_ alone). Nothing the plugin may call back into from flush() takes
+// either lock (invariant 49's consequences), so there is no re-entry.
+void twClapPlugin::flushQueuedEdits()
+{
+    if( !plugin_ || !extParams_ || !extParams_->flush )
+        return;
+    // Nothing queued -- the common case -- costs no lock. Only this thread
+    // produces edits, and a concurrent process() can only EMPTY the ring, so a
+    // "nothing queued" seen here cannot be wrong in the direction that matters.
+    if( ringRead_.load( std::memory_order_acquire ) == ringWrite_.load( std::memory_order_acquire ) &&
+        !resyncAll_.load( std::memory_order_acquire ) )
+        return;
+
+    std::lock_guard<std::mutex> host( hostMutex_ );
+    std::lock_guard<std::mutex> gui( guiMutex_ );
+    drainEditsIntoEvents();
+    if( !eventPtrs_.empty() )
+        extParams_->flush( plugin_, &inEvents_, &outEvents_ );
+}
+
 void twClapPlugin::pushEdit( std::uint32_t id, double v )
 {
     const std::uint32_t w = ringWrite_.load( std::memory_order_relaxed );
@@ -1823,6 +1872,11 @@ std::vector<std::uint8_t> twClapPlugin::saveState() const
 
     if( !plugin_ || !extState_ || !extState_->save )
         return blob;   // header only: a plugin without clap.state has no state
+
+    // Edits still queued for the next process() first, or the chunk is the
+    // value from before them (QBX-332, flushQueuedEdits()). Logically const:
+    // afterwards the plugin says what getParam() already reported.
+    const_cast<twClapPlugin *>( this )->flushQueuedEdits();
 
     clap_ostream_t os;
     os.ctx   = &blob;

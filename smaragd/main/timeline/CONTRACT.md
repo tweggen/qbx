@@ -2099,9 +2099,21 @@ is what a shortcut activation does): a click asked at 250000 left
 `getLastClickOffset()` at 249600 — pixel-quantised and off the grid — and the
 clip landed on 240000. Before ANY press both members are UNINITIALISED (the
 probe read `0xbebebebebebebebe` under `glibc.malloc.perturb`), so Ctrl+Return
-in a fresh arranger reads garbage — a separate defect, filed on its own. No
-seam delivers Ctrl+Return, so the keyboard half is carried by the shared
-function rather than gated.
+in a fresh arranger read garbage — a separate defect, filed on its own.
+
+*Correction, QBX-324:* every `lastClick*` member of `SMVActualView` that a
+reader can reach before a press now has a default member initialiser
+(`nullptr`, `-1`, `0`, `false`), which every reader already treats as "no
+press yet"; Ctrl+Return in a fresh arranger does nothing. And the keyboard half
+IS gated now: `press-arranger-key` (`SStdMixerView::tkPressKey`) delivers
+Ctrl+Return / Ctrl+Enter through the shortcut map — a `ShortcutOverride` to the
+lane area first, then the enabled window `QAction` bound to the key — and
+`insert_sample_key.qxa` drives it. Block 1 (no press, nothing placed, no crash)
+runs under the poisoned heap as `qxa.poisoned_heap.insert_sample_key`; block 2
+gates QBX-218's snap on the KEY path (a press at 250000, pixel time 249600,
+lands on 240000). The slot's own `acceptsClips()` check stays ungated from the
+key too: the master lane has no row, so no lane press leaves a system lane as
+the last-clicked track (`click-lane trackPath="$master"` is refused, measured).
 
 
 **"ADD LINK" GOES THROUGH ONE AS WELL (QBX-217), AND IT COST THREE THINGS, NOT

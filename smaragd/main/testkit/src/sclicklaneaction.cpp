@@ -398,6 +398,62 @@ static const bool s_reg_selectall =
           [] { return new SSelectAllAction; } ),
       true );
 
+// --- press-arranger-key (QBX-324) -----------------------------------------
+
+static bool knownArrangerKey_( const QString &k )
+{
+    return k == QLatin1String( "ctrl+return" )
+        || k == QLatin1String( "ctrl+enter" );
+}
+
+SApplyResult SPressArrangerKeyAction::apply( SProject * /*project*/ )
+{
+    SMainWindow *win = mainWindow_();
+    if( !win ) {
+        qWarning() << "press-arranger-key: no main window";
+        return { false, nullptr };
+    }
+    QString taken;
+    if( !win->pressArrangerKey( key_, &taken ) ) {
+        qWarning() << "press-arranger-key: no arranger, or unknown key" << key_;
+        return { false, nullptr };
+    }
+    QString takenPlain = taken;
+    takenPlain.remove( QLatin1Char( '&' ) );
+    if( !takenBy_.isEmpty() && takenPlain != takenBy_ ) {
+        qWarning().noquote() << "press-arranger-key:" << key_
+            << "expected to be taken by" << takenBy_ << "but"
+            << ( taken.isEmpty() ? QStringLiteral( "no shortcut took it" )
+                                 : QStringLiteral( "it was taken by " ) + takenPlain );
+        return { false, nullptr };
+    }
+    return { true, nullptr };   // what the key triggered carries its own undo
+}
+
+void SPressArrangerKeyAction::writeXml( QDomElement &elem ) const
+{
+    elem.setAttribute( "key", key_ );
+    if( !takenBy_.isEmpty() ) elem.setAttribute( "takenBy", takenBy_ );
+}
+
+bool SPressArrangerKeyAction::readXml( const QDomElement &elem, int /*version*/ )
+{
+    key_ = elem.attribute( "key", QStringLiteral( "ctrl+return" ) );
+    takenBy_ = elem.attribute( "takenBy" );
+    if( !knownArrangerKey_( key_ ) ) {
+        qWarning() << "press-arranger-key: key must be ctrl+return or"
+                      " ctrl+enter, got" << key_;
+        return false;
+    }
+    return true;
+}
+
+static const bool s_reg_pressarrangerkey =
+    ( SActionRegistry::instance().registerType(
+          QStringLiteral( "press-arranger-key" ),
+          [] { return new SPressArrangerKeyAction; } ),
+      true );
+
 // --- deselect-all (issue f) ------------------------------------------------
 
 SApplyResult SDeselectAllAction::apply( SProject * /*project*/ )

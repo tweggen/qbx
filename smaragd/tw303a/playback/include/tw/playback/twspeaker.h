@@ -12,6 +12,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -450,6 +451,15 @@ public:
         auto e = engineSnapshot();
         return e && e->releaseReadaheadPassForTest();
     }
+    /// TEST SEAM (QBX-333), MAIN THREAD: run `edit` once, at the next re-root
+    /// below the master, after the warm/cold probe has taken the pages it
+    /// hands to the pull and before the publication. It is where an edit made
+    /// right after the plan flip lands when the first audio block after the
+    /// re-root is late: the handed pages were current at the probe, and the
+    /// edit decides whether they still are when the pull reads them.
+    void setRerootGapEditForTest(std::function<void()> edit) {
+        rerootGapEditForTest_ = std::move(edit);
+    }
 
 public:
     // THE FROZEN LANE. Unchanged in every respect except one: when the device is
@@ -598,6 +608,7 @@ private:
     std::atomic<bool>          staleRerootForTest_{ false };// QBX-320 seam
     std::atomic<int>           rerootCacheHoldMs_{ 0 };     // QBX-325 seam
     std::atomic<bool>          rerootCacheHoldAtProbe_{ false };
+    std::function<void()>      rerootGapEditForTest_;       // QBX-333 seam, main thread
     // Starts the seam's hold if one is armed for this point (main thread).
     void startRerootCacheHold(const std::shared_ptr<twComponent> &root, bool atProbe);
     std::thread                rerootCacheHold_;            // main thread only

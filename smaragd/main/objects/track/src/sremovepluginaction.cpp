@@ -128,6 +128,13 @@ SApplyResult SRemovePluginAction::apply(SProject *project)
         modelChildren.append(&lk->getSObject());
     }
     inverse->setModelChildren(modelChildren);
+
+    // QBX-327: the slot's `param:` lanes are owner-held, so they die with it;
+    // the inverse keeps them as VALUES (no pin -- nothing it holds points
+    // into the slot), along with the arranger rows that showed them, which
+    // the removal itself drops (STrack::remapShownLaneSlots_).
+    inverse->setAutomationLanes(slot->automationLanes());
+    inverse->setShownRowsOf(*track, slotIndex_);
     qDeleteAll(childLinks);
 
     // Remove the slot (SLink will be deleted, which deletes the SPluginSlot)

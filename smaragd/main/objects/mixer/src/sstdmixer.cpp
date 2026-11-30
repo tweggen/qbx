@@ -163,7 +163,8 @@ void SStdMixer::bumpRenderChainEpoch()
     // The summed mix is cached at THREE levels since proposal 45 M2: the
     // per-bus twMixer (sums the track outputs), the master lane's chain and
     // gain stage, and the rewire behind them (the engine's synthOutput_).
-    for( int bus=0; bus<nBusses_; ++bus ) {
+    // A master lane edit reaches only the last two (QBX-333).
+    for( int bus=0; bus<nBusses_ && !masterLaneEditWalk_; ++bus ) {
         if( cpMixers_[bus] )
             cpMixers_[bus]->bumpContentEpoch();
     }
@@ -176,7 +177,7 @@ void SStdMixer::bumpRenderChainEpoch()
 // the summing chain.
 void SStdMixer::bumpRenderChainEpochRange( offset_t start, offset_t end )
 {
-    for( int bus=0; bus<nBusses_; ++bus ) {
+    for( int bus=0; bus<nBusses_ && !masterLaneEditWalk_; ++bus ) {
         if( cpMixers_[bus] )
             cpMixers_[bus]->invalidatePagesInRange(start, end);
     }
@@ -215,6 +216,44 @@ void SStdMixer::bumpMasterChainEpoch()
 void SStdMixer::bumpMasterChainEpochRange( offset_t start, offset_t end )
 {
     if( masterLane_ ) masterLane_->bumpRenderChainEpochRange( start, end );
+}
+
+// --- QBX-333: a master lane edit does not reach the bus sum -----------------
+//
+// D11 delegates a master lane edit here, and the ordinary walk from the mixer
+// bumps the WHOLE summing chain, the bus sum included. The bus sum is below
+// the master lane (D3) and holds nothing it does, so staling it was never
+// needed -- and it is the one component a Closure re-roots the frozen lane
+// to. Measured: when SLiveMonitor's plan-flip tick fell between a master
+// `insert-plugin` and the `set-plugin-param` after it, the edit landed after
+// the re-root's warm-up and before the pull's first block, the handed page
+// (epoch 16) was older than the sum (17), and the block was discarded
+// (reroot_warm_stale, about 1 % under load; reroot_master_edit_gap makes it
+// certain). The walk itself is unchanged: the master chain, the rewire and
+// every container of this mixer still go stale.
+void SStdMixer::invalidateRenderPathForOwned( SObject *owned )
+{
+    if( !owned || owned != static_cast<SObject *>( masterLane_ ) ) {
+        SObject::invalidateRenderPathForOwned( owned );
+        return;
+    }
+    const bool outer = masterLaneEditWalk_;
+    masterLaneEditWalk_ = true;
+    invalidateRenderPath();
+    masterLaneEditWalk_ = outer;
+}
+
+void SStdMixer::invalidateRenderPathRangeForOwned( SObject *owned,
+                                                   offset_t start, offset_t end )
+{
+    if( !owned || owned != static_cast<SObject *>( masterLane_ ) ) {
+        SObject::invalidateRenderPathRangeForOwned( owned, start, end );
+        return;
+    }
+    const bool outer = masterLaneEditWalk_;
+    masterLaneEditWalk_ = true;
+    invalidateRenderPathRange( start, end );
+    masterLaneEditWalk_ = outer;
 }
 
 int SStdMixer::seekTo( offset_t off )

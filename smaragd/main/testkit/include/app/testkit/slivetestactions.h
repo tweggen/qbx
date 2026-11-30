@@ -171,6 +171,36 @@ private:
 };
 
 /**
+ * `set-reroot-master-edit` - TEST SEAM (QBX-333): at the next re-root below
+ * the master, the master lane is EDITED in the gap between the warm/cold probe
+ * and the publication (twSpeaker::setRerootGapEditForTest). The edit is the
+ * route a master insert's parameter, its bypass and the master fader all take,
+ * STrack::invalidateRenderPath() on the master lane, so what the re-root's
+ * handed pages go through is the product's own invalidation and not a bump
+ * the seam picks. Naturally the edit lands there only when the plan-flip tick
+ * falls between an insert on the master and the next edit on it, and the
+ * first audio block after the re-root comes late.
+ *
+ * `expect` = "fired" arms nothing and instead FAILS unless an armed edit has
+ * run: the witness that the seam reached the gap, so a re-root that never
+ * happened (or a seam that no longer fires) cannot pass a case vacuously.
+ */
+class SSetRerootMasterEditAction : public SAction
+{
+public:
+    SSetRerootMasterEditAction() = default;
+    QString name() const override
+    { return QStringLiteral( "set-reroot-master-edit" ); }
+    QStringList knownAttributes() const override;
+    SApplyResult apply( SProject *project ) override;
+    void writeXml( QDomElement &elem ) const override;
+    bool readXml( const QDomElement &elem, int version ) override;
+
+private:
+    bool expectFired_ = false;
+};
+
+/**
  * `set-reroot-stale` - TEST SEAM (QBX-320): the next re-root below the master
  * finds the new root's pages stale (one content-epoch bump before the
  * warm-up), so the warm-up is exercised on every run.

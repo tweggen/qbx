@@ -279,6 +279,35 @@ public:
     bool readXml( const QDomElement &elem, int version ) override;
 };
 
+// press-arranger-key (QBX-324) — one key press on the ACTIVE arranger's lane
+// area, through the SHORTCUT MAP (SStdMixerView::tkPressKey): a
+// ShortcutOverride offered to the lane area first, then the enabled window
+// QAction bound to the key fires instead of the press, or, with none, the
+// press is delivered. The only route a script has to a WindowShortcut QAction
+// such as "Insert sample" (Ctrl+Return) as the KEY reaches it.
+//
+//   key     = "ctrl+return" | "ctrl+enter"  (default ctrl+return; anything
+//                                            else is REJECTED on read)
+//   takenBy = ""   when set, the press is REFUSED unless a QAction took the
+//                  key and its text (mnemonic '&' removed) equals this, so a
+//                  case can tell "the slot ran and did nothing" from "the key
+//                  never reached the slot".
+//
+// Not undoable itself: what the key triggers submits its own action.
+class SPressArrangerKeyAction : public SAction {
+public:
+    QString name() const override { return QStringLiteral( "press-arranger-key" ); }
+    QStringList knownAttributes() const override
+    { return { QStringLiteral( "key" ), QStringLiteral( "takenBy" ) }; }
+    SApplyResult apply( SProject *project ) override;
+    void writeXml( QDomElement &elem ) const override;
+    bool readXml( const QDomElement &elem, int version ) override;
+
+private:
+    QString key_ = QStringLiteral( "ctrl+return" );
+    QString takenBy_;
+};
+
 // deselect-all — the Ctrl(Cmd)+Shift+A twin of select-all, driven through
 // SMainWindow::sendDeselectAllShortcut(). Same fork, same caveat: headlessly
 // it can only ever exercise the arranger's default branch (clearing the
