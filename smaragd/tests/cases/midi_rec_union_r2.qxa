@@ -40,15 +40,14 @@
   map is 0 -> O, 768000 -> R, 1536000 -> O. That is §3.3's "R2 · Kp" row
   verbatim, which is the point: ONE matrix, two content kinds.
 
-  WHAT IS NOT GATED HERE, and is filed rather than hidden. The FEED holds the
-  PASS's notes only: `STakeStack::resolveEventClip` resolves through the
-  ACTIVE take, so wherever that take has no material the column plays SILENCE
-  instead of the take the comp map names. P3 extent-shifts that resolve - which
-  is why the pass sounds at 768000 below and not at 0, where it sounded before
-  - and the comp half needs what the event path has no equivalent of, a
-  `twCompColumn` (plan 53 §4.1 said so). FILED AS QBX-189, with the fix
-  sketched; it is asserted below as what it IS, so the day it changes this case
-  says so.
+  THE COMP HALF, since QBX-189. Under P3 the FEED held the PASS's notes only:
+  `STakeStack::resolveEventClip` resolved through the ACTIVE take, so wherever
+  that take had no material the column played SILENCE instead of the take the
+  comp map names. P3 extent-shifted that resolve - which is why the pass sounds
+  at 768000 below and not at 0, where it sounded before. QBX-189 made the
+  column synthesise one sequence from every take along the map, so the part's
+  note at bar 0 is heard as well; its note at bar 8 is NOT, because the map
+  gives bar 8 to the pass. `midi_comp_audible` is that ticket's own case.
 -->
 <SActionScript version="1" name="midi_rec_union_r2">
 
@@ -100,9 +99,14 @@
          take was asked for its material in the COLUMN's frames and answered in
          its own, so a recording over bars 8-16 played at bar 0.
 
-         The part's notes are NOT in this list, and that is the filed
-         limitation above, not this case's claim. -->
-    <assert-midi-events scope="feed" trackPath="0" kind="noteon" count="2"/>
+         Since QBX-189 the part answers around the pass: its note at bar 0 is
+         heard, and its note at bar 8 is not - the map gives bar 8 to the
+         pass. Under P3 this list held the pass's two notes and nothing else. -->
+    <assert-midi-events scope="feed" trackPath="0" kind="noteon" count="3"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteon" at="0"
+                        key="60"
+                        count="1"/>
+    <assert-midi-events scope="feed" trackPath="0" key="62" count="0"/>
     <assert-midi-events scope="feed" trackPath="0" kind="noteon" at="768000"
                         key="72"
                         count="1"/>

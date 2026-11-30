@@ -7,6 +7,12 @@
 #include "app/model/sobjectrenderer.h"
 #include "tw/core/twfraction.h"
 
+#include <atomic>
+#include <memory>
+#include <mutex>
+
+class twEventSeq;
+
 class SProject;
 class SLink;
 class SClipWindow;
@@ -379,12 +385,26 @@ public:
     std::shared_ptr<twComponent> getRootComponent() override;
     offset_t mapTimelineToComponentPos( offset_t off ) override;
     /**
-     * A stack of EVENT takes resolves to its active take, exactly as the audio
-     * delegation does (proposal 37 P1). Without this the track would route the
-     * stack into its event clip set - contentKind() says Event - and get an
-     * empty record back, i.e. a silently mute column.
+     * A stack of EVENT takes resolves the way the audio side does (plan 53
+     * §4.1's resolution rule). A DEGENERATE column -- no map, every take full
+     * -- resolves to its active take, exactly as the audio delegation hands
+     * out the active take's component (proposal 37 P1). A comped or partial
+     * column SYNTHESISES one sequence from its takes along the comp map,
+     * each take clipped to its extent, and returns it with an identity map
+     * (QBX-189): the event twin of `twCompColumn`. Without this override the
+     * track would route the stack into its event clip set -- contentKind()
+     * says Event -- and get an empty record back, i.e. a silently mute
+     * column.
      */
     twEventClipResolved resolveEventClip( offset_t clipPos ) override;
+    /**
+     * How many times this column has SYNTHESISED its event sequence (QBX-189).
+     * A test seam (`assert-take-column eventBuilds=`): the track resolves the
+     * column once per collect, i.e. once per page, so a rebuild there would
+     * cost a whole-column collect per page. It must move only when the column
+     * or a take changed.
+     */
+    int eventCompBuilds() const { return eventCompBuilds_.load(); }
     // Inv-1: resolve component + mapped position via the active take in
     // ONE call, so a take switch or lazy reader build can't split them.
     twResolvedClip resolveClip( offset_t off ) override;
@@ -457,6 +477,9 @@ private slots:
     // A take cut's window changed (slip, duration, …). Forward as our own
     // durationChanged when it is the audible take, so the track resyncs.
     void onTakeCutChanged( length_t );
+    // A take's EVENTS changed (a note edit, transpose, a tempo re-derivation):
+    // drop the synthesised sequence (QBX-189).
+    void onTakeEventsChanged( offset_t fromClipPos );
 
 protected:
     int serializeSelfAttributes( QTextStream &o ) override;
@@ -535,6 +558,24 @@ private:
     // Guards against per-take forwarding storms while setDurationAll/
     // applyWindowAll mutate every take; they emit ONE durationChanged after.
     bool forwardSuppressed_ = false;
+
+    // THE SYNTHESISED EVENT SEQUENCE (QBX-189), the event twin of `cpComp_`.
+    //
+    // Built LAZILY by `resolveEventClip`, which a collect calls once per page
+    // and from whatever thread collects, and rebuilt only when
+    // `eventCompGen_` has moved since: every mutation that changes what the
+    // column sounds -- the map, the active take, a take's extent, the
+    // column's length, a take's window or events -- calls
+    // `invalidateEventComp_()` on the main thread. The generation is read
+    // BEFORE the build, so an invalidation that lands during one leaves the
+    // result stale and the next collect builds again.
+    std::shared_ptr<const twEventSeq> buildEventComp_();
+    void invalidateEventComp_() { eventCompGen_.fetch_add( 1 ); }
+    std::atomic<unsigned long long> eventCompGen_{ 1 };
+    std::mutex eventCompMutex_;
+    std::shared_ptr<const twEventSeq> eventCompSeq_;   // under eventCompMutex_
+    unsigned long long eventCompSeqGen_ = 0;           // under eventCompMutex_
+    std::atomic<int> eventCompBuilds_{ 0 };
     std::shared_ptr<twComponent> cpSilence_ = nullptr;   // lazily-built silent component
     STakeStackRendererInline *inlineRenderer_ = nullptr;
 };

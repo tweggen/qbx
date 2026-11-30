@@ -192,10 +192,11 @@ action.
   an event clip's whole state in its own `apply()`: `remove-sample` cannot
   restore one (not file-backed, not container-backed) and
   `SRemoveMidiClipAction` wants that state at construction time.
-- **An event column resolves through its ACTIVE take only**, so a mode A
-  recording over the middle of a part leaves the part's own bars silent
-  (QBX-189). The planner is right; the column's `resolveEventClip` cannot
-  express two takes at once, and the event path has no `twCompColumn`.
+- **An event column resolved through its ACTIVE take only**, so a mode A
+  recording over the middle of a part left the part's own bars silent
+  (QBX-189). The planner was right; the column's `resolveEventClip` could not
+  express two takes at once. **Fixed by QBX-189**: a comped or partial event
+  column synthesises one sequence from its takes (objects/cut/CONTRACT.md).
 - **`Context::group` on the EVENT side** arrived with QBX-191:
   `place-midi-recording` carries `armed=`/`groupStart=`/`groupLength=` and
   `SMidiRecorder` enumerates the members, exactly as the audio side does. The

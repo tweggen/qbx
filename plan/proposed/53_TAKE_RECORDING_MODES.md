@@ -625,7 +625,11 @@ through `STrack::trackChildDurationChanged`. New:
   wherever that take has no material instead of the take its comp map names
   (QBX-189; this seam returns one sequence per clip and two takes are two
   sequences, which is this bullet's own "the event path has no `twCompColumn`
-  to do that in"). `twCompColumn::clampedXfade_nolock`
+  to do that in"). **Correction (QBX-189): fixed** — a comped or partial
+  event column now SYNTHESISES one sequence from its takes along the map
+  (each run clipped to its take's extent, a comp `xfade` a hard switch), and
+  returns it with an identity map; the degenerate column keeps the shifted
+  active-take path. `twCompColumn::clampedXfade_nolock`
   additionally clamps a crossfade to BOTH takes' extents (W1's boundary at
   `T` has no outgoing material past it).
 - **Invalidation and resync.** `STakeStack::onTakeCutChanged` forwards
@@ -1837,6 +1841,15 @@ keys MIDI, `[8,16)` punch under `takes`: one union column on each lane).
 > go through that seam at all: `twEventClipResolved` is one sequence per clip
 > and two takes are two sequences. §4.1 already said "the event path has no
 > `twCompColumn` to do that in". **QBX-189**, with the fix sketched.
+>
+> **Correction (QBX-189): DELIVERED.** The column synthesises one sequence
+> from its takes through an internal `twEventClipSet`, one clip per run of the
+> map clipped to its take's extent, so the part sounds around the pass. Gate:
+> `midi_comp_audible.qxa`; X16's feed assertion in `midi_rec_union_r2.qxa`
+> flipped from "the pass only" to "the part's bar 0, and the pass, and not the
+> part's bar 8". Measured on the way: the old resolve also released a pass note
+> held past the pass's END at its own end (1554000), not at the extent end
+> (1536000), since the track's one clip spans the whole column.
 
 ### P4 — groups — depends on P2
 

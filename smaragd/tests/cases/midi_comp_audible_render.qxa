@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-189, HEARD. `midi_comp_audible` gates the event FEED a comped event
+  column hands its instrument; this case gates what the instrument then
+  RENDERS, through the test sine, so the claim is the audio and not a seam.
+
+  THE FIXTURE, at PPQ 960, 4/4, 120 BPM, 48 kHz (one tick = 25 frames, one bar
+  = 3840 ticks = 96000 frames). A 4-bar part and a pass over bar 1, folded by
+  mode A into one union column: map 0:0; 96000:1; 192000:0, active take 1.
+
+    take 0  60 (261.6 Hz)  [0, 48000)        heard: the part's own span
+            62 (293.7 Hz)  [96000, 144000)   NOT heard: the pass answers there
+            64 (329.6 Hz)  [288000, 336000)  heard: the part answers again
+    take 1  72 (523.3 Hz)  [96000, 144000)   heard
+
+  On main the column resolved through the active take alone, so [0, 48000) and
+  [288000, 336000) rendered silence: the part went quiet around the pass.
+
+  THEN A NOTE IS ADDED TO TAKE 0, at bar 2 (67, 392.0 Hz, [192000, 240000)),
+  and the next render must hear it. Nothing about the column's shape moves, so
+  this rests on the take's `eventsChanged` dropping the column's synthesised
+  sequence (the pages themselves are invalidated by the dirty-range walk up
+  from the take, and a render does not re-freeze what it already holds).
+-->
+<SActionScript version="1" name="midi_comp_audible_render">
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+
+    <insert-midi-clip trackPath="0" timePos="0" duration="15360" name="Part"/>
+    <add-note clip="0,0" tick="0"     dur="1920" key="60" velocity="100" channel="0"/>
+    <add-note clip="0,0" tick="3840"  dur="1920" key="62" velocity="100" channel="0"/>
+    <add-note clip="0,0" tick="11520" dur="1920" key="64" velocity="100" channel="0"/>
+
+    <place-midi-recording trackPath="0" timePos="96000" durationTicks="3840"
+                          mode="takes" name="R">
+      <n tick="0" dur="1920" key="72" velocity="100" channel="0"/>
+    </place-midi-recording>
+    <assert-take-column clip="0,0" shape="direct" takes="2" activeTake="1"
+                        extents="0-384000;96000-192000"
+                        comp="0:0;96000:1;192000:0" duration="384000"/>
+
+    <insert-plugin trackPath="0" slotIndex="0"
+                   format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="0" nOut="2"
+                   isInstrument="true"/>
+    <assert-instrument-slot trackPath="0" present="1" mode="DirectGen"
+                            state="Active" hasFeed="1"/>
+
+    <render filename="mca_before.wav" format="wav" quality="10" durationSec="8.0"/>
+
+    <!-- take 0 before the pass -->
+    <assert-audio-frequency filename="mca_before.wav" startFrame="0" frameCount="48000"
+                            channel="0" minHz="260.626" maxHz="262.626"/>
+    <assert-audio-energy filename="mca_before.wav" startFrame="0" frameCount="48000"
+                         channel="0" minRms="0.54007" maxRms="0.57347"/>
+    <!-- take 1 inside the pass, and ONLY take 1: one voice at 523 Hz -->
+    <assert-audio-frequency filename="mca_before.wav" startFrame="96000" frameCount="48000"
+                            channel="0" minHz="522.251" maxHz="524.251"/>
+    <assert-audio-energy filename="mca_before.wav" startFrame="96000" frameCount="48000"
+                         channel="0" minRms="0.54007" maxRms="0.57347"/>
+    <!-- nothing at bar 2 yet -->
+    <assert-audio-energy filename="mca_before.wav" startFrame="192000" frameCount="48000"
+                         channel="0" minRms="0.0" maxRms="0.0001"/>
+    <!-- take 0 after the pass -->
+    <assert-audio-frequency filename="mca_before.wav" startFrame="288000" frameCount="48000"
+                            channel="0" minHz="328.628" maxHz="330.628"/>
+    <assert-audio-energy filename="mca_before.wav" startFrame="288000" frameCount="48000"
+                         channel="0" minRms="0.54007" maxRms="0.57347"/>
+
+    <!-- A NOTE ON TAKE 0, at bar 2, where take 0 answers. -->
+    <add-note clip="0,0" take="0" tick="7680" dur="1920" key="67" velocity="100" channel="0"/>
+    <render filename="mca_after.wav" format="wav" quality="10" durationSec="8.0"/>
+    <assert-audio-frequency filename="mca_after.wav" startFrame="192000" frameCount="48000"
+                            channel="0" minHz="390.995" maxHz="392.995"/>
+    <assert-audio-energy filename="mca_after.wav" startFrame="192000" frameCount="48000"
+                         channel="0" minRms="0.54007" maxRms="0.57347"/>
+    <!-- ...and everything before it is the same audio, byte for byte. -->
+    <assert-file-identical actual="mca_after.wav" expected="mca_before.wav"
+                           startFrame="0" frameCount="192000"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="1"/>
+  </assertions>
+
+  <verify-undo/>
+
+</SActionScript>
