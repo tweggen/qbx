@@ -10,8 +10,8 @@
   silently stops round-tripping.
 
   THIS CASE OWNS `mixer/sections` and restores it to the default (15) at the
-  end, pass or fail, per the suite's INI ownership convention (T7). It is
-  RUN_SERIAL for the same reason every other `set-option` case is.
+  end, pass or fail, per the suite's INI ownership convention (T7). It is not
+  RUN_SERIAL since QBX-343: under CTest the INI is this case's own (QBX-194).
 
   WHY THE MASK IS RE-READ ON EVERY REBUILD rather than only at construction:
   every test seam builds a FRESH pane (main/shell/CONTRACT.md inv. 62) and so

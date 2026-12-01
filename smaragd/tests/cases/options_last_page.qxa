@@ -2,10 +2,11 @@
 <!--
   AC-b1: Edit -> Options reopens on the page it was last closed on.
 
-  RUN_SERIAL (set in smaragd/CMakeLists.txt): this case writes the real
-  per-user key `ui/optionsLastPage` into the SHARED smaragd.ini, exactly as
-  midi_options_page and the media Options cases do. It OWNS that key and
-  restores it (to SOpt::def's empty string) at the end.
+  This case writes the real per-user key `ui/optionsLastPage` into
+  smaragd.ini, exactly as midi_options_page and the media Options cases do.
+  It OWNS that key and restores it (to SOpt::def's empty string) at the end.
+  Under CTest the INI is this case's own (QBX-194), so it is not RUN_SERIAL
+  (QBX-343).
 
   There is no verb anywhere in this repo that can click a QTreeWidget item or
   drive a modal QDialog's own event loop, so the round trip is exercised in

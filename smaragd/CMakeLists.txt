@@ -343,157 +343,87 @@ if(TEST qxa.log_dock_scale)
     set_tests_properties(qxa.log_dock_scale PROPERTIES RUN_SERIAL TRUE)
 endif()
 
-# --- the record-mode INI seed (plan 53 M0) -----------------------------------
+# --- cases that OWN a per-user key: parallel since QBX-343 --------------------
 #
-# record_mode_ini_seed OWNS the `midi/recordMode` key: set-option writes the
-# developer's real smaragd.ini, so the rule is one owning case per key. It
-# restores the key to its SOpt default at the end, and no other case may read
-# or write it -- midi_record_modes, which used to, no longer does.
+# Each case below writes a per-user SSettings key -- through set-option, the
+# Options dialog, or a real panel persisting its own state -- and puts it back.
+# They used to be RUN_SERIAL "for the shared INI and nothing else": every
+# process wrote the developer's one smaragd.ini, so a case reading a key could
+# see another case's value. Since QBX-194 each case has its OWN config dir
+# (see "EVERY CASE HAS ITS OWN SETTINGS" at the end of the test section), a key
+# one case writes is invisible to every other, and that reason is gone. None of
+# them asserts a wall clock or plays in real time, so QBX-343 took them off
+# RUN_SERIAL after measuring each one (50 full-suite `ctest -j4` loops, plus a
+# run under 3x-per-core oversubscription; numbers in the PR).
 #
-# RUN_SERIAL for the shared INI and nothing else; it is not a wall-clock test.
-if(TEST qxa.record_mode_ini_seed)
-    set_tests_properties(qxa.record_mode_ini_seed PROPERTIES RUN_SERIAL TRUE)
-endif()
+#   record_mode_ini_seed          midi/recordMode
+#   auto_fade_seed                audio/autoFadeMs (through Options -> Recording)
+#   plugin_browser_format_filter  plugins/browserFormat (restored INSIDE
+#                                 assert-plugin-browser, on every path out of
+#                                 apply(), so even a FAILING run leaves it as
+#                                 found -- it is a real developer preference)
+#   media_browser_browse, media_browser_search, media_browser_drag_local,
+#   media_browser_drag_belowlast, arrangement_arranger_gestures (QBX-243)
+#                                 the four keys SMediaBrowserPanel persists:
+#                                 media/lastSourceId, media/lastPath/<sourceId>,
+#                                 media/categoryMask, media/searchRecursive.
+#                                 Persistence is NOT suppressed under
+#                                 --test-case (design AC 9): the gate tests the
+#                                 shipping panel. Every verb waits for the panel
+#                                 to go idle; waitMs is a timeout, not a bound.
+#   mixer_sections                mixer/sections
+#   solo_scope_project_wide, track_detail_meter_solo_scope (QBX-233),
+#   solo_indicator_status_bar (QBX-257), arrangement_folder_solo_scoped (QBX-245)
+#                                 mixer/soloScope. Four cases write it because
+#                                 the semantics need both scopes; each restores
+#                                 `global`. Nothing in them plays; the two
+#                                 that render, render offline.
+#   sampler_q7_default_view       sampler/defaultView (QBX-281: beside the
+#                                 other sampler_q7_* cases on ONE shared INI
+#                                 they read "view: want key, got map")
+#   midi_options_page             midi/outOffsetMs (the MIDI-out pump reads it at
+#                                 transport start; it only builds the page)
+#   options_last_page             ui/optionsLastPage
+#   media_options_no_store, media_webdav_browse, media_webdav_drop
+#                                 media/nextcloud/<account>/* and the panel's
+#                                 four keys; their blocks below keep only their
+#                                 ENVIRONMENT (secret backend, media cache).
+#
+# The restores stay in every case: run by hand outside CTest, without
+# SMARAGD_CONFIG_DIR, a case still writes the developer's REAL smaragd.ini.
+#
+# NOT released, and why:
+#   monitor_needs_arm (QBX-260, below) -- it arms a live lane and sleeps
+#     wall-clock waits (wait-ms 400/900) across the 250 ms disarm tail.
+#   media_drop_deferred (further down) -- asserts that nothing placed inside
+#     the test source's 800 ms fetch delay, a wall-clock window.
+#   media_options_page / media_secret_redaction -- Windows-only (DPAPI) and so
+#     not measured by QBX-343; they stay serial until someone measures them.
+#   Every case that ALSO plays, records or monitors in real time keeps
+#     RUN_SERIAL for that reason, even where it owns a key as well.
 
-# --- the auto-fade INI seed (plan 53 P5 / QBX-192) ----------------------------
+# --- monitor_needs_arm: serial for the CLOCK, not for its key (QBX-260) ------
 #
-# auto_fade_seed OWNS the `audio/autoFadeMs` key, the seed a NEW project's
-# auto-fade is read from since QBX-192: it sets the key through the Options ->
-# Recording page, renders a fresh project at 6 ms and at 0, and restores the
-# SOpt default (3) at the end. One owner per key, for set-option's reason.
-#
-# RUN_SERIAL for the shared INI and nothing else; it renders offline and is
-# not a wall-clock test. options_recording_page, which gates the page's
-# structure, writes none of its keys and so stays parallel.
-if(TEST qxa.auto_fade_seed)
-    set_tests_properties(qxa.auto_fade_seed PROPERTIES RUN_SERIAL TRUE)
-endif()
-
-# --- the plugin browser's Format filter (QBX-78) -----------------------------
-#
-# plugin_browser_format_filter OWNS `plugins/browserFormat`, for the same
-# reason as the three blocks around it: selecting a format in the REAL browser
-# persists the choice, and that reaches the shared per-user smaragd.ini.
-#
-# It differs from them in WHO restores it. That key is not a fixture key but a
-# preference a developer may have set for themselves, and settings-remove's own
-# header forbids a case removing a key it does not own -- so the restore is
-# inside `assert-plugin-browser`, which saves the value and puts it back on
-# every path out of apply(), including the early return a failed assertion
-# takes. The case therefore leaves the INI as it found it even when it FAILS,
-# which a restore written in the case could not promise.
-#
-# RUN_SERIAL for the shared INI and nothing else; nothing here waits on a
-# clock, and every assertion is over a dialog built in-process.
-if(TEST qxa.plugin_browser_format_filter)
-    set_tests_properties(qxa.plugin_browser_format_filter PROPERTIES RUN_SERIAL TRUE)
-endif()
-
-# --- the media browser (proposal 38 gate 2) ----------------------------------
-#
-# These three drive the REAL SMediaBrowserPanel, and the panel PERSISTS its
-# state: media/lastSourceId, media/lastPath/<sourceId>, media/categoryMask and
-# media/searchRecursive all reach the shared per-user smaragd.ini. Suppressing
-# that under --test-case was considered and rejected (design AC 9): it would
-# make the gate test something other than the shipping code. So they get the
-# `midi_options_page` treatment instead -- RUN_SERIAL, each declaring in its
-# header that it OWNS those four keys, and each restoring them to their SOpt
-# defaults so the INI comes back byte-identical.
-#
-# They are NOT wall-clock tests: every verb waits for the panel to go idle
-# rather than sleeping, so RUN_SERIAL here is about the shared INI and nothing
-# else.
-# arrangement_arranger_gestures (QBX-243) drives media-browser-drag onto an
-# arrangement lane, so it owns and restores the same four keys.
-foreach(_media media_browser_browse media_browser_search
-                media_browser_drag_local media_browser_drag_belowlast
-                arrangement_arranger_gestures)
-    if(TEST qxa.${_media})
-        set_tests_properties(qxa.${_media} PROPERTIES RUN_SERIAL TRUE)
-    endif()
-endforeach()
-
-# The MIXER PANE's section toggles (proposal 48 M2) write `mixer/sections` --
-# a per-USER preference bitmask -- into the same shared per-user smaragd.ini,
-# so `mixer_sections` gets the identical treatment: RUN_SERIAL, its header
-# declaring that it OWNS that key, and it restores the SOpt default (15) at the
-# end so the INI comes back with identical content.
-#
-# `mixer_narrow_strip` is NOT here and needs no serialisation: the per-strip
-# narrow flag lives on STrack (proposal 46 M3's shape, a fifth sibling of the
-# four view-state attributes) and touches no INI key at all.
-if(TEST qxa.mixer_sections)
-    set_tests_properties(qxa.mixer_sections PROPERTIES RUN_SERIAL TRUE)
-endif()
-
-# `mixer/soloScope` (QBX-256) is the one key FOUR cases write, and the reason
-# is in the semantics rather than in convenience: `solo_scope_project_wide`
-# compares both scopes against rendered audio,
-# `track_detail_meter_solo_scope` (QBX-233) asks WHICH ROOT the rule is asked
-# about -- a question that exists only in the per-root scope, where that case
-# therefore has to put the option -- `solo_indicator_status_bar` (QBX-257)
-# pins that the status-bar badge appears and names the root in BOTH scopes,
-# which it cannot say without visiting both -- and
-# `arrangement_folder_solo_scoped` (QBX-245) needs the per-root scope for the
-# reason spelled out beside it below. All four are RUN_SERIAL, all four
-# restore the SOpt default (`global`), and each says so in its header;
-# serialisation plus the restore is what the one-owner-per-key rule is
-# actually protecting.
-#
-# THE COUNT IN THE FIRST LINE IS LOAD-BEARING, and it is what made the QBX-245
-# / QBX-257 merge conflict non-obvious: two branches each appended one case and
-# each rewrote this paragraph to name its own total, so a "take both" that
-# merges the if() blocks correctly still leaves the prose claiming three. If
-# you add a fifth, say five here.
-#
-# `solo_indicator_clear_all` is deliberately NOT here: the clear is gated at
-# the default scope, so that case writes no option and needs no serialisation.
-if(TEST qxa.solo_scope_project_wide)
-    set_tests_properties(qxa.solo_scope_project_wide PROPERTIES RUN_SERIAL TRUE)
-endif()
-if(TEST qxa.track_detail_meter_solo_scope)
-    set_tests_properties(qxa.track_detail_meter_solo_scope PROPERTIES RUN_SERIAL TRUE)
-endif()
-if(TEST qxa.solo_indicator_status_bar)
-    set_tests_properties(qxa.solo_indicator_status_bar PROPERTIES RUN_SERIAL TRUE)
-endif()
-# The fourth, for the same key and with the same discipline (QBX-245).
-# `arrangement_folder_solo_scoped` is the only case that can see
-# STrack::applyChildTrackAudibility's root argument at all: in the `global`
-# default the rule does not consult it, so the argument is inert there and a
-# master-rooted read answers exactly what a correct one does. The case
-# therefore declares `arrangement`, and restores `global` like the other three.
-if(TEST qxa.arrangement_folder_solo_scoped)
-    set_tests_properties(qxa.arrangement_folder_solo_scoped PROPERTIES RUN_SERIAL TRUE)
-endif()
-
-# --- a DIFFERENT per-user mixer key, same discipline (QBX-260) ----------------
-#
-# `monitor_needs_arm` writes `mixer/monitorArming`, not `mixer/soloScope`, so
-# it is NOT a fifth member of the group above and the count in that paragraph
-# stands at four. It is here for the same reason all the same: a .qxa that
-# writes a per-user key cannot run beside a case that reads it, and it
-# restores SOpt::def() (`armed-only`) at the end.
+# `monitor_needs_arm` writes `mixer/monitorArming` and restores SOpt::def()
+# (`armed-only`) at the end -- which since QBX-194 needs no serialisation. It
+# stays RUN_SERIAL because it arms a track and then waits WALL-CLOCK time
+# (wait-ms 400 for the live set to settle, 900 to get past the 250 ms disarm
+# tail) before each meter read: a loaded machine moves those deadlines.
 if(TEST qxa.monitor_needs_arm)
     set_tests_properties(qxa.monitor_needs_arm PROPERTIES RUN_SERIAL TRUE)
 endif()
 
-# --- the sampler's per-user default view (QBX-281) ----------------------------
-#
-# `sampler_q7_default_view` writes `sampler/defaultView` (map, pad, piano,
-# zone) and restores `key` at the end. Every other sampler_q7_* case opens an
-# editor or creates a program object and so READS that key, expecting `key`:
-# beside the writer under `ctest -j4` they failed "view: want key, got map"
-# (QBX-278's gate and #345's CI). Same discipline as the two above.
-if(TEST qxa.sampler_q7_default_view)
-    set_tests_properties(qxa.sampler_q7_default_view PROPERTIES RUN_SERIAL TRUE)
-endif()
-
 # --- the deferred `media:` drop (proposal 38 gate 3) --------------------------
 #
-# Same INI argument as the three above (it writes media/lastSourceId and
-# media/lastPath/testdelay and restores both), plus two environment variables
-# that CANNOT live in the .qxa because they are read before any script runs:
+# It writes media/lastSourceId and media/lastPath/testdelay and restores both,
+# which since QBX-194 needs no serialisation. It stays RUN_SERIAL for a CLOCK
+# (QBX-343): the test source copies after delayMs=800, and the case asserts
+# that NEITHER deferred drop has placed anything yet, and removes a track
+# "while the fetch is in flight" -- both claims about what happens inside
+# 800 ms of wall-clock time, which a loaded machine can overrun.
+#
+# It also needs two environment variables that CANNOT live in the .qxa
+# because they are read before any script runs:
 #
 #   SMARAGD_MEDIA_TEST_SOURCE=1 registers SDelayedLocalSource, the test-only
 #     provider that is remote-SHAPED (NeedsFetch + a delayed copy). Without it
@@ -524,9 +454,11 @@ endif()
 # it -- another reason the set is serialized rather than merely paced.
 #
 # midi_out_render_silent and midi_out_backend_reject neither play nor mutate a
-# setting, so they stay parallel.
+# setting, so they stay parallel. midi_options_page, which owns
+# midi/outOffsetMs but never plays, was serial for the shared INI alone and is
+# parallel since QBX-343 (see "cases that OWN a per-user key" above).
 foreach(_serial midi_out_capture midi_out_chase_and_stop midi_out_loop_wrap
-                midi_out_offset_and_folder midi_options_page)
+                midi_out_offset_and_folder)
     if(TEST qxa.${_serial})
         set_tests_properties(qxa.${_serial} PROPERTIES RUN_SERIAL TRUE)
     endif()
@@ -535,9 +467,12 @@ endforeach()
 # --- Nextcloud accounts / Options -> Media (proposal 38 GATE 5b) -------------
 #
 # All three write real per-user keys under media/nextcloud/qxatest/* into the
-# SHARED smaragd.ini -- RUN_SERIAL, each owns and restores every key it
-# touches, verified by reading the file directly (assert-settings-file), not
-# through a QSettings cache.
+# case's OWN smaragd.ini (QBX-194) and restore every key they touch, verified
+# by reading the file directly (assert-settings-file), not through a QSettings
+# cache. media_options_no_store is parallel since QBX-343, its serialisation
+# having been for the shared INI alone. The two `dpapi` cases are still
+# RUN_SERIAL: they only exist on Windows, and QBX-343 measured on Linux, so
+# nobody has shown them safe in parallel yet.
 #
 # media_options_page and media_secret_redaction additionally need a backend
 # that actually PERSISTS to disk (AC 8/9/17 are specifically about what lands
@@ -606,7 +541,6 @@ else()
 endif()
 if(TEST qxa.media_options_no_store)
     set_tests_properties(qxa.media_options_no_store PROPERTIES
-        RUN_SERIAL TRUE
         ENVIRONMENT "SMARAGD_RENDER_TIMEOUT_MS=180000;SMARAGD_SECRET_BACKEND=none")
 endif()
 
@@ -621,11 +555,12 @@ endif()
 # `media-webdav-stub` verb writes the resulting URL straight into the account,
 # because a .qxa cannot interpolate a run-time value into a later attribute.
 #
-# RUN_SERIAL for the SETTINGS reason, not a timing one (nothing here asserts a
-# wall clock; every verb waits for the panel to go idle): both write
-# media/lastSourceId, media/lastPath/nextcloud:qxastub, media/categoryMask,
-# media/searchRecursive and media/nextcloud/qxastub/* into the shared
-# smaragd.ini, and both restore all of it.
+# NOT RUN_SERIAL since QBX-343. They were serial for the SETTINGS reason alone
+# (nothing here asserts a wall clock; every verb waits for the panel to go
+# idle, and waitMs is a timeout): both write media/lastSourceId,
+# media/lastPath/nextcloud:qxastub, media/categoryMask, media/searchRecursive
+# and media/nextcloud/qxastub/* -- into the case's own smaragd.ini since
+# QBX-194 -- and both restore all of it.
 #
 # SMARAGD_SECRET_BACKEND=memory is spelled out rather than inherited from the
 # --test-case default (proposal 38 §B.8 rule 5, T15). The account only has to
@@ -644,24 +579,11 @@ endif()
 # ENVIRONMENT is REPLACED, not appended, so the render timeout is restated.
 if(TEST qxa.media_webdav_browse)
     set_tests_properties(qxa.media_webdav_browse PROPERTIES
-        RUN_SERIAL TRUE
         ENVIRONMENT "SMARAGD_RENDER_TIMEOUT_MS=180000;SMARAGD_SECRET_BACKEND=memory")
 endif()
 if(TEST qxa.media_webdav_drop)
     set_tests_properties(qxa.media_webdav_drop PROPERTIES
-        RUN_SERIAL TRUE
         ENVIRONMENT "SMARAGD_RENDER_TIMEOUT_MS=180000;SMARAGD_SECRET_BACKEND=memory;SMARAGD_MEDIA_CACHE_DIR=${CMAKE_BINARY_DIR}/test-output/media_webdav_drop/mediacache")
-endif()
-
-# --- the Options dialog's remembered page (AC-b1) ----------------------------
-#
-# Writes the real per-user key ui/optionsLastPage into the SHARED smaragd.ini
-# via set-option and close-options-dialog, the same RUN_SERIAL reason as
-# midi_options_page and the media Options cases above: it OWNS that one key
-# and restores it to SOpt::def's empty string at the end. Not a wall-clock
-# test -- everything here is a synchronous off-screen dialog construction.
-if(TEST qxa.options_last_page)
-    set_tests_properties(qxa.options_last_page PROPERTIES RUN_SERIAL TRUE)
 endif()
 
 # --- the live lane (proposal 21 L1b) -----------------------------------------
@@ -1168,8 +1090,9 @@ endif()
 # case may own a key" and "restore it at the end" no longer protect anything.
 # The cases keep their restores (harmless, and a case run by hand outside
 # CTest without SMARAGD_CONFIG_DIR still touches the real INI). Several blocks
-# above are RUN_SERIAL "for the shared INI and nothing else"; that reason is
-# gone, and they stay serial only until that is measured on its own (QBX-343).
+# above were RUN_SERIAL "for the shared INI and nothing else"; QBX-343
+# measured them in parallel and released them (see "cases that OWN a
+# per-user key"). A new case that owns a key needs no RUN_SERIAL for it.
 if(CMAKE_VERSION VERSION_LESS 3.22)
     message(WARNING "CTest older than 3.22 ignores ENVIRONMENT_MODIFICATION: "
                     "the qxa cases will share the developer's real smaragd.ini "

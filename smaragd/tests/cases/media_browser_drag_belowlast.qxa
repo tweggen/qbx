@@ -35,7 +35,8 @@
      returned, so no macro could span it (see docs/ACTIONS.md).
 
   OWNERSHIP (design AC 9, trap T6): same four media/* keys
-  media_browser_drag_local.qxa owns; RUN_SERIAL, restored at the end.
+  media_browser_drag_local.qxa owns, restored at the end (parallel since
+  QBX-343: under CTest the INI is this case's own).
 
   NOT gated here: a drop on the ruler band itself (refused, unlike a row-less
   drop below the last lane - see dropEvent's own guard), and a nested-folder

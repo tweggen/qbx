@@ -414,8 +414,10 @@ the four-process AC 8 check that this binary drives by re-execing itself),
 `media_drop_deferred` (gate 3 end to end, through the REAL drop handler),
 `media_webdav_browse` and `media_webdav_drop` (gate 5c: the dock browsing a
 REAL registered WebDAV source over a real TCP socket, and a drop out of it
-whose rendered audio is asserted). Every media qxa case is `RUN_SERIAL` and
-declares in its header which `media/*` keys it OWNS. The local fixture
+whose rendered audio is asserted). Every media qxa case declares in its
+header which `media/*` keys it OWNS; only `media_drop_deferred` (an 800 ms
+wall-clock window) and the Windows-only `dpapi` pair are still `RUN_SERIAL`
+(QBX-343). The local fixture
 tree is committed at `smaragd/tests/media/` and its shape is what makes every
 count a closed form:
 

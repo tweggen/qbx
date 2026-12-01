@@ -35,8 +35,9 @@
   OWNERSHIP (design AC 9, trap T6): this case OWNS media/lastSourceId,
   media/lastPath/local, media/categoryMask and media/searchRecursive - the
   panel persists all four, the recurse checkbox writes the last one on every
-  toggle. RUN_SERIAL, and every key is restored to its SOpt default at the end,
-  so smaragd.ini comes back byte-identical. No other case reads those keys.
+  toggle. Every key is restored to its SOpt default at the end, so smaragd.ini
+  comes back byte-identical. No other case reads those keys. Under CTest the
+  file is this case's own (QBX-194), so it runs in parallel (QBX-343).
 
   NOT gated here: the truncation bound (reaching kMaxSearchEntries needs 5000
   files, which is not worth the seconds - app/media's CONTRACT says the same

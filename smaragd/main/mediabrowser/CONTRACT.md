@@ -91,21 +91,22 @@ module starts no thread of its own and touches no other one.
    `--test-case`.** `media/lastSourceId`, `media/lastPath/<sourceId>`,
    `media/categoryMask`, `media/searchRecursive`. Suppressing persistence in a
    test run was considered and rejected (design AC 9): it would make the gate
-   test something other than the shipping code. The consequence is the one
-   `midi_options_page` already carries — every qxa case that drives this panel
-   is `RUN_SERIAL`, declares in its header that it OWNS those keys, and
-   restores them, so `smaragd.ini` comes back with identical CONTENT.
+   test something other than the shipping code. The consequence: every qxa
+   case that drives this panel declares in its header that it OWNS those keys,
+   and restores them, so `smaragd.ini` comes back with identical CONTENT.
+   Under CTest that file is the case's own (QBX-194), so the cases run in
+   parallel (QBX-343); the restores protect a case run by hand, which writes
+   the developer's real file.
 
    **CONTENT, not md5, and the distinction is not pedantry.** Gate 2 measured
    it: `QSettings` rewrites the whole file from its own in-memory map and does
    not promise to preserve section ORDER across processes, so the md5 of
    `smaragd.ini` can legitimately move while every key in it is exactly as it
    was — observed on `midi_options_page` alone, with no media case in the run.
-   What holds is content identity plus the OWNERSHIP CONVENTION (one declared
-   owner per key, `RUN_SERIAL`), and it is the convention rather than any
-   locking that a future case must not quietly break: a case that READS a key
-   another case owns is racing it, and `RUN_SERIAL` on the writer is what would
-   have to be noticed.
+   What holds is content identity. The ownership convention (one declared
+   owner per key) used to be what kept cases from racing on one shared INI;
+   since QBX-194 the per-case config directory does that, and the convention
+   remains as documentation of which case writes what.
 
 8. **THE SUFFIX FILTER IS SOURCE STATE, and `smedia::kAudio` is its only
    source of truth.** One dock control governs browse and search alike; the
@@ -185,7 +186,7 @@ names and defaults live in `app/servicesui/soptions.h`.
 
 ## How to test
 
-`ctest -R "qxa.media_browser"` — three cases, all `RUN_SERIAL`:
+`ctest -R "qxa.media_browser"` — three cases, parallel since QBX-343:
 
 | Case | What it pins |
 |---|---|

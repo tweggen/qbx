@@ -47,10 +47,10 @@
   A, C and F are the controls that stop a build from passing them by muting
   the wrong thing, or everything.
 
-  `mixer/soloScope` IS THE KEY THIS CASE WRITES, so it is RUN_SERIAL and it
-  restores `global` (SOpt::def()) at the end — the discipline the three other
-  cases that write it already follow, and the one the one-owner-per-key rule
-  is actually protecting.
+  `mixer/soloScope` IS THE KEY THIS CASE WRITES, and it restores `global`
+  (SOpt::def()) at the end, the discipline the three other cases that write
+  it follow. Under CTest its INI is its own (QBX-194), so it is not
+  RUN_SERIAL (QBX-343).
 -->
 <SActionScript version="1" name="arrangement_folder_solo_scoped">
 

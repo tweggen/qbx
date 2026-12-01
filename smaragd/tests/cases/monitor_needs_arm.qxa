@@ -30,9 +30,12 @@
   independent witness: a refusal cannot be counted if nothing is live-owned.
   It is asserted only there, because stages 2 and 3 are SUPPOSED to refuse.
 
-  `mixer/monitorArming` IS THE KEY THIS CASE WRITES, so it is RUN_SERIAL and
-  it restores `armed-only` (SOpt::def()) at the end, the discipline the four
-  `mixer/soloScope` cases already follow.
+  `mixer/monitorArming` IS THE KEY THIS CASE WRITES, and it restores
+  `armed-only` (SOpt::def()) at the end, the discipline the four
+  `mixer/soloScope` cases follow. Under CTest its INI is its own (QBX-194).
+  It is RUN_SERIAL for a CLOCK, not for the key (QBX-343): it arms a live
+  lane and then waits wall-clock time (wait-ms 400, and 900 to get past the
+  250 ms disarm tail) before each meter read.
 -->
 <SActionScript version="1" name="monitor_needs_arm">
 

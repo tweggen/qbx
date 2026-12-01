@@ -104,15 +104,16 @@
    * The 401-does-not-retry rule, the mid-body close, the in-flight cap and the
      truncation bound: gate 4's unit test owns all four, against the same stub.
 
-  SETTINGS OWNERSHIP (trap T6). RUN_SERIAL. This case OWNS
+  SETTINGS OWNERSHIP (trap T6). Parallel since QBX-343 (each case's INI is
+  its own under CTest, QBX-194). This case OWNS
   media/lastSourceId, media/lastPath/nextcloud:qxastub, media/categoryMask,
   media/searchRecursive, and every key under media/nextcloud/qxastub/*. It
   restores the first four to their SOpt defaults and removes the account, so
   smaragd.ini comes back with identical CONTENT. (CONTENT, not md5: QSettings
   rewrites the whole file from its own in-memory map and does not promise to
   preserve section ORDER across processes, so an md5 can legitimately move while
-  every key is exactly as it was.) media/lastSourceId is shared with the four
-  other RUN_SERIAL media cases and every one of them restores it to "local".
+  every key is exactly as it was.) media/lastSourceId is written by the other
+  media cases too, and every one of them restores it to "local".
   SMARAGD_SECRET_BACKEND=memory is set explicitly by the CTest entry rather than
   inherited: the account only has to work for THIS process, and `memory` writes
   no INI key and no keychain item at all.

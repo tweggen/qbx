@@ -15,9 +15,10 @@
   developer's screen.
 
   This case OWNS the midi/outOffsetMs setting - `set-option` writes the real
-  per-user smaragd.ini - and puts it back at the end. It is RUN_SERIAL for the
-  same reason: the MIDI-out pump reads that value at every transport start, so
-  a concurrent playback case would inherit it.
+  per-user smaragd.ini - and puts it back at the end: the MIDI-out pump reads
+  that value at every transport start. Under CTest the INI is this case's own
+  (QBX-194), so no playback case can inherit it, and since this case never
+  plays it is not RUN_SERIAL (QBX-343).
 -->
 <SActionScript version="1" name="midi_options_page">
 
