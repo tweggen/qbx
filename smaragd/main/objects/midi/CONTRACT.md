@@ -72,7 +72,15 @@ Normative background: CLIP_MODEL.md, POSITION_DOMAINS.md (rule 7),
    written back. `transpose`, `velocityScale` and `channelOverride` are folded
    in by `smidievents::buildSeq` while building the frame-domain sequence, so
    two clips of one sequence can transpose differently and the sequence stays
-   the material the user recorded.
+   the material the user recorded. A note-on's EFFECTIVE velocity (stored x
+   `velocityScale` x the `cut:VelocityScale` lane) is FLOORED AT 1 there,
+   after both (QBX-341, author decision 2026-12-01): a note whose velocity
+   falls below 1 plays as the softest note, never as silence, and every
+   consumer downstream - instrument slots, the MIDI-out pump, SMF export,
+   the chase - reads that one value. Gate: velocity_floor_instruments.qxa.
+   `add-note` / `set-notes` clamp a velocity to 1..127 and log it
+   (`midi_note_velocity_clamp.qxa`); `set-events`, the universal inverse,
+   stores what it is handed, or undo could not restore what it took away.
 
 7. **THE SEQUENCE'S FRAME-DOMAIN ZERO IS THE CONTENT'S ZERO**, not the
    window's. A slip edit therefore changes only the clip set's MAP
