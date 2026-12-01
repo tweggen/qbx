@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-342. The piano roll's CC lane must store a controller value of 0, while
+  the velocity lane beside it still refuses to store a velocity of 0.
+
+  The two ranges differ on purpose. A note VELOCITY runs 1..127: a MIDI 1.0
+  Note On at velocity 0 is a note-off, and Nassau never stores one meaning
+  "play" (QBX-337). A CONTROLLER value runs 0..127: CC 0 is sustain off, a mod
+  wheel at rest, CC7 silence. The CC lane used to share the velocity clamp
+  (minimum 1), so 0 could not be drawn at all.
+
+  Both gestures run through the REAL widgets: `drag-note lane="velocity"` and
+  `draw-cc` send press / move / release to SPianoRollView, and `draw-cc` shows
+  its lane through the dock's own CC combo and "Lane" button first. Neither
+  seam clamps the target: a value of 0 releases on the lane's FLOOR (the row
+  just below it - where a user who drags down past the bottom edge lets go),
+  so the raw value the handler sees is 0 and only the HANDLER's clamp decides
+  what is stored.
+
+  Each claim is read twice: from the clip's snapshot (assert-midi-events) and
+  from the STORED table, through a save and the file's own `<e .../>` line,
+  which writes `v=` only when the value is not 0. The second is the one that
+  holds once QBX-341 floors a NoteOn's velocity at 1 where the snapshot is
+  built: from then on the snapshot alone could not tell a stored 0 from a 1.
+  (QBX-341 also clamps set-notes, the verb the velocity gesture submits, so
+  after it lands the velocity half is pinned by TWO defences, the lane's clamp
+  and the verb's.)
+
+  Timing: 120 BPM, PPQ 960, 48 kHz - 25 frames per tick, so tick 960 is frame
+  24000. 960 is on the 1/16 grid the CC commit snaps to.
+-->
+<SActionScript version="1" name="piano_roll_cc_zero">
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+    <insert-midi-clip trackPath="0" timePos="0" duration="7680" name="Notes"/>
+    <set-selection paths="0,0"/>
+    <set-locator position="0"/>
+    <virtual-key key="60" velocity="100" durationTicks="960"/>
+    <assert-midi-events clip="0,0" kind="note" count="1" key="60"
+                        velocity="100" velocityTolerance="0"/>
+
+    <!-- ================= velocity: 0 is refused, stored as 1 ============= -->
+    <drag-note clip="0,0" tick="0" key="60" lane="velocity" toValue="0"/>
+    <assert-midi-events clip="0,0" kind="note" count="1" key="60"
+                        velocity="1" velocityTolerance="0"/>
+
+    <!-- ===================== CC: 0 is drawn, stored as 0 ================== -->
+    <assert-midi-events clip="0,0" kind="cc" count="0"/>
+    <draw-cc clip="0,0" controller="7" tick="960" value="0"/>
+    <assert-event-editor rebind="0" contains="ccLanes=1"/>
+    <assert-midi-events clip="0,0" kind="cc" count="1" at="24000"
+                        velocity="0" velocityTolerance="0"/>
+
+    <!-- The STORED table: the note at velocity 1, the CC with no value at all
+         (0 is the one value the writer omits). -->
+    <save-project path="../../build/test-output/piano_roll_cc_zero/piano_roll_cc_zero.qxp"/>
+    <assert-file-contains path="../../build/test-output/piano_roll_cc_zero/piano_roll_cc_zero.qxp"
+                          text="key='60' v='1' "/>
+    <assert-file-contains path="../../build/test-output/piano_roll_cc_zero/piano_roll_cc_zero.qxp"
+                          text="&lt;e k='cc' t='960' ch='0' p='7'/&gt;"/>
+
+    <!-- The CC point is ONE set-events, and undo takes exactly it back. -->
+    <undo count="1"/>
+    <assert-midi-events clip="0,0" kind="cc" count="0"/>
+    <assert-midi-events clip="0,0" kind="note" count="1" key="60"
+                        velocity="1" velocityTolerance="0"/>
+
+    <!-- ============== the top of the range, drawn in the same lane ======== -->
+    <draw-cc clip="0,0" controller="7" tick="1920" value="127"/>
+    <assert-midi-events clip="0,0" kind="cc" count="1" at="48000"
+                        velocity="127" velocityTolerance="0"/>
+
+    <!-- ========== the seam reaches only what the combo offers ============= -->
+    <!-- CC 2 (breath) is not in the dock's CC combo, so a user cannot show
+         its lane; neither can a script. -->
+    <draw-cc clip="0,0" controller="2" tick="960" value="0" expectReject="true"/>
+    <assert-event-editor rebind="0" contains="ccLanes=1"/>
+  </actions>
+</SActionScript>

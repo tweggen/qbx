@@ -345,3 +345,22 @@ Known debt:
     wired to the axis, a range that ignores the clip, the re-seed on every
     call). The 30 ms timer itself is the one piece the seam replaces with
     direct steps; that it is ARMED by the real move is gated.
+
+21. **A CC lane runs 0..127; the velocity lane runs 1..127 (QBX-342).** Two
+    clamps in `spianorollview.cpp`, never one: `clampVel()` for a note
+    velocity (a MIDI 1.0 Note On at 0 is a note-off, and Nassau stores no
+    velocity 0 meaning "play", QBX-337) and `clampCc()` for a controller
+    value, where 0 is sustain off, a mod wheel at rest, CC7 silence. The CC
+    lane used to share `clampVel()`, so 0 could not be drawn. The raw value
+    is `127 * (laneFloor - y) / laneHeight`, so the lane's lowest row reads
+    one pixel's worth (3.2 for a CC lane, 2.6 for velocity) and 0 comes only
+    from a release ON or below the floor - a drag down past the lane's bottom
+    edge; 127 is the top row.
+
+    Gated by `piano_roll_cc_zero.qxa` through `draw-cc` (which shows the lane
+    through the dock's own CC combo and "Lane" button, so only the
+    controllers the combo offers are reachable) and `drag-note
+    lane="velocity" toValue="0"`. Neither seam clamps its target - a seam
+    that did would pass a sabotaged handler - and both read the stored table
+    through a save as well as the snapshot, because QBX-341 floors a
+    NoteOn's velocity where the snapshot is built.

@@ -6275,6 +6275,20 @@ bool SMainWindow::dragNotePastEdge( const QString &clipPath, qint64 tick,
     return roll->tkDragPastEdge( tick, key, edge, steps );
 }
 
+bool SMainWindow::drawCc( const QString &clipPath, int controller,
+                          qint64 tick, double value )
+{
+    if( !eventEditor_ ) return false;
+    ensureArranger_();
+    linkEventEditorAxis();
+
+    eventEditor_->bindClip( clipPath );
+    if( !eventEditor_->tkShowCcLane( controller ) ) return false;
+    SPianoRollView *roll = eventEditor_->pianoRoll();
+    if( !roll ) return false;
+    return roll->tkDrawCc( controller, tick, value );
+}
+
 int SMainWindow::scrollEventEditorKeys( const QString &clipPath, int topKey )
 {
     if( !eventEditor_ ) return -1;

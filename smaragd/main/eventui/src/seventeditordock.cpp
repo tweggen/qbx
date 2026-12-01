@@ -237,6 +237,18 @@ bool SEventEditorDock::tkScrollTime( const QString &to )
     return true;
 }
 
+bool SEventEditorDock::tkShowCcLane( int controller )
+{
+    SPianoRollView *roll = pianoRoll();
+    if( !roll || !ccCombo_ || !ccButton_ ) return false;
+    if( roll->ccLanes().contains( controller ) ) return true;
+    const int idx = ccCombo_->findData( controller );
+    if( idx < 0 ) return false;   // not a controller the user can pick
+    ccCombo_->setCurrentIndex( idx );
+    ccButton_->click();           // the REAL button -> onCcLaneClicked()
+    return roll->ccLanes().contains( controller );
+}
+
 void SEventEditorDock::resizeEvent( QResizeEvent *event )
 {
     QWidget::resizeEvent( event );

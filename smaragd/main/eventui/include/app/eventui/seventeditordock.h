@@ -97,6 +97,16 @@ public:
      */
     bool tkScrollTime( const QString &to );
 
+    /**
+     * TEST ENTRY POINT for the CC control (QBX-342): picks `controller` in the
+     * REAL CC combo and clicks the REAL "Lane" button, which is how a user
+     * shows a controller lane - so a case can reach only the controllers the
+     * combo offers. A lane already shown is left alone (the button TOGGLES).
+     * False when no piano roll is bound or the combo does not offer
+     * `controller`.
+     */
+    bool tkShowCcLane( int controller );
+
 public slots:
     /** Re-resolve the selection and rebind. Cheap and idempotent. */
     void refresh();
