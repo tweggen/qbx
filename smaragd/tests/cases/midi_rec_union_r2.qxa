@@ -126,8 +126,9 @@
          now, exactly as `place-recording` holds its own.
 
          The log line "`unmerge-columns` produced no inverse, so the WHOLE step
-         is not undoable" fires here and is FALSE; it is pre-existing and filed
-         as QBX-187. The step is undoable — which is what these four
+         is not undoable" used to fire here, and was FALSE; QBX-187 silenced it
+         for an inverse composite (`composite_undo_log` gates that). The step
+         is undoable — which is what these four
          assertions say, and what the redo below says from the other side. -->
     <undo/>
     <assert-take-column clip="0,0" shape="none"/>
