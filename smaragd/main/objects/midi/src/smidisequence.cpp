@@ -250,8 +250,15 @@ std::shared_ptr<const twEventSeq> smidievents::buildSeq(
                 if( k > 127 ) k = 127;
                 te.key = (int16_t) k;
             }
+            // FLOORED AT 1, after the scale and the automation (QBX-341): a
+            // note-on is a note that PLAYS, and one whose effective velocity
+            // falls below 1 plays as the softest note, never as silence -
+            // the MIDI 2.0 -> 1.0 rule, and what every consumer then agrees
+            // on (a CLAP NOTE_ON at 0.0 is an ordinary note-on that a plugin
+            // may render silent; a MIDI 1.0 note-on at 0 is a note-off).
+            // `!( v >= 1.0 )` also catches a NaN out of a broken lane.
             double v = e.value * velocityScale * autoVel;
-            if( v < 0.0 ) v = 0.0;
+            if( !( v >= 1.0 ) ) v = 1.0;
             if( v > 127.0 ) v = 127.0;
             te.value = v;
             // A duration must be at least one frame after scaling, or a note

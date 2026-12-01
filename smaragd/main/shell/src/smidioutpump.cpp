@@ -18,6 +18,7 @@
 #include "app/shell/ssettings.h"
 
 #include "tw/devices/capture_midi.h"
+#include "tw/events/twevent.h"
 #include "tw/events/tweventmerge.h"
 #include "tw/graph/tw303aenv.h"
 
@@ -184,6 +185,57 @@ audio::MidiOutScheduler *SMidiOutPump::thruSchedulerFor( const QString &portName
     const QString portId = resolvePortId( portName );
     if( portId.isEmpty() ) return nullptr;
     return schedulerFor( portId );
+}
+
+// ------------------------------------------------------------ test seam ----
+
+bool SMidiOutPump::emitNoteForTest( STrack *track, int key, int channel,
+                                    double velocity, bool chase, QString *why )
+{
+    auto refuse = [why]( const QString &msg ) {
+        if( why ) *why = msg;
+        return false;
+    };
+    if( !track ) return refuse( QStringLiteral( "no track" ) );
+    const QString portId = resolvePortId( track->getMidiOutPort() );
+    if( portId.isEmpty() )
+        return refuse( QStringLiteral( "the track has no MIDI-out port" ) );
+    audio::MidiOutScheduler *sched = schedulerFor( portId );
+    if( !sched )
+        return refuse( QStringLiteral( "the port %1 did not open" ).arg( portId ) );
+    tw303aEnvironment *env = SApplication::app().get303aEnvironment();
+    const qint64 rate = env ? (qint64) env->getSRate() : 48000;
+
+    twEventBlock block;
+    if( chase ) {
+        twHeldNote h;
+        h.channel  = (int16_t) channel;
+        h.key      = (int16_t) key;
+        h.velocity = velocity;
+        block.chase.notes.push_back( h );
+    } else {
+        twEvent e;
+        e.time    = 0;
+        e.kind    = twEventKind::NoteOn;
+        e.channel = (int16_t) channel;
+        e.key     = (int16_t) key;
+        e.value   = velocity;
+        block.events.push_back( e );
+    }
+
+    // "Now": the frame the clock maps to the present host time, so the
+    // scheduler sends at once whether or not the transport has an anchor.
+    const qint64 nowAbs =
+        clock_.frameAtHostNs( audio::MidiOutScheduler::hostNowNs(), rate );
+    Cursor c;
+    c.portId = portId;
+    const bool savedChase = chaseNoteOns_;
+    chaseNoteOns_ = true;
+    if( chase ) emitChase( block, c, track, nowAbs, rate, sched );
+    else        emitBlock( block, c, track, nowAbs, rate, sched );
+    chaseNoteOns_ = savedChase;
+    releaseHeld( c, nowAbs, rate, track->getMidiOutOffsetMs(), sched );
+    return true;
 }
 
 // ------------------------------------------------------------- transport ----
@@ -565,11 +617,9 @@ void SMidiOutPump::emitBlock( const twEventBlock &block, Cursor &c,
                                        midiLatencyNs );
         switch( e.kind ) {
         case twEventKind::NoteOn: {
-            const int vel = clamp7( e.value );
-            if( vel == 0 ) {          // velocity 0 IS a note-off on the wire
-                send3( sched, dueNs, 0x80 | ( ch & 0x0F ), (int) e.key & 0x7F, 64 );
-                break;
-            }
+            // A note-on PLAYS: a velocity below 1 leaves as 1, never as 0,
+            // which on the wire would be a note-off (QBX-341).
+            const int vel = twMidi1NoteOnVelocity( e.value );
             send3( sched, dueNs, 0x90 | ( ch & 0x0F ), (int) e.key & 0x7F, vel );
             c.held.push_back( Held{ ch, (int) e.key & 0x7F } );
             c.usedChannels |= (std::uint16_t) ( 1u << ( ch & 0x0F ) );
@@ -672,7 +722,11 @@ void SMidiOutPump::emitChase( const twEventBlock &block, Cursor &c,
     if( !chaseNoteOns_ ) return;
     for( const twHeldNote &h : st.notes ) {
         const int ch = chanOf( h.channel );
-        const int vel = clamp7( h.velocity > 0 ? h.velocity : 100.0 );
+        // The held note's OWN velocity, floored at 1 like any note-on
+        // (QBX-341). A velocity below 1 is a note the model plays as the
+        // softest there is; re-attacking it at a default 100 was a
+        // fortissimo, and 0 on the wire would be a note-off.
+        const int vel = twMidi1NoteOnVelocity( h.velocity );
         send3( sched, dueNs, 0x90 | ( ch & 0x0F ), (int) h.key & 0x7F, vel );
         c.held.push_back( Held{ ch, (int) h.key & 0x7F } );
         markUsed( ch );

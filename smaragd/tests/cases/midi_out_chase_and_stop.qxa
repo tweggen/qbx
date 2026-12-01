@@ -90,6 +90,25 @@
     <!-- The stop still silences the channel the chase used. -->
     <assert-midi-out kind="cc" cc="123" value="0" channel="2" minCount="1"/>
 
+    <!-- ========= pass 3: chase ON, a note whose velocity is now 0 ======== -->
+    <!-- QBX-341. velocityScale 0 makes the held note's effective velocity 0.
+         It still SOUNDS, as the softest note (author decision 2026-12-01), so
+         the chase re-attacks it at velocity 1. On main the chase read the 0
+         as "no velocity" and re-attacked at 100 - a fortissimo for a note the
+         model says is the quietest there is. midi_out_velocity_floor.qxa
+         gates the pump's chase floor alone; this is the model path. -->
+    <set-option key="midi/chaseNoteOns" value="true"/>
+    <set-midi-cut clip="0,0" velocityScale="0"/>
+
+    <set-locator position="72000"/>
+    <toggle-playback play="1"/>
+    <wait-ms ms="900"/>
+    <toggle-playback play="0"/>
+
+    <dump-midi-capture filename="chase_vel0.txt" minCount="3"/>
+    <assert-midi-out kind="noteon" key="60" channel="2" value="1" count="1"/>
+    <assert-midi-out kind="noteon" value="0" count="0"/>
+
     <!-- Leave the per-user setting as we found it (see the header note). -->
     <set-option key="midi/chaseNoteOns" value="false"/>
   </actions>

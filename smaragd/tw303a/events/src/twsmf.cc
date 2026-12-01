@@ -163,9 +163,12 @@ bool encodeEvent(const twEventSeq &seq, const twEvent &e, std::vector<uint8_t> &
     };
     switch (e.kind) {
     case twEventKind::NoteOn:
+        // Never 0: an SMF speaks MIDI 1.0, where a note-on at velocity 0 IS a
+        // note-off, and every reader (ours included) would drop the note
+        // (QBX-341). A velocity below 1 is written as the softest note.
         b.push_back((uint8_t)(0x90 | ch));
         b.push_back((uint8_t)(e.key & 0x7F));
-        b.push_back(clamp7(e.value));
+        b.push_back(twMidi1NoteOnVelocity(e.value));
         return true;
     case twEventKind::NoteOff:
         b.push_back((uint8_t)(0x80 | ch));

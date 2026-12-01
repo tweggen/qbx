@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-341: THE MIDI-OUT PUMP NEVER SENDS A NOTE ON AT VELOCITY 0.
+
+  On a MIDI 1.0 wire a Note On at velocity 0 IS a Note Off, so a note the
+  model says to PLAY must leave as 0x9n k >= 1. A note whose effective
+  velocity falls below 1 plays as the softest note (author decision,
+  2026-12-01), on the wire as everywhere else.
+
+  Section 1 is the WRITER, alone. buildSeq floors every model NoteOn at 1
+  before the pump ever sees it, so no model edit can hand the pump a velocity
+  below 1 any more - which is exactly why the pump's own floor needs a gate
+  that does not go through the model. `midi-out-emit` hands the pump's real
+  emitBlock() (and emitChase(), for kind="chase") ONE note with the velocity
+  given, on the track's own port and channel, while the transport is stopped;
+  what reaches the capture port is what the pump wrote. On main:
+    - the main path turned 0.3 into a NOTE OFF (0x80 k 64), so the note never
+      sounded;
+    - the chase turned 0 into velocity 100 (a FORTISSIMO re-attack of a note
+      the model said was silent) and 0.3 into 0x90 k 0, a note-off.
+  Floored, all three are 0x90 k 1.
+
+  Section 2 is the MODEL path end to end: a clip at velocityScale 0 played
+  from the top. On main buildSeq clamped its velocity to 0 and the pump sent
+  0x80 k 64 instead of a note. (The chase twin of this section lives in
+  midi_out_chase_and_stop.qxa, which owns midi/chaseNoteOns.)
+
+  The capture recording is cleared at every transport START, so section 1
+  must run before section 2 and assert before it.
+
+  120 BPM / PPQ 960 / 48 kHz: 1920 ticks = 1 s = 48000 frames.
+-->
+<SActionScript version="1" name="midi_out_velocity_floor">
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+    <insert-midi-clip trackPath="0" timePos="0" duration="3840" name="soft"/>
+    <add-note clip="0,0" tick="960" dur="960" key="60" velocity="100" channel="0"/>
+    <set-track-midi-output trackPath="0" port="capture" channel="2" offsetMs="0"/>
+
+    <!-- ================== section 1: the pump's writer, alone ============ -->
+    <midi-out-emit trackPath="0" kind="noteon" key="61" velocity="0.3" channel="0"/>
+    <midi-out-emit trackPath="0" kind="chase"  key="62" velocity="0"   channel="0"/>
+    <midi-out-emit trackPath="0" kind="chase"  key="63" velocity="0.3" channel="0"/>
+    <!-- a control: an ordinary velocity is passed through unchanged -->
+    <midi-out-emit trackPath="0" kind="noteon" key="64" velocity="90"  channel="0"/>
+    <wait-ms ms="300"/>
+    <dump-midi-capture filename="vel_floor_writer.txt" minCount="8"/>
+
+    <assert-midi-out kind="noteon" key="61" channel="2" value="1" count="1"/>
+    <assert-midi-out kind="noteon" key="62" channel="2" value="1" count="1"/>
+    <assert-midi-out kind="noteon" key="63" channel="2" value="1" count="1"/>
+    <assert-midi-out kind="noteon" key="64" channel="2" value="90" count="1"/>
+    <assert-midi-out kind="noteon" value="0" count="0"/>
+    <assert-midi-out kind="noteon" count="4"/>
+
+    <!-- ================== section 2: the model path ======================= -->
+    <set-midi-cut clip="0,0" velocityScale="0"/>
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-ms ms="1500"/>
+    <toggle-playback play="0"/>
+    <dump-midi-capture filename="vel_floor_model.txt" minCount="2"/>
+
+    <assert-midi-out kind="noteon" key="60" channel="2" value="1" count="1"/>
+    <assert-midi-out kind="noteon" value="0" count="0"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="1"/>
+  </assertions>
+
+</SActionScript>

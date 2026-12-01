@@ -313,4 +313,47 @@ private:
     int ms_ = 0;
 };
 
+// midi-out-emit - hand the MIDI-out pump's NOTE-ON writer one note directly
+// (QBX-341).
+//
+//   trackPath  the track whose MIDI-out port and channel the note goes to
+//              (set-track-midi-output first; the capture port in a case)
+//   kind       "noteon" (default) - SMidiOutPump::emitBlock(), the main path
+//              | "chase"           - emitChase()'s note half, forced on
+//   key        "60"
+//   velocity   "100", in the MIDI domain, fractions allowed
+//   channel    "0", the event's own; the track's forced channel still wins
+//
+// The note is released at once (a note-off follows it on the wire), due "now",
+// so it works with the transport STOPPED - and since a transport START clears
+// the capture recording, assert-midi-out must read it before the next start.
+//
+// A WRITER-LEVEL seam, not a gesture: buildSeq floors every model note-on at
+// velocity 1, so no edit reaches the pump with one below 1 any more, and the
+// pump's own floor could otherwise only be gated through buildSeq's. Not
+// undoable; it changes no project state.
+class SMidiOutEmitAction : public SAction
+{
+public:
+    SMidiOutEmitAction() = default;
+
+    QString name() const override { return QStringLiteral( "midi-out-emit" ); }
+    QStringList knownAttributes() const override
+    {
+        return { QStringLiteral( "trackPath" ), QStringLiteral( "kind" ),
+                 QStringLiteral( "key" ), QStringLiteral( "velocity" ),
+                 QStringLiteral( "channel" ) };
+    }
+    SApplyResult apply( SProject *project ) override;
+    void writeXml( QDomElement &elem ) const override;
+    bool readXml( const QDomElement &elem, int version ) override;
+
+private:
+    QString trackPath_;
+    QString kind_ = QStringLiteral( "noteon" );
+    int     key_      = 60;
+    double  velocity_ = 100.0;
+    int     channel_  = 0;
+};
+
 #endif // _SMIDIOUTTESTACTIONS_H_

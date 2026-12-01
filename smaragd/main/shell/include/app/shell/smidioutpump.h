@@ -110,6 +110,24 @@ public:
 
     bool isActive() const;
 
+    /**
+     * TEST SEAM (QBX-341): run the pump's real NOTE-ON writer for ONE note on
+     * `track`'s own MIDI-out port and channel - emitBlock() when `chase` is
+     * false, emitChase()'s note half when it is true (whatever
+     * midi/chaseNoteOns says: the seam asks for the note-on explicitly) - and
+     * release it straight after, exactly as a stop would. Due "now", so it
+     * works with the transport stopped.
+     *
+     * It exists because the pump's velocity floor sits BEHIND buildSeq's: no
+     * model edit can hand the pump a note-on below velocity 1 any more, so a
+     * case that wants to see the pump's own floor bite has to hand it one
+     * directly. It is a writer-level gate, not a gesture: nothing a user does
+     * reaches the pump with such a note today, and the floor is there for the
+     * day something does. `why` says why it refused (no port, no scheduler).
+     */
+    bool emitNoteForTest( STrack *track, int key, int channel, double velocity,
+                          bool chase, QString *why = nullptr );
+
     // Port enumeration for the Options dialog. Served from ONE long-lived
     // probe port owned here, never from a throwaway: CaptureMidiOutput
     // registers the most recently constructed instance as the one the testkit

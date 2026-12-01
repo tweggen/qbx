@@ -138,6 +138,15 @@ Nothing in the dataflow DAG links `tw_events` yet. P1 (the app model) and P2
     its LEFT point. `fillRamp` is an optimisation and never a second semantics —
     `events_test` asserts it equals n calls of `valueAt`.
 
+19. **No MIDI 1.0 writer emits a note-on at velocity 0** (QBX-341). On the
+    wire and in an SMF a note-on at 0 IS a note-off (inv. 6), so a note meant
+    to PLAY whose velocity rounds below 1 is written as velocity 1, the softest
+    note. `twMidi1NoteOnVelocity()` (twevent.h) is the ONE spelling: rounded,
+    1..127, NaN -> 1. The SMF writer uses it, and so do the app's MIDI-out pump
+    (main path and chase), the CLAP MIDI dialect and the AU host. Gate:
+    events_test (g) hands the writer 0 / 0.3 / 0.49 directly and re-imports
+    them as notes at 1.
+
 ## Threading
 
 Everything here is either an immutable value (`twEventSeq`, `twAutomationCurve`,

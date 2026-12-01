@@ -1,0 +1,126 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<SActionScript version="1" name="velocity_floor_instruments">
+
+  <!-- QBX-341: A NOTE WHOSE EFFECTIVE VELOCITY FALLS BELOW 1 PLAYS AS THE
+       SOFTEST NOTE, NEVER AS SILENCE - through a CLAP plugin in either note
+       dialect, and through the NassauDigital sampler.
+
+       The effective velocity is stored x the clip's velocityScale x the
+       velocity automation lane. velocityScale="0" (the clip panel's spin
+       allows 0.0) makes it 0 for every note in the clip. smidievents::buildSeq
+       floors a NoteOn at 1 after the scale and the automation, so every
+       consumer downstream sees velocity 1:
+
+         - tw.test.clap.sine (CLAP note dialect): velocity 1/127 normalised.
+           amp = velocity, so rms = (1/127)/sqrt(2) = 0.0055680; the band is
+           +/-3 % (0.0054010 .. 0.0057350), two-sided, so silence fails it and
+           so does any louder note.
+         - tw.test.clap.sine.midi (the same instrument offering ONLY the
+           CLAP MIDI 1.0 dialect, so twClapPlugin must write a Note On byte):
+           0x90 60 1, decoded by the fixture as 1/127 - the same band. A
+           Note On at velocity 0 is a Note Off to this fixture, exactly as to
+           a real MIDI 1.0 synth.
+         - NassauDigital: one zone on key 60 whose only layer answers
+           velocity 1..1. A note at velocity 1 sounds; the same clip at scale
+           1 with a stored velocity 2 is silent, which is what makes "heard"
+           mean "heard AT velocity 1" rather than "heard at all".
+
+       On main the CLAP note path received velocity 0.0 (silence, since CLAP
+       says a velocity-0 NOTE_ON is an ordinary note-on), and the MIDI dialect
+       received 0x90 60 0, a Note Off (silence). The sampler host already
+       floored its own byte at 1 (twsamplerinstrument.cc), so its section
+       passes on main and pins that the floor moved without changing it.
+
+       The writer floors behind buildSeq (twClapPlugin's MIDI dialect, the
+       MIDI-out pump, twSmf) cannot be reached from here: buildSeq is in front
+       of every one of them. Each has its own gate - see QBX-341's PR. -->
+
+  <setup project="new"/>
+
+  <actions>
+    <!-- ===================================== CLAP, note dialect (track 0) -->
+    <add-track index="-1"/>
+    <insert-plugin trackPath="0" slotIndex="0"
+                   format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="0" nOut="2"
+                   isInstrument="true"/>
+    <insert-midi-clip trackPath="0" timePos="0" duration="1920" name="Scaled"/>
+    <add-note clip="0,0" tick="0" dur="1920" key="60" velocity="100" channel="0"/>
+    <set-midi-cut clip="0,0" velocityScale="0"/>
+
+    <!-- The clip snapshot - what every consumer reads - already says 1. -->
+    <assert-midi-events scope="clip" clip="0,0" kind="noteon" velocity="1"
+                        velocityTolerance="0.01" count="1"/>
+
+    <render filename="vfi_clap_note.wav" format="wav" quality="10" durationSec="1.0"/>
+    <assert-audio-energy filename="vfi_clap_note.wav" startFrame="0" frameCount="48000"
+                         channel="0" minRms="0.0054010" maxRms="0.0057350"/>
+
+    <!-- ============================== CLAP, MIDI 1.0 dialect (track 1) -->
+    <remove-track trackPath="0"/>
+    <add-track index="-1"/>
+    <insert-plugin trackPath="0" slotIndex="0"
+                   format="clap" uid="tw.test.clap.sine.midi"
+                   name="Smaragd Test Sine (MIDI)" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="0" nOut="2"
+                   isInstrument="true"/>
+    <insert-midi-clip trackPath="0" timePos="0" duration="1920" name="ScaledMidi"/>
+    <add-note clip="0,0" tick="0" dur="1920" key="60" velocity="100" channel="0"/>
+    <!-- Control first: an unscaled note through the MIDI dialect sounds at
+         (100/127)/sqrt(2) = 0.556769, so the fixture really decodes 0x90. -->
+    <render filename="vfi_clap_midi_plain.wav" format="wav" quality="10" durationSec="1.0"/>
+    <assert-audio-energy filename="vfi_clap_midi_plain.wav" startFrame="0" frameCount="48000"
+                         channel="0" minRms="0.54007" maxRms="0.57347"/>
+
+    <set-midi-cut clip="0,0" velocityScale="0"/>
+    <render filename="vfi_clap_midi.wav" format="wav" quality="10" durationSec="1.0"/>
+    <assert-audio-energy filename="vfi_clap_midi.wav" startFrame="0" frameCount="48000"
+                         channel="0" minRms="0.0054010" maxRms="0.0057350"/>
+
+    <!-- ================================================ NassauDigital -->
+    <remove-track trackPath="0"/>
+    <add-track index="-1"/>
+    <insert-plugin trackPath="0" slotIndex="0"
+                   format="tw" uid="tw.native.nassaudigital"
+                   name="NassauDigital" vendor="Nassau"
+                   path="" nIn="0" nOut="2"/>
+    <add-zone trackPath="0" slotIndex="0" keyLo="60" keyHi="60" rootKey="60" mode="gated">
+      <layer src="file:../test_stereo.wav" velLo="1" velHi="1"/>
+    </add-zone>
+    <insert-midi-clip trackPath="0" timePos="0" duration="1920" name="Sampled"/>
+    <add-note clip="0,0" tick="0" dur="1920" key="60" velocity="100" channel="0"/>
+    <set-midi-cut clip="0,0" velocityScale="0"/>
+
+    <wait-sampler-generations trackPath="0" slotIndex="0" timeoutMs="15000"/>
+    <render filename="vfi_sampler.wav" format="wav" quality="10" durationSec="1.0"/>
+    <!-- Audible (0.0039364 measured; +/-5 %) ... -->
+    <assert-audio-energy filename="vfi_sampler.wav" startFrame="2000" frameCount="16000"
+                         channel="0" minRms="0.0037396" maxRms="0.0041332"/>
+
+    <!-- ... and the very render a note STORED at velocity 1 gives, so the
+         floored note is velocity 1 exactly, not merely "something soft". -->
+    <set-midi-cut clip="0,0" velocityScale="1"/>
+    <set-notes clip="0,0">
+      <n tick="0" dur="1920" key="60" velocity="1" channel="0"/>
+    </set-notes>
+    <render filename="vfi_sampler_vel1.wav" format="wav" quality="10" durationSec="1.0"/>
+    <assert-file-identical actual="vfi_sampler.wav" expected="vfi_sampler_vel1.wav"/>
+
+    <!-- The witness that the layer answers velocity 1 ONLY: velocity 2 is
+         silent, so a louder note could not have passed the band above. -->
+    <set-notes clip="0,0">
+      <n tick="0" dur="1920" key="60" velocity="2" channel="0"/>
+    </set-notes>
+    <render filename="vfi_sampler_vel2.wav" format="wav" quality="10" durationSec="1.0"/>
+    <assert-audio-energy filename="vfi_sampler_vel2.wav" startFrame="2000" frameCount="16000"
+                         channel="0" minRms="0" maxRms="0.000001"/>
+
+    <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="1"/>
+  </assertions>
+
+</SActionScript>

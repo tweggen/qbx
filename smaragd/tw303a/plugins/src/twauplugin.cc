@@ -568,7 +568,9 @@ void twAuPlugin::postEvents( const twEventList &list, std::uint32_t nframes )
 
         switch( ev.kind ) {
         case twEventKind::NoteOn:
-            midi( 0x90, key, (UInt32) ( ev.value * 127.0 + 0.5 ) );
+            // MIDI 1.0: velocity 0 would be a note-off; a note-on below 1 is
+            // sent as the softest note (QBX-341).
+            midi( 0x90, key, (UInt32) twMidi1NoteOnVelocity( ev.value * 127.0 ) );
             break;
         case twEventKind::NoteOff:
             midi( 0x80, key, (UInt32) ( ev.value * 127.0 + 0.5 ) );

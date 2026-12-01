@@ -1,5 +1,6 @@
 #include "app/objects/midi/smidiactionsupport.h"
 
+#include <QDebug>
 #include <QDomDocument>
 #include <QDomElement>
 
@@ -100,6 +101,18 @@ std::vector<SEvent> readEventChildren( const QDomElement &parent )
         n = n.nextSibling();
     }
     return out;
+}
+
+double clampNoteVelocity( double v, const char *verb )
+{
+    double stored = v;
+    if( !( v >= 1.0 ) ) stored = 1.0;        // 0, negatives and NaN
+    else if( v > 127.0 ) stored = 127.0;
+    if( stored != v )
+        qWarning().noquote() << QString( "%1: velocity %2 is outside 1..127; stored as %3" )
+                                    .arg( QLatin1String( verb ) )
+                                    .arg( v ).arg( stored );
+    return stored;
 }
 
 bool matchesNote( const SEvent &e, qint64 tick, int key,

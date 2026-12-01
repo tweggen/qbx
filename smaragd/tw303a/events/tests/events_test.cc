@@ -867,6 +867,64 @@ static void testMerge()
 
 // ===========================================================================
 
+// QBX-341: a MIDI 1.0 writer never spells a note-on with velocity 0, which on
+// the wire (and in an SMF) IS a note-off. The helper every writer uses, and the
+// SMF writer through it: notes stored below 1 must re-import as NOTES at 1.
+static void testMidi1VelocityFloor()
+{
+    CHECK(twMidi1NoteOnVelocity(0.0) == 1 && twMidi1NoteOnVelocity(0.3) == 1 &&
+          twMidi1NoteOnVelocity(-5.0) == 1 && twMidi1NoteOnVelocity(std::nan("")) == 1,
+          "twMidi1NoteOnVelocity: 0, 0.3, -5 and NaN are all velocity 1");
+    CHECK(twMidi1NoteOnVelocity(1.0) == 1 && twMidi1NoteOnVelocity(1.5) == 2 &&
+          twMidi1NoteOnVelocity(64.4) == 64 && twMidi1NoteOnVelocity(126.5) == 127 &&
+          twMidi1NoteOnVelocity(200.0) == 127,
+          "twMidi1NoteOnVelocity: rounds, and caps at 127");
+
+    // A sequence handed straight to the writer (no buildSeq in front of it):
+    // velocities 0, 0.3 and 0.49 would all have been written as 0x90 k 0.
+    auto noteV = [](int64_t t, int16_t key, double vel) {
+        twEvent e = note(t, 0, key, 0, 240);
+        e.value = vel;   // note() takes an int; the fractions are the point
+        return e;
+    };
+    twEventSeqBuilder b;
+    b.add(noteV(0,    60, 0.0));
+    b.add(noteV(480,  62, 0.3));
+    b.add(noteV(960,  64, 0.49));
+    b.add(noteV(1440, 65, 90.0));
+    twSmfFile f;
+    f.format = 0; f.ppq = 480;
+    twSmfTrack t;
+    t.events = b.build();
+    t.endTick = 1920;
+    f.tracks.push_back(t);
+
+    std::vector<uint8_t> bytes;
+    std::string err;
+    CHECK(twSmf::write(f, bytes, &err), "velocity floor: the SMF writes");
+    int zeroOn = 0;
+    for (size_t i = 0; i + 2 < bytes.size(); ++i)
+        if ((bytes[i] & 0xF0) == 0x90 && bytes[i + 2] == 0) ++zeroOn;
+    // (A byte scan can over-count on a coincidental 0x9n inside a delta, never
+    // under-count, so zero matches is a sound claim for this tiny file.)
+    CHECK(zeroOn == 0, "velocity floor: no 0x9n k 0 in the written bytes");
+
+    twSmfFile back;
+    CHECK(twSmf::read(bytes.data(), bytes.size(), back, &err),
+          "velocity floor: the file re-reads");
+    int notes = 0, atOne = 0, at90 = 0;
+    if (!back.tracks.empty())
+        for (const twEvent &e : back.tracks[0].events->events())
+            if (e.kind == twEventKind::NoteOn) {
+                ++notes;
+                if (e.value == 1.0) ++atOne;
+                if (e.value == 90.0) ++at90;
+            }
+    CHECK(notes == 4, "velocity floor: all four notes re-import as NOTES");
+    CHECK(atOne == 3 && at90 == 1,
+          "velocity floor: 0 / 0.3 / 0.49 come back at velocity 1, 90 at 90");
+}
+
 int main(int argc, char **argv)
 {
     if (argc >= 3 && std::string(argv[1]) == "--author-fixtures")
@@ -884,6 +942,8 @@ int main(int argc, char **argv)
     testClipSet();
     printf("-- (f) event merge\n");
     testMerge();
+    printf("-- (g) MIDI 1.0 velocity floor (QBX-341)\n");
+    testMidi1VelocityFloor();
 
     printf(failures ? "\n%d FAILURE(S)\n" : "\nall events tests passed\n", failures);
     return failures ? 1 : 0;
