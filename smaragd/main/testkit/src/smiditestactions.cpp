@@ -78,6 +78,13 @@ SApplyResult SAssertMidiEventsAction::apply( SProject *project )
     if( !project ) return { false, nullptr };
 
     std::vector<twEvent> events;
+    // The CHASE set of a feed collect (QBX-340): what the instrument is told
+    // is already sounding at `startFrame`, i.e. what it ATTACKS at offset 0
+    // when the transport starts there. Presented as note-ons at time 0 and
+    // matched by `kind="chase"` alone, so a case can say "playback starting
+    // inside this note attacks it exactly ONCE" - once from the chase, and
+    // never also from an event in the window. Empty in clip scope.
+    std::vector<twEvent> chased;
     QString what;
 
     if( scope_.compare( "feed", Qt::CaseInsensitive ) == 0 ) {
@@ -102,6 +109,16 @@ SApplyResult SAssertMidiEventsAction::apply( SProject *project )
         // and nowhere else.
         track->eventFeed()->collect( startFrame_, len, block );
         events = block.events;
+        for( const twHeldNote &h : block.chase.notes ) {
+            twEvent c;
+            c.time = 0;
+            c.kind = twEventKind::NoteOn;
+            c.channel = h.channel;
+            c.key = h.key;
+            c.value = h.velocity;
+            c.noteId = h.noteId;
+            chased.push_back( c );
+        }
         what = QString( "feed of track %1 over [%2, %3)" )
                    .arg( trackPath_ ).arg( (qlonglong) startFrame_ )
                    .arg( (qlonglong) ( startFrame_ + len ) );
@@ -156,9 +173,11 @@ SApplyResult SAssertMidiEventsAction::apply( SProject *project )
 
     QStringList dump;
     int matched = 0;
-    for( const twEvent &e : events ) {
-        dump << describeEvent( e );
-        if( !kindMatches( kind_, e ) ) continue;
+    const bool chaseKind = kind_.compare( "chase", Qt::CaseInsensitive ) == 0;
+    for( const twEvent &e : chased ) dump << "chase " + describeEvent( e );
+    for( const twEvent &e : events ) dump << describeEvent( e );
+    for( const twEvent &e : chaseKind ? chased : events ) {
+        if( !chaseKind && !kindMatches( kind_, e ) ) continue;
         if( at_ >= 0 && std::llabs( (long long) ( e.time - at_ ) ) > tolerance_ )
             continue;
         if( key_ >= 0 && e.key != key_ ) continue;
