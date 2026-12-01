@@ -1,0 +1,156 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-187. SCompositeAction's "not undoable" warning fires ONLY when the step
+  really is not undoable, and when it fires it names the true reason.
+
+  THE DEFECT. A composite warned whenever a child returned no inverse, in
+  every direction. But a composite that is ITSELF an inverse (the one
+  SCompositeAction::apply returns) only ever runs as an UNDO or as a ROLLBACK,
+  and both discard whatever inverse it returns: SActionUndoCommand::redo()
+  re-applies the FORWARD action, never the inverse's inverse. So the live-only
+  inverses (`unmerge-columns`, `restore-pinned-clip`), which correctly return
+  no inverse of their own, made every undo of a mode-A take pass log
+
+      composite: 2 child action(s), but 'unmerge-columns' (child 0) produced
+      no inverse, so the WHOLE step is not undoable. QBX-146.
+
+  immediately after the step had been undone - and plan 53 mode A is the
+  DEFAULT record mode, so every recording over existing material did it.
+
+  THE TWO DIRECTIONS, each its own section:
+
+    (a) ABSENT, on the real product paths that used to produce the false line:
+        the undo of a mode-A take pass (`unmerge-columns`) and the undo of a
+        `replace` pass over a take column (`restore-pinned-clip`). Each is
+        then REDONE and undone again, because the redo re-applies the forward
+        and its fresh inverse is what the second undo runs.
+    (b) PRESENT, for a composite with a genuinely null inverse:
+        `apply-composite` (a testkit seam over the real SCompositeAction)
+        holding a non-undoable `set-property`. The line names EVERY such
+        child and its index, and says the edit is not undoable - which is
+        true: nothing went on the undo stack for it. An undoable composite
+        through the same seam stays silent both ways.
+    (c) NESTED: the true reason of an outer composite whose child is a
+        composite is the INNER child, not "'apply-composite' (child 1)". The
+        outer line names the chain, and the inner composite does not log a
+        second line of its own.
+
+  THE ABSENT ASSERTIONS MATCH "no inverse" AT WARN, a substring the old
+  wording ("produced no inverse") and the new one ("returned no inverse")
+  share, so they fail on `main` (measured) and against the fix with the
+  inverse check sabotaged (measured). Their first draft matched "not
+  undoable", which the old line carried and the new one does NOT (it says
+  "NOT undoable", and the match is case-sensitive): the sabotage that made
+  every inverse warn again then passed all five. The present assertions match
+  the NEW wording, "returned no inverse", which no other line in the tree
+  logs.
+
+  `verify-undo` is not used: section (b) is deliberately not undoable, so the
+  undo and redo counts cannot balance.
+-->
+<SActionScript version="1" name="composite_undo_log">
+
+  <setup project="new"/>
+
+  <actions>
+    <snap-to-grid-disable/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+
+    <!-- ========== (a1) a MODE-A take pass, undone ========== -->
+    <place-clip trackPath="0" filePath="../test_sawtooth.wav" timePos="0"
+                startOffset="0" duration="144000"/>
+    <place-recording trackPath="0" filePath="../test_sawtooth.wav"
+                     timePos="96000" length="96000" mode="takes"/>
+    <!-- The premise: the pass MERGED into the existing clip, so its inverse
+         holds the live-only `unmerge-columns`. -->
+    <assert-take-column clip="0,0" shape="direct" takes="2" activeTake="1"
+                        duration="192000"/>
+
+    <undo/>
+    <assert-log contains="no inverse" level="warn" minCount="0" maxCount="0"/>
+    <!-- ...and the undo DID undo: the claim the old line contradicted. -->
+    <assert-take-column clip="0,0" shape="none"/>
+    <assert-clip-window clip="0,0" startTime="0" duration="144000"/>
+
+    <redo/>
+    <assert-log contains="no inverse" level="warn" minCount="0" maxCount="0"/>
+    <assert-take-column clip="0,0" shape="direct" takes="2" activeTake="1"
+                        duration="192000"/>
+
+    <undo/>
+    <assert-log contains="no inverse" level="warn" minCount="0" maxCount="0"/>
+    <assert-take-column clip="0,0" shape="none"/>
+
+    <!-- ========== (a2) a REPLACE pass over a take column, undone ==========
+         remove-sample PINS the column, and its inverse is the live-only
+         `restore-pinned-clip`. -->
+    <place-clip trackPath="1" filePath="../test_sawtooth.wav"
+                timePos="96000" startOffset="0" duration="48000"/>
+    <add-take clip="1,0" filePath="../test_sawtooth.wav" startOffset="96000"/>
+    <assert-take-column clip="1,0" shape="direct" takes="2"/>
+    <place-recording trackPath="1" filePath="../test_sawtooth.wav"
+                     mode="replace" timePos="96000" length="48000"/>
+    <assert-take-column clip="1,0" shape="none"/>
+
+    <undo/>
+    <assert-log contains="no inverse" level="warn" minCount="0" maxCount="0"/>
+    <assert-take-column clip="1,0" shape="direct" takes="2"/>
+
+    <redo/>
+    <undo/>
+    <assert-log contains="no inverse" level="warn" minCount="0" maxCount="0"/>
+    <assert-take-column clip="1,0" shape="direct" takes="2"/>
+
+    <!-- ========== (b) a GENUINELY non-undoable composite ==========
+         child 0 is undoable, child 1 is not (set-property's default). -->
+    <apply-composite>
+      <set-property key="qbx187.a" value="[1]" undoable="1"/>
+      <set-property key="qbx187.b" value="[2]"/>
+    </apply-composite>
+    <assert-log contains="'set-property' (child 1) returned no inverse"
+                level="warn" minCount="1" maxCount="1"/>
+    <assert-log contains="so this edit is NOT undoable" level="warn"
+                minCount="1" maxCount="1"/>
+    <!-- Only child 1 is named: child 0 had an inverse. -->
+    <assert-log contains="(child 0)" level="warn" minCount="0" maxCount="0"/>
+
+    <!-- EVERY culprit is named, not only the first: children 0 and 2 here,
+         and child 1 (undoable) is not. -->
+    <apply-composite>
+      <set-property key="qbx187.h" value="[8]"/>
+      <set-property key="qbx187.i" value="[9]" undoable="1"/>
+      <set-property key="qbx187.j" value="[10]"/>
+    </apply-composite>
+    <assert-log contains="composite: 3 child action(s); 'set-property' (child 0), 'set-property' (child 2) returned no inverse"
+                level="warn" minCount="1" maxCount="1"/>
+
+    <!-- ...and an undoable composite through the same seam stays silent:
+         forwards, and backwards. -->
+    <apply-composite>
+      <set-property key="qbx187.c" value="[3]" undoable="1"/>
+      <set-property key="qbx187.d" value="[4]" undoable="1"/>
+    </apply-composite>
+    <assert-log contains="no inverse" level="warn" minCount="0" maxCount="0"/>
+    <undo/>
+    <assert-log contains="no inverse" level="warn" minCount="0" maxCount="0"/>
+
+    <!-- ========== (c) NESTED ==========
+         The outer's child 1 is a composite whose child 0 is the culprit. -->
+    <apply-composite>
+      <set-property key="qbx187.e" value="[5]" undoable="1"/>
+      <apply-composite>
+        <set-property key="qbx187.f" value="[6]"/>
+        <set-property key="qbx187.g" value="[7]" undoable="1"/>
+      </apply-composite>
+    </apply-composite>
+    <assert-log contains="'apply-composite' (child 1: 'set-property' (child 0)) returned no inverse"
+                level="warn" minCount="1" maxCount="1"/>
+    <!-- ONE line, the outer's: the inner composite does not report on its
+         own, or the log would carry the same fault twice, once mis-sized.
+         level="warn" is load-bearing: the assert-log just above logs its own
+         verdict at debug, QUOTING its `contains`, into this same window. -->
+    <assert-log contains="returned no inverse" level="warn" minCount="1" maxCount="1"/>
+  </actions>
+
+</SActionScript>

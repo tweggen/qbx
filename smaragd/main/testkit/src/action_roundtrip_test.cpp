@@ -220,6 +220,11 @@ const Fixture kFixtures[] = {
     { "render",
       "<render filename='r.wav' format='wav' quality='10'"
       " durationSec='2.5'/>" },
+    // QBX-187's seam: its CHILDREN are the payload, written back by
+    // SCompositeAction::writeXml and read again through the registry.
+    { "apply-composite",
+      "<apply-composite><set-property key='k' value='[1]' undoable='1'/>"
+      "<set-property key='j' value='[2]'/></apply-composite>" },
     // level is written only when non-empty; minCount/maxCount always are.
     { "assert-log",
       "<assert-log contains='SFutureThing' minCount='2' maxCount='4'"

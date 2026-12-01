@@ -600,6 +600,7 @@ set(APP_UI_FILES
     testkit/include/app/testkit/sassertenvelopeaction.h
     testkit/include/app/testkit/sassertfileidenticalaction.h
     testkit/include/app/testkit/sassertlogaction.h
+    testkit/include/app/testkit/sapplycompositeaction.h
     testkit/include/app/testkit/slivetestactions.h
     testkit/include/app/testkit/srecordtestactions.h
     testkit/include/app/testkit/smidirecordtestactions.h
@@ -676,6 +677,7 @@ set(APP_UI_FILES
     testkit/src/sassertenvelopeaction.cpp
     testkit/src/sassertfileidenticalaction.cpp
     testkit/src/sassertlogaction.cpp
+    testkit/src/sapplycompositeaction.cpp
     testkit/src/slivetestactions.cpp
     testkit/src/srecordtestactions.cpp
     testkit/src/smidirecordtestactions.cpp

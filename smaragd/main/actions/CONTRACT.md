@@ -85,6 +85,20 @@ Invariants:
    An inverse may therefore borrow from its forward's CURRENT application and
    nothing older: a forward may free what an earlier application made,
    provided the inverse it returns now does not reach it.
+8. **A COMPOSITE SAYS "NOT UNDOABLE" ONLY FOR A FORWARD APPLICATION**
+   (QBX-187). The inverse a composite returns is flagged
+   (`SCompositeAction::isInverse()`), and an inverse runs only as an UNDO,
+   whose own inverse `SActionHistory::submit(…, true)` discards, or as a
+   composite's ROLLBACK, which discards it too: a redo re-applies the forward
+   (inv. 7). So a live-only inverse returning none (`unmerge-columns`,
+   `restore-pinned-clip`) costs nothing, and an inverse composite holding one
+   logs nothing. Until QBX-187 it logged "the WHOLE step is not undoable" on
+   every undo of a mode-A take pass. A FORWARD composite with a null child
+   inverse logs one warn line naming EVERY such child, a nested composite
+   expanded to its own culprit (`'apply-composite' (child 1: 'set-property'
+   (child 0)) returned no inverse`); the nested one stays silent. Gate:
+   `composite_undo_log` (both directions, through the testkit's
+   `apply-composite` seam for the forward one).
 
 How to test: action_roundtrip_test.exe; every qxa case exercises the
 submit/apply/reject path.

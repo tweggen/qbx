@@ -1,5 +1,6 @@
 #include "app/actions/scompositeaction.h"
 #include <QDomDocument>
+#include <QStringList>
 
 #include "tw/core/twlog.h"
 
@@ -39,6 +40,10 @@ SApplyResult SCompositeAction::apply( SProject *project )
         // one would need a third state rather than a widening of this.
         if( child && child->pathRoot().isEmpty() && !pathRoot_.isEmpty() )
             child->setPathRoot( pathRoot_ );
+        // A composite child reports through THIS one, which names the child
+        // inside it that had no inverse (QBX-187).
+        if( auto *sub = dynamic_cast<SCompositeAction *>( child ) )
+            sub->nested_ = true;
         SApplyResult r = applyPropagatingRoot( child, project );
         if( !r.applied ) {
             // Roll back what we already did (reverse order, best effort).
@@ -55,19 +60,40 @@ SApplyResult SCompositeAction::apply( SProject *project )
     // has to be ANNOUNCED (QBX-146). It was silent, which made a multi-clip
     // edit containing one non-undoable child look like an ordinary undoable
     // step while nothing went on the undo stack at all.
-    int firstNull = -1;
+    //
+    // EVERY such child is named, not just the first, and a child that is a
+    // composite is expanded to the child inside it that had none: "'composite'
+    // (child 2)" names where the fault is reported, not what it is (QBX-187).
+    QStringList missing;
     for( int i = 0; i < inverses.size(); ++i ) {
-        if( !inverses[i] ) { firstNull = i; break; }
+        if( inverses[i] ) continue;
+        SAction *child = i < children_.size() ? children_[i] : nullptr;
+        const QString name = child ? child->name() : QStringLiteral( "?" );
+        const auto *sub = dynamic_cast<const SCompositeAction *>( child );
+        if( sub && !sub->missing_.isEmpty() )
+            missing << QStringLiteral( "'%1' (child %2: %3)" )
+                           .arg( name ).arg( i ).arg( sub->missing_ );
+        else
+            missing << QStringLiteral( "'%1' (child %2)" ).arg( name ).arg( i );
     }
-    if( firstNull >= 0 ) {
-        TW_LOGW( "model",
-                 "composite: %d child action(s), but '%s' (child %d) produced "
-                 "no inverse, so the WHOLE step is not undoable. QBX-146.",
-                 children_.size(),
-                 firstNull < children_.size()
-                     ? children_[firstNull]->name().toUtf8().constData()
-                     : "?",
-                 firstNull );
+    missing_ = missing.join( QStringLiteral( ", " ) );
+
+    if( !missing.isEmpty() ) {
+        // ONLY A FORWARD APPLICATION SAYS SO (QBX-187). An inverse composite
+        // runs as an undo or a rollback, and both discard what it returns --
+        // a redo re-applies the FORWARD action -- so its children's missing
+        // inverses (the live-only `unmerge-columns`, `restore-pinned-clip`)
+        // cost nothing, and "not undoable" said there was false: it was logged
+        // by every undo of a mode-A take pass, right after the step HAD been
+        // undone. A nested composite is reported by the one that holds it.
+        if( !isInverse_ && !nested_ ) {
+            TW_LOGW( "model",
+                     "composite: %d child action(s); %s returned no inverse, "
+                     "so this edit is NOT undoable (it applied regardless). "
+                     "QBX-146.",
+                     int( children_.size() ),
+                     missing_.toUtf8().constData() );
+        }
 
         // NOT rolled back, deliberately, and this is the honest limit of the
         // conservative fix. By here every child has already applied, and the
@@ -87,7 +113,9 @@ SApplyResult SCompositeAction::apply( SProject *project )
     for( int i = inverses.size() - 1; i >= 0; --i ) {
         reversed.append( inverses[i] );
     }
-    return {true, new SCompositeAction( reversed )};
+    SCompositeAction *inverse = new SCompositeAction( reversed );
+    inverse->isInverse_ = true;   // see the warning above (QBX-187)
+    return {true, inverse};
 }
 
 void SCompositeAction::writeXml( QDomElement &elem ) const
