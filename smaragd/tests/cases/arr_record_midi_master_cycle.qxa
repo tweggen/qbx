@@ -23,7 +23,11 @@
   WHY THE CYCLE STARTS AT 0: a MIDI cycle take whose cycle and locator start
   at 96000 never anchored its clock in this headless run, on a plain MASTER
   track as well (measured: anchored=0, stop=96000) - a separate defect,
-  reported with this change rather than worked around inside it.
+  reported with this change rather than worked around inside it. QBX-339
+  found the cause in the TRANSPORT, not the recorder: the readahead never
+  primed a cycle whose start is not page-aligned when less than 3 s of the
+  pass was left, so playback never started. Fixed there and gated by
+  midi_record_cycle_offset.qxa.
 -->
 <SActionScript version="1" name="arr_record_midi_master_cycle">
 

@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-339. A MIDI CYCLE TAKE RECORDED FROM THE CYCLE START, where that start is
+  NOT frame 0: the take anchors its clock and its notes land where they were
+  played.
+
+  Env, set on the CTest entry: SMARAGD_CAPTURE_SPEED=1, RUN_SERIAL.
+
+  WHAT WAS WRONG, measured, and why it was never a MIDI defect. With the cycle
+  at 96000 .. 192000 and the locator at 96000 the TRANSPORT never started: the
+  frozen lane's readahead shares out a window sized LINEARLY from the
+  playhead's page (3 pages of 65536 frames), 2 pages to the rest of this pass
+  and 1 to the next pass's start, while AudioEngine::startPlayback() waits for
+  3 s of LOOP frames - the rest of this pass (192000 - 96000 = 96000) plus the
+  next pass's prefetched frames counted from the loop START (131072 - 96000 =
+  35072). 131072 < 144000 on every tick, so twSpeaker gave up after its 10 s
+  priming timeout, the playhead sat at 96000, `midi-in-replay startFrame=`
+  timed out and the recorder never saw a publication (anchored=0, msgs=0).
+  A cycle starting at 0 is page-aligned and reached the check, which is why
+  arr_record_midi_master_cycle, which sidesteps this, never saw it. The fix
+  sizes the next pass's prefetch from the same two terms the check adds up.
+
+  SECTION 1, THE TAKE. The performance (midi_perf4.txt: four notes 250 ms
+  apart, each held 200 ms) is held until the playhead reaches 120000 and so
+  lies wholly inside pass 0 (120000 .. 165600 of 96000 .. 192000). The clip is
+  placed at the LOOP START, so inside it the notes are expected at
+
+      24000, 36000, 48000, 60000        (+- 4096)
+
+  each 9600 frames long, about 2048 frames early for the heard-versus-
+  published lag midi_record_placement.qxa explains. `anchored=1` is the
+  ticket's own symptom, asserted directly.
+
+  SECTION 2, PLAIN PLAYBACK, the same wall without a recorder: the project's
+  own default range (bar 5 .. bar 9, 384000 .. 768000) cycled and played from
+  700000, less than 3 s before the loop end. Before the fix the split was 2 + 1
+  pages again and the check counted 68000 + 9216 = 77216 frames, so pressing
+  play there never started the transport either.
+-->
+<SActionScript version="1" name="midi_record_cycle_offset">
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+    <set-monitor-mode trackPath="0" mode="off"/>
+    <set-track-input trackPath="0" input="midi:capture:any"/>
+
+    <!-- Section 1: cycle 96000 .. 192000, the locator AT its start. -->
+    <set-property key="rangeStart" value="[96000]"/>
+    <set-property key="rangeEnd" value="[192000]"/>
+    <set-property key="rangeValid" value="[true]"/>
+    <cycle-enable/>
+
+    <set-locator position="96000"/>
+    <arm-track trackPath="0" armed="1"/>
+
+    <record-start/>
+    <midi-in-replay filePath="../midi_perf4.txt" startFrame="120000"/>
+    <wait-ms ms="200"/>
+    <record-stop/>
+
+    <!-- The clock anchored, ONE clip at the loop start, one pass, four notes. -->
+    <assert-midi-recorded trackPath="0" clips="1" takes="1" passes="1"
+                          notes="4" events="0" quantize="off"
+                          startFrame="96000" startTolerance="0"
+                          contains="anchored=1"/>
+
+    <!-- ...and the notes are where they were played, in the clip's frames. -->
+    <assert-midi-events scope="clip" clip="0,0" kind="noteon" count="4"/>
+    <assert-midi-events scope="clip" clip="0,0" kind="noteon" key="60"
+                        at="24000" tolerance="4096" count="1"/>
+    <assert-midi-events scope="clip" clip="0,0" kind="noteon" key="62"
+                        at="36000" tolerance="4096" count="1"/>
+    <assert-midi-events scope="clip" clip="0,0" kind="noteon" key="64"
+                        at="48000" tolerance="4096" count="1"/>
+    <assert-midi-events scope="clip" clip="0,0" kind="noteon" key="65"
+                        at="60000" tolerance="4096" count="1"/>
+    <assert-midi-events scope="clip" clip="0,0" kind="noteoff" key="60"
+                        at="33600" tolerance="4096" count="1"/>
+    <assert-midi-events scope="clip" clip="0,0" kind="noteoff" key="65"
+                        at="69600" tolerance="4096" count="1"/>
+
+    <arm-track trackPath="0" armed="0"/>
+
+    <!-- Section 2: plain playback from 700000 inside 384000 .. 768000. -->
+    <set-property key="rangeStart" value="[384000]"/>
+    <set-property key="rangeEnd" value="[768000]"/>
+    <set-property key="rangeValid" value="[true]"/>
+    <set-locator position="700000"/>
+    <toggle-playback play="1"/>
+    <wait-playhead minAdvance="4096" timeoutMs="15000"/>
+    <toggle-playback play="0"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="1"/>
+  </assertions>
+
+</SActionScript>
