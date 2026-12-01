@@ -81,9 +81,19 @@ QAction *shortcutThatWouldWin( QWidget *focus, const QKeySequence &seq )
     return nullptr;
 }
 
+// Two ranges, on purpose (QBX-342). A note VELOCITY runs 1..127: a velocity
+// of 0 is a note-off in MIDI 1.0, and Nassau never stores one meaning "play"
+// (QBX-337). A CONTROLLER value runs 0..127: CC 0 is sustain off, a mod wheel
+// at rest, CC7 silence - the bottom of the range, not a hole in it. The CC
+// lane used to share clampVel(), so 0 could not be drawn.
 double clampVel( double v )
 {
     return v < 1.0 ? 1.0 : ( v > 127.0 ? 127.0 : v );
+}
+
+double clampCc( double v )
+{
+    return v < 0.0 ? 0.0 : ( v > 127.0 ? 127.0 : v );
 }
 
 bool sameNotes( const std::vector<SEvent> &a, const std::vector<SEvent> &b )
@@ -478,7 +488,7 @@ void SPianoRollView::paintEvent( QPaintEvent * )
             if( (int) e.paramId != cc ) continue;
             const int x = xOfTick( r, e.t ) + KEYS_W;
             if( x < KEYS_W || x > all.width() ) continue;
-            const int h = (int) ( CC_H * clampVel( e.value ) / 127.0 );
+            const int h = (int) ( CC_H * clampCc( e.value ) / 127.0 );
             p.fillRect( QRect( x, top + CC_H - h, 3, h ),
                         QColor( 120, 200, 140 ) );
         }
@@ -577,8 +587,8 @@ void SPianoRollView::mousePressEvent( QMouseEvent *ev )
     if( band == Band::Cc ) {
         drag_.kind   = DragKind::Cc;
         drag_.ccLane = ccLane;
-        drag_.value  = clampVel( 127.0 * ( ccTop( ccLane ) + CC_H - pos.y() )
-                                 / (double) CC_H );
+        drag_.value  = clampCc( 127.0 * ( ccTop( ccLane ) + CC_H - pos.y() )
+                                / (double) CC_H );
         ev->accept();
         return;
     }
@@ -634,8 +644,8 @@ void SPianoRollView::mouseMoveEvent( QMouseEvent *ev )
         drag_.value = clampVel( 127.0 * ( velTop() + VEL_H - drag_.cur.y() )
                                 / (double) VEL_H );
     else if( drag_.kind == DragKind::Cc && drag_.ccLane >= 0 )
-        drag_.value = clampVel( 127.0 * ( ccTop( drag_.ccLane ) + CC_H
-                                          - drag_.cur.y() ) / (double) CC_H );
+        drag_.value = clampCc( 127.0 * ( ccTop( drag_.ccLane ) + CC_H
+                                         - drag_.cur.y() ) / (double) CC_H );
     updateAutoScroll();
     update();
     ev->accept();
@@ -649,8 +659,8 @@ void SPianoRollView::mouseReleaseEvent( QMouseEvent *ev )
         drag_.value = clampVel( 127.0 * ( velTop() + VEL_H - drag_.cur.y() )
                                 / (double) VEL_H );
     else if( drag_.kind == DragKind::Cc && drag_.ccLane >= 0 )
-        drag_.value = clampVel( 127.0 * ( ccTop( drag_.ccLane ) + CC_H
-                                          - drag_.cur.y() ) / (double) CC_H );
+        drag_.value = clampCc( 127.0 * ( ccTop( drag_.ccLane ) + CC_H
+                                         - drag_.cur.y() ) / (double) CC_H );
     commitDrag();
     ev->accept();
 }
@@ -1247,11 +1257,16 @@ bool SPianoRollView::tkDragNote( qint64 tick, int key, int channel,
         x0 = x1 = xStart;
         y0 = velTop() + VEL_H
            - (int) ( VEL_H * clampVel( hit->value ) / 127.0 ) + 1;
-        y1 = velTop() + VEL_H - (int) ( VEL_H * clampVel( toValue ) / 127.0 );
+        // The TARGET is not clamped by the lane's own rule: the seam must not
+        // do the handler's job, or a sabotaged handler would pass (QBX-342).
+        // It may land ON the lane's floor (velTop() + VEL_H, the first row
+        // below it), which is where a user who drags down past the bottom
+        // of the lane releases - the only place a raw value of 0 comes from.
+        y1 = velTop() + VEL_H - (int) ( VEL_H * toValue / 127.0 );
         if( y0 < velTop() )              y0 = velTop();
         if( y0 >= velTop() + VEL_H )     y0 = velTop() + VEL_H - 1;
         if( y1 < velTop() )              y1 = velTop();
-        if( y1 >= velTop() + VEL_H )     y1 = velTop() + VEL_H - 1;
+        if( y1 > velTop() + VEL_H )      y1 = velTop() + VEL_H;
     } else {
         // A press must land clear of the end grab band for a MOVE, and inside
         // it for a RESIZE - the same two-band rule drag-clip-edge follows.
@@ -1274,6 +1289,52 @@ bool SPianoRollView::tkDragNote( qint64 tick, int key, int channel,
     send( QEvent::MouseButtonPress,   x0, y0, Qt::LeftButton, Qt::LeftButton );
     send( QEvent::MouseMove,          x1, y1, Qt::NoButton,   Qt::LeftButton );
     send( QEvent::MouseButtonRelease, x1, y1, Qt::LeftButton, Qt::NoButton );
+    return true;
+}
+
+bool SPianoRollView::tkDrawCc( int controller, qint64 tick, double value )
+{
+    const Resolved r = resolve();
+    if( !r.valid() || !axis_ || !r.seq ) return false;
+    // Only a lane that is SHOWN can be drawn in - the dock's CC control is what
+    // shows one (SEventEditorDock::tkShowCcLane), exactly as for a user.
+    const int lane = ccLanes_.indexOf( controller );
+    if( lane < 0 ) return false;
+
+    const int x = xOfTick( r, tick ) + KEYS_W;
+    if( x < KEYS_W ) return false;
+
+    // Never shown in a headless run: grow until the lane and the tick are on
+    // the hit-testable area (tkDragNote's trick). The bands hang from the
+    // BOTTOM (gridHeight() is what is left), so any height keeps the lane.
+    const int needH = 4 * keyHeight_ + VEL_H + ccLanes_.size() * CC_H + 8;
+    const int needW = x + 64;
+    if( height() < needH || width() < needW )
+        resize( std::max( width(), needW ), std::max( height(), needH ) );
+
+    // Press INSIDE the lane (its middle row, so the press is a Cc gesture by
+    // bandAt()), then move and release at the target height. The target is
+    // NOT clamped by the lane's rule - that is the handler's job, and a seam
+    // that did it would pass a sabotaged handler. It may land on the lane's
+    // FLOOR (the first row below it), which is where a user who drags down
+    // past the bottom of the lane lets go: the only place a raw 0 comes from.
+    const int top = ccTop( lane );
+    const int y0  = top + CC_H / 2;
+    int y1 = top + CC_H - (int) ( CC_H * value / 127.0 );
+    if( y1 < top )        y1 = top;
+    if( y1 > top + CC_H ) y1 = top + CC_H;
+
+    auto send = [&]( QEvent::Type type, int y, Qt::MouseButton button,
+                     Qt::MouseButtons buttons ) {
+        const QPointF local( x, y );
+        QMouseEvent ev( type, local, mapToGlobal( local ), button, buttons,
+                        Qt::NoModifier );
+        QApplication::sendEvent( this, &ev );
+    };
+    send( QEvent::MouseButtonPress,   y0, Qt::LeftButton, Qt::LeftButton );
+    if( drag_.kind != DragKind::Cc ) return false;   // the press missed the lane
+    send( QEvent::MouseMove,          y1, Qt::NoButton,   Qt::LeftButton );
+    send( QEvent::MouseButtonRelease, y1, Qt::LeftButton, Qt::NoButton );
     return true;
 }
 

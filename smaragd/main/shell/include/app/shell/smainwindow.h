@@ -739,6 +739,12 @@ public:
     bool scrollEventEditorTime( const QString &clipPath, const QString &to );
     bool dragNotePastEdge( const QString &clipPath, qint64 tick, int key,
                            const QString &edge, int steps );
+    //   drawCc                — show the CC lane of `controller` through the
+    //                           dock's REAL combo + "Lane" button, then one
+    //                           REAL press/move/release in it at `tick`, to
+    //                           the height that reads `value` (QBX-342).
+    bool drawCc( const QString &clipPath, int controller, qint64 tick,
+                 double value );
     bool virtualKey( int key, double velocity, qint64 durationTicks );
     //   virtualKeyHold / Release — PLAY the virtual keyboard rather than write
     //   into a clip (proposal 21 L2): a note-on / note-off pair on the computer

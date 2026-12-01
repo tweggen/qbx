@@ -561,6 +561,10 @@ const Fixture kFixtures[] = {
       "<scroll-event-editor-time clip='1,0' to='end'/>" },
     { "drag-note-past-edge",
       "<drag-note-past-edge clip='1,0' tick='960' key='64' edge='top' steps='3'/>" },
+    // Every attribute non-default (controller 1, tick 0, value 0), so a dropped
+    // one cannot read back identical.
+    { "draw-cc",
+      "<draw-cc clip='1,0' controller='64' tick='960' value='127'/>" },
     // `steps` is non-default deliberately, for the reason the row above gives:
     // 4 is the default, so a dropped attribute would read back identical.
     { "fader-drag",

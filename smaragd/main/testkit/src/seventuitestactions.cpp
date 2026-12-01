@@ -272,6 +272,46 @@ bool SScrollEventEditorTimeAction::readXml( const QDomElement &elem, int )
     return true;
 }
 
+// ------------------------------------------------------------------ draw-cc
+
+SApplyResult SDrawCcAction::apply( SProject * )
+{
+    SMainWindow *win = mainWindow();
+    if( !win ) {
+        qWarning() << "draw-cc: no main window";
+        return { false, nullptr };
+    }
+    if( !win->drawCc( clip_, controller_, tick_, value_ ) ) {
+        qWarning() << "draw-cc: no CC" << controller_ << "lane to draw in"
+                   << "(no clip, a controller the combo does not offer, or"
+                   << "the press missed the lane) in clip" << clip_;
+        return { false, nullptr };
+    }
+    // Not undoable itself: the set-events the release commits is.
+    return { true, nullptr };
+}
+
+void SDrawCcAction::writeXml( QDomElement &elem ) const
+{
+    elem.setAttribute( "clip", clip_ );
+    elem.setAttribute( "controller", controller_ );
+    elem.setAttribute( "tick", QString::number( tick_ ) );
+    elem.setAttribute( "value", QString::number( value_ ) );
+}
+
+bool SDrawCcAction::readXml( const QDomElement &elem, int )
+{
+    clip_       = elem.attribute( "clip" );
+    controller_ = elem.attribute( "controller", "1" ).toInt();
+    tick_       = elem.attribute( "tick", "0" ).toLongLong();
+    value_      = elem.attribute( "value", "0" ).toDouble();
+    if( controller_ < 0 || controller_ > 127 || tick_ < 0 ) {
+        qWarning() << "draw-cc: controller must be 0-127 and tick >= 0";
+        return false;
+    }
+    return true;
+}
+
 // ------------------------------------------------------ drag-note-past-edge
 
 QStringList SDragNotePastEdgeAction::knownAttributes() const
@@ -601,6 +641,12 @@ static const bool s_reg_dragnote =
     ( SActionRegistry::instance().registerType(
           QStringLiteral( "drag-note" ),
           [] { return new SDragNoteAction; } ),
+      true );
+
+static const bool s_reg_drawcc =
+    ( SActionRegistry::instance().registerType(
+          QStringLiteral( "draw-cc" ),
+          [] { return new SDrawCcAction; } ),
       true );
 
 static const bool s_reg_eventeditorkey =

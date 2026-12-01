@@ -192,6 +192,43 @@ private:
     int     steps_ = 10;
 };
 
+/**
+ * `draw-cc` - one CC point drawn in the piano roll's controller lane
+ * (QBX-342), through the REAL widgets: the dock's CC combo and "Lane" button
+ * show the lane of `controller` (only the controllers the combo offers - 1, 7,
+ * 10, 11, 64, 74 - can be reached, as for a user), then a real press in that
+ * lane at `tick`, a move and a release at the height that reads `value`. The
+ * lane's own handlers clamp and snap and submit the ONE `set-events` the
+ * gesture commits, so `<undo count="1"/>` takes it back.
+ *
+ * `value` 0 releases on the lane's FLOOR - the row just below it, where a user
+ * who drags down past the bottom edge lets go. A value is pixel-quantised:
+ * one pixel of the 40 px lane is 127/40 = 3.2 units, so only 0 and 127 (the
+ * floor and the top row) arrive exactly.
+ *
+ * XML format:
+ * <draw-cc clip="0,0" controller="7" tick="960" value="0"/>
+ */
+class SDrawCcAction : public SAction
+{
+public:
+    SDrawCcAction() = default;
+
+    QString name() const override { return QStringLiteral( "draw-cc" ); }
+    QStringList knownAttributes() const override
+    { return { QStringLiteral( "clip" ), QStringLiteral( "controller" ),
+               QStringLiteral( "tick" ), QStringLiteral( "value" ) }; }
+    SApplyResult apply( SProject *project ) override;
+    void writeXml( QDomElement &elem ) const override;
+    bool readXml( const QDomElement &elem, int version ) override;
+
+private:
+    QString clip_;
+    int     controller_ = 1;
+    qint64  tick_ = 0;
+    double  value_ = 0.0;
+};
+
 class SDragNoteAction : public SAction
 {
 public:

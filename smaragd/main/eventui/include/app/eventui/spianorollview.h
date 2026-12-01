@@ -145,6 +145,19 @@ public:
      */
     bool tkDragPastEdge( qint64 tick, int key, const QString &edge, int steps );
 
+    /**
+     * TEST ENTRY POINT for the CC lanes (QBX-342): one REAL press / move /
+     * release in the lane of `controller` at `tick` - a press in the lane's
+     * middle, then the pointer to the height that reads `value`, which may be
+     * the lane's floor (a drag down past its bottom edge, where 0 comes from).
+     * The handlers clamp and commit, exactly as for the mouse.
+     *
+     * False when nothing is bound, the lane is not SHOWN (show it through the
+     * dock's own control, SEventEditorDock::tkShowCcLane), or the press did
+     * not land in the lane.
+     */
+    bool tkDrawCc( int controller, qint64 tick, double value );
+
 protected:
     void paintEvent( QPaintEvent * ) override;
     void mousePressEvent( QMouseEvent * ) override;
