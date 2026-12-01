@@ -42,10 +42,22 @@
           not set QT_QPA_PLATFORM=offscreen), so an unguarded restore would put
           plugin windows on the developer's desktop in the middle of a suite.
 
-       5. A headless run writes NO editor geometry into the shared smaragd.ini.
-          The window is opened with showWindow = false and so was never mapped;
-          storing its geometry would overwrite the developer's real remembered
-          position with a rectangle no user ever chose. -->
+       5. A headless run writes NO editor geometry into smaragd.ini. The
+          window is opened with showWindow = false and so was never mapped;
+          storing its geometry would overwrite the user's real remembered
+          position with a rectangle no user ever chose.
+
+       WHICH smaragd.ini THIS READS (QBX-194). Under CTest it is THIS CASE'S
+       OWN file, build/test-config/plugin_editor_persistence/Smaragd/smaragd.ini
+       (SMARAGD_CONFIG_DIR, set for every qxa case in smaragd/CMakeLists.txt),
+       NOT the developer's real per-user INI and not one any other case can
+       write. It used to be the real one, shared by every process under
+       `ctest -j4`: plugin_native_editor_survives_strip wrote this very key on
+       every run, and beside a loop of it this case failed 75 times in 200 on
+       main. The last assertion pins that the file read is the private one, so
+       the case fails rather than quietly measuring the real INI again if the
+       redirection is ever lost. Run by hand outside CTest, set
+       SMARAGD_CONFIG_DIR yourself (smaragd/tests/repeat_test.sh does). -->
 
   <setup project="new"/>
 
@@ -57,13 +69,15 @@
          a never-shown window still fails. Removing it just before the assertion
          would have made that assertion vacuous.
 
-         Why it is needed at all: `assert-settings-file` reads the REAL
-         user-scope smaragd.ini, the same file the developer's own sessions
-         write. So "this key is absent" was never a statement about this run.
-         This case failed on a box where an earlier session had left the key
-         behind, and no amount of correct product behaviour could have made it
-         pass again — verified by deleting the key by hand, after which the case
-         passed and the run did NOT write it back.
+         Why it is needed at all: when this was written, `assert-settings-file`
+         read the REAL user-scope smaragd.ini, the same file the developer's
+         own sessions write, so "this key is absent" was never a statement
+         about this run. This case failed on a box where an earlier session had
+         left the key behind, and no amount of correct product behaviour could
+         have made it pass again. The file is private to this case now
+         (QBX-194, see the header), but it PERSISTS between runs, so a key a
+         broken build once left behind would still fail every later, fixed,
+         run without this line.
 
          The case already declares it owns exactly this key (see the comment by
          the assertion), which is what makes removing it legitimate. -->
@@ -110,9 +124,11 @@
          keeping and saveGeometryToSettings() must decline to invent one.
 
          THE KEY IS SPELLED OUT, and the bare `editorGeometry` this used to
-         match is what a scoped assertion exists to avoid. `smaragd.ini` is the
-         REAL per-user file, shared by every build and every interactive
-         session on the machine, and `editorGeometry\<format>%3A<uid>` is a key
+         match is what a scoped assertion exists to avoid. `smaragd.ini` was
+         then the REAL per-user file, shared by every build and every
+         interactive session on the machine (it is this case's own since
+         QBX-194, and the key stays spelled out regardless), and
+         `editorGeometry\<format>%3A<uid>` is a key
          the app legitimately writes whenever a human opens a plugin's window
          and closes it. So the unscoped form failed on any developer box where
          that had ever happened - observed 2026-08-21 against a
@@ -126,6 +142,13 @@
          written under `[pluginui]` as the key below, with QSettings' own
          percent-escape for the colon. -->
     <assert-settings-file absent="editorGeometry\clap%3Atw.test.clap.gui"/>
+
+    <!-- ...and the file it read is this case's PRIVATE one (QBX-194, see the
+         header). assert-settings-file names the path it read in its own log
+         line, OK or "no file at" alike; nothing else in the run logs it. On a
+         fresh directory the file does not exist at all, because nothing here
+         writes a setting, and that is an ABSENT key, not an error. -->
+    <assert-log contains="test-config/plugin_editor_persistence/Smaragd/smaragd.ini"/>
   </actions>
 
   <assertions>

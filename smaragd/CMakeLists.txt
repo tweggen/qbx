@@ -313,8 +313,14 @@ endif()
 #    are routine. They are safe because each writer stages its own temp file --
 #    see tw303a/sidecar/CONTRACT.md inv. 2, which is exactly the invariant that
 #    had to be repaired to make `-j` sound.
-#  * The per-user config (smaragd.ini, plugincache.v<n>.json). Qt's QSettings takes a
-#    QLockFile, and the plugin cache is written through QSaveFile, so a
+#  * The per-user config (smaragd.ini, plugincache.v<n>.json). Since QBX-194
+#    smaragd.ini is NOT shared at all: every case gets its own config dir (see
+#    "EVERY CASE HAS ITS OWN SETTINGS" at the end of the test section). This
+#    bullet used to argue that sharing was safe because a concurrent write is
+#    at worst a lost update -- true of the FILE, and beside the point for a
+#    case asserting what the file CONTAINS, which another case could change
+#    under it. Only the plugin cache is still shared, among the cases and
+#    never with the developer; it is written through QSaveFile, so a
 #    concurrent write is a lost update at worst, never a torn file. Headless
 #    --test-case runs take no file log sink at all (see main.cpp), so the
 #    rotating smaragd.log is not shared either.
@@ -1121,6 +1127,62 @@ if(TEST qxa.midi_out_backend_reject)
     set_tests_properties(qxa.midi_out_backend_reject PROPERTIES
         ENVIRONMENT "SMARAGD_RENDER_TIMEOUT_MS=180000;SMARAGD_MIDI_BACKEND=null")
 endif()
+
+# --- EVERY CASE HAS ITS OWN SETTINGS (QBX-194) --------------------------------
+#
+# A case never reads or writes the developer's real smaragd.ini, and never
+# another case's. SMARAGD_CONFIG_DIR (main.cpp) moves the per-user config into
+# test-config/<case>/, so set-option, settings-remove, the Options dialog, a
+# panel persisting its state and assert-settings-file all act on a file only
+# that case can see. It is the rule "any gate that runs Smaragd must redirect
+# its config", applied per case rather than per run, and on Windows as well,
+# which XDG_CONFIG_HOME cannot reach.
+#
+# WHY PER CASE. One file shared by every process under `ctest -j4` let any case
+# change what any other observed. qxa.plugin_editor_persistence asserts a key
+# is ABSENT, and qxa.plugin_native_editor_survives_strip WROTE that key on
+# every run (a headless re-open showed the window; fixed in the same change):
+# run beside a loop of it, the assertion failed 75 times in 200 on main. That
+# case also passed on main only because some OTHER case had created the shared
+# file first: alone, from a fresh config, it failed every time.
+#
+# The PLUGIN SCAN CACHE is the one thing deliberately kept shared, through
+# SMARAGD_PLUGIN_CACHE_DIR (sapplication.cpp says why: a private cache per
+# case would cold-probe every installed plugin and finish its startup scan
+# mid-case). It is shared among the cases and still not the developer's.
+#
+# The directories persist between runs of the same case (nothing here wipes
+# them), so a case that asserts a key is ABSENT still establishes that itself
+# with settings-remove, as plugin_editor_persistence does -- otherwise a key a
+# broken build left behind would fail the next, fixed, run.
+#
+# ENVIRONMENT_MODIFICATION, not ENVIRONMENT: the blocks above REPLACE their
+# tests' ENVIRONMENT (each restates the render timeout for that reason), and a
+# variable added to it here would be lost wherever one of them runs later. The
+# modification is a separate property that nothing else sets. It needs CTest
+# 3.22; an older one ignores it silently and the suite falls back to the
+# developer's real settings, so say so at configure time.
+#
+# THE ONE-OWNER-PER-KEY RULE is now enforced by the directory, not by
+# discipline: a key a case writes is visible to no other case, so "only one
+# case may own a key" and "restore it at the end" no longer protect anything.
+# The cases keep their restores (harmless, and a case run by hand outside
+# CTest without SMARAGD_CONFIG_DIR still touches the real INI). Several blocks
+# above are RUN_SERIAL "for the shared INI and nothing else"; that reason is
+# gone, and they stay serial only until that is measured on its own (QBX-343).
+if(CMAKE_VERSION VERSION_LESS 3.22)
+    message(WARNING "CTest older than 3.22 ignores ENVIRONMENT_MODIFICATION: "
+                    "the qxa cases will share the developer's real smaragd.ini "
+                    "(QBX-194).")
+endif()
+get_property(_all_tests DIRECTORY PROPERTY TESTS)
+foreach(_t ${_all_tests})
+    if(_t MATCHES "^qxa\\.(.+)$")
+        set_property(TEST ${_t} PROPERTY ENVIRONMENT_MODIFICATION
+            "SMARAGD_CONFIG_DIR=set:${CMAKE_BINARY_DIR}/test-config/${CMAKE_MATCH_1}"
+            "SMARAGD_PLUGIN_CACHE_DIR=set:${CMAKE_BINARY_DIR}/test-config/_plugincache")
+    endif()
+endforeach()
 
 # The backend summary reports what the build HAS, not what it was asked for.
 # Those are the same thing for every backend but ASIO: the other five either

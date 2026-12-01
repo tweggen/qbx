@@ -90,6 +90,17 @@ Invariants:
    caches), so forcing the backends alone left the suite measuring the
    developer's CHOICE. The setters and `value()` on the raw keys still reach
    the file. Gate: `record_input_device_test_mode.qxa`.
+10. **`SMARAGD_CONFIG_DIR=<dir>` moves the per-user config** (QBX-194):
+   `main.cpp` calls `QSettings::setPath(IniFormat, UserScope, dir)` before
+   anything constructs `SSettings`, so `smaragd.ini` and everything
+   `configDir()` roots (the media cache; the plugin scan cache unless the next
+   knob moves it) live under `<dir>/<organisation>/`. On every platform:
+   `XDG_CONFIG_HOME` does the same on Linux and macOS, but not on Windows.
+   `SMARAGD_PLUGIN_CACHE_DIR=<dir>` moves the plugin scan cache alone
+   (`SApplication::initPluginRegistry`). The suite sets both for every qxa
+   case: a private config dir per case, one shared scan cache
+   (smaragd/CMakeLists.txt says why). Gate: `plugin_editor_persistence.qxa`'s
+   last assertion, that the file it read is the case's private one.
 
 
 7. **Docks are created in the CONSTRUCTOR, with a stable objectName**, or

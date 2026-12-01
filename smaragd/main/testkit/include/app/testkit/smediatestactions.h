@@ -293,7 +293,10 @@ private:
 // assert-settings-file — the ON-DISK smaragd.ini, resolved via
 // SSettings::instance().configDir() rather than a path the script would have
 // to guess at (there is no per-platform smaragd.ini path expressible in a
-// .qxa). AC 8/9's "grep the INI for the plaintext password: absent" and "no
+// .qxa). Under CTest that is the case's OWN file (QBX-194), and a MISSING file
+// holds nothing: `absent=` passes on it and `contains=` fails. Its log line
+// names the path it read, which is how plugin_editor_persistence pins that the
+// file is the private one. AC 8/9's "grep the INI for the plaintext password: absent" and "no
 // passwordScheme/passwordEnc key was written" both read this file directly,
 // the same way `assert-file-contains` reads a saved .qxp.
 //
@@ -337,9 +340,13 @@ private:
 // by hand: the case passed and the run did NOT write it back, so the code was
 // right and the gate was not hermetic.
 //
-// Redirecting the whole INI for `--test-case` runs would be the bigger fix and is
-// deliberately NOT what this is: `configDir()` also holds `plugincache.v3.json`,
-// so every case would then cold-probe every plugin installed on the machine.
+// Redirecting the whole INI for `--test-case` runs was the bigger fix, and it
+// was deliberately NOT done then: `configDir()` also holds `plugincache.v3.json`,
+// so every case would cold-probe every plugin installed on the machine. QBX-194
+// did it anyway, with that objection answered: under CTest every case has its
+// own config dir (SMARAGD_CONFIG_DIR) while the scan cache stays shared through
+// SMARAGD_PLUGIN_CACHE_DIR. This verb is still needed, because a case's private
+// directory persists between ITS runs.
 //
 // A case may only remove a key it OWNS — one written by a fixture, keyed by a
 // fixture's uid. Removing a user's real preference from a test would be a far

@@ -729,13 +729,27 @@ SApplyResult SAssertSettingsFileAction::apply( SProject * )
     }
 
     const QString path = SSettings::instance().configDir() + QStringLiteral( "/smaragd.ini" );
+
+    // A FILE THAT DOES NOT EXIST HOLDS NOTHING (QBX-194). Under the suite every
+    // case has its own config directory, and QSettings creates smaragd.ini only
+    // when something is written -- so a case that writes nothing has no file,
+    // and that is precisely the state `absent=` asks about. This used to fail
+    // "cannot open", which plugin_editor_persistence survived on main only
+    // because some OTHER case had created the shared file first. A `contains=`
+    // still fails on a missing file, through the ordinary check below; a file
+    // that EXISTS and cannot be read is still an error.
+    QString content;
     QFile f( path );
-    if( !f.open( QIODevice::ReadOnly ) ) {
+    if( !f.exists() ) {
+        qDebug() << "assert-settings-file: no file at" << path
+                 << "- nothing has been written, so nothing is present";
+    } else if( !f.open( QIODevice::ReadOnly ) ) {
         qWarning() << "assert-settings-file: cannot open" << path;
         return { false, nullptr };
+    } else {
+        content = QString::fromUtf8( f.readAll() );
+        f.close();
     }
-    const QString content = QString::fromUtf8( f.readAll() );
-    f.close();
 
     bool ok = true;
     if( !contains_.isEmpty() && !content.contains( contains_ ) ) {

@@ -301,6 +301,20 @@ MIDI-out assertions (proposal 37 P7b):
       written with `restoreAtExit="1"`, which puts back the key's prior value
       or absence when the process exits, PASS or FAIL; a trailing set-option
       would write the case's value, and a failing case never reaches it.
+      **Under CTest the file is the CASE'S OWN since QBX-194**, not the
+      developer's: every qxa case runs with SMARAGD_CONFIG_DIR pointing at
+      build/test-config/<case>/ (smaragd/CMakeLists.txt, end of the test
+      section), so a key one case writes is invisible to every other case. The
+      one-owner rule above is therefore enforced by the directory now, not by
+      discipline; the owners and restores stay, because a case run by hand
+      without SMARAGD_CONFIG_DIR still writes the real INI, and RUN_SERIAL
+      blocks that exist for the INI alone are re-measured in QBX-343. Two
+      consequences a case author must know: the private directory PERSISTS
+      between runs of that case (assert a key absent only after a
+      settings-remove), and on a fresh directory there may be no smaragd.ini
+      at all, which `assert-settings-file absent=` reads as "absent" and
+      `contains=` as a failure. The plugin scan cache is the exception, shared
+      by every case through SMARAGD_PLUGIN_CACHE_DIR (sapplication.cpp).
 
 Event assertions (proposal 37 P1):
   assert-midi-events has TWO scopes and they are not the same object.

@@ -825,7 +825,21 @@ void SApplication::initPluginRegistry()
     // because the config dir is shared by every build this user runs while
     // kScannerVersion is a source constant. Two builds at different versions
     // sharing one file meant each rejected the other's records on every launch.
-    reg.setCachePath( QDir( s.configDir() )
+    //
+    // SMARAGD_PLUGIN_CACHE_DIR=<dir> puts the cache THERE instead (QBX-194).
+    // The suite gives every qxa case a private config dir (SMARAGD_CONFIG_DIR,
+    // main.cpp) so that no case reads or writes another's settings -- but the
+    // scan cache is not a setting, and private copies of it would make every
+    // case's first run cold-probe every plugin on the machine (the reason
+    // QBX-127 gave for NOT redirecting the INI) and finish its startup scan
+    // late enough to re-attach inserts mid-case (QBX-302). So the suite points
+    // this knob at ONE directory of its own: shared and warm, as it always
+    // was, and still never the developer's.
+    const QByteArray cacheDirEnv = qgetenv( "SMARAGD_PLUGIN_CACHE_DIR" );
+    const QString cacheDir = cacheDirEnv.isEmpty()
+        ? s.configDir() : QString::fromLocal8Bit( cacheDirEnv );
+    if( !cacheDirEnv.isEmpty() ) QDir().mkpath( cacheDir );
+    reg.setCachePath( QDir( cacheDir )
                           .filePath( QString::fromStdString(
                               audio::twPluginRegistry::cacheFileName() ) )
                           .toStdString() );
