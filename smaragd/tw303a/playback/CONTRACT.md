@@ -581,6 +581,25 @@ identical linear difference it always did (the loop-aware branch is gated on
 `cycleEnabled_`), so this is a pure addition, not a rewrite of the existing
 check.
 
+**Correction, 2026-12-01 (QBX-339): the demand side did not size range B to
+that check.** The tick still shared out a window sized LINEARLY from the
+playhead's page (`pagesNeeded`, at least 3 pages), A first and B the rest,
+while the check counts LOOP frames. Two stretches of that window count for
+neither term: range A's last page beyond `loopEnd_`, and the
+`loopStart_ - floor(loopStart_, page)` frames range B's first page holds
+before the loop. So whenever the loop start is not page-aligned and less than
+`minBufferFrames_` of this pass is left, the frontier could stop short of the
+check FOREVER and `twSpeaker::monitorReadaheadBuffer()` stopped the transport
+after its 10 s timeout — a Play press that never played. Measured: cycle
+96000..192000 played from 96000 split 2 + 1 pages and the check read
+96000 + 35072 = 131072 < 144000 on every tick; the project's default range
+(384000..768000) played from 700000 read 68000 + 9216. A cycle at 0 is
+page-aligned, which is why no case saw it. Range B is now never smaller than
+the pages that carry its frontier to `loopStart_ + (minBufferFrames_ - (loopEnd_
+- playhead))` — the same two terms the check adds. Gate:
+`qxa.midi_record_cycle_offset` (both geometries; a MIDI take from the cycle
+start is the symptom QBX-339 was filed under).
+
 **`readaheadCv_.notify_one()` was missing from two of `pullBlock()`'s
 underrun/miss exits** (the resample path's readahead-gap `break` and the
 passthrough path's "serious underrun" branch) — every OTHER miss path already

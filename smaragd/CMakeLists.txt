@@ -1050,7 +1050,7 @@ endforeach()
 # set-option and puts both back; it OWNS those two keys, and no other case
 # reads them.
 foreach(_mrec midi_record_placement midi_record_modes midi_record_loop_takes
-              midi_record_stays_armed)
+              midi_record_stays_armed midi_record_cycle_offset)
     if(TEST qxa.${_mrec})
         set_tests_properties(qxa.${_mrec} PROPERTIES
             RUN_SERIAL TRUE

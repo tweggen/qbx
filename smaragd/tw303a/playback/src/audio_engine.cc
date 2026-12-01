@@ -1371,7 +1371,35 @@ void AudioEngine::readaheadLoop() {
                 // detector above has re-anchored pageStart at loopStartPage).
                 pagesBeforeWrap = 0;
             }
-            const uint64_t pagesAfterWrap = (uint64_t) pagesNeeded - pagesBeforeWrap;
+            uint64_t pagesAfterWrap = (uint64_t) pagesNeeded - pagesBeforeWrap;
+
+            // RANGE B MUST REACH WHAT startPlayback() WAITS FOR (QBX-339).
+            // The split above shares out a window sized LINEARLY from the
+            // playhead's page, but startPlayback() measures LOOP frames: the
+            // rest of this pass up to loopEnd_, plus range B's frontier past
+            // loopStart_. Two stretches of the linear window count for
+            // neither - range A's last page beyond loopEnd_, and the
+            // (loopStart_ - loopStartPage) frames range B's first page holds
+            // BEFORE the loop - so whenever the loop start is not page-aligned
+            // and less than minBufferFrames_ of this pass is left, the window
+            // can fall short of the check for good. Measured: cycle
+            // 96000..192000 played from 96000 split 2 + 1 pages and covered
+            // 96000 + 35072 = 131072 < 144000 on every tick, and twSpeaker
+            // stopped the transport after its 10 s priming timeout - the
+            // playhead never moved. So range B is sized from the same two
+            // terms startPlayback() adds up, never below the linear share.
+            {
+                const uint64_t thisPassMax =
+                    (loopEndNow > currentPos) ? (loopEndNow - currentPos) : 0;
+                if (thisPassMax < minBufferFrames_) {
+                    const uint64_t postWrapTarget =
+                        loopStartNow + (minBufferFrames_ - thisPassMax);
+                    const uint64_t pagesForPriming =
+                        (postWrapTarget - loopStartPage + pageSize - 1) / pageSize;
+                    if (pagesForPriming > pagesAfterWrap)
+                        pagesAfterWrap = pagesForPriming;
+                }
+            }
 
             // Range A: the rest of this pass, up to loopEnd_. Same state as
             // the non-cycling path (readaheadPrevPage_/readaheadComputedUpTo_/
