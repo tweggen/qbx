@@ -1,0 +1,193 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  PROPOSAL 57 Z2 (QBX-338): THE RIGHT-CLICK ZONE MENU of the NassauDigital
+  editor, on the Key, Map and Zone views (not the Pad view: the author,
+  2026-11-30, plan 57 section 7 q3).
+
+  ONE BUILDER, SSamplerEditor::buildZoneMenu( view, key, vel ), shown with
+  popup(). The seam `menu` sends a real QContextMenuEvent to the view shown,
+  so the view's own hit test and handler run; only the popup() is skipped.
+  `menu-trigger` triggers an item by the prefix of its label and REFUSES a
+  greyed one (QAction::trigger would not). describe()'s `menu=` reads the
+  open menu: item:enabled:label;... and is empty once it has closed.
+
+  Two items:
+    * New zone <range>: the range from newZoneRange( clickedKey ), THE ONE
+      RANGE RULE (samplerui CONTRACT invariant 16): held keys, else the last
+      chord, else the CLICKED key (Key and Map views; the Zone view passes
+      none), else the last key played, else refused. The label names the
+      range the item will make.
+    * Delete zone <id> / Delete <n> zones: the selected zones.
+  Each greyed one carries its reason after the label; an enabled one does not.
+
+  A right-click on a zone that is not selected SELECTS IT FIRST, with the
+  select-zones a left click submits (its own undo step); on a zone already
+  selected, or on no zone, the selection is kept (the author, 2026-11-30,
+  plan 57 section 7 q2).
+
+  Each section puts the inputs of the LATER rules in place and shows they
+  lose; the click is never on a zone in the range sections, so the
+  selection does not move there:
+    * disabled: the Zone view, nothing held, no chord, no key played,
+      nothing selected: both items greyed;
+    * clicked key: no chord (the editor reopened after key 64 was played), a
+      right-click on key 52: E3, not the last key E4;
+    * held over click: 50, 57 and 62 played, 62 let go; a right-click on key
+      80: D3..A3 (the held keys), not the chord (to D4) nor the click (G#5);
+    * chord over click: the same keys let go, with the menu at key 80
+      open: it re-labels to D3..D4 (the chord), not the click.
+
+  Zones (ids from nextId): 1 = keys 36..47, 3 = keys 60..71.
+  New: 5 (layer 6) on the click, 7 (layer 8) on the held keys, 9 (layer 10)
+  on the chord.
+-->
+<SActionScript version="1" name="sampler_q9_zone_menu">
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+    <insert-plugin trackPath="0" slotIndex="0"
+                   format="tw" uid="tw.native.nassaudigital"
+                   name="NassauDigital" vendor="Nassau"
+                   path="" nIn="0" nOut="2"/>
+    <add-zone trackPath="0" slotIndex="0" keyLo="36" keyHi="47"><layer src="test:a"/></add-zone>
+    <add-zone trackPath="0" slotIndex="0" keyLo="60" keyHi="71"><layer src="test:d"/></add-zone>
+    <set-track-input trackPath="0" input="midi:capture:any"/>
+    <plugin-row-command trackPath="0" slotIndex="0" command="edit" gesture="menu" compact="0"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|tap=1|"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" zoneIds="1;3" lastKey="-1" selected=""
+                            capture="two"/>
+    <!-- No menu is open: the field is there and empty. -->
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|deleteKey=0|menu="
+                           absent="|menu=zone"/>
+
+    <!-- THE PAD VIEW HAS NO MENU, and a view not shown takes no right-click. -->
+    <sampler-editor trackPath="0" slotIndex="0" action="menu" view="map" key="40" vel="64" expect="0"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="view" view="pad"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="menu" view="pad" pad="0" expect="0"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" absent="|menu=zone"/>
+
+    <!-- DISABLED ITEMS (Z2.3), on the Zone view: no key held, no chord, no
+         key played, and the Zone view passes no clicked key, so New zone is
+         refused; nothing is selected, so Delete is too. Both greyed, each
+         with its reason; menu-trigger refuses both and nothing changes. -->
+    <sampler-editor trackPath="0" slotIndex="0" action="view" view="zone"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|undoIndex=7|"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="menu" view="zone"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0"
+                           contains="|menu=zone-new:0:New zone — Hold the keys the new zone should cover, or play one key.;zone-delete:0:Delete zone — Select the zones to delete first (click them, or hold their keys)."/>
+    <sampler-editor trackPath="0" slotIndex="0" action="menu-trigger" item="New zone" expect="0"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="menu-trigger" item="Delete" expect="0"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="two" selected=""/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|undoIndex=7|"/>
+    <!-- An item the menu does not offer is refused too. -->
+    <sampler-editor trackPath="0" slotIndex="0" action="menu-trigger" item="Rename" expect="0"/>
+
+    <!-- THE CLICKED KEY (rule 3): key 64 played while the editor was closed,
+         so its tap holds no chord and the last key, E4, is present. A
+         right-click on key 52 (no zone there) offers E3 and makes E3. -->
+    <sampler-editor trackPath="0" slotIndex="0" action="close"/>
+    <midi-in-event kind="noteon" key="64" velocity="100" channel="0"/>
+    <midi-in-event kind="noteoff" key="64" channel="0"/>
+    <wait-ms ms="100"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" lastKey="64" selected=""/>
+    <sampler-editor trackPath="0" slotIndex="0" action="open"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="view" view="key"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|held=|"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|newZone=64-64:last|"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|undoIndex=8|"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="menu" view="key" key="52"/>
+    <!-- No zone under the click: the selection does not move. -->
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|selected=|"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|undoIndex=8|"/>
+    <!-- Enabled: the label names the range and carries no reason. -->
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|menu=zone-new:1:New zone E3;zone-delete:0:"
+                           absent="Hold the keys the new zone should cover"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="menu-trigger" item="New zone"/>
+    <!-- THE LABEL IS THE RESULT (Z2.4): E3, key 52. -->
+    <assert-sampler-program trackPath="0" slotIndex="0" zoneIds="1;3;5" selected="5"
+                            scope="zone" id="5" attr="rootKey" value="52"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|zones=1:36-47/0-127;3:60-71/0-127;5:52-52/1-127|"/>
+    <!-- The menu has closed. ONE undo step. -->
+    <assert-sampler-editor trackPath="0" slotIndex="0" absent="|menu=zone"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|undoIndex=9|"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" capture="clicked"/>
+    <undo/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="two" ignoreNextId="1" selected=""/>
+    <redo/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="clicked" selected="5"/>
+
+    <!-- A RIGHT-CLICK ON A ZONE THAT IS NOT SELECTED SELECTS IT FIRST (Z2.2),
+         on the Map view: zone 1 at (40, 64) while 5 is selected. Its own
+         undo step, then the menu deletes what was pointed at. The Map view
+         passes the clicked key too: E2. -->
+    <sampler-editor trackPath="0" slotIndex="0" action="view" view="map"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|undoIndex=10|"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="menu" view="map" key="40" vel="64"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" selected="1"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|undoIndex=11|"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|menu=zone-new:1:New zone E2;zone-delete:1:Delete zone 1"
+                           absent="Select the zones to delete first"/>
+    <!-- On a zone already selected the selection is kept: no step. -->
+    <sampler-editor trackPath="0" slotIndex="0" action="menu" view="map" key="45" vel="100"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" selected="1"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|undoIndex=11|"/>
+    <!-- On empty grid (key 100) the selection is kept too. -->
+    <sampler-editor trackPath="0" slotIndex="0" action="menu" view="map" key="100" vel="64"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" selected="1"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|undoIndex=11|"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|menu=zone-new:1:New zone E7;zone-delete:1:Delete zone 1"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="menu-trigger" item="Delete"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" zoneIds="3;5" selected=""/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|undoIndex=12|"/>
+    <undo/>
+    <assert-sampler-program trackPath="0" slotIndex="0" zoneIds="1;3;5" selected="1"/>
+    <!-- The Key view selects first too: key 65 is zone 3's; two selected
+         zones read "Delete 2 zones" once a second is pointed at with both
+         kept. -->
+    <sampler-editor trackPath="0" slotIndex="0" action="view" view="key"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="menu" view="key" key="65"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" selected="3"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="zone-delete:1:Delete zone 3"/>
+    <select-zones trackPath="0" slotIndex="0" zones="3;5"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="menu" view="key" key="52"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" selected="3;5"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="zone-delete:1:Delete 2 zones"/>
+    <select-zones trackPath="0" slotIndex="0" zones=""/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="clicked" selected=""/>
+
+    <!-- HELD KEYS BEAT THE CLICK: 50, 57 and 62 played, 62 let go while 50
+         and 57 are held. Held 50..57 (D3..A3); the chord 50..62 (to D4); the
+         click, key 80 (G#5, no zone). -->
+    <sampler-hold-keys trackPath="0" slotIndex="0" keys="50;57;62"/>
+    <sampler-hold-keys trackPath="0" slotIndex="0" release="62"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|held=50;57|"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="menu" view="key" key="80"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|menu=zone-new:1:New zone D3–A3;"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="menu-trigger" item="New zone"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" zoneIds="1;3;5;7" selected="7"
+                            scope="zone" id="7" attr="rootKey" value="50"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains=";7:50-57/1-127|"/>
+
+    <!-- THE LAST CHORD BEATS THE CLICK: the keys let go, the chord 50..62
+         (D3..D4) is what the menu at key 80 offers and makes. The menu is
+         opened while 50 and 57 are still held and the keys are let go with
+         it OPEN: the tap poll re-labels it, so the label is what the item
+         makes at the moment it is chosen. -->
+    <sampler-editor trackPath="0" slotIndex="0" action="menu" view="key" key="80"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|menu=zone-new:1:New zone D3–A3;"/>
+    <sampler-hold-keys trackPath="0" slotIndex="0" release="50;57"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|held=|"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|menu=zone-new:1:New zone D3–D4;"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="menu-trigger" item="New zone"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" zoneIds="1;3;5;7;9" selected="9"
+                            scope="zone" id="9" attr="rootKey" value="50"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains=";9:50-62/1-127|"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="1"/>
+  </assertions>
+
+</SActionScript>

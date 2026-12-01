@@ -24,6 +24,7 @@
 #include <QApplication>
 #include <QButtonGroup>
 #include <QCloseEvent>
+#include <QContextMenuEvent>
 #include <QCoreApplication>
 #include <QDial>
 #include <QDomDocument>
@@ -34,6 +35,7 @@
 #include <QKeyEvent>
 #include <QKeySequence>
 #include <QLabel>
+#include <QMenu>
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QPlainTextEdit>
@@ -228,6 +230,13 @@ SSamplerEditor::SSamplerEditor( STrack *track, SPluginSlot *slot, QWidget *paren
     addAction( deleteKey_ );
     connect( deleteKey_, &QAction::triggered, this, [this]() { runZoneEdit_( false ); } );
 
+    // THE RIGHT-CLICK ZONE MENU (proposal 57 Z2): one menu, filled by
+    // buildZoneMenu() on every right-click and shown with popup(). It closes
+    // when it hides (a real popup) or when an item is chosen.
+    zoneMenu_ = new QMenu( this );
+    zoneMenu_->setObjectName( QStringLiteral( "zoneMenu" ) );
+    connect( zoneMenu_, &QMenu::aboutToHide, this, [this]() { menuOpen_ = false; } );
+
     stack_    = new QStackedWidget( this );
     keyView_  = new SSamplerKeyView( this, stack_ );
     padView_  = new SSamplerPadView( this, stack_ );
@@ -287,6 +296,8 @@ void SSamplerEditor::closeEvent( QCloseEvent *e )
     // tap in refresh() and go on selecting zones from the keys (measured: it
     // did, until this flag).
     closed_ = true;
+    menuOpen_ = false;
+    if( zoneMenu_ ) zoneMenu_->hide();
     if( project_ ) disconnect( project_, nullptr, this, nullptr );
     if( boundProgram_ ) disconnect( boundProgram_, nullptr, this, nullptr );
     disconnect( &SApplication::app(), nullptr, this, nullptr );
@@ -782,6 +793,84 @@ void SSamplerEditor::updateZoneButtons_()
     if( zoneDelete_->isEnabled() != canDelete ) zoneDelete_->setEnabled( canDelete );
     if( zoneDelete_->toolTip() != delTip ) zoneDelete_->setToolTip( delTip );
     if( deleteKey_->isEnabled() != canDelete ) deleteKey_->setEnabled( canDelete );
+    updateZoneMenu_();
+}
+
+// ---------------------------------------------------------------- the zone menu
+
+// THE RIGHT-CLICK (proposal 57 Z2, samplerui CONTRACT invariant 7): what the
+// Key, Map and Zone views run from their contextMenuEvent. A right-click on a
+// zone that is not selected SELECTS IT FIRST, with the select-zones a left
+// click there would submit (its own undo step), so the menu's Delete deletes
+// what the user pointed at (the author, 2026-11-30, plan 57 §7 q2); on zones
+// already selected, or on no zone, the selection is kept.
+void SSamplerEditor::openZoneMenu( View view, int key, int vel,
+                                   const QVector<std::uint32_t> &pointed, const QPoint &globalPos )
+{
+    const QVector<std::uint32_t> sel = selectedZones();
+    bool allSelected = true;
+    for( std::uint32_t id : pointed )
+        if( !sel.contains( id ) ) allSelected = false;
+    if( !pointed.isEmpty() && !allSelected ) {
+        QString why;
+        if( !submitVerbXml( QStringLiteral( "<select-zones zones=\"%1\" mode=\"replace\"/>" )
+                                .arg( idList( pointed ) ),
+                            0, &why ) )
+            setStatus( why );
+    }
+    QMenu *menu = buildZoneMenu( view, key, vel );
+    if( menu && !suppressPopup_ ) menu->popup( globalPos );
+}
+
+// THE ONE BUILDER (proposal 57 §2.4). The clicked key is what the view's hit
+// test found: a key on the Key and Map views, none (-1) on the Zone view, so
+// New zone answers there without a click (rule 3 of invariant 16); both
+// items call the functions the top bar calls, and updateZoneMenu_() labels and
+// greys them from the same functions, so a label cannot name a range its item
+// would not make (invariant 16).
+QMenu *SSamplerEditor::buildZoneMenu( View view, int key, int vel )
+{
+    Q_UNUSED( vel );   // decides only what the click points at (openZoneMenu)
+    if( view == View::Pad ) return nullptr;   // no menu there (the author, §7 q3)
+    zoneMenu_->clear();
+    menuKey_    = key;
+    menuNew_    = zoneMenu_->addAction( tr( "New zone" ) );
+    menuNew_->setObjectName( QStringLiteral( "zone-new" ) );
+    menuDelete_ = zoneMenu_->addAction( tr( "Delete zone" ) );
+    menuDelete_->setObjectName( QStringLiteral( "zone-delete" ) );
+    connect( menuNew_, &QAction::triggered, this, [this]() {
+        QString why;
+        lastZoneEditOk_ = newZone( menuKey_, &why );
+        if( !lastZoneEditOk_ ) setStatus( why );
+    } );
+    connect( menuDelete_, &QAction::triggered, this, [this]() { runZoneEdit_( false ); } );
+    menuOpen_ = true;
+    updateZoneMenu_();
+    return zoneMenu_;
+}
+
+// The items' labels and greying, re-read while the menu is open (every refresh
+// and tap poll), so a key played with the menu open re-labels New zone with
+// the range it would now make. A greyed item carries its reason.
+void SSamplerEditor::updateZoneMenu_()
+{
+    if( !menuOpen_ || !menuNew_ || !menuDelete_ ) return;
+    const ZoneRange r = newZoneRange( menuKey_ );
+    const QString newLabel =
+        !r.ok()          ? tr( "New zone — %1" ).arg( r.why )
+        : r.lo == r.hi   ? tr( "New zone %1" ).arg( ssamplerzones::keyName( r.lo ) )
+                         : tr( "New zone %1–%2" ).arg( ssamplerzones::keyName( r.lo ),
+                                                           ssamplerzones::keyName( r.hi ) );
+    if( menuNew_->isEnabled() != r.ok() ) menuNew_->setEnabled( r.ok() );
+    if( menuNew_->text() != newLabel ) menuNew_->setText( newLabel );
+
+    QString why;
+    const QVector<std::uint32_t> ids = zonesToDelete( &why );
+    const QString delLabel = ids.isEmpty()     ? tr( "Delete zone — %1" ).arg( why )
+                             : ids.size() == 1 ? tr( "Delete zone %1" ).arg( ids.front() )
+                                               : tr( "Delete %1 zones" ).arg( ids.size() );
+    if( menuDelete_->isEnabled() != !ids.isEmpty() ) menuDelete_->setEnabled( !ids.isEmpty() );
+    if( menuDelete_->text() != delLabel ) menuDelete_->setText( delLabel );
 }
 
 // ---------------------------------------------------------------- the tap
@@ -923,6 +1012,15 @@ QString SSamplerEditor::describe() const
     SActionHistory *h = SApplication::app().actionHistory();
     const int undoIndex = ( h && h->undoStack() ) ? h->undoStack()->index() : -1;
 
+    QStringList menuItems;
+    if( menuOpen_ )
+        for( QAction *a : zoneMenu_->actions() )
+            if( !a->isSeparator() )
+                menuItems << QStringLiteral( "%1:%2:%3" )
+                                 .arg( a->objectName() )
+                                 .arg( a->isEnabled() ? 1 : 0 )
+                                 .arg( a->text() );
+
     const ZoneRange newRange = newZoneRange( -1 );
     QString delWhy;
     const QVector<std::uint32_t> delIds = zonesToDelete( &delWhy );
@@ -968,7 +1066,10 @@ QString SSamplerEditor::describe() const
               .arg( zoneNew_->toolTip() )
               .arg( zoneDelete_->isEnabled() ? 1 : 0 )
               .arg( zoneDelete_->toolTip() )
-        + QStringLiteral( "|deleteKey=%1" ).arg( deleteKey_->isEnabled() ? 1 : 0 );
+        + QStringLiteral( "|deleteKey=%1" ).arg( deleteKey_->isEnabled() ? 1 : 0 )
+        // Proposal 57 Z2 (QBX-338), appended: the open zone menu as a user
+        // sees it, item:enabled:label; empty while none is open.
+        + QStringLiteral( "|menu=" ) + menuItems.join( QLatin1Char( ';' ) );
 }
 
 bool SSamplerEditor::clickView( const QString &v )
@@ -1056,6 +1157,55 @@ bool SSamplerEditor::pressKey( const QString &key, const QString &focus )
     QKeyEvent release( QEvent::KeyRelease, qtKey, Qt::NoModifier );
     QApplication::sendEvent( target, &release );
     return true;
+}
+
+bool SSamplerEditor::rightClick( const QString &viewText, int key, int vel, int pad )
+{
+    View v = View::Key;
+    if( !SSamplerProgram::viewFromText( viewText, v ) ) return false;
+    QWidget *w = pageFor_( v );
+    if( stack_->currentWidget() != w ) return false;   // a user clicks what is shown
+    QPoint pos;
+    switch( v ) {
+    case View::Key:
+        if( key < 0 || key > 127 ) return false;
+        pos = SSamplerKeyView::keyCentre( key );
+        break;
+    case View::Map:
+        if( key < 0 || key > 127 || vel < 0 || vel > 127 ) return false;
+        pos = SSamplerMapView::pointFor( key, vel );
+        break;
+    case View::Pad:
+        if( pad < 0 || pad >= SSamplerProgram::kPadsPerBank ) return false;
+        pos = SSamplerPadView::cellRect( pad ).center();
+        break;
+    case View::Zone:
+        pos = QPoint( 10, 10 );
+        break;
+    }
+    // A new right-click replaces the menu that was open. The REAL event to the
+    // view, so its own hit test and handler run; only popup() is skipped.
+    menuOpen_      = false;
+    suppressPopup_ = true;
+    QContextMenuEvent ev( QContextMenuEvent::Mouse, pos, w->mapToGlobal( pos ) );
+    QCoreApplication::sendEvent( w, &ev );
+    suppressPopup_ = false;
+    return menuOpen_;
+}
+
+bool SSamplerEditor::triggerMenuItem( const QString &item )
+{
+    if( !menuOpen_ || item.isEmpty() ) return false;
+    for( QAction *a : zoneMenu_->actions() ) {
+        if( a->isSeparator() || !a->text().startsWith( item ) ) continue;
+        // A GREYED ITEM IS NOT CLICKABLE, but QAction::trigger() emits
+        // whatever its enabled state: refused here, as the menu refuses it.
+        if( !a->isEnabled() ) return false;
+        menuOpen_ = false;   // the menu closes as the item is chosen
+        a->trigger();
+        return true;
+    }
+    return false;   // the menu does not offer it
 }
 
 namespace {
