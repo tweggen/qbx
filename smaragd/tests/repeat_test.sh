@@ -29,6 +29,11 @@ fi
 OUTDIR="$(mktemp -d)"
 trap 'rm -rf "$OUTDIR"' EXIT
 
+# Never the developer's real settings (QBX-194): the runs get a private config
+# dir inside OUTDIR, shared by the N iterations as CTest shares one per case.
+# An explicit SMARAGD_CONFIG_DIR wins.
+export SMARAGD_CONFIG_DIR="${SMARAGD_CONFIG_DIR:-$OUTDIR/config}"
+
 [ -n "$WORKERS" ] && export SMARAGD_REVAL_WORKERS="$WORKERS"
 
 pass=0; fail=0

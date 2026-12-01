@@ -84,6 +84,8 @@ public:
     // is visible or not -- so the plugin is genuinely attached. Same precedent,
     // and the same spelling, as
     // SPluginEffectStrip::ensureParamEditor( slotIndex, showWindow ).
+    // It holds for a RE-open as well: an editor already open for the slot is
+    // shown and raised only when showWindow is true (QBX-194).
     static SPluginNativeEditor *openFor( STrack *track,
                                          SPluginSlot *slot,
                                          QWidget *parentForPosition,

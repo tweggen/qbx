@@ -4,6 +4,7 @@
 #include <QFont>
 #include <QCommandLineParser>
 #include <QEvent>
+#include <QSettings>
 #include <QTimer>
 #include "smaragd_version.h"
 #include "app/shell/sapplication.h"
@@ -144,6 +145,23 @@ int main( int argc, char *argv[] )
     qInstallMessageHandler( smaragdMessageHandler );
     tw::TwLog::nameThread( "gui" );
     tw::TwLog::instance().setConsole( SMARAGD_LOG_CONSOLE_DEFAULT ? true : false );
+
+    // SMARAGD_CONFIG_DIR=<dir> MOVES THE PER-USER CONFIG (QBX-194): smaragd.ini
+    // and everything SSettings::configDir() roots -- the plugin scan cache, the
+    // media cache -- live under <dir>/<organisation>/ instead of the platform's
+    // user config location. It is how the suite keeps a test from ever reading
+    // or writing the developer's real settings: smaragd/CMakeLists.txt gives
+    // EVERY qxa case its own directory, so no case can see what another wrote.
+    // XDG_CONFIG_HOME does the same on Linux and macOS but not on Windows, where
+    // QSettings asks the shell for AppData and no environment variable reaches
+    // it; QSettings::setPath() is the one lever every platform honours.
+    //
+    // FIRST, before anything can construct SSettings: setPath() only reaches
+    // QSettings objects created after it, and SSettings is a lazy singleton
+    // whose first caller is further down this function.
+    if( const QByteArray dir = qgetenv( "SMARAGD_CONFIG_DIR" ); !dir.isEmpty() )
+        QSettings::setPath( QSettings::IniFormat, QSettings::UserScope,
+                            QString::fromLocal8Bit( dir ) );
 
     // Detect headless test mode BEFORE QApplication is constructed. This has to
     // happen here and not one line later: the platform integration is built by

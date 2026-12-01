@@ -472,7 +472,16 @@ SPluginNativeEditor *SPluginNativeEditor::openFor( STrack *track, SPluginSlot *s
     if( SPluginNativeEditor *existing = registry().value( slot ).data() ) {
         // A floating editor's window is the PLUGIN's, so there is nothing here
         // to raise; showing this one would put an empty rectangle beside it.
-        if( !existing->isFloating() ) {
+        //
+        // ...and a HEADLESS re-open (showWindow = false) shows nothing either,
+        // exactly as the first open did not (QBX-194). This branch used to
+        // show() regardless, so a second headless open mapped the window: that
+        // set shown_, and the close then stored a geometry no user chose into
+        // the per-user INI -- qxa.plugin_native_editor_survives_strip wrote
+        // `pluginui/editorGeometry/clap:tw.test.clap.gui` on every run, into
+        // the developer's real smaragd.ini, and on a non-offscreen platform it
+        // put the window on their desktop mid-suite.
+        if( showWindow && !existing->isFloating() ) {
             existing->show();
             existing->raise();
             existing->activateWindow();

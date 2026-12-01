@@ -47,11 +47,31 @@
        abruptly destroyed any more, so there is nothing left to fail to
        recreate) but which had no isolated repro to gate on its own; and
        whether a REAL plugin's window is still visually anchored above the main
-       window after the reparent (hand-verify only, no display in this run). -->
+       window after the reparent (hand-verify only, no display in this run).
+
+       THE SECOND OPEN IS A RE-OPEN, AND A HEADLESS ONE SHOWS NOTHING (QBX-194).
+       It reaches SPluginNativeEditor::openFor's already-open branch, which
+       used to show(), raise() and activate the window whatever showWindow
+       said. The window was then "shown", so the close stored its geometry:
+       this case wrote `pluginui/editorGeometry/clap:tw.test.clap.gui` into
+       the per-user INI on every run, which is the key
+       plugin_editor_persistence asserts ABSENT, and under `ctest -j4` that
+       made the other case fail (75 in 200 when run beside a loop of this
+       one). The last assertion below pins it. It reads THIS CASE'S OWN
+       smaragd.ini (build/test-config/plugin_native_editor_survives_strip/,
+       SMARAGD_CONFIG_DIR from smaragd/CMakeLists.txt), never the developer's,
+       which is also what lets it speak about the key at all; the
+       settings-remove first establishes the precondition, because that file
+       persists between runs. -->
 
   <setup project="new"/>
 
   <actions>
+    <!-- Established, not inherited: this case's private INI outlives a run, so
+         a key an earlier broken build left behind would otherwise fail this
+         one. The key is the CLAP fixture's, which this case may remove. -->
+    <settings-remove key="pluginui/editorGeometry/clap:tw.test.clap.gui"/>
+
     <add-track index="-1"/>
     <add-sample trackIndex="0" filePath="../test_sawtooth.wav" timePos="0"/>
 
@@ -74,6 +94,11 @@
     <!-- Take the window down. An editor alive when its plugin is destroyed is
          a contract violation the CLAP backend logs as an error. -->
     <plugin-native-editor trackIndex="0" slotIndex="0" action="close" expectOpen="0"/>
+
+    <!-- Neither headless open put the window on screen, so the close stored no
+         geometry (QBX-194, see the header). The ON-DISK spelling, with
+         QSettings' percent-escape for the colon. -->
+    <assert-settings-file absent="editorGeometry\clap%3Atw.test.clap.gui"/>
   </actions>
 
   <assertions>
