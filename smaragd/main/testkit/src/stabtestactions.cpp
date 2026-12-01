@@ -4,6 +4,7 @@
 #include "app/shell/sapplication.h"
 #include "app/model/sobjectpath.h"
 #include "app/shell/sviewtabs.h"
+#include "app/model/splayheadmap.h"
 #include <QApplication>
 #include <QDebug>
 #include <QDomElement>
@@ -220,6 +221,70 @@ bool SAssertViewPlayheadAction::readXml( const QDomElement &elem, int )
     return true;
 }
 
+// --- assert-arrangement-visits (proposal 58 R0) ---------------------------
+
+SApplyResult SAssertArrangementVisitsAction::apply( SProject *project )
+{
+    if( !project ) return { false, nullptr };
+    // Checked HERE rather than in readXml: the roundtrip gate reads back a
+    // default-constructed verb, which has neither.
+    if( root_.isEmpty() || to_ <= from_ ) {
+        qWarning() << "assert-arrangement-visits FAILED: needs root and from < to";
+        return { false, nullptr };
+    }
+    if( !project->arrangements().contains( root_ ) ) {
+        qWarning() << "assert-arrangement-visits FAILED: no arrangement" << root_;
+        return { false, nullptr };
+    }
+    const QList<splayhead::Visit> vs =
+        splayhead::visits( project, root_, (offset_t) from_, (offset_t) to_ );
+    QStringList parts;
+    for( const splayhead::Visit &v : vs )
+        parts << QStringLiteral( "[%1,%2)@%3 u=%4 l=%5 r=%6..%7" )
+                     .arg( (qlonglong) v.a ).arg( (qlonglong) v.b )
+                     .arg( (qlonglong) v.pos )
+                     .arg( v.unitRate ? 1 : 0 ).arg( v.loops ? 1 : 0 )
+                     .arg( (qlonglong) v.regionA ).arg( (qlonglong) v.regionB );
+    const QString text = QStringLiteral( "n=%1 " ).arg( vs.size() )
+                         + parts.join( QStringLiteral( "; " ) );
+    qWarning().noquote() << "assert-arrangement-visits:" << root_ << text;
+    if( count_ >= 0 && vs.size() != count_ ) {
+        qWarning() << "assert-arrangement-visits FAILED: count" << vs.size()
+                   << "expected" << count_;
+        return { false, nullptr };
+    }
+    if( !contains_.isEmpty() && !text.contains( contains_ ) ) {
+        qWarning() << "assert-arrangement-visits FAILED: missing" << contains_;
+        return { false, nullptr };
+    }
+    if( !absent_.isEmpty() && text.contains( absent_ ) ) {
+        qWarning() << "assert-arrangement-visits FAILED: present" << absent_;
+        return { false, nullptr };
+    }
+    return { true, nullptr };
+}
+
+void SAssertArrangementVisitsAction::writeXml( QDomElement &elem ) const
+{
+    elem.setAttribute( "root", root_ );
+    elem.setAttribute( "from", QString::number( from_ ) );
+    elem.setAttribute( "to", QString::number( to_ ) );
+    if( !contains_.isEmpty() ) elem.setAttribute( "contains", contains_ );
+    if( !absent_.isEmpty() ) elem.setAttribute( "absent", absent_ );
+    if( count_ >= 0 ) elem.setAttribute( "count", QString::number( count_ ) );
+}
+
+bool SAssertArrangementVisitsAction::readXml( const QDomElement &elem, int )
+{
+    root_     = elem.attribute( "root" );
+    from_     = elem.attribute( "from", "0" ).toLongLong();
+    to_       = elem.attribute( "to", "0" ).toLongLong();
+    contains_ = elem.attribute( "contains" );
+    absent_   = elem.attribute( "absent" );
+    count_    = elem.attribute( "count", "-1" ).toInt();
+    return true;
+}
+
 static const bool s_reg_tabtest = (
     SActionRegistry::instance().registerType(
         QStringLiteral("assert-tab-set"),
@@ -230,5 +295,8 @@ static const bool s_reg_tabtest = (
     SActionRegistry::instance().registerType(
         QStringLiteral("assert-view-playhead"),
         []{ return new SAssertViewPlayheadAction; } ),
+    SActionRegistry::instance().registerType(
+        QStringLiteral("assert-arrangement-visits"),
+        []{ return new SAssertArrangementVisitsAction; } ),
     true
 );

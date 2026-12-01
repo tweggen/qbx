@@ -1304,6 +1304,27 @@ bool SCut::windowStep( offset_t clipRel, SWindowStep &out ) const
     out.content = &content_->getSObject();
     out.pos = (offset_t) wm.warpedToSrc( w ).floorToInt();
     if( out.pos < 0 ) out.pos = 0;
+
+    // WHAT THIS TRAVERSAL COVERS (proposal 58 R0): the loop span when the
+    // window loops (a pass that lands there spans the loop, as a cycle pass
+    // spans the cycle), else the window's span; and whether a frame of the
+    // caller is a frame of the content at all.
+    const bool unit = !snap.grainParams.warpAnchors.size()
+                   && ( snap.grainParams.stretch <= Fraction(0)
+                        || snap.grainParams.stretch == Fraction(1) );
+    out.unitRate = unit;
+    const int64_t so = (int64_t) snap.startOffset.frames();
+    if( looping ) {
+        const int64_t len = (int64_t) snap.loopLength.frames();
+        out.loops = true;
+        out.regionA = (offset_t) wm.warpedToSrc( Fraction( so ) ).floorToInt();
+        out.regionB = (offset_t) wm.warpedToSrc( Fraction( so + len ) ).floorToInt();
+    } else {
+        out.loops = false;
+        out.regionA = (offset_t) wm.warpedToSrc( Fraction( so ) ).floorToInt();
+        out.regionB = (offset_t) wm.warpedToSrc(
+            Fraction( so + (int64_t) snap.cutDuration.frames() ) ).floorToInt();
+    }
     return true;
 }
 

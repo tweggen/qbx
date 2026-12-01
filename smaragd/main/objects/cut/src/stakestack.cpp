@@ -722,14 +722,21 @@ QList<SObject::SDirtyRange> STakeStack::mapChildRangesToSelf(
 
 bool STakeStack::windowStep( offset_t clipRel, SWindowStep &out ) const
 {
-    SObject *take = activeTakeObject();
-    if( !take ) return false;               // no active take: nothing audible
+    // THE TAKE THAT SOUNDS HERE (proposal 58 R0). A column that resolves
+    // through the comp map is HEARD through it -- for audio since plan 53, for
+    // events since QBX-189 -- so the walk steps where the ear goes:
+    // `takeIndexAt`, the one place the degenerate case is spelled. Without a
+    // map and with every take full that is the active take, which is what
+    // this always stepped into, byte for byte.
+    const bool comp = resolvesThroughComp();
+    const int index = comp ? takeIndexAt( (int64_t) clipRel ) : activeTake_;
+    SObject *take = takeObjectAt( index );
+    if( !take ) return false;               // no take sounds here: nothing audible
     // SUBTRACT tStart AND REFUSE OUTSIDE THE EXTENT (invariant 1′). The
     // identity this used to be is the full-extent case of exactly this, and a
     // position the active take has no material for is not a position IN it —
     // reporting it would make a position walk claim an arrangement that is
     // silent there.
-    const int index = activeTake_;
     const offset_t s = takeExtentStart( index );
     const offset_t e = takeExtentEnd( index );
     if( clipRel < s || clipRel >= e ) return false;

@@ -623,6 +623,37 @@ Three properties, each a decision (proposal 09 D23):
 
 Main thread only, and NON-BLOCKING: a repaint calls it.
 
+#### `derivedRun`, `visits`, `reachable` — the same walk, for a recorder (proposal 58 R0, QBX-330)
+
+Recording into an arrangement (QBX-247, the author's decision of 2026-11-30)
+maps the master's time into the arrangement's through the placement, with
+THIS walk. So `derivedPos` is now a projection of `derivedRun`, which returns
+the same `{sounding, pos}` plus what a recorder needs to land a pass:
+`unitRate` (every step 1:1) and, from the window that holds the root
+directly, `loops` and the root span `[regionA, regionB)` that traversal
+covers. The window fills those in `SObject::SWindowStep`; their defaults mean
+an identity step, so an object that does not override `windowStep()` answers
+honestly. One walk with two read-outs means the tab's cursor and a take
+cannot disagree about where the arrangement is heard.
+
+`visits( project, root, m0, m1 )` cuts master `[m0, m1)` into PASSES: maximal
+intervals over which the root is heard and the mapping continues. It finds
+them by WALKING (`derivedRun` every `kVisitStep` = 2048 frames, then bisection
+to the exact frame), never by asking a window where it breaks, so every cause
+of a break is exact without a second copy of any window's rule: a loop wrap,
+a placement's end, a comp edge, an earlier-ordered placement that starts to
+win (decision 1). The one shape it can miss is an excursion shorter than one
+step that returns to the exact continuation before the step ends. Under a
+stretch (`unitRate` false) only the DIRECTION of the mapping is checked, so
+a wrap or a jump back still ends a pass.
+
+`reachable( project, root )` is the static question: does any placement reach
+the root from the master, through child and content links only (never a
+sampler's asset link, which plays an asset without placing it).
+
+Gated by `arr_visits_seam` and `arr_cursor_comp` through
+`assert-arrangement-visits`, which prints `visits()` itself.
+
 ## The TAKE terminals on `SObjectRenderer` (take lanes)
 
 ```cpp

@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Proposal 58 R0, answer 5 (QBX-330, QBX-247): AN ARRANGEMENT ON A MASTER
+  TAKE COLUMN IS HEARD THROUGH THE COMP MAP, so the walk steps where the ear
+  goes - and a comp edge that cuts the mapping is a PASS boundary.
+
+  Master lane 0 holds a column of two takes, both windows of Arr:
+    take 0 = ArrA, Arr 0..192000
+    take 1 = ArrB, Arr 192000..384000
+  Take 0 is active; the comp map gives take 1 everything from 96000 on.
+
+  At master 120000 the column SOUNDS take 1 (QBX-189 for events, plan 53 for
+  audio), so Arr is heard at 192000 + 120000 = 312000. Main stepped into the
+  ACTIVE take and put the cursor at 120000.
+
+  The visits over [0, 192000) are two: take 0's stretch from Arr 0, and take
+  1's from Arr 288000 (= 192000 + 96000).
+-->
+<SActionScript version="1" name="arr_cursor_comp">
+
+  <setup project="new"/>
+
+  <actions>
+    <snap-to-grid-disable/>
+    <add-track index="-1"/>
+    <create-arrangement name="Arr"/>
+    <add-track arrangement="Arr" index="-1"/>
+
+    <create-asset container="Arr:" startOffset="0" duration="192000" assetName="ArrA"/>
+    <create-asset container="Arr:" startOffset="192000" duration="192000" assetName="ArrB"/>
+    <place-asset assetName="ArrA" trackPath="0" timePos="0"/>
+    <place-asset assetName="ArrB" trackPath="0" timePos="0"/>
+    <merge-columns clips="0,0;0,1"/>
+    <assert-take-column clip="0,0" takes="2"/>
+    <select-take clip="0,0" take="0"/>
+    <set-comp-segment clip="0,0" at="0" take="0"/>
+    <set-comp-segment clip="0,0" at="96000" take="1"/>
+
+    <open-arrangement-tab name="Arr"/>
+    <set-locator position="40000"/>
+    <assert-view-playhead root="Arr" sounding="true" frame="40000"/>
+    <set-locator position="120000"/>
+    <assert-view-playhead root="Arr" sounding="true" frame="312000"/>
+
+    <assert-arrangement-visits root="Arr" from="0" to="192000" count="2"
+        contains="n=2 [0,96000)@0 u=1 l=0 r=0..192000; [96000,192000)@288000 u=1 l=0 r=192000..384000"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="1"/>
+  </assertions>
+
+</SActionScript>

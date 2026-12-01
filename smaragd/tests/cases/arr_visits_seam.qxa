@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Proposal 58 R0 (QBX-330, QBX-247): THE PASSES A RECORDING INTO AN
+  ARRANGEMENT WOULD CUT, read through `splayhead::visits` - the one walk the
+  arrangement tab's cursor (`derivedPos`) and both recorders read.
+
+  Arr is placed three ways on three master lanes:
+
+    lane 0  ArrLoop  Arr 0..96000 at 96000, loop-extended to 384000: three
+                     cycles, so THREE visits, each from Arr 0, each bounded by
+                     the loop (l=1) whose span is Arr 0..96000;
+    lane 1  ArrOnce  Arr 0..48000 at 480000, no loop: one visit, l=0;
+    lane 2  ArrSlow  Arr 0..48000 at 700000, stretched x2 (96000 long): one
+                     visit, NOT unit-rate (u=0) - a master frame is not an
+                     arrangement frame there.
+
+  Between them the arrangement is not heard at all, and no visit covers it.
+  Every boundary is exact to the frame.
+
+  FIRST HIT WINS (model CONTRACT, splayheadmap decision 1), and a pass ends
+  where it starts to win: Brr is placed on master lane 4 at 100000 (Brr
+  0..192000) and, for 10000 frames, ALSO on lane 3 at 200000 (Brr
+  96000..106000). Lane 3 comes first in child order, so from 200000 to 210000
+  Brr is heard at 96000.. and then lane 4 takes over again at 110000: THREE
+  visits. No window on lane 4's path knows lane 3 exists, so only the step cap
+  (`kVisitStep`) finds the short excursion; with no cap the bisection lands on
+  either side of it and the middle visit disappears.
+
+  A range that ends just past a wrap - inside the walk's last, partial step -
+  still finds the wrap: [191000, 192500), shorter than one step, is two
+  visits, not one.
+
+  A second window [100000, 150000) asks about a range that starts INSIDE a
+  cycle: its one visit starts at Arr 4000, not at the loop start (where a take
+  LANDS is the recorder's business; this is where the material was heard).
+-->
+<SActionScript version="1" name="arr_visits_seam">
+
+  <setup project="new"/>
+
+  <actions>
+    <snap-to-grid-disable/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <create-arrangement name="Arr"/>
+    <add-track arrangement="Arr" index="-1"/>
+    <!-- Material, so the arrangement is 8 s long and the loop drag keeps the
+         window it showed (an empty root would show a 1024-frame stub). -->
+    <insert-midi-clip trackPath="Arr:0" timePos="0" duration="15360" name="Held"/>
+
+    <create-asset container="Arr:" startOffset="0" duration="96000" assetName="ArrLoop"/>
+    <place-asset assetName="ArrLoop" trackPath="0" timePos="96000"/>
+    <drag-clip-edge track="0" clip="0" edge="end" toTime="384000" half="upper"/>
+    <assert-clip-window clip="0,0" startTime="96000" duration="288000"/>
+
+    <create-asset container="Arr:" startOffset="0" duration="48000" assetName="ArrOnce"/>
+    <place-asset assetName="ArrOnce" trackPath="1" timePos="480000"/>
+
+    <create-asset container="Arr:" startOffset="0" duration="48000" assetName="ArrSlow"/>
+    <place-asset assetName="ArrSlow" trackPath="2" timePos="700000"/>
+    <resize-clip clip="2,0" startTime="700000" startOffset="0"
+                 duration="96000" loopLength="0" stretch="2.0"/>
+
+    <assert-arrangement-visits root="Arr" from="0" to="900000" count="5"
+        contains="n=5 [96000,192000)@0 u=1 l=1 r=0..96000; [192000,288000)@0 u=1 l=1 r=0..96000; [288000,384000)@0 u=1 l=1 r=0..96000; [480000,528000)@0 u=1 l=0 r=0..48000; [700000,796000)@0 u=0 l=0"/>
+
+    <create-arrangement name="Brr"/>
+    <add-track arrangement="Brr" index="-1"/>
+    <insert-midi-clip trackPath="Brr:0" timePos="0" duration="15360" name="Held"/>
+    <create-asset container="Brr:" startOffset="0" duration="192000" assetName="BrrLong"/>
+    <place-asset assetName="BrrLong" trackPath="4" timePos="100000"/>
+    <create-asset container="Brr:" startOffset="96000" duration="10000" assetName="BrrLate"/>
+    <place-asset assetName="BrrLate" trackPath="3" timePos="200000"/>
+    <assert-arrangement-visits root="Brr" from="0" to="400000" count="3"
+        contains="n=3 [100000,200000)@0 u=1 l=0 r=0..192000; [200000,210000)@96000 u=1 l=0 r=96000..106000; [210000,292000)@110000 u=1 l=0 r=0..192000"/>
+
+    <!-- A range that ends JUST PAST a wrap, inside one step: the break in
+         the last, partial step is found too. -->
+    <assert-arrangement-visits root="Arr" from="191000" to="192500" count="2"
+        contains="n=2 [191000,192000)@95000 u=1 l=1 r=0..96000; [192000,192500)@0 u=1 l=1 r=0..96000"/>
+
+    <assert-arrangement-visits root="Arr" from="100000" to="150000" count="1"
+        contains="n=1 [100000,150000)@4000 u=1 l=1"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="5"/>
+  </assertions>
+
+</SActionScript>

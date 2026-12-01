@@ -305,10 +305,25 @@ public:
      * never build a capture, acquire a reader or block on the object mutex
      * (main/timeline/CONTRACT.md inv. 1). SCut's override therefore takes the
      * try-lock snapshot, never getSnapshotBlocking().
+     *
+     * THE TRAVERSAL FIELDS (proposal 58 R0) are what a recorder needs to
+     * land a pass and a cursor never needed. Their defaults describe an
+     * identity step, so a window that does not fill them answers honestly:
+     *
+     * - `unitRate`: `pos` advances exactly 1:1 with `clipRel` (no stretch, no
+     *   warp). False means the step maps through a time map, and a frame of
+     *   the caller is not a frame of the content.
+     * - `loops`/`regionA`/`regionB`: the span of `content` THIS traversal
+     *   covers — the loop span when `loops`, else the window's span.
+     *   `regionB < regionA` = unknown.
      */
     struct SWindowStep {
         SObject *content = nullptr;
         offset_t pos     = 0;
+        bool     unitRate = true;
+        bool     loops    = false;
+        offset_t regionA  = 0;
+        offset_t regionB  = -1;
     };
     virtual bool windowStep( offset_t clipRel, SWindowStep &out ) const
     { (void) clipRel; (void) out; return false; }
