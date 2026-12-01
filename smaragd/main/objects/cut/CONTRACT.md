@@ -1196,10 +1196,49 @@ from every take, in COLUMN frames, with an identity map — the event twin of
 - **A note held where its take stops answering** (a map boundary or its
   extent end) gets a SYNTHESISED note-off AT THAT BOUNDARY: the run's clip edge.
   Not at the column's end and not at its own end.
-- **A note that began before its run** (its take's note held across a boundary
-  INTO the run) is not attacked there — a clip passing its own left edge does
-  not attack either — and, the take's table storing notes WITH their length, no
-  release of it is generated. The collect's chase at 0 is dropped likewise.
+- **A note held across a comp boundary is SPLIT there (QBX-340).** A note of
+  the run's take that began before the run and is still held at its start is
+  ATTACKED at the run's start — its own key and velocity as the take's
+  `resolveEventClip` gives them, i.e. with the take's transpose and velocity
+  scaling applied — and released at its own end, or at the run's end if that
+  comes first. Together with the bullet above, a held note is cut where the
+  take changes: the outgoing take's released, the incoming take's attacked.
+  The attack is the run's own chase: each run is collected in a one-clip set
+  of its own from the run's start, and the chase set that collect reports is
+  turned into note-ons there, so its release is the one that collect already
+  derives (own end, run edge, loop wrap, or the content's own note-off).
+- **Only a boundary strictly INSIDE the take's extent splits.** A run that
+  starts at its take's extent start — the take's own left edge, which includes
+  the column's left edge — does not attack a note held there, because a plain
+  clip passing its own left edge does not either (events/CONTRACT inv. 8: a
+  note-on before the window is never re-issued). Such a note is one the take's
+  WINDOW starts in the middle of (a slip), not one that was sounding before
+  the boundary; that run is collected from 0 exactly as before. Adjacent runs
+  of the SAME take are one run (above), so a boundary that does not change the
+  take never attacks anything.
+- **One attack, never two, at a transport start.** The attack is a note-on in
+  the synthesised sequence at the run's start, and the note is NOT also in it
+  from its real start — the run before it never collected it. So `stateAt(P)`
+  for a start P inside the run reports it once (the transport chase), with no
+  event for it in the window; and at P exactly on the run's start, `stateAt`
+  counts only events BEFORE P, so the attack is the window's own event and not
+  also a chased note. `midi_comp_split.qxa` section F pins all three starts
+  through `assert-midi-events kind="chase"`, and `midi_comp_split_render.qxa`
+  hears one voice after a locate.
+- **Correction, 2026-12-01 (QBX-340): the rule above is REVERSED.** QBX-189
+  shipped "a note that began before its run is not attacked there — a clip
+  passing its own left edge does not attack either — and no release of it is
+  generated", so an incoming take's held note was SILENT for the rest of its
+  length: a held chord fell out at the comp boundary although the take the
+  user chose plays it there. The author decided (2026-12-01) that notes held
+  across a comp boundary are split: what the user comped in is what sounds,
+  from the boundary. The left-edge analogy still holds, and only there.
+  **Not chased**: the incoming take's CONTROLLER state (CC, bend, pressure,
+  program, sustain) at the boundary — only its notes are attacked. **Still a
+  difference from a plain clip**: a transport start inside a run that begins
+  at its take's own left edge does not chase a note the take's window starts
+  in the middle of (the synthesised sequence holds no record of it), where a
+  plain clip's chase would; pre-existing since QBX-189, not changed here.
 - **`xfade` has no event meaning**: a comp crossfade on an event column is a
   HARD SWITCH at the boundary. Overlapping the two takes over the fade would
   attack both performances, which is a doubling, not a fade.

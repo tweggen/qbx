@@ -1,0 +1,107 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-340, HEARD. `midi_comp_split` gates the event FEED; this case gates what
+  the instrument RENDERS through the test sine, so the claim is the audio: the
+  incoming take's note held across a comp boundary SOUNDS from the boundary,
+  at its own pitch and its own velocity, and stops at its own end.
+
+  THE FIXTURE, at PPQ 960, 4/4, 120 BPM, 48 kHz (one tick = 25 frames, one bar
+  = 3840 ticks = 96000 frames). A 4-bar part and a pass over bar 1, folded by
+  mode A into one union column: map 0:0; 96000:1; 192000:0, active take 1.
+
+    take 0  67 (392.0 Hz)  [144000, 240000)  velocity 64. Its first half lies
+                                             in the pass, so it is NOT heard
+                                             there; take 0 answers again at
+                                             192000 and it is ATTACKED there
+    take 1  72 (523.3 Hz)  [ 96000, 144000)  heard
+
+  tw.test.clap.sine is envelope-less with amp = velocity / 127, so a held note
+  measures velocity / 127 / sqrt(2): 100 -> 0.556769, 64 -> 0.356337; +/-3 %
+  for the 16-bit round trip, the band instrument_sine_render uses. A level of
+  0.356 rather than 0.557 is what says the attack carried the note's OWN
+  velocity.
+
+  On main [192000, 240000) rendered SILENCE: the note's note-on lay in take 1's
+  span, so nothing attacked it.
+
+  THE LOCATE (section B) starts the TRANSPORT inside the attacked span, at
+  216000, through the playback-capture path - a render would not exercise the
+  readahead's start at all. The note must be there (the reposition protocol's
+  pre-roll reaches back to its attack at 192000) and it must be there ONCE: a
+  second voice of the same note would raise the level out of the band. Both
+  windows start one device block in, for the reason instrument_locate_continuity
+  gives (captured frame 0 is the DEVICE start, and the first callback may beat
+  the page it needs by one block of silence).
+-->
+<SActionScript version="1" name="midi_comp_split_render">
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+
+    <insert-midi-clip trackPath="0" timePos="0" duration="15360" name="Part"/>
+    <add-note clip="0,0" tick="5760" dur="3840" key="67" velocity="64" channel="0"/>
+
+    <place-midi-recording trackPath="0" timePos="96000" durationTicks="3840"
+                          mode="takes" name="R">
+      <n tick="0" dur="1920" key="72" velocity="100" channel="0"/>
+    </place-midi-recording>
+    <assert-take-column clip="0,0" shape="direct" takes="2" activeTake="1"
+                        extents="0-384000;96000-192000"
+                        comp="0:0;96000:1;192000:0" duration="384000"/>
+
+    <insert-plugin trackPath="0" slotIndex="0"
+                   format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="0" nOut="2"
+                   isInstrument="true"/>
+    <assert-instrument-slot trackPath="0" present="1" mode="DirectGen"
+                            state="Active" hasFeed="1"/>
+
+    <!-- ===== A. THE RENDER ============================================== -->
+    <render filename="mcs_split.wav" format="wav" quality="10" durationSec="6.0"/>
+
+    <!-- take 1 in the pass, ONE voice at 523 Hz -->
+    <assert-audio-frequency filename="mcs_split.wav" startFrame="96000" frameCount="48000"
+                            channel="0" minHz="522.251" maxHz="524.251"/>
+    <assert-audio-energy filename="mcs_split.wav" startFrame="96000" frameCount="48000"
+                         channel="0" minRms="0.54007" maxRms="0.57347"/>
+    <!-- the first half of 67 lies in take 1's span: not heard -->
+    <assert-audio-energy filename="mcs_split.wav" startFrame="144000" frameCount="48000"
+                         channel="0" minRms="0.0" maxRms="0.0001"/>
+    <!-- THE SPLIT: 67 sounds from the boundary, at its own pitch and its own
+         velocity... -->
+    <assert-audio-frequency filename="mcs_split.wav" startFrame="192000" frameCount="48000"
+                            channel="0" minHz="390.995" maxHz="392.995"/>
+    <assert-audio-energy filename="mcs_split.wav" startFrame="192000" frameCount="48000"
+                         channel="0" minRms="0.345647" maxRms="0.367027"/>
+    <!-- ...and stops at its own end. -->
+    <assert-audio-energy filename="mcs_split.wav" startFrame="240000" frameCount="48000"
+                         channel="0" minRms="0.0" maxRms="0.0001"/>
+
+    <!-- ===== B. A TRANSPORT START INSIDE THE SPLIT NOTE ================== -->
+    <set-locator position="216000"/>
+    <toggle-playback play="1"/>
+    <wait-playhead position="238000" minAdvance="4096" timeoutMs="30000"/>
+    <toggle-playback play="0"/>
+    <dump-playback-capture filename="mcs_locate.wav" minFrames="8192"/>
+
+    <!-- The sound starts at the device start, within one device block. -->
+    <assert-audio-onset filename="mcs_locate.wav" channel="0"
+                        minFrame="0" maxFrame="1024"/>
+    <!-- One voice, at the note's own pitch and level: the same band as the
+         render's. -->
+    <assert-audio-frequency filename="mcs_locate.wav" startFrame="1024" frameCount="4096"
+                            channel="0" minHz="388.995" maxHz="394.995"/>
+    <assert-audio-energy filename="mcs_locate.wav" startFrame="1024" frameCount="4096"
+                         channel="0" minRms="0.345647" maxRms="0.367027"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="1"/>
+  </assertions>
+
+  <verify-undo/>
+
+</SActionScript>

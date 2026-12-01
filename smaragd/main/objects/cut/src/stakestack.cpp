@@ -852,22 +852,61 @@ std::shared_ptr<const twEventSeq> STakeStack::buildEventComp_()
         pos = next;
     }
 
-    // 2. ONE CLIP PER RUN in a private set, each resolved through its take's
-    //    OWN resolveEventClip -- which already applies the take's window,
-    //    slip, loop, transpose and velocity -- shifted from the run's frames
-    //    into the take's (zero at its extent start). The clip edges are what
-    //    give a note still held where its take stops answering its
-    //    synthesised note-off AT THAT BOUNDARY, rather than at the column's
-    //    end or its own (the ticket's first point).
-    twEventClipSet set;
+    // 2. ONE CLIP PER RUN, each in a one-clip set of its OWN and resolved
+    //    through its take's OWN resolveEventClip -- which already applies the
+    //    take's window, slip, loop, transpose and velocity -- shifted from the
+    //    run's frames into the take's (zero at its extent start). The clip
+    //    edges are what give a note still held where its take stops answering
+    //    its synthesised note-off AT THAT BOUNDARY, rather than at the
+    //    column's end or its own (QBX-189's first point).
+    //
+    // 3. COLLECT EACH RUN once, so every event lands in COLUMN frames, and
+    //    keep it as a flat note-on / note-off stream: `twEventSeq::stateAt`
+    //    pairs an open note-on with its note-off FIFO, and keeping the offs
+    //    keeps their `twEventSynthesisedOff` flag, so the feed still says
+    //    which releases the column invented.
+    //
+    //    A NOTE HELD ACROSS A COMP BOUNDARY IS SPLIT THERE (QBX-340, author
+    //    decision 2026-12-01, reversing QBX-189's "not attacked"): a run that
+    //    starts strictly INSIDE its take's extent is collected FROM ITS START,
+    //    and the chase set that collect reports -- the take's notes held
+    //    there, as the take resolves them -- becomes note-ons AT the run's
+    //    start. Their releases are the ones the same collect already derives
+    //    for a chased note (its own end, the run's edge, a loop wrap or the
+    //    content's own note-off), so nothing here has to invent one. That is
+    //    why the runs are collected one SET each: a window starting at the
+    //    run's start in a shared set would also re-issue the previous run's
+    //    clip-end note-offs (events/CONTRACT inv. 9) and pick up the next
+    //    run's events at its far edge.
+    //
+    //    A run starting at its take's OWN left edge (its extent start, which
+    //    includes the column's left edge) attacks nothing: a note held there
+    //    is one the take's window starts in the middle of, and a plain clip
+    //    passing its own left edge does not attack such a note either
+    //    (events/CONTRACT inv. 8). It is collected from 0, as every run was
+    //    before QBX-340, so its clip's left edge is passed rather than
+    //    chased.
+    //
+    //    The note is in the sequence ONCE, from the run's start: the run
+    //    before it never collected it. So a transport start inside the run
+    //    chases it once (`stateAt`), and a start exactly on the run's start
+    //    sees only the attack event (`stateAt` counts events BEFORE P).
+    //
+    //    Equal to QBX-189's single shared collect wherever nothing is split:
+    //    each one-clip collect sorts its clip's events stably, and the merge
+    //    below sorts stably again, which is the one stable sort the shared
+    //    collect made over the same events in the same clip order.
+    twEventBlock all;
     for( size_t i = 0; i < runs.size(); ++i ) {
-        SObject *take = takeObjectAt( runs[ i ].take );
+        const Run &run = runs[ i ];
+        SObject *take = takeObjectAt( run.take );
         if( !take ) continue;
-        const int64_t shift =
-            (int64_t) ( runs[ i ].a - takeExtentStart( runs[ i ].take ) );
-        set.insertClip(
+        const offset_t exStart = takeExtentStart( run.take );
+        const int64_t shift = (int64_t) ( run.a - exStart );
+        twEventClipSet one;
+        one.insertClip(
             reinterpret_cast<const void *>( (uintptr_t) ( i + 1 ) ),
-            (int64_t) runs[ i ].a, (int64_t) ( runs[ i ].b - runs[ i ].a ),
+            (int64_t) run.a, (int64_t) ( run.b - run.a ),
             [take, shift]( int64_t clipPos ) {
                 twEventClipResolved r = take->resolveEventClip( clipPos + shift );
                 const twEventMapPosFn inner = r.map;
@@ -878,30 +917,43 @@ std::shared_ptr<const twEventSeq> STakeStack::buildEventComp_()
                 };
                 return r;
             } );
-    }
 
-    // 3. COLLECT THE WHOLE COLUMN once, so every event lands in COLUMN frames
-    //    (the window starts at 0), and keep it as a flat note-on / note-off
-    //    stream: `twEventSeq::stateAt` pairs an open note-on with its note-off
-    //    FIFO, and keeping the offs keeps their `twEventSynthesisedOff` flag,
-    //    so the feed still says which releases the column invented.
-    //
-    //    A note that began BEFORE its run (its take's note held across a
-    //    boundary INTO the run) is not attacked there, exactly as a clip
-    //    passing its own left edge does not attack one: the take's table
-    //    stores notes WITH their length, so the note-on lies outside the run
-    //    and no release for it is generated either. The collect's chase at 0
-    //    -- what is held at the column's very start -- is dropped for the same
-    //    reason: a sequence has no "before 0" to put it in.
-    twEventBlock block;
-    if( colEnd > 0 ) set.collect( 0, (int64_t) colEnd, block );
+        const bool split = run.a > exStart;
+        const int64_t from = split ? (int64_t) run.a : 0;
+        twEventBlock blk;
+        one.collect( from, (int64_t) colEnd - from, blk );
+
+        if( split ) {
+            for( const twHeldNote &h : blk.chase.notes ) {
+                twEvent on;
+                on.time    = (int64_t) run.a;
+                on.kind    = twEventKind::NoteOn;
+                on.channel = h.channel;
+                on.key     = h.key;
+                on.value   = h.velocity;
+                all.events.push_back( on );
+            }
+        }
+        for( const twEvent &e : blk.events ) {
+            twEvent out = e;
+            out.time += from;
+            if( e.payloadSize ) {
+                const uint8_t *pl = blk.payload( e );
+                out.payloadOffset = all.addPayload( pl, pl ? e.payloadSize : 0 );
+                out.payloadSize   = pl ? e.payloadSize : 0;
+            }
+            all.events.push_back( out );
+        }
+    }
+    all.sortEvents();
+
     twEventSeqBuilder b;
-    b.reserve( block.events.size() );
-    for( const twEvent &e : block.events ) {
+    b.reserve( all.events.size() );
+    for( const twEvent &e : all.events ) {
         twEvent out = e;
         out.noteId = -1;                    // the outer collect mints its own
         if( e.payloadSize ) {
-            const uint8_t *pl = block.payload( e );
+            const uint8_t *pl = all.payload( e );
             b.addWithPayload( out, pl, pl ? e.payloadSize : 0 );
         } else {
             b.add( out );

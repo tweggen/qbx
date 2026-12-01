@@ -1,0 +1,211 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-340. A NOTE HELD ACROSS A COMP BOUNDARY IS SPLIT THERE: the outgoing
+  take's note is released at the boundary (QBX-189, unchanged) AND the incoming
+  take's note that began before the boundary is ATTACKED at it, with its own
+  velocity and the take's transpose and velocity scaling, and released at its
+  own end or at the end of its run, whichever comes first. Author decision
+  2026-12-01.
+
+  WHAT MAIN DID. QBX-189's synthesised sequence released the outgoing note but
+  did not attack the incoming one: its note-on lay before the run, outside the
+  run's clip, so the note was SILENT for the rest of its length. Measured on
+  main with this fixture: the feed held no note-on of 64 at all (section A),
+  and a transport start at 195000 chased nothing (section F).
+
+  THE NUMBERS ARE CLOSED FORMS. PPQ 960, 4/4, 120 BPM, 48 kHz: one tick is 25
+  frames, one bar 3840 ticks = 96000 frames.
+
+    take 0 "Part"  bars 0-4    [0, 384000)
+        60  tick  3000 -> [ 75000, 135000)  held across 96000 INTO take 1:
+                                            the outgoing side, cut at 96000
+        67  tick  4000 -> [100000, 112000)  NOT heard: take 1 answers there
+        64  tick  7000 -> [175000, 199000)  velocity 90; held across 192000
+                                            where take 0 answers AGAIN: the
+                                            incoming side, attacked at 192000
+        69  tick 11520 -> [288000, 300000)  heard plainly
+    take 1 "R"     bar 1       [96000, 192000)
+        72  tick     0 -> [ 96000, 108000)
+        76  tick  3000 -> [171000, 207000)  held across its EXTENT END: cut
+                                            at 192000
+
+  map 0:0; 96000:1; 192000:0, active take 1.
+
+  WHERE A RUN DOES NOT ATTACK (section G): a run that starts at its take's OWN
+  left edge, which includes the column's left edge. A note held there is one
+  the take's window starts in the middle of, and a plain clip passing its own
+  left edge does not attack such a note either (events/CONTRACT inv. 8: a
+  note-on before the window is never re-issued). The section pins both, side
+  by side.
+-->
+<SActionScript version="1" name="midi_comp_split">
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+
+    <insert-midi-clip trackPath="0" timePos="0" duration="15360" name="Part"/>
+    <add-note clip="0,0" tick="3000"  dur="2400" key="60" velocity="100" channel="0"/>
+    <add-note clip="0,0" tick="4000"  dur="480"  key="67" velocity="100" channel="0"/>
+    <add-note clip="0,0" tick="7000"  dur="960"  key="64" velocity="90"  channel="0"/>
+    <add-note clip="0,0" tick="11520" dur="480"  key="69" velocity="100" channel="0"/>
+
+    <place-midi-recording trackPath="0" timePos="96000" durationTicks="3840"
+                          mode="takes" name="R">
+      <n tick="0"    dur="480"  key="72" velocity="100" channel="0"/>
+      <n tick="3000" dur="1440" key="76" velocity="100" channel="0"/>
+    </place-midi-recording>
+    <assert-take-column clip="0,0" shape="direct" takes="2" activeTake="1"
+                        extents="0-384000;96000-192000"
+                        comp="0:0;96000:1;192000:0" duration="384000"/>
+
+    <!-- ===== A. THE SPLIT ============================================== -->
+    <assert-midi-events scope="feed" trackPath="0" kind="noteon" count="5"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteon" at="75000"  key="60" count="1"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteon" at="96000"  key="72" count="1"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteon" at="171000" key="76" count="1"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteon" at="288000" key="69" count="1"/>
+    <!-- THE INCOMING NOTE: attacked AT the boundary, with its own velocity,
+         once - not also at its real start, which lies in take 1's span. -->
+    <assert-midi-events scope="feed" trackPath="0" kind="noteon" at="192000" key="64"
+                        velocity="90" count="1"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteon" key="64" count="1"/>
+    <!-- ...and released at its OWN end, by its own real note-off. -->
+    <assert-midi-events scope="feed" trackPath="0" kind="noteoff-real" at="199000" key="64" count="1"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteoff" key="64" count="1"/>
+    <!-- THE OUTGOING NOTES, unchanged from QBX-189: cut by a synthesised off
+         at the boundary, and by nothing else. -->
+    <assert-midi-events scope="feed" trackPath="0" kind="noteoff-synth" at="192000" key="76" count="1"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteoff" key="76" count="1"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteoff-synth" at="96000" key="60" count="1"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteoff" key="60" count="1"/>
+    <!-- A note of the OUTGOING take's span is not the incoming take's: 60 is
+         not re-attacked at 192000 although take 0 answers again there - it
+         ended at 135000. And 67 lies wholly inside take 1's span. -->
+    <assert-midi-events scope="feed" trackPath="0" key="67" count="0"/>
+
+    <!-- ===== F. THE TRANSPORT CHASE: one attack, never two ============== -->
+    <!-- Playback starting INSIDE the run, after the boundary: the note is
+         told to the instrument through the CHASE set exactly once, and the
+         window carries no note-on for it - only its release, 4000 frames in. -->
+    <assert-midi-events scope="feed" trackPath="0" startFrame="195000" frameCount="96000"
+                        kind="chase" count="1"/>
+    <assert-midi-events scope="feed" trackPath="0" startFrame="195000" frameCount="96000"
+                        kind="chase" key="64" velocity="90" count="1"/>
+    <assert-midi-events scope="feed" trackPath="0" startFrame="195000" frameCount="96000"
+                        kind="noteon" key="64" count="0"/>
+    <assert-midi-events scope="feed" trackPath="0" startFrame="195000" frameCount="96000"
+                        kind="noteoff-real" at="4000" key="64" count="1"/>
+    <!-- Playback starting EXACTLY on the boundary: the attack is the window's
+         own event at offset 0, and the chase does not carry it as well. -->
+    <assert-midi-events scope="feed" trackPath="0" startFrame="192000" frameCount="96000"
+                        kind="chase" key="64" count="0"/>
+    <assert-midi-events scope="feed" trackPath="0" startFrame="192000" frameCount="96000"
+                        kind="noteon" at="0" key="64" count="1"/>
+    <!-- Playback starting BEFORE it, inside take 1's run: nothing of 64 is
+         held yet, and the attack is an event at the boundary. -->
+    <assert-midi-events scope="feed" trackPath="0" startFrame="150000" frameCount="96000"
+                        kind="chase" key="64" count="0"/>
+    <assert-midi-events scope="feed" trackPath="0" startFrame="150000" frameCount="96000"
+                        kind="noteon" at="42000" key="64" count="1"/>
+
+    <!-- ===== C. THE RUN ENDS FIRST ====================================== -->
+    <!-- From 195000 the map names take 1, which has no material there: take
+         0's run is [192000, 195000). 64 is attacked at 192000 and released at
+         the RUN's end by a synthesised off, not at its own 199000. -->
+    <set-comp-map clip="0,0">
+      <seg at="0" take="0"/>
+      <seg at="96000" take="1"/>
+      <seg at="192000" take="0"/>
+      <seg at="195000" take="1"/>
+    </set-comp-map>
+    <assert-take-column clip="0,0" comp="0:0;96000:1;192000:0;195000:1"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteon" at="192000" key="64"
+                        velocity="90" count="1"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteoff-synth" at="195000" key="64" count="1"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteoff" key="64" count="1"/>
+    <assert-midi-events scope="feed" trackPath="0" key="69" count="0"/>
+
+    <!-- ===== D. A BOUNDARY THAT DOES NOT CHANGE THE TAKE CUTS NOTHING ==== -->
+    <!-- 194000 names take 0 again, inside take 0's run: one run, so 64 is
+         attacked ONCE, at the take change, and still ends at its own end. -->
+    <set-comp-map clip="0,0">
+      <seg at="0" take="0"/>
+      <seg at="96000" take="1"/>
+      <seg at="192000" take="0"/>
+      <seg at="194000" take="0"/>
+    </set-comp-map>
+    <assert-take-column clip="0,0" comp="0:0;96000:1;192000:0;194000:0"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteon" key="64" count="1"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteon" at="192000" key="64" count="1"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteoff" key="64" count="1"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteoff-real" at="199000" key="64" count="1"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteon" count="5"/>
+
+    <!-- ===== E. THE TAKE'S TRANSPOSE AND VELOCITY SCALING APPLY ========== -->
+    <!-- The attack is the note AS ITS TAKE RESOLVES IT: +2 semitones and half
+         the velocity make it 66 at 45. -->
+    <set-comp-map clip="0,0">
+      <seg at="0" take="0"/>
+      <seg at="96000" take="1"/>
+      <seg at="192000" take="0"/>
+    </set-comp-map>
+    <set-midi-cut clip="0,0" take="0" transpose="2" velocityScale="0.5"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteon" at="192000" key="66"
+                        velocity="45" count="1"/>
+    <assert-midi-events scope="feed" trackPath="0" key="64" count="0"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteoff-real" at="199000" key="66" count="1"/>
+    <set-midi-cut clip="0,0" take="0" transpose="0" velocityScale="1"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteon" at="192000" key="64"
+                        velocity="90" count="1"/>
+
+    <!-- ===== B. THE SAME KEY ON BOTH SIDES ============================== -->
+    <!-- Take 1 gets its own 64 (velocity 80) held across 192000 too: the
+         outgoing 64 is released and the incoming 64 attacked on ONE frame,
+         release FIRST, so the re-trigger reaches the instrument as two notes
+         in a row and not as two overlapping ones. -->
+    <add-note clip="0,0" take="1" tick="3200" dur="1440" key="64" velocity="80" channel="0"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteon" at="176000" key="64"
+                        velocity="80" count="1"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteoff-synth" at="192000" key="64" count="1"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteon" at="192000" key="64"
+                        velocity="90" count="1"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteoff-real" at="199000" key="64" count="1"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteoff" key="64" count="2"/>
+    <assert-midi-events scope="feed" trackPath="0"
+                        contains="t=192000 kind=1 ch=0 key=64 v=0 dur=0 synth | t=192000 kind=0 ch=0 key=64 v=90 dur=0"/>
+
+    <!-- ===== G. A TAKE'S OWN LEFT EDGE DOES NOT ATTACK ================== -->
+    <!-- Slip take 1 by 240 ticks (6000 frames): its window now starts in the
+         middle of its own 72. Take 1's run starts at its EXTENT START, i.e.
+         the take's own left edge, so 72 is neither attacked nor released -
+         exactly what a plain clip does at its left edge, shown beside it on
+         track 1. -->
+    <resize-clip clip="0,0" take="1" startTime="0" srcStart="240" duration="384000"
+                 loopLength="0" stretch="1"/>
+    <assert-take-column clip="0,0" extents="0-384000;96000-192000"
+                        comp="0:0;96000:1;192000:0"/>
+    <assert-midi-events scope="feed" trackPath="0" key="72" count="0"/>
+    <!-- the slip moved the rest of take 1: 76 now starts 6000 frames earlier -->
+    <assert-midi-events scope="feed" trackPath="0" kind="noteon" at="165000" key="76" count="1"/>
+    <!-- ...and the boundary at 192000 still attacks take 0's 64. -->
+    <assert-midi-events scope="feed" trackPath="0" kind="noteon" at="192000" key="64"
+                        velocity="90" count="1"/>
+
+    <add-track index="-1"/>
+    <insert-midi-clip trackPath="1" timePos="96000" duration="3840" name="Plain"/>
+    <add-note clip="1,0" tick="0" dur="480" key="72" velocity="100" channel="0"/>
+    <assert-midi-events scope="feed" trackPath="1" kind="noteon" at="96000" key="72" count="1"/>
+    <resize-clip clip="1,0" startTime="96000" srcStart="240" duration="96000"
+                 loopLength="0" stretch="1"/>
+    <assert-midi-events scope="feed" trackPath="1" key="72" count="0"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="2"/>
+  </assertions>
+
+  <verify-undo/>
+
+</SActionScript>

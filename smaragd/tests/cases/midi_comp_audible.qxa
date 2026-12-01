@@ -29,9 +29,10 @@
         65  tick 30000 -> 750000   lasts to 786000; held across the comp
                                    boundary into take 1's span
         62  tick 30720 -> 768000   NOT heard: take 1 answers there
-        71  tick 61000 -> 1525000  NOT heard, its note-off neither: it starts
-                                   in take 1's span and ends at 1549000, in
-                                   take 0's own again
+        71  tick 61000 -> 1525000  starts in take 1's span and ends at
+                                   1549000, in take 0's own again: ATTACKED
+                                   at 1536000 (QBX-340), released at its own
+                                   end
         64  tick 76800 -> 1920000  heard: take 0 answers again after the pass
     take 1 "R"     bars 8-16   [768000, 1536000)
         72  tick     0 -> 768000
@@ -40,6 +41,13 @@
                                    EXTENT END
 
   map 0:0; 768000:1; 1536000:0, active take 1.
+
+  CORRECTION, 2026-12-01 (QBX-340). This case used to pin 71 as NOT heard:
+  "a note that began where its take was not answering is not attacked where it
+  starts answering". The author reversed that: a note held across a comp
+  boundary is SPLIT there, so the incoming take's held note is attacked at the
+  boundary with its own velocity. 71 is that note here; midi_comp_split.qxa
+  gates the rule in full.
 
   THE TWO POINTS THE TICKET NAMED, settled and gated here:
     * a note still held where its take stops answering gets a SYNTHESISED
@@ -81,7 +89,7 @@
                         comp="0:0;768000:1;1536000:0" duration="3072000"/>
 
     <!-- ===== A. THE ACCEPTANCE: both takes, in ONE collect ============== -->
-    <assert-midi-events scope="feed" trackPath="0" kind="noteon" count="7"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteon" count="8"/>
     <assert-midi-events scope="feed" trackPath="0" kind="noteon" at="0"       key="60" count="1"/>
     <assert-midi-events scope="feed" trackPath="0" kind="noteon" at="375000"  key="67" count="1"/>
     <assert-midi-events scope="feed" trackPath="0" kind="noteon" at="750000"  key="65" count="1"/>
@@ -92,10 +100,14 @@
     <!-- take 0's note INSIDE the pass window is not heard: the map gives that
          span to take 1. -->
     <assert-midi-events scope="feed" trackPath="0" key="62" count="0"/>
-    <!-- A note that began where its take was not answering is not attacked
-         where it starts answering - a clip passing its own left edge does not
-         attack either - and no release of it is sent. -->
-    <assert-midi-events scope="feed" trackPath="0" key="71" count="0"/>
+    <!-- A note that began where its take was not answering IS attacked where
+         it starts answering (QBX-340): 71 is split at 1536000, sounds with its
+         own velocity, and is released at its own end - once each. -->
+    <assert-midi-events scope="feed" trackPath="0" kind="noteon" at="1536000" key="71"
+                        velocity="100" count="1"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteon" key="71" count="1"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteoff-real" at="1549000" key="71" count="1"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteoff" key="71" count="1"/>
     <!-- THE HELD NOTES. 65 is cut at the comp boundary, 76 at its take's
          extent end - each by a synthesised off, and by nothing else. -->
     <assert-midi-events scope="feed" trackPath="0" kind="noteoff-synth" at="768000"  key="65" count="1"/>
@@ -105,10 +117,10 @@
     <!-- 67 crosses NO take change (section E splits its span in two): its own
          real note-off. -->
     <assert-midi-events scope="feed" trackPath="0" kind="noteoff-real" at="399000" key="67" count="1"/>
-    <!-- One build for the first collect above, and NONE for the fourteen
+    <!-- One build for the first collect above, and NONE for the seventeen
          collects after it. -->
     <assert-take-column clip="0,0" eventBuilds="1"/>
-    <assert-midi-events scope="feed" trackPath="0" kind="noteon" count="7"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteon" count="8"/>
     <assert-take-column clip="0,0" eventBuilds="1"/>
 
     <!-- ===== B. select-take changes the pass window, nothing else ======== -->
@@ -129,7 +141,7 @@
     <!-- ...and back: take 1 inside its window, take 0 around it, exactly A. -->
     <select-take clip="0,0" take="1"/>
     <assert-take-column clip="0,0" activeTake="1" comp="0:0;768000:1;1536000:0"/>
-    <assert-midi-events scope="feed" trackPath="0" kind="noteon" count="7"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteon" count="8"/>
     <assert-midi-events scope="feed" trackPath="0" key="62" count="0"/>
     <assert-midi-events scope="feed" trackPath="0" kind="noteon" at="1920000" key="64" count="1"/>
     <assert-take-column clip="0,0" eventBuilds="3"/>
@@ -168,12 +180,12 @@
       <seg at="1536000" take="0"/>
     </set-comp-map>
     <assert-take-column clip="0,0" comp="0:0;768000:1:96000;1536000:0"/>
-    <assert-midi-events scope="feed" trackPath="0" kind="noteon" count="7"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteon" count="8"/>
     <assert-midi-events scope="feed" trackPath="0" key="62" count="0"/>
     <assert-midi-events scope="feed" trackPath="0" kind="noteoff-synth" at="768000" key="65" count="1"/>
     <assert-midi-events scope="feed" trackPath="0" kind="noteoff" key="65" count="1"/>
     <assert-midi-events scope="feed" trackPath="0" kind="noteon" at="768000" key="72" count="1"/>
-    <assert-midi-events scope="feed" trackPath="0" key="71" count="0"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteon" at="1536000" key="71" count="1"/>
     <assert-take-column clip="0,0" eventBuilds="6"/>
 
     <!-- ===== E. TWO SEGMENTS, ONE TAKE: one run, not two ================= -->
@@ -188,7 +200,7 @@
     <assert-take-column clip="0,0" comp="0:0;384000:0;768000:1;1536000:0"/>
     <assert-midi-events scope="feed" trackPath="0" kind="noteoff-real" at="399000" key="67" count="1"/>
     <assert-midi-events scope="feed" trackPath="0" kind="noteoff" key="67" count="1"/>
-    <assert-midi-events scope="feed" trackPath="0" kind="noteon" count="7"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteon" count="8"/>
     <assert-take-column clip="0,0" eventBuilds="7"/>
 
     <!-- ===== F. A TAKE'S OWN EVENTS CHANGE ============================== -->
@@ -197,7 +209,7 @@
          nothing else. -->
     <add-note clip="0,0" take="0" tick="92160" dur="480" key="69" velocity="100" channel="0"/>
     <assert-midi-events scope="feed" trackPath="0" kind="noteon" at="2304000" key="69" count="1"/>
-    <assert-midi-events scope="feed" trackPath="0" kind="noteon" count="8"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteon" count="9"/>
     <assert-take-column clip="0,0" eventBuilds="8"/>
     <undo/>
     <assert-midi-events scope="feed" trackPath="0" key="69" count="0"/>
@@ -212,7 +224,8 @@
     <set-tempo bpm="60"/>
     <assert-take-column clip="0,0" extents="0-6144000;1536000-3072000"
                         comp="0:0;768000:0;1536000:1;3072000:0"/>
-    <assert-midi-events scope="feed" trackPath="0" kind="noteon" count="8"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteon" count="9"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="noteon" at="3072000" key="71" count="1"/>
     <assert-midi-events scope="feed" trackPath="0" kind="noteon" at="1536000" key="72" count="1"/>
     <assert-midi-events scope="feed" trackPath="0" kind="noteon" at="3840000" key="64" count="1"/>
     <assert-midi-events scope="feed" trackPath="0" kind="noteoff-synth" at="1536000" key="65" count="1"/>
