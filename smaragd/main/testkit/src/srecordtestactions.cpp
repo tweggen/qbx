@@ -80,6 +80,7 @@ QStringList SAssertRecordedClipAction::knownAttributes() const
              QStringLiteral( "growing" ),          QStringLiteral( "previewNonEmpty" ),
              QStringLiteral( "sourceAtStartFrame" ),
              QStringLiteral( "sourceTolerance" ),
+             QStringLiteral( "take" ),
              QStringLiteral( "inputDevice" ),
              QStringLiteral( "contains" ) };
 }
@@ -312,7 +313,11 @@ SApplyResult SAssertRecordedClipAction::apply( SProject *project )
             const qint64 first  = (qint64) clips.front()->getStartTime();
             // Cycling and punching place at the region, not at the mapping's
             // own frame, so the identity is only claimed for a plain take.
+            // And only for a MASTER lane: an arrangement lane's take lands in
+            // the arrangement's frames, through its placement (proposal 58),
+            // which the master's conversion knows nothing about.
             if( rec->lastPassCount() == 1 && startFrame_ == kUnset
+                && pathRoot_.isEmpty()
                 && expect >= 0 && first != expect ) {
                 qWarning() << "assert-recorded-clip: placement identity broken —"
                            << "clip at" << first << "but the conversion says"
@@ -332,7 +337,15 @@ SApplyResult SAssertRecordedClipAction::apply( SProject *project )
                 qWarning() << "assert-recorded-clip: recorded file missing:" << file;
                 return { false, nullptr };
             }
-            SClipWindow *win = SClipWindow::of( obj );
+            // `take=` reads THAT take's window (proposal 58: a column's own
+            // offset is the column's, not its passes'); without it, the
+            // placement's own window, as always.
+            SClipWindow *win = take_ >= 0 ? obj.windowTakeAt( take_ )
+                                          : SClipWindow::of( obj );
+            if( take_ >= 0 && !win ) {
+                qWarning() << "assert-recorded-clip: no take" << take_;
+                return { false, nullptr };
+            }
             const qint64 srcOff = win ? (qint64) win->startOffset() : 0;
             std::string err;
             const audio::PositionDecode d = audio::decodePositionAt(
@@ -405,6 +418,8 @@ void SAssertRecordedClipAction::writeXml( QDomElement &elem ) const
         elem.setAttribute( "sourceAtStartFrame", QString::number( sourceAtStart_ ) );
     if( sourceTolerance_ != 4096 )
         elem.setAttribute( "sourceTolerance", QString::number( sourceTolerance_ ) );
+    if( take_ >= 0 )
+        elem.setAttribute( "take", QString::number( take_ ) );
     if( !inputDevice_.isEmpty() )
         elem.setAttribute( "inputDevice", inputDevice_ );
     // Non-default only, like every other attribute here: the round-trip audit
@@ -437,6 +452,7 @@ bool SAssertRecordedClipAction::readXml( const QDomElement &elem, int )
     previewNonEmpty_   = elem.attribute( "previewNonEmpty", "false" ) == "true";
     sourceAtStart_     = elem.attribute( "sourceAtStartFrame", "-1" ).toLongLong();
     sourceTolerance_   = elem.attribute( "sourceTolerance", "4096" ).toLongLong();
+    take_              = elem.attribute( "take", "-1" ).toInt();
     inputDevice_       = elem.attribute( "inputDevice", "" );
     contains_          = elem.attribute( "contains", "" );
     return true;

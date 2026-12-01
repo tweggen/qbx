@@ -1002,6 +1002,7 @@ protected slots:
     // Plan 53 B6 (QBX-164): armed lanes that did not take the pass.
     void onRecordingLanesSkipped( int count, const QString &firstWhy );
     void onTakesLanded( int takeCount, int trackCount, bool expanded );
+    void onRecordedIntoArrangements( const QString &message );
     // QBX-257: the status bar's solo indicator, and the command it carries.
     void refreshSoloIndicator();
     void clearAllSolos();

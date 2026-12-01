@@ -1243,8 +1243,24 @@ QList<SObject::SDirtyRange> SCut::mapChildRangesToSelf(
     const bool looping = snap.loopLength > WarpedLen(0)
                       && snap.loopLength < warpedFromClip(snap.cutDuration);
 
+    // THE SOURCE SPAN THIS WINDOW CAN SEE, so that an open-ended range is
+    // clamped BEFORE the warp. `invalidateRenderPathRange( 0, INT64_MAX )` --
+    // what every clip added to a lane sends -- reached `srcToWarped` with
+    // INT64_MAX, and under any stretch but 1 the product overflows int64:
+    // the Fraction red-line assert in a debug build, and undefined behaviour
+    // in a release one. Measured: one `insert-midi-clip` inside an
+    // arrangement whose placement is stretched x2 aborted the process
+    // (proposal 58, QBX-330, found recording MIDI through a stretch). Nothing
+    // past the window's own end can map into it, so the clamp loses nothing.
+    const int64_t seen = std::max<int64_t>( dur, (int64_t) snap.loopLength.frames() );
+    const int64_t srcBound =
+        wm.warpedToSrc( Fraction( (int64_t) snap.startOffset.frames() + seen ) )
+            .ceilToInt() + 1;
+
     QList<SDirtyRange> out;
-    for( const SDirtyRange &r : childRanges ) {
+    for( const SDirtyRange &r0 : childRanges ) {
+        SDirtyRange r = r0;
+        if( r.end > (offset_t) srcBound ) r.end = (offset_t) srcBound;
         if( r.end <= r.start ) continue;
         Fraction wStart = wm.srcToWarped( Fraction( (int64_t) r.start ) );
         Fraction wEnd   = wm.srcToWarped( Fraction( (int64_t) r.end ) );

@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Proposal 58 answer 10 (QBX-330, QBX-247): AN ARRANGEMENT NO PLACEMENT
+  REACHES can never be heard, so nothing could be recorded into it. An armed
+  track in it is skipped WITH A REASON, and a press with nothing else armed is
+  refused with that reason - which the "Cannot Record" box shows, through the
+  real record button (`press-record` runs SMainWindow::onRecordTriggered; its
+  headless branch logs what the box would say).
+
+  The box used to show the AUDIO recorder's message whatever was armed, so a
+  MIDI-only refusal always read "no armed tracks". Both directions: once Arr
+  IS placed, the same press records.
+-->
+<SActionScript version="1" name="arr_record_midi_unplaced">
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+    <create-arrangement name="Arr"/>
+    <add-track arrangement="Arr" index="-1"/>
+    <insert-plugin trackPath="Arr:0" slotIndex="0"
+                   format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="0" nOut="2"
+                   isInstrument="true"/>
+    <set-monitor-mode trackPath="Arr:0" mode="off"/>
+    <set-track-input trackPath="Arr:0" input="midi:capture:any"/>
+    <arm-track trackPath="Arr:0" armed="1"/>
+
+    <press-record/>
+    <assert-log since="press-record"
+                contains="Cannot Record: 'Arr' is not placed in the master"/>
+    <assert-log since="press-record" contains="Cannot Record: no armed tracks"
+                minCount="0" maxCount="0"/>
+    <assert-midi-recorded trackPath="Arr:0" clips="0"
+                          contains="skipped='Arr' is not placed in the master"/>
+
+    <!-- Placed, the same press records: the refusal is about the placement. -->
+    <create-asset container="Arr:" startOffset="0" duration="96000" assetName="ArrOnce"/>
+    <place-asset assetName="ArrOnce" trackPath="0" timePos="0"/>
+    <press-record/>
+    <assert-log since="press-record" contains="Cannot Record"
+                minCount="0" maxCount="0"/>
+    <wait-ms ms="300"/>
+    <record-stop/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="1"/>
+    <assert-track-count root="Arr" equals="1"/>
+  </assertions>
+
+</SActionScript>

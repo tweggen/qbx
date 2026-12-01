@@ -1,0 +1,29 @@
+# A five-note performance for the recording-into-an-arrangement cases
+# (proposal 58, QBX-330, QBX-247). Same TEXT form as midi_perf4.txt: an offset
+# in MILLISECONDS from the start of the replay, then the raw bytes.
+#
+# The cases record from master 48000 (1 s) and start the replay at master
+# 72000 (`startFrame`); the arrangement is placed at master 96000 (2 s)
+# looping a 2 s region, so at 48 kHz each note is played at master
+# 72000 + 48 * on-ms:
+#
+#   note  key  on ms  master   heard as
+#   1     60      0    72000   nothing: before the placement (DROPPED)
+#   2     62   1000   120000   cycle 1, Arr 24000
+#   3     64   2000   168000   cycle 1, Arr 72000
+#   4     65   3000   216000   cycle 2, Arr 24000
+#   5     67   3750   252000   cycle 2, Arr 60000
+#
+# Each held 200 ms (9600 frames). Every note sits at least 24000 frames away
+# from a pass boundary, so the recorder's own -2048 heard-lag (see
+# midi_record_placement.qxa) cannot move one across.
+0       90 3C 64
+200     80 3C 00
+1000    90 3E 64
+1200    80 3E 00
+2000    90 40 64
+2200    80 40 00
+3000    90 41 64
+3200    80 41 00
+3750    90 43 64
+3950    80 43 00

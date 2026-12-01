@@ -132,6 +132,10 @@ SApplyResult SPlaceRecordingAction::apply( SProject *project )
     // `SActionUndoCommand` keeps this action for exactly that long.
     delete plan_;                       // a redo re-plans from scratch
     plan_ = new SCompositeAction();
+    // THE PLAN ACTS IN THIS VERB'S ROOT (proposal 58, QBX-247): its children
+    // carry bare index paths and take the composite's root, which was empty,
+    // so a pass for an arrangement lane landed on the master's lane.
+    plan_->setPathRoot( pathRoot_ );
     SCompositeAction &composite = *plan_;
     QString why;
     if( !srecplan::plannerFor( ctx.mode ).plan( snap, sp, ctx, composite,

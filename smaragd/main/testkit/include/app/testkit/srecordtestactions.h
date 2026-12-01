@@ -139,6 +139,9 @@ private:
     bool   previewNonEmpty_   = false;
     qint64 sourceAtStart_     = kUnset;
     qint64 sourceTolerance_   = 4096;
+    // Proposal 58: WHICH TAKE of a column `sourceAtStartFrame` decodes at
+    // (-1 = the placement's own window, as before).
+    int    take_              = -1;
     QString inputDevice_;
     // Substring of SAudioRecorder::describe() (plan 53 B6, QBX-164). The MIDI
     // sibling has had this since proposal 21 L4; the audio one did not, which

@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Found by proposal 58 (QBX-330): AN EDIT INSIDE AN ARRANGEMENT WHOSE
+  PLACEMENT IS STRETCHED must not take the process down.
+
+  Every clip added to a lane invalidates its render path over [0, INT64_MAX),
+  and SCut::mapChildRangesToSelf warped that range through the placement's
+  stretch BEFORE clamping it: INT64_MAX x 2 overflows int64, which is the
+  Fraction red-line assert in a debug build (abort) and undefined behaviour
+  in a release one. Measured on main: this script aborts at its last action.
+  Recording MIDI into a stretched arrangement (arr_record_audio_stretched) is
+  one such edit; a hand-placed clip is the smallest.
+-->
+<SActionScript version="1" name="arr_stretched_placement_edit">
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+    <create-arrangement name="Arr"/>
+    <add-track arrangement="Arr" index="-1"/>
+    <add-track arrangement="Arr" index="-1"/>
+    <insert-midi-clip trackPath="Arr:1" timePos="0" duration="15360" name="Held"/>
+    <create-asset container="Arr:" startOffset="0" duration="96000" assetName="ArrSlow"/>
+    <place-asset assetName="ArrSlow" trackPath="0" timePos="96000"/>
+    <resize-clip clip="0,0" startTime="96000" startOffset="0"
+                 duration="192000" loopLength="0" stretch="2.0"/>
+    <insert-midi-clip trackPath="Arr:0" timePos="0" duration="3840" name="Edit"/>
+    <assert-midi-recorded trackPath="Arr:0" clips="1"/>
+    <assert-clip-window clip="0,0" startTime="96000" duration="192000"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="1"/>
+    <assert-track-count root="Arr" equals="2"/>
+  </assertions>
+
+</SActionScript>

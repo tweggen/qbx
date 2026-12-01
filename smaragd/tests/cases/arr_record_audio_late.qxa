@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Proposal 58 answers 2 and 9 (QBX-330, QBX-247): AUDIO RECORDING INTO A
+  LOOPING ARRANGEMENT STARTED PARTWAY THROUGH A CYCLE.
+
+  Env, set on the CTest entry: SMARAGD_AUDIO_INPUT_BACKEND=file:../test_position.wav,
+  SMARAGD_CAPTURE_SPEED=1; RUN_SERIAL.
+
+  arr_record_audio_loop.qxa's fixture (ArrLoop: Arr 0..96000 at master 96000,
+  three cycles), recorded from master 120000 - a quarter of the way into the
+  first cycle, Arr 24000 - for about 3 s, into the second cycle.
+
+  WHERE THE PARTIAL PASS LANDS. Where the arrangement was first heard, Arr
+  24000 - the punch-in rule - and NOT at the loop start: the capture frames
+  in front of it would be whatever was played before the take, and on a loop
+  that started later than the record start they are input played while the
+  arrangement was not heard at all (answer 2). Its EXTENT is still the loop's
+  end, so it is an alternative for the same bars as the whole pass after it:
+  ONE column over the loop, two takes, the first one 72000 long from 24000.
+
+  The rejected design - landing every loop pass at the loop start, as an
+  event pass does - gives the first take Arr 0 and 24000 frames of the
+  input that was captured BEFORE the record start.
+-->
+<SActionScript version="1" name="arr_record_audio_late">
+
+  <setup project="new"/>
+
+  <actions>
+    <snap-to-grid-disable/>
+    <add-track index="-1"/>
+    <create-arrangement name="Arr"/>
+    <add-track arrangement="Arr" index="-1"/>
+    <add-track arrangement="Arr" index="-1"/>
+    <insert-midi-clip trackPath="Arr:1" timePos="0" duration="15360" name="Held"/>
+    <create-asset container="Arr:" startOffset="0" duration="96000" assetName="ArrLoop"/>
+    <place-asset assetName="ArrLoop" trackPath="0" timePos="96000"/>
+    <drag-clip-edge track="0" clip="0" edge="end" toTime="384000" half="upper"/>
+    <assert-clip-window clip="0,0" startTime="96000" duration="288000"/>
+
+    <set-monitor-mode trackPath="Arr:0" mode="off"/>
+    <set-track-input trackPath="Arr:0" input="audio:qxa-record-input:1"/>
+    <set-locator position="120000"/>
+    <arm-track trackPath="Arr:0" armed="1"/>
+
+    <record-start/>
+    <wait-ms ms="3000"/>
+    <record-stop/>
+
+    <assert-recorded-clip trackPath="Arr:0" clips="1" takes="2" passes="2"
+                          take="0" sourceAtStartFrame="0"
+                          contains="into=Arr"/>
+    <assert-take-column clip="Arr:0,0" takes="2" extents="24000-96000;0-96000" duration="96000"/>
+    <assert-recorded-clip trackPath="Arr:0" clips="1"
+                          take="1" sourceAtStartFrame="72000"/>
+    <assert-clip-window clip="Arr:0,0" startTime="0" duration="96000"/>
+    <assert-clip-window clip="0,0" startTime="96000" duration="288000"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="1"/>
+    <assert-track-count root="Arr" equals="2"/>
+  </assertions>
+
+</SActionScript>

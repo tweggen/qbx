@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Proposal 58 (QBX-330, QBX-247): MIDI RECORDED INTO AN ARRANGEMENT that the
+  master plays LOOP-WISE - the author's report, reproduced, from the
+  ARRANGEMENT'S OWN TAB: arr_record_midi_master.qxa's take with the Arr tab
+  opened and made active before the press. Which tab is active must not
+  change where anything lands.
+
+  Arr holds an instrument track (the test sine) with a MIDI input. Its asset
+  ArrLoop windows Arr 0..96000 and sits on master lane 0 at 96000 - NOT at 0,
+  so a recorder that took master frames for arrangement frames (mapping (b),
+  rejected) would put every note outside the region - loop-extended to
+  384000: three 2 s cycles. Arr:0 is armed; the take runs from master 48000
+  and arr_perf.txt plays five notes (see its header for the closed forms).
+
+  Expected (answers 2-3 of proposal 58):
+    - note 1 was played before the placement: DROPPED, and counted;
+    - notes 2 and 3 (cycle 1) and 4 and 5 (cycle 2) land as TWO TAKES on ONE
+      column at Arr 0, the loop start, each spanning the loop;
+    - in the take of cycle 1, notes at Arr 24000 and 72000; in cycle 2's, at
+      24000 and 60000 (+-4096, the midi_record_placement band: the recorder
+      maps a message to the frame that was HEARD, about 2048 early);
+    - the master's lane 0 still holds only the placement;
+    - ONE undo removes the whole take.
+
+  On main: record-start is refused, "no armed tracks".
+-->
+<SActionScript version="1" name="arr_record_midi_tab">
+
+  <setup project="new"/>
+
+  <actions>
+    <snap-to-grid-disable/>
+    <add-track index="-1"/>
+    <create-arrangement name="Arr"/>
+    <add-track arrangement="Arr" index="-1"/>
+    <insert-plugin trackPath="Arr:0" slotIndex="0"
+                   format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="0" nOut="2"
+                   isInstrument="true"/>
+    <!-- 8 s of material on a SECOND, unarmed track, so the loop drag keeps
+         the window it showed and the armed lane starts empty. -->
+    <add-track arrangement="Arr" index="-1"/>
+    <insert-midi-clip trackPath="Arr:1" timePos="0" duration="15360" name="Held"/>
+    <create-asset container="Arr:" startOffset="0" duration="96000" assetName="ArrLoop"/>
+    <place-asset assetName="ArrLoop" trackPath="0" timePos="96000"/>
+    <drag-clip-edge track="0" clip="0" edge="end" toTime="384000" half="upper"/>
+    <assert-clip-window clip="0,0" startTime="96000" duration="288000"/>
+    <assert-arrangement-visits root="Arr" from="48000" to="288000" count="2"
+        contains="n=2 [96000,192000)@0 u=1 l=1 r=0..96000; [192000,288000)@0 u=1 l=1 r=0..96000"/>
+
+    <open-arrangement-tab name="Arr"/>
+    <activate-tab name="Arr"/>
+    <set-monitor-mode trackPath="Arr:0" mode="off"/>
+    <set-track-input trackPath="Arr:0" input="midi:capture:any"/>
+    <set-locator position="48000"/>
+    <arm-track trackPath="Arr:0" armed="1"/>
+
+    <record-start/>
+    <midi-in-replay filePath="../arr_perf.txt" startFrame="72000"/>
+    <wait-ms ms="300"/>
+    <record-stop/>
+
+    <assert-midi-recorded trackPath="Arr:0" clips="1" passes="2" notes="4"
+                          contains="dropped=1 into=Arr skipped="/>
+    <assert-take-column clip="Arr:0,0" takes="2"/>
+    <assert-clip-window clip="Arr:0,0" startTime="0" duration="96000"/>
+    <assert-midi-events scope="clip" clip="Arr:0,0" take="0" kind="noteon" count="2"/>
+    <assert-midi-events scope="clip" clip="Arr:0,0" take="0" kind="noteon" key="62"
+                        at="24000" tolerance="4096" count="1"/>
+    <assert-midi-events scope="clip" clip="Arr:0,0" take="0" kind="noteon" key="64"
+                        at="72000" tolerance="4096" count="1"/>
+    <assert-midi-events scope="clip" clip="Arr:0,0" take="1" kind="noteon" count="2"/>
+    <assert-midi-events scope="clip" clip="Arr:0,0" take="1" kind="noteon" key="65"
+                        at="24000" tolerance="4096" count="1"/>
+    <assert-midi-events scope="clip" clip="Arr:0,0" take="1" kind="noteon" key="67"
+                        at="60000" tolerance="4096" count="1"/>
+    <!-- Nothing reached the master's lane but the placement. -->
+    <assert-clip-window clip="0,0" startTime="96000" duration="288000"/>
+
+    <!-- ONE undo removes the whole take. -->
+    <undo/>
+    <assert-midi-recorded trackPath="Arr:0" clips="0"/>
+    <assert-clip-window clip="0,0" startTime="96000" duration="288000"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="1"/>
+    <assert-track-count root="Arr" equals="2"/>
+  </assertions>
+
+</SActionScript>

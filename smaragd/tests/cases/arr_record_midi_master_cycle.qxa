@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Proposal 58 answer 4 (QBX-330, QBX-247): THE MASTER'S CYCLE over an
+  arrangement placement. A pass is EVERY traversal of the arrangement's
+  region, whatever caused it - here the master's own cycle wrap.
+
+  Arr's asset ArrOnce windows Arr 0..96000, NO loop, at master 96000. The
+  master cycles 0 .. 192000, so the arrangement is heard in the SECOND half of
+  every cycle pass. The take starts at 0 and arr_perf.txt is started at
+  120000, so its notes are played at UNWRAPPED master 120000 + 48 * on-ms:
+
+    note  unwrapped  cycle pass  real     heard as
+    60     120000        0       120000   Arr 24000
+    62     168000        0       168000   Arr 72000
+    64     216000        1        24000   nothing (first half)   DROPPED
+    65     264000        1        72000   nothing (first half)   DROPPED
+    67     300000        1       108000   Arr 12000
+
+  Every traversal of the arrangement is a pass, landing as a take on ONE
+  column at Arr 0 (where each was first heard). A recorder that ignored the
+  master's wrap would see the arrangement only once.
+
+  WHY THE CYCLE STARTS AT 0: a MIDI cycle take whose cycle and locator start
+  at 96000 never anchored its clock in this headless run, on a plain MASTER
+  track as well (measured: anchored=0, stop=96000) - a separate defect,
+  reported with this change rather than worked around inside it.
+-->
+<SActionScript version="1" name="arr_record_midi_master_cycle">
+
+  <setup project="new"/>
+
+  <actions>
+    <snap-to-grid-disable/>
+    <add-track index="-1"/>
+    <create-arrangement name="Arr"/>
+    <add-track arrangement="Arr" index="-1"/>
+    <insert-plugin trackPath="Arr:0" slotIndex="0"
+                   format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="0" nOut="2"
+                   isInstrument="true"/>
+    <add-track arrangement="Arr" index="-1"/>
+    <insert-midi-clip trackPath="Arr:1" timePos="0" duration="15360" name="Held"/>
+    <create-asset container="Arr:" startOffset="0" duration="96000" assetName="ArrOnce"/>
+    <place-asset assetName="ArrOnce" trackPath="0" timePos="96000"/>
+
+    <set-property key="rangeStart" value="[0]"/>
+    <set-property key="rangeEnd" value="[192000]"/>
+    <set-property key="rangeValid" value="[true]"/>
+    <cycle-enable/>
+
+    <set-monitor-mode trackPath="Arr:0" mode="off"/>
+    <set-track-input trackPath="Arr:0" input="midi:capture:any"/>
+    <set-locator position="0"/>
+    <arm-track trackPath="Arr:0" armed="1"/>
+
+    <record-start/>
+    <midi-in-replay filePath="../arr_perf.txt" startFrame="120000"/>
+    <wait-ms ms="300"/>
+    <record-stop/>
+
+    <assert-midi-recorded trackPath="Arr:0" clips="1" passes="2" notes="3"
+                          contains="dropped=2 into=Arr"/>
+    <assert-take-column clip="Arr:0,0" takes="2"/>
+    <assert-midi-events scope="clip" clip="Arr:0,0" take="0" kind="noteon" count="2"/>
+    <assert-midi-events scope="clip" clip="Arr:0,0" take="0" kind="noteon" key="60"
+                        at="24000" tolerance="4096" count="1"/>
+    <assert-midi-events scope="clip" clip="Arr:0,0" take="0" kind="noteon" key="62"
+                        at="72000" tolerance="4096" count="1"/>
+    <assert-midi-events scope="clip" clip="Arr:0,0" take="1" kind="noteon" count="1"/>
+    <assert-midi-events scope="clip" clip="Arr:0,0" take="1" kind="noteon" key="67"
+                        at="12000" tolerance="4096" count="1"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="1"/>
+    <assert-track-count root="Arr" equals="2"/>
+  </assertions>
+
+</SActionScript>

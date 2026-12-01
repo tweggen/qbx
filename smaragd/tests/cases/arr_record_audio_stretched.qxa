@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Proposal 58 answer 7 (QBX-330, QBX-247): AUDIO CANNOT BE RECORDED THROUGH A
+  STRETCH, and MIDI can.
+
+  Env, set on the CTest entry: SMARAGD_AUDIO_INPUT_BACKEND=file:../test_position.wav,
+  SMARAGD_CAPTURE_SPEED=1; RUN_SERIAL.
+
+  ArrSlow windows Arr 0..96000 and sits on master lane 0 at 96000, stretched
+  x2 (192000 long): a master frame is half an arrangement frame there, so a
+  linearly placed recording would play back at the wrong speed and pitch.
+  Arr:0 is an audio track and Arr:2 an instrument track with a MIDI input,
+  both armed; one press records from master 48000.
+
+  Expected: the AUDIO lane is skipped with its reason and holds nothing; the
+  MIDI lane records, every note mapped through the stretch (master 120000 ->
+  Arr 12000, 168000 -> 36000, 216000 -> 60000, 252000 -> 78000; the note at
+  72000, before the placement, is dropped).
+-->
+<SActionScript version="1" name="arr_record_audio_stretched">
+
+  <setup project="new"/>
+
+  <actions>
+    <snap-to-grid-disable/>
+    <add-track index="-1"/>
+    <create-arrangement name="Arr"/>
+    <add-track arrangement="Arr" index="-1"/>
+    <add-track arrangement="Arr" index="-1"/>
+    <insert-midi-clip trackPath="Arr:1" timePos="0" duration="15360" name="Held"/>
+    <add-track arrangement="Arr" index="-1"/>
+    <insert-plugin trackPath="Arr:2" slotIndex="0"
+                   format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="0" nOut="2"
+                   isInstrument="true"/>
+    <create-asset container="Arr:" startOffset="0" duration="96000" assetName="ArrSlow"/>
+    <place-asset assetName="ArrSlow" trackPath="0" timePos="96000"/>
+    <resize-clip clip="0,0" startTime="96000" startOffset="0"
+                 duration="192000" loopLength="0" stretch="2.0"/>
+    <assert-arrangement-visits root="Arr" from="48000" to="288000" count="1"
+        contains="n=1 [96000,288000)@0 u=0"/>
+
+    <set-monitor-mode trackPath="Arr:0" mode="off"/>
+    <set-track-input trackPath="Arr:0" input="audio:qxa-record-input:1"/>
+    <set-monitor-mode trackPath="Arr:2" mode="off"/>
+    <set-track-input trackPath="Arr:2" input="midi:capture:any"/>
+    <set-locator position="48000"/>
+    <arm-track trackPath="Arr:0" armed="1"/>
+    <arm-track trackPath="Arr:2" armed="1"/>
+
+    <record-start/>
+    <midi-in-replay filePath="../arr_perf.txt" startFrame="72000"/>
+    <wait-ms ms="300"/>
+    <record-stop/>
+
+    <assert-log since="record-stop"
+                contains="'Arr' is stretched where it is placed; audio cannot be recorded through a stretch"/>
+    <assert-recorded-clip trackPath="Arr:0" clips="0" contains="skipped=1"/>
+    <assert-midi-recorded trackPath="Arr:2" clips="1" notes="4"
+                          contains="dropped=1 into=Arr"/>
+    <assert-midi-events scope="clip" clip="Arr:2,0" kind="noteon" key="62"
+                        at="12000" tolerance="2048" count="1"/>
+    <assert-midi-events scope="clip" clip="Arr:2,0" kind="noteon" key="64"
+                        at="36000" tolerance="2048" count="1"/>
+    <assert-midi-events scope="clip" clip="Arr:2,0" kind="noteon" key="65"
+                        at="60000" tolerance="2048" count="1"/>
+    <assert-midi-events scope="clip" clip="Arr:2,0" kind="noteon" key="67"
+                        at="78000" tolerance="2048" count="1"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="1"/>
+    <assert-track-count root="Arr" equals="3"/>
+  </assertions>
+
+</SActionScript>

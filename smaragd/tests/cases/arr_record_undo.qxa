@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Proposal 58 (QBX-330, QBX-247): ONE PRESS IS ONE UNDO STEP ACROSS ROOTS
+  (plan 53 §5.4). A press that records a MASTER audio lane and an audio lane
+  inside Arr at once places a take in each root; one undo removes both, and
+  verify-undo compares every root's track count (QBX-246).
+
+  Env, set on the CTest entry: SMARAGD_AUDIO_INPUT_BACKEND=file:../test_position.wav,
+  SMARAGD_CAPTURE_SPEED=1; RUN_SERIAL.
+-->
+<SActionScript version="1" name="arr_record_undo">
+
+  <setup project="new"/>
+
+  <actions>
+    <snap-to-grid-disable/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <create-arrangement name="Arr"/>
+    <add-track arrangement="Arr" index="-1"/>
+    <add-track arrangement="Arr" index="-1"/>
+    <insert-midi-clip trackPath="Arr:1" timePos="0" duration="15360" name="Held"/>
+    <create-asset container="Arr:" startOffset="0" duration="96000" assetName="ArrOnce"/>
+    <place-asset assetName="ArrOnce" trackPath="0" timePos="0"/>
+
+    <set-monitor-mode trackPath="1" mode="off"/>
+    <set-track-input trackPath="1" input="audio:qxa-record-input:1"/>
+    <set-monitor-mode trackPath="Arr:0" mode="off"/>
+    <set-track-input trackPath="Arr:0" input="audio:qxa-record-input:1"/>
+    <set-locator position="24000"/>
+    <arm-track trackPath="1" armed="1"/>
+    <arm-track trackPath="Arr:0" armed="1"/>
+
+    <record-start/>
+    <wait-ms ms="1000"/>
+    <record-stop/>
+    <assert-recorded-clip trackPath="1" clips="1" contains="into=Arr"/>
+    <assert-recorded-clip trackPath="Arr:0" clips="1" startFrame="24000"
+                          startTolerance="0"/>
+
+    <undo/>
+    <assert-recorded-clip trackPath="1" clips="0"/>
+    <assert-recorded-clip trackPath="Arr:0" clips="0"/>
+    <redo/>
+    <assert-recorded-clip trackPath="1" clips="1"/>
+    <assert-recorded-clip trackPath="Arr:0" clips="1"/>
+  </actions>
+
+  <verify-undo/>
+
+  <assertions>
+    <assert-track-count equals="2"/>
+    <assert-track-count root="Arr" equals="2"/>
+  </assertions>
+
+</SActionScript>

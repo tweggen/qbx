@@ -6,6 +6,8 @@
 #include <QStandardPaths>
 
 #include <algorithm>
+
+#include "app/shell/srecordroots.h"
 #include <memory>
 
 #include "smaragd_version.h"
@@ -1941,6 +1943,33 @@ QString SApplication::recordingError() const
     return QString();
 }
 
+QString SApplication::recordRefusal() const
+{
+    const QString a = audioRecorder_ ? audioRecorder_->errorMessage() : QString();
+    const QString m = midiRecorder_ ? midiRecorder_->errorMessage() : QString();
+    // The two recorders' own words for "nothing was armed for me".
+    const bool aReal = !a.isEmpty() && a != QLatin1String( "no armed tracks" );
+    const bool mReal = !m.isEmpty() && m != QLatin1String( "no armed MIDI tracks" );
+    if( aReal && mReal ) return a + QStringLiteral( "; " ) + m;
+    if( aReal ) return a;
+    if( mReal ) return m;
+    return a.isEmpty() ? ( m.isEmpty() ? QStringLiteral( "no armed tracks" ) : m )
+                       : a;
+}
+
+void SApplication::notifyRecordedIntoArrangements( const QStringList &roots )
+{
+    if( roots.isEmpty() ) return;
+    QStringList quoted;
+    for( const QString &r : roots ) quoted << QStringLiteral( "'%1'" ).arg( r );
+    const QString msg =
+        QStringLiteral( "recorded into %1; disarm to hear it in the master" )
+            .arg( quoted.join( QStringLiteral( ", " ) ) );
+    // THE LOG LINE IS THE GATE (arr_record_held), as for takesLanded.
+    TW_LOGI( "ui.shell", "[REC] %s", qPrintable( msg ) );
+    emit recordedIntoArrangements( msg );
+}
+
 void SApplication::stopRecording()
 {
     // A preamble in flight is CANCELLED rather than stopped: nothing has been
@@ -1966,6 +1995,23 @@ void SApplication::stopRecording()
     if( midiRecorder_ ) midiRecorder_->stop();
     if( audioRecorder_ ) audioRecorder_->stop();
     endRecordCommit();
+    // Proposal 58 answer 11: the arrangements this press recorded into, once.
+    // The recorders leave every arm as it was, so each of them is still held.
+    {
+        QStringList into;
+        if( midiRecorder_ ) into = midiRecorder_->lastArrangements();
+        if( audioRecorder_ )
+            for( const QString &r : audioRecorder_->lastArrangements() )
+                if( !into.contains( r ) ) into.append( r );
+        std::sort( into.begin(), into.end() );
+        // ...that are HELD: only of those is "the master hears it after the
+        // disarm" true (QBX-283 holds a placement whose content hears a
+        // live-owned track; an armed track that is not monitored owns nothing).
+        QStringList heldInto;
+        for( const QString &r : into )
+            if( srecroots::held( currentProject_, r ) ) heldInto.append( r );
+        notifyRecordedIntoArrangements( heldInto );
+    }
     if( wasMidiOnly ) {
         midiOwnsTransport_ = false;
         if( isPlaying_ ) setPlaybackRunning( false );
