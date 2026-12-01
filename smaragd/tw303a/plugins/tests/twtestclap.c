@@ -190,6 +190,7 @@
 #define TW_TESTCLAP_ID      "tw.test.clap.gain"
 #define TW_TESTCLAP_SKEW_ID "tw.test.clap.stereoskew"
 #define TW_TESTCLAP_SINE_ID "tw.test.clap.sine"
+#define TW_TESTCLAP_SINE_MIDI_ID "tw.test.clap.sine.midi"
 #define TW_TESTCLAP_ARP_ID  "tw.test.clap.arp"
 #define TW_TESTCLAP_GUI_ID  "tw.test.clap.gui"
 #define TW_TESTCLAP_RESTART_ID "tw.test.clap.restart"
@@ -317,6 +318,30 @@ static const clap_plugin_descriptor_t s_desc_sine = {
    .support_url  = "",
    .version      = "1.0.0",
    .description  = "Test fixture: 16-voice envelope-less sine instrument",
+   .features     = s_features_inst,
+};
+
+/* tw.test.clap.sine.midi (QBX-341) - tw.test.clap.sine whose note input
+ * offers ONLY CLAP_NOTE_DIALECT_MIDI, so the host's negotiation has one answer
+ * and every note reaches the fixture as a raw MIDI 1.0 CLAP_EVENT_MIDI. That
+ * is the only way a gate can reach twClapPlugin's MIDI-dialect writer: the
+ * plain sine prefers CLAP and gets it.
+ *
+ * It decodes the bytes the way a MIDI 1.0 synth does: 0x9n k v with v > 0 is
+ * a note-on at velocity v/127, and 0x9n k 0 - like 0x8n - is a NOTE-OFF. So a
+ * host that writes a note-on at velocity 0 is heard as silence, which is the
+ * defect the gate exists to catch. Voices, amplitude and phase are the sine's
+ * own: rms of a held note = (v/127)/sqrt(2) * gain. */
+static const clap_plugin_descriptor_t s_desc_sine_midi = {
+   .clap_version = CLAP_VERSION_INIT,
+   .id           = TW_TESTCLAP_SINE_MIDI_ID,
+   .name         = "Smaragd Test Sine (MIDI)",
+   .vendor       = "Smaragd",
+   .url          = "https://github.com/tweggen/qbx",
+   .manual_url   = "",
+   .support_url  = "",
+   .version      = "1.0.0",
+   .description  = "Test fixture: the sine instrument, MIDI 1.0 note dialect only",
    .features     = s_features_inst,
 };
 
@@ -502,6 +527,9 @@ typedef struct {
 
    /* tw.test.clap.monosplit: every SPLIT port is mono (proposal 55 M2) */
    int      monoPorts;
+
+   /* tw.test.clap.sine.midi (QBX-341): the note input speaks MIDI 1.0 only */
+   int      midiDialect;
 
    /* tw.test.clap.splittail (QBX-264): the main out is env[], see the header */
    int      tailMain;
@@ -863,6 +891,10 @@ static bool tc_note_ports_get( const clap_plugin_t *p, uint32_t index, bool is_i
     * visible (the fixture then never sees a note_id). */
    info->supported_dialects = CLAP_NOTE_DIALECT_CLAP | CLAP_NOTE_DIALECT_MIDI;
    info->preferred_dialect  = CLAP_NOTE_DIALECT_CLAP;
+   if( self->midiDialect && is_input ) {
+      info->supported_dialects = CLAP_NOTE_DIALECT_MIDI;
+      info->preferred_dialect  = CLAP_NOTE_DIALECT_MIDI;
+   }
    strncpy( info->name, is_input ? "Note In" : "Note Out", CLAP_NAME_SIZE - 1 );
    return true;
 }
@@ -1314,7 +1346,8 @@ static clap_process_status tc_process_sine( tw_testclap_t *self,
       if( !h || h->space_id != CLAP_CORE_EVENT_SPACE_ID )
          continue;
       if( h->type != CLAP_EVENT_NOTE_ON && h->type != CLAP_EVENT_NOTE_OFF &&
-          h->type != CLAP_EVENT_NOTE_CHOKE && h->type != CLAP_EVENT_PARAM_VALUE )
+          h->type != CLAP_EVENT_NOTE_CHOKE && h->type != CLAP_EVENT_PARAM_VALUE &&
+          !( h->type == CLAP_EVENT_MIDI && self->midiDialect ) )
          continue;
 
       uint32_t t = h->time < n ? h->time : n;
@@ -1326,6 +1359,26 @@ static clap_process_status tc_process_sine( tw_testclap_t *self,
       if( h->type == CLAP_EVENT_PARAM_VALUE ) {
          const clap_event_param_value_t *e = (const clap_event_param_value_t *)h;
          tc_apply_param( self, e->param_id, e->value );
+         continue;
+      }
+
+      if( h->type == CLAP_EVENT_MIDI ) {
+         /* MIDI 1.0, decoded as a synth would (see s_desc_sine_midi). */
+         const clap_event_midi_t *me = (const clap_event_midi_t *)h;
+         const uint8_t st = me->data[0] & 0xF0;
+         if( st != 0x80 && st != 0x90 )
+            continue;
+         clap_event_note_t n;
+         memset( &n, 0, sizeof( n ) );
+         n.note_id    = -1;
+         n.port_index = (int16_t)me->port_index;
+         n.channel    = (int16_t)( me->data[0] & 0x0F );
+         n.key        = (int16_t)( me->data[1] & 0x7F );
+         n.velocity   = (double)( me->data[2] & 0x7F ) / 127.0;
+         if( st == 0x90 && me->data[2] != 0 )
+            tc_note_on( self, &n );
+         else
+            tc_note_off( self, &n, out, t );   /* 0x8n, and 0x9n k 0 */
          continue;
       }
 
@@ -1838,7 +1891,7 @@ static void tc_on_main_thread( const clap_plugin_t *p )
 static uint32_t tc_factory_count( const clap_plugin_factory_t *f )
 {
    (void)f;
-   return 12;
+   return 13;
 }
 
 static const clap_plugin_descriptor_t *
@@ -1857,6 +1910,7 @@ tc_factory_descriptor( const clap_plugin_factory_t *f, uint32_t index )
    if( index == 9 ) return &s_desc_duck;
    if( index == 10 ) return &s_desc_splittail;
    if( index == 11 ) return &s_desc_dirty;
+   if( index == 12 ) return &s_desc_sine_midi;
    return NULL;
 }
 
@@ -1873,6 +1927,9 @@ static const clap_plugin_t *tc_factory_create( const clap_plugin_factory_t *f,
    if( !strcmp( id, TW_TESTCLAP_ID ) )           { kind = TW_KIND_GAIN; desc = &s_desc; }
    else if( !strcmp( id, TW_TESTCLAP_SKEW_ID ) ) { kind = TW_KIND_SKEW; desc = &s_desc_skew; }
    else if( !strcmp( id, TW_TESTCLAP_SINE_ID ) ) { kind = TW_KIND_SINE; desc = &s_desc_sine; }
+   /* The MIDI-dialect sine is the sine with one habit (QBX-341). */
+   else if( !strcmp( id, TW_TESTCLAP_SINE_MIDI_ID ) )
+                                                 { kind = TW_KIND_SINE; desc = &s_desc_sine_midi; }
    else if( !strcmp( id, TW_TESTCLAP_ARP_ID ) )  { kind = TW_KIND_ARP;  desc = &s_desc_arp; }
    else if( !strcmp( id, TW_TESTCLAP_SPLIT_ID ) ) { kind = TW_KIND_SPLIT; desc = &s_desc_split; }
    else if( !strcmp( id, TW_TESTCLAP_MONOSPLIT_ID ) )
@@ -1915,6 +1972,7 @@ static const clap_plugin_t *tc_factory_create( const clap_plugin_factory_t *f,
                       self->zeroOnReattach || self->marksDirtyOnShow;
    self->guiScale   = 1.0;
    self->monoPorts  = !strcmp( id, TW_TESTCLAP_MONOSPLIT_ID );
+   self->midiDialect = !strcmp( id, TW_TESTCLAP_SINE_MIDI_ID );
    self->tailMain   = !strcmp( id, TW_TESTCLAP_SPLITTAIL_ID );
    self->duckThreshold = 0.01;
    self->duckGain      = 0.25;

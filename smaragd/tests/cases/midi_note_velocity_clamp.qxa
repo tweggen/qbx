@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-341: add-note AND set-notes CLAMP A VELOCITY TO 1..127 AND SAY SO.
+
+  Author decision 2026-12-01: a note verb handed a velocity outside 1..127
+  stores the nearest bound and logs it; it does not refuse the action. 0 is
+  the case that matters (a MIDI 1.0 Note On at velocity 0 is a Note Off), 200
+  the other edge.
+
+  What is asserted is the STORED value, read from the saved project, because
+  the clip snapshot cannot tell: buildSeq floors every NoteOn at 1 and caps it
+  at 127 on its own, so assert-midi-events would read 1 and 127 even if the
+  verbs stored 0 and 200. On main they did store 0 and 200 (and a stored 0 is
+  written with no v= attribute at all), so every file assertion below fails
+  there, and so does every assert-log.
+-->
+<SActionScript version="1" name="midi_note_velocity_clamp">
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+    <insert-midi-clip trackPath="0" timePos="0" duration="3840" name="clamped"/>
+
+    <!-- ============================================================ add-note -->
+    <add-note clip="0,0" tick="0" dur="480" key="60" velocity="0" channel="0"/>
+    <assert-log contains="add-note: velocity 0 is outside 1..127; stored as 1" minCount="1" maxCount="1"/>
+    <add-note clip="0,0" tick="480" dur="480" key="62" velocity="200" channel="0"/>
+    <assert-log contains="add-note: velocity 200 is outside 1..127; stored as 127" minCount="1" maxCount="1"/>
+    <!-- in range: stored as given, and nothing is logged -->
+    <add-note clip="0,0" tick="960" dur="480" key="64" velocity="64.5" channel="0"/>
+    <assert-log contains="is outside 1..127" minCount="0" maxCount="0"/>
+
+    <save-project path="../../build/midi_note_velocity_clamp_add.qxp"/>
+    <assert-file-contains path="../../build/midi_note_velocity_clamp_add.qxp"
+                          text="key='60' v='1' v2"/>
+    <assert-file-contains path="../../build/midi_note_velocity_clamp_add.qxp"
+                          text="key='62' v='127' v2"/>
+    <assert-file-contains path="../../build/midi_note_velocity_clamp_add.qxp"
+                          text="key='64' v='64.5' v2"/>
+
+    <!-- =========================================================== set-notes -->
+    <set-notes clip="0,0">
+      <n tick="0"   dur="480" key="65" velocity="0"   channel="0"/>
+      <n tick="480" dur="480" key="67" velocity="200" channel="0"/>
+      <n tick="960" dur="480" key="69" velocity="-5"  channel="0"/>
+    </set-notes>
+    <assert-log contains="set-notes: velocity 0 is outside 1..127; stored as 1" minCount="1" maxCount="1"/>
+    <assert-log contains="set-notes: velocity 200 is outside 1..127; stored as 127" minCount="1" maxCount="1"/>
+    <assert-log contains="set-notes: velocity -5 is outside 1..127; stored as 1" minCount="1" maxCount="1"/>
+
+    <save-project path="../../build/midi_note_velocity_clamp_set.qxp"/>
+    <assert-file-contains path="../../build/midi_note_velocity_clamp_set.qxp"
+                          text="key='65' v='1' v2"/>
+    <assert-file-contains path="../../build/midi_note_velocity_clamp_set.qxp"
+                          text="key='67' v='127' v2"/>
+    <assert-file-contains path="../../build/midi_note_velocity_clamp_set.qxp"
+                          text="key='69' v='1' v2"/>
+
+    <!-- The clamp is an edit like any other: one undo puts back the add-note
+         table, clamped values and all. -->
+    <undo count="1"/>
+    <save-project path="../../build/midi_note_velocity_clamp_undo.qxp"/>
+    <assert-file-contains path="../../build/midi_note_velocity_clamp_undo.qxp"
+                          text="key='60' v='1' v2"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="1"/>
+  </assertions>
+
+</SActionScript>

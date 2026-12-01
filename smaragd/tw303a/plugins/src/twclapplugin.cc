@@ -1512,8 +1512,12 @@ void twClapPlugin::appendHostEvents( const twEventList &list, std::uint32_t nfra
         switch( ev.kind ) {
         case twEventKind::NoteOn:
             if( haveCl )       asNote( CLAP_EVENT_NOTE_ON );
+            // MIDI 1.0: a note-on at velocity 0 is a note-off, so a note-on
+            // below 1 is sent as the softest note (QBX-341). The CLAP dialect
+            // needs no floor of its own - CLAP says a 0.0 NOTE_ON is an
+            // ordinary note-on - and buildSeq has floored the model's notes.
             else if( haveMid ) asMidi( kMidiNoteOn, clamp7( (double)ev.key ),
-                                       clamp7( ev.value * 127.0 ) );
+                                       twMidi1NoteOnVelocity( ev.value * 127.0 ) );
             else               continue;
             break;
         case twEventKind::NoteOff:

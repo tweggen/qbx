@@ -52,6 +52,17 @@ std::vector<SEvent> readEventChildren( const class QDomElement &parent );
  */
 bool matchesNote( const SEvent &e, qint64 tick, int key, int channel );
 
+/**
+ * A note verb's velocity, CLAMPED to 1..127 (QBX-341, author decision
+ * 2026-12-01: clamp, do not refuse). A value outside the range - 0 above all,
+ * which on a MIDI 1.0 wire is a note-off - is stored as the nearest bound and
+ * logged as `<verb>: velocity <v> is outside 1..127; stored as <bound>`; NaN
+ * is stored as 1. Returns the value to store. For add-note and set-notes;
+ * NOT for set-events, the universal inverse, which must store exactly what it
+ * is handed or an undo could not restore what it took away.
+ */
+double clampNoteVelocity( double v, const char *verb );
+
 }  // namespace smidiactions
 
 #endif // _SMIDIACTIONSUPPORT_H_

@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-341: AN SMF EXPORT NEVER WRITES A NOTE ON AT VELOCITY 0.
+
+  A Standard MIDI File speaks MIDI 1.0, where a Note On at velocity 0 IS a
+  Note Off - twSmf's own reader turns one into a note-off, as every other
+  reader does. So a stored note whose velocity rounds below 1 must be written
+  as velocity 1, or the exported file silently loses it.
+
+  export-midi-file writes the SEQUENCE (SMidiSequence::tickSnapshot), not the
+  clip: the clip's velocityScale and automation are per-placement and do not
+  travel. A velocity below 1 therefore reaches the exporter only as a STORED
+  value - a project saved before QBX-341 or a hand-edited one, and in a script
+  through `set-events`, the universal inverse, which stores what it is given
+  (add-note and set-notes clamp since QBX-341; set-events must not, or undo
+  could not restore what it took away). Two stored notes: velocity 0 and 0.3.
+
+  On main both were written as 0x90 k 0 and came back as note-offs: the file
+  held 0 notes. Floored, both are written as 0x90 k 1 and re-import as notes
+  at velocity 1.
+
+  The writer's own floor (twsmf.cc encodeEvent) sits behind buildSeq's, which
+  already lifted the stored values to 1 in the tick snapshot, so this case
+  bites on the snapshot floor; the writer alone is gated by events_test's
+  "(g) MIDI 1.0 velocity floor" section.
+-->
+<SActionScript version="1" name="midi_export_velocity_floor">
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+    <insert-midi-clip trackPath="0" timePos="0" duration="3840" name="stored"/>
+    <set-events clip="0,0">
+      <n tick="0"   dur="480" key="60" velocity="0"   channel="0"/>
+      <n tick="960" dur="480" key="62" velocity="0.3" channel="0"/>
+    </set-events>
+
+    <export-midi-file clip="0,0" filePath="../../build/midi_export_velocity_floor.mid"
+                      type="1"/>
+    <assert-midi-file filename="../../build/midi_export_velocity_floor.mid"
+                      trackCount="1" noteCount="2"/>
+
+    <import-midi-file filePath="../../build/midi_export_velocity_floor.mid"
+                      timePos="0" mode="tracks" newTracks="1"/>
+    <assert-midi-events scope="clip" clip="1,0" kind="note" count="2"/>
+    <assert-midi-events scope="clip" clip="1,0" kind="noteon" key="60"
+                        velocity="1" velocityTolerance="0.01" count="1"/>
+    <assert-midi-events scope="clip" clip="1,0" kind="noteon" key="62"
+                        velocity="1" velocityTolerance="0.01" count="1"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="2"/>
+  </assertions>
+
+</SActionScript>

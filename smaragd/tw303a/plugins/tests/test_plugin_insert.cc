@@ -2185,6 +2185,51 @@ static int testEventAbi()
         }
     }
 
+    // --- QBX-341: the CLAP MIDI 1.0 dialect never writes a velocity-0 Note On
+    //
+    // tw.test.clap.sine.midi offers ONLY the MIDI dialect, so every note goes
+    // out through twClapPlugin's CLAP_EVENT_MIDI writer, and it decodes a Note
+    // On at velocity 0 as a Note Off, as a MIDI 1.0 synth must. A note-on
+    // whose velocity is below 1 (0.3 in MIDI units here: the model floors
+    // its own notes at 1, so only the writer's floor stands between this and
+    // the wire) must be written as velocity 1 and sound as the softest note:
+    // rms = (1/127)/sqrt(2). Unfloored it was 0x90 60 0 - silence.
+    {
+        twPluginDescriptor d;
+        d.format = "clap";
+        d.uid    = "tw.test.clap.sine.midi";
+        d.path   = TW_TESTCLAP_PATH;
+        std::unique_ptr<twPlugin> p = registry.instantiate( d );
+        if( check( p != nullptr, "the MIDI-dialect CLAP sine instantiates" ) ) {
+            const twPluginCapabilities c = p->capabilities();
+            check( c.acceptsNotes && c.wantsMidi1Raw && !c.supportsNoteIds,
+                   "clap midi: the MIDI 1.0 dialect was negotiated" );
+            p->prepare( kRate, kBlock );
+
+            auto rmsOf = []( const std::vector<float> &v ) {
+                double s = 0.0;
+                for( float x : v ) s += (double)x * (double)x;
+                return v.empty() ? 0.0 : std::sqrt( s / (double)v.size() );
+            };
+            const std::uint32_t kTotal = 12 * kBlock;   // ~1 s, ~268 cycles
+
+            p->reset();
+            const Take loud = render( *p, { noteOn( 0, kKeyC4, kVel100, 1 ) }, kTotal );
+            const double wantLoud = kVel100 / std::sqrt( 2.0 );
+            check( std::fabs( rmsOf( loud.mono ) - wantLoud ) < 0.01 * wantLoud,
+                   ( "clap midi: control - velocity 100 decodes to (100/127)/sqrt(2) (got "
+                     + std::to_string( rmsOf( loud.mono ) ) + ")" ).c_str() );
+
+            p->reset();
+            const Take soft = render( *p, { noteOn( 0, kKeyC4, 0.3 / 127.0, 2 ) }, kTotal );
+            const double wantSoft = ( 1.0 / 127.0 ) / std::sqrt( 2.0 );
+            check( std::fabs( rmsOf( soft.mono ) - wantSoft ) < 0.01 * wantSoft,
+                   ( "clap midi: a note-on at velocity 0.3 is written as 0x90 k 1 and "
+                     "sounds at (1/127)/sqrt(2) = 0.005568, not as a note-off (got "
+                     + std::to_string( rmsOf( soft.mono ) ) + ")" ).c_str() );
+        }
+    }
+
     // --- AC4: the arpeggiator's event OUT ----------------------------------
     {
         twPluginDescriptor d;

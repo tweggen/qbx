@@ -773,6 +773,10 @@ const Fixture kFixtures[] = {
       "<assert-midi-options contains='backend=capture' absent='virtual=no'"
       " outputPorts='1' inputPorts='1'/>" },
     { "set-option", "<set-option key='midi/outOffsetMs' value='120'/>" },
+    // QBX-341. Every attribute is always written.
+    { "midi-out-emit",
+      "<midi-out-emit trackPath='0' kind='chase' key='62' velocity='0.3'"
+      " channel='1'/>" },
     // QBX-192. Every attribute of both is written only when given, so the
     // fixtures name all of them.
     { "assert-recording-options",
@@ -1367,6 +1371,10 @@ const LaneRow kLaneRows[] = {
     { "assert-track-head",         Accept, "read-only" },
     { "assert-track-name",         Accept, "read-only" },
     { "assert-track-volume",       Accept, "read-only" },
+    // QBX-341's writer-level seam. It changes no project state; a system
+    // lane cannot carry a MIDI-out port (set-track-midi-output refuses one),
+    // so the pump refuses it with "the track has no MIDI-out port".
+    { "midi-out-emit",             Accept, "a test seam; writes no project state" },
 
     // ===================== PROPOSAL 45 M7: THE SEND VERBS ==================
     //

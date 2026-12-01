@@ -13,6 +13,9 @@
 #include <QThread>
 
 #include "app/actions/sactionregistry.h"
+#include "app/objects/track/strack.h"
+#include "app/model/splacements.h"
+#include "app/model/sobjectpath.h"
 #include "app/servicesui/soptionsdialog.h"
 #include "app/shell/sapplication.h"
 #include "app/testkit/smidiintestactions.h"
@@ -635,6 +638,55 @@ bool SWaitMsAction::readXml( const QDomElement &elem, int )
     return true;
 }
 
+// ----------------------------------------------------------------- midi-out-emit
+
+SApplyResult SMidiOutEmitAction::apply( SProject *project )
+{
+    if( kind_ != QStringLiteral( "noteon" ) && kind_ != QStringLiteral( "chase" ) ) {
+        qWarning() << "midi-out-emit: kind must be noteon or chase, not" << kind_;
+        return { false, nullptr };
+    }
+    // PARSE FIRST: parseInto() is what SETS pathRoot_ (see assert-midi-events).
+    const QList<int> idx = strackpath::parseInto( pathRoot_, trackPath_ );
+    STrack *track = project ? dynamic_cast<STrack *>( splacements::laneAt(
+        splacements::rootNamed( project, pathRoot_ ), idx ) ) : nullptr;
+    if( !track ) {
+        qWarning() << "midi-out-emit: no track at" << trackPath_;
+        return { false, nullptr };
+    }
+    SMidiOutPump *pump = SApplication::app().midiOutPump();
+    if( !pump ) {
+        qWarning() << "midi-out-emit: no MIDI-out pump";
+        return { false, nullptr };
+    }
+    QString why;
+    if( !pump->emitNoteForTest( track, key_, channel_, velocity_,
+                                kind_ == QStringLiteral( "chase" ), &why ) ) {
+        qWarning() << "midi-out-emit:" << why;
+        return { false, nullptr };
+    }
+    return { true, nullptr };   // not undoable: it changes no project state
+}
+
+void SMidiOutEmitAction::writeXml( QDomElement &elem ) const
+{
+    elem.setAttribute( "trackPath", trackPath_ );
+    elem.setAttribute( "kind", kind_ );
+    elem.setAttribute( "key", key_ );
+    elem.setAttribute( "velocity", QString::number( velocity_, 'g', 17 ) );
+    elem.setAttribute( "channel", channel_ );
+}
+
+bool SMidiOutEmitAction::readXml( const QDomElement &elem, int )
+{
+    trackPath_ = elem.attribute( "trackPath", "" );
+    kind_      = elem.attribute( "kind", "noteon" );
+    key_       = elem.attribute( "key", "60" ).toInt();
+    velocity_  = elem.attribute( "velocity", "100" ).toDouble();
+    channel_   = elem.attribute( "channel", "0" ).toInt();
+    return true;
+}
+
 static const bool s_reg_midi_out_verbs = (
     SActionRegistry::instance().registerType(
         QStringLiteral( "assert-midi-out" ),
@@ -660,4 +712,7 @@ static const bool s_reg_midi_out_verbs = (
     SActionRegistry::instance().registerType(
         QStringLiteral( "wait-ms" ),
         []{ return new SWaitMsAction; } ),
+    SActionRegistry::instance().registerType(
+        QStringLiteral( "midi-out-emit" ),
+        []{ return new SMidiOutEmitAction; } ),
     true );

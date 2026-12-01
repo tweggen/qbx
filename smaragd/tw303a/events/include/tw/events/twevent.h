@@ -84,6 +84,22 @@ inline bool twEventIsMetadata(twEventKind k) {
     }
 }
 
+// The data byte of a MIDI 1.0 NOTE ON for a velocity in the MIDI domain
+// (0..127, fractions allowed): rounded, capped at 127 and FLOORED AT 1.
+//
+// On a MIDI 1.0 wire a Note On at velocity 0 IS a Note Off, so a note the
+// product means to PLAY must never leave as one: a velocity that rounds below
+// 1 plays as the softest note (QBX-341, author decision 2026-12-01). Every
+// MIDI 1.0 writer spells a note-on's velocity through this - the MIDI-out pump
+// (main path and chase), the SMF writer, the CLAP MIDI dialect and the AU
+// host. A writer holding a NORMALISED velocity (the plugin ABI's 0..1) passes
+// value * 127. NaN maps to 1, like everything else below 1.
+inline uint8_t twMidi1NoteOnVelocity(double v) {
+    if (!(v >= 1.5)) return 1;
+    if (v >= 126.5) return 127;
+    return (uint8_t)(v + 0.5);
+}
+
 // Field-by-field equality — the identity the round-trip gates compare with.
 // Payload BYTES are not compared here (the offsets index different arenas);
 // twEventSeq::equalTables does that.

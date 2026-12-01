@@ -116,6 +116,10 @@ QStringList SAddNoteAction::knownAttributes() const
 
 SApplyResult SAddNoteAction::apply( SProject *project )
 {
+    // Clamped ONCE, into the member, before any broadcast: the group's
+    // children are built from it and a redo re-applies it, so the clamp is
+    // logged once per gesture rather than once per member or per redo.
+    velocity_ = smidiactions::clampNoteVelocity( velocity_, "add-note" );
     if( broadcast_ ) {
         SApplyResult out{ false, nullptr };
         if( expandBroadcast( project, clipPath_, pathRoot_,
@@ -273,6 +277,10 @@ QStringList SSetNotesAction::knownAttributes() const
 
 SApplyResult SSetNotesAction::apply( SProject *project )
 {
+    // As add-note: clamped once, into the member, before any broadcast.
+    for( SEvent &e : notes_ )
+        if( e.kind == twEventKind::NoteOn )
+            e.value = smidiactions::clampNoteVelocity( e.value, "set-notes" );
     if( broadcast_ ) {
         SApplyResult out{ false, nullptr };
         if( expandBroadcast( project, clipPath_, pathRoot_,
