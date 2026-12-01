@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-344. Whoever applies an inverse OWNS the action that apply returns.
+
+  THE DEFECT. Applying an inverse hands back an action of its own: the
+  inverse's inverse, i.e. a redo. When a composite's child failed part-way,
+  SCompositeAction::apply rolled back the children it had already applied by
+  applying each collected inverse in reverse, and ignored what each of those
+  applies returned. Nobody else held a pointer to it, so every rollback leaked
+  one action per rolled-back child; a rolled-back child that is itself a
+  composite leaked a whole composite of redos. Nothing about a leak shows in
+  the project, so the testkit's `probe-lifetime` counts the objects its
+  applies make (`made`) and those still alive (`live`); a probe the script
+  parsed is not counted.
+
+  THE SECTIONS, cumulative counts (one process per case):
+
+    (a) A FORWARD composite whose second child refuses. The first child's
+        inverse I1 is applied by the rollback and returns a redo R1. Both
+        must be gone: made=2 live=0. On main live=1 (R1).
+    (b) The same with the rolled-back child a NESTED composite of two probes:
+        its inverse composite returns a redo COMPOSITE of two. made=6 live=0.
+        On main live=3.
+    (c) A rollback INSIDE AN UNDO: the forward composite applies, and on undo
+        its inverse composite's second child (child 0's inverse, run last)
+        refuses, so the inverse composite rolls back the redo R5 it just got,
+        which returns a fresh inverse. made=10, and live=2: the undo command
+        still holds I4 and I5. On main live=6.
+    (d) The undo and redo PATHS, which own what they get already (measured on
+        main; kept so they stay that way): an undo deletes the redo the
+        inverse returns (SActionHistory::submit, skipHistory), a redo adopts
+        the fresh inverse and deletes the old one (QBX-276). Pushing this
+        composite also discards (c)'s undone command and the two inverses it
+        held. live stays 2 throughout: the stack holds one inverse composite.
+
+  `made` is asserted beside `live` every time, so a rollback or an undo that
+  never ran cannot pass as "nothing leaked".
+
+  `verify-undo` is not used: (c)'s undo is refused by design, so the undo and
+  redo counts cannot balance.
+-->
+<SActionScript version="1" name="composite_rollback_owns_redo">
+
+  <setup project="new"/>
+
+  <actions>
+    <!-- ========== (a) a forward composite, child 1 refuses ========== -->
+    <apply-composite expectReject="true">
+      <probe-lifetime/>
+      <probe-lifetime fail="1"/>
+    </apply-composite>
+    <assert-lifetime-probe made="2" live="0"/>
+
+    <!-- ========== (b) the rolled-back child is a composite ========== -->
+    <apply-composite expectReject="true">
+      <apply-composite>
+        <probe-lifetime/>
+        <probe-lifetime/>
+      </apply-composite>
+      <probe-lifetime fail="1"/>
+    </apply-composite>
+    <assert-lifetime-probe made="6" live="0"/>
+
+    <!-- ========== (c) an undo that rolls back ========== -->
+    <apply-composite>
+      <probe-lifetime failInverse="1"/>
+      <probe-lifetime/>
+    </apply-composite>
+    <assert-lifetime-probe made="8" live="2"/>
+    <undo/>
+    <assert-log contains="probe-lifetime: the inverse refuses" level="warn"
+                minCount="1" maxCount="1"/>
+    <assert-lifetime-probe made="10" live="2"/>
+
+    <!-- ========== (d) the undo and redo paths ========== -->
+    <apply-composite>
+      <probe-lifetime/>
+      <probe-lifetime/>
+    </apply-composite>
+    <assert-lifetime-probe made="12" live="2"/>
+    <undo/>
+    <assert-lifetime-probe made="14" live="2"/>
+    <redo/>
+    <assert-lifetime-probe made="16" live="2"/>
+    <undo/>
+    <redo/>
+    <assert-lifetime-probe made="20" live="2"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="0"/>
+  </assertions>
+
+</SActionScript>

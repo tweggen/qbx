@@ -99,6 +99,20 @@ Invariants:
    (child 0)) returned no inverse`); the nested one stays silent. Gate:
    `composite_undo_log` (both directions, through the testkit's
    `apply-composite` seam for the forward one).
+9. **WHOEVER APPLIES AN INVERSE OWNS WHAT THAT APPLY RETURNS** (QBX-344).
+   Applying an inverse hands back the inverse's inverse, a redo, and nobody
+   else holds it. The three places that apply inverses each settle it: an
+   UNDO deletes it (`SActionHistory::submit(…, true)`), a REDO adopts the
+   fresh inverse and deletes the old one (inv. 7), and a composite's
+   ROLLBACK deletes every redo its rollback produced, after the whole
+   rollback has run and before the inverses that produced them, as an undo
+   does (an undo deletes the inverse composite's redo once that composite
+   has finished, and the inverse itself lives on in the undo command). Until
+   QBX-344 the rollback dropped them: one leaked action per rolled-back
+   child, a whole composite of redos for a rolled-back nested composite.
+   Gate: `composite_rollback_owns_redo` (`probe-lifetime`, which counts the
+   objects its applies made and those still alive; its section (d) pins the
+   undo and redo paths too).
 
 How to test: action_roundtrip_test.exe; every qxa case exercises the
 submit/apply/reject path.

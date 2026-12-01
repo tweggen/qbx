@@ -47,9 +47,23 @@ SApplyResult SCompositeAction::apply( SProject *project )
         SApplyResult r = applyPropagatingRoot( child, project );
         if( !r.applied ) {
             // Roll back what we already did (reverse order, best effort).
+            //
+            // WHAT EACH ROLLED-BACK INVERSE RETURNS IS OURS (QBX-344). An
+            // inverse's apply hands back ITS inverse -- a redo -- and nobody
+            // else holds it: it leaked, one action per rolled-back child, a
+            // whole composite of them for a nested one. Deleted the way an
+            // undo deletes the redo its inverse returns: once the whole
+            // rollback has run (an undo frees an inverse composite's redo
+            // only after that composite finished), and BEFORE the inverses
+            // that made them, since a redo may borrow from its producer as an
+            // inverse borrows from its forward (actions CONTRACT inv. 7, 9).
+            QList<SAction *> redos;
             for( int i = inverses.size() - 1; i >= 0; --i ) {
-                if( inverses[i] ) inverses[i]->apply( project );
+                if( !inverses[i] ) continue;
+                const SApplyResult back = inverses[i]->apply( project );
+                if( back.inverse ) redos.append( back.inverse );
             }
+            qDeleteAll( redos );
             qDeleteAll( inverses );
             return {false, nullptr};
         }
