@@ -803,6 +803,9 @@ foreach(_rec record_offset_zero record_loop_takes record_loop_late_start record_
               # where the audio and the event planner must agree number for
               # number (plan 53 P3 / QBX-181).
               record_mixed_band_punch
+              # ...and its neighbours, one undo step each (QBX-190): the mixed
+              # punch from an ARRANGEMENT tab, and the MIDI-only punch.
+              record_punch_one_undo
               # The ONE merge-columns refusal that needs a recorder: a growing
               # clip exists only while a pass runs (plan 53 §6.1 / A1).
               merge_columns_refused_live

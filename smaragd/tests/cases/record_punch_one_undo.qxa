@@ -1,0 +1,136 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-190. A PUNCHED PRESS IS ONE UNDO STEP, from an ARRANGEMENT TAB too, and
+  a MIDI-ONLY punch ends the press it belongs to.
+
+  `record_mixed_band_punch` gates the mixed punch from the master. This case
+  pins the two neighbours the fix has to hold for:
+
+  SECTION 1 - A MIXED PUNCH FROM AN ARRANGEMENT'S OWN TAB. Arr holds an audio
+  lane (Arr:0) and a MIDI lane (Arr:1); its asset ArrOnce windows Arr 0..192000
+  and sits on master lane 0 at 0, so arrangement frames ARE master frames and
+  the punch [48000, 96000) lies inside the placement. The Arr tab is opened and
+  made active before the press. Each recorder ends on its own clock: the MIDI
+  half when the playhead passes the out point, the audio half one input latency
+  (4800 frames) later. On main the two commits were two undo steps, so ONE
+  undo took the audio take and left the MIDI take behind.
+
+  SECTION 2 - A MIDI-ONLY PUNCH, the single-recorder path. Only the master's
+  MIDI lane 1 is armed. On main the MIDI recorder's punch-out committed its own
+  take but nothing ended the PRESS: the MIDI half owns the transport when it
+  records alone (`midiOwnsTransport_`), only `SApplication::stopRecording()`
+  gives it back, and a punch-out never went there - so the transport kept
+  rolling after the take had ended and `record-stop` was refused ("not
+  recording"). The take must land as one step, and the transport must stop
+  with the locator lined up on where the take began.
+
+  Env, set on the CTest entry: SMARAGD_CAPTURE_SPEED=1, RUN_SERIAL, the file
+  input backend, 4800 frames of input latency (record_mixed_band_punch's).
+
+  The two sections run in ONE case on purpose: section 2 begins with new
+  actions, which drop section 1's redo entry, so `verify-undo` at the end
+  walks a stack whose undo and redo counts agree.
+-->
+<SActionScript version="1" name="record_punch_one_undo">
+
+  <setup project="new"/>
+
+  <actions>
+    <snap-to-grid-disable/>
+
+    <!-- ===== SECTION 1: a mixed punch from the Arr tab ===================== -->
+
+    <!-- Master lane 0 carries the placement; master lane 1 is section 2's
+         MIDI lane, built now so the master's track count is final. -->
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <create-arrangement name="Arr"/>
+    <add-track arrangement="Arr" index="-1"/>
+    <add-track arrangement="Arr" index="-1"/>
+    <!-- 4 s of material on a third, unarmed Arr lane, so the asset keeps the
+         window it is given. -->
+    <add-track arrangement="Arr" index="-1"/>
+    <insert-midi-clip trackPath="Arr:2" timePos="0" duration="7680" name="Held"/>
+    <create-asset container="Arr:" startOffset="0" duration="192000" assetName="ArrOnce"/>
+    <place-asset assetName="ArrOnce" trackPath="0" timePos="0"/>
+
+    <set-monitor-mode trackPath="Arr:0" mode="off"/>
+    <set-monitor-mode trackPath="Arr:1" mode="off"/>
+    <set-track-input trackPath="Arr:0" input="audio:qxa-record-input:1"/>
+    <set-track-input trackPath="Arr:1" input="midi:capture:any"/>
+
+    <!-- THE PUNCH: 1 s to 2 s, Cycle OFF. -->
+    <set-property key="rangeStart" value="[48000]"/>
+    <set-property key="rangeEnd" value="[96000]"/>
+    <set-property key="rangeValid" value="[true]"/>
+    <set-property key="recordMode" value='["takes"]'/>
+
+    <open-arrangement-tab name="Arr"/>
+    <activate-tab name="Arr"/>
+    <set-locator position="0"/>
+    <arm-track trackPath="Arr:0" armed="1"/>
+    <arm-track trackPath="Arr:1" armed="1"/>
+
+    <record-start/>
+    <midi-in-replay filePath="../midi_perf4.txt" startFrame="54000"/>
+    <!-- Both halves end by themselves at the out point. -->
+    <wait-ms ms="3000"/>
+
+    <assert-recorded-clip trackPath="Arr:0" clips="1" passes="1"
+                          startFrame="48000" startTolerance="0"
+                          durationFrames="48000" durationTolerance="0"/>
+    <assert-midi-recorded trackPath="Arr:1" clips="1" passes="1" minNotes="4"
+                          contains="into=Arr"/>
+    <!-- Nothing reached the master's lane but the placement. -->
+    <assert-clip-window clip="0,0" startTime="0" duration="192000"/>
+
+    <!-- ONE undo takes BOTH halves away. On main it takes only the audio half,
+         which committed last, and the MIDI take stays. -->
+    <undo/>
+    <assert-recorded-clip trackPath="Arr:0" clips="0"/>
+    <assert-midi-recorded trackPath="Arr:1" clips="0"/>
+    <assert-clip-window clip="0,0" startTime="0" duration="192000"/>
+    <!-- ...and ONE redo brings both back: the step is the whole press. -->
+    <redo/>
+    <assert-recorded-clip trackPath="Arr:0" clips="1"/>
+    <assert-midi-recorded trackPath="Arr:1" clips="1"/>
+    <undo/>
+    <assert-recorded-clip trackPath="Arr:0" clips="0"/>
+    <assert-midi-recorded trackPath="Arr:1" clips="0"/>
+
+    <!-- ===== SECTION 2: a MIDI-only punch on a master lane ============= -->
+
+    <!-- The Arr tab stays active: which tab is active does not decide where
+         a take lands, and the lane armed here is the MASTER's lane 1. -->
+    <arm-track trackPath="Arr:0" armed="0"/>
+    <arm-track trackPath="Arr:1" armed="0"/>
+    <set-monitor-mode trackPath="1" mode="off"/>
+    <set-track-input trackPath="1" input="midi:capture:any"/>
+    <set-locator position="0"/>
+    <arm-track trackPath="1" armed="1"/>
+
+    <record-start/>
+    <midi-in-replay filePath="../midi_perf4.txt" startFrame="54000"/>
+    <wait-ms ms="3000"/>
+
+    <!-- THE PRESS ENDED WITH THE TAKE. On main the transport was still
+         rolling here (the locator 3 s on, not 0) and this was accepted as
+         nothing: record-stop is REFUSED once no recorder is active. -->
+    <assert-locator position="0"/>
+    <record-stop expectReject="true"/>
+
+    <assert-midi-recorded trackPath="1" clips="1" passes="1" minNotes="4"/>
+    <undo/>
+    <assert-midi-recorded trackPath="1" clips="0"/>
+    <redo/>
+    <assert-midi-recorded trackPath="1" clips="1"/>
+  </actions>
+
+  <verify-undo/>
+
+  <assertions>
+    <assert-track-count equals="2"/>
+    <assert-track-count root="Arr" equals="3"/>
+  </assertions>
+
+</SActionScript>

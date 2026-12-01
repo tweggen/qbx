@@ -76,7 +76,7 @@ SMidiRecorder::SMidiRecorder( SApplication *app, QObject *parent )
 
 SMidiRecorder::~SMidiRecorder()
 {
-    if( active_ ) stop();
+    if( active_ || pending_ ) stop();
 }
 
 double SMidiRecorder::projectRate_() const
@@ -415,9 +415,17 @@ void SMidiRecorder::poll()
     // TRANSPORT and this recorder's clock is only valid while the RT is
     // publishing -- see the note on punchRegion_ for what the take looked like
     // before: nothing placed at all.
+    //
+    // IT ENDS THE CAPTURE AND NOTHING ELSE (QBX-190). The commit belongs to
+    // the PRESS: a mixed press's audio half is still capturing here (it ends
+    // one input latency later, when its MATERIAL passes the out point), and a
+    // commit on this tick was a second undo step. SApplication commits every
+    // half in one scope once none is capturing - at once, when this recorder
+    // was the press's only half.
     if( punch_ && !stopping_ && pos >= (qint64) punchOut_ ) {
         TW_LOGI( "shell", "[MREC] punch-out at %lld", (long long) punchOut_ );
-        stop();
+        endCapture_();
+        app_->recorderPunchedOut();
     }
 }
 
@@ -432,8 +440,23 @@ void SMidiRecorder::stop()
     // pre-capture running". No caller takes this route today, because
     // `SApplication::stopRecording()` cancels the preamble before it reaches
     // either recorder; the invariant should not depend on that staying true.
-    if( !active_ ) { cancelPreCapture(); return; }
+    if( !active_ && !pending_ ) { cancelPreCapture(); return; }
     if( stopping_ ) return;
+    // Phase 1, unless the punch-out already ran it (QBX-190); then phase 2.
+    if( active_ ) endCapture_();
+    stopping_ = true;
+    pending_ = false;
+    commit_();
+
+    TW_LOGI( "shell", "[MREC] stopped: %s", describe().toStdString().c_str() );
+    armed_.clear();
+    for( PortIn &p : ports_ ) p.msgs.clear();
+    stopping_ = false;
+}
+
+void SMidiRecorder::endCapture_()
+{
+    if( !active_ ) return;
     stopping_ = true;           // pollFinal_ re-enters poll(), which punches out
     active_ = false;
     timer_->stop();
@@ -442,12 +465,8 @@ void SMidiRecorder::stop()
     // stopped by whoever owns it: the anchor is only valid while the RT is
     // publishing, and every host time captured this run is mapped through it.
     pollFinal_();
-    commit_();
-
-    TW_LOGI( "shell", "[MREC] stopped: %s", describe().toStdString().c_str() );
-    armed_.clear();
-    for( PortIn &p : ports_ ) p.msgs.clear();
     stopping_ = false;
+    pending_ = true;
 }
 
 void SMidiRecorder::pollFinal_()

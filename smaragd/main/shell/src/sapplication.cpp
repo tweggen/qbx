@@ -1984,6 +1984,20 @@ void SApplication::notifyRecordedIntoArrangements( const QStringList &roots )
     emit recordedIntoArrangements( msg );
 }
 
+void SApplication::recorderPunchedOut()
+{
+    // The press ends with its LAST half (QBX-190). A half that is still
+    // capturing will call here itself when it reaches the out point; a user's
+    // stop before that goes through stopRecording() directly and commits the
+    // pending half with it.
+    if( isRecordingActive() ) {
+        TW_LOGI( "shell", "[REC] punch-out: one half ended, the press waits "
+                          "for the other" );
+        return;
+    }
+    stopRecording();
+}
+
 void SApplication::stopRecording()
 {
     // A preamble in flight is CANCELLED rather than stopped: nothing has been
@@ -1992,11 +2006,16 @@ void SApplication::stopRecording()
         cancelRecordPreamble();
         return;
     }
-    // The MIDI recorder commits FIRST, while the transport is still running:
+    // The MIDI recorder stops FIRST, while the transport is still running:
     // every host time it captured is mapped through the playhead clock's
     // anchor, and that anchor is only valid while the RT thread is publishing
     // (SPlayheadClock). The audio recorder's stop() is what ends the transport
     // when the take had an audio half.
+    //
+    // A half that ended ITSELF at the punch-out (QBX-190) arrives here PENDING:
+    // its capture is over and its stop() only commits. That is how a punched
+    // press reaches this function - recorderPunchedOut(), once the last half
+    // has ended - and what keeps it one step.
     const bool wasMidiOnly = midiOwnsTransport_;
     const offset_t midiStart =
         midiRecorder_ ? midiRecorder_->recordStartFrame() : (offset_t) 0;

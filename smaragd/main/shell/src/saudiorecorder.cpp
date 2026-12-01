@@ -100,7 +100,7 @@ SAudioRecorder::SAudioRecorder( SApplication *app, QObject *parent )
 
 SAudioRecorder::~SAudioRecorder()
 {
-    if( active_ ) stop();
+    if( active_ || pending_ ) stop();
 }
 
 double SAudioRecorder::projectRate_() const
@@ -534,12 +534,18 @@ void SAudioRecorder::poll()
 
     // PUNCH-OUT. The take ends by itself once its placement passes the out
     // point; there is no reason to keep filling pages that will be discarded.
+    //
+    // IT ENDS THE CAPTURE AND NOTHING ELSE (QBX-190). The commit belongs to
+    // the PRESS: a mixed press's MIDI half punched out on ITS clock, about one
+    // input latency earlier, and a commit here would be a second undo step.
+    // SApplication commits every half in one scope once none is capturing.
     if( punch_ && placement_.anchored && content_ ) {
         const std::int64_t end =
             placement_.placementFrame( (std::int64_t) content_->availableFrames() );
         if( end >= (std::int64_t) punchOut_ ) {
             TW_LOGI( "shell", "[REC] punch-out at %lld", (long long) punchOut_ );
-            stop();
+            endCapture_();
+            app_->recorderPunchedOut();
         }
     }
 }
@@ -552,7 +558,7 @@ double SAudioRecorder::recordedSeconds() const
 
 // -------------------------------------------------------------------- stop --
 
-void SAudioRecorder::stop()
+void SAudioRecorder::endCapture_()
 {
     if( !active_ ) return;
     active_ = false;
@@ -573,6 +579,15 @@ void SAudioRecorder::stop()
         placement_.anchored = true;
         trimmed_ = 0;
     }
+    pending_ = true;
+}
+
+void SAudioRecorder::stop()
+{
+    // Phase 1, unless the punch-out already ran it (QBX-190); then phase 2.
+    if( active_ ) endCapture_();
+    if( !pending_ ) return;
+    pending_ = false;
 
     commitPlacement_();
 

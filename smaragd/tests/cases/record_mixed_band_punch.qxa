@@ -100,7 +100,7 @@
          much a real-time pass captures is load-dependent, and the structural
          claim is the column below. -->
     <assert-recorded-clip trackPath="0" clips="1"/>
-    <assert-midi-recorded trackPath="1" minClips="1" passes="1" minNotes="4"
+    <assert-midi-recorded trackPath="1" clips="1" passes="1" minNotes="4"
                           mode="takes"/>
 
     <!-- AND HERE IS THE CLAIM: the same column on both lanes. -->
@@ -134,20 +134,17 @@
     <assert-midi-events scope="clip" clip="1,0" take="1" contains="key=60"/>
     <assert-midi-events scope="clip" clip="1,0" take="1" contains="key=65"/>
 
-    <!-- UNDO TAKES BOTH AWAY, and under a PUNCH it is TWO steps, not one.
-         Plan 53 B7's "one press is one undo step" holds for a press that ends
-         at a `record-stop`, where `SApplication::stopRecording()` opens one
-         scope around both commits, and `record_mixed_one_undo` gates exactly
-         that. A PUNCH ends each recorder on its own clock - the keys when the
-         PLAYHEAD passes the out point, the guitar when its recorded MATERIAL
-         does, about 200 ms later across the input latency - so the two commits
-         fall in two re-entrant scopes that never overlap, and each is its own
-         step. Measured; filed as QBX-190 rather than asserted away.
+    <!-- ONE UNDO TAKES BOTH AWAY: one press is one step under a PUNCH too
+         (plan 53 B7, QBX-190). Each recorder still ends on its own clock - the
+         keys when the PLAYHEAD passes the out point, the guitar when its
+         recorded MATERIAL does, about 200 ms later across the input latency -
+         but a punch-out now ends only the CAPTURE, and the press commits both
+         halves in one scope once the last has ended.
 
-         It is still strictly better than what was here before: the MIDI half
-         placed NOTHING under a punch, so there was one step only because half
-         the take was lost. -->
-    <undo count="2"/>
+         This asserted `undo count="2"` until QBX-190, and said why: each
+         punch-out committed on its own tick, in a scope of its own, so one
+         undo took the guitar's take (the later commit) and left the keys'. -->
+    <undo/>
     <assert-take-column clip="0,0" shape="none"/>
     <assert-take-column clip="1,0" shape="none"/>
     <assert-clip-window clip="0,0" startTime="0" duration="192000"/>
@@ -155,7 +152,20 @@
     <assert-midi-events scope="clip" clip="1,0" kind="noteon" count="2"/>
     <assert-clip-window clip="0,1" expectReject="true"/>
     <assert-clip-window clip="1,1" expectReject="true"/>
+
+    <!-- ...and ONE redo brings BOTH back: the step is the whole press, not
+         one lane's half of it. Redone here as well so `verify-undo` below
+         walks a stack whose undo and redo counts agree. -->
+    <redo/>
+    <assert-take-column clip="0,0" shape="direct" takes="2" activeTake="1"
+                        extents="0-192000;48000-96000"
+                        comp="0:0;48000:1;96000:0" duration="192000"/>
+    <assert-take-column clip="1,0" shape="direct" takes="2" activeTake="1"
+                        extents="0-192000;48000-96000"
+                        comp="0:0;48000:1;96000:0" duration="192000"/>
   </actions>
+
+  <verify-undo/>
 
   <assertions>
     <assert-track-count equals="2"/>

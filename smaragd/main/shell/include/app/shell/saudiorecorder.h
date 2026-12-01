@@ -94,9 +94,15 @@ public:
     /// tracks, no project, or the input would not open.
     bool start();
     /// End the take and commit the placement. Safe to call when not recording.
+    /// A take that already ENDED at its punch-out and is waiting for the rest
+    /// of the press (`hasPendingCommit()`) is committed here, not captured
+    /// again.
     void stop();
 
     bool isActive() const { return active_; }
+    /// The take ended itself at the punch-out and has not been committed yet:
+    /// `SApplication` commits it with the rest of the press (QBX-190).
+    bool hasPendingCommit() const { return pending_; }
     double recordedSeconds() const;
     QString errorMessage() const { return error_; }
     /// The arrangements the last commit placed a take into (proposal 58).
@@ -285,11 +291,34 @@ private:
     bool cycleRegion_( offset_t &in, offset_t &out ) const;
     double projectRate_() const;
 
+    /**
+     * PHASE 1 OF THE STOP: END THE CAPTURE, COMMIT NOTHING (QBX-190).
+     *
+     * `active_` and the tick go, the segment is closed (which finalises the
+     * files), the content is frozen and the no-anchor fallback is applied --
+     * everything `commitPlacement_()` reads is final from here on. The take
+     * is then PENDING until `stop()` commits it.
+     *
+     * Split out for the PUNCH-OUT, which ends the capture on this class's own
+     * tick: the commit must not follow on that tick, because a mixed press's
+     * MIDI half ended on ITS clock (the playhead) about one input latency
+     * earlier, and two commits on two ticks were two undo steps. The punch-out
+     * therefore ends the capture and hands the press to
+     * `SApplication::recorderPunchedOut()`, which commits both halves in ONE
+     * record-commit scope once no recorder is capturing any more.
+     *
+     * It does NOT stop the transport: the transport belongs to the PRESS, and
+     * stops in `stop()` when the press is committed.
+     */
+    void endCapture_();
+
     SApplication         *app_ = nullptr;
     QTimer               *timer_ = nullptr;
     audio::CaptureBridge *bridge_ = nullptr;   // borrowed from SLiveMonitor
 
     bool     active_ = false;
+    /// Ended by `endCapture_()`, not committed yet (QBX-190).
+    bool     pending_ = false;
     // Was the transport ALREADY running when the take began? It decides the
     // TRIM FLOOR: design D6 trims "frames captured before the TRANSPORT
     // start", which is the record start only when the take started the
