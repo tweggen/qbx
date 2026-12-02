@@ -5,31 +5,59 @@
 #include "app/model/sobject.h"
 #include "app/model/splacements.h"
 #include "app/model/sproject.h"
-#include "app/objects/cut/sremovesampleaction.h"
 #include "tw/core/twlog.h"
 
 #include <QDomElement>
 
 SRestorePinnedClipAction::SRestorePinnedClipAction(
-        SRemoveSampleAction *owner, const QList<int> &lanePath,
-        offset_t timePos, int restoreAtIndex )
-    : owner_( owner ), lanePath_( lanePath ), timePos_( timePos ),
-      restoreAtIndex_( restoreAtIndex )
+        SObject *held, const LinkFields &linkFields,
+        const QList<int> &lanePath, offset_t timePos, int restoreAtIndex )
+    : held_( held ), linkFields_( linkFields ), lanePath_( lanePath ),
+      timePos_( timePos ), restoreAtIndex_( restoreAtIndex )
 {
+    // THE PIN IS TAKEN HERE, by the action that needs it (QBX-173). The
+    // forward constructs this before deleting the clip's link, so the count
+    // never reaches zero and removeRef()'s queued delete never enters the
+    // picture.
+    if( held_ ) {
+        held_->addRef();
+        holdsRef_ = true;
+    }
+}
+
+SRestorePinnedClipAction::~SRestorePinnedClipAction()
+{
+    // Released here whenever apply() did not hand the object to a link: an
+    // undo command discarded with its undo pending, a lane that was gone, or
+    // an undo's redo (this action is what `remove-sample` returns when it is
+    // add-sample's inverse, and SActionHistory::submit(…, true) deletes it).
+    // Main-thread only, which addRef/removeRef assert -- true here, because
+    // actions are deleted on the GUI thread.
+    releaseHeld();
+}
+
+void SRestorePinnedClipAction::releaseHeld()
+{
+    if( holdsRef_ && held_ ) {
+        held_->removeRef();
+    }
+    held_     = nullptr;
+    holdsRef_ = false;
 }
 
 SApplyResult SRestorePinnedClipAction::apply( SProject *project )
 {
-    if( !project || !owner_ ) {
+    if( !project ) {
         return {false, nullptr};
     }
 
-    SObject *held = owner_->heldObject();
+    SObject *held = held_;
     if( !held ) {
-        // Nothing pinned. Either the forward never pinned (a shape it could
-        // rebuild instead) or the pin was already released by an earlier
-        // apply of this inverse. Refusing is right: re-linking nothing would
-        // report success for a clip that is not back.
+        // Nothing pinned: this inverse already re-linked its clip on an
+        // earlier apply and handed the reference to that link. An undo command
+        // reaches that only after a redo that returned no fresh inverse
+        // (actions CONTRACT inv. 7). Refusing is right: re-linking nothing
+        // would report success for a clip that is not back.
         TW_LOGW( "cut", "restore-pinned-clip: nothing pinned to restore" );
         return {false, nullptr};
     }
@@ -40,7 +68,7 @@ SApplyResult SRestorePinnedClipAction::apply( SProject *project )
                          : nullptr;
     if( !lane ) {
         // The lane is genuinely gone -- the one refusal that is correct here.
-        // KEEP THE PIN: the content is not lost, and the action's destructor
+        // KEEP THE PIN: the content is not lost, and this action's destructor
         // releases it. Note QUndoCommand::undo() returns void, so the stack
         // index moves regardless of this result; refusing for any other reason
         // would leave the next redo deleting whatever now sits at the stored
@@ -65,10 +93,9 @@ SApplyResult SRestorePinnedClipAction::apply( SProject *project )
     // event feed through the link it is handed, so an override applied after
     // the attach would be read as -1 exactly once -- at the moment that
     // decides what the lane plays.
-    const SRemoveSampleAction::PinnedLink &la = owner_->pinnedLink();
-    link->setTimebase( la.timebase );
-    link->setStartTicks( la.startTicks );
-    link->setEventChannelOverride( la.eventChannelOverride );
+    link->setTimebase( linkFields_.timebase );
+    link->setStartTicks( linkFields_.startTicks );
+    link->setEventChannelOverride( linkFields_.eventChannelOverride );
 
     link->setParent( lane );
 
@@ -91,20 +118,21 @@ SApplyResult SRestorePinnedClipAction::apply( SProject *project )
     // The clip is attached, so the pin has done its job and the lane's link is
     // now the reference that keeps the content alive. Released AFTER the
     // re-link, never before: in between, nothing else holds it.
-    owner_->releaseHeld();
+    releaseHeld();
 
     project->notifyArrangementChanged();
 
-    // The forward re-pins on its next apply (it calls dropStalePin() first),
-    // which is what makes undo -> redo -> undo work: SActionUndoCommand reuses
-    // this same inverse object every time rather than building a fresh one.
+    // A redo re-applies the forward, which pins afresh into the NEW inverse it
+    // returns, and the undo command adopts that one (actions CONTRACT
+    // inv. 7) -- which is what makes undo -> redo -> undo work without this
+    // action ever re-pinning.
     return {true, nullptr};
 }
 
 void SRestorePinnedClipAction::writeXml( QDomElement & /*elem*/ ) const
 {
-    // Live-only action -- never serialized. It carries pointers to a live
-    // action and a live SObject. Intentionally empty.
+    // Live-only action -- never serialized. It carries a live SObject.
+    // Intentionally empty.
 }
 
 bool SRestorePinnedClipAction::readXml( const QDomElement & /*elem*/,

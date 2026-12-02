@@ -8,8 +8,6 @@
 #include "app/actions/saction.h"
 #include "app/objects/midi/smidisequence.h"
 
-class SCompositeAction;
-
 /**
  * The MIDI RECORDING verbs (proposal 21 L4 = 37 P8b, design D8).
  *
@@ -221,7 +219,6 @@ class SPlaceMidiRecordingAction : public SAction
 {
 public:
     SPlaceMidiRecordingAction() = default;
-    ~SPlaceMidiRecordingAction() override;
     SPlaceMidiRecordingAction( const QList<int> &trackPath, offset_t timePos,
                                qint64 durationTicks, std::vector<SEvent> events,
                                const QString &mode, const QString &quantize,
@@ -311,33 +308,6 @@ private:
      */
     offset_t            groupStart_  = 0;
     length_t            groupLength_ = 0;
-    /**
-     * THE PLAN, HELD, for the reason `SPlaceRecordingAction::plan_` is held: a
-     * child's inverse may BORROW the child. `merge-columns`' inverse is an
-     * `unmerge-columns` that reads its own operand recipe back out of the
-     * merge action, so the children have to outlive the inverse this returns,
-     * and `SActionUndoCommand` keeps this action for exactly that long (it
-     * owns the forward and the inverse together and destroys them together).
-     *
-     * A STACK-LOCAL COMPOSITE WAS CORRECT UNTIL P3 AND IS NOT ANY MORE. Every
-     * child this verb used to emit built a self-contained inverse, so the
-     * composite could die with `apply()`. Routing `takes` through the planner
-     * put `merge-columns` in the plan, and the first `undo` of a MIDI
-     * recording then read a destroyed action: measured as a SEGFAULT in
-     * `SUnmergeColumnsAction::apply` -> `containerAt` -> `resolveByPath`,
-     * reading `owner_->lanePath()` of a freed `SMergeColumnsAction`.
-     *
-     * Not a second source of truth: nothing reads it back, it is rebuilt on
-     * every apply (a redo re-plans against the lane as the undo left it), and
-     * the previous one is deleted there.
-     *
-     * DELETING IT ON A REDO IS SAFE ONLY BECAUSE THE UNDO COMMAND ADOPTS THE
-     * REDO'S INVERSE (actions CONTRACT inv. 7, QBX-276). Until then it kept
-     * the first apply's inverse, whose `unmerge-columns` borrowed THIS plan's
-     * old merge: an undo after a redo read freed memory, which was
-     * midi_rec_union_r2's intermittent SEGFAULT.
-     */
-    SCompositeAction   *plan_ = nullptr;
 };
 
 #endif // _SMIDIRECORDACTIONS_H_

@@ -385,11 +385,6 @@ SPlaceMidiRecordingAction::SPlaceMidiRecordingAction(
 {
 }
 
-SPlaceMidiRecordingAction::~SPlaceMidiRecordingAction()
-{
-    delete plan_;
-}
-
 bool SPlaceMidiRecordingAction::isKnownMode( const QString &mode )
 {
     return mode == QStringLiteral( "new-take" )
@@ -442,19 +437,21 @@ SApplyResult SPlaceMidiRecordingAction::apply( SProject *project )
         map.ticksToFrames( TickLen( Fraction( durationTicks, 1 ) ), rate )
            .floorToInt();
 
-    // HELD, NOT STACK-LOCAL -- see the note on `plan_`. `merge-columns`'
-    // inverse borrows the merge action itself, so the children must outlive
-    // the inverse this returns.
-    delete plan_;                       // a redo re-plans from scratch
-    plan_ = new SCompositeAction();
+    // A STACK LOCAL AGAIN (QBX-173). From P3 until QBX-173 this plan was a
+    // held member, because `merge-columns`' inverse read its operand recipe
+    // back out of the merge action through a back-pointer, and the first undo
+    // of a MIDI recording read a destroyed action (a SEGFAULT in
+    // `SUnmergeColumnsAction::apply`). `unmerge-columns` now owns its recipe
+    // and its pins, as `restore-pinned-clip` owns its pin, so no child's
+    // inverse borrows its child and the plan may die with this apply.
+    SCompositeAction composite;
     // THE PLAN ACTS IN THIS VERB'S ROOT (proposal 58, QBX-247). The lane was
     // resolved there above, but the children -- `insert-midi-clip`,
     // `add-midi-take`, the quantise -- are built with bare index paths, and a
     // composite hands them ITS root (scompositeaction.cpp), which was empty:
     // a pass recorded into `Arr:0` landed on the MASTER's lane 0. Measured
     // with a hand-written `place-midi-recording trackPath="Arr:0"`.
-    plan_->setPathRoot( pathRoot_ );
-    SCompositeAction &composite = *plan_;
+    composite.setPathRoot( pathRoot_ );
     QList<int>       clipPath;      // what `quantize` will address
 
     // ----------------------------------------------------------------------

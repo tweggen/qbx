@@ -236,11 +236,14 @@ values keep working).
 
 Four more things about it are worth knowing:
 
-- **The plan is HELD on the action**, not stack-local. `merge-columns`' inverse
-  reads its operand recipe back out of the merge ACTION, so the children must
-  outlive the inverse the verb returns. A stack-local composite was correct
-  until P3 and is not any more: the first `undo` of a MIDI recording segfaulted
-  in `SUnmergeColumnsAction::apply` reading a destroyed action.
+- **The plan is a STACK LOCAL again** (QBX-173). From P3 until QBX-173 it was
+  held on the action, because `merge-columns`' inverse read its operand recipe
+  back out of the merge ACTION, and the first `undo` of a MIDI recording
+  segfaulted in `SUnmergeColumnsAction::apply` reading a destroyed action.
+  `unmerge-columns` now copies the recipe and pins the operand columns itself
+  (`objects/cut/CONTRACT.md`, "THE INVERSE OWNS WHAT IT RESTORES"), so no
+  child's inverse reaches its child and the composite may die with `apply()`.
+  Gate: `midi_rec_union_r2`, with the plan on the stack.
 
 - The `<n>` / `<e>` children are in the PASS WINDOW's ticks (zero = `timePos`),
   not the target sequence's, which is what lets a recorder emit one identical

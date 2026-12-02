@@ -32,11 +32,6 @@ SPlaceRecordingAction::SPlaceRecordingAction( const QList<int> &trackPath,
 {
 }
 
-SPlaceRecordingAction::~SPlaceRecordingAction()
-{
-    delete plan_;      // and with it every child action, and any pin one holds
-}
-
 SApplyResult SPlaceRecordingAction::apply( SProject *project )
 {
     if( !project || filePath_.isEmpty() ) {
@@ -125,18 +120,19 @@ SApplyResult SPlaceRecordingAction::apply( SProject *project )
 
     const srecplan::LaneSnapshot snap = srecplan::snapshot( lane, trackPath_ );
 
-    // HELD, NOT STACK-LOCAL -- see the note on `plan_`. A child's inverse may
-    // BORROW the child (`remove-sample` pins a take column and its
-    // `restore-pinned-clip` reads the pin back through the child), so the
-    // children have to outlive the inverse this returns, and
-    // `SActionUndoCommand` keeps this action for exactly that long.
-    delete plan_;                       // a redo re-plans from scratch
-    plan_ = new SCompositeAction();
+    // A STACK LOCAL, AND THAT IS SAFE BY CONSTRUCTION (QBX-173). No child of
+    // a recording plan hands back an inverse that borrows the child: the two
+    // that once did -- `remove-sample`'s `restore-pinned-clip` and
+    // `merge-columns`' `unmerge-columns` -- now OWN their pins and their
+    // recipe, so the composite and every child may die when this returns
+    // while the inverse composite lives on in the undo command. It was a
+    // held member from QBX-172 until QBX-173 precisely because they did not,
+    // and `rec_replace_cells` was the SIGBUS that taught it.
+    SCompositeAction composite;
     // THE PLAN ACTS IN THIS VERB'S ROOT (proposal 58, QBX-247): its children
     // carry bare index paths and take the composite's root, which was empty,
     // so a pass for an arrangement lane landed on the master's lane.
-    plan_->setPathRoot( pathRoot_ );
-    SCompositeAction &composite = *plan_;
+    composite.setPathRoot( pathRoot_ );
     QString why;
     if( !srecplan::plannerFor( ctx.mode ).plan( snap, sp, ctx, composite,
                                                 &why ) ) {

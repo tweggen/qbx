@@ -60,32 +60,32 @@ SMergeColumnsAction::SMergeColumnsAction( const QList<QList<int>> &clipPaths,
 {
 }
 
-SMergeColumnsAction::~SMergeColumnsAction()
-{
-    releasePins();
-}
+namespace {
 
-void SMergeColumnsAction::releasePins()
+/** Release every operand column pin `ops` holds. */
+void releaseColumnPins( QList<SMergeColumnsAction::Operand> &ops )
 {
-    for( Operand &op : operands_ ) {
+    for( SMergeColumnsAction::Operand &op : ops ) {
         if( op.holdsColumnRef && op.column )
             op.column->removeRef();
         op.holdsColumnRef = false;
     }
 }
 
-void SMergeColumnsAction::dropStalePins()
+}  // namespace
+
+void SMergeColumnsAction::releasePins()
 {
-    releasePins();
-    operands_.clear();
+    releaseColumnPins( operands_ );
 }
 
 SApplyResult SMergeColumnsAction::apply( SProject *project )
 {
-    // FIRST, before anything can fail or return: release pins from a previous
-    // apply (SRemoveSampleAction::dropStalePin, same reason — a redo
-    // re-applies this against NEW objects).
-    dropStalePins();
+    // The recipe is scratch for THIS apply: every path out of the previous one
+    // left it empty (success hands it to the inverse, a refusal drops it), so
+    // a redo starts clean with no pin of its own to release (QBX-173).
+    releasePins();
+    operands_.clear();
 
     // ONE OPERAND IS LEGAL WITH AN EXPLICIT EXTENT and only then (plan 53
     // D4 (a), QBX-182): that call is building the §4.2 union placeholder on an
@@ -511,7 +511,19 @@ SApplyResult SMergeColumnsAction::apply( SProject *project )
                             std::min( firstIndex, lane->childCount() - 1 ) );
     stakes::publishColumnChange( mergedLink, merged );
 
-    return { true, new SUnmergeColumnsAction( this ) };
+    // THE INVERSE TAKES ITS OWN PINS, then this action drops its scratch ones
+    // -- in that order, so no column's count reaches zero in between
+    // (QBX-173). Nothing of this application stays here: the action may die
+    // the moment this returns, as a recording plan's stack composite does.
+    SUnmergeColumnsAction *inverse =
+        new SUnmergeColumnsAction( lanePath_, operands_ );
+    // Its root used to be read off this action through the back-pointer.
+    // applyPropagatingRoot() stamps it too; said here so the inverse is whole
+    // whoever applies this forward.
+    inverse->setPathRoot( pathRoot_ );
+    releasePins();
+    operands_.clear();
+    return { true, inverse };
 }
 
 void SMergeColumnsAction::writeXml( QDomElement &elem ) const
@@ -552,19 +564,49 @@ bool SMergeColumnsAction::readXml( const QDomElement &elem, int /*version*/ )
 // unmerge-columns
 // ---------------------------------------------------------------------------
 
-SUnmergeColumnsAction::SUnmergeColumnsAction( SMergeColumnsAction *owner )
-    : owner_( owner )
+SUnmergeColumnsAction::SUnmergeColumnsAction(
+        const QList<int> &lanePath,
+        const QList<SMergeColumnsAction::Operand> &operands )
+    : lanePath_( lanePath ), operands_( operands )
 {
+    // THIS ACTION'S OWN PINS (QBX-173): whatever the copied recipe says about
+    // the forward's pins, each operand column is referenced here, once.
+    for( SMergeColumnsAction::Operand &op : operands_ ) {
+        op.holdsColumnRef = false;
+        if( op.wasColumn && op.column ) {
+            op.column->addRef();
+            op.holdsColumnRef = true;
+        }
+    }
+}
+
+SUnmergeColumnsAction::~SUnmergeColumnsAction()
+{
+    // An inverse that never ran (the undo command discarded with its undo
+    // pending, or a refusal) releases its column pins here; one that ran
+    // released them already. Main-thread only, as addRef/removeRef assert.
+    releasePins();
+}
+
+void SUnmergeColumnsAction::releasePins()
+{
+    releaseColumnPins( operands_ );
 }
 
 SApplyResult SUnmergeColumnsAction::apply( SProject *project )
 {
-    if( !project || !owner_ ) return { false, nullptr };
-    const QList<SMergeColumnsAction::Operand> &ops = owner_->operands();
-    if( ops.isEmpty() ) return { false, nullptr };
+    if( !project ) return { false, nullptr };
+    const QList<SMergeColumnsAction::Operand> &ops = operands_;
+    if( ops.isEmpty() ) {
+        // Consumed by an earlier apply (see the header): refusing is right,
+        // the take pointers in a spent recipe describe nothing any more.
+        qWarning( "unmerge-columns: nothing to restore -- this inverse already "
+                  "ran." );
+        return { false, nullptr };
+    }
 
-    SObject *root = splacements::rootNamed( project, owner_->pathRoot() );
-    SObject *lane = splacements::containerAt( root, owner_->lanePath() );
+    SObject *root = splacements::rootNamed( project, pathRoot_ );
+    SObject *lane = splacements::containerAt( root, lanePath_ );
     if( !lane ) return { false, nullptr };
 
     // The merged column sits at the first operand's index — where apply() put
@@ -646,7 +688,9 @@ SApplyResult SUnmergeColumnsAction::apply( SProject *project )
     if( mergedObj->refCount() <= 0 ) delete mergedObj;
 
     // ...and the pins are released only now that every column is re-linked.
-    owner_->releasePins();
+    // The recipe is spent with them (see the header).
+    releasePins();
+    operands_.clear();
 
     for( SLink *lk : restored ) {
         if( STakeStack *c = stakes::columnOfLink( lk ) )
@@ -657,8 +701,8 @@ SApplyResult SUnmergeColumnsAction::apply( SProject *project )
 
 void SUnmergeColumnsAction::writeXml( QDomElement & ) const
 {
-    // LIVE-ONLY: it carries a pointer to a live action and live SObjects, which
-    // no XML can express (SRestorePinnedClipAction, same reason).
+    // LIVE-ONLY: it carries live SObjects, which no XML can express
+    // (SRestorePinnedClipAction, same reason).
 }
 
 bool SUnmergeColumnsAction::readXml( const QDomElement &, int )
