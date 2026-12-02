@@ -790,13 +790,21 @@ than guessed at. The trim floor already distinguishes the two cases
     against re-entering `stop()`, which runs `pollFinal_()`, which calls
     `poll()`, which is where the test lives.
 
-    A PUNCHED mixed press therefore costs TWO undo steps, not one: each
+    A PUNCHED mixed press used to cost TWO undo steps for that reason: each
     recorder ends on its own clock — the MIDI one when the PLAYHEAD passes the
     out point, the audio one when its recorded MATERIAL does, one input latency
-    later — so the two commits fall in two re-entrant scopes that never
-    overlap. B7's one-step claim holds for a press that ends at a `record-stop`
-    (`record_mixed_one_undo`); the punch case is **QBX-190**, and
-    `record_mixed_band_punch` asserts the 2 and says why.
+    later — and each committed on its own tick, in two re-entrant scopes that
+    never overlapped. **Since QBX-190 a punch-out ends the CAPTURE only**
+    (`endCapture_()`, phase 1 of either recorder's stop) and leaves its take
+    PENDING; it then calls `SApplication::recorderPunchedOut()`, which waits
+    while any recorder is still capturing and, once none is, runs
+    `stopRecording()` — so every half commits in one scope, as for a
+    `record-stop`. Neither clock moved: only when the commits run. The
+    transport and the locator are the PRESS's too, so a MIDI-only punch now
+    gives the transport back (it used to commit and leave it rolling).
+    `record_mixed_band_punch` asserts one step from the master and
+    `record_punch_one_undo` from an arrangement tab and for the MIDI-only
+    punch.
 
 28. **The recorder's ring is a SECOND consumer of the fan-out, and the live
     lane's is untouched.** `SMidiInputHub::recorderSink(port)` mints one sink

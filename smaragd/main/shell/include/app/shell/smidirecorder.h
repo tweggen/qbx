@@ -140,9 +140,15 @@ public:
     /// when there are none, when there is no project, or when no port opens.
     bool start();
     /// End the take and commit the placement. Safe to call when not recording.
+    /// A take that already ENDED at its punch-out and is waiting for the rest
+    /// of the press (`hasPendingCommit()`) is committed here, not captured
+    /// again.
     void stop();
 
     bool isActive() const { return active_; }
+    /// The take ended itself at the punch-out and has not been committed yet:
+    /// `SApplication` commits it with the rest of the press (QBX-190).
+    bool hasPendingCommit() const { return pending_; }
     QString errorMessage() const { return error_; }
     /// The arrangements the last commit placed a take into (proposal 58).
     QStringList lastArrangements() const { return lastArrangements_; }
@@ -274,6 +280,23 @@ private:
     /// One last tick at the stop, before the transport is stopped by whoever
     /// owns it: the anchor is only valid while the RT is publishing.
     void   pollFinal_();
+    /**
+     * PHASE 1 OF THE STOP: END THE CAPTURE, COMMIT NOTHING (QBX-190).
+     *
+     * The tick goes and `pollFinal_()` takes the last drain and the last look
+     * at the clock, which is all that needs the transport running: `commit_()`
+     * maps every host time through the anchor `clock_` already holds, and
+     * reads nothing live. The take is then PENDING until `stop()` commits it.
+     *
+     * Split out for the PUNCH-OUT. This recorder ends when the PLAYHEAD
+     * passes the out point; a mixed press's audio half ends when its recorded
+     * MATERIAL does, one input latency later. Committing on each recorder's
+     * own tick made a punched mixed press TWO undo steps, so the punch-out
+     * ends the capture here and hands the press to
+     * `SApplication::recorderPunchedOut()`, which commits every half in ONE
+     * record-commit scope once no recorder is capturing any more.
+     */
+    void   endCapture_();
     void   drainRings_();
     int    portIndexFor_( const QString &portName );
     void   commit_();
@@ -313,6 +336,8 @@ private:
      * recurse.
      */
     bool    stopping_ = false;
+    /// Ended by `endCapture_()`, not committed yet (QBX-190).
+    bool    pending_ = false;
     /// The preamble's buffer is filling: the tick drains the rings and maps
     /// nothing, and `active_` is still false. See `beginPreCapture()`.
     bool    preCapture_ = false;

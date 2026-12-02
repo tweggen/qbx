@@ -283,7 +283,35 @@ public:
     /// depended on what was captured, because the audio recorder returns
     /// before its macro when it has nothing placeable. One press is one
     /// gesture, so it is one step.
+    ///
+    /// A recorder that already ended ITSELF at the punch-out is committed
+    /// here with the rest (QBX-190); see `recorderPunchedOut()`.
     void stopRecording();
+    /**
+     * A RECORDER ENDED ITS CAPTURE AT THE PUNCH-OUT (QBX-190). Called from
+     * that recorder's own tick, after its phase 1 (`endCapture_()`), with its
+     * take PENDING and not committed.
+     *
+     * The press ends when its LAST half does: while another recorder is still
+     * capturing this does nothing, and the one that ends last calls it again.
+     * Then it is `stopRecording()`, so every pending half commits inside ONE
+     * record-commit scope and the transport and locator are handled once, as
+     * for a `record-stop`.
+     *
+     * WHY THE HALVES END APART. Each recorder ends on its own clock and must:
+     * the MIDI half when the PLAYHEAD passes the out point, because its clock
+     * is only valid while the transport runs; the audio half when its recorded
+     * MATERIAL does, one input latency later, or the take loses its tail. Each
+     * used to commit on its own tick, inside its own scope, and the two scopes
+     * never overlapped: a punched mixed press was TWO undo steps. Neither
+     * recorder's clock is moved by this -- only WHEN the commits run.
+     *
+     * WHO STOPS THE TRANSPORT. The press, here: a MIDI-only punch used to
+     * commit its take and leave the transport rolling, because only
+     * `stopRecording()` gives back the transport a MIDI-only take owns, and a
+     * punch-out never went there.
+     */
+    void recorderPunchedOut();
 
     /// --- the recording as ONE thing, for the record dialog (QBX-290) -----
     ///
@@ -325,14 +353,15 @@ public:
     /// here, the macro is opened by the first submitAction inside it, and
     /// endRecordCommit() closes it only if it was ever opened.
     ///
-    /// RE-ENTRANT, and that is not decoration. A punch-out ends a take by
-    /// calling SAudioRecorder::stop() DIRECTLY (saudiorecorder.cpp, "PUNCH-OUT
-    /// ... stop()"), so a commit can happen without stopRecording() ever
-    /// running. Each recorder therefore opens this scope around its own commit
-    /// too, and stopRecording() opens an OUTER one around both: a press is one
-    /// step, a self-stop is one step, and nothing is ever submitted outside a
-    /// scope. The depth counter is what makes the two nest without the inner
-    /// one closing the macro early.
+    /// RE-ENTRANT, and that is not decoration. Each recorder opens this scope
+    /// around its own commit too, and stopRecording() opens an OUTER one
+    /// around both: a press is one step, and nothing is ever submitted outside
+    /// a scope, whoever calls a recorder's stop(). The depth counter is what
+    /// makes the two nest without the inner one closing the macro early.
+    /// (A punch-out used to call a recorder's stop() from its own tick, which
+    /// is how a punched mixed press became two steps; since QBX-190 it ends
+    /// only the capture and the commit goes through stopRecording(), see
+    /// recorderPunchedOut().)
     void beginRecordCommit();
     void endRecordCommit();
 

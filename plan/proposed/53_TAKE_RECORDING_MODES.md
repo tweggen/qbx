@@ -1076,7 +1076,11 @@ structure-only plan of §3.4 (A: the `C_g` merge; B: the split at `a`/`b`) and
 > from a tick, never reaching `SApplication::stopRecording()`, so a macro
 > opened only there would have left every punch-out placement unwrapped, one
 > undo step per segment per track. The scope is re-entrant precisely so both
-> recorders may open it.
+> recorders may open it. *(Correction, 2026-12-01, QBX-190: re-entrancy alone
+> kept a punched MIXED press at two steps, because the two punch-outs commit on
+> two ticks ~one input latency apart and their scopes never overlap. The
+> punch-out now ends only the capture and the commit goes through
+> `stopRecording()` once the last half has ended — see the P3 note below.)*
 >
 > What survives from this section and is load-bearing for P1: **the growing
 > clips leave in phase 1, before the plan and before the snap** (§3.5), which
@@ -1808,6 +1812,12 @@ keys MIDI, `[8,16)` punch under `takes`: one union column on each lane).
 > because each recorder ends on its own clock and the two commits never share a
 > scope; B7's one-step claim holds for a `record-stop` press and the punch case
 > is QBX-190.
+> *(Correction, 2026-12-01, QBX-190: fixed. A punch-out now ends only its
+> recorder's CAPTURE and leaves the take pending; `SApplication::
+> recorderPunchedOut()` waits until no recorder is capturing and then runs
+> `stopRecording()`, so both halves commit in one scope — the two-phase shape
+> of §5.4, with the press rather than the recorder owning phase 2. Neither
+> clock moved. `record_mixed_band_punch` now asserts ONE step.)*
 >
 > **(d) THE MODE VOCABULARIES ARE RECONCILED, and the recorder's authority
 > moved.** `SMidiRecorder` read `SOpt::MidiRecordMode` raw, in proposal 21 L4's
