@@ -1583,7 +1583,7 @@ the fresh one (inv. 7).
 `remove-take` (and `cleanup-takes`, which holds its macro for it) still has the
 borrowed shape, as do the mixer's `remove-track`, `remove-send-lane`,
 `remove-arrangement` and `dissolve-arrangement`; none of those is put in a
-stack composite today. QBX-173 filed the follow-up.
+stack composite today, and QBX-345 gives each its own pin.
 
 **Overlapping children go LEFT TO RIGHT under `takes-split`, which deviates
 from plan 53 §3.4 and is recorded there.** §3.4's mode-B bullet says the
