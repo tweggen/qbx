@@ -135,12 +135,15 @@
     <save-project path="../../build/auto_fade_override.qxp"/>
     <load-project path="../../build/auto_fade_override.qxp"/>
     <!-- WHAT THIS ROUND TRIP GATES IS THE CLIP'S VETO, not the project
-         property. `load-project` loads into the CURRENT project and clears
-         the arrangements but NOT the properties, so the 3 ms in memory
-         survives it whatever the file holds; the property's own placement is
-         `auto_fade_seed.qxa`'s business. What has to come back off disk here
-         is `autoFadeIn='0' autoFadeOut='0'` on the clip — and if it does not,
-         this render is the fully faded one. -->
+         property. Since QBX-169 `load-project` resets the properties to
+         their defaults before the file's keys are read, so the 3 ms here
+         comes back OFF DISK (before it, the in-memory value survived the
+         load whatever the file held); the property's own placement is
+         `auto_fade_seed.qxa`'s business. What has to come back off disk for
+         the clip is `autoFadeIn='0' autoFadeOut='0'` — and if it does not,
+         this render is the fully faded one. A property that failed to save
+         would read 0 and render hard too, so this render does NOT gate the
+         property's persistence. -->
     <render filename="ov_reload.wav" format="wav" quality="10" durationSec="7.0"/>
     <assert-file-identical actual="ov_reload.wav" expected="ov_hard.wav"/>
   </actions>

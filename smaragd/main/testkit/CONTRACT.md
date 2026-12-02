@@ -1585,9 +1585,8 @@ reload.
 
 Two verbs open a saved project, and they differ on purpose:
 
-- **`load-project` loads INTO the live `SProject`.** Same object, so its
-  in-memory properties survive where the file is silent, the undo history is
-  kept (`verify-undo` across a load counts both sides), and no project switch
+- **`load-project` loads INTO the live `SProject`.** Same object, so the
+  undo history is kept (`verify-undo` across a load counts both sides), and no project switch
   runs. Since QBX-316 the shell REBINDS after it: the master tab is rebuilt
   for the loaded root, the old editors are deleted and arrangement tabs close
   (`SProject::loaded()` -> `SMainWindow::rebindAfterLoad_()`).
@@ -1618,6 +1617,24 @@ allowed either, and both were measured over the 90 cases that use
   `tabs_master_only`. It would also silently change what every
   property-survives-load case means (`record_mode_ini_seed` and the
   conventions about in-memory properties), and make the two verbs one.
+
+*(Correction, QBX-169, 2026-12-02: the PROPERTIES no longer survive
+`load-project`. The author decided the verb matches File -> Open there, so
+`SLoadProjectAction` resets them to `SProjectProps::defaults()` before the
+file's keys are read, and a key the file lacks reads its default whichever verb
+loaded it. Before the change a temporary probe measured, over the 114 loads in
+the 99 enabled cases that use `load-project`, every key on which the merge and
+the reset would answer differently: there were none, so no case relied on the
+merge, and none changed meaning except to gain - a save -> load round trip
+of a property now gates that the key was SAVED, where before an unsaved key
+survived from memory. Measured on `track_detail_sections_and_fonts` with its
+`trackDetailSlidersCollapsed` key dropped from the serializer: it PASSED
+without the reset and FAILS with it. `record_mode_ini_seed` and `auto_fade_seed` now gate plan 53 §5.2's
+hazard directly: a file that LACKS the key, loaded into a project the INI just
+seeded, reads the default. Gate for the reset itself:
+`load_project_resets_properties`. What still differs from `open-project` is
+everything this section lists above: the object, the undo history and the
+project switch.)*
 
 ---
 

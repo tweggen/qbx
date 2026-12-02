@@ -235,6 +235,15 @@ public:
     // the signal's argument. A no-op, with no signal, when the key is absent.
     void removeProp( const QString &key );
     const QVariantMap &properties() const { return properties_; }
+    // Put the property map back to what a NEW SProject starts with,
+    // SProjectProps::defaults(), dropping every other key (QBX-169). A LOAD
+    // calls it before the file's keys are read, because `load-project` loads
+    // INTO this object while File -> Open loads into a `new SProject()`;
+    // without it, every key the file is silent about kept the previous
+    // document's value. Emits NOTHING, as a fresh project does not and as
+    // readPreChildrenAttributes's own per-key inserts do not: it is part of
+    // the load, and what listens is rebuilt or re-read after it.
+    void resetPropertiesToDefaults();
 
     // --- Live asset registry (proposal 05 feature (b)) -------------------
     // An asset is a named, shared SObject (today: an SCut windowing a container

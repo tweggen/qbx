@@ -58,6 +58,26 @@ Invariants:
    project USED to be, which is precisely the case relative storage exists to
    survive.
 
+5c. A LOAD STARTS FROM SProjectProps::defaults(), WHICHEVER PROJECT OBJECT IT
+   LOADS INTO (QBX-169, the author's decision of 2026-12-02).
+   SLoadProjectAction loads INTO the project it is handed. File -> Open hands
+   it a `new SProject()`, whose properties are defaults(); `load-project`
+   hands it the LIVE one. SProject::readPreChildrenAttributes merges the
+   file's keys in one by one, so on the live project every key the file was
+   silent about used to keep the previous document's value. The action
+   therefore calls SProject::resetPropertiesToDefaults() beside
+   clearArrangements()/clearAssets() and BEFORE createObjects(): after it,
+   both paths give identical properties for identical files. Order matters
+   both ways: a reset after createObjects() wipes the file's own keys, and a
+   seed written into the project before the load is wiped by it (which is
+   what makes plan 53 §5.2's seed hazard unreachable on this path; a seed
+   written AFTER the load would still survive and is still forbidden by
+   srecordmodeseed.h). Nothing is re-seeded and no propertyChanged is emitted,
+   as File -> Open does neither. A load the loader cannot even parse returns
+   before any of this, so a missing file leaves the project untouched.
+   Gate: load_project_resets_properties.qxa, plus the QBX-169 sections of
+   record_mode_ini_seed.qxa and auto_fade_seed.qxa.
+
 6. ONE BAD ELEMENT MUST NEVER COST THE WHOLE PROJECT, and the instantiation
    loop must always terminate. Two failure modes, both hit by a real user file:
    (a) a child with no id= was answered with "File is corrupt" and a return

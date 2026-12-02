@@ -2245,6 +2245,17 @@ For the same reason `SProjectProps::AutoFadeMs` is deliberately absent from
 to be merged over, which makes the hazard structurally impossible rather than
 merely avoided.
 
+*(Correction, QBX-169, 2026-12-02: the load path now RESETS the properties to
+`SProjectProps::defaults()` before the file's keys are read — `load-project`
+loads into the live project, and the author decided it must answer as File ->
+Open does. So a seed written into the project BEFORE the load is wiped by the
+load itself, on every path, and `auto_fade_seed.qxa` / `record_mode_ini_seed.qxa`
+now gate exactly that: a file lacking the key, loaded into a project the INI
+just seeded, renders unfaded / reads `takes`. The rule above still stands for a
+seed written AFTER the load, which would survive; no .qxa reaches that
+placement, because `open-project` repeats `openProjectFile()`'s steps rather
+than calling it.)*
+
 **THE PLAN-REBUILD TRIGGER.** The auto-fade is a project PROPERTY, so the only
 signal it raises is `SProject::propertyChanged`: no clip changed, no
 arrangement changed, and the fade lengths live in `twTrackMix`'s per-clip

@@ -33,16 +33,25 @@
   replacement through the REAL new-project path, so it is the only way a .qxa
   can reach the seed at all.
 
-  WHAT THIS CASE CANNOT PROVE, measured and not assumed, exactly as
+  WHAT THIS CASE COULD NOT PROVE UNTIL QBX-169, exactly as
   `record_mode_ini_seed.qxa` records for its own key:
-  `SLoadProjectAction::apply` loads INTO THE CURRENT PROJECT. It clears the
-  arrangements and NOT the properties, so an in-memory `autoFadeMs` survives a
-  `load-project` whatever the file holds. `fileOpen()` does not behave that way
-  — it loads into a fresh `SProject` — so no .qxa can reach fileOpen's
-  semantics, and a case that loaded a file with NO key and asserted 0 would be
-  asserting the verb's merge rather than the seed's placement.
+  `SLoadProjectAction::apply` loads INTO THE CURRENT PROJECT, and it used to
+  clear the arrangements and NOT the properties, so an in-memory `autoFadeMs`
+  survived a `load-project` whatever the file held, and a case that loaded a
+  file with NO key and asserted 0 would have been asserting the verb's merge.
 
-  So this case gates the SUBSTANCE, the way that one does: a file that STATES a
+  Since QBX-169 the load resets the properties to `SProjectProps::defaults()`
+  first, which is what fileOpen()'s `new SProject()` starts from, so that
+  gate exists now: the section marked QBX-169 loads a file with NO key into
+  a project just seeded at 3 ms and asserts its RENDER is the unfaded one,
+  byte for byte. The file is saved at the very start, from the runner's own
+  project, which `setup project="new"` builds WITHOUT a seed - the shape of
+  every project saved before plan 53. It gates the LOAD PATH fileOpen()
+  shares; a seed written AFTER the load inside openProjectFile() itself is
+  still unreachable from a .qxa (`open-project` repeats its steps rather
+  than calling it).
+
+  The older gate stays, because it is a different claim: a file that STATES a
   value wins over the seed. An implementation that seeded after the merge, on
   the load path, would read 3 ms below and fail.
 
@@ -70,6 +79,14 @@
 
   <actions>
     <snap-to-grid-disable/>
+
+    <!-- A FILE WITH NO autoFadeMs KEY, for the QBX-169 section below: the
+         runner's project is not seeded, so this one writes no key. -->
+    <add-track index="-1"/>
+    <add-sample trackIndex="0" filePath="../test_stereo.wav" timePos="0"/>
+    <save-project path="../../build/test-output/auto_fade_seed/afs_nokey.qxp"/>
+    <assert-file-contains path="../../build/test-output/auto_fade_seed/afs_nokey.qxp"
+                          text="autoFadeMs" absent="true"/>
 
     <!-- THE DEFAULT, STATED rather than assumed: the seed reads the INI now. -->
     <set-option key="audio/autoFadeMs" value="3"/>
@@ -113,6 +130,18 @@
     <!-- The loaded project renders the UNFADED file, byte for byte, although
          the project it was loaded into had just been seeded at 3 ms. -->
     <assert-file-identical actual="sd_reload.wav" expected="sd_zero.wav"/>
+
+    <!-- ===== A FILE THAT LACKS THE KEY READS 0 (QBX-169) =================
+         A fresh project, SEEDED at 3 ms and asserted to be, then the file with
+         no key loaded INTO it. A seed that survived the load would fade this
+         render at both edges. -->
+    <close-project/>
+    <assert-property key="autoFadeMs" equals="3"/>
+    <load-project path="../../build/test-output/auto_fade_seed/afs_nokey.qxp"/>
+    <assert-property key="autoFadeMs" equals=""/>
+    <assert-clip-window clip="0,0" startTime="0" duration="144000"/>
+    <render filename="sd_nokey.wav" format="wav" quality="10" durationSec="3.5"/>
+    <assert-file-identical actual="sd_nokey.wav" expected="sd_zero.wav"/>
 
     <!-- ===== THE SEED READS THE INI KEY (QBX-192) ===================== -->
     <!-- 6 ms, through the Options page. On disk, and loaded back. -->

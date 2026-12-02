@@ -64,6 +64,21 @@ SApplyResult SLoadProjectAction::apply(SProject *project)
         // (QBX-315): they are not this document's unused recordings.
         project->forgetCaptureFiles();
 
+        // ...and the PROPERTIES (QBX-169, the author's decision of
+        // 2026-12-02): back to SProjectProps::defaults(), which is exactly
+        // what File -> Open's `new SProject()` starts from, BEFORE
+        // createObjects() reads the file's keys over them. The file's keys are
+        // merged in per key (SProject::readPreChildrenAttributes), so without
+        // this every key the file is silent about kept the PREVIOUS
+        // document's value: a recordMode or autoFadeMs nobody saved, a grid
+        // switched off in another project, an arrangement restore plan for a
+        // root of the same name. Nothing is re-seeded afterwards, because
+        // File -> Open seeds nothing (the record-mode and auto-fade seeds run
+        // only where a project is born with no file behind it), and the view
+        // state the arranger keeps in properties is re-read by the editor
+        // the loaded() rebind below builds.
+        project->resetPropertiesToDefaults();
+
         project->disableInvalidation();
 
         built = ( loader.createObjects(*project) == 0 );
