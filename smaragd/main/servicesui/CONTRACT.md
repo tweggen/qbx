@@ -164,6 +164,13 @@ Invariants:
 How to test: `ctest -R qxa.log_dock_scale` covers the log dock's scale
 requirement numerically (300k records, asserts the worst drain tick). The
 other dialogs are manual; the headless render action bypasses them by design.
+The render dialog's own logic has unit tests instead: `render_dialog_test`
+(output path, QBX-144) and `render_dialog_mp3_test` (when MP3 is offered and
+the reason tooltip when not, QBX-153; it finds the format radios by their
+object names `formatWav` / `formatOgg` / `formatMp3`). The MP3 check runs
+ONCE, at construction: the project is fixed and the dialog modal, so there is
+no "MP3 chosen, then the project changes" path. `validateInputs()`, which
+would re-check it, is never called.
 
 Known debt: the MIDI page cannot EDIT the `midi/portId/<name>` mapping — it lists the machine's ports, but a project referring to a port name that matches none of them has to be re-pointed by editing smaragd.ini.
 
