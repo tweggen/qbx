@@ -438,6 +438,24 @@ are planned), for `a` and for `b` separately:
    > show; what the transport genuinely lacks is any indication of WHICH
    > reading of the range is in force, and that belongs with the transport
    > selector (QBX-170).
+   >
+   > *(Correction, 2026-12-02, QBX-174: G12 is now buildable, and built. The
+   > author made punch an explicit OPT-IN: a project property
+   > `SProjectProps::Punch` (key `punch`, read default off, not in
+   > `defaults()`), toggled by the palette's P button beside Cycle through an
+   > UNDOABLE `set-property`. The table, in `srecrange::resolve()`
+   > (`shell/srecordrange.h`), which both recorders and the transport call:
+   > Cycle on + valid range = the LOOP, whatever Punch says (cycle wins);
+   > Cycle off + Punch on + valid range = the PUNCH; anything else records
+   > normally. So "both set" exists, and the transport readout shows it as
+   > `Range: loop (punch overridden by cycle)`; the other readings are
+   > `Range: loop`, `Range: punch in/out`, `Punch: no range set` and nothing.
+   > BEHAVIOUR CHANGE: a valid range with Cycle off no longer punches unless
+   > Punch is on, and a project saved before QBX-174 loads with Punch off.
+   > Gated by `record_range_no_punch`, `record_cycle_overrides_punch`,
+   > `record_punch_no_range` (each recorder half on its own) and
+   > `transport_range_reading` (the readout and the toggle);
+   > `record_loop_takes` keeps the precedence with Punch off.)*
 4. Logged at info: `[REC] snap a by -144 to 388800 (3 lanes agree)` or
    `[REC] no snap for a: candidates 388800, 388944`.
 5. **It breaks an identity the suite relies on, and the recorder has to report
@@ -1420,7 +1438,7 @@ as the thin verb with `mode=` and `armed=`; the recorder's pass-wide snap
 the appended-index bookkeeping), `Replace` (§3.3, over `resize-clip`,
 `split-clip` and `remove-sample`'s pinned inverse); `LegacyTakes` behind the
 `takes` value; G12 — the transport shows "cycle overrides punch" while both
-are set.
+are set (unbuildable until QBX-174 added the Punch flag; see §3.5).
 
 Gates — one case per R value, Kp/Kc/Km on three tracks of one project,
 driven through `place-recording mode="takes-split"` so every number is

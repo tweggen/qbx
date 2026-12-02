@@ -34,6 +34,14 @@ class twTempoMap;
  * EXACTLY, then the NEAREST tick, because a range snapped to a bar line sits
  * on a whole frame while the bar line itself, at most tempi, does not: a
  * floor would read bar 5 as 4.4.959.
+ *
+ * WHAT THE RANGE MEANS (QBX-174) is a third label beside the selection: the
+ * range's READING for the next take -- `Range: loop`, `Range: loop (punch
+ * overridden by cycle)`, `Range: punch in/out`, `Punch: no range set`, or
+ * nothing. The selection label says WHERE the range is; this one says what a
+ * press will do with it. SMainWindow fills it from `srecrange::label()` over
+ * `srecrange::resolve()`, the function both recorders call, so the widget
+ * stays dumb and cannot disagree with them.
  */
 class STransportReadout : public QWidget
 {
@@ -44,6 +52,8 @@ public:
     void setState( offset_t position, bool hasRange, offset_t rangeStart,
                    offset_t rangeEnd, const twTempoMap &map, int sampleRate,
                    bool barsMode );
+    /** The range's reading as the transport says it; empty hides the label. */
+    void setRangeRole( const QString &text );
 
     /** The test face: `pos=<shown>|sel=<shown>|mode=<bars|time>`, built
      *  from the labels' own text, so what is asserted is what is shown;
@@ -51,7 +61,9 @@ public:
      *  last shown, which no label can carry and an exactness claim needs
      *  (QBX-212); then `|posPinned=<0|1>`, true while the position's own hint
      *  fits the reserved width -- i.e. while the playhead cannot move anything
-     *  right of the readout. Fields are APPENDED, never inserted. */
+     *  right of the readout; then `|rangeRole=<text>` (QBX-174), the
+     *  range-reading label's own text, or `-` while it is empty. Fields are
+     *  APPENDED, never inserted. */
     QString describe() const;
 
     // The formatting, exposed for setState() and for anyone else that must
@@ -64,6 +76,7 @@ public:
 private:
     QLabel *pos_  = nullptr;
     QLabel *sel_  = nullptr;
+    QLabel *role_ = nullptr;
     bool    bars_ = true;
     QString selFrames_ = QStringLiteral( "-" );
 };

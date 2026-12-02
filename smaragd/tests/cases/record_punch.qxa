@@ -5,11 +5,12 @@
   Env, set on the CTest entry: SMARAGD_AUDIO_INPUT_BACKEND=file:../test_position.wav,
   SMARAGD_AUDIO_INPUT_LATENCY_FRAMES=4800, SMARAGD_CAPTURE_SPEED=1; RUN_SERIAL.
 
-  THE ONE RANGE, TWO READINGS. The project has a single time-range marker pair,
-  and what it means to a take depends on the cycle flag: with Cycle ON it is
-  the LOOP (record_loop_takes), with Cycle OFF it is the PUNCH region. So this
-  case sets exactly the same three properties as that one and simply does not
-  enable cycling.
+  THE ONE RANGE, AND WHAT IT MEANS. The project has a single time-range marker
+  pair, and what it means to a take depends on the Cycle and Punch flags: with
+  Cycle ON it is the LOOP (record_loop_takes), with Cycle OFF and Punch ON it
+  is the PUNCH region, and otherwise nothing (QBX-174; before that a range with
+  Cycle off punched by itself). So this case sets exactly the same three
+  properties as that one, does not enable cycling, and sets Punch.
 
   WHY THE NUMBERS ARE EXACT RATHER THAN BANDED. Punch-out is a CLAMP, not a
   race: the recorder ends the take once the placement passes the out point and
@@ -49,6 +50,12 @@
     <set-property key="rangeStart" value="[48000]"/>
     <set-property key="rangeEnd" value="[96000]"/>
     <set-property key="rangeValid" value="[true]"/>
+    <!-- PUNCH ON (QBX-174): a range with Cycle off punches only when the
+         project's Punch flag is set. Without it this take records normally
+         (record_range_no_punch). -->
+    <set-property key="punch" value="[true]"/>
+    <!-- ...and the transport says so, from the function the recorder asks. -->
+    <assert-transport-readout contains="|rangeRole=Range: punch in/out"/>
 
     <set-locator position="0"/>
     <arm-track trackPath="0" armed="1"/>

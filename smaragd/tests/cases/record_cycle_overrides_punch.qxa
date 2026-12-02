@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-174 (plan 53 G12). CYCLE OVERRIDES PUNCH. With a valid range and BOTH
+  toggles on, the range is the LOOP - one take per pass, on both halves of
+  the press - and the transport says Punch is overridden.
+
+  This is the state G12 named and QBX-172 found unrepresentable: there was no
+  Punch flag, so "both set" could not happen. Since QBX-174 Punch is its own
+  project property, and the author's rule is that Cycle wins regardless of it.
+  record_loop_takes gates the loop with Punch OFF; this is the same loop with
+  Punch ON, both toggles set through the real palette actions.
+
+  Env, set on the CTest entry: SMARAGD_AUDIO_INPUT_BACKEND=file:../test_position.wav,
+  SMARAGD_AUDIO_INPUT_LATENCY_FRAMES=4800, SMARAGD_CAPTURE_SPEED=1; RUN_SERIAL.
+
+  WHAT A PUNCH WOULD DO HERE, so the case can tell. The range is [0, 96000).
+  A punch would end both halves by themselves at 2 s and log [punch]; the
+  record-stop 5 s in would be REFUSED, and the audio column would hold ONE
+  pass. The loop logs [cycle] on both start lines, keeps running until the
+  record-stop, and commits at least two passes as takes of one column exactly
+  the loop long.
+-->
+<SActionScript version="1" name="record_cycle_overrides_punch">
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <set-monitor-mode trackPath="0" mode="off"/>
+    <set-monitor-mode trackPath="1" mode="off"/>
+    <set-track-input trackPath="0" input="audio:qxa-record-input:1"/>
+    <set-track-input trackPath="1" input="midi:capture:any"/>
+    <set-property key="recordMode" value='["takes"]'/>
+
+    <!-- The range: 0 .. 2 s. -->
+    <set-property key="rangeStart" value="[0]"/>
+    <set-property key="rangeEnd" value="[96000]"/>
+    <set-property key="rangeValid" value="[true]"/>
+
+    <!-- BOTH toggles, through the palette's real actions. Punch first, so the
+         transport is seen to read the range as the punch region before Cycle
+         takes it over. -->
+    <project-surface-trigger item="punch"/>
+    <assert-transport-readout contains="|rangeRole=Range: punch in/out"/>
+    <project-surface-trigger item="cycle"/>
+    <assert-project-surfaces contains="|cycle=1|punch=1"/>
+    <assert-transport-readout contains="|rangeRole=Range: loop (punch overridden by cycle)"/>
+
+    <set-locator position="0"/>
+    <arm-track trackPath="0" armed="1"/>
+    <arm-track trackPath="1" armed="1"/>
+
+    <record-start/>
+    <!-- Both recorders read the loop, and neither the punch: one [cycle] per
+         start line, no [punch] anywhere. -->
+    <assert-log contains="[cycle]" minCount="2" maxCount="2"/>
+    <assert-log contains="[punch]" minCount="0" maxCount="0"/>
+    <midi-in-replay filePath="../midi_perf4.txt" startFrame="0"/>
+    <wait-ms ms="5000"/>
+    <!-- Still running 3 s past the range's end: a punch would have ended the
+         press at 2 s, and this would be refused. -->
+    <record-stop/>
+
+    <!-- The audio half: ONE column at the loop start, exactly the loop long,
+         at least two passes as takes (the floor: how many complete in 5 s of
+         wall clock is load-dependent; record_loop_takes says why). -->
+    <assert-recorded-clip trackPath="0" clips="1" minTakes="2" minPasses="2"
+                          startFrame="0" startTolerance="0"
+                          durationFrames="96000" durationTolerance="0"
+                          inputLatencyFrames="4800"
+                          outputLatencyFrames="1024"
+                          compensationFrames="-5824"/>
+    <!-- The MIDI half: the four notes of the first pass, in one column. -->
+    <assert-midi-recorded trackPath="1" clips="1" minNotes="4" mode="takes"/>
+
+    <!-- The transport still says the same after the take. -->
+    <assert-transport-readout contains="|rangeRole=Range: loop (punch overridden by cycle)"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="2"/>
+  </assertions>
+
+</SActionScript>

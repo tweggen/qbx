@@ -287,6 +287,9 @@ private:
     /** N in project frames: one device buffer, or 10 ms, whichever is more. */
     std::int64_t snapWindowFrames_() const;
 
+    /// The project's one range as the punch region / the loop, when that is
+    /// the reading in force: `srecrange::resolve()` (QBX-174), shared with
+    /// SMidiRecorder and the transport readout.
     bool punchRegion_( offset_t &in, offset_t &out ) const;
     bool cycleRegion_( offset_t &in, offset_t &out ) const;
     double projectRate_() const;

@@ -79,7 +79,12 @@
          The UI half of G12 has nothing to show while there is no punch state
          to contradict; what the transport genuinely lacks is any indication of
          WHICH reading of the range is in force, and that belongs with the
-         transport selector (QBX-170). Recorded in plan 53 §3.5. -->
+         transport selector (QBX-170). Recorded in plan 53 §3.5.
+
+         (QBX-174: there IS a Punch flag now, an explicit opt-in, and the
+         transport readout shows the reading. This case keeps the loop with
+         Punch OFF; record_cycle_overrides_punch is the same loop with Punch
+         ON, where the [punch] absence is the overriding rule itself.) -->
     <assert-log contains="[cycle]" minCount="1"/>
     <assert-log contains="[punch]" minCount="0" maxCount="0"/>
     <wait-ms ms="7000"/>

@@ -63,6 +63,9 @@
     <set-property key="rangeStart" value="[48000]"/>
     <set-property key="rangeEnd" value="[96000]"/>
     <set-property key="rangeValid" value="[true]"/>
+    <!-- PUNCH ON (QBX-174): since punch became an explicit opt-in, a range
+         with Cycle off punches only while the project's Punch flag is set. -->
+    <set-property key="punch" value="[true]"/>
     <set-property key="recordMode" value='["takes"]'/>
 
     <open-arrangement-tab name="Arr"/>

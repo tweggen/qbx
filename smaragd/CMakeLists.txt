@@ -764,7 +764,15 @@ foreach(_rec record_offset_zero record_loop_takes record_loop_late_start record_
               # resolution, with audio/inputDeviceId written to a value no
               # device has, and must still resolve "default". It owns that
               # key and restores it at exit, PASS or FAIL.
-              record_input_device_test_mode)
+              record_input_device_test_mode
+              # Punch is an explicit opt-in (QBX-174): the three cells of the
+              # author's table that need a real press, each recorder half
+              # asserted on its own -- a range with Cycle and Punch off records
+              # normally, Cycle overrides Punch, and Punch with no range records
+              # normally.
+              record_range_no_punch
+              record_cycle_overrides_punch
+              record_punch_no_range)
     if(TEST qxa.${_rec})
         set_tests_properties(qxa.${_rec} PROPERTIES
             RUN_SERIAL TRUE

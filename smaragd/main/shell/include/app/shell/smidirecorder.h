@@ -255,9 +255,10 @@ private:
     bool   collectArmed_();
     /**
      * THE PUNCH REGION, if one is in force: the project's one range with Cycle
-     * OFF (plan 53 P3, QBX-181). The same reading `SAudioRecorder` gives it,
-     * and necessarily the same, because one press drives both: "the project
-     * has ONE range, and what it means to a take depends on the cycle flag".
+     * OFF (plan 53 P3, QBX-181) and, since QBX-174, Punch ON -- a range alone
+     * no longer punches. The same reading `SAudioRecorder` gives it, and
+     * necessarily the same, because one press drives both: both ask
+     * `srecrange::resolve()` (srecordrange.h).
      *
      * THE MIDI RECORDER HAD NO PUNCH AT ALL, and the consequence was not a
      * missing feature but LOST NOTES. Under a punch the audio recorder stops

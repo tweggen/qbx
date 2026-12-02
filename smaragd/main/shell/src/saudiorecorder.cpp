@@ -34,6 +34,7 @@
 #include "app/objects/wave/srecordingcontent.h"
 #include "app/shell/sapplication.h"
 #include "app/shell/slivemonitor.h"
+#include "app/shell/srecordrange.h"
 #include "app/servicesui/soptions.h"
 #include "app/shell/ssettings.h"
 #include "app/shell/ssamplerwiring.h"
@@ -112,32 +113,31 @@ double SAudioRecorder::projectRate_() const
 
 // ---------------------------------------------------------------- regions --
 
+// The project has ONE range, and what it means to a take is decided by the
+// Cycle AND Punch flags (QBX-174): the LOOP with Cycle on, the PUNCH region
+// with Cycle off and Punch on, nothing otherwise. srecrange::resolve() is the
+// whole table, shared with SMidiRecorder -- one press drives both, and they
+// may not disagree about the markers -- and with the transport's readout,
+// which shows the same answer before the press.
+
 bool SAudioRecorder::cycleRegion_( offset_t &in, offset_t &out ) const
 {
-    SProject *p = app_ ? app_->getCurrentProject() : nullptr;
-    if( !p ) return false;
-    if( !p->prop( SProjectProps::Cycle, false ).toBool() ) return false;
-    if( !p->prop( SProjectProps::RangeValid, false ).toBool() ) return false;
-    in  = (offset_t) p->prop( SProjectProps::RangeStart, (qulonglong) 0 ).toULongLong();
-    out = (offset_t) p->prop( SProjectProps::RangeEnd,   (qulonglong) 0 ).toULongLong();
-    return out > in;
+    const srecrange::Answer r =
+        srecrange::resolve( app_ ? app_->getCurrentProject() : nullptr );
+    if( r.reading != srecrange::Reading::Loop ) return false;
+    in  = r.in;
+    out = r.out;
+    return true;
 }
 
 bool SAudioRecorder::punchRegion_( offset_t &in, offset_t &out ) const
 {
-    // The project has ONE range, and what it means to a take depends on the
-    // cycle flag: with Cycle on it is the LOOP (one take per pass), with Cycle
-    // off it is the PUNCH region (record only inside it). One marker pair, two
-    // readings, no second UI -- and the same pair the render dialog's "time
-    // selection" and the ruler already show.
-    offset_t a = 0, b = 0;
-    if( cycleRegion_( a, b ) ) return false;
-    SProject *p = app_ ? app_->getCurrentProject() : nullptr;
-    if( !p ) return false;
-    if( !p->prop( SProjectProps::RangeValid, false ).toBool() ) return false;
-    in  = (offset_t) p->prop( SProjectProps::RangeStart, (qulonglong) 0 ).toULongLong();
-    out = (offset_t) p->prop( SProjectProps::RangeEnd,   (qulonglong) 0 ).toULongLong();
-    return out > in;
+    const srecrange::Answer r =
+        srecrange::resolve( app_ ? app_->getCurrentProject() : nullptr );
+    if( r.reading != srecrange::Reading::Punch ) return false;
+    in  = r.in;
+    out = r.out;
+    return true;
 }
 
 // ------------------------------------------------------------------ start --

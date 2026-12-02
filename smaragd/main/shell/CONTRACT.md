@@ -485,8 +485,22 @@ start and a record stop MEAN in the app.
 28. **PUNCH IS A CLAMP, NOT A RACE.** The take ends once the placement passes
     the out point, and the placed span is then clipped to `[in, out)` however
     far past it the tick actually got — so the placed clip is exact to the
-    frame. The project has ONE range: it is the LOOP when Cycle is on and the
-    PUNCH region when it is off.
+    frame. The project has ONE range, and since QBX-174 TWO flags decide what
+    it means to a take, through `srecrange::resolve()` (`srecordrange.h`),
+    which both recorders and the transport readout call: Cycle on + a valid
+    range = the LOOP, whatever Punch says (cycle wins, and the readout shows
+    `Range: loop (punch overridden by cycle)`); Cycle off + `Punch` on + a
+    valid range = the PUNCH region; anything else records normally. A VALID
+    range is `rangeValid` AND `rangeEnd > rangeStart`, from the PROPERTIES --
+    not the default range an arranger draws for a project that stored none
+    (QBX-236), which neither the loop nor a punch can see.
+    *(Correction, 2026-12-02, QBX-174: until then a valid range with Cycle off
+    punched by itself -- "one range, two readings, no second UI" -- so a range
+    set for a render turned the next take into a punch nobody asked for and
+    nothing showed why. Punch is now an explicit opt-in, the project property
+    `punch` (read default off, so every older project loads with it off),
+    toggled by the palette's P button beside Cycle through an UNDOABLE
+    `set-property`, unlike Cycle's own non-undoable toggle.)*
 
 29. **THE RECORDING DIALOG IS NON-MODAL AND POLLS.** It used to `exec()` inside
     the record-button handler, blocking the whole app for the length of a take.
@@ -775,9 +789,10 @@ than guessed at. The trim floor already distinguishes the two cases
     `assert-midi-recorded mode=` are about.
 
     **AND THE MIDI RECORDER PUNCHES OUT ON ITS OWN TICK** (plan 53 P3), as the
-    audio one does, reading the project's one range with Cycle OFF through its
-    own `punchRegion_` — the same two readings of one marker pair, and
-    necessarily the same, because one press drives both. It had no punch at all
+    audio one does, reading the project's one range with Cycle OFF (and, since
+    QBX-174, Punch ON) through its own `punchRegion_` — the same readings of
+    one marker pair, and necessarily the same, because one press drives both:
+    both recorders ask `srecrange::resolve()`. It had no punch at all
     before, and the cost was not a missing feature but a LOST TAKE: the audio
     half's punch-out stops the TRANSPORT while this recorder kept running to the
     `record-stop`, so its final poll re-anchored `SPlayheadClock` from a dead

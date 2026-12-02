@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-174. PUNCH WITH NO RANGE RECORDS NORMALLY, AND SAYS SO. Punch ON, Cycle
+  OFF, and no valid range: one press records from the locator until the
+  record button, on both halves, and the transport reads "Punch: no range set"
+  so the lit P button does not promise a punch that will not happen.
+
+  Env, set on the CTest entry: SMARAGD_AUDIO_INPUT_BACKEND=file:../test_position.wav,
+  SMARAGD_AUDIO_INPUT_LATENCY_FRAMES=4800, SMARAGD_CAPTURE_SPEED=1; RUN_SERIAL.
+
+  THE RANGE IS CLEARED, NOT ABSENT. A cleared range is what the ruler's
+  "clear" leaves (SMVActualView::ctRangeClear -> saveRangeToProject): the
+  bounds stay in the properties and only rangeValid goes false. So the stale
+  bounds [48000, 96000) are still there to be misread, and a recorder that
+  forgot the rangeValid half of "a valid range" would punch on them - the
+  audio take at 48000, the MIDI notes (all before 48000) dropped, and the
+  record-stop refused. The fixture is record_range_no_punch's for that reason.
+-->
+<SActionScript version="1" name="record_punch_no_range">
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <set-monitor-mode trackPath="0" mode="off"/>
+    <set-monitor-mode trackPath="1" mode="off"/>
+    <set-track-input trackPath="0" input="audio:qxa-record-input:1"/>
+    <set-track-input trackPath="1" input="midi:capture:any"/>
+    <set-property key="recordMode" value='["takes"]'/>
+
+    <!-- A range, then CLEARED: the bounds stay, rangeValid goes false. -->
+    <set-property key="rangeStart" value="[48000]"/>
+    <set-property key="rangeEnd" value="[96000]"/>
+    <set-property key="rangeValid" value="[true]"/>
+    <set-property key="rangeValid" value="[false]"/>
+
+    <!-- Punch ON through the palette's real action. -->
+    <project-surface-trigger item="punch"/>
+    <assert-project-surfaces contains="|cycle=0|punch=1"/>
+    <assert-transport-readout contains="|rangeRole=Punch: no range set"/>
+
+    <set-locator position="0"/>
+    <arm-track trackPath="0" armed="1"/>
+    <arm-track trackPath="1" armed="1"/>
+
+    <record-start/>
+    <assert-log contains="[punch]" minCount="0" maxCount="0"/>
+    <midi-in-replay filePath="../midi_perf4.txt" startFrame="0"/>
+    <wait-ms ms="3000"/>
+    <record-stop/>
+
+    <assert-recorded-clip trackPath="0" clips="1" passes="1"
+                          startFrame="0" startTolerance="4096"
+                          minDurationFrames="120000"
+                          inputLatencyFrames="4800"
+                          outputLatencyFrames="1024"
+                          compensationFrames="-5824"/>
+    <assert-midi-recorded trackPath="1" clips="1" passes="1" minNotes="4"
+                          mode="takes"/>
+    <assert-midi-events scope="clip" clip="1,0" kind="noteon" count="4"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="2"/>
+  </assertions>
+
+</SActionScript>
