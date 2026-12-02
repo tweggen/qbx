@@ -64,9 +64,8 @@
   the column off the lane is destroyed before the undo; until QBX-173 the
   inverse borrowed its pin from that action, and this case was the SIGBUS
   that showed it (QBX-172, which worked around it by holding the plan). The
-  `drain-pending-deletes` before the undo is what makes a released pin fail
-  here rather than pass by luck: a column nobody holds is only deleted when a
-  queued functor runs.
+  `drain-pending-deletes` before the undo makes sure a column nobody holds
+  is really gone by then (see the note there).
 
   WHY IT FAILS ON main: `replace` REFUSES there (QBX-171 shipped it as
   `NotYetImplemented`, loud rather than falling back), so every
@@ -184,8 +183,10 @@
     <!-- Deliver every queued delete FIRST (QBX-173). Track 2's column is
          kept alive by nothing but the pin of the restore-pinned-clip on the
          undo stack, and an object whose last reference went is deleted by
-         a queued functor, which a test-case run never delivers by itself
-         before the undo. Without this, a released pin would still pass. -->
+         a queued functor. Measured: with the pin sabotaged, this case
+         crashes with or without this line, because the runner already
+         delivers the functor between actions; it is here so the gate does
+         not rest on that. -->
     <drain-pending-deletes/>
     <undo count="5"/>
     <assert-clip-window clip="0,0" startTime="48000" duration="72000"

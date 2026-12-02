@@ -1566,9 +1566,11 @@ recording verb. The MIDI verb held its plan from P3 for the same reason on
 `merge-columns`' side (a SEGFAULT in `SUnmergeColumnsAction::apply`). Holding
 the plan was correct, but it was a rule every future planner had to know and
 nothing at the call site said, with a crash on undo as the penalty; owning the
-pin removes the rule. Gate: `rec_replace_cells` (whose `drain-pending-deletes`
-before the undo is what lets a released pin actually free the column) and the
-`rec_union_*` cases, all with the plans on the stack.
+pin removes the rule. Gate: `rec_replace_cells` for the pin (it crashes with
+the inverse's `addRef()` removed; its `drain-pending-deletes` before the undo
+makes sure an unheld column is gone by then, though measured the runner
+already delivers that delete between actions) and the `rec_union_*` cases for
+the recipe, all with the plans on the stack.
 
 `dropStalePin()` went with the borrowed pin. It existed because `remove-sample`
 is also `add-sample`'s live inverse and is re-applied on every redo, so a pin
