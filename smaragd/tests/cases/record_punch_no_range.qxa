@@ -56,8 +56,13 @@
                           inputLatencyFrames="4800"
                           outputLatencyFrames="1024"
                           compensationFrames="-5824"/>
+    <!-- ...placed at the LOCATOR. A punch would place it at the in point,
+         48000, and CLAMP every note played before it there (a punch-in's
+         lead-in, smidirecorder.cpp) - so the note count alone cannot tell a
+         punch from a normal take: measured, a MIDI half reading the range
+         as a punch still committed four (zero-length) notes. -->
     <assert-midi-recorded trackPath="1" clips="1" passes="1" minNotes="4"
-                          mode="takes"/>
+                          startFrame="0" startTolerance="0" mode="takes"/>
     <assert-midi-events scope="clip" clip="1,0" kind="noteon" count="4"/>
   </actions>
 
