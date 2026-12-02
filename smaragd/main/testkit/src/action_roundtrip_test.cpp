@@ -225,6 +225,12 @@ const Fixture kFixtures[] = {
     { "apply-composite",
       "<apply-composite><set-property key='k' value='[1]' undoable='1'/>"
       "<set-property key='j' value='[2]'/></apply-composite>" },
+    // QBX-344's probe: both flags are written only when set, and the assert
+    // refuses an element that checks nothing, so each needs a fixture.
+    { "probe-lifetime",
+      "<probe-lifetime fail='1' failInverse='1'/>" },
+    { "assert-lifetime-probe",
+      "<assert-lifetime-probe made='4' live='2'/>" },
     // level is written only when non-empty; minCount/maxCount always are.
     { "assert-log",
       "<assert-log contains='SFutureThing' minCount='2' maxCount='4'"

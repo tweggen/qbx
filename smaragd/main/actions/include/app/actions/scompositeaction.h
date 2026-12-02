@@ -31,6 +31,11 @@
 // nothing. A forward composite names EVERY child that returned none, and
 // for a child that is itself a composite, the child inside it that did --
 // the inner composite then stays silent, so one fault is one line.
+//
+// A ROLLBACK DELETES WHAT IT GETS BACK (QBX-344). Each inverse the rollback
+// applies returns a redo of its own, and the composite owns and deletes it
+// (after the rollback, before the inverses), as an undo deletes the redo
+// its inverse returns. See actions CONTRACT inv. 9.
 class SCompositeAction : public SAction {
 public:
     SCompositeAction() = default;
