@@ -109,25 +109,66 @@ credential is never re-displayed.
 ## Known limitations
 
 These are the ones that shape decisions rather than the ones that shape a
-backlog; the YouTrack backlog and the proposals carry the rest.
+backlog; the YouTrack backlog and the proposals carry the rest. Each one names
+where it was checked (last: 2026-12-02, QBX-175), so re-check it there rather
+than trust it. None of them depends on whose desk a build ran on; where one
+depends on where it was *measured*, it names the gate document.
 
 1. **CI measures Linux only.** `.github/workflows/ci.yml` has run
-   `ci/gates.sh` — the same script a developer runs — since 2026-10-03, with
-   two standing exclusions recorded in
-   [`docs/LINUX_GATE.md`](LINUX_GATE.md). macOS and Windows are measured by
-   hand against [`docs/MACOS_GATE.md`](MACOS_GATE.md) and
-   [`docs/ASIO_WINDOWS_GATE.md`](ASIO_WINDOWS_GATE.md), each of which names
-   its standing failures with a ticket beside them.
-2. **Linux is under-tested beyond the gate.** The ALSA backend has not been
-   exercised since the module refactor, and every timing figure quoted in
-   `CLAUDE.md` and `plan/STATE.md` was measured on the Windows box.
-3. **macOS Keychain has never been compiled.** The backend is written; the
-   development box is Windows/MinGW. Expect build errors before behaviour.
-4. **WASAPI is shared mode only** — no exclusive, bit-perfect path. A device
-   whose mix rate differs from the project is bridged by the resampler rather
-   than opened natively. ASIO is the answer to that, and to the split-clock
-   capture-rate failure class: one driver, one clock, in and out matched.
-5. **No plugin delay compensation.** Out of scope as of proposal 37 P9.
+   `ci/gates.sh` — the same script a developer runs — since 2026-10-03 (#216),
+   on a pinned Ubuntu image, with two exclusions
+   (`secret_store_test`, `qxa.asset_clip_preview`) explained in
+   [`docs/LINUX_GATE.md`](LINUX_GATE.md), which also holds the measured
+   baseline. Nothing runs on macOS or Windows automatically.
+   [`docs/MACOS_GATE.md`](MACOS_GATE.md) is a hand-measured macOS baseline
+   whose standing failures each carry a ticket. Windows has **no** suite
+   baseline in the tree: [`docs/ASIO_WINDOWS_GATE.md`](ASIO_WINDOWS_GATE.md)
+   is the runbook and record of manual checks against a real ASIO driver, not
+   a list of standing `ctest` failures.
+2. **The ALSA backend is compiled by CI and run by nothing.** CI installs
+   `libasound2-dev`, so the `ENABLE_ALSA` block in
+   `smaragd/tw303a/CMakeLists.txt` is built on every push; but every
+   `--test-case` run selects the in-memory capture backend
+   (`smaragd/main/shell/src/main.cpp` sets `SMARAGD_AUDIO_BACKEND=capture`),
+   so no gate drives a real ALSA device. By the git log, ALSA **output** was
+   last checked by hand on 2026-08-20, after the module refactor (`ab0a3396`:
+   PipeWire's `default` and raw `hw:` devices, a captured tone with no
+   discontinuities). ALSA **input** was not: its last rewrite (`d1e27833`)
+   records it as written and reviewed but run nowhere, and no commit has
+   touched `alsa_input.cc` since. **Xrun recovery** on both sides
+   (`alsa_backend.cc`'s `-EPIPE` → `snd_pcm_prepare`, `alsa_input.cc`'s
+   `snd_pcm_recover`) is reached by no test and no record shows it firing.
+   A timing figure in `plan/STATE.md` or a plan is a measurement on whatever
+   machine made it; the Linux figures with a stated provenance are CI's, in
+   `docs/LINUX_GATE.md`.
+3. **The credential store is not tested by CI on any platform.**
+   `secret_store_test` is one of CI's two Linux exclusions — a hosted runner
+   has no session bus or keyring — so the libsecret backend is compiled there
+   but exercised only by hand (`docs/LINUX_GATE.md` §1). The macOS Keychain
+   backend (`ssecretstore_mac.mm`) is compiled on every macOS build
+   (`smaragd/main/CMakeLists.txt`, the `SMARAGD_MACOS` block), and
+   `secret_store_test` round-trips through it as the platform backend; it is on
+   no version of `docs/MACOS_GATE.md`'s failure list, so it passed in that
+   hand-measured baseline and has not been re-checked automatically since.
+   Windows (DPAPI) has no suite baseline (item 1).
+4. **WASAPI is shared mode only** — no exclusive, bit-perfect path. Both
+   `wasapi_backend.cc` and `wasapi_input.cc` initialise with
+   `AUDCLNT_SHAREMODE_SHARED` and nothing else: output opens at the endpoint's
+   mix rate and the speaker's resampler bridges a different project rate;
+   input asks Windows to convert (`AUTOCONVERTPCM`). **ASIO is the built
+   alternative**, not future work: proposal 35 closed all five phases on
+   2026-08-18 — output, input and full duplex on one driver, dispatched beside
+   WASAPI by `WinMultiBackend`, with native rate selection, so one driver and
+   one clock serve both directions and the split-clock capture-rate failure
+   class does not arise. Its coverage is manual and narrow: one vendor driver,
+   no wrapper driver (`docs/ASIO_WINDOWS_GATE.md`, "Still not proven"). A
+   Windows user without an ASIO driver gets WASAPI shared mode.
+5. **No plugin delay compensation.** Out of scope as of proposal 37 P9
+   (`plan/proposed/37_MIDI_INSTRUMENTS_AUTOMATION.md`), restated in
+   `smaragd/main/shell/CONTRACT.md` and `smaragd/main/pluginui/CONTRACT.md`. A
+   plugin's reported latency is read and shown
+   (`SPluginSlot::reportedLatencyFrames`) but never compensated: through the
+   live lane, what you hear is late by that much.
 
 ## Build
 
