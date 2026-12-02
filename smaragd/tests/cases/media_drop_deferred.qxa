@@ -80,11 +80,15 @@
 
   SETTINGS (trap T6). This case writes media/lastSourceId and
   media/lastPath/testdelay, and restores both to their SOpt defaults, so
-  smaragd.ini comes back with identical CONTENT. It is RUN_SERIAL.
-  media/lastPath/testdelay is EXCLUSIVELY this case's. media/lastSourceId is
-  shared with media_browser_browse / media_browser_search /
-  media_browser_drag_local - all four are RUN_SERIAL and all four restore it to
-  "local", so no run can ever observe another's value. This case deliberately
+  smaragd.ini comes back with identical CONTENT. media/lastPath/testdelay is
+  EXCLUSIVELY this case's; media/lastSourceId is written by the media_browser_*
+  cases too, and all of them restore it to "local". Under CTest each case's
+  INI is its own (QBX-194), so no run can observe another's value.
+
+  It is still RUN_SERIAL, for a CLOCK rather than for the INI (QBX-343): the
+  two "nothing placed yet" assertions and the track removed "while the fetch
+  runs" all have to happen inside the test source's 800 ms delay, which a
+  loaded machine can overrun. This case deliberately
   touches neither media/categoryMask nor media/searchRecursive: the defaults
   (audio, non-recursive) are exactly what it wants, so there is nothing to
   restore.

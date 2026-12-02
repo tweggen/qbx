@@ -55,8 +55,9 @@
   the page, and a fresh project renders byte-identical to the unfaded file.
 
   THIS CASE OWNS THE `audio/autoFadeMs` INI KEY. set-option's rule is one
-  owning case per key, because the key lives in the developer's real
-  smaragd.ini: RUN_SERIAL, the key is SET before the first fresh project (so
+  owning case per key, because run by hand the key lives in the developer's
+  real smaragd.ini (under CTest the case's own since QBX-194, so it is not
+  RUN_SERIAL since QBX-343): the key is SET before the first fresh project (so
   a stale INI cannot make the 3 ms half pass or fail for no reason), restored
   to its SOpt default (3) at the end, and NO OTHER CASE MAY WRITE IT. The
   Options page's round trip for this key lives here, not in

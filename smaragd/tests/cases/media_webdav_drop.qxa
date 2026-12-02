@@ -74,7 +74,8 @@
      LEAVES THE COPIED FILE BEHIND, deliberately - the copy is not part of
      SAddSampleAction. Documented, not asserted.
 
-  SETTINGS OWNERSHIP (trap T6). RUN_SERIAL. This case OWNS media/lastSourceId,
+  SETTINGS OWNERSHIP (trap T6). Parallel since QBX-343 (each case's INI is
+  its own under CTest, QBX-194). This case OWNS media/lastSourceId,
   media/lastPath/nextcloud:qxastub, media/categoryMask, media/searchRecursive and
   every key under media/nextcloud/qxastub/*; it restores the first four to their
   SOpt defaults and removes the account, so smaragd.ini comes back with identical

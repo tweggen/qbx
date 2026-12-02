@@ -2,14 +2,12 @@
 <!--
   SOLO'S SCOPE IS A USER OPTION, AND `global` IS THE DEFAULT (QBX-256).
 
-  THIS CASE WRITES the per-user key `mixer/soloScope` and is RUN_SERIAL for
-  that reason (smaragd/CMakeLists.txt says so beside mixer_sections, which
-  owns `mixer/sections` the same way). It restores the SOpt default, `global`,
-  at the end, so the shared smaragd.ini comes back with identical content.
-  `track_detail_meter_solo_scope.qxa` writes the key too, because QBX-233's
-  claim — which root is the rule asked about? — exists only in the per-root
-  scope; it is RUN_SERIAL and restores the default as well. Both headers and
-  the CMakeLists entry say so.
+  THIS CASE WRITES the per-user key `mixer/soloScope`. It restores the SOpt
+  default, `global`, at the end, so smaragd.ini comes back with identical
+  content. `track_detail_meter_solo_scope.qxa` writes the key too, because
+  QBX-233's claim — which root is the rule asked about? — exists only in the
+  per-root scope; it restores the default as well. Under CTest each case's INI
+  is its own (QBX-194), so neither is RUN_SERIAL any more (QBX-343).
 
   THE SHAPE, and why it is this one. Fixture test_sawtooth.wav, 4 s, amplitude
   ramping 0 to 0.8, so sec0 of ONE copy measures RMS 0.06665 (measured, and

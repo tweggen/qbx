@@ -39,9 +39,10 @@
   media/lastSourceId, media/lastPath/local, media/categoryMask and
   media/searchRecursive - the panel PERSISTS every one of them, and suppressing
   that under a headless test-case run was considered and rejected (it would make the gate
-  test something other than the shipping code). It is therefore RUN_SERIAL, and
-  it restores all four to their SOpt defaults at the end, so smaragd.ini comes
-  back byte-identical run to run. No other case reads those keys.
+  test something other than the shipping code). It restores all four to their
+  SOpt defaults at the end, so smaragd.ini comes back byte-identical run to
+  run. No other case reads those keys. Under CTest the file is this case's own
+  (QBX-194), so it runs in parallel (QBX-343).
 
   NOT gated here: pixels (the panel's paintEvent is never exercised - the
   `screenshot` verb grabs a root window that is blank under

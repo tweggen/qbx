@@ -14,8 +14,10 @@
 
   The setting is written explicitly at every stage and put back to `key` at
   the end, because it is a real per-user key (set-option's discipline).
-  RUN_SERIAL (smaragd/CMakeLists.txt, QBX-281): the other sampler_q7_* cases
-  read the key and expect `key`, so this case may not run beside them.
+  The other sampler_q7_* cases read the key and expect `key`; on the ONE
+  shared INI this case could not run beside them (QBX-281, RUN_SERIAL). Under
+  CTest each case's INI is its own since QBX-194, so it runs in parallel
+  (QBX-343).
 -->
 <SActionScript version="1" name="sampler_q7_default_view">
 

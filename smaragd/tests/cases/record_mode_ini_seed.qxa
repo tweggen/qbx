@@ -4,9 +4,10 @@
   USER'S INI, AND A LOADED PROJECT IS NOT.
 
   THIS CASE OWNS THE `midi/recordMode` INI KEY from now on. set-option's rule
-  is one owning case per key (docs/ACTIONS.md), because set-option writes the
-  developer's real smaragd.ini. It is RUN_SERIAL, it restores the key to its
-  SOpt default at the end, and NO OTHER CASE MAY READ OR WRITE IT.
+  is one owning case per key (docs/ACTIONS.md): run by hand, set-option writes
+  the developer's real smaragd.ini (under CTest the case's own, QBX-194, which
+  is why it is not RUN_SERIAL since QBX-343). It restores the key to its SOpt
+  default at the end, and NO OTHER CASE MAY READ OR WRITE IT.
   midi_record_modes.qxa, which used to drive that key, no longer touches it.
 
   THE OPTIONS -> RECORDING PAGE DOES NOT TAKE THE KEY OVER (QBX-192, decided

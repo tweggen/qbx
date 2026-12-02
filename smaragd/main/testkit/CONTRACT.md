@@ -293,9 +293,10 @@ MIDI-out assertions (proposal 37 P7b):
    7. set-option writes the developer's REAL smaragd.ini. Only one case in the
       suite may own any given key, and it must set it back:
       midi_out_chase_and_stop owns `midi/chaseNoteOns`, midi_options_page owns
-      `midi/outOffsetMs`. Both are RUN_SERIAL, because the pump reads those
-      values at every transport start and a concurrent playback case would
-      inherit them.
+      `midi/outOffsetMs`. The pump reads those values at every transport
+      start, so on a SHARED INI a concurrent playback case would inherit them;
+      midi_out_chase_and_stop is RUN_SERIAL because it plays in real time,
+      midi_options_page (which never plays) is parallel since QBX-343.
       A key that is a REAL preference the developer chose (QBX-329:
       `audio/inputDeviceId`, owned by record_input_device_test_mode) is
       written with `restoreAtExit="1"`, which puts back the key's prior value
@@ -307,8 +308,10 @@ MIDI-out assertions (proposal 37 P7b):
       section), so a key one case writes is invisible to every other case. The
       one-owner rule above is therefore enforced by the directory now, not by
       discipline; the owners and restores stay, because a case run by hand
-      without SMARAGD_CONFIG_DIR still writes the real INI, and RUN_SERIAL
-      blocks that exist for the INI alone are re-measured in QBX-343. Two
+      without SMARAGD_CONFIG_DIR still writes the real INI. Owning a key is
+      no longer a reason for RUN_SERIAL: QBX-343 measured every case that was
+      serial for the INI alone in parallel and released it (the list is in
+      smaragd/CMakeLists.txt, "cases that OWN a per-user key"). Two
       consequences a case author must know: the private directory PERSISTS
       between runs of that case (assert a key absent only after a
       settings-remove), and on a fresh directory there may be no smaragd.ini
@@ -689,8 +692,9 @@ a typo in a `target` must never read as a passing assertion. Pair it with
 22. **The transport-polish cases own two `smaragd.ini` keys between them.**
     `record_count_in` writes `transport/countInBars`, `record_pre_roll` writes
     `transport/preRollBars`, and each puts its own key back — the same ownership
-    convention `midi_record_modes` and `record_offset_zero` follow, and the same
-    `RUN_SERIAL` that makes it safe. No other case reads either key.
+    convention `midi_record_modes` and `record_offset_zero` follow. Both are
+    `RUN_SERIAL`, but for their real-time capture, not for the keys: since
+    QBX-194 each case's INI is its own. No other case reads either key.
 
 23. `assert-envelope` (proposal 39 M1) is THE one way a script reads a DRAWN
     envelope, and it reads it through the object's own INLINE RENDERER
@@ -827,16 +831,16 @@ panel and the arranger, and the shell is the only module that sees both.
     coverage: `dragEnterEvent` and `dragMoveEvent` are the handlers that decide
     whether the arranger accepts this MIME type at all.
 
-30. **The three cases OWN the four `media/*` keys and are `RUN_SERIAL`.** The
+30. **The three cases OWN the four `media/*` keys.** The
     panel PERSISTS `media/lastSourceId`, `media/lastPath/<sourceId>`,
     `media/categoryMask` and `media/searchRecursive`, and suppressing that under
     `--test-case` was considered and rejected (design AC 9) — it would make the
     gate test something other than the shipping code. Each case declares the
     ownership in its header and restores all four to their `SOpt` defaults, so
-    `smaragd.ini` comes back byte-identical. This is the `midi_options_page`
-    precedent, and the residual hazard is the same one the audited `smaragd.ini`
-    row already names: the CONVENTION, not the locking. A future case that READS
-    one of those keys would be racing one that writes it.
+    `smaragd.ini` comes back byte-identical. They were `RUN_SERIAL` while every
+    case shared one INI; since QBX-194 each case has its own and QBX-343 runs
+    them in parallel. The restores stay for a case run by hand outside CTest,
+    which still writes the developer's real file.
 
 ## The gate-3 drop verbs (proposal 38)
 
@@ -857,11 +861,12 @@ panel and the arranger, and the shell is the only module that sees both.
     stronger statement than "no clip appeared".
 
 33. **`media_drop_deferred` writes `media/lastSourceId` and
-    `media/lastPath/testdelay`** and is `RUN_SERIAL`. It restores both, so the
-    INI comes back with identical CONTENT. `media/lastPath/testdelay` is
-    exclusively its own; `media/lastSourceId` is shared with the three gate-2
-    cases, all four of which are `RUN_SERIAL` and all four of which restore it
-    to `"local"`, so no run can observe another's value. It deliberately touches
+    `media/lastPath/testdelay`** and restores both, so the INI comes back with
+    identical CONTENT. Since QBX-194 that INI is the case's own, so no run can
+    observe another's value. It is still `RUN_SERIAL`, for a CLOCK (QBX-343):
+    it asserts that neither deferred drop has placed anything inside the test
+    source's 800 ms fetch delay, and removes a track while a fetch is in
+    flight, both claims about wall-clock time a loaded machine can overrun. It deliberately touches
     neither `media/categoryMask` nor `media/searchRecursive` — the defaults are
     what it wants, so there is nothing to restore.
 
@@ -924,8 +929,9 @@ panel and the arranger, and the shell is the only module that sees both.
     override `SMARAGD_SECRET_BACKEND=dpapi`** (set in `smaragd/CMakeLists.txt`,
     not in the `.qxa`, because the runner reads it before any script is
     parsed) and are `RUN_SERIAL`, owning and restoring every key under
-    `media/nextcloud/qxatest/*` — the `midi_options_page` precedent, inv. 30's
-    sibling. `media_options_page` additionally calls `media-browser-source`
+    `media/nextcloud/qxatest/*` — inv. 30's sibling. They are Windows-only, so
+    QBX-343 (measured on Linux) did not release them; `media_options_no_store`,
+    which runs everywhere, is parallel since then. `media_options_page` additionally calls `media-browser-source`
     (inv. 27's verb), which persists `media/lastSourceId` as a side effect
     (design AC 9), so it owns and restores that key too. `media_options_no_store`
     forces `SMARAGD_SECRET_BACKEND=none` instead, in ITS OWN CTest entry — the
@@ -1019,7 +1025,8 @@ client was unit-tested and had never been driven from the app (gate 4 AC 9).
     `WWW-Authenticate` challenge, not a realm, not a token lifetime, and not
     Nextcloud's app-password semantics.
 
-45. **Both cases are `RUN_SERIAL` and own their keys** — `media/lastSourceId`,
+45. **Both cases own their keys** (parallel since QBX-343; each case's INI is
+    its own since QBX-194) — `media/lastSourceId`,
     `media/lastPath/nextcloud:qxastub`, `media/categoryMask`,
     `media/searchRecursive` and everything under `media/nextcloud/qxastub/*` —
     restoring the first four to their `SOpt` defaults and removing the account,

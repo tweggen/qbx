@@ -36,8 +36,9 @@
   another root does NOT change what you hear, so the badge is informational —
   but it must still APPEAR and still NAME the root (QBX-257 item 6), which is
   what that section pins; the tooltip is where the two scopes say different
-  sentences. `mixer/soloScope` is the one option two other cases also write,
-  so this case is RUN_SERIAL and restores `global`, which is SOpt::def().
+  sentences. `mixer/soloScope` is an option other cases also write; this case
+  restores `global`, which is SOpt::def(). Under CTest its INI is its own
+  (QBX-194), so it is not RUN_SERIAL (QBX-343).
 -->
 <SActionScript version="1" name="solo_indicator_status_bar">
   <actions>

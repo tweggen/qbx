@@ -12,7 +12,8 @@
   the same reason media_options_page.qxa needs `dpapi` rather than the
   test-case default (`memory`).
 
-  RUN_SERIAL and owns/restores media/nextcloud/qxatest/*: url/user still land
+  Owns/restores media/nextcloud/qxatest/* (parallel since QBX-343, its INI
+  being its own under CTest since QBX-194): url/user still land
   on disk (the account is usable for the session even though its password is
   not remembered) - no secret ever does, which is the point of this case.
 -->

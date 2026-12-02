@@ -35,9 +35,10 @@
      then be asserting the wrong clip.
 
   OWNERSHIP (design AC 9, trap T6): this case OWNS media/lastSourceId,
-  media/lastPath/local, media/categoryMask and media/searchRecursive. It is
-  RUN_SERIAL and restores all four to their SOpt defaults at the end, so
-  smaragd.ini comes back byte-identical.
+  media/lastPath/local, media/categoryMask and media/searchRecursive, and
+  restores all four to their SOpt defaults at the end, so smaragd.ini comes
+  back byte-identical. Under CTest the file is this case's own (QBX-194), so
+  it runs in parallel (QBX-343).
 
   NOT gated here: the ghost pixmap and every other ergonomic of the drag (a
   synthesised drop goes straight to dropEvent - there is no hover, no

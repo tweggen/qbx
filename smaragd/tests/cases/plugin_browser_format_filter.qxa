@@ -49,10 +49,11 @@
 -->
 <SActionScript version="1" name="plugin_browser_format_filter">
 
-  <!-- KEY OWNERSHIP. This case OWNS `plugins/browserFormat`, and it is
-       RUN_SERIAL for that reason alone (smaragd/CMakeLists.txt): selecting a
-       format in the real browser persists the choice into the developer's own
-       smaragd.ini. No other case may read or write that key.
+  <!-- KEY OWNERSHIP. This case OWNS `plugins/browserFormat`: selecting a
+       format in the real browser persists the choice into smaragd.ini (the
+       developer's own when run by hand; under CTest the case's own since
+       QBX-194, which is why it is no longer RUN_SERIAL, QBX-343). No other
+       case may read or write that key.
 
        The restore is NOT in this file. `plugins/browserFormat` is a preference
        a developer may have set for themselves rather than a fixture key, and
