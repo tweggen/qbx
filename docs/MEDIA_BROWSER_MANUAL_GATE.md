@@ -264,10 +264,14 @@ Named so no future PR body can imply otherwise:
 - **Whether DPAPI, Keychain or libsecret actually resist an attacker.** Steps
   1, 2 and 11 gate the plumbing and the failure modes. The cryptography is
   theirs, and this proposal does not audit it.
-- **macOS Keychain and Linux libsecret AS CODE.** Both backends are written
-  and **have never been compiled** — the development box is Windows/MinGW.
-  Step 11's macOS and Linux paragraphs are therefore a first COMPILE as much
-  as a first run; expect to fix build errors before you can judge behaviour.
+- **macOS Keychain and Linux libsecret against a real login session.** Both
+  backends now compile: libsecret since 2026-08-21 (`docs/BUILD.md`, Linux
+  prerequisites) and on every CI push, the Keychain on every macOS build. But
+  `secret_store_test` is excluded from CI on Linux (`docs/LINUX_GATE.md` §1)
+  and nothing runs on macOS automatically; its last macOS pass is the
+  hand-measured baseline in `docs/MACOS_GATE.md`. Step 11's macOS and Linux
+  paragraphs are therefore a first run in a real login session, no longer a
+  first compile.
 - **Pixels.** No `paintEvent` of the panel is gated anywhere, and this runbook
   does not turn eyeballs into a gate either: it asks whether a control is
   present and behaves, not whether it is pretty.
