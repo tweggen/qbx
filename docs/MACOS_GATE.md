@@ -1,10 +1,13 @@
 # The macOS gate
 
-**What this file is for.** There is no CI; `ctest` is the whole safety net
-(CLAUDE.md). On macOS that net has holes, and without a list of them anyone
-gating a change here has to build a baseline by hand to tell their own breakage
-from the standing breakage. This is that list. Its sibling is
-`docs/ASIO_WINDOWS_GATE.md`, which does the same job for the other platform.
+**What this file is for.** CI measures Linux only (`.github/workflows/ci.yml`,
+baseline in `docs/LINUX_GATE.md`); nothing runs on macOS automatically, so here
+a local `ctest` is the whole safety net. On macOS that net has holes, and
+without a list of them anyone gating a change here has to build a baseline by
+hand to tell their own breakage from the standing breakage. This is that list.
+Its Linux sibling is `docs/LINUX_GATE.md`. Windows has no suite baseline in the
+tree: `docs/ASIO_WINDOWS_GATE.md` is the runbook and record of manual checks
+against a real ASIO driver, not a list of standing `ctest` failures.
 
 Filed as QBX-118. Baseline re-measured **2026-09-30** at `cf966eb8` (21
 failures at `8f0dea85`, 7 now), on Darwin

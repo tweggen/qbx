@@ -340,7 +340,7 @@ project rate with the device rate.
 | Platform | Writer | Reader | Status |
 |----------|--------|--------|--------|
 | Windows  | `WASAPIBackend` | `WASAPIInput` | Reference; shared-mode only; explicit state machine with mutex protection |
-| Linux    | `ALSABackend` | `ALSAInput` | Implemented, untested since refactor |
+| Linux    | `ALSABackend` | `ALSAInput` | Output hand-checked after the refactor (2026-08-20, `ab0a3396`); input written but never run (`d1e27833`); xrun recovery reached by no test. CI compiles both but runs every case on the capture backend (`docs/LINUX_GATE.md`) |
 | macOS    | `CoreAudioBackend` | `CoreAudioInput` | Output audible via AudioUnit; input via AVAudioEngine tap; no explicit state machine |
 | —        | `NullBackend` | `NullInput` | Silent fallback |
 

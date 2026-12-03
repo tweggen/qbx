@@ -131,7 +131,13 @@ took two fixes, because an optional dependency nobody installs is one nobody
 builds: the `pkg_check_modules` call was missing `IMPORTED_TARGET` (so *finding*
 libsecret broke the CMake generate step), and `ssecretstore_linux.cpp` included
 Qt before glib (Qt's `#define signals public` against glib's `signals` member).
-The **macOS Keychain backend is still in that state** — written, never built.
+It is still **not covered by CI**: CI installs `libsecret-1-dev`, so the backend
+is compiled on every push, but `secret_store_test` is one of CI's two Linux
+exclusions, because a hosted runner has no session bus or keyring
+(`docs/LINUX_GATE.md` §1). Exercising it stays a manual check on a desktop.
+(The macOS Keychain backend is no longer unbuilt: `ssecretstore_mac.mm` is
+compiled on every macOS build, and `secret_store_test` passed through it in the
+hand-measured baseline of `docs/MACOS_GATE.md`.)
 
 | Package | Why it is needed |
 |---|---|
@@ -188,10 +194,18 @@ cmake --build build -j
 
 ### Status
 
-**Linux is under-tested.** The ALSA backend has not been exercised since the
-module refactor (xrun recovery was added blind), and every timing figure quoted
-in `CLAUDE.md` and `plan/STATE.md` was measured on the Windows box. Expect to
-be the first to run the qxa suite here.
+**CI builds and tests Linux on every push**, but no gate drives a real audio
+device. `.github/workflows/ci.yml` runs `ci/gates.sh` on a pinned Ubuntu image;
+`docs/LINUX_GATE.md` holds the measured baseline and the two exclusions. CI
+installs `libasound2-dev`, so the ALSA backend is compiled, but every
+`--test-case` run selects the in-memory capture backend
+(`smaragd/main/shell/src/main.cpp` sets `SMARAGD_AUDIO_BACKEND=capture`). By
+the git log, ALSA **output** was last checked by hand on 2026-08-20, after the
+module refactor (`ab0a3396`). ALSA **input** has been written and reviewed but
+never run (`d1e27833`). **Xrun recovery** on both sides is reached by no test.
+A timing figure in `plan/STATE.md` or a plan is a measurement on whatever
+machine made it; the Linux figures with a stated provenance are CI's, in
+`docs/LINUX_GATE.md`.
 
 Other backends (PipeWire, PulseAudio, JACK) are stubbed in the CMake but their
 runtime implementations are not yet wired up. Enable with
