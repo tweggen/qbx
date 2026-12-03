@@ -36,7 +36,7 @@
                     payload="file:../test_stereo.wav" target="key:60"/>
     <assert-sampler-program trackPath="0" slotIndex="0" zoneIds="1"
                             scope="layer" id="2" attr="src" value="file:../test_stereo.wav"/>
-    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|zones=1:60-60/0-127|"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|zones=1:60-60/1-127|"/>
     <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="1" attr="rootKey" value="60"/>
     <undo/>
     <assert-sampler-program trackPath="0" slotIndex="0" zones="0"/>
@@ -80,7 +80,7 @@
     <!-- Empty Map grid takes the key, as the Key view does. -->
     <sampler-editor trackPath="0" slotIndex="0" action="drop"
                     payload="file:../test_stereo.wav" target="map:72:10"/>
-    <assert-sampler-editor trackPath="0" slotIndex="0" contains=";8:72-72/0-127|"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains=";8:72-72/1-127|"/>
     <undo/>
 
     <!-- AN ASSET ON AN EMPTY KEY: one composite, the zone and the link. -->

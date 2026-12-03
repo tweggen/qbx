@@ -37,7 +37,7 @@
       <layer src="test:kick &amp; snare &lt;1&gt; &quot;q&quot; 'a' ]]&gt; end" velHi="90"/>
     </add-zone>
     <add-zone trackPath="0" slotIndex="0" keyLo="48" keyHi="59" rootKey="52" mode="loop">
-      <layer src="test:soft" velLo="0" velHi="63" velFade="8"/>
+      <layer src="test:soft" velLo="1" velHi="63" velFade="8"/>
       <layer src="test:hard" velLo="56" velHi="127" velFade="8" rrGroup="1"/>
     </add-zone>
     <set-zone trackPath="0" slotIndex="0" zone="all" tune="+3" attack="0.0125"/>

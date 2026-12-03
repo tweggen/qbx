@@ -31,7 +31,7 @@
                    name="NassauDigital" vendor="Nassau"
                    path="" nIn="0" nOut="2"/>
     <add-zone trackPath="0" slotIndex="0" keyLo="36" keyHi="47">
-      <layer src="test:a" velLo="0" velHi="63"/>
+      <layer src="test:a" velLo="1" velHi="63"/>
       <layer src="test:b" velLo="64" velHi="127"/>
     </add-zone>
     <add-zone trackPath="0" slotIndex="0" keyLo="48" keyHi="59"><layer src="test:c"/></add-zone>

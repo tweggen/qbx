@@ -35,22 +35,22 @@
                    name="NassauDigital" vendor="Nassau"
                    path="" nIn="0" nOut="2"/>
     <add-zone trackPath="0" slotIndex="0" keyLo="36" keyHi="47">
-      <layer src="test:a" velLo="0" velHi="40"/>
+      <layer src="test:a" velLo="1" velHi="40"/>
       <layer src="test:b" velLo="80" velHi="127"/>
     </add-zone>
     <add-zone trackPath="0" slotIndex="0" keyLo="48" keyHi="59" velLo="50" velHi="90">
-      <layer src="test:c" velLo="0" velHi="60"/>
+      <layer src="test:c" velLo="1" velHi="60"/>
       <layer src="test:f" velLo="100" velHi="127"/>
     </add-zone>
     <add-zone trackPath="0" slotIndex="0" keyLo="60" keyHi="71">
-      <layer src="test:d" velLo="0" velHi="70"/>
+      <layer src="test:d" velLo="1" velHi="70"/>
       <layer src="test:e" velLo="60" velHi="127"/>
     </add-zone>
     <plugin-row-command trackPath="0" slotIndex="0" command="edit" gesture="menu" compact="0"/>
 
     <!-- What the views are handed. -->
     <assert-sampler-editor trackPath="0" slotIndex="0"
-                           contains="|zones=1:36-47/0-127;4:48-59/50-90;7:60-71/0-127|gaps=1:41-79;4:61-90|"/>
+                           contains="|zones=1:36-47/1-127;4:48-59/50-90;7:60-71/1-127|gaps=1:41-79;4:61-90|"/>
     <!-- A zone whose only layer lies outside it is one gap over its range;
          so is a zone with no layer. -->
     <remove-layer trackPath="0" slotIndex="0" layer="5"/>
@@ -84,13 +84,13 @@
     <assert-sampler-program trackPath="0" slotIndex="0" selected="4"/>
     <sampler-editor trackPath="0" slotIndex="0" action="map" key="50" vel="20"/>
     <assert-sampler-program trackPath="0" slotIndex="0" selected=""/>
-    <sampler-editor trackPath="0" slotIndex="0" action="map" key="36" vel="0"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="map" key="36" vel="1"/>
     <assert-sampler-program trackPath="0" slotIndex="0" selected="1" equalsCaptured="before-map"/>
     <sampler-editor trackPath="0" slotIndex="0" action="map" key="71" vel="127"/>
     <assert-sampler-program trackPath="0" slotIndex="0" selected="7"/>
     <!-- Overlapping zones: a Key press selects every zone covering the key,
          a Map press every rectangle holding the point. -->
-    <add-zone trackPath="0" slotIndex="0" keyLo="40" keyHi="44" velLo="0" velHi="64">
+    <add-zone trackPath="0" slotIndex="0" keyLo="40" keyHi="44" velLo="1" velHi="64">
       <layer src="test:g"/>
     </add-zone>
     <sampler-editor trackPath="0" slotIndex="0" action="map" key="42" vel="30"/>
