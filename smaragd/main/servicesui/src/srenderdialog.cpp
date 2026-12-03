@@ -20,6 +20,7 @@
 #include <QRadioButton>
 #include <QButtonGroup>
 #include <QSpinBox>
+#include <QComboBox>
 #include <QSlider>
 #include <QLineEdit>
 #include <QPushButton>
@@ -65,7 +66,7 @@ SRenderDialog::SRenderDialog(SProject *project, QWidget *parent)
     qualityLayout->addWidget(new QLabel("OGG quality (0=low, 10=high):"));
     qualityLayout->addWidget(oggQualitySlider_);
     qualityLayout->addWidget(new QLabel("MP3 bitrate:"));
-    qualityLayout->addWidget(mp3BitrateSpinBox_);
+    qualityLayout->addWidget(mp3BitrateCombo_);
     qualityLayout->addStretch();
     mainLayout->addLayout(qualityLayout);
     mainLayout->addSpacing(8);
@@ -195,13 +196,23 @@ void SRenderDialog::createQualityGroup() {
     oggQualitySlider_->setTickPosition(QSlider::TicksBelow);
     oggQualitySlider_->setTickInterval(1);
 
-    // MP3: bitrate
-    mp3BitrateSpinBox_ = new QSpinBox();
-    mp3BitrateSpinBox_->setMinimum(128);
-    mp3BitrateSpinBox_->setMaximum(320);
-    mp3BitrateSpinBox_->setSingleStep(16);
-    mp3BitrateSpinBox_->setValue(192);
-    mp3BitrateSpinBox_->setSuffix(" kbps");
+    // MP3: bitrate. A fixed list, not a spin box (QBX-154): the spin box ran
+    // 128..320 in steps of 16, so it offered 144, 176, 208, 240, 272, 288 and
+    // 304 kbps, none of which MPEG-1 Layer III has. LAME snapped them to a
+    // neighbour in silence and the file's bitrate was not the one chosen.
+    // These are the Layer III rates within the writer's 128..320 clamp
+    // (SndfileWriter::mp3KbpsForQuality, unchanged). The combo is not
+    // editable, so no other number can be typed in. The kbps rides on each
+    // item as its data; the text is only a label.
+    mp3BitrateCombo_ = new QComboBox();
+    // Found by this name, not by its label (render_dialog_mp3_test).
+    mp3BitrateCombo_->setObjectName("mp3Bitrate");
+    mp3BitrateCombo_->setEditable(false);
+    static const int kMp3Kbps[] = { 128, 160, 192, 224, 256, 320 };
+    for (int kbps : kMp3Kbps) {
+        mp3BitrateCombo_->addItem(QString("%1 kbps").arg(kbps), kbps);
+    }
+    mp3BitrateCombo_->setCurrentIndex(mp3BitrateCombo_->findData(192));
 }
 
 // Proposal 36 B8 decision 3 — the render dialog DISPLAYS the project's channel
@@ -292,7 +303,7 @@ void SRenderDialog::syncPathExtension() {
 void SRenderDialog::updateQualityUI() {
     wavBitDepthSpinBox_->setVisible(wavRadio_->isChecked());
     oggQualitySlider_->setVisible(oggRadio_->isChecked());
-    mp3BitrateSpinBox_->setVisible(mp3Radio_->isChecked());
+    mp3BitrateCombo_->setVisible(mp3Radio_->isChecked());
 }
 
 void SRenderDialog::onBrowseClicked() {
@@ -392,7 +403,7 @@ audio::RenderParams SRenderDialog::getRenderParams() const {
         params.quality = oggQualitySlider_->value();
     } else if (mp3Radio_->isChecked()) {
         params.format = audio::AudioFormat::MP3;
-        params.quality = mp3BitrateSpinBox_->value();
+        params.quality = mp3BitrateCombo_->currentData().toInt();
     }
 
     // Extent

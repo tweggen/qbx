@@ -167,7 +167,15 @@ other dialogs are manual; the headless render action bypasses them by design.
 The render dialog's own logic has unit tests instead: `render_dialog_test`
 (output path, QBX-144) and `render_dialog_mp3_test` (when MP3 is offered and
 the reason tooltip when not, QBX-153; it finds the format radios by their
-object names `formatWav` / `formatOgg` / `formatMp3`). The MP3 check runs
+object names `formatWav` / `formatOgg` / `formatMp3`), and since QBX-154 the
+MP3 bitrate: a non-editable combo named `mp3Bitrate` offering exactly the
+MPEG-1 Layer III rates 128/160/192/224/256/320 kbps (the old spin box stepped
+by 16 and offered seven rates Layer III does not have, which LAME snapped to a
+neighbour in silence), opening on 192, every item reaching
+`RenderParams::quality`, and a real `RenderSession` render of the dialog's own
+params at 128/160/192/320 kbps whose sizes match #236's measured 195 bytes per
+kbps for 1.5 s at 48 kHz stereo. The writer's quality mapping is unchanged.
+The dialog does not remember a bitrate between runs. The MP3 check runs
 ONCE, at construction: the project is fixed and the dialog modal, so there is
 no "MP3 chosen, then the project changes" path. `validateInputs()`, which
 would re-check it, is never called.
