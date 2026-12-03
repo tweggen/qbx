@@ -85,6 +85,14 @@ Invariants:
    An inverse may therefore borrow from its forward's CURRENT application and
    nothing older: a forward may free what an earlier application made,
    provided the inverse it returns now does not reach it.
+
+   *Correction, QBX-173:* neither recording verb holds a plan any more, and
+   `unmerge-columns` no longer reads anything out of `merge-columns` — it owns
+   the recipe and the column pins, as `restore-pinned-clip` owns
+   `remove-sample`'s pin. The rule above still stands, and so does the gate;
+   but borrowing from the forward at all also ties the inverse to whatever
+   owns the FORWARD, which a composite built on the stack does not do for
+   long, so an inverse that can own what it needs should.
 8. **A COMPOSITE SAYS "NOT UNDOABLE" ONLY FOR A FORWARD APPLICATION**
    (QBX-187). The inverse a composite returns is flagged
    (`SCompositeAction::isInverse()`), and an inverse runs only as an UNDO,

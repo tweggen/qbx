@@ -105,12 +105,6 @@ public:
     explicit SMergeColumnsAction( const QList<QList<int>> &clipPaths,
                                   offset_t extentStart = 0,
                                   length_t extentLen = -1 );
-    ~SMergeColumnsAction() override;
-
-    // Holding refcount pins makes this action non-copyable: a copy would
-    // release the same references twice (SRemoveSampleAction, same reason).
-    SMergeColumnsAction( const SMergeColumnsAction & ) = delete;
-    SMergeColumnsAction &operator=( const SMergeColumnsAction & ) = delete;
 
     QString name() const override { return QStringLiteral( "merge-columns" ); }
     SApplyResult apply( SProject *project ) override;
@@ -144,31 +138,19 @@ public:
         QList<SObject *> takeObjects;
         QList<offset_t>  takeStarts;     ///< each take's extent start, pre-merge
         QList<length_t>  takeLens;
-        // COLUMN only: the column object itself, PINNED (see the header).
+        // COLUMN only: the column object itself, PINNED (see the header) --
+        // by this action during an apply, by `unmerge-columns` after it.
         STakeStack *column     = nullptr;
         bool        holdsColumnRef = false;
         twCompMap   columnMap;
         int         columnActive = -1;
     };
 
-    /** The recipe, borrowed by the inverse through a back-pointer. */
-    const QList<Operand> &operands() const { return operands_; }
-    const QList<int>     &lanePath() const { return lanePath_; }
     // pathRoot() is SAction's. It used to be redeclared here over a pathRoot_
     // of this class's own, which SHADOWED the base's pair: readXml wrote ours,
     // setPathRoot() wrote the base's, and applyPropagatingRoot() read the
     // base's -- so a root stamped from outside (SEventPassVerbs::emitVerb, the
     // way objects/midi reaches this verb) was silently dropped. QBX-249.
-
-    /** Drop the column pins, after the inverse has re-linked them. */
-    void releasePins();
-    /**
-     * Release pins left by a PREVIOUS apply. Called first on every apply, for
-     * the reason `SRemoveSampleAction::dropStalePin` exists: a redo re-applies
-     * this action against NEW objects and would otherwise leak one pin per
-     * redo.
-     */
-    void dropStalePins();
 
 private:
     bool hasExtent() const { return extentLen_ >= 0; }
@@ -180,8 +162,16 @@ private:
      */
     offset_t         extentStart_ = 0;
     length_t         extentLen_   = -1;
+    /**
+     * SCRATCH FOR ONE APPLY, empty between applies (QBX-173). apply() builds
+     * the recipe here, pinning each operand column as it goes so a refusal
+     * half-way can release what it took; on success it hands the recipe to
+     * the `unmerge-columns` it returns, which takes its OWN pins, and then
+     * drops these. Nothing of an application stays on this action.
+     */
     QList<int>       lanePath_;
     QList<Operand>   operands_;
+    void releasePins();          ///< drop the scratch recipe's column pins
 };
 
 /**
@@ -203,16 +193,35 @@ private:
  * existence (QBX-149: a redo of the merge would otherwise resolve the same
  * positional index to a different clip).
  *
- * LIVE-ONLY: it carries a pointer to a live action and live `SObject`s, which
- * no XML can express. `writeXml` is empty and `readXml` returns false, exactly
- * as `SRestorePinnedClipAction` and `SRestoreContainerClipAction` are. The
- * FORWARD stays serializable, just as `remove-track` does while
- * `restore-track` does not.
+ * IT OWNS THE RECIPE AND THE COLUMN PINS (QBX-173). The constructor copies
+ * the operands and addRef()s every operand column; the pins are released
+ * after a successful apply has re-linked them, or by the destructor. Until
+ * QBX-173 it read both out of the `merge-columns` action that made it, through
+ * `SMergeColumnsAction *owner_` ("holds the pins; borrowed"), so it dangled as
+ * soon as that action died -- which a recording plan's stack-built composite
+ * does when its `apply()` returns. That is why `place-recording` and
+ * `place-midi-recording` held their plans from P3 / QBX-172 until QBX-173.
+ * A successful apply CONSUMES the recipe: the take pointers in it describe
+ * this one application, so a second apply refuses rather than matching them
+ * against whatever now lives at those addresses.
+ *
+ * LIVE-ONLY: it carries live `SObject`s, which no XML can express. `writeXml`
+ * is empty and `readXml` returns false, exactly as `SRestorePinnedClipAction`
+ * and `SRestoreContainerClipAction` are. The FORWARD stays serializable, just
+ * as `remove-track` does while `restore-track` does not.
  */
 class SUnmergeColumnsAction : public SAction {
 public:
     SUnmergeColumnsAction() = default;
-    explicit SUnmergeColumnsAction( SMergeColumnsAction *owner );
+    /** Copies the recipe and pins every operand column -- see the header. */
+    SUnmergeColumnsAction( const QList<int> &lanePath,
+                           const QList<SMergeColumnsAction::Operand> &operands );
+    ~SUnmergeColumnsAction() override;
+
+    // Holding refcount pins makes this action non-copyable: a copy would
+    // release the same references twice.
+    SUnmergeColumnsAction( const SUnmergeColumnsAction & ) = delete;
+    SUnmergeColumnsAction &operator=( const SUnmergeColumnsAction & ) = delete;
 
     QString name() const override
         { return QStringLiteral( "unmerge-columns" ); }
@@ -221,7 +230,10 @@ public:
     bool readXml( const QDomElement &elem, int version ) override;
 
 private:
-    SMergeColumnsAction *owner_ = nullptr;   // holds the pins; borrowed
+    void releasePins();
+
+    QList<int>                          lanePath_;
+    QList<SMergeColumnsAction::Operand> operands_;   // pins held by THIS action
 };
 
 #endif // SMERGECOLUMNSACTIONS_H

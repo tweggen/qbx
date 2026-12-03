@@ -22,35 +22,8 @@ SRemoveSampleAction::SRemoveSampleAction(const QList<int> &trackPath, int clipId
 {
 }
 
-SRemoveSampleAction::~SRemoveSampleAction()
-{
-    // The undo command deletes both halves when the stack discards them; this
-    // is where a pin that was never re-applied is finally released, and the
-    // content collected. Main-thread only, which addRef/removeRef assert --
-    // true here, because a QUndoStack is cleared from the GUI thread.
-    dropStalePin();
-}
-
-void SRemoveSampleAction::releaseHeld()
-{
-    if( holdsRef_ && heldObject_ ) {
-        heldObject_->removeRef();
-    }
-    heldObject_ = nullptr;
-    holdsRef_   = false;
-}
-
-void SRemoveSampleAction::dropStalePin()
-{
-    releaseHeld();
-}
-
 SApplyResult SRemoveSampleAction::apply(SProject *project)
 {
-    // FIRST, before anything can fail or return: release a pin from a previous
-    // apply. See the header -- this action is also add-sample's live inverse.
-    dropStalePin();
-
     if (!project) {
         return {false, nullptr};
     }
@@ -230,23 +203,26 @@ SApplyResult SRemoveSampleAction::apply(SProject *project)
 
     // PIN BEFORE DELETING, so the refcount never reaches zero: then
     // deleteLater(), deletePending_ and SObject::event()'s resurrection path
-    // never enter the picture at all.
+    // never enter the picture at all. THE INVERSE TAKES THE PIN (QBX-173):
+    // constructing it is what addRef()s the object, and it releases that
+    // reference itself, so nothing here outlives this apply.
+    SRestorePinnedClipAction *pinned = nullptr;
     if( canPin ) {
         SObject *obj = &clipLink->getSObject();
-        obj->addRef();
-        heldObject_ = obj;
-        holdsRef_   = true;
 
         // WHAT THE LINK ITSELF CARRIED (QBX-202). The pin holds the CONTENT;
         // this SLink is about to be destroyed and the inverse builds a new
         // one, which is born with SLink::defaultTimebaseFor()'s timebase and
-        // no channel override. Captured as the link's own types -- rounding
-        // startTicks through an integer here would move a beats-timebase clip
-        // on every undo, which is why merge-columns' Operand keeps a Fraction
-        // too.
-        pinnedLink_.timebase             = clipLink->getTimebase();
-        pinnedLink_.startTicks           = clipLink->getStartTicks();
-        pinnedLink_.eventChannelOverride = clipLink->getEventChannelOverride();
+        // no channel override.
+        SRestorePinnedClipAction::LinkFields fields;
+        fields.timebase             = clipLink->getTimebase();
+        fields.startTicks           = clipLink->getStartTicks();
+        fields.eventChannelOverride = clipLink->getEventChannelOverride();
+
+        // Hand the inverse the index the clip CAME FROM (QBX-149), as the two
+        // rebuild branches below do.
+        pinned = new SRestorePinnedClipAction( obj, fields, trackPath_,
+                                               timePos_, clipIndex_ );
 
         // STrack::trackChildWasAdded wires TWO object-level signals --
         // durationChanged, and eventsChanged for Event-kind content -- and
@@ -269,9 +245,8 @@ SApplyResult SRemoveSampleAction::apply(SProject *project)
     // take's fade and name, the wrapper's parameters, the link's timebase.
     // Checked before the two rebuild-from-parameters branches because it is
     // strictly more faithful than either.
-    if( canPin ) {
-        return {true, new SRestorePinnedClipAction( this, trackPath_, timePos_,
-                                                    clipIndex_ )};
+    if( pinned ) {
+        return {true, pinned};
     }
 
     // Hand the inverse the index the clip CAME FROM (QBX-149). Without it the

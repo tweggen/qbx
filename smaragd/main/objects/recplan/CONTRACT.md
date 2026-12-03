@@ -173,17 +173,22 @@ composite — one undo entry for one recording, not two — so it has to name th
 clips the pass is on before any of the plan has been applied. The audio verb
 passes null; P6's "N tracks gained a take" will want it.
 
-## A caller must HOLD the composite it plans into
+## A caller may build the composite it plans into on the STACK
 
-`merge-columns`' inverse (`unmerge-columns`) reads its operand recipe back out
-of the merge ACTION, so the children have to outlive the inverse the verb
-returns — which `SActionUndoCommand` guarantees for the ACTION, since it owns
-the forward and the inverse together. Both `place-recording` and
-`place-midi-recording` therefore keep the plan in a member and delete the
-previous one on each apply. A stack-local composite was correct for
-`place-midi-recording` until P3 and is not any more: the first `undo` of a MIDI
-recording segfaulted in `SUnmergeColumnsAction::apply` reading a destroyed
-action.
+No verb a planner emits hands back an inverse that borrows the verb itself
+(QBX-173): `unmerge-columns` owns `merge-columns`' operand recipe and column
+pins, and `restore-pinned-clip` owns `remove-sample`'s pin. So the composite
+and its children may die when the caller's `apply()` returns, and both
+`place-recording` and `place-midi-recording` build theirs as a stack local.
+
+Until QBX-173 the opposite held, and this section said a caller MUST hold
+its composite: both inverses borrowed their forward through a back-pointer,
+so a stack composite left them dangling — a SEGFAULT in
+`SUnmergeColumnsAction::apply` on the first undo of a MIDI recording (P3) and
+a SIGBUS in `rec_replace_cells` (QBX-172). A NEW verb added to `PassVerbs`
+must keep it that way: an inverse that reads back into its forward would make
+holding the plan a rule again, and the penalty for forgetting it is a crash on
+undo.
 
 ## Known debt
 

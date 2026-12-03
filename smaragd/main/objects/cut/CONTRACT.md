@@ -275,13 +275,16 @@ objects, finding each take by its window OBJECT rather than by an index —
 every move shifts the indices above it. It restores child ORDER as well as
 existence (QBX-149).
 
-**THE FORWARD PINS EACH OPERAND COLUMN, which §6.1 says is unnecessary.** It
+**EACH OPERAND COLUMN IS PINNED, which §6.1 says is unnecessary.** It
 is not: an `STakeStack` is an `SObject`, so it carries its own `volume`, `pan`,
 `muted`, `solo` and `recordingChannels` (`SObject::serializeSelfAttributes`),
 none of which lives on a take or on a link. Rebuilding the column from a
 recipe would silently drop them, which is the precise failure plan 52 exists
 to prevent. The TAKES need no pin — they are children of the merged column
-until the inverse moves them back.
+until the inverse moves them back. THE INVERSE HOLDS THOSE PINS AND THE RECIPE
+(QBX-173): `unmerge-columns` copies the operands and `addRef()`s each column
+when it is built, and the forward keeps nothing once it returns. See "THE
+INVERSE OWNS WHAT IT RESTORES" below for why.
 
 **AND IT REFUSES ANYTHING IT CANNOT MERGE WITHOUT CHANGING WHAT PLAYS.** Over
 and above §6.1's list (mixed kinds, a wrapped column, a live recording, a
@@ -1539,18 +1542,48 @@ event feed through the link it is handed. Same three fields, same order and
 the same reason as `merge-columns`' `carryLaneLinkAttrs()`; the loss was
 already there for a take column before QBX-202 widened the reach.
 
-**THE PLAN IS HELD BY THE ACTION, never built on the stack.** A child's inverse
-may BORROW the child: `remove-sample` pins a take column and hands back an
-`SRestorePinnedClipAction` whose only link back is `owner_`, documented in that
-header as "holds the pin; borrowed". A stack composite is destroyed when
-`apply()` returns, which deletes the child, drops the pin, and leaves the
-inverse on the undo stack pointing at freed memory — measured as a SIGBUS in
-`rec_replace_cells` before `SPlaceRecordingAction::plan_` existed. Holding it
-makes the lifetimes right by construction, because `SActionUndoCommand` owns
-the forward action and the inverse together and destroys them together.
-`plan_` is not a second source of truth: nothing reads it back, and it is
-rebuilt from scratch on every apply, a redo re-planning against the lane as
-the undo left it.
+**THE INVERSE OWNS WHAT IT RESTORES, so a plan may live on the stack**
+(QBX-173). `remove-sample` cannot rebuild a take column or a MIDI clip from
+parameters, so it PINS the object; `merge-columns` pins each operand column
+and keeps a recipe of take OBJECTS. In both, the pin and the recipe now belong
+to the INVERSE: `SRestorePinnedClipAction` `addRef()`s the object in its
+constructor (built before the clip's link is deleted, so the count never
+reaches zero) and `SUnmergeColumnsAction` copies the recipe and pins each
+column in its own; each releases on a successful apply, after the re-link, or
+in its destructor. The forward keeps nothing from an apply. So
+`place-recording` and `place-midi-recording` build their plans as STACK
+LOCALS: the composite and every child die when `apply()` returns, and the
+inverse composite lives on in the undo command on its own.
+
+It was the other way round from plan 52 / QBX-146 until QBX-173: the forward
+held the pin and the inverse BORROWED it through `owner_` ("holds the pin;
+borrowed"). That is safe only while the forward outlives the inverse — true of
+the undo command, which owns both halves, and false of a composite built on
+the stack. QBX-172's `replace` was the first planner to put a `remove-sample`
+in one, and the first undo read the destroyed action: a SIGBUS in
+`rec_replace_cells`, worked around by HOLDING the plan (`plan_`) on the
+recording verb. The MIDI verb held its plan from P3 for the same reason on
+`merge-columns`' side (a SEGFAULT in `SUnmergeColumnsAction::apply`). Holding
+the plan was correct, but it was a rule every future planner had to know and
+nothing at the call site said, with a crash on undo as the penalty; owning the
+pin removes the rule. Gate: `rec_replace_cells` for the pin (it crashes with
+the inverse's `addRef()` removed; its `drain-pending-deletes` before the undo
+makes sure an unheld column is gone by then, though measured the runner
+already delivers that delete between actions) and the `rec_union_*` cases for
+the recipe, all with the plans on the stack.
+
+`dropStalePin()` went with the borrowed pin. It existed because `remove-sample`
+is also `add-sample`'s live inverse and is re-applied on every redo, so a pin
+kept on the forward had to be dropped before the next one was taken. A pin on
+the inverse needs no such step: every apply's pin belongs to the inverse that
+apply returned, and whoever applied the forward owns that inverse (actions
+CONTRACT inv. 9) — an undo deletes it, releasing the pin, and a redo adopts
+the fresh one (inv. 7).
+
+`remove-take` (and `cleanup-takes`, which holds its macro for it) still has the
+borrowed shape, as do the mixer's `remove-track`, `remove-send-lane`,
+`remove-arrangement` and `dissolve-arrangement`; none of those is put in a
+stack composite today, and QBX-345 gives each its own pin.
 
 **Overlapping children go LEFT TO RIGHT under `takes-split`, which deviates
 from plan 53 §3.4 and is recorded there.** §3.4's mode-B bullet says the
