@@ -2,8 +2,9 @@
 
 **Ticket:** QBX-353. **Status:** PROPOSED (2026-12-03). The decisions in §1
 are the author's, from an interview held the same day in six rounds; each
-round is logged in thinktank as stated conventions. Nothing is built. Written
-against `origin/main` `103b17d7`.
+round is logged in thinktank as stated conventions. §8's questions were
+answered the same day (logged on QBX-353). Nothing is built. Written against
+`origin/main` `103b17d7`.
 
 **Why.** The author: *"presets should be part of your personal vault of sonic
 treasures."* Presets were deferred until the storage underneath them is
@@ -128,8 +129,9 @@ real server is still pending.
 
 ### 3.1 Where the vault is
 
-- One folder. The user chooses it in Options; the default is
-  `<Documents>/Smaragd Vault`, created on first use.
+- One folder. On first use a dialog proposes `<Documents>/Smaragd Vault` and
+  lets the user pick another folder; nothing is created until the user
+  confirms (§8.1). It can be changed later in Options.
 - Its path is a **machine fact**, stored in the INI under
   `vault/path`, because the same vault sits at different paths on different
   devices.
@@ -417,21 +419,31 @@ The sidecar is `<file>.qbxv`, a small JSON file written atomically (§3.11).
 Sabotage each claim, as usual, and state per milestone what is not gated. The
 real sync tools are never gated: only their conflict-copy file names are.
 
-## 8. Open questions for the author
+## 8. The author's answers to the open questions (2026-12-03)
 
-1. **The default vault location**: `<Documents>/Smaragd Vault`, or ask on first
-   use?
-2. **SHA-256** (§3.3) instead of reusing the sidecar hash: confirm. It is the
-   proposal's choice, not an interview answer.
-3. **Drag from the Vault source places a reference** (§3.14), with a modifier
-   for a copy. Confirm, or the other way round.
-4. **Make self-contained**: in place, rewriting the project's references, or
-   always a "save a self-contained copy as…"? The proposal does it in place and
-   undoably, like collect.
-5. **Which preference groups** exist, and whether window layout stays a machine
-   fact (proposed: yes, because screens differ per device).
-6. **Recent projects as known users** for the delete warning (§3.12): fine, or
-   keep a registry of projects that reference the vault?
+1. **Vault location: ask on first use.** The first time anything needs the
+   vault, a dialog proposes `<Documents>/Smaragd Vault` and lets the user pick
+   another folder, for instance one a sync client already syncs. Nothing is
+   created until the user confirms. This replaces §3.1's silent default.
+2. **SHA-256 of the bytes**, as §3.3 proposes. The sidecar MurmurHash cache key
+   stays separate and unchanged.
+3. **A drag from the Vault source places a reference**, and a modifier (e.g.
+   Alt) places a copy into the project, as §3.14 proposes.
+4. **Make self-contained works in place and is undoable**, like
+   `collect-external-media`, as §3.8 proposes. There is no separate "save a
+   self-contained copy as…".
+5. **Window and dock layout stay a machine fact.** The roaming groups (§3.10)
+   are:
+   - recording and new-project defaults (record mode, auto-fade, count-in,
+     metronome, the default range and the other new-project seeds);
+   - mixer and sampler (solo scope, sampler default view, mixer display
+     options);
+   - look and feel (theme, mouse, editor preferences, log settings);
+   - the media browser's options. Accounts and secrets stay per device.
+6. **The delete warning knows** the open project, recent projects, and vault
+   presets and templates, and says that projects qbx has never seen can't be
+   checked (§3.12). There is no registry of referencing projects, since it
+   would add writes into the synced folder on every save.
 
 ## 9. Relation to other work
 
