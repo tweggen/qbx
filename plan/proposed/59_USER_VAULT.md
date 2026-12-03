@@ -1,0 +1,448 @@
+# Proposal 59 — The user vault
+
+**Ticket:** QBX-353. **Status:** PROPOSED (2026-12-03). The decisions in §1
+are the author's, from an interview held the same day in six rounds; each
+round is logged in thinktank as stated conventions. Nothing is built. Written
+against `origin/main` `103b17d7`.
+
+**Why.** The author: *"presets should be part of your personal vault of sonic
+treasures."* Presets were deferred until the storage underneath them is
+planned. Today nothing in qbx belongs to a USER across devices: "per-user"
+means this OS account's INI on this machine. This plan defines that storage:
+
+- the **vault**: one personal folder that follows the user between devices
+  and holds samples, presets, templates and work-style preferences;
+- how projects and presets **refer** to what is in it;
+- how anything is made **self-contained** for sharing.
+
+Presets themselves (plugin states, sampler programs, chains, templates) get
+their own plan on top of this one. Here they appear only as vault items and
+reference holders.
+
+## 0. Reading list
+
+- Plan 38 (media browser): the `SMediaSource` ABI, the cache (§B.6), the
+  Nextcloud/WebDAV connector (§B.7), credentials (§B.8), what was built (§I).
+- Plan 32 (project versioning, draft): `SFilePathRef`, named roots (§C.2),
+  "large media is never duplicated", open questions §G.
+- Plan 27 (analysis sidecars): the content-hashed sidecar store and
+  `tw/core/twcontenthash.h`.
+- Plan 56 and nassau-digital `docs/DESIGN.md` §8, §10 and §12: sampler
+  libraries (base + overlay, `libraryVersion`, drift), and the exported
+  program shape (program plus `audio/`).
+- Plan 54 (plugin identity) §4.1: a state chunk is valid for the binary that
+  wrote it.
+- Plan 51 §2–3 and `tools/check_product_name.py` job 2: the frozen identity
+  keys (the QSettings tuple and the `QStandardPaths` roots).
+- `smaragd/main/model/include/app/model/sfilepathref.h`, `SProject::externalMediaPaths()`
+  (`sproject.h`), the media CONTRACT (`collect-external-media`, the cache) and
+  the shell CONTRACT, inv. 42–47 (secret store).
+
+## 1. The author's decisions (2026-12-03)
+
+| # | Decision |
+|---|---|
+| D1 | **Sync.** The vault is a plain local folder, moved between devices by whatever sync tool the user already runs (a Nextcloud client, Syncthing, a NAS share). qbx writes it so a sync tool never sees a conflict it caused (§3.11). A built-in WebDAV sync on the same layout comes later, for devices without a sync client such as Android, fetching per item on demand (§3.13). |
+| D2 | **Contents.** Presets, samples, templates and preferences. |
+| D3 | **References and copies.** A project or a preset may REFERENCE a vault item, so a personal sampler preset over a large collection never duplicates it. It may also hold its own COPY. Anything meant to be shared can be made self-contained on demand. *(This revokes round 1's "always a copy".)* |
+| D4 | **Identity is the content hash of the file's BYTES**, as in Git LFS, not of decoded audio. |
+| D5 | **The index is rebuilt per machine.** The synced folder holds only user files and small per-item sidecars, never a shared index file. |
+| D6 | **References are vault-only.** A vault preset or a project references vault items by hash, or holds copies. It never newly references an outside file by path; a third-party library is added to the vault first. |
+| D7 | **Old path references stay readable and are never newly written.** The self-contained banner lists what remains, and a command converts it, either by adding it to the vault or by collecting it into the project. |
+| D8 | **Entry.** Content enters the vault by explicit "Add to vault", by zip or folder import, and by files placed in the vault folder from outside, which are picked up, hashed and indexed. A file dragged in from disk (not from the vault) is **copied into the project**, as the media browser does today; it does not enter the vault. Zip/folder import into the vault supersedes QBX-351's "extract into the project", which stays as the interim until the vault exists. |
+| D9 | **Preferences.** All work-style preferences roam, audible ones included (solo scope, auto-fade, record-mode defaults). Machine facts (audio device, MIDI ports, paths, the plugin scan) stay in today's INI. Roaming preferences are **one small file per preference group**, and the newest write wins per group. |
+| D10 | **One personal vault.** Shared and band vaults are a later question. |
+| D11 | **Plugin presets across versions.** A vault plugin preset records its plugin's identity and version. On another version it loads and reports the mismatch, as library drift is reported. A missing plugin greys it with the reason; it is never discarded. |
+| D12 | **Templates.** Project templates (File > New from template), track templates (a track or folder with its chain, sends and settings) and chain presets (a plugin chain with states, applied to a track). |
+| D13 | **Layout.** The user's own folders, which qbx never reorganises. qbx adds only a hidden sidecar per item and its own `.prefs/`, `Presets/` and `Templates/`. The vault stays usable from a file manager or another DAW. |
+| D14 | **Finding.** A "Vault" source in the media browser, user tags stored in the item sidecars (so they roam), and incremental search over names, folders and tags. Search by sound is not in scope. |
+| D15 | **Deleting a referenced item** warns with the users qbx knows of, then moves the item to `.trash/`. Because references are by hash, a restore brings every user back. |
+
+Industry comparison that informed D3–D6 (author's question, round 2):
+- Kontakt `.nki` points at samples by path within a library, and "monolith"
+  `.nkm` is the self-contained form.
+- Ableton's "Collect All and Save" chooses which sources to copy in, and Live
+  Packs are the shareable form.
+- Unity identifies assets by GUID, independent of the path; Unreal leaves
+  redirectors when an asset moves.
+- Git LFS stores a pointer (hash, size) in the repository and the bytes in a
+  store.
+- USD asset resolvers turn logical names into site paths.
+
+The common shape is a stable identity in the document, a per-machine resolver,
+and an explicit make-self-contained step. That is what §3 builds.
+
+## 2. What exists (the inventory, 2026-12-03)
+
+**Machine-local, built:**
+
+- **The INI.** `QSettings( IniFormat, UserScope, "Smaragd", "smaragd" )`,
+  written in `ssettings.cpp` and `smediaaccountmanager.cpp`. It holds machine
+  facts, window layout, work-style preferences and the "use as default for new
+  projects" seeds (QBX-167/192/350). Each seed is copied into `SProjectProps`
+  once, when a project is created.
+- **The plugin scan cache:** `<configDir>/plugincache.vN.json`.
+- **The media cache:** `<configDir>/mediacache/`. It is keyed by SOURCE
+  identity (`sha1(sourceId + path + etag|mtime + size)`), not by bytes, and is
+  an LRU with a 2 GB cap. Only the open project's extern files are pinned.
+- **Analysis sidecars:** `CacheLocation/sidecars`, content-addressed by
+  MurmurHash3 x64-128 of the DECODED PCM. This is a cache key and not a
+  security primitive (`twcontenthash.h`). It is derived data, safe to delete,
+  and shared across projects.
+- **The secret store:** DPAPI, Keychain, libsecret. It is bound to the user
+  and the machine by design (shell inv. 43/45), and a secret never enters a
+  `.qxp`.
+
+**Remote, built (plan 38):** a read-only Nextcloud/WebDAV source. A drag
+fetches the file into the cache and submits `add-sample` over a LOCAL path. A
+saved project copies the file into `<project>/media/`. No `media:` reference
+is ever stored. TLS has never run in a gate, and the manual gate against a
+real server is still pending.
+
+**References from a project, built:**
+
+- `SFilePathRef` stores a path project-relative, else `~`-relative, else
+  absolute.
+- Missing files become placeholders that keep their clips and their stored
+  spelling.
+- `SProject::externalMediaPaths()` is the self-contained check, and
+  `collect-external-media` copies into `media/`.
+- Sampler layer `file:` sources are not `SExternFile`s. They are outside the
+  self-contained check and outside collect, and they resolve against the
+  project, not against a library file (`ssamplerprogram.cpp`).
+- A sampler library is snapshotted into the `.qxp` (base + overlay), and a
+  load never re-reads it.
+
+**Tensions this plan resolves:**
+
+- **Duplication.** Plan 32's "never duplicate" against everything built so far
+  copying files in. D3 answers it: references avoid duplication, and copying
+  is the explicit sharing step.
+- **Two hash keys, neither roaming.** D4 adds a third, the identity of bytes,
+  for a different job. The sidecar key stays what it is.
+- **Machine-bound credentials.** They don't matter for D1's folder; they
+  return with WebDAV sync (§3.13).
+- **Sampler files outside the self-contained machinery.** Fixed in V3.
+
+## 3. Design
+
+### 3.1 Where the vault is
+
+- One folder. The user chooses it in Options; the default is
+  `<Documents>/Smaragd Vault`, created on first use.
+- Its path is a **machine fact**, stored in the INI under
+  `vault/path`, because the same vault sits at different paths on different
+  devices.
+- `SMARAGD_VAULT_DIR` relocates it for tests, in the pattern of
+  `SMARAGD_SIDECAR_DIR` and `SMARAGD_PLUGIN_CACHE_DIR`. `off` disables the
+  vault.
+- The frozen identity keys and the `QStandardPaths` roots do not move (plan
+  51): the vault is a new, separate location, never a renamed one.
+- The vault carries a **vault id**, a random UUID in `.vault/id`, written once.
+  It tells two vaults apart (a second device whose sync isn't set up yet) and
+  lets a reference say which vault it came from.
+
+### 3.2 Layout (D13)
+
+```
+<vault>/
+  .vault/id                    the vault id (written once, never rewritten)
+  .vault/format                layout version, "1"
+  .prefs/<group>.json          roaming preferences, one file per group (§3.10)
+  .trash/                      deleted items, with their sidecars (§3.12)
+  Presets/ Templates/          qbx's own folders, laid out by the presets plan
+  <anything else>              the user's own folders and files, untouched
+  .../<name>.<ext>.qbxv        the sidecar beside each item qbx knows (§3.4)
+```
+
+- qbx never moves, renames or rewrites a user file. It writes only `.vault/`,
+  `.prefs/`, `.trash/`, its own two folders, and sidecars.
+- Sidecars sit beside their item, so a user who moves a file in a file manager
+  and moves its sidecar along keeps its tags. A user who moves only the file
+  loses nothing that matters: identity is the hash, and the index re-pairs the
+  sidecar by hash (§3.5).
+
+### 3.3 Identity (D4)
+
+- **SHA-256 of the file's bytes**, through `QCryptographicHash`, so there is
+  no new dependency.
+- Not `twcontenthash`: it hashes decoded PCM, it is a cache key, and its own
+  header says it is not a security primitive. Identity across a user's whole
+  library, and across bundles shared with others, wants a collision-resistant
+  hash over exactly what is copied. Git LFS uses SHA-256 for the same reason.
+- The written form is `sha256:<64 hex>`.
+- Hashing a large collection costs time, so the index hashes lazily, in the
+  background, and caches by (path, size, mtime) (§3.5). A reference is only
+  ever MADE to a hashed item; "Add to vault" hashes before it returns.
+
+### 3.4 The item sidecar
+
+The sidecar is `<file>.qbxv`, a small JSON file written atomically (§3.11).
+
+```json
+{ "format": 1, "hash": "sha256:…", "size": 123456,
+  "tags": ["kick", "dusty"], "note": "", "added": "2026-12-03T…Z" }
+```
+
+- Only the user's own metadata and the hash live here.
+- Derived data (analysis, waveform overview) stays in the machine-local
+  sidecar store, keyed as today.
+- A file without a sidecar is a valid vault item once it is hashed: dropping
+  files in (D8) writes a sidecar only when the user tags the item, or at
+  "Add to vault".
+
+### 3.5 The index (D5)
+
+- **Per machine:** `CacheLocation/vault/<vault id>/index`. It is rebuilt from a
+  scan, never synced, and safe to delete.
+- It maps hash → the current path(s), and path → (size, mtime, hash), so a
+  rescan rehashes only what changed. It also holds tags and names for search.
+- A file system watcher plus a rescan at startup picks up files placed from
+  outside (D8), including those a sync tool brings in.
+- Two files with the same hash are one item, with two locations. The index
+  notes the duplicate and the UI can show it. Neither file is touched.
+
+### 3.6 The reference a project or a preset stores (D3, D6)
+
+```xml
+<vaultref hash="sha256:…" size="123456" name="Kick 01.wav"
+          hint="Drums/Analog/Kick 01.wav" vault="<vault id>"/>
+```
+
+- `hash` is the identity. `size` is a cheap first check. `name` and `hint`
+  (the last known path inside the vault) exist for humans and for the
+  missing-item dialog; they are never used to resolve. `vault` is
+  informational.
+- It appears wherever a path appears today: an extern file entry, a sampler
+  layer source (`src="vault:sha256:…"` in the program's value syntax), a
+  preset's sample list.
+- This is NOT a stored `media:`/`smedia:` URI (plan 38 never stores those). It
+  is a new reference kind, resolved locally (§3.7).
+- Writing: a NEW placement from the vault writes a `vaultref`. A placement from
+  disk copies the file into the project (D8) and writes a project-relative path,
+  as today. Nothing new writes an outside path (D6/D7).
+
+### 3.7 Resolution
+
+- On load, each `vaultref` resolves through the index to a local path, and
+  everything downstream sees a LOCAL path. Placement still ends in `add-sample`
+  over a local path (plan 38's rule); the sampler decodes a local file as it
+  does now.
+- An unhashed index entry whose size matches is hashed on demand before the
+  load gives up.
+- **Missing:** no vault, no index entry, or a hash mismatch. The existing
+  placeholder applies: clips kept, the reference saved back verbatim, reported
+  once. The report gives `name`, `hint` and the hash.
+- **"Find missing"** searches folders the user picks for a file with that hash
+  (exact, unlike name matching). Found files can be added to the vault.
+
+### 3.8 Self-contained and export (D3)
+
+- **Make self-contained** copies every referenced vault item into
+  `<project>/media/` and rewrites those references to project-relative paths,
+  in one undoable step.
+  - It extends `collect-external-media`, and old outside paths (D7) are
+    collected in the same pass.
+  - **It covers sampler layer sources too**, which closes the gap in §2.
+  - Duplicate names get "(2)", the same bytes reuse an existing copy, and
+    nothing is overwritten: plan 38's rules.
+- **The self-contained banner and `externalMediaPaths()`** count vault
+  references and sampler sources as external. A project is self-contained only
+  when it references neither.
+- **Export** writes a bundle for another user: a folder (or a zip, once zip
+  writing exists) with the project or preset and a `media/` holding every
+  referenced item. For a sampler program this is nassau-digital DESIGN §10's
+  "program plus `audio/`". Export never changes the source project.
+- **Import of a bundle**: its `media/` can go into the vault (hashed, so items
+  you already have are recognised) or stay with the project. The user chooses.
+
+### 3.9 Entry (D8)
+
+- **Add to vault** is a command on a clip's file, a sample in the media
+  browser, a sampler layer, and later a preset. It copies the file into a vault
+  folder the user picks (default `Inbox/`), hashes it, writes its sidecar, and
+  offers to rewrite the project's reference to a `vaultref`.
+- **Zip or folder import** unpacks into a new folder of the vault named after
+  the archive, then hashes and indexes it. It uses QBX-351 stage 4's
+  decompressor (miniz; Deflate64 and encrypted entries are refused with a
+  reason). The drum auto-mapper (QBX-351) can then map from there, writing
+  `vaultref` layers.
+- **Placed from outside** (a file manager or a sync tool): picked up by the
+  index (§3.5).
+- **Converting old projects** (D7): the banner's command offers, per outside
+  file, either "add to vault and reference" or "collect into the project".
+
+### 3.10 Roaming preferences (D9)
+
+- `.prefs/<group>.json`, one file per group, for example `metronome`, `mixer`,
+  `sampler`, `recording`, `ui-style` and `new-project-defaults`. Which INI key
+  belongs to which group, and which keys are machine facts, is a table in the
+  shell CONTRACT, gated by a test that fails when a new key is in neither
+  list.
+- Each file is written whole and atomically, and the newest write wins per
+  group. A sync tool's conflict copy of a group file is ignored and reported
+  once (§3.11).
+- **Precedence:** vault group file, then the INI value, then the built-in
+  default. On first use, the INI's current work-style values are copied into
+  the vault once.
+- With no vault, or `SMARAGD_VAULT_DIR=off`, everything reads the INI as
+  today.
+- Audible preferences roam too (D9). The new-project seeds are still copied
+  into each project at creation, so existing songs never change. Solo scope
+  remains the one per-user rule that renders differently, and it now does so
+  consistently on all the user's devices.
+
+### 3.11 Writing so a sync tool never conflicts
+
+- Every qbx write is a whole-file atomic replace (`QSaveFile`): no partial
+  files, no in-place edits, no lock files.
+- qbx rewrites only files it owns: sidecars, group files, `.vault/format`.
+  `.vault/id` is written exactly once.
+- Each item's metadata is in its own sidecar, and each preference group in its
+  own file, so two devices editing different things never touch the same file.
+- Conflict copies made by sync tools (Nextcloud's `(conflicted copy …)`,
+  Syncthing's `.sync-conflict-…`, Dropbox's `(… conflicted copy …)`) are
+  recognised by pattern. They are not indexed as items, and the user is told
+  once, naming both files.
+
+### 3.12 Trash (D15)
+
+- Deleting a vault item moves it, with its sidecar, to `.trash/<date>/…`, and
+  the trash keeps the item's original path.
+- Before that, qbx warns with the users it knows of: the open project, recent
+  projects, and vault presets and templates (the index can list their
+  `vaultref`s). Projects qbx has never seen can't be known, and the warning
+  says so.
+- Restore puts the item back; references are by hash, so every user resolves
+  again. Emptying the trash is explicit.
+
+### 3.13 Later: built-in WebDAV sync (D1)
+
+- For devices without a sync client. It reuses plan 38's connector, which has
+  to gain write-back, Login Flow v2 or token authentication, and a gated TLS
+  path.
+- It uses the same layout and the same hashes. It fetches items on demand, by
+  `hash` and `hint`, because a phone can't hold a large collection.
+- Credentials stay per device (shell inv. 43/45), so each device signs in once.
+- This is a separate milestone with its own plan section once the folder vault
+  is in use.
+
+### 3.14 The media browser's "Vault" source (D14)
+
+- A new `SMediaSource` with `CanBrowse | CanSearch` and no `NeedsFetch`: it is
+  local.
+- Browsing follows the folder tree; search covers names, folders and tags from
+  the index.
+- A drag from it places a `vaultref`, not a copy (D3). A modifier key places a
+  copy into the project instead.
+- Tagging edits the sidecar.
+
+## 4. Invariants
+
+1. Identity is `sha256` of the file bytes. A reference never resolves by name
+   or by path.
+2. qbx never moves, renames or rewrites a user file in the vault.
+3. Nothing in the synced folder is rewritten by more than its owner: no shared
+   index, and no file shared between items or between preference groups.
+4. A `vaultref` resolves to a LOCAL path before anything downstream sees it.
+   Placement stays `add-sample` over a local path.
+5. A missing reference is a placeholder that keeps its clips and is saved back
+   verbatim. It is never dropped and never rewritten.
+6. Nothing new writes an outside path (D6). Old ones are read and saved back
+   verbatim until converted (D7).
+7. "Self-contained" means no `vaultref`, no outside path, and no outside
+   sampler source.
+8. The frozen identity keys and `QStandardPaths` roots never move.
+9. With no vault (or `off`), qbx behaves exactly as it does today.
+
+## 5. What does not change
+
+- The sidecar analysis store and its PCM hash.
+- The media cache and its keys.
+- The secret store.
+- The `.qxp` reading of every existing reference kind.
+- Plan 38's drop path: placement over a local path, copy into the project for
+  non-vault sources.
+- Sampler library snapshots: a library from the vault is still snapshotted into
+  the project; the vault is where its file lives.
+
+## 6. Milestones
+
+| M | What | Depends on |
+|---|---|---|
+| V0 | Vault location, `.vault/id`, `SMARAGD_VAULT_DIR`, the Options entry; no behaviour change without a vault | — |
+| V1 | Index: scan, lazy SHA-256, watcher, sidecar read/write, duplicates, conflict-copy recognition | V0 |
+| V2 | `vaultref` in the model and the `.qxp`: write on vault placement, resolve on load, missing placeholder, "find missing" by hash | V1 |
+| V3 | Make self-contained and the banner, extended to vault refs AND sampler layer sources; export bundle; bundle import | V2 |
+| V4 | Entry: Add to vault, zip/folder import (shares QBX-351 stage 4's decompressor), old-path conversion | V2 (+ QBX-351 stage 4) |
+| V5 | Media browser "Vault" source: browse, tags, search, drag as reference | V1, V2 |
+| V6 | Roaming preferences: groups table, `.prefs/`, precedence, first-use migration, conflict handling | V0 |
+| V7 | Trash with the known-users warning | V1, V2 |
+| — | Presets plan (plugin presets, sampler programs, chains, track/project templates) on V2/V3 | V3 |
+| — | Built-in WebDAV sync (§3.13) | V1–V3 in use |
+
+## 7. Gates (per milestone, in the project's usual form)
+
+- **V1.**
+  - A generated folder, in which every file is a generated tone or byte
+    pattern (no third-party samples), indexes to the expected hashes.
+  - A file renamed outside is found again by hash.
+  - A changed file is rehashed and an unchanged one is not; a counter shows it.
+  - A conflict copy is recognised and not indexed.
+- **V2.**
+  - A `vaultref` round-trips save → load.
+  - The reference survives moving the file inside the vault.
+  - A missing item becomes a placeholder and is saved back byte-identical.
+  - A size match with a hash mismatch is reported, not used.
+- **V3.**
+  - "Make self-contained" leaves `externalMediaPaths()` empty for a project
+    with vault refs, outside paths AND sampler layer sources, and the project
+    renders the same before and after (`assert-file-identical`).
+  - One undo restores the references.
+  - An export bundle opens and renders identically with the vault disabled.
+- **V4.** Watch the case fail without the feature in each of these:
+  - Add to vault hashes and rewrites the reference.
+  - Zip import lands in a new vault folder.
+  - A refused Deflate64 entry is reported.
+- **V5.** The source seam, as plan 38's gates: browse, search by tag, and a
+  drag places a `vaultref`.
+- **V6.**
+  - Precedence: vault, then INI, then default.
+  - The every-key-is-classified test.
+  - One device's write to one group leaves the other groups byte-identical.
+- **V7.**
+  - Delete, then restore, and every reference resolves again.
+  - The warning names the open project.
+
+Sabotage each claim, as usual, and state per milestone what is not gated. The
+real sync tools are never gated: only their conflict-copy file names are.
+
+## 8. Open questions for the author
+
+1. **The default vault location**: `<Documents>/Smaragd Vault`, or ask on first
+   use?
+2. **SHA-256** (§3.3) instead of reusing the sidecar hash: confirm. It is the
+   proposal's choice, not an interview answer.
+3. **Drag from the Vault source places a reference** (§3.14), with a modifier
+   for a copy. Confirm, or the other way round.
+4. **Make self-contained**: in place, rewriting the project's references, or
+   always a "save a self-contained copy as…"? The proposal does it in place and
+   undoably, like collect.
+5. **Which preference groups** exist, and whether window layout stays a machine
+   fact (proposed: yes, because screens differ per device).
+6. **Recent projects as known users** for the delete warning (§3.12): fine, or
+   keep a registry of projects that reference the vault?
+
+## 9. Relation to other work
+
+- **QBX-351** (drum auto-mapper): stage 4's zip extraction goes into the
+  project as an interim and becomes V4's vault import. The mapper writes
+  `vaultref` layers once V2 lands.
+- **Presets**: a later plan, on V2/V3, honouring D11 and D12.
+- **Plan 32**: its named roots (`${STUDIO_LIB}`) are not needed for user
+  content, since the vault and the hash replace them. Whether plan 32 still
+  wants them for studio NAS media is plan 32's own question. Its "never
+  duplicate" holds for references, and copying is the explicit sharing step
+  (D3).
+- **Plan 38**: the Vault source is a fourth `SMediaSource`. The WebDAV
+  write-back belongs to §3.13.

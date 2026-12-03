@@ -1033,6 +1033,10 @@ protected slots:
 
     // Reflect a project property change on the matching palette button.
     void onProjectPropertyChanged( const QString &key, const QVariant &value );
+    // A load INTO the palette's project replaced every property at once and
+    // sent no propertyChanged (QBX-169, persistence inv. 5c): re-read them
+    // all (QBX-349). Connected to SProject::loaded() by syncPaletteToProject.
+    void onPaletteProjectLoaded_();
 
     // Reflect the app-wide status/mode (slip, time-stretch, …) in the status bar.
     void onStatusModeChanged( const QString &mode );
@@ -1120,6 +1124,10 @@ private:
     // Enable + sync the palette buttons to a project's properties (or disable
     // them when project == NULL), and connect to its propertyChanged signal.
     void syncPaletteToProject( SProject *project );
+    // The READ half of syncPaletteToProject: every palette control that shows
+    // a project property takes its state from the project as it stands. One
+    // function for the bind and for a load (QBX-349), so the two cannot drift.
+    void readPaletteFromProject_( SProject *project );
     // Push the current cycle on/off state and time-range bounds to the speaker
     // so loop playback follows the project. Called when playback starts and
     // whenever the Cycle flag or the range markers change.

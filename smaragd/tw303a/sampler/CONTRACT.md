@@ -224,10 +224,28 @@ render (`assert-sampler-program installed="1"`).
 |---|---|
 | `NoteOn` key k, value v in [0,1] | `NoteOn` k, velocity round(127 v), at least 1 |
 | `NoteOff` key k | `NoteOff` k |
-| `NoteChoke` key k | `NoteOff` k (the core has no choke yet) |
+| `NoteChoke` key k | `NoteOff` k (the core has no per-key choke EVENT; see below) |
 | `NoteOff`/`NoteChoke` key -1 | `NoteOff` for every key this instance holds |
 | `ControlChange` paramId 1, value v | `ModWheel` round(127 v) |
 | anything else | dropped (no mapping in the core yet) |
+
+**Two things called "choke", not to be confused (QBX-352).**
+- The **`NoteChoke` EVENT** is a per-key, per-note message (CLAP's
+  `CLAP_EVENT_NOTE_CHOKE`: "stop this note now, no release"). It reaches the
+  slot only from a stored `notechoke` event in a MIDI sequence or from an
+  upstream CLAP plugin's output. `nd::Event` has no such kind, so the
+  translation above turns it into a `NoteOff`: the voice RELEASES through its
+  amp release instead of being cut.
+- **Choke GROUPS** are a zone attribute of the program, `choke` (0..127,
+  0 = none; nassau-digital DESIGN §2, §4.5, core gate C3.5). A note-on in
+  group g fades every voice sounding in group g over
+  `nd::Instrument::kCutFadeSeconds` (5 ms), before stealing; a note never
+  chokes the voices it starts itself. The CORE does this inside
+  `Instrument::noteOn`; qbx carries the attribute through `add-zone` /
+  `set-zone` (any zone attribute of the core's table), shows and edits it as
+  the zone view's "Choke" knob (0 shown as "Off"), and gates the cut through
+  an app render in `qxa.sampler_choke_render`. This is how a closed hat cuts
+  an open one.
 
 `twProcessContext::position` is the core's timeline frame; `tempoBpm` (when
 `twCtxTempo` is set) goes to `nd::Instrument::setTempo` per chunk, for the
@@ -285,4 +303,7 @@ pre-roll, capped at 4 s by the processor.
   the sample only to the filter's passband ripple, and material near Nyquist
   comes out filtered. The gates compare against renders or within a measured
   tolerance for that reason, never "sample for sample".
-- `NoteChoke` releases instead of cutting: the core has no choke event.
+- A `NoteChoke` EVENT releases instead of cutting: the core has no per-key
+  choke event (an open question whether it should map to a fast fade
+  instead, QBX-352). This is NOT about choke GROUPS, which the core has and
+  which cut within 5 ms (above).

@@ -1,0 +1,134 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<SActionScript version="1" name="sampler_choke_render">
+
+  <!-- QBX-352: A CLOSED HAT CUTS AN OPEN ONE, THROUGH qbx. The core has
+       choke GROUPS (zone attribute `choke`, 0 = none): a note-on in group g
+       fades every voice sounding in group g over 5 ms
+       (nd::Instrument::kCutFadeSeconds), before stealing (nassau-digital
+       DESIGN 2, 4.5, core gate C3.5). This case hears it in an app render,
+       with the group set by the zone view's Choke KNOB (the editor's own
+       seam), not by set-zone.
+
+       The kit (generated sounds only):
+         open hat    zone 1 (layer 2): key 46, one-shot, level 0,
+                     ../test_autosaw.wav (4 s, a steady sawtooth, RMS 0.231)
+         closed hat  zone 3 (layer 4): key 42, one-shot, level -12,
+                     ../test_clipsaw.wav (2 s, a steady sawtooth, RMS 0.5485)
+       The closed hat is quieter on purpose, so the three states are far
+       apart in level: the open hat alone (A), both (M), the closed hat
+       alone (C).
+
+       Notes (120 BPM, 960 PPQ, 48 kHz: one tick is 25 frames): the open hat
+       at tick 480 = frame 12000 (it sounds to 204000), the closed hat at tick
+       1920 = frame 48000 (it sounds to 144000).
+
+       Windows:
+         before  [14000, 46000)   the open hat alone, in every render: A
+         during  [48300, 140000)  from 300 frames after the closed hat's
+                                  note-on, i.e. the 240-frame choke fade and
+                                  a 60-frame margin:
+                                    choked: the closed hat ALONE, C
+                                    ringing: both, M
+         just after [48300, 52396)  the first 4096 frames of it, so a fade
+                                  much slower than 5 ms cannot hide in the
+                                  long window: choked Cs, ringing Ms
+         after   [148000, 200000) the closed hat over:
+                                    choked: silence
+                                    ringing: the open hat alone again, A
+       Bands are two-sided, +-2 % around values measured on this case's own
+       renders (Linux, 2026-12-03): A 0.230373, M 0.269353, C 0.137685,
+       Cs 0.140079, Ms 0.266565; the after window of the choked render is
+       exactly 0. A is the file's 0.231 through the interpolator and the
+       default lp24 at 20 kHz; C is 0.5485 x 10^(-12/20) = 0.1384 likewise.
+       The nearest two states (M and A) are 17 % apart, C and A 40 %.
+       "Silence" (maxRms 1e-4) is paired with the two-sided C and A in the
+       same file, so a dead render cannot pass.
+
+       Renders:
+         1. both zones choke 0 (as added)          ringing
+         2. the Choke knob sets both to group 1    choked
+         3. set-zone puts the closed hat in 2      ringing (groups differ)
+         4. undo, undo: back to 0 on both          program asserted, as 1
+
+       Sabotages (PR): the knob's set-zone without the attribute; the zones
+       in different groups for render 2; the core's choke call skipped is not
+       a qbx sabotage (nassau-digital is not changed here). -->
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+    <set-track-name trackPath="0" name="Hats"/>
+    <insert-plugin trackPath="0" slotIndex="0"
+                   format="tw" uid="tw.native.nassaudigital"
+                   name="NassauDigital" vendor="Nassau"
+                   path="" nIn="0" nOut="2"/>
+    <insert-midi-clip trackPath="0" timePos="0" duration="9600" name="Hats"/>
+    <add-note clip="0,0" tick="480"  dur="240" key="46" velocity="127" channel="0"/>
+    <add-note clip="0,0" tick="1920" dur="240" key="42" velocity="127" channel="0"/>
+
+    <add-zone trackPath="0" slotIndex="0" keyLo="46" keyHi="46" rootKey="46" mode="oneshot">
+      <layer src="file:../test_autosaw.wav"/>
+    </add-zone>
+    <add-zone trackPath="0" slotIndex="0" keyLo="42" keyHi="42" rootKey="42" mode="oneshot" level="-12">
+      <layer src="file:../test_clipsaw.wav"/>
+    </add-zone>
+    <assert-sampler-program trackPath="0" slotIndex="0" zoneIds="1;3"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="1" attr="choke" value="0"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="3" attr="choke" value="0"/>
+    <wait-sampler-generations trackPath="0" slotIndex="0" timeoutMs="15000"/>
+
+    <!-- ==================================== 1. no group: the tail rings on -->
+    <render filename="schoke_off.wav" format="wav" quality="10" durationSec="5.0"/>
+    <assert-audio-energy filename="schoke_off.wav" startFrame="14000" frameCount="32000"
+                         channel="0" minRms="0.22577" maxRms="0.23498"/>
+    <assert-audio-energy filename="schoke_off.wav" startFrame="48300" frameCount="4096"
+                         channel="0" minRms="0.26123" maxRms="0.27190"/>
+    <assert-audio-energy filename="schoke_off.wav" startFrame="48300" frameCount="91700"
+                         channel="0" minRms="0.26397" maxRms="0.27474"/>
+    <assert-audio-energy filename="schoke_off.wav" startFrame="148000" frameCount="52000"
+                         channel="0" minRms="0.22577" maxRms="0.23498"/>
+
+    <!-- ============== 2. the Choke KNOB puts both hats in group 1: the cut -->
+    <plugin-row-command trackPath="0" slotIndex="0" command="edit" gesture="menu" compact="0"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="view" view="zone"/>
+    <select-zones trackPath="0" slotIndex="0" zones="1;3"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains=",zone.choke=Off|completions="/>
+    <sampler-editor trackPath="0" slotIndex="0" action="knob" knob="zone.choke" values="1"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains=",zone.choke=1|completions="/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="1" attr="choke" value="1"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="3" attr="choke" value="1"/>
+    <wait-sampler-generations trackPath="0" slotIndex="0" timeoutMs="15000"/>
+    <render filename="schoke_on.wav" format="wav" quality="10" durationSec="5.0"/>
+    <assert-audio-energy filename="schoke_on.wav" startFrame="14000" frameCount="32000"
+                         channel="0" minRms="0.22577" maxRms="0.23498"/>
+    <assert-audio-energy filename="schoke_on.wav" startFrame="48300" frameCount="4096"
+                         channel="0" minRms="0.13728" maxRms="0.14288"/>
+    <assert-audio-energy filename="schoke_on.wav" startFrame="48300" frameCount="91700"
+                         channel="0" minRms="0.13493" maxRms="0.14044"/>
+    <assert-audio-energy filename="schoke_on.wav" startFrame="148000" frameCount="52000"
+                         channel="0" minRms="0" maxRms="0.0001"/>
+
+    <!-- ====== 3. different groups (the closed hat in 2): the tail rings on -->
+    <set-zone trackPath="0" slotIndex="0" zone="3" choke="2"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="1" attr="choke" value="1"/>
+    <wait-sampler-generations trackPath="0" slotIndex="0" timeoutMs="15000"/>
+    <render filename="schoke_apart.wav" format="wav" quality="10" durationSec="5.0"/>
+    <assert-audio-energy filename="schoke_apart.wav" startFrame="48300" frameCount="4096"
+                         channel="0" minRms="0.26123" maxRms="0.27190"/>
+    <assert-audio-energy filename="schoke_apart.wav" startFrame="48300" frameCount="91700"
+                         channel="0" minRms="0.26397" maxRms="0.27474"/>
+    <assert-audio-energy filename="schoke_apart.wav" startFrame="148000" frameCount="52000"
+                         channel="0" minRms="0.22577" maxRms="0.23498"/>
+
+    <!-- ========================= 4. undo both: back to no group on either -->
+    <undo count="2"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="1" attr="choke" value="0"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="3" attr="choke" value="0"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="1"/>
+  </assertions>
+
+</SActionScript>

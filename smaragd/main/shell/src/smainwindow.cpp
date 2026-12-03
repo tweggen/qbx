@@ -3694,19 +3694,9 @@ void SMainWindow::syncPaletteToProject( SProject *project )
         label( project->getSRate() );
         // A load sets the rate after the project became current.
         QObject::connect( project, &SProject::sampleRateChanged, this, label );
-        actDeviceAtProjectRate_->setChecked(
-            project->prop( SProjectProps::DeviceAtProjectRate,
-                           SProjectProps::deviceAtProjectRateDefault() ).toBool() );
     }
 
-    // setChecked does not emit triggered(), so this won't re-submit actions.
-    actSnapToGrid_->setChecked( project->prop( SProjectProps::SnapToGrid, true ).toBool() );
-    actGrid_->setChecked( project->prop( SProjectProps::GridVisible, true ).toBool() );
-    actMetronome_->setChecked( project->prop( SProjectProps::Metronome, false ).toBool() );
-    actCycle_->setChecked( project->prop( SProjectProps::Cycle, false ).toBool() );
-    actPunch_->setChecked( srecrange::resolve( project ).punch );
-    refreshPunchToggle_();
-    refreshRecordModeSelector_();
+    readPaletteFromProject_( project );
 
     // Seed the tempo box and keep it in sync with the project. blockSignals
     // avoids the seed re-submitting to the project. The prior project (if any)
@@ -3726,6 +3716,53 @@ void SMainWindow::syncPaletteToProject( SProject *project )
     QObject::connect( project, SIGNAL( propertyChanged( QString, QVariant ) ),
                       this, SLOT( onProjectPropertyChanged( QString, QVariant ) ),
                       Qt::UniqueConnection );
+    // ...and to the LOAD, which replaces every property without one
+    // propertyChanged (QBX-349). Pointer-to-member, or UniqueConnection does
+    // nothing and every re-bind would add another connection.
+    QObject::connect( project, &SProject::loaded,
+                      this, &SMainWindow::onPaletteProjectLoaded_,
+                      Qt::UniqueConnection );
+}
+
+void SMainWindow::readPaletteFromProject_( SProject *project )
+{
+    if( !project ) return;
+    // setChecked does not emit triggered(), so this won't re-submit actions.
+    if( actDeviceAtProjectRate_ )
+        actDeviceAtProjectRate_->setChecked(
+            project->prop( SProjectProps::DeviceAtProjectRate,
+                           SProjectProps::deviceAtProjectRateDefault() ).toBool() );
+    actSnapToGrid_->setChecked( project->prop( SProjectProps::SnapToGrid, true ).toBool() );
+    actGrid_->setChecked( project->prop( SProjectProps::GridVisible, true ).toBool() );
+    actMetronome_->setChecked( project->prop( SProjectProps::Metronome, false ).toBool() );
+    actCycle_->setChecked( project->prop( SProjectProps::Cycle, false ).toBool() );
+    actPunch_->setChecked( srecrange::resolve( project ).punch );
+    refreshPunchToggle_();
+    refreshRecordModeSelector_();
+}
+
+// QBX-349. `load-project` loads INTO the palette's own SProject: it resets the
+// properties to defaults() and merges the file's keys over them (QBX-169), and
+// neither step sends a propertyChanged -- persistence inv. 5c, the author's
+// decision, because File -> Open sends none either. File -> Open never needs
+// this: it builds a new SProject and binds it, and the bind reads everything.
+// A load into the bound project is the one route that changes every property
+// under a palette that stays bound, so loaded() -- the document boundary
+// QBX-316 already raises once per successful load -- re-reads them all.
+//
+// WHY loaded() AND NOT A propertyChanged PER KEY: propertyChanged has
+// listeners that ACT, not only show -- SApplication's auto-fade re-applies
+// every lane's fades and invalidates its pages, the metronome rebuilds the
+// live plan -- and a load has already built every clip with the file's own
+// values. Per-key signals would re-render a document that was just rendered
+// for nothing, and break inv. 5c. A view that shows a property listens to
+// the boundary instead; the arranger, the ruler's range and the transport
+// readout already follow it through rebindAfterLoad_.
+void SMainWindow::onPaletteProjectLoaded_()
+{
+    SProject *proj = qobject_cast<SProject *>( sender() );
+    if( !proj || proj != paletteProject_.data() ) return;
+    readPaletteFromProject_( proj );
 }
 
 void SMainWindow::openProjectSettings()
@@ -3778,7 +3815,10 @@ QString SMainWindow::describeProjectSurfaces( bool noProject )
          + ( recordModeGroup_ && recordModeGroup_->checkedAction()
                  ? recordModeGroup_->checkedAction()->data().toString()
                  : QStringLiteral( "-" ) )
-         + QStringLiteral( "|recordModeShown=" ) + actRecordMode_->iconText();
+         + QStringLiteral( "|recordModeShown=" ) + actRecordMode_->iconText()
+         // QBX-349, APPENDED: the palette's M toggle, the one toggle no field
+         // reported, so a load's re-read of it can be gated.
+         + QStringLiteral( "|metronome=" ) + on( actMetronome_ );
 }
 
 bool SMainWindow::triggerProjectSurface( const QString &which )
