@@ -1359,7 +1359,7 @@ void SSMVMixerControl::refreshRecordModeMark_()
             // only when the colour actually moves.
             const QString css =
                 QStringLiteral( "QLabel { background:%1; border:1px solid #202020;"
-                                " border-radius:3px; }" ).arg( QLatin1String( c ) );
+                                " border-radius:2px; }" ).arg( QLatin1String( c ) );
             if( qRecModeMark_->styleSheet() != css )
                 qRecModeMark_->setStyleSheet( css );
         }
@@ -1779,8 +1779,14 @@ void SSMVMixerControl::applyDensity( Density d )
     for( QPushButton *b : { qMute_, qSolo_, qArm_, qTakes_, qGroup_,
                             qInstr_, qAuto_ } )
         b->setFixedSize( btn, btn );
-    // The record-mode mark sits in R's top-right corner at either size.
-    if( qRecModeMark_ ) qRecModeMark_->move( btn - qRecModeMark_->width() - 1, 1 );
+    // The record-mode mark sits in R's top-right corner. Smaller on the 16 px
+    // button, where a 7 px dot covers the top of the glyph (looked at in a
+    // grab, QBX-170).
+    if( qRecModeMark_ ) {
+        const int dot = ( d == Density::Full ) ? 7 : 5;
+        qRecModeMark_->setFixedSize( dot, dot );
+        qRecModeMark_->move( btn - dot - 1, 1 );
+    }
 
     // The second button pair (proposal 37 6.1): Full density only, and only
     // while the COLUMN still fits. "I" additionally needs slot 0 to actually be

@@ -567,13 +567,16 @@ SApplyResult SAssertTrackHeadAction::apply( SProject * )
                    << trackPath_;
         return { false, nullptr };
     }
+    // A live head is at its lane's height, not headHeight_ (QBX-170).
+    const QString which = live_ ? QStringLiteral( "the arranger's live head" )
+                                : QStringLiteral( "head at height %1" ).arg( headHeight_ );
     if( !contains_.isEmpty() && !desc.contains( contains_ ) ) {
-        qWarning() << "assert-track-head FAILED: head at height" << headHeight_
+        qWarning().noquote() << "assert-track-head FAILED:" << which
                    << "reports" << desc << "which lacks" << contains_;
         return { false, nullptr };
     }
     if( !absent_.isEmpty() && desc.contains( absent_ ) ) {
-        qWarning() << "assert-track-head FAILED: head at height" << headHeight_
+        qWarning().noquote() << "assert-track-head FAILED:" << which
                    << "reports" << desc << "which unexpectedly contains"
                    << absent_;
         return { false, nullptr };

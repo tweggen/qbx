@@ -222,8 +222,8 @@ Invariants:
    uses (`armTooltipText_()`); the tooltip names why an armed track is not
    live (`SLiveMonitor::skipReason`), refreshed on `SLiveMonitor::skipsChanged`.
    **Since QBX-170 the arm button also carries the RECORD-MODE MARK** (plan 53
-   §5.2): a 7 px dot in R's top-right corner, coloured for the lane's resolved
-   mode (`srecmode::resolveMode`, the recorders' resolver), shown ONLY when that
+   §5.2): a dot (7 px; 5 px on the 16 px Compact button) in R's top-right
+   corner, coloured for the lane's resolved mode (`srecmode::resolveMode`, the recorders' resolver), shown ONLY when that
    differs from the project's mode, and a `Record mode:` line in R's tooltip,
    where the monitor mode is shown. Measured before designing it: R is in the
    head at Full (>= 132 px) and Compact (46..131 px) and hidden at Tiny (< 46),
