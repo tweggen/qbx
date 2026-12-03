@@ -408,7 +408,9 @@ private:
             }
             case twEventKind::NoteOff:
             case twEventKind::NoteChoke:
-                // The core has no choke yet: a choke releases like a note-off.
+                // The core has no per-key choke EVENT, so a NoteChoke releases
+                // like a note-off. (Choke GROUPS, the zone attribute `choke`,
+                // are the core's own business at note-on: CONTRACT.md.)
                 if( e.key >= 0 && e.key <= 127 ) {
                     push( e.time, nd::Event::NoteOff, (std::uint8_t)e.key, 0 );
                     held_[e.key] = false;
