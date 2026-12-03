@@ -783,6 +783,16 @@ re-registers a loaded asset body only under a FREE name — with the previous
 document's names still held, a loaded body came back UNNAMED (measured: a
 sampler's asset link read back fine but named no asset).
 
+Nor do the PROPERTIES (QBX-169, the author's decision of 2026-12-02):
+`load-project` calls `SProject::resetPropertiesToDefaults()` beside the clears
+above, so `properties_` is back to `SProjectProps::defaults()` — what File ->
+Open's `new SProject()` starts from — before `readPreChildrenAttributes` merges
+the file's keys over it. Before that, every key the file was silent about kept
+the previous document's value. The reset emits no `propertyChanged` (a fresh
+project emits none either); a listener that must follow a load reads the
+property after it, as the arranger the `loaded()` rebind builds does. Gate:
+`load_project_resets_properties.qxa`.
+
 ## Loaded orphans: the PROJECT holds them (QBX-314)
 
 **The rule (author, 2026-11-24, convention `orphan-clips-survive-load`).** An
@@ -1279,7 +1289,8 @@ every edit that makes a seam copies the anchor list wholesale.
 
 **THE READ DEFAULT IS 0 AND THE SEED IS 3 ms, AND THAT IS NOT A DETAIL.**
 `SProject::properties_` is initialised from `SProjectProps::defaults()` and a
-load MERGES the file's keys over it, so a value in `defaults()` is what EVERY
+load MERGES the file's keys over it (since QBX-169 over `defaults()` on every
+load path, `load-project` included), so a value in `defaults()` is what EVERY
 PROJECT EVER SAVED reads — no file written before plan 53 carries the key.
 Putting 3 ms there (D3a option (b)) would move every byte-identity golden and
 every per-second RMS gate in the suite. So `autoFadeMsDefault()` is 0,

@@ -21,7 +21,14 @@ class SProject;
  * (SProject::readPreChildrenAttributes inserts per loaded key), so a seed
  * written there would survive for every file that LACKS the key -- i.e. every
  * project saved before plan 53 would silently read the user's INI value
- * instead of "takes". record_mode_ini_seed.qxa asserts that negative.
+ * instead of "takes".
+ *
+ * Since QBX-169 the load itself resets the properties to
+ * SProjectProps::defaults() before reading the file's keys, so a seed written
+ * BEFORE the load is wiped on every load path, and record_mode_ini_seed.qxa
+ * asserts exactly that negative (a file without the key, loaded into a project
+ * seeded `replace`, reads `takes`). The rule still matters for a seed written
+ * AFTER the load, which would survive, and which no .qxa can reach.
  *
  * It writes the property only when the seeded value DIFFERS from
  * SProjectProps::recordModeDefault(), so a user on the default INI gets a

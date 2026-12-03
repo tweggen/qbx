@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  A LOADED FILE READS ITS OWN PROPERTIES, NOT THE PREVIOUS PROJECT'S (QBX-169).
+
+  `load-project` loads INTO the live SProject. Until QBX-169 it cleared the
+  arrangements, the asset names and the orphans but NOT `properties_`, and
+  `SProject::readPreChildrenAttributes` inserts only the keys the file
+  carries, so every key the file was silent about kept whatever the PREVIOUS
+  document had in memory. File -> Open never behaved that way: its
+  `new SProject()` starts from `SProjectProps::defaults()`. The author decided
+  (2026-12-02) that the verb matches File -> Open: it resets the properties to
+  `defaults()` BEFORE the file's keys are read.
+
+  The fixture `load_project_props_fixture.qxp` is `load_fixture.qxp` with a
+  properties attribute that states ONE key, `rulerMode="time"`, and nothing
+  else. So every assertion below is about a key the file LACKS, except the
+  last group, which is about the one it STATES.
+
+  WHAT EACH GROUP CATCHES, each sabotaged on its own:
+    - the keys in `defaults()` (snapToGrid, gridVisible, metronome) read their
+      default, not the `false`/`false`/`true` set before the load: fails with
+      no reset at all (main before QBX-169), and with a reset to an EMPTY map
+      (they would read "");
+    - the keys NOT in `defaults()` (recordMode, autoFadeMs, a free-form key)
+      read as UNSET: fails with no reset, and with a reset that merely
+      re-applies `defaults()` over what is there instead of replacing it;
+    - the key the file STATES reads the file's value: fails with a reset
+      placed AFTER the file has been read, which would wipe the file's own
+      keys rather than the previous document's.
+
+  Measured, not assumed: on main before QBX-169 the seven lacking-key
+  assertions failed and the stated-key one passed; with the reset to an
+  empty map only the three defaults() keys failed; with defaults() merely
+  re-applied only the four non-default keys failed; with the reset moved
+  after the read only `rulerMode` failed.
+
+  Every pre-load value is ASSERTED before the load, so a post-load default
+  cannot be a set that silently did nothing.
+-->
+<SActionScript version="1" name="load_project_resets_properties">
+
+  <setup project="new"/>
+
+  <actions>
+    <!-- THE PREVIOUS DOCUMENT: every key away from its default. -->
+    <snap-to-grid-disable/>
+    <grid-disable/>
+    <metronome-enable/>
+    <set-property key="recordMode" value='["overdub"]'/>
+    <set-property key="autoFadeMs" value="[6.0]"/>
+    <set-property key="qbx169/probe" value='["stale"]'/>
+    <set-property key="rulerMode" value='["bars"]'/>
+
+    <assert-property key="snapToGrid" equals="false"/>
+    <assert-property key="gridVisible" equals="false"/>
+    <assert-property key="metronome" equals="true"/>
+    <assert-property key="recordMode" equals="overdub"/>
+    <assert-record-mode project="overdub"/>
+    <assert-property key="autoFadeMs" equals="6"/>
+    <assert-property key="qbx169/probe" equals="stale"/>
+    <assert-property key="rulerMode" equals="bars"/>
+
+    <load-project path="../load_project_props_fixture.qxp"/>
+
+    <!-- KEYS IN defaults() THE FILE LACKS: the default, as File -> Open. -->
+    <assert-property key="snapToGrid" equals="true"/>
+    <assert-property key="gridVisible" equals="true"/>
+    <assert-property key="metronome" equals="false"/>
+
+    <!-- KEYS OUTSIDE defaults() THE FILE LACKS: unset, so each reads its
+         own *Default() helper - `takes` for the record mode. -->
+    <assert-property key="recordMode" equals=""/>
+    <assert-record-mode project="takes"/>
+    <assert-property key="autoFadeMs" equals=""/>
+    <assert-property key="qbx169/probe" equals=""/>
+
+    <!-- THE KEY THE FILE STATES: the file's value. -->
+    <assert-property key="rulerMode" equals="time"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="1"/>
+  </assertions>
+
+</SActionScript>

@@ -207,6 +207,11 @@ void SProject::setProp( const QString &key, const QVariant &value )
     emit propertyChanged( key, value );
 }
 
+void SProject::resetPropertiesToDefaults()
+{
+    properties_ = SProjectProps::defaults();
+}
+
 bool SProject::hasProp( const QString &key ) const
 {
     return properties_.contains( key );

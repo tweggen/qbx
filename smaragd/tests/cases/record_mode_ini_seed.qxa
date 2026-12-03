@@ -35,19 +35,29 @@
   INI value instead of `takes`. That is why the seed runs ONLY at fileNew() and
   at close-project's fresh project.
 
-  The obvious gate for it — load a fixture with no recordMode key and assert
-  `takes` — DOES NOT WORK, and the reason is worth knowing:
+  The obvious gate for it — load a file with no recordMode key into a project
+  the INI seeded, and assert `takes` — DID NOT WORK until QBX-169:
   SLoadProjectAction::apply( SProject *project ) loads INTO THE CURRENT
-  PROJECT. It clears arrangements and not properties, so the in-memory value
-  survives a load whatever the file says. fileOpen() does not behave that way
-  — it loads into a fresh SProject — so no .qxa can reach fileOpen's
-  semantics, and a case asserting `takes` there would be asserting the verb's
-  merge, not the seed's placement. Filed separately rather than papered over.
+  PROJECT, and it used to clear arrangements and not properties, so the
+  in-memory seed survived a load whatever the file said.
 
-  So this case gates the SUBSTANCE instead: a file that STATES a mode wins over
-  the seed. Save a project at `overdub`, close to a fresh one seeded `replace`,
-  load the file back, and the mode must be `overdub`. An implementation that
-  seeded over a load would read `replace` there and fail.
+  SINCE QBX-169 IT DOES WORK, and it is the section marked QBX-169 below. The
+  load now resets the properties to SProjectProps::defaults() before the
+  file's keys are read, exactly what fileOpen()'s `new SProject()` starts
+  from, so a seed written into the project BEFORE the load is wiped by the
+  load itself. What that section gates, precisely: the LOAD PATH, which
+  fileOpen() shares (SMainWindow::openProjectFile applies this same action),
+  does not let a pre-load seed survive into a file that lacks the key. What
+  it still cannot gate: a seed written AFTER the load inside
+  openProjectFile() itself. No .qxa runs that function (`open-project`
+  repeats its steps rather than calling it), so that placement stays guarded
+  by srecordmodeseed.h's rule and by review, not by this case.
+
+  The first gate this case carried is kept, because it is a different claim:
+  a file that STATES a mode wins over the seed. Save a project at `overdub`,
+  close to a fresh one seeded `replace`, load the file back, and the mode must
+  be `overdub`. An implementation that seeded over a load would read
+  `replace` there and fail.
 
   close-project is what makes any of this gateable without a GUI: it builds its
   replacement through the REAL new-project path.
@@ -100,6 +110,27 @@
     <assert-recording-options contains="|recordMode=new-take|recordModeShown=Takes|"/>
     <close-project/>
     <assert-record-mode project="takes"/>
+
+    <!-- ===== A FILE THAT LACKS THE KEY READS `takes` (QBX-169) ===========
+         plan 53 §5.2's hazard, gated at last. This project was seeded with
+         `new-take`, which equals the default, so it writes NO recordMode key:
+         the file saved here is every project saved before plan 53. -->
+    <add-track index="-1"/>
+    <save-project path="../../build/test-output/record_mode_ini_seed/rmis_nokey.qxp"/>
+    <assert-file-contains path="../../build/test-output/record_mode_ini_seed/rmis_nokey.qxp"
+                          text="recordMode" absent="true"/>
+    <!-- A fresh project the INI seeds `replace`, asserted, then the file
+         loaded INTO it. A seed that survived the load would read `replace`. -->
+    <set-recording-options recordMode="replace"/>
+    <close-project/>
+    <assert-record-mode project="replace"/>
+    <load-project path="../../build/test-output/record_mode_ini_seed/rmis_nokey.qxp"/>
+    <assert-property key="recordMode" equals=""/>
+    <assert-record-mode project="takes"/>
+    <assert-record-mode trackPath="0" own="" resolved="takes"/>
+    <!-- Back to `new-take`, which the steps below start from. -->
+    <set-recording-options recordMode="new-take"/>
+    <assert-settings-file contains="recordMode=new-take"/>
 
     <!-- The page offers plan 53's WORDS but stores only the INI's spellings,
          so `takes` is not a value its control can be set to. Refused, and

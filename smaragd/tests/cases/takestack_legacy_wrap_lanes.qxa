@@ -36,8 +36,12 @@
   <setup project="new"/>
 
   <actions>
-    <grid-disable/>
     <load-project path="../legacy_takestack_wrap.qxp"/>
+    <!-- AFTER the load (QBX-169): before it, the disable was a no-op, since
+         the fixture states gridVisible:true and a load gives every key the
+         file is silent about its default. The rows below are read off the
+         layout, so the grid never decided this case either way. -->
+    <grid-disable/>
 
     <!-- Before: track1's own row, then track2 (the sentinel) at row 1. -->
     <assert-lane-overlay trackPath="1" grabWidth="900" grabHeight="600"

@@ -23,7 +23,10 @@ class SProject;
  * shell the loader fills and the property load MERGES over what is already
  * there, so a seed written on that path would survive for every file that
  * LACKS the key -- every project saved before plan 53 -- and each of them
- * would render differently than it does today.
+ * would render differently than it does today. (Since QBX-169 a seed written
+ * BEFORE the load is wiped by the load's reset to defaults(), and
+ * auto_fade_seed.qxa gates that by render; a seed AFTER the load would still
+ * survive.)
  *
  * Unlike the record-mode seed it ALWAYS writes the property, as the literal
  * seed always did: the read default (`SProjectProps::autoFadeMsDefault()`) is
