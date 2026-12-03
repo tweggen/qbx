@@ -39,6 +39,11 @@ lane (proposal 56 §4.9, DESIGN §9.4). No line of this slice, of tw/sampler or
 of the live lane changed for it: the sampler is a generator in slot 0 and
 takes the path every instrument takes (invariant 28).
 
+Since QBX-351 (stage 1) a DRUM KIT FROM A FOLDER: `map-drum-folder` scans a
+folder of the user's one-shots, plans General MIDI drum zones from the file
+names (`sdrumkitmap.h`, a pure planner over generic drum vocabulary) and
+replaces the program with them in one undo step (invariant 36).
+
 Public headers: app/objects/sampler/*.h
 
 Depends on (engine): tw/core, tw/graph, **tw/sampler** (the editable program
@@ -619,6 +624,62 @@ changed for it.
     Gates: `sampler_library_set_values`, `…_structure`, `…_link`,
     `…_recording`, `…_drop`, `…_flatten`.
 
+### QBX-351: a drum kit from a folder (stage 1)
+
+36. **A FOLDER IS ONE KIT, AND MAPPING IT REPLACES THE PROGRAM IN ONE STEP**
+    (the author's decisions of 2026-12-03: one folder = one kit, no append
+    mode; qbx ships no sound and no knowledge of any sample source).
+    - **The planner is pure** (`sdrumkitmap.h`): relative paths and lengths
+      in, zones, layers and a report out; no file is opened there, so every
+      rule is unit-tested over invented names (`drumkitmap_test`). Its
+      vocabulary is GENERIC drum words only: no table, spelling or special
+      case keyed to a pack, vendor, machine or download, in code, docs or
+      tests.
+    - **Classification is by name** (the file's own, then the folders above
+      it, nearest first, the file's modifiers still applying) and AMBIGUITY
+      IS REPORTED, NEVER GUESSED: two instruments in one name, a modifier pair
+      that contradicts itself, `bell` / `cymbal` alone, and an abbreviation
+      (`ch`, `oh`, `bd`, `sd`, `cp`, …) in a folder that also holds a longer
+      non-drum word it could stand for (`ch` beside `chord`). An ambiguous or
+      unclassified file is never dropped: it goes on a free key above the GM
+      range (82..127, then 34..0), in path order, marked in the report.
+    - **Variants**: velocity tags split the range into equal windows
+      (softest lowest; a tag shared by several files is a round robin inside
+      its window), plain numbering is one round-robin group, at most four
+      layers a zone; the rest goes on the role's next GM key (a second kick
+      on 35) and then on free keys, marked `overflow`. Different names of one
+      role are different groups. A `loop` name or a file longer than
+      `maxSeconds` is `not-one-shot` and not mapped.
+    - **The zones**: one key each (`keyLo` = `keyHi` = `rootKey`), `keyTrack`
+      0, `mode` oneshot; the three hats share CHOKE GROUP 1 (the core's
+      groups, DESIGN §2), so a closed or pedal hat cuts an open one. The
+      editor's choke control and the render gate of the cut are QBX-352.
+    - **What is replaced**: every zone, and the program's `name` (the
+      folder's own name). KEPT: polyphony, the bus drives and output levels,
+      master tune and the `<Pads>` table — how the instance is played, not
+      the kit; a pad names a key (36 + n by default, QBX-277), so pad 0 plays
+      the kick without a pad edit.
+    - **ONE replacement, not a composite**: the plan goes in through ONE
+      `edit()` (all or nothing, one snapshot), the inverse is
+      `restore-sampler-state` with the program before, BYTE FOR BYTE,
+      `nextId` included — the whole-program verbs' rule
+      (`set-sampler-library`, `flatten-sampler-library`), not invariant 6's
+      add-verb rule: the mapping's ids exist only in the state the undo
+      leaves, and the redo puts that very state back (same ids, no new scan).
+      A composite of `remove-zone` / `add-zone` would publish one snapshot per
+      zone and could stop half-built.
+    - **On a library instance** (invariant 35) the same replacement is
+      recorded in the overlay: a `hide-zone` per zone that plays, `add-zone`
+      + `add-layer` per planned zone (overlay-range ids), `set-program name`;
+      the base is untouched, the undo exact but for the overlay's `nextId`.
+    - **The report** (one line per file; the grammar heads `sdrumkitmap.cpp`)
+      is logged and kept on the object, `drumMapReport()`: live state, not
+      saved, not undone, read by `assert-drum-map`.
+    - **The folder is scanned on the main thread**: every audio-named file is
+      decoded by `twSampleSource` to learn whether it decodes and how long it
+      is. Fine for a kit; a folder of long files makes the verb slow (stage 3's
+      UI may want a worker).
+
 ## Value syntax (the front end's, DESIGN §2.1)
 
 On a numeric parameter a leading `+`/`-` is a RELATIVE edit; on an enum or a
@@ -860,6 +921,19 @@ absolute (there is nothing to be relative to).
   `…_flatten` (a program of its own, ids and links kept, undo byte-exact, an
   orphaned link dropped).
 
+- `qxa.sampler_drum_map` (QBX-351) — a GENERATED folder (write-test-sample)
+  mapped over a one-zone program: kick / snare / hats / toms on their GM keys,
+  a second kick on 35 (overflow), a velocity set as three windows, a numbered
+  set as one round-robin group, the hats in choke group 1, an ambiguous and an
+  unclassified file on 82 / 83, a loop and a long file not-one-shot, three
+  skipped files counted, the name replaced and the pads kept, the files
+  decoding where the layers say; undo EXACT (no ignoreNextId), redo the same
+  ids; three refusals that change nothing. `qxa.sampler_drum_map_library` —
+  the same on a library instance as overlay verbs, undo exact but for the
+  overlay's nextId. `drumkitmap_test` — every role the vocabulary claims, the
+  ambiguity rules, each variant rule, overflow, the free-key order and
+  exhaustion, not-one-shot and the report line for line.
+
 ## Not gated / known limits
 
 - Q6: the CYCLE and PUNCH regions do not apply to a take into the instrument:
@@ -876,6 +950,13 @@ absolute (there is nothing to be relative to).
   without marking the project modified. A library overlay cannot reassign a
   pad (the core has no overlay verb for the table); that is QBX-278.
   *(Built by QBX-278: invariant 32.)*
+- QBX-351 stage 1: no AUDIO classification yet (stage 2), so a name that
+  says nothing goes unclassified and unhinted numbered toms ("Tom 1",
+  "Tom 2") become one round-robin group by the numbering rule rather than
+  separate toms by pitch. No UI entry point (stage 3) and no zip input
+  (stage 4: extract into the project, the author's decision). The 16-bit
+  synthesised fixtures stand in for real kits: a real folder played from the
+  pads is a hand check.
 - QBX-278: on a library instance only the pad reassignment and hide-pad are
   overlay edits (the rest is QBX-282); set-zone / set-layer / set-sampler-program, add / remove, recording
   and asset links are REFUSED there, not routed into the overlay (the core

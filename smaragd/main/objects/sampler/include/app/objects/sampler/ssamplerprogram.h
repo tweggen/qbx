@@ -4,6 +4,7 @@
 #include <QList>
 #include <QPointer>
 #include <QString>
+#include <QStringList>
 #include <QVector>
 
 #include <cstdint>
@@ -301,6 +302,13 @@ public:
     int  lastKey() const { return lastKey_; }
     void setLastKey( int key );
 
+    // THE DRUM-KIT REPORT (QBX-351): what map-drum-folder's last apply on this
+    // instance put where, one line per file (sdrumkitmap.h's grammar). Live
+    // state for the user and for assert-drum-map: not saved, and an undo of
+    // the mapping leaves it (it describes the mapping, not the program).
+    const QStringList &drumMapReport() const { return drumMapReport_; }
+    void setDrumMapReport( const QStringList &lines ) { drumMapReport_ = lines; }
+
     // --- the hand-over to the instrument -----------------------------------------
     InstanceInitializer instanceInitializer() const;
     // Bind: store the installer and publish the current program through it at
@@ -458,6 +466,7 @@ private:
     int                                           pad_     = 0;
     QString                                       recordInput_;
     int                                           lastKey_ = -1;
+    QStringList                                   drumMapReport_;
     std::shared_ptr<const audio::twSamplerProgram> snapshot_;
     std::uint64_t                                 publishedSerial_ = 0;
     Installer                                     installer_;

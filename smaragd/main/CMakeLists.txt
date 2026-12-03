@@ -263,11 +263,15 @@ set(APP_OBJECTS_FILES
     objects/sampler/include/app/objects/sampler/ssampleractions.h
     objects/sampler/include/app/objects/sampler/ssamplerrecordactions.h
     objects/sampler/include/app/objects/sampler/ssamplerlibraryactions.h
+    objects/sampler/include/app/objects/sampler/sdrumkitmap.h
+    objects/sampler/include/app/objects/sampler/smapdrumfolderaction.h
     objects/sampler/src/ssamplerprogram.cpp
     objects/sampler/src/ssamplerslots.cpp
     objects/sampler/src/ssampleractions.cpp
     objects/sampler/src/ssamplerrecordactions.cpp
     objects/sampler/src/ssamplerlibraryactions.cpp
+    objects/sampler/src/sdrumkitmap.cpp
+    objects/sampler/src/smapdrumfolderaction.cpp
     # --- app/objects/track
     objects/track/include/app/objects/track/sinsertpluginaction.h
     objects/track/include/app/objects/track/sinstrumenttracks.h
@@ -1248,6 +1252,20 @@ target_link_libraries(recordingfiles_test
 )
 add_test(NAME recordingfiles_test COMMAND recordingfiles_test)
 set_tests_properties(recordingfiles_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# THE DRUM-KIT PLANNER (QBX-351): the filename classifier and the variant,
+# overflow and free-key rules of map-drum-folder, a pure function over
+# INVENTED names (the author's legal rule: no name from a real pack). The .qxa
+# gate (sampler_drum_map) maps one generated folder; this covers every role the
+# vocabulary claims and every ambiguity rule, which no one folder can.
+add_executable(drumkitmap_test objects/sampler/tests/drumkitmap_test.cpp)
+target_link_libraries(drumkitmap_test
+    PRIVATE
+        app_ui app_objects app_core app_model
+)
+add_test(NAME drumkitmap_test COMMAND drumkitmap_test)
+set_tests_properties(drumkitmap_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 # The routing graph (proposal 55 D7, M0 AC0.3): a pure graph over opaque node
