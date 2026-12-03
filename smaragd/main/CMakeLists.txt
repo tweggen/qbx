@@ -1418,6 +1418,19 @@ add_test(NAME render_dialog_test COMMAND render_dialog_test)
 set_tests_properties(render_dialog_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+# QBX-153: SRenderDialog offers MP3 only for a project MP3 can carry (one or
+# two channels, an MPEG rate, an encoder in libsndfile) and otherwise greys it
+# out with the probe's reason as the tooltip. One dialog per project shape;
+# the radios are found by object name. Same shape as render_dialog_test.
+add_executable(render_dialog_mp3_test testkit/src/render_dialog_mp3_test.cpp)
+target_link_libraries(render_dialog_mp3_test
+    PRIVATE
+        app_ui app_objects app_core app_model
+)
+add_test(NAME render_dialog_mp3_test COMMAND render_dialog_mp3_test)
+set_tests_properties(render_dialog_mp3_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 # The clean-up confirmation (plan 53 §6.3, QBX-195). A unit test and not a
 # .qxa because the dialog is MODAL: a --test-case run never opens one (it would
 # hang), so a scripted run can reach the GESTURE but never the widget. Same

@@ -141,6 +141,11 @@ void SRenderDialog::createFormatGroup() {
     wavRadio_ = new QRadioButton("WAV (PCM 16-bit)");
     oggRadio_ = new QRadioButton("OGG Vorbis");
     mp3Radio_ = new QRadioButton("MP3");
+    // Names, not labels, are what render_dialog_mp3_test finds them by
+    // (QBX-153): a label is free to change, these are not.
+    wavRadio_->setObjectName("formatWav");
+    oggRadio_->setObjectName("formatOgg");
+    mp3Radio_->setObjectName("formatMp3");
 
     formatGroup_->addButton(wavRadio_, 0);
     formatGroup_->addButton(oggRadio_, 1);
