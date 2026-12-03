@@ -50,9 +50,12 @@
 //      48 kHz stereo at 128 / 192 / 320 kbps -- exactly 195 bytes per kbps
 //      (65 CBR frames of 144 * kbps * 1000 / 48000 bytes; Info frame
 //      included). So 160 kbps must come out at 31200 bytes; the band is
-//      +-3 %, which the nearest wrong outcomes (a snap to 144 or 176, i.e.
-//      -10 % / +10 %, or the 192 default) all fall outside. 128, 192 and 320
-//      are rendered as well, tying this path to #236's numbers.
+//      +-3 %, and the nearest wrong files -- 128 and 192 kbps, the Layer III
+//      neighbours, -20 % / +20 % -- fall far outside it. (There is no 144 or
+//      176 kbps file to confuse it with: measured, LAME writes a 144 kbps
+//      request as 128 kbps, 24960 bytes, and 176 as 160 -- the old spin box's
+//      silent snap.) 128, 192 and 320 are rendered as well, tying this path
+//      to #236's numbers.
 //
 // The dialog does not remember a bitrate between runs (no QSettings), so there
 // is no restore to gate: it always opens on 192.
