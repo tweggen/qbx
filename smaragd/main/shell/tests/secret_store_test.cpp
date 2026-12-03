@@ -12,11 +12,16 @@
 // is handed one of these private QSettings objects (or none at all, for the
 // `memory`/`none` backends, which never touch QSettings regardless).
 //
-// This test only exercises backends this build actually compiles. On the
-// Windows/MinGW box it is written and gated on, that is `dpapi` (plus the
-// platform-independent `memory` and `none`). `keychain` and `libsecret` are
-// exercised only through AC 5's "a scheme tag naming an uncompiled backend"
-// path, which needs no macOS/Linux code to run.
+// This test only exercises backends this build actually compiles: the
+// platform-independent `memory` and `none`, plus the platform backend
+// resolveBackend() picks for the build -- `dpapi` on Windows, `keychain` on
+// macOS, `libsecret` on Linux when libsecret-1 was found at configure time
+// (main/CMakeLists.txt; `none` otherwise). AC 1 prints it as "platform backend
+// under test". The backends this build lacks are exercised only through AC 5's
+// "a scheme tag naming an uncompiled backend" path, which needs none of their
+// code to run. On Linux the libsecret backend needs a session bus and a
+// keyring, which is why CI excludes this test there (docs/LINUX_GATE.md
+// section 1).
 
 #include "app/shell/ssecretstore.h"
 
