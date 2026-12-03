@@ -188,14 +188,20 @@ SApplyResult SCleanupTakesAction::apply( SProject *project )
         report_ = nullptr;
     }
 
-    SCompositeAction *macro = new SCompositeAction;
+    // THE MACRO IS A STACK LOCAL (QBX-345). Each `remove-take` child's inverse
+    // owns its own pin, so nothing the undo needs lives on the children: they
+    // die with the macro when this apply returns, and the composite inverse
+    // lives on in the undo command on its own. It used to be held on this
+    // action (`macro_`), because each child held the pin its `restore-take`
+    // read back through a raw pointer.
+    SCompositeAction macro;
     // THE PLAN'S ROOT, on the macro (QBX-243). The plan's paths are relative to
     // pathRoot_, and SCompositeAction::apply hands its own root to every child
     // that has none -- so without this line each `remove-take` resolved its
     // path in the MASTER. Measured from an arrangement tab: the sweep reported
     // "removed 1 take(s)", the first child failed on the master's clip of the
     // same index, the whole macro rolled back and the gesture was refused.
-    macro->setPathRoot( pathRoot_ );
+    macro.setPathRoot( pathRoot_ );
     for( const auto &col : p.perColumn ) {
         // HIGHEST INDEX FIRST, so each removal leaves the lower indices -- and
         // therefore every index still queued -- meaning what it meant when the
@@ -203,32 +209,24 @@ SApplyResult SCleanupTakesAction::apply( SProject *project )
         // that order matters, so it is reversed here rather than in the plan,
         // where ascending is what a dialog listing them wants.
         for( int k = col.second.size() - 1; k >= 0; --k )
-            macro->append( new SRemoveTakeAction( col.first,
-                                                  col.second[ k ] ) );
+            macro.append( new SRemoveTakeAction( col.first,
+                                                 col.second[ k ] ) );
     }
 
-    if( macro->count() == 0 ) {
+    if( macro.count() == 0 ) {
         // Nothing to do is a SUCCESS with no inverse, not a refusal: a user who
         // runs clean-up on a tidy project has not made a mistake. A composite
-        // with no children fails its own apply(), so it must not be submitted.
-        delete macro;
+        // with no children fails its own apply(), so it must not be applied.
         TW_LOGI( "cut", "cleanup-takes: nothing to remove (%d original clip(s) "
                         "kept)", keptOriginals_ );
         if( files_ ) binOrphanRecordings_( project );
         return { true, nullptr };
     }
 
-    const SApplyResult r = macro->apply( project );
+    const SApplyResult r = macro.apply( project );
     if( !r.applied ) {
-        delete macro;
         return { false, nullptr };
     }
-    // The macro STAYS on this action: its children hold the pins the inverses
-    // read back (see the member's comment). A stale one from a previous apply
-    // goes now, not before -- the plan above was built against the model the
-    // old pins are not part of.
-    delete macro_;
-    macro_ = macro;
 
     TW_LOGI( "cut", "cleanup-takes: removed %d recorded take(s), kept %d "
                     "original clip(s)", removedTakes_, keptOriginals_ );
@@ -243,11 +241,6 @@ SApplyResult SCleanupTakesAction::apply( SProject *project )
     // that, one event take in the sweep would have made the entire macro
     // non-undoable.
     return { true, r.inverse };
-}
-
-SCleanupTakesAction::~SCleanupTakesAction()
-{
-    delete macro_;
 }
 
 void SCleanupTakesAction::binOrphanRecordings_( SProject *project )

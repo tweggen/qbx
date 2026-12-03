@@ -25,10 +25,12 @@
  * turned the next take into a punch. Punch is now an explicit opt-in.
  *
  * A VALID RANGE is the one the recorders have always read: `RangeValid` true
- * AND `RangeEnd > RangeStart`, both from the PROPERTIES. It is not the range
- * the arranger draws: a project that stored no range shows a default one
- * (`SMVActualView::loadRangeFromProject`, QBX-236) which is never written to
- * the properties, and neither the cycle nor a punch can see it.
+ * AND `RangeEnd > RangeStart`, both from the PROPERTIES. Since QBX-350 it is
+ * also exactly the range the arranger draws: the view shows what the
+ * properties hold and nothing else (`SMVActualView::loadRangeFromProject`),
+ * and a NEW project's bars 5-9 are STORED when it is created
+ * (`srangeseed::seedInto`, app/model/srangeseed.h). Before that, a project
+ * with no stored range had a range only the view believed in.
  *
  * `SAudioRecorder` and `SMidiRecorder` both ask `resolve()`, because one press
  * drives both and they may not disagree about what the markers mean; the

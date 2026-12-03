@@ -8,7 +8,6 @@
 #include <QString>
 #include <QStringList>
 
-class SCompositeAction;
 class SProject;
 
 /**
@@ -115,7 +114,6 @@ public:
     SCleanupTakesAction() = default;
     SCleanupTakesAction( const QString &scope, const QString &clips,
                          bool includeOriginals, bool files );
-    ~SCleanupTakesAction() override;
 
     QString name() const override
     { return QStringLiteral( "cleanup-takes" ); }
@@ -157,24 +155,6 @@ private:
      * part of this verb no case exercises.
      */
     void binOrphanRecordings_( SProject *project );
-
-    /**
-     * THE APPLIED REMOVALS, KEPT ALIVE ON THIS ACTION.
-     *
-     * Each child is an `SRemoveTakeAction`, and since QBX-184 a removal of a
-     * file-less take HOLDS A PIN on the window it took away -- the inverse
-     * reads that pin back through a raw pointer to its forward action. So
-     * deleting the macro after applying it would drop every pin and leave each
-     * `SRestoreTakeAction` with a dangling owner: the undo would find nothing
-     * pinned and refuse, i.e. the sweep would silently stop being undoable for
-     * exactly the takes QBX-184 just made restorable.
-     *
-     * `SActionUndoCommand` keeps the FORWARD action for redo (its own header
-     * says so), so a member here lives exactly as long as the undo step does.
-     * This is `SRemoveTrackAction`'s "the pin lives on the persistent forward
-     * action" one level up.
-     */
-    SCompositeAction *macro_ = nullptr;
 };
 
 #endif // SCLEANUPTAKESACTION_H

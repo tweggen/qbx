@@ -14,8 +14,10 @@ void seedInto( SProject *project )
     // THE INI KEEPS ITS OWN THREE-VALUE VOCABULARY (`new-take | overdub |
     // replace`), which predates plan 53 and is what the MIDI recorder still
     // reads. Mapped here rather than renamed: an INI the user already has must
-    // keep meaning what it meant, and `takes-split` has no INI spelling yet
-    // because no release has offered it.
+    // keep meaning what it meant. `takes-split` had no INI spelling until
+    // QBX-170 gave it its own (the transport selector's "Use as default for
+    // new projects" and the Options page both store it as itself), which the
+    // isRecordMode() branch below reads back.
     const QString ini =
         SSettings::instance().value( SOpt::MidiRecordMode,
                                      SOpt::def( SOpt::MidiRecordMode ) )
@@ -35,6 +37,25 @@ void seedInto( SProject *project )
     // as a pre-plan-53 one does.
     if( mode == QLatin1String( SProjectProps::recordModeDefault() ) ) return;
     project->setProp( SProjectProps::RecordMode, mode );
+}
+
+QString iniSpellingFor( const QString &projectMode )
+{
+    // `takes` keeps the INI's OWN spelling, so a user who stores the default
+    // gets back the value an untouched INI holds (SOpt::def) and the Options
+    // page shows its own first item.
+    if( projectMode == QLatin1String( "takes-split" )
+        || projectMode == QLatin1String( "overdub" )
+        || projectMode == QLatin1String( "replace" ) )
+        return projectMode;
+    return QStringLiteral( "new-take" );
+}
+
+QString storeAsDefault( const QString &projectMode )
+{
+    const QString ini = iniSpellingFor( projectMode );
+    SSettings::instance().setValue( SOpt::MidiRecordMode, ini );
+    return ini;
 }
 
 } // namespace srecmodeseed

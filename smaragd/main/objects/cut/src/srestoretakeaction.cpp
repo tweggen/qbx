@@ -8,29 +8,58 @@
 #include "app/model/sobjectpath.h"
 #include "app/model/splacements.h"
 #include "app/model/sproject.h"
-#include "app/objects/cut/sremovetakeaction.h"
 #include "app/objects/cut/stakehelpers.h"
 #include "app/objects/cut/stakestack.h"
 
-SRestoreTakeAction::SRestoreTakeAction( SRemoveTakeAction *owner,
+SRestoreTakeAction::SRestoreTakeAction( SClipWindow *held,
                                         const QList<int> &clipPath,
                                         int takeIndex, bool wasActive,
                                         offset_t extentStart,
-                                        length_t extentLen )
-    : owner_( owner ), clipPath_( clipPath ), takeIndex_( takeIndex ),
+                                        length_t extentLen, int activeBefore,
+                                        bool hasRestoreMap,
+                                        const twCompMap &restoreMap )
+    : held_( held ), clipPath_( clipPath ), takeIndex_( takeIndex ),
       wasActive_( wasActive ), extentStart_( extentStart ),
-      extentLen_( extentLen )
+      extentLen_( extentLen ), activeBefore_( activeBefore ),
+      hasRestoreMap_( hasRestoreMap ), restoreMap_( restoreMap )
 {
+    // THE PIN IS TAKEN HERE, by the action that needs it (QBX-345). The
+    // forward constructs this before `removeTake` deletes the take's link, so
+    // the count never reaches zero and removeRef()'s queued delete never
+    // enters the picture.
+    if( held_ ) {
+        held_->asObject().addRef();
+        holdsRef_ = true;
+    }
+}
+
+SRestoreTakeAction::~SRestoreTakeAction()
+{
+    // Released here whenever apply() did not hand the window to a new link: an
+    // undo command discarded with its undo pending, or a column that refused
+    // the take. Main-thread only, which addRef/removeRef assert -- true here,
+    // because actions are deleted on the GUI thread.
+    releaseHeld();
+}
+
+void SRestoreTakeAction::releaseHeld()
+{
+    if( holdsRef_ && held_ ) {
+        held_->asObject().removeRef();
+    }
+    held_     = nullptr;
+    holdsRef_ = false;
 }
 
 SApplyResult SRestoreTakeAction::apply( SProject *project )
 {
-    if( !project || !owner_ || clipPath_.isEmpty() ) return { false, nullptr };
-    SClipWindow *held = owner_->heldTake();
+    if( !project || clipPath_.isEmpty() ) return { false, nullptr };
+    SClipWindow *held = held_;
     if( !held ) {
-        // The pin is gone, which means a previous apply already consumed it or
-        // the owner released it. Refusing is right: re-inserting nothing would
-        // report success over a column that did not get its take back.
+        // Nothing pinned: this inverse already re-inserted its take on an
+        // earlier apply and handed the reference to that link. Refusing is
+        // right: re-inserting nothing would report success over a column that
+        // did not get its take back.
         qWarning() << "restore-take: nothing pinned for" << clipPath_;
         return { false, nullptr };
     }
@@ -70,22 +99,20 @@ SApplyResult SRestoreTakeAction::apply( SProject *project )
     // ORDER MATTERS, and it is the removal's order read backwards: the map
     // decides what SOUNDS, so it goes on after the activation, whose own
     // bookkeeping would otherwise overwrite it (SRemoveTakeAction's own note).
-    if( wasActive_ || owner_->heldActiveTake() >= 0 )
-        stack->setActiveTake( wasActive_ ? takeIndex_
-                                         : owner_->heldActiveTake() );
-    if( owner_->hasHeldCompMap() )
-        stack->setCompMap( owner_->heldCompMap() );
+    if( wasActive_ || activeBefore_ >= 0 )
+        stack->setActiveTake( wasActive_ ? takeIndex_ : activeBefore_ );
+    if( hasRestoreMap_ )
+        stack->setCompMap( restoreMap_ );
 
     stakes::publishColumnChange( newLink, stack );
 
     // The pin has done its job: the new link owns a reference now, and holding
     // a second one would keep the window alive past a later real deletion.
-    owner_->releaseHeld();
+    releaseHeld();
 
-    // No inverse. A redo re-runs the FORWARD remove-take, which takes its own
-    // pin again -- the SRemoveTrackAction / SRestoreTrackAction pair works the
-    // same way, and it is why the pin lives on the persistent forward action
-    // rather than here.
+    // No inverse. A redo re-runs the FORWARD remove-take, which pins afresh
+    // into the NEW inverse it returns, and the undo command adopts that one
+    // (actions CONTRACT inv. 7) -- so this action never re-pins.
     return { true, nullptr };
 }
 

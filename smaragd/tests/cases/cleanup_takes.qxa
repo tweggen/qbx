@@ -168,6 +168,14 @@
     <assert-midi-events scope="clip" clip="1,0" kind="noteon" count="1"/>
     <assert-midi-events scope="clip" clip="1,0" contains="key=48"/>
 
+    <!-- THE SWEEP'S MACRO IS A STACK LOCAL (QBX-345), so the only thing
+         keeping the removed event take alive is the pin its `restore-take`
+         inverse holds. Drain pending deletes, so a take nobody holds is
+         really gone before the undo asks for it: with restore-take's own
+         addRef() removed this case SEGFAULTs (measured, QBX-345 - the runner
+         already delivers the queued delete between actions without this
+         line; it is kept so the gate does not rest on that). -->
+    <drain-pending-deletes/>
     <!-- ...AND IT COMES BACK, with its note. The assertion plan 52 §6's hole
          made impossible. -->
     <undo count="1"/>

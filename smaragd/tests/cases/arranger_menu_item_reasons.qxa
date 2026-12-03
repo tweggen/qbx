@@ -35,21 +35,24 @@
 
   TWO FACTS THE CASE IS BUILT AROUND:
 
-  * A FRESH PROJECT HAS A RANGE, BY DESIGN. loadRangeFromProject() gives a
-    project that carries none a default range - four bars from the start of
-    bar 5 - and sets rangeValid_ = true. That is intended (the author's
-    decision, QBX-236): a new document shows a range to grab rather than an
-    empty ruler. So "Create asset from range" is ENABLED on a new document and
-    its "(select a range first)" form appears after an explicit clear, which
-    is when the hint helps. Section (c1) pins the default as product
-    behaviour.
+  * THIS PROJECT HAS NO RANGE, AND THE VIEW MAKES NONE UP (QBX-350). A NEW
+    project starts with a STORED range, bars 5-9 (QBX-236, stored since
+    QBX-350 by srangeseed::seedInto at File > New), and "Create asset from
+    range" is enabled on it - range_seed_new_project.qxa pins that, through
+    close-project, the real new-project path. This case's `setup
+    project="new"` is the runner's SCRIPTED project, which is not seeded, so
+    it has no range. Until QBX-350 the arranger view invented one here anyway
+    (a valid but EMPTY range at 0, QBX-288), which kept the item enabled over
+    nothing; c1 pinned that as the default. It now pins the opposite: no
+    stored range, no range in the view, the item greyed with its reason.
 
   * A ZERO-LENGTH RULER CLICK IS NOT ALWAYS A CLEAR. It clears only when
     beginRangeDrag takes the RangeCreate branch, and that branch is skipped
     when the press lands within SMV_RANGE_GRAB_PIXEL (5) of an existing
     range's edge - it grabs the edge instead. Measured: a click at frame 1000
-    does NOT clear, because the invented range's start edge is within five
-    pixels of it at the default zoom; a click at 300000 does. Hence 300000.
+    does NOT clear a range that starts at 0, because its start edge is within
+    five pixels of it at the default zoom; a click at 300000 does. Hence
+    300000.
 
   NOT PINNED, deliberately: the take's NAME. The label reads
   `Play "(untitled)" alone` because the take object's name is "(untitled)",
@@ -187,16 +190,26 @@
              LAST, because clearing and re-making the range is document state
              the sections above read.
          ================================================================= -->
-    <!-- c1. A NEW PROJECT HAS ITS DEFAULT RANGE (bar 5, four bars; QBX-236:
-         intended), set by loadRangeFromProject() when the file carries none.
-         So the item starts ENABLED, with no reason in its label. A change
-         that leaves a new project without a range fails here. -->
+    <!-- c1. NO RANGE: the scripted project stores none and, since QBX-350,
+         the view makes none up (it used to invent an empty "valid" one,
+         which kept this item enabled over nothing). Greyed, with the reason,
+         and refused. A view that invents a range again fails here. -->
+    <assert-property key="rangeValid" equals="false"/>
+    <assert-arranger-menu trackPath="1" at="1000"
+                          contains="create-asset-from-range=0"/>
+    <assert-arranger-menu trackPath="1" at="1000"
+                          contains="create-asset-from-range:Create &amp;asset from range  (select a range first)"/>
+    <arranger-menu trackPath="1" at="1000" item="create-asset-from-range"
+                   expectReject="true"/>
+
+    <!-- c2. A real range: offered, reason gone. -->
+    <drag-range from="0" to="96000"/>
     <assert-arranger-menu trackPath="1" at="1000"
                           contains="create-asset-from-range=1"/>
     <assert-arranger-menu trackPath="1" at="1000"
                           absent="(select a range first)"/>
 
-    <!-- c2. Cleared: greyed, with the reason. 300000 and not 1000 - see the
+    <!-- c3. Cleared: greyed, with the reason. 300000 and not 1000 - see the
          header. The two spaces before the parenthesis are the production
          label's own. -->
     <drag-range from="300000" to="300000"/>
@@ -207,7 +220,7 @@
     <arranger-menu trackPath="1" at="1000" item="create-asset-from-range"
                    expectReject="true"/>
 
-    <!-- c3. A real range again: offered, reason gone. The round trip is what
+    <!-- c4. A real range again: offered, reason gone. The round trip is what
          says the enabled state TRACKS the condition rather than happening to
          agree with it once. -->
     <drag-range from="0" to="96000"/>

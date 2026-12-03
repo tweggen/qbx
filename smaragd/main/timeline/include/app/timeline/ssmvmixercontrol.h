@@ -334,6 +334,24 @@ private:
 
     // Paint the "A" button for the current mode and refresh its tooltip.
     void refreshAutomationButton();
+
+    // THE RECORD-MODE MARK (QBX-170, plan 53 §5.2): "a track whose resolved
+    // mode differs from the project's shows it in its head". A small dot in
+    // the arm (R) button's corner, coloured for the RESOLVED mode, plus a line
+    // in the arm button's tooltip -- the place a lane's monitor mode is shown.
+    // It rides ON the R button, so it takes no room in the head at any height;
+    // R hides on a Tiny lane and the mark goes with it. A child of qArm_ and
+    // transparent to the mouse, so a click on the dot is a click on R.
+    QLabel *qRecModeMark_ = nullptr;
+    // The two modes, from the recorders' own resolver (srecmode). ONE function
+    // for the mark, the tooltip line and describeHead()'s `recMode=`.
+    struct RecordModeState { QString resolved; QString project; };
+    RecordModeState recordModeState_() const;
+    // Show/hide and colour the mark, and refresh the arm tooltip. Runs at
+    // construction and on the project's arrangementChanged (every applied
+    // action, undo and redo included), since a folder ancestor's mode can
+    // change without this lane hearing of it.
+    void refreshRecordModeMark_();
     // True while pumpReadValue()/an external change writes the slider, so the
     // resulting valueChanged never turns a DISPLAY into a new action.
     bool applyingReadValue_ = false;

@@ -16,6 +16,7 @@
 class SObject;
 class SProject;
 class QAction;
+class QActionGroup;
 class QLabel;
 class QToolBar;
 class SRecordingProgressDialog;
@@ -470,7 +471,13 @@ public:
     // strip still FITS the lane it was given. Sibling of describeTrackMeter,
     // and here for the same reason: testkit may not include app/timeline
     // (testkit CONTRACT inv. 5). Empty string when the path names no lane.
-    QString describeTrackHead( const QString &trackPath, int headHeight );
+    //
+    // `live` (QBX-170): describe the ARRANGER's own head for that lane
+    // instead (SStdMixerView::tkDescribeTrackHead), at the size its lane gave
+    // it -- `headHeight` is then ignored. A fresh head computes everything at
+    // construction and so cannot show whether the real one FOLLOWS an edit.
+    QString describeTrackHead( const QString &trackPath, int headHeight,
+                               bool live = false );
     // ...and paint that same off-screen head into a PNG. Coverage, not oracle
     // (proposal 37 P6 AC3): the describe() assertions check the maths, nothing
     // else proves the strip - and now the automation button's mode colour -
@@ -677,7 +684,11 @@ public:
     //                           `|fileMenu=<item[on|off];...>`, the File
     //                           menu's item texts with '&' removed, in order,
     //                           then `|cycle=<0|1>|punch=<0|1>` (QBX-174),
-    //                           the palette's C and P isChecked().
+    //                           the palette's C and P isChecked(), then
+    //                           `|recordMode=<mode>|recordModeShown=<glyph>`
+    //                           (QBX-170): the record-mode selector's CHECKED
+    //                           menu item (`-` when none is) and the glyph its
+    //                           palette button shows.
     //                           Fields APPENDED, never inserted. THE FIRST
     //                           READ BINDS the palette to the app's project
     //                           (a --test-case run never routes its project
@@ -690,7 +701,11 @@ public:
     QString describeProjectSurfaces( bool noProject = false );
     //   triggerProjectSurface — click one of those controls as the user
     //                           would: "snap", "grid", "deviceRate",
-    //                           "projectSettings", "cycle" or "punch". A DISABLED action is
+    //                           "projectSettings", "cycle" or "punch", and
+    //                           (QBX-170) "recordMode:<mode>" -- one of the
+    //                           record-mode selector's four menu items -- or
+    //                           "recordModeDefault", its "Use as default for
+    //                           new projects" item. A DISABLED action is
     //                           refused (false), as QMenu/QToolButton refuse
     //                           it -- QAction::trigger() would not.
     bool triggerProjectSurface( const QString &which );
@@ -996,6 +1011,16 @@ protected slots:
     // UNDOABLE set-property, so it is an undo step and dirties the project --
     // unlike Cycle's own toggle, which is a transport setting.
     void togglePunch();
+    // THE RECORD-MODE SELECTOR (QBX-170, plan 53 §5.2): one of its four menu
+    // items was picked. Writes SProjectProps::RecordMode through an UNDOABLE
+    // set-property (the author's decision of 2026-12-02: a project edit that
+    // dirties the project, like Punch), and nothing when the mode is already
+    // the project's. Never writes the INI.
+    void pickRecordMode_( QAction *item );
+    // ...and its "Use as default for new projects" item: the project's mode,
+    // in the INI's spelling, into SOpt::MidiRecordMode
+    // (srecmodeseed::storeAsDefault). Writes nothing in the project.
+    void useRecordModeAsDefault_();
     // Right-click on the transport toolbar's metronome button: "Click while
     // recording" (SOpt::ClickWhileRecording) and "Count in while recording"
     // (a convenience toggle over SOpt::CountInBars - see soptions.h).
@@ -1103,6 +1128,10 @@ private:
     // nothing because Cycle overrides it, or nothing for want of a range
     // (QBX-174). Its checked state follows the property like the others.
     void refreshPunchToggle_();
+    // The record-mode selector shows the PROJECT's mode (srecmode::projectMode,
+    // the recorders' own read): its checked menu item, its palette glyph and
+    // its tooltip. Called on bind and on propertyChanged(recordMode).
+    void refreshRecordModeSelector_();
     // Shared by startPlaying() (Space) and startPlayingFromCurrent()
     // (Shift+Space) — item o. fromLastNavigated selects which position a
     // fresh play start seeks to; the toggle-to-stop branch is identical
@@ -1220,6 +1249,11 @@ private:
     void openOptionsDialogAt( int pageIndex );
     QAction *actSnapToGrid_, *actGrid_, *actMetronome_, *actCycle_;
     QAction *actPunch_ = nullptr;   // beside Cycle (QBX-174)
+    // Beside Punch (QBX-170): the palette button, its four exclusive mode
+    // items (data = the plan-53 mode) and the "Use as default" item.
+    QAction *actRecordMode_ = nullptr;
+    QActionGroup *recordModeGroup_ = nullptr;
+    QAction *actRecordModeDefault_ = nullptr;
     // "Count in while recording" (metronome context menu) is a convenience
     // on/off toggle over SOpt::CountInBars, whose own spinbox already treats
     // 0 as "off" (soptions.h). Unchecking stashes the bar count here and

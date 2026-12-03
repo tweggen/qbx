@@ -1,0 +1,140 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-350. A NEW PROJECT STARTS WITH A STORED RANGE, BARS 5-9, AND EVERYTHING
+  THAT READS A RANGE READS THAT ONE.
+
+  The author's decisions: QBX-236 (2026-11-10), a new project starts with a
+  four-bar range at bar 5; QBX-350 (2026-12-03), the range the ruler draws
+  must be STORED in the range properties (rangeStart/rangeEnd/rangeValid),
+  because those are what the cycle, a punch, the transport readout, Home/End
+  and File > Render's time selection read - and option (A), a real stored
+  range, accepting that a new project's Home is bar 5, its End bar 9 and its
+  render's time selection bars 5-9.
+
+  Before QBX-350 none of that held. The arranger view made up its own default
+  in loadRangeFromProject() and never stored it - and it was not even bars
+  5-9: it computed the range from a time-grid spec its owner had not set yet,
+  so it was an EMPTY range at 0 (QBX-288) that drew nothing and that nothing
+  else could see. On main every assertion of section B below fails: the
+  readout says `sel=[ — ]`, rangeValid is false, Home goes to 0, End to the
+  content end, and the render dialog renders the whole project.
+
+  The seed is srangeseed::seedInto, called where a project is CREATED - File >
+  New and close-project's fresh project - never after a load and never in
+  SProjectProps::defaults(). close-project is the instrument because it builds
+  its replacement through the real new-project path; the runner's own
+  `setup project="new"` does NOT seed (section A), like the record-mode and
+  auto-fade seeds, so every case written before QBX-350 keeps starting with no
+  range.
+
+  120 BPM, 4/4, 48 kHz: a bar is 96000 frames, so bar 5 starts at 384000
+  (8 s) and bar 9 at 768000 (16 s).
+
+  Each claim and the arm that bites it (sabotaged one at a time):
+    the seed is called at all          -> B (property, readout, Home, End, render)
+    the seed's VALUES (bar 5, 4 bars)  -> B's rangeStart/rangeEnd and sel=
+    the seed writes rangeValid         -> B's rangeValid and sel=
+    not in defaults()                  -> A (the scripted project has none) and D
+    not dirty, no undo step            -> B's assert-unsaved-changes
+    the view shows the STORED range    -> B's sel= and the arranger menu
+    the view makes NO range up         -> A's sel=[ — ] and the arranger menu
+-->
+<SActionScript version="1" name="range_seed_new_project">
+
+  <setup project="new"/>
+
+  <actions>
+    <!-- =============================================================
+         A. THE SCRIPTED PROJECT IS NOT SEEDED, and the view invents
+            nothing over it: no range anywhere.
+         ============================================================= -->
+    <add-track index="-1"/>
+    <assert-property key="rangeValid" equals="false"/>
+    <assert-transport-readout contains="|sel=[ — ]|mode=bars|selFrames=-|"/>
+    <assert-arranger-menu trackPath="0" at="1000"
+                          contains="create-asset-from-range=0"/>
+    <!-- No range: the time selection falls back to the whole project. -->
+    <assert-render-dialog contains="extent=selection|start=0.000000|"/>
+    <assert-render-dialog absent="start=8.000000"/>
+    <save-project path="../../build/test-output/range_seed_new_project/norange.qxp"/>
+
+    <!-- =============================================================
+         B. A REAL NEW PROJECT: bars 5-9, stored, drawn and read.
+         ============================================================= -->
+    <close-project/>
+
+    <!-- Seeding is not an edit: not dirty, and not an undo step. -->
+    <assert-unsaved-changes expect="0" undoEntries="0"/>
+
+    <!-- The STORED range. -->
+    <assert-property key="rangeValid" equals="true"/>
+    <assert-property key="rangeStart" equals="384000"/>
+    <assert-property key="rangeEnd" equals="768000"/>
+
+    <add-track index="-1"/>
+
+    <!-- The RULER's range (the readout's sel= is read off the arranger
+         view, not the properties) is the stored one, to the frame. -->
+    <assert-transport-readout contains="|sel=[ 5.1.000 – 9.1.000 ] (4.0.000)|mode=bars|selFrames=384000-768000|"/>
+    <assert-arranger-menu trackPath="0" at="1000"
+                          contains="create-asset-from-range=1"/>
+    <assert-arranger-menu trackPath="0" at="1000"
+                          absent="(select a range first)"/>
+
+    <!-- What the range MEANS (the readout's rangeRole=, from the properties
+         through srecrange::resolve, the recorders' own function): nothing
+         with Cycle and Punch off, the loop with Cycle on, the punch region
+         with Punch on. -->
+    <assert-transport-readout contains="|rangeRole=-"/>
+    <project-surface-trigger item="cycle"/>
+    <assert-transport-readout contains="|selFrames=384000-768000|"/>
+    <assert-transport-readout contains="|rangeRole=Range: loop"/>
+    <project-surface-trigger item="cycle"/>
+    <project-surface-trigger item="punch"/>
+    <assert-transport-readout contains="|rangeRole=Range: punch in/out"/>
+    <undo/>
+    <assert-transport-readout contains="|rangeRole=-"/>
+
+    <!-- HOME and END go to the range's ends (SMainWindow::gotoRangeStart/
+         gotoRangeEnd, through a track head's live fader as a keystroke
+         would). On a project with no range they go to 0 and the content end. -->
+    <set-locator position="96000"/>
+    <fader-key trackPath="0" key="Home"/>
+    <assert-locator position="384000"/>
+    <fader-key trackPath="0" key="End"/>
+    <assert-locator position="768000"/>
+
+    <!-- FILE > RENDER's default time selection is the range. -->
+    <assert-render-dialog contains="extent=selection|start=8.000000|end=16.000000"/>
+
+    <!-- =============================================================
+         C. THE FILE CARRIES IT: saved, the project replaced by a fresh one
+            whose range is moved off, and loaded back.
+         ============================================================= -->
+    <save-project path="../../build/test-output/range_seed_new_project/seeded.qxp"/>
+    <close-project/>
+    <set-property key="rangeStart" value="[0]"/>
+    <set-property key="rangeEnd" value="[96000]"/>
+    <load-project path="../../build/test-output/range_seed_new_project/seeded.qxp"/>
+    <assert-property key="rangeValid" equals="true"/>
+    <assert-property key="rangeStart" equals="384000"/>
+    <assert-property key="rangeEnd" equals="768000"/>
+
+    <!-- =============================================================
+         D. AN OLD PROJECT SAVED WITHOUT A RANGE LOADS WITHOUT ONE, even
+            into a project that was seeded: nothing seeds after a load, and
+            the load starts from SProjectProps::defaults() (QBX-169), which
+            hold no range. (Only the PROPERTIES: load-project does not
+            rebuild the arranger, so the view is not re-read here.)
+         ============================================================= -->
+    <close-project/>
+    <assert-property key="rangeValid" equals="true"/>
+    <load-project path="../../build/test-output/range_seed_new_project/norange.qxp"/>
+    <assert-property key="rangeValid" equals="false"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="1"/>
+  </assertions>
+
+</SActionScript>

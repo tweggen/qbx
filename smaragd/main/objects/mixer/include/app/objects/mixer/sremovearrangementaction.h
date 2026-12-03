@@ -15,8 +15,11 @@ class SObject;
 // removed first (or the whole thing dissolved), which is exactly what
 // dissolve-arrangement will do as one macro.
 //
-// Inverse: SRestoreArrangementAction, which re-registers THE SAME root — this
-// action PINS it (SRemoveTrackAction's pattern) so it survives the removal.
+// Inverse: SRestoreArrangementAction, which re-registers THE SAME root. The
+// root is PINNED so it survives the removal, and THE INVERSE HOLDS THE PIN
+// (QBX-345): apply() constructs it before unregistering, and it releases the
+// reference itself, so this action keeps nothing from an apply. Until QBX-345
+// the pin lived here and the inverse borrowed it through a back-pointer.
 //
 // IT USED TO BE SCreateArrangementAction, WHICH BUILDS A FRESH EMPTY ROOT, and
 // the argument for that was: "correct only because the refusal above means a
@@ -36,7 +39,6 @@ class SRemoveArrangementAction : public SAction {
 public:
     SRemoveArrangementAction() = default;
     explicit SRemoveArrangementAction( const QString &name );
-    ~SRemoveArrangementAction() override;
 
     QString name() const override { return QStringLiteral("remove-arrangement"); }
     SApplyResult apply( SProject *project ) override;
@@ -44,29 +46,33 @@ public:
     bool readXml( const QDomElement &elem, int version ) override;
     QStringList knownAttributes() const override { return { QStringLiteral("name") }; }
 
-    /** The pinned root, for the inverse. Null before the first apply. */
-    SObject *heldRoot() const { return heldRoot_; }
-    /** Called by the inverse once it has handed the root back to the project:
-     * the registry takes its own ref, so ours must go or the arrangement can
-     * never be destroyed. */
-    void releaseHeld();
-
 private:
-    void dropStalePin();
-
     QString  name_;
-    SObject *heldRoot_ = nullptr;   // pinned across undo/redo, not owned
-    bool     holdsRef_ = false;
 };
 
 // The inverse half. Not a scriptable verb -- it exists only on the undo stack,
-// and it addresses its root by POINTER (through the action that pinned it)
-// rather than by name, which is the whole point: a name would rebuild an empty
-// mixer and lose the master lane's state again.
+// and it addresses its root by POINTER rather than by name, which is the whole
+// point: a name would rebuild an empty mixer and lose the master lane's state
+// again.
+//
+// IT OWNS THE PIN (QBX-345). The constructor addRef()s the root; the removal
+// builds it before unregisterArrangement() drops the registry's reference, so
+// the count never reaches zero. Released once the registry holds its own
+// reference again (holding both would make the arrangement undestroyable), or
+// in the destructor: an undo command discarded with its undo pending, a name
+// that came back meanwhile, or the restore-arrangement a remove-arrangement
+// returns as create-arrangement's inverse, which SActionHistory::submit(…,
+// true) deletes at once.
 class SRestoreArrangementAction : public SAction {
 public:
-    SRestoreArrangementAction( SRemoveArrangementAction *owner,
-                               const QString &name );
+    /** addRef()s `root`; `root` must not be null. */
+    SRestoreArrangementAction( SObject *root, const QString &name );
+    ~SRestoreArrangementAction() override;
+
+    // Holding a refcount pin makes this action non-copyable: a copy would
+    // release the same reference twice.
+    SRestoreArrangementAction( const SRestoreArrangementAction & ) = delete;
+    SRestoreArrangementAction &operator=( const SRestoreArrangementAction & ) = delete;
 
     QString name() const override { return QStringLiteral("restore-arrangement"); }
     SApplyResult apply( SProject *project ) override;
@@ -74,8 +80,11 @@ public:
     bool readXml( const QDomElement &elem, int version ) override;
 
 private:
-    SRemoveArrangementAction *owner_;   // holds the pinned root (not owned)
-    QString name_;
+    void releaseHeld();
+
+    SObject *root_ = nullptr;   // the unregistered root, kept alive...
+    bool     holdsRef_ = false; // ...by this action's own reference
+    QString  name_;
 };
 
 #endif // SREMOVEARRANGEMENTACTION_H

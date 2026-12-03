@@ -491,9 +491,10 @@ start and a record stop MEAN in the app.
     range = the LOOP, whatever Punch says (cycle wins, and the readout shows
     `Range: loop (punch overridden by cycle)`); Cycle off + `Punch` on + a
     valid range = the PUNCH region; anything else records normally. A VALID
-    range is `rangeValid` AND `rangeEnd > rangeStart`, from the PROPERTIES --
-    not the default range an arranger draws for a project that stored none
-    (QBX-236), which neither the loop nor a punch can see.
+    range is `rangeValid` AND `rangeEnd > rangeStart`, from the PROPERTIES,
+    and since QBX-350 that is also the range the arranger draws (inv. 68): a
+    NEW project's bars 5-9 are STORED when it is created
+    (`srangeseed::seedInto`), and the view shows nothing the properties lack.
     *(Correction, 2026-12-02, QBX-174: until then a valid range with Cycle off
     punched by itself -- "one range, two readings, no second UI" -- so a range
     set for a render turned the next take into a punch nobody asked for and
@@ -2407,10 +2408,20 @@ bar.beat.tick, 1-based, a length 0-based; time as m:ss.mmm). It only formats;
 
 - **The range is the ACTIVE arranger's**, read from the view
   (`SMVActualView::hasRange/getRangeStart/getRangeEnd`), never from
-  `SProjectProps::Range*`: the arranger may show a default it made up and
-  never stored (`loadRangeFromProject`), and each arranger view holds its
-  own. `retargetTransportReadout()` re-points at the active one on
-  `SViewTabs::activeRootChanged`. A zero-length range is no selection.
+  `SProjectProps::Range*`: it is what the user SEES, live mid-drag, and each
+  arranger view holds its own. `retargetTransportReadout()` re-points at the
+  active one on `SViewTabs::activeRootChanged`. A zero-length range is no
+  selection. *(Correction, 2026-12-03, QBX-350: this bullet also said "the
+  arranger may show a default it made up and never stored". It no longer
+  can: `loadRangeFromProject` shows exactly the stored range, and a new
+  project's bars 5-9 are stored at creation by `srangeseed::seedInto` --
+  File > New and `close-project`, never after a load and never in
+  `SProjectProps::defaults()`. The made-up default was in any case an EMPTY
+  range at 0, computed before the view's grid spec was set (QBX-288), never
+  the bars 5-9 it was meant to be. The readout's `sel=` (the view) and
+  `rangeRole=` (the properties, via `srecrange::resolve`) therefore agree;
+  `range_seed_new_project.qxa` asserts it on a new project, with Home/End and
+  the render dialog's time selection.)*
 - **Bars go through the project's `twTempoMap` only**, exactly to ticks and
   then to the NEAREST tick: a bar line at 143 BPM is a fractional frame, the
   render boundary floors it, and a floor to ticks would read bar 10 as
@@ -2981,3 +2992,42 @@ partial skip in a MIXED press (one MIDI lane refused for an unplaced
 arrangement while another records) is logged and in `describe()`, but not
 shown on the status line; the status note after a punch-out that ends the take
 by itself (it is raised from `SApplication::stopRecording`).
+
+## inv. 77 — the palette's RECORD-MODE SELECTOR edits the PROJECT's mode, and only its default item writes the INI (plan 53 §5.2, QBX-170)
+
+One palette cell beside Punch: a button whose glyph is the project's mode
+(`Tk` takes, `Ts` takes-split, `Od` overdub, `Rp` replace) and whose menu holds
+the four modes as an exclusive group, then "Use as default for new projects".
+A menu button and not a combo because the palette is a grid of 24 px cells,
+and the default item needs a menu to live in.
+
+1. **A PICK IS AN UNDOABLE PROJECT EDIT** (the author's decision of
+   2026-12-02): `pickRecordMode_` submits `set-property recordMode undoable=1`,
+   one undo step that dirties the project, like the Punch toggle (inv. 28) and
+   Project Settings' Apply (inv. 75). Its undo removes the key when the
+   project never stated one. Picking the mode already in force
+   (`srecmode::projectMode`, what the recorders read) submits nothing.
+2. **THE SELECTOR SHOWS THE PROPERTY**, never its own last click:
+   `refreshRecordModeSelector_` reads `srecmode::projectMode` on bind
+   (`syncPaletteToProject`) and on `propertyChanged(recordMode)`, so a script,
+   Project Settings, an undo and the selector all move it alike; a refused or
+   no-op pick puts the check back. Like every palette toggle it is NOT
+   re-synced by `load-project`, which merges keys without `propertyChanged`
+   (QBX-349 covers all of them).
+3. **ONLY THE DEFAULT ITEM WRITES `midi/recordMode`**, and it writes nothing
+   else: `srecmodeseed::storeAsDefault` stores the project's mode in the INI's
+   spelling (`takes` -> `new-take`, the others as themselves), with no
+   property and no undo step. A pick never reaches the INI. The Options ->
+   Recording page remains the key's other writer (QBX-192) and now offers
+   `takes-split` too, which the seed already read back as itself.
+4. **THE HEAD'S MARK** is timeline inv. 14's: a dot on R, shown only when the
+   lane's resolved mode differs from the project's.
+
+Gates: `transport_record_mode_selector` (the pick, its undo, no-op picks, the
+selector following `propertyChanged`, a refused mode, and the head's mark on a
+fresh head and on the arranger's own) and `record_mode_ini_seed` (the default
+item, because that case OWNS `midi/recordMode`: a pick does not write the INI,
+the item writes the INI's spelling and nothing in the project, and the seed
+reads it back). **NOT GATED:** the menu's popup itself (`QToolButton::
+InstantPopup`; the seam triggers the items), the glyph's pixels (the
+`iconText` set beside the icon is what is read), and the status-bar message.

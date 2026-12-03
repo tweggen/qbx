@@ -5,8 +5,6 @@
 #include "tw/events/twcompmap.h"
 #include <QList>
 
-class SClipWindow;
-
 // Action: remove one take from a take stack (proposal 17). When a single
 // FULL-EXTENT take remains afterwards, the stack collapses back to a plain cut
 // placement (invariant 3′; a surviving PARTIAL take stays a column, plan 53
@@ -31,14 +29,21 @@ class SClipWindow;
 // removed one could not give it back, and the one thing a destructive sweep
 // must be is undoable.
 //
-// THE PIN PATTERN closes it, exactly as `SRemoveTrackAction` closes the same
-// shape for a track: `addRef()` the removed window so the refcount release in
-// `STakeStack::removeTake` cannot delete it, keep it on THIS action (the
-// persistent forward one the undo command reuses, never the transient inverse
-// the harness deletes after each undo/redo), and let `SRestoreTakeAction` put
-// that very object back at its index with its extent. Object identity survives,
-// which for an event take is the whole point: its notes are its own children,
-// and nothing could rebuild them from a path.
+// THE PIN PATTERN closes it: `addRef()` the removed window so the refcount
+// release in `STakeStack::removeTake` cannot delete it, and let
+// `SRestoreTakeAction` put that very object back at its index with its extent.
+// Object identity survives, which for an event take is the whole point: its
+// notes are its own children, and nothing could rebuild them from a path.
+//
+// THE INVERSE HOLDS THE PIN, NOT THIS ACTION (QBX-345). The `restore-take`
+// apply() returns takes its own reference on construction -- before the
+// removal, so the count never reaches zero -- together with copies of the
+// active take and the comp map as they were, and releases it itself. This
+// action keeps nothing from an apply: it may die the moment apply() returns,
+// which is what lets `cleanup-takes` build its macro on the stack. Until
+// QBX-345 it held the pin and the inverse borrowed it through a back-pointer,
+// so the inverse dangled as soon as this action died. Copying this action is
+// harmless again: it shares nothing two destructors could release.
 //
 // A FILE-BACKED take keeps the `add-take` inverse rather than the pin, and the
 // difference is not laziness: that inverse is a real `add-take` with a path, so
@@ -65,16 +70,6 @@ public:
     void setRestoreCompMap( const twCompMap &map )
     { restoreMap_ = map; hasRestoreMap_ = true; }
 
-    ~SRemoveTakeAction() override;
-
-    // Read back and released by SRestoreTakeAction, the SRemoveTrackAction /
-    // SRestoreTrackAction pair's own protocol.
-    SClipWindow *heldTake() const { return heldTake_; }
-    const twCompMap &heldCompMap() const { return restoreMap_; }
-    bool hasHeldCompMap() const { return hasRestoreMap_; }
-    int  heldActiveTake() const { return heldActive_; }
-    void releaseHeld();
-
     QString name() const override { return QStringLiteral("remove-take"); }
     SApplyResult apply( SProject *project ) override;
     void writeXml( QDomElement &elem ) const override;
@@ -86,12 +81,6 @@ private:
     int        thenActivate_ = -2;   // -2 = keep the bookkeeping result
     twCompMap  restoreMap_;
     bool       hasRestoreMap_ = false;
-
-    void dropStalePin();           // release a pin left from a previous apply
-
-    SClipWindow *heldTake_ = nullptr;   // the removed window, kept alive by the pin
-    bool         holdsRef_ = false;
-    int          heldActive_ = -1;      // the column's activeTake_ before the removal
 };
 
 #endif // SREMOVETAKEACTION_H

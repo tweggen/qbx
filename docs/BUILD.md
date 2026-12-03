@@ -387,6 +387,8 @@ After building successfully, test the render feature:
      rate (8000–48000 Hz, the nine MPEG rates). For a wider project, a 96 kHz
      project, or a libsndfile without MPEG, it is disabled and the tooltip
      says which.
+   - The MP3 bitrate list offers 128, 160, 192, 224, 256 and 320 kbps only,
+     and opens on 192 (QBX-154).
    - Render at two bitrates (e.g. 128 and 320 kbps) and check the files play,
      have the arrangement's length, and differ in size about 2.5×.
 

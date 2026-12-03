@@ -1385,3 +1385,42 @@ default back instead would put a key into the file that was never there.
 A listener that needs the VALUE must therefore read `prop(key, default)` (or
 treat an invalid argument as the default), never `value.toBool()` straight
 off the signal.
+
+## A NEW project's RANGE is a seed, stored at creation (QBX-350)
+
+`app/model/srangeseed.h`. **The rule (author, 2026-12-03, option A of
+QBX-350):** a new project starts with a STORED range, four bars from the start
+of bar 5 (QBX-236's default), in `rangeStart`/`rangeEnd`/`rangeValid` — the
+properties every consumer reads: the recorders and the cycle (through
+`srecrange::resolve`), the transport readout, Home/End
+(`SMainWindow::gotoRangeStart/End`), the render dialog's time selection
+(`SProject::getTimeSelection`) and `learn-feel-flow`. The author accepted that
+a new project's Home is therefore bar 5, its End bar 9, and File > Render's
+default time selection bars 5-9.
+
+- **A seed, not `SProjectProps::defaults()`.** The range is audible (cycle,
+  punch, render), every load starts from `defaults()` (QBX-169), and
+  `defaults()` is serialised wholesale, so every project saved since the range
+  was persisted carries `rangeValid=false`: a value there would rewrite what
+  all of them read. The auto-fade rule (above), for the same reason.
+- **Written ONLY where a project is created**: `SMainWindow::fileNew()` and
+  `close-project`'s fresh project, beside the record-mode and auto-fade
+  seeds. Never after a load: an old project saved with `rangeValid=false`
+  loads with no range. The runner's scripted `setup project="new"` is not
+  seeded either, so every case written before QBX-350 starts with none.
+- **In `model`**, unlike those two seeds in `shell`, because it reads only the
+  project's tempo map and rate — they sit in shell because they read the INI.
+  Each end is the NEAREST frame to its bar line, the arranger's own rounding
+  when a tempo change re-derives a range from its ticks (QBX-212).
+- **Not an edit**: a plain `setProp` before the project is bound, so it
+  neither dirties the project nor takes an undo step.
+- **The arranger invents nothing.** `SMVActualView::loadRangeFromProject`
+  shows exactly the stored range. It used to make up a default for a project
+  with none — which was not bars 5-9 at all but an EMPTY range at 0, computed
+  before its owner set the grid spec (QBX-288), drawing nothing and seen by
+  nothing but "Create asset from range", which it kept enabled.
+
+Gate: `range_seed_new_project.qxa` (the stored property, the ruler's range and
+the readout agreeing at bars 5-9 on a `close-project` project, Home/End, the
+render dialog through `assert-render-dialog`, the save round trip, and a file
+without a range loading without one).
