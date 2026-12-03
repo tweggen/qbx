@@ -16,6 +16,19 @@ inline constexpr char SnapToGrid[]  = "snapToGrid";   // bool: clip times snap t
 inline constexpr char GridVisible[] = "gridVisible";  // bool: draw the time grid
 inline constexpr char Metronome[]   = "metronome";    // bool: metronome on (stub)
 inline constexpr char Cycle[]       = "cycle";        // bool: cycle/loop on (stub)
+
+// PUNCH, the explicit opt-in (QBX-174, the author's decision of 2026-12-02).
+// With Cycle OFF and a valid range, a take records only inside the range while
+// this is on; with Cycle ON the range is the loop whatever this says (cycle
+// wins). Before QBX-174 there was no such flag and a range with Cycle off
+// punched by itself. The whole table lives in shell's srecordrange.h, which
+// both recorders and the transport read.
+//
+// NOT seeded by defaults() below, the RecordMode rule: a project nobody set
+// it on writes no key, and reads OFF (srecrange::punchDefault()) -- which is
+// also what every project saved before QBX-174 must read, so that a saved
+// range no longer punches on its own.
+inline constexpr char Punch[]       = "punch";        // bool, read default false
 inline constexpr char RulerMode[]   = "rulerMode";    // string: "bars" or "time" display format
 
 // Time-range marker in the ruler (the asset-from-range selection). Persisted so

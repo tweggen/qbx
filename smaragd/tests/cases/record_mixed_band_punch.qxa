@@ -70,11 +70,14 @@
     <assert-clip-window clip="0,0" startTime="0" duration="192000"/>
     <assert-clip-window clip="1,0" startTime="0" duration="192000"/>
 
-    <!-- THE PUNCH: 1 s to 2 s, Cycle OFF. One marker pair, and with Cycle off
-         both recorders read it as the punch region. -->
+    <!-- THE PUNCH: 1 s to 2 s, Cycle OFF and Punch ON. One marker pair, and
+         both recorders read it as the punch region (srecrange::resolve). -->
     <set-property key="rangeStart" value="[48000]"/>
     <set-property key="rangeEnd" value="[96000]"/>
     <set-property key="rangeValid" value="[true]"/>
+    <!-- PUNCH ON (QBX-174): since punch became an explicit opt-in, a range
+         with Cycle off punches only while the project's Punch flag is set. -->
+    <set-property key="punch" value="[true]"/>
 
     <!-- The default mode is `takes`, i.e. mode A, which is what this case is
          about; stated rather than assumed, because a stale INI could have

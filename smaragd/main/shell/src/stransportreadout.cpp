@@ -47,6 +47,17 @@ STransportReadout::STransportReadout( QWidget *parent )
     sel_->setToolTip( tr( "Time selection: start – end (length)" ) );
     l->addWidget( sel_ );
 
+    // What the range MEANS to the next take (QBX-174). Not monospace and not
+    // reserved: it changes only when the user flips Cycle or Punch or sets a
+    // range, never with the playhead -- the selection label's reasoning below.
+    role_ = new QLabel( this );
+    role_->setObjectName( QStringLiteral( "transport_range_role" ) );
+    role_->setToolTip( tr( "What the time selection does to a recording: the "
+                           "loop (Cycle), the punch region (Punch, with Cycle "
+                           "off), or nothing" ) );
+    role_->setHidden( true );
+    l->addWidget( role_ );
+
     // Fixed-width digits, so the GLYPHS do not shuffle while the playhead
     // runs. Measured on the dev box: DejaVu Sans Mono, every digit 7.22 px,
     // spread 0.00 -- and the application font (the bundled FreeSans) has
@@ -155,6 +166,13 @@ void STransportReadout::setState( offset_t position, bool hasRange,
     if( sel_->text() != s ) sel_->setText( s );
 }
 
+void STransportReadout::setRangeRole( const QString &text )
+{
+    if( role_->text() == text ) return;
+    role_->setText( text );
+    role_->setHidden( text.isEmpty() );
+}
+
 QString STransportReadout::describe() const
 {
     // APPENDED, never inserted: the assert-* verbs match substrings of this
@@ -185,5 +203,10 @@ QString STransportReadout::describe() const
         + QStringLiteral( "|posPinned=%1" )
               .arg( pos_->minimumWidth() > 0
                         && pos_->sizeHint().width() <= pos_->minimumWidth()
-                    ? 1 : 0 );
+                    ? 1 : 0 )
+        // The LABEL's text, not the reading it was made from (QBX-174): what
+        // is asserted is what is shown.
+        + QStringLiteral( "|rangeRole=%1" )
+              .arg( role_->text().isEmpty() ? QStringLiteral( "-" )
+                                            : role_->text() );
 }

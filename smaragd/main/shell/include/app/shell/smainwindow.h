@@ -675,7 +675,9 @@ public:
     //                           `|settingsEnabled=<0|1>` (the Project
     //                           Settings... item's isEnabled()), then
     //                           `|fileMenu=<item[on|off];...>`, the File
-    //                           menu's item texts with '&' removed, in order.
+    //                           menu's item texts with '&' removed, in order,
+    //                           then `|cycle=<0|1>|punch=<0|1>` (QBX-174),
+    //                           the palette's C and P isChecked().
     //                           Fields APPENDED, never inserted. THE FIRST
     //                           READ BINDS the palette to the app's project
     //                           (a --test-case run never routes its project
@@ -687,8 +689,8 @@ public:
     //                           the next ordinary read re-binds.
     QString describeProjectSurfaces( bool noProject = false );
     //   triggerProjectSurface — click one of those controls as the user
-    //                           would: "snap", "grid", "deviceRate" or
-    //                           "projectSettings". A DISABLED action is
+    //                           would: "snap", "grid", "deviceRate",
+    //                           "projectSettings", "cycle" or "punch". A DISABLED action is
     //                           refused (false), as QMenu/QToolButton refuse
     //                           it -- QAction::trigger() would not.
     bool triggerProjectSurface( const QString &which );
@@ -990,6 +992,10 @@ protected slots:
     // never exec()s it: a modal exec() headless is a hang, not a refusal.
     void openProjectSettings();
     void toggleCycle();
+    // The palette's P button (QBX-174): flips SProjectProps::Punch through an
+    // UNDOABLE set-property, so it is an undo step and dirties the project --
+    // unlike Cycle's own toggle, which is a transport setting.
+    void togglePunch();
     // Right-click on the transport toolbar's metronome button: "Click while
     // recording" (SOpt::ClickWhileRecording) and "Count in while recording"
     // (a convenience toggle over SOpt::CountInBars - see soptions.h).
@@ -1093,6 +1099,10 @@ private:
     // so loop playback follows the project. Called when playback starts and
     // whenever the Cycle flag or the range markers change.
     void syncCyclePlayback();
+    // The Punch button's tooltip says what Punch does right now: punch, or
+    // nothing because Cycle overrides it, or nothing for want of a range
+    // (QBX-174). Its checked state follows the property like the others.
+    void refreshPunchToggle_();
     // Shared by startPlaying() (Space) and startPlayingFromCurrent()
     // (Shift+Space) — item o. fromLastNavigated selects which position a
     // fresh play start seeks to; the toggle-to-stop branch is identical
@@ -1209,6 +1219,7 @@ private:
     // (the Audio page, index 1 — see SOptionsDialog's tree/stack order).
     void openOptionsDialogAt( int pageIndex );
     QAction *actSnapToGrid_, *actGrid_, *actMetronome_, *actCycle_;
+    QAction *actPunch_ = nullptr;   // beside Cycle (QBX-174)
     // "Count in while recording" (metronome context menu) is a convenience
     // on/off toggle over SOpt::CountInBars, whose own spinbox already treats
     // 0 as "off" (soptions.h). Unchecking stashes the bar count here and

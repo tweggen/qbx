@@ -1,0 +1,127 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-174. THE TRANSPORT SAYS WHICH READING OF THE RANGE IS IN FORCE, and the
+  Punch toggle beside Cycle is an undoable project edit.
+
+  The project has ONE range and two flags, Cycle and Punch (the author's table,
+  2026-12-02):
+
+    Cycle on,  valid range            -> "Range: loop"
+      ...and Punch on too             -> "Range: loop (punch overridden by cycle)"
+    Cycle off, Punch on, valid range  -> "Range: punch in/out"
+    Punch on, no valid range          -> "Punch: no range set"
+    anything else                     -> nothing (rangeRole=-)
+
+  Every reading is the transport readout's own label text
+  (assert-transport-readout's `rangeRole`), and the label is filled from
+  srecrange::resolve(), the function both recorders call - so what the
+  transport says is what the next press does. The record_* cases of QBX-174
+  gate the recorders' half of each row.
+
+  Both toggles are driven through the palette's REAL QActions
+  (project-surface-trigger), and their checked state is read off those actions
+  (assert-project-surfaces `cycle`/`punch`), so the shortcut/button wiring is
+  what runs. Cycle's toggle is a transport setting and is NOT undoable; Punch's
+  writes the project property through an UNDOABLE set-property, so it dirties
+  the project and one undo takes it back.
+
+  The range is written with the non-undoable set-property, so the undo counts
+  below are the Punch toggle's alone.
+-->
+<SActionScript version="1" name="transport_range_reading">
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+
+    <!-- A new project: both off, no range, nothing to say. -->
+    <assert-project-surfaces contains="|cycle=0|punch=0"/>
+    <assert-transport-readout contains="|rangeRole=-"/>
+
+    <!-- A clean point, so the dirtiness below means something. -->
+    <save-project path="../../build/test-output/transport_range_reading/trr.qxp"/>
+    <assert-unsaved-changes expect="0"/>
+
+    <!-- PUNCH ON with no range: armed, but nothing to punch. The toggle is an
+         undo step and dirties the project. -->
+    <project-surface-trigger item="punch"/>
+    <assert-project-surfaces contains="|cycle=0|punch=1"/>
+    <assert-transport-readout contains="|rangeRole=Punch: no range set"/>
+    <assert-unsaved-changes expect="1" undoEntries="2"/>
+    <assert-property key="punch" equals="true"/>
+
+    <!-- ...and ONE undo takes it back, to the clean point. -->
+    <undo/>
+    <assert-project-surfaces contains="|cycle=0|punch=0"/>
+    <assert-transport-readout contains="|rangeRole=-"/>
+    <assert-unsaved-changes expect="0"/>
+    <redo/>
+    <assert-project-surfaces contains="|cycle=0|punch=1"/>
+    <assert-transport-readout contains="|rangeRole=Punch: no range set"/>
+
+    <!-- A VALID RANGE, Cycle off, Punch on: the punch region. -->
+    <set-property key="rangeStart" value="[48000]"/>
+    <set-property key="rangeEnd" value="[96000]"/>
+    <set-property key="rangeValid" value="[true]"/>
+    <assert-transport-readout contains="|rangeRole=Range: punch in/out"/>
+
+    <!-- CYCLE ON as well: Cycle wins, and Punch is shown overridden. Cycle's
+         toggle is not an undo step (the undo count does not move). -->
+    <project-surface-trigger item="cycle"/>
+    <assert-project-surfaces contains="|cycle=1|punch=1"/>
+    <assert-transport-readout contains="|rangeRole=Range: loop (punch overridden by cycle)"/>
+    <assert-unsaved-changes expect="1" undoEntries="2"/>
+
+    <!-- PUNCH OFF, Cycle on: the loop, and nothing overridden. -->
+    <project-surface-trigger item="punch"/>
+    <assert-project-surfaces contains="|cycle=1|punch=0"/>
+    <assert-transport-readout contains="|rangeRole=Range: loop"/>
+    <assert-transport-readout absent="overridden"/>
+
+    <!-- BOTH OFF with a valid range: the range is a selection and nothing
+         more. Before QBX-174 this state punched. -->
+    <project-surface-trigger item="cycle"/>
+    <assert-project-surfaces contains="|cycle=0|punch=0"/>
+    <assert-transport-readout contains="|rangeRole=-"/>
+
+    <!-- Cycle on with Punch off and the range CLEARED: no loop, nothing to
+         say (the playback loop needs a valid range as well). -->
+    <project-surface-trigger item="cycle"/>
+    <set-property key="rangeValid" value="[false]"/>
+    <assert-transport-readout contains="|rangeRole=-"/>
+    <project-surface-trigger item="cycle"/>
+
+    <!-- A range that is VALID BUT EMPTY (end == start) is no range: Punch on
+         over it records normally and says so. -->
+    <set-property key="rangeStart" value="[96000]"/>
+    <set-property key="rangeEnd" value="[96000]"/>
+    <set-property key="rangeValid" value="[true]"/>
+    <project-surface-trigger item="punch"/>
+    <assert-transport-readout contains="|rangeRole=Punch: no range set"/>
+
+    <!-- PUNCH IS SAVED WITH THE PROJECT. Save with it on, switch it off
+         without saving, load the file back: it is on again. (load-project
+         loads INTO the live project, so this proves the FILE carried it. That
+         a file WITHOUT the key reads off is the read default,
+         srecrange::punchDefault(); load-project cannot show it while it keeps
+         the previous project's properties, QBX-169.) -->
+    <set-property key="rangeStart" value="[48000]"/>
+    <assert-transport-readout contains="|rangeRole=Range: punch in/out"/>
+    <save-project path="../../build/test-output/transport_range_reading/trr.qxp"/>
+    <set-property key="punch" value="[false]"/>
+    <assert-transport-readout contains="|rangeRole=-"/>
+    <load-project path="../../build/test-output/transport_range_reading/trr.qxp"/>
+    <assert-property key="punch" equals="true"/>
+    <!-- Only the PROPERTY is asserted after the load: load-project merges the
+         file's keys into the live project without a propertyChanged, so the
+         palette is not re-synced - File > Open builds a new project and binds
+         it, which no verb reaches. That is load-project's own shape, shared
+         by every palette toggle, not Punch's. -->
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="1"/>
+  </assertions>
+
+</SActionScript>

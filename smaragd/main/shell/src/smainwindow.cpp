@@ -46,6 +46,7 @@
 
 #include "app/shell/sapplication.h"
 #include "app/shell/saudiorecorder.h"
+#include "app/shell/srecordrange.h"
 #include "app/timeline/sgridtoolbar.h"
 #include "app/shell/smainwindow.h"
 #include "app/shell/stransportreadout.h"
@@ -787,6 +788,7 @@ void SMainWindow::refreshTransportReadout()
     SProject *project = SApplication::app().getCurrentProject();
     if( !project ) {
         transportReadout_->setState( 0, false, 0, 0, twTempoMap(), 48000, true );
+        transportReadout_->setRangeRole( QString() );
         return;
     }
     SMVActualView *c = readoutArranger_;
@@ -798,6 +800,11 @@ void SMainWindow::refreshTransportReadout()
         c && c->hasRange(), c ? c->getRangeStart() : 0,
         c ? c->getRangeEnd() : 0,
         project->tempoMap(), project->getSRate(), bars );
+    // What the range MEANS to the next take (QBX-174), from the PROPERTIES and
+    // through the recorders' own function -- not from the arranger's range
+    // above, which may be a default no recorder can see.
+    transportReadout_->setRangeRole(
+        srecrange::label( srecrange::resolve( project ) ) );
 }
 
 QString SMainWindow::describeTransportReadout()
@@ -3559,6 +3566,11 @@ void SMainWindow::buildPaletteToolbar()
     actGrid_       = addToggle( "G", "Grid",         Qt::Key_G, SLOT( toggleGrid() ) );
     actMetronome_  = addToggle( "M", "Metronome",    Qt::Key_M, SLOT( toggleMetronome() ) );
     actCycle_      = addToggle( "C", "Cycle",        Qt::Key_C, SLOT( toggleCycle() ) );
+    // PUNCH, beside Cycle (QBX-174): the explicit opt-in. A time selection with
+    // Cycle off records only inside itself while this is on; with Cycle on the
+    // selection is the loop and this is overridden. The transport readout says
+    // which of those is in force.
+    actPunch_      = addToggle( "P", "Punch",        Qt::Key_P, SLOT( togglePunch() ) );
 
     // The metronome's RIGHT-CLICK menu: "Click while recording" and "Count in
     // while recording" (proposal 21 L5 follow-up). addGridAction() builds a
@@ -3601,6 +3613,7 @@ void SMainWindow::syncPaletteToProject( SProject *project )
     actGrid_->setEnabled( en );
     actMetronome_->setEnabled( en );
     actCycle_->setEnabled( en );
+    actPunch_->setEnabled( en );
     // "Save as..." and the tempo box only make sense with a project.
     if( actSaveAs_ ) actSaveAs_->setEnabled( en );
     if( tempoSpin_ ) tempoSpin_->setEnabled( en );
@@ -3628,6 +3641,8 @@ void SMainWindow::syncPaletteToProject( SProject *project )
     actGrid_->setChecked( project->prop( SProjectProps::GridVisible, true ).toBool() );
     actMetronome_->setChecked( project->prop( SProjectProps::Metronome, false ).toBool() );
     actCycle_->setChecked( project->prop( SProjectProps::Cycle, false ).toBool() );
+    actPunch_->setChecked( srecrange::resolve( project ).punch );
+    refreshPunchToggle_();
 
     // Seed the tempo box and keep it in sync with the project. blockSignals
     // avoids the seed re-submitting to the project. The prior project (if any)
@@ -3690,7 +3705,9 @@ QString SMainWindow::describeProjectSurfaces( bool noProject )
          + QStringLiteral( "|deviceRate=" ) + on( actDeviceAtProjectRate_ )
          + QStringLiteral( "|settingsEnabled=" )
          + ( actProjectSettings_ && actProjectSettings_->isEnabled() ? "1" : "0" )
-         + QStringLiteral( "|fileMenu=" ) + items.join( ';' );
+         + QStringLiteral( "|fileMenu=" ) + items.join( ';' )
+         + QStringLiteral( "|cycle=" ) + on( actCycle_ )
+         + QStringLiteral( "|punch=" ) + on( actPunch_ );
 }
 
 bool SMainWindow::triggerProjectSurface( const QString &which )
@@ -3704,6 +3721,8 @@ bool SMainWindow::triggerProjectSurface( const QString &which )
     else if( which == QLatin1String( "grid" ) )            a = actGrid_;
     else if( which == QLatin1String( "deviceRate" ) )      a = actDeviceAtProjectRate_;
     else if( which == QLatin1String( "projectSettings" ) ) a = actProjectSettings_;
+    else if( which == QLatin1String( "cycle" ) )           a = actCycle_;
+    else if( which == QLatin1String( "punch" ) )           a = actPunch_;
     if( !a || !a->isEnabled() ) return false;
     a->trigger();   // a checkable action toggles, then emits triggered(checked)
     return true;
@@ -3719,6 +3738,8 @@ void SMainWindow::onProjectPropertyChanged( const QString &key, const QVariant &
     else if( key == SProjectProps::GridVisible ) actGrid_->setChecked( b( true ) );
     else if( key == SProjectProps::Metronome )   actMetronome_->setChecked( b( false ) );
     else if( key == SProjectProps::Cycle )       actCycle_->setChecked( b( false ) );
+    else if( key == SProjectProps::Punch )
+        actPunch_->setChecked( b( srecrange::punchDefault() ) );
     else if( key == SProjectProps::DeviceAtProjectRate && actDeviceAtProjectRate_ )
         actDeviceAtProjectRate_->setChecked(
             b( SProjectProps::deviceAtProjectRateDefault() ) );
@@ -3728,6 +3749,27 @@ void SMainWindow::onProjectPropertyChanged( const QString &key, const QVariant &
         || key == SProjectProps::RangeStart || key == SProjectProps::RangeEnd ) {
         syncCyclePlayback();
     }
+    if( key == SProjectProps::Cycle || key == SProjectProps::Punch
+        || key == SProjectProps::RangeValid
+        || key == SProjectProps::RangeStart || key == SProjectProps::RangeEnd )
+        refreshPunchToggle_();
+}
+
+void SMainWindow::refreshPunchToggle_()
+{
+    if( !actPunch_ ) return;
+    const srecrange::Answer r = srecrange::resolve( paletteProject_.data() );
+    QString tip = QStringLiteral( "Punch (%1)" ).arg( actPunch_->shortcut().toString() );
+    if( r.punchOverridden() )
+        tip += QStringLiteral( "\nOverridden: Cycle is on, so the time "
+                               "selection is the loop" );
+    else if( r.punchWithoutRange() )
+        tip += QStringLiteral( "\nNo time selection set: recording is not "
+                               "punched" );
+    else
+        tip += QStringLiteral( "\nWith Cycle off, record only inside the "
+                               "time selection" );
+    actPunch_->setToolTip( tip );
 }
 
 // Push the project's cycle flag and time-range bounds to the speaker, which
@@ -3841,6 +3883,27 @@ void SMainWindow::showMetronomeContextMenu()
 void SMainWindow::toggleCycle()
 {
     SApplication::app().submitAction( new SCycleAction( SToggleSettingAction::Toggle ) );
+}
+
+void SMainWindow::togglePunch()
+{
+    // From the STORED value, not the button's: QAction has already flipped
+    // its own checked state by the time triggered() arrives, and the property
+    // is what the recorders read. The button follows the property back
+    // through onProjectPropertyChanged.
+    SProject *project = SApplication::app().getCurrentProject();
+    if( !project ) return;
+    const bool on = srecrange::resolve( project ).punch;
+    // UNDOABLE (QBX-174, the author's decision): Punch decides what the next
+    // take does, it is saved with the project, and toggling it is an edit --
+    // one undo step that dirties the project, like any Project Settings
+    // change (QBX-326). Cycle's toggle is the older, non-undoable kind.
+    SApplication::app().submitAction(
+        new SSetPropertyAction( QString::fromLatin1( SProjectProps::Punch ),
+                                QVariant( !on ), true ) );
+    // A refused submit changes no property and so sends no propertyChanged;
+    // put back the checked state the click flipped.
+    actPunch_->setChecked( srecrange::resolve( project ).punch );
 }
 
 bool SMainWindow::eventFilter( QObject *watched, QEvent *event )

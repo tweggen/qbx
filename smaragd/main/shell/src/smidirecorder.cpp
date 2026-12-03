@@ -26,6 +26,7 @@
 #include "app/servicesui/soptions.h"
 #include "app/shell/sapplication.h"
 #include "app/shell/smidiinputhub.h"
+#include "app/shell/srecordrange.h"
 #include "app/shell/srecordroots.h"
 #include "app/shell/ssettings.h"
 
@@ -88,28 +89,26 @@ double SMidiRecorder::projectRate_() const
 
 bool SMidiRecorder::punchRegion_( offset_t &in, offset_t &out ) const
 {
-    // ONE RANGE, TWO READINGS, and the cycle flag decides which -- word for
-    // word `SAudioRecorder::punchRegion_`, because one press drives both
-    // recorders and they may not disagree about what the markers mean.
-    offset_t a = 0, b = 0;
-    if( cycleRegion_( a, b ) ) return false;
-    SProject *p = app_ ? app_->getCurrentProject() : nullptr;
-    if( !p ) return false;
-    if( !p->prop( SProjectProps::RangeValid, false ).toBool() ) return false;
-    in  = (offset_t) p->prop( SProjectProps::RangeStart, (qulonglong) 0 ).toULongLong();
-    out = (offset_t) p->prop( SProjectProps::RangeEnd,   (qulonglong) 0 ).toULongLong();
-    return out > in;
+    // ONE RANGE, and the Cycle and Punch flags decide what it means (QBX-174)
+    // -- through srecrange::resolve(), the function `SAudioRecorder` asks,
+    // because one press drives both recorders and they may not disagree about
+    // what the markers mean.
+    const srecrange::Answer r =
+        srecrange::resolve( app_ ? app_->getCurrentProject() : nullptr );
+    if( r.reading != srecrange::Reading::Punch ) return false;
+    in  = r.in;
+    out = r.out;
+    return true;
 }
 
 bool SMidiRecorder::cycleRegion_( offset_t &in, offset_t &out ) const
 {
-    SProject *p = app_ ? app_->getCurrentProject() : nullptr;
-    if( !p ) return false;
-    if( !p->prop( SProjectProps::Cycle, false ).toBool() ) return false;
-    if( !p->prop( SProjectProps::RangeValid, false ).toBool() ) return false;
-    in  = (offset_t) p->prop( SProjectProps::RangeStart, (qulonglong) 0 ).toULongLong();
-    out = (offset_t) p->prop( SProjectProps::RangeEnd,   (qulonglong) 0 ).toULongLong();
-    return out > in;
+    const srecrange::Answer r =
+        srecrange::resolve( app_ ? app_->getCurrentProject() : nullptr );
+    if( r.reading != srecrange::Reading::Loop ) return false;
+    in  = r.in;
+    out = r.out;
+    return true;
 }
 
 // ------------------------------------------------------------------ start --
@@ -337,11 +336,14 @@ bool SMidiRecorder::start()
     active_ = true;
     timer_->start();
     TW_LOGI( "shell", "[MREC] started at %lld: %u track(s) on %u port(s), "
-                      "mode=%s quantize=%s%s",
+                      "mode=%s quantize=%s%s%s",
              (long long) recordStart_, (unsigned) armed_.size(),
              (unsigned) ports_.size(),
              mode_.toStdString().c_str(),
-             quantize_.toStdString().c_str(), cycle_ ? " [cycle]" : "" );
+             quantize_.toStdString().c_str(), cycle_ ? " [cycle]" : "",
+             // ...and the punch, as the audio recorder's start line says it
+             // (QBX-174): a case reads each half's reading of the range here.
+             punch_ ? " [punch]" : "" );
     return true;
 }
 

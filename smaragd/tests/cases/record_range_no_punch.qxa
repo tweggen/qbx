@@ -1,0 +1,105 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-174. A RANGE IS NOT A PUNCH. With a valid range, Cycle OFF and Punch
+  OFF, one press records NORMALLY on both halves - from the locator, past the
+  range's out point, until the record button is pressed again.
+
+  Before QBX-174 this exact state punched: the project had one range and a
+  Cycle flag and no Punch flag, so "a range with cycle off" WAS the punch
+  region, and a range set for a render or a selection turned the next take
+  into a punch the user never asked for. The author made punch an explicit
+  opt-in (SProjectProps::Punch, the transport's P toggle); this is the cell of
+  the table that changed behaviour, and on main this case fails at its first
+  recorder assertion.
+
+  Env, set on the CTest entry: SMARAGD_AUDIO_INPUT_BACKEND=file:../test_position.wav,
+  SMARAGD_AUDIO_INPUT_LATENCY_FRAMES=4800, SMARAGD_CAPTURE_SPEED=1; RUN_SERIAL.
+
+  THE FIXTURE IS BUILT SO A PUNCH CANNOT HIDE. The range is [48000, 96000),
+  1 s to 2 s, and the press starts at 0 from a stopped transport, so:
+  - the AUDIO take of a punch would start at 48000 and be 48000 long; a normal
+    one starts at the locator and runs the whole 3 s;
+  - the MIDI performance is replayed from frame 0, so all four of its notes
+    lie BEFORE the in point: a punched MIDI half would keep none of them and
+    drop its take, a normal one keeps all four;
+  - a punched press ends BY ITSELF at the out point, so the record-stop
+    3 s in would be REFUSED (record_punch_one_undo measured that); here it
+    must be accepted.
+  Each recorder is asserted on its own, so a build where only one of the two
+  still reads a range as a punch fails here too.
+
+  The transport says nothing about the range in this state (rangeRole=-):
+  it means nothing to a recording.
+-->
+<SActionScript version="1" name="record_range_no_punch">
+
+  <setup project="new"/>
+
+  <actions>
+    <!-- Track 0 audio, track 1 MIDI. Monitoring OFF on both: this case is
+         about what was RECORDED. Inputs NAMED, as in record_punch, so the
+         user's own calibration cannot move a frame. -->
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <set-monitor-mode trackPath="0" mode="off"/>
+    <set-monitor-mode trackPath="1" mode="off"/>
+    <set-track-input trackPath="0" input="audio:qxa-record-input:1"/>
+    <set-track-input trackPath="1" input="midi:capture:any"/>
+    <set-property key="recordMode" value='["takes"]'/>
+
+    <!-- A valid range, 1 s .. 2 s. Cycle stays OFF and Punch is never set. -->
+    <set-property key="rangeStart" value="[48000]"/>
+    <set-property key="rangeEnd" value="[96000]"/>
+    <set-property key="rangeValid" value="[true]"/>
+
+    <!-- What the transport shows: both toggles off, and no reading of the
+         range at all. -->
+    <assert-project-surfaces contains="|cycle=0|punch=0"/>
+    <assert-transport-readout contains="|rangeRole=-"/>
+
+    <set-locator position="0"/>
+    <arm-track trackPath="0" armed="1"/>
+    <arm-track trackPath="1" armed="1"/>
+
+    <record-start/>
+    <!-- Neither recorder reads the range: no [punch] and no [cycle] in either
+         start line. -->
+    <assert-log contains="[punch]" minCount="0" maxCount="0"/>
+    <assert-log contains="[cycle]" minCount="0" maxCount="0"/>
+    <midi-in-replay filePath="../midi_perf4.txt" startFrame="0"/>
+    <wait-ms ms="3000"/>
+    <!-- Still recording 1 s past the out point: the press is the user's. -->
+    <record-stop/>
+
+    <!-- THE AUDIO HALF: from the locator, not from the in point, and longer
+         than the range ever was. -->
+    <assert-recorded-clip trackPath="0" clips="1" passes="1"
+                          startFrame="0" startTolerance="4096"
+                          minDurationFrames="120000"
+                          inputLatencyFrames="4800"
+                          outputLatencyFrames="1024"
+                          compensationFrames="-5824"/>
+
+    <!-- THE MIDI HALF: one pass, and all four notes, every one of which lies
+         before the range's in point. -->
+    <!-- ...placed at the LOCATOR. A punch would place it at the in point,
+         48000, and CLAMP every note played before it there (a punch-in's
+         lead-in, smidirecorder.cpp) - so the note count alone cannot tell a
+         punch from a normal take: measured, a MIDI half reading the range
+         as a punch still committed four (zero-length) notes. -->
+    <assert-midi-recorded trackPath="1" clips="1" passes="1" minNotes="4"
+                          startFrame="0" startTolerance="0" mode="takes"/>
+    <assert-midi-events scope="clip" clip="1,0" kind="noteon" count="4"/>
+    <assert-midi-events scope="clip" clip="1,0" contains="key=60"/>
+
+    <!-- One press, one step. -->
+    <undo/>
+    <assert-recorded-clip trackPath="0" clips="0"/>
+    <assert-midi-recorded trackPath="1" clips="0"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="2"/>
+  </assertions>
+
+</SActionScript>
