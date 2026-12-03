@@ -3011,9 +3011,9 @@ and the default item needs a menu to live in.
    `refreshRecordModeSelector_` reads `srecmode::projectMode` on bind
    (`syncPaletteToProject`) and on `propertyChanged(recordMode)`, so a script,
    Project Settings, an undo and the selector all move it alike; a refused or
-   no-op pick puts the check back. Like every palette toggle it is NOT
-   re-synced by `load-project`, which merges keys without `propertyChanged`
-   (QBX-349 covers all of them).
+   no-op pick puts the check back. Like every palette control it also
+   re-reads the project on `SProject::loaded()`, because `load-project`
+   replaces the properties without a `propertyChanged` (inv. 78, QBX-349).
 3. **ONLY THE DEFAULT ITEM WRITES `midi/recordMode`**, and it writes nothing
    else: `srecmodeseed::storeAsDefault` stores the project's mode in the INI's
    spelling (`takes` -> `new-take`, the others as themselves), with no
@@ -3031,3 +3031,63 @@ the item writes the INI's spelling and nothing in the project, and the seed
 reads it back). **NOT GATED:** the menu's popup itself (`QToolButton::
 InstantPopup`; the seam triggers the items), the glyph's pixels (the
 `iconText` set beside the icon is what is read), and the status-bar message.
+
+## inv. 78 — after `load-project` the palette shows the LOADED file: it re-reads every property on `SProject::loaded()` (QBX-349)
+
+`load-project` loads INTO the bound project: it resets the properties to
+`defaults()` and merges the file's keys over them (QBX-169), and sends no
+`propertyChanged` for either step (persistence inv. 5c). Every palette control
+followed `propertyChanged` alone, so after a scripted load the snap, grid,
+metronome, cycle and punch toggles, the record-mode selector and the
+"Set Audio Device to Project Rate" check went on showing the PREVIOUS
+document. File -> Open never had the defect: it builds a new project and
+`syncPaletteToProject()` reads everything on the bind.
+
+1. **ONE SIGNAL, THE LOAD BOUNDARY.** `syncPaletteToProject()` connects
+   `SProject::loaded()` (QBX-316's boundary, raised once per SUCCESSFUL load,
+   after the post-load passes) to `onPaletteProjectLoaded_()`, pointer-to-
+   member with `Qt::UniqueConnection`, which re-reads through
+   `readPaletteFromProject_()` -- the same function the bind uses, so the two
+   cannot drift. It acts only for the project the palette is bound to.
+2. **WHY NOT A `propertyChanged` PER KEY.** Not every listener of
+   `propertyChanged` only SHOWS. `SApplication::onProjectPropertyChangedForLive`
+   ACTS: `autoFadeMs` re-applies every lane's fades and invalidates its pages
+   (`sautofade::reapplyAll`), `metronome` rebuilds the live plan,
+   `deviceAtProjectRate` re-arms the engine's device-rate choice. A load has
+   already built every clip with the file's own fade, so per-key signals
+   would re-render a document that was just rendered, and they would break
+   persistence inv. 5c, the author's decision that a load emits none, as
+   File -> Open emits none. A view that shows a property listens to the
+   boundary instead.
+3. **THE LISTENERS, AND WHAT A LOAD DOES FOR EACH** (the survey of every
+   `propertyChanged` connection, 2026-12-03):
+   - the palette and the device-rate check (`onProjectPropertyChanged`): now
+     re-read on `loaded()`, this invariant;
+   - the transport readout (inv. 68) and the RULER's range: they already
+     followed a load, measured on main. `rebindAfterLoad_()` builds a new
+     arranger, which reads the stored range in its constructor
+     (`SMVActualView::loadRangeFromProject`), and the readout re-targets to
+     it (`activeRootChanged` in the app, the describe seam in a scripted run)
+     and refreshes because the arranger changed;
+   - `SMVActualView`'s repaint: the arranger is rebuilt, and paints from the
+     properties;
+   - Track Detail's sections (timeline): re-applied on every `setTrack()`,
+     and a load clears the selection, so a section is next shown after a
+     re-read;
+   - `SApplication`'s live listener (auto-fade, metronome, device rate):
+     left SILENT, as QBX-169 left it. Auto-fade: the load built the clips
+     with the file's value, so nothing is stale. Metronome and device rate:
+     what a load into the same project does NOT do is the project SWITCH
+     (`setCurrentProject`, which pushes the device-rate choice and runs
+     `SLiveMonitor::projectChanged()`); that is inv. 60's and the testkit's
+     "load-project vs open-project", and a script that needs it uses
+     `open-project`. `syncCyclePlayback()` is not called on a load either:
+     both play paths push the cycle from the properties before output
+     starts.
+
+Gate: `load_project_refreshes_transport.qxa` (each palette control on both
+sides of two loads; the second loads a file with no `punch` key into a
+project with Punch on, and Punch reads off on the property, the button and
+the readout), plus `transport_range_reading`'s post-load button. **NOT
+GATED:** the Punch tooltip (`refreshPunchToggle_`), which no describe reports,
+and the live listener staying silent (nothing reports a reapplyAll).

@@ -1,0 +1,107 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-349. AFTER `load-project` THE PALETTE AND THE TRANSPORT SHOW THE LOADED
+  FILE, NOT THE PREVIOUS DOCUMENT.
+
+  `load-project` loads INTO the live SProject: it resets the properties to
+  defaults() and merges the file's keys over them (QBX-169), and sends no
+  propertyChanged for either step (persistence inv. 5c, because File -> Open
+  sends none). Every palette control listened to propertyChanged alone, so
+  after a scripted load the toggles went on showing the previous document.
+  They now re-read the project on SProject::loaded(), the document boundary
+  QBX-316 raises once per successful load (shell inv. 66).
+
+  TWO LOADS, AND THE PROJECT IS REPLACED BY EACH. The final <assertions>
+  describe the SECOND fixture, not anything built here.
+
+  1. `load_project_transport_fixture.qxp` differs from the project before it
+     in every palette key: snap, grid, metronome and cycle on/off swapped,
+     punch ON, record mode `overdub`, deviceAtProjectRate false, ruler mode
+     `time`, and a range at 48000-96000 where the project had 0-192000. Each
+     palette control is asserted on BOTH sides of the load, so a value after
+     it cannot be one the control already showed.
+  2. `load_project_nopunch_fixture.qxp` states a range (96000-192000) and NO
+     other key, above all no `punch`. It is loaded into the project section 1
+     left with Punch ON, on the property, the button and the readout (asserted
+     first). After it Punch reads OFF on all three: the property is unset
+     (QBX-169's reset, read through srecrange::punchDefault()), the button is
+     unchecked and the readout says nothing about the range.
+
+  THE READOUT AND THE RULER'S RANGE. The transport readout's `rangeRole` and
+  `selFrames` (the active arranger's range, i.e. the ruler's) are asserted
+  after each load too. They do NOT depend on this ticket's wire: since QBX-316
+  a load rebuilds the arranger (rebindAfterLoad_), a NEW arranger reads its
+  range from the properties when it is built, and the readout re-targets to
+  it and refreshes. They are asserted so that a later change cannot lose
+  that, and each was sabotaged: a retarget that does not refresh on a new
+  arranger fails `mode`/`selFrames` after both loads, and an arranger that
+  does not read the stored range fails `selFrames`.
+
+  MEASURED ON MAIN (the shell files as main has them): every readout
+  assertion passes; the palette fails after the first load (both surface
+  reads), before the second (its precondition, stale since the first) and
+  after it (punch, the record mode, the metronome); and the pre-load read
+  fails only on `metronome`, the field this ticket appended.
+
+  WHAT EACH SABOTAGE OF THE LOAD RE-READ FAILS, each surface alone: snap,
+  grid and the device-rate check fail section 1's `snap=` read, and cycle,
+  the record-mode selector, the metronome and punch its `|cycle=` read.
+  Snap, grid, device rate, record mode and metronome also leave section 2's
+  precondition stale. Punch does not, because that precondition puts the
+  button ON through propertyChanged, and punch alone then fails section 2's
+  post-load read: the section gates the second load on its own. Without QBX-169's reset section 2's `punch` reads true. The Punch
+  TOOLTIP is re-read too and NOT gated: no describe reports it.
+-->
+<SActionScript version="1" name="load_project_refreshes_transport">
+
+  <setup project="new"/>
+
+  <actions>
+    <!-- THE PREVIOUS DOCUMENT: a range, Cycle and Punch off, and every other
+         palette key at its default. The first surface read binds the palette
+         (the test seam's rule), and the readout binds the arranger. -->
+    <add-track index="-1"/>
+    <set-property key="rangeStart" value="[0]"/>
+    <set-property key="rangeEnd" value="[192000]"/>
+    <set-property key="rangeValid" value="[true]"/>
+    <assert-project-surfaces contains="snap=1|grid=1|deviceRate=1|"/>
+    <assert-project-surfaces contains="|cycle=0|punch=0|recordMode=takes|recordModeShown=Tk|metronome=0"/>
+    <assert-transport-readout contains="|mode=bars|selFrames=0-192000|"/>
+    <assert-transport-readout contains="|rangeRole=-"/>
+
+    <!-- 1. A FILE THAT DIFFERS IN EVERY PALETTE KEY. -->
+    <load-project path="../load_project_transport_fixture.qxp"/>
+    <assert-property key="snapToGrid" equals="false"/>
+    <assert-property key="cycle" equals="true"/>
+    <assert-property key="punch" equals="true"/>
+    <assert-project-surfaces contains="snap=0|grid=0|deviceRate=0|"/>
+    <assert-project-surfaces contains="|cycle=1|punch=1|recordMode=overdub|recordModeShown=Od|metronome=1"/>
+    <assert-transport-readout contains="|mode=time|selFrames=48000-96000|"/>
+    <assert-transport-readout contains="|rangeRole=Range: loop (punch overridden by cycle)"/>
+
+    <!-- 2. A FILE WITHOUT THE punch KEY, INTO A PROJECT WITH PUNCH ON. Cycle
+         is off in that file, so Punch, were it on, would be in force. -->
+    <set-property key="cycle" value="[false]"/>
+    <assert-property key="punch" equals="true"/>
+    <!-- Punch off and on again through propertyChanged, so the button reads
+         ON here whether or not section 1's load reached it: this section's
+         "off after the load" then gates the SECOND load on its own. -->
+    <set-property key="punch" value="[false]"/>
+    <set-property key="punch" value="[true]"/>
+    <assert-project-surfaces contains="|cycle=0|punch=1|recordMode=overdub|recordModeShown=Od|metronome=1"/>
+    <assert-project-surfaces contains="snap=0|grid=0|deviceRate=0|"/>
+    <assert-transport-readout contains="|rangeRole=Range: punch in/out"/>
+
+    <load-project path="../load_project_nopunch_fixture.qxp"/>
+    <assert-property key="punch" equals=""/>
+    <assert-project-surfaces contains="|cycle=0|punch=0|recordMode=takes|recordModeShown=Tk|metronome=0"/>
+    <assert-project-surfaces contains="snap=1|grid=1|deviceRate=1|"/>
+    <assert-transport-readout contains="|mode=bars|selFrames=96000-192000|"/>
+    <assert-transport-readout contains="|rangeRole=-"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="1"/>
+  </assertions>
+
+</SActionScript>

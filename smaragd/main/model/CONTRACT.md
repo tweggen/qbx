@@ -790,7 +790,8 @@ Open's `new SProject()` starts from — before `readPreChildrenAttributes` merge
 the file's keys over it. Before that, every key the file was silent about kept
 the previous document's value. The reset emits no `propertyChanged` (a fresh
 project emits none either); a listener that must follow a load reads the
-property after it, as the arranger the `loaded()` rebind builds does. Gate:
+property after it, as the arranger the `loaded()` rebind builds does, and as
+the palette does on `loaded()` since QBX-349 (shell inv. 78). Gate:
 `load_project_resets_properties.qxa`.
 
 ## Loaded orphans: the PROJECT holds them (QBX-314)
