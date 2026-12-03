@@ -77,6 +77,11 @@ Invariants:
    before any of this, so a missing file leaves the project untouched.
    Gate: load_project_resets_properties.qxa, plus the QBX-169 sections of
    record_mode_ini_seed.qxa and auto_fade_seed.qxa.
+   A VIEW that shows a property follows a load through SProject::loaded(),
+   raised at the end of a successful apply(), and re-reads what it shows
+   (QBX-349: the palette, shell inv. 78); it never asks the load for a
+   propertyChanged per key, which would also reach the listeners that ACT
+   (the auto-fade's re-render of every lane).
 
 6. ONE BAD ELEMENT MUST NEVER COST THE WHOLE PROJECT, and the instantiation
    loop must always terminate. Two failure modes, both hit by a real user file:

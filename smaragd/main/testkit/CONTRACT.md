@@ -1589,7 +1589,9 @@ Two verbs open a saved project, and they differ on purpose:
   undo history is kept (`verify-undo` across a load counts both sides), and no project switch
   runs. Since QBX-316 the shell REBINDS after it: the master tab is rebuilt
   for the loaded root, the old editors are deleted and arrangement tabs close
-  (`SProject::loaded()` -> `SMainWindow::rebindAfterLoad_()`).
+  (`SProject::loaded()` -> `SMainWindow::rebindAfterLoad_()`), and since
+  QBX-349 the palette re-reads every property on the same signal, so
+  `assert-project-surfaces` after a load reads the loaded file (shell inv. 78).
 - **`open-project` is File -> Open**: close, new `SProject`, load,
   `setCurrentProject()` again. Use it when the claim is about the switch itself
   (an armed track arriving inert, design D9).

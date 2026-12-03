@@ -115,11 +115,9 @@
     <assert-transport-readout contains="|rangeRole=Punch: no range set"/>
 
     <!-- PUNCH IS SAVED WITH THE PROJECT. Save with it on, switch it off
-         without saving, load the file back: it is on again. (load-project
-         loads INTO the live project, so this proves the FILE carried it. That
-         a file WITHOUT the key reads off is the read default,
-         srecrange::punchDefault(); load-project cannot show it while it keeps
-         the previous project's properties, QBX-169.) -->
+         without saving, load the file back: it is on again, on the property,
+         the button and the readout. (That a file WITHOUT the key reads off is
+         load_project_refreshes_transport's, QBX-349.) -->
     <set-property key="rangeStart" value="[48000]"/>
     <assert-transport-readout contains="|rangeRole=Range: punch in/out"/>
     <save-project path="../../build/test-output/transport_range_reading/trr.qxp"/>
@@ -127,11 +125,11 @@
     <assert-transport-readout contains="|rangeRole=-"/>
     <load-project path="../../build/test-output/transport_range_reading/trr.qxp"/>
     <assert-property key="punch" equals="true"/>
-    <!-- Only the PROPERTY is asserted after the load: load-project merges the
-         file's keys into the live project without a propertyChanged, so the
-         palette is not re-synced - File > Open builds a new project and binds
-         it, which no verb reaches. That is load-project's own shape, shared
-         by every palette toggle, not Punch's. -->
+    <!-- The BUTTON follows the load too (QBX-349): a load sends no
+         propertyChanged, and the palette re-reads every property on
+         SProject::loaded(). -->
+    <assert-project-surfaces contains="|cycle=0|punch=1"/>
+    <assert-transport-readout contains="|rangeRole=Range: punch in/out"/>
   </actions>
 
   <assertions>
