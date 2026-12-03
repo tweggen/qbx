@@ -215,7 +215,7 @@ public:
     void markProjectModified();
     void submitAction(SAction *action);
 
-    audio::RenderSession *renderSession() const;
+    audio::RenderSession *renderSession() const override;
     bool startRender(const audio::RenderParams &params, QString *error = nullptr) override;
 
     // THE RUN BARRIER (proposal 37 D4 / 4.4). A "run" is one contiguous
