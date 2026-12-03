@@ -245,10 +245,10 @@ views) — the renderer/editor factory extraction is the Phase 6 fix.
     piece of state that hangs off the root rather than off a child link — which
     since M1 means the MASTER LANE and everything on it: inserts, fader,
     automation, hidden flag. The `childCount() > 0` refusal cannot cover that,
-    because a system lane is deliberately not a child link. The pin lives on
-    the REMOVE action, not on the inverse, so it survives an undo/redo cycle;
-    the inverse releases it once the registry has taken its own reference, or
-    the arrangement could never be destroyed again.
+    because a system lane is deliberately not a child link. The pin is held by
+    the INVERSE, `restore-arrangement`, since QBX-345 (see "Who holds an undo
+    pin" below); it releases it once the registry has taken its own
+    reference, or the arrangement could never be destroyed again.
 
     **`dissolve-arrangement` pins the same way** (QBX-284, the author's
     decision of 2026-11-05). Its forward action pins the ROOT, EVERY ASSET
@@ -261,9 +261,11 @@ views) — the renderer/editor factory extraction is the Phase 6 fix.
     field an `SLink` carries (start time, ticks, timebase, channel override)
     at its index on its lane, and restores the `arrangement/restorePlan/<name>`
     property to the value the dissolve found, unset included. Then it drops
-    the pins. Pins are held only while dissolved (taken by `apply()`, dropped
-    by the undo, re-taken by a redo, dropped by the destructor when the
-    command is discarded dissolved); the moved tracks and a kept lane are held
+    the pins. Pins are held only while dissolved, and by the INVERSE since
+    QBX-345 (taken when `apply()` constructs it, dropped by the undo, taken
+    afresh by a redo into the new inverse, dropped by the inverse's
+    destructor when the command is discarded dissolved); the moved tracks and
+    a kept lane are held
     weakly (`QPointer`), and the undo refuses, before mutating, if one has
     gone or a name came back. Nothing in the model reaches an action, so no
     pin can close a refcount cycle. **As `extract-arrangement`'s own inverse
@@ -362,10 +364,11 @@ views) — the renderer/editor factory extraction is the Phase 6 fix.
     an argument about the AUDIO, not about the user's work.
 
     The pin is taken BEFORE `detachSendLane()` deletes the mixer's own `SLink`,
-    so the refcount never touches zero; it lives on the FORWARD action, which
-    the undo command reuses, so it survives redo. `SRestoreSendLaneAction` is
-    deliberately NOT registered with the action registry — it holds a pointer to
-    the pinning action, there is no pinned object in a file, and its `readXml()`
+    so the refcount never touches zero; since QBX-345 it is held by the
+    inverse, which `apply()` constructs before the detach, and a redo pins
+    afresh into the new inverse it returns. `SRestoreSendLaneAction` is
+    deliberately NOT registered with the action registry — it holds a pin on a
+    live lane, there is no pinned object in a file, and its `readXml()`
     refuses; `action_roundtrip_test` caught the first draft's registration
     immediately.
 
@@ -719,3 +722,74 @@ verb names its own root, because a move may cross arrangements and the inverse
 swaps the ends. A copy deep-duplicates the slot's model children through
 `sobjectclone::deepCopy` (app/persistence): a save and a load of the one object,
 its own SLink targets shared. Gates: `plugin_drag_*`.
+
+## Who holds an undo pin (QBX-345)
+
+A removal that must give back THE SAME object -- a track with its subtree, a
+send lane with its chain, an arrangement root with its master lane -- keeps it
+alive with an `addRef()` pin across the undo gap. **The INVERSE holds that
+pin, never the forward.** The forward constructs the inverse BEFORE the detach
+that drops the model's reference (so the count never reaches zero), and the
+inverse's constructor takes the reference; the inverse releases it after a
+successful re-attach (the model's new link or registry entry holds it from
+then on) or in its destructor. The forward keeps nothing from an apply, so it
+may die the moment `apply()` returns, and a redo pins afresh into the new
+inverse it returns, which the undo command adopts (actions CONTRACT inv. 7).
+Each pin-holding inverse deletes its copy constructor and assignment.
+
+| forward | inverse that holds the pin | what it pins |
+|---|---|---|
+| `remove-track` | `restore-track` | the removed track (and so its subtree) |
+| `remove-send-lane` | `restore-send-lane` | the removed send lane (and so its chain) |
+| `remove-arrangement` | `restore-arrangement` | the unregistered root (and so its master lane) |
+| `dissolve-arrangement` | `restore-dissolved-arrangement` | the root, every asset over it, and the master lane its placement sat on when the dissolve removes it (`pinRemovedLane()`) |
+
+`dissolve-arrangement` as `extract-arrangement`'s own inverse
+(`setPinsForUndo(false)`, QBX-284) builds NO inverse, so it pins nothing.
+
+Until QBX-345 each forward held its pin (`heldTrack()`, `heldLane()`,
+`heldRoot()`, `held()`, with `dropStalePin()` before every apply and
+`releaseHeld()` called by the inverse) and the inverse BORROWED it through
+`owner_`. That was safe only while the forward outlived the inverse -- true of
+the undo command, which owns both halves, and false of a composite built on the
+stack, where the forward dies when `apply()` returns: the class QBX-172 met as
+a SIGBUS for `remove-sample` (objects/cut CONTRACT, QBX-173). None of these
+forwards was in such a composite, so it was latent.
+
+One consequence: where a removal is itself an inverse (`remove-track` for
+`add-track` and `add-return-track`, `remove-send-lane` for `add-send-lane`,
+`remove-arrangement` for `create-arrangement`), an undo applies it and
+`SActionHistory::submit(…, true)` deletes the restore it returns at once, so
+the removed object is collected then instead of being kept alive by the
+removal until the next redo or the command's discard.
+
+Gates (measured in QBX-345; every case named has `drain-pending-deletes`
+between the removal and the undo). With the inverse's own `addRef()` removed:
+
+- `remove-track`: `remove_nested_track`, `return_track_persistence` and
+  `sidechain_persistence` SEGFAULT.
+- `remove-send-lane`: `send_lane_remove_undo` and `send_lane_rows` SEGFAULT.
+- `remove-arrangement`: `master_lane_lifecycle` SEGFAULTs.
+- `dissolve-arrangement`: the ROOT pin -- six `dissolve_*` /
+  `sampler_late_cycle_dissolve_replay` cases SEGFAULT and
+  `dissolve_undo_keeps_master_lane` fails; the LANE pin --
+  `dissolve_undo_keeps_master_lane`, `dissolve_undo_restore_plan_property`
+  and `sampler_late_cycle_dissolve_replay` SEGFAULT; the ASSET pins -- four
+  `dissolve_undo_*` cases fail on `assert-ref-count` only.
+
+That arm leaves the release in place, so it also over-releases after the
+re-attach. The LIFETIME claim alone was measured with the pin taken out
+entirely (neither `addRef()` nor release): the same cases fail for the
+track, send-lane and arrangement pairs; for dissolve, only the cases with no
+asset over the root (`dissolve_created_arrangement_undo`,
+`dissolve_undo_restore_plan_property`) for the root, the three above for the
+lane, and NOTHING for the assets -- the CaptureRevalidator's keep-alive
+(`revalPins_`) holds a registered asset headless, as QBX-284 found, so the
+asset pins' lifetime half is ungated and only their count is.
+
+**The drain is not what makes these bite.** Since QBX-306 an unreferenced
+object dies through a queued re-checking functor, which the runner's
+`processEvents()` delivers between actions: every no-pin arm above fails the
+same way with every `drain-pending-deletes` stripped (measured on copies of
+the cases). The drains are kept so the gates do not rest on that.
+

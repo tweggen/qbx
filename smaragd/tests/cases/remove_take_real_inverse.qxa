@@ -16,11 +16,12 @@
   needs it, which is also this repo's rule for a behaviour change the dependent
   work relies on.
 
-  THE FIX IS THE PIN PATTERN, `SRemoveTrackAction` / `SRestoreTrackAction`'s:
-  the removal `addRef()`s the window so the refcount release inside
-  `STakeStack::removeTake` cannot delete it, holds it on the PERSISTENT forward
-  action, and `SRestoreTakeAction` puts THAT VERY OBJECT back at its index with
-  its extent. Object identity survives, which is the only thing that can work
+  THE FIX IS THE PIN PATTERN: the window is `addRef()`ed so the refcount
+  release inside `STakeStack::removeTake` cannot delete it, and
+  `SRestoreTakeAction` puts THAT VERY OBJECT back at its index with its
+  extent. Since QBX-345 the INVERSE holds that pin itself (taken when the
+  removal constructs it, before the take's link is deleted); until then the
+  forward held it and the inverse borrowed it through a back-pointer. Object identity survives, which is the only thing that can work
   for content with children.
 
   WHAT MAKES THIS CASE MORE THAN "undo did not crash": the NOTES. A take
@@ -77,6 +78,14 @@
     <assert-take-column clip="0,0" shape="none"/>
     <assert-midi-events scope="clip" clip="0,0" kind="noteon" count="2"/>
 
+    <!-- THE PIN IS THE INVERSE'S OWN (QBX-345): `restore-take` addRef()s the
+         window when the removal constructs it. Drain pending deletes, so a
+         window nobody holds is really gone before the undo; with that addRef()
+         removed this case SEGFAULTs (measured: also without this line, the
+         runner delivers the queued delete between actions; kept so the gate
+         does not rest on that). -->
+    <drain-pending-deletes/>
+
     <!-- ================== AND UNDO BRINGS IT BACK ====================== -->
     <!-- THIS IS THE ASSERTION THE WHOLE CASE EXISTS FOR. Before the pin, the
          inverse was null: the undo stack had nothing to run, so the column
@@ -99,8 +108,8 @@
     <assert-midi-events scope="clip" clip="0,0" take="0" contains="key=62"/>
 
     <!-- ================== REDO RE-REMOVES IT ========================== -->
-    <!-- The pin lives on the PERSISTENT forward action, so a redo takes its
-         own pin again rather than reusing a consumed one. -->
+    <!-- A redo pins afresh into the NEW inverse it returns (QBX-345), which
+         the undo command adopts, rather than reusing a consumed pin. -->
     <redo count="1"/>
     <assert-take-column clip="0,0" shape="none"/>
     <assert-midi-events scope="clip" clip="0,0" kind="noteon" count="2"/>

@@ -4,8 +4,6 @@
 #include "app/actions/saction.h"
 #include <QList>
 
-class STrack;
-
 // Action: remove a track (and its whole subtree) from its container.
 //
 // The track is addressed by an index-PATH from the root mixer ({2} = the 3rd
@@ -20,34 +18,31 @@ class STrack;
 // summing inputs), while a folder holds an ordinary SLink child that is simply
 // deleted. Mirrors SReparentTrackAction, which has always had to handle both.
 //
-// Undoable: rather than letting the removed track die, apply() pins it with an
-// extra reference held *on this action object* — which keeps the track and its
-// entire child subtree alive and intact. The inverse (SRestoreTrackAction) reads
-// that pinned track back and re-inserts it under its original parent at its
-// original index, preserving object identity across undo/redo. The pin lives on
-// the persistent forward action (the undo command reuses it), not on the
-// transient inverse the harness deletes after each undo/redo.
+// Undoable: rather than letting the removed track die, apply() pins it --
+// which keeps the track and its entire child subtree alive and intact -- and
+// the inverse (SRestoreTrackAction) re-inserts THAT object under its original
+// parent at its original index, preserving object identity across undo/redo.
+//
+// THE INVERSE HOLDS THE PIN, NOT THIS ACTION (QBX-345, QBX-173's shape).
+// `restore-track` takes its own reference when apply() constructs it, BEFORE
+// the detach, and releases it itself. This action keeps nothing from an apply,
+// so it may die the moment apply() returns -- inside a composite built on the
+// stack, say -- and it is copyable again: it shares nothing two destructors
+// could release. Until QBX-345 it held the pin and the inverse borrowed it
+// through a back-pointer, which was safe only while the undo command owned
+// both halves.
 class SRemoveTrackAction : public SAction {
 public:
     SRemoveTrackAction() = default;
     explicit SRemoveTrackAction(const QList<int> &trackPath);
-    ~SRemoveTrackAction() override;
 
     QString name() const override { return QStringLiteral("remove-track"); }
     SApplyResult apply(SProject *project) override;
     void writeXml(QDomElement &elem) const override;
     bool readXml(const QDomElement &elem, int version) override;
 
-    // Used by SRestoreTrackAction to read back and release the pinned track.
-    STrack *heldTrack() const { return heldTrack_; }
-    void releaseHeld();        // drop the pin (after the track is re-attached)
-
 private:
-    void dropStalePin();       // release a pin left from a previous apply
-
     QList<int> trackPath_;
-    STrack *heldTrack_ = nullptr;   // the removed track, kept alive by holdsRef_
-    bool    holdsRef_ = false;
 };
 
 #endif // SREMOVETRACKACTION_H

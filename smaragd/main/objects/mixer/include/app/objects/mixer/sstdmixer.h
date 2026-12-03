@@ -215,7 +215,7 @@ public:
     // and every "the selected track" caller sees; the set is what the arranger
     // broadcasts mute/solo/arm and the structural track operations over.
     //
-    // Held as QPointers on purpose: SRemoveTrackAction keeps a removed track
+    // Held as QPointers on purpose: remove-track's inverse keeps a removed track
     // alive for undo, but a discarded command finally deletes it — a raw
     // pointer in here would then dangle until the next click.
     STrack *getSelectedTrack() const;

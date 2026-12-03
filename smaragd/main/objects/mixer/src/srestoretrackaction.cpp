@@ -9,15 +9,38 @@
 #include "app/model/sappcontext.h"
 #include <QDomElement>
 
-SRestoreTrackAction::SRestoreTrackAction(SRemoveTrackAction *owner,
+SRestoreTrackAction::SRestoreTrackAction(STrack *track,
                                          const QList<int> &parentPath, int index)
-    : owner_(owner), parentPath_(parentPath), index_(index)
+    : track_(track), parentPath_(parentPath), index_(index)
 {
+    // THE PIN IS TAKEN HERE, by the action that needs it (QBX-345): the
+    // forward constructs this before it detaches the track.
+    if (track_) {
+        track_->addRef();
+        holdsRef_ = true;
+    }
+}
+
+SRestoreTrackAction::~SRestoreTrackAction()
+{
+    // Released here whenever apply() did not hand the track to a link (see the
+    // header). Main-thread only, which addRef/removeRef assert -- true here,
+    // because actions are deleted on the GUI thread.
+    releaseHeld();
+}
+
+void SRestoreTrackAction::releaseHeld()
+{
+    if (holdsRef_ && track_) {
+        track_->removeRef();
+    }
+    track_ = nullptr;
+    holdsRef_ = false;
 }
 
 SApplyResult SRestoreTrackAction::apply(SProject *project)
 {
-    if (!project || !owner_) {
+    if (!project) {
         return {false, nullptr};
     }
     SObject *root = splacements::rootNamed( project, pathRoot_ );
@@ -29,9 +52,11 @@ SApplyResult SRestoreTrackAction::apply(SProject *project)
     if (!parent) {
         return {false, nullptr};      // the folder we came out of is gone
     }
-    STrack *track = owner_->heldTrack();
+    STrack *track = track_;
     if (!track) {
-        return {false, nullptr};      // nothing pinned to restore
+        // Nothing pinned: an earlier apply already re-attached the track and
+        // handed the reference to its link.
+        return {false, nullptr};
     }
 
     // Re-attach the way the removal detached (see SRemoveTrackAction): the mixer
@@ -58,7 +83,9 @@ SApplyResult SRestoreTrackAction::apply(SProject *project)
             parentTrack->moveChildToIndex(landing, index_);
         }
     }
-    owner_->releaseHeld();
+    // The track is attached, so its new link is the reference that keeps it
+    // alive. Released AFTER the re-attach, never before.
+    releaseHeld();
 
     SAppContext::get().rewireSpeaker();
     // A restored lane must land with the CURRENT solo/mute picture applied — it

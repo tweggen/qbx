@@ -80,7 +80,14 @@
          have. In the real app, with a live event loop, that lane is freed
          between the removal and the undo and the restore reads freed memory.
          So this line is what separates "kept alive on purpose" from "nothing
-         has got round to deleting it". -->
+         has got round to deleting it".
+         CORRECTION, QBX-345: that measurement predates QBX-306, which made
+         death a queued re-checking functor instead of a DeferredDelete, and
+         the runner's processEvents() DOES deliver that. Measured with the pin
+         gone entirely (restore-send-lane neither addRef()s nor releases) and
+         every drain-pending-deletes stripped from a copy of this case: it
+         SEGFAULTs on the undo, as it does with the drains. The line is kept
+         so the gate does not rest on the runner's event delivery. -->
     <drain-pending-deletes/>
 
     <!-- ============ UNDO: THE LANE ITSELF COMES BACK ============ -->
@@ -106,8 +113,8 @@
     <assert-system-lane trackPath="$send0" role="send" name="Reverb"/>
 
     <!-- ============ REDO, AND UNDO AGAIN ============ -->
-    <!-- The pin lives on the forward action, which the undo command reuses, so
-         it has to survive a second round trip rather than only the first. -->
+    <!-- The redo pins afresh into the NEW inverse it returns (QBX-345), which
+         the undo command adopts, so a second round trip works as the first. -->
     <redo count="1"/>
     <assert-master-inputs count="2"/>
     <assert-system-lane trackPath="$send1" role="send" expectReject="true"/>

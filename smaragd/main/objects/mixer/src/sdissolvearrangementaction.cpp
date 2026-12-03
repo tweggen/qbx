@@ -186,20 +186,21 @@ SApplyResult SDissolveArrangementAction::apply( SProject *project )
     // --- PIN what the inverse restores, BEFORE anything is torn down --------
     // QBX-284: the undo re-registers THESE objects (see the header). Each pin
     // is taken before the reference it protects is dropped, so no refcount
-    // passes through zero (a 1->0 transition is a deleteLater that cannot be
-    // rescinded).
-    dropPins();
+    // passes through zero. THE INVERSE TAKES THE PINS (QBX-345): constructing
+    // it is what addRef()s the root and the assets, and the lane is pinned
+    // through it below; it releases them itself, so nothing here outlives
+    // this apply. As extract-arrangement's own inverse (setPinsForUndo(false))
+    // no inverse is built and nothing is pinned.
+    SRestoreDissolvedArrangementAction *inverse = nullptr;
     if( pinsForUndo_ ) {
-        held_.root = arrRoot;
-        arrRoot->addRef();
-        for( const QString &an : ownedAssets ) {
-            SObject *body = project->asset( an );
-            body->addRef();
-            held_.assets.append( qMakePair( an, body ) );
-        }
-        for( STrack *tk : moving ) held_.tracks.append( QPointer<STrack>( tk ) );
-        held_.plan = project->prop( planKey );   // restored as it was, unset included
-        holds_ = true;
+        QList<QPair<QString, SObject *> > assets;
+        for( const QString &an : ownedAssets )
+            assets.append( qMakePair( an, project->asset( an ) ) );
+        inverse = new SRestoreDissolvedArrangementAction( arrRoot, assets,
+                                                          arrName_, restorePlan_ );
+        SRestoreDissolvedArrangementAction::Recorded &rec = inverse->recorded();
+        for( STrack *tk : moving ) rec.tracks.append( QPointer<STrack>( tk ) );
+        rec.plan = project->prop( planKey );   // restored as it was, unset included
     }
 
     // --- drop the placements, then the assets ------------------------------
@@ -211,15 +212,16 @@ SApplyResult SDissolveArrangementAction::apply( SProject *project )
         // The placement is rebuilt by the undo from EVERY field an SLink
         // carries (remove-asset-placement's recipe, widened to the ticks, the
         // timebase and the channel override), at its own index on its lane.
-        if( holds_ ) {
-            held_.placed = true;
-            held_.placedBody = &lk->getSObject();
-            held_.placementLane = lane;
-            held_.placementIndex = lane ? lane->indexOfChild( lk ) : -1;
-            held_.startTime = lk->getStartTime();
-            held_.startTicks = lk->getStartTicks();
-            held_.timebase = lk->getTimebase();
-            held_.eventChannelOverride = lk->getEventChannelOverride();
+        if( inverse ) {
+            SRestoreDissolvedArrangementAction::Recorded &rec = inverse->recorded();
+            rec.placed = true;
+            rec.placedBody = &lk->getSObject();
+            rec.placementLane = lane;
+            rec.placementIndex = lane ? lane->indexOfChild( lk ) : -1;
+            rec.startTime = lk->getStartTime();
+            rec.startTicks = lk->getStartTicks();
+            rec.timebase = lk->getTimebase();
+            rec.eventChannelOverride = lk->getEventChannelOverride();
         }
         delete lk;
         if( STrack *laneTrack = dynamic_cast<STrack *>( lane ) ) {
@@ -229,12 +231,7 @@ SApplyResult SDissolveArrangementAction::apply( SProject *project )
                         == static_cast<SObject *>( laneTrack ) ) {
                         // Pinned, so the undo puts back THIS lane, with
                         // whatever is on it (inserts, fader, automation).
-                        if( holds_ ) {
-                            laneTrack->addRef();
-                            held_.lane = laneTrack;
-                            held_.laneRemoved = true;
-                            held_.laneIndex = i;
-                        }
+                        if( inverse ) inverse->pinRemovedLane( laneTrack, i );
                         masterMixer->removeTrack( i );
                         break;
                     }
@@ -305,30 +302,7 @@ SApplyResult SDissolveArrangementAction::apply( SProject *project )
     // As extract-arrangement's own inverse this dissolve keeps nothing: that
     // command's redo re-extracts, so a pin here would only keep the dead
     // root alive until the command is discarded. See setPinsForUndo().
-    if( !holds_ ) return { true, nullptr };
-    return { true, new SRestoreDissolvedArrangementAction( this, arrName_, restorePlan_ ) };
-}
-
-SDissolveArrangementAction::~SDissolveArrangementAction()
-{
-    dropPins();
-}
-
-void SDissolveArrangementAction::dropPins()
-{
-    if( holds_ ) {
-        // Assets first: each windows the root, so the root outlives them.
-        for( const auto &a : held_.assets ) if( a.second ) a.second->removeRef();
-        if( held_.root ) held_.root->removeRef();
-        if( held_.laneRemoved && held_.lane ) held_.lane->removeRef();
-    }
-    held_ = Held();
-    holds_ = false;
-}
-
-void SDissolveArrangementAction::releaseHeld()
-{
-    dropPins();
+    return { true, inverse };
 }
 
 void SDissolveArrangementAction::writeXml( QDomElement &elem ) const
@@ -347,19 +321,56 @@ bool SDissolveArrangementAction::readXml( const QDomElement &elem, int /*version
 // --- restore-dissolved-arrangement ------------------------------------------
 
 SRestoreDissolvedArrangementAction::SRestoreDissolvedArrangementAction(
-        SDissolveArrangementAction *owner, const QString &name,
-        const QString &restorePlan )
-    : owner_( owner ), name_( name ), restorePlan_( restorePlan )
+        SObject *root, const QList<QPair<QString, SObject *> > &assets,
+        const QString &name, const QString &restorePlan )
+    : root_( root ), assets_( assets ), name_( name ), restorePlan_( restorePlan )
 {
+    // THE PINS ARE TAKEN HERE, by the action that needs them (QBX-345): the
+    // dissolve constructs this before it unregisters anything.
+    if( root_ ) root_->addRef();
+    for( const auto &a : assets_ ) if( a.second ) a.second->addRef();
+    holds_ = true;
+}
+
+SRestoreDissolvedArrangementAction::~SRestoreDissolvedArrangementAction()
+{
+    // Released here whenever apply() did not hand everything back: an undo
+    // command discarded in the dissolved state, or a restore that refused.
+    // Main-thread only, which addRef/removeRef assert.
+    releaseHeld();
+}
+
+void SRestoreDissolvedArrangementAction::pinRemovedLane( STrack *lane, int index )
+{
+    if( !holds_ || !lane || lane_ ) return;
+    lane->addRef();
+    lane_ = lane;
+    laneIndex_ = index;
+}
+
+void SRestoreDissolvedArrangementAction::releaseHeld()
+{
+    if( holds_ ) {
+        // Assets first: each windows the root, so the root outlives them.
+        for( const auto &a : assets_ ) if( a.second ) a.second->removeRef();
+        if( root_ ) root_->removeRef();
+        if( lane_ ) lane_->removeRef();
+    }
+    root_ = nullptr;
+    assets_.clear();
+    lane_ = nullptr;
+    laneIndex_ = -1;
+    holds_ = false;
 }
 
 SApplyResult SRestoreDissolvedArrangementAction::apply( SProject *project )
 {
-    if( !project || !owner_ || !owner_->holdsPins() ) return { false, nullptr };
-    const SDissolveArrangementAction::Held &h = owner_->held();
+    // Nothing held: an earlier apply already handed everything back.
+    if( !project || !holds_ ) return { false, nullptr };
+    const Recorded &h = rec_;
     // check_root_resolution: master -- the dissolve moved the tracks into the master; the undo takes them back out of it
     SStdMixer *masterMixer = dynamic_cast<SStdMixer *>( project->masterRoot() );
-    SStdMixer *arrRoot = dynamic_cast<SStdMixer *>( h.root );
+    SStdMixer *arrRoot = dynamic_cast<SStdMixer *>( root_ );
     if( !masterMixer || !arrRoot ) return { false, nullptr };
 
     // REFUSE BEFORE ANYTHING MOVES. A name that came back while we were
@@ -370,7 +381,7 @@ SApplyResult SRestoreDissolvedArrangementAction::apply( SProject *project )
                  name_.toUtf8().constData() );
         return { false, nullptr };
     }
-    for( const auto &a : h.assets ) {
+    for( const auto &a : assets_ ) {
         if( project->hasAsset( a.first ) ) {
             TW_LOGW( "cut", "restore-dissolved-arrangement: refused, asset name "
                             "'%s' is in use", a.first.toUtf8().constData() );
@@ -400,7 +411,8 @@ SApplyResult SRestoreDissolvedArrangementAction::apply( SProject *project )
         }
         found.append( qMakePair( tk, qMakePair( parent, ownLink ) ) );
     }
-    SObject *placementLane = h.laneRemoved ? h.lane : h.placementLane.data();
+    SObject *placementLane = lane_ ? static_cast<SObject *>( lane_ )
+                                   : h.placementLane.data();
     if( h.placed && !placementLane ) {
         TW_LOGW( "cut", "restore-dissolved-arrangement: refused, the lane that held "
                         "'%s''s placement is gone", name_.toUtf8().constData() );
@@ -409,7 +421,7 @@ SApplyResult SRestoreDissolvedArrangementAction::apply( SProject *project )
 
     // --- the root and its assets, the ORIGINAL objects ----------------------
     project->registerArrangement( name_, arrRoot );
-    for( const auto &a : h.assets ) project->registerAsset( a.first, a.second );
+    for( const auto &a : assets_ ) project->registerAsset( a.first, a.second );
 
     // --- the tracks, out of the master and back into the root, in order -----
     for( const auto &f : found ) {
@@ -431,11 +443,11 @@ SApplyResult SRestoreDissolvedArrangementAction::apply( SProject *project )
     // --- the asset lane, at its index, and the placement on it -------------
     // After the tracks left, the master is the pre-dissolve master less this
     // lane, so its recorded index means what it meant then.
-    if( h.laneRemoved ) {
-        masterMixer->insertTrack( *h.lane );
+    if( lane_ ) {
+        masterMixer->insertTrack( *lane_ );
         const int landing = masterMixer->getNTracks() - 1;
-        if( h.laneIndex >= 0 && h.laneIndex < landing )
-            masterMixer->reorderTrack( landing, h.laneIndex );
+        if( laneIndex_ >= 0 && laneIndex_ < landing )
+            masterMixer->reorderTrack( landing, laneIndex_ );
     }
     if( h.placed ) {
         SLink *nl = new SLink( *h.placedBody, nullptr );
@@ -454,8 +466,8 @@ SApplyResult SRestoreDissolvedArrangementAction::apply( SProject *project )
 
     // The registries and the master hold their own references now, so ours
     // go: holding both would make the arrangement undestroyable for the rest
-    // of the session. A redo re-pins through the dissolve's apply().
-    owner_->releaseHeld();
+    // of the session. A redo pins afresh into the inverse it returns.
+    releaseHeld();
 
     masterMixer->pruneSelectionToTree();
     arrRoot->applyAudibility();

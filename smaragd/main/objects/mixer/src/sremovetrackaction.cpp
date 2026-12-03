@@ -15,28 +15,6 @@ SRemoveTrackAction::SRemoveTrackAction(const QList<int> &trackPath)
 {
 }
 
-SRemoveTrackAction::~SRemoveTrackAction()
-{
-    // If this command is discarded while still holding the removed track (i.e.
-    // we are in the "removed" state), let it go — its refcount hits zero and it
-    // (with its subtree) is finally torn down.
-    dropStalePin();
-}
-
-void SRemoveTrackAction::dropStalePin()
-{
-    if (holdsRef_ && heldTrack_) {
-        heldTrack_->removeRef();
-    }
-    heldTrack_ = nullptr;
-    holdsRef_ = false;
-}
-
-void SRemoveTrackAction::releaseHeld()
-{
-    dropStalePin();
-}
-
 SApplyResult SRemoveTrackAction::apply(SProject *project)
 {
     if (!project || trackPath_.isEmpty()) {
@@ -85,15 +63,12 @@ SApplyResult SRemoveTrackAction::apply(SProject *project)
         return {false, nullptr};          // that child is a clip, not a lane
     }
 
-    // Release any pin left from a previous apply whose track is now orphaned
-    // (e.g. a redo that re-created the track elsewhere).
-    dropStalePin();
-
-    // Pin the track on THIS action so it (and its subtree) survives the removal;
-    // the undo command reuses this object, so the pin persists across redo.
-    track->addRef();
-    heldTrack_ = track;
-    holdsRef_ = true;
+    // PIN BEFORE DETACHING, so the refcount never reaches zero. THE INVERSE
+    // TAKES THE PIN (QBX-345): constructing it is what addRef()s the track,
+    // and it releases that reference itself, so nothing here outlives this
+    // apply -- a redo pins afresh into the new inverse it returns.
+    SRestoreTrackAction *inverse =
+        new SRestoreTrackAction(track, parentPath, index);
 
     // Detach. The mixer owns its track list (removeTrack also rewires the
     // summing inputs and drops the mixer-side connections); a folder just holds
@@ -118,7 +93,7 @@ SApplyResult SRemoveTrackAction::apply(SProject *project)
     rootMixer->applyAudibility();
     rootMixer->notifyTreeChanged();
 
-    return {true, new SRestoreTrackAction(this, parentPath, index)};
+    return {true, inverse};
 }
 
 void SRemoveTrackAction::writeXml(QDomElement &elem) const

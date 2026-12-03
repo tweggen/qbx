@@ -34,9 +34,9 @@ class STrack;
 // explicit act.
 //
 // THE INVERSE RESTORES THE ORIGINALS (QBX-284, the author's decision of
-// 2026-11-05; mixer CONTRACT inv. 15). This action PINS the arrangement root,
-// every asset over it, and the master lane its placement sat on when the
-// dissolve removes that lane, and SRestoreDissolvedArrangementAction
+// 2026-11-05; mixer CONTRACT inv. 15). The arrangement root, every asset over
+// it, and the master lane its placement sat on when the dissolve removes that
+// lane are PINNED, and SRestoreDissolvedArrangementAction
 // re-registers THOSE objects and moves the tracks back into THAT root. It used
 // to rebuild through extract-arrangement, which made a fresh root (its master
 // lane's inserts, fader and automation lost), re-made only the asset named
@@ -44,21 +44,24 @@ class STrack;
 // asset came back placed), refused an arrangement with no tracks, and left a
 // restore-plan property a created arrangement never had.
 //
-// THE PINS ARE HELD ONLY WHILE THEY ARE IN USE: taken by apply(), dropped by
-// the inverse once the registries and the master hold their own references
-// again (a redo re-pins), and dropped by the destructor when the command is
-// discarded in the dissolved state. Held on THIS action rather than on the
-// inverse because the undo command reuses this object for redo
-// (SRemoveArrangementAction's shape). Nothing in the model can reach an
-// action, so a pin here cannot close a refcount cycle. The moved TRACKS are
-// held weakly (QPointer): the master owns them while the arrangement is
-// dissolved, and the inverse refuses if one has gone.
+// THE PINS ARE HELD ONLY WHILE THEY ARE IN USE, AND BY THE INVERSE (QBX-345).
+// apply() constructs the restore-dissolved-arrangement BEFORE it tears
+// anything down; its constructor pins the root and every asset, and the lane
+// is pinned through it at the moment the dissolve removes it. The inverse
+// drops the pins once the registries and the master hold their own references
+// again, or in its destructor when the command is discarded in the dissolved
+// state. This action keeps nothing from an apply, so it may die the moment
+// apply() returns; a redo pins afresh into the new inverse it returns. Until
+// QBX-345 the pins lived HERE and the inverse borrowed them through a
+// back-pointer, which was safe only while the undo command owned both halves.
+// Nothing in the model can reach an action, so a pin cannot close a refcount
+// cycle. The moved TRACKS are held weakly (QPointer): the master owns them
+// while the arrangement is dissolved, and the inverse refuses if one has gone.
 class SDissolveArrangementAction : public SAction {
 public:
     SDissolveArrangementAction() = default;
     explicit SDissolveArrangementAction( const QString &name,
                                          const QString &restorePlan = QString() );
-    ~SDissolveArrangementAction() override;
 
     QString name() const override { return QStringLiteral("dissolve-arrangement"); }
     SApplyResult apply( SProject *project ) override;
@@ -67,17 +70,48 @@ public:
     QStringList knownAttributes() const override
     { return { QStringLiteral("name"), QStringLiteral("restorePlan") }; }
 
-    // What the dissolve took apart, for the inverse. Valid while holdsPins().
-    struct Held {
-        SObject *root = nullptr;                    // pinned
-        QList<QPair<QString, SObject *> > assets;   // pinned, registry order
+    /** extract-arrangement builds its inverse with this false: that command's
+     *  redo re-extracts, so nothing the dissolve takes apart is ever restored
+     *  and a pin would only keep a dead root alive (pin only while in use).
+     *  With it false apply() builds no inverse at all, so nothing is pinned
+     *  (QBX-284). */
+    void setPinsForUndo( bool on ) { pinsForUndo_ = on; }
+
+private:
+    QString arrName_;
+    QString restorePlan_;
+    bool    pinsForUndo_ = true;
+};
+
+// The inverse half. Not a scriptable verb: it exists only on the undo stack and
+// addresses what it restores by POINTER, which is the whole point -- a name
+// would rebuild, and rebuilding is what lost the master lane's state and every
+// asset not named after the arrangement.
+//
+// IT OWNS THE PINS (QBX-345): see SDissolveArrangementAction's header. The
+// constructor addRef()s the root and every asset (assets released first, since
+// each windows the root), pinRemovedLane() the master lane the dissolve
+// removes; all are released after a successful restore or in the destructor.
+class SRestoreDissolvedArrangementAction : public SAction {
+public:
+    /** addRef()s `root` and every asset body; none may be null. */
+    SRestoreDissolvedArrangementAction(
+            SObject *root, const QList<QPair<QString, SObject *> > &assets,
+            const QString &name, const QString &restorePlan );
+    ~SRestoreDissolvedArrangementAction() override;
+
+    // Holding refcount pins makes this action non-copyable: a copy would
+    // release the same references twice.
+    SRestoreDissolvedArrangementAction( const SRestoreDissolvedArrangementAction & ) = delete;
+    SRestoreDissolvedArrangementAction &operator=( const SRestoreDissolvedArrangementAction & ) = delete;
+
+    // What the dissolve took apart BESIDE the pins, recorded by its apply()
+    // for this restore. Nothing in here holds a reference.
+    struct Recorded {
         QList<QPointer<STrack> > tracks;            // weak, in the root's order
         bool     placed = false;                    // was there a placement?
-        SObject *placedBody = nullptr;              // one of `assets`
-        QPointer<SObject> placementLane;            // weak unless laneRemoved
-        bool     laneRemoved = false;               // lane pinned in `lane`
-        STrack  *lane = nullptr;                    // pinned when laneRemoved
-        int      laneIndex = -1;                    // its master index
+        SObject *placedBody = nullptr;              // one of the pinned assets
+        QPointer<SObject> placementLane;            // weak unless the lane is pinned
         int      placementIndex = -1;               // the link's index in the lane
         offset_t startTime = 0;                     // the link's own fields
         Fraction startTicks;
@@ -85,36 +119,12 @@ public:
         int      eventChannelOverride = -1;
         QVariant plan;                              // restorePlan property before
     };
-    bool holdsPins() const { return holds_; }
-    const Held &held() const { return held_; }
-    /** Called by the inverse once the registries and the master hold their
-     *  own references again. */
-    void releaseHeld();
-    /** extract-arrangement builds its inverse with this false: that command's
-     *  redo re-extracts, so nothing the dissolve takes apart is ever restored
-     *  and a pin would only keep a dead root alive (pin only while in use). */
-    void setPinsForUndo( bool on ) { pinsForUndo_ = on; }
+    Recorded &recorded() { return rec_; }
 
-private:
-    void dropPins();
-
-    QString arrName_;
-    QString restorePlan_;
-    Held    held_;
-    bool    holds_ = false;
-    bool    pinsForUndo_ = true;
-};
-
-// The inverse half. Not a scriptable verb: it exists only on the undo stack and
-// addresses what it restores by POINTER, through the dissolve that pinned it,
-// which is the whole point -- a name would rebuild, and rebuilding is what
-// lost the master lane's state and every asset not named after the
-// arrangement.
-class SRestoreDissolvedArrangementAction : public SAction {
-public:
-    SRestoreDissolvedArrangementAction( SDissolveArrangementAction *owner,
-                                        const QString &name,
-                                        const QString &restorePlan );
+    /** The dissolve removed the placement's master lane (it had emptied):
+     *  addRef() it, so the undo puts back THIS lane, at master index `index`.
+     *  Called before the removal that drops the master's reference. */
+    void pinRemovedLane( STrack *lane, int index );
 
     QString name() const override { return QStringLiteral("restore-dissolved-arrangement"); }
     SApplyResult apply( SProject *project ) override;
@@ -122,9 +132,18 @@ public:
     bool readXml( const QDomElement &elem, int version ) override;
 
 private:
-    SDissolveArrangementAction *owner_;   // holds the pins (not owned)
-    QString name_;
-    QString restorePlan_;
+    void releaseHeld();
+
+    // THE PINS, each one this action's own reference.
+    SObject *root_ = nullptr;
+    QList<QPair<QString, SObject *> > assets_;   // registry order
+    STrack  *lane_ = nullptr;                    // set by pinRemovedLane()
+    int      laneIndex_ = -1;                    // its master index
+    bool     holds_ = false;
+
+    Recorded rec_;
+    QString  name_;
+    QString  restorePlan_;
 };
 
 #endif // SDISSOLVEARRANGEMENTACTION_H
