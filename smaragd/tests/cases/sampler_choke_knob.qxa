@@ -1,0 +1,118 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-352: THE ZONE VIEW'S CHOKE KNOB. The core has choke GROUPS (the zone
+  attribute `choke`, 0..127, 0 = none; nassau-digital DESIGN 2, 4.5, core gate
+  C3.5); the editor shows and edits it as one more zone knob, "Choke", with 0
+  shown as "Off". It is an Int of the core's table, so the dial has one step
+  per group (127 steps) and a value lands exactly.
+
+  Gated here, through the editor's own seam (sampler-editor action="knob",
+  the dial's press, setValue and release), not through set-zone:
+    - the knob reads "Off" for 0 and the group number otherwise; it is the
+      LAST field of knobs= (appended, so no older assertion spanning the
+      field's seams moves);
+    - one drag sets EVERY selected zone (DESIGN 2.1's "the selected zones")
+      in ONE undo step; undo gives both back their 0, redo their group;
+    - with no zone selected the knob takes no hand;
+    - on a LIBRARY instance (QBX-282 inv. 35) the knob's set-zone is an
+      overlay edit: one set-zone per zone with choke.was, the base untouched,
+      one undo step.
+
+  The render half (the closed hat cutting the open one) is
+  sampler_choke_render.
+
+  Zones (track 0, ids from nextId): zone 1 = keys 36..47 with layer 2, zone 3
+  = keys 48..59 with layer 4. Track 1 is a library instance of
+  ../sampler_library_keys_v1.xml: zones 1, 3, 6.
+-->
+<SActionScript version="1" name="sampler_choke_knob">
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+    <insert-plugin trackPath="0" slotIndex="0"
+                   format="tw" uid="tw.native.nassaudigital"
+                   name="NassauDigital" vendor="Nassau"
+                   path="" nIn="0" nOut="2"/>
+    <add-zone trackPath="0" slotIndex="0" keyLo="36" keyHi="47"><layer src="test:a"/></add-zone>
+    <add-zone trackPath="0" slotIndex="0" keyLo="48" keyHi="59"><layer src="test:b"/></add-zone>
+    <assert-sampler-program trackPath="0" slotIndex="0" zoneIds="1;3"/>
+    <plugin-row-command trackPath="0" slotIndex="0" command="edit" gesture="menu" compact="0"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="view" view="zone"/>
+
+    <!-- No zone selected: the knob is disabled and takes no hand. -->
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains=",zone.choke=-|completions="/>
+    <sampler-editor trackPath="0" slotIndex="0" action="knob" knob="zone.choke" values="1" expect="0"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="1" attr="choke" value="0"/>
+
+    <!-- A zone shown: 0 reads "Off". -->
+    <select-zones trackPath="0" slotIndex="0" zones="1;3"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|zoneShown=1|"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains=",zone.choke=Off|completions="/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|undoIndex=6|"/>
+
+    <!-- ONE DRAG over 1, 7, 2 sets BOTH selected zones to group 2, ONE step. -->
+    <sampler-editor trackPath="0" slotIndex="0" action="knob" knob="zone.choke" values="1;7;2"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="1" attr="choke" value="2"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="3" attr="choke" value="2"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains=",zone.choke=2|completions="/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|undoIndex=7|"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" capture="grouped"/>
+    <undo/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="1" attr="choke" value="0"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="3" attr="choke" value="0"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains=",zone.choke=Off|completions="/>
+    <redo/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="grouped"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains=",zone.choke=2|completions="/>
+
+    <!-- The top of the range is the core's 127, exactly. -->
+    <sampler-editor trackPath="0" slotIndex="0" action="knob" knob="zone.choke" values="127"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="3" attr="choke" value="127"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains=",zone.choke=127|completions="/>
+    <!-- Back to Off by the knob. -->
+    <sampler-editor trackPath="0" slotIndex="0" action="knob" knob="zone.choke" values="0"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="1" attr="choke" value="0"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains=",zone.choke=Off|completions="/>
+    <undo/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="1" attr="choke" value="127"/>
+    <undo/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="grouped"/>
+
+    <!-- ...................................... A LIBRARY INSTANCE: an overlay edit -->
+    <add-track index="-1"/>
+    <insert-plugin trackPath="1" slotIndex="0"
+                   format="tw" uid="tw.native.nassaudigital"
+                   name="NassauDigital" vendor="Nassau"
+                   path="" nIn="0" nOut="2"/>
+    <set-sampler-library trackPath="1" slotIndex="0" path="../sampler_library_keys_v1.xml"/>
+    <assert-sampler-program trackPath="1" slotIndex="0" library="1" zoneIds="1;3;6" overlayEdits="0"
+                            capture="lib" captureLibrary="lib"/>
+    <plugin-row-command trackPath="1" slotIndex="0" command="edit" gesture="menu" compact="0"/>
+    <sampler-editor trackPath="1" slotIndex="0" action="view" view="zone"/>
+    <select-zones trackPath="1" slotIndex="0" zones="1;6"/>
+    <assert-sampler-editor trackPath="1" slotIndex="0" contains=",zone.choke=Off|completions="/>
+    <sampler-editor trackPath="1" slotIndex="0" action="knob" knob="zone.choke" values="3;1"/>
+    <assert-sampler-program trackPath="1" slotIndex="0" overlayEdits="2"
+                            overlayContains="&lt;set-zone zone=&quot;1&quot; choke=&quot;1&quot; choke.was=&quot;0&quot;/&gt;"
+                            overlayAbsent="choke=&quot;3&quot;"
+                            scope="zone" id="1" attr="choke" value="1"/>
+    <assert-sampler-program trackPath="1" slotIndex="0"
+                            overlayContains="&lt;set-zone zone=&quot;6&quot; choke=&quot;1&quot; choke.was=&quot;0&quot;/&gt;"
+                            scope="zone" id="6" attr="choke" value="1"/>
+    <assert-sampler-program trackPath="1" slotIndex="0" scope="zone" id="3" attr="choke" value="0"
+                            libraryBaseContains="&lt;zone id=&quot;1&quot; keyLo=&quot;36&quot;"/>
+    <assert-sampler-program trackPath="1" slotIndex="0" libraryBaseAbsent="choke=&quot;1&quot;"/>
+    <assert-sampler-editor trackPath="1" slotIndex="0" contains=",zone.choke=1|completions="/>
+    <undo/>
+    <assert-sampler-program trackPath="1" slotIndex="0" equalsCaptured="lib" libraryEqualsCaptured="lib"
+                            overlayEdits="0"/>
+    <assert-sampler-editor trackPath="1" slotIndex="0" contains=",zone.choke=Off|completions="/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="2"/>
+  </assertions>
+
+</SActionScript>

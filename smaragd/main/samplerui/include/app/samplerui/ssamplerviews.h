@@ -136,7 +136,9 @@ protected:
 };
 
 // ZONE: the knob rows of the zone the selection names first — Amp, Drive,
-// Filter, Envelope, and Layers (level, tune, pan of layers 1..4). A knob spans
+// Filter, Envelope, and Layers (level, tune, pan of layers 1..4), plus the
+// zone's Choke group beside Amp (QBX-352: 0..127, 0 shown as "Off"; a note in
+// group g fades the voices sounding in group g, DESIGN §2/§4.5). A knob spans
 // the parameter's range in the core's table; turning it submits set-zone for
 // EVERY selected zone (DESIGN §2.1's "the selected zones" scope) or set-layer
 // for that layer, absolute. One drag is one undo step: the knob mints a
@@ -156,6 +158,7 @@ public:
         double        lo = 0.0, hi = 1.0;
         bool          integer = false;
         bool          logScale = false;
+        QString       zeroText;  // shown for 0 when set ("Off" for zone.choke)
         QDial        *dial  = nullptr;
         QLabel       *value = nullptr;
         quint64       gesture = 0;

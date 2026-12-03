@@ -129,7 +129,10 @@ Files: `ssamplereditor.h` (the window, its registry, the tap, the seams),
 9. **THE ZONE VIEW'S KNOBS ARE THE EDITING SURFACE.** Rows Amp (level, pan,
    tune), Drive (drive, driveMix), Filter (cutoff, resonance,
    filterEnvAmount, filterKeyTrack), Envelope (attack, hold, decay, sustain,
-   release), Layers (level, tune, pan of layers 1..4). A knob is a `QDial` of
+   release), Layers (level, tune, pan of layers 1..4), and the zone's Choke
+   group in the Amp row's spare columns (QBX-352: `choke`, an Int 0..127, one
+   step per group, 0 shown as "Off"; appended LAST to the `knobs=` describe
+   field). A knob is a `QDial` of
    1000 steps (an Int with a smaller range: one step per value) over the
    parameter's range in the CORE'S table (`twSamplerProgramModel::paramRange`;
    cutoff on a log scale), so a value lands on the nearest step. The view shows
@@ -289,6 +292,8 @@ geometry or a grab (sizes are asserted as constraints, minimum == maximum).
 | `sampler_q7_hand_select` | Q7.2: one key selects its zone, two keys select both (each zone once, in key order), a chord grows while a key is held, the selection stays after release, another key replaces it, velocity 0 releases, a key with no zone empties it; no undo step (one undo takes back the view switch made before every key); the tap follows the input and its channel, exists only while the window is open, starts empty; a sequenced note selects nothing; not saved |
 | `sampler_q7_xml_pane` | Q7.3: one apply is one undo step (`undoIndex`), the address implied (on a second instance on track 1: the verbs' own `trackPath` default is "0", so track 0 cannot show it) or written; five refusals add no step and say why; verb and attribute completion, the address and written attributes left out, nothing inside a value or outside a tag, the cursor deciding |
 | `sampler_q7_knobs` | one drag one step, two drags two, no press one step per move; layer knobs; several selected zones in one step; the verbs' gesture merge without the widget, and what never merges (relative, other targets, other parameters) |
+| `sampler_choke_knob` | QBX-352: the Choke knob shows "Off" for 0 and the group otherwise; it sets every selected zone in one step, undo restores both; on a library instance it is an overlay `set-zone` with `choke.was`, the base untouched |
+| `sampler_choke_render` | QBX-352: the Choke knob, turned in the editor, puts an open and a closed hat in one group, and the closed hat cuts the open hat's tail within the core's 5 ms fade (rendered); with the groups different, and after the knob's undo, the tail rings on (two-sided bands) |
 | `sampler_q7_select_views` | what the views are handed (zones, gaps with clamping, a layerless zone, a closed gap, pad keys with a reassigned pad); Key and Map presses select (undoable, editing nothing); pad and bank presses; bank F's keyless pads |
 | `sampler_q9_zone_new` | proposal 57 Z1.1, Z1.2: each rule of `newZoneRange` in its own section with the later rules' inputs present and losing (held keys over a stale chord and a last key; the chord over a last key; the last key with no chord; refused, the button greyed with its reason and the reason absent when it is not); rootKey, `velLo=1 velHi=127`, one empty layer, the new zone selected, overlap allowed and named; one undo removes it and gives back the selection, the redo the same ids |
 | `sampler_q9_zone_delete` | proposal 57 Z1.3, Z1.4: greyed with nothing selected (reason both ways, key and button do nothing); three of five selected out of order go in one step, one undo restores them and the selection in its order; the Delete key with the focus on a view, Backspace on one clicked zone; in the XML pane both keys edit the text and delete no zone; `remove-zone` of an unknown id refused |

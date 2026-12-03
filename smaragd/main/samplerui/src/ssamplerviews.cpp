@@ -508,9 +508,13 @@ const KnobSpec kLayer[]    = { { "level", "Level" }, { "tune", "Tune" }, { "pan"
 
 constexpr int kTicks = 1000;
 
-QString formatValue( double v, bool integer )
+QString formatValue( double v, bool integer, const QString &zeroText = QString() )
 {
-    if( integer ) return QString::number( (long long) std::llround( v ) );
+    if( integer ) {
+        const long long n = std::llround( v );
+        if( n == 0 && !zeroText.isEmpty() ) return zeroText;
+        return QString::number( n );
+    }
     return QString::number( v, 'g', 4 );
 }
 
@@ -533,8 +537,10 @@ SSamplerZoneView::SSamplerZoneView( SSamplerEditor *editor, QWidget *parent )
     outer->addStretch( 1 );
 
     auto addKnob = [this, grid]( int row, int col, const QString &id, bool layer, int layerIndex,
-                                 const char *attr, const QString &label ) {
+                                 const char *attr, const QString &label,
+                                 const QString &zeroText = QString() ) {
         Knob k;
+        k.zeroText   = zeroText;
         k.id         = id;
         k.layer      = layer;
         k.layerIndex = layerIndex;
@@ -605,6 +611,12 @@ SSamplerZoneView::SSamplerZoneView( SSamplerEditor *editor, QWidget *parent )
             addKnob( row, 1 + l * 3 + i, QStringLiteral( "layer%1.%2" ).arg( l + 1 ).arg( kLayer[i].attr ),
                      true, l, kLayer[i].attr,
                      tr( "L%1 %2" ).arg( l + 1 ).arg( tr( kLayer[i].label ) ) );
+    // THE CHOKE GROUP (QBX-352), in the Amp row's spare columns: an integer
+    // knob over the core's 0..127, one step per group, 0 shown as "Off". It
+    // edits through set-zone like every zone knob (selected scope, one drag
+    // one undo step, an overlay edit on a library instance). Added LAST so it
+    // is appended to describeKnobs(), never inserted into it.
+    addKnob( 0, 5, QStringLiteral( "zone.choke" ), false, 0, "choke", tr( "Choke" ), tr( "Off" ) );
     refreshFromModel();
 }
 
@@ -670,7 +682,7 @@ void SSamplerZoneView::refreshFromModel()
         if( !ok ) continue;
         // A dial the hand holds shows the hand (its own echo would fight it).
         if( !k.dial->isSliderDown() ) k.dial->setValue( ticksFor_( k, v ) );
-        k.value->setText( formatValue( v, k.integer ) );
+        k.value->setText( formatValue( v, k.integer, k.zeroText ) );
     }
     applying_ = false;
     update();
@@ -700,7 +712,7 @@ void SSamplerZoneView::onDial_( int index )
                   .arg( layers[k.layerIndex] )
                   .arg( k.attr, value );
     }
-    k.value->setText( formatValue( v, k.integer ) );
+    k.value->setText( formatValue( v, k.integer, k.zeroText ) );
     QString why;
     if( !editor_->submitVerbXml( xml, k.gesture, &why ) ) editor_->setStatus( why );
 }
