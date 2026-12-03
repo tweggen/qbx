@@ -1615,7 +1615,7 @@ void SMainWindow::closeProject()
 
     // Drop the undo history BEFORE the project dies. Commands on the stack hold
     // raw pointers into the project's object graph and some hold a refcount pin
-    // (SRemoveTrackAction::heldTrack_); the history is owned by SApplication, so
+    // (an undo inverse such as SRestoreTrackAction::track_); the history is owned by SApplication, so
     // it outlives the project and its destructors would otherwise call
     // removeRef() on freed objects. Clearing here releases every pin while the
     // objects are still alive, which also lets the project's refcount cascade

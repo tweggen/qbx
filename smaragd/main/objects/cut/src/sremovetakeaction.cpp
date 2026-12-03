@@ -84,21 +84,26 @@ SApplyResult SRemoveTakeAction::apply( SProject *project )
     const QString takeNameBefore = take->asObject().getSName();
 
     // PIN A TAKE THAT NO FILE COULD REBUILD (plan 53 P6, QBX-184). `removeTake`
-    // does `delete lk`, whose refcount release would deleteLater the window; an
-    // extra reference held HERE -- on the persistent forward action, the way
-    // SRemoveTrackAction holds a track -- keeps it and its children alive and
-    // detached, so SRestoreTakeAction can put that very object back. An event
-    // take's notes are its own children and nothing could rebuild them from a
-    // path, which is why the file-less case needs identity rather than a recipe.
+    // does `delete lk`, whose refcount release would queue the window's
+    // deletion; a reference held by the INVERSE keeps it and its children alive
+    // and detached, so SRestoreTakeAction can put that very object back. An
+    // event take's notes are its own children and nothing could rebuild them
+    // from a path, which is why the file-less case needs identity rather than
+    // a recipe.
+    //
+    // THE INVERSE TAKES THE PIN (QBX-345): constructing it is what addRef()s
+    // the window, so it is built HERE, before the removal, and it releases that
+    // reference itself -- nothing on this action outlives the apply. Its path
+    // is set below, once the collapse has said where the column sits.
     //
     // Taken only when there is no file to rebuild from: where an `add-take`
     // inverse works it is the better one, because it SERIALIZES.
-    dropStalePin();
-    heldActive_ = stack->activeTakeIndex();
+    SRestoreTakeAction *pinned = nullptr;
     if( filePath.isEmpty() ) {
-        take->asObject().addRef();
-        heldTake_ = take;
-        holdsRef_ = true;
+        pinned = new SRestoreTakeAction( take, QList<int>(), takeIndex_,
+                                         wasActive, takeAt, takeLen,
+                                         stack->activeTakeIndex(),
+                                         !mapBefore.empty(), mapBefore );
     }
 
     stack->removeTake( takeIndex_ );
@@ -123,15 +128,14 @@ SApplyResult SRemoveTakeAction::apply( SProject *project )
 
     QList<int> invPath = lanePath;
     invPath.append( lane->indexOfChild( resultLink ) );
-    if( filePath.isEmpty() ) {
-        // THE REAL INVERSE for a take with no file behind it. It reads the
-        // pinned window off this action, so it carries no copy of anything and
-        // cannot go stale.
-        if( !mapBefore.empty() ) setRestoreCompMap( mapBefore );
-        return {true, heldTake_ ? new SRestoreTakeAction( this, invPath,
-                                                          takeIndex_, wasActive,
-                                                          takeAt, takeLen )
-                                : nullptr};
+    if( pinned ) {
+        // THE REAL INVERSE for a take with no file behind it. It owns the pin
+        // and copies of the active take and the comp map as they were before
+        // the removal, so it reads nothing off this action. (Until QBX-345 the
+        // map went onto THIS action through setRestoreCompMap(), which also
+        // made the next redo impose the pre-removal map after removing.)
+        pinned->setClipPath( invPath );
+        return {true, pinned};
     }
     SAddTakeAction *inverse =
         new SAddTakeAction( invPath, filePath, off, takeIndex_,
@@ -141,25 +145,6 @@ SApplyResult SRemoveTakeAction::apply( SProject *project )
         inverse->setRestoreCompMap( mapBefore );
     }
     return {true, inverse};
-}
-
-SRemoveTakeAction::~SRemoveTakeAction()
-{
-    dropStalePin();
-}
-
-void SRemoveTakeAction::releaseHeld()
-{
-    dropStalePin();
-}
-
-void SRemoveTakeAction::dropStalePin()
-{
-    if( holdsRef_ && heldTake_ ) {
-        heldTake_->asObject().removeRef();
-    }
-    heldTake_ = nullptr;
-    holdsRef_ = false;
 }
 
 void SRemoveTakeAction::writeXml( QDomElement &elem ) const

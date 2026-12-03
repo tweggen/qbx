@@ -96,26 +96,6 @@ SRemoveSendLaneAction::SRemoveSendLaneAction( const QString &name,
     setPathRoot( arrangement );   // the BASE's member (QBX-249)
 }
 
-SRemoveSendLaneAction::~SRemoveSendLaneAction()
-{
-    // Discarded while still holding the removed lane (i.e. in the "removed"
-    // state): let it go, its refcount reaches zero and it is torn down with
-    // its plugin chain.
-    dropStalePin();
-}
-
-void SRemoveSendLaneAction::dropStalePin()
-{
-    if( holdsRef_ && heldLane_ ) heldLane_->removeRef();
-    heldLane_ = nullptr;
-    holdsRef_ = false;
-}
-
-void SRemoveSendLaneAction::releaseHeld()
-{
-    dropStalePin();
-}
-
 SApplyResult SRemoveSendLaneAction::apply( SProject *project )
 {
     SStdMixer *mixer = mixerFor( project, pathRoot_ );
@@ -148,14 +128,11 @@ SApplyResult SRemoveSendLaneAction::apply( SProject *project )
     // PIN IT BEFORE DETACHING, and the ORDER is the whole mechanism.
     // detachSendLane() deletes the mixer's own SLink reference, which drops a
     // reference; taking ours first means the net count never touches zero, so
-    // the lane and its entire plugin chain survive the removal intact. Release
-    // any pin left from a previous apply first (a redo whose lane is now
-    // orphaned) -- the same dropStalePin() discipline SRemoveTrackAction uses,
-    // and for the same reason.
-    dropStalePin();
-    lane->addRef();
-    heldLane_ = lane;
-    holdsRef_ = true;
+    // the lane and its entire plugin chain survive the removal intact. THE
+    // INVERSE TAKES THE PIN (QBX-345): constructing it is what addRef()s the
+    // lane, and it releases that reference itself.
+    SRestoreSendLaneAction *inverse =
+        new SRestoreSendLaneAction( lane, sendName_, pathRoot_ );
 
     mixer->detachSendLane( lane );
     SAppContext::get().rewireSpeaker();
@@ -167,30 +144,48 @@ SApplyResult SRemoveSendLaneAction::apply( SProject *project )
     // and its fader are all gone. "Nothing can hear a send's chain yet" is an
     // argument about the AUDIO and not about the user's work, so it does not
     // excuse losing it.
-    return { true, new SRestoreSendLaneAction( this, sendName_,
-                                               pathRoot_ ) };
+    return { true, inverse };
 }
 
 // --- restore-send-lane ------------------------------------------------------
 
-SRestoreSendLaneAction::SRestoreSendLaneAction( SRemoveSendLaneAction *owner,
+SRestoreSendLaneAction::SRestoreSendLaneAction( STrack *lane,
                                                 const QString &name,
                                                 const QString &arrangement )
-    : owner_( owner ), sendName_( name )
+    : lane_( lane ), sendName_( name )
 {
     setPathRoot( arrangement );   // the BASE's member (QBX-249)
+    // THE PIN IS TAKEN HERE, by the action that needs it (QBX-345): the
+    // removal constructs this before it detaches the lane.
+    if( lane_ ) {
+        lane_->addRef();
+        holdsRef_ = true;
+    }
+}
+
+SRestoreSendLaneAction::~SRestoreSendLaneAction()
+{
+    // Released here whenever apply() did not re-adopt the lane (see the
+    // header): the lane is then torn down with its plugin chain.
+    releaseHeld();
+}
+
+void SRestoreSendLaneAction::releaseHeld()
+{
+    if( holdsRef_ && lane_ ) lane_->removeRef();
+    lane_     = nullptr;
+    holdsRef_ = false;
 }
 
 SApplyResult SRestoreSendLaneAction::apply( SProject *project )
 {
-    if( !owner_ ) return { false, nullptr };
     SStdMixer *mixer = mixerFor( project, pathRoot_ );
     if( !mixer ) {
         qWarning() << "restore-send-lane: no mixer root for arrangement"
                    << pathRoot_;
         return { false, nullptr };
     }
-    STrack *lane = owner_->heldLane();
+    STrack *lane = lane_;
     if( !lane ) {
         qWarning() << "restore-send-lane: nothing pinned to restore for"
                    << sendName_;
@@ -200,7 +195,7 @@ SApplyResult SRestoreSendLaneAction::apply( SProject *project )
     // Re-adopt, which mints a fresh SLink reference; only THEN release the
     // pin, so the count never touches zero between the two.
     mixer->adoptSendLane( lane );
-    owner_->releaseHeld();
+    releaseHeld();
 
     SAppContext::get().rewireSpeaker();
     mixer->notifyTreeChanged();
@@ -224,8 +219,8 @@ bool SRestoreSendLaneAction::readXml( const QDomElement &, int )
 }
 
 // DELIBERATELY NOT REGISTERED, exactly as SRestoreTrackAction is not. It is
-// created live as a removal's inverse and holds a POINTER to the action that
-// pins the lane; there is no pinned object in a file, so readXml() refuses and
+// created live as a removal's inverse and holds a pin on a live lane; there is
+// no pinned object in a file, so readXml() refuses and
 // a registry entry would only offer callers an action that can never be built.
 // action_roundtrip_test caught the first draft's registration immediately --
 // "Failed to deserialize action from XML" -- which is the audit working.

@@ -69,6 +69,13 @@
     <assert-audio-length filename="rmtrk_gone.wav"
                          minFrames="192000" maxFrames="192000"/>
 
+    <!-- The removed track is kept alive ONLY by the pin its `restore-track`
+         inverse holds (QBX-345). Drain pending deletes, so a track nobody
+         holds is really gone before the undo: with restore-track's own
+         addRef() removed this case SEGFAULTs (measured: also without this
+         line, the runner delivers the queued delete between actions; kept so
+         the gate does not rest on that). -->
+    <drain-pending-deletes/>
     <undo count="1"/>
 
     <!-- Restored under its ORIGINAL parent at its ORIGINAL index, with its whole

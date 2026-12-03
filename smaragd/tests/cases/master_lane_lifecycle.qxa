@@ -53,6 +53,14 @@
     <remove-arrangement name="Drums"/>
     <assert-arrangements names=""/>
 
+    <!-- The unregistered root is kept alive ONLY by the pin its
+         `restore-arrangement` inverse holds (QBX-345). Drain pending deletes,
+         so a root nobody holds is really gone before the undo: with that
+         addRef() removed this case SEGFAULTs (measured: also without this
+         line, the runner delivers the queued delete between actions; kept so
+         the gate does not rest on that). -->
+    <drain-pending-deletes/>
+
     <!-- AC1.6, THE CLAUSE THAT BIT: undo restores the lane WITH its state.
          On the pre-fix binary this reads plugins=0 volume=0 - a fresh lane. -->
     <undo count="1"/>
@@ -63,11 +71,10 @@
     <assert-automation-value owner="Drums:$master" target="self:Volume"
                              time="96000" value="-3.0" tolerance="1e-9"/>
 
-    <!-- ...and REDO removes it again. A pin that were released on undo would
-         pass everything above and then crash or resurrect nothing here; the
-         pin has to persist across the undo/redo cycle, which is the reason
-         SRemoveTrackAction's own comment gives for holding it on the action
-         rather than on the inverse. -->
+    <!-- ...and REDO removes it again, and a second undo still restores it:
+         the redo pins afresh into the NEW inverse it returns (QBX-345), which
+         the undo command adopts, so a pin consumed by the first undo is never
+         asked for again. -->
     <redo count="1"/>
     <assert-arrangements names=""/>
     <undo count="1"/>

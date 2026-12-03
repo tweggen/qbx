@@ -1580,10 +1580,24 @@ apply returned, and whoever applied the forward owns that inverse (actions
 CONTRACT inv. 9) — an undo deletes it, releasing the pin, and a redo adopts
 the fresh one (inv. 7).
 
-`remove-take` (and `cleanup-takes`, which holds its macro for it) still has the
-borrowed shape, as do the mixer's `remove-track`, `remove-send-lane`,
-`remove-arrangement` and `dissolve-arrangement`; none of those is put in a
-stack composite today, and QBX-345 gives each its own pin.
+`remove-take` had the same borrowed shape, and so did the mixer's
+`remove-track`, `remove-send-lane`, `remove-arrangement` and
+`dissolve-arrangement` (mixer CONTRACT, "Who holds an undo pin"). QBX-345 gave
+each inverse its own pin; since then no inverse in `objects/cut` or
+`objects/mixer` holds a pointer to its forward action, and `cleanup-takes`
+builds its macro on the stack.
+
+**WHO HOLDS EACH PIN IN THIS SLICE** (QBX-173, QBX-345). Always the inverse,
+taken in its constructor, which the forward calls BEFORE the detach that drops
+the model's reference; released after a successful re-attach or in the
+inverse's destructor. Each pin-holding inverse deletes its copy constructor and
+assignment.
+
+| forward | inverse that holds the pin | what it pins |
+|---|---|---|
+| `remove-sample` | `restore-pinned-clip` | the deleted clip's object, plus the link's own fields by value |
+| `merge-columns` | `unmerge-columns` | each operand column, plus the recipe by value |
+| `remove-take` (a take with no file) | `restore-take` | the removed window, plus the active take and the comp map by value |
 
 **Overlapping children go LEFT TO RIGHT under `takes-split`, which deviates
 from plan 53 §3.4 and is recorded there.** §3.4's mode-B bullet says the
@@ -1751,12 +1765,29 @@ change. The macro's children are `remove-take`s, and ONE non-undoable child
 makes the whole composite non-undoable (`SCompositeAction`'s own contract), so
 a single MIDI take in scope would have cost the entire sweep its undo.
 
-**THE MACRO LIVES ON THE FORWARD ACTION.** `SActionUndoCommand` keeps the
-forward action for redo, and each `SRemoveTakeAction` child holds the pin its
-inverse reads back through a raw pointer. Deleting the macro after applying it
-would drop every pin and leave each `restore-take` with a dangling owner: the
-undo would refuse, and the sweep would silently stop being undoable for exactly
-the takes the pin was added for.
+**THE MACRO IS A STACK LOCAL** (QBX-345). Each `remove-take` child's inverse,
+`restore-take`, owns the pin on the window it puts back, so nothing the undo
+needs lives on the children: the macro and its children die when `apply()`
+returns, and the composite inverse lives on in the undo command on its own.
+
+It used to LIVE ON THE FORWARD ACTION (`macro_`), because each child held the
+pin and its `restore-take` read it back through a raw pointer to that child:
+deleting the macro would have left every inverse with a dangling owner. Gate:
+with `restore-take`'s own `addRef()` removed, `cleanup_takes`,
+`cleanup_takes_gesture`, `remove_take_real_inverse` and
+`remove_take_redo_comp_map` SEGFAULT. With the pin taken out entirely (no
+`addRef()`, no release) the first three SEGFAULT too, with or without a
+`drain-pending-deletes` before the undo: the runner already delivers the
+queued delete between actions (mixer CONTRACT, "Who holds an undo pin").
+
+**A REDO OF A FILE-LESS `remove-take` RENUMBERS THE MAP AGAIN** (QBX-345). The
+pre-removal comp map used to reach `restore-take` through the forward:
+`apply()` stored it with `setRestoreCompMap()`, which is also the forward's own
+"impose this map after the removal" payload (plan 53 B4), so every redo
+re-imposed the PRE-removal map on a column one take shorter. The inverse now
+copies the map; the forward is not written to. Gate:
+`remove_take_redo_comp_map` (fails on its redo assertion with the old
+`setRestoreCompMap( mapBefore )` put back).
 
 **A TAKE'S NAME IS DATA, NOT DECORATION.** It is the origin marker, so
 `add-take` had to start carrying one: without it the `remove-take` inverse gave

@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  A REDO OF A FILE-LESS `remove-take` RENUMBERS THE COMP MAP AS THE FIRST
+  APPLY DID (QBX-345).
+
+  Removing a take with no file behind it (an EVENT take) returns the live-only
+  `restore-take` inverse, which must hand back the comp map as it was before
+  the removal: `removeTake` renumbers the map and drops the removed take's
+  segments, and neither step is reversible from the result.
+
+  Until QBX-345 that map reached the inverse THROUGH THE FORWARD ACTION: apply()
+  stored it on itself with setRestoreCompMap(), and `restore-take` read it back
+  through a pointer to the forward. But setRestoreCompMap() is ALSO the
+  forward's own "impose this map after the removal" payload (plan 53 B4, set by
+  `add-take`'s inverse), so every REDO of such a removal re-imposed the
+  PRE-removal map after removing: segments naming take indices that had just
+  been renumbered, on a column one take shorter. Since QBX-345 the inverse owns
+  its pin and a copy of the map, the forward keeps nothing from an apply, and a
+  redo renumbers exactly as the first apply did.
+
+  The column keeps THREE takes so that it does not collapse under the removal
+  (a collapse to a plain clip throws the map away and would hide the
+  difference), and the removed take is the MIDDLE one, so the renumbering is
+  visible: the take at index 2 becomes index 1.
+-->
+<SActionScript version="1" name="remove_take_redo_comp_map">
+
+  <setup project="new"/>
+
+  <actions>
+    <snap-to-grid-disable/>
+    <add-track index="-1"/>
+
+    <!-- Two bars of events. 7680 ticks at ppq 960 / 120 BPM is 192000
+         frames. Take 0 is this clip, wrapped into a column by the first
+         add-midi-take. -->
+    <insert-midi-clip trackPath="0" timePos="0" duration="7680" name="Part"/>
+    <add-note clip="0,0" tick="0" dur="480" key="60" velocity="100" channel="0"/>
+    <add-midi-take clip="0,0" atTicks="0" extentTicks="7680" name="Second">
+      <n tick="0" dur="480" key="64" velocity="100" channel="0"/>
+    </add-midi-take>
+    <add-midi-take clip="0,0" atTicks="0" extentTicks="7680" name="Third">
+      <n tick="0" dur="480" key="72" velocity="100" channel="0"/>
+    </add-midi-take>
+    <assert-take-column clip="0,0" shape="direct" takes="3"/>
+
+    <!-- A comp over takes 0 and 2; take 1 is unused. -->
+    <set-comp-segment clip="0,0" at="0" take="0"/>
+    <set-comp-segment clip="0,0" at="96000" take="2"/>
+    <assert-take-column clip="0,0" comp="0:0;96000:2"/>
+
+    <!-- ============ REMOVE THE MIDDLE (EVENT) TAKE ==================== -->
+    <remove-take clip="0,0" take="1"/>
+    <!-- Take 2 is now take 1, and the map follows it. -->
+    <assert-take-column clip="0,0" shape="direct" takes="2" comp="0:0;96000:1"/>
+    <assert-midi-events scope="clip" clip="0,0" take="1" contains="key=72"/>
+
+    <!-- ============ UNDO: the take and the map as they were =========== -->
+    <drain-pending-deletes/>
+    <undo count="1"/>
+    <assert-take-column clip="0,0" shape="direct" takes="3" comp="0:0;96000:2"/>
+    <assert-midi-events scope="clip" clip="0,0" take="1" contains="key=64"/>
+
+    <!-- ============ REDO: renumbered AGAIN, not the old map ============ -->
+    <!-- THE ASSERTION THIS CASE EXISTS FOR. Before QBX-345 the redo set the
+         pre-removal map ("0:0;96000:2") back over a two-take column. -->
+    <redo count="1"/>
+    <assert-take-column clip="0,0" shape="direct" takes="2" comp="0:0;96000:1"/>
+    <assert-midi-events scope="clip" clip="0,0" take="1" contains="key=72"/>
+
+    <!-- ...and a second undo still restores both, from the NEW inverse the
+         redo returned. -->
+    <drain-pending-deletes/>
+    <undo count="1"/>
+    <assert-take-column clip="0,0" shape="direct" takes="3" comp="0:0;96000:2"/>
+    <assert-midi-events scope="clip" clip="0,0" take="1" contains="key=64"/>
+    <redo count="1"/>
+  </actions>
+
+  <verify-undo/>
+
+  <assertions>
+    <assert-track-count equals="1"/>
+  </assertions>
+
+</SActionScript>

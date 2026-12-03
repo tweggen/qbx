@@ -63,17 +63,17 @@ class STrack;
  * plain Ctrl-Z, and "nothing can hear a send's chain yet" (M7/D10) is an
  * argument about the AUDIO, not about the user's work.
  *
- * So apply() pins the lane with an extra reference held ON THIS ACTION OBJECT,
- * which keeps it and its whole plugin chain alive and intact, and the inverse
- * (SRestoreSendLaneAction) re-adopts THAT object. The pin lives on the
- * persistent forward action -- the undo command reuses it -- and never on the
- * transient inverse the harness deletes after each undo/redo.
+ * So the lane is pinned with an extra reference, which keeps it and its whole
+ * plugin chain alive and intact, and the inverse (SRestoreSendLaneAction)
+ * re-adopts THAT object. THE INVERSE HOLDS THE PIN (QBX-345): apply()
+ * constructs it before the detach and it releases the reference itself, so
+ * this action keeps nothing from an apply. Until QBX-345 the pin lived here
+ * and the inverse borrowed it through a back-pointer.
  */
 class SRemoveSendLaneAction : public SAction {
 public:
     explicit SRemoveSendLaneAction( const QString &name = QString(),
                                     const QString &arrangement = QString() );
-    ~SRemoveSendLaneAction() override;
 
     QString name() const override
     { return QStringLiteral( "remove-send-lane" ); }
@@ -83,16 +83,8 @@ public:
     QStringList knownAttributes() const override
     { return { QStringLiteral( "sendName" ), QStringLiteral( "arrangement" ) }; }
 
-    /// Used by SRestoreSendLaneAction to read back and release the pinned lane.
-    STrack *heldLane() const { return heldLane_; }
-    void releaseHeld();
-
 private:
-    void dropStalePin();
-
     QString sendName_;          // the root is SAction::pathRoot_ (QBX-249)
-    STrack *heldLane_ = nullptr;   // the removed lane, kept alive by holdsRef_
-    bool    holdsRef_ = false;
 };
 
 /**
@@ -103,12 +95,26 @@ private:
  * mirrors. It re-adopts at the END of the send list, which IS the original
  * index because the removal only ever accepts the last lane; if that
  * restriction is ever lifted, this has to learn the index too.
+ *
+ * IT OWNS THE PIN (QBX-345): the constructor addRef()s the lane -- the removal
+ * builds it before `detachSendLane()` -- and the reference is released after
+ * a successful re-adopt or in the destructor (an undo command discarded with
+ * its undo pending, a mixer root that is gone, or the restore-send-lane a
+ * remove-send-lane returns as add-send-lane's inverse, which
+ * SActionHistory::submit(…, true) deletes at once).
  */
 class SRestoreSendLaneAction : public SAction {
 public:
-    SRestoreSendLaneAction( SRemoveSendLaneAction *owner,
+    /** addRef()s `lane`; `lane` must not be null. */
+    SRestoreSendLaneAction( STrack *lane,
                             const QString &name = QString(),
                             const QString &arrangement = QString() );
+    ~SRestoreSendLaneAction() override;
+
+    // Holding a refcount pin makes this action non-copyable: a copy would
+    // release the same reference twice.
+    SRestoreSendLaneAction( const SRestoreSendLaneAction & ) = delete;
+    SRestoreSendLaneAction &operator=( const SRestoreSendLaneAction & ) = delete;
 
     QString name() const override
     { return QStringLiteral( "restore-send-lane" ); }
@@ -119,7 +125,10 @@ public:
     { return { QStringLiteral( "sendName" ), QStringLiteral( "arrangement" ) }; }
 
 private:
-    SRemoveSendLaneAction *owner_ = nullptr;   // holds the pin (not owned)
+    void releaseHeld();
+
+    STrack *lane_ = nullptr;    // the removed lane, kept alive...
+    bool    holdsRef_ = false;  // ...by this action's own reference
     QString sendName_;          // the root is SAction::pathRoot_ (QBX-249)
 };
 

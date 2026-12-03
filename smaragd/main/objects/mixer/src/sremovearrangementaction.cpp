@@ -10,23 +10,6 @@ SRemoveArrangementAction::SRemoveArrangementAction( const QString &name )
 {
 }
 
-SRemoveArrangementAction::~SRemoveArrangementAction()
-{
-    dropStalePin();
-}
-
-void SRemoveArrangementAction::dropStalePin()
-{
-    if( holdsRef_ && heldRoot_ ) heldRoot_->removeRef();
-    heldRoot_ = nullptr;
-    holdsRef_ = false;
-}
-
-void SRemoveArrangementAction::releaseHeld()
-{
-    dropStalePin();
-}
-
 SApplyResult SRemoveArrangementAction::apply( SProject *project )
 {
     if( !project || name_.isEmpty() ) {
@@ -56,19 +39,17 @@ SApplyResult SRemoveArrangementAction::apply( SProject *project )
     }
 
     // PIN THE ROOT BEFORE UNREGISTERING. unregisterArrangement() drops the
-    // registry's reference, which "may reach 0 -> deleteLater"; without a
-    // reference of our own the object is gone and the inverse could only build
-    // a new one. Held on THIS action rather than on the inverse, because the
-    // undo command reuses this object and the pin has to survive a redo --
-    // SRemoveTrackAction's own reason, and the same shape.
-    dropStalePin();
-    root->addRef();
-    heldRoot_ = root;
-    holdsRef_ = true;
+    // registry's reference, which may reach zero and queue the root's
+    // deletion; without a reference of its own the inverse could only build a
+    // new one. THE INVERSE TAKES THE PIN (QBX-345): constructing it is what
+    // addRef()s the root, so it is built first, and a redo pins afresh into
+    // the new inverse it returns.
+    SRestoreArrangementAction *inverse =
+        new SRestoreArrangementAction( root, name_ );
 
     project->unregisterArrangement( name_ );
 
-    return { true, new SRestoreArrangementAction( this, name_ ) };
+    return { true, inverse };
 }
 
 void SRemoveArrangementAction::writeXml( QDomElement &elem ) const
@@ -91,25 +72,45 @@ static const bool s_reg_removearrangement = (
 
 // --- restore-arrangement ----------------------------------------------------
 
-SRestoreArrangementAction::SRestoreArrangementAction( SRemoveArrangementAction *owner,
+SRestoreArrangementAction::SRestoreArrangementAction( SObject *root,
                                                       const QString &name )
-    : owner_( owner ), name_( name )
+    : root_( root ), name_( name )
 {
+    // THE PIN IS TAKEN HERE, by the action that needs it (QBX-345): the
+    // removal constructs this before it unregisters the root.
+    if( root_ ) {
+        root_->addRef();
+        holdsRef_ = true;
+    }
+}
+
+SRestoreArrangementAction::~SRestoreArrangementAction()
+{
+    // Released here whenever apply() did not hand the root back to the
+    // registry (see the header).
+    releaseHeld();
+}
+
+void SRestoreArrangementAction::releaseHeld()
+{
+    if( holdsRef_ && root_ ) root_->removeRef();
+    root_     = nullptr;
+    holdsRef_ = false;
 }
 
 SApplyResult SRestoreArrangementAction::apply( SProject *project )
 {
-    if( !project || !owner_ || name_.isEmpty() ) return { false, nullptr };
-    SObject *root = owner_->heldRoot();
-    if( !root ) return { false, nullptr };
+    if( !project || name_.isEmpty() ) return { false, nullptr };
+    SObject *root = root_;
+    if( !root ) return { false, nullptr };   // already handed back
     // A name that came back while we were undone is not ours to overwrite.
     if( project->hasArrangement( name_ ) ) return { false, nullptr };
 
     project->registerArrangement( name_, root );
     // registerArrangement takes the registry's OWN reference, so ours has to
     // go: holding both would make the arrangement undestroyable for the rest
-    // of the session. A redo re-pins through SRemoveArrangementAction::apply.
-    owner_->releaseHeld();
+    // of the session. A redo pins afresh into the inverse it returns.
+    releaseHeld();
 
     return { true, new SRemoveArrangementAction( name_ ) };
 }
