@@ -115,6 +115,8 @@ int main()
     role( "My Kit/Hats/Open 01.wav", Role::OpenHat, 46 );
     role( "My Kit/Floor Tom.wav", Role::TomFloor, 41 );
     role( "My Kit/High Floor Tom.wav", Role::TomFloor, 43 );
+    role( "My Kit/Tom Floor.wav", Role::TomFloor, 41 );       // the modifier, not the compound
+    role( "My Kit/Tom 2 Floor Hi.wav", Role::TomFloor, 43 );
     role( "My Kit/Tom Low.wav", Role::TomLow, 45 );
     role( "My Kit/LT.wav", Role::TomLow, 45 );
     role( "My Kit/Mid Tom.wav", Role::TomMid, 47 );
