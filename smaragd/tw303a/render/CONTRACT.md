@@ -36,6 +36,10 @@ Invariants:
    so a poller never sees "finished" before "started". UI dialogs POLL these
    (THREADING.md rule 1) and never reassign onProgress/onComplete, which
    belong to start()'s caller and are read by the render thread (QBX-145).
+   The <render> action is such a poller: it reads lastSuccess() through
+   SAppContext::renderSession() once the render stops, and rejects a failed
+   render with errorMessage() at warn level (QBX-152). A mid-stream write
+   failure leaves a partial file, so "the file exists" is not an outcome.
 6. The frame count is ROUNDED from the extent, not truncated: the extent is a
    frame count divided by the sample rate, and a ratio that is not exactly
    representable would otherwise land one frame short of the arrangement.

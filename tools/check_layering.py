@@ -527,12 +527,14 @@ APP_ENG = {
     # clip travels. Nothing else in testkit names tw/sources, and a VERB that
     # wanted to should be questioned: a verb reads the MODEL, and the model
     # already hands out its source through SObject::getRandomSource().
-    # testkit + render since QBX-145, and for ONE test only:
+    # testkit + render since QBX-145, and for TWO tests only:
     # render_progress_dialog_test drives a REAL audio::RenderSession under the
     # REAL SRenderProgressDialog, because what it gates is the contract
     # between those two (the dialog polls and leaves the caller's onComplete
-    # alone) and a stub session would assert the stub. actions and servicesui,
-    # which testkit already reaches, hold the same edge.
+    # alone) and a stub session would assert the stub. render_action_test
+    # (QBX-152) does the same for SRenderAction, which must read a REAL
+    # session's outcome after a writer fails mid-stream. actions and
+    # servicesui, which testkit already reaches, hold the same edge.
     # testkit + sampler + plugins since proposal 56 Q0: sampler-test-install
     # hands a NassauDigital slot a program and a sample through twSamplerHost
     # (reached by capability from a twPlugin &) before Q1's model exists.

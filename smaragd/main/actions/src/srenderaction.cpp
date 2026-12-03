@@ -151,8 +151,30 @@ SApplyResult SRenderAction::apply(SProject *project)
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
 
-    // A render that never started is rejected above, with its reason. This is
-    // the backstop for one that started and still left no file behind -- the
+    // The render STOPPED; that is not the same as SUCCEEDED (QBX-152). A
+    // writer that fails mid-stream ends the render with success=false and
+    // "Failed to write output file: <reason>" (FileSink's sticky error,
+    // QBX-145) -- and with a PARTIAL FILE on disk, so the file check below
+    // alone reported such a render as a success and the case went green, or
+    // failed later on a confusing audio assert. The session stores its
+    // outcome before it clears running_, so having seen isRenderingActive()
+    // turn false we read THIS render's result. The reason goes out at warn
+    // level so a case can assert-log it. No session means no outcome, which
+    // is never read as a good one.
+    const audio::RenderSession *session = app.renderSession();
+    if (!session) {
+        qWarning() << "SRenderAction: no render session to report the render's outcome";
+        return {false, nullptr};
+    }
+    if (!session->lastSuccess()) {
+        qWarning().noquote() << "SRenderAction: render failed:"
+                             << QString::fromUtf8(session->errorMessage());
+        return {false, nullptr};
+    }
+
+    // A render that never started is rejected above, with its reason, and one
+    // that failed is rejected just above. This is the SECOND guard, for a
+    // render the session calls successful that still left no file behind -- the
     // action would otherwise report SUCCESS for a case whose output does not
     // exist, and the failure would surface much later as a confusing assert
     // against a missing WAV.

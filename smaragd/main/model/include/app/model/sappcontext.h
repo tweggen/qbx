@@ -13,6 +13,7 @@ class tw303aEnvironment;
 
 namespace audio {
 struct RenderParams;
+class RenderSession;
 }
 
 /**
@@ -85,6 +86,14 @@ public:
     virtual bool startRender( const audio::RenderParams &params,
                               QString *error = nullptr ) = 0;
     virtual bool isRenderingActive() const = 0;
+    // The session of the most recent startRender() (QBX-152), so a caller
+    // that waited for isRenderingActive() to turn false can read THAT
+    // render's outcome: lastSuccess() and errorMessage(). Stopping is not
+    // succeeding -- a writer that fails mid-stream ends the render with a
+    // partial file on disk. Null before the first render. Not pure, so the
+    // test stubs that never render need not answer; a caller must treat
+    // null as "no outcome", never as success.
+    virtual audio::RenderSession *renderSession() const { return nullptr; }
     // Start/stop transport playback (speaker output + playing flag).
     virtual void setPlaybackRunning( bool play ) = 0;
     // The global locator, in project frames. Needed by proposal 37 P5: a

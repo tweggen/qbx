@@ -1405,6 +1405,22 @@ add_test(NAME render_progress_dialog_test COMMAND render_progress_dialog_test)
 set_tests_properties(render_progress_dialog_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+# QBX-152: SRenderAction reports the render's OUTCOME. It used to wait for the
+# session to stop and then check only that the output file existed, so a writer
+# that failed mid-stream -- leaving a partial file -- passed a .qxa <render>.
+# This drives SRenderAction::apply() over a real SProject's root and a real
+# RenderSession whose writer fails after its first write (the QBX-145 seam,
+# RenderSession::setWriterFactory), and asserts the rejection and its warning.
+# Same shape as render_progress_dialog_test.
+add_executable(render_action_test testkit/src/render_action_test.cpp)
+target_link_libraries(render_action_test
+    PRIVATE
+        app_ui app_objects app_core app_model
+)
+add_test(NAME render_action_test COMMAND render_action_test)
+set_tests_properties(render_action_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 # QBX-144: SRenderDialog defaults its output to <projectdir>/<projectname>.wav
 # and resolves a relative entry against the project's directory, never the
 # process's working directory; resolvedOutputPath() is what Browse... opens on.
