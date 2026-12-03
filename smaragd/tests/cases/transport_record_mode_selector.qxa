@@ -1,0 +1,145 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-170 (plan 53 §5.2 / §8 M0). THE TRANSPORT PALETTE'S RECORD-MODE SELECTOR
+  READS AND WRITES THE PROJECT PROPERTY, AND A TRACK WHOSE RESOLVED MODE
+  DIFFERS FROM THE PROJECT'S SAYS SO IN ITS HEAD.
+
+  THE SELECTOR is one palette cell beside Cycle and Punch: a button showing the
+  mode's glyph, whose menu offers the four modes (and "Use as default for new
+  projects", which record_mode_ini_seed.qxa gates, because that case OWNS the
+  `midi/recordMode` INI key the item writes and no other case may touch it).
+  Every mode pick here goes through the palette's REAL menu QActions
+  (project-surface-trigger item="recordMode:<mode>"), and what the selector
+  shows is read off those actions (assert-project-surfaces `recordMode` /
+  `recordModeShown`), so the menu -> slot -> submit wiring is what runs.
+
+  A PICK IS AN UNDOABLE EDIT THAT DIRTIES THE PROJECT (the author's decision,
+  2026-12-02), through `set-property undoable="1"`, as the Punch toggle
+  (QBX-174) and File > Project Settings... (QBX-326) write. Its undo puts the
+  key back exactly as it was - REMOVED, when the project never stated a mode.
+  Picking the mode already in force is no edit at all.
+
+  THE HEAD INDICATOR is a small mark on the arm (R) button plus a line in the
+  arm button's tooltip - the place a lane's monitor mode is shown - and it is
+  shown ONLY when srecmode::resolveMode (the recorders' own resolver) gives
+  this lane a mode other than the project's. It rides on the R button, so it
+  costs the head no room at any height; on a Tiny lane (< 46 px) R is hidden
+  and the mark with it. `recMode` is reported at every density.
+
+  Every head assertion is the head's own describe() (assert-track-head); the
+  model side is assert-record-mode's (record_mode_resolution.qxa) and is not
+  re-proved here. `live="1"` reads the ARRANGER's head instead of a fresh one,
+  so a value seen there arrived through the head's own signal wiring.
+-->
+<SActionScript version="1" name="transport_record_mode_selector">
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+
+    <!-- A NEW PROJECT states no mode and reads `takes`. -->
+    <assert-property key="recordMode" equals=""/>
+    <assert-project-surfaces contains="|recordMode=takes|recordModeShown=Tk"/>
+
+    <!-- A clean point, so the dirtiness below means something. -->
+    <save-project path="../../build/test-output/transport_record_mode_selector/trms.qxp"/>
+    <assert-unsaved-changes expect="0" undoEntries="1"/>
+
+    <!-- PICKING THE MODE IN FORCE IS NO EDIT: no undo step, nothing written. -->
+    <project-surface-trigger item="recordMode:takes"/>
+    <assert-unsaved-changes expect="0" undoEntries="1"/>
+    <assert-property key="recordMode" equals=""/>
+
+    <!-- THE SELECTOR WRITES the project property, as one undo step that
+         dirties the project. -->
+    <project-surface-trigger item="recordMode:takes-split"/>
+    <assert-property key="recordMode" equals="takes-split"/>
+    <assert-record-mode project="takes-split"/>
+    <assert-project-surfaces contains="|recordMode=takes-split|recordModeShown=Ts"/>
+    <assert-unsaved-changes expect="1" undoEntries="2"/>
+
+    <!-- ...AND ONE UNDO RESTORES IT: the key is REMOVED again (the project
+         never stated one), and the project is back at its clean point. -->
+    <undo/>
+    <assert-property key="recordMode" equals=""/>
+    <assert-project-surfaces contains="|recordMode=takes|recordModeShown=Tk"/>
+    <assert-unsaved-changes expect="0"/>
+    <redo/>
+    <assert-property key="recordMode" equals="takes-split"/>
+    <assert-project-surfaces contains="|recordMode=takes-split|"/>
+
+    <!-- A SECOND PICK over a stated mode, and its undo puts that mode back. -->
+    <project-surface-trigger item="recordMode:overdub"/>
+    <assert-property key="recordMode" equals="overdub"/>
+    <assert-project-surfaces contains="|recordMode=overdub|recordModeShown=Od"/>
+    <undo/>
+    <assert-property key="recordMode" equals="takes-split"/>
+    <assert-project-surfaces contains="|recordMode=takes-split|"/>
+
+    <!-- THE SELECTOR FOLLOWS propertyChanged: a write that does not come
+         through it (the non-undoable script verb) still moves it. -->
+    <set-property key="recordMode" value='["replace"]'/>
+    <assert-project-surfaces contains="|recordMode=replace|recordModeShown=Rp"/>
+
+    <!-- A mode the selector does not offer is refused, as a click on nothing
+         would be, and changes nothing. -->
+    <project-surface-trigger item="recordMode:nonsense" expectReject="true"/>
+    <assert-property key="recordMode" equals="replace"/>
+
+    <!-- ===== THE HEAD ===== project = replace from here. -->
+
+    <!-- INHERITS THE PROJECT'S MODE: no mark, and the tooltip names the mode
+         without claiming a difference. -->
+    <assert-track-head trackPath="0" headHeight="160" contains="|recMode=replace|recModeMark=0"/>
+    <assert-track-head trackPath="0" headHeight="160" contains="Record mode: replace" absent="project's is"/>
+
+    <!-- ITS OWN MODE DIFFERS: the mark, at Full and Compact height, and the
+         tooltip says from what. -->
+    <set-track-record-mode trackPath="0" mode="overdub"/>
+    <assert-track-head trackPath="0" headHeight="160" contains="density=Full"/>
+    <assert-track-head trackPath="0" headHeight="160" contains="|recMode=overdub|recModeMark=1"/>
+    <assert-track-head trackPath="0" headHeight="160" contains="Record mode: overdub (the project's is replace)"/>
+    <assert-track-head trackPath="0" headHeight="100" contains="density=Compact"/>
+    <assert-track-head trackPath="0" headHeight="100" contains="|recMode=overdub|recModeMark=1"/>
+    <!-- The shortest Compact lane still carries R, so still the mark. -->
+    <assert-track-head trackPath="0" headHeight="46" contains="|recMode=overdub|recModeMark=1"/>
+    <!-- A TINY lane has no R button, so no mark - and the mode is still
+         reported (hiding beats clipping; the mode does not stop existing). -->
+    <assert-track-head trackPath="0" headHeight="40" contains="density=Tiny"/>
+    <assert-track-head trackPath="0" headHeight="40" contains="|recMode=overdub|recModeMark=0"/>
+
+    <!-- ITS OWN MODE EQUALS THE PROJECT'S: a lane that STATES a mode is not
+         marked for stating it, only for differing. -->
+    <set-track-record-mode trackPath="0" mode="replace"/>
+    <assert-track-head trackPath="0" headHeight="160" contains="|recMode=replace|recModeMark=0"/>
+
+    <!-- INHERITED FROM A FOLDER: track 1 becomes a folder holding the old
+         track 2. The child states nothing and resolves to the FOLDER's
+         `takes`, which differs from the project's `replace`. -->
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <reparent-track source="2" destParent="1" destIndex="-1"/>
+    <set-track-record-mode trackPath="1" mode="takes"/>
+    <assert-record-mode trackPath="1,0" own="" resolved="takes"/>
+    <assert-track-head trackPath="1,0" headHeight="160" contains="|recMode=takes|recModeMark=1"/>
+
+    <!-- ===== THE ARRANGER'S OWN HEAD FOLLOWS AN EDIT ===== -->
+    <!-- Track 0 states `replace`, the project says `replace`: no mark. -->
+    <assert-track-head trackPath="0" live="1" contains="|recMode=replace|recModeMark=0"/>
+    <!-- A PROJECT change through the selector marks it... -->
+    <project-surface-trigger item="recordMode:overdub"/>
+    <assert-track-head trackPath="0" live="1" contains="|recMode=replace|recModeMark=1"/>
+    <!-- ...its undo clears it... -->
+    <undo/>
+    <assert-track-head trackPath="0" live="1" contains="|recMode=replace|recModeMark=0"/>
+    <!-- ...and a TRACK change marks it too. -->
+    <set-track-record-mode trackPath="0" mode="takes-split"/>
+    <assert-track-head trackPath="0" live="1" contains="|recMode=takes-split|recModeMark=1"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="2"/>
+  </assertions>
+
+</SActionScript>

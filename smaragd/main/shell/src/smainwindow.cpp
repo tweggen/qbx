@@ -15,6 +15,7 @@
 #include <qaction.h>
 #include <QCursor>
 #include <QMenu>
+#include <QActionGroup>
 #include <qtoolbar.h>
 #include <QDockWidget>
 #include <qfile.h>
@@ -81,6 +82,7 @@
 #include "app/servicesui/slogview.h"
 #include "app/servicesui/soptions.h"
 #include "app/shell/srecordmodeseed.h"
+#include "app/objects/track/srecordmode.h"
 #include "app/shell/sautofadeseed.h"
 #include "app/shell/sunusedrecordingsview.h"
 #include "app/objects/cut/scut.h"
@@ -3537,6 +3539,19 @@ static QIcon makePaletteIcon( const QString &glyph )
     return icon;
 }
 
+// The record-mode selector's four items (QBX-170): the plan-53 mode, the
+// label File > Project Settings... uses for it (sprojectsettingsdialog.cpp),
+// and the glyph the palette cell shows while it is the project's mode.
+namespace {
+struct RecordModeRow { const char *mode; const char *label; const char *glyph; };
+const RecordModeRow kRecordModeRows[] = {
+    { "takes",       QT_TRANSLATE_NOOP( "SMainWindow", "Takes" ),                     "Tk" },
+    { "takes-split", QT_TRANSLATE_NOOP( "SMainWindow", "Takes, split at the punch" ), "Ts" },
+    { "overdub",     QT_TRANSLATE_NOOP( "SMainWindow", "Overdub" ),                   "Od" },
+    { "replace",     QT_TRANSLATE_NOOP( "SMainWindow", "Replace" ),                   "Rp" },
+};
+} // namespace
+
 void SMainWindow::buildPaletteToolbar()
 {
     // Use new grid toolbar for compact, Reaper-like layout
@@ -3571,6 +3586,43 @@ void SMainWindow::buildPaletteToolbar()
     // selection is the loop and this is overridden. The transport readout says
     // which of those is in force.
     actPunch_      = addToggle( "P", "Punch",        Qt::Key_P, SLOT( togglePunch() ) );
+
+    // THE RECORD-MODE SELECTOR, beside Punch (QBX-170, plan 53 §5.2): one
+    // palette cell whose glyph is the PROJECT's mode, and whose menu offers the
+    // four modes plus "Use as default for new projects". A menu button rather
+    // than a combo because the palette is a grid of 24 px cells: a combo wide
+    // enough to read "Takes, split at the punch" would not be a cell, and the
+    // default item needs a menu to live in anyway. It is not checkable; the
+    // checked state lives on the four items, which form an exclusive group.
+    actRecordMode_ = new QAction( makePaletteIcon( QStringLiteral( "Tk" ) ),
+                                  tr( "Record mode" ), this );
+    actRecordMode_->setIconText( QStringLiteral( "Tk" ) );
+    actRecordMode_->setEnabled( false );   // enabled by syncPaletteToProject
+    QMenu *recordModeMenu = new QMenu( this );
+    recordModeGroup_ = new QActionGroup( this );
+    recordModeGroup_->setExclusive( true );
+    for( const RecordModeRow &r : kRecordModeRows ) {
+        QAction *m = recordModeMenu->addAction( tr( r.label ) );
+        m->setCheckable( true );
+        m->setData( QString::fromLatin1( r.mode ) );
+        m->setEnabled( false );
+        recordModeGroup_->addAction( m );
+    }
+    QObject::connect( recordModeGroup_, &QActionGroup::triggered,
+                      this, &SMainWindow::pickRecordMode_ );
+    recordModeMenu->addSeparator();
+    actRecordModeDefault_ =
+        recordModeMenu->addAction( tr( "Use as default for new projects" ) );
+    actRecordModeDefault_->setEnabled( false );
+    QObject::connect( actRecordModeDefault_, &QAction::triggered,
+                      this, &SMainWindow::useRecordModeAsDefault_ );
+    actRecordMode_->setMenu( recordModeMenu );
+    qTBPalette_->addGridAction( actRecordMode_ );
+    // A press opens the menu at once (the default, DelayedPopup, would want a
+    // HOLD on a button whose own trigger does nothing).
+    if( QToolButton *b = qobject_cast<QToolButton *>(
+            qTBPalette_->widgetForGridAction( actRecordMode_ ) ) )
+        b->setPopupMode( QToolButton::InstantPopup );
 
     // The metronome's RIGHT-CLICK menu: "Click while recording" and "Count in
     // while recording" (proposal 21 L5 follow-up). addGridAction() builds a
@@ -3614,6 +3666,9 @@ void SMainWindow::syncPaletteToProject( SProject *project )
     actMetronome_->setEnabled( en );
     actCycle_->setEnabled( en );
     actPunch_->setEnabled( en );
+    actRecordMode_->setEnabled( en );
+    for( QAction *m : recordModeGroup_->actions() ) m->setEnabled( en );
+    actRecordModeDefault_->setEnabled( en );
     // "Save as..." and the tempo box only make sense with a project.
     if( actSaveAs_ ) actSaveAs_->setEnabled( en );
     if( tempoSpin_ ) tempoSpin_->setEnabled( en );
@@ -3643,6 +3698,7 @@ void SMainWindow::syncPaletteToProject( SProject *project )
     actCycle_->setChecked( project->prop( SProjectProps::Cycle, false ).toBool() );
     actPunch_->setChecked( srecrange::resolve( project ).punch );
     refreshPunchToggle_();
+    refreshRecordModeSelector_();
 
     // Seed the tempo box and keep it in sync with the project. blockSignals
     // avoids the seed re-submitting to the project. The prior project (if any)
@@ -3707,7 +3763,14 @@ QString SMainWindow::describeProjectSurfaces( bool noProject )
          + ( actProjectSettings_ && actProjectSettings_->isEnabled() ? "1" : "0" )
          + QStringLiteral( "|fileMenu=" ) + items.join( ';' )
          + QStringLiteral( "|cycle=" ) + on( actCycle_ )
-         + QStringLiteral( "|punch=" ) + on( actPunch_ );
+         + QStringLiteral( "|punch=" ) + on( actPunch_ )
+         // QBX-170, APPENDED: the selector's checked item and the glyph its
+         // palette cell shows, both off the real actions.
+         + QStringLiteral( "|recordMode=" )
+         + ( recordModeGroup_ && recordModeGroup_->checkedAction()
+                 ? recordModeGroup_->checkedAction()->data().toString()
+                 : QStringLiteral( "-" ) )
+         + QStringLiteral( "|recordModeShown=" ) + actRecordMode_->iconText();
 }
 
 bool SMainWindow::triggerProjectSurface( const QString &which )
@@ -3723,6 +3786,14 @@ bool SMainWindow::triggerProjectSurface( const QString &which )
     else if( which == QLatin1String( "projectSettings" ) ) a = actProjectSettings_;
     else if( which == QLatin1String( "cycle" ) )           a = actCycle_;
     else if( which == QLatin1String( "punch" ) )           a = actPunch_;
+    else if( which == QLatin1String( "recordModeDefault" ) ) a = actRecordModeDefault_;
+    else if( which.startsWith( QLatin1String( "recordMode:" ) ) ) {
+        // One of the selector's four menu items, by the mode it carries; a
+        // mode the menu does not offer names no item and is refused.
+        const QString mode = which.mid( int( qstrlen( "recordMode:" ) ) );
+        for( QAction *m : recordModeGroup_->actions() )
+            if( m->data().toString() == mode ) { a = m; break; }
+    }
     if( !a || !a->isEnabled() ) return false;
     a->trigger();   // a checkable action toggles, then emits triggered(checked)
     return true;
@@ -3743,6 +3814,10 @@ void SMainWindow::onProjectPropertyChanged( const QString &key, const QVariant &
     else if( key == SProjectProps::DeviceAtProjectRate && actDeviceAtProjectRate_ )
         actDeviceAtProjectRate_->setChecked(
             b( SProjectProps::deviceAtProjectRateDefault() ) );
+    // An undo that REMOVES the key sends an invalid value; the selector reads
+    // the project itself (srecmode::projectMode), so that is the default again.
+    else if( key == SProjectProps::RecordMode )
+        refreshRecordModeSelector_();
 
     // Cycle toggle or a change to the range markers updates the live loop region.
     if( key == SProjectProps::Cycle || key == SProjectProps::RangeValid
@@ -3904,6 +3979,76 @@ void SMainWindow::togglePunch()
     // A refused submit changes no property and so sends no propertyChanged;
     // put back the checked state the click flipped.
     actPunch_->setChecked( srecrange::resolve( project ).punch );
+}
+
+void SMainWindow::pickRecordMode_( QAction *item )
+{
+    SProject *project = SApplication::app().getCurrentProject();
+    if( !project || !item ) return;
+    const QString want = item->data().toString();
+    // UNDOABLE (the author's decision of 2026-12-02, QBX-170): the record mode
+    // is saved with the project and decides what the next take does, so a
+    // change is an edit -- one undo step that dirties the project, as the
+    // Punch toggle and Project Settings' Apply are. Its undo REMOVES the key
+    // when the project never stated one (set-property's own inverse).
+    //
+    // Picking the mode already in force is no edit: the comparison is with
+    // srecmode::projectMode(), what the recorders read, so a project that
+    // states nothing and reads `takes` takes no undo step for "Takes".
+    if( SProjectProps::isRecordMode( want )
+        && want != srecmode::projectMode( project ) ) {
+        SApplication::app().submitAction(
+            new SSetPropertyAction( QString::fromLatin1( SProjectProps::RecordMode ),
+                                    QVariant( want ), true ) );
+    }
+    // The group checked the picked item before anything was submitted; a
+    // no-op or a refused submit sends no propertyChanged, so put the check
+    // back on what the project says.
+    refreshRecordModeSelector_();
+}
+
+void SMainWindow::useRecordModeAsDefault_()
+{
+    SProject *project = SApplication::app().getCurrentProject();
+    if( !project ) return;
+    // The PROJECT's mode, in the INI's spelling, into SOpt::MidiRecordMode --
+    // the one per-user key it may write, and nothing else: no property, no
+    // undo step. Plan 53 §5.2's "explicit" item: picking a mode above never
+    // reaches the INI, so a project's mode becomes the default only here.
+    const QString mode = srecmode::projectMode( project );
+    const QString ini = srecmodeseed::storeAsDefault( mode );
+    TW_LOGI( "ui.shell", "[RECORD-MODE] new projects will start in '%s' "
+                         "(midi/recordMode=%s)",
+             mode.toUtf8().constData(), ini.toUtf8().constData() );
+    if( statusBar() )
+        statusBar()->showMessage(
+            tr( "New projects will start in record mode: %1" ).arg( mode ), 4000 );
+}
+
+void SMainWindow::refreshRecordModeSelector_()
+{
+    if( !actRecordMode_ || !recordModeGroup_ ) return;
+    SProject *project = paletteProject_.data();
+    if( !project ) return;   // unbound: keep the last project's state, greyed
+    const QString mode = srecmode::projectMode( project );
+    const RecordModeRow *row = &kRecordModeRows[0];
+    for( const RecordModeRow &r : kRecordModeRows )
+        if( mode == QLatin1String( r.mode ) ) { row = &r; break; }
+    for( QAction *m : recordModeGroup_->actions() )
+        m->setChecked( m->data().toString() == QLatin1String( row->mode ) );
+    const QString glyph = QString::fromLatin1( row->glyph );
+    if( actRecordMode_->iconText() != glyph ) {
+        actRecordMode_->setIcon( makePaletteIcon( glyph ) );
+        actRecordMode_->setIconText( glyph );
+    }
+    actRecordMode_->setToolTip(
+        tr( "Record mode: %1\n"
+            "How a recording lands on material already there, for this project.\n"
+            "A track or folder can override it; its head then shows a mark on R." )
+            .arg( tr( row->label ) ) );
+    actRecordModeDefault_->setToolTip(
+        tr( "Start every project you create from now on in \"%1\"" )
+            .arg( tr( row->label ) ) );
 }
 
 bool SMainWindow::eventFilter( QObject *watched, QEvent *event )
@@ -4741,10 +4886,11 @@ int SMainWindow::arrangerRowCount()
 }
 
 QString SMainWindow::describeTrackHead( const QString &trackPath,
-                                        int headHeight )
+                                        int headHeight, bool live )
 {
     SStdMixerView *v = ensureArranger_();
     if( !v ) return QString();
+    if( live ) return v->tkDescribeTrackHead( trackAtPath_( trackPath ) );
 
     // The APP's project, not this window's: a headless --test-case run drives
     // SApplication directly and leaves currentProject_ null (the same reason

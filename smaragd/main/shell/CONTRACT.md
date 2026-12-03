@@ -2981,3 +2981,42 @@ partial skip in a MIXED press (one MIDI lane refused for an unplaced
 arrangement while another records) is logged and in `describe()`, but not
 shown on the status line; the status note after a punch-out that ends the take
 by itself (it is raised from `SApplication::stopRecording`).
+
+## inv. 77 — the palette's RECORD-MODE SELECTOR edits the PROJECT's mode, and only its default item writes the INI (plan 53 §5.2, QBX-170)
+
+One palette cell beside Punch: a button whose glyph is the project's mode
+(`Tk` takes, `Ts` takes-split, `Od` overdub, `Rp` replace) and whose menu holds
+the four modes as an exclusive group, then "Use as default for new projects".
+A menu button and not a combo because the palette is a grid of 24 px cells,
+and the default item needs a menu to live in.
+
+1. **A PICK IS AN UNDOABLE PROJECT EDIT** (the author's decision of
+   2026-12-02): `pickRecordMode_` submits `set-property recordMode undoable=1`,
+   one undo step that dirties the project, like the Punch toggle (inv. 28) and
+   Project Settings' Apply (inv. 75). Its undo removes the key when the
+   project never stated one. Picking the mode already in force
+   (`srecmode::projectMode`, what the recorders read) submits nothing.
+2. **THE SELECTOR SHOWS THE PROPERTY**, never its own last click:
+   `refreshRecordModeSelector_` reads `srecmode::projectMode` on bind
+   (`syncPaletteToProject`) and on `propertyChanged(recordMode)`, so a script,
+   Project Settings, an undo and the selector all move it alike; a refused or
+   no-op pick puts the check back. Like every palette toggle it is NOT
+   re-synced by `load-project`, which merges keys without `propertyChanged`
+   (QBX-349 covers all of them).
+3. **ONLY THE DEFAULT ITEM WRITES `midi/recordMode`**, and it writes nothing
+   else: `srecmodeseed::storeAsDefault` stores the project's mode in the INI's
+   spelling (`takes` -> `new-take`, the others as themselves), with no
+   property and no undo step. A pick never reaches the INI. The Options ->
+   Recording page remains the key's other writer (QBX-192) and now offers
+   `takes-split` too, which the seed already read back as itself.
+4. **THE HEAD'S MARK** is timeline inv. 14's: a dot on R, shown only when the
+   lane's resolved mode differs from the project's.
+
+Gates: `transport_record_mode_selector` (the pick, its undo, no-op picks, the
+selector following `propertyChanged`, a refused mode, and the head's mark on a
+fresh head and on the arranger's own) and `record_mode_ini_seed` (the default
+item, because that case OWNS `midi/recordMode`: a pick does not write the INI,
+the item writes the INI's spelling and nothing in the project, and the seed
+reads it back). **NOT GATED:** the menu's popup itself (`QToolButton::
+InstantPopup`; the seam triggers the items), the glyph's pixels (the
+`iconText` set beside the icon is what is read), and the status-bar message.

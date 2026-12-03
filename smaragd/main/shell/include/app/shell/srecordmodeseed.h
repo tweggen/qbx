@@ -1,6 +1,8 @@
 #ifndef _SRECORDMODESEED_H_
 #define _SRECORDMODESEED_H_
 
+#include <QString>
+
 class SProject;
 
 /**
@@ -39,6 +41,24 @@ namespace srecmodeseed {
 
 /** Map SOpt::MidiRecordMode onto a plan-53 mode and store it on `project`. */
 void seedInto( SProject *project );
+
+/**
+ * THE INVERSE, for the transport selector's "Use as default for new projects"
+ * (QBX-170, plan 53 §5.2) -- the one control besides the Options -> Recording
+ * page that writes SOpt::MidiRecordMode. A plan-53 mode in the INI's own
+ * vocabulary: `takes` -> `new-take` (the spelling the INI has always had for
+ * it), and `takes-split`, `overdub`, `replace` -> themselves, each of which
+ * seedInto() maps straight back. Anything else -> `new-take`.
+ */
+QString iniSpellingFor( const QString &projectMode );
+
+/**
+ * Write iniSpellingFor( projectMode ) to SOpt::MidiRecordMode and return it.
+ * Writes NOTHING ELSE: no project property, no undo step -- it is a per-user
+ * preference about projects not yet created, exactly as the Options page's
+ * Apply is.
+ */
+QString storeAsDefault( const QString &projectMode );
 
 } // namespace srecmodeseed
 

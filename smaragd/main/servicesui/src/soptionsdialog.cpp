@@ -1138,6 +1138,10 @@ QWidget *SOptionsDialog::buildRecordingPage()
 
     recordMode_ = new QComboBox;
     recordMode_->addItem( "Takes", "new-take" );
+    // QBX-170: the transport selector's "Use as default for new projects" can
+    // store `takes-split`, so the page offers it too, under the Project
+    // Settings dialog's label, rather than showing it "(from smaragd.ini)".
+    recordMode_->addItem( "Takes, split at the punch", "takes-split" );
     recordMode_->addItem( "Overdub", "overdub" );
     recordMode_->addItem( "Replace", "replace" );
     recordMode_->setToolTip(

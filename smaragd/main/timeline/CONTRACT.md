@@ -221,6 +221,21 @@ Invariants:
    with `|armTip=`, the arm button's tooltip from the same function the button
    uses (`armTooltipText_()`); the tooltip names why an armed track is not
    live (`SLiveMonitor::skipReason`), refreshed on `SLiveMonitor::skipsChanged`.
+   **Since QBX-170 the arm button also carries the RECORD-MODE MARK** (plan 53
+   §5.2): a dot (7 px; 5 px on the 16 px Compact button) in R's top-right
+   corner, coloured for the lane's resolved mode (`srecmode::resolveMode`, the recorders' resolver), shown ONLY when that
+   differs from the project's mode, and a `Record mode:` line in R's tooltip,
+   where the monitor mode is shown. Measured before designing it: R is in the
+   head at Full (>= 132 px) and Compact (46..131 px) and hidden at Tiny (< 46),
+   and a Compact column already needs 92 of a 100 px lane's 96, so a NEW
+   control would have cost a button at the common lane height. The mark rides
+   on R instead and costs no room; on a Tiny lane it goes with R.
+   `describeHead()` appends `|recMode=<resolved>|recModeMark=<0|1>`, the mark
+   read off the widgets (it and R visible), not recomputed. The head refreshes
+   it on the project's `arrangementChanged` (every applied action, undo and
+   redo included: the project's mode and every lane's are set by actions),
+   because a FOLDER's mode changes a child lane without the child hearing of
+   it; the connection is an outliving one (QBX-300), cut when the track dies.
 15. **The snap spec's grid DIVISION reads the tempo map** (proposal 37 P4).
    `SSnapSpec::setGridDivision("1/16")` is parsed by
    `SQuantizeNotesAction::gridTicks()` — the ONE parser, shared with
