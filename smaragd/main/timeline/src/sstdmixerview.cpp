@@ -1981,8 +1981,9 @@ void SMVActualView::ctGlobalShow()
         qGlobalPopup_->addSeparator();
         // Make a live asset from this track over the current ruler range. Needs
         // a range; disabled (with a hint) when none is selected. A new project
-        // HAS one (loadRangeFromProject's default, QBX-236), so the hint shows
-        // only after the user cleared the range, which is when it helps.
+        // HAS one (bars 5-9, stored by srangeseed::seedInto; QBX-236/QBX-350),
+        // so the hint shows after the user cleared the range or in a project
+        // saved without one -- which is when it helps.
         QAction *aAsset = qGlobalPopup_->addAction(
             "Create &asset from range", this, SLOT( ctCreateAssetFromTrack() ) );
         // A STABLE KEY (QBX-211), so the assertion does not rest on the
@@ -3443,8 +3444,8 @@ void SMVActualView::onTempoChanged()
     rangeStart_ = s;
     rangeEnd_   = e;
     // The recorders, the cycle and the MIDI out pump read the PROPERTIES, so
-    // a stored range must move there too. A range this view made up and
-    // never stored stays unstored: moving it is not a reason to write it.
+    // a stored range must move there too. (Since QBX-350 the view holds no
+    // range the properties lack, so the stored flag and rangeValid_ agree.)
     if( smv_.model_->getProject().prop( SProjectProps::RangeValid, false ).toBool() )
         saveRangeToProject();
     update();
@@ -3461,30 +3462,24 @@ void SMVActualView::saveRangeToProject()
 
 void SMVActualView::loadRangeFromProject()
 {
+    // The view shows EXACTLY the range the project stores, and nothing when
+    // it stores none (QBX-350): the recorders, the cycle, the transport
+    // readout, Home/End and the render dialog read the PROPERTIES, so a range
+    // only this view believed in was one the user could see and nothing used.
+    //
+    // There used to be a made-up default here for a project with no range
+    // ("four bars from bar 5", QBX-236). It never was bars 5-9: this runs
+    // inside SStdMixerView's constructor BEFORE that constructor sets its
+    // time-grid spec, so it computed 4*0..8*0 -- a VALID but EMPTY range at
+    // 0 (QBX-288), which drew nothing, read as no selection in the readout,
+    // and still enabled "Create asset from range" over nothing. A new
+    // project's bars 5-9 now come from srangeseed::seedInto, STORED, at the
+    // moment the project is created (fileNew, close-project); an old project
+    // saved without a range loads without one, as it did in effect.
     SProject &p = smv_.model_->getProject();
     rangeValid_ = p.prop( SProjectProps::RangeValid, false ).toBool();
     rangeStart_ = (offset_t) p.prop( SProjectProps::RangeStart, (qulonglong) 0 ).toULongLong();
     rangeEnd_   = (offset_t) p.prop( SProjectProps::RangeEnd,   (qulonglong) 0 ).toULongLong();
-
-    // A project that carries no range (a new one, or one saved before the
-    // range was persisted) gets a DEFAULT one: four bars from the start of
-    // bar 5. This is intended (the author's decision, QBX-236): a fresh
-    // document shows a range to grab and drag rather than an empty ruler, so
-    // "Create asset from range" is enabled on it. Its greyed "(select a range
-    // first)" form is the state after an EXPLICIT clear, and is right there.
-    // saveRangeToProject persists RangeValid=false after a clear, and this
-    // re-invents the default on the next open; that is accepted with it.
-    if (!rangeValid_) {
-        STimeGridSpec tgs = smv_.getTimeGridSpec();
-        double beatSec = tgs.getTimeGridWidth();
-        int bpb = tgs.getEmphasizeGrids(0);
-        int srate = smv_.model_->getProject().getSRate();
-
-        offset_t barDurationSamples = (offset_t)(beatSec * bpb * srate);
-        rangeStart_ = 4 * barDurationSamples;
-        rangeEnd_ = rangeStart_ + 4 * barDurationSamples;
-        rangeValid_ = true;
-    }
 }
 
 // --- zoom / horizontal pan persistence (fix/track-list-polish m) ----------

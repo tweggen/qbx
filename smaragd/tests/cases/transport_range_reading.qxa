@@ -27,27 +27,37 @@
 
   The range is written with the non-undoable set-property, so the undo counts
   below are the Punch toggle's alone.
+
+  THE CASE STARTS FROM A REAL NEW PROJECT (QBX-350): close-project builds it
+  through File > New's path, so it carries the stored bars 5-9 range every new
+  project is seeded with. With both flags off that range is a selection and
+  nothing more, and Punch on makes it the punch region at once. "Punch: no
+  range set" is reached by clearing the range. (Before QBX-350 the case began
+  on the runner's scripted project, which has no range, and so did every new
+  project: the bars 5-9 default was never stored.)
 -->
 <SActionScript version="1" name="transport_range_reading">
 
   <setup project="new"/>
 
   <actions>
+    <!-- A REAL NEW PROJECT: its stored bars 5-9 range, both flags off, so
+         the range means nothing to a recording. -->
+    <close-project/>
     <add-track index="-1"/>
-
-    <!-- A new project: both off, no range, nothing to say. -->
     <assert-project-surfaces contains="|cycle=0|punch=0"/>
+    <assert-transport-readout contains="|selFrames=384000-768000|"/>
     <assert-transport-readout contains="|rangeRole=-"/>
 
     <!-- A clean point, so the dirtiness below means something. -->
     <save-project path="../../build/test-output/transport_range_reading/trr.qxp"/>
     <assert-unsaved-changes expect="0"/>
 
-    <!-- PUNCH ON with no range: armed, but nothing to punch. The toggle is an
-         undo step and dirties the project. -->
+    <!-- PUNCH ON over the new project's own range: the punch region. The
+         toggle is an undo step and dirties the project. -->
     <project-surface-trigger item="punch"/>
     <assert-project-surfaces contains="|cycle=0|punch=1"/>
-    <assert-transport-readout contains="|rangeRole=Punch: no range set"/>
+    <assert-transport-readout contains="|rangeRole=Range: punch in/out"/>
     <assert-unsaved-changes expect="1" undoEntries="2"/>
     <assert-property key="punch" equals="true"/>
 
@@ -58,6 +68,10 @@
     <assert-unsaved-changes expect="0"/>
     <redo/>
     <assert-project-surfaces contains="|cycle=0|punch=1"/>
+    <assert-transport-readout contains="|rangeRole=Range: punch in/out"/>
+
+    <!-- PUNCH ON with the range CLEARED: armed, but nothing to punch. -->
+    <set-property key="rangeValid" value="[false]"/>
     <assert-transport-readout contains="|rangeRole=Punch: no range set"/>
 
     <!-- A VALID RANGE, Cycle off, Punch on: the punch region. -->

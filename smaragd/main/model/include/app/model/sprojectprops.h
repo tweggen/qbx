@@ -34,6 +34,11 @@ inline constexpr char RulerMode[]   = "rulerMode";    // string: "bars" or "time
 // Time-range marker in the ruler (the asset-from-range selection). Persisted so
 // a selection survives save/load. Start/End are offset_t (sample frames), stored
 // as qulonglong; only meaningful when RangeValid is true.
+//
+// defaults() below keeps them INVALID. A NEW project's bars 5-9 range is a
+// SEED (srangeseed::seedInto, app/model/srangeseed.h; QBX-350), written only
+// where a project is created: a value here would be what every file lacking
+// the keys reads, and the range is audible (cycle, punch, render).
 inline constexpr char RangeValid[]  = "rangeValid";   // bool
 inline constexpr char RangeStart[]  = "rangeStart";   // qulonglong (offset_t)
 inline constexpr char RangeEnd[]    = "rangeEnd";     // qulonglong (offset_t)

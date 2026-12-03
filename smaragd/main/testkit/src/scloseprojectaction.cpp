@@ -1,6 +1,7 @@
 #include "app/testkit/scloseprojectaction.h"
 #include "app/shell/srecordmodeseed.h"
 #include "app/shell/sautofadeseed.h"
+#include "app/model/srangeseed.h"
 
 #include <QCoreApplication>
 #include <QDomElement>
@@ -50,6 +51,8 @@ SApplyResult SCloseProjectAction::apply( SProject *project )
         // point is that it builds its replacement through the REAL new-project
         // path (plan 53 §5.2), so every seed fileNew applies has to be here.
         sautofadeseed::seedInto( fresh );
+        // ...and the stored bars 5-9 range (QBX-350), fileNew's third seed.
+        srangeseed::seedInto( fresh );
         fresh->setSampleBaseDir( baseDir );
         fresh->setRootComponent( new SStdMixer( fresh ) );
         app.setCurrentProject( fresh );
