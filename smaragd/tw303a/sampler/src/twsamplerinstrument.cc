@@ -407,10 +407,6 @@ private:
                 break;
             }
             case twEventKind::NoteOff:
-            case twEventKind::NoteChoke:
-                // The core has no per-key choke EVENT, so a NoteChoke releases
-                // like a note-off. (Choke GROUPS, the zone attribute `choke`,
-                // are the core's own business at note-on: CONTRACT.md.)
                 if( e.key >= 0 && e.key <= 127 ) {
                     push( e.time, nd::Event::NoteOff, (std::uint8_t)e.key, 0 );
                     held_[e.key] = false;
@@ -421,6 +417,21 @@ private:
                         push( e.time, nd::Event::NoteOff, (std::uint8_t)k, 0 );
                         held_[k] = false;
                     }
+                }
+                break;
+            case twEventKind::NoteChoke:
+                // A per-key choke EVENT CUTS (QBX-355; CLAP's "stop now, no
+                // release"): the core's Choke fades every voice of the key with
+                // the choke fade a choke group uses, never the amp release.
+                // A wildcard key is the core's kEveryKey: every voice, held or
+                // already released. (Choke GROUPS, the zone attribute `choke`,
+                // are the core's own business at note-on: CONTRACT.md.)
+                if( e.key >= 0 && e.key <= 127 ) {
+                    push( e.time, nd::Event::Choke, (std::uint8_t)e.key, 0 );
+                    held_[e.key] = false;
+                } else {
+                    push( e.time, nd::Event::Choke, nd::Event::kEveryKey, 0 );
+                    for( int k = 0; k < 128; ++k ) held_[k] = false;
                 }
                 break;
             case twEventKind::ControlChange:
