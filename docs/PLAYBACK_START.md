@@ -8,7 +8,13 @@
 > normative in [`docs/contracts/THREADING.md`](contracts/THREADING.md); the
 > locking it relies on is in
 > [`docs/FINE_GRAINED_LOCKING_TWSPEAKER.md`](FINE_GRAINED_LOCKING_TWSPEAKER.md).
-> Every timing figure below was measured on the Windows box.
+> Most timing figures below are **constants in the code**, not measurements;
+> re-read them there, because they drift (the buffering poll, quoted below as
+> 50 ms, has been 10 ms in `twspeaker.cc` since `e6e36bfc`, 2026-08-23). The
+> few that are observations — the 4–5 seconds of initial silence and of
+> freezing one page — date from the commits that wrote this document
+> (`9bb7c629`, `7c08a92a`, 2026-07-06), which name no machine they were
+> observed on. Read them as orders of magnitude, not as any platform's figures.
 
 ## Overview
 

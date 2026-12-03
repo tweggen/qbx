@@ -4,10 +4,14 @@
 // not found at configure time, exactly the TW_HAVE_CLAP discipline. Without
 // it, `resolveBackend()`'s platform default on Linux is `none`.
 //
-// UNCOMPILED AND UNTESTED on the box this gate was built and gated on
-// (Windows/MinGW). Written to the documented libsecret synchronous API and
-// reviewed against it; no headless run can exercise it (Secret Service needs
-// a running session bus / keyring daemon).
+// Written to the documented libsecret synchronous API and reviewed against
+// it. Compiled since 2026-08-21 (docs/BUILD.md, Linux prerequisites; a2a654aa
+// made it build), and on every CI push, which installs libsecret-1-dev
+// (.github/workflows/ci.yml). Not RUN by CI: secret_store_test is one of CI's
+// two Linux exclusions, because no headless run can exercise this file --
+// Secret Service needs a running session bus and keyring daemon
+// (docs/LINUX_GATE.md section 1). Exercising it stays a manual check in a
+// desktop session (docs/MEDIA_BROWSER_MANUAL_GATE.md, step 11).
 
 // libsecret (and the glib it drags in) MUST be included BEFORE any Qt header.
 // Qt's qobjectdefs.h does `#define signals public`, and glib's

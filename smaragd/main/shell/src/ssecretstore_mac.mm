@@ -6,10 +6,14 @@
 // file is compiled as Objective-C++ (.mm) because CFString/CFDictionary
 // bridging is the idiomatic way to build a SecItem query.
 //
-// UNCOMPILED AND UNTESTED on the box this gate was built and gated on
-// (Windows/MinGW). Written to the documented Security.framework contract and
-// reviewed against it; the manual macOS run (proposal 38 §C.6 / gate 6) is
-// what actually exercises it.
+// Written to the documented Security.framework contract and reviewed against
+// it. Compiled on every macOS build (the SMARAGD_MACOS block of
+// main/CMakeLists.txt), unchanged since it was written (84fd90a2). No CI runs
+// on macOS, so it is exercised by hand only: secret_store_test round-trips
+// through it as the platform backend and is on no version of
+// docs/MACOS_GATE.md's failure list, so it passed in that hand-measured
+// baseline. The app-level run against a real login keychain is
+// docs/MEDIA_BROWSER_MANUAL_GATE.md, step 11 (proposal 38 §C.6 / gate 6).
 
 #include "ssecretstorebackend.h"
 
