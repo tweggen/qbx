@@ -28,6 +28,16 @@ fi
 
 say() { printf '\n=== %s ===\n' "$*"; }
 
+# EACH RUN KEEPS ITS CHECKER LOGS TO ITSELF (QBX-348). They went to a fixed
+# /tmp/<checker>.log, so two gate runs on one machine -- two worktrees, two
+# agents -- wrote the same files, and a run that failed could print the other
+# run's log instead of its own. (QBX-173's run printed "check_product_name
+# FAIL" over an empty log while another worktree's gates ran; what it could
+# not have done is CAUSE the FAIL, see below.) A directory of our own, removed
+# on exit, cannot be shared.
+LOG_DIR="$(mktemp -d "${TMPDIR:-/tmp}/qbx-gates.XXXXXX")"
+trap 'rm -rf "$LOG_DIR"' EXIT
+
 # The static checkers, in CLAUDE.md's order. Stdlib-only python, so this runs
 # anywhere python3 does.
 #
@@ -48,17 +58,33 @@ say() { printf '\n=== %s ===\n' "$*"; }
 #
 # A checker in tools/ is not a gate until this loop names it. When you add one,
 # add it here IN THE SAME COMMIT and run ci/gates.sh to see it in the output.
+#
+# A FAIL NAMES ITS EXIT STATUS, AND AN EMPTY LOG SAYS SO (QBX-348). Every
+# checker prints something on success and on failure, so a FAIL with no output
+# is never the checker's verdict. It is python failing to write that output
+# (exit 120: the log's filesystem is full -- a tmpfs /tmp shared with build
+# trees -- or unwritable), or the shell failing to open the log (exit 1, with
+# bash's own message above). Saying which is the difference between a rerun and
+# a guess.
 run_static() {
     say "Static checkers"
-    local t
+    local t rc
     for t in check_layering check_logging check_includes check_tempo_authority \
              check_product_name check_pathroot check_root_resolution; do
         printf '  %-24s' "$t"
-        if python3 "tools/$t.py" >"/tmp/$t.log" 2>&1; then
+        rc=0
+        python3 "tools/$t.py" >"$LOG_DIR/$t.log" 2>&1 || rc=$?
+        if [ "$rc" -eq 0 ]; then
             echo "PASS"
         else
-            echo "FAIL"
-            sed 's/^/      /' "/tmp/$t.log"
+            echo "FAIL (exit $rc)"
+            if [ -s "$LOG_DIR/$t.log" ]; then
+                sed 's/^/      /' "$LOG_DIR/$t.log"
+            else
+                echo "      (no output, so not the checker's verdict: exit 120 is"
+                echo "       python unable to write $LOG_DIR -- is that filesystem"
+                echo "       full? -- and exit 1 is the shell unable to open it)"
+            fi
             return 1
         fi
     done
