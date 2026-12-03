@@ -41,6 +41,7 @@ set(APP_MODEL_FILES
     model/include/app/model/srecordingfiles.h
     model/include/app/model/sunusedclips.h
     model/include/app/model/sprojectprops.h
+    model/include/app/model/srangeseed.h
     model/include/app/model/sarmcensus.h
     model/include/app/model/ssolorules.h
     model/include/app/model/sroutinggraph.h
@@ -632,6 +633,7 @@ set(APP_UI_FILES
     testkit/include/app/testkit/stabtestactions.h
     testkit/include/app/testkit/strackselectionactions.h
     testkit/include/app/testkit/stransporttestactions.h
+    testkit/include/app/testkit/srenderdialogtestactions.h
     testkit/include/app/testkit/sstatusbartestactions.h
     testkit/include/app/testkit/sassertunsavedchangesaction.h
     testkit/include/app/testkit/ssavewindowlayoutaction.h
@@ -715,6 +717,7 @@ set(APP_UI_FILES
     testkit/src/sarrangementtestactions.cpp
     testkit/src/strackselectionactions.cpp
     testkit/src/stransporttestactions.cpp
+    testkit/src/srenderdialogtestactions.cpp
     testkit/src/sstatusbartestactions.cpp
     testkit/src/sassertunsavedchangesaction.cpp
     testkit/src/ssavewindowlayoutaction.cpp

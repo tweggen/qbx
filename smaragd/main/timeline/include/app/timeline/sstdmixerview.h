@@ -603,14 +603,13 @@ public:
     double getBPM() const; 
     void setBPM( double );
 private:
-    // INITIALISED, and the zero is load-bearing (QBX-288): SMVActualView's
-    // constructor runs loadRangeFromProject() from inside SStdMixerView's
-    // constructor, BEFORE that constructor sets this spec, so a fresh
-    // project's made-up default range is computed from these two members as
-    // they stand. Zero gives an empty range, which is what every build used
-    // to read off a zeroed heap and what transport_readout asserts; left
-    // uninitialised, any reused heap chunk (ASan's 0xbe fill, glibc's
-    // malloc.perturb) turns it into a selection nobody made.
+    // INITIALISED (QBX-288). SMVActualView's constructor runs from inside
+    // SStdMixerView's constructor, BEFORE that constructor sets this spec;
+    // until QBX-350 loadRangeFromProject() computed a made-up default range
+    // from these two members as they stood there, and an uninitialised heap
+    // chunk (ASan's 0xbe fill, glibc's malloc.perturb) turned it into a
+    // selection nobody made. Nothing reads the spec that early any more, and
+    // the zero stays so nothing that ever does reads garbage.
     double timeGridWidth_ = 0.0;
     short emphasizeGrids_[4] = { 0, 0, 0, 0 };
 };

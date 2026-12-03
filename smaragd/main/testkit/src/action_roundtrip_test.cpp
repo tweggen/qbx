@@ -788,6 +788,9 @@ const Fixture kFixtures[] = {
       "<assert-midi-options contains='backend=capture' absent='virtual=no'"
       " outputPorts='1' inputPorts='1'/>" },
     { "set-option", "<set-option key='midi/outOffsetMs' value='120'/>" },
+    // QBX-350. Both attributes are written only when given.
+    { "assert-render-dialog",
+      "<assert-render-dialog contains='extent=selection' absent='start=0.000000'/>" },
     // QBX-341. Every attribute is always written.
     { "midi-out-emit",
       "<midi-out-emit trackPath='0' kind='chase' key='62' velocity='0.3'"

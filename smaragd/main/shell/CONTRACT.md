@@ -491,9 +491,10 @@ start and a record stop MEAN in the app.
     range = the LOOP, whatever Punch says (cycle wins, and the readout shows
     `Range: loop (punch overridden by cycle)`); Cycle off + `Punch` on + a
     valid range = the PUNCH region; anything else records normally. A VALID
-    range is `rangeValid` AND `rangeEnd > rangeStart`, from the PROPERTIES --
-    not the default range an arranger draws for a project that stored none
-    (QBX-236), which neither the loop nor a punch can see.
+    range is `rangeValid` AND `rangeEnd > rangeStart`, from the PROPERTIES,
+    and since QBX-350 that is also the range the arranger draws (inv. 68): a
+    NEW project's bars 5-9 are STORED when it is created
+    (`srangeseed::seedInto`), and the view shows nothing the properties lack.
     *(Correction, 2026-12-02, QBX-174: until then a valid range with Cycle off
     punched by itself -- "one range, two readings, no second UI" -- so a range
     set for a render turned the next take into a punch nobody asked for and
@@ -2407,10 +2408,20 @@ bar.beat.tick, 1-based, a length 0-based; time as m:ss.mmm). It only formats;
 
 - **The range is the ACTIVE arranger's**, read from the view
   (`SMVActualView::hasRange/getRangeStart/getRangeEnd`), never from
-  `SProjectProps::Range*`: the arranger may show a default it made up and
-  never stored (`loadRangeFromProject`), and each arranger view holds its
-  own. `retargetTransportReadout()` re-points at the active one on
-  `SViewTabs::activeRootChanged`. A zero-length range is no selection.
+  `SProjectProps::Range*`: it is what the user SEES, live mid-drag, and each
+  arranger view holds its own. `retargetTransportReadout()` re-points at the
+  active one on `SViewTabs::activeRootChanged`. A zero-length range is no
+  selection. *(Correction, 2026-12-03, QBX-350: this bullet also said "the
+  arranger may show a default it made up and never stored". It no longer
+  can: `loadRangeFromProject` shows exactly the stored range, and a new
+  project's bars 5-9 are stored at creation by `srangeseed::seedInto` --
+  File > New and `close-project`, never after a load and never in
+  `SProjectProps::defaults()`. The made-up default was in any case an EMPTY
+  range at 0, computed before the view's grid spec was set (QBX-288), never
+  the bars 5-9 it was meant to be. The readout's `sel=` (the view) and
+  `rangeRole=` (the properties, via `srecrange::resolve`) therefore agree;
+  `range_seed_new_project.qxa` asserts it on a new project, with Home/End and
+  the render dialog's time selection.)*
 - **Bars go through the project's `twTempoMap` only**, exactly to ticks and
   then to the NEAREST tick: a bar line at 143 BPM is a fractional frame, the
   render boundary floors it, and a floor to ticks would read bar 10 as

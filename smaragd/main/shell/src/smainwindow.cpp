@@ -82,6 +82,7 @@
 #include "app/servicesui/soptions.h"
 #include "app/shell/srecordmodeseed.h"
 #include "app/shell/sautofadeseed.h"
+#include "app/model/srangeseed.h"
 #include "app/shell/sunusedrecordingsview.h"
 #include "app/objects/cut/scut.h"
 #include "app/objects/wave/splainwave.h"
@@ -1102,6 +1103,13 @@ void SMainWindow::fileNew()
     // over whatever is already there — and every one of them would render
     // differently than it does today.
     sautofadeseed::seedInto( currentProject_ );
+    // ...and the RANGE, bars 5-9 (QBX-236, stored since QBX-350): STORED in
+    // the range properties, so the ruler draws what the cycle, a punch, the
+    // transport readout, Home/End and the render dialog's time selection all
+    // read. The same rule again: never on the fileOpen path, where an old
+    // project saved without a range must load without one. Before the
+    // project is bound, so it neither dirties it nor takes an undo step.
+    srangeseed::seedInto( currentProject_ );
 
     createDocksToolbars();    
     // (void) efl;
