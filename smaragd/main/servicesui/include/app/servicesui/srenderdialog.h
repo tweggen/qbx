@@ -9,6 +9,7 @@
 class QRadioButton;
 class QButtonGroup;
 class QSpinBox;
+class QComboBox;
 class QSlider;
 class QLineEdit;
 class QPushButton;
@@ -63,7 +64,7 @@ private:
     // Quality controls (shown/hidden based on format)
     QSpinBox *wavBitDepthSpinBox_ = nullptr;  // 16, 24, 32
     QSlider *oggQualitySlider_ = nullptr;     // 0-10
-    QSpinBox *mp3BitrateSpinBox_ = nullptr;   // 128-320
+    QComboBox *mp3BitrateCombo_ = nullptr;    // 128/160/192/224/256/320 kbps (QBX-154)
 
     // Channel count: a READ-ONLY display of the project's width (proposal 36
     // B8 decision 3), never a control — see createChannelsRow().
