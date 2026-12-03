@@ -2402,6 +2402,15 @@ bool SStdMixerView::tkToggleTrackHead( STrack *t, const QString &which, bool on 
     return false;      // no head for that track (it is inside a collapsed folder)
 }
 
+QString SStdMixerView::tkDescribeTrackHead( STrack *t )
+{
+    if( !t ) return QString();
+    for( SSMVMixerControl *mc : *controlArray_ ) {
+        if( mc && &mc->getTrack() == t ) return mc->describeHead();
+    }
+    return QString();  // no head: the lane is hidden, or in a collapsed folder
+}
+
 bool SStdMixerView::tkSendFaderKey( STrack *t, const QString &key )
 {
     if( !t ) return false;

@@ -561,7 +561,7 @@ SApplyResult SAssertTrackHeadAction::apply( SProject * )
         qWarning() << "assert-track-head: no main window";
         return { false, nullptr };
     }
-    const QString desc = win->describeTrackHead( trackPath_, headHeight_ );
+    const QString desc = win->describeTrackHead( trackPath_, headHeight_, live_ );
     if( desc.isEmpty() ) {
         qWarning() << "assert-track-head FAILED: no head for track"
                    << trackPath_;
@@ -610,6 +610,7 @@ void SAssertTrackHeadAction::writeXml( QDomElement &elem ) const
     elem.setAttribute( "headHeight", headHeight_ );
     elem.setAttribute( "contains", contains_ );
     elem.setAttribute( "absent", absent_ );
+    if( live_ ) elem.setAttribute( "live", "1" );
     if( !grabPng_.isEmpty() ) {
         elem.setAttribute( "grabPng", grabPng_ );
         if( grabWidth_ > 0 )  elem.setAttribute( "grabWidth", grabWidth_ );
@@ -626,6 +627,14 @@ bool SAssertTrackHeadAction::readXml( const QDomElement &elem, int )
     grabPng_    = elem.attribute( "grabPng", "" );
     grabWidth_  = elem.attribute( "grabWidth", "0" ).toInt();
     grabHeight_ = elem.attribute( "grabHeight", "0" ).toInt();
+    live_       = elem.attribute( "live", "0" ) == QLatin1String( "1" );
+    // A grab paints a FRESH head at headHeight; with live="1" that would be a
+    // picture of a different widget than the one described. Refused.
+    if( live_ && !grabPng_.isEmpty() ) {
+        qWarning() << "assert-track-head: live=\"1\" cannot be combined with"
+                      " grabPng (the grab paints a fresh head)";
+        return false;
+    }
     return true;
 }
 

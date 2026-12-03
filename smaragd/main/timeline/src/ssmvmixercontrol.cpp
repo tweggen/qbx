@@ -35,6 +35,7 @@
 #include "app/timeline/sfadercurve.h"
 #include "app/timeline/spanscale.h"
 #include "app/objects/track/strack.h"
+#include "app/objects/track/srecordmode.h"
 #include "app/objects/track/sliveinputactions.h"
 #include "app/objects/track/sliveinputactions.h"
 #include "app/model/slink.h"
@@ -837,6 +838,12 @@ SSMVMixerControl::SSMVMixerControl(
     qArm_->setStyleSheet( INACTIVE_GLYPH +
         "QPushButton:checked { background:#c04040; color:white; }" );
     qArm_->setContextMenuPolicy( Qt::CustomContextMenu );
+    // The record-mode mark (QBX-170): a dot in R's top-right corner, placed by
+    // applyDensity() for the button's size and shown by refreshRecordModeMark_.
+    qRecModeMark_ = new QLabel( qArm_ );
+    qRecModeMark_->setAttribute( Qt::WA_TransparentForMouseEvents );
+    qRecModeMark_->setFixedSize( 7, 7 );
+    qRecModeMark_->hide();
 
     qTakes_ = new QPushButton( "T", this );
     qTakes_->setCheckable( true );
@@ -952,7 +959,7 @@ SSMVMixerControl::SSMVMixerControl(
     qMute_->setChecked( tk_.isMuted() );
     qSolo_->setChecked( tk_.isSolo() );
     qArm_->setChecked( tk_.isArmedForRecording() );
-    refreshArmTooltip_();
+    refreshRecordModeMark_();   // refreshes the arm tooltip too
     qTakes_->setChecked( smv_.isTrackTakesExpanded( &tk_ ) );
     qGroup_->setChecked( tk_.getEditGroup() != 0 );
     refreshAutomationButton();
@@ -997,9 +1004,22 @@ SSMVMixerControl::SSMVMixerControl(
     // and it changes without this track changing. The mixer pane needed the
     // same connection for the same reason — there, a cached pane kept a
     // width-2 strip live at width 6, which is what found this.
-    if( SProject *proj = SApplication::app().getCurrentProject() )
+    if( SProject *proj = SApplication::app().getCurrentProject() ) {
         QObject::connect( proj, &SProject::channelsChanged,
                           this, [this]( int ) { syncPanEnabled(); } );
+        // THE RECORD-MODE MARK follows arrangementChanged, which the action
+        // chokepoint emits after EVERY applied action, undo and redo included:
+        // the project's `set-property recordMode` and `set-track-record-mode`
+        // on this lane or on a folder above it are all actions, and a folder's
+        // change reaches a child lane by no signal of the child's own. It
+        // READS THE TRACK, and the project outlives it: a track removed by an
+        // action leaves this head retired (deleteLater, never delivered under
+        // --test-case) while the next action still emits. So it is an
+        // outliving connection (QBX-300), cut when the track dies.
+        outlivingConnections_ << QObject::connect(
+            proj, &SProject::arrangementChanged,
+            this, [this]() { refreshRecordModeMark_(); } );
+    }
     QObject::connect( qMute_, SIGNAL( toggled( bool ) ),
                       this, SLOT( muteToggled( bool ) ) );
     QObject::connect( qSolo_, SIGNAL( toggled( bool ) ),
@@ -1310,6 +1330,44 @@ void SSMVMixerControl::refreshArmTooltip_()
     qArm_->setToolTip( armTooltipText_() );
 }
 
+// QBX-170. The view's model is the root that HOLDS this lane (the master's
+// mixer, or an arrangement's container), which is what srecmode walks down
+// from to find a folder ancestor -- the same root the recorders hand it.
+SSMVMixerControl::RecordModeState SSMVMixerControl::recordModeState_() const
+{
+    const SStdMixer *root = smv_.getModel();
+    const SProject *project = root ? root->getProjectSafe() : nullptr;
+    return { srecmode::resolveMode( root, &tk_, project ),
+             srecmode::projectMode( project ) };
+}
+
+void SSMVMixerControl::refreshRecordModeMark_()
+{
+    if( qRecModeMark_ ) {
+        const RecordModeState rm = recordModeState_();
+        // ONLY WHEN IT DIFFERS from the project's: a lane that states the
+        // project's own mode is not marked for stating it.
+        const bool differs = ( rm.resolved != rm.project );
+        if( differs ) {
+            // Coloured for the RESOLVED mode; the tooltip names it. Takes
+            // borrows the T button's blue, Overdub the G button's green.
+            const char *c = "#4080c0";                               // takes
+            if( rm.resolved == QLatin1String( "takes-split" ) ) c = "#8060c0";
+            else if( rm.resolved == QLatin1String( "overdub" ) ) c = "#40a060";
+            else if( rm.resolved == QLatin1String( "replace" ) ) c = "#d08020";
+            // arrangementChanged fires on EVERY applied action, so restyle
+            // only when the colour actually moves.
+            const QString css =
+                QStringLiteral( "QLabel { background:%1; border:1px solid #202020;"
+                                " border-radius:3px; }" ).arg( QLatin1String( c ) );
+            if( qRecModeMark_->styleSheet() != css )
+                qRecModeMark_->setStyleSheet( css );
+        }
+        qRecModeMark_->setVisible( differs );
+    }
+    refreshArmTooltip_();
+}
+
 // The arm button's tooltip, and describeHead()'s `armTip=` field, from ONE
 // function: the seam reports what the button shows.
 QString SSMVMixerControl::armTooltipText_() const
@@ -1322,6 +1380,14 @@ QString SSMVMixerControl::armTooltipText_() const
                                          : QStringLiteral( "none" ) );
     tip += QStringLiteral( "\nMonitor: %1" )
                .arg( STrack::monitorModeToString( tk_.getMonitorMode() ) );
+    // QBX-170: the lane's RESOLVED record mode, beside its monitor mode, and
+    // what it differs from when it does -- the words for the R button's mark.
+    {
+        const RecordModeState rm = recordModeState_();
+        tip += QStringLiteral( "\nRecord mode: %1" ).arg( rm.resolved );
+        if( rm.resolved != rm.project )
+            tip += QStringLiteral( " (the project's is %1)" ).arg( rm.project );
+    }
     // The input-channel selection is visible HERE without opening the menu
     // (main PR #52): the default is no longer "all channels", so a user who
     // never opens the menu still sees which input is being recorded.
@@ -1673,7 +1739,16 @@ QString SSMVMixerControl::describeHead()
         // QBX-292: the arm button's tooltip, its lines joined by " / ".
         // Appended LAST, for the same reason.
         + QStringLiteral( "|armTip=" )
-        + armTooltipText_().replace( QLatin1Char( '\n' ), QStringLiteral( " / " ) );
+        + armTooltipText_().replace( QLatin1Char( '\n' ), QStringLiteral( " / " ) )
+        // QBX-170, APPENDED after armTip: the lane's resolved record mode
+        // (at EVERY density, as Amode: the mode does not stop existing on a
+        // short lane), and whether the mark is ON SCREEN -- read off the mark
+        // and the R button it rides on, not recomputed, so a mark that failed
+        // to show reads 0 here.
+        + QStringLiteral( "|recMode=" ) + recordModeState_().resolved
+        + QStringLiteral( "|recModeMark=" )
+        + ( qRecModeMark_ && !qRecModeMark_->isHidden() && !qArm_->isHidden()
+                ? QStringLiteral( "1" ) : QStringLiteral( "0" ) );
 }
 
 QString SSMVMixerControl::describeMeter()
@@ -1704,6 +1779,8 @@ void SSMVMixerControl::applyDensity( Density d )
     for( QPushButton *b : { qMute_, qSolo_, qArm_, qTakes_, qGroup_,
                             qInstr_, qAuto_ } )
         b->setFixedSize( btn, btn );
+    // The record-mode mark sits in R's top-right corner at either size.
+    if( qRecModeMark_ ) qRecModeMark_->move( btn - qRecModeMark_->width() - 1, 1 );
 
     // The second button pair (proposal 37 6.1): Full density only, and only
     // while the COLUMN still fits. "I" additionally needs slot 0 to actually be

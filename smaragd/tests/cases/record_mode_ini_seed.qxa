@@ -25,8 +25,18 @@
   already means exactly this — "how should a recorded pass combine with what is
   there" — in a three-value vocabulary (new-take | overdub | replace). Plan 53
   keeps it as the SEED for a new project and maps it: new-take and anything
-  unknown land on `takes`, the other two on themselves. `takes-split` has no
-  INI spelling because no release has offered it.
+  unknown land on `takes`, the other two on themselves. `takes-split` had no
+  INI spelling until QBX-170 offered it (below) and is stored as itself.
+
+  THE TRANSPORT SELECTOR'S "Use as default for new projects" (QBX-170, plan
+  53 §5.2) is the other control that writes this key, so its gate lives HERE,
+  in the key's owning case, rather than in transport_record_mode_selector.qxa
+  beside the rest of the selector: a second case touching the key would break
+  the one-owner rule. It is gated as four claims: picking a mode in the
+  selector NEVER writes the INI; the item writes the project's mode in the
+  INI's spelling (`takes` -> `new-take`, the rest as themselves); it writes
+  NOTHING in the project (the next undo is still the pick); and the seed reads
+  what it wrote back into a fresh project.
 
   WHAT THE LOAD HALF CAN AND CANNOT PROVE, measured rather than assumed.
   SProject's property load MERGES over whatever the object already holds, so a
@@ -131,6 +141,41 @@
     <!-- Back to `new-take`, which the steps below start from. -->
     <set-recording-options recordMode="new-take"/>
     <assert-settings-file contains="recordMode=new-take"/>
+
+    <!-- ===== THE TRANSPORT SELECTOR'S DEFAULT ITEM (QBX-170) ============
+         The project here states no mode and reads `takes`; the INI says
+         `new-take`. -->
+    <project-surface-trigger item="recordMode:takes-split"/>
+    <assert-property key="recordMode" equals="takes-split"/>
+    <!-- A PICK IS A PROJECT EDIT AND NEVER REACHES THE INI. -->
+    <assert-settings-file contains="recordMode=new-take"/>
+    <!-- THE ITEM writes the project's mode, as itself... -->
+    <project-surface-trigger item="recordModeDefault"/>
+    <assert-settings-file contains="recordMode=takes-split"/>
+    <!-- ...which the Options page now offers, under Project Settings' word. -->
+    <assert-recording-options contains="|recordMode=takes-split|recordModeShown=Takes, split at the punch|"/>
+    <!-- ...AND NOTHING IN THE PROJECT: the property is untouched, and the
+         next undo is still the PICK, which removes the key again. An item
+         that had pushed an undo step of its own would be undone here instead
+         and leave `takes-split`. -->
+    <assert-property key="recordMode" equals="takes-split"/>
+    <undo/>
+    <assert-property key="recordMode" equals=""/>
+    <!-- That undo is a project edit; the INI keeps what the item wrote. -->
+    <assert-settings-file contains="recordMode=takes-split"/>
+    <!-- THE SEED READS IT BACK: a fresh project starts in `takes-split`, and
+         the selector shows it. -->
+    <close-project/>
+    <assert-record-mode project="takes-split"/>
+    <assert-project-surfaces contains="|recordMode=takes-split|recordModeShown=Ts"/>
+    <!-- `takes` goes into the INI in the INI's OWN spelling, `new-take` -
+         which is also the state the steps below start from. -->
+    <project-surface-trigger item="recordMode:takes"/>
+    <assert-property key="recordMode" equals="takes"/>
+    <assert-settings-file contains="recordMode=takes-split"/>
+    <project-surface-trigger item="recordModeDefault"/>
+    <assert-settings-file contains="recordMode=new-take"/>
+    <assert-settings-file absent="recordMode=takes"/>
 
     <!-- The page offers plan 53's WORDS but stores only the INI's spellings,
          so `takes` is not a value its control can be set to. Refused, and

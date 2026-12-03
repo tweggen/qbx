@@ -361,7 +361,7 @@ public:
     { return { QStringLiteral( "trackPath" ), QStringLiteral( "headHeight" ),
                QStringLiteral( "contains" ), QStringLiteral( "absent" ),
                QStringLiteral( "grabPng" ), QStringLiteral( "grabWidth" ),
-               QStringLiteral( "grabHeight" ) }; }
+               QStringLiteral( "grabHeight" ), QStringLiteral( "live" ) }; }
     SApplyResult apply( SProject *project ) override;
     void writeXml( QDomElement &elem ) const override;
     bool readXml( const QDomElement &elem, int version ) override;
@@ -369,6 +369,9 @@ public:
 private:
     QString trackPath_ = QStringLiteral( "0" );
     int     headHeight_ = 160;
+    // QBX-170: describe the arranger's OWN head (no rebuild, headHeight
+    // ignored), so a value seen arrived through that head's signal wiring.
+    bool    live_ = false;
     QString contains_;
     QString absent_;
     QString grabPng_;

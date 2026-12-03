@@ -843,6 +843,11 @@ public:
     /// has no head, which is what a hidden lane means.
     bool tkSetFaderDb( STrack *t, double db );
     bool tkSendFaderKey( STrack *t, const QString &key );
+    /// QBX-170: describeHead() of `t`'s LIVE head (the one in controlArray_,
+    /// at the size its lane gave it), never a fresh one, so a value read here
+    /// arrived through the head's own signal wiring. Empty when the lane has
+    /// no head (hidden, or inside a collapsed folder).
+    QString tkDescribeTrackHead( STrack *t );
     /// QBX-207: the arranger context menu's three seams, forwarded to the
     /// content view that owns the menu and the click state.
     void    tkAimMenu( STrack *track, offset_t at, SLink *clip,

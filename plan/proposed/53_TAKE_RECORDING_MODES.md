@@ -1056,6 +1056,17 @@ an explicit "Use as default for new projects" item. **INI-key ownership:**
 `record_mode_ini_seed.qxa` (§8 M0) becomes that owner; `midi_record_modes.qxa`
 is rewritten to drive the PROJECT property only and touches no INI key.
 
+*(Correction, 2026-12-03, QBX-170 -- the selector as built: a palette cell
+beside Cycle and Punch whose menu holds the four modes and the default item.
+A pick is an UNDOABLE `set-property` that dirties the project (the author's
+decision of 2026-12-02), not the non-undoable one this table names. The head
+shows a differing mode as a dot on its R button plus a `Record mode:` line in
+R's tooltip, where the monitor mode is shown; it is gone on a Tiny lane with R.
+The default item is not the ONLY writer of `midi/recordMode`: QBX-192's Options
+-> Recording page writes it too, and now offers `takes-split`, which the INI
+stores as itself. Its gate lives in `record_mode_ini_seed.qxa`, the key's owner.
+Shell inv. 77, timeline inv. 14.)*
+
 Per-user preferences (not undoable, `SOpt` keys, `set-option`):
 `transport/locatorAfterRecord = return | stay` (Q12, default `return`);
 `takes/expandOnLanding = never | landing | armed` (Q11, default `landing`).
