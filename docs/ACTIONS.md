@@ -206,7 +206,7 @@ the environment against the INI) is `qxa.vault_xproc`, a driver over
 Work-style preferences roam with the vault, one file per group in
 `<vault>/.prefs/` (`recording`, `mixer-sampler`, `look-and-feel`,
 `media-browser`); machine facts stay in the INI. The table is
-`shell/src/sprefgroups.cpp`, mirrored in shell CONTRACT inv. 80 and gated by
+`shell/src/sprefgroups.cpp`, mirrored in shell CONTRACT inv. 81 and gated by
 `tools/check_pref_groups.py`. Precedence is the vault's group file, then the
 INI, then the default, decided in `SSettings::value()` alone. A `--test-case`
 run binds only a vault `SMARAGD_VAULT_DIR` names. What needs separate starts

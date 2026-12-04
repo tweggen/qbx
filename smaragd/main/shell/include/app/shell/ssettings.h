@@ -32,7 +32,7 @@ public:
     // Generic typed access (persisted). setValue() emits changed() on a real
     // change. Prefer SOpt keys + SOpt::def() for the default.
     //
-    // ROAMING PREFERENCES (plan 59 V6, QBX-358; shell CONTRACT inv. 80). A
+    // ROAMING PREFERENCES (plan 59 V6, QBX-358; shell CONTRACT inv. 81). A
     // work-style key (sprefgroups.h) is answered by the user vault's group
     // file `<vault>/.prefs/<group>.json` FIRST, then by this machine's INI,
     // then by `def` -- in value(), here and only here, so no caller can skip a

@@ -8,7 +8,7 @@ namespace sprefgroups {
 namespace {
 
 // THE TABLE (plan 59 §8.5). One row per key or family. The shell CONTRACT's
-// inv. 80 carries the same table, and tools/check_pref_groups.py fails the
+// inv. 81 carries the same table, and tools/check_pref_groups.py fails the
 // gate when the two disagree or when a key in the sources matches no row --
 // so a new key is classified HERE, in the same commit that adds it, and the
 // CONTRACT row beside it. Keep one row per line in the `{ key, match, group }`

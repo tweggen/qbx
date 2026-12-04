@@ -3151,7 +3151,7 @@ completes a missing skeleton there; V1, which scans, should decide whether
 test mode ignores it, as
 `SSettings::setTestMode` does for device ids).
 
-## inv. 80 — WORK-STYLE PREFERENCES ROAM WITH THE VAULT, one file per group; precedence is decided in `SSettings::value()` alone (plan 59 V6, QBX-358)
+## inv. 81 — WORK-STYLE PREFERENCES ROAM WITH THE VAULT, one file per group; precedence is decided in `SSettings::value()` alone (plan 59 V6, QBX-358)
 
 `SSettings` (`ssettings.h`) answers every key. A key in a ROAMING GROUP
 (`sprefgroups.h`) is answered by `<vault>/.prefs/<group>.json` first, then by

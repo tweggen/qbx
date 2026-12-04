@@ -23,7 +23,7 @@
 // among them), the plugin scan, window and dock layout, accounts and secrets.
 //
 // THE TABLE IS IN sprefgroups.cpp, AND THE SHELL CONTRACT MIRRORS IT (inv.
-// 80). tools/check_pref_groups.py fails the gate when a key any source reads
+// 81). tools/check_pref_groups.py fails the gate when a key any source reads
 // or writes through SSettings matches no row, and when the CONTRACT's table
 // and this one disagree. A key that reaches SSettings at run time without a
 // row (a test's own key, a hand-edited INI) is treated as a MACHINE fact --

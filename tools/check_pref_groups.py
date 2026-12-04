@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Every settings key is classified: roaming group or machine fact.
 
-Plan 59 V6 (QBX-358, shell CONTRACT inv. 80). A work-style preference roams
+Plan 59 V6 (QBX-358, shell CONTRACT inv. 81). A work-style preference roams
 with the user vault in `<vault>/.prefs/<group>.json`; a machine fact (audio
 device, MIDI ports, paths, the plugin scan, layout, accounts) stays in this
 machine's smaragd.ini. Which is which is ONE table,
@@ -200,9 +200,9 @@ def main():
     cpp = {(k, m, g) for k, m, g, _ in rows}
     doc = contract_rows(problems)
     for r in sorted(cpp - doc):
-        problems.append(f"CONTRACT.md inv. 80 lacks the row `{r[0]}` | {r[1]} | {r[2]}")
+        problems.append(f"CONTRACT.md inv. 81 lacks the row `{r[0]}` | {r[1]} | {r[2]}")
     for r in sorted(doc - cpp):
-        problems.append(f"CONTRACT.md inv. 80 has a row sprefgroups.cpp lacks: "
+        problems.append(f"CONTRACT.md inv. 81 has a row sprefgroups.cpp lacks: "
                         f"`{r[0]}` | {r[1]} | {r[2]}")
 
     if problems:
@@ -210,7 +210,7 @@ def main():
         for p in problems:
             print("  " + p)
         print("Classify the key in smaragd/main/shell/src/sprefgroups.cpp AND "
-              "in the table of smaragd/main/shell/CONTRACT.md inv. 80.")
+              "in the table of smaragd/main/shell/CONTRACT.md inv. 81.")
         return 1
     print(f"check_pref_groups: OK ({len(rows)} rows; every key in the sources "
           f"is classified; the CONTRACT table matches)")
