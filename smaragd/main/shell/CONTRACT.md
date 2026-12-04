@@ -3150,3 +3150,66 @@ does not address it); a manual `--test-case` run WITHOUT
 completes a missing skeleton there; V1, which scans, should decide whether
 test mode ignores it, as
 `SSettings::setTestMode` does for device ids).
+
+## inv. 80 — the vault's INDEX is per machine, hashes BYTES lazily, and writes nothing into the vault but a sidecar the user asked for (plan 59 V1, QBX-357)
+
+`SVaultIndex` (`svaultindex.h`) is the vault's per-machine index. It re-binds
+on `SVault::changed()` and never resolves the location itself (inv. 79).
+
+1. **Identity is SHA-256 of the file's bytes** (`QCryptographicHash`),
+   written `sha256:<64 lowercase hex>` (plan 59 §3.3, D4, inv. 1). Not
+   `twcontenthash`, which hashes decoded PCM and is a cache key.
+2. **Lazy, on one worker.** A scan only STATS. A path whose (size, mtime)
+   equals what the index holds keeps its hash unread; anything else is queued
+   for a private one-thread `QThreadPool`. A result is applied on the GUI
+   thread only if the file's size and mtime did not move while it was read (a
+   sync tool still writing); otherwise the next scan queues it again. A
+   renamed file is a new path and is hashed again; its hash finds it.
+3. **The index lives at `<base>/<vault id>/index`**, `<base>` being
+   `SMARAGD_VAULT_INDEX_DIR` (tests; every qxa case gets its own under
+   `test-config/<case>/vault-index`) or `CacheLocation/vault`. A base that
+   would put it inside the vault is refused and the index stays in memory
+   (inv. 3: no shared index in the synced folder). JSON through `QSaveFile`;
+   a missing, foreign or unreadable index is ignored and rebuilt.
+4. **What is an item:** every regular file below the root except names
+   starting with `.` (and everything under such a folder: `.vault/`,
+   `.prefs/`, `.trash/`, and the sync tools' own bookkeeping and temp files),
+   sidecars, conflict copies, and folders reached through a symbolic link.
+   *(The dot rule is a decision this milestone made; plan 59 names only
+   qbx's own dot-folders.)* Two files with one hash are ONE item with two
+   locations, logged once, neither touched.
+5. **Conflict copies** (§3.11): `name (conflicted copy <date> <time>).ext`
+   (Nextcloud), `name.sync-conflict-<date>-<time>[-<dev>].ext` (Syncthing),
+   `name (<who>'s conflicted copy <date>).ext` (Dropbox) are recognised by
+   pattern, never indexed, listed with the file they copy, and logged ONCE per
+   process and vault, naming both files. A conflict copy of a sidecar is a
+   conflict too.
+6. **Sidecars** (§3.4): `<file>.qbxv`, `{format, hash, size, tags, note,
+   added}`, read on every scan. An item's tags come from the sidecar beside
+   one of its files, else from a sidecar whose own file is gone and whose
+   `hash` names the item — RE-PAIRED in the index only; the stray sidecar is
+   not moved. `writeSidecar()` is the only writer (a user's tag, later "Add to
+   vault"); it hashes first if needed, keeps `added`, and writes nothing when
+   the bytes would not change. A scan never writes into the vault (inv. 2).
+7. **The watcher and the startup scan.** A `QFileSystemWatcher` on every
+   indexed folder rescans after a 300 ms debounce; bind schedules a scan from
+   the event loop (startup, or a new vault), so what a sync tool brought in
+   while qbx was closed is picked up. With no vault the index is inert and
+   touches no file (inv. 9).
+
+Gate: `vault_index.qxa` (one process: the known hash of a fixed text file,
+one item in two places, a dot-folder skipped, the three conflict spellings
+recognised and reported once, an unchanged rescan reading nothing, a changed
+file rehashed once, a rename found by hash, a sidecar written only by tagging
+and re-paired by hash after it was moved, a file without one still an item,
+the watcher picking up a new file in a new and in an existing folder) and
+`qxa.vault_index_xproc` (`tests/run_vault_index_xproc.cmake`: every index
+hash against CMake's `file(SHA256)`, the vault's tree exactly the generated
+files plus `.vault/id` and `.vault/format`, a second start rehashing only the
+renamed and the changed file, a deleted index rebuilt to the same hashes).
+**NOT GATED:** real sync tools (only their file names are); the watcher's
+latency on Windows and macOS, and a file modified IN PLACE without a folder
+event (the next startup scan catches it); a change that keeps both size and
+mtime (it is not rehashed, by design); the drop of a hash read while the file
+was still being written; very large collections — the stat walk runs on the
+GUI thread, and Linux's inotify watch limit bounds the watcher.
