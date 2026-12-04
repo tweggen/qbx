@@ -43,6 +43,7 @@
 #include "app/model/sprojectprops.h"
 #include "app/shell/ssettings.h"
 #include "app/shell/svault.h"
+#include "app/shell/svaultindex.h"
 #include "app/shell/smidiinputhub.h"
 #include "app/shell/smidioutpump.h"
 #include "app/shell/saudiorecorder.h"
@@ -1266,6 +1267,10 @@ SApplication::SApplication( int &argc, char **argv )
     // (plan 59 inv. 9), and it never asks: the first-use dialog is for the
     // first thing that NEEDS the vault (SVaultDialog::request), not for start.
     SVault::instance().init();
+    // Plan 59 V1 (QBX-357): the vault's per-machine index. It re-binds on
+    // SVault::changed(); with no vault it is inert and touches no file. Its
+    // startup scan runs from the event loop, never on this stack.
+    SVaultIndex::instance().bind();
     // Plan 59 V6 (QBX-358): the work-style preferences follow the vault --
     // its `.prefs/<group>.json` answers before the INI from here on, and a
     // first use copies the INI's values into it once. Bound before anything

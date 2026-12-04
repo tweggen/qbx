@@ -201,6 +201,23 @@ the environment against the INI) is `qxa.vault_xproc`, a driver over
 | `assert-vault-options` | SAssertVaultOptionsAction | testkit/src/svaulttestactions.cpp | `contains` = "", `absent` = "" (at least one). Builds the REAL `SOptionsDialog` off screen and matches `describeVaultPage()`: `state=…\|shown=<status text>\|idShown=…\|choose=1\|forget=0\|treeIndex=9\|stackIndex=9`. Both buttons are greyed while `SMARAGD_VAULT_DIR` owns the location; Forget also with no vault. |
 | `vault-options-press` | SVaultOptionsPressAction | testkit/src/svaulttestactions.cpp | `button` (`choose` \| `forget`, required). Presses the Vault page's button on a REAL, off-screen `SOptionsDialog` (`pressVaultButton()`). A greyed button is REFUSED, as the mouse finds it dead (`QAbstractButton::click()` would fire anyway). `choose` opens the location dialog, which answers NO headless. |
 
+### The vault index (plan 59 V1, QBX-357)
+
+`SVaultIndex` (shell) is the vault's per-machine index: SHA-256 of each
+file's bytes (`sha256:<hex>`), hashed lazily on one worker and cached by
+(path, size, mtime) in `<SMARAGD_VAULT_INDEX_DIR or CacheLocation/vault>/<vault
+id>/index`, never in the vault. Dot-names, sidecars (`*.qbxv`) and sync-tool
+conflict copies are not items. Paths in these verbs are RELATIVE to the vault
+root unless said otherwise. None is undoable. What needs separate starts is
+`qxa.vault_index_xproc`; `vault_index` is the one-process case.
+
+| Verb | Class | Source (under smaragd/main/) | Attributes (name = default) |
+|---|---|---|---|
+| `rescan-vault` | SRescanVaultAction | testkit/src/svaultindextestactions.cpp | `wait` = "1", `timeoutMs` = "60000". `SVaultIndex::rescan()` now (a stat walk; it queues what needs a hash), then, with `wait`, pumps the event loop until nothing is queued and the index is on disk. Refused with no vault, or when the wait times out. |
+| `assert-vault-index` | SAssertVaultIndexAction | testkit/src/svaultindextestactions.cpp | Per path (`path`): `hash` (exact; "" = not hashed), `indexed` (0 \| 1), `sameAs` (another path with the same, NON-EMPTY hash; `sameAs` = its own path asserts "hashed"), `tags` (comma list, compared sorted). Per hash (`hash` without `path`): `paths` (`;`-joined, sorted), `tags`. Fields of `SVaultIndex::describe()`, each exact: `active`, `files`, `hashed`, `pending`, `items`, `duplicates`, `conflicts`, `sidecars`, `orphanSidecars`, `repaired` (orphan sidecars re-paired by hash), `rehashes` (hashes applied by this process), `sidecarWrites`, `indexOutsideVault`. `contains` / `absent` are substrings of the dump (e.g. `conflictList=<copy>><original>;…`). `idle` = "" (`1` waits for the index to go idle first), `timeoutMs` = "0" (re-check until everything holds or it elapses: the watcher). At least one check is required. |
+| `tag-vault-item` | STagVaultItemAction | testkit/src/svaultindextestactions.cpp | `path` (required), `tags` = "" (comma list), `note` = "". The user tags an item: `SVaultIndex::writeSidecar()`, the only sidecar writer, writes `<file>.qbxv` through `QSaveFile` (hashing the file first if the index has no hash yet), and writes nothing when the bytes would not change. Refused when the path is not an item. |
+| `test-file-op` | STestFileOpAction | testkit/src/svaultindextestactions.cpp | `op` (`rename` \| `copy` \| `remove` \| `append`, required), `path` (required), `to` (rename/copy), `text` (append). What a file manager or a sync tool does OUTSIDE qbx. Both paths are relative to the case's output directory (an absolute path or `..` is refused); missing folders of `to` are created. |
+
 ## Roaming preferences (plan 59 V6, QBX-358)
 
 Work-style preferences roam with the vault, one file per group in
@@ -218,6 +235,7 @@ or another device's files is `qxa.vault_prefs_xproc`, a driver over
 | `assert-option` | SAssertOptionAction | testkit/src/sroamingprefstestactions.cpp | `key` (required), `value`, `source` (`vault` \| `ini` \| `default`); at least one of the last two. `value` compares `SSettings::value( key, SOpt::def( key ) ).toString()` (a list joined with `,`); `source` is `SSettings::sourceOf()`, the same lookup `value()` makes, so a case can tell WHICH precedence step answered. On a failure it prints `describeRoaming()` |
 | `assert-roaming-prefs` | SAssertRoamingPrefsAction | testkit/src/sroamingprefstestactions.cpp | Each matches its own `\|`-separated FIELD of `SSettings::describeRoaming()` exactly: `bound` (1 = a vault's `.prefs/` answers), `migrated` (this machine has done its first use into this vault), `migrationWrites`, `groupWrites` (group files this process wrote by first use / by a preference write), `conflictReports` (conflict copies reported, each once per process), `conflicts` (the conflict copies seen at the last scan, `;`-joined, sorted by code point), `files` (the group stems that have a file, `,`-joined, in the fixed order recording, mixer-sampler, look-and-feel, media-browser), `unreadable` (stems whose file cannot be parsed), `refused` (writes refused). `root` is resolved against the case's output directory when relative. `contains` / `absent` are substrings of the whole dump. At least one attribute is required. Counters are there because "a restore never writes" is a claim about WRITES: a write followed by a restore leaves the same bytes |
 | `vault-sync-deliver` | SVaultSyncDeliverAction | testkit/src/sroamingprefstestactions.cpp | `from` (relative = under the case's output directory), `to` (relative to the vault root; required). What a sync tool does while qbx runs: replaces `<vault>/<to>` whole (QSaveFile) with the bytes of `from`. Refused with no open vault and when `to` leaves the vault |
+
 
 ## Sidechains (proposal 55 M4)
 
