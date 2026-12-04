@@ -3265,17 +3265,21 @@ from SApplication's constructor right after `bind()`).
 
 Gate: `vault_ref_roundtrip.qxa` (a clip and two sampler layers — a plain
 program and a library's overlay — placed from the vault, saved with no path
-into the vault, undone byte-identically to the project before, redone
-byte-identically, saved -> loaded -> saved byte-identically, and resolved
+into the vault, undone to the project before and redone (per element: every
+`<vaultref>`, `filename` and program text), a deleted vault clip's undo
+restoring the reference, saved -> loaded -> saved with every reference element verbatim, and resolved
 again after both items moved inside the vault with the background hasher
 held, so both were hashed on demand), `vault_ref_missing.qxa` (other bytes
 of the same size at the hint's path under the recorded name: reported, not
-used, placeholders, the project saved back byte-identically; the same with
+used, placeholders, every reference saved back verbatim; the same with
 no vault; find-missing by hash from a folder outside the vault, a decoy of
 another size not read, the finds added to the vault and resolved at the
 next load) and `vault_ref_off.qxa` (`SMARAGD_VAULT_DIR=off`, a committed
-project with both kinds of reference: placeholders, saved back
-byte-identically to the committed file). **NOT GATED:** the "Find missing"
+project with both kinds of reference: placeholders, every reference, the `filename`
+and the program text saved back byte-identical to the committed file, an
+attribute no build knows included). A whole `.qxp` is never byte-identical
+across a load (object ids are addresses, the loader orders objects), so
+"verbatim" is gated per element (`assert-file-matches`). **NOT GATED:** the "Find missing"
 UI (there is none yet: the flow and its wording are open, see QBX-359), a
 live re-link of a placeholder once its item is found (it resolves at the
 next load); a vault reference in a preset (no presets yet); hashing on demand
