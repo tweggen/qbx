@@ -3213,3 +3213,71 @@ event (the next startup scan catches it); a change that keeps both size and
 mtime (it is not rehashed, by design); the drop of a hash read while the file
 was still being written; very large collections — the stat walk runs on the
 GUI thread, and Linux's inotify watch limit bounds the watcher.
+
+## inv. 81 — a VAULT REFERENCE resolves by HASH ONLY, to a LOCAL path, before anything downstream sees it; one that does not resolve is a placeholder saved back verbatim (plan 59 V2, QBX-359)
+
+A project refers to a vault item by `SVaultRef` (`app/model/svaultref.h`):
+`<vaultref hash="sha256:…" size="…" name="…" hint="…" vault="…"/>`. The
+model, the wave and the sampler slices cannot see the index, so the shell
+installs ONE resolver into `svaultref` (`SVaultIndex::installResolver()`,
+from SApplication's constructor right after `bind()`).
+
+1. **Identity is the hash, and nothing else resolves** (plan 59 inv. 1).
+   `SVaultIndex::find( hash, size )` takes no name and no hint: a path the
+   index holds for the hash whose file is unchanged since it was hashed (a
+   changed one is hashed again first), else an entry not hashed yet whose
+   SIZE matches, hashed on demand, synchronously (§3.7). A pending startup
+   scan runs first, so a project opened at startup resolves.
+2. **A size match with a hash mismatch is reported, never used** (§7 V2):
+   `why` names how many files of that size hash differently and one of them.
+   The rejected design — resolving by name, hint or size — is what the gate's
+   fixture would catch: other bytes of the same size sit at the hint's path,
+   under the recorded name.
+3. **Downstream sees a LOCAL path** (inv. 4). The wave links the resolved
+   file through `SProject::linkToFile()`; a sampler layer's job decodes it.
+   Nothing stores the local path: the wave is saved as the reference
+   (`filename='vault:<hash>'` plus the `<vaultref>` child, so an older build
+   keeps a placeholder), a layer's src stays `vault:<hash>` in the program
+   text, with the other fields as `<vaultref>` children of qbx's
+   `<SSamplerProgram>` element, one per hash the program (or its library's
+   base or overlay) names. The hint is updated to where the item was found.
+4. **Missing** — no vault (absent, `SMARAGD_VAULT_DIR=off`, unavailable), no
+   entry, or a hash mismatch — **is the existing placeholder** (inv. 5): the
+   clips are kept, silent; the layer plays nothing and keeps its src; the
+   reference is written back VERBATIM (unknown attributes included, and a
+   bare `filename='vault:…'` gets no `<vaultref>` it did not have). Announced
+   in the log with name, hint, hash and why (once per wave, once per layer
+   and hash), listed in `SProject::missingFiles()` for the load's one dialog
+   (clips) and in `SProject::missingVaultRefs()` (clips and layers).
+5. **Writing.** Only a NEW placement from the vault writes a reference:
+   `place-vault-item` (the seam V4's and V5's callers will use) resolves the
+   hash and places add-sample over the LOCAL path, stamped with the
+   reference, or set-layer `src="vault:<hash>"`. A placement from disk copies
+   into the project as before (D6/D8). `add-sample` carries the reference
+   (`vaultHash`…`vaultId`) and `remove-sample`'s inverse hands it back, so an
+   undone and redone vault placement is a vault placement still; when its
+   local path no longer links, add-sample resolves the hash again.
+6. **Find missing** (`find-missing`): searches folders the user names for
+   files whose BYTES are one of `missingVaultRefs()` (only files of a wanted
+   size are hashed), and may copy each find into a vault folder (never moved,
+   nothing overwritten, the same bytes reused). The references resolve at the
+   next load.
+
+Gate: `vault_ref_roundtrip.qxa` (a clip and two sampler layers — a plain
+program and a library's overlay — placed from the vault, saved with no path
+into the vault, undone byte-identically to the project before, redone
+byte-identically, saved -> loaded -> saved byte-identically, and resolved
+again after both items moved inside the vault with the background hasher
+held, so both were hashed on demand), `vault_ref_missing.qxa` (other bytes
+of the same size at the hint's path under the recorded name: reported, not
+used, placeholders, the project saved back byte-identically; the same with
+no vault; find-missing by hash from a folder outside the vault, a decoy of
+another size not read, the finds added to the vault and resolved at the
+next load) and `vault_ref_off.qxa` (`SMARAGD_VAULT_DIR=off`, a committed
+project with both kinds of reference: placeholders, saved back
+byte-identically to the committed file). **NOT GATED:** the "Find missing"
+UI (there is none yet: the flow and its wording are open, see QBX-359), a
+live re-link of a placeholder once its item is found (it resolves at the
+next load); a vault reference in a preset (no presets yet); hashing on demand
+of a very large vault at load (it is synchronous, on the GUI thread, but only
+for files of the reference's size).

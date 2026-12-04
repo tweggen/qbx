@@ -26,7 +26,8 @@ class SRescanVaultAction : public SAction
 public:
     QString name() const override { return QStringLiteral( "rescan-vault" ); }
     QStringList knownAttributes() const override
-    { return { QStringLiteral( "wait" ), QStringLiteral( "timeoutMs" ) }; }
+    { return { QStringLiteral( "wait" ), QStringLiteral( "timeoutMs" ),
+               QStringLiteral( "holdHashing" ) }; }
     SApplyResult apply( SProject *project ) override;
     void writeXml( QDomElement &elem ) const override;
     bool readXml( const QDomElement &elem, int version ) override;
@@ -34,6 +35,9 @@ public:
 private:
     bool wait_ = true;
     int  timeoutMs_ = 60000;
+    // "" = leave as is; "1" holds the background hasher (needs wait="0"), "0"
+    // releases it (SVaultIndex::setHashingHeld, plan 59 V2).
+    QString holdHashing_;
 };
 
 /// `assert-vault-index` -- match SVaultIndex. Paths are RELATIVE to the vault

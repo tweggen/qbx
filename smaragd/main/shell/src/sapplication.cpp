@@ -1271,6 +1271,9 @@ SApplication::SApplication( int &argc, char **argv )
     // SVault::changed(); with no vault it is inert and touches no file. Its
     // startup scan runs from the event loop, never on this stack.
     SVaultIndex::instance().bind();
+    // Plan 59 V2 (QBX-359): vault references in a project resolve through the
+    // index, by hash, before anything downstream sees them.
+    SVaultIndex::installResolver();
 
     // Proposal 38 gate 3: the media cache's root and cap, and the two hooks
     // the media layer places through. Before the plugin scan for no reason

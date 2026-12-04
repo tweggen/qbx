@@ -111,6 +111,53 @@ public:
 
     int rehashes() const { return rehashes_; }
 
+    // RESOLUTION (plan 59 V2, QBX-359; §3.7, inv. 1). Where are the bytes
+    // `hash` names? By HASH ONLY: a reference's name and hint are not even
+    // parameters. In order:
+    //   1. a path the index holds for `hash` whose file is unchanged since it
+    //      was hashed (size, mtime); a changed one is hashed again first;
+    //   2. an entry not hashed yet whose size is `size` (> 0), hashed NOW,
+    //      synchronously ("hashed on demand before giving up");
+    // and otherwise nothing. A pending startup scan runs first (a project
+    // opened at startup is loaded before the event loop would run it).
+    // `sizeMatches` counts the files of that size whose bytes are NOT these:
+    // a size match with a hash mismatch, reported in `why`, never used.
+    struct Found {
+        QString rel;          // relative to the root; "" = not found
+        QString why;          // why not
+        int     sizeMatches = 0;
+    };
+    Found find( const QString &hash, qint64 size );
+    // The hash of the item at `relPath`, hashing it now (on demand) when the
+    // index has none yet; "" when it is not an item or cannot be read.
+    QString ensureHashed( const QString &relPath );
+    // TEST SEAM (rescan-vault holdHashing=): while held, what a scan queues
+    // is NOT handed to the worker, so a case can load a project against
+    // entries that are indexed and not hashed. Releasing queues them again.
+    void setHashingHeld( bool held );
+    bool hashingHeld() const { return hashingHeld_; }
+    int onDemandHashes() const { return onDemand_; }
+
+    // Installs svaultref's resolver (the model's hook, app/model/svaultref.h):
+    // SVault's state first (disabled, absent, unavailable), then find().
+    // Called once by SApplication's constructor, after bind().
+    static void installResolver();
+
+    // FIND MISSING (§3.7): walks `folders` (absolute, recursive, symbolic
+    // links to folders not followed) for files whose bytes are one of
+    // `wanted` (hash -> size, size -1 = unknown). Only files of a wanted size
+    // are hashed unless some size is unknown. Returns hash -> the first
+    // absolute path found, in sorted walk order. `*hashed` = files hashed.
+    static QHash<QString, QString> searchFolders( const QStringList &folders,
+                                                  const QHash<QString, qint64> &wanted,
+                                                  int *hashed = nullptr );
+    // Copies `absSource` into the vault folder `intoRel` (created if missing)
+    // under its own name, or "<base> (2).<ext>", ... when that name is taken
+    // by other bytes; the same bytes already there are reused, nothing is
+    // overwritten. Then rescans and waits for the index. Returns "" and the
+    // vault-relative path in *rel, or why it refused.
+    QString copyIntoVault( const QString &absSource, const QString &intoRel, QString *rel );
+
     // `active=..|root=..|index=..|indexOutsideVault=..|files=..|hashed=..|
     // pending=..|items=..|duplicates=..|conflicts=..|sidecars=..|
     // orphanSidecars=..|repaired=..|rehashes=..|scans=..|sidecarWrites=..|
@@ -186,7 +233,15 @@ private:
     qint64 hashedBytes_ = 0;
     qint64 hashMs_      = 0;
 
+    // find()'s synchronous hash of one entry; "" when unreadable.
+    QString hashNow_( const QString &rel );
+
     int rehashes_      = 0;
+    int onDemand_      = 0;
+    bool hashingHeld_  = false;
+    QStringList heldRels_;
+    int resolves_      = 0;
+    int mismatches_    = 0;
     int scans_         = 0;
     int sidecarWrites_ = 0;
     int indexWrites_   = 0;

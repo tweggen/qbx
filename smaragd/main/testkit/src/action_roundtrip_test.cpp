@@ -87,7 +87,7 @@ const Fixture kFixtures[] = {
     // --- the vault index (plan 59 V1, QBX-357). assert-vault-index refuses
     // an element that checks nothing, tag-vault-item one without a path, and
     // test-file-op one without a path or an op's own operand.
-    { "rescan-vault",        "<rescan-vault wait='0' timeoutMs='5000'/>" },
+    { "rescan-vault",        "<rescan-vault wait='0' timeoutMs='5000' holdHashing='1'/>" },
     { "assert-vault-index",
       "<assert-vault-index path='Drums/kick.wav' sameAs='Dup/kick.wav'"
       " tags='dusty,kick' rehashes='5' conflicts='3' idle='1' timeoutMs='100'"
@@ -96,6 +96,20 @@ const Fixture kFixtures[] = {
       "<tag-vault-item path='Drums/kick.wav' tags='kick,dusty' note='old'/>" },
     { "test-file-op",
       "<test-file-op op='rename' path='vault/a.wav' to='vault/b.wav'/>" },
+    // --- vault references (plan 59 V2, QBX-359). place-vault-item takes the
+    // item by hash or by its vault path, as a clip or onto a sampler layer;
+    // find-missing needs a folder; the two asserts refuse an element that
+    // checks nothing.
+    { "place-vault-item",
+      "<place-vault-item hash='sha256:4e839bfa329bb8610c6977e99a00fac8d4cd7106b4c68722431072509180134a'"
+      " trackPath='0,1' timePos='96000'/>" },
+    { "find-missing",        "<find-missing folders='elsewhere;more' into='Found'/>" },
+    { "assert-vault-refs",
+      "<assert-vault-refs missing='2' vaultWaves='1' placeholders='1' contains='@clip'"
+      " absent=':Drums/kick.wav:0|'/>" },
+    { "assert-file-matches",
+      "<assert-file-matches actual='a.qxp' expected='b.qxp' pattern='&lt;vaultref [^>]*/>'"
+      " count='2'/>" },
     // --- verbs whose readXml validates required attributes -------------------
     // Proposal 56 Q0: refuses a missing filePath or a non-positive layer.
     { "sampler-test-install",
@@ -318,7 +332,10 @@ const Fixture kFixtures[] = {
     // fixtures use a two-level path deliberately: a one-element path would
     // round-trip even through the old int field.
     { "add-sample",
-      "<add-sample trackPath='0,1' filePath='x.wav' timePos='96000'/>" },
+      "<add-sample trackPath='0,1' filePath='x.wav' timePos='96000'"
+      // Plan 59 V2: a vault placement's reference rides along.
+      " vaultHash='sha256:4e839bfa329bb8610c6977e99a00fac8d4cd7106b4c68722431072509180134a'"
+      " vaultSize='28844' vaultName='kick.wav' vaultHint='Drums/kick.wav' vaultId='v1'/>" },
     { "remove-sample",
       "<remove-sample trackPath='0,1' clipIndex='1' filePath='x.wav'"
       " timePos='96000'/>" },
@@ -1357,6 +1374,10 @@ const LaneRow kLaneRows[] = {
     { "reinsert-layer",         Accept, "as add-zone (remove-layer's inverse)" },
     { "set-zone",               Accept, "as add-zone" },
     { "set-layer",              Accept, "as add-zone" },
+    // Plan 59 V2 (QBX-359): a clip goes through add-sample (refused on a
+    // system lane by placementLaneAt), a `layer` through set-layer (accepted,
+    // as set-layer is).
+    { "place-vault-item",       Conditional, "a clip as add-sample (refused), a layer as set-layer" },
     { "set-sampler-program",    Accept, "as add-zone" },
     { "restore-sampler-values", Accept, "as add-zone (the set verbs' inverse)" },
     { "select-zones",           Accept, "as add-zone; selection only" },

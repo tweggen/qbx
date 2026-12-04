@@ -1425,3 +1425,16 @@ Gate: `range_seed_new_project.qxa` (the stored property, the ruler's range and
 the readout agreeing at bars 5-9 on a `close-project` project, Home/End, the
 render dialog through `assert-render-dialog`, the save round trip, and a file
 without a range loading without one).
+
+## A VAULT REFERENCE, and the one resolver (plan 59 V2, QBX-359)
+
+`SVaultRef` (`svaultref.h`) is `<vaultref hash size name hint vault …/>`:
+`hash` (`sha256:<64 lowercase hex>`) is the identity, the rest is for humans,
+for the report and for a cheap size check; attributes it does not know are
+kept and written back. `svaultref::resolve()` goes through ONE resolver the
+shell installs (the index is the shell's); without one nothing resolves
+("no vault"). `SExternFile::vaultRef()` is the reference a file was placed
+by, and `SProject::missingVaultRefs()` lists, one per hash, the references
+of the current document that did not resolve (cleared by `beginLoad()`; a
+sampler layer may add to it after the load, when its program binds). The
+rules are shell CONTRACT inv. 81.

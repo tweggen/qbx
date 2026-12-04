@@ -2,6 +2,7 @@
 #define SADDSAMPLEACTION_H
 
 #include "app/actions/saction.h"
+#include "app/model/svaultref.h"
 #include "tw/graph/tw303aenv.h"
 #include "tw/core/twfraction.h"
 #include "tw/sources/twgrainparams.h"
@@ -42,6 +43,17 @@ public:
     void writeXml(QDomElement &elem) const override;
     bool readXml(const QDomElement &elem, int version) override;
 
+    // A VAULT PLACEMENT (plan 59 V2, QBX-359). `filePath` is still the LOCAL
+    // path the reference resolved to (placement is add-sample over a local
+    // path, §3.7); the wave it links is stamped with `ref`, so it is saved as
+    // the reference and never as that path. When the path no longer links (the
+    // item moved inside the vault since), the reference is resolved again by
+    // hash. Carried by remove-sample's inverse, so an undone and redone vault
+    // placement is a vault placement still. Written as vaultHash, vaultSize,
+    // vaultName, vaultHint and vaultId, only when set.
+    void setVaultRef(const SVaultRef &ref) { vaultRef_ = ref; }
+    const SVaultRef &vaultRef() const { return vaultRef_; }
+
 private:
     QList<int> trackPath_ = { 0 };
     // THE ROOT trackPath_ IS RELATIVE TO IS SAction::pathRoot_: empty == the
@@ -80,6 +92,8 @@ private:
     // key (an SObject's id is its memory address and must never order
     // anything), so the order IS part of the state an inverse owes the user.
     int restoreAtIndex_ = -1;
+
+    SVaultRef vaultRef_;
 };
 
 #endif // SADDSAMPLEACTION_H

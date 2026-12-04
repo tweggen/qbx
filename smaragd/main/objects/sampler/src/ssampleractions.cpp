@@ -1,4 +1,5 @@
 #include "app/objects/sampler/ssampleractions.h"
+#include "app/model/svaultref.h"
 
 #include "app/actions/sactionregistry.h"
 #include "app/model/splacements.h"
@@ -101,6 +102,11 @@ QString linkSrcRefusal( const SSamplerAttrList &attrs, bool assetAllowed )
         if( !assetAllowed && a.second.startsWith( QLatin1String( "asset:" ) ) )
             return QStringLiteral( "src=\"%1\": link an asset with set-layer "
                                    "src=\"asset:<name>\" once the layer exists" ).arg( a.second );
+        // Plan 59 V2: a vault reference names its item by its identity, and
+        // a reference is only ever made to a hashed item (§3.3).
+        if( SVaultRef::isVaultSrc( a.second ) && SVaultRef::hashOfSrc( a.second ).isEmpty() )
+            return QStringLiteral( "src=\"%1\": a vault source is vault:sha256:<64 lowercase "
+                                   "hex digits>" ).arg( a.second );
     }
     return QString();
 }

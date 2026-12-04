@@ -30,6 +30,7 @@ set(APP_MODEL_FILES
     model/include/app/model/sexternfile.h
     model/include/app/model/sexternfilelist.h
     model/include/app/model/sfilepathref.h
+    model/include/app/model/svaultref.h
     model/include/app/model/slink.h
     model/include/app/model/sobject.h
     model/include/app/model/sobjectpath.h
@@ -59,6 +60,7 @@ set(APP_MODEL_FILES
     model/src/sexternfile.cpp
     model/src/sexternfilelist.cpp
     model/src/sfilepathref.cpp
+    model/src/svaultref.cpp
     model/src/slink.cpp
     model/src/sobject.cpp
     model/src/sobjectrenderer.cpp
@@ -554,6 +556,7 @@ set(APP_UI_FILES
     shell/include/app/shell/ssettings.h
     shell/include/app/shell/svault.h
     shell/include/app/shell/svaultindex.h
+    shell/include/app/shell/svaultrefactions.h
     shell/src/sautomationrecorder.cpp
     shell/src/sapplication.cpp
     shell/include/app/shell/ssamplerwiring.h
@@ -581,6 +584,7 @@ set(APP_UI_FILES
     shell/src/ssettings.cpp
     shell/src/svault.cpp
     shell/src/svaultindex.cpp
+    shell/src/svaultrefactions.cpp
     # --- app/testkit
     testkit/include/app/testkit/sactionrunner.h
     testkit/include/app/testkit/sactionscript.h
@@ -663,6 +667,7 @@ set(APP_UI_FILES
     testkit/include/app/testkit/ssendstripactions.h
     testkit/include/app/testkit/svaulttestactions.h
     testkit/include/app/testkit/svaultindextestactions.h
+    testkit/include/app/testkit/svaultreftestactions.h
     testkit/src/sactionrunner.cpp
     testkit/src/sactionscript.cpp
     testkit/src/sassertaudioenergyaction.cpp
@@ -728,6 +733,7 @@ set(APP_UI_FILES
     testkit/src/stabtestactions.cpp
     testkit/src/svaulttestactions.cpp
     testkit/src/svaultindextestactions.cpp
+    testkit/src/svaultreftestactions.cpp
     testkit/src/sarrangementtestactions.cpp
     testkit/src/strackselectionactions.cpp
     testkit/src/stransporttestactions.cpp

@@ -6,6 +6,8 @@
 #include "app/actions/sactionregistry.h"
 #include "app/objects/cut/scut.h"
 #include "app/model/slink.h"
+#include "app/model/sexternfile.h"
+#include "tw/core/twlog.h"
 #include "tw/core/twfraction.h"
 #include <QDomElement>
 
@@ -50,8 +52,25 @@ SApplyResult SAddSampleAction::apply(SProject *project)
     // Link to the file.
     QString mutablePath = filePath_;
     SLink *wavLink = project->linkToFile(mutablePath);
+    if (!wavLink && vaultRef_.isValid()) {
+        // A vault placement whose local path went away: the identity is the
+        // hash, so ask the index where the bytes are now (never by name).
+        const svaultref::Resolution r = svaultref::resolve(vaultRef_);
+        if (!r.path.isEmpty()) {
+            mutablePath = r.path;
+            wavLink = project->linkToFile(mutablePath);
+        } else {
+            TW_LOGW("cut", "add-sample: vault item %s cannot be placed: %s",
+                    vaultRef_.label().toUtf8().constData(),
+                    r.why.toUtf8().constData());
+        }
+    }
     if (!wavLink) {
         return {false, nullptr};
+    }
+    if (vaultRef_.isValid()) {
+        if (SExternFile *xf = qobject_cast<SExternFile *>(&wavLink->getSObject()))
+            xf->setVaultRef(vaultRef_);
     }
 
     // Create a cut over the WAV. The cut makes its own content link; the
@@ -136,6 +155,15 @@ void SAddSampleAction::writeXml(QDomElement &elem) const
     if (restoreAtIndex_ >= 0) {
         elem.setAttribute("restoreAtIndex", restoreAtIndex_);
     }
+    // Plan 59 V2: only for a vault placement, so every other add-sample
+    // serializes as it always did.
+    if (!vaultRef_.hash.isEmpty()) {
+        elem.setAttribute("vaultHash", vaultRef_.hash);
+        if (vaultRef_.size >= 0) elem.setAttribute("vaultSize", QString::number(vaultRef_.size));
+        if (!vaultRef_.name.isEmpty()) elem.setAttribute("vaultName", vaultRef_.name);
+        if (!vaultRef_.hint.isEmpty()) elem.setAttribute("vaultHint", vaultRef_.hint);
+        if (!vaultRef_.vault.isEmpty()) elem.setAttribute("vaultId", vaultRef_.vault);
+    }
 }
 
 bool SAddSampleAction::readXml(const QDomElement &elem, int /*version*/)
@@ -164,6 +192,14 @@ bool SAddSampleAction::readXml(const QDomElement &elem, int /*version*/)
         if (!arrangement.isEmpty()) setPathRoot(arrangement);
     }
     filePath_ = elem.attribute("filePath", "");
+    vaultRef_ = SVaultRef();
+    if (elem.hasAttribute("vaultHash")) {
+        vaultRef_.hash  = elem.attribute("vaultHash");
+        vaultRef_.size  = elem.attribute("vaultSize", "-1").toLongLong();
+        vaultRef_.name  = elem.attribute("vaultName");
+        vaultRef_.hint  = elem.attribute("vaultHint");
+        vaultRef_.vault = elem.attribute("vaultId");
+    }
     // Preserve precision for large offset_t values by checking denominator
     Fraction frac = parseFractionOrDouble(elem.attribute("timePos", "0").toStdString());
     if (frac.denominator == 1) {

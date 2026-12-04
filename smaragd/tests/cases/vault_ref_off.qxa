@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Plan 59 V2 (QBX-359), AC5: with the vault OFF (SMARAGD_VAULT_DIR=off, set
+  for this case by CMakeLists.txt, which is why it is a case of its own), a
+  project holding vault references loads with placeholders and saves them
+  back verbatim.
+
+  ../vault_ref_fixture.qxp is a project vault_ref_missing saved (a clip on
+  the item "kick.wav" and a NassauDigital layer on "a440.wav"), with ONE
+  edit by hand: the clip's <vaultref> carries an attribute no build knows
+  (zfuture=...), which must come back too (plan 59 inv. 5: never rewritten).
+
+  Gated: both references stay unresolved and say why; the clip is kept as a
+  placeholder; the layer plays nothing and keeps its src; and the saved
+  project holds every reference, the `filename` and the program text byte
+  for byte as the fixture does. (The file as a whole cannot be compared:
+  object ids are addresses and the loader orders the objects.)
+-->
+<SActionScript version="1" name="vault_ref_off">
+
+  <setup project="new"/>
+
+  <actions>
+    <assert-vault state="disabled"/>
+    <load-project path="../vault_ref_fixture.qxp"/>
+    <assert-log level="warn" minCount="2" maxCount="2"
+                contains="-- the vault is disabled (SMARAGD_VAULT_DIR=off)"/>
+    <assert-log level="warn" minCount="1" maxCount="1"
+                contains="SPlainWave: vault item NOT FOUND, keeping a silent placeholder: &quot;kick.wav&quot; (hint: Drums/kick.wav, sha256:4e839bfa"/>
+    <drain-pending-deletes/>
+    <wait-sampler-generations trackPath="1" slotIndex="0"/>
+    <assert-vault-refs vaultWaves="1" placeholders="1" missing="2"/>
+    <assert-extern-files count="1" missing="1"/>
+    <assert-sampler-layer trackPath="1" slotIndex="0" layer="2" generation="0" rendering="0"/>
+    <save-project path="../../build/test-output/vault_ref_off/off.qxp"/>
+    <assert-file-matches actual="../../build/test-output/vault_ref_off/off.qxp"
+                         expected="../vault_ref_fixture.qxp"
+                         pattern="&lt;vaultref [^>]*/>" count="2"/>
+    <assert-file-contains path="../../build/test-output/vault_ref_off/off.qxp"
+                          text="zfuture='kept by a build that does not know it'"/>
+    <assert-file-matches actual="../../build/test-output/vault_ref_off/off.qxp"
+                         expected="../vault_ref_fixture.qxp"
+                         pattern="filename='vault:[^']*'" count="1"/>
+    <assert-file-matches actual="../../build/test-output/vault_ref_off/off.qxp"
+                         expected="../vault_ref_fixture.qxp"
+                         pattern="&lt;program>.*?&lt;/program>" count="1"/>
+  </actions>
+
+</SActionScript>

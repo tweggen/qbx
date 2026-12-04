@@ -2047,3 +2047,14 @@ disarm) and `asset_capture_armed_race` (a build held at the gate across the
 arm is discarded; the disarm alone recaptures; a build held only 150 ms is
 drained before the flip, with no further refusal). Sabotages: proposal 21
 §13.4.
+
+## add-sample carries a VAULT reference, and remove-sample hands it back (plan 59 V2, QBX-359)
+
+A vault placement is `add-sample` over the LOCAL path the reference resolved
+to, stamped with the reference (`setVaultRef`; written `vaultHash`,
+`vaultSize`, `vaultName`, `vaultHint`, `vaultId`, only when set, so every
+other add-sample serializes as before). `apply()` stamps the wave it links;
+when the local path no longer links (the item moved inside the vault since)
+it resolves the HASH again. `remove-sample` copies the wave's reference onto
+its inverse, so undoing a vault placement and redoing it is a vault placement
+still and never saves the local path. Gate: `vault_ref_roundtrip` (AC6).

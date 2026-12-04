@@ -52,6 +52,7 @@ SApplyResult SRemoveSampleAction::apply(SProject *project)
     // to load file." and no undo at all). Read it off the clip instead, the
     // same way SRemoveTakeAction does.
     QString filePath = filePath_;
+    SVaultRef vaultRef;   // plan 59 V2: a vault placement's inverse stays one
     bool haveWindow = false;
     Fraction srcStart( 0 );
     length_t cutDuration = 0;
@@ -67,6 +68,7 @@ SApplyResult SRemoveSampleAction::apply(SProject *project)
         SCut *cut = dynamic_cast<SCut *>( &win->asObject() );
         if( SExternFile *xf = dynamic_cast<SExternFile *>( &content ) ) {
             filePath = xf->getFileName();
+            vaultRef = xf->vaultRef();
             // The whole window, so undo restores the clip the user actually had
             // — not a default full-length one. Blocking duration read (P19):
             // the try-lock snapshot can hand back a stale pre-edit value.
@@ -266,6 +268,7 @@ SApplyResult SRemoveSampleAction::apply(SProject *project)
                                     clipIndex_ )
             : new SAddSampleAction( trackPath_, filePath, timePos_,
                                     clipIndex_ );
+    if( vaultRef.isValid() ) inverse->setVaultRef( vaultRef );
     return {true, inverse};
 }
 

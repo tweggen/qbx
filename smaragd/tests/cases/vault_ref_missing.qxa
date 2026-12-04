@@ -1,0 +1,141 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Plan 59 V2 (QBX-359): a vault reference that does NOT resolve, and "Find
+  missing".
+
+  Every file is GENERATED (write-test-sample). Two one-shots of the same
+  length have the same SIZE and different BYTES (a kick and a snare of
+  300 ms; a 440 Hz and an 880 Hz tone of 1500 ms), which is what a "size
+  match with a hash mismatch" needs: the vault's two items are overwritten
+  by the other one of each pair.
+
+  The project: a clip placed from the vault's Drums/kick.wav on track 0, and
+  a sampler layer (track 1, layer 2) placed from Tones/a440.wav.
+
+  Gated here (ticket QBX-359's acceptance criteria):
+    AC4  a size match with a hash mismatch is REPORTED, NOT USED: the vault's
+         Drums/kick.wav and Tones/a440.wav are replaced by other bytes of the
+         same size: at the very paths the references' hints name, under the
+         very names they record. A resolver that looked at the name, the hint
+         or the size (the rejected design) would play them; this one keeps
+         placeholders and says why.
+    AC3  a missing item becomes a placeholder (its clip kept, the layer
+         silent, its src kept) and the project saves back BYTE-IDENTICAL.
+    AC5  (in one process) with no vault at all the same project loads with
+         placeholders and saves them back verbatim. SMARAGD_VAULT_DIR=off,
+         which needs its own process, is vault_ref_off.
+    Find missing: a folder outside the vault holding the original bytes
+         under OTHER names is searched by hash, only files of a wanted size
+         are hashed, the finds are copied into the vault, and the next load
+         resolves both references.
+-->
+<SActionScript version="1" name="vault_ref_missing">
+
+  <setup project="new"/>
+
+  <actions>
+    <set-vault-path path=""/>
+    <write-test-sample clear="vault" path="vault/Drums/kick.wav" kind="kick"/>
+    <write-test-sample path="vault/Tones/a440.wav" kind="tone" hz="440" ms="1500"/>
+    <!-- The originals again, OUTSIDE the vault and under other names, plus a
+         decoy of another size that find-missing must not even hash. -->
+    <write-test-sample clear="elsewhere" path="elsewhere/old/bd.wav" kind="kick"/>
+    <write-test-sample path="elsewhere/pads/sine.wav" kind="tone" hz="440" ms="1500"/>
+    <write-test-sample path="elsewhere/decoy.wav" kind="kick" ms="200"/>
+    <set-vault-path path="vault"/>
+    <rescan-vault/>
+
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <insert-plugin trackPath="1" slotIndex="0"
+                   format="tw" uid="tw.native.nassaudigital"
+                   name="NassauDigital" vendor="Nassau"
+                   path="" nIn="0" nOut="2"/>
+    <insert-midi-clip trackPath="1" timePos="0" duration="3840" name="Hit"/>
+    <add-note clip="1,0" tick="0" dur="960" key="60" velocity="127" channel="0"/>
+    <add-zone trackPath="1" slotIndex="0" keyLo="0" keyHi="127" rootKey="60" mode="oneshot">
+      <layer src="test:none"/>
+    </add-zone>
+    <place-vault-item path="Drums/kick.wav" trackPath="0" timePos="0"/>
+    <place-vault-item path="Tones/a440.wav" trackPath="1" slotIndex="0" layer="2"/>
+    <wait-sampler-generations trackPath="1" slotIndex="0"/>
+    <assert-sampler-layer trackPath="1" slotIndex="0" layer="2" generation="1"/>
+    <save-project path="../../build/test-output/vault_ref_missing/m1.qxp"/>
+
+    <!-- ================= AC4: other bytes of the same size, at the hint -->
+    <!-- Written NOW, well after the originals: a new mtime, so the index
+         rehashes them (V1's lazy rule trusts an unchanged size AND mtime). -->
+    <write-test-sample path="vault/Drums/kick.wav" kind="snare"/>
+    <write-test-sample path="vault/Tones/a440.wav" kind="tone" hz="880" ms="1500"/>
+    <rescan-vault/>
+    <load-project path="../../build/test-output/vault_ref_missing/m1.qxp"/>
+    <assert-log level="warn" minCount="1" maxCount="1"
+                contains="SPlainWave: vault item NOT FOUND, keeping a silent placeholder: &quot;kick.wav&quot; (hint: Drums/kick.wav, sha256:"/>
+    <assert-log since="load-project" level="warn" minCount="1" maxCount="1"
+                contains="1 file(s) of the same size hash differently (e.g. 'Drums/kick.wav'), not used"/>
+    <drain-pending-deletes/>
+    <wait-sampler-generations trackPath="1" slotIndex="0"/>
+    <assert-log since="load-project" level="warn" minCount="1" maxCount="1"
+                contains="NassauDigital: layer 2: vault item NOT FOUND, the layer plays nothing and keeps its src: &quot;a440.wav&quot; (hint: Tones/a440.wav, sha256:"/>
+    <assert-log since="load-project" level="warn" minCount="1" maxCount="1"
+                contains="1 file(s) of the same size hash differently (e.g. 'Tones/a440.wav'), not used"/>
+    <assert-vault-refs vaultWaves="1" placeholders="1" missing="2"
+                       contains="@clip"/>
+    <assert-vault-refs contains="@sampler layer"/>
+    <assert-sampler-layer trackPath="1" slotIndex="0" layer="2" generation="0" rendering="0"/>
+    <assert-extern-files count="1" missing="1"/>
+
+    <!-- ======================== AC3: the placeholder saves back verbatim -->
+    <save-project path="../../build/test-output/vault_ref_missing/m2.qxp"/>
+    <assert-file-matches actual="../../build/test-output/vault_ref_missing/m2.qxp" expected="../../build/test-output/vault_ref_missing/m1.qxp"
+                         pattern="&lt;vaultref [^>]*/>" count="2"/>
+    <assert-file-matches actual="../../build/test-output/vault_ref_missing/m2.qxp" expected="../../build/test-output/vault_ref_missing/m1.qxp"
+                         pattern="filename='vault:[^']*'" count="1"/>
+    <assert-file-matches actual="../../build/test-output/vault_ref_missing/m2.qxp" expected="../../build/test-output/vault_ref_missing/m1.qxp"
+                         pattern="&lt;program>.*?&lt;/program>"/>
+    <assert-file-matches actual="../../build/test-output/vault_ref_missing/m2.qxp" expected="../../build/test-output/vault_ref_missing/m1.qxp"
+                         pattern="&lt;library>.*?&lt;/library>"/>
+
+    <!-- =========================== AC5 (one process): no vault at all -->
+    <set-vault-path path=""/>
+    <load-project path="../../build/test-output/vault_ref_missing/m1.qxp"/>
+    <assert-log level="warn" minCount="1" maxCount="1"
+                contains="SPlainWave: vault item NOT FOUND, keeping a silent placeholder: &quot;kick.wav&quot; (hint: Drums/kick.wav, sha256:"/>
+    <assert-log level="warn" minCount="2" maxCount="2"
+                contains="-- no vault is set up on this machine"/>
+    <drain-pending-deletes/>
+    <wait-sampler-generations trackPath="1" slotIndex="0"/>
+    <assert-vault-refs vaultWaves="1" placeholders="1" missing="2"/>
+    <assert-sampler-layer trackPath="1" slotIndex="0" layer="2" generation="0"/>
+    <save-project path="../../build/test-output/vault_ref_missing/m3.qxp"/>
+    <assert-file-matches actual="../../build/test-output/vault_ref_missing/m3.qxp" expected="../../build/test-output/vault_ref_missing/m1.qxp"
+                         pattern="&lt;vaultref [^>]*/>" count="2"/>
+    <assert-file-matches actual="../../build/test-output/vault_ref_missing/m3.qxp" expected="../../build/test-output/vault_ref_missing/m1.qxp"
+                         pattern="filename='vault:[^']*'" count="1"/>
+    <assert-file-matches actual="../../build/test-output/vault_ref_missing/m3.qxp" expected="../../build/test-output/vault_ref_missing/m1.qxp"
+                         pattern="&lt;program>.*?&lt;/program>"/>
+    <assert-file-matches actual="../../build/test-output/vault_ref_missing/m3.qxp" expected="../../build/test-output/vault_ref_missing/m1.qxp"
+                         pattern="&lt;library>.*?&lt;/library>"/>
+
+    <!-- ====================================================== find missing -->
+    <set-vault-path path="vault"/>
+    <rescan-vault/>
+    <load-project path="../../build/test-output/vault_ref_missing/m1.qxp"/>
+    <drain-pending-deletes/>
+    <wait-sampler-generations trackPath="1" slotIndex="0"/>
+    <assert-vault-refs missing="2"/>
+    <find-missing folders="elsewhere" into="Found"/>
+    <!-- Only the two files of a wanted size were read; the decoy was not. -->
+    <assert-vault-refs contains="find=wanted=2|hashed=2|found=2|added=Found/"/>
+    <assert-vault-index path="Found/bd.wav" indexed="1"/>
+    <assert-vault-index path="Found/sine.wav" indexed="1"/>
+    <load-project path="../../build/test-output/vault_ref_missing/m1.qxp"/>
+    <assert-log level="warn" contains="NOT FOUND" minCount="0" maxCount="0"/>
+    <drain-pending-deletes/>
+    <wait-sampler-generations trackPath="1" slotIndex="0"/>
+    <assert-vault-refs vaultWaves="1" placeholders="0" missing="0"
+                       contains=":Found/bd.wav:0|"/>
+    <assert-sampler-layer trackPath="1" slotIndex="0" layer="2" generation="1"/>
+  </actions>
+
+</SActionScript>

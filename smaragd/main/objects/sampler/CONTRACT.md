@@ -680,6 +680,44 @@ changed for it.
       is. Fine for a kit; a folder of long files makes the verb slow (stage 3's
       UI may want a worker).
 
+### QBX-359: a layer that plays a VAULT item (plan 59 V2)
+
+37. **`src="vault:sha256:<hex>"` IS A FILE LAYER WHOSE FILE IS FOUND BY
+    HASH** (plan 59 §3.6, §3.7; shell inv. 81).
+    - **The core is not changed and never resolves it**: `src` is text to the
+      core (DESIGN §6, `nd_program.h`: "the core never reads it"), and the
+      vault src round-trips unchanged through a plain program AND a library's
+      overlay snapshot (`set-layer … src.was`), measured by
+      `vault_ref_roundtrip` (`assert-sampler-program equalsCaptured` across a
+      save and a load).
+    - **Resolved when the layer's job starts** (`layerPath_`), through
+      `svaultref::resolve` (the shell's index), by the hash ONLY; the job
+      decodes a LOCAL path (plan 59 inv. 4). The name and hint kept for the
+      item are handed along for the report, never used to find it.
+    - **The reference's other fields** (size, name, hint, vault) are qbx's,
+      not the program's: one `<vaultref …/>` child of `<SSamplerProgram>` per
+      hash the program (or the library's base or overlay) names, sorted by
+      hash, after `<program>`/`<library>` and before the asset `<SLink>`s. A
+      program that names none writes none, so every earlier file is
+      byte-unchanged. Read back verbatim; the hint is updated where the item
+      was found.
+    - **Missing** (no vault, not in the index, or a size match with other
+      bytes): the layer plays NOTHING (never the buffer of the src it had
+      before), its src stays in the program verbatim, and it is announced
+      once per layer and hash (`NassauDigital: layer <id>: vault item NOT
+      FOUND, the layer plays nothing and keeps its src: <name> (hint: …,
+      sha256:…) -- <why>`) and listed in `SProject::missingVaultRefs()`.
+      `vaultMissing( layerId )` says why. It resolves again at the next
+      reconcile (a bind, an edit) or load.
+    - **Writing one**: `place-vault-item … slotIndex= layer=` (shell) submits
+      `set-layer src="vault:<hash>"` for an item that resolves now; the sampler
+      verbs refuse a `vault:` src that is not `vault:sha256:<64 lowercase
+      hex>`, but take any well-formed one (an undo must be able to put back a
+      src whose item is gone).
+    - **Not gated**: the sampler editor's display of a vault layer (it shows
+      the src text); a library BASE whose own file names a `vault:` src (the
+      core carries it as text either way; only the overlay path is measured).
+
 ## Value syntax (the front end's, DESIGN §2.1)
 
 On a numeric parameter a leading `+`/`-` is a RELATIVE edit; on an enum or a

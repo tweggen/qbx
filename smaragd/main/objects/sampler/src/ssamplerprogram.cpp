@@ -430,6 +430,12 @@ bool isFileSrc( const std::string &src )
     return src.size() > 5 && src.compare( 0, 5, "file:" ) == 0;
 }
 
+// `vault:sha256:<hex>` (plan 59 V2): a FILE layer whose file is found by hash.
+bool isVaultSrc( const std::string &src )
+{
+    return src.size() > 6 && src.compare( 0, 6, "vault:" ) == 0;
+}
+
 // `link:<n>`, n a positive integer (Q3).
 bool parseLinkSrc( const std::string &src, std::uint32_t &n )
 {
@@ -823,8 +829,10 @@ void SSamplerProgram::reconcileSamples_( bool atBind )
             std::string src;
             model_.value( audio::twSamplerScope::Layer, id, "src", &src );
             const bool link = isLinkSrc( src );
-            const QString want = ( isFileSrc( src ) || link ) ? QString::fromStdString( src )
-                                                               : QString();
+            if( !isVaultSrc( src ) ) vaultMissing_.erase( id );
+            const QString want = ( isFileSrc( src ) || isVaultSrc( src ) || link )
+                                     ? QString::fromStdString( src )
+                                     : QString();
 
             auto jb = jobs_.find( id );
             if( jb != jobs_.end() ) {
@@ -869,6 +877,14 @@ void SSamplerProgram::reconcileSamples_( bool atBind )
                         installed_.erase( in );
                         removed.push_back( id );
                     }
+                }
+            } else if( isVaultSrc( src ) && layerPath_( id, want ).isEmpty() ) {
+                // A vault item this machine does not have: the layer plays
+                // NOTHING (never a stale buffer of the src before), and its
+                // src stays in the program verbatim (inv. 5).
+                if( in != installed_.end() ) {
+                    installed_.erase( in );
+                    removed.push_back( id );
                 }
             } else {
                 startJob_( id, want );
@@ -1239,7 +1255,7 @@ void SSamplerProgram::startJob_( std::uint32_t layerId, const QString &src,
         auto in = installed_.find( layerId );
         if( in != installed_.end() ) job->key = in->second.key;
     } else {
-        job->path = resolveFileSrc( getProjectSafe(), src ).toStdString();
+        job->path = layerPath_( layerId, src ).toStdString();
     }
     job->env        = SAppContext::hasInstance() ? SAppContext::get().get303aEnvironment()
                                                  : nullptr;
@@ -1264,6 +1280,42 @@ void SSamplerProgram::startJob_( std::uint32_t layerId, const QString &src,
                              .arg( job->gate ? QStringLiteral( " (HELD by the render gate)" )
                                              : QString() );
     ensurePolling_();
+}
+
+QString SSamplerProgram::layerPath_( std::uint32_t layerId, const QString &src )
+{
+    if( !SVaultRef::isVaultSrc( src ) ) {
+        vaultMissing_.erase( layerId );
+        return resolveFileSrc( getProjectSafe(), src );
+    }
+    // By HASH only (plan 59 §3.7, inv. 1): the kept name and hint are passed
+    // along for the report, never used to find the file.
+    const QString hash = src.mid( 6 );
+    SVaultRef ref      = vaultRefFor( hash );
+    ref.hash           = hash;
+    const svaultref::Resolution r = svaultref::resolve( ref );
+    if( !r.path.isEmpty() ) {
+        vaultMissing_.erase( layerId );
+        // Keep the reference's fields; the hint is where it was found now.
+        SVaultRef keep = vaultRefs_.count( hash ) ? vaultRefs_[hash] : r.found;
+        keep.hash = hash;
+        if( !r.found.hint.isEmpty() ) keep.hint = r.found.hint;
+        if( keep.size < 0 ) keep.size = r.found.size;
+        if( keep.name.isEmpty() ) keep.name = r.found.name;
+        if( keep.vault.isEmpty() ) keep.vault = r.found.vault;
+        vaultRefs_[hash] = keep;
+        return r.path;
+    }
+    vaultMissing_[layerId] = r.why;
+    if( vaultReported_.insert( { layerId, hash } ).second ) {
+        qWarning().noquote()
+            << QStringLiteral( "NassauDigital: layer %1: vault item NOT FOUND, the layer plays "
+                               "nothing and keeps its src: %2 -- %3" )
+                   .arg( layerId ).arg( ref.label(), r.why );
+        if( SProject *p = getProjectSafe() )
+            p->noteMissingVaultRef( ref, r.why, QStringLiteral( "sampler layer" ) );
+    }
+    return QString();
 }
 
 void SSamplerProgram::cancelJob_( std::uint32_t layerId )
@@ -1548,7 +1600,7 @@ void SSamplerProgram::checkStretch_()
         for( std::uint32_t id : model_.layerIds( z ) ) {
             std::string s;
             model_.value( audio::twSamplerScope::Layer, id, "src", &s );
-            if( !isFileSrc( s ) && !isLinkSrc( s ) ) continue;
+            if( !isFileSrc( s ) && !isVaultSrc( s ) && !isLinkSrc( s ) ) continue;
             const QString src = QString::fromStdString( s );
             const Want    w   = wantFor_( id );
             auto jb = jobs_.find( id );
@@ -1757,6 +1809,19 @@ int SSamplerProgram::serialize( QTextStream &o )
           << "</base><overlay>" << cdata( QString::fromStdString( library_->overlayXml() ) )
           << "</overlay></library>\n";
     }
+    // THE VAULT REFERENCES (plan 59 V2): one per hash the program (or its
+    // library's base or overlay) names, sorted by hash; none for a program
+    // that names none, so every earlier file is byte-unchanged.
+    if( !vaultRefs_.empty() ) {
+        QString all = text;
+        if( !rawLibrary_.isEmpty() ) all += rawLibrary_;
+        else if( library_ )
+            all += QString::fromStdString( library_->baseXml() )
+                   + QString::fromStdString( library_->overlayXml() );
+        for( const auto &v : vaultRefs_ )   // std::map: sorted by hash
+            if( all.contains( SVaultRef::srcOf( v.first ) ) )
+                o << v.second.toXml() << "\n";
+    }
     for( const auto &l : live ) l.second->serialize( o );
     o << "</" << cls << ">\n";
     return 0;
@@ -1807,6 +1872,14 @@ SLink *SSamplerProgram::instantiateFromDomElement( SProjectLoader &loader, QDomE
                                "(%1); it is KEPT VERBATIM and written back on save, the "
                                "instrument plays nothing, and edits are refused" )
                    .arg( prog->loadError_ );
+    }
+
+    // THE VAULT REFERENCES (plan 59 V2), kept as read.
+    for( QDomElement v = element.firstChildElement( QStringLiteral( "vaultref" ) ); !v.isNull();
+         v = v.nextSiblingElement( QStringLiteral( "vaultref" ) ) ) {
+        SVaultRef ref;
+        if( SVaultRef::fromElement( v, &ref ) && !ref.hash.isEmpty() )
+            prog->vaultRefs_[ref.hash] = ref;
     }
 
     // THE ASSET LINKS (Q3). The loader built this element only once every

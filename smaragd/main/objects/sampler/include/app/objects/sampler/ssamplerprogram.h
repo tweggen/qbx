@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "app/model/sobject.h"
+#include "app/model/svaultref.h"
 #include "tw/sampler/twsamplerprogrammodel.h"
 #include "tw/sampler/twsamplerstretch.h"
 
@@ -527,6 +528,35 @@ private:
     std::map<std::uint32_t, std::shared_ptr<Gate>>         armedAnalysisGates_;
     std::map<std::uint32_t, std::shared_ptr<Gate>>         liveAnalysisGates_;
     std::map<std::uint32_t, int>                           analyses_;
+
+    // VAULT LAYERS (plan 59 V2, QBX-359). A layer whose src is
+    // `vault:sha256:…` plays the vault item with that hash: resolved through
+    // svaultref to a LOCAL path when its job starts, never by name. The
+    // program text holds the hash only; the reference's other fields (size,
+    // name, hint, vault) are qbx's, saved as <vaultref> children of this
+    // element for every hash the program names -- read back verbatim, and the
+    // hint updated where the item was found. A hash that does not resolve
+    // leaves the layer playing nothing, announced ONCE per layer and hash.
+    std::map<QString, SVaultRef>                   vaultRefs_;      // hash -> ref
+    std::set<std::pair<std::uint32_t, QString>>    vaultReported_;  // (layer, hash)
+    std::map<std::uint32_t, QString>               vaultMissing_;   // layer -> why
+    // The local path `src` names (`file:` or `vault:`); "" when it does not
+    // resolve, which for a vault src is announced once for `layerId`.
+    QString layerPath_( std::uint32_t layerId, const QString &src );
+public:
+    // Why the layer's vault item did not resolve ("" = it did, or it is not
+    // a vault layer).
+    QString vaultMissing( std::uint32_t layerId ) const
+    {
+        auto it = vaultMissing_.find( layerId );
+        return it != vaultMissing_.end() ? it->second : QString();
+    }
+    // The reference the program keeps for `hash` (an invalid one if none).
+    SVaultRef vaultRefFor( const QString &hash ) const
+    {
+        auto it = vaultRefs_.find( hash );
+        return it != vaultRefs_.end() ? it->second : SVaultRef();
+    }
 };
 
 #endif
