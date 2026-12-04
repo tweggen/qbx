@@ -106,6 +106,13 @@ silenced). The rule and the history are in `smaragd/main/model/CONTRACT.md`.
 QBX-242, so it never ran and the class it guards returned seven times: **a
 checker in `tools/` is not a gate until `ci/gates.sh` names it.**
 
+`check_pref_groups` (QBX-358, plan 59 V6) is the every-key-is-classified
+test: each settings key the product spells must match a row of
+`smaragd/main/shell/src/sprefgroups.cpp` (a roaming group, which follows the
+user vault, or a machine fact, which stays in the INI), and the table in the
+shell CONTRACT's inv. 80 must equal that one. A new key is classified in both
+in the commit that adds it.
+
 To pin a flake, run `smaragd/tests/repeat_test.sh <bin> <case.qxa> [N] [workers]`
 from `smaragd/tests/cases/`. For record and live cases, loop `ctest -R` instead.
 

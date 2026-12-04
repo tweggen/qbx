@@ -3184,7 +3184,10 @@ alone, as is every key while no vault is bound. `SRoamingPrefs`
    does NOT exist gets the INI's values for its keys (no INI values, no file);
    then the id is added. A group file that exists is never overwritten by the
    migration, and a second start migrates nothing. Marked only when every copy
-   landed.
+   landed AND something was copied: a first use with nothing to copy writes
+   nothing at all, the INI included (V0's "nothing goes into the INI" for an
+   environment vault holds), and since a later first use still copies only
+   into groups with no file, no vault value can be overwritten by it.
 5. **A conflict copy is never read, and is reported once per process**,
    naming both files: only `<stem>.json` is read; `… (conflicted copy …).json`
    (Nextcloud, ownCloud, Dropbox's `(…'s conflicted copy …)`),
@@ -3283,3 +3286,32 @@ below `key/`.
 | `vault/path` | exact | machine | where the vault is on this device |
 | `vault/prefsMigrated` | exact | machine | this machine's first use, per vault |
 <!-- pref-groups:end -->
+
+Gate: `qxa.vault_prefs_xproc` (`tests/run_vault_prefs_xproc.cmake`: eleven
+processes over one vault and two machines' INIs). Pass 1, no vault: the INI,
+and the default. Pass 2, first use: four group files, the machine fact
+(`midi/outOffsetMs`) in none of them, the marker in the INI, and every
+precedence step answered through `assert-option source=`. Pass 3,
+`SMARAGD_VAULT_DIR=off`: the INI, and no vault byte moved. Pass 4, a second
+start: the INI step (a key only the INI holds), nothing migrated or written.
+Pass 5: another device's group file beats this machine's INI and is not
+overwritten. Pass 5b: a deleted group file is not re-migrated. Pass 6, a
+second machine: copies only into groups with no file. Pass 7: a sync
+delivery mid-run is read at once, and one write leaves the other three files
+byte-identical (`assert-file-identical`), the delivered one included. Pass 8:
+three tools' conflict copies, not read, not touched, reported once across a
+rescan. Pass 9: a plugin format, a solo scope and a sampler view this machine
+cannot offer are kept, with ZERO group writes. Pass 10: a test run with a
+configured (not environment) vault binds nothing. Pass 11: an unparseable
+group file is not rewritten. `tools/check_pref_groups.py` gates the table.
+Each claim was watched failing under its own sabotage (QBX-358's PR lists the
+arms). **NOT GATED:** two real devices and real sync tools (only their
+conflict-copy file NAMES are); a sync tool replacing a group file within the
+same millisecond with the same size (the cache would not notice until the
+next change); the announcement of moved keys when a vault is chosen or
+forgotten mid-session (a test run binds only an environment vault, which
+cannot change mid-run); the Options dialog's OK writing every control's value,
+which can replace a vault value this build does not offer (a solo scope a
+newer build added) with what the combo shows -- an explicit user action, not
+a restore, and unchanged from the INI behaviour; Windows and macOS file
+systems (Linux CI only).

@@ -38,7 +38,9 @@ class QSettings;
 // that group's file does not exist yet, ONCE per vault per machine: the INI
 // key `vault/prefsMigrated` lists the vault ids this machine has migrated
 // into. A group file that exists is never overwritten by migration -- it is
-// another device's (or an earlier start's) and it wins.
+// another device's (or an earlier start's) and it wins. The marker is written
+// only when something was copied, so a first use with nothing to copy writes
+// nothing at all.
 //
 // CONFLICT COPIES. Only `<stem>.json` is ever read. A sync tool's conflict
 // copy beside it (Nextcloud/ownCloud `(conflicted copy …)`, Dropbox `(…'s

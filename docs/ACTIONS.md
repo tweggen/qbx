@@ -201,6 +201,24 @@ the environment against the INI) is `qxa.vault_xproc`, a driver over
 | `assert-vault-options` | SAssertVaultOptionsAction | testkit/src/svaulttestactions.cpp | `contains` = "", `absent` = "" (at least one). Builds the REAL `SOptionsDialog` off screen and matches `describeVaultPage()`: `state=…\|shown=<status text>\|idShown=…\|choose=1\|forget=0\|treeIndex=9\|stackIndex=9`. Both buttons are greyed while `SMARAGD_VAULT_DIR` owns the location; Forget also with no vault. |
 | `vault-options-press` | SVaultOptionsPressAction | testkit/src/svaulttestactions.cpp | `button` (`choose` \| `forget`, required). Presses the Vault page's button on a REAL, off-screen `SOptionsDialog` (`pressVaultButton()`). A greyed button is REFUSED, as the mouse finds it dead (`QAbstractButton::click()` would fire anyway). `choose` opens the location dialog, which answers NO headless. |
 
+## Roaming preferences (plan 59 V6, QBX-358)
+
+Work-style preferences roam with the vault, one file per group in
+`<vault>/.prefs/` (`recording`, `mixer-sampler`, `look-and-feel`,
+`media-browser`); machine facts stay in the INI. The table is
+`shell/src/sprefgroups.cpp`, mirrored in shell CONTRACT inv. 80 and gated by
+`tools/check_pref_groups.py`. Precedence is the vault's group file, then the
+INI, then the default, decided in `SSettings::value()` alone. A `--test-case`
+run binds only a vault `SMARAGD_VAULT_DIR` names. What needs separate starts
+or another device's files is `qxa.vault_prefs_xproc`, a driver over
+`tests/cases/vault_prefs_xproc/`. None of these verbs is undoable.
+
+| Verb | Class | Source (under smaragd/main/) | Attributes (name = default) |
+|---|---|---|---|
+| `assert-option` | SAssertOptionAction | testkit/src/sroamingprefstestactions.cpp | `key` (required), `value`, `source` (`vault` \| `ini` \| `default`); at least one of the last two. `value` compares `SSettings::value( key, SOpt::def( key ) ).toString()` (a list joined with `,`); `source` is `SSettings::sourceOf()`, the same lookup `value()` makes, so a case can tell WHICH precedence step answered. On a failure it prints `describeRoaming()` |
+| `assert-roaming-prefs` | SAssertRoamingPrefsAction | testkit/src/sroamingprefstestactions.cpp | Each matches its own `\|`-separated FIELD of `SSettings::describeRoaming()` exactly: `bound` (1 = a vault's `.prefs/` answers), `migrated` (this machine has done its first use into this vault), `migrationWrites`, `groupWrites` (group files this process wrote by first use / by a preference write), `conflictReports` (conflict copies reported, each once per process), `conflicts` (the conflict copies seen at the last scan, `;`-joined, sorted by code point), `files` (the group stems that have a file, `,`-joined, in the fixed order recording, mixer-sampler, look-and-feel, media-browser), `unreadable` (stems whose file cannot be parsed), `refused` (writes refused). `root` is resolved against the case's output directory when relative. `contains` / `absent` are substrings of the whole dump. At least one attribute is required. Counters are there because "a restore never writes" is a claim about WRITES: a write followed by a restore leaves the same bytes |
+| `vault-sync-deliver` | SVaultSyncDeliverAction | testkit/src/sroamingprefstestactions.cpp | `from` (relative = under the case's output directory), `to` (relative to the vault root; required). What a sync tool does while qbx runs: replaces `<vault>/<to>` whole (QSaveFile) with the bytes of `from`. Refused with no open vault and when `to` leaves the vault |
+
 ## Sidechains (proposal 55 M4)
 
 A KEYED SLOT feeds its plugin's sidechain input (its input bus 1) from a KEY
