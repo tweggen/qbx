@@ -84,6 +84,18 @@ const Fixture kFixtures[] = {
     { "vault-options-press", "<vault-options-press button='forget'/>" },
     { "request-vault",       "<request-vault expect='0'/>" },
     { "set-vault-path",      "<set-vault-path path='vault'/>" },
+    // --- the vault index (plan 59 V1, QBX-357). assert-vault-index refuses
+    // an element that checks nothing, tag-vault-item one without a path, and
+    // test-file-op one without a path or an op's own operand.
+    { "rescan-vault",        "<rescan-vault wait='0' timeoutMs='5000'/>" },
+    { "assert-vault-index",
+      "<assert-vault-index path='Drums/kick.wav' sameAs='Dup/kick.wav'"
+      " tags='dusty,kick' rehashes='5' conflicts='3' idle='1' timeoutMs='100'"
+      " contains='|active=1|'/>" },
+    { "tag-vault-item",
+      "<tag-vault-item path='Drums/kick.wav' tags='kick,dusty' note='old'/>" },
+    { "test-file-op",
+      "<test-file-op op='rename' path='vault/a.wav' to='vault/b.wav'/>" },
     // --- verbs whose readXml validates required attributes -------------------
     // Proposal 56 Q0: refuses a missing filePath or a non-positive layer.
     { "sampler-test-install",

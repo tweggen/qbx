@@ -279,6 +279,28 @@ set_tests_properties(qxa.vault_xproc PROPERTIES
     TIMEOUT 600
 )
 
+# --- the vault INDEX across starts (plan 59 V1, QBX-357) ---------------------
+#
+# What one process cannot show: a second start rehashes only what changed
+# (the index on disk is the cache), a deleted index is rebuilt, the index file
+# holds the hashes CMake's own file(SHA256) computes, and a scan without
+# tagging leaves nothing in the vault but `.vault/`. The driver owns the vault
+# (SMARAGD_VAULT_DIR), the index (SMARAGD_VAULT_INDEX_DIR) and the INI, all
+# inside its output directory.
+add_test(NAME qxa.vault_index_xproc
+    COMMAND ${CMAKE_COMMAND}
+            -DRUNNER=$<TARGET_FILE:smaragd>
+            -DCASEDIR=${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/vault_index_xproc
+            -DOUTDIR=${CMAKE_BINARY_DIR}/test-output/vault_index_xproc
+            -DWORKDIR=${CMAKE_CURRENT_SOURCE_DIR}/tests/cases
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_vault_index_xproc.cmake
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases
+)
+set_tests_properties(qxa.vault_index_xproc PROPERTIES
+    ENVIRONMENT "SMARAGD_RENDER_TIMEOUT_MS=180000"
+    TIMEOUT 600
+)
+
 # mc_legacy_pull_wide is proposal 36 AC B4.6: the LEGACY PULL path, exercised
 # wide. SMARAGD_REVAL_WORKERS=0 disables the revalidator entirely, so there is no
 # scheduler, no plan and no bound input pages -- every page is materialised by
@@ -1139,7 +1161,10 @@ foreach(_t ${_all_tests})
     if(_t MATCHES "^qxa\\.(.+)$")
         set_property(TEST ${_t} PROPERTY ENVIRONMENT_MODIFICATION
             "SMARAGD_CONFIG_DIR=set:${CMAKE_BINARY_DIR}/test-config/${CMAKE_MATCH_1}"
-            "SMARAGD_PLUGIN_CACHE_DIR=set:${CMAKE_BINARY_DIR}/test-config/_plugincache")
+            "SMARAGD_PLUGIN_CACHE_DIR=set:${CMAKE_BINARY_DIR}/test-config/_plugincache"
+            # QBX-357: a case that opens a vault indexes it into its own
+            # folder, never the developer's CacheLocation.
+            "SMARAGD_VAULT_INDEX_DIR=set:${CMAKE_BINARY_DIR}/test-config/${CMAKE_MATCH_1}/vault-index")
     endif()
 endforeach()
 

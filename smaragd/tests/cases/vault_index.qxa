@@ -1,0 +1,142 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Plan 59 V1 (QBX-357): the vault's per-machine index, in one process.
+
+  Every file is GENERATED here (write-test-sample: synthesised one-shots and a
+  fixed text file); no third-party sound is involved. The one hash this case
+  spells is of the text file, whose bytes are fixed ("not a sound\n", and the
+  same with "more" appended), computed outside qbx with coreutils' sha256sum:
+    not a sound\n       -> 0841fae0c16c4e45dc0e2b23a105a5e55d39f9dbed488450a503a9051052e5a4
+    not a sound\nmore   -> bf8049b81018576b8fe1da77f39f658f84471c641eb5c850864885f7280b503b
+  The WAVs' hashes are checked against CMake's file(SHA256) by
+  qxa.vault_index_xproc, which also gates the second start, a deleted index
+  and the vault's file tree after a scan.
+
+  The case's private INI persists between runs (QBX-194), so it starts by
+  forgetting any vault a previous run chose, rebuilds the folder from scratch
+  (clear=), and only then chooses it: a fresh .vault/id, so a fresh index in
+  this case's own SMARAGD_VAULT_INDEX_DIR.
+
+  Gated here:
+    AC1  the text file indexes to its known hash; two identical files are ONE
+         item with two locations; a dot-folder is not indexed.
+    AC2  a file renamed outside qbx is found again by its hash, at its new
+         path only.
+    AC3  a rescan rehashes nothing unchanged; a changed file is rehashed (the
+         counter moves by exactly one) and gets its new hash.
+    AC4  a conflict copy in each of the three spellings is recognised, listed
+         with the file it copies, not indexed, and reported ONCE.
+    AC5  a file without a sidecar is an item; a sidecar moved away from its
+         file is re-paired by hash.
+    AC6  (in part) a scan writes no sidecar, and the index is outside the
+         vault; the file tree itself is checked by the xproc driver.
+    the watcher: a file written into the vault, with no rescan asked for,
+         is indexed.
+-->
+<SActionScript version="1" name="vault_index">
+
+  <setup project="new"/>
+
+  <actions>
+    <set-vault-path path=""/>
+    <assert-vault-index active="0" files="0"/>
+
+    <!-- The fixture: a folder of generated files. -->
+    <write-test-sample clear="vault" path="vault/Drums/kick.wav" kind="kick"/>
+    <write-test-sample path="vault/Drums/snare.wav" kind="snare"/>
+    <write-test-sample path="vault/Tones/a440.wav" kind="tone" hz="440"/>
+    <write-test-sample path="vault/Docs/notes.txt" kind="text"/>
+    <!-- The same bytes again: one item, two locations. -->
+    <write-test-sample path="vault/Dup/kick copy.wav" kind="kick"/>
+    <!-- A sync tool's bookkeeping folder: never indexed. -->
+    <write-test-sample path="vault/.stversions/kick~old.wav" kind="kick" seed="9"/>
+    <!-- One conflict copy per spelling (plan 59 3.11). -->
+    <write-test-sample path="vault/Drums/kick (conflicted copy 2026-12-04 101500).wav"
+                       kind="kick" seed="2"/>
+    <write-test-sample path="vault/Drums/kick.sync-conflict-20261204-101500-ABCDEF7.wav"
+                       kind="kick" seed="3"/>
+    <write-test-sample path="vault/Drums/kick (Laptop's conflicted copy 2026-12-04).wav"
+                       kind="kick" seed="4"/>
+
+    <set-vault-path path="vault"/>
+    <rescan-vault/>
+    <assert-log since="set-vault-path" level="warn" minCount="3" maxCount="3"
+                contains="conflict copy of 'Drums/kick.wav'; it is not indexed"/>
+
+    <!-- AC1 -->
+    <assert-vault-index active="1" indexOutsideVault="1" files="5" hashed="5"
+                        pending="0" items="4" duplicates="1" rehashes="5"/>
+    <assert-vault-index path="Docs/notes.txt"
+                        hash="sha256:0841fae0c16c4e45dc0e2b23a105a5e55d39f9dbed488450a503a9051052e5a4"/>
+    <assert-vault-index hash="sha256:0841fae0c16c4e45dc0e2b23a105a5e55d39f9dbed488450a503a9051052e5a4"
+                        paths="Docs/notes.txt"/>
+    <assert-vault-index path="Drums/kick.wav" sameAs="Dup/kick copy.wav"/>
+    <assert-vault-index path=".stversions/kick~old.wav" indexed="0"/>
+
+    <!-- AC4: recognised, listed with the original, not indexed. -->
+    <assert-vault-index conflicts="3"
+        contains="conflictList=Drums/kick (Laptop's conflicted copy 2026-12-04).wav&gt;Drums/kick.wav;Drums/kick (conflicted copy 2026-12-04 101500).wav&gt;Drums/kick.wav;Drums/kick.sync-conflict-20261204-101500-ABCDEF7.wav&gt;Drums/kick.wav"/>
+    <assert-vault-index path="Drums/kick (conflicted copy 2026-12-04 101500).wav" indexed="0"/>
+    <assert-vault-index path="Drums/kick.sync-conflict-20261204-101500-ABCDEF7.wav" indexed="0"/>
+    <assert-vault-index path="Drums/kick (Laptop's conflicted copy 2026-12-04).wav" indexed="0"/>
+
+    <!-- AC3, and AC4's "once": a rescan of an unchanged vault reads no file
+         and reports no conflict again. -->
+    <rescan-vault/>
+    <assert-log level="warn" contains="conflict copy" minCount="0" maxCount="0"/>
+    <assert-vault-index rehashes="5" hashed="5" conflicts="3"/>
+
+    <!-- AC3: a changed file is rehashed, once, to its new hash. -->
+    <test-file-op op="append" path="vault/Docs/notes.txt" text="more"/>
+    <rescan-vault/>
+    <assert-vault-index rehashes="6" files="5"
+                        path="Docs/notes.txt"
+                        hash="sha256:bf8049b81018576b8fe1da77f39f658f84471c641eb5c850864885f7280b503b"/>
+
+    <!-- AC2: renamed outside qbx, found again by its hash, at the new path
+         only. (A new path has no cached stat, so it is hashed: rehashes=7.) -->
+    <test-file-op op="rename" path="vault/Docs/notes.txt" to="vault/Moved/renamed notes.txt"/>
+    <rescan-vault/>
+    <assert-vault-index hash="sha256:bf8049b81018576b8fe1da77f39f658f84471c641eb5c850864885f7280b503b"
+                        paths="Moved/renamed notes.txt"/>
+    <assert-vault-index path="Docs/notes.txt" indexed="0"/>
+    <assert-vault-index files="5" items="4" rehashes="7"/>
+
+    <!-- AC6 (in part): nothing so far wrote a sidecar. -->
+    <assert-vault-index sidecarWrites="0" sidecars="0"/>
+
+    <!-- AC5: tagging writes the one sidecar; both locations of the item
+         carry the tags; a second identical tag writes nothing. -->
+    <tag-vault-item path="Drums/kick.wav" tags="kick,dusty" note="from the generator"/>
+    <assert-vault-index sidecarWrites="1" path="Drums/kick.wav" tags="dusty,kick"/>
+    <assert-vault-index path="Dup/kick copy.wav" tags="dusty,kick"/>
+    <tag-vault-item path="Drums/kick.wav" tags="dusty,kick" note="from the generator"/>
+    <rescan-vault/>
+    <assert-vault-index sidecarWrites="1" sidecars="1" orphanSidecars="0"
+                        path="Drums/kick.wav" tags="dusty,kick"/>
+
+    <!-- AC5: the sidecar moved away from its file (renamed beside a file
+         that does not exist) is RE-PAIRED by its hash. -->
+    <test-file-op op="rename" path="vault/Drums/kick.wav.qbxv"
+                  to="vault/Elsewhere/old kick.wav.qbxv"/>
+    <rescan-vault/>
+    <assert-vault-index sidecars="1" orphanSidecars="1" repaired="1"
+                        path="Drums/kick.wav" tags="dusty,kick"/>
+    <!-- A file without a sidecar is still an item. -->
+    <assert-vault-index path="Drums/snare.wav" indexed="1" sameAs="Drums/snare.wav"/>
+    <assert-vault-index path="Drums/snare.wav" tags=""/>
+
+    <!-- The watcher: written from "outside", no rescan asked for. A new
+         folder (the root's watch) and an existing one (its own watch). -->
+    <write-test-sample path="vault/Late/new.wav" kind="hat"/>
+    <assert-vault-index path="Late/new.wav" sameAs="Late/new.wav" timeoutMs="10000"/>
+    <write-test-sample path="vault/Tones/a220.wav" kind="tone" hz="220"/>
+    <assert-vault-index path="Tones/a220.wav" sameAs="Tones/a220.wav" timeoutMs="10000"/>
+    <assert-vault-index idle="1" files="7" sidecarWrites="1"/>
+
+    <!-- Leave nothing configured for the next run's startup. -->
+    <set-vault-path path=""/>
+    <assert-vault-index active="0"/>
+  </actions>
+
+</SActionScript>
