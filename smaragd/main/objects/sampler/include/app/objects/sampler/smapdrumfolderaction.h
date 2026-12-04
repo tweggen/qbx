@@ -5,7 +5,7 @@
 // user's own one-shots (QBX-351, stage 1).
 //
 //   <map-drum-folder trackPath="0" slotIndex="0" path="Drums/My Kit"
-//                    maxSeconds="10"/>
+//                    maxSeconds="10" audio="1"/>
 //
 // Scans `path` recursively (hidden files and folders, files that are not
 // audio and files twSampleSource cannot decode are skipped and counted),
@@ -47,6 +47,14 @@
 // base is not touched. Inverse restore-sampler-state, as for every overlay
 // edit.
 //
+// THE AUDIO FALLBACK (QBX-351, stage 2; sdrumaudio.h): the scan also
+// analyses every decoded one-shot (centroid, low and body shares, high share,
+// flatness, decay, pitch), and the planner gives a file whose NAME settles no
+// role (unclassified, or ambiguous between roles the audio picks one of) the
+// role its sound says: kick, snare, closed or open hat, crash, tom. A name
+// that classifies is never overridden. `audio="0"` turns the fallback off
+// (the stage-1 cases, which gate the names alone).
+//
 // THE REPORT (sdrumkitmap.h) is logged line by line and kept on the program
 // object (SSamplerProgram::drumMapReport), which assert-drum-map reads.
 //
@@ -68,6 +76,7 @@ public:
 private:
     QString path_;
     double  maxSeconds_ = 10.0;
+    bool    audio_ = true;
     // The state the FIRST apply left, so the redo puts back the very program
     // it made (same ids, the same files) instead of scanning again. Not
     // serialized: a property of the moment, like add-zone's created ids.

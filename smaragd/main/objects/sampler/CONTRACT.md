@@ -42,7 +42,9 @@ takes the path every instrument takes (invariant 28).
 Since QBX-351 (stage 1) a DRUM KIT FROM A FOLDER: `map-drum-folder` scans a
 folder of the user's one-shots, plans General MIDI drum zones from the file
 names (`sdrumkitmap.h`, a pure planner over generic drum vocabulary) and
-replaces the program with them in one undo step (invariant 36).
+replaces the program with them in one undo step (invariant 36). Since stage 2
+a file whose name settles no role takes the role its SOUND says
+(`sdrumaudio.h`, a pure analysis over samples; invariant 37).
 
 Public headers: app/objects/sampler/*.h
 
@@ -680,6 +682,35 @@ changed for it.
       is. Fine for a kit; a folder of long files makes the verb slow (stage 3's
       UI may want a worker).
 
+### QBX-351: the audio fallback (stage 2)
+
+37. **A NAME THAT CLASSIFIES IS NEVER OVERRIDDEN BY ITS SOUND.**
+    - **The analysis is pure** (`sdrumaudio.h`): mono samples and a rate in;
+      spectral centroid, the shares below 150 Hz (`low`), below 400 Hz
+      (`body`) and above 5 kHz (`high`), spectral flatness, the decay to
+      -30 dB (extrapolated from the slope when the file stops first) and the
+      body's pitch out; then one rule per family: METAL (high share, no body;
+      closed hat / open hat / cymbal by decay), DRUM (a tonal body; kick
+      below 76 Hz, tom above), SNARE (a body under noise). A sound that does
+      not decay (8 s or more to -30 dB) is no hit. The cymbal family is placed
+      as a crash (49).
+    - **The scan analyses** every decoded file no longer than `maxSeconds`
+      (main thread, the same `twSampleSource` decode stage 1 already did;
+      the channels averaged). **The planner uses it** only for a name whose
+      confidence is below `Options::audioBelow` (0.5; every name that
+      classifies scores at least 0.525, so: unclassified or ambiguous), and
+      for an ambiguous name only when the sound's role is one of the name's
+      own candidates. Not-one-shot is decided before, and stays.
+    - A file placed by its sound is its OWN group (no variants are read from
+      a name that said nothing); two or more toms placed by sound are spread
+      over 41 43 45 47 48 50 by pitch.
+    - **The report** APPENDS `|by-audio|features=…` (and
+      `|name-ambiguous=a/b`) to such a line and `|by-audio=N` to the summary;
+      no stage-1 field moves. `audio="0"` on the verb turns the fallback off.
+    - **The accuracy** is MEASURED, not claimed: `drumaudio_test` prints the
+      confusion matrix of a held-out set of synthesised hits (`drumsynth.h`,
+      six families, every parameter varied); the PR states the number.
+
 ## Value syntax (the front end's, DESIGN §2.1)
 
 On a numeric parameter a leading `+`/`-` is a RELATIVE edit; on an enum or a
@@ -933,6 +964,16 @@ absolute (there is nothing to be relative to).
   overlay's nextId. `drumkitmap_test` — every role the vocabulary claims, the
   ambiguity rules, each variant rule, overflow, the free-key order and
   exhaustion, not-one-shot and the report line for line.
+- `qxa.sampler_drum_map_audio` (QBX-351 stage 2) — a GENERATED folder of
+  unnamed hits mapped by their sound (kick 36, closed hat 42, tom 45, crash
+  49), an ambiguous name resolved within its candidates (snare 38,
+  `name-ambiguous`), a CLAP NAME on a kick's sound kept a clap (the name
+  wins), steady noise left unclassified, a long kick left not-one-shot; then
+  the same folder with `audio="0"`. `drumaudio_test` — the held-out accuracy
+  and confusion matrix with a floor per family, the features on known
+  signals (pitch, decay reached and extrapolated, silence, steady noise), and
+  the planner's threshold: names at every confidence heard as something else
+  are kept, unclassified and ambiguous ones are not.
 
 ## Not gated / known limits
 
@@ -950,13 +991,21 @@ absolute (there is nothing to be relative to).
   without marking the project modified. A library overlay cannot reassign a
   pad (the core has no overlay verb for the table); that is QBX-278.
   *(Built by QBX-278: invariant 32.)*
-- QBX-351 stage 1: no AUDIO classification yet (stage 2), so a name that
-  says nothing goes unclassified and unhinted numbered toms ("Tom 1",
+- QBX-351 stage 1: *(the AUDIO classification is stage 2, invariant 37)* a
+  name that says nothing goes unclassified and unhinted numbered toms ("Tom 1",
   "Tom 2") become one round-robin group by the numbering rule rather than
   separate toms by pitch. No UI entry point (stage 3) and no zip input
   (stage 4: extract into the project, the author's decision). The 16-bit
   synthesised fixtures stand in for real kits: a real folder played from the
   pads is a hand check.
+- QBX-351 stage 2: the audio rules were set on SYNTHESISED hits and measured
+  on synthesised hits; recordings are messier (room, layering, processing),
+  so the measured accuracy is an upper bound and a real kit is a hand check.
+  The audio knows six families only: a clap, rim, cowbell or shaker with an
+  uninformative name may be heard as one of them (a clap as a snare or an open
+  hat). Ride vs crash is not told apart (every cymbal is placed as a crash).
+  Unhinted numbered toms by NAME are still one round-robin group: the audio
+  is not asked about a name that classifies.
 - QBX-278: on a library instance only the pad reassignment and hide-pad are
   overlay edits (the rest is QBX-282); set-zone / set-layer / set-sampler-program, add / remove, recording
   and asset links are REFUSED there, not routed into the overlay (the core

@@ -619,7 +619,18 @@ namespace {
 struct Item {
     Input          in;
     Classification c;
+    bool           byAudio = false;
+    QString        nameAmbiguous;
 };
+
+// The tom keys low to high, as (role, second) pairs roleKeys puts first.
+struct TomRung {
+    Role role;
+    bool second;
+};
+const TomRung kTomLadder[] = { { Role::TomFloor, false }, { Role::TomFloor, true },
+                               { Role::TomLow, false },   { Role::TomMid, false },
+                               { Role::TomHigh, true },   { Role::TomHigh, false } };
 
 struct Group {
     Role         role   = Role::None;
@@ -644,6 +655,7 @@ Plan plan( const QVector<Input> &inputsIn, const Options &options, int skipped )
     QStringList tail;   // the lines of files that are not mapped, by path
     QList<Group> groups;
     QList<Item>  loose;  // unclassified and ambiguous, by path
+    QList<Item> items;
     for( const Input &in : inputs ) {
         Item it{ in, classify( in.relPath, ctx ) };
         if( it.c.loop || ( in.seconds >= 0.0 && in.seconds > options.maxSeconds ) ) {
@@ -653,6 +665,44 @@ Plan plan( const QVector<Input> &inputsIn, const Options &options, int skipped )
                               it.c.loop ? QStringLiteral( "loop" ) : secondsText( in.seconds ) );
             continue;
         }
+        // THE AUDIO FALLBACK: only for a name below the threshold, and for an
+        // ambiguous one only within its own candidates.
+        if( options.audio && in.analysed && in.audio != Role::None &&
+            it.c.confidence < options.audioBelow &&
+            ( !it.c.ambiguous || it.c.candidates.contains( roleName( in.audio ) ) ) ) {
+            if( it.c.ambiguous ) it.nameAmbiguous = it.c.candidates.join( QLatin1Char( '/' ) );
+            it.byAudio     = true;
+            it.c.role      = in.audio;
+            it.c.ambiguous = false;
+            it.c.candidates.clear();
+            it.c.second  = false;
+            it.c.by.clear();
+            it.c.velRank = 0;
+            it.c.number  = -1;
+            it.c.stem    = QString( QChar( 1 ) ) + in.relPath;   // a group of its own: no name has a U+0001
+            ++p.byAudio;
+        }
+        items << it;
+    }
+
+    // Toms placed by their sound, two or more: spread over the tom keys by
+    // pitch, lowest first.
+    {
+        QList<int> toms;
+        for( int i = 0; i < items.size(); ++i )
+            if( items[i].byAudio && items[i].c.role == Role::Tom ) toms << i;
+        std::stable_sort( toms.begin(), toms.end(), [&]( int a, int b ) {
+            return items[a].in.pitch < items[b].in.pitch;
+        } );
+        const int n = toms.size(), rungs = (int)( sizeof kTomLadder / sizeof kTomLadder[0] );
+        for( int r = 0; n >= 2 && r < n; ++r ) {
+            const int at = std::min( rungs - 1, ( r * ( rungs - 1 ) + ( n - 1 ) / 2 ) / ( n - 1 ) );
+            items[toms[r]].c.role   = kTomLadder[at].role;
+            items[toms[r]].c.second = kTomLadder[at].second;
+        }
+    }
+
+    for( const Item &it : items ) {
         if( it.c.ambiguous ) {
             ++p.ambiguous;
             loose << it;
@@ -715,6 +765,11 @@ Plan plan( const QVector<Input> &inputsIn, const Options &options, int skipped )
             z.role  = g.role;
             z.choke = roleChoke( g.role );
             z.by    = chunk.first().c.by;
+            if( chunk.first().byAudio ) {
+                z.byAudio       = true;
+                z.features      = chunk.first().in.features;
+                z.nameAmbiguous = chunk.first().nameAmbiguous;
+            }
             if( velocity ) {
                 QList<int> ranks;
                 for( const Item &it : chunk )
@@ -809,6 +864,12 @@ Plan plan( const QVector<Input> &inputsIn, const Options &options, int skipped )
             if( z.overflow ) line += QStringLiteral( "|overflow" );
             if( z.unclassified ) line += QStringLiteral( "|unclassified" );
             if( z.ambiguous ) line += QStringLiteral( "|ambiguous=" ) + z.candidates;
+            // Stage 2's fields, APPENDED: the role came from the sound.
+            if( z.byAudio ) {
+                line += QStringLiteral( "|by-audio|features=" ) + z.features;
+                if( !z.nameAmbiguous.isEmpty() )
+                    line += QStringLiteral( "|name-ambiguous=" ) + z.nameAmbiguous;
+            }
             lines << line;
             ++p.mapped;
         }
@@ -821,9 +882,10 @@ Plan plan( const QVector<Input> &inputsIn, const Options &options, int skipped )
     } );
 
     p.report << QStringLiteral( "summary|files=%1|mapped=%2|zones=%3|unclassified=%4|ambiguous=%5|"
-                                "not-one-shot=%6|no-free-key=%7|skipped=%8" )
+                                "not-one-shot=%6|no-free-key=%7|skipped=%8|by-audio=%9" )
                     .arg( inputs.size() ).arg( p.mapped ).arg( p.zones.size() ).arg( p.unclassified )
-                    .arg( p.ambiguous ).arg( p.notOneShot ).arg( p.noKey ).arg( skipped );
+                    .arg( p.ambiguous ).arg( p.notOneShot ).arg( p.noKey ).arg( skipped )
+                    .arg( p.byAudio );
     p.report << lines << tail;
     return p;
 }

@@ -1206,6 +1206,7 @@ SApplyResult SAssertDrumMapAction::apply( SProject *project )
         { "mapped", "mapped" }, { "zones", "zones" }, { "unclassified", "unclassified" },
         { "ambiguous", "ambiguous" }, { "notOneShot", "not-one-shot" },
         { "noFreeKey", "no-free-key" }, { "skipped", "skipped" },
+        { "byAudio", "by-audio" },
     };
     QStringList fails;
     for( auto it = checks_.constBegin(); it != checks_.constEnd(); ++it ) {
@@ -1259,7 +1260,8 @@ QStringList SAssertDrumMapAction::knownAttributes() const
              QStringLiteral( "contains" ),  QStringLiteral( "absent" ),    QStringLiteral( "lines" ),
              QStringLiteral( "mapped" ),    QStringLiteral( "zones" ),     QStringLiteral( "unclassified" ),
              QStringLiteral( "ambiguous" ), QStringLiteral( "notOneShot" ),
-             QStringLiteral( "noFreeKey" ), QStringLiteral( "skipped" ) };
+             QStringLiteral( "noFreeKey" ), QStringLiteral( "skipped" ),
+             QStringLiteral( "byAudio" ) };
 }
 
 static const bool s_reg_assertdrummap =

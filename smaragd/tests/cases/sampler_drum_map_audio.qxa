@@ -1,0 +1,113 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<SActionScript version="1" name="sampler_drum_map_audio">
+
+  <!-- QBX-351 STAGE 2: THE AUDIO FALLBACK of map-drum-folder.
+
+       A file whose NAME settles no role (unclassified, or ambiguous) takes
+       the role its SOUND says (sdrumaudio.h: centroid, low/body/high
+       shares, flatness, decay, pitch); a name that classifies is never
+       overridden. The folder is GENERATED (write-test-sample: synthesised
+       hits, no third-party sound, invented names):
+
+           Sample 01   a kick          unnamed   -> 36 kick, by audio
+           Sample 03   a closed hat    unnamed   -> 42 closed-hat, by audio
+           Sample 04   a cymbal        unnamed   -> 49 crash, by audio
+           Sample 05   a 110 Hz tom    unnamed   -> 45 tom, by audio
+           Kick Snare Layer  a snare   AMBIGUOUS kick/snare: the sound picks
+                                       one of the name's own candidates
+                                                 -> 38 snare, by audio
+           Clap Dry    a KICK's sound  the name says clap, and wins
+                                                 -> 39 clap, by name
+           Texture     steady noise    no hit (it does not decay)
+                                                 -> 82 unclassified
+           Long Thing  a kick, 3 s     over maxSeconds: not a one-shot,
+                                       whatever it sounds like
+
+       The ids (a fresh program, nextId 1, zones in key order, zone then
+       layer): 36 z1 l2, 38 z3 l4, 39 z5 l6, 42 z7 l8, 45 z9 l10, 49 z11 l12,
+       82 z13 l14.
+
+       Without the fallback (audio="0", the second mapping below, or the
+       planner's fallback sabotaged) every unnamed file lands on a free key
+       as unclassified and the ambiguous one on a free key as ambiguous: the
+       key assertions of the first mapping fail. -->
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+    <insert-plugin trackPath="0" slotIndex="0"
+                   format="tw" uid="tw.native.nassaudigital"
+                   name="NassauDigital" vendor="Nassau"
+                   path="" nIn="0" nOut="2"/>
+
+    <!-- ===================================================== the fixture -->
+    <write-test-sample path="kit/Found Sounds/Sample 01.wav" kind="kick" ms="300" clear="kit"/>
+    <write-test-sample path="kit/Found Sounds/Sample 03.wav" kind="hat" ms="100" seed="31"/>
+    <write-test-sample path="kit/Found Sounds/Sample 04.wav" kind="cymbal" ms="1500" seed="41"/>
+    <write-test-sample path="kit/Found Sounds/Sample 05.wav" kind="tom" hz="110" ms="400"/>
+    <write-test-sample path="kit/Found Sounds/Kick Snare Layer.wav" kind="snare" ms="200" seed="12"/>
+    <write-test-sample path="kit/Found Sounds/Clap Dry.wav" kind="kick" ms="250"/>
+    <write-test-sample path="kit/Found Sounds/Texture.wav" kind="noise" ms="300"/>
+    <write-test-sample path="kit/Found Sounds/Long Thing.wav" kind="kick" ms="3000"/>
+
+    <!-- ===================================================== by the sound -->
+    <map-drum-folder trackPath="0" slotIndex="0" maxSeconds="2"
+                     path="../../build/test-output/sampler_drum_map_audio/kit/Found Sounds"/>
+
+    <assert-sampler-program trackPath="0" slotIndex="0" zoneIds="1;3;5;7;9;11;13" nextId="15"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="1" attr="keyLo" value="36"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="2" attr="src"
+                            value="file:../../build/test-output/sampler_drum_map_audio/kit/Found Sounds/Sample 01.wav"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="3" attr="keyLo" value="38"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="4" attr="src"
+                            value="file:../../build/test-output/sampler_drum_map_audio/kit/Found Sounds/Kick Snare Layer.wav"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="5" attr="keyLo" value="39"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="6" attr="src"
+                            value="file:../../build/test-output/sampler_drum_map_audio/kit/Found Sounds/Clap Dry.wav"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="7" attr="keyLo" value="42"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="7" attr="choke" value="1"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="8" attr="src"
+                            value="file:../../build/test-output/sampler_drum_map_audio/kit/Found Sounds/Sample 03.wav"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="9" attr="keyLo" value="45"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="10" attr="src"
+                            value="file:../../build/test-output/sampler_drum_map_audio/kit/Found Sounds/Sample 05.wav"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="11" attr="keyLo" value="49"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="12" attr="src"
+                            value="file:../../build/test-output/sampler_drum_map_audio/kit/Found Sounds/Sample 04.wav"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="13" attr="keyLo" value="82"/>
+
+    <!-- the report: the role's SOURCE, appended to stage 1's fields -->
+    <assert-drum-map trackPath="0" slotIndex="0" lines="9" mapped="7" zones="7" unclassified="1"
+                     ambiguous="0" notOneShot="1" noFreeKey="0" skipped="0" byAudio="5"/>
+    <assert-drum-map trackPath="0" slotIndex="0"
+                     line="summary|files=8|mapped=7|zones=7|unclassified=1|ambiguous=0|not-one-shot=1|no-free-key=0|skipped=0|by-audio=5"/>
+    <assert-drum-map trackPath="0" slotIndex="0"
+                     contains="key=36|role=kick|file=Sample 01.wav|layer=1/1|vel=1-127|rr=0|choke=0|by-audio|features=centroid="/>
+    <assert-drum-map trackPath="0" slotIndex="0"
+                     contains="key=38|role=snare|file=Kick Snare Layer.wav|layer=1/1|vel=1-127|rr=0|choke=0|by-audio|features=centroid="/>
+    <assert-drum-map trackPath="0" slotIndex="0" contains="|name-ambiguous=kick/snare"/>
+    <assert-drum-map trackPath="0" slotIndex="0"
+                     contains="key=42|role=closed-hat|file=Sample 03.wav|layer=1/1|vel=1-127|rr=0|choke=1|by-audio|features="/>
+    <assert-drum-map trackPath="0" slotIndex="0"
+                     contains="key=45|role=tom|file=Sample 05.wav|layer=1/1|vel=1-127|rr=0|choke=0|by-audio|features="/>
+    <assert-drum-map trackPath="0" slotIndex="0"
+                     contains="key=49|role=crash|file=Sample 04.wav|layer=1/1|vel=1-127|rr=0|choke=0|by-audio|features="/>
+    <!-- the name wins: a clap that sounds like a kick is a clap, and says so -->
+    <assert-drum-map trackPath="0" slotIndex="0"
+                     line="key=39|role=clap|file=Clap Dry.wav|layer=1/1|vel=1-127|rr=0|choke=0|by=clap"/>
+    <assert-drum-map trackPath="0" slotIndex="0"
+                     line="key=82|role=-|file=Texture.wav|layer=1/1|vel=1-127|rr=0|choke=0|unclassified"/>
+    <assert-drum-map trackPath="0" slotIndex="0" line="key=-|role=-|file=Long Thing.wav|not-one-shot=3.0s"/>
+
+    <!-- ===================================================== without it -->
+    <undo/>
+    <map-drum-folder trackPath="0" slotIndex="0" maxSeconds="2" audio="0"
+                     path="../../build/test-output/sampler_drum_map_audio/kit/Found Sounds"/>
+    <assert-drum-map trackPath="0" slotIndex="0" mapped="7" zones="7" unclassified="5" ambiguous="1"
+                     notOneShot="1" byAudio="0"/>
+    <assert-drum-map trackPath="0" slotIndex="0" absent="by-audio|"/>
+    <assert-drum-map trackPath="0" slotIndex="0"
+                     line="key=39|role=clap|file=Clap Dry.wav|layer=1/1|vel=1-127|rr=0|choke=0|by=clap"/>
+  </actions>
+</SActionScript>
