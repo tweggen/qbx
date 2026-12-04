@@ -161,6 +161,27 @@ Invariants:
     `clickButton()` are the seams `assert-project-settings` and
     `set-project-settings` drive.
 
+14. **The Vault page (QBX-356, plan 59 V0) is APPENDED at index 9, and it is
+    a LIVE page** like the Media page: the state lives on `SVault` (shell
+    inv. 79), so OK / Cancel / Apply touch nothing for it. It shows the
+    folder (or "No vault yet", "switched off", "cannot be used: <why>"), the
+    vault id, and two buttons. **Choose folder...** opens `SVaultDialog`, the
+    SAME dialog the first use opens, through `SVault::askAndChoose()`; nothing
+    is created unless the user confirms there, and a confirmed folder the
+    vault refuses is reported in a message box. **Forget** removes
+    `vault/path` and touches no file. Both are greyed while
+    `SMARAGD_VAULT_DIR` owns the location (a choice would be stored and then
+    overruled), and Forget also with nothing configured. `SVaultDialog::ask()`
+    answers NO in a `--test-case` run before it builds a widget (the
+    `SCleanupTakesDialog::ask` rule), and `SVaultDialog::request()` is the
+    entry point a later milestone calls when it needs the vault.
+    `describeVaultPage()` and `pressVaultButton()` are the seams
+    `assert-vault-options` and `vault-options-press` drive; a greyed button is
+    refused, not clicked. Gate: `vault_absent_headless.qxa`, and passes 1, 4,
+    7 and 9 of `qxa.vault_xproc`. **Not gated:** the dialog on screen, its
+    Browse button, and the refusal message box (headless can neither show
+    nor confirm it).
+
 How to test: `ctest -R qxa.log_dock_scale` covers the log dock's scale
 requirement numerically (300k records, asserts the worst drain tick). The
 other dialogs are manual; the headless render action bypasses them by design.

@@ -10,6 +10,8 @@
 #include "app/shell/smidiinputhub.h"
 #include "app/shell/smidioutpump.h"
 #include "app/shell/smediaaccountmanager.h"
+#include "app/shell/svault.h"
+#include "app/servicesui/svaultdialog.h"
 #include "tw/core/twlog.h"
 
 #include <QTreeWidget>
@@ -80,6 +82,10 @@ SOptionsDialog::SOptionsDialog( QWidget *parent, int initialPage )
     // options_recording_page.qxa holds both at 8 and every page above it at
     // its old number.
     tree_->addTopLevelItem( new QTreeWidgetItem( QStringList( "Recording" ) ) );
+    // APPENDED (QBX-356, plan 59 V0), for the same reason as the two above:
+    // the user vault's folder. describeVaultPage() reports where the item and
+    // its stack page ended up (both 9), and every page above keeps its number.
+    tree_->addTopLevelItem( new QTreeWidgetItem( QStringList( "Vault" ) ) );
 
     stack_ = new QStackedWidget;
     stack_->addWidget( buildMousePage() );        // index 0
@@ -91,6 +97,7 @@ SOptionsDialog::SOptionsDialog( QWidget *parent, int initialPage )
     stack_->addWidget( buildMediaPage() );        // index 6
     stack_->addWidget( buildMixingPage() );       // index 7
     stack_->addWidget( buildRecordingPage() );    // index 8
+    stack_->addWidget( buildVaultPage() );        // index 9
 
     QObject::connect( tree_, &QTreeWidget::currentItemChanged,
                       this, [this]( QTreeWidgetItem *cur, QTreeWidgetItem * ) {
@@ -1260,6 +1267,138 @@ QString SOptionsDialog::describeRecordingPage() const
            }() )
          + QStringLiteral( "|stackIndex=" )
          + QString::number( recordingPage_ ? stack_->indexOf( recordingPage_ ) : -1 );
+}
+
+// ------------------------------------------------------------ Vault page
+// QBX-356, plan 59 V0. Shows the vault folder and lets the user change or
+// forget it. Both buttons are LIVE actions, like the Plugins page's "Rescan
+// now" and the Media page's Save: the state lives on SVault, not on this
+// dialog, so OK / Cancel / Apply touch nothing for this page. Choose opens
+// the SAME dialog the first use does (SVaultDialog), and creates nothing
+// unless the user confirms there.
+
+QWidget *SOptionsDialog::buildVaultPage()
+{
+    QWidget *page = new QWidget;
+    vaultPage_ = page;
+    QVBoxLayout *v = new QVBoxLayout( page );
+
+    vaultStatus_ = new QLabel;
+    vaultStatus_->setWordWrap( true );
+    vaultStatus_->setTextInteractionFlags( Qt::TextSelectableByMouse );
+    v->addWidget( vaultStatus_ );
+
+    vaultId_ = new QLabel;
+    vaultId_->setTextInteractionFlags( Qt::TextSelectableByMouse );
+    v->addWidget( vaultId_ );
+
+    QHBoxLayout *row = new QHBoxLayout;
+    vaultChooseBtn_ = new QPushButton( QStringLiteral( "Choose folder..." ) );
+    vaultChooseBtn_->setToolTip(
+        "Pick the folder that holds your vault. A folder that already holds a "
+        "vault, from another computer, is used as it is; otherwise a new vault "
+        "is set up there once you confirm." );
+    vaultForgetBtn_ = new QPushButton( QStringLiteral( "Forget" ) );
+    vaultForgetBtn_->setToolTip(
+        "Stop using this folder as the vault on this computer. The folder and "
+        "everything in it stay where they are; choose it again to use it." );
+    row->addWidget( vaultChooseBtn_ );
+    row->addWidget( vaultForgetBtn_ );
+    row->addStretch( 1 );
+    v->addLayout( row );
+    v->addStretch( 1 );
+
+    connect( vaultChooseBtn_, &QPushButton::clicked, this, [this] {
+        SVault &vault = SVault::instance();
+        const QString proposal = vault.isPresent() ? vault.root()
+                                                   : vault.proposedRoot();
+        bool confirmed = false;
+        const bool taken = vault.askAndChoose(
+            // With no vault yet this IS the first use, so it gets the
+            // first-use wording (what a vault is); otherwise just the folder.
+            [this, firstUse = !vault.isPresent()]( const QString &p,
+                                                   QString *chosen ) {
+                return SVaultDialog::ask( this, p, chosen, firstUse );
+            },
+            proposal, &confirmed );
+        if( !taken && confirmed ) SVaultDialog::warnRefused( this, vault.reason() );
+        refreshVaultPage();
+    } );
+    connect( vaultForgetBtn_, &QPushButton::clicked, this, [this] {
+        SVault::instance().forget();
+        refreshVaultPage();
+    } );
+
+    refreshVaultPage();
+    return page;
+}
+
+void SOptionsDialog::refreshVaultPage()
+{
+    const SVault &vault = SVault::instance();
+    const QString root = QDir::toNativeSeparators( vault.root() );
+    QString text;
+    switch( vault.state() ) {
+    case SVault::State::Absent:
+        text = QStringLiteral( "No vault yet. It is set up the first time "
+                               "something needs it, or here." );
+        break;
+    case SVault::State::Disabled:
+        text = QStringLiteral( "The vault is switched off for this run "
+                               "(SMARAGD_VAULT_DIR=off)." );
+        break;
+    case SVault::State::Unavailable:
+        text = QStringLiteral( "The vault folder %1 cannot be used: %2. "
+                               "Nothing is created there until you choose it "
+                               "again." ).arg( root, vault.reason() );
+        break;
+    case SVault::State::Present:
+        text = QStringLiteral( "Vault folder: %1" ).arg( root );
+        break;
+    }
+    if( vault.envOwnsLocation() && vault.state() != SVault::State::Disabled )
+        text += QStringLiteral( " (Set by SMARAGD_VAULT_DIR for this run.)" );
+    vaultStatus_->setText( text );
+    vaultId_->setText( vault.isPresent()
+                           ? QStringLiteral( "Vault id: %1" ).arg( vault.id() )
+                           : QString() );
+
+    // The environment owns the location for this run: a choice made here
+    // would be stored and then overruled, so neither button is offered.
+    vaultChooseBtn_->setEnabled( !vault.envOwnsLocation() );
+    vaultForgetBtn_->setEnabled( !vault.envOwnsLocation()
+                                 && vault.state() != SVault::State::Absent );
+}
+
+QString SOptionsDialog::describeVaultPage() const
+{
+    // APPENDED, never inserted: assert-vault-options matches substrings.
+    int treeIndex = -1;
+    for( int i = 0; i < tree_->topLevelItemCount(); ++i )
+        if( tree_->topLevelItem( i )->text( 0 ) == QLatin1String( "Vault" ) )
+            treeIndex = i;
+    return QStringLiteral( "state=" ) + SVault::stateName( SVault::instance().state() )
+         + QStringLiteral( "|shown=" ) + vaultStatus_->text()
+         + QStringLiteral( "|idShown=" ) + vaultId_->text()
+         + QStringLiteral( "|choose=" ) + ( vaultChooseBtn_->isEnabled() ? "1" : "0" )
+         + QStringLiteral( "|forget=" ) + ( vaultForgetBtn_->isEnabled() ? "1" : "0" )
+         + QStringLiteral( "|treeIndex=" ) + QString::number( treeIndex )
+         + QStringLiteral( "|stackIndex=" )
+         + QString::number( vaultPage_ ? stack_->indexOf( vaultPage_ ) : -1 );
+}
+
+QString SOptionsDialog::pressVaultButton( const QString &button )
+{
+    QPushButton *b = nullptr;
+    if( button == QLatin1String( "choose" ) ) b = vaultChooseBtn_;
+    if( button == QLatin1String( "forget" ) ) b = vaultForgetBtn_;
+    if( !b ) return QStringLiteral( "no Vault button named '%1'" ).arg( button );
+    // A greyed button does nothing for the mouse, so it does nothing here:
+    // QAbstractButton::click() would emit clicked() regardless.
+    if( !b->isEnabled() )
+        return QStringLiteral( "the %1 button is greyed" ).arg( button );
+    b->click();
+    return QString();
 }
 
 // ---------------------------------------------------------------- Log page

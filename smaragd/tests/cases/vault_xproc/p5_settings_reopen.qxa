@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Plan 59 V0 (QBX-356): one pass of qxa.vault_xproc. Run ONLY by
+  tests/run_vault_xproc.cmake, which runs the passes in order as separate
+  processes over one output directory and one private smaragd.ini, sets or
+  unsets SMARAGD_VAULT_DIR per pass, and checks the files between passes.
+  This directory is outside the qxa glob on purpose: alone, a pass would
+  find none of the state the passes before it left.
+
+  PASS 5, no SMARAGD_VAULT_DIR: the INI's vault/path is OPENED at startup.
+  Nothing is written. Then the user confirms <out>/afile, which the driver
+  made a FILE: the choice is refused, nothing is stored (the INI still names
+  adopt2) and the open vault stays open.
+-->
+<SActionScript version="1" name="p5_settings_reopen">
+
+  <setup project="new"/>
+
+  <actions>
+    <assert-vault state="present" source="settings" root="adopt2"
+                  id="6ba7b810-9dad-11d1-80b4-00c04fd430c8" created="0" idWrites="0"
+                  formatWrites="0" configured="1"/>
+    <set-vault-path path="afile" expectReject="true"/>
+    <assert-vault state="present" source="settings" root="adopt2"
+                  id="6ba7b810-9dad-11d1-80b4-00c04fd430c8" created="0"
+                  idWrites="0" contains="|reason=it is a file, not a folder|"/>
+    <assert-settings-file contains="adopt2"/>
+    <assert-settings-file absent="afile"/>
+  </actions>
+
+</SActionScript>

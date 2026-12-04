@@ -3091,3 +3091,62 @@ project with Punch on, and Punch reads off on the property, the button and
 the readout), plus `transport_range_reading`'s post-load button. **NOT
 GATED:** the Punch tooltip (`refreshPunchToggle_`), which no describe reports,
 and the live listener staying silent (nothing reports a reapplyAll).
+
+## inv. 79 — the USER VAULT has one owner, `SVault`, and with no vault nothing changes (plan 59 V0, QBX-356)
+
+`SVault` (`svault.h`) answers "is there a vault, where, which one" and
+nothing else yet; V1's index (QBX-357) and V6's roaming preferences
+(QBX-358) hang off it, reading `root()` and listening to `changed()` rather
+than resolving the location themselves.
+
+1. **Where it is, in this order.** `SMARAGD_VAULT_DIR=off` -> DISABLED.
+   `SMARAGD_VAULT_DIR=<dir>` -> that folder, created if missing, and it WINS
+   over the INI (the knob isolates a test's processes, as
+   `SMARAGD_MEDIA_CACHE_DIR` does). Otherwise the INI's `vault/path`
+   (`SOpt::VaultPath`, a machine fact, a NEW key: no frozen key moved,
+   plan 51) -> OPENED, never created. Otherwise ABSENT. Resolved once, by
+   `SApplication`'s constructor beside the sidecar store, and it never asks.
+2. **A configured folder that is missing at startup is UNAVAILABLE, not
+   recreated.** It is an unmounted drive or a sync that has not run; a new
+   `.vault/id` at its path would fork the vault when the old one comes back.
+   Nothing is created there until the user chooses it again, and the
+   first-use dialog then proposes that same folder. *(A decision this
+   milestone made: plan 59 §3.1 says only that nothing is created before the
+   user confirms.)*
+3. **The skeleton.** `.vault/id` is a random UUID, written exactly once,
+   NEVER rewritten, not even with the same bytes; an existing one is adopted
+   as is, and an empty one makes the vault unavailable rather than being
+   rewritten. `.vault/format` is `1`, written only when missing; a present
+   one, whatever number it holds, is left alone (a newer build elsewhere may
+   have written it). Both through `QSaveFile`. V0 writes nothing else.
+4. **First use asks, and headless says no** (plan 59 §8.1).
+   `SVault::request()` asks only when a vault is neither open nor disabled
+   nor owned by the environment; the question is `SVaultDialog::ask()`
+   (servicesui inv. 14), proposing `<Documents>/<product name> Vault` with
+   the name READ from `applicationDisplayName()`. A confirmed folder goes to
+   `choose()`, which creates or adopts it and only then stores `vault/path`;
+   `forget()` removes the key and no file. Both refuse while the environment
+   owns the location.
+5. **No vault, no change** (plan 59 inv. 9): with nothing configured, the
+   startup reads one INI key and touches no file, and nothing else in V0
+   consults the vault.
+
+Counters (`created`, `idWrites`, `formatWrites`, `asks`, `declined`) are part
+of `describe()` because "written exactly once" is a claim about WRITES, which
+a byte compare cannot see. Gate: `vault_absent_headless.qxa` (no vault, a
+headless first-use request and the Options Choose create nothing) and
+`qxa.vault_xproc` (`tests/run_vault_xproc.cmake`: nine processes over one
+vault and one INI — created by the environment, a second start byte-identical
+and write-free, an existing id adopted through the environment and through
+the INI, the INI opened at startup, a refused choice (a file) storing nothing and
+keeping the open vault, the environment winning over the INI,
+`off` creating nothing, Forget keeping the folder, a missing configured
+folder not recreated). **NOT GATED:** the real dialog and its Browse button;
+the `<Documents>` location on Windows and macOS (Linux CI proves only the
+spelling of the folder name); what happens when two devices create a vault
+in the same synced folder before either has synced (two ids race; plan 59
+does not address it); a manual `--test-case` run WITHOUT
+`SMARAGD_CONFIG_DIR` opens the developer's configured vault (V0 at most
+completes a missing skeleton there; V1, which scans, should decide whether
+test mode ignores it, as
+`SSettings::setTestMode` does for device ids).

@@ -71,6 +71,19 @@ const Fixture kFixtures[] = {
     { "set-feel-flow-mode",
       "<set-feel-flow-mode trackPath='Drums:0' mode='trained'/>" },
     { "learn-feel-flow", "<learn-feel-flow trackPath='Drums:0'/>" },
+    // --- the user vault (plan 59 V0, QBX-356). assert-vault and
+    // assert-vault-options refuse an element with nothing to check, and
+    // vault-options-press one with no known button; the rest carry their
+    // attributes so the write is compared against them.
+    { "assert-vault",
+      "<assert-vault state='present' source='env' root='env-vault' idWrites='0'"
+      " formatWrites='0' created='0' proposalName='Smaragd Vault'"
+      " contains='|format=1|'/>" },
+    { "assert-vault-options",
+      "<assert-vault-options contains='|choose=1|' absent='state=present'/>" },
+    { "vault-options-press", "<vault-options-press button='forget'/>" },
+    { "request-vault",       "<request-vault expect='0'/>" },
+    { "set-vault-path",      "<set-vault-path path='vault'/>" },
     // --- verbs whose readXml validates required attributes -------------------
     // Proposal 56 Q0: refuses a missing filePath or a non-positive layer.
     { "sampler-test-install",
@@ -1553,6 +1566,12 @@ const LaneRow kLaneRows[] = {
     { "click-feel-flow-panel", NotApplicable, "as learn-feel-flow" },
     { "set-feel-flow-mode",    NotApplicable, "as learn-feel-flow" },
     { "set-feel-flow-metric",  NotApplicable, "as learn-feel-flow" },
+    // QBX-356. Its `source` attribute is WHERE THE VAULT'S LOCATION CAME
+    // FROM (`none` | `env` | `settings`, compared against SVault::describe()),
+    // which only spells like move-track's lane `source`; the verb names no
+    // lane and reads no project.
+    { "assert-vault",          NotApplicable,
+      "read-only; `source` is where the vault location came from, not a lane" },
 };
 
 const LaneRow *laneRowFor(const QString &verb)

@@ -514,6 +514,7 @@ set(APP_UI_FILES
     servicesui/include/app/servicesui/srenderdialog.h
     servicesui/include/app/servicesui/srenderprogress.h
     servicesui/include/app/servicesui/stransportoptionactions.h
+    servicesui/include/app/servicesui/svaultdialog.h
     servicesui/src/scleanuptakesdialog.cpp
     servicesui/src/spurgeunusedclipsdialog.cpp
     servicesui/src/slogmodel.cpp
@@ -525,6 +526,7 @@ set(APP_UI_FILES
     servicesui/src/srenderdialog.cpp
     servicesui/src/srenderprogress.cpp
     servicesui/src/stransportoptionactions.cpp
+    servicesui/src/svaultdialog.cpp
     # --- app/shell
     shell/include/app/shell/sapplication.h
     shell/include/app/shell/sautomationrecorder.h
@@ -550,6 +552,7 @@ set(APP_UI_FILES
     shell/include/app/shell/srecordmodeseed.h
     shell/include/app/shell/sautofadeseed.h
     shell/include/app/shell/ssettings.h
+    shell/include/app/shell/svault.h
     shell/src/sautomationrecorder.cpp
     shell/src/sapplication.cpp
     shell/include/app/shell/ssamplerwiring.h
@@ -575,6 +578,7 @@ set(APP_UI_FILES
     shell/src/srecordmodeseed.cpp
     shell/src/sautofadeseed.cpp
     shell/src/ssettings.cpp
+    shell/src/svault.cpp
     # --- app/testkit
     testkit/include/app/testkit/sactionrunner.h
     testkit/include/app/testkit/sactionscript.h
@@ -655,6 +659,7 @@ set(APP_UI_FILES
     testkit/include/app/testkit/slifetimeprobeactions.h
     testkit/include/app/testkit/sassertpluginsidechainaction.h
     testkit/include/app/testkit/ssendstripactions.h
+    testkit/include/app/testkit/svaulttestactions.h
     testkit/src/sactionrunner.cpp
     testkit/src/sactionscript.cpp
     testkit/src/sassertaudioenergyaction.cpp
@@ -718,6 +723,7 @@ set(APP_UI_FILES
     testkit/src/stestfilepath.cpp
     testkit/src/sarrangementtabactions.cpp
     testkit/src/stabtestactions.cpp
+    testkit/src/svaulttestactions.cpp
     testkit/src/sarrangementtestactions.cpp
     testkit/src/strackselectionactions.cpp
     testkit/src/stransporttestactions.cpp

@@ -42,6 +42,7 @@
 #include <QSet>
 #include "app/model/sprojectprops.h"
 #include "app/shell/ssettings.h"
+#include "app/shell/svault.h"
 #include "app/shell/smidiinputhub.h"
 #include "app/shell/smidioutpump.h"
 #include "app/shell/saudiorecorder.h"
@@ -1257,6 +1258,14 @@ SApplication::SApplication( int &argc, char **argv )
             : QString::fromLocal8Bit( sidecarDir );
         twSidecarStore::instance().setRoot( root.toStdString() );
     }
+
+    // Plan 59 V0 (QBX-356): the user vault -- where it is and which one it is.
+    // SMARAGD_VAULT_DIR=off disables it and =<path> relocates it, in the
+    // pattern of the two blocks above; otherwise the INI's vault/path, OPENED
+    // and never created here. With nothing configured this touches no file
+    // (plan 59 inv. 9), and it never asks: the first-use dialog is for the
+    // first thing that NEEDS the vault (SVaultDialog::request), not for start.
+    SVault::instance().init();
 
     // Proposal 38 gate 3: the media cache's root and cap, and the two hooks
     // the media layer places through. Before the plugin scan for no reason

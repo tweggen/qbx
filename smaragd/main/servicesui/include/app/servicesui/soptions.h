@@ -334,6 +334,16 @@ inline constexpr const char *MediaCategoryMask    = "media/categoryMask";
 inline constexpr const char *MediaSearchRecursive = "media/searchRecursive";
 inline constexpr const char *MediaCacheCapMB      = "media/cacheCapMB";
 
+// THE USER VAULT'S FOLDER (plan 59 §3.1, V0, QBX-356) -- a MACHINE fact, never
+// a roaming preference: the same vault sits at different paths on different
+// devices, which is why it lives in this INI and not in the vault itself.
+// Written ONLY by SVault::choose() after the user confirmed a folder (the
+// first-use dialog, Options -> Vault -> Choose) and removed only by
+// SVault::forget(); empty = no vault configured. SMARAGD_VAULT_DIR overrides
+// it for one run (`off` disables the vault). A new key under a new group:
+// nothing frozen moved (plan 51, check_product_name job 2).
+inline constexpr const char *VaultPath            = "vault/path";
+
 // Default value for a key (invalid QVariant if unknown). Scroll-first defaults.
 QVariant def( const QString &key );
 

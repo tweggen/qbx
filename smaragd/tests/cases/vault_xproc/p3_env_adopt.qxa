@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Plan 59 V0 (QBX-356): one pass of qxa.vault_xproc. Run ONLY by
+  tests/run_vault_xproc.cmake, which runs the passes in order as separate
+  processes over one output directory and one private smaragd.ini, sets or
+  unsets SMARAGD_VAULT_DIR per pass, and checks the files between passes.
+  This directory is outside the qxa glob on purpose: alone, a pass would
+  find none of the state the passes before it left.
+
+  PASS 3, SMARAGD_VAULT_DIR=<out>/adopt, a folder the driver seeded with a
+  .vault/id of its own and NO .vault/format: a second device of a synced
+  vault. Acceptance 3: the id is ADOPTED as is. The missing format is
+  written; the id is not touched.
+-->
+<SActionScript version="1" name="p3_env_adopt">
+
+  <setup project="new"/>
+
+  <actions>
+    <assert-vault state="present" source="env" root="adopt"
+                  id="3f2504e0-4f89-41d3-9a0c-0305e82c3301" idValid="1" format="1"
+                  created="0" idWrites="0" formatWrites="1"/>
+  </actions>
+
+</SActionScript>
