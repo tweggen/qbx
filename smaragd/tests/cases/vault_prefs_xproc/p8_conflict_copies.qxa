@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Plan 59 V6 (QBX-358): one pass of qxa.vault_prefs_xproc. Run ONLY by
+  tests/run_vault_prefs_xproc.cmake, which runs the passes in order as
+  separate processes over one output directory, one vault and (unless a pass
+  says otherwise) one private smaragd.ini, sets SMARAGD_VAULT_DIR per pass,
+  writes the fixtures a sync tool would deliver, and compares the vault's
+  files byte for byte between passes. Outside the qxa glob on purpose: alone,
+  a pass would find none of the state the passes before it left.
+
+  PASS 8, CONFLICT COPIES (acceptance 5). The driver wrote mixer-sampler.json
+  with solo scope global, and three sync tools' conflict copies of it with
+  arrangement (Nextcloud, Syncthing, Dropbox spellings). Only the group file
+  is read; each copy is reported ONCE: a later write rescans and reports
+  nothing new. The driver checks that no copy was touched.
+-->
+<SActionScript version="1" name="p8_conflict_copies">
+
+  <setup project="new"/>
+
+  <actions>
+    <assert-option key="mixer/soloScope" value="global" source="vault"/>
+    <assert-roaming-prefs conflictReports="3"
+        conflicts="mixer-sampler (Laptop's conflicted copy 2026-12-04).json;mixer-sampler (conflicted copy 2026-12-04 101010).json;mixer-sampler.sync-conflict-20261204-101010-ABCDEFG.json"/>
+    <set-option key="transport/countInBars" value="4"/>
+    <assert-roaming-prefs conflictReports="3" groupWrites="1"/>
+    <assert-option key="mixer/soloScope" value="global" source="vault"/>
+  </actions>
+
+</SActionScript>

@@ -3,8 +3,19 @@
 #include "app/servicesui/soptions.h"
 
 #include "app/shell/spluginsearchpathmerge.h"
+#include "app/shell/sprefgroups.h"
+#include "app/shell/sroamingprefs.h"
+#include "app/shell/svault.h"
+
+#include "tw/core/twlog.h"
 
 #include <QFileInfo>
+#include <QJsonValue>
+
+namespace {
+// Not a member: process-wide, and set before any SSettings exists.
+bool g_testMode = false;
+}
 
 SSettings &SSettings::instance()
 {
@@ -15,21 +26,88 @@ SSettings &SSettings::instance()
 SSettings::SSettings()
     : settings_( QSettings::IniFormat, QSettings::UserScope,
                  "Smaragd", "smaragd" )  // check_product_name: allow -- frozen identity key, plan 51 §2
+    , roaming_( std::make_unique<SRoamingPrefs>() )
 {
 }
+
+SSettings::~SSettings() = default;
 
 QString SSettings::configDir() const
 {
     return QFileInfo( settings_.fileName() ).absolutePath();
 }
 
+QVariant SSettings::lookup_( const QString &key, const QVariant &def,
+                            Source *src ) const
+{
+    const sprefgroups::Group g = sprefgroups::groupOf( key );
+    if( g == sprefgroups::Group::Unclassified && !unclassifiedLogged_.contains( key ) ) {
+        // Treated as a machine fact -- it stays where it always was -- and
+        // said once. tools/check_pref_groups.py is what keeps product keys
+        // out of here; a test's own key or a hand-edited INI may still land.
+        unclassifiedLogged_.insert( key );
+        TW_LOGW( "settings", "settings key '%s' is in no preference group "
+                 "(sprefgroups.cpp); it is kept in the INI as a machine fact",
+                 key.toUtf8().constData() );
+    }
+    // 1. The vault's group file (plan 59 §3.10).
+    if( sprefgroups::isRoaming( g ) ) {
+        QVariant v;
+        if( roaming_->read( g, key, &v ) ) {
+            if( src ) *src = Source::Vault;
+            return v;
+        }
+    }
+    // 2. This machine's INI.
+    if( settings_.contains( key ) ) {
+        if( src ) *src = Source::Ini;
+        return settings_.value( key );
+    }
+    // 3. The built-in default.
+    if( src ) *src = Source::Default;
+    return def;
+}
+
 QVariant SSettings::value( const QString &key, const QVariant &def ) const
 {
-    return settings_.value( key, def );
+    return lookup_( key, def, nullptr );
+}
+
+QString SSettings::sourceOf( const QString &key ) const
+{
+    Source src = Source::Default;
+    (void) lookup_( key, QVariant(), &src );
+    switch( src ) {
+    case Source::Vault:   return QStringLiteral( "vault" );
+    case Source::Ini:     return QStringLiteral( "ini" );
+    case Source::Default: return QStringLiteral( "default" );
+    }
+    return QStringLiteral( "default" );
+}
+
+QString SSettings::describeRoaming() const
+{
+    return roaming_->describe();
 }
 
 void SSettings::setValue( const QString &key, const QVariant &val )
 {
+    const sprefgroups::Group g = sprefgroups::groupOf( key );
+    if( sprefgroups::isRoaming( g ) && roaming_->isBound() ) {
+        // The group file, whole and atomic, and the INI beside it: the INI
+        // then holds the latest value for a run with no vault. Only a real
+        // change writes either (a sync tool must see no write qbx did not
+        // need), and only a real change is announced.
+        const bool vaultWrote =
+            roaming_->write( g, key, val ) == SRoamingPrefs::WriteResult::Written;
+        const bool iniChanged = settings_.value( key ) != val;
+        if( iniChanged ) {
+            settings_.setValue( key, val );
+            settings_.sync();
+        }
+        if( vaultWrote || iniChanged ) emit changed( key );
+        return;
+    }
     if( settings_.value( key ) == val ) return;   // no-op: don't churn/emit
     settings_.setValue( key, val );
     settings_.sync();  // Ensure changes are written to disk immediately
@@ -38,20 +116,61 @@ void SSettings::setValue( const QString &key, const QVariant &val )
 
 bool SSettings::contains( const QString &key ) const
 {
-    return settings_.contains( key );
+    Source src = Source::Default;
+    (void) lookup_( key, QVariant(), &src );
+    return src != Source::Default;
 }
 
 void SSettings::remove( const QString &key )
 {
-    if( !settings_.contains( key ) ) return;   // no-op: don't churn/emit
-    settings_.remove( key );
-    settings_.sync();
-    emit changed( key );
+    const sprefgroups::Group g = sprefgroups::groupOf( key );
+    bool removed = false;
+    if( sprefgroups::isRoaming( g ) && roaming_->isBound() )
+        removed = roaming_->remove( g, key ) == SRoamingPrefs::WriteResult::Written;
+    if( settings_.contains( key ) ) {
+        settings_.remove( key );
+        settings_.sync();
+        removed = true;
+    }
+    if( removed ) emit changed( key );   // nothing removed: don't churn/emit
 }
 
-namespace {
-// Not a member: process-wide, and set before any SSettings exists.
-bool g_testMode = false;
+void SSettings::attachVault()
+{
+    if( !vaultAttached_ ) {
+        vaultAttached_ = true;
+        connect( &SVault::instance(), &SVault::changed,
+                 this, [this] { rebindVault_(); } );
+    }
+    rebindVault_();
+}
+
+void SSettings::rebindVault_()
+{
+    const SVault &vault = SVault::instance();
+    // A --test-case run binds only a vault the environment names: run by hand
+    // without SMARAGD_CONFIG_DIR, a case's set-option must not land in the
+    // developer's own synced vault (the reason setTestMode() exists for the
+    // device ids).
+    const bool want = vault.isPresent()
+        && ( !g_testMode || vault.source() == SVault::Source::Env );
+    const QString root = want ? vault.root() : QString();
+    const QString id   = want ? vault.id()   : QString();
+    if( root == roaming_->root() && id == roaming_->vaultId() ) return;
+
+    // Every roaming key whose ANSWER moves is announced, so live listeners
+    // (the solo scope, the monitor policy) follow a vault chosen or forgotten
+    // mid-session as they follow an Options write.
+    QHash<QString, QJsonValue> before;
+    for( sprefgroups::Group g : sprefgroups::roamingGroups() )
+        for( const QString &k : sprefgroups::keysOf( g ) )
+            before.insert( k, QJsonValue::fromVariant( value( k ) ) );
+
+    roaming_->bind( root, id, settings_ );
+
+    for( auto it = before.cbegin(); it != before.cend(); ++it )
+        if( QJsonValue::fromVariant( value( it.key() ) ) != it.value() )
+            emit changed( it.key() );
 }
 
 void SSettings::setTestMode( bool on ) { g_testMode = on; }

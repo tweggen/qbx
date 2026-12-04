@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Plan 59 V6 (QBX-358): one pass of qxa.vault_prefs_xproc. Run ONLY by
+  tests/run_vault_prefs_xproc.cmake, which runs the passes in order as
+  separate processes over one output directory, one vault and (unless a pass
+  says otherwise) one private smaragd.ini, sets SMARAGD_VAULT_DIR per pass,
+  writes the fixtures a sync tool would deliver, and compares the vault's
+  files byte for byte between passes. Outside the qxa glob on purpose: alone,
+  a pass would find none of the state the passes before it left.
+
+  PASS 5, ANOTHER DEVICE WROTE mixer-sampler.json (the driver did, between
+  passes): solo scope global there, arrangement in this machine's INI. The
+  VAULT wins (step 1 over step 2), and a start does not overwrite it with
+  the INI's value (acceptance 4): no migration, no write; the driver checks
+  the file byte for byte.
+-->
+<SActionScript version="1" name="p5_vault_wins">
+
+  <setup project="new"/>
+
+  <actions>
+    <assert-roaming-prefs bound="1" migrated="1" migrationWrites="0" groupWrites="0"/>
+    <assert-option key="mixer/soloScope" value="global" source="vault"/>
+    <assert-option key="mixer/sections" value="7" source="vault"/>
+    <assert-settings-file contains="soloScope=arrangement"/>
+  </actions>
+
+</SActionScript>

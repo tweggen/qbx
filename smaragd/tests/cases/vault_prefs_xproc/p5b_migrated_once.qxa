@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Plan 59 V6 (QBX-358): one pass of qxa.vault_prefs_xproc. Run ONLY by
+  tests/run_vault_prefs_xproc.cmake, which runs the passes in order as
+  separate processes over one output directory, one vault and (unless a pass
+  says otherwise) one private smaragd.ini, sets SMARAGD_VAULT_DIR per pass,
+  writes the fixtures a sync tool would deliver, and compares the vault's
+  files byte for byte between passes. Outside the qxa glob on purpose: alone,
+  a pass would find none of the state the passes before it left.
+
+  PASS 5b, look-and-feel.json IS GONE (deleted between passes): first use
+  happened in pass 2 and is not repeated, so the file is NOT recreated from
+  the INI; the INI answers (step 2) until something writes the group.
+-->
+<SActionScript version="1" name="p5b_migrated_once">
+
+  <setup project="new"/>
+
+  <actions>
+    <assert-roaming-prefs bound="1" migrated="1" migrationWrites="0" groupWrites="0"
+                          files="recording,mixer-sampler,media-browser"/>
+    <assert-option key="mouse/wheelSensitivityPercent" value="150" source="ini"/>
+  </actions>
+
+</SActionScript>

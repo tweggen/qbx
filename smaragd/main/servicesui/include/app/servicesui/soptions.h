@@ -344,6 +344,13 @@ inline constexpr const char *MediaCacheCapMB      = "media/cacheCapMB";
 // nothing frozen moved (plan 51, check_product_name job 2).
 inline constexpr const char *VaultPath            = "vault/path";
 
+// WHICH VAULTS THIS MACHINE HAS ALREADY COPIED ITS INI PREFERENCES INTO (plan
+// 59 §3.10 "first use", V6, QBX-358): the vault ids, as a string list. A
+// MACHINE fact -- every device that binds a vault has its own first use, so
+// the vault cannot hold the answer. Written only by SRoamingPrefs' first-use
+// migration, after every group it copied landed; never read by anything else.
+inline constexpr const char *VaultPrefsMigrated   = "vault/prefsMigrated";
+
 // Default value for a key (invalid QVariant if unknown). Scroll-first defaults.
 QVariant def( const QString &key );
 

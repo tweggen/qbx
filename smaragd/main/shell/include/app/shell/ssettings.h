@@ -8,6 +8,11 @@
 #include <QRect>
 #include <QVariant>
 #include <QByteArray>
+#include <QSet>
+
+#include <memory>
+
+class SRoamingPrefs;
 
 // Per-user, per-machine configuration, persisted as an INI file under the
 // user's app-config location (e.g. %APPDATA%/Smaragd/smaragd.ini on Windows,
@@ -26,6 +31,16 @@ public:
 
     // Generic typed access (persisted). setValue() emits changed() on a real
     // change. Prefer SOpt keys + SOpt::def() for the default.
+    //
+    // ROAMING PREFERENCES (plan 59 V6, QBX-358; shell CONTRACT inv. 80). A
+    // work-style key (sprefgroups.h) is answered by the user vault's group
+    // file `<vault>/.prefs/<group>.json` FIRST, then by this machine's INI,
+    // then by `def` -- in value(), here and only here, so no caller can skip a
+    // step. setValue() on such a key writes the group file (whole, atomic)
+    // AND the INI, so the INI keeps the latest value for when there is no
+    // vault; remove() takes it out of both. A machine fact (the audio device,
+    // MIDI ports, paths, the plugin scan, layout, accounts) is the INI alone,
+    // as is every key while no vault is bound (plan 59 inv. 9).
     QVariant value( const QString &key, const QVariant &def = QVariant() ) const;
     void     setValue( const QString &key, const QVariant &val );
     // Whether `key` has ANY stored value -- distinct from value() returning a
@@ -211,6 +226,20 @@ public:
     QByteArray windowState() const;
     void       setWindowState( const QByteArray &state );
 
+    // THE VAULT'S PREFERENCE GROUPS FOLLOW SVault (QBX-358). Called once, by
+    // SApplication right after SVault::init(): binds to the open vault (first
+    // use copies the INI's work-style values into it, once per vault per
+    // machine) and re-binds on every SVault::changed(). Any key whose answer
+    // moved is announced through changed(). A --test-case run binds only a
+    // vault SMARAGD_VAULT_DIR names, never the developer's configured one.
+    void attachVault();
+
+    // Where value( key ) would come from right now: "vault", "ini" or
+    // "default" -- the same lookup value() makes. For assert-option.
+    QString sourceOf( const QString &key ) const;
+    // SRoamingPrefs::describe(), for assert-roaming-prefs.
+    QString describeRoaming() const;
+
     // Directory holding smaragd.ini. Also where the rotating log file goes, so
     // a user asked for "your config folder" finds both in one place.
     QString configDir() const;
@@ -220,7 +249,20 @@ signals:
 
 private:
     SSettings();
+    ~SSettings() override;
+
+    enum class Source { Vault, Ini, Default };
+    // THE precedence: the vault's group file, then the INI, then `def`.
+    QVariant lookup_( const QString &key, const QVariant &def, Source *src ) const;
+    void     rebindVault_();
+
     mutable QSettings settings_;
+    // Owned here, so it lives exactly as long as SSettings does (a static
+    // destructor that restores a key -- set-option restoreAtExit -- may still
+    // reach it).
+    std::unique_ptr<SRoamingPrefs> roaming_;
+    bool vaultAttached_ = false;
+    mutable QSet<QString> unclassifiedLogged_;
 };
 
 #endif

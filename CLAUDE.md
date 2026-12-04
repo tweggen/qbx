@@ -64,7 +64,7 @@ or headless tests hang until they time out.
 
 `./ci/gates.sh` runs all of it in one command, and CI runs that same script, so
 the checklist below and what gets enforced cannot drift apart.
-`./ci/gates.sh --static` is just the seven checkers (seconds, needs only
+`./ci/gates.sh --static` is just the eight checkers (seconds, needs only
 python3). The commands below are what the script does, kept here because
 knowing them matters when one of them fails.
 
@@ -77,6 +77,7 @@ python3 tools/check_tempo_authority.py
 python3 tools/check_product_name.py
 python3 tools/check_pathroot.py
 python3 tools/check_root_resolution.py
+python3 tools/check_pref_groups.py
 ctest --test-dir smaragd/build -j4 --output-on-failure   # scale -j to the machine
 ```
 
