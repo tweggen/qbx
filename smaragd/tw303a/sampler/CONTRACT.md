@@ -224,8 +224,9 @@ render (`assert-sampler-program installed="1"`).
 |---|---|
 | `NoteOn` key k, value v in [0,1] | `NoteOn` k, velocity round(127 v), at least 1 |
 | `NoteOff` key k | `NoteOff` k |
-| `NoteChoke` key k | `NoteOff` k (the core has no per-key choke EVENT; see below) |
-| `NoteOff`/`NoteChoke` key -1 | `NoteOff` for every key this instance holds |
+| `NoteChoke` key k | `Choke` k: the key's voices CUT with the choke fade (QBX-355; see below) |
+| `NoteOff` key -1 | `NoteOff` for every key this instance holds |
+| `NoteChoke` key -1 | `Choke` `nd::Event::kEveryKey`: every voice the instance holds, held or released |
 | `ControlChange` paramId 1, value v | `ModWheel` round(127 v) |
 | anything else | dropped (no mapping in the core yet) |
 
@@ -233,9 +234,16 @@ render (`assert-sampler-program installed="1"`).
 - The **`NoteChoke` EVENT** is a per-key, per-note message (CLAP's
   `CLAP_EVENT_NOTE_CHOKE`: "stop this note now, no release"). It reaches the
   slot only from a stored `notechoke` event in a MIDI sequence or from an
-  upstream CLAP plugin's output. `nd::Event` has no such kind, so the
-  translation above turns it into a `NoteOff`: the voice RELEASES through its
-  amp release instead of being cut.
+  upstream CLAP plugin's output. It CUTS (the author's decision of
+  2026-12-03, QBX-355): the translation above makes it the core's
+  `nd::Event::Choke` (nassau-digital DESIGN §2, core gate C3.7), which fades
+  every voice playing the key — held, released or one-shot — over the same
+  5 ms choke fade a choke group uses, never through the zone's amp release.
+  Key -1 is the core's `kEveryKey`. A `NoteOff` still RELEASES. Gated through
+  an app render in `qxa.sampler_note_choke_render`: a stored `notechoke` takes
+  a 2 s-release tail to exactly 0 within 240 frames, where a stored `noteoff`
+  at the same tick rings on through the release. (Until QBX-355 the core had
+  no such event and a `NoteChoke` was translated to `NoteOff`.)
 - **Choke GROUPS** are a zone attribute of the program, `choke` (0..127,
   0 = none; nassau-digital DESIGN §2, §4.5, core gate C3.5). A note-on in
   group g fades every voice sounding in group g over
@@ -295,6 +303,15 @@ pre-roll, capped at 4 s by the processor.
   `twSamplerStretch` and the time scale through the app (period 1200.0000 ms
   at 100 BPM, pitch within 0.7 cent; loop points scaled: 900.0000 ms;
   goldens across processes) — see `main/objects/sampler/CONTRACT.md`.
+- `qxa.sampler_choke_render` (QBX-352): choke GROUPS through the app — the
+  zone view's Choke knob puts two zones in one group and the closed hat cuts
+  the open one.
+- `qxa.sampler_note_choke_render` (QBX-355): the `NoteChoke` EVENT through
+  the app — a stored `notechoke` on key 60 cuts a 2 s-release tail within
+  the 240-frame choke fade (the fade window at 0.136, about A/sqrt(3); exact
+  zeros from frame 48240), a stored `noteoff` at the same tick rings through
+  the release (0.975 A, then 0.499 A, then exactly 0 after it), and a
+  `notechoke` on key -1 cuts two keys at once.
 
 ## Known limits (recorded, not hidden)
 
@@ -303,7 +320,8 @@ pre-roll, capped at 4 s by the processor.
   the sample only to the filter's passband ripple, and material near Nyquist
   comes out filtered. The gates compare against renders or within a measured
   tolerance for that reason, never "sample for sample".
-- A `NoteChoke` EVENT releases instead of cutting: the core has no per-key
-  choke event (an open question whether it should map to a fast fade
-  instead, QBX-352). This is NOT about choke GROUPS, which the core has and
-  which cut within 5 ms (above).
+- A `NoteChoke` EVENT cuts over the core's fixed choke fade
+  (`nd::Instrument::kCutFadeSeconds`, 5 ms); its length is not a parameter.
+  Like `NoteOff`, it reaches the core as a key only (an `nd::Event` has no
+  channel), so it cuts every voice of that key the instance holds. (Until
+  QBX-355 a `NoteChoke` released instead of cutting; that is no longer so.)

@@ -58,10 +58,10 @@
 
     <!-- ========================================================= add-zone -->
     <add-zone trackPath="0" slotIndex="0" keyLo="36" keyHi="47" rootKey="40" mode="oneshot">
-      <layer src="test:a" velLo="0" velHi="127"/>
+      <layer src="test:a" velLo="1" velHi="127"/>
     </add-zone>
     <add-zone trackPath="0" slotIndex="0" keyLo="48" keyHi="59" rootKey="52" mode="gated">
-      <layer src="test:b-soft" velLo="0" velHi="63"/>
+      <layer src="test:b-soft" velLo="1" velHi="63"/>
       <layer src="test:b-hard" velLo="64" velHi="127"/>
     </add-zone>
     <assert-sampler-program trackPath="0" slotIndex="0" exists="1" zones="2" zoneIds="1;3"
