@@ -121,6 +121,23 @@
     <assert-file-matches actual="../../build/test-output/vault_ref_roundtrip/s3.qxp" expected="../../build/test-output/vault_ref_roundtrip/s1.qxp"
                          pattern="&lt;library>.*?&lt;/library>"/>
 
+    <!-- Deleting the vault clip and undoing THAT: the undo is remove-sample's
+         inverse (an add-sample built from the live wave), and the wave is gone
+         by then (drained), so only the reference it carries can make the
+         restored clip a vault placement again rather than a path into the
+         vault. (A redo above re-applies place-vault-item itself.) -->
+    <remove-sample trackPath="0" clipIndex="0"/>
+    <drain-pending-deletes/>
+    <assert-vault-refs vaultWaves="0"/>
+    <undo count="1"/>
+    <assert-vault-refs vaultWaves="1" placeholders="0" contains=":Drums/kick.wav:0|"/>
+    <save-project path="../../build/test-output/vault_ref_roundtrip/s3b.qxp"/>
+    <assert-file-matches actual="../../build/test-output/vault_ref_roundtrip/s3b.qxp" expected="../../build/test-output/vault_ref_roundtrip/s1.qxp"
+                         pattern="&lt;vaultref [^>]*/>" count="3"/>
+    <assert-file-matches actual="../../build/test-output/vault_ref_roundtrip/s3b.qxp" expected="../../build/test-output/vault_ref_roundtrip/s1.qxp"
+                         pattern="filename='vault:[^']*'" count="1"/>
+    <assert-file-contains path="../../build/test-output/vault_ref_roundtrip/s3b.qxp" text="vault/Drums" absent="true"/>
+
     <!-- ======================================= AC1: save -> load -> save -->
     <load-project path="../../build/test-output/vault_ref_roundtrip/s1.qxp"/>
     <assert-log level="warn" contains="NOT FOUND" minCount="0" maxCount="0"/>
