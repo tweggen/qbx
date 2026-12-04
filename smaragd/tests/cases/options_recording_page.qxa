@@ -64,9 +64,11 @@
     <assert-recording-options initialPage="5" contains="|page=Plugins|"/>
     <assert-recording-options initialPage="6" contains="|page=Media|"/>
     <assert-recording-options initialPage="7" contains="|page=Mixing|"/>
-    <!-- ...and there is nothing after it: 9 is out of range and falls back
-         to page 0, as an out-of-range explicit page always has. -->
-    <assert-recording-options initialPage="9" contains="|page=Mouse navigation|"/>
+    <!-- ...the next page was APPENDED after it (Vault, QBX-356), so 9 is
+         that one, and 10 is out of range and falls back to page 0, as an
+         out-of-range explicit page always has. -->
+    <assert-recording-options initialPage="9" contains="|page=Vault|"/>
+    <assert-recording-options initialPage="10" contains="|page=Mouse navigation|"/>
 
     <!-- All four controls, in the order the describe string promises. -->
     <assert-recording-options contains="autoFadeMs="/>
