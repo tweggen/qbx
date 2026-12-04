@@ -137,6 +137,16 @@ const Fixture kFixtures[] = {
       "<restore-sampler-state trackPath='Drums:0' slotIndex='1' library='1'"
       " base='&lt;NassauDigitalProgram version=&quot;1&quot;/&gt;'"
       " overlay='&lt;NassauDigitalOverlay version=&quot;1&quot;/&gt;'/>" },
+    // QBX-351: a drum kit from a folder, its report seam and its fixture writer.
+    { "map-drum-folder",
+      "<map-drum-folder trackPath='Drums:0' slotIndex='1' path='kits/My Kit' maxSeconds='4.5'/>" },
+    { "assert-drum-map",
+      "<assert-drum-map trackPath='0' slotIndex='1' line='key=36|role=kick' contains='kick'"
+      " absent='snare' lines='4' mapped='2' zones='2' unclassified='1' ambiguous='0'"
+      " notOneShot='1' noFreeKey='0' skipped='3'/>" },
+    { "write-test-sample",
+      "<write-test-sample path='kit/My Kit/BD 01.wav' kind='kick' ms='250' hz='55' seed='7'"
+      " clear='kit'/>" },
     // QBX-279: the editor's seams. Every attribute non-default, so an unread
     // one cannot hide behind the default it is compared against.
     { "sampler-editor",
@@ -1339,6 +1349,8 @@ const LaneRow kLaneRows[] = {
     { "hide-pad",                 Accept, "as add-zone; hides a library's pad row in the overlay" },
     { "flatten-sampler-library",  Accept, "as add-zone; the library instance becomes a program of its own" },
     { "restore-sampler-state",    Accept, "as add-zone (the library verbs' inverse)" },
+    { "map-drum-folder",          Accept, "as add-zone; replaces a NassauDigital program, which a system lane cannot hold" },
+    { "assert-drum-map",          Accept, "read-only" },
     { "place-sampler-recording",  Accept, "lands in a NassauDigital program, which a system lane cannot hold; never on the lane" },
     { "assert-sampler-recording-level", Accept, "read-only" },
     // Proposal 56 Q7 (QBX-279): the editor's seams, aimed at a NassauDigital

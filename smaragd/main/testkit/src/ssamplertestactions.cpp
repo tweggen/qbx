@@ -30,6 +30,7 @@
 #include <algorithm>
 #include <cmath>
 #include <QDomNamedNodeMap>
+#include <QDir>
 #include <QFile>
 #include <QHash>
 #include <QLocale>
@@ -1023,4 +1024,246 @@ static const bool s_reg_assertsamplerrecordinglevel =
     ( SActionRegistry::instance().registerType(
           QStringLiteral( "assert-sampler-recording-level" ),
           [] { return new SAssertSamplerRecordingLevelAction; } ),
+      true );
+
+// ===================================================== write-test-sample ===
+
+namespace {
+
+// A 32-bit LCG: the same seed, the same noise, on every platform.
+struct Lcg {
+    quint32 s;
+    double next()
+    {
+        s = s * 1664525u + 1013904223u;
+        return (double)( s >> 8 ) / (double)( 1u << 24 ) * 2.0 - 1.0;
+    }
+};
+
+std::vector<float> synthesise( const QString &kind, int frames, int rate, double hz, quint32 seed )
+{
+    std::vector<float> out( (size_t)std::max( 0, frames ), 0.0f );
+    Lcg    rng{ seed ? seed : 1u };
+    double phase = 0.0, prev = 0.0, lp = 0.0;
+    const double twoPi = 6.283185307179586;
+    for( int i = 0; i < frames; ++i ) {
+        const double t = (double)i / rate;
+        double v = 0.0;
+        if( kind == QLatin1String( "kick" ) ) {
+            const double f = 50.0 + 70.0 * std::exp( -t * 30.0 );   // a falling pitch
+            phase += twoPi * f / rate;
+            v = std::sin( phase ) * std::exp( -t * 9.0 );
+        } else if( kind == QLatin1String( "snare" ) ) {
+            phase += twoPi * 185.0 / rate;
+            v = ( 0.5 * std::sin( phase ) + 0.5 * rng.next() ) * std::exp( -t * 18.0 );
+        } else if( kind == QLatin1String( "hat" ) || kind == QLatin1String( "cymbal" ) ) {
+            const double n = rng.next();
+            const double hp = n - prev;   // a first difference: the noise's top end
+            prev = n;
+            v = 0.5 * hp * std::exp( -t * ( kind == QLatin1String( "hat" ) ? 40.0 : 2.5 ) );
+        } else if( kind == QLatin1String( "tom" ) ) {
+            const double f = ( hz > 0.0 ? hz : 110.0 ) * ( 1.0 + 0.3 * std::exp( -t * 20.0 ) );
+            phase += twoPi * f / rate;
+            v = std::sin( phase ) * std::exp( -t * 6.0 );
+        } else if( kind == QLatin1String( "clap" ) ) {
+            const double n = rng.next();
+            lp += 0.3 * ( n - lp );
+            const double burst = std::fmod( t, 0.011 ) < 0.004 || t > 0.033 ? 1.0 : 0.2;
+            v = ( n - lp ) * burst * std::exp( -t * 14.0 );
+        } else if( kind == QLatin1String( "noise" ) ) {
+            v = 0.5 * rng.next();
+        } else {   // tone
+            phase += twoPi * ( hz > 0.0 ? hz : 440.0 ) / rate;
+            v = 0.5 * std::sin( phase );
+        }
+        out[(size_t)i] = (float)std::max( -1.0, std::min( 1.0, v ) );
+    }
+    return out;
+}
+
+QByteArray wav16Mono( const std::vector<float> &x, int rate )
+{
+    QByteArray b;
+    auto u32 = [&]( quint32 v ) { for( int i = 0; i < 4; ++i ) b.append( char( ( v >> ( 8 * i ) ) & 0xff ) ); };
+    auto u16 = [&]( quint16 v ) { b.append( char( v & 0xff ) ); b.append( char( v >> 8 ) ); };
+    const quint32 data = (quint32)x.size() * 2u;
+    b.append( "RIFF", 4 ); u32( 36u + data ); b.append( "WAVE", 4 );
+    b.append( "fmt ", 4 ); u32( 16 ); u16( 1 ); u16( 1 ); u32( (quint32)rate );
+    u32( (quint32)rate * 2u ); u16( 2 ); u16( 16 );
+    b.append( "data", 4 ); u32( data );
+    for( float f : x ) u16( (quint16)(qint16)std::lround( f * 32767.0 ) );
+    return b;
+}
+
+}  // namespace
+
+SApplyResult SWriteTestSampleAction::apply( SProject * /*project*/ )
+{
+    const QString where = QStringLiteral( "write-test-sample: %1" ).arg( path_ );
+    if( path_.isEmpty() ) {
+        qWarning().noquote() << "write-test-sample: REJECTED: needs path=";
+        return { false, nullptr };
+    }
+    static const QStringList kinds = { "kick", "snare", "hat", "cymbal", "tom", "clap",
+                                       "tone", "noise", "text", "garbage" };
+    if( !kinds.contains( kind_ ) ) {
+        qWarning().noquote() << where << ": REJECTED: unknown kind" << kind_;
+        return { false, nullptr };
+    }
+    const QString outDir = SApplication::app().testOutputDir();
+    if( !clear_.isEmpty() ) {
+        // A folder of THIS case's output only: relative, no way up.
+        if( QFileInfo( clear_ ).isAbsolute() || clear_.split( QLatin1Char( '/' ) ).contains( QStringLiteral( ".." ) ) ||
+            outDir.isEmpty() ) {
+            qWarning().noquote() << where << ": REJECTED: clear= must be a folder below the test output dir";
+            return { false, nullptr };
+        }
+        QDir( QDir( outDir ).filePath( clear_ ) ).removeRecursively();
+    }
+    const QString out = QFileInfo( path_ ).isAbsolute() ? path_ : QDir( outDir ).filePath( path_ );
+    if( !QDir().mkpath( QFileInfo( out ).absolutePath() ) ) {
+        qWarning().noquote() << where << ": REJECTED: cannot create the folder of" << out;
+        return { false, nullptr };
+    }
+    QByteArray bytes;
+    if( kind_ == QLatin1String( "text" ) ) {
+        bytes = "not a sound\n";
+    } else if( kind_ == QLatin1String( "garbage" ) ) {
+        bytes = "RIFF0000WAVEnot a format chunk";
+    } else {
+        const int rate = 48000;
+        bytes = wav16Mono( synthesise( kind_, (int)( (qint64)ms_ * rate / 1000 ), rate, hz_, seed_ ),
+                           rate );
+    }
+    QFile f( out );
+    if( !f.open( QIODevice::WriteOnly | QIODevice::Truncate ) || f.write( bytes ) != bytes.size() ) {
+        qWarning().noquote() << where << ": REJECTED: cannot write" << out;
+        return { false, nullptr };
+    }
+    qInfo().noquote() << where << QStringLiteral( ": %1, %2 bytes" ).arg( kind_ ).arg( bytes.size() );
+    return { true, nullptr };
+}
+
+void SWriteTestSampleAction::writeXml( QDomElement &elem ) const
+{
+    elem.setAttribute( "path", path_ );
+    elem.setAttribute( "kind", kind_ );
+    elem.setAttribute( "ms", ms_ );
+    if( hz_ > 0.0 ) elem.setAttribute( "hz", QString::number( hz_ ) );
+    elem.setAttribute( "seed", (qulonglong)seed_ );
+    if( !clear_.isEmpty() ) elem.setAttribute( "clear", clear_ );
+}
+
+bool SWriteTestSampleAction::readXml( const QDomElement &elem, int /*version*/ )
+{
+    path_ = elem.attribute( "path" );
+    kind_ = elem.attribute( "kind", "tone" );
+    ms_   = std::max( 1, elem.attribute( "ms", "300" ).toInt() );
+    hz_   = QLocale::c().toDouble( elem.attribute( "hz", "0" ) );
+    seed_ = (quint32)elem.attribute( "seed", "1" ).toULong();
+    clear_ = elem.attribute( "clear" );
+    return true;
+}
+
+QStringList SWriteTestSampleAction::knownAttributes() const
+{
+    return { QStringLiteral( "path" ), QStringLiteral( "kind" ), QStringLiteral( "ms" ),
+             QStringLiteral( "hz" ), QStringLiteral( "seed" ), QStringLiteral( "clear" ) };
+}
+
+static const bool s_reg_writetestsample =
+    ( SActionRegistry::instance().registerType(
+          QStringLiteral( "write-test-sample" ),
+          [] { return new SWriteTestSampleAction; } ),
+      true );
+
+// ======================================================= assert-drum-map ===
+
+SApplyResult SAssertDrumMapAction::apply( SProject *project )
+{
+    const QString where = QStringLiteral( "assert-drum-map: track %1 slot %2" )
+                              .arg( trackPath_ ).arg( slotIndex_ );
+    if( checks_.isEmpty() ) {
+        qWarning().noquote() << where << ": REJECTED: checks nothing";
+        return { false, nullptr };
+    }
+    QString why;
+    SSamplerProgram *prog = ssampler::programAt( project, pathRoot(), trackPath_, slotIndex_,
+                                                 false, &why );
+    if( !prog ) {
+        qWarning().noquote() << where << ": REJECTED:" << why;
+        return { false, nullptr };
+    }
+    const QStringList report = prog->drumMapReport();
+    const QString     text   = report.join( QLatin1Char( '\n' ) );
+    // The summary's counts, by name.
+    QHash<QString, QString> summary;
+    for( const QString &f : report.value( 0 ).split( QLatin1Char( '|' ) ) ) {
+        const int eq = f.indexOf( QLatin1Char( '=' ) );
+        if( eq > 0 ) summary.insert( f.left( eq ), f.mid( eq + 1 ) );
+    }
+    static const QHash<QString, QString> counts = {
+        { "mapped", "mapped" }, { "zones", "zones" }, { "unclassified", "unclassified" },
+        { "ambiguous", "ambiguous" }, { "notOneShot", "not-one-shot" },
+        { "noFreeKey", "no-free-key" }, { "skipped", "skipped" },
+    };
+    QStringList fails;
+    for( auto it = checks_.constBegin(); it != checks_.constEnd(); ++it ) {
+        const QString &k = it.key(), &v = it.value();
+        if( k == QLatin1String( "line" ) ) {
+            if( !report.contains( v ) ) fails << QStringLiteral( "no line \"%1\"" ).arg( v );
+        } else if( k == QLatin1String( "contains" ) ) {
+            if( !text.contains( v ) ) fails << QStringLiteral( "does not contain \"%1\"" ).arg( v );
+        } else if( k == QLatin1String( "absent" ) ) {
+            if( text.contains( v ) ) fails << QStringLiteral( "contains \"%1\"" ).arg( v );
+        } else if( k == QLatin1String( "lines" ) ) {
+            if( QString::number( report.size() ) != v )
+                fails << QStringLiteral( "lines %1, expected %2" ).arg( report.size() ).arg( v );
+        } else if( counts.contains( k ) ) {
+            const QString got = summary.value( counts.value( k ), QStringLiteral( "?" ) );
+            if( got != v ) fails << QStringLiteral( "%1 %2, expected %3" ).arg( k, got, v );
+        }
+    }
+    if( !fails.isEmpty() ) {
+        for( const QString &f : fails ) qWarning().noquote() << where << "FAIL" << f;
+        for( const QString &l : report ) qWarning().noquote() << where << "got:" << l;
+        return { false, nullptr };
+    }
+    qInfo().noquote() << where << QStringLiteral( ": OK (%1 check(s))" ).arg( checks_.size() );
+    return { true, nullptr };
+}
+
+void SAssertDrumMapAction::writeXml( QDomElement &elem ) const
+{
+    elem.setAttribute( "trackPath", trackPath_ );
+    elem.setAttribute( "slotIndex", slotIndex_ );
+    for( auto it = checks_.constBegin(); it != checks_.constEnd(); ++it )
+        elem.setAttribute( it.key(), it.value() );
+}
+
+bool SAssertDrumMapAction::readXml( const QDomElement &elem, int /*version*/ )
+{
+    trackPath_ = elem.attribute( "trackPath", "0" );
+    slotIndex_ = elem.attribute( "slotIndex", "0" ).toInt();
+    checks_.clear();
+    for( const QString &k : knownAttributes() ) {
+        if( k == QLatin1String( "trackPath" ) || k == QLatin1String( "slotIndex" ) ) continue;
+        if( elem.hasAttribute( k ) ) checks_.insert( k, elem.attribute( k ) );
+    }
+    return true;
+}
+
+QStringList SAssertDrumMapAction::knownAttributes() const
+{
+    return { QStringLiteral( "trackPath" ), QStringLiteral( "slotIndex" ), QStringLiteral( "line" ),
+             QStringLiteral( "contains" ),  QStringLiteral( "absent" ),    QStringLiteral( "lines" ),
+             QStringLiteral( "mapped" ),    QStringLiteral( "zones" ),     QStringLiteral( "unclassified" ),
+             QStringLiteral( "ambiguous" ), QStringLiteral( "notOneShot" ),
+             QStringLiteral( "noFreeKey" ), QStringLiteral( "skipped" ) };
+}
+
+static const bool s_reg_assertdrummap =
+    ( SActionRegistry::instance().registerType(
+          QStringLiteral( "assert-drum-map" ),
+          [] { return new SAssertDrumMapAction; } ),
       true );

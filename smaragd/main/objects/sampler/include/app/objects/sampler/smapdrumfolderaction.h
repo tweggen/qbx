@@ -1,0 +1,80 @@
+#ifndef _SMAPDRUMFOLDERACTION_H_
+#define _SMAPDRUMFOLDERACTION_H_
+
+// smapdrumfolderaction.h — map-drum-folder: a DRUM KIT FROM A FOLDER of the
+// user's own one-shots (QBX-351, stage 1).
+//
+//   <map-drum-folder trackPath="0" slotIndex="0" path="Drums/My Kit"
+//                    maxSeconds="10"/>
+//
+// Scans `path` recursively (hidden files and folders, files that are not
+// audio and files twSampleSource cannot decode are skipped and counted),
+// plans the kit with sdrumkitmap.h (General MIDI drum keys from generic drum
+// vocabulary; variants as velocity layers or a round-robin group; what is not
+// classified on free keys above the GM range) and REPLACES the instance's
+// program with it in ONE undo step (the author's decision of 2026-12-03: one
+// folder is one kit, no append mode):
+//   - every zone goes, the plan's zones come in (key order, fresh ids from
+//     nextId), and the program's `name` becomes the folder's own name;
+//   - the rest of the program (polyphony, the bus drives and output levels,
+//     master tune) and its <Pads> table are KEPT: they are how the instance
+//     is played, not the kit, and a pad already names its key (36 + n by
+//     default, QBX-277), so pad 0 plays the kick;
+//   - each zone is one key (keyLo = keyHi = rootKey), keyTrack off, mode
+//     oneshot; the hats are choke group 1, so a closed or pedal hat cuts an
+//     open one (nassau-digital DESIGN §2);
+//   - each layer's src is `file:` + `path` + the file's path below it, spelled
+//     as `path` was given, so it resolves the way every file layer does.
+//
+// WHY ONE REPLACEMENT AND NOT A COMPOSITE OF add-zone / remove-zone: the
+// mapping is one edit of the program through SSamplerProgram::edit(), so it
+// is all or nothing (a refusal of the fortieth zone leaves the program
+// bit-identical), it publishes ONE snapshot instead of one per zone, and its
+// inverse is the one the other whole-program verbs already have,
+// restore-sampler-state with the state before (set-sampler-library,
+// flatten-sampler-library). set-sampler-program cannot be the vehicle: it
+// sets program attributes only, never zones.
+//
+// UNDO is exact: restore-sampler-state puts the previous program back byte
+// for byte, nextId included, as it does for set-sampler-library — the
+// mapping's ids existed only in the state the undo leaves, and the redo puts
+// that very state back (same ids), never a fresh scan of the folder.
+//
+// ON A LIBRARY INSTANCE (QBX-282, invariant 35: every program verb there is
+// an overlay edit) the same replacement is recorded in the overlay: one
+// hide-zone per zone that plays, one add-zone (+ add-layer per layer) per
+// planned zone with ids from the overlay range, and set-program name; the
+// base is not touched. Inverse restore-sampler-state, as for every overlay
+// edit.
+//
+// THE REPORT (sdrumkitmap.h) is logged line by line and kept on the program
+// object (SSamplerProgram::drumMapReport), which assert-drum-map reads.
+//
+// REFUSED, changing nothing: no `path`; a path that is not a folder; a folder
+// with nothing to map (every file skipped or not a one-shot); a slot that does
+// not host NassauDigital.
+
+#include "app/objects/sampler/ssampleractions.h"
+
+class SMapDrumFolderAction : public SSamplerAction {
+public:
+    SMapDrumFolderAction() = default;
+    QString name() const override { return QStringLiteral( "map-drum-folder" ); }
+    SApplyResult apply( SProject *project ) override;
+    void writeXml( QDomElement &elem ) const override;
+    bool readXml( const QDomElement &elem, int version ) override;
+    QStringList knownAttributes() const override;
+
+private:
+    QString path_;
+    double  maxSeconds_ = 10.0;
+    // The state the FIRST apply left, so the redo puts back the very program
+    // it made (same ids, the same files) instead of scanning again. Not
+    // serialized: a property of the moment, like add-zone's created ids.
+    bool        done_ = false;
+    bool        doneLibrary_ = false;
+    std::string doneProgram_, doneBase_, doneOverlay_;
+    QStringList doneReport_;
+};
+
+#endif
