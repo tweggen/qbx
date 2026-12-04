@@ -8,10 +8,10 @@
 // inserted, like every describe() seam):
 //
 //   summary|files=N|mapped=M|zones=Z|unclassified=U|ambiguous=A|not-one-shot=L|no-free-key=K|skipped=S
-//   key=36|role=kick|file=Kick Deep.wav|layer=1/1|vel=0-127|rr=0|choke=0|by=kick
-//   key=35|role=kick|file=BD Punch.wav|layer=1/1|vel=0-127|rr=0|choke=0|by=bd|overflow
-//   key=82|role=-|file=Texture.wav|layer=1/1|vel=0-127|rr=0|choke=0|unclassified
-//   key=83|role=-|file=Kick Snare Layer.wav|layer=1/1|vel=0-127|rr=0|choke=0|by=kick+snare|ambiguous=kick/snare
+//   key=36|role=kick|file=Kick Deep.wav|layer=1/1|vel=1-127|rr=0|choke=0|by=kick
+//   key=35|role=kick|file=BD Punch.wav|layer=1/1|vel=1-127|rr=0|choke=0|by=bd|overflow
+//   key=82|role=-|file=Texture.wav|layer=1/1|vel=1-127|rr=0|choke=0|unclassified
+//   key=83|role=-|file=Kick Snare Layer.wav|layer=1/1|vel=1-127|rr=0|choke=0|by=kick+snare|ambiguous=kick/snare
 //   key=-|role=-|file=Groove Loop.wav|not-one-shot=loop
 //   key=-|role=-|file=Pad Long.wav|not-one-shot=2.5s
 //   key=-|role=-|file=Extra.wav|no-free-key
@@ -726,7 +726,7 @@ Plan plan( const QVector<Input> &inputsIn, const Options &options, int skipped )
                     for( const Item &o : chunk ) shared += o.c.velRank == it.c.velRank ? 1 : 0;
                     PlanLayer l;
                     l.relPath = it.in.relPath;
-                    l.velLo   = 128 * band / n;
+                    l.velLo   = band == 0 ? 1 : 128 * band / n;
                     l.velHi   = 128 * ( band + 1 ) / n - 1;
                     l.rrGroup = shared > 1 ? band + 1 : 0;
                     z.layers << l;

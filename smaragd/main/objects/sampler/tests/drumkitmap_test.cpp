@@ -195,7 +195,7 @@ int main()
         check( z && z->ambiguous && z->role == Role::None && z->layers.size() == 1 &&
                    z->layers[0].relPath == QLatin1String( "My Kit/CH 01.wav" ),
                "...but on a free key, first by path, marked ambiguous" );
-        check( p.report.contains( "key=82|role=-|file=My Kit/CH 01.wav|layer=1/1|vel=0-127|rr=0|choke=0|"
+        check( p.report.contains( "key=82|role=-|file=My Kit/CH 01.wav|layer=1/1|vel=1-127|rr=0|choke=0|"
                                   "by=ch (the folder also has \"chord\")|ambiguous=closed-hat/chord" ),
                "the report line says why and what it could be" );
     }
@@ -206,13 +206,13 @@ int main()
         const Plan p = planOf( { "My Kit/Snare_v3.wav", "My Kit/Snare_v1.wav", "My Kit/Snare_v2.wav" } );
         const PlanZone *z = zoneOn( p, 38 );
         check( p.zones.size() == 1 && layersText( z ) ==
-                   "My Kit/Snare_v1.wav 0-41 rr0; My Kit/Snare_v2.wav 42-84 rr0; My Kit/Snare_v3.wav 85-127 rr0",
+                   "My Kit/Snare_v1.wav 1-41 rr0; My Kit/Snare_v2.wav 42-84 rr0; My Kit/Snare_v3.wav 85-127 rr0",
                "v1..v3 are three velocity layers of one zone, softest lowest: " + layersText( z ) );
     }
     {
         const Plan p = planOf( { "My Kit/Kick Hard.wav", "My Kit/Kick Soft.wav" } );
         const PlanZone *z = zoneOn( p, 36 );
-        check( layersText( z ) == "My Kit/Kick Soft.wav 0-63 rr0; My Kit/Kick Hard.wav 64-127 rr0",
+        check( layersText( z ) == "My Kit/Kick Soft.wav 1-63 rr0; My Kit/Kick Hard.wav 64-127 rr0",
                "soft / hard split the range: " + layersText( z ) );
     }
     {
@@ -220,7 +220,7 @@ int main()
                                  "My Kit/Snare v2 02.wav" } );
         const PlanZone *z = zoneOn( p, 38 );
         check( layersText( z ) ==
-                   "My Kit/Snare v1 01.wav 0-63 rr1; My Kit/Snare v1 02.wav 0-63 rr1; "
+                   "My Kit/Snare v1 01.wav 1-63 rr1; My Kit/Snare v1 02.wav 1-63 rr1; "
                    "My Kit/Snare v2 01.wav 64-127 rr2; My Kit/Snare v2 02.wav 64-127 rr2",
                "a velocity tag shared by two files is a round robin inside its window: " + layersText( z ) );
     }
@@ -229,17 +229,17 @@ int main()
         const Plan p = planOf( { "My Kit/Clap 02.wav", "My Kit/Clap 01.wav", "My Kit/Clap 03.wav" } );
         const PlanZone *z = zoneOn( p, 39 );
         check( p.zones.size() == 1 && layersText( z ) ==
-                   "My Kit/Clap 01.wav 0-127 rr1; My Kit/Clap 02.wav 0-127 rr1; My Kit/Clap 03.wav 0-127 rr1",
+                   "My Kit/Clap 01.wav 1-127 rr1; My Kit/Clap 02.wav 1-127 rr1; My Kit/Clap 03.wav 1-127 rr1",
                "plain numbering is one round-robin group, in number order: " + layersText( z ) );
     }
     {
         const Plan p = planOf( { "My Kit/Clap 2.wav", "My Kit/Clap 10.wav" } );
-        check( layersText( zoneOn( p, 39 ) ) == "My Kit/Clap 2.wav 0-127 rr1; My Kit/Clap 10.wav 0-127 rr1",
+        check( layersText( zoneOn( p, 39 ) ) == "My Kit/Clap 2.wav 1-127 rr1; My Kit/Clap 10.wav 1-127 rr1",
                "numbers order by value, not by text" );
     }
     {
         const Plan p = planOf( { "My Kit/Clap.wav" } );
-        check( layersText( zoneOn( p, 39 ) ) == "My Kit/Clap.wav 0-127 rr0", "one file is no round robin" );
+        check( layersText( zoneOn( p, 39 ) ) == "My Kit/Clap.wav 1-127 rr0", "one file is no round robin" );
     }
     std::printf( "=== variants: overflow ===\n" );
     {
@@ -323,10 +323,10 @@ int main()
                              Options{}, 2 );
         const QStringList want = {
             "summary|files=4|mapped=4|zones=3|unclassified=1|ambiguous=1|not-one-shot=0|no-free-key=0|skipped=2",
-            "key=36|role=kick|file=My Kit/BD 01.wav|layer=1/2|vel=0-127|rr=1|choke=0|by=bd",
-            "key=36|role=kick|file=My Kit/BD 02.wav|layer=2/2|vel=0-127|rr=1|choke=0|by=bd",
-            "key=82|role=-|file=My Kit/Kick Snare.wav|layer=1/1|vel=0-127|rr=0|choke=0|by=kick+snare|ambiguous=kick/snare",
-            "key=83|role=-|file=My Kit/Texture.wav|layer=1/1|vel=0-127|rr=0|choke=0|unclassified",
+            "key=36|role=kick|file=My Kit/BD 01.wav|layer=1/2|vel=1-127|rr=1|choke=0|by=bd",
+            "key=36|role=kick|file=My Kit/BD 02.wav|layer=2/2|vel=1-127|rr=1|choke=0|by=bd",
+            "key=82|role=-|file=My Kit/Kick Snare.wav|layer=1/1|vel=1-127|rr=0|choke=0|by=kick+snare|ambiguous=kick/snare",
+            "key=83|role=-|file=My Kit/Texture.wav|layer=1/1|vel=1-127|rr=0|choke=0|unclassified",
         };
         check( p.report == want, "the report, line for line:\n  " + p.report.join( "\n  " ) );
     }
