@@ -180,6 +180,27 @@ mute, sends, folders, the strip and automation are a user track's (D1).
   return. Each message is distinct text (AC2.6, gate `return_track_refusals`).
 - **No PDC across an aux bus** (D10), and AU aux buses are not routable (§7).
 
+## The user vault (plan 59 V0, QBX-356)
+
+The vault is one folder of the user's own (plan 59). `SVault` (shell) owns
+where it is: `SMARAGD_VAULT_DIR=off` disables it, `=<dir>` names it (created
+if missing) and wins over the INI, else the INI's `vault/path` (opened, never
+created: a configured folder that is missing is UNAVAILABLE). `.vault/id` is a
+random UUID written exactly once; `.vault/format` is `1`, written only when
+missing; a folder that already has an id is adopted as is. None of these
+verbs is undoable: the location is a per-user machine fact, not an edit.
+What needs separate processes (a second start, a missing folder at startup,
+the environment against the INI) is `qxa.vault_xproc`, a driver over
+`tests/cases/vault_xproc/`; `vault_absent_headless` is the no-vault case.
+
+| Verb | Class | Source (under smaragd/main/) | Attributes (name = default) |
+|---|---|---|---|
+| `assert-vault` | SAssertVaultAction | testkit/src/svaulttestactions.cpp | Each matches its own `\|`-separated FIELD of `SVault::describe()` exactly: `state` (`absent` \| `disabled` \| `unavailable` \| `present`), `source` (`none` \| `env` \| `settings`), `id`, `idValid` (1 = a parseable UUID), `format`, `configured` (1 = `vault/path` is in the INI), `created` (folders this process created), `idWrites`, `formatWrites` (writes of `.vault/id` / `.vault/format` by this process), `asks`, `declined` (how often the location was asked for, and declined). `root` is resolved against the case's output directory when relative, then compared cleaned (`root=""` = none). `proposalName` is the last component of the folder the first-use dialog would propose (`Smaragd Vault` for this product). `contains` / `absent` are substrings of the whole dump. At least one attribute is required. |
+| `request-vault` | SRequestVaultAction | testkit/src/svaulttestactions.cpp | `expect` = "" (`0` \| `1`: whether a vault is open afterwards; empty = not checked). "Something needs the vault" through the REAL entry point, `SVaultDialog::request()`: present answers at once, disabled refuses without asking, otherwise the location dialog is asked, and in a `--test-case` run it answers NO, so nothing is created (plan 59 §8.1). |
+| `set-vault-path` | SSetVaultPathAction | testkit/src/svaulttestactions.cpp | `path` = "" (relative = under the case's output directory). The user's CONFIRMED choice, as the dialog's "Use this folder" hands it to `SVault::choose()`: creates or adopts the folder, then stores `vault/path`. `path=""` is Options → Vault → Forget (`SVault::forget()`: removes the key, touches no file). Refused while `SMARAGD_VAULT_DIR` owns the location, and when the folder cannot be used (nothing is stored then). |
+| `assert-vault-options` | SAssertVaultOptionsAction | testkit/src/svaulttestactions.cpp | `contains` = "", `absent` = "" (at least one). Builds the REAL `SOptionsDialog` off screen and matches `describeVaultPage()`: `state=…\|shown=<status text>\|idShown=…\|choose=1\|forget=0\|treeIndex=9\|stackIndex=9`. Both buttons are greyed while `SMARAGD_VAULT_DIR` owns the location; Forget also with no vault. |
+| `vault-options-press` | SVaultOptionsPressAction | testkit/src/svaulttestactions.cpp | `button` (`choose` \| `forget`, required). Presses the Vault page's button on a REAL, off-screen `SOptionsDialog` (`pressVaultButton()`). A greyed button is REFUSED, as the mouse finds it dead (`QAbstractButton::click()` would fire anyway). `choose` opens the location dialog, which answers NO headless. |
+
 ## Sidechains (proposal 55 M4)
 
 A KEYED SLOT feeds its plugin's sidechain input (its input bus 1) from a KEY

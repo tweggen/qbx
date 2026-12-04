@@ -1314,8 +1314,11 @@ QWidget *SOptionsDialog::buildVaultPage()
                                                    : vault.proposedRoot();
         bool confirmed = false;
         const bool taken = vault.askAndChoose(
-            [this]( const QString &p, QString *chosen ) {
-                return SVaultDialog::ask( this, p, chosen, /*firstUse*/ false );
+            // With no vault yet this IS the first use, so it gets the
+            // first-use wording (what a vault is); otherwise just the folder.
+            [this, firstUse = !vault.isPresent()]( const QString &p,
+                                                   QString *chosen ) {
+                return SVaultDialog::ask( this, p, chosen, firstUse );
             },
             proposal, &confirmed );
         if( !taken && confirmed ) SVaultDialog::warnRefused( this, vault.reason() );

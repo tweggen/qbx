@@ -10,8 +10,8 @@
   Vault, Forget (SVault::forget), which removes the key and touches no file.
 
   What is asserted, and what each assertion would catch:
-    - state=absent with created=0 and idWrites=0 AT STARTUP: the startup
-      resolution looked at nothing and made nothing (invariant 9).
+    - created=0, idWrites=0 and formatWrites=0 AT STARTUP: the startup
+      resolution made nothing (invariant 9).
     - request-vault is the REAL first-use entry point later milestones call
       (SVaultDialog::request). Headless its question answers NO, so asks=1
       (it did ask: the request reached the dialog) and declined=1, the vault
@@ -31,11 +31,12 @@
   <setup project="new"/>
 
   <actions>
-    <!-- Startup: nothing configured in a fresh private INI. On a re-run of
-         this case the INI is the previous run's, which never stored a path
-         either; the forget below makes that explicit rather than assumed. -->
-    <assert-vault state="absent" source="none" created="0" idWrites="0"
-                  formatWrites="0" asks="0"/>
+    <!-- Startup made nothing. The STATE is not asserted here: the private
+         INI persists between runs of this case, and a broken build that
+         stored a path would fail every later, fixed, run on it. The forget
+         below establishes "nothing configured" instead, and a FRESH INI's
+         startup state=absent is asserted by qxa.vault_xproc's pass 4. -->
+    <assert-vault created="0" idWrites="0" formatWrites="0" asks="0"/>
     <set-vault-path path=""/>
     <assert-vault state="absent" source="none" configured="0" root="" id=""
                   created="0" idWrites="0"/>

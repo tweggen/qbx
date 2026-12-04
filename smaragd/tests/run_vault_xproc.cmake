@@ -103,6 +103,7 @@ file(WRITE "${OUTDIR}/adopt2/.vault/id" "${ADOPT2_ID}\n")
 file(WRITE "${OUTDIR}/adopt2/.vault/format" "1\n")
 read_hex("${OUTDIR}/adopt2/.vault/id" ADOPT2_HEX)
 run_pass(p4_choose_adopt "")
+file(WRITE "${OUTDIR}/afile" "not a folder\n")
 run_pass(p5_settings_reopen "")
 expect_same("${OUTDIR}/adopt2/.vault/id" "${ADOPT2_HEX}" "when chosen and reopened")
 
