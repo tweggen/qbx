@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Plan 59 V1 (QBX-357): pass 1 of qxa.vault_index_xproc. Run ONLY by
+  tests/run_vault_index_xproc.cmake (SMARAGD_VAULT_DIR=<out>/vault,
+  SMARAGD_VAULT_INDEX_DIR=<out>/index), which checks the bytes between passes.
+
+  PASS 1: a folder of GENERATED files (synthesised one-shots and a fixed text
+  file; no third-party sound) is written into the vault the environment
+  created, and scanned. Every file is hashed exactly once, the two identical
+  kicks are one item, and nothing writes a sidecar. The driver then compares
+  every hash in the index file with CMake's own file(SHA256) (AC1), and the
+  vault's file tree with what this pass wrote (AC6).
+-->
+<SActionScript version="1" name="p1_build">
+
+  <setup project="new"/>
+
+  <actions>
+    <assert-vault state="present" source="env" root="vault"/>
+    <write-test-sample path="vault/Drums/kick.wav" kind="kick"/>
+    <write-test-sample path="vault/Drums/snare.wav" kind="snare"/>
+    <write-test-sample path="vault/Tones/a440.wav" kind="tone" hz="440"/>
+    <write-test-sample path="vault/Tones/a880.wav" kind="tone" hz="880" ms="500"/>
+    <write-test-sample path="vault/Noise/noise.wav" kind="noise" seed="7"/>
+    <write-test-sample path="vault/Docs/notes.txt" kind="text"/>
+    <write-test-sample path="vault/Dup/kick.wav" kind="kick"/>
+    <rescan-vault/>
+    <assert-vault-index active="1" indexOutsideVault="1" files="7" hashed="7"
+                        pending="0" items="6" duplicates="1" rehashes="7"
+                        sidecarWrites="0" sidecars="0"/>
+    <assert-vault-index path="Drums/kick.wav" sameAs="Dup/kick.wav"/>
+  </actions>
+
+</SActionScript>

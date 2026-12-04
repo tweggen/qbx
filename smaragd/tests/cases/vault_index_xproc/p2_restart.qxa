@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Plan 59 V1 (QBX-357): pass 2 of qxa.vault_index_xproc (see p1_build.qxa).
+
+  Between the passes the driver RENAMED Drums/snare.wav to
+  "Drums/Snare 2.wav" and APPENDED bytes to Tones/a880.wav, outside qbx.
+
+  PASS 2, a second start over the same vault and the same index: the startup
+  scan hashes exactly those two files (AC3: the unchanged five are not read,
+  because the index on disk holds their size, mtime and hash), and the
+  renamed one is found at its new path only. The driver checks the new hashes
+  against file(SHA256), and that the renamed file kept the hash pass 1
+  recorded for its old name (AC2).
+-->
+<SActionScript version="1" name="p2_restart">
+
+  <setup project="new"/>
+
+  <actions>
+    <assert-vault-index idle="1" active="1" files="7" hashed="7" items="6"
+                        rehashes="2" sidecarWrites="0"/>
+    <assert-vault-index path="Drums/Snare 2.wav" sameAs="Drums/Snare 2.wav"/>
+    <assert-vault-index path="Drums/snare.wav" indexed="0"/>
+  </actions>
+
+</SActionScript>

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Plan 59 V1 (QBX-357): pass 3 of qxa.vault_index_xproc (see p1_build.qxa).
+
+  Between the passes the driver DELETED the index folder.
+
+  PASS 3: the index is derived data, safe to delete (plan 59 3.5): the startup
+  scan hashes every file again and the driver finds the same hashes as before.
+-->
+<SActionScript version="1" name="p3_rebuilt">
+
+  <setup project="new"/>
+
+  <actions>
+    <assert-vault-index idle="1" active="1" files="7" hashed="7" items="6"
+                        rehashes="7" sidecarWrites="0"/>
+  </actions>
+
+</SActionScript>
