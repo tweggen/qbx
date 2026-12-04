@@ -121,7 +121,7 @@ struct Options {
 
 struct PlanLayer {
     QString relPath;
-    int     velLo   = 0;
+    int     velLo   = 1;   // velocity runs 1..127 (QBX-337)
     int     velHi   = 127;
     int     rrGroup = 0;
 };

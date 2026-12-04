@@ -136,7 +136,7 @@
     <!-- the round-robin set: one group, the full range -->
     <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="12" attr="rrGroup" value="1"/>
     <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="13" attr="rrGroup" value="1"/>
-    <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="13" attr="velLo" value="0"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="13" attr="velLo" value="1"/>
     <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="13" attr="velHi" value="127"/>
 
     <!-- the hats choke each other, nothing else does -->
@@ -152,23 +152,23 @@
     <assert-drum-map trackPath="0" slotIndex="0"
                      line="summary|files=17|mapped=15|zones=12|unclassified=1|ambiguous=1|not-one-shot=2|no-free-key=0|skipped=3"/>
     <assert-drum-map trackPath="0" slotIndex="0"
-                     line="key=35|role=kick|file=Kick Deep.wav|layer=1/1|vel=0-127|rr=0|choke=0|by=kick|overflow"/>
+                     line="key=35|role=kick|file=Kick Deep.wav|layer=1/1|vel=1-127|rr=0|choke=0|by=kick|overflow"/>
     <assert-drum-map trackPath="0" slotIndex="0"
-                     line="key=36|role=kick|file=BD Punch.wav|layer=1/1|vel=0-127|rr=0|choke=0|by=bd"/>
+                     line="key=36|role=kick|file=BD Punch.wav|layer=1/1|vel=1-127|rr=0|choke=0|by=bd"/>
     <assert-drum-map trackPath="0" slotIndex="0"
                      line="key=38|role=snare|file=Snare_v2.wav|layer=2/3|vel=42-84|rr=0|choke=0|by=snare"/>
     <assert-drum-map trackPath="0" slotIndex="0"
-                     line="key=39|role=clap|file=Clap 02.wav|layer=2/2|vel=0-127|rr=1|choke=0|by=clap"/>
+                     line="key=39|role=clap|file=Clap 02.wav|layer=2/2|vel=1-127|rr=1|choke=0|by=clap"/>
     <assert-drum-map trackPath="0" slotIndex="0"
-                     line="key=42|role=closed-hat|file=CH.wav|layer=1/1|vel=0-127|rr=0|choke=1|by=ch"/>
+                     line="key=42|role=closed-hat|file=CH.wav|layer=1/1|vel=1-127|rr=0|choke=1|by=ch"/>
     <assert-drum-map trackPath="0" slotIndex="0"
-                     line="key=46|role=open-hat|file=Hats/Open 01.wav|layer=1/1|vel=0-127|rr=0|choke=1|by=hats"/>
+                     line="key=46|role=open-hat|file=Hats/Open 01.wav|layer=1/1|vel=1-127|rr=0|choke=1|by=hats"/>
     <assert-drum-map trackPath="0" slotIndex="0"
-                     line="key=41|role=floor-tom|file=Toms/Floor Tom.wav|layer=1/1|vel=0-127|rr=0|choke=0|by=floortom"/>
+                     line="key=41|role=floor-tom|file=Toms/Floor Tom.wav|layer=1/1|vel=1-127|rr=0|choke=0|by=floortom"/>
     <assert-drum-map trackPath="0" slotIndex="0"
-                     line="key=82|role=-|file=Kick Snare Layer.wav|layer=1/1|vel=0-127|rr=0|choke=0|by=kick+snare|ambiguous=kick/snare"/>
+                     line="key=82|role=-|file=Kick Snare Layer.wav|layer=1/1|vel=1-127|rr=0|choke=0|by=kick+snare|ambiguous=kick/snare"/>
     <assert-drum-map trackPath="0" slotIndex="0"
-                     line="key=83|role=-|file=Texture.wav|layer=1/1|vel=0-127|rr=0|choke=0|unclassified"/>
+                     line="key=83|role=-|file=Texture.wav|layer=1/1|vel=1-127|rr=0|choke=0|unclassified"/>
     <assert-drum-map trackPath="0" slotIndex="0" line="key=-|role=-|file=Groove Loop.wav|not-one-shot=loop"/>
     <assert-drum-map trackPath="0" slotIndex="0" line="key=-|role=-|file=Pad Long.wav|not-one-shot=2.5s"/>
     <assert-drum-map trackPath="0" slotIndex="0" absent="hidden" />

@@ -128,7 +128,7 @@ QVector<Built> buildZones( const sdrumkit::Plan &plan, const QString &given )
             twSamplerAttrs la = { { "src", ( QStringLiteral( "file:" ) +
                                              QDir::cleanPath( given + QLatin1Char( '/' ) + l.relPath ) )
                                                .toStdString() } };
-            if( l.velLo != 0 ) la.emplace_back( "velLo", std::to_string( l.velLo ) );
+            if( l.velLo != 1 ) la.emplace_back( "velLo", std::to_string( l.velLo ) );
             if( l.velHi != 127 ) la.emplace_back( "velHi", std::to_string( l.velHi ) );
             if( l.rrGroup != 0 ) la.emplace_back( "rrGroup", std::to_string( l.rrGroup ) );
             b.layers.push_back( la );
