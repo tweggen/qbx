@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Plan 59 V0 (QBX-356): one pass of qxa.vault_xproc. Run ONLY by
+  tests/run_vault_xproc.cmake, which runs the passes in order as separate
+  processes over one output directory and one private smaragd.ini, sets or
+  unsets SMARAGD_VAULT_DIR per pass, and checks the files between passes.
+  This directory is outside the qxa glob on purpose: alone, a pass would
+  find none of the state the passes before it left.
+
+  PASS 1, SMARAGD_VAULT_DIR=<out>/env-vault, a folder that does not exist.
+  Acceptance 2: the vault is CREATED there, with .vault/id (a UUID) and
+  .vault/format (1), each written once. The environment owns the location for
+  this run, so nothing goes into the INI, Options offers neither button, and
+  a choice made through the seam is refused.
+-->
+<SActionScript version="1" name="p1_env_create">
+
+  <setup project="new"/>
+
+  <actions>
+    <assert-vault state="present" source="env" root="env-vault" idValid="1"
+                  format="1" created="1" idWrites="1" formatWrites="1"
+                  configured="0"/>
+    <assert-settings-file absent="[vault]"/>
+    <assert-vault-options contains="|choose=0|forget=0|"/>
+    <assert-vault-options contains="(Set by SMARAGD_VAULT_DIR for this run.)"/>
+    <set-vault-path path="elsewhere" expectReject="true"/>
+    <set-vault-path path="" expectReject="true"/>
+    <!-- Present: a request is answered at once, without asking. -->
+    <request-vault expect="1"/>
+    <assert-vault state="present" root="env-vault" asks="0" created="1"
+                  idWrites="1" configured="0"/>
+  </actions>
+
+</SActionScript>

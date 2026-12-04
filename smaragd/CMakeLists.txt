@@ -254,6 +254,31 @@ set_tests_properties(qxa.instrument_render_determinism_xproc PROPERTIES
     TIMEOUT 900
 )
 
+# --- the user vault across STARTS (plan 59 V0, QBX-356) ----------------------
+#
+# The vault's claims are about process starts -- a second start keeps
+# `.vault/id` byte for byte and writes nothing, a folder the INI names is
+# opened and never recreated when missing, SMARAGD_VAULT_DIR beats the INI and
+# `off` beats both -- so, like the determinism gate above, it is a driver over
+# several cases in one output directory. The driver points SMARAGD_CONFIG_DIR
+# into that directory itself (so the passes share one INI, as one machine's
+# starts do, and every run begins from an empty one), and sets or unsets
+# SMARAGD_VAULT_DIR per pass. The passes live in tests/cases/vault_xproc/,
+# outside the glob, for the reason pass 2 above does.
+add_test(NAME qxa.vault_xproc
+    COMMAND ${CMAKE_COMMAND}
+            -DRUNNER=$<TARGET_FILE:smaragd>
+            -DCASEDIR=${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/vault_xproc
+            -DOUTDIR=${CMAKE_BINARY_DIR}/test-output/vault_xproc
+            -DWORKDIR=${CMAKE_CURRENT_SOURCE_DIR}/tests/cases
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_vault_xproc.cmake
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases
+)
+set_tests_properties(qxa.vault_xproc PROPERTIES
+    ENVIRONMENT "SMARAGD_RENDER_TIMEOUT_MS=180000"
+    TIMEOUT 600
+)
+
 # mc_legacy_pull_wide is proposal 36 AC B4.6: the LEGACY PULL path, exercised
 # wide. SMARAGD_REVAL_WORKERS=0 disables the revalidator entirely, so there is no
 # scheduler, no plan and no bound input pages -- every page is materialised by

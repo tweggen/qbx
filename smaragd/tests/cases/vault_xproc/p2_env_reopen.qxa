@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Plan 59 V0 (QBX-356): one pass of qxa.vault_xproc. Run ONLY by
+  tests/run_vault_xproc.cmake, which runs the passes in order as separate
+  processes over one output directory and one private smaragd.ini, sets or
+  unsets SMARAGD_VAULT_DIR per pass, and checks the files between passes.
+  This directory is outside the qxa glob on purpose: alone, a pass would
+  find none of the state the passes before it left.
+
+  PASS 2, the same SMARAGD_VAULT_DIR: a SECOND START. Acceptance 2: the id is
+  kept. Nothing is written at all: not the id (written exactly once, plan 59
+  section 3.11), not the format, no folder. The driver compares .vault/id
+  byte for byte against what pass 1 left.
+-->
+<SActionScript version="1" name="p2_env_reopen">
+
+  <setup project="new"/>
+
+  <actions>
+    <assert-vault state="present" source="env" root="env-vault" idValid="1"
+                  format="1" created="0" idWrites="0" formatWrites="0"/>
+  </actions>
+
+</SActionScript>

@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Plan 59 V0 (QBX-356), acceptance 1 and 4: with NO vault configured nothing
+  is created anywhere, and a headless FIRST-USE request creates nothing either.
+
+  The case runs as every case does: SMARAGD_VAULT_DIR unset, and its own
+  private smaragd.ini (QBX-194), in which nothing but this case ever writes
+  vault/path. That directory persists between runs, so the first action
+  establishes "nothing configured" itself: set-vault-path path="" is Options,
+  Vault, Forget (SVault::forget), which removes the key and touches no file.
+
+  What is asserted, and what each assertion would catch:
+    - state=absent with created=0 and idWrites=0 AT STARTUP: the startup
+      resolution looked at nothing and made nothing (invariant 9).
+    - request-vault is the REAL first-use entry point later milestones call
+      (SVaultDialog::request). Headless its question answers NO, so asks=1
+      (it did ask: the request reached the dialog) and declined=1, the vault
+      stays absent, no folder was created, no id written, no key stored.
+    - Options, Vault, Choose opens the SAME question and so is declined the
+      same way (asks=2), while Forget is greyed with nothing to forget.
+    - proposalName: the first-use dialog proposes a folder named after the
+      product (plan 59 section 8.1), the name READ from
+      applicationDisplayName(), never spelled in the source (plan 51).
+
+  Not gated here: the real dialog on screen, and where Documents is on
+  Windows and macOS (hand checks; see the PR). A second process over one
+  vault is qxa.vault_xproc.
+-->
+<SActionScript version="1" name="vault_absent_headless">
+
+  <setup project="new"/>
+
+  <actions>
+    <!-- Startup: nothing configured in a fresh private INI. On a re-run of
+         this case the INI is the previous run's, which never stored a path
+         either; the forget below makes that explicit rather than assumed. -->
+    <assert-vault state="absent" source="none" created="0" idWrites="0"
+                  formatWrites="0" asks="0"/>
+    <set-vault-path path=""/>
+    <assert-vault state="absent" source="none" configured="0" root="" id=""
+                  created="0" idWrites="0"/>
+    <assert-settings-file absent="[vault]"/>
+
+    <!-- The proposal is named after the product. -->
+    <assert-vault proposalName="Smaragd Vault"/>
+
+    <!-- FIRST USE, headless: asked, declined, nothing made. -->
+    <request-vault expect="0"/>
+    <assert-vault state="absent" asks="1" declined="1" created="0"
+                  idWrites="0" formatWrites="0" configured="0"/>
+    <assert-settings-file absent="[vault]"/>
+
+    <!-- The Options page shows "no vault", offers Choose, greys Forget. -->
+    <assert-vault-options contains="state=absent|shown=No vault yet"/>
+    <assert-vault-options contains="|choose=1|forget=0|treeIndex=9|stackIndex=9"/>
+    <!-- Choose asks the same question, and headless it is declined too. -->
+    <vault-options-press button="choose"/>
+    <assert-vault state="absent" asks="2" declined="2" created="0"
+                  idWrites="0" configured="0"/>
+    <!-- A greyed Forget is dead to the mouse, so it is refused here. -->
+    <vault-options-press button="forget" expectReject="true"/>
+
+    <!-- And at the end of it all: nothing made, nothing stored. -->
+    <assert-vault state="absent" created="0" idWrites="0" formatWrites="0"
+                  configured="0"/>
+  </actions>
+
+</SActionScript>

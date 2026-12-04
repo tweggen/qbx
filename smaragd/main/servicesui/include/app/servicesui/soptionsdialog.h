@@ -19,7 +19,7 @@ class QLineEdit;
 // Per-user preferences dialog: a category tree on the left, one option page per
 // category on the right (QStackedWidget), with OK / Cancel / Apply. Reads from
 // and writes to SSettings. Categories: Mouse navigation, Event Editor, Audio,
-// MIDI, Log, Plugins, Media, Mixing, Recording -- in that order, which is the
+// MIDI, Log, Plugins, Media, Mixing, Recording, Vault -- in that order, which is the
 // order of both the tree and the stack.
 //
 // The tree item and the stack page for a category MUST be added in the same
@@ -94,6 +94,17 @@ public:
     // headless coverage of AC-b1's remembered-page round trip. Never parsed
     // by production code.
     QString currentPageName() const;
+    // Same house pattern for the Vault page (QBX-356, plan 59 V0):
+    // `state=` (SVault's), `shown=` (the status text), `idShown=`, whether
+    // `choose=` and `forget=` are offered (1/0), and `treeIndex=` /
+    // `stackIndex=` (both 9: the page was APPENDED). Never parsed by
+    // production code; fields are appended, never inserted.
+    QString describeVaultPage() const;
+    // A TEST SEAM for the Vault page, used only by `vault-options-press`:
+    // presses `choose` or `forget` as the mouse would. A greyed button is
+    // REFUSED (returns why) rather than clicked, since QAbstractButton::click()
+    // fires whatever the enabled state. Empty string on success.
+    QString pressVaultButton( const QString &button );
 
 private slots:
     void apply();             // write all pages to SSettings (no close)
@@ -145,6 +156,8 @@ private:
     QWidget *buildMediaPage();
     QWidget *buildMixingPage();
     QWidget *buildRecordingPage();
+    QWidget *buildVaultPage();
+    void refreshVaultPage();
     void loadMousePage();
     void loadEventEditorPage();
     void loadAudioPage();
@@ -230,6 +243,12 @@ private:
     QComboBox      *recordMode_         = nullptr;   // SOpt::MidiRecordMode
     QComboBox      *locatorAfterRecord_ = nullptr;   // SOpt::LocatorAfterRecord
     QComboBox      *expandOnLanding_    = nullptr;   // SOpt::TakesExpandOnLanding
+    // Vault page (QBX-356): live buttons, like the Media page's.
+    QWidget     *vaultPage_      = nullptr;
+    QLabel      *vaultStatus_    = nullptr;
+    QLabel      *vaultId_        = nullptr;
+    QPushButton *vaultChooseBtn_ = nullptr;
+    QPushButton *vaultForgetBtn_ = nullptr;
     QLabel    *logPathLabel_;
 
     // MIDI page (proposal 37 P7b). `midiVirtualBtn_` is DISABLED where the

@@ -132,6 +132,9 @@ QVariant SOpt::def( const QString &key )
     // Gate 3's cache cap (§B.6). 2 GB is a sample library's worth of downloads
     // and small enough that a cache nobody prunes cannot fill a disk.
     if( key == MediaCacheCapMB )      return 2048;
+    // No vault until the user confirms one (plan 59 §8.1): an empty default,
+    // never a proposed path, or every install would read as configured.
+    if( key == VaultPath )            return QString();
     return QVariant();
 }
 

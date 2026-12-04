@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Plan 59 V0 (QBX-356): one pass of qxa.vault_xproc. Run ONLY by
+  tests/run_vault_xproc.cmake, which runs the passes in order as separate
+  processes over one output directory and one private smaragd.ini, sets or
+  unsets SMARAGD_VAULT_DIR per pass, and checks the files between passes.
+  This directory is outside the qxa glob on purpose: alone, a pass would
+  find none of the state the passes before it left.
+
+  PASS 7, SMARAGD_VAULT_DIR=off while the INI still names adopt2. The vault
+  is DISABLED: no root, no id, nothing opened, nothing created. A request is
+  answered without asking, a choice is refused, Options says it is off and
+  offers neither button. The driver checks no folder named off appeared.
+-->
+<SActionScript version="1" name="p7_env_off">
+
+  <setup project="new"/>
+
+  <actions>
+    <assert-vault state="disabled" source="env" root="" id="" created="0"
+                  idWrites="0" formatWrites="0" configured="1"/>
+    <request-vault expect="0"/>
+    <assert-vault state="disabled" asks="0" created="0"/>
+    <set-vault-path path="off-choice" expectReject="true"/>
+    <assert-vault-options contains="shown=The vault is switched off"/>
+    <assert-vault-options contains="|choose=0|forget=0|"/>
+    <assert-vault state="disabled" created="0" idWrites="0" formatWrites="0"/>
+  </actions>
+
+</SActionScript>

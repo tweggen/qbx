@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Plan 59 V0 (QBX-356): one pass of qxa.vault_xproc. Run ONLY by
+  tests/run_vault_xproc.cmake, which runs the passes in order as separate
+  processes over one output directory and one private smaragd.ini, sets or
+  unsets SMARAGD_VAULT_DIR per pass, and checks the files between passes.
+  This directory is outside the qxa glob on purpose: alone, a pass would
+  find none of the state the passes before it left.
+
+  PASS 8, no SMARAGD_VAULT_DIR. The vault is adopt2 from the INI. The user
+  FORGETS it: the key goes, the folder stays (the driver checks its id).
+  Then the user confirms a folder that does not exist yet, <out>/gone: it is
+  created, with an id and a format, and stored. The driver then DELETES it,
+  standing in for an unmounted drive.
+-->
+<SActionScript version="1" name="p8_choose_new">
+
+  <setup project="new"/>
+
+  <actions>
+    <assert-vault state="present" source="settings" root="adopt2"/>
+    <set-vault-path path=""/>
+    <assert-vault state="absent" source="none" root="" id="" configured="0"/>
+    <assert-settings-file absent="[vault]"/>
+    <set-vault-path path="gone"/>
+    <assert-vault state="present" source="settings" root="gone" idValid="1"
+                  format="1" created="1" idWrites="1" formatWrites="1"
+                  configured="1"/>
+  </actions>
+
+</SActionScript>
