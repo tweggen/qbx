@@ -1,0 +1,181 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Plan 59 V7 (QBX-363): the vault's TRASH, with the known-users warning
+  (§3.12, §8.6, D15; shell CONTRACT inv. 83).
+
+  Every file is GENERATED (write-test-sample); no third-party sound. No hash
+  is spelled here: the verbs take an item by its path in the vault.
+
+  The fixture: a vault holding Drums/kick.wav (tagged, so it has a sidecar),
+  Tones/a440.wav and Other/keep.wav (tagged too). The open project, song.qxp,
+  places the kick as a clip on track 0 and the tone on a NassauDigital layer
+  on track 1. Beside it:
+    recent_uses.qxp     a recent project that places both (a copy of song)
+    unrelated.qxp       a recent project placing nothing from the vault
+    gone.qxp            a recent project whose file does not exist
+    vault/Templates/song template.qxp   a vault template placing both
+    vault/Presets/other.qxp             a vault file placing nothing
+
+  Gated here (ticket QBX-363's acceptance criteria):
+    AC3  a headless delete without an answer changes NOTHING: the REAL
+         confirmation is asked, answers NO, and the vault is byte-identical.
+    AC2  the warning names the open project when it references the item (a
+         clip, and a sampler layer), a recent project that does, and a vault
+         template that does; it names no document that does not; it says a
+         recent project could not be read, and that projects never opened
+         here cannot be checked. An item nobody uses gets no names at all.
+    AC4  a delete changes nothing outside `.trash/` and the item's own
+         location (every other file and folder byte-identical); the item AND
+         its sidecar are in `.trash/<date>/<its path>`.
+    AC1  delete, then restore: the vault is byte-identical to before (the
+         sidecar included, so the tags are back), and every reference of the
+         open project resolves again: the render is identical to the one
+         before the delete. In between, a load finds both items missing.
+    and: a restore never overwrites (refused while a file is at the path); a
+         second delete of the same path the same day gets its own folder;
+         emptying the trash is explicit (declined headless, then done), and
+         removes nothing outside it.
+-->
+<SActionScript version="1" name="vault_trash">
+
+  <setup project="new"/>
+
+  <actions>
+    <set-vault-path path=""/>
+    <write-test-sample clear="vault" path="vault/Drums/kick.wav" kind="kick"/>
+    <write-test-sample path="vault/Tones/a440.wav" kind="tone" hz="440" ms="1500"/>
+    <write-test-sample path="vault/Other/keep.wav" kind="snare"/>
+    <set-vault-path path="vault"/>
+    <rescan-vault/>
+    <tag-vault-item path="Drums/kick.wav" tags="kick,dusty"/>
+    <tag-vault-item path="Other/keep.wav" tags="snare"/>
+
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <insert-plugin trackPath="1" slotIndex="0"
+                   format="tw" uid="tw.native.nassaudigital"
+                   name="NassauDigital" vendor="Nassau"
+                   path="" nIn="0" nOut="2"/>
+    <insert-midi-clip trackPath="1" timePos="0" duration="3840" name="Hit"/>
+    <add-note clip="1,0" tick="0" dur="960" key="60" velocity="127" channel="0"/>
+    <add-zone trackPath="1" slotIndex="0" keyLo="0" keyHi="127" rootKey="60" mode="oneshot">
+      <layer src="test:none"/>
+    </add-zone>
+    <save-project path="../../build/test-output/vault_trash/unrelated.qxp"/>
+    <place-vault-item path="Drums/kick.wav" trackPath="0" timePos="0"/>
+    <place-vault-item path="Tones/a440.wav" trackPath="1" slotIndex="0" layer="2"/>
+    <wait-sampler-generations trackPath="1" slotIndex="0"/>
+    <save-project path="../../build/test-output/vault_trash/recent_uses.qxp"/>
+    <save-project path="../../build/test-output/vault_trash/song.qxp"/>
+    <test-file-op op="copy" path="recent_uses.qxp" to="vault/Templates/song template.qxp"/>
+    <test-file-op op="copy" path="unrelated.qxp" to="vault/Presets/other.qxp"/>
+    <set-recent-projects paths="../../build/test-output/vault_trash/recent_uses.qxp;../../build/test-output/vault_trash/unrelated.qxp;../../build/test-output/vault_trash/song.qxp;../../build/test-output/vault_trash/gone.qxp"/>
+    <rescan-vault/>
+
+    <!-- The open project is song.qxp, as File > Open leaves it. -->
+    <load-project path="../../build/test-output/vault_trash/song.qxp"/>
+    <assert-log level="warn" contains="NOT FOUND" minCount="0" maxCount="0"/>
+    <drain-pending-deletes/>
+    <wait-sampler-generations trackPath="1" slotIndex="0"/>
+    <assert-vault-refs vaultWaves="1" placeholders="0" missing="0"/>
+    <render filename="vt_before.wav" format="wav" quality="10" durationSec="1"/>
+    <!-- 0.4-0.9 s: the kick is over and the vault tone plays on the layer. -->
+    <assert-audio-energy filename="vt_before.wav" startFrame="19200" frameCount="24000"
+                         minRms="0.05"/>
+    <capture-file-tree dir="vault" name="v0"/>
+
+    <!-- ===================== AC3: headless, no answer: the real question -->
+    <vault-trash-gesture op="delete" path="Drums/kick.wav" expect="declined"/>
+    <assert-log level="warn" minCount="1" maxCount="1"
+                contains="vault trash: confirmation declined (scripted run, no answer supplied): Move &quot;Drums/kick.wav&quot; to the vault's trash?"/>
+    <assert-vault-trash entries="0" moves="0" gesture="declined"/>
+    <assert-file-tree dir="vault" equalsCaptured="v0"/>
+    <assert-vault-index path="Drums/kick.wav" indexed="1" tags="dusty,kick"/>
+
+    <!-- ===================================== AC2: what the warning names -->
+    <assert-vault-trash contains="|open=1:;song.qxp|recent=;recent_uses.qxp;recentChecked=3|;gone.qxp;vault=Templates/song template.qxp|"/>
+    <assert-vault-trash contains="the open project: ;a recent project: ;recent_uses.qxp;in the vault: Templates/song template.qxp;Projects this computer has never opened cannot be checked."/>
+    <assert-vault-trash contains="These recent projects could not be read: ;gone.qxp"/>
+    <assert-vault-trash absent="unrelated.qxp;Presets/other.qxp;copies=Drums"/>
+    <!-- An item nobody uses: no names, and the same sentence about the rest. -->
+    <vault-trash-gesture op="delete" path="Other/keep.wav" answer="no" expect="declined"/>
+    <assert-vault-trash gesture="declined"
+                        contains="|open=0:;|recent=|;No project or preset this computer knows of uses it.;never opened cannot be checked."
+                        absent="the open project:;a recent project:;in the vault:"/>
+    <assert-file-tree dir="vault" equalsCaptured="v0"/>
+
+    <!-- ====================== AC4: the delete, item and sidecar, nothing else -->
+    <vault-trash-gesture op="delete" path="Drums/kick.wav" answer="yes" expect="done"/>
+    <assert-vault-trash entries="1" moves="1" gesture="trashed" contains="/Drums/kick.wav+sidecar|"/>
+    <assert-file-tree dir="vault" equalsCaptured="v0" except=".trash/;Drums/kick.wav"/>
+    <assert-vault-index path="Drums/kick.wav" indexed="0"/>
+    <!-- The sampler layer's item: the open project names it through the layer. -->
+    <vault-trash-gesture op="delete" path="Tones/a440.wav" answer="yes" expect="done"/>
+    <assert-vault-trash entries="2" moves="2" gesture="trashed"
+                        contains="|open=1:;recent_uses.qxp;Templates/song template.qxp;/Tones/a440.wav|"/>
+    <assert-file-tree dir="vault" equalsCaptured="v0" except=".trash/;Drums/kick.wav;Tones/a440.wav"/>
+    <!-- (The folders the items were in, Drums/ and Tones/, are still there:
+         a folder is a tree entry of its own, and only the files are
+         excepted.) -->
+
+    <!-- In between, a load finds both missing: the trash is not the vault. -->
+    <load-project path="../../build/test-output/vault_trash/song.qxp"/>
+    <drain-pending-deletes/>
+    <wait-sampler-generations trackPath="1" slotIndex="0"/>
+    <assert-vault-refs vaultWaves="1" placeholders="1" missing="2"/>
+
+    <!-- ===================================== AC1: restore, resolve, render -->
+    <restore-vault-item path="Drums/kick.wav"/>
+    <restore-vault-item path="Tones/a440.wav"/>
+    <assert-vault-trash entries="0" restores="2"/>
+    <!-- The restore itself put them back in the index (no rescan asked). -->
+    <assert-vault-index path="Drums/kick.wav" indexed="1"/>
+    <assert-vault-index path="Tones/a440.wav" indexed="1"/>
+    <assert-file-tree dir="vault" equalsCaptured="v0" except=".trash/"/>
+    <rescan-vault/>
+    <assert-vault-index path="Drums/kick.wav" indexed="1" tags="dusty,kick"/>
+    <load-project path="../../build/test-output/vault_trash/song.qxp"/>
+    <assert-log level="warn" contains="NOT FOUND" minCount="0" maxCount="0"/>
+    <drain-pending-deletes/>
+    <wait-sampler-generations trackPath="1" slotIndex="0"/>
+    <assert-vault-refs vaultWaves="1" placeholders="0" missing="0"/>
+    <render filename="vt_after.wav" format="wav" quality="10" durationSec="1"/>
+    <assert-file-identical actual="vt_after.wav" expected="vt_before.wav"/>
+
+    <!-- ============== a restore never overwrites; a second delete, its own folder -->
+    <vault-trash-gesture op="delete" path="Other/keep.wav" answer="yes" expect="done"/>
+    <write-test-sample path="vault/Other/keep.wav" kind="kick"/>
+    <rescan-vault/>
+    <capture-file-tree dir="vault" name="v1"/>
+    <restore-vault-item path="Other/keep.wav" expectReject="true"/>
+    <assert-log level="warn" minCount="1" maxCount="1"
+                contains="refused: a file is already at 'Other/keep.wav'"/>
+    <assert-file-tree dir="vault" equalsCaptured="v1"/>
+    <vault-trash-gesture op="delete" path="Other/keep.wav" answer="yes" expect="done"/>
+    <!-- The first keep.wav (with its sidecar) is still there, in its own entry. -->
+    <assert-vault-trash entries="2" contains="/Other/keep.wav+sidecar|;-2/Other/keep.wav;"/>
+    <!-- path= restores the NEWEST: the kick-shaped keep.wav. -->
+    <restore-vault-item path="Other/keep.wav"/>
+    <assert-vault-trash entries="1" contains="/Other/keep.wav+sidecar|" absent="-2/"/>
+    <assert-file-tree dir="vault" equalsCaptured="v1" except=".trash/"/>
+
+    <!-- ========================================= emptying is explicit -->
+    <capture-file-tree dir="vault" name="v2"/>
+    <vault-trash-gesture op="empty" expect="declined"/>
+    <assert-log level="warn" minCount="1" maxCount="1"
+                contains="vault trash: confirmation declined (scripted run, no answer supplied): Delete the 1 item(s) in the vault's trash for good?"/>
+    <assert-vault-trash entries="1" emptied="0" gesture="empty-declined"/>
+    <assert-file-tree dir="vault" equalsCaptured="v2"/>
+    <vault-trash-gesture op="empty" answer="yes" expect="done"/>
+    <assert-vault-trash entries="0" emptied="1" gesture="emptied"/>
+    <assert-file-tree dir="vault" equalsCaptured="v2" except=".trash/"/>
+    <restore-vault-item path="Other/keep.wav" expectReject="true"/>
+
+    <!-- =============== another copy of the same bytes is named, too -->
+    <test-file-op op="copy" path="vault/Tones/a440.wav" to="vault/Dup/a440.wav"/>
+    <rescan-vault/>
+    <vault-trash-gesture op="delete" path="Tones/a440.wav" answer="no" expect="declined"/>
+    <assert-vault-trash contains="copies=Dup/a440.wav;The same file is also at Dup/a440.wav"/>
+  </actions>
+
+</SActionScript>

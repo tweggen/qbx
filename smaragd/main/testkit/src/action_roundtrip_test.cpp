@@ -120,6 +120,21 @@ const Fixture kFixtures[] = {
     { "assert-file-matches",
       "<assert-file-matches actual='a.qxp' expected='b.qxp' pattern='&lt;vaultref [^>]*/>'"
       " count='2'/>" },
+    // --- the vault's trash (plan 59 V7, QBX-363). trash-vault-item and the
+    // delete gesture need a path, restore-vault-item exactly one of entry and
+    // path, the two asserts something to check, the tree verbs a dir and a
+    // name.
+    { "trash-vault-item",    "<trash-vault-item path='Drums/kick.wav'/>" },
+    { "restore-vault-item",  "<restore-vault-item entry='2026-12-05-2/Drums/kick.wav'/>" },
+    { "vault-trash-gesture",
+      "<vault-trash-gesture op='delete' path='Drums/kick.wav' answer='yes' expect='done'/>" },
+    { "assert-vault-trash",
+      "<assert-vault-trash entries='1' moves='2' restores='1' emptied='0' refusals='1'"
+      " gesture='trashed' contains='+sidecar' absent='open=1'/>" },
+    { "set-recent-projects", "<set-recent-projects paths='a.qxp;b.qxp'/>" },
+    { "capture-file-tree",   "<capture-file-tree dir='vault' name='before'/>" },
+    { "assert-file-tree",
+      "<assert-file-tree dir='vault' equalsCaptured='before' except='.trash/;Drums/kick.wav'/>" },
     // --- verbs whose readXml validates required attributes -------------------
     // Proposal 56 Q0: refuses a missing filePath or a non-positive layer.
     { "sampler-test-install",

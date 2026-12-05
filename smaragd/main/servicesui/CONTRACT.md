@@ -182,6 +182,20 @@ Invariants:
     Browse button, and the refusal message box (headless can neither show
     nor confirm it).
 
+15. **`SVaultTrashDialog` is the confirmation in front of the vault's trash
+    (QBX-363, plan 59 V7; shell inv. 83), and it answers NO headless.**
+    `deleteItem()` gathers the known users (`svaulttrash::knownUsers()`),
+    shows `warningText()` in a message box whose DEFAULT and escape button
+    is Cancel, and moves the item only on a yes; `emptyTrash()` asks the
+    same way before the one permanent delete. Under `--test-case`, `ask()`
+    logs the warning it would have shown and returns false without building
+    a widget. A case supplies the answer through `vault-trash-gesture
+    answer=`, which replaces the question and nothing else. **No menu or
+    button calls it yet**: plan 59 places the delete in no UI, and the
+    media browser's Vault source (V5), where a user would meet a vault item,
+    is not built. Gate: `vault_trash.qxa`. **Not gated:** the message box on
+    screen and its buttons.
+
 How to test: `ctest -R qxa.log_dock_scale` covers the log dock's scale
 requirement numerically (300k records, asserts the worst drain tick). The
 other dialogs are manual; the headless render action bypasses them by design.
