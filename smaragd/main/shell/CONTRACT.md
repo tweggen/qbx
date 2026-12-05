@@ -3293,6 +3293,7 @@ below `key/`.
 | `metronome/clickWhileRecording` | exact | recording | metronome |
 | `transport/countInBars` | exact | recording | count-in |
 | `transport/preRollBars` | exact | recording | pre-roll |
+| `midi/chaseNoteOns` | exact | recording | how this person starts playback mid-note, a work style (QBX-365; was machine) |
 | `mixer/sections` | exact | mixer-sampler | mixer display options |
 | `mixer/soloScope` | exact | mixer-sampler | solo scope (the audible one, D9) |
 | `mixer/monitorArming` | exact | mixer-sampler | whether a monitor mode needs the arm |
@@ -3332,7 +3333,6 @@ below `key/`.
 | `midi/inputPortId` | prefix | machine | MIDI ports |
 | `midi/inputPortIds` | exact | machine | MIDI ports |
 | `midi/outOffsetMs` | exact | machine | compensates this rig's MIDI interface |
-| `midi/chaseNoteOns` | exact | machine | about the hardware synths on this rig |
 | `plugins/searchPaths` | exact | machine | paths, the plugin scan |
 | `plugins/scanOnStartup` | exact | machine | the plugin scan |
 | `pluginui/editorGeometry` | prefix | machine | window layout |
@@ -3366,18 +3366,22 @@ three tools' conflict copies, not read, not touched, reported once across a
 rescan. Pass 9: a plugin format, a solo scope and a sampler view this machine
 cannot offer are kept, with ZERO group writes. Pass 10: a test run with a
 configured (not environment) vault binds nothing. Pass 11: an unparseable
-group file is not rewritten. `tools/check_pref_groups.py` gates the table.
+group file is not rewritten. Pass 12 (QBX-365): the Options dialog's OK, untouched,
+keeps a solo scope this build cannot offer with zero group writes, and with
+one Recording control changed writes only `recording.json` (servicesui
+inv. 15). Passes 1-2 also carry `midi/chaseNoteOns` from the INI into
+`recording.json` (it was a machine fact until QBX-365). `tools/check_pref_groups.py` gates the table.
 Each claim was watched failing under its own sabotage (QBX-358's PR lists the
 arms). **NOT GATED:** two real devices and real sync tools (only their
 conflict-copy file NAMES are); a sync tool replacing a group file within the
 same millisecond with the same size (the cache would not notice until the
 next change); the announcement of moved keys when a vault is chosen or
 forgotten mid-session (a test run binds only an environment vault, which
-cannot change mid-run); the Options dialog's OK writing every control's value,
-which can replace a vault value this build does not offer (a solo scope a
-newer build added) with what the combo shows -- an explicit user action, not
-a restore, and unchanged from the INI behaviour; Windows and macOS file
-systems (Linux CI only).
+cannot change mid-run); Windows and macOS file systems (Linux CI only).
+*(Correction, QBX-365, 2026-12-05: this list also named the Options dialog's
+OK writing every control's shown value, which replaced a vault value this
+build does not offer with the combo's fallback. OK now writes only the
+controls the user changed (servicesui inv. 15), gated by pass 12.)*
 
 ## inv. 82 — a VAULT REFERENCE resolves by HASH ONLY, to a LOCAL path, before anything downstream sees it; one that does not resolve is a placeholder saved back verbatim (plan 59 V2, QBX-359)
 

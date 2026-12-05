@@ -30,6 +30,7 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QListWidgetItem>
+#include <QAbstractButton>
 #include <QApplication>
 #include <QMessageBox>
 #include <QPushButton>
@@ -53,6 +54,69 @@ static void selectByData( QComboBox *c, const QVariant &data )
 {
     int i = c->findData( data );
     if( i >= 0 ) c->setCurrentIndex( i );
+}
+
+// ------------------------------------------- OK writes only what changed
+// QBX-365 (servicesui inv. 15). OK used to write every control's SHOWN value.
+// A combo that cannot show a stored value (a solo scope a newer build added,
+// sitting in the roaming vault) shows its fallback instead, and OK wrote the
+// fallback back: the other device's setting, downgraded by a dialog the user
+// only opened. So each load*Page() remembers what its controls show, and an
+// apply*Page() writes a key only when its control shows something else.
+
+QVariant SOptionsDialog::controlValue( const QWidget *w ) const
+{
+    if( const auto *c = qobject_cast<const QComboBox *>( w ) )
+        return QVariantList{ c->currentData(), c->currentText() };
+    if( const auto *b = qobject_cast<const QAbstractButton *>( w ) )
+        return b->isChecked();
+    if( const auto *sp = qobject_cast<const QSpinBox *>( w ) )
+        return sp->value();
+    if( const auto *d = qobject_cast<const QDoubleSpinBox *>( w ) )
+        return d->value();
+    if( const auto *l = qobject_cast<const QListWidget *>( w ) ) {
+        // The plugin directory list stores its ITEMS; selecting one to
+        // remove it is not a change. The MIDI input list stores its
+        // SELECTION.
+        const bool selection = ( l != pluginDirs_ );
+        QStringList items;
+        for( int i = 0; i < l->count(); ++i ) {
+            const QListWidgetItem *it = l->item( i );
+            QString row = it->text() + QChar( 0x1f )
+                        + it->data( Qt::UserRole ).toString();
+            if( selection ) {
+                row += QChar( 0x1f );
+                row += QChar( it->isSelected() ? '1' : '0' );
+            }
+            items << row;
+        }
+        return items;
+    }
+    return QVariant();
+}
+
+void SOptionsDialog::rememberShown( const QList<QWidget *> &controls )
+{
+    for( QWidget *w : controls )
+        if( w ) shown_.insert( w, controlValue( w ) );
+}
+
+bool SOptionsDialog::edited( QWidget *control )
+{
+    if( !control ) return false;
+    const QVariant now = controlValue( control );
+    const auto it = shown_.constFind( control );
+    if( it == shown_.constEnd() ) {
+        qWarning().noquote()
+            << "SOptionsDialog: a setting control no page load remembered ("
+            << control->metaObject()->className()
+            << ") - writing it, as every control was written before QBX-365";
+        shown_.insert( control, now );
+        return true;
+    }
+    if( it.value() == now ) return false;
+    shown_.insert( control, now );
+    return true;
 }
 
 SOptionsDialog::SOptionsDialog( QWidget *parent, int initialPage )
@@ -384,11 +448,21 @@ void SOptionsDialog::loadMidiPage()
 {
     SMidiOutPump *pump = SApplication::app().midiOutPump();
 
+    // The two per-user values first: they do not depend on the MIDI system,
+    // and a page with no pump must still show (and so remember) them.
+    SSettings &s = SSettings::instance();
+    midiOffsetMs_->setValue( s.value( SOpt::MidiOutOffsetMs,
+                                      SOpt::def( SOpt::MidiOutOffsetMs ) ).toInt() );
+    midiChaseNoteOns_->setChecked(
+        s.value( SOpt::MidiChaseNoteOns,
+                 SOpt::def( SOpt::MidiChaseNoteOns ) ).toBool() );
+
     midiOutputs_->clear();
     midiInputs_->clear();
     if( !pump ) {
         midiStatusLabel_->setText( "MIDI is not available." );
         midiVirtualBtn_->setEnabled( false );
+        rememberShown( { midiOffsetMs_, midiChaseNoteOns_, midiInputs_ } );
         return;
     }
 
@@ -427,25 +501,21 @@ void SOptionsDialog::loadMidiPage()
             "This MIDI system has no virtual ports. Install a loopback driver "
             "(loopMIDI) - its ports then appear in the list above." );
 
-    SSettings &s = SSettings::instance();
-    midiOffsetMs_->setValue( s.value( SOpt::MidiOutOffsetMs,
-                                      SOpt::def( SOpt::MidiOutOffsetMs ) ).toInt() );
-    midiChaseNoteOns_->setChecked(
-        s.value( SOpt::MidiChaseNoteOns,
-                 SOpt::def( SOpt::MidiChaseNoteOns ) ).toBool() );
-
     midiStatusLabel_->setText(
         QString( "MIDI system: %1 - %2 output port(s), %3 input port(s)." )
             .arg( pump->backendName() )
             .arg( (int) outs.size() )
             .arg( (int) ins.size() ) );
+    rememberShown( { midiOffsetMs_, midiChaseNoteOns_, midiInputs_ } );
 }
 
 void SOptionsDialog::applyMidiPage()
 {
     SSettings &s = SSettings::instance();
-    s.setValue( SOpt::MidiOutOffsetMs, midiOffsetMs_->value() );
-    s.setValue( SOpt::MidiChaseNoteOns, midiChaseNoteOns_->isChecked() );
+    if( edited( midiOffsetMs_ ) )
+        s.setValue( SOpt::MidiOutOffsetMs, midiOffsetMs_->value() );
+    if( edited( midiChaseNoteOns_ ) )
+        s.setValue( SOpt::MidiChaseNoteOns, midiChaseNoteOns_->isChecked() );
 
     QStringList selected;
     for( int i = 0; i < midiInputs_->count(); ++i ) {
@@ -453,7 +523,7 @@ void SOptionsDialog::applyMidiPage()
         const QString id = item->data( Qt::UserRole ).toString();
         if( item->isSelected() && !id.isEmpty() ) selected << id;
     }
-    s.setMidiInputPortIds( selected );
+    if( edited( midiInputs_ ) ) s.setMidiInputPortIds( selected );
 
     // OPEN what was selected (proposal 21 L2). Opening is idempotent and a
     // port is kept for the process, so this is "make sure it is listening"
@@ -500,19 +570,30 @@ void SOptionsDialog::loadMousePage()
     zoomToCursor_->setChecked( s.value( SOpt::ZoomToCursor, SOpt::def( SOpt::ZoomToCursor ) ).toBool() );
     invertZoom_->setChecked(  s.value( SOpt::InvertZoom,   SOpt::def( SOpt::InvertZoom ) ).toBool() );
     followPlayhead_->setChecked( s.value( SOpt::FollowPlayhead, SOpt::def( SOpt::FollowPlayhead ) ).toBool() );
+    rememberShown( { wheelPlain_, wheelShift_, wheelCtrl_, wheelCtrlShift_,
+                     wheelSensitivity_, zoomToCursor_, invertZoom_,
+                     followPlayhead_ } );
 }
 
 void SOptionsDialog::applyMousePage()
 {
     SSettings &s = SSettings::instance();
-    s.setValue( SOpt::WheelPlain,     wheelPlain_->currentData() );
-    s.setValue( SOpt::WheelShift,     wheelShift_->currentData() );
-    s.setValue( SOpt::WheelCtrl,      wheelCtrl_->currentData() );
-    s.setValue( SOpt::WheelCtrlShift, wheelCtrlShift_->currentData() );
-    s.setValue( SOpt::WheelSensitivityPct, wheelSensitivity_->value() );
-    s.setValue( SOpt::ZoomToCursor,   zoomToCursor_->isChecked() );
-    s.setValue( SOpt::InvertZoom,     invertZoom_->isChecked() );
-    s.setValue( SOpt::FollowPlayhead, followPlayhead_->isChecked() );
+    if( edited( wheelPlain_ ) )
+        s.setValue( SOpt::WheelPlain,     wheelPlain_->currentData() );
+    if( edited( wheelShift_ ) )
+        s.setValue( SOpt::WheelShift,     wheelShift_->currentData() );
+    if( edited( wheelCtrl_ ) )
+        s.setValue( SOpt::WheelCtrl,      wheelCtrl_->currentData() );
+    if( edited( wheelCtrlShift_ ) )
+        s.setValue( SOpt::WheelCtrlShift, wheelCtrlShift_->currentData() );
+    if( edited( wheelSensitivity_ ) )
+        s.setValue( SOpt::WheelSensitivityPct, wheelSensitivity_->value() );
+    if( edited( zoomToCursor_ ) )
+        s.setValue( SOpt::ZoomToCursor,   zoomToCursor_->isChecked() );
+    if( edited( invertZoom_ ) )
+        s.setValue( SOpt::InvertZoom,     invertZoom_->isChecked() );
+    if( edited( followPlayhead_ ) )
+        s.setValue( SOpt::FollowPlayhead, followPlayhead_->isChecked() );
 }
 
 // -------------------------------------------------------- Event Editor page
@@ -534,18 +615,28 @@ void SOptionsDialog::loadEventEditorPage()
         s.value( SOpt::EventZoomToCursor, SOpt::def( SOpt::EventZoomToCursor ) ).toBool() );
     eventInvertZoom_->setChecked(
         s.value( SOpt::EventInvertZoom, SOpt::def( SOpt::EventInvertZoom ) ).toBool() );
+    rememberShown( { eventWheelPlain_, eventWheelShift_, eventWheelCtrl_,
+                     eventWheelCtrlShift_, eventWheelSensitivity_,
+                     eventZoomToCursor_, eventInvertZoom_ } );
 }
 
 void SOptionsDialog::applyEventEditorPage()
 {
     SSettings &s = SSettings::instance();
-    s.setValue( SOpt::EventWheelPlain,     eventWheelPlain_->currentData() );
-    s.setValue( SOpt::EventWheelShift,     eventWheelShift_->currentData() );
-    s.setValue( SOpt::EventWheelCtrl,      eventWheelCtrl_->currentData() );
-    s.setValue( SOpt::EventWheelCtrlShift, eventWheelCtrlShift_->currentData() );
-    s.setValue( SOpt::EventWheelSensitivityPct, eventWheelSensitivity_->value() );
-    s.setValue( SOpt::EventZoomToCursor,   eventZoomToCursor_->isChecked() );
-    s.setValue( SOpt::EventInvertZoom,     eventInvertZoom_->isChecked() );
+    if( edited( eventWheelPlain_ ) )
+        s.setValue( SOpt::EventWheelPlain,     eventWheelPlain_->currentData() );
+    if( edited( eventWheelShift_ ) )
+        s.setValue( SOpt::EventWheelShift,     eventWheelShift_->currentData() );
+    if( edited( eventWheelCtrl_ ) )
+        s.setValue( SOpt::EventWheelCtrl,      eventWheelCtrl_->currentData() );
+    if( edited( eventWheelCtrlShift_ ) )
+        s.setValue( SOpt::EventWheelCtrlShift, eventWheelCtrlShift_->currentData() );
+    if( edited( eventWheelSensitivity_ ) )
+        s.setValue( SOpt::EventWheelSensitivityPct, eventWheelSensitivity_->value() );
+    if( edited( eventZoomToCursor_ ) )
+        s.setValue( SOpt::EventZoomToCursor,   eventZoomToCursor_->isChecked() );
+    if( edited( eventInvertZoom_ ) )
+        s.setValue( SOpt::EventInvertZoom,     eventInvertZoom_->isChecked() );
 }
 
 // "Lautsprecher (US-16x08) — 48000 Hz". The rate is a per-ENDPOINT Windows
@@ -707,6 +798,11 @@ void SOptionsDialog::loadAudioPage()
         driverPanelBtn_->setVisible( isAsio );
         driverPanelBtn_->setEnabled( isAsio );
     }
+    // Every reload re-remembers (the driver panel's re-read included): what
+    // a reload shows is what the device or the settings hold, not an edit.
+    rememberShown( { audioDevice_, audioInputDevice_, recordingOffsetMs_,
+                     metronomeLevel_, countInBars_, preRollBars_,
+                     bufferSizeCombo_ } );
 }
 
 void SOptionsDialog::onMeasureLoopback()
@@ -932,8 +1028,11 @@ void SOptionsDialog::onOpenDriverPanel()
 void SOptionsDialog::applyAudioPage()
 {
     // Save output device
+    // The dialog shows the device the speaker RUNS, which is not the stored
+    // one when that is missing; an untouched combo therefore never replaces
+    // the stored choice with the fallback (QBX-365).
     QString id = audioDevice_->currentData().toString();
-    if( !id.isEmpty() ) {
+    if( !id.isEmpty() && edited( audioDevice_ ) ) {
         if( auto spk = SApplication::app().getSpeaker() ) {
             // A genuinely different choice gets its own first chance at the
             // "audio device unavailable" dialog — see
@@ -950,13 +1049,14 @@ void SOptionsDialog::applyAudioPage()
 
     // Save input device
     QString inId = audioInputDevice_->currentData().toString();
-    if( !inId.isEmpty() && recordingOffsetMs_ ) {
+    const bool inputEdited = edited( audioInputDevice_ );
+    if( !inId.isEmpty() && recordingOffsetMs_ && edited( recordingOffsetMs_ ) ) {
         // Written against the device the combo NOW names, so changing both in
         // one visit stores the offset for the device it was typed for.
         SSettings::instance().setRecordingOffsetMs(
             inId, (double) recordingOffsetMs_->value() );
     }
-    if( !inId.isEmpty() ) {
+    if( !inId.isEmpty() && inputEdited ) {
         const bool moved = SSettings::instance().audioInputDeviceId() != inId;
         SSettings::instance().setAudioInputDeviceId( inId );
         // A DEVICE CHANGE is a live-plan rebuild trigger (proposal 21 design
@@ -970,18 +1070,18 @@ void SOptionsDialog::applyAudioPage()
     // and it arrives through the plan SIGNATURE the demand tick compares
     // (SLiveMonitor::planSignature) rather than through a signal - the same
     // arrangement a fader move uses.
-    if( metronomeLevel_ )
+    if( edited( metronomeLevel_ ) )
         SSettings::instance().setValue( SOpt::MetronomeLevel,
                                         metronomeLevel_->value() / 100.0 );
-    if( countInBars_ )
+    if( edited( countInBars_ ) )
         SSettings::instance().setValue( SOpt::CountInBars, countInBars_->value() );
-    if( preRollBars_ )
+    if( edited( preRollBars_ ) )
         SSettings::instance().setValue( SOpt::PreRollBars, preRollBars_->value() );
 
     // Apply buffer size change (if supported)
     if( auto spk = SApplication::app().getSpeaker() ) {
         audio::AudioBackend *backend = spk->getBackend();
-        if( backend && bufferSizeCombo_->isEnabled() &&
+        if( backend && edited( bufferSizeCombo_ ) && bufferSizeCombo_->isEnabled() &&
             bufferSizeCombo_->currentData().toUInt() > 0 ) {
             uint32_t newSize = bufferSizeCombo_->currentData().toUInt();
             uint32_t currentSize = backend->getConfig().bufferFrames;
@@ -1059,6 +1159,7 @@ void SOptionsDialog::loadMixingPage()
     selectByData( monitorArming_,
         s.value( SOpt::MonitorArming,
                  SOpt::def( SOpt::MonitorArming ) ).toString() );
+    rememberShown( { soloScope_, monitorArming_ } );
 }
 
 void SOptionsDialog::applyMixingPage()
@@ -1066,12 +1167,18 @@ void SOptionsDialog::applyMixingPage()
     // The write is all this does: SApplication watches SSettings::changed for
     // this key and pushes the scope onto the project, so the setting is live
     // and there is exactly one place that converts the string (QBX-256).
-    SSettings::instance().setValue( SOpt::SoloScope,
-                                    soloScope_->currentData().toString() );
+    //
+    // A solo scope this build does not offer (a newer build's, from the
+    // roaming vault) leaves the combo on its fallback; untouched, it is not
+    // written back (QBX-365).
+    if( edited( soloScope_ ) )
+        SSettings::instance().setValue( SOpt::SoloScope,
+                                        soloScope_->currentData().toString() );
     // Same shape (QBX-260): the write is all this does, and SApplication
     // watches SSettings::changed for the key and refreshes the live set.
-    SSettings::instance().setValue( SOpt::MonitorArming,
-                                   monitorArming_->currentData().toString() );
+    if( edited( monitorArming_ ) )
+        SSettings::instance().setValue( SOpt::MonitorArming,
+                                        monitorArming_->currentData().toString() );
 }
 
 QString SOptionsDialog::describeMixingPage() const
@@ -1199,6 +1306,8 @@ void SOptionsDialog::loadRecordingPage()
     selectOrKeep( expandOnLanding_,
         s.value( SOpt::TakesExpandOnLanding,
                  SOpt::def( SOpt::TakesExpandOnLanding ) ).toString() );
+    rememberShown( { autoFadeMs_, recordMode_, locatorAfterRecord_,
+                     expandOnLanding_ } );
 }
 
 void SOptionsDialog::applyRecordingPage()
@@ -1209,12 +1318,16 @@ void SOptionsDialog::applyRecordingPage()
     // audio recorder reads the other two when a take stops. So an open
     // project is unchanged by Apply, which is what the labels promise.
     SSettings &s = SSettings::instance();
-    s.setValue( SOpt::AutoFadeMs, autoFadeMs_->value() );
-    s.setValue( SOpt::MidiRecordMode, recordMode_->currentData().toString() );
-    s.setValue( SOpt::LocatorAfterRecord,
-                locatorAfterRecord_->currentData().toString() );
-    s.setValue( SOpt::TakesExpandOnLanding,
-                expandOnLanding_->currentData().toString() );
+    if( edited( autoFadeMs_ ) )
+        s.setValue( SOpt::AutoFadeMs, autoFadeMs_->value() );
+    if( edited( recordMode_ ) )
+        s.setValue( SOpt::MidiRecordMode, recordMode_->currentData().toString() );
+    if( edited( locatorAfterRecord_ ) )
+        s.setValue( SOpt::LocatorAfterRecord,
+                    locatorAfterRecord_->currentData().toString() );
+    if( edited( expandOnLanding_ ) )
+        s.setValue( SOpt::TakesExpandOnLanding,
+                    expandOnLanding_->currentData().toString() );
 }
 
 QString SOptionsDialog::setRecordingControl( const QString &field,
@@ -1460,6 +1573,7 @@ void SOptionsDialog::loadLogPage()
     logToFile_->setChecked(
         s.value( SOpt::LogToFile, SOpt::def( SOpt::LogToFile ) ).toBool() );
     logPathLabel_->setText( s.configDir() );
+    rememberShown( { logConsole_, logLevel_, logCapacity_, logToFile_ } );
 }
 
 void SOptionsDialog::applyLogPage()
@@ -1469,25 +1583,32 @@ void SOptionsDialog::applyLogPage()
     const QString level   = logLevel_->currentData().toString();
     const int     cap     = logCapacity_->value();
 
-    s.setValue( SOpt::LogConsole,  console );
-    s.setValue( SOpt::LogLevel,    level );
-    s.setValue( SOpt::LogCapacity, cap );
-    s.setValue( SOpt::LogToFile,   logToFile_->isChecked() );
-
     // Console and level are live — a user turning on Trace to chase something
     // should not have to restart to see it. The file sink is not, because
     // starting or stopping its writer mid-session is not worth the complexity
-    // for a setting nobody changes twice.
+    // for a setting nobody changes twice. Only an EDITED control is applied
+    // live as well as written (QBX-365): an untouched one leaves a run's
+    // --log-console / --log-level as the command line set them.
     tw::TwLog &log = tw::TwLog::instance();
-    log.setConsole( console );
-    if     ( level == "error" ) log.setMinLevel( tw::LogLevel::Error );
-    else if( level == "warn"  ) log.setMinLevel( tw::LogLevel::Warn );
-    else if( level == "info"  ) log.setMinLevel( tw::LogLevel::Info );
-    else if( level == "trace" ) log.setMinLevel( tw::LogLevel::Trace );
-    else                        log.setMinLevel( tw::LogLevel::Debug );
-
-    // Resizing the ring discards it, so only do it on an actual change.
-    if( static_cast<int>( log.capacity() ) != cap ) log.setCapacity( cap );
+    if( edited( logConsole_ ) ) {
+        s.setValue( SOpt::LogConsole, console );
+        log.setConsole( console );
+    }
+    if( edited( logLevel_ ) ) {
+        s.setValue( SOpt::LogLevel, level );
+        if     ( level == "error" ) log.setMinLevel( tw::LogLevel::Error );
+        else if( level == "warn"  ) log.setMinLevel( tw::LogLevel::Warn );
+        else if( level == "info"  ) log.setMinLevel( tw::LogLevel::Info );
+        else if( level == "trace" ) log.setMinLevel( tw::LogLevel::Trace );
+        else                        log.setMinLevel( tw::LogLevel::Debug );
+    }
+    if( edited( logCapacity_ ) ) {
+        s.setValue( SOpt::LogCapacity, cap );
+        // Resizing the ring discards it, so only do it on an actual change.
+        if( static_cast<int>( log.capacity() ) != cap ) log.setCapacity( cap );
+    }
+    if( edited( logToFile_ ) )
+        s.setValue( SOpt::LogToFile, logToFile_->isChecked() );
 }
 
 // ------------------------------------------------------------ Plugins page
@@ -1577,6 +1698,7 @@ void SOptionsDialog::loadPluginsPage()
     pluginDirs_->addItems( s.pluginSearchPaths() );
     pluginScanOnStartup_->setChecked( s.pluginScanOnStartup() );
     updatePluginScanStatus();
+    rememberShown( { pluginDirs_, pluginScanOnStartup_ } );
 }
 
 void SOptionsDialog::applyPluginsPage()
@@ -1586,8 +1708,10 @@ void SOptionsDialog::applyPluginsPage()
         dirs << pluginDirs_->item( i )->text();
 
     SSettings &s = SSettings::instance();
+    if( edited( pluginScanOnStartup_ ) )
+        s.setPluginScanOnStartup( pluginScanOnStartup_->isChecked() );
+    if( !edited( pluginDirs_ ) ) return;
     s.setPluginSearchPaths( dirs );
-    s.setPluginScanOnStartup( pluginScanOnStartup_->isChecked() );
 
     // Live: the registry follows the list immediately, so the next scan (from
     // "Rescan now" or the next launch) uses it without a restart.
