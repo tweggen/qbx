@@ -36,6 +36,8 @@
 #include <QToolButton>
 #include <QVBoxLayout>
 
+#include <memory>
+
 namespace {
 
 // Item data roles. The entry is carried ON the item so describe(), the drag
@@ -256,6 +258,9 @@ void SMediaBrowserPanel::buildUi()
     // navigation, and the toggle would issue a lazy listDirectory for a row
     // that is about to be deleted. The triangle still expands in place.
     tree_->setExpandsOnDoubleClick( false );
+    // A right-click asks the registered providers for the row's items
+    // (QBX-370, CONTRACT item 13); the panel itself adds none.
+    tree_->setContextMenuPolicy( Qt::CustomContextMenu );
     root->addWidget( tree_, 1 );
 
     footer_ = new QLabel( this );
@@ -288,6 +293,8 @@ void SMediaBrowserPanel::buildUi()
              this, &SMediaBrowserPanel::onItemDoubleClicked );
     connect( bannerRetry_, &QPushButton::clicked,
              this, &SMediaBrowserPanel::onRetryClicked );
+    connect( tree_, &QWidget::customContextMenuRequested,
+             this, &SMediaBrowserPanel::onContextMenuRequested );
 }
 
 void SMediaBrowserPanel::registerBuiltinSources()
@@ -439,6 +446,7 @@ void SMediaBrowserPanel::refreshRoot()
     // a courtesy that saves the walk, not the correctness property.
     cancelAll();
     tree_->clear();
+    reexpand_.clear();
     truncated_ = 0;
     error_.clear();
     hideBanner();
@@ -539,6 +547,10 @@ QTreeWidgetItem *SMediaBrowserPanel::makeItem( const SMediaEntry &entry ) const
         // on the first expand (lazy listDirectory, §B.4).
         item->addChild( new QTreeWidgetItem( QStringList{ QStringLiteral( "..." ) } ) );
         item->setFlags( item->flags() & ~Qt::ItemIsDragEnabled );
+    } else if( source_ && !source_->canDrag( entry.ref.path ) ) {
+        // A BROWSE-ONLY file (QBX-370: the vault's Trash): no drag flag, and
+        // mimeForItem() builds nothing for it either.
+        item->setFlags( item->flags() & ~Qt::ItemIsDragEnabled );
     }
     return item;
 }
@@ -562,6 +574,18 @@ void SMediaBrowserPanel::appendEntries( QTreeWidgetItem *parent,
     } else {
         for( const SMediaEntry &e : batch )
             tree_->addTopLevelItem( makeItem( e ) );
+    }
+    // reload() asked for these directories to come back expanded: expand
+    // each as its row arrives, through the same lazy listDirectory a click on
+    // the triangle issues (its own children may be in reexpand_ too).
+    if( reexpand_.isEmpty() ) return;
+    const int n = parent ? parent->childCount() : tree_->topLevelItemCount();
+    for( int i = 0; i < n; ++i ) {
+        QTreeWidgetItem *c = parent ? parent->child( i ) : tree_->topLevelItem( i );
+        if( !c->data( 0, kRoleIsDir ).toBool() ) continue;
+        if( !reexpand_.remove( c->data( 0, kRolePath ).toString() ) ) continue;
+        c->setExpanded( true );
+        onItemExpanded( c );
     }
 }
 
@@ -595,6 +619,9 @@ QMimeData *SMediaBrowserPanel::mimeForItem( const QTreeWidgetItem *item ) const
     if( item->data( 0, kRoleIsDir ).toBool() ) return nullptr;
     const QString path = item->data( 0, kRolePath ).toString();
     if( path.isEmpty() ) return nullptr;
+    // A BROWSE-ONLY row (the source says so, QBX-370) carries NO payload:
+    // not the source's own and not the capability rule's `file:` either.
+    if( source_ && !source_->canDrag( path ) ) return nullptr;
 
     // TWO PAYLOADS, ONE PLACEMENT PATH (§B.5).
     //
@@ -631,17 +658,115 @@ QMimeData *SMediaBrowserPanel::mimeForItem( const QTreeWidgetItem *item ) const
     return mime;
 }
 
-QMimeData *SMediaBrowserPanel::createDragMime( int row, const QString &name ) const
+QTreeWidgetItem *SMediaBrowserPanel::rowItem( int row, const QString &name ) const
 {
     const QVector<QTreeWidgetItem *> rows = visibleRows();
-    const QTreeWidgetItem *item = nullptr;
     if( !name.isEmpty() ) {
         for( QTreeWidgetItem *r : rows )
-            if( r->text( 0 ) == name ) { item = r; break; }
-    } else if( row >= 0 && row < rows.size() ) {
-        item = rows.at( row );
+            if( r->text( 0 ) == name ) return r;
+        return nullptr;
     }
-    return mimeForItem( item );
+    if( row >= 0 && row < rows.size() ) return rows.at( row );
+    return nullptr;
+}
+
+QMimeData *SMediaBrowserPanel::createDragMime( int row, const QString &name ) const
+{
+    return mimeForItem( rowItem( row, name ) );
+}
+
+// --------------------------------------------------------------------------
+// the row context menu (QBX-370, CONTRACT item 13)
+// --------------------------------------------------------------------------
+
+void SMediaBrowserPanel::addRowMenuProvider( const SMediaBrowserMenuProvider &provider )
+{
+    if( provider ) menuProviders_.push_back( provider );
+}
+
+QMenu *SMediaBrowserPanel::buildRowMenu( const QTreeWidgetItem *item, QWidget *parent )
+{
+    if( !item || menuProviders_.empty() ) return nullptr;
+    const QString path = item->data( 0, kRolePath ).toString();
+    if( path.isEmpty() ) return nullptr;   // the expander placeholder
+    SMediaBrowserRow row;
+    row.sourceId = sourceId_;
+    row.path     = path;
+    row.name     = item->text( 0 );
+    row.isDir    = item->data( 0, kRoleIsDir ).toBool();
+    QMenu *menu = new QMenu( parent );
+    for( const SMediaBrowserMenuProvider &p : menuProviders_ ) p( menu, row, this );
+    if( menu->actions().isEmpty() ) {
+        delete menu;
+        return nullptr;
+    }
+    return menu;
+}
+
+void SMediaBrowserPanel::onContextMenuRequested( const QPoint &pos )
+{
+    QTreeWidgetItem *item = tree_->itemAt( pos );
+    if( !item ) return;
+    tree_->setCurrentItem( item );
+    std::unique_ptr<QMenu> menu( buildRowMenu( item, this ) );
+    if( !menu ) return;
+    // The handlers run inside exec(), on the QAction's triggered() -- the
+    // same signal triggerRowMenuItem() fires.
+    menu->exec( tree_->viewport()->mapToGlobal( pos ) );
+}
+
+namespace {
+QString plainLabel( const QAction *a )
+{
+    QString t = a->text();
+    t.remove( QLatin1Char( '&' ) );
+    return t;
+}
+}   // namespace
+
+QStringList SMediaBrowserPanel::rowMenuItems( int row, const QString &name )
+{
+    std::unique_ptr<QMenu> menu( buildRowMenu( rowItem( row, name ), nullptr ) );
+    QStringList out;
+    if( !menu ) return out;
+    for( const QAction *a : menu->actions() ) {
+        if( a->isSeparator() ) continue;
+        out << plainLabel( a ) + ( a->isEnabled() ? QString()
+                                                  : QStringLiteral( " [disabled]" ) );
+    }
+    return out;
+}
+
+QString SMediaBrowserPanel::triggerRowMenuItem( int row, const QString &name,
+                                                const QString &item,
+                                                const bool *answer )
+{
+    QTreeWidgetItem *it = rowItem( row, name );
+    if( !it ) return tr( "No row %1." ).arg( name.isEmpty() ? QString::number( row ) : name );
+    std::unique_ptr<QMenu> menu( buildRowMenu( it, this ) );
+    if( !menu ) return tr( "The row \"%1\" has no context menu." ).arg( it->text( 0 ) );
+    for( QAction *a : menu->actions() ) {
+        if( a->isSeparator() || !plainLabel( a ).startsWith( item ) ) continue;
+        if( !a->isEnabled() )
+            return tr( "\"%1\" is greyed out." ).arg( plainLabel( a ) );
+        // The answer stands in for the user only while THIS handler runs.
+        scriptedAnswer_ = answer;
+        a->trigger();
+        scriptedAnswer_ = nullptr;
+        return QString();
+    }
+    return tr( "The menu of \"%1\" has no item \"%2\"." ).arg( it->text( 0 ), item );
+}
+
+void SMediaBrowserPanel::reload()
+{
+    if( !source_ ) return;
+    QSet<QString> open;
+    for( QTreeWidgetItem *r : visibleRows() )
+        if( r->data( 0, kRoleIsDir ).toBool() && r->isExpanded() )
+            open.insert( r->data( 0, kRolePath ).toString() );
+    refreshRoot();
+    reexpand_ = open;
 }
 
 QString SMediaBrowserPanel::tagRowNamed( const QString &name,
@@ -843,6 +968,15 @@ bool SMediaBrowserPanel::expandRowNamed( const QString &name )
         return true;
     }
     return false;
+}
+
+bool SMediaBrowserPanel::expandRowAt( int row )
+{
+    QTreeWidgetItem *r = rowItem( row, QString() );
+    if( !r || !r->data( 0, kRoleIsDir ).toBool() ) return false;
+    r->setExpanded( true );
+    onItemExpanded( r );
+    return true;
 }
 
 bool SMediaBrowserPanel::setSearch( const QString &needle, bool recursive,

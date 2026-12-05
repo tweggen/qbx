@@ -51,7 +51,7 @@ public:
     QString name() const override
     { return QStringLiteral( "media-browser-path" ); }
     QStringList knownAttributes() const override
-    { return { "path", "expand", "activate", "waitMs" }; }
+    { return { "path", "expand", "expandIndex", "activate", "waitMs" }; }
     SApplyResult apply( SProject *project ) override;
     void writeXml( QDomElement &elem ) const override;
     bool readXml( const QDomElement &elem, int version ) override;
@@ -65,6 +65,10 @@ private:
     // Sequenced after path=/expand= for the same reason expand= is sequenced
     // after path=: the row has to exist first.
     QString activate_;
+    // expandIndex= EXPANDS the directory row at this depth-first index
+    // (describe()'s order) -- for a row whose name a case cannot know, such
+    // as the vault Trash's date folders (QBX-370). After expand=.
+    int     expandIndex_ = -1;
     int     waitMs_ = 2000;
 };
 
@@ -161,6 +165,47 @@ public:
 private:
     QString name_;
     QString tags_;
+};
+
+// media-browser-menu — a row's CONTEXT MENU (QBX-370, mediabrowser CONTRACT
+// item 13), through SMediaBrowserPanel::triggerRowMenuItem(): the menu the
+// right-click builds, from the same providers, and the named item's QAction
+// TRIGGERED -- so the item -> handler connection is on the path, and a greyed
+// item refuses as a click on it would. What stays out of reach is the
+// right-click event and QMenu::exec() (a modal in a headless run is a hang).
+//   row      = "-1"  depth-first row index, matching describe()
+//   name     = ""    ...or the first row with this name (wins over `row`)
+//   contains = ""    `;`-separated labels (a prefix each) the menu must show;
+//                    a greyed one is spelled "<label> [disabled]"
+//   absent   = ""    `;`-separated label prefixes the menu must NOT show
+//   item     = ""    trigger the item whose label starts with this ("" = only
+//                    check the menu)
+//   answer   = ""    "" = the handler asks the REAL question (a --test-case
+//                    run answers NO); "yes" / "no" stand in for the user
+//   expect   = "done"  "refused": the trigger must be refused (no such item,
+//                    or greyed)
+//   waitMs   = "2000"  wait for the panel to go idle after the trigger (an act
+//                    re-lists it)
+class SMediaBrowserMenuAction : public SAction {
+public:
+    QString name() const override
+    { return QStringLiteral( "media-browser-menu" ); }
+    QStringList knownAttributes() const override
+    { return { "row", "name", "contains", "absent", "item", "answer", "expect",
+               "waitMs" }; }
+    SApplyResult apply( SProject *project ) override;
+    void writeXml( QDomElement &elem ) const override;
+    bool readXml( const QDomElement &elem, int version ) override;
+
+private:
+    int     row_ = -1;
+    QString name_;
+    QString contains_;
+    QString absent_;
+    QString item_;
+    QString answer_;
+    QString expect_ = QStringLiteral( "done" );
+    int     waitMs_ = 2000;
 };
 
 // --------------------------------------------------------------------------
