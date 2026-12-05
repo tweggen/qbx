@@ -2340,11 +2340,12 @@ SMainWindow::SMainWindow()
     updateRecentMenu();
     qFileMenu_->addAction( "&Save", Qt::CTRL | Qt::Key_S, this, SLOT( fileSave() ) );
     actSaveAs_ = qFileMenu_->addAction( "Save &as...", Qt::CTRL | Qt::SHIFT | Qt::Key_S, this, SLOT( fileSaveAs() ) );
-    qFileMenu_->addSeparator();
-    qFileMenu_->addAction( "&Render...", this, SLOT( onRenderTriggered() ) );
-    // Plan 59 V3 (QBX-360): a folder another user can open, and opening one.
+    // Plan 59 V3 (QBX-360): a folder another user can open, and opening one
+    // -- beside Save as, the other ways a project leaves or enters as files.
     qFileMenu_->addAction( "&Export Bundle...", this, SLOT( fileExportBundle() ) );
     qFileMenu_->addAction( "&Import Bundle...", this, SLOT( fileImportBundle() ) );
+    qFileMenu_->addSeparator();
+    qFileMenu_->addAction( "&Render...", this, SLOT( onRenderTriggered() ) );
     qFileMenu_->addSeparator();
     // The per-SONG settings (QBX-326), the twin of Edit -> Options for what
     // travels with the project. Disabled with no project (syncPaletteToProject).
