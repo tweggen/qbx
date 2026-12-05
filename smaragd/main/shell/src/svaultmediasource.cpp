@@ -5,6 +5,7 @@
 #include "app/media/smediatypes.h"
 #include "app/shell/svault.h"
 #include "app/shell/svaultindex.h"
+#include "app/shell/svaulttrash.h"
 #include "tw/core/twlog.h"
 
 #include <QDateTime>
@@ -37,6 +38,24 @@ QString SVaultMediaSource::sourceIdString()
 QString SVaultMediaSource::payloadPrefix()
 {
     return QStringLiteral( "vaultitem:" );
+}
+
+QString SVaultMediaSource::trashPath()
+{
+    return QStringLiteral( ".trash" );
+}
+
+bool SVaultMediaSource::isTrashPath( const QString &path, QString *sub )
+{
+    if( sub ) sub->clear();
+    QString p = QDir::fromNativeSeparators( path ).trimmed();
+    while( p.startsWith( QLatin1Char( '/' ) ) ) p.remove( 0, 1 );
+    while( p.endsWith( QLatin1Char( '/' ) ) ) p.chop( 1 );
+    const QString t = trashPath();
+    if( p == t ) return true;
+    if( !p.startsWith( t + QLatin1Char( '/' ) ) ) return false;
+    if( sub ) *sub = p.mid( t.size() + 1 );
+    return true;
 }
 
 SVaultMediaSource::SVaultMediaSource( QObject *parent )
@@ -217,6 +236,12 @@ void SVaultMediaSource::answerList_( int requestId, const QString &dirPath )
         emit requestFailed( requestId, tr( "No vault is open." ) );
         return;
     }
+    // The Trash folder is read from DISK, never from the index (QBX-370).
+    QString trashSub;
+    if( isTrashPath( dirPath, &trashSub ) ) {
+        answerTrash_( requestId, trashSub );
+        return;
+    }
     bool ok = false;
     const QString dir = normalise( dirPath, &ok );
     if( !ok ) {
@@ -270,7 +295,63 @@ void SVaultMediaSource::answerList_( int requestId, const QString &dirPath )
     if( truncated > 0 )
         TW_LOGW( "vault", "media browser: vault folder '%s' listing bounded, %d "
                  "entries not shown", dir.toUtf8().constData(), truncated );
+    // The Trash folder closes the root's listing, always -- empty or not, so
+    // a user knows where a deleted item went (plan 59 §3.12, QBX-370). It is
+    // not counted against the bound: it is part of the view, not an item.
+    if( dir.isEmpty() ) out.append( dirEntry_( trashPath(), tr( "Trash" ) ) );
     deliver_( requestId, out, truncated );
+}
+
+void SVaultMediaSource::answerTrash_( int requestId, const QString &sub )
+{
+    // What is in the trash, read from `.trash/` itself (svaulttrash::entries()
+    // walks the date folders); the index skips the trash and must go on
+    // skipping it, so a trashed item never resolves and is never searched.
+    const QVector<svaulttrash::Entry> entries = svaulttrash::entries();
+    QVector<SMediaEntry> out;
+    if( sub.isEmpty() ) {
+        // The Trash folder: one row per date folder, in the trash's own order.
+        QStringList folders;
+        for( const svaulttrash::Entry &e : entries )
+            if( !folders.contains( e.folder ) ) folders << e.folder;
+        for( const QString &f : folders )
+            out.append( dirEntry_( trashPath() + QLatin1Char( '/' ) + f, f ) );
+        deliver_( requestId, out, 0 );
+        return;
+    }
+    if( sub.contains( QLatin1Char( '/' ) ) ) {
+        live_.remove( requestId );
+        emit requestFailed( requestId,
+                            tr( "\"%1\" is not a folder of the vault's trash." )
+                                .arg( trashPath() + QLatin1Char( '/' ) + sub ) );
+        return;
+    }
+    // A date folder: its items FLAT, each named by its original path, so the
+    // row says where Restore puts it back.
+    const QDir trash( QDir( SVaultIndex::instance().root() ).filePath( trashPath() ) );
+    bool any = false;
+    const QStringList suffixes = suffixFilter();
+    for( const svaulttrash::Entry &e : entries ) {
+        if( e.folder != sub ) continue;
+        any = true;
+        if( !smedia::suffixAccepted( e.rel, suffixes ) ) continue;
+        const QFileInfo fi( trash.filePath( e.entry ) );
+        SMediaEntry m;
+        m.name      = e.rel;
+        m.ref       = SMediaRef( sourceIdString(),
+                                 trashPath() + QLatin1Char( '/' ) + e.entry );
+        m.isDir     = false;
+        m.sizeBytes = fi.size();
+        m.modified  = fi.lastModified().toUTC();
+        out.append( m );
+    }
+    if( !any && !QFileInfo( trash.filePath( sub ) ).isDir() ) {
+        live_.remove( requestId );
+        emit requestFailed( requestId,
+                            tr( "The vault's trash has no folder \"%1\"." ).arg( sub ) );
+        return;
+    }
+    deliver_( requestId, out, 0 );
 }
 
 int SVaultMediaSource::search( const QString &rootPath, const QString &needle,
@@ -288,6 +369,15 @@ void SVaultMediaSource::answerSearch_( int requestId, const QString &rootPath,
     if( !SVaultIndex::instance().isActive() ) {
         live_.remove( requestId );
         emit requestFailed( requestId, tr( "No vault is open." ) );
+        return;
+    }
+    // The trash is browse-only (QBX-370): a search started inside it is
+    // refused with the reason, not answered empty -- an empty answer would
+    // read as "nothing in the trash matches".
+    if( isTrashPath( rootPath ) ) {
+        live_.remove( requestId );
+        emit requestFailed( requestId,
+                            tr( "The vault's trash is not searched; browse it instead." ) );
         return;
     }
     bool ok = false;
@@ -366,6 +456,13 @@ QString SVaultMediaSource::dragPayload( const QString &path ) const
     const QString rel = normalise( path, &ok );
     if( !ok || rel.isEmpty() ) return QString();
     return payloadPrefix() + rel;
+}
+
+bool SVaultMediaSource::canDrag( const QString &path ) const
+{
+    // A trash item no longer resolves: placing it would write a reference
+    // that is missing at once (QBX-370). Browse-only.
+    return !isTrashPath( path );
 }
 
 QStringList SVaultMediaSource::tagsOf( const QString &path ) const
