@@ -1,0 +1,116 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Plan 59 V4 (QBX-361), AC4: the self-contained banner's conversion of OLD
+  outside paths (D7) works both ways (per file, "add to vault and
+  reference" or "collect into the project") in ONE undo step. Shell
+  CONTRACT inv. 87.
+
+  The project (saved in work/) uses four files from a plain folder (src/):
+  kick.wav and snare.wav as clips, hat.wav as a sampler layer, a440.wav as a
+  clip AND a layer.
+
+  Gated:
+    - convert-outside-media: kick and a440 to the vault (copied into
+      Converted/, sidecars written, every reference, clip and layer, a
+      vault reference), snare and hat into the project (copied into media/,
+      re-pointed project-relative): vault=2 project=2, one undo step;
+    - the saved project names no src/ path any more; the render is
+      byte-identical before and after;
+    - a path that is not one of the project's outside files is left alone,
+      and said so;
+    - ONE UNDO restores every reference byte for byte (the saved project is
+      byte-identical to the one before); the copies stay.
+-->
+<SActionScript version="1" name="vault_convert_outside">
+
+  <setup project="new"/>
+
+  <actions>
+    <set-vault-path path=""/>
+    <write-test-sample clear="vault" path="vault/readme.txt" kind="text"/>
+    <write-test-sample clear="src" path="src/a440.wav" kind="tone" hz="440" ms="1500"/>
+    <write-test-sample path="src/kick.wav" kind="kick"/>
+    <write-test-sample path="src/snare.wav" kind="snare"/>
+    <write-test-sample path="src/hat.wav" kind="hat"/>
+    <write-test-sample clear="work" path="work/readme.txt" kind="text"/>
+    <set-vault-path path="vault"/>
+    <rescan-vault/>
+
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <insert-plugin trackPath="1" slotIndex="0"
+                   format="tw" uid="tw.native.nassaudigital"
+                   name="NassauDigital" vendor="Nassau"
+                   path="" nIn="0" nOut="2"/>
+    <add-zone trackPath="1" slotIndex="0" keyLo="0" keyHi="59" rootKey="40" mode="oneshot">
+      <layer src="file:../../build/test-output/vault_convert_outside/src/a440.wav"/>
+    </add-zone>
+    <add-zone trackPath="1" slotIndex="0" keyLo="60" keyHi="127" rootKey="60" mode="oneshot">
+      <layer src="file:../../build/test-output/vault_convert_outside/src/hat.wav"/>
+    </add-zone>
+    <insert-midi-clip trackPath="1" timePos="0" duration="3840" name="Hit"/>
+    <add-note clip="1,0" tick="0" dur="960" key="40" velocity="110" channel="0"/>
+    <add-note clip="1,0" tick="960" dur="480" key="60" velocity="110" channel="0"/>
+    <add-sample trackIndex="0" filePath="../../build/test-output/vault_convert_outside/src/kick.wav"
+                timePos="0"/>
+    <add-sample trackIndex="0" filePath="../../build/test-output/vault_convert_outside/src/snare.wav"
+                timePos="24000"/>
+    <add-sample trackIndex="0" filePath="../../build/test-output/vault_convert_outside/src/a440.wav"
+                timePos="48000"/>
+    <wait-sampler-generations trackPath="1" slotIndex="0"/>
+    <save-project path="../../build/test-output/vault_convert_outside/work/song.qxp"/>
+    <save-project path="../../build/test-output/vault_convert_outside/work/e0.qxp"/>
+    <assert-extern-files count="3" external="4"/>
+    <render filename="source.wav" format="wav" quality="10" durationSec="2"/>
+    <assert-audio-energy filename="source.wav" startFrame="0" frameCount="96000" minRms="0.03"/>
+
+    <!-- ========================================== both ways, in one step -->
+    <convert-outside-media into="Converted">
+      <file path="../../build/test-output/vault_convert_outside/src/kick.wav" to="vault"/>
+      <file path="../../build/test-output/vault_convert_outside/src/a440.wav" to="vault"/>
+      <file path="../../build/test-output/vault_convert_outside/src/snare.wav" to="project"/>
+      <file path="../../build/test-output/vault_convert_outside/src/hat.wav" to="project"/>
+      <file path="../../build/test-output/vault_convert_outside/work/readme.txt" to="vault"/>
+    </convert-outside-media>
+    <assert-log level="info" contains="convert-outside-media: vault=2 project=2 copied=4 waves=3 layers=2 missing=0 failed=0 added=2 present=0"/>
+    <assert-log level="warn" since="convert-outside-media"
+                contains="not an outside file of this project (or missing here), left alone:"/>
+    <!-- The vault side: copies with sidecars, and vault references. -->
+    <assert-vault-index path="Converted/kick.wav" indexed="1"/>
+    <assert-vault-index path="Converted/a440.wav" indexed="1"/>
+    <assert-vault-index sidecarPaths="Converted/a440.wav.qbxv;Converted/kick.wav.qbxv"/>
+    <assert-vault-refs vaultWaves="2" contains=":Converted/kick.wav:0"/>
+    <assert-vault-refs contains=":Converted/a440.wav:0"/>
+    <!-- The project side: copies in media/. -->
+    <assert-file-identical actual="work/media/snare.wav" expected="src/snare.wav"/>
+    <assert-file-identical actual="work/media/hat.wav" expected="src/hat.wav"/>
+    <!-- Outside now: the two vault items only (a vault reference counts). -->
+    <assert-extern-files count="3" external="2"/>
+    <save-project path="../../build/test-output/vault_convert_outside/work/e1.qxp"/>
+    <assert-file-contains path="../../build/test-output/vault_convert_outside/work/e1.qxp"
+                          text="src/" absent="true"/>
+    <assert-file-contains path="../../build/test-output/vault_convert_outside/work/e1.qxp"
+                          text="filename='media/snare.wav'"/>
+    <assert-file-contains path="../../build/test-output/vault_convert_outside/work/e1.qxp"
+                          text="src=&quot;file:media/hat.wav&quot;"/>
+    <assert-file-contains path="../../build/test-output/vault_convert_outside/work/e1.qxp"
+                          text="hint='Converted/a440.wav'"/>
+    <assert-file-contains path="../../build/test-output/vault_convert_outside/work/e1.qxp"
+                          text="src=&quot;vault:sha256:"/>
+    <wait-sampler-generations trackPath="1" slotIndex="0"/>
+    <render filename="converted.wav" format="wav" quality="10" durationSec="2"/>
+    <assert-file-identical actual="converted.wav" expected="source.wav"/>
+
+    <!-- ========================================================= one undo -->
+    <undo count="1"/>
+    <assert-vault-refs vaultWaves="0"/>
+    <assert-extern-files count="3" external="4"/>
+    <save-project path="../../build/test-output/vault_convert_outside/work/e2.qxp"/>
+    <assert-file-identical actual="../../build/test-output/vault_convert_outside/work/e2.qxp"
+                           expected="../../build/test-output/vault_convert_outside/work/e0.qxp"/>
+    <!-- The copies stay. -->
+    <assert-vault-index path="Converted/kick.wav" indexed="1"/>
+    <assert-file-identical actual="work/media/snare.wav" expected="src/snare.wav"/>
+  </actions>
+
+</SActionScript>

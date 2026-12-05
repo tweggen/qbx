@@ -105,6 +105,25 @@ bool hasResolver()
     return static_cast<bool>( resolverSlot() );
 }
 
+namespace {
+ItemLookup &itemLookupSlot()
+{
+    static ItemLookup f;
+    return f;
+}
+}  // namespace
+
+void setItemLookup( ItemLookup f )
+{
+    itemLookupSlot() = std::move( f );
+}
+
+SVaultRef itemAt( const QString &absPath )
+{
+    if( !itemLookupSlot() ) return SVaultRef();
+    return itemLookupSlot()( absPath );
+}
+
 Resolution resolve( const SVaultRef &ref )
 {
     Resolution res;

@@ -90,6 +90,19 @@ bool hasResolver();
 // A reference whose hash is malformed never reaches the resolver.
 Resolution resolve( const SVaultRef &ref );
 
+// THE OTHER DIRECTION (plan 59 V4, QBX-361): is the LOCAL file at `absPath`
+// a vault item? Its reference -- hash (hashed now when the index has none
+// yet), size, name, hint (the path inside the vault) and vault id -- when it
+// is; an invalid reference when it is not (outside the vault, not indexed,
+// unreadable, or no vault). A placement that walks a FOLDER (the drum mapper,
+// map-drum-folder) asks this per file, so a folder inside the vault is mapped
+// as `vault:<hash>` sources and never as a path into the vault (D6). The shell
+// installs the one lookup beside the resolver (SVaultIndex::installResolver);
+// without one nothing is a vault item.
+using ItemLookup = std::function<SVaultRef( const QString &absPath )>;
+void setItemLookup( ItemLookup f );
+SVaultRef itemAt( const QString &absPath );
+
 }  // namespace svaultref
 
 #endif

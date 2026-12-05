@@ -681,6 +681,13 @@ changed for it.
       decoded by `twSampleSource` to learn whether it decodes and how long it
       is. Fine for a kit; a folder of long files makes the verb slow (stage 3's
       UI may want a worker).
+    - **A folder inside the vault is mapped as vault items** (plan 59 V4,
+      QBX-361; §3.9: "the drum auto-mapper can then map from there, writing
+      `vaultref` layers"): each file `svaultref::itemAt()` names as a vault
+      item gets `src="vault:<hash>"` (invariant 38), never a `file:` path
+      into the vault (plan 59 D6); any other file keeps `file:` + `path` as
+      above. Gate: `vault_zip_import` (a generated zip imported into the
+      vault, then mapped).
 
 ### QBX-351: the audio fallback (stage 2)
 

@@ -16,6 +16,8 @@
 #include "app/shell/sapplication.h"
 #include "app/shell/smidiinputhub.h"
 #include "app/shell/ssamplerwiring.h"
+#include "app/shell/svaultentry.h"
+#include "app/shell/svaultentryui.h"
 
 #include "tw/core/twlog.h"
 #include "tw/sampler/twsamplerprogrammodel.h"
@@ -47,6 +49,9 @@
 
 #include <algorithm>
 #include <memory>
+
+#include <QFileInfo>
+#include <QSet>
 
 namespace {
 
@@ -844,9 +849,64 @@ QMenu *SSamplerEditor::buildZoneMenu( View view, int key, int vel )
         if( !lastZoneEditOk_ ) setStatus( why );
     } );
     connect( menuDelete_, &QAction::triggered, this, [this]() { runZoneEdit_( false ); } );
+    // Plan 59 V4 (QBX-361): the selected zones' files into the vault.
+    zoneMenu_->addSeparator();
+    QStringList names;
+    const bool any = !vaultLayers_( &names ).isEmpty();
+    menuVault_ = zoneMenu_->addAction( any ? tr( "Add to vault..." )
+                                           : tr( "Add to vault — no selected zone plays a file "
+                                                 "by path" ) );
+    menuVault_->setObjectName( QStringLiteral( "zone-add-to-vault" ) );
+    menuVault_->setEnabled( any );
+    connect( menuVault_, &QAction::triggered, this, [this]() { addZonesToVault_(); } );
     menuOpen_ = true;
     updateZoneMenu_();
     return zoneMenu_;
+}
+
+QList<int> SSamplerEditor::vaultLayers_( QStringList *names ) const
+{
+    QList<int> ids;
+    SSamplerProgram *prog = program();
+    if( !prog || !prog->isReadable() ) return ids;
+    QSet<std::uint32_t> layers;
+    const audio::twSamplerProgramModel &m = prog->model();
+    for( std::uint32_t z : selectedZones() )
+        for( std::uint32_t l : m.layerIds( z ) ) layers.insert( l );
+    QSet<QString> files;
+    for( const SSamplerProgram::FileSource &f : prog->fileSources() ) {
+        if( !layers.contains( f.layer ) || f.vault || f.path.isEmpty() ) continue;
+        if( files.contains( f.path ) ) continue;   // one file once
+        files.insert( f.path );
+        ids << (int)f.layer;
+        if( names ) *names << QFileInfo( f.path ).fileName();
+    }
+    return ids;
+}
+
+void SSamplerEditor::addZonesToVault_()
+{
+    QStringList names;
+    const QList<int> ids = vaultLayers_( &names );
+    if( ids.isEmpty() ) return;
+    QString into;
+    bool reference = true;
+    if( !svaultentryui::askAddToVault( this, names, true, &into, &reference ) ) return;
+    QStringList idText;
+    for( int id : ids ) idText << QString::number( id );
+    QDomDocument doc;
+    QDomElement e = doc.createElement( QStringLiteral( "add-to-vault" ) );
+    e.setAttribute( QStringLiteral( "trackPath" ), currentTrackPath() );
+    e.setAttribute( QStringLiteral( "slotIndex" ), currentSlotIndex() );
+    e.setAttribute( QStringLiteral( "layer" ), idText.join( QLatin1Char( ',' ) ) );
+    e.setAttribute( QStringLiteral( "into" ), into );
+    e.setAttribute( QStringLiteral( "reference" ), reference ? "1" : "0" );
+    std::unique_ptr<SAction> act( SActionRegistry::instance().create( e.tagName() ) );
+    if( !act || !act->readXml( e, 1 ) ) return;
+    QString why;
+    if( !submitCounted( act.release(), e.tagName(), &why ) ) setStatus( why );
+    svaultentryui::reportAdded( this, names.size() == 1 ? names.first()
+                                                        : tr( "%n file(s)", "", names.size() ) );
 }
 
 // The items' labels and greying, re-read while the menu is open (every refresh

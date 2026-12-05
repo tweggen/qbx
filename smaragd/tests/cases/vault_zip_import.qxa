@@ -1,0 +1,109 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Plan 59 V4 (QBX-361), AC2 and AC3: a zip import lands in a NEW vault folder
+  named after the archive and is indexed; a refused Deflate64 or encrypted
+  entry is reported, and the rest of the archive still imports. Also the
+  folder import, and the drum mapper over the imported folder writing vault
+  references. Shell CONTRACT inv. 87, media CONTRACT "The one decompressor".
+
+  THE ZIP IS GENERATED HERE (the author's rule: no third-party samples): the
+  generated one-shots in kit/ are zipped by write-test-zip, whose headers make
+  "D64 Tom.wav" CLAIM Deflate64 and "Secret Clap.wav" carry the encrypted
+  flag; kit/.DS_Store is a hidden file.
+
+  Gated:
+    - import-into-vault of the zip: files=3 refused=2 skipped=1 into "My Kit";
+      the refusals are logged with their reasons (Deflate64, encrypted); the
+      three files are byte-identical to what was zipped, and the index holds
+      them HASHED when the verb returns;
+    - the same zip again lands in "My Kit (2)": an import never merges into a
+      folder the vault has (the index notes three duplicates, none touched);
+    - the FOLDER import copies the five files (hidden file skipped) into
+      "kit";
+    - refusals: a file that is neither a zip nor a folder, a folder inside
+      the vault;
+    - map-drum-folder over "My Kit" writes `vault:<hash>` layers (no path into
+      the vault), and the kit plays.
+-->
+<SActionScript version="1" name="vault_zip_import">
+
+  <setup project="new"/>
+
+  <actions>
+    <set-vault-path path=""/>
+    <write-test-sample clear="vault" path="vault/readme.txt" kind="text"/>
+    <write-test-sample clear="kit" path="kit/BD 01.wav" kind="kick"/>
+    <write-test-sample path="kit/Snares/SD 01.wav" kind="snare"/>
+    <write-test-sample path="kit/Hats/HH 01.wav" kind="hat"/>
+    <write-test-sample path="kit/D64 Tom.wav" kind="tom"/>
+    <write-test-sample path="kit/Secret Clap.wav" kind="clap"/>
+    <write-test-sample path="kit/.DS_Store" kind="text"/>
+    <write-test-sample clear="in" path="in/not-an-archive.txt" kind="text"/>
+    <write-test-zip path="in/My Kit.zip" from="kit"
+                    deflate64="D64 Tom.wav" encrypted="Secret Clap.wav"/>
+    <set-vault-path path="vault"/>
+    <rescan-vault/>
+    <assert-vault-index files="1"/>
+
+    <!-- ================================================ the zip -->
+    <import-into-vault path="../../build/test-output/vault_zip_import/in/My Kit.zip"/>
+    <assert-log level="info" contains="import-into-vault: files=3 refused=2 skipped=1 reused=0 into=My Kit"/>
+    <assert-log level="warn" since="import-into-vault"
+                contains="D64 Tom.wav: it is compressed with Deflate64, which is not supported"/>
+    <assert-log level="warn" since="import-into-vault"
+                contains="Secret Clap.wav: it is encrypted; encrypted entries are not supported"/>
+    <!-- Hashed and indexed when the verb returns (no rescan here). -->
+    <assert-vault-index path="My Kit/BD 01.wav" indexed="1"/>
+    <assert-vault-index path="My Kit/Snares/SD 01.wav" indexed="1"/>
+    <assert-vault-index path="My Kit/Hats/HH 01.wav" indexed="1"/>
+    <assert-vault-index path="My Kit/D64 Tom.wav" indexed="0"/>
+    <assert-vault-index path="My Kit/Secret Clap.wav" indexed="0"/>
+    <assert-vault-index pending="0" files="4" hashed="4"/>
+    <assert-file-identical actual="vault/My Kit/BD 01.wav" expected="kit/BD 01.wav"/>
+    <assert-file-identical actual="vault/My Kit/Snares/SD 01.wav" expected="kit/Snares/SD 01.wav"/>
+    <assert-file-identical actual="vault/My Kit/Hats/HH 01.wav" expected="kit/Hats/HH 01.wav"/>
+    <!-- No sidecar: an import is not "Add to vault" (§3.4). -->
+    <assert-vault-index sidecars="0"/>
+
+    <!-- The same archive again: a NEW folder, never a merge. -->
+    <import-into-vault path="../../build/test-output/vault_zip_import/in/My Kit.zip"/>
+    <assert-log level="info" contains="import-into-vault: files=3 refused=2 skipped=1 reused=0 into=My Kit (2)"/>
+    <assert-vault-index path="My Kit (2)/BD 01.wav" sameAs="My Kit/BD 01.wav"/>
+
+    <!-- ================================================ a folder -->
+    <import-into-vault path="../../build/test-output/vault_zip_import/kit"/>
+    <assert-log level="info" contains="import-into-vault: files=5 refused=0 skipped=1 reused=0 into=kit"/>
+    <assert-file-identical actual="vault/kit/D64 Tom.wav" expected="kit/D64 Tom.wav"/>
+    <assert-vault-index path="kit/Snares/SD 01.wav" sameAs="My Kit/Snares/SD 01.wav"/>
+
+    <!-- ================================================ refusals -->
+    <import-into-vault path="../../build/test-output/vault_zip_import/in/not-an-archive.txt"
+                       expectReject="true"/>
+    <import-into-vault path="../../build/test-output/vault_zip_import/vault/kit"
+                       expectReject="true"/>
+
+    <!-- ============================ the drum mapper over the imported folder -->
+    <add-track index="-1"/>
+    <insert-plugin trackPath="0" slotIndex="0"
+                   format="tw" uid="tw.native.nassaudigital"
+                   name="NassauDigital" vendor="Nassau"
+                   path="" nIn="0" nOut="2"/>
+    <map-drum-folder trackPath="0" slotIndex="0" audio="0"
+                     path="../../build/test-output/vault_zip_import/vault/My Kit"/>
+    <assert-log level="info" contains="3 layer(s) from the vault, written as vault references"/>
+    <assert-drum-map trackPath="0" slotIndex="0" contains="file=BD 01.wav" mapped="3"/>
+    <save-project path="../../build/test-output/vault_zip_import/song.qxp"/>
+    <assert-file-contains path="../../build/test-output/vault_zip_import/song.qxp"
+                          text="src=&quot;vault:sha256:"/>
+    <assert-file-contains path="../../build/test-output/vault_zip_import/song.qxp"
+                          text="src=&quot;file:" absent="true"/>
+    <assert-file-contains path="../../build/test-output/vault_zip_import/song.qxp"
+                          text="name='BD 01.wav' hint='My Kit"/>
+    <insert-midi-clip trackPath="0" timePos="0" duration="3840" name="Hit"/>
+    <add-note clip="0,0" tick="0" dur="480" key="36" velocity="110" channel="0"/>
+    <wait-sampler-generations trackPath="0" slotIndex="0"/>
+    <render filename="kit.wav" format="wav" quality="10" durationSec="1"/>
+    <assert-audio-energy filename="kit.wav" startFrame="0" frameCount="12000" minRms="0.02"/>
+  </actions>
+
+</SActionScript>

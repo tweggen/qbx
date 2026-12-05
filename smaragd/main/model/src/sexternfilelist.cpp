@@ -165,9 +165,28 @@ void SExternFileList::contextMenuEvent( QContextMenuEvent *event )
     // after what the user gets: a LIST. Nothing on this path removes anything.
     QMenu menu( this );
     QAction *unusedAction = menu.addAction( tr( "Unused recordings..." ) );
+
+    // A FILE ROW adds "Add to vault..." (plan 59 V4, QBX-361): the clip's
+    // file, when it is a file here referenced by path -- a vault reference is
+    // in the vault already, and a missing file has no bytes to add.
+    QAction *vaultAction = nullptr;
+    QString  vaultPath;
+    SExternFileItem *row = dynamic_cast<SExternFileItem *>(
+        itemAt( viewport()->mapFromGlobal( event->globalPos() ) ) );
+    if( row && itemDict_.values().contains( row ) ) {
+        const SExternFile &f = row->getExternFile();
+        if( !f.vaultRef().isValid() && !f.isMissing() ) {
+            vaultPath = f.getFileName();
+            menu.addSeparator();
+            vaultAction = menu.addAction( tr( "Add to vault..." ) );
+        }
+    }
+
     QAction *chosen = menu.exec( event->globalPos() );
     if( chosen && chosen == unusedAction ) {
         emit unusedRecordingsRequested();
+    } else if( chosen && chosen == vaultAction ) {
+        emit addToVaultRequested( vaultPath );
     }
 }
 

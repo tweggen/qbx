@@ -40,6 +40,7 @@
 #include <QWidget>
 
 class QCheckBox;
+class QContextMenuEvent;
 class QComboBox;
 class QFrame;
 class QLabel;
@@ -76,6 +77,8 @@ public:
 
 protected:
     void startDrag( Qt::DropActions supportedActions ) override;
+    // The ROW MENU (mediabrowser CONTRACT item 12): the panel builds it.
+    void contextMenuEvent( QContextMenuEvent *event ) override;
 
 private:
     SMediaBrowserPanel *owner_ = nullptr;
@@ -129,6 +132,13 @@ public:
     /// source without CanTag. The seam the tag-editing UI will call.
     QString tagRowNamed( const QString &name, const QStringList &tags );
 
+    /// THE ROW MENU (mediabrowser CONTRACT item 12): built afresh for `item`
+    /// on every right-click, owned by the panel; null when the row offers
+    /// nothing. Every feature that adds a row command APPENDS its entries
+    /// here, each with an objectName, and announces the request by a signal
+    /// (the shell asks and acts: this dock decides nothing itself).
+    QMenu *buildRowMenu( QTreeWidgetItem *item );
+
     /// One line of state plus one `name,size,dir` triple per row. THE oracle:
     /// see CONTRACT.md for the exact format, which `assert-media-browser`
     /// matches against.
@@ -138,6 +148,13 @@ public:
     /// root listing/search, a lazy expand, or a search still inside its
     /// debounce window. A test verb waits on this rather than sleeping.
     bool isBusy() const;
+
+signals:
+    // Plan 59 V4 (QBX-361), the row menu's vault entries: "Add to vault..." on
+    // a LOCAL file row, "Import into vault..." on a local folder row or a
+    // `.zip` row. The path is absolute (a local row's path is).
+    void addToVaultRequested( const QString &absPath );
+    void importIntoVaultRequested( const QString &absPath );
 
 protected:
     // The first time the dock is actually shown is the first time a source may
@@ -208,6 +225,7 @@ private:
     QLabel      *bannerLabel_   = nullptr;
     QPushButton *bannerRetry_   = nullptr;
     QTimer      *debounce_      = nullptr;
+    QMenu       *rowMenu_       = nullptr;   // buildRowMenu()'s, reused
 
     // --- state ---
     QString  sourceId_;

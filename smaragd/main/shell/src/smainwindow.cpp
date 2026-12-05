@@ -62,6 +62,7 @@
 #include "app/model/sexternfile.h"
 #include "app/media/smediadrop.h"
 #include "app/shell/sselfcontained.h"
+#include "app/shell/svaultentryui.h"
 #include "app/shell/svaultindex.h"
 #include "app/objects/midi/smidiclipactions.h"
 #include "app/model/sarmcensus.h"
@@ -1299,6 +1300,8 @@ void SMainWindow::refreshSelfContainedBanner_()
             "copying or moving the folder alone will not take them along.",
             "", outside.size() ) );
     selfContainedLabel_->setToolTip( outside.join( QStringLiteral( "\n" ) ) );
+    if( convertOutsideButton_ )
+        convertOutsideButton_->setVisible( !sselfcontained::outsideFiles( currentProject_ ).isEmpty() );
     selfContainedBanner_->show();
 }
 
@@ -1438,6 +1441,24 @@ void SMainWindow::fileImportBundle()
     QGuiApplication::restoreOverrideCursor();
     updateWindowTitle();
     refreshSelfContainedBanner_();
+}
+
+void SMainWindow::fileImportZipIntoVault()
+{
+    const QString zip = QFileDialog::getOpenFileName(
+        this, tr( "Import zip into vault" ), defaultProjectDir(),
+        tr( "Zip archives (*.zip *.ZIP)" ), nullptr, QFileDialog::DontUseNativeDialog );
+    if( zip.isEmpty() ) return;
+    svaultentryui::importIntoVault( this, zip );
+}
+
+void SMainWindow::fileImportFolderIntoVault()
+{
+    const QString dir = QFileDialog::getExistingDirectory(
+        this, tr( "Import folder into vault" ), defaultProjectDir(),
+        QFileDialog::ShowDirsOnly | QFileDialog::DontUseNativeDialog );
+    if( dir.isEmpty() ) return;
+    svaultentryui::importIntoVault( this, dir );
 }
 
 void SMainWindow::reportMissingSamples_()
@@ -2388,6 +2409,10 @@ SMainWindow::SMainWindow()
     // -- beside Save as, the other ways a project leaves or enters as files.
     qFileMenu_->addAction( "&Export Bundle...", this, SLOT( fileExportBundle() ) );
     qFileMenu_->addAction( "&Import Bundle...", this, SLOT( fileImportBundle() ) );
+    // Plan 59 V4 (QBX-361): into the vault, a new folder named after it.
+    qFileMenu_->addAction( "Import &Zip into Vault...", this, SLOT( fileImportZipIntoVault() ) );
+    qFileMenu_->addAction( "Import F&older into Vault...", this,
+                           SLOT( fileImportFolderIntoVault() ) );
     qFileMenu_->addSeparator();
     qFileMenu_->addAction( "&Render...", this, SLOT( onRenderTriggered() ) );
     qFileMenu_->addSeparator();
@@ -2559,6 +2584,20 @@ SMainWindow::SMainWindow()
         bl->addWidget( collect, 0, Qt::AlignLeft );
         connect( collect, &QPushButton::clicked,
                  this, &SMainWindow::makeSelfContained_ );
+        // D7 (plan 59 V4, QBX-361): per OLD outside file, into the vault (and
+        // referenced there) or into the project -- one undo step.
+        convertOutsideButton_ =
+            new QPushButton( tr( "Convert outside files..." ), selfContainedBanner_ );
+        convertOutsideButton_->setToolTip(
+            tr( "For each file this project names by its place outside the project "
+                "folder: add it to your vault and refer to it there, or copy it into "
+                "the project folder. Undoable." ) );
+        bl->addWidget( convertOutsideButton_, 0, Qt::AlignLeft );
+        connect( convertOutsideButton_, &QPushButton::clicked, this, [this]() {
+            svaultentryui::convertOutsideFiles( this, currentProject_ );
+            updateWindowTitle();
+            refreshSelfContainedBanner_();
+        } );
         selfContainedBanner_->hide();
 
         vb->addWidget( selfContainedBanner_ );
@@ -2571,6 +2610,13 @@ SMainWindow::SMainWindow()
     // app module); the shell owns the docks and the current project.
     connect( externFileList_, &SExternFileList::unusedRecordingsRequested,
              this, &SMainWindow::showUnusedRecordings );
+    // "Add to vault..." on a clip's file (plan 59 V4, QBX-361).
+    connect( externFileList_, &SExternFileList::addToVaultRequested, this,
+             [this]( const QString &path ) {
+                 svaultentryui::addFileToVault( this, path );
+                 updateWindowTitle();
+                 refreshSelfContainedBanner_();
+             } );
 
     // The track detail panel, docked directly BELOW the extern file list in the
     // same left area. It used to be a child of the arranger's track-control
@@ -2683,6 +2729,16 @@ SMainWindow::SMainWindow()
     qDockMediaBrowser_->setObjectName( "dock_media_browser" );
     mediaBrowser_ = new SMediaBrowserPanel( qDockMediaBrowser_ );
     qDockMediaBrowser_->setWidget( mediaBrowser_ );
+    // Its row menu's vault entries (plan 59 V4, QBX-361; mediabrowser
+    // CONTRACT item 12): the dock announces, the shell asks and acts.
+    connect( mediaBrowser_, &SMediaBrowserPanel::addToVaultRequested, this,
+             [this]( const QString &path ) {
+                 svaultentryui::addFileToVault( this, path );
+                 updateWindowTitle();
+                 refreshSelfContainedBanner_();
+             } );
+    connect( mediaBrowser_, &SMediaBrowserPanel::importIntoVaultRequested, this,
+             [this]( const QString &path ) { svaultentryui::importIntoVault( this, path ); } );
     addDockWidget( Qt::RightDockWidgetArea, qDockMediaBrowser_ );
     tabifyDockWidget( qDockClipProps_, qDockMediaBrowser_ );
     // Visible by default on a FIRST run (no ui/windowState stored yet) — AC-e1.

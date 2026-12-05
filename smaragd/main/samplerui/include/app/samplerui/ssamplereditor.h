@@ -295,6 +295,13 @@ private:
     QMenu            *zoneMenu_ = nullptr;
     QAction          *menuNew_ = nullptr;
     QAction          *menuDelete_ = nullptr;
+    // Plan 59 V4 (QBX-361): "Add to vault..." -- the files the selected
+    // zones' layers play (shell CONTRACT inv. 87).
+    QAction          *menuVault_ = nullptr;
+    // The selected zones' layers that play a file here by path (each file
+    // once), and those files' names; what menuVault_ adds.
+    QList<int> vaultLayers_( QStringList *names ) const;
+    void       addZonesToVault_();
     int               menuKey_ = -1;
     bool              menuOpen_ = false;
     bool              suppressPopup_ = false;   // the rightClick seam: no popup()

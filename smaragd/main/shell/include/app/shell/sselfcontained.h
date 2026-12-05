@@ -1,11 +1,15 @@
 #ifndef SSELFCONTAINED_H
 #define SSELFCONTAINED_H
 
+#include <QHash>
 #include <QList>
 #include <QPointer>
+#include <QSet>
 #include <QString>
 #include <QStringList>
 #include <QVector>
+
+#include <functional>
 
 #include "app/actions/saction.h"
 #include "app/model/svaultref.h"
@@ -79,6 +83,62 @@ struct Changes {
 // Move every reference of `c` to its `after` (forward) or `before` state.
 // Stops at the first one that will not move and puts back what it moved.
 bool applyChanges( SProject *project, const Changes &c, bool forward, QString *why );
+
+// ---- THE PASSES' TWO HALVES, shared with plan 59 V4 (QBX-361, svaultentry.h)
+//
+// A pass PLANS (copies the bytes and records which reference becomes what)
+// and then FINISHES (rewrites the programs once, over every src the plans
+// collected, and moves everything in one step). Two plans may be merged into
+// one finish: that is how convert-outside-media sends some files to the vault
+// and others into the project in ONE undo step.
+struct Plan {
+    Changes                 c;      // the extern files (the programs are finish()'s)
+    QHash<QString, QString> srcs;   // a layer's src -> its new src
+    QSet<QString>           copies; // the files a project pass copied or reused
+};
+// Which LOCAL file (absolute, clean) a pass takes; empty: every one it would.
+using Filter = std::function<bool( const QString &absLocal )>;
+
+// make-self-contained's half: every outside item the filter takes (a vault
+// reference, a file outside the project folder, a layer source outside it)
+// copied into <projectdir>/media/ and re-pointed at the copy. Missing items
+// are named in rep->missing, failed copies in rep->failed.
+void planIntoProject( SProject *project, const Filter &only, Plan *plan, Report *rep );
+
+// The vault half (bundle-media-into-vault, add-to-vault, convert-outside-
+// media): each LOCAL file of `files` (absolute, clean) that a clip or a layer
+// uses -- not through a vault reference already -- becomes a vault item: the
+// vault's own when it holds those bytes anywhere (BY HASH, rep->present),
+// else a copy into the vault folder `into` (rep->added). With `sidecar` the
+// item's sidecar is written (plan 59 §3.4: "Add to vault" writes it; an
+// import does not). Every reference to the file becomes a vault reference.
+// Needs an active vault (the caller checks).
+void planIntoVault( SProject *project, const QSet<QString> &files, const QString &into,
+                    bool sidecar, Plan *plan, Report *rep );
+
+// One file into the vault on its own -- no project involved (a media-browser
+// sample): present by hash, or copied into `into`; with `sidecar`, the
+// sidecar written. Returns the vault path (and *hash), or "" and *why.
+QString addFileToVault( const QString &absLocal, const QString &into, bool sidecar,
+                        bool *present, QString *why, QString *hash = nullptr );
+
+// The rest of every pass: the programs rewritten over plan->srcs, then
+// everything moved in one step. Logs `<verb>: REFUSED: ...` and returns
+// { false } when a move fails (nothing moved); { true, nullptr } when there
+// was nothing to move; otherwise { true, <the inverse> }.
+SApplyResult finish( SProject *project, Plan *plan, Report *rep, const QString &verb );
+
+// THE OLD OUTSIDE PATHS (plan 59 D7) a project still holds: every file a clip
+// or a sampler layer names BY PATH outside the project folder -- vault
+// references are not among them. One entry per file, sorted by path. Empty
+// for an untitled project (it has no folder to be outside of).
+struct OutsideFile {
+    QString path;          // absolute, clean
+    int     clips   = 0;   // extern files naming it (0 or 1)
+    int     layers  = 0;   // sampler layers playing it
+    bool    missing = false;   // not on this computer: nothing to convert
+};
+QVector<OutsideFile> outsideFiles( const SProject *project );
 
 }  // namespace sselfcontained
 

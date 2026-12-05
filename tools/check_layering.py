@@ -155,7 +155,12 @@ APP_DEPS = {
     # The shell, which sees both, installs the two hooks that join them
     # (ssampler::setResolver, SPluginSlot::setChildAdoptedHook). Nothing below
     # the UI depends on it, and objects/track never does (proposal 56 inv. 12).
-    'objects/sampler': {'actions', 'model', 'persistence'},
+    # + media (plan 59 V4, QBX-361): the ONE decompressor,
+    # app/media/smediaarchive.h, is shared with the drum mapper's zip input
+    # (QBX-351 stage 4), which extracts into the project. app/media is one
+    # layer down (app_core) and reaches only app/model, so the edge adds no
+    # cycle.
+    'objects/sampler': {'actions', 'media', 'model', 'persistence'},
     'objects/track':  {'actions', 'model', 'persistence'},
     # objects/fragment (proposal 41 M1) sits at the RANK of objects/track, not
     # inside it: a fragment is content an SCut windows (D1), not a track, and

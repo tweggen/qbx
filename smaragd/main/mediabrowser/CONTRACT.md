@@ -175,6 +175,23 @@ module starts no thread of its own and touches no other one.
    optional 4th field for the new tooltip (below), because otherwise nothing
    in the tooltip would be assertable at all.
 
+12. **A ROW HAS A MENU, and the panel only ANNOUNCES what is chosen there**
+   (plan 59 V4, QBX-361). A right-click on a row opens
+   `buildRowMenu( item )`: ONE menu, rebuilt for that row on every
+   right-click, each entry with an objectName; a feature that adds a row
+   command APPENDS its entries there. The panel decides nothing itself: each
+   entry emits a signal and the shell asks and acts (as `SExternFileList`'s
+   menu does). Plan 59 V4's entries, on a LOCAL row only (no `NeedsFetch`, no
+   payload of the source's own -- a vault row is a vault item already):
+   - a FILE row: "Add to vault..." (`row-add-to-vault`) ->
+     `addToVaultRequested( absPath )`: the shell's "Add to vault" dialog and
+     `add-to-vault` (shell CONTRACT inv. 87);
+   - a FOLDER row, or a `.zip` file row (shown only with the suffix filter
+     off: the filter is audio / MIDI): "Import into vault..."
+     (`row-import-into-vault`) -> `importIntoVaultRequested( absPath )`:
+     `import-into-vault`, a new vault folder named after it.
+   Not gated: no verb opens the menu (hand check); the verbs it leads to are.
+
 ## `describe()` — the format `assert-media-browser` matches
 
 One state line, then one `name,size,dir[,tooltip=…]` row per row in
