@@ -993,6 +993,12 @@ const Fixture kFixtures[] = {
       "<media-browser-menu row='3' name='Trash' contains='Empty trash'"
       " absent='Restore' item='Empty trash' answer='no' expect='refused'"
       " waitMs='3000'/>" },
+    // QBX-351 stage 3: the drum-kit flow's seams.
+    { "drum-kit-queue",
+      "<drum-kit-queue folder='kit/Test Kit' answer='no' reset='1'/>" },
+    { "assert-drum-kit-report",
+      "<assert-drum-kit-report open='1' asked='0' contains='|rows=4|' absent='notes.txt'"
+      " question='plays 1 zone' message='Kept the program'/>" },
     { "assert-media-browser",
       "<assert-media-browser contains='rows=4' absent='notes.txt'"
       " rowCount='4' truncated='0' mode='browse' waitMs='2000'/>" },

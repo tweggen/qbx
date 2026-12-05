@@ -65,6 +65,7 @@
 #include "app/shell/svaultentrybrowsermenu.h"
 #include "app/shell/svaultentryui.h"
 #include "app/shell/svaultbrowsermenu.h"
+#include "app/shell/sdrumkitui.h"
 #include "app/shell/svaultindex.h"
 #include "app/objects/midi/smidiclipactions.h"
 #include "app/model/sarmcensus.h"
@@ -2732,6 +2733,8 @@ SMainWindow::SMainWindow()
     mediaBrowser_ = new SMediaBrowserPanel( qDockMediaBrowser_ );
     // The Vault view's trash items on the rows' context menu (QBX-370).
     svaultbrowsermenu::install( mediaBrowser_ );
+    // "Build drum kit from folder" on local folder rows (QBX-351 stage 3).
+    sdrumkitui::installBrowserMenu( mediaBrowser_ );
     qDockMediaBrowser_->setWidget( mediaBrowser_ );
     // "Add to vault…" / "Import into vault…" on local rows (plan 59 V4,
     // QBX-361), a provider on the rows' context menu (mediabrowser item 13).

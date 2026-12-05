@@ -153,6 +153,10 @@ SApplyResult SSamplerEditorAction::apply( SProject *project )
             ok = ed->rightClick( view_, key_, vel_, pad_ );
         } else if( action_ == QLatin1String( "menu-trigger" ) ) {
             ok = ed->triggerMenuItem( item_ );
+        } else if( action_ == QLatin1String( "drum-kit" ) ) {
+            // QBX-351 stage 3: the button, with the chooser's and the
+            // question's answers queued by drum-kit-queue.
+            ok = ed->clickDrumKit();
         } else {
             qWarning().noquote() << "sampler-editor: unknown action" << action_;
             return { false, nullptr };

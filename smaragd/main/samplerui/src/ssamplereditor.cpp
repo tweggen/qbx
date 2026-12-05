@@ -14,6 +14,7 @@
 #include "app/samplerui/ssamplerxmlpane.h"
 #include "app/samplerui/ssamplerzones.h"
 #include "app/shell/sapplication.h"
+#include "app/shell/sdrumkitui.h"
 #include "app/shell/smidiinputhub.h"
 #include "app/shell/ssamplerwiring.h"
 #include "app/shell/svaultentry.h"
@@ -222,6 +223,17 @@ SSamplerEditor::SSamplerEditor( STrack *track, SPluginSlot *slot, QWidget *paren
     bar->addWidget( zoneDelete_ );
     connect( zoneNew_, &QPushButton::clicked, this, [this]() { runZoneEdit_( true ); } );
     connect( zoneDelete_, &QPushButton::clicked, this, [this]() { runZoneEdit_( false ); } );
+    // A DRUM KIT FROM A FOLDER (QBX-351 stage 3): the whole program at once,
+    // so it sits apart from the zone buttons. Generic words only (the legal
+    // rule of 2026-12-03); the program is named after the user's folder.
+    drumKit_ = new QPushButton( tr( "Build drum kit from folder…" ), this );
+    drumKit_->setObjectName( QStringLiteral( "drum-kit" ) );
+    drumKit_->setToolTip( tr( "Map a folder of one-shots onto the drum keys. It replaces this "
+                              "instrument's program; Undo puts it back." ) );
+    bar->addSpacing( 12 );
+    bar->addWidget( drumKit_ );
+    connect( drumKit_, &QPushButton::clicked, this,
+             [this]() { lastDrumKitOk_ = buildDrumKitFromFolder(); } );
     bar->addStretch( 1 );
     outer->addLayout( bar );
 
@@ -1129,7 +1141,33 @@ QString SSamplerEditor::describe() const
         + QStringLiteral( "|deleteKey=%1" ).arg( deleteKey_->isEnabled() ? 1 : 0 )
         // Proposal 57 Z2 (QBX-338), appended: the open zone menu as a user
         // sees it, item:enabled:label; empty while none is open.
-        + QStringLiteral( "|menu=" ) + menuItems.join( QLatin1Char( ';' ) );
+        + QStringLiteral( "|menu=" ) + menuItems.join( QLatin1Char( ';' ) )
+        // QBX-351 stage 3, appended: the drum-kit button's own state.
+        + QStringLiteral( "|drumKit=%1:%2" )
+              .arg( drumKit_->isEnabled() ? 1 : 0 )
+              .arg( drumKit_->toolTip() );
+}
+
+// ---------------------------------------------------------------- a drum kit
+
+// "Build drum kit from folder…" (QBX-351 stage 3, objects/sampler CONTRACT
+// invariant 40): the ONE flow (sdrumkitui) the media browser's folder menu
+// runs too, aimed at THIS instance, addressed afresh (invariant 2).
+bool SSamplerEditor::buildDrumKitFromFolder()
+{
+    const QString folder = sdrumkitui::chooseFolder( this );
+    if( folder.isEmpty() ) return false;   // cancelled: nothing changes, nothing said
+    const sdrumkitui::Outcome o =
+        sdrumkitui::buildOnInstance( this, currentTrackPath(), currentSlotIndex(), folder );
+    setStatus( sdrumkitui::lastMessage() );
+    return o.ok;
+}
+
+bool SSamplerEditor::clickDrumKit()
+{
+    lastDrumKitOk_ = false;
+    drumKit_->click();   // nothing on a greyed button, as for a user
+    return lastDrumKitOk_;
 }
 
 bool SSamplerEditor::clickView( const QString &v )

@@ -814,6 +814,64 @@ changed for it.
     - **Not gated**: an unreadable program (kept verbatim) is skipped by every
       pass and written as it is.
 
+### QBX-351: the drum kit's UI entry points (stage 3)
+
+40. **"BUILD DRUM KIT FROM FOLDER…" IS ONE FLOW WITH TWO ENTRY POINTS, AND
+    THE REPORT IS THE PROGRAM'S** (QBX-351 stage 3; the flow is the shell's,
+    `shell/sdrumkitui.h`, the report dialog `shell/sdrumkitreportdialog.h`).
+    - **The entry points**: the sampler editor's top-bar button (samplerui,
+      `SSamplerEditor::buildDrumKitFromFolder`: a folder chooser, then THIS
+      instance) and the media browser's row menu on a LOCAL FOLDER row (a
+      provider on the dock's row-menu seam, QBX-370; one item per target:
+      "… on “<track>”", the selected track's NassauDigital instance, greyed
+      with the reason when the selected track of the active root has none or
+      none is selected, and "… on a new track"). Both call
+      `sdrumkitui::buildOnInstance` / `buildOnNewTrack`, so they cannot ask
+      different questions or show different reports. The browser offers the
+      item only where the row's path is THIS file system's (the source names
+      no payload of its own and needs no fetch: mimeForItem's `file:` rule),
+      so a vault or WebDAV folder gets none: the mapper takes a LOCAL path
+      (proposal 38). The chooser's and the browser's path is made absolute
+      before it reaches the verb.
+    - **The question**: the mapping REPLACES the program (invariant 36), so
+      an instance whose program PLAYS a zone (`model().zoneCount()`, what
+      plays: on a library instance the base with the overlay) is asked first
+      (`replaceQuestion`), naming the track, the zone count and the folder;
+      NO submits nothing (no undo step, the status says the program was
+      kept). A program that plays no zone, and a new track, are not asked.
+    - **One submit, one undo step**: on an instance, `map-drum-folder`; on a
+      new track ONE `SCompositeAction` of `add-track` (the end of the active
+      root), `set-track-name` (the folder's name), `insert-plugin`
+      (NassauDigital, from the registry's descriptor, slot 0) and
+      `map-drum-folder`, so one undo takes the kit AND the track back, and a
+      mapping the verb refuses rolls the new track back with it.
+    - **A refusal is told in words**: a refused action reaches its submitter
+      only as a count, so the verb keeps its last refusal
+      (`SMapDrumFolderAction::lastRefusal()`, cleared by the UI before its
+      submit): "it is not a folder", "nothing in it is a one-shot the sampler
+      can play (…)", else the logged reason. The flow shows it (a warning box
+      outside a test run; the editor's status line).
+    - **The report** is the program's `drumMapReport()` (the seam
+      `assert-drum-map` reads), put in words by `SDrumKitReportDialog::rowsOf`
+      (key and note, sound, file, layer/velocity/round robin/choke) under a
+      headline (`summaryOf`: sounds, keys, what needs a look, what was
+      skipped). The rows a user must look at are MARKED (bold, with a remark):
+      `unclassified`, `ambiguous`, `by-audio`, `split-by-sound`, `overflow`,
+      `not-one-shot`, `no-free-key` (the first that applies, the unmapped
+      ones first). One report at a time, not modal, never shown under
+      `--test-case`; `describe()` reads the TABLE's items back.
+    - **UI text is generic** (the legal rule of 2026-12-03): "drum kit from
+      folder", the program and the new track named after the user's folder.
+    - **Headless**: the two modal answers are QUEUED (`drum-kit-queue`); a
+      `--test-case` run with nothing queued cancels the chooser and answers
+      the question NO, and says so in the log, so no modal can hang a case.
+      In the browser the seam's `answer` (`scriptedAnswer()`) is the
+      question's answer.
+      `lastQuestion()` keeps the question PUT, so a gate tells "asked and
+      refused" from "never asked".
+    - **The scan still runs on the main thread** (invariant 36's limit): the
+      flow shows a wait cursor; a worker is not built.
+
 ## Value syntax (the front end's, DESIGN §2.1)
 
 On a numeric parameter a leading `+`/`-` is a RELATIVE edit; on an enum or a

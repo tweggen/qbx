@@ -220,6 +220,12 @@ module starts no thread of its own and touches no other one.
    `makeItem()` and `mimeForItem()` builds NO payload for it, before the
    source's own payload and the capability rule are consulted.
 
+   **Providers** (besides the vault trash): **"Build drum kit from folder"**
+   (QBX-351 stage 3, `sdrumkitui::installBrowserMenu`, objects/sampler
+   inv. 40), one item per target, on a LOCAL folder row only
+   (`sdrumkitui::rowIsLocalFolder`: the row's source names no payload of its
+   own and needs no fetch -- mimeForItem's `file:` rule, asked by capability).
+
 ## `describe()` — the format `assert-media-browser` matches
 
 One state line, then one `name,size,dir[,tooltip=…]` row per row in
@@ -263,6 +269,7 @@ names and defaults live in `app/servicesui/soptions.h`.
 | `media_browser_search` | recursive vs non-recursive counts, the real 250 ms debounce, the return to browse mode, and SUPERSESSION (three searches back to back, the third's results stand) |
 | `vault_media_source` | plan 59 V5: the Vault source -- browse two levels with qbx's own files hidden, search by tag/name/folder, `vaultitem:` drags (reference; Alt = project copy), `tagRowNamed()` writing one sidecar |
 | `vault_trash_browser` | QBX-370: the row context menu (item 13) -- the vault trash's Move to vault trash…, Restore and Empty trash… through `media-browser-menu`, the Trash folder's listing, a browse-only row's drag refused |
+| `media_browser_drum_kit` | QBX-351 stage 3: the row menu's "Build drum kit from folder" items on a local folder row only (no item on a file row or a vault folder row); its targets (the selected track's sampler, greyed with the reason when there is none; a new track); a new track named after the folder playing the kit in one undo step; the selected track's sampler, asked before replacing (`answer=`); a refused folder takes the new track back |
 | `media_browser_drag_local` | the whole drag: the real `QMimeData`, the real `dragEnterEvent`/`dragMoveEvent`/`dropEvent`, a clip at frame 48000, the fixture's own RMS in the render, one undo, and the refusal of a directory row |
 
 The verbs go through `SMainWindow` (`mediaBrowserSetSource` / `-SetPath` /

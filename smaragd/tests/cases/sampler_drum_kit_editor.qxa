@@ -1,0 +1,153 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<SActionScript version="1" name="sampler_drum_kit_editor">
+
+  <!-- QBX-351 STAGE 3: "Build drum kit from folder…" IN THE SAMPLER EDITOR
+       (objects/sampler CONTRACT invariant 40).
+
+       The editor's top-bar button runs the ONE flow (shell/sdrumkitui) the
+       media browser's folder menu runs too: choose a folder, ask before
+       replacing a program that plays a zone, ONE submit of map-drum-folder,
+       then show the report. The two modal answers (the folder chooser and
+       the question) are QUEUED with drum-kit-queue, because a test-case run
+       shows no window; with nothing queued the chooser answers "cancel" and
+       the question "no".
+
+       The folder is GENERATED (write-test-sample: synthesised hits, invented
+       names; the author's legal rule of 2026-12-03). It holds a kick pair (a
+       round robin), a snare, an open hat by name, a plain "Hat 01" (closed or
+       open by its decay: split-by-sound), "Mystery" (a tom by its sound:
+       by-audio), an ambiguous "Kick Snare Layer" and an unclassified
+       "Texture" (both noise, which the sound does not settle), a loop, and a
+       text file.
+
+       Gated:
+         cancel   nothing queued: the chooser is cancelled, nothing changes;
+         empty    on a program that plays no zone NOTHING is asked, the kit
+                  goes in, the report opens; one undo takes it back;
+         no       on a program that plays a zone the question is asked, and
+                  NO keeps the program exactly, with no undo step;
+         yes      YES replaces it; the report MARKS the unclassified, the
+                  ambiguous, the by-audio and the split-by-sound lines (and
+                  the loop), and its rows are the program's own report;
+                  one undo restores the program exactly;
+         refused  a folder with nothing to map: the reason in words, the
+                  program untouched, no step.
+
+       Not gated: the chooser and the message box on screen, the report's
+       pixels (bold marked rows are read back from the items' fonts, not
+       seen), the wait cursor. -->
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+    <set-track-name trackPath="0" name="Drums"/>
+    <insert-plugin trackPath="0" slotIndex="0"
+                   format="tw" uid="tw.native.nassaudigital"
+                   name="NassauDigital" vendor="Nassau"
+                   path="" nIn="0" nOut="2"/>
+
+    <!-- ===================================================== the fixture -->
+    <write-test-sample path="kit/Test Kit/Kick 01.wav" kind="kick" ms="300" clear="kit"/>
+    <write-test-sample path="kit/Test Kit/Kick 02.wav" kind="kick" ms="280"/>
+    <write-test-sample path="kit/Test Kit/Snare.wav" kind="snare" ms="200" seed="11"/>
+    <write-test-sample path="kit/Test Kit/Open Hat.wav" kind="hat" ms="600" seed="33"/>
+    <write-test-sample path="kit/Test Kit/Hat 01.wav" kind="hat" ms="100" seed="31"/>
+    <write-test-sample path="kit/Test Kit/Mystery.wav" kind="tom" hz="120" ms="400"/>
+    <write-test-sample path="kit/Test Kit/Kick Snare Layer.wav" kind="noise" ms="300"/>
+    <write-test-sample path="kit/Test Kit/Texture.wav" kind="noise" ms="300"/>
+    <write-test-sample path="kit/Test Kit/Groove Loop.wav" kind="tone" ms="1000"/>
+    <write-test-sample path="kit/Test Kit/notes.txt" kind="text"/>
+    <write-test-sample path="kit/Empty Kit/readme.txt" kind="text"/>
+
+    <sampler-editor trackPath="0" slotIndex="0" action="open"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|drumKit=1:Map a folder of one-shots"/>
+
+    <!-- ============================================ cancel: nothing queued -->
+    <drum-kit-queue reset="1"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="drum-kit" expect="0"/>
+    <assert-drum-kit-report open="0" asked="0"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" exists="0"/>
+
+    <!-- ================================ empty: nothing asked, the kit goes in -->
+    <drum-kit-queue reset="1" folder="../../build/test-output/sampler_drum_kit_editor/kit/Test Kit"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="drum-kit"/>
+    <assert-drum-kit-report open="1" asked="0" message="Drum kit from “Test Kit” on “Drums”"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="program" id="0" attr="name" value="Test Kit"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|status=Drum kit from “Test Kit” on “Drums”"/>
+    <!-- the report: the program's own lines, in words, the marked ones marked -->
+    <assert-drum-kit-report contains="|title=Drum kit from “Test Kit”|"/>
+    <assert-drum-kit-report contains="|summary=8 sounds from “Test Kit” on 7 keys of “Drums”. Marked below: 1 unclassified, 1 ambiguous, 1 placed by its sound, 1 hat split by its sound, 1 not a one-shot. 1 file skipped (hidden, not audio, or unreadable).|rows=9|marked=5"/>
+    <assert-drum-kit-report contains="&#10;36|C2|Kick|Kick 01.wav|layer 1/2, round robin||&#10;36|C2|Kick|Kick 02.wav|layer 2/2, round robin||&#10;38|D2|Snare|Snare.wav|||&#10;"/>
+    <assert-drum-kit-report contains="&#10;42|F#2|Closed hat|Hat 01.wav|choke group 1|split-by-sound|The name says only hat; its decay says closed hat."/>
+    <assert-drum-kit-report contains="&#10;45|A2|Tom|Mystery.wav||by-audio|The name says no drum; its sound says tom."/>
+    <assert-drum-kit-report contains="&#10;46|A#2|Open hat|Open Hat.wav|choke group 1||&#10;"/>
+    <assert-drum-kit-report contains="&#10;82|A#5|-|Kick Snare Layer.wav||ambiguous|The name could be kick or snare: it is on a free key, move it where it belongs."/>
+    <assert-drum-kit-report contains="&#10;83|B5|-|Texture.wav||unclassified|The name says no drum: it is on a free key, move it where it belongs."/>
+    <assert-drum-kit-report contains="&#10;-|-|-|Groove Loop.wav||not-one-shot|Not mapped: the name says loop."/>
+    <assert-drum-kit-report absent="notes.txt"/>
+    <!-- ...and they ARE the program's report (the seam assert-drum-map reads) -->
+    <assert-drum-map trackPath="0" slotIndex="0"
+                     line="summary|files=9|mapped=8|zones=7|unclassified=1|ambiguous=1|not-one-shot=1|no-free-key=0|skipped=1|by-audio=1|split-by-sound=1"/>
+    <assert-drum-map trackPath="0" slotIndex="0" contains="key=45|role=tom|file=Mystery.wav|layer=1/1|vel=1-127|rr=0|choke=0|by-audio"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" zones="7"/>
+
+    <!-- one undo takes the kit back: the program plays nothing again -->
+    <undo/>
+    <assert-sampler-program trackPath="0" slotIndex="0" zones="0"/>
+
+    <!-- ============================ no: a program that plays a zone is kept -->
+    <add-zone trackPath="0" slotIndex="0" keyLo="60" keyHi="60" rootKey="60" mode="oneshot">
+      <layer src="file:../test_stereo.wav"/>
+    </add-zone>
+    <set-sampler-program trackPath="0" slotIndex="0" name="Before Kit"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" zones="1" capture="before"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|undoIndex=5|"/>
+    <drum-kit-queue reset="1" folder="../../build/test-output/sampler_drum_kit_editor/kit/Test Kit" answer="no"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="drum-kit" expect="0"/>
+    <assert-drum-kit-report asked="1" question="“Drums” plays 1 zone. A drum kit from “Test Kit” replaces it."
+                            message="Kept the program: no drum kit was built."/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|status=Kept the program: no drum kit was built.|"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="before" zones="1" nextId="3"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="program" id="0" attr="name" value="Before Kit"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|undoIndex=5|"/>
+
+    <!-- ===================================== yes: replaced, in ONE undo step -->
+    <drum-kit-queue reset="1" folder="../../build/test-output/sampler_drum_kit_editor/kit/Test Kit" answer="yes"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="drum-kit"/>
+    <assert-drum-kit-report open="1" asked="1" question="“Drums” plays 1 zone."/>
+    <assert-sampler-program trackPath="0" slotIndex="0" differsFromCaptured="before" zones="7" capture="after"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="program" id="0" attr="name" value="Test Kit"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|undoIndex=6|"/>
+    <assert-drum-kit-report contains="|rows=9|marked=5"/>
+    <assert-drum-kit-report contains="&#10;83|B5|-|Texture.wav||unclassified|"/>
+    <undo/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="before" zones="1" nextId="3"/>
+    <redo/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="after"/>
+
+    <!-- ====================== refused: nothing to map, told in words, no step -->
+    <drum-kit-queue reset="1" folder="../../build/test-output/sampler_drum_kit_editor/kit/Empty Kit"
+                    answer="yes"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="drum-kit" expect="0" nestedRejects="1"/>
+    <assert-drum-kit-report asked="1"
+                            message="No drum kit was built from “Empty Kit”: nothing in it is a one-shot the sampler can play"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|status=No drum kit was built from “Empty Kit”: nothing in it is a one-shot"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="after"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|undoIndex=6|"/>
+    <!-- a folder that is not there: refused the same way -->
+    <drum-kit-queue reset="1" folder="../../build/test-output/sampler_drum_kit_editor/kit/No Such Kit"
+                    answer="yes"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="drum-kit" expect="0" nestedRejects="1"/>
+    <assert-drum-kit-report message="No drum kit was built from “No Such Kit”: it is not a folder"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="after"/>
+
+    <!-- =============================== the chooser cancelled: nothing at all -->
+    <drum-kit-queue reset="1" folder=""/>
+    <sampler-editor trackPath="0" slotIndex="0" action="drum-kit" expect="0"/>
+    <assert-drum-kit-report asked="0"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="after"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|undoIndex=6|"/>
+  </actions>
+
+</SActionScript>
