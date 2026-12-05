@@ -233,7 +233,7 @@ is); the user's route is `SVaultTrashDialog` (servicesui), which warns with the
 known users and answers NO headless, and `vault-trash-gesture` drives it. None
 is undoable: `restore-vault-item` is the way back. No menu or button reaches
 them yet (plan 59 places none; V5's Vault source is not built). The rules are
-shell CONTRACT inv. 83.
+shell CONTRACT inv. 84.
 
 | Verb | Class | Source (under smaragd/main/) | Attributes (name = default) |
 |---|---|---|---|

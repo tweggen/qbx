@@ -10,7 +10,7 @@
 class SProject;
 
 // THE VAULT'S TRASH (plan 59 V7, QBX-363; §3.12, §8.6, D15; shell CONTRACT
-// inv. 83).
+// inv. 84).
 //
 // Deleting a vault item MOVES it, with the sidecar beside it, to
 // `<vault>/.trash/<folder>/<its path in the vault>`; nothing in qbx deletes an

@@ -3477,7 +3477,7 @@ next load); a vault reference in a preset (no presets yet); hashing on demand
 of a very large vault at load (it is synchronous, on the GUI thread, but only
 for files of the reference's size).
 
-## inv. 83 — a vault item is DELETED INTO `.trash/`, with its sidecar, after a warning that names the users this machine knows; only an explicit empty deletes for good (plan 59 V7, QBX-363)
+## inv. 84 — a vault item is DELETED INTO `.trash/`, with its sidecar, after a warning that names the users this machine knows; only an explicit empty deletes for good (plan 59 V7, QBX-363)
 
 `svaulttrash` (`svaulttrash.h`) is the trash; `SVaultTrashDialog`
 (servicesui inv. 16) is its confirmation. The verbs `trash-vault-item`,

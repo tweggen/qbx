@@ -209,7 +209,7 @@ Invariants:
     screen.
 
 16. **`SVaultTrashDialog` is the confirmation in front of the vault's trash
-    (QBX-363, plan 59 V7; shell inv. 83), and it answers NO headless.**
+    (QBX-363, plan 59 V7; shell inv. 84), and it answers NO headless.**
     `deleteItem()` gathers the known users (`svaulttrash::knownUsers()`),
     shows `warningText()` in a message box whose DEFAULT and escape button
     is Cancel, and moves the item only on a yes; `emptyTrash()` asks the

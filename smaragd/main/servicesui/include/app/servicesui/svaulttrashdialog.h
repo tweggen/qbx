@@ -6,7 +6,7 @@
 class QWidget;
 
 // THE CONFIRMATIONS IN FRONT OF THE VAULT'S TRASH (plan 59 V7, QBX-363;
-// §3.12, §8.6, D15; shell CONTRACT inv. 83).
+// §3.12, §8.6, D15; shell CONTRACT inv. 84).
 //
 // Deleting a vault item and emptying the trash are the two vault gestures a
 // user confirms. This is their UI half, as SVaultDialog::request() is the

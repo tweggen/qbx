@@ -318,7 +318,7 @@ The sidecar is `<file>.qbxv`, a small JSON file written atomically (§3.11).
 - Restore puts the item back; references are by hash, so every user resolves
   again. Emptying the trash is explicit.
 
-*(Built, QBX-363, 2026-12-05; shell CONTRACT inv. 83. Decisions the build
+*(Built, QBX-363, 2026-12-05; shell CONTRACT inv. 84. Decisions the build
 made: a second delete of the same path on the same day goes to
 `.trash/<date>-2/…`, so no entry is overwritten; a restore refuses when a file
 is already at the original path; a document "uses" an item when its text names

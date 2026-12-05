@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
   Plan 59 V7 (QBX-363): the vault's TRASH, with the known-users warning
-  (§3.12, §8.6, D15; shell CONTRACT inv. 83).
+  (§3.12, §8.6, D15; shell CONTRACT inv. 84).
 
   Every file is GENERATED (write-test-sample); no third-party sound. No hash
   is spelled here: the verbs take an item by its path in the vault.
