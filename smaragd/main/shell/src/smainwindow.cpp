@@ -62,6 +62,7 @@
 #include "app/model/sexternfile.h"
 #include "app/media/smediadrop.h"
 #include "app/shell/sselfcontained.h"
+#include "app/shell/svaultbrowsermenu.h"
 #include "app/shell/sdrumkitui.h"
 #include "app/shell/svaultindex.h"
 #include "app/objects/midi/smidiclipactions.h"
@@ -2683,6 +2684,8 @@ SMainWindow::SMainWindow()
     qDockMediaBrowser_ = new QDockWidget( tr( "Media Browser" ), this );
     qDockMediaBrowser_->setObjectName( "dock_media_browser" );
     mediaBrowser_ = new SMediaBrowserPanel( qDockMediaBrowser_ );
+    // The Vault view's trash items on the rows' context menu (QBX-370).
+    svaultbrowsermenu::install( mediaBrowser_ );
     // "Build drum kit from folder" on local folder rows (QBX-351 stage 3).
     sdrumkitui::installBrowserMenu( mediaBrowser_ );
     qDockMediaBrowser_->setWidget( mediaBrowser_ );

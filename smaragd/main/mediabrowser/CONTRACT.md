@@ -175,18 +175,39 @@ module starts no thread of its own and touches no other one.
    optional 4th field for the new tooltip (below), because otherwise nothing
    in the tooltip would be assertable at all.
 
-## The row menu's seam and its providers
+13. **A ROW'S CONTEXT MENU IS BUILT FROM PROVIDERS; THE PANEL ADDS NO ITEM OF
+   ITS OWN** (QBX-370). `addRowMenuProvider()` appends an
+   `SMediaBrowserMenuProvider` -- `(QMenu *, const SMediaBrowserRow &,
+   SMediaBrowserPanel *)` -- and a right-click (`customContextMenuRequested`)
+   asks every provider, in registration order, about the row under the
+   cursor; with no item from any of them no menu opens. The row is COPIED
+   out of the tree item (`sourceId`, `path`, `name`, `isDir`), so a handler
+   that re-lists the panel still holds what it acted on. The behaviour
+   belongs to whoever registers it (the shell's `svaultbrowsermenu`, shell
+   inv. 88, for the vault trash), so this module learns no source's verbs.
+   A provider's handler runs on its `QAction`'s `triggered()`; a handler that
+   asks a question takes `scriptedAnswer()` (null = ask the user), and one
+   that changed the source's contents calls `reload()`, which re-lists the
+   current path and re-expands the folders that were open as their rows
+   arrive.
 
-The panel's row context menu, its provider seam (`addRowMenuProvider()`,
-`SMediaBrowserRow`, `scriptedAnswer()`) and its headless seam
-(`rowMenuItems()`, `triggerRowMenuItem()`, verb `media-browser-menu`) are
-QBX-370's (PR #472, which numbers them item 13); this branch carries the same
-code, verbatim, so the drum kit's provider can be gated before #472 lands.
-Providers: **"Build drum kit from folder"** (QBX-351 stage 3,
-`sdrumkitui::installBrowserMenu`, objects/sampler inv. 40) on a LOCAL folder
-row only (`rowIsLocalFolder`: the row's source names no payload of its own
-and needs no fetch, mimeForItem's `file:` rule asked by capability), one item
-per target.
+   THE HEADLESS SEAM is `triggerRowMenuItem( row, name, item, answer )`:
+   the menu `buildRowMenu()` builds for the right-click, and the item whose
+   label starts with `item` TRIGGERED -- a greyed item is refused as a click
+   would be -- with `answer` standing in for the user only while that handler
+   runs; `rowMenuItems()` lists the labels (a greyed one suffixed
+   ` [disabled]`). Verb: `media-browser-menu`. Not reached by any verb: the
+   right-click event, `itemAt()` and `QMenu::exec()` (a hand check).
+
+   **A BROWSE-ONLY ROW** (app/media `canDrag()` false) loses its drag flag in
+   `makeItem()` and `mimeForItem()` builds NO payload for it, before the
+   source's own payload and the capability rule are consulted.
+
+   **Providers** (besides the vault trash): **"Build drum kit from folder"**
+   (QBX-351 stage 3, `sdrumkitui::installBrowserMenu`, objects/sampler
+   inv. 40), one item per target, on a LOCAL folder row only
+   (`sdrumkitui::rowIsLocalFolder`: the row's source names no payload of its
+   own and needs no fetch -- mimeForItem's `file:` rule, asked by capability).
 
 ## `describe()` — the format `assert-media-browser` matches
 
@@ -223,14 +244,15 @@ names and defaults live in `app/servicesui/soptions.h`.
 
 ## How to test
 
-`ctest -R "qxa.media_browser|qxa.vault_media_source"` — the cases below, parallel since QBX-343:
+`ctest -R "qxa.media_browser|qxa.vault_media_source|qxa.vault_trash_browser"` — the cases below, parallel since QBX-343:
 
 | Case | What it pins |
 |---|---|
 | `media_browser_browse` | the exact row set under the Audio filter, the empty-mask positive control, two levels of lazy expand, and the banner on an unreachable path |
 | `media_browser_search` | recursive vs non-recursive counts, the real 250 ms debounce, the return to browse mode, and SUPERSESSION (three searches back to back, the third's results stand) |
 | `vault_media_source` | plan 59 V5: the Vault source -- browse two levels with qbx's own files hidden, search by tag/name/folder, `vaultitem:` drags (reference; Alt = project copy), `tagRowNamed()` writing one sidecar |
-| `media_browser_drum_kit` | QBX-351 stage 3: the row menu's "Build drum kit from folder" items on a local folder row only (no menu on a file row or a vault folder row); its targets (the selected track's sampler, greyed with the reason when there is none; a new track); a new track named after the folder playing the kit in one undo step; the selected track's sampler, asked before replacing (`answer=`); a refused folder takes the new track back |
+| `vault_trash_browser` | QBX-370: the row context menu (item 13) -- the vault trash's Move to vault trash…, Restore and Empty trash… through `media-browser-menu`, the Trash folder's listing, a browse-only row's drag refused |
+| `media_browser_drum_kit` | QBX-351 stage 3: the row menu's "Build drum kit from folder" items on a local folder row only (no item on a file row or a vault folder row); its targets (the selected track's sampler, greyed with the reason when there is none; a new track); a new track named after the folder playing the kit in one undo step; the selected track's sampler, asked before replacing (`answer=`); a refused folder takes the new track back |
 | `media_browser_drag_local` | the whole drag: the real `QMimeData`, the real `dragEnterEvent`/`dragMoveEvent`/`dropEvent`, a clip at frame 48000, the fixture's own RMS in the render, one undo, and the refusal of a directory row |
 
 The verbs go through `SMainWindow` (`mediaBrowserSetSource` / `-SetPath` /

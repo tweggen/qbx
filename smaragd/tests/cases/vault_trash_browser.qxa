@@ -1,0 +1,219 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-370 (plan 59 §3.12 in §3.14's view; shell CONTRACT inv. 88, mediabrowser
+  CONTRACT item 13): the vault's TRASH in the media browser's Vault view.
+  "Move to vault trash…" on an item's context menu, a "Trash" folder at the
+  bottom of the view listing `.trash/` by date folder and original path, with
+  "Restore" on its items and "Empty trash…" on the folder itself.
+
+  Every file is GENERATED (write-test-sample); no third-party sound. The
+  fixture vault:
+    Drums/Kick 01.wav   tagged "punchy" (so it has a sidecar), placed on
+                        track 0 of the open project song.qxp as a REFERENCE
+    Drums/Kick 02.wav   other bytes
+    Tones/a440.wav
+
+  The panel is never shown (mediabrowser CONTRACT inv. 3): every menu is
+  reached through media-browser-menu, which builds the menu a right-click
+  builds, from the same providers, and TRIGGERS the item's QAction.
+
+  Gated here (the ticket's acceptance criteria):
+    AC1  a headless seam drives the context-menu actions and the Trash
+         listing: which rows offer which item (a vault item: Move to vault
+         trash…; the Trash folder: Empty trash…, greyed while empty; a trash
+         item: Restore; a vault folder and a date folder: nothing); the Trash
+         folder closes the root's listing, empty or not, and lists its date
+         folder, whose rows are named by their original paths.
+    AC2  deleting from the browser (the real known-users question, answered
+         yes), then restoring from the Trash folder: the project loads with
+         its reference resolved again and renders byte-identical to before;
+         in between a load finds it missing.
+    AC3  a dragged trash item is refused AT THE PANEL (no payload is built),
+         and nothing is placed.
+    AC4  search never returns a trashed item (by name, by its tag), and a
+         search inside the Trash folder is refused with the reason.
+    AC5  emptying with "no" (and headless, with no answer) changes nothing;
+         with "yes" the trash, and only the trash, is gone.
+    and: the delete question headless without an answer declines and changes
+         nothing; a restore over a file already at the path is refused, the
+         REASON is what the user is told, and nothing changes; after each act
+         the view re-lists with the folders that were open still open.
+
+  OWNERSHIP (media browser CONTRACT inv. 7): this case owns media/lastSourceId,
+  media/lastPath/vault, media/categoryMask and media/searchRecursive, and
+  restores them at the end.
+
+  NOT gated: the right-click itself (customContextMenuRequested, itemAt, a
+  QMenu on screen), the message boxes on screen, a real drag gesture, and the
+  dock's pixels (hand checks, listed in the PR).
+-->
+<SActionScript version="1" name="vault_trash_browser">
+
+  <setup project="new"/>
+
+  <actions>
+    <!-- ================================================== the fixture -->
+    <set-vault-path path=""/>
+    <write-test-sample clear="vault" path="vault/Drums/Kick 01.wav" kind="kick"/>
+    <write-test-sample path="vault/Drums/Kick 02.wav" kind="kick" ms="250"/>
+    <write-test-sample path="vault/Tones/a440.wav" kind="tone" hz="440" ms="1500"/>
+    <set-vault-path path="vault"/>
+    <rescan-vault/>
+    <tag-vault-item path="Drums/Kick 01.wav" tags="punchy"/>
+
+    <add-track index="-1"/>
+    <place-vault-item path="Drums/Kick 01.wav" trackPath="0" timePos="0"/>
+    <save-project path="../../build/test-output/vault_trash_browser/song.qxp"/>
+    <load-project path="../../build/test-output/vault_trash_browser/song.qxp"/>
+    <assert-log level="warn" contains="NOT FOUND" minCount="0" maxCount="0"/>
+    <drain-pending-deletes/>
+    <assert-vault-refs vaultWaves="1" placeholders="0" missing="0"/>
+    <render filename="vtb_before.wav" format="wav" quality="10" durationSec="1"/>
+    <assert-audio-energy filename="vtb_before.wav" startFrame="0" frameCount="9600"
+                         minRms="0.05"/>
+    <capture-file-tree dir="vault" name="v0"/>
+
+    <!-- ====================================== AC1: the view and its menus -->
+    <media-browser-filter categories="audio"/>
+    <media-browser-source sourceId="vault"/>
+    <!-- The Trash folder closes the root's listing, empty or not. -->
+    <assert-media-browser mode="browse" rowCount="3"
+                          contains="|banner=0|"/>
+    <assert-media-browser contains="&#10;Drums,-1,1&#10;Tones,-1,1&#10;Trash,-1,1"/>
+    <media-browser-path expand="Trash"/>
+    <assert-media-browser rowCount="3" contains="&#10;Trash,-1,1"/>
+    <media-browser-menu name="Trash" contains="Empty trash… [disabled]"
+                        absent="Restore;Move to vault trash"/>
+    <media-browser-menu name="Trash" item="Empty trash" expect="refused"/>
+    <media-browser-path expand="Drums"/>
+    <assert-media-browser rowCount="5"
+                          contains="&#10;Drums,-1,1&#10;Kick 01.wav,"/>
+    <media-browser-menu name="Kick 01.wav" contains="Move to vault trash…"
+                        absent="Restore;Empty trash"/>
+    <!-- A vault folder offers nothing: a delete is per item. -->
+    <media-browser-menu name="Drums" absent="Move to vault trash;Restore;Empty trash"/>
+    <media-browser-menu name="Drums" item="Move to vault trash" expect="refused"/>
+
+    <!-- ==================== the delete, asked for real: headless, a NO -->
+    <media-browser-menu name="Kick 01.wav" item="Move to vault trash"/>
+    <assert-log level="warn" minCount="1" maxCount="1"
+                contains="vault trash: confirmation declined (scripted run, no answer supplied): Move &quot;Drums/Kick 01.wav&quot; to the vault's trash?"/>
+    <assert-vault-trash entries="0" moves="0" gesture="declined"
+                        contains="|open=1:;song.qxp|"/>
+    <assert-file-tree dir="vault" equalsCaptured="v0"/>
+    <media-browser-menu name="Kick 01.wav" item="Move to vault trash" answer="no"/>
+    <assert-vault-trash entries="0" moves="0" gesture="declined"/>
+    <assert-file-tree dir="vault" equalsCaptured="v0"/>
+    <assert-media-browser rowCount="5" contains="&#10;Kick 01.wav,"/>
+
+    <!-- ============================== AC2 (first half): delete, yes -->
+    <media-browser-menu name="Kick 01.wav" item="Move to vault trash" answer="yes"/>
+    <assert-vault-trash entries="1" moves="1" gesture="trashed"
+                        contains="/Drums/Kick 01.wav+sidecar|"/>
+    <assert-file-tree dir="vault" equalsCaptured="v0" except=".trash/;Drums/Kick 01.wav"/>
+    <assert-vault-index path="Drums/Kick 01.wav" indexed="0"/>
+    <!-- The view re-listed by itself, Drums and Trash still open: the item
+         left Drums and the Trash now holds today's folder. -->
+    <assert-media-browser rowCount="5" absent="&#10;Kick 01.wav,"
+                          contains="&#10;Drums,-1,1&#10;Kick 02.wav,"/>
+    <assert-media-browser contains="&#10;Tones,-1,1&#10;Trash,-1,1&#10;20"/>
+    <!-- Rows: Drums 0, Kick 02 1, Tones 2, Trash 3, <date> 4. -->
+    <media-browser-path expandIndex="4"/>
+    <assert-media-browser rowCount="6" contains="&#10;Drums/Kick 01.wav,"/>
+    <media-browser-menu name="Drums/Kick 01.wav" contains="Restore"
+                        absent="Move to vault trash;Empty trash"/>
+    <media-browser-menu row="4" absent="Restore;Empty trash;Move to vault trash"/>
+    <media-browser-menu name="Trash" contains="Empty trash…" absent="Empty trash… [disabled]"/>
+
+    <!-- ========================== AC3: a trash item is browse-only -->
+    <media-browser-drag name="Drums/Kick 01.wav" trackPath="0" timePos="96000"
+                        expectReject="true"/>
+    <assert-log level="warn" minCount="1" maxCount="1"
+                contains="media-browser-drag: no draggable row"/>
+    <assert-clip-window clip="0,1" expectReject="true"/>
+    <media-browser-tag name="Drums/Kick 01.wav" tags="x" expectReject="true"/>
+
+    <!-- ================================= AC4: search never returns it -->
+    <media-browser-search needle="kick" recursive="1"/>
+    <assert-media-browser mode="search" rowCount="1" contains="&#10;Kick 02.wav,"
+                          absent="Kick 01"/>
+    <media-browser-search needle="punchy" recursive="1"/>
+    <assert-media-browser mode="search" rowCount="0" contains="|banner=0|"/>
+    <media-browser-search needle="" recursive="1"/>
+    <media-browser-path path=".trash"/>
+    <assert-media-browser rowCount="1" contains="|banner=0|"/>
+    <media-browser-search needle="kick" recursive="1"/>
+    <assert-media-browser rowCount="0"
+                          contains="|banner=1|error=The vault's trash is not searched; browse it instead."/>
+    <media-browser-search needle="" recursive="1"/>
+
+    <!-- In between, a load finds the reference missing: the trash is not
+         the vault. -->
+    <load-project path="../../build/test-output/vault_trash_browser/song.qxp"/>
+    <drain-pending-deletes/>
+    <assert-vault-refs vaultWaves="1" placeholders="1" missing="1"/>
+
+    <!-- ===================== AC2 (second half): restore from the Trash -->
+    <media-browser-path path="/"/>
+    <media-browser-path expand="Trash"/>
+    <!-- Rows: Drums 0, Tones 1, Trash 2, <date> 3. -->
+    <media-browser-path expandIndex="3"/>
+    <media-browser-menu name="Drums/Kick 01.wav" item="Restore"/>
+    <assert-vault-trash entries="0" restores="1" gesture="restored"
+                        contains="|warning=Restored to Drums/Kick 01.wav"/>
+    <assert-file-tree dir="vault" equalsCaptured="v0" except=".trash/"/>
+    <assert-vault-index path="Drums/Kick 01.wav" indexed="1"/>
+    <!-- Re-listed: the Trash is open and empty again. -->
+    <assert-media-browser rowCount="3" contains="&#10;Tones,-1,1&#10;Trash,-1,1" absent="Kick 01"/>
+    <rescan-vault/>
+    <assert-vault-index path="Drums/Kick 01.wav" indexed="1" tags="punchy"/>
+    <load-project path="../../build/test-output/vault_trash_browser/song.qxp"/>
+    <assert-log level="warn" contains="NOT FOUND" minCount="0" maxCount="0"/>
+    <drain-pending-deletes/>
+    <assert-vault-refs vaultWaves="1" placeholders="0" missing="0"/>
+    <render filename="vtb_after.wav" format="wav" quality="10" durationSec="1"/>
+    <assert-file-identical actual="vtb_after.wav" expected="vtb_before.wav"/>
+
+    <!-- ========== a restore never overwrites, and the user is told why -->
+    <media-browser-path expand="Drums"/>
+    <media-browser-menu name="Kick 02.wav" item="Move to vault trash" answer="yes"/>
+    <assert-vault-trash entries="1" gesture="trashed"/>
+    <write-test-sample path="vault/Drums/Kick 02.wav" kind="snare"/>
+    <rescan-vault/>
+    <capture-file-tree dir="vault" name="v1"/>
+    <media-browser-path path="/"/>
+    <media-browser-path expand="Trash"/>
+    <media-browser-path expandIndex="3"/>
+    <media-browser-menu name="Drums/Kick 02.wav" item="Restore"/>
+    <assert-log level="warn" minCount="1" maxCount="1"
+                contains="vault trash: would tell the user (scripted run): &quot;Drums/Kick 02.wav&quot; cannot be restored: a file is already at 'Drums/Kick 02.wav'."/>
+    <assert-vault-trash entries="1" gesture="restore-refused"
+                        contains="|warning=&quot;Drums/Kick 02.wav&quot; cannot be restored: a file is already at 'Drums/Kick 02.wav'."/>
+    <assert-file-tree dir="vault" equalsCaptured="v1"/>
+
+    <!-- ========================= AC5: emptying asks, and "no" is nothing -->
+    <capture-file-tree dir="vault" name="v2"/>
+    <media-browser-menu name="Trash" item="Empty trash"/>
+    <assert-log level="warn" minCount="1" maxCount="1"
+                contains="vault trash: confirmation declined (scripted run, no answer supplied): Delete the 1 item(s) in the vault's trash for good?"/>
+    <assert-vault-trash entries="1" emptied="0" gesture="empty-declined"/>
+    <assert-file-tree dir="vault" equalsCaptured="v2"/>
+    <media-browser-menu name="Trash" item="Empty trash" answer="no"/>
+    <assert-vault-trash entries="1" emptied="0" gesture="empty-declined"/>
+    <assert-file-tree dir="vault" equalsCaptured="v2"/>
+    <assert-media-browser rowCount="5" contains="&#10;Drums/Kick 02.wav,"/>
+    <media-browser-menu name="Trash" item="Empty trash" answer="yes"/>
+    <assert-vault-trash entries="0" emptied="1" gesture="emptied"/>
+    <assert-file-tree dir="vault" equalsCaptured="v2" except=".trash/"/>
+    <assert-media-browser rowCount="3" absent="Drums/Kick 02.wav"/>
+    <media-browser-menu name="Trash" contains="Empty trash… [disabled]"/>
+
+    <!-- Restore every key this case owns to its SOpt default (inv. 7). -->
+    <set-vault-path path=""/>
+    <set-option key="media/lastSourceId" value="local"/>
+    <set-option key="media/lastPath/vault" value=""/>
+    <set-option key="media/categoryMask" value="1"/>
+    <set-option key="media/searchRecursive" value="false"/>
+  </actions>
+
+</SActionScript>

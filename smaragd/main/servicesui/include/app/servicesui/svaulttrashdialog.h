@@ -20,8 +20,9 @@ class QWidget;
 // delete supplies the answer (`vault-trash-gesture answer=`), which goes round
 // the question and nowhere else.
 //
-// The CALLER is open: plan 59 places no menu or button for these yet (the
-// media browser's Vault source, V5, is where a delete would be reached).
+// THE CALLER (QBX-370) is the media browser's Vault view: the shell's
+// svaultbrowsermenu puts "Move to vault trash…", "Restore" and "Empty
+// trash…" on its rows' context menu and runs them through here.
 class SVaultTrashDialog
 {
 public:
@@ -35,10 +36,21 @@ public:
     static Outcome emptyTrash( QWidget *parent, const bool *scriptedAnswer,
                                QString *why = nullptr );
 
+    // Restore one trash entry (`<folder>/<original path>`), no question
+    // asked; a REFUSAL ("a file is already at ...") is SHOWN with its reason
+    // (tell()). svaulttrash::describe() reports `gesture=restored` or
+    // `restore-refused` with the text shown as its warning (QBX-370).
+    static Outcome restoreEntry( QWidget *parent, const QString &entry,
+                                 QString *why = nullptr );
+
     // The question itself: Cancel is the default button, so Return never
     // deletes. False headless, without opening anything.
     static bool ask( QWidget *parent, const QString &title, const QString &text,
                      const QString &yesLabel );
+
+    // Tell the user why something was refused: a warning box; headless, a
+    // logged warning and nothing opened.
+    static void tell( QWidget *parent, const QString &title, const QString &text );
 };
 
 #endif // SVAULTTRASHDIALOG_H

@@ -71,14 +71,15 @@
 
     <!-- ===================================================== AC1: browse -->
     <media-browser-source sourceId="vault"/>
-    <assert-media-browser mode="browse" rowCount="2" contains="|banner=0|"/>
-    <assert-media-browser contains="&#10;Drums,-1,1&#10;Tones,-1,1"/>
+    <!-- The root's listing ends with the Trash folder (QBX-370), always. -->
+    <assert-media-browser mode="browse" rowCount="3" contains="|banner=0|"/>
+    <assert-media-browser contains="&#10;Drums,-1,1&#10;Tones,-1,1&#10;Trash,-1,1"/>
     <media-browser-path expand="Drums"/>
-    <assert-media-browser rowCount="5"
+    <assert-media-browser rowCount="6"
                           contains="&#10;Drums,-1,1&#10;Analog,-1,1&#10;Kick 01.wav,"/>
     <assert-media-browser contains="&#10;Kick 02.wav,"/>
     <media-browser-path expand="Analog"/>
-    <assert-media-browser rowCount="6" contains="&#10;Snare A.wav,"/>
+    <assert-media-browser rowCount="7" contains="&#10;Snare A.wav,"/>
     <assert-media-browser absent="conflicted copy"/>
     <assert-media-browser absent="Trashed kick"/>
     <assert-media-browser absent="Prefs kick"/>
@@ -88,7 +89,7 @@
     <media-browser-filter categories=""/>
     <media-browser-path expand="Drums"/>
     <media-browser-path expand="Tones"/>
-    <assert-media-browser rowCount="7" contains="&#10;notes.txt,"/>
+    <assert-media-browser rowCount="8" contains="&#10;notes.txt,"/>
     <assert-media-browser contains="&#10;a440.wav,"/>
     <assert-media-browser absent=".qbxv"/>
     <assert-media-browser absent=".trash"/>
@@ -100,8 +101,13 @@
     <media-browser-path activate="Drums"/>
     <assert-media-browser contains="|path=Drums|" rowCount="3"/>
     <!-- A hidden folder is not part of the browsable tree: refused, banner. -->
-    <media-browser-path path=".trash"/>
+    <media-browser-path path=".prefs"/>
     <assert-media-browser contains="|banner=1|" rowCount="0"/>
+    <!-- ...except `.trash`, the Trash folder (QBX-370), which lists the
+         trash's DATE folders only: a file lying loose in `.trash/` is no
+         trash entry, and nothing of it shows. -->
+    <media-browser-path path=".trash"/>
+    <assert-media-browser contains="|banner=0|" rowCount="0" absent="Trashed kick"/>
     <media-browser-path path="Nope"/>
     <assert-media-browser contains="|banner=1|" rowCount="0"/>
 
