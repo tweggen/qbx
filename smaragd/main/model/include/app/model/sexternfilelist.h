@@ -45,6 +45,11 @@ signals:
     // removing anything from it is a separate, confirmed, undoable gesture.
     void unusedRecordingsRequested();
 
+    // "Add to vault..." on a file row (plan 59 V4, QBX-361; shell CONTRACT
+    // inv. 87): the clip's file, by its local path. Announced only, for the
+    // same reason as above: the shell asks where, and acts.
+    void addToVaultRequested( const QString &localPath );
+
 protected:
     void startDrag(Qt::DropActions supportedActions) override;
     void contextMenuEvent( QContextMenuEvent * ) override;

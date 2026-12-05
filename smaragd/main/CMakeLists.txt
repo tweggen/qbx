@@ -106,6 +106,7 @@ set(APP_CORE_FILES
     # rule (app_model links Qt::Widgets PUBLIC), a grep in media_source_test
     # does.
     media/include/app/media/sdelayedlocalsource.h
+    media/include/app/media/smediaarchive.h
     media/include/app/media/slocalmediasource.h
     media/include/app/media/smediacache.h
     media/include/app/media/smediacredentials.h
@@ -117,6 +118,7 @@ set(APP_CORE_FILES
     media/include/app/media/swebdavclient.h
     media/include/app/media/swebdavmediasource.h
     media/src/sdelayedlocalsource.cpp
+    media/src/smediaarchive.cpp
     media/src/slocalmediasource.cpp
     media/src/smediacache.cpp
     media/src/smediadrop.cpp
@@ -567,6 +569,8 @@ set(APP_UI_FILES
     shell/include/app/shell/svaultrefactions.h
     shell/include/app/shell/svaulttrash.h
     shell/include/app/shell/sselfcontained.h
+    shell/include/app/shell/svaultentry.h
+    shell/include/app/shell/svaultentryui.h
     shell/include/app/shell/smissingsamples.h
     shell/include/app/shell/svaultmediasource.h
     shell/src/sautomationrecorder.cpp
@@ -601,6 +605,8 @@ set(APP_UI_FILES
     shell/src/svaultrefactions.cpp
     shell/src/svaulttrash.cpp
     shell/src/sselfcontained.cpp
+    shell/src/svaultentry.cpp
+    shell/src/svaultentryui.cpp
     shell/src/smissingsamples.cpp
     shell/src/svaultmediasource.cpp
     # --- app/testkit
@@ -687,6 +693,7 @@ set(APP_UI_FILES
     testkit/include/app/testkit/svaultindextestactions.h
     testkit/include/app/testkit/sroamingprefstestactions.h
     testkit/include/app/testkit/svaultreftestactions.h
+    testkit/include/app/testkit/svaultentrytestactions.h
     testkit/include/app/testkit/svaulttrashtestactions.h
     testkit/src/sactionrunner.cpp
     testkit/src/sactionscript.cpp
@@ -755,6 +762,7 @@ set(APP_UI_FILES
     testkit/src/svaultindextestactions.cpp
     testkit/src/sroamingprefstestactions.cpp
     testkit/src/svaultreftestactions.cpp
+    testkit/src/svaultentrytestactions.cpp
     testkit/src/svaulttrashtestactions.cpp
     testkit/src/sarrangementtestactions.cpp
     testkit/src/strackselectionactions.cpp
@@ -808,6 +816,22 @@ target_include_directories(app_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/persistence/include
     ${CMAKE_CURRENT_SOURCE_DIR}/selection/include
 )
+# THE ONE DECOMPRESSOR's engine (plan 59 V4, QBX-361): miniz (MIT), vendored
+# in third_party/miniz with its LICENSE, built as plain C. Only
+# media/src/smediaarchive.cpp uses it in the product (behind its own small
+# API); the testkit's generated-zip writer (stestzip.h) uses its Deflate and
+# CRC for the fixtures. The zlib-compatible names are switched off so it can
+# never collide with a zlib something else links.
+add_library(qbx_miniz STATIC ${CMAKE_SOURCE_DIR}/third_party/miniz/miniz.c)
+target_include_directories(qbx_miniz PUBLIC ${CMAKE_SOURCE_DIR}/third_party/miniz)
+target_compile_definitions(qbx_miniz PUBLIC MINIZ_NO_ZLIB_COMPATIBLE_NAMES)
+set_target_properties(qbx_miniz PROPERTIES POSITION_INDEPENDENT_CODE ON AUTOMOC OFF)
+# Third-party code: its warnings are not ours to fix.
+if(NOT MSVC)
+    target_compile_options(qbx_miniz PRIVATE -w)
+endif()
+target_link_libraries(app_core PUBLIC qbx_miniz)
+
 # Qt::Network and Qt::Concurrent arrive with app/media (proposal 38). Neither
 # is used by gate 1 -- Network is gate 4's WebDAV client -- but they are linked
 # on the layer rather than the module because LAYERS, not modules, are the
@@ -1590,6 +1614,22 @@ target_compile_definitions(media_source_test PRIVATE
 )
 add_test(NAME media_source_test COMMAND media_source_test)
 set_tests_properties(media_source_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# THE ONE DECOMPRESSOR (plan 59 V4, QBX-361): smediaarchive::extractZip over
+# archives the test GENERATES (app/testkit/stestzip.h) -- ordinary entries,
+# the refused Deflate64 / encrypted / AES ones, zip slip, hidden entries,
+# never-overwrite, a CRC mismatch, a symbolic link. media CONTRACT, "The one
+# decompressor".
+add_executable(media_archive_test media/tests/media_archive_test.cpp)
+target_include_directories(media_archive_test PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/testkit/include)
+target_link_libraries(media_archive_test
+    PRIVATE
+        app_ui app_objects app_core app_model
+)
+add_test(NAME media_archive_test COMMAND media_archive_test)
+set_tests_properties(media_archive_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 # The media CACHE and the project copy (proposal 38 gate 3): the content key's

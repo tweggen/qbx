@@ -3,6 +3,7 @@
 
 #include "app/media/sdelayedlocalsource.h"
 #include "app/media/slocalmediasource.h"
+#include "app/media/smediaarchive.h"
 #include "app/media/smediacache.h"
 #include "app/media/smediaref.h"
 #include "app/media/smediaregistry.h"
@@ -15,6 +16,7 @@
 
 #include <QCheckBox>
 #include <QComboBox>
+#include <QContextMenuEvent>
 #include <QDir>
 #include <QDrag>
 #include <QFileInfo>
@@ -138,6 +140,13 @@ void SMediaBrowserTree::startDrag( Qt::DropActions /*supportedActions*/ )
     drag->setHotSpot( QPoint( w / 2, h / 2 ) );
 
     drag->exec( Qt::CopyAction );
+}
+
+void SMediaBrowserTree::contextMenuEvent( QContextMenuEvent *event )
+{
+    if( !owner_ ) return;
+    QMenu *menu = owner_->buildRowMenu( itemAt( event->pos() ) );
+    if( menu ) menu->popup( event->globalPos() );
 }
 
 // --------------------------------------------------------------------------
@@ -583,6 +592,48 @@ QVector<QTreeWidgetItem *> SMediaBrowserPanel::visibleRows() const
     QVector<QTreeWidgetItem *> rows;
     collectRows( nullptr, rows );
     return rows;
+}
+
+// --------------------------------------------------------------------------
+// the row menu (item 12)
+// --------------------------------------------------------------------------
+
+QMenu *SMediaBrowserPanel::buildRowMenu( QTreeWidgetItem *item )
+{
+    if( !item ) return nullptr;
+    const QString path = item->data( 0, kRolePath ).toString();
+    if( path.isEmpty() ) return nullptr;   // a placeholder row
+    const bool isDir = item->data( 0, kRoleIsDir ).toBool();
+    if( !rowMenu_ ) {
+        rowMenu_ = new QMenu( this );
+        rowMenu_->setObjectName( QStringLiteral( "mediaRowMenu" ) );
+    }
+    rowMenu_->clear();
+
+    // A LOCAL row: its path is this file system's (no NeedsFetch, and no
+    // payload of the source's own -- the vault's rows are vault items).
+    const bool local = source_ && !( source_->caps() & SMediaSource::NeedsFetch )
+                       && source_->dragPayload( path ).isEmpty();
+
+    // --- plan 59 V4 (QBX-361): into the vault. A file is ADDED (copied in,
+    // hashed, its sidecar written); a folder or a zip is IMPORTED into a new
+    // vault folder named after it. The shell asks where and acts.
+    if( local ) {
+        if( isDir || smediaarchive::isZipPath( path ) ) {
+            QAction *a = rowMenu_->addAction( tr( "Import into vault..." ) );
+            a->setObjectName( QStringLiteral( "row-import-into-vault" ) );
+            connect( a, &QAction::triggered, this,
+                     [this, path]() { emit importIntoVaultRequested( path ); } );
+        } else {
+            QAction *a = rowMenu_->addAction( tr( "Add to vault..." ) );
+            a->setObjectName( QStringLiteral( "row-add-to-vault" ) );
+            connect( a, &QAction::triggered, this,
+                     [this, path]() { emit addToVaultRequested( path ); } );
+        }
+    }
+    // (Further row commands APPEND here.)
+
+    return rowMenu_->isEmpty() ? nullptr : rowMenu_;
 }
 
 // --------------------------------------------------------------------------

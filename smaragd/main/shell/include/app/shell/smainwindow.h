@@ -962,6 +962,10 @@ protected slots:
     // opening a bundle with its media into the vault or left with it.
     void fileExportBundle();
     void fileImportBundle();
+    // Plan 59 V4 (QBX-361): a zip archive or a folder into a NEW vault folder
+    // named after it (shell CONTRACT inv. 87).
+    void fileImportZipIntoVault();
+    void fileImportFolderIntoVault();
     void onRenderTriggered();
 
     void onRecordTriggered();
@@ -1310,6 +1314,9 @@ private:
     // app module and so cannot host a banner of its own.
     QWidget *selfContainedBanner_ = nullptr;
     class QLabel *selfContainedLabel_ = nullptr;
+    // Its "Convert outside files..." (plan 59 V4, D7): shown while the
+    // project names an OLD outside path (sselfcontained::outsideFiles()).
+    class QPushButton *convertOutsideButton_ = nullptr;
 
     // Track detail dock, docked below the extern file list in the left area.
     // Like the file list it is persistent and project-independent; its content

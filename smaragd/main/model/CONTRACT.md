@@ -1467,4 +1467,7 @@ into the wave of the found file (`SExternFile::relinkMissingTo`, which tells
 its dependents through `SObject::notifyDependentsRebound()`), and
 `forgetMissingVaultRef()` takes the item off both missing lists.
 `MissingFile::where` says what uses a missing file ("clip", or "sampler
-layer" for a NassauDigital layer's `file:` src).
+layer" for a NassauDigital layer's `file:` src). The inverse lookup,
+`svaultref::itemAt( absPath )` (plan 59 V4, QBX-361), answers whether a LOCAL
+file is a vault item and with which reference; the shell installs it beside
+the resolver, and without it nothing is a vault item (shell CONTRACT inv. 87).

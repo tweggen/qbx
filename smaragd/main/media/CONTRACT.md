@@ -403,6 +403,37 @@ defaults keep every existing source exactly as it was:
   file, synchronous (small, local metadata). Default: no tags, `setTags`
   refuses with a reason.
 
+### The one decompressor (`smediaarchive`, plan 59 V4, QBX-361)
+
+`app/media/smediaarchive.h` is the ONLY zip reader in the product (the
+author's decision of 2026-12-05): miniz (MIT), vendored in
+`smaragd/third_party/miniz` with its LICENSE and built as the `qbx_miniz`
+target; no miniz type crosses the header. It lives here because both of its
+callers reach this module: the shell's `import-into-vault` (shell CONTRACT
+inv. 87) and the drum mapper's zip input (QBX-351 stage 4, objects/sampler,
+through its declared `media` edge). It knows of no vault and no project:
+the DESTINATION FOLLOWS WHERE THE USER IMPORTS TO, and the caller passes it.
+
+- **Refused with a reason, the rest still extracted**: encrypted entries
+  (the traditional or strong flag, or AES, method 99), Deflate64 (method 9),
+  any method but stored (0) and Deflate (8), a symbolic link, a path that
+  leaves the destination (`..`, a drive letter), an entry larger than the
+  space left, an entry that fails to decompress (a CRC mismatch). A leading
+  `/` is read as relative.
+- **Skipped and counted**: folder entries (folders are made as files need
+  them), hidden entries (any component starting with `.`), `__MACOSX/`.
+- **Placed by the copy rules** (`materialiseIntoDir`, below): each entry is
+  decompressed into a hidden temporary beside its destination, then copied
+  to its sanitised name -- never an overwrite, `"name (2).ext"` on a clash,
+  the same bytes reused (`reused`). The temporary never survives.
+- **Read through `QFile`** (miniz's custom reader), so a path outside the
+  ANSI code page opens on Windows. Synchronous; constructs `QFile`s, so not
+  for a raw `std::thread`.
+
+Gate: `media_archive_test` (every archive generated in the test by
+`app/testkit/stestzip.h`, which writes the format by hand so an entry can
+claim Deflate64 or carry the encrypted flag) and `vault_zip_import.qxa`.
+
 ### `SDelayedLocalSource` — TEST ONLY
 
 Registered as `testdelay` **only when `SMARAGD_MEDIA_TEST_SOURCE=1`**. It
