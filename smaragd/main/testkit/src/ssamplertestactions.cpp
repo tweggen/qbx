@@ -1056,11 +1056,17 @@ std::vector<float> synthesise( const QString &kind, int frames, int rate, double
         } else if( kind == QLatin1String( "snare" ) ) {
             phase += twoPi * 185.0 / rate;
             v = ( 0.5 * std::sin( phase ) + 0.5 * rng.next() ) * std::exp( -t * 18.0 );
-        } else if( kind == QLatin1String( "hat" ) || kind == QLatin1String( "cymbal" ) ) {
+        } else if( kind == QLatin1String( "hat" ) || kind == QLatin1String( "open-hat" ) ||
+                   kind == QLatin1String( "cymbal" ) ) {
             const double n = rng.next();
             const double hp = n - prev;   // a first difference: the noise's top end
             prev = n;
-            v = 0.5 * hp * std::exp( -t * ( kind == QLatin1String( "hat" ) ? 40.0 : 2.5 ) );
+            // -30 dB after 0.09 s (a closed hat), 0.43 s (an open one, QBX-366)
+            // and 1.4 s (a cymbal).
+            const double k = kind == QLatin1String( "hat" )        ? 40.0
+                           : kind == QLatin1String( "open-hat" )   ? 8.0
+                                                                   : 2.5;
+            v = 0.5 * hp * std::exp( -t * k );
         } else if( kind == QLatin1String( "tom" ) ) {
             const double f = ( hz > 0.0 ? hz : 110.0 ) * ( 1.0 + 0.3 * std::exp( -t * 20.0 ) );
             phase += twoPi * f / rate;
@@ -1104,7 +1110,7 @@ SApplyResult SWriteTestSampleAction::apply( SProject * /*project*/ )
         qWarning().noquote() << "write-test-sample: REJECTED: needs path=";
         return { false, nullptr };
     }
-    static const QStringList kinds = { "kick", "snare", "hat", "cymbal", "tom", "clap",
+    static const QStringList kinds = { "kick", "snare", "hat", "open-hat", "cymbal", "tom", "clap",
                                        "tone", "noise", "text", "garbage" };
     if( !kinds.contains( kind_ ) ) {
         qWarning().noquote() << where << ": REJECTED: unknown kind" << kind_;
@@ -1206,7 +1212,7 @@ SApplyResult SAssertDrumMapAction::apply( SProject *project )
         { "mapped", "mapped" }, { "zones", "zones" }, { "unclassified", "unclassified" },
         { "ambiguous", "ambiguous" }, { "notOneShot", "not-one-shot" },
         { "noFreeKey", "no-free-key" }, { "skipped", "skipped" },
-        { "byAudio", "by-audio" },
+        { "byAudio", "by-audio" }, { "splitBySound", "split-by-sound" },
     };
     QStringList fails;
     for( auto it = checks_.constBegin(); it != checks_.constEnd(); ++it ) {
@@ -1261,7 +1267,7 @@ QStringList SAssertDrumMapAction::knownAttributes() const
              QStringLiteral( "mapped" ),    QStringLiteral( "zones" ),     QStringLiteral( "unclassified" ),
              QStringLiteral( "ambiguous" ), QStringLiteral( "notOneShot" ),
              QStringLiteral( "noFreeKey" ), QStringLiteral( "skipped" ),
-             QStringLiteral( "byAudio" ) };
+             QStringLiteral( "byAudio" ), QStringLiteral( "splitBySound" ) };
 }
 
 static const bool s_reg_assertdrummap =

@@ -170,7 +170,7 @@ Role classifyAudio( const AudioFeatures &f )
     if( f.decay >= 8.0 ) return Role::None;
     // METAL: sizzle and no body.
     if( f.high >= 0.50 && f.body <= 0.02 ) {
-        if( f.decay < 0.25 ) return Role::ClosedHat;
+        if( f.decay < kClosedHatMaxDecay ) return Role::ClosedHat;
         if( f.decay < 1.2 ) return Role::OpenHat;
         return Role::Crash;
     }
@@ -184,6 +184,12 @@ Role classifyAudio( const AudioFeatures &f )
     if( f.body >= 0.02 && f.flatness >= 0.15 )
         return Role::Snare;
     return Role::None;
+}
+
+Role hatByDecay( const AudioFeatures &f )
+{
+    if( !f.valid ) return Role::None;
+    return f.decay < kClosedHatMaxDecay ? Role::ClosedHat : Role::OpenHat;
 }
 
 QString featuresText( const AudioFeatures &f )

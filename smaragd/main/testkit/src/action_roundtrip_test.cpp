@@ -192,7 +192,7 @@ const Fixture kFixtures[] = {
     { "assert-drum-map",
       "<assert-drum-map trackPath='0' slotIndex='1' line='key=36|role=kick' contains='kick'"
       " absent='snare' lines='4' mapped='2' zones='2' unclassified='1' ambiguous='0'"
-      " notOneShot='1' noFreeKey='0' skipped='3'/>" },
+      " notOneShot='1' noFreeKey='0' skipped='3' byAudio='2' splitBySound='1'/>" },
     { "write-test-sample",
       "<write-test-sample path='kit/My Kit/BD 01.wav' kind='kick' ms='250' hz='55' seed='7'"
       " clear='kit'/>" },
