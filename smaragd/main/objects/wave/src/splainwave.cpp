@@ -36,6 +36,18 @@ int SPlainWave::serializeSelfAttributes( QTextStream &o )
     // the three applies when. The in-memory fileName_ stays absolute; only the
     // on-disk spelling changes.
     SProject *project = qobject_cast<SProject *>( parent() );
+    // AN EXPORT (plan 59 §3.8, QBX-360): the bundle's copy, spelled against
+    // the bundle's own .qxp, and no vault reference -- the bundle carries the
+    // file. Nothing in this object changes.
+    if( project && project->mediaRewrite() ) {
+        const SProject::MediaRewrite *rw = project->mediaRewrite();
+        const auto it = rw->files.constFind( this );
+        if( it != rw->files.constEnd() ) {
+            o << " filename='" << SFilePathRef::toStored( it.value(), rw->anchor ) << "'";
+            SExternFile::serializeSelfAttributes( o );
+            return 0;
+        }
+    }
     // A MISSING placeholder re-serializes the spelling the file ITSELF used,
     // untouched. Re-encoding it would anchor an unresolvable reference to THIS
     // machine — a project carried here from another OS would come back with its
@@ -72,6 +84,9 @@ int SPlainWave::serializeInlineChildren( QTextStream &o )
     // The reference itself, verbatim for a missing one (inv. 5): what was read
     // is what is written, unknown attributes included.
     if( !writeVaultRefElement_ ) return 0;
+    if( SProject *project = qobject_cast<SProject *>( parent() ) )
+        if( project->mediaRewrite() && project->mediaRewrite()->files.contains( this ) )
+            return 0;   // exported as the bundle's copy (above)
     if( vaultRef().isValid() || ( missing_ && fileName_.startsWith( QLatin1String( "vault:" ) ) ) )
         o << vaultRef().toXml() << "\n";
     return 0;

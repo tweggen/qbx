@@ -1428,7 +1428,11 @@ every reference is measured against, so self-containment can change with no file
 changing at all.
 
 **inv. 50. `collectExternalMedia_()` confirms, delegates, and reports — it does
-not copy.** The pass itself is `smediadrop::collectExternalMedia` in `app/media`,
+not copy.** *(Since plan 59 V3, QBX-360, the button is "Make self-contained"
+and the handler `makeSelfContained_()`: it SUBMITS `make-self-contained`
+through the action history, so it is one undo step rather than a
+`resetClean()`; see inv. 83. The rest of this entry is the history it
+replaced.)* The pass itself is `smediadrop::collectExternalMedia` in `app/media`,
 beside `materialiseIntoProject` whose rules it inherits, so the button and the
 `collect-external-media` test verb run the SAME code.
 
@@ -3476,3 +3480,79 @@ live re-link of a placeholder once its item is found (it resolves at the
 next load); a vault reference in a preset (no presets yet); hashing on demand
 of a very large vault at load (it is synchronous, on the GUI thread, but only
 for files of the reference's size).
+
+## inv. 83 — SELF-CONTAINED means no vault reference, no outside path and no outside sampler source; making it so is ONE undo step, and an export changes nothing (plan 59 V3, QBX-360)
+
+Plan 59 §3.8 and inv. 7. `sselfcontained.h` holds the four verbs; they live
+in the shell because only the shell sees all three holders of a media
+reference: the extern files (model), the sampler programs (objects/sampler)
+and the vault (`SVaultIndex`). Every copy goes through
+`smediadrop::materialiseIntoDir` (plan 38 §B.6: sanitised, `"name (2).ext"`,
+never an overwrite, the same bytes reused).
+
+1. **The check** is `SProject::externalMediaPaths()` (model CONTRACT): a vault
+   reference counts as outside wherever the vault keeps the file, and so does
+   a sampler layer's `vault:` or outside `file:` source (sampler inv. 39). The
+   banner's number is that list's length, one entry per item.
+2. **`make-self-contained`** copies every outside item into
+   `<projectdir>/media/` and rewrites the references in ONE undoable step:
+   an extern file is re-pointed (`relocateExternFile`, no reload) with its
+   vault reference cleared; a layer's src becomes `file:<project-relative
+   copy>` -- an overlay set-layer on a library instance. Its inverse holds
+   the objects and the states before and after (`sselfcontained::Changes`):
+   undo puts every key, reference and program state back byte for byte, and
+   the COPIES STAY (no undo step deletes a file the user may already use; a
+   redo is the pass again and reuses them by their bytes). A copy never
+   reuses a name another extern file holds (two references cannot share a
+   dictionary key). Refused on an untitled project. A placeholder or an
+   unresolved layer is NAMED (`missing`), never counted. Nothing to do is no
+   undo step. The dock's button and the testkit's `collect-external-media`
+   both run it.
+3. **`export-bundle path=`** writes `<folder>/<name>.qxp` and every item the
+   project references -- inside its folder or not -- into `<folder>/media/`,
+   named relative to the bundle's own file. The project is written through
+   `SProject::MediaRewrite` (the wave and the program write the rewritten
+   references; the program's are computed on a copy), so the project's path,
+   references and undo state do not change. REFUSED, writing nothing, when the
+   file exists (an export never overwrites) or an item is missing here (a
+   bundle without it would not open as the project does). Zip bundles are not
+   written (no zip writer exists; miniz is the decompressor, QBX-351).
+4. **Import** is File > Import Bundle: the user picks the bundle's `.qxp` and,
+   when a vault is open, chooses "Into my vault" or "Keep with the project"
+   (no vault: it stays with the project); the bundle is OPENED where it is,
+   and "into the vault" then submits **`bundle-media-into-vault into=`**:
+   each file of `<projectdir>/media/` a clip or a layer uses becomes a vault
+   item -- the vault's own when it holds those bytes anywhere (BY HASH,
+   counted `present`), else a copy into `into` (default the bundle folder's
+   name, as a folder import is named, §3.9; counted `added`) -- and the
+   references become vault references, in ONE undoable step (the vault copies
+   stay). The bundle's own `media/` is left as it is (qbx never deletes a
+   user file).
+5. **`export-sampler-program`** writes the program an instance PLAYS (a
+   library's base with its overlay applied) with every file layer copied into
+   `<folder>/audio/` and named `file:audio/<name>` (nassau-digital DESIGN
+   §10/§12). Refused on a live asset link (baking it is not built), a missing
+   item or an existing file.
+
+Gates: `self_contained_vault.qxa` (AC1/AC2: a vault clip, an outside clip,
+vault layers on a plain program and a library's overlay, an outside layer;
+`externalMediaPaths()` from 3 items to 0, the render byte-identical before,
+after and after undo, the saved `.qxp` after one undo byte-identical to the
+one before, a redo making no second copy), `self_contained_sampler_source.qxa`
+(AC5: only a sampler outside source; watched failing on main with `external
+is 0 expected 1`), `qxa.vault_bundle_xproc` (AC3: the bundle exported with the
+vault on opens with `SMARAGD_VAULT_DIR=off`, nothing missing, and renders
+byte-identically), `bundle_import_vault.qxa` (AC4: the bundle's a440, already
+in the vault under another folder, is recognised by hash and not copied:
+`added=1 present=1`, the vault holds no duplicate; export leaves the source
+project byte-identical; a second export is refused; one undo restores the
+bundle's references byte-identically), `export_sampler_program.qxa`, and
+`collect_external_media*.qxa` through the testkit verb.
+
+**NOT GATED (hand checks):** the banner's button, its confirmation and report
+dialogs, File > Export Bundle… and File > Import Bundle… (their file dialogs
+and the vault/project choice) -- the verbs they submit are gated, the widgets
+are not (no testkit seam builds them off screen, inv. 49's gap). Zip bundles
+(no zip writer). Playing an exported sampler program back (a library file's
+`file:` sources resolve against the project, plan 59 §2). The refusal of a
+live asset link by `export-sampler-program`.

@@ -561,6 +561,7 @@ set(APP_UI_FILES
     shell/include/app/shell/sprefgroups.h
     shell/include/app/shell/sroamingprefs.h
     shell/include/app/shell/svaultrefactions.h
+    shell/include/app/shell/sselfcontained.h
     shell/src/sautomationrecorder.cpp
     shell/src/sapplication.cpp
     shell/include/app/shell/ssamplerwiring.h
@@ -591,6 +592,7 @@ set(APP_UI_FILES
     shell/src/sprefgroups.cpp
     shell/src/sroamingprefs.cpp
     shell/src/svaultrefactions.cpp
+    shell/src/sselfcontained.cpp
     # --- app/testkit
     testkit/include/app/testkit/sactionrunner.h
     testkit/include/app/testkit/sactionscript.h

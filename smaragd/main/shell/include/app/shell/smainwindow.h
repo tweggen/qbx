@@ -934,6 +934,10 @@ protected slots:
     bool fileSaveAs();
     void fileOpen();
     void fileClose();
+    // Plan 59 V3 (QBX-360): export-bundle into a folder the user names, and
+    // opening a bundle with its media into the vault or left with it.
+    void fileExportBundle();
+    void fileImportBundle();
     void onRenderTriggered();
 
     void onRecordTriggered();
@@ -1092,9 +1096,9 @@ private:
     // or hide it. Cheap (a string compare per extern file), so it is simply
     // re-run whenever the file set or the project path changes.
     void refreshSelfContainedBanner_();
-    // Copy every out-of-folder sample into <projectdir>/media/ and re-point the
-    // project at the copies. Not undoable and not silent — see the definition.
-    void collectExternalMedia_();
+    // "Make self-contained" (plan 59 V3): confirm, submit make-self-contained
+    // (one undoable step) and report what it copied, skipped and failed.
+    void makeSelfContained_();
     // Point the track-detail dock at the current project's mixer selection (or
     // clear it when there is no project). The dock is persistent and outlives
     // every project, so the mixer connection is (re)made on each open/new and

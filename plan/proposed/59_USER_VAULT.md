@@ -258,6 +258,28 @@ The sidecar is `<file>.qbxv`, a small JSON file written atomically (§3.11).
 - **Import of a bundle**: its `media/` can go into the vault (hashed, so items
   you already have are recognised) or stay with the project. The user chooses.
 
+**As built (V3, QBX-360, 2026-12-05).** Shell CONTRACT inv. 83 holds the
+rules; what the build had to decide that this section leaves open:
+
+- *Undo and the files.* One undo puts every reference back (extern file
+  keys, vault references, sampler program states, byte for byte); the COPIES
+  STAY in `media/`. No undo step deletes a file, and a redo is the pass again,
+  which reuses them by their bytes.
+- *A library instance.* A `src` its overlay wrote is rewritten where it
+  stands (its `.was` kept); a `src` its base supplies gets an overlay
+  set-layer (sampler inv. 35). The base is never written.
+- *Export* is written through a serialization rewrite, so the project
+  changes in no way. It is refused, writing nothing, on an existing file or
+  an item missing on this machine. Folder only: no zip writer exists.
+- *Import* opens the bundle where it is; "into the vault" then makes each file
+  of its `media/` a vault item (by hash when the vault has the bytes, else a
+  copy into a folder named after the bundle) in one undoable step, and leaves
+  the bundle's own `media/` alone.
+- *A sampler program export* is the program the instance plays plus
+  `audio/`; a live asset link is refused (baking it is not built), and
+  playing the file back in qbx still resolves its `file:` sources against the
+  project (§2).
+
 ### 3.9 Entry (D8)
 
 - **Add to vault** is a command on a clip's file, a sample in the media
