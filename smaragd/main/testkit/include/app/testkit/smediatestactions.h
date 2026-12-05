@@ -182,6 +182,10 @@ private:
 //                    check the menu)
 //   answer   = ""    "" = the handler asks the REAL question (a --test-case
 //                    run answers NO); "yes" / "no" stand in for the user
+//   text     = (absent)  what the user TYPES into a text dialog the handler
+//                    opens, then OK (QBX-372: "Edit tags…"); present and
+//                    empty is an emptied field. Absent = the REAL dialog,
+//                    which a --test-case run cancels; answer="no" is Cancel.
 //   expect   = "done"  "refused": the trigger must be refused (no such item,
 //                    or greyed)
 //   waitMs   = "2000"  wait for the panel to go idle after the trigger (an act
@@ -191,8 +195,8 @@ public:
     QString name() const override
     { return QStringLiteral( "media-browser-menu" ); }
     QStringList knownAttributes() const override
-    { return { "row", "name", "contains", "absent", "item", "answer", "expect",
-               "waitMs" }; }
+    { return { "row", "name", "contains", "absent", "item", "answer", "text",
+               "expect", "waitMs" }; }
     SApplyResult apply( SProject *project ) override;
     void writeXml( QDomElement &elem ) const override;
     bool readXml( const QDomElement &elem, int version ) override;
@@ -204,6 +208,8 @@ private:
     QString absent_;
     QString item_;
     QString answer_;
+    bool    hasText_ = false;
+    QString text_;
     QString expect_ = QStringLiteral( "done" );
     int     waitMs_ = 2000;
 };

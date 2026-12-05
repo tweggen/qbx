@@ -174,6 +174,10 @@ module starts no thread of its own and touches no other one.
    column 1's text, so dropping the column moved no gate — but it grew an
    optional 4th field for the new tooltip (below), because otherwise nothing
    in the tooltip would be assertable at all.
+   **A source that keeps TAGS** (`CanTag`: the vault) adds a second tooltip
+   line, `Tags: a, b` (`tagsOf()`, asked synchronously in `makeItem()`), on a
+   file row that has tags (QBX-372, shell inv. 86.7) -- the row's tags are
+   read where its size is. A re-list (`reload()`) rebuilds it.
 
 12. **LOCAL ROWS GO INTO THE VAULT FROM THEIR MENU** (plan 59 V4,
    QBX-361). `svaultentrybrowsermenu` (shell) is a provider on the row
@@ -208,19 +212,22 @@ module starts no thread of its own and touches no other one.
    current path and re-expands the folders that were open as their rows
    arrive.
 
-   THE HEADLESS SEAM is `triggerRowMenuItem( row, name, item, answer )`:
+   THE HEADLESS SEAM is `triggerRowMenuItem( row, name, item, answer, text )`:
    the menu `buildRowMenu()` builds for the right-click, and the item whose
    label starts with `item` TRIGGERED -- a greyed item is refused as a click
-   would be -- with `answer` standing in for the user only while that handler
-   runs; `rowMenuItems()` lists the labels (a greyed one suffixed
-   ` [disabled]`). Verb: `media-browser-menu`. Not reached by any verb: the
+   would be -- with `answer` standing in for the user at a yes/no question,
+   and `text` (QBX-372, `scriptedText()`) for what the user types into a
+   text dialog before OK, only while that handler runs; `rowMenuItems()`
+   lists the labels (a greyed one suffixed ` [disabled]`). Verb:
+   `media-browser-menu` (`answer=`, `text=`). Not reached by any verb: the
    right-click event, `itemAt()` and `QMenu::exec()` (a hand check).
 
    **A BROWSE-ONLY ROW** (app/media `canDrag()` false) loses its drag flag in
    `makeItem()` and `mimeForItem()` builds NO payload for it, before the
    source's own payload and the capability rule are consulted.
 
-   **Providers** (besides the vault trash): **"Build drum kit from folder"**
+   **Providers** (besides the vault trash, and "Edit tags…" on a vault item
+   beside it: shell inv. 86.7, QBX-372): **"Build drum kit from folder"**
    (QBX-351 stage 3, `sdrumkitui::installBrowserMenu`, objects/sampler
    inv. 40), one item per target, on a LOCAL folder row only
    (`sdrumkitui::rowIsLocalFolder`: the row's source names no payload of its
@@ -249,7 +256,9 @@ snare.wav,768044,0,tooltip=Size: 768k
   substring match still matches (AC-d1, 2026-08-21). Present only on a FILE
   row (`makeItem()` sets no tooltip on a directory, whose size is unknown);
   its text is `Size: ` + `mediaBrowserFormatSize()`, the same spelling the
-  removed Size column used to show.
+  removed Size column used to show, then, for a tagged file of a `CanTag`
+  source, ` / Tags: a, b` -- the tooltip's line break is spelled ` / ` so the
+  row stays on one line (QBX-372).
 - `busy` is 1 while a root request, a lazy expand, or a search still inside its
   250 ms debounce is outstanding. A test verb WAITS on it rather than sleeping.
 - `path` is machine-dependent by nature; no committed case asserts it.
@@ -268,6 +277,7 @@ names and defaults live in `app/servicesui/soptions.h`.
 | `media_browser_browse` | the exact row set under the Audio filter, the empty-mask positive control, two levels of lazy expand, and the banner on an unreachable path |
 | `media_browser_search` | recursive vs non-recursive counts, the real 250 ms debounce, the return to browse mode, and SUPERSESSION (three searches back to back, the third's results stand) |
 | `vault_media_source` | plan 59 V5: the Vault source -- browse two levels with qbx's own files hidden, search by tag/name/folder, `vaultitem:` drags (reference; Alt = project copy), `tagRowNamed()` writing one sidecar |
+| `vault_edit_tags` | QBX-372: "Edit tags…" on a vault item through `media-browser-menu text=`, the tags in the row's tooltip (item 11), no item on a trash row |
 | `vault_trash_browser` | QBX-370: the row context menu (item 13) -- the vault trash's Move to vault trash…, Restore and Empty trash… through `media-browser-menu`, the Trash folder's listing, a browse-only row's drag refused |
 | `media_browser_drum_kit` | QBX-351 stage 3: the row menu's "Build drum kit from folder" items on a local folder row only (no item on a file row or a vault folder row); its targets (the selected track's sampler, greyed with the reason when there is none; a new track); a new track named after the folder playing the kit in one undo step; the selected track's sampler, asked before replacing (`answer=`); a refused folder takes the new track back |
 | `media_browser_drag_local` | the whole drag: the real `QMimeData`, the real `dragEnterEvent`/`dragMoveEvent`/`dropEvent`, a clip at frame 48000, the fixture's own RMS in the render, one undo, and the refusal of a directory row |

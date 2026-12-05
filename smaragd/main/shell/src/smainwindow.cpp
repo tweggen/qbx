@@ -4603,10 +4603,11 @@ QStringList SMainWindow::mediaBrowserMenuItems( int row, const QString &name )
 }
 
 QString SMainWindow::mediaBrowserMenuTrigger( int row, const QString &name,
-                                              const QString &item, const bool *answer )
+                                              const QString &item, const bool *answer,
+                                              const QString *text )
 {
     if( !mediaBrowser_ ) return QStringLiteral( "no media browser" );
-    return mediaBrowser_->triggerRowMenuItem( row, name, item, answer );
+    return mediaBrowser_->triggerRowMenuItem( row, name, item, answer, text );
 }
 
 bool SMainWindow::mediaBrowserExpandAt( int row )

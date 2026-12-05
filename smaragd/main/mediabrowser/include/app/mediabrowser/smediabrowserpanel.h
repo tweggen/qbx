@@ -173,14 +173,20 @@ public:
     /// THE HEADLESS SEAM: build the menu the right-click builds for the row
     /// and TRIGGER the item whose label (without '&') starts with `item`.
     /// `answer` stands in for the user at a confirmation the handler asks
-    /// (null: the real question, which a --test-case run answers NO). ""
-    /// when it was triggered, else why not: no such row, no such item, or a
-    /// greyed one -- refused exactly as a click on it would be.
+    /// (null: the real question, which a --test-case run answers NO); `text`
+    /// stands in for what the user types into a text dialog the handler
+    /// opens and confirms with OK (null: the real dialog, which a
+    /// --test-case run cancels; QBX-372). "" when it was triggered, else why
+    /// not: no such row, no such item, or a greyed one -- refused exactly as
+    /// a click on it would be.
     QString triggerRowMenuItem( int row, const QString &name, const QString &item,
-                                const bool *answer );
+                                const bool *answer, const QString *text = nullptr );
     /// The answer a seam supplied for the handler running now; null when a
     /// user is asking (the real dialog asks).
     const bool *scriptedAnswer() const { return scriptedAnswer_; }
+    /// The text a seam supplied for the handler running now (typed, then OK);
+    /// null when a user is asked (the real dialog opens). QBX-372.
+    const QString *scriptedText() const { return scriptedText_; }
     /// Re-list the current path (or search), re-expanding the directory rows
     /// that were expanded, as their listings arrive. What a menu act that
     /// changed the source's contents calls.
@@ -299,6 +305,7 @@ private:
     // The row context menu (QBX-370).
     std::vector<SMediaBrowserMenuProvider> menuProviders_;
     const bool *scriptedAnswer_ = nullptr;
+    const QString *scriptedText_ = nullptr;
     // Directory paths reload() re-expands as their rows arrive.
     QSet<QString> reexpand_;
 };

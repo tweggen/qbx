@@ -3769,6 +3769,25 @@ playing layer "missing here". Gate: `vault_find_missing_self_contained.qxa`
    `SVaultIndex::writeSidecar()` -- the only sidecar writer (inv. 80),
    atomic -- for that item, with the note it already has; no other sidecar is
    touched. The dock reaches it through `SMediaBrowserPanel::tagRowNamed()`.
+7. **The tags are EDITED from the row's menu and SHOWN in its tooltip**
+   (the author's decision of 2026-12-05, QBX-372). `svaultbrowsermenu`
+   (inv. 88's provider) puts **"Edit tags…"** (`row-edit-tags`) on every
+   vault ITEM row -- in browse and in search, never on a folder, the Trash
+   folder or a trash row (browse-only, inv. 88). It opens a small text
+   dialog holding the item's tags as a comma-separated list; OK writes
+   `svaultbrowsermenu::parseTagList()` of the text through the source's
+   `setTags()` (6. above: one sidecar, atomic, the note kept) and re-lists
+   the dock. The list is split on commas, each tag TRIMMED, empty ones
+   DROPPED and duplicates removed CASE-INSENSITIVELY, the FIRST spelling
+   kept with the case the user typed (`Dusty, dusty` is `Dusty`); an emptied
+   field clears the tags. Cancel writes nothing. A refusal (the item left the
+   index meanwhile) is shown with its reason. The row's TOOLTIP is
+   `Size: …` and, for a source with `CanTag` and a file with tags, a second
+   line `Tags: a, b` (`tagsOf()`, sorted, in the panel's `makeItem()`:
+   mediabrowser item 11). Headless, the dialog takes the panel's
+   `scriptedText()` as typed-then-OK (`media-browser-menu text=`), a
+   scripted "no" as Cancel, and with neither it is cancelled without
+   opening, logged.
 
 Gate: `vault_media_source.qxa` (no vault: absent; a generated vault with a
 conflict copy, `.trash/`, `.prefs/` and a `.hidden/` folder, each holding an
@@ -3782,10 +3801,21 @@ an Alt drag copied byte-identical into `p/media/` with no reference, an Alt
 drag in an unsaved project placing nothing; one undo each, redo; forgotten:
 gone again). **NOT GATED:** a real drag gesture (`startDrag`, the cursor, a
 hand holding Alt -- a window manager may take Alt-drags for itself, so a hand
-check per platform), the Up button, the dock's pixels, the tag-editing UI
-(not built: its form is an open question), and search latency on a large
+check per platform), the Up button, the dock's pixels, and search latency on a large
 vault (measured by hand for the PR; the search is a linear pass over the
 snapshot on the GUI thread).
+
+Gate for 7.: `vault_edit_tags.qxa` (through `media-browser-menu text=`: the
+item offered on items, not on a folder, the Trash folder or a trash row; a
+headless dialog with no text and a "no" change nothing; a typed list with
+blanks, an empty entry and case-different duplicates written as exactly the
+de-duplicated tags, first spelling kept, in the sidecar's own JSON and after a
+rescan, the note kept, the old tag gone from search and the new ones found;
+every other file of the vault byte-identical on each edit, a whole-tree
+capture; an untagged item given its first sidecar; an emptied field clearing
+the tags and keeping the note; the tooltip, in browse and in search, before
+and after each edit). **NOT GATED:** the right-click and the `QInputDialog` on
+screen, its pre-filled current tags, and the tooltip popping up (hand checks).
 
 ## inv. 87 — content ENTERS the vault only by an explicit act: "Add to vault", a zip or folder IMPORT into a NEW vault folder, or the banner's CONVERSION of old outside paths; one decompressor serves every zip (plan 59 V4, QBX-361)
 
