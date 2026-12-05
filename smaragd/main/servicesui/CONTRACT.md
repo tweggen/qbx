@@ -216,11 +216,16 @@ Invariants:
     same way before the one permanent delete. Under `--test-case`, `ask()`
     logs the warning it would have shown and returns false without building
     a widget. A case supplies the answer through `vault-trash-gesture
-    answer=`, which replaces the question and nothing else. **No menu or
-    button calls it yet**: plan 59 places the delete in no UI, and the
-    media browser's Vault source (V5), where a user would meet a vault item,
-    is not built. Gate: `vault_trash.qxa`. **Not gated:** the message box on
-    screen and its buttons.
+    answer=`, which replaces the question and nothing else. *(Since
+    QBX-370 the media browser's Vault view calls it -- shell inv. 88: "Move
+    to vault trash…" runs `deleteItem()`, "Empty trash…" `emptyTrash()`, and
+    "Restore" the new `restoreEntry()`, which asks nothing and SHOWS a
+    refusal with its reason through `tell()` -- a warning box, or headless a
+    logged warning and nothing opened -- noting `gesture=restored` /
+    `restore-refused` with the text told. `media-browser-menu answer=`
+    supplies the answer the same way.)* Gates: `vault_trash.qxa`,
+    `vault_trash_browser.qxa`. **Not gated:** the message boxes on screen
+    and their buttons.
 
 How to test: `ctest -R qxa.log_dock_scale` covers the log dock's scale
 requirement numerically (300k records, asserts the worst drain tick). The

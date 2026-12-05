@@ -16,6 +16,7 @@
 // header (not under include/app/testkit/), so no extra include dir is
 // needed the way media/tests/webdav_source_test.cpp needs one.
 #include "swebdavstub.h"
+#include "tw/core/twlog.h"
 
 #include <QApplication>
 #include <QDebug>
@@ -127,6 +128,14 @@ SApplyResult SMediaBrowserPathAction::apply( SProject * /*project*/ )
         if( !waitIdle( win, waitMs_ ) ) return { false, nullptr };
     }
 
+    if( expandIndex_ >= 0 ) {
+        if( !win->mediaBrowserExpandAt( expandIndex_ ) ) {
+            qWarning() << "media-browser-path: no directory row at index" << expandIndex_;
+            return { false, nullptr };
+        }
+        if( !waitIdle( win, waitMs_ ) ) return { false, nullptr };
+    }
+
     if( !activate_.isEmpty() ) {
         if( !win->mediaBrowserActivate( activate_ ) ) {
             qWarning() << "media-browser-path: no row named" << activate_;
@@ -142,6 +151,7 @@ void SMediaBrowserPathAction::writeXml( QDomElement &elem ) const
     elem.setAttribute( "path", path_ );
     elem.setAttribute( "expand", expand_ );
     elem.setAttribute( "activate", activate_ );
+    if( expandIndex_ >= 0 ) elem.setAttribute( "expandIndex", expandIndex_ );
     elem.setAttribute( "waitMs", waitMs_ );
 }
 
@@ -150,9 +160,12 @@ bool SMediaBrowserPathAction::readXml( const QDomElement &elem, int )
     path_     = elem.attribute( "path" );
     expand_   = elem.attribute( "expand" );
     activate_ = elem.attribute( "activate" );
+    expandIndex_ = elem.attribute( "expandIndex", "-1" ).toInt();
     waitMs_   = elem.attribute( "waitMs", "2000" ).toInt();
-    if( path_.isEmpty() && expand_.isEmpty() && activate_.isEmpty() ) {
-        qWarning() << "media-browser-path: needs a path=, an expand= or an activate=";
+    if( path_.isEmpty() && expand_.isEmpty() && activate_.isEmpty()
+        && expandIndex_ < 0 ) {
+        qWarning() << "media-browser-path: needs a path=, an expand=, an "
+                      "expandIndex= or an activate=";
         return false;
     }
     return true;
@@ -303,6 +316,100 @@ bool SMediaBrowserTagAction::readXml( const QDomElement &elem, int )
     tags_ = elem.attribute( "tags" );
     if( name_.isEmpty() ) {
         qWarning() << "media-browser-tag: needs a name=";
+        return false;
+    }
+    return true;
+}
+
+// --------------------------------------------------------------------------
+// media-browser-menu (QBX-370)
+// --------------------------------------------------------------------------
+
+SApplyResult SMediaBrowserMenuAction::apply( SProject * /*project*/ )
+{
+    SMainWindow *win = mainWindow();
+    if( !win ) { qWarning() << "media-browser-menu: no main window"; return { false, nullptr }; }
+
+    const QStringList items = win->mediaBrowserMenuItems( row_, name_ );
+    const QString shown = items.join( QLatin1Char( ';' ) );
+    TW_LOGI( "media", "media-browser-menu: row %d '%s' shows [%s]", row_,
+             name_.toUtf8().constData(), shown.toUtf8().constData() );
+    auto shows = [&items]( const QString &want ) {
+        for( const QString &i : items )
+            if( i.startsWith( want ) ) return true;
+        return false;
+    };
+    for( const QString &want : contains_.split( QLatin1Char( ';' ), Qt::SkipEmptyParts ) ) {
+        if( !shows( want ) ) {
+            qWarning() << "media-browser-menu FAILED: no item" << want << "in [" << shown << "]";
+            return { false, nullptr };
+        }
+    }
+    for( const QString &bad : absent_.split( QLatin1Char( ';' ), Qt::SkipEmptyParts ) ) {
+        if( shows( bad ) ) {
+            qWarning() << "media-browser-menu FAILED: unexpected item" << bad
+                       << "in [" << shown << "]";
+            return { false, nullptr };
+        }
+    }
+    if( item_.isEmpty() ) return { true, nullptr };
+
+    bool yes = false;
+    const bool *answer = nullptr;
+    if( answer_ == QLatin1String( "yes" ) ) { yes = true; answer = &yes; }
+    else if( answer_ == QLatin1String( "no" ) ) { yes = false; answer = &yes; }
+    const QString why = win->mediaBrowserMenuTrigger( row_, name_, item_, answer );
+    const bool refused = !why.isEmpty();
+    if( refused )
+        qWarning() << "media-browser-menu:" << item_ << "refused:" << why;
+    if( refused != ( expect_ == QLatin1String( "refused" ) ) ) {
+        qWarning() << "media-browser-menu FAILED: expected" << expect_ << "for"
+                   << item_ << "got" << ( refused ? "refused" : "done" );
+        return { false, nullptr };
+    }
+    if( !waitIdle( win, waitMs_ ) ) return { false, nullptr };
+    // What the item did (a move, a restore) is not an edit of the project:
+    // nothing here to undo.
+    return { true, nullptr };
+}
+
+void SMediaBrowserMenuAction::writeXml( QDomElement &elem ) const
+{
+    elem.setAttribute( "row", row_ );
+    elem.setAttribute( "name", name_ );
+    elem.setAttribute( "contains", contains_ );
+    elem.setAttribute( "absent", absent_ );
+    elem.setAttribute( "item", item_ );
+    elem.setAttribute( "answer", answer_ );
+    elem.setAttribute( "expect", expect_ );
+    elem.setAttribute( "waitMs", waitMs_ );
+}
+
+bool SMediaBrowserMenuAction::readXml( const QDomElement &elem, int )
+{
+    row_      = elem.attribute( "row", "-1" ).toInt();
+    name_     = elem.attribute( "name" );
+    contains_ = elem.attribute( "contains" );
+    absent_   = elem.attribute( "absent" );
+    item_     = elem.attribute( "item" );
+    answer_   = elem.attribute( "answer" );
+    expect_   = elem.attribute( "expect", "done" );
+    waitMs_   = elem.attribute( "waitMs", "2000" ).toInt();
+    if( row_ < 0 && name_.isEmpty() ) {
+        qWarning() << "media-browser-menu: needs a row= or a name=";
+        return false;
+    }
+    if( !answer_.isEmpty() && answer_ != QLatin1String( "yes" )
+        && answer_ != QLatin1String( "no" ) ) {
+        qWarning() << "media-browser-menu: answer is \"\", yes or no, not" << answer_;
+        return false;
+    }
+    if( expect_ != QLatin1String( "done" ) && expect_ != QLatin1String( "refused" ) ) {
+        qWarning() << "media-browser-menu: expect is done or refused, not" << expect_;
+        return false;
+    }
+    if( item_.isEmpty() && contains_.isEmpty() && absent_.isEmpty() ) {
+        qWarning() << "media-browser-menu: needs an item=, a contains= or an absent=";
         return false;
     }
     return true;
@@ -1147,6 +1254,9 @@ static const bool s_reg_media =
       SActionRegistry::instance().registerType(
           QStringLiteral( "media-browser-tag" ),
           [] { return new SMediaBrowserTagAction; } ),
+      SActionRegistry::instance().registerType(
+          QStringLiteral( "media-browser-menu" ),
+          [] { return new SMediaBrowserMenuAction; } ),
       SActionRegistry::instance().registerType(
           QStringLiteral( "assert-media-browser" ),
           [] { return new SAssertMediaBrowserAction; } ),

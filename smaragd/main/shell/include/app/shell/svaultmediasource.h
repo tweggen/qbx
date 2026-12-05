@@ -57,6 +57,19 @@
 // SVaultIndex::writeSidecar() -- the one sidecar writer, atomic (QSaveFile),
 // keeping the item's note -- and writes nothing else.
 //
+// THE TRASH FOLDER (plan 59 §3.12, QBX-370; shell CONTRACT inv. 88). The
+// vault root's listing ends with one more folder, "Trash", whose path is
+// `.trash` -- the one dot-folder the browser reads, and it reads it from DISK
+// through svaulttrash::entries(), never through the index (which keeps
+// skipping it, so a trashed item stays out of every search and every
+// resolution). `.trash` lists the date folders (`2026-12-05`, `2026-12-05-2`);
+// a date folder lists its items FLAT, each row named by its ORIGINAL path
+// ("Drums/Kick 01.wav") with the path `.trash/<entry>`. Everything there is
+// BROWSE-ONLY: canDrag() is false, dragPayload() is "", fetch() and setTags()
+// refuse, and a search rooted in it is refused with the reason. What a user
+// does with a trash row (Restore, Empty trash...) is the shell's context menu
+// (svaultbrowsermenu), not this source.
+//
 // GUI-thread only, like the index it reads.
 class SVaultMediaSource : public SMediaSource
 {
@@ -65,6 +78,13 @@ class SVaultMediaSource : public SMediaSource
 public:
     static QString sourceIdString();   // "vault"
     static QString payloadPrefix();    // "vaultitem:"
+    static QString trashPath();        // ".trash", the Trash folder's path
+
+    // True when `path` is the Trash folder or lies below it. *sub gets the
+    // part below `.trash/`: "" for the Trash folder itself, `<folder>` for a
+    // date folder, `<folder>/<original path>` for an item -- the ENTRY
+    // svaulttrash::restore() takes.
+    static bool isTrashPath( const QString &path, QString *sub = nullptr );
 
     explicit SVaultMediaSource( QObject *parent = nullptr );
     ~SVaultMediaSource() override;
@@ -82,6 +102,7 @@ public:
     void cancel( int requestId ) override;
 
     QString     dragPayload( const QString &path ) const override;
+    bool        canDrag( const QString &path ) const override;
     QStringList tagsOf( const QString &path ) const override;
     QString     setTags( const QString &path, const QStringList &tags ) override;
 
@@ -119,6 +140,7 @@ private:
     SMediaEntry dirEntry_( const QString &rel, const QString &name ) const;
 
     void answerList_( int requestId, const QString &dirPath );
+    void answerTrash_( int requestId, const QString &sub );
     void answerSearch_( int requestId, const QString &rootPath,
                         const QString &needle, bool recursive,
                         const QStringList &suffixes );
