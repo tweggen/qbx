@@ -646,7 +646,38 @@ QString SVaultIndex::writeSidecar( const QString &relPath,
 
     const QString scRel = relPath + kSidecarSuffix;
     const Sidecar old = sidecars_.value( scRel );
+
+    // STRAY SIDECARS (QBX-367): a sidecar whose own file is gone and whose
+    // hash names this item -- the one the index re-paired, and any other.
+    // Its content is MERGED into what is written here, and once the merged
+    // sidecar is on disk beside `relPath` the stray one is removed: only
+    // sidecars move, never a user file (plan 59 inv. 2). When the item has
+    // several locations, the stray goes with the one being tagged.
+    QStringList strays;
+    for( auto s = sidecars_.cbegin(); s != sidecars_.cend(); ++s ) {
+        if( !s->valid || s->hash != it->hash || s.key() == scRel ) continue;
+        const QString file = s.key().left( s.key().size() - kSidecarSuffix.size() );
+        if( entries_.contains( file ) ) continue;   // it belongs to that file
+        strays << s.key();
+    }
+    std::sort( strays.begin(), strays.end() );
+
     QStringList sorted = tags;
+    QString merged = note;
+    QString added = old.valid ? old.added : QString();
+    for( const QString &k : strays ) {
+        const Sidecar &s = *sidecars_.constFind( k );
+        // Tags: the UNION.
+        sorted << s.tags;
+        // Note: BOTH, when they differ. The note written now comes first; a
+        // stray's note that is empty or already contained in it adds nothing.
+        if( !s.note.isEmpty() && !merged.contains( s.note ) )
+            merged = merged.isEmpty() ? s.note
+                                      : merged + QStringLiteral( "\n\n" ) + s.note;
+        // Added: the earliest any of them records.
+        if( !s.added.isEmpty() && ( added.isEmpty() || s.added < added ) )
+            added = s.added;
+    }
     sorted.removeAll( QString() );
     sorted.removeDuplicates();
     std::sort( sorted.begin(), sorted.end() );
@@ -655,9 +686,9 @@ QString SVaultIndex::writeSidecar( const QString &relPath,
     sc.hash  = it->hash;
     sc.size  = it->size;
     sc.tags  = sorted;
-    sc.note  = note;
-    sc.added = old.valid && !old.added.isEmpty()
-        ? old.added
+    sc.note  = merged;
+    sc.added = !added.isEmpty()
+        ? added
         : QDateTime::currentDateTimeUtc().toString( Qt::ISODate );
     sc.valid = true;
 
@@ -672,17 +703,35 @@ QString SVaultIndex::writeSidecar( const QString &relPath,
 
     // §3.11: a write a sync tool would see must be a write that was needed.
     QFile cur( absOf_( scRel ) );
-    if( cur.open( QIODevice::ReadOnly ) && cur.readAll() == bytes ) {
-        sidecars_.insert( scRel, sc );
-        return QString();
-    }
+    const bool same = cur.open( QIODevice::ReadOnly ) && cur.readAll() == bytes;
     cur.close();
-    if( !writeWhole( absOf_( scRel ), bytes ) )
-        return QStringLiteral( "cannot write " ) + scRel;
-    ++sidecarWrites_;
+    if( !same ) {
+        if( !writeWhole( absOf_( scRel ), bytes ) )
+            return QStringLiteral( "cannot write " ) + scRel;
+        ++sidecarWrites_;
+        TW_LOGI( "vault", "vault: sidecar %s written (%d tags)",
+                 scRel.toUtf8().constData(), (int)sc.tags.size() );
+    }
     sidecars_.insert( scRel, sc );
-    TW_LOGI( "vault", "vault: sidecar %s written (%d tags)",
-             scRel.toUtf8().constData(), (int)sc.tags.size() );
+
+    // Only now, with the merged sidecar safely beside the item, the strays
+    // go: a failure in between leaves two sidecars, never none.
+    const int locations = byHash_.value( it->hash ).size();
+    for( const QString &k : strays ) {
+        if( !QFile::remove( absOf_( k ) ) && QFileInfo::exists( absOf_( k ) ) ) {
+            // Kept in the index; the next write merges it again (a union).
+            TW_LOGW( "vault", "vault: stray sidecar %s merged into %s but cannot "
+                     "be removed", k.toUtf8().constData(), scRel.toUtf8().constData() );
+            continue;
+        }
+        sidecars_.remove( k );
+        ++strayMerges_;
+        TW_LOGI( "vault", "vault: stray sidecar %s merged into %s and removed%s",
+                 k.toUtf8().constData(), scRel.toUtf8().constData(),
+                 locations > 1 ? " (the item has several locations; the stray "
+                                 "goes with the one tagged)" : "" );
+    }
+    if( same && strays.isEmpty() ) return QString();
     scheduleSave_();
     emit indexChanged();
     return QString();
@@ -706,6 +755,8 @@ QString SVaultIndex::describe() const
     QStringList cl;
     for( const Conflict &c : conflicts_ ) cl << c.path + QLatin1Char( '>' ) + c.original;
     std::sort( cl.begin(), cl.end() );
+    QStringList scPaths = sidecars_.keys();
+    std::sort( scPaths.begin(), scPaths.end() );
 
     QStringList f;
     f << QStringLiteral( "active=" ) + QString::number( active_ ? 1 : 0 )
@@ -732,7 +783,11 @@ QString SVaultIndex::describe() const
       // Plan 59 V2 (QBX-359), appended.
       << QStringLiteral( "onDemand=" ) + QString::number( onDemand_ )
       << QStringLiteral( "resolves=" ) + QString::number( resolves_ )
-      << QStringLiteral( "mismatches=" ) + QString::number( mismatches_ );
+      << QStringLiteral( "mismatches=" ) + QString::number( mismatches_ )
+      // QBX-367, appended: stray sidecars merged into the item's own and
+      // removed, and where the sidecars the index read are.
+      << QStringLiteral( "strayMerges=" ) + QString::number( strayMerges_ )
+      << QStringLiteral( "sidecarPaths=" ) + scPaths.join( QLatin1Char( ';' ) );
     return f.join( QLatin1Char( '|' ) );
 }
 

@@ -3187,10 +3187,25 @@ on `SVault::changed()` and never resolves the location itself (inv. 79).
 6. **Sidecars** (§3.4): `<file>.qbxv`, `{format, hash, size, tags, note,
    added}`, read on every scan. An item's tags come from the sidecar beside
    one of its files, else from a sidecar whose own file is gone and whose
-   `hash` names the item — RE-PAIRED in the index only; the stray sidecar is
-   not moved. `writeSidecar()` is the only writer (a user's tag, later "Add to
+   `hash` names the item — RE-PAIRED by hash; a scan does not move the stray
+   sidecar. `writeSidecar()` is the only writer (a user's tag, later "Add to
    vault"); it hashes first if needed, keeps `added`, and writes nothing when
    the bytes would not change. A scan never writes into the vault (inv. 2).
+   - 6a. **A stray sidecar is merged when its item is next written**
+     (QBX-367, the author's answer of 2026-12-05). `writeSidecar()` takes
+     every sidecar whose own file is gone and whose `hash` is the item's —
+     re-paired or not, so also where the item already has one beside a
+     file — and merges it into what it writes: the UNION of the tags; the
+     note written now, followed (after a blank line) by each stray's note
+     that is non-empty and not already contained in it, so both are kept
+     when they differ; the earliest `added`. The merged sidecar is written
+     atomically beside the path tagged, and only THEN the strays are
+     removed (a failure between leaves two sidecars, never none; one that
+     cannot be removed is logged and merged again next time). With several
+     locations of the item the strays go with the one tagged. Only
+     sidecars move; no user file is touched. A consequence of the union:
+     the write that merges a stray cannot also remove one of its tags, nor
+     clear its note; the next write, with no stray left, can.
 7. **The watcher and the startup scan.** A `QFileSystemWatcher` on every
    indexed folder rescans after a 300 ms debounce; bind schedules a scan from
    the event loop (startup, or a new vault), so what a sync tool brought in
@@ -3202,17 +3217,24 @@ one item in two places, a dot-folder skipped, the three conflict spellings
 recognised and reported once, an unchanged rescan reading nothing, a changed
 file rehashed once, a rename found by hash, a sidecar written only by tagging
 and re-paired by hash after it was moved, a file without one still an item,
-the watcher picking up a new file in a new and in an existing folder) and
+the watcher picking up a new file in a new and in an existing folder, and
+— 6a — a stray merged into the sidecar beside the file tagged, also where
+one was already there, and removed) and
 `qxa.vault_index_xproc` (`tests/run_vault_index_xproc.cmake`: every index
 hash against CMake's `file(SHA256)`, the vault's tree exactly the generated
 files plus `.vault/id` and `.vault/format`, a second start rehashing only the
-renamed and the changed file, a deleted index rebuilt to the same hashes).
+renamed and the changed file, a deleted index rebuilt to the same hashes,
+and — 6a — a stray written by the driver merged: the tree then exactly the
+user files plus the one sidecar beside the file tagged, the merged JSON's
+tags, note and `added`, and every user file's SHA-256 unchanged).
 **NOT GATED:** real sync tools (only their file names are); the watcher's
 latency on Windows and macOS, and a file modified IN PLACE without a folder
 event (the next startup scan catches it); a change that keeps both size and
 mtime (it is not rehashed, by design); the drop of a hash read while the file
 was still being written; very large collections — the stat walk runs on the
-GUI thread, and Linux's inotify watch limit bounds the watcher.
+GUI thread, and Linux's inotify watch limit bounds the watcher; (6a) a stray
+whose removal fails (only the log path), and a sync tool bringing the stray
+back from another device after the merge (it is merged again, a union).
 
 ## inv. 81 — WORK-STYLE PREFERENCES ROAM WITH THE VAULT, one file per group; precedence is decided in `SSettings::value()` alone (plan 59 V6, QBX-358)
 
