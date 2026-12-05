@@ -318,6 +318,17 @@ The sidecar is `<file>.qbxv`, a small JSON file written atomically (§3.11).
 - Restore puts the item back; references are by hash, so every user resolves
   again. Emptying the trash is explicit.
 
+*(Built, QBX-363, 2026-12-05; shell CONTRACT inv. 83. Decisions the build
+made: a second delete of the same path on the same day goes to
+`.trash/<date>-2/…`, so no entry is overwritten; a restore refuses when a file
+is already at the original path; a document "uses" an item when its text names
+the item's hash, which covers clips, sampler layers and any preset format that
+spells the hash; the open project is checked in its unsaved state. Not built:
+any menu or button. This section places the delete in no UI, and the Vault
+source of §3.14 (V5), where a user would meet an item, does not exist yet; nor
+is there a UI to list or restore the trash. The verbs and
+`SVaultTrashDialog` are what that UI will call.)*
+
 ### 3.13 Later: built-in WebDAV sync (D1)
 
 - For devices without a sync client. It reuses plan 38's connector, which has
