@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Plan 59 V6 (QBX-358): one pass of qxa.vault_prefs_xproc. Run ONLY by
+  tests/run_vault_prefs_xproc.cmake, which runs the passes in order as
+  separate processes over one output directory, one vault and (unless a pass
+  says otherwise) one private smaragd.ini, sets SMARAGD_VAULT_DIR per pass,
+  writes the fixtures a sync tool would deliver, and compares the vault's
+  files byte for byte between passes. Outside the qxa glob on purpose: alone,
+  a pass would find none of the state the passes before it left.
+
+  PASS 9, A RESTORE NEVER WRITES (acceptance 6). The driver wrote a vault
+  that asks for things this machine cannot offer: the plugin browser's AU
+  format (the list handed to the browser has none) and a solo scope and a
+  sampler view no build knows. The browser falls back to All for this run,
+  and the vault keeps every value: no group write happens (a write-then-
+  restore leaves the same bytes, which is why the COUNT is asserted), and the
+  driver compares the files.
+-->
+<SActionScript version="1" name="p9_restore_never_writes">
+
+  <setup project="new"/>
+
+  <actions>
+    <assert-roaming-prefs bound="1" migrationWrites="0" groupWrites="0"/>
+    <assert-plugin-browser
+        plugins="Mangrove:clap:Nassau:2/2:fx;Dexed:vst3:DigitalSuburban:0/2:instrument"
+        contains="formats=clap,vst3|format=|" stored="au"/>
+    <assert-option key="plugins/browserFormat" value="au" source="vault"/>
+    <assert-option key="mixer/soloScope" value="per-bus" source="vault"/>
+    <assert-option key="sampler/defaultView" value="tape" source="vault"/>
+    <assert-roaming-prefs groupWrites="0" migrationWrites="0" refused="0"/>
+  </actions>
+
+</SActionScript>

@@ -96,6 +96,16 @@ const Fixture kFixtures[] = {
       "<tag-vault-item path='Drums/kick.wav' tags='kick,dusty' note='old'/>" },
     { "test-file-op",
       "<test-file-op op='rename' path='vault/a.wav' to='vault/b.wav'/>" },
+    // --- roaming preferences (plan 59 V6, QBX-358). Each refuses an element
+    // with nothing to check (or, for the deliver, nothing to copy).
+    { "assert-option",
+      "<assert-option key='mixer/soloScope' value='global' source='vault'/>" },
+    { "assert-roaming-prefs",
+      "<assert-roaming-prefs bound='1' groupWrites='0' conflictReports='0'"
+      " root='vault' contains='|files='/>" },
+    { "vault-sync-deliver",
+      "<vault-sync-deliver from='deliver/look-and-feel.json'"
+      " to='.prefs/look-and-feel.json'/>" },
     // --- verbs whose readXml validates required attributes -------------------
     // Proposal 56 Q0: refuses a missing filePath or a non-positive layer.
     { "sampler-test-install",
@@ -1584,6 +1594,10 @@ const LaneRow kLaneRows[] = {
     // lane and reads no project.
     { "assert-vault",          NotApplicable,
       "read-only; `source` is where the vault location came from, not a lane" },
+    // QBX-358. Its `source` is WHERE A PREFERENCE'S VALUE CAME FROM (`vault`
+    // | `ini` | `default`, SSettings::sourceOf()); it names no lane.
+    { "assert-option",         NotApplicable,
+      "read-only; `source` is where a preference's value came from, not a lane" },
 };
 
 const LaneRow *laneRowFor(const QString &verb)

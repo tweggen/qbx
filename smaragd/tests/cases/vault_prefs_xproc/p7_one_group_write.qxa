@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Plan 59 V6 (QBX-358): one pass of qxa.vault_prefs_xproc. Run ONLY by
+  tests/run_vault_prefs_xproc.cmake, which runs the passes in order as
+  separate processes over one output directory, one vault and (unless a pass
+  says otherwise) one private smaragd.ini, sets SMARAGD_VAULT_DIR per pass,
+  writes the fixtures a sync tool would deliver, and compares the vault's
+  files byte for byte between passes. Outside the qxa glob on purpose: alone,
+  a pass would find none of the state the passes before it left.
+
+  PASS 7, ONE WRITE TOUCHES ONE GROUP (acceptance 3). The driver copied
+  every group file to before/. While this process runs, a sync tool delivers
+  ANOTHER DEVICE's look-and-feel.json (vault-sync-deliver): it is read at
+  once (the newest write wins). Then one key of mixer-sampler is written:
+  that file changes, and the other three stay byte-identical (the
+  delivered one included, which a write from a stale in-memory copy would
+  revert).
+-->
+<SActionScript version="1" name="p7_one_group_write">
+
+  <setup project="new"/>
+
+  <actions>
+    <assert-roaming-prefs bound="1" migrationWrites="0" groupWrites="0"/>
+    <vault-sync-deliver from="deliver/look-and-feel.json" to=".prefs/look-and-feel.json"/>
+    <assert-option key="mouse/wheelSensitivityPercent" value="175" source="vault"/>
+    <set-option key="mixer/soloScope" value="arrangement"/>
+    <assert-roaming-prefs groupWrites="1"/>
+    <assert-option key="mixer/soloScope" value="arrangement" source="vault"/>
+    <assert-file-identical actual="vault/.prefs/look-and-feel.json"
+                           expected="deliver/look-and-feel.json"/>
+    <assert-file-identical actual="vault/.prefs/recording.json"
+                           expected="before/recording.json"/>
+    <assert-file-identical actual="vault/.prefs/media-browser.json"
+                           expected="before/media-browser.json"/>
+    <assert-file-identical actual="vault/.prefs/mixer-sampler.json"
+                           expected="before/mixer-sampler.json" expectReject="true"/>
+  </actions>
+
+</SActionScript>

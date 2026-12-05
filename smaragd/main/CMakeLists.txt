@@ -554,6 +554,8 @@ set(APP_UI_FILES
     shell/include/app/shell/ssettings.h
     shell/include/app/shell/svault.h
     shell/include/app/shell/svaultindex.h
+    shell/include/app/shell/sprefgroups.h
+    shell/include/app/shell/sroamingprefs.h
     shell/src/sautomationrecorder.cpp
     shell/src/sapplication.cpp
     shell/include/app/shell/ssamplerwiring.h
@@ -581,6 +583,8 @@ set(APP_UI_FILES
     shell/src/ssettings.cpp
     shell/src/svault.cpp
     shell/src/svaultindex.cpp
+    shell/src/sprefgroups.cpp
+    shell/src/sroamingprefs.cpp
     # --- app/testkit
     testkit/include/app/testkit/sactionrunner.h
     testkit/include/app/testkit/sactionscript.h
@@ -663,6 +667,7 @@ set(APP_UI_FILES
     testkit/include/app/testkit/ssendstripactions.h
     testkit/include/app/testkit/svaulttestactions.h
     testkit/include/app/testkit/svaultindextestactions.h
+    testkit/include/app/testkit/sroamingprefstestactions.h
     testkit/src/sactionrunner.cpp
     testkit/src/sactionscript.cpp
     testkit/src/sassertaudioenergyaction.cpp
@@ -728,6 +733,7 @@ set(APP_UI_FILES
     testkit/src/stabtestactions.cpp
     testkit/src/svaulttestactions.cpp
     testkit/src/svaultindextestactions.cpp
+    testkit/src/sroamingprefstestactions.cpp
     testkit/src/sarrangementtestactions.cpp
     testkit/src/strackselectionactions.cpp
     testkit/src/stransporttestactions.cpp

@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Plan 59 V6 (QBX-358): one pass of qxa.vault_prefs_xproc. Run ONLY by
+  tests/run_vault_prefs_xproc.cmake, which runs the passes in order as
+  separate processes over one output directory, one vault and (unless a pass
+  says otherwise) one private smaragd.ini, sets SMARAGD_VAULT_DIR per pass,
+  writes the fixtures a sync tool would deliver, and compares the vault's
+  files byte for byte between passes. Outside the qxa glob on purpose: alone,
+  a pass would find none of the state the passes before it left.
+
+  PASS 4, A SECOND START on the same vault: nothing is migrated again and
+  nothing is written. metronome/level is in the INI and not in the vault, so
+  it is the INI that answers (precedence step 2).
+-->
+<SActionScript version="1" name="p4_ini_step">
+
+  <setup project="new"/>
+
+  <actions>
+    <assert-roaming-prefs bound="1" migrated="1" migrationWrites="0" groupWrites="0"/>
+    <assert-option key="metronome/level" value="0.25" source="ini"/>
+    <assert-option key="mixer/soloScope" value="arrangement" source="vault"/>
+  </actions>
+
+</SActionScript>

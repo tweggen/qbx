@@ -1271,6 +1271,12 @@ SApplication::SApplication( int &argc, char **argv )
     // SVault::changed(); with no vault it is inert and touches no file. Its
     // startup scan runs from the event loop, never on this stack.
     SVaultIndex::instance().bind();
+    // Plan 59 V6 (QBX-358): the work-style preferences follow the vault --
+    // its `.prefs/<group>.json` answers before the INI from here on, and a
+    // first use copies the INI's values into it once. Bound before anything
+    // below reads a preference; main() reads the log and theme keys after
+    // this constructor returns. With no vault, nothing changes (inv. 9).
+    SSettings::instance().attachVault();
 
     // Proposal 38 gate 3: the media cache's root and cap, and the two hooks
     // the media layer places through. Before the plugin scan for no reason

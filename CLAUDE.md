@@ -64,7 +64,7 @@ or headless tests hang until they time out.
 
 `./ci/gates.sh` runs all of it in one command, and CI runs that same script, so
 the checklist below and what gets enforced cannot drift apart.
-`./ci/gates.sh --static` is just the seven checkers (seconds, needs only
+`./ci/gates.sh --static` is just the eight checkers (seconds, needs only
 python3). The commands below are what the script does, kept here because
 knowing them matters when one of them fails.
 
@@ -77,6 +77,7 @@ python3 tools/check_tempo_authority.py
 python3 tools/check_product_name.py
 python3 tools/check_pathroot.py
 python3 tools/check_root_resolution.py
+python3 tools/check_pref_groups.py
 ctest --test-dir smaragd/build -j4 --output-on-failure   # scale -j to the machine
 ```
 
@@ -104,6 +105,13 @@ silenced). The rule and the history are in `smaragd/main/model/CONTRACT.md`.
 `check_pathroot` existed from 2026-08-20 and was not in this list until
 QBX-242, so it never ran and the class it guards returned seven times: **a
 checker in `tools/` is not a gate until `ci/gates.sh` names it.**
+
+`check_pref_groups` (QBX-358, plan 59 V6) is the every-key-is-classified
+test: each settings key the product spells must match a row of
+`smaragd/main/shell/src/sprefgroups.cpp` (a roaming group, which follows the
+user vault, or a machine fact, which stays in the INI), and the table in the
+shell CONTRACT's inv. 81 must equal that one. A new key is classified in both
+in the commit that adds it.
 
 To pin a flake, run `smaragd/tests/repeat_test.sh <bin> <case.qxa> [N] [workers]`
 from `smaragd/tests/cases/`. For record and live cases, loop `ctest -R` instead.

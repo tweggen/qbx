@@ -3213,3 +3213,168 @@ event (the next startup scan catches it); a change that keeps both size and
 mtime (it is not rehashed, by design); the drop of a hash read while the file
 was still being written; very large collections — the stat walk runs on the
 GUI thread, and Linux's inotify watch limit bounds the watcher.
+
+## inv. 81 — WORK-STYLE PREFERENCES ROAM WITH THE VAULT, one file per group; precedence is decided in `SSettings::value()` alone (plan 59 V6, QBX-358)
+
+`SSettings` (`ssettings.h`) answers every key. A key in a ROAMING GROUP
+(`sprefgroups.h`) is answered by `<vault>/.prefs/<group>.json` first, then by
+this machine's INI, then by the caller's default; a MACHINE FACT is the INI
+alone, as is every key while no vault is bound. `SRoamingPrefs`
+(`sroamingprefs.h`) reads, writes and migrates the files and is owned by
+`SSettings`; nothing else reaches it, so no caller can skip a step.
+
+1. **Precedence: the vault's group file, then the INI, then the default**
+   (plan 59 §3.10), in `SSettings::lookup_()`, which `value()`, `contains()`
+   and `sourceOf()` all call. With no vault, `SMARAGD_VAULT_DIR=off`, or a
+   vault that is unavailable, nothing is bound and every key reads the INI as
+   before (plan 59 inv. 9).
+2. **A write goes to the group file AND the INI.** `setValue()` on a roaming
+   key while bound rewrites that group's file whole through `QSaveFile`, after
+   re-reading it from disk, changing one entry and keeping everything else in
+   it (another device's values, a newer build's keys); it also writes the INI,
+   so the INI keeps the latest value for a run without the vault. A value equal
+   to the one stored writes nothing. `remove()` takes the key out of both.
+   *(A decision this milestone made: the plan names the precedence, not where
+   a write lands.)*
+3. **One file per group, and a write touches only its own** (plan 59 inv. 3):
+   `recording.json`, `mixer-sampler.json`, `look-and-feel.json`,
+   `media-browser.json`, each `{ "format": 1, "group": <stem>, "values": {…} }`
+   with sorted keys, so equal values are equal bytes. The newest write of a
+   group wins whole. A file a sync tool replaced while qbx runs is read again
+   (the cache is keyed on size, mtime and ctime).
+4. **First use copies once.** When a vault is bound and this machine's INI key
+   `vault/prefsMigrated` does not list its id, every roaming group whose file
+   does NOT exist gets the INI's values for its keys (no INI values, no file);
+   then the id is added. A group file that exists is never overwritten by the
+   migration, and a second start migrates nothing. Marked only when every copy
+   landed AND something was copied: a first use with nothing to copy writes
+   nothing at all, the INI included (V0's "nothing goes into the INI" for an
+   environment vault holds), and since a later first use still copies only
+   into groups with no file, no vault value can be overwritten by it.
+5. **A conflict copy is never read, and is reported once per process**,
+   naming both files: only `<stem>.json` is read; `… (conflicted copy …).json`
+   (Nextcloud, ownCloud, Dropbox's `(…'s conflicted copy …)`),
+   `….sync-conflict-<date>-<time>-<id>.json` (Syncthing) and
+   `…_conflict-<date>-<time>.json` (ownCloud) are recognised. Neither file is
+   touched.
+6. **A restore never writes.** Binding, reading and a reader's fallback
+   write nothing: a vault value this machine cannot offer (a plugin format it
+   lacks, a solo scope a newer build added) is handed on as stored, the reader
+   falls back for this run, and the file keeps it. A group file that exists but
+   cannot be parsed reads as empty and is never rewritten: a write to that
+   group is refused and lands in the INI alone.
+7. **A `--test-case` run binds only a vault `SMARAGD_VAULT_DIR` names**, never
+   the developer's configured `vault/path` (the reason `setTestMode()` exists
+   for the device ids): a case's `set-option` must not land in a synced vault.
+8. **Binding announces what moved.** `attachVault()` (called by
+   `SApplication` right after `SVault::init()`, before `main()` reads the log
+   and theme keys) binds now and re-binds on every `SVault::changed()`;
+   every roaming key whose answer moved is emitted through `changed()`, so
+   the solo scope and the monitor policy follow a vault chosen mid-session.
+9. **Every key is classified.** A key no row matches is treated as a machine
+   fact and logged once at run time; `tools/check_pref_groups.py`
+   (`ci/gates.sh`) fails when a key spelled in the product sources matches no
+   row, and when this table and `sprefgroups.cpp` disagree. A new key is
+   classified in both, in the commit that adds it.
+
+The table (`key` | match | group). `prefix` matches the key and every key
+below `key/`.
+
+<!-- pref-groups:begin -->
+| Key | Match | Group | Why |
+|---|---|---|---|
+| `midi/recordMode` | exact | recording | the record-mode seed for new projects |
+| `midi/recordQuantize` | exact | recording | input quantise while recording |
+| `midi/recordCatchRangeMs` | exact | recording | catch range of a take |
+| `transport/locatorAfterRecord` | exact | recording | where the locator goes after a take |
+| `takes/expandOnLanding` | exact | recording | take lanes opening on landing |
+| `audio/autoFadeMs` | exact | recording | the auto-fade seed for new projects |
+| `metronome/level` | exact | recording | metronome |
+| `metronome/clickWhileRecording` | exact | recording | metronome |
+| `transport/countInBars` | exact | recording | count-in |
+| `transport/preRollBars` | exact | recording | pre-roll |
+| `mixer/sections` | exact | mixer-sampler | mixer display options |
+| `mixer/soloScope` | exact | mixer-sampler | solo scope (the audible one, D9) |
+| `mixer/monitorArming` | exact | mixer-sampler | whether a monitor mode needs the arm |
+| `sampler/defaultView` | exact | mixer-sampler | the sampler's default view |
+| `mouse/wheelPlain` | exact | look-and-feel | mouse |
+| `mouse/wheelShift` | exact | look-and-feel | mouse |
+| `mouse/wheelCtrl` | exact | look-and-feel | mouse |
+| `mouse/wheelCtrlShift` | exact | look-and-feel | mouse |
+| `mouse/zoomToCursor` | exact | look-and-feel | mouse |
+| `mouse/invertZoom` | exact | look-and-feel | mouse |
+| `mouse/wheelSensitivityPercent` | exact | look-and-feel | mouse |
+| `eventEditor/mouse/wheelPlain` | exact | look-and-feel | editor preferences |
+| `eventEditor/mouse/wheelShift` | exact | look-and-feel | editor preferences |
+| `eventEditor/mouse/wheelCtrl` | exact | look-and-feel | editor preferences |
+| `eventEditor/mouse/wheelCtrlShift` | exact | look-and-feel | editor preferences |
+| `eventEditor/mouse/zoomToCursor` | exact | look-and-feel | editor preferences |
+| `eventEditor/mouse/invertZoom` | exact | look-and-feel | editor preferences |
+| `eventEditor/mouse/wheelSensitivityPercent` | exact | look-and-feel | editor preferences |
+| `view/followPlayhead` | exact | look-and-feel | editor preferences |
+| `ui/shortcuts/clipProperties` | exact | look-and-feel | a key binding |
+| `ui/theme` | exact | look-and-feel | theme |
+| `log/console` | exact | look-and-feel | log settings |
+| `log/level` | exact | look-and-feel | log settings |
+| `log/capacity` | exact | look-and-feel | log settings |
+| `log/toFile` | exact | look-and-feel | log settings |
+| `plugins/browserFormat` | exact | look-and-feel | the plugin browser's format filter, a preference (QBX-78) |
+| `media/categoryMask` | exact | media-browser | media browser options |
+| `media/searchRecursive` | exact | media-browser | media browser options |
+| `audio/deviceId` | exact | machine | audio device |
+| `audio/inputDeviceId` | exact | machine | audio device |
+| `audio/outputLatency` | prefix | machine | per device |
+| `audio/inputLatency` | prefix | machine | per device |
+| `audio/inputDeviceChannels` | prefix | machine | per device |
+| `audio/recordingOffsetMs` | prefix | machine | per device calibration |
+| `midi/inputOffsetMs` | prefix | machine | per MIDI port calibration |
+| `midi/portId` | prefix | machine | MIDI ports |
+| `midi/inputPortId` | prefix | machine | MIDI ports |
+| `midi/inputPortIds` | exact | machine | MIDI ports |
+| `midi/outOffsetMs` | exact | machine | compensates this rig's MIDI interface |
+| `midi/chaseNoteOns` | exact | machine | about the hardware synths on this rig |
+| `plugins/searchPaths` | exact | machine | paths, the plugin scan |
+| `plugins/scanOnStartup` | exact | machine | the plugin scan |
+| `pluginui/editorGeometry` | prefix | machine | window layout |
+| `paths` | prefix | machine | paths |
+| `recent/projects` | exact | machine | paths |
+| `ui/windowGeometry` | exact | machine | window layout |
+| `ui/windowState` | exact | machine | dock layout |
+| `ui/optionsLastPage` | exact | machine | dialog state, like the layout |
+| `MixerView/TrackControlWidth` | exact | machine | a splitter width, layout |
+| `media/nextcloud` | prefix | machine | accounts and secrets |
+| `media/lastSourceId` | exact | machine | names an account, which is per device |
+| `media/lastPath` | prefix | machine | paths |
+| `media/cacheCapMB` | exact | machine | this machine's cache on this disk |
+| `vault/path` | exact | machine | where the vault is on this device |
+| `vault/prefsMigrated` | exact | machine | this machine's first use, per vault |
+<!-- pref-groups:end -->
+
+Gate: `qxa.vault_prefs_xproc` (`tests/run_vault_prefs_xproc.cmake`: eleven
+processes over one vault and two machines' INIs). Pass 1, no vault: the INI,
+and the default. Pass 2, first use: four group files, the machine fact
+(`midi/outOffsetMs`) in none of them, the marker in the INI, and every
+precedence step answered through `assert-option source=`. Pass 3,
+`SMARAGD_VAULT_DIR=off`: the INI, and no vault byte moved. Pass 4, a second
+start: the INI step (a key only the INI holds), nothing migrated or written.
+Pass 5: another device's group file beats this machine's INI and is not
+overwritten. Pass 5b: a deleted group file is not re-migrated. Pass 6, a
+second machine: copies only into groups with no file. Pass 7: a sync
+delivery mid-run is read at once, and one write leaves the other three files
+byte-identical (`assert-file-identical`), the delivered one included. Pass 8:
+three tools' conflict copies, not read, not touched, reported once across a
+rescan. Pass 9: a plugin format, a solo scope and a sampler view this machine
+cannot offer are kept, with ZERO group writes. Pass 10: a test run with a
+configured (not environment) vault binds nothing. Pass 11: an unparseable
+group file is not rewritten. `tools/check_pref_groups.py` gates the table.
+Each claim was watched failing under its own sabotage (QBX-358's PR lists the
+arms). **NOT GATED:** two real devices and real sync tools (only their
+conflict-copy file NAMES are); a sync tool replacing a group file within the
+same millisecond with the same size (the cache would not notice until the
+next change); the announcement of moved keys when a vault is chosen or
+forgotten mid-session (a test run binds only an environment vault, which
+cannot change mid-run); the Options dialog's OK writing every control's value,
+which can replace a vault value this build does not offer (a solo scope a
+newer build added) with what the combo shows -- an explicit user action, not
+a restore, and unchanged from the INI behaviour; Windows and macOS file
+systems (Linux CI only).

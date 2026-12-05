@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Plan 59 V6 (QBX-358): one pass of qxa.vault_prefs_xproc. Run ONLY by
+  tests/run_vault_prefs_xproc.cmake, which runs the passes in order as
+  separate processes over one output directory, one vault and (unless a pass
+  says otherwise) one private smaragd.ini, sets SMARAGD_VAULT_DIR per pass,
+  writes the fixtures a sync tool would deliver, and compares the vault's
+  files byte for byte between passes. Outside the qxa glob on purpose: alone,
+  a pass would find none of the state the passes before it left.
+
+  PASS 6, A SECOND MACHINE (its own INI, written by the driver) binds the
+  same vault for the first time. Its first use copies only into the groups
+  that have NO file (look-and-feel, and media-browser, which the driver
+  removed); mixer-sampler.json and recording.json are the vault's and are
+  left alone, so B's solo scope does not overwrite A's and B's pre-roll is
+  not merged in (it answers from B's INI).
+-->
+<SActionScript version="1" name="p6_second_machine">
+
+  <setup project="new"/>
+
+  <actions>
+    <assert-roaming-prefs bound="1" migrated="1" migrationWrites="2" groupWrites="0"
+                          files="recording,mixer-sampler,look-and-feel,media-browser"/>
+    <assert-option key="mixer/soloScope" value="global" source="vault"/>
+    <assert-option key="transport/preRollBars" value="3" source="ini"/>
+    <assert-option key="media/categoryMask" value="3" source="vault"/>
+    <assert-option key="mouse/wheelSensitivityPercent" value="80" source="vault"/>
+  </actions>
+
+</SActionScript>

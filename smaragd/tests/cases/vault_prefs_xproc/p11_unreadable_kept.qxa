@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Plan 59 V6 (QBX-358): one pass of qxa.vault_prefs_xproc. Run ONLY by
+  tests/run_vault_prefs_xproc.cmake, which runs the passes in order as
+  separate processes over one output directory, one vault and (unless a pass
+  says otherwise) one private smaragd.ini, sets SMARAGD_VAULT_DIR per pass,
+  writes the fixtures a sync tool would deliver, and compares the vault's
+  files byte for byte between passes. Outside the qxa glob on purpose: alone,
+  a pass would find none of the state the passes before it left.
+
+  PASS 11, A GROUP FILE THAT CANNOT BE PARSED (a sync caught half-way; the
+  driver wrote it) reads as holding nothing, so the INI answers; a write to
+  that group is REFUSED there and lands in the INI alone. The driver checks
+  the file was not rewritten: what qbx cannot read, it does not replace.
+-->
+<SActionScript version="1" name="p11_unreadable_kept">
+
+  <setup project="new"/>
+
+  <actions>
+    <assert-roaming-prefs bound="1" unreadable="media-browser" refused="0"/>
+    <assert-option key="media/searchRecursive" value="true" source="ini"/>
+    <set-option key="media/categoryMask" value="5"/>
+    <assert-roaming-prefs refused="1" groupWrites="0"/>
+    <assert-option key="media/categoryMask" value="5" source="ini"/>
+  </actions>
+
+</SActionScript>
