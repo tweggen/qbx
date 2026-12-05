@@ -6,6 +6,7 @@
 #include "tw/graph/tw303aenv.h"   // offset_t
 
 #include <QString>
+#include <QStringList>
 
 /**
  * WHAT THE PROJECT'S ONE RANGE MEANS TO A RECORDING (QBX-174), in one place,
@@ -102,6 +103,20 @@ inline QString label( const Answer &a )
     // Punch is on and would do nothing: say so, or the button reads as armed.
     if( a.punchWithoutRange() ) return QStringLiteral( "Punch: no range set" );
     return QString();
+}
+
+/**
+ * Every text label() can return but the empty one (QBX-364): the transport
+ * readout reserves the widest of them, so the label beside the selection
+ * holds one width whatever the range means. A wording added to label() goes
+ * here too, in the same commit, or its width is not reserved.
+ */
+inline QStringList allLabels()
+{
+    return { QStringLiteral( "Range: loop" ),
+             QStringLiteral( "Range: loop (punch overridden by cycle)" ),
+             QStringLiteral( "Range: punch in/out" ),
+             QStringLiteral( "Punch: no range set" ) };
 }
 
 }  // namespace srecrange

@@ -2456,6 +2456,37 @@ bar.beat.tick, 1-based, a length 0-based; time as m:ss.mmm). It only formats;
   playhead. `describe()` appends `posPinned=<0|1>`, and
   `transport_readout_width_is_stable.qxa` asserts it at all four bar-digit
   counts — one position cannot tell a reserved width from a measured one.
+- **EVERY MEMBER OF THE ROW KEEPS A CONSTANT WIDTH** (QBX-364, the author:
+  "all members of the title status display do have constant width, and the
+  layout does not move"; reported on the latency readout, `0.0 ms` ->
+  `15.3 ms`). **Correction:** the bullet above exempted the selection label
+  and inv. 68's range reading (QBX-174) was hidden while empty; both moved the
+  row. Now:
+  - the **selection** reserves its widest reading (four bar digits at each
+    end and in the length) as a MINIMUM, like the position;
+  - the **range reading** has a FIXED width, the widest of
+    `srecrange::allLabels()` (the finite vocabulary `label()` speaks; a new
+    wording goes there in the same commit), and stays in the row while empty;
+  - the **latency readout** has fixed-width digits and a MINIMUM its widest
+    plausible reading (`↺ 9999.9 ms`) fits, its text spelt by one function
+    (`latencyText_`) shared by the refresh, the reservation and the seam;
+  - the **tempo box** has a FIXED width (its hint came from its range, so it
+    never moved; pinned, it is a constraint the gate can read), and the
+    **master meter** was already fixed at 96 px (`setPinnedLength`).
+  `SMainWindow::describeTransportRow()` lists every widget of the transport
+  toolbar as `<objectName>=<0|1>` from the widget's OWN constraints (min ==
+  max, or a reserved minimum its hint fits; the readout answers for its three
+  labels), then `latency=`; `STransportReadout::describe()` appends
+  `selPinned=` and `rolePinned=`. Gate: `transport_row_width_is_stable.qxa`
+  (`assert-transport-row`, `show-latency-reading`): every member pinned while
+  the latency shows `--`, 0.0, 15.3, 999.9 and 9999.9 ms and back, the
+  selection at one to four bar digits and cleared, and the reading through
+  all five of its states. **Not gated:** pixels (a test run never shows a
+  window, so no rectangle means anything; the claim is the constraints), the
+  palette and tracks toolbars that share the row (fixed-size icon buttons),
+  and the time ruler mode's widths beyond the bars reservation (equal
+  character counts by construction). The cost is width: the selection
+  reserves its four-digit reading even for `[ — ]`.
 
 Gated by `transport_readout.qxa` through `assert-transport-readout` (no forced
 refresh: it re-targets and reads the labels; `selFrames=` carries the raw

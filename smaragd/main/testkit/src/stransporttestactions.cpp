@@ -444,6 +444,103 @@ static const bool s_reg_asserttransportreadout = (
     ), true
 );
 
+// ------------------------------------------ assert-transport-row (QBX-364)
+
+QStringList SAssertTransportRowAction::knownAttributes() const
+{
+    return { QStringLiteral("contains"), QStringLiteral("absent") };
+}
+
+SApplyResult SAssertTransportRowAction::apply(SProject * /*project*/)
+{
+    SMainWindow *win = nullptr;
+    for (QWidget *w : QApplication::topLevelWidgets()) {
+        if ((win = qobject_cast<SMainWindow *>(w))) break;
+    }
+    if (!win) {
+        qWarning() << "assert-transport-row: no main window";
+        return {false, nullptr};
+    }
+    // The readout first, so its labels show what the project says (the
+    // same retarget assert-transport-readout does), then the row.
+    (void) win->describeTransportReadout();
+    const QString got = win->describeTransportRow();
+    if (!contains_.isEmpty() && !got.contains(contains_)) {
+        qWarning().noquote() << "assert-transport-row FAILED: row reports"
+                             << ("\"" + got + "\"") << "which lacks"
+                             << ("\"" + contains_ + "\"");
+        return {false, nullptr};
+    }
+    if (!absent_.isEmpty() && got.contains(absent_)) {
+        qWarning().noquote() << "assert-transport-row FAILED: row reports"
+                             << ("\"" + got + "\"") << "which contains"
+                             << ("\"" + absent_ + "\"");
+        return {false, nullptr};
+    }
+    qDebug().noquote() << "assert-transport-row: OK -" << ("\"" + got + "\"");
+    return {true, nullptr};
+}
+
+void SAssertTransportRowAction::writeXml(QDomElement &elem) const
+{
+    if (!contains_.isEmpty()) elem.setAttribute("contains", contains_);
+    if (!absent_.isEmpty())   elem.setAttribute("absent", absent_);
+}
+
+bool SAssertTransportRowAction::readXml(const QDomElement &elem, int /*version*/)
+{
+    contains_ = elem.attribute("contains");
+    absent_   = elem.attribute("absent");
+    // Neither, and the verb asserts nothing.
+    return !contains_.isEmpty() || !absent_.isEmpty();
+}
+
+static const bool s_reg_asserttransportrow = (
+    SActionRegistry::instance().registerType(
+        QStringLiteral("assert-transport-row"),
+        []{ return new SAssertTransportRowAction; }
+    ), true
+);
+
+// ------------------------------------------ show-latency-reading (QBX-364)
+
+SApplyResult SShowLatencyReadingAction::apply(SProject * /*project*/)
+{
+    SMainWindow *win = nullptr;
+    for (QWidget *w : QApplication::topLevelWidgets()) {
+        if ((win = qobject_cast<SMainWindow *>(w))) break;
+    }
+    bool ok = false;
+    const double ms = ms_.toDouble(&ok);   // C locale, never strtod
+    if (!win || !ok || ms < 0.0) {
+        qWarning().noquote() << "show-latency-reading: REJECTED -"
+                             << (win ? "ms= must be a number >= 0" : "no main window");
+        return {false, nullptr};
+    }
+    // The CURRENT report, so the meterTick refresh (which pushes only when
+    // the report changes) does not overwrite the reading before it is read.
+    win->showLatencyReading(ms, SApplication::app().latencyReport());
+    return {true, nullptr};   // display only, not undoable
+}
+
+void SShowLatencyReadingAction::writeXml(QDomElement &elem) const
+{
+    elem.setAttribute("ms", ms_);
+}
+
+bool SShowLatencyReadingAction::readXml(const QDomElement &elem, int /*version*/)
+{
+    ms_ = elem.attribute("ms");
+    return !ms_.isEmpty();
+}
+
+static const bool s_reg_showlatencyreading = (
+    SActionRegistry::instance().registerType(
+        QStringLiteral("show-latency-reading"),
+        []{ return new SShowLatencyReadingAction; }
+    ), true
+);
+
 // ------------------------------------- press-record / recording-dialog (QBX-290)
 
 static SMainWindow *sMainWindow()

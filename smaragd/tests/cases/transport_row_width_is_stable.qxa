@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-364: EVERY MEMBER OF THE TRANSPORT ROW KEEPS A CONSTANT WIDTH.
+
+  Reported by the author: the latency readout going from "0.0 ms" to
+  "15.3 ms" changed its width and moved everything right of it; "I expect
+  that all members of the title status display do have constant width, and
+  that the layout does not move". The siblings had the same defect: the
+  selection label was deliberately left unreserved, and the range reading
+  was hidden while empty (both moved the row when the user set a range or
+  flipped Cycle/Punch).
+
+  WHY BOOLEANS AND NOT PIXELS (transport_readout_width_is_stable.qxa, the
+  position's own case, says it at length): a test run never shows a window,
+  so no rectangle means anything, and a px figure is a font-and-DPI number.
+  Each `<name>=1` of assert-transport-row is the invariant itself, read off
+  the widget's OWN constraints: a fixed width (min == max), or a reserved
+  minimum the widget's hint for what it shows NOW fits.
+
+  The latency is driven through show-latency-reading, the function the
+  meterTick refresh calls, so the REAL label shows the widest readings a
+  device can produce. The selection runs through one to four bar digits at
+  120 BPM, 48 kHz, 4/4 (96000 frames to the bar), and the reading through
+  all five of its states.
+-->
+<SActionScript version="1" name="transport_row_width_is_stable">
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+
+    <!-- The row as it starts. Every member, in toolbar order. -->
+    <assert-transport-row
+        contains="transport_readout=1|tempo_box=1|master_meter=1|latency_readout=1|latency="/>
+    <assert-transport-row absent="=0"/>
+
+    <!-- ========================================== the latency, reported -->
+    <show-latency-reading ms="0"/>
+    <assert-transport-row contains="latency_readout=1|latency=↺ 0.0 ms"/>
+    <show-latency-reading ms="15.3"/>
+    <assert-transport-row contains="latency_readout=1|latency=↺ 15.3 ms"/>
+    <show-latency-reading ms="999.9"/>
+    <assert-transport-row contains="latency_readout=1|latency=↺ 999.9 ms"/>
+    <show-latency-reading ms="9999.9"/>
+    <assert-transport-row contains="latency_readout=1|latency=↺ 9999.9 ms"/>
+    <!-- ...and back: a reservation that only ever grew would pass the above. -->
+    <show-latency-reading ms="0"/>
+    <assert-transport-row contains="latency_readout=1|latency=↺ 0.0 ms"/>
+
+    <!-- ===================================== the selection, 1..4 digits
+         Set with the REAL ruler gesture (drag-range), the way the user
+         sets it. -->
+    <drag-range from="48000" to="96000"/>
+    <assert-transport-readout contains="sel=[ 1.3.000 – 2.1.000 ] (0.2.000)"/>
+    <assert-transport-readout contains="|selPinned=1|rolePinned=1"/>
+    <drag-range from="864000" to="1920000"/>
+    <assert-transport-readout contains="sel=[ 10.1.000 – 21.1.000 ] (11.0.000)"/>
+    <assert-transport-readout contains="|selPinned=1|rolePinned=1"/>
+    <drag-range from="9600000" to="19200000"/>
+    <assert-transport-readout contains="sel=[ 101.1.000 – 201.1.000 ] (100.0.000)"/>
+    <assert-transport-readout contains="|selPinned=1|rolePinned=1"/>
+    <drag-range from="95904000" to="863904000"/>
+    <assert-transport-readout contains="sel=[ 1000.1.000 – 9000.1.000 ] (8000.0.000)"/>
+    <assert-transport-readout contains="|selPinned=1|rolePinned=1"/>
+    <assert-transport-row contains="transport_readout=1|"/>
+    <!-- A click without a drag clears it. -->
+    <drag-range from="300000" to="300000"/>
+    <assert-transport-readout contains="sel=[ — ]"/>
+    <assert-transport-readout contains="|selPinned=1|rolePinned=1"/>
+
+    <!-- ======================== the range's reading, all five of its states -->
+    <set-property key="rangeStart" value="[48000]"/>
+    <set-property key="rangeEnd" value="[96000]"/>
+    <set-property key="rangeValid" value="[true]"/>
+    <assert-transport-readout contains="|rangeRole=-|selPinned=1|rolePinned=1"/>
+    <project-surface-trigger item="punch"/>
+    <assert-transport-readout contains="|rangeRole=Range: punch in/out|selPinned=1|rolePinned=1"/>
+    <project-surface-trigger item="cycle"/>
+    <assert-transport-readout contains="|rangeRole=Range: loop (punch overridden by cycle)|selPinned=1|rolePinned=1"/>
+    <project-surface-trigger item="punch"/>
+    <assert-transport-readout contains="|rangeRole=Range: loop|selPinned=1|rolePinned=1"/>
+    <project-surface-trigger item="cycle"/>
+    <project-surface-trigger item="punch"/>
+    <set-property key="rangeValid" value="[false]"/>
+    <assert-transport-readout contains="|rangeRole=Punch: no range set|selPinned=1|rolePinned=1"/>
+    <!-- ...and back to EMPTY after a reading: the label stays in the row
+         (a label hidden while empty would move everything right of it). -->
+    <project-surface-trigger item="punch"/>
+    <assert-transport-readout contains="|rangeRole=-|selPinned=1|rolePinned=1"/>
+    <assert-transport-row absent="=0"/>
+  </actions>
+</SActionScript>

@@ -812,6 +812,51 @@ void SMainWindow::refreshTransportReadout()
         srecrange::label( srecrange::resolve( project ) ) );
 }
 
+QString SMainWindow::latencyText_( double roundTripMs )
+{
+    return QStringLiteral( "\u21ba %1 ms" ).arg( QString::number( roundTripMs, 'f', 1 ) );
+}
+
+void SMainWindow::showLatencyReading( double roundTripMs, const QString &report )
+{
+    if( !qLatencyLabel_ ) return;
+    // The report this reading belongs to: the refresh pushes again only when
+    // the report CHANGES, so a seam's reading stays until a real one differs.
+    lastLatencyText_ = report;
+    qLatencyLabel_->setText( latencyText_( roundTripMs ) );
+    // PDC is out of scope (proposal 37 P9): the live lane is not
+    // delay-compensated, so the tooltip says so rather than letting the
+    // number imply it.
+    qLatencyLabel_->setToolTip(
+        QStringLiteral( "%1\nThe live monitoring lane is "
+                        "NOT plugin-delay-compensated." )
+            .arg( report ) );
+}
+
+QString SMainWindow::describeTransportRow()
+{
+    if( !qTBTransport_ ) return QString();
+    QStringList fields;
+    for( QAction *a : qTBTransport_->actions() ) {
+        QWidget *w = qTBTransport_->widgetForAction( a );
+        // The play/stop/record buttons are icon-sized tool buttons.
+        if( !w || qobject_cast<QToolButton *>( w ) ) continue;
+        bool pinned = false;
+        if( w == transportReadout_ ) {
+            pinned = transportReadout_->widthPinned();
+        } else {
+            // The WIDGET's own constraints (the posPinned discipline): a fixed
+            // width, or a reserved minimum its own hint fits.
+            const int lo = w->minimumWidth(), hi = w->maximumWidth();
+            pinned = lo > 0 && ( lo == hi || w->sizeHint().width() <= lo );
+        }
+        fields << QStringLiteral( "%1=%2" ).arg( w->objectName() ).arg( pinned ? 1 : 0 );
+    }
+    return fields.join( QLatin1Char( '|' ) )
+        + QStringLiteral( "|latency=%1" )
+              .arg( qLatencyLabel_ ? qLatencyLabel_->text() : QStringLiteral( "-" ) );
+}
+
 QString SMainWindow::describeTransportReadout()
 {
     if( !transportReadout_ ) return QString();
@@ -2223,6 +2268,11 @@ SMainWindow::SMainWindow()
     tempoSpin_->setToolTip( "Tempo (BPM)" );
     tempoSpin_->setFocusPolicy(Qt::ClickFocus);
     tempoSpin_->setEnabled( false );           // enabled by syncPaletteToProject
+    // A FIXED width (QBX-364). A spin box's hint already comes from its RANGE,
+    // not its value, so it never moved; pinning it makes that a constraint
+    // describeTransportRow() can read rather than a property of Qt's sizing.
+    tempoSpin_->setObjectName( QStringLiteral( "tempo_box" ) );
+    tempoSpin_->setFixedWidth( tempoSpin_->sizeHint().width() );
     qTBTransport_->addWidget( tempoSpin_ );
     QObject::connect( tempoSpin_, SIGNAL( valueChanged(double) ),
                       this, SLOT( onTempoSpinChanged(double) ) );
@@ -2248,6 +2298,7 @@ SMainWindow::SMainWindow()
     // this toolbar is where that was measured.
     qMasterMeter_->setPinnedLength( 96 );
     qMasterMeter_->setMeterLabel( QStringLiteral( "Master level" ) );
+    qMasterMeter_->setObjectName( QStringLiteral( "master_meter" ) );
     qTBTransport_->addWidget( qMasterMeter_ );
     QObject::connect( &SApplication::app(), &SApplication::meterTick, this,
                       [this]( offset_t pos, qint64 nowMs, bool live ) {
@@ -2281,8 +2332,25 @@ SMainWindow::SMainWindow()
     // without another lifecycle edge. The text is only pushed when it CHANGES:
     // a QLabel::setText thirty times a second would repaint the toolbar for
     // nothing.
-    qLatencyLabel_ = new QLabel( QStringLiteral( "\u21ba --" ), this );
+    qLatencyLabel_ = new QLabel( this );
     qLatencyLabel_->setObjectName( QStringLiteral( "latency_readout" ) );
+    // ITS WIDTH IS RESERVED (QBX-364, the author: "0.0 ms" -> "15.3 ms" moved
+    // everything right of it). The position readout's two halves, for the
+    // same reason (see STransportReadout's constructor): fixed-width digits so
+    // the glyphs hold still, and a minimum width that the widest plausible
+    // reading -- four digits of milliseconds, ten seconds of round trip --
+    // fits, measured as the label's own hint for that text. A minimum rather
+    // than a fixed width: a longer reading grows the label once more rather
+    // than being cut off.
+    {
+        QFont f = qLatencyLabel_->font();
+        f.setFamily( QStringLiteral( "monospace" ) );
+        f.setStyleHint( QFont::TypeWriter );
+        qLatencyLabel_->setFont( f );
+        qLatencyLabel_->setText( latencyText_( 9999.9 ) );
+        qLatencyLabel_->setMinimumWidth( qLatencyLabel_->sizeHint().width() );
+        qLatencyLabel_->setText( QStringLiteral( "\u21ba --" ) );
+    }
     qTBTransport_->addWidget( qLatencyLabel_ );
     QObject::connect( &SApplication::app(), &SApplication::meterTick, this,
                       [this]( offset_t, qint64, bool ) {
@@ -2299,16 +2367,7 @@ SMainWindow::SMainWindow()
                               1000.0 * (double) ( app.inputLatencyFramesProject()
                                                   + app.outputLatencyFramesProject() )
                               / rate;
-                          qLatencyLabel_->setText(
-                              QStringLiteral( "\u21ba %1 ms" )
-                                  .arg( QString::number( rt, 'f', 1 ) ) );
-                          // PDC is out of scope (proposal 37 P9): the live lane
-                          // is not delay-compensated, so the tooltip says so
-                          // rather than letting the number imply it.
-                          qLatencyLabel_->setToolTip(
-                              QStringLiteral( "%1\nThe live monitoring lane is "
-                                              "NOT plugin-delay-compensated." )
-                                  .arg( full ) );
+                          showLatencyReading( rt, full );
                       } );
 
     addToolBar( Qt::TopToolBarArea, qTBTransport_ );

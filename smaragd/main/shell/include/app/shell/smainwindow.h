@@ -674,6 +674,25 @@ public:
     //   dragRange             — a REAL drag in the active arranger's ruler
     //                           band, from `from` to `to` (frames).
     QString describeTransportReadout();
+    //   describeTransportRow  — QBX-364: every widget the transport toolbar
+    //                           holds, in toolbar order, as
+    //                           `<objectName>=<0|1>`, '|'-joined: 1 while its
+    //                           WIDTH CANNOT FOLLOW what it shows (a fixed
+    //                           width, min == max, or a reserved minimum its
+    //                           own hint fits; the readout answers for its
+    //                           three labels, STransportReadout::widthPinned).
+    //                           The play/stop/record buttons are icons and are
+    //                           not listed. Then `|latency=<shown text>`.
+    //                           Read off the widgets' own constraints, never a
+    //                           remembered reservation. Fields APPENDED.
+    //   showLatencyReading    — what the meterTick refresh does with a new
+    //                           latency: the label's text (`\u21ba <ms> ms`,
+    //                           one decimal) and its tooltip. Public as the
+    //                           test seam `show-latency-reading`, so a case
+    //                           can put the WIDEST plausible reading on the
+    //                           real label; the next real change overwrites it.
+    QString describeTransportRow();
+    void showLatencyReading( double roundTripMs, const QString &report );
     //   describeProjectSurfaces — the OTHER controls of the per-song values
     //                           File -> Project Settings... edits (QBX-326),
     //                           read off the real QActions:
@@ -1217,6 +1236,9 @@ private:
     // a question the transport bar should be able to answer.
     QLabel *qLatencyLabel_ = nullptr;
     QString lastLatencyText_;
+    // The latency label's text for a round trip, the one spelling the
+    // refresh, the reservation and the test seam share (QBX-364).
+    static QString latencyText_( double roundTripMs );
 
     // The POSITION / TIME SELECTION readout beside the transport (QBX-215).
     // It follows the ACTIVE arranger's range (readoutArranger_, re-targeted
