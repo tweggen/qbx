@@ -16,6 +16,7 @@ using namespace std;
 #include "app/model/sproject.h"
 #include "app/model/sprojectprops.h"
 #include "app/model/sexternfile.h"
+#include "app/model/svaultref.h"
 #include "tw/schedule/capture_revalidator.h"
 
 // Minimal XML escaping for embedding a JSON string inside a single-quoted
@@ -431,13 +432,51 @@ void SProject::endLoad()
     isLoading_ = false;
 }
 
-void SProject::noteMissingFile( const QString &stored, const QString &resolved )
+void SProject::noteMissingFile( const QString &stored, const QString &resolved,
+                                const QString &where )
 {
     // De-duplicate: one sample referenced by six clips is ONE missing file to
     // the user, and the report reads as a list of files, not of references.
     for( const MissingFile &m : missingFiles_ )
         if( m.resolved == resolved ) return;
-    missingFiles_.push_back( MissingFile{ stored, resolved } );
+    missingFiles_.push_back( MissingFile{ stored, resolved, where } );
+}
+
+void SProject::forgetMissingVaultRef( const QString &hash )
+{
+    if( hash.isEmpty() ) return;
+    for( int i = missingVaultRefs_.size() - 1; i >= 0; --i )
+        if( missingVaultRefs_[i].ref.hash == hash ) missingVaultRefs_.remove( i );
+    // The clip line a vault placeholder adds is keyed `vault:<hash> -- <why>`
+    // (SPlainWave::instantiateVaultRef_).
+    const QString key = SVaultRef::srcOf( hash );
+    for( int i = missingFiles_.size() - 1; i >= 0; --i ) {
+        const QString &r = missingFiles_[i].resolved;
+        if( r == key || r.startsWith( key + QLatin1Char( ' ' ) ) ) missingFiles_.remove( i );
+    }
+}
+
+QString SProject::relinkMissingExternFile( const QString &key, const QString &localPath,
+                                           const SVaultRef *ref )
+{
+    SExternFile *ef = externFileDict_.value( key );
+    if( !ef ) return QStringLiteral( "no extern file %1" ).arg( key );
+    if( !ef->isMissing() ) return QStringLiteral( "%1 is not missing" ).arg( key );
+    // One object per local file (linkToFile's cache): a found file that this
+    // project ALREADY reads under another reference cannot become a second
+    // object on the same path -- the dictionary has one slot per path and
+    // ~SPlainWave deregisters by name. Refused, with the reason; rare.
+    if( key != localPath && externFileDict_.contains( localPath ) )
+        return QStringLiteral( "%1 is already in this project as another sample" ).arg( localPath );
+    const QString why = ef->relinkMissingTo( localPath );
+    if( !why.isEmpty() ) return why;
+    if( ref ) ef->setVaultRef( *ref );
+    // Rekey, as relocateExternFile does, and announce it the same way.
+    externFileDict_.remove( key );
+    externFileDict_.insert( localPath, ef );
+    emit externFileRemoved( key );
+    emit externFileAdded( *ef );
+    return QString();
 }
 
 bool SProject::relocateExternFile( const QString &from, const QString &to )
@@ -462,6 +501,17 @@ bool SProject::relocateExternFile( const QString &from, const QString &to )
     return true;
 }
 
+static QVector<SProject::ExternalSourceProvider> &externalSourceProviders()
+{
+    static QVector<SProject::ExternalSourceProvider> providers;
+    return providers;
+}
+
+void SProject::registerExternalSourceProvider( ExternalSourceProvider p )
+{
+    if( p && !externalSourceProviders().contains( p ) ) externalSourceProviders().append( p );
+}
+
 QStringList SProject::externalMediaPaths() const
 {
     QStringList out;
@@ -473,6 +523,15 @@ QStringList SProject::externalMediaPaths() const
     for( auto it = externFileDict_.constBegin();
          it != externFileDict_.constEnd(); ++it ) {
         if( !it.value() ) continue;
+        // A VAULT REFERENCE (plan 59 inv. 7) is outside wherever the vault
+        // keeps its file: the project does not carry it. A placeholder is
+        // keyed `vault:<hash>` and carries the reference it was read with.
+        const SVaultRef &ref = it.value()->vaultRef();
+        if( ref.isValid() ) { out << SVaultRef::srcOf( ref.hash ); continue; }
+        if( SVaultRef::isVaultSrc( it.value()->getFileName() ) ) {
+            out << it.value()->getFileName();
+            continue;
+        }
         const QString abs = QDir::cleanPath(
             QFileInfo( it.value()->getFileName() ).absoluteFilePath() );
         // "Inside the project folder" means inside it OR ANY SUBDIRECTORY of
@@ -483,7 +542,11 @@ QStringList SProject::externalMediaPaths() const
             continue;
         out << abs;
     }
+    // The slices' own references (a sampler layer's source).
+    for( ExternalSourceProvider p : externalSourceProviders() )
+        out << p( *this, projectDir );
     out.sort();
+    out.removeDuplicates();   // a clip and a layer on one item are one item
     return out;
 }
 

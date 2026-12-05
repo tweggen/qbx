@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Plan 59 V3 (QBX-360), AC5: a project whose ONLY outside reference is a
+  sampler layer's `file:` source is NOT self-contained. Before V3 the check
+  (SProject::externalMediaPaths(), the banner's number) saw extern files only,
+  so this project reported self-contained on main and its folder travelled
+  without the sample (watched failing there: `external is 0 expected 1`).
+
+  Then "Make self-contained" copies the source into <project>/media/ and
+  rewrites the layer to the project-relative copy; the layer still plays it.
+-->
+<SActionScript version="1" name="self_contained_sampler_source">
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+    <insert-plugin trackPath="0" slotIndex="0"
+                   format="tw" uid="tw.native.nassaudigital"
+                   name="NassauDigital" vendor="Nassau"
+                   path="" nIn="0" nOut="2"/>
+    <add-zone trackPath="0" slotIndex="0" keyLo="0" keyHi="127" rootKey="60" mode="oneshot">
+      <layer src="file:../test_sawtooth.wav"/>
+    </add-zone>
+    <wait-sampler-generations trackPath="0" slotIndex="0"/>
+    <save-project path="../../build/test-output/self_contained_sampler_source/song.qxp"/>
+
+    <!-- No extern file at all, and still one item outside the folder. -->
+    <assert-extern-files count="0" missing="0" external="1"/>
+
+    <make-self-contained/>
+    <assert-log level="info" contains="make-self-contained: copied=1 waves=0 layers=1 missing=0 failed=0"/>
+    <assert-extern-files count="0" external="0"/>
+    <wait-sampler-generations trackPath="0" slotIndex="0"/>
+    <assert-sampler-layer trackPath="0" slotIndex="0" layer="2" generation="2" rendering="0"/>
+    <save-project path="../../build/test-output/self_contained_sampler_source/song.qxp"/>
+    <assert-file-contains path="../../build/test-output/self_contained_sampler_source/song.qxp"
+                          text="src=&quot;file:media/test_sawtooth.wav&quot;"/>
+  </actions>
+
+</SActionScript>

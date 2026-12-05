@@ -324,6 +324,27 @@ set_tests_properties(qxa.vault_prefs_xproc PROPERTIES
     TIMEOUT 600
 )
 
+# --- an export bundle opens with the vault OFF (plan 59 V3, QBX-360, AC3) ----
+#
+# "An export bundle opens and renders identically with the vault disabled":
+# SMARAGD_VAULT_DIR=off is read at startup, so pass 1 (vault on) renders and
+# exports and pass 2 (vault off) opens the bundle and compares its render
+# with pass 1's. The passes live in tests/cases/vault_bundle_xproc/, outside
+# the glob, as qxa.vault_xproc's do.
+add_test(NAME qxa.vault_bundle_xproc
+    COMMAND ${CMAKE_COMMAND}
+            -DRUNNER=$<TARGET_FILE:smaragd>
+            -DCASEDIR=${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/vault_bundle_xproc
+            -DOUTDIR=${CMAKE_BINARY_DIR}/test-output/vault_bundle_xproc
+            -DWORKDIR=${CMAKE_CURRENT_SOURCE_DIR}/tests/cases
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_vault_bundle_xproc.cmake
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases
+)
+set_tests_properties(qxa.vault_bundle_xproc PROPERTIES
+    ENVIRONMENT "SMARAGD_RENDER_TIMEOUT_MS=180000"
+    TIMEOUT 600
+)
+
 # mc_legacy_pull_wide is proposal 36 AC B4.6: the LEGACY PULL path, exercised
 # wide. SMARAGD_REVAL_WORKERS=0 disables the revalidator entirely, so there is no
 # scheduler, no plan and no bound input pages -- every page is materialised by

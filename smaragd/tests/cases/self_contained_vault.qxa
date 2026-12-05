@@ -1,0 +1,147 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Plan 59 V3 (QBX-360): "Make self-contained" over every kind of outside
+  reference at once: a vault clip, a clip on a file outside the project, a
+  vault sampler layer (a plain program AND a library's overlay) and a sampler
+  layer on a file outside the project.
+
+  Every file is GENERATED (write-test-sample) or the repository's own
+  test_sawtooth.wav; no third-party sound.
+
+  The fixture: a vault holding Drums/kick.wav and Tones/a440.wav.
+    track 0  audio: the vault kick (place-vault-item) at 0, and
+             ../test_sawtooth.wav (outside) at 1 s.
+    track 1  NassauDigital, a program of its own: one zone over every key,
+             layer 2 = the vault a440; a note.
+    track 2  NassauDigital, a LIBRARY instance (sampler_library_keys_v1):
+             layer 2 = the vault a440 (an overlay edit); a note on key 40.
+    track 3  NassauDigital, a program of its own: layer 2 =
+             file:../test_sawtooth.wav (outside, the same file as the clip).
+
+  Gated (ticket QBX-360's acceptance):
+    AC1  make-self-contained leaves externalMediaPaths() empty (three items
+         outside before: two vault items and one file, the clip and the layer
+         on it being one item), and the project renders the same before and
+         after (assert-file-identical).
+    AC2  one undo restores every reference, the sampler sources included: the
+         saved .qxp is byte-identical to the one saved before. A redo is the
+         same pass again, reusing the copies (nothing copied twice).
+-->
+<SActionScript version="1" name="self_contained_vault">
+
+  <setup project="new"/>
+
+  <actions>
+    <set-vault-path path=""/>
+    <write-test-sample clear="vault" path="vault/Drums/kick.wav" kind="kick"/>
+    <write-test-sample path="vault/Tones/a440.wav" kind="tone" hz="440" ms="1500"/>
+    <set-vault-path path="vault"/>
+    <rescan-vault/>
+    <assert-vault-index files="2" hashed="2"/>
+
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <insert-plugin trackPath="1" slotIndex="0"
+                   format="tw" uid="tw.native.nassaudigital"
+                   name="NassauDigital" vendor="Nassau"
+                   path="" nIn="0" nOut="2"/>
+    <insert-midi-clip trackPath="1" timePos="0" duration="3840" name="Hit"/>
+    <add-note clip="1,0" tick="0" dur="960" key="60" velocity="127" channel="0"/>
+    <add-zone trackPath="1" slotIndex="0" keyLo="0" keyHi="127" rootKey="60" mode="oneshot">
+      <layer src="test:none"/>
+    </add-zone>
+    <insert-plugin trackPath="2" slotIndex="0"
+                   format="tw" uid="tw.native.nassaudigital"
+                   name="NassauDigital" vendor="Nassau"
+                   path="" nIn="0" nOut="2"/>
+    <set-sampler-library trackPath="2" slotIndex="0" path="../sampler_library_keys_v1.xml"/>
+    <insert-midi-clip trackPath="2" timePos="0" duration="3840" name="Lib"/>
+    <add-note clip="2,0" tick="480" dur="960" key="40" velocity="100" channel="0"/>
+    <insert-plugin trackPath="3" slotIndex="0"
+                   format="tw" uid="tw.native.nassaudigital"
+                   name="NassauDigital" vendor="Nassau"
+                   path="" nIn="0" nOut="2"/>
+    <add-zone trackPath="3" slotIndex="0" keyLo="0" keyHi="127" rootKey="60" mode="oneshot">
+      <layer src="file:../test_sawtooth.wav"/>
+    </add-zone>
+    <insert-midi-clip trackPath="3" timePos="0" duration="3840" name="Saw"/>
+    <add-note clip="3,0" tick="960" dur="960" key="60" velocity="90" channel="0"/>
+
+    <place-vault-item path="Drums/kick.wav" trackPath="0" timePos="0"/>
+    <add-sample trackIndex="0" filePath="../test_sawtooth.wav" timePos="48000"/>
+    <place-vault-item path="Tones/a440.wav" trackPath="1" slotIndex="0" layer="2"/>
+    <place-vault-item path="Tones/a440.wav" trackPath="2" slotIndex="0" layer="2"/>
+    <wait-sampler-generations trackPath="1" slotIndex="0"/>
+    <wait-sampler-generations trackPath="2" slotIndex="0"/>
+    <wait-sampler-generations trackPath="3" slotIndex="0"/>
+    <save-project path="../../build/test-output/self_contained_vault/song.qxp"/>
+    <save-project path="../../build/test-output/self_contained_vault/s0.qxp"/>
+    <save-project path="../../build/test-output/self_contained_vault/song.qxp"/>
+
+    <!-- Outside: vault:<kick>, vault:<a440> (two layers, one item) and the
+         sawtooth (a clip and a layer, one item). Two extern files. -->
+    <assert-extern-files count="2" missing="0" external="3"/>
+    <render filename="before.wav" format="wav" quality="10" durationSec="2.5"/>
+    <!-- The material is there to compare: not a silent render. -->
+    <assert-audio-energy filename="before.wav" startFrame="0" frameCount="96000" minRms="0.05"/>
+
+    <!-- ============================================ AC1: one pass -->
+    <make-self-contained/>
+    <assert-log level="info" contains="make-self-contained: copied=3 waves=2 layers=3 missing=0 failed=0"/>
+    <assert-extern-files count="2" missing="0" external="0"/>
+    <assert-vault-refs vaultWaves="0"/>
+    <wait-sampler-generations trackPath="1" slotIndex="0"/>
+    <wait-sampler-generations trackPath="2" slotIndex="0"/>
+    <wait-sampler-generations trackPath="3" slotIndex="0"/>
+    <render filename="after.wav" format="wav" quality="10" durationSec="2.5"/>
+    <assert-file-identical actual="after.wav" expected="before.wav"/>
+    <save-project path="../../build/test-output/self_contained_vault/song.qxp"/>
+    <assert-file-contains path="../../build/test-output/self_contained_vault/song.qxp"
+                          text="filename='media/kick.wav'"/>
+    <assert-file-contains path="../../build/test-output/self_contained_vault/song.qxp"
+                          text="filename='media/test_sawtooth.wav'"/>
+    <assert-file-contains path="../../build/test-output/self_contained_vault/song.qxp"
+                          text="src=&quot;file:media/a440.wav&quot;"/>
+    <assert-file-contains path="../../build/test-output/self_contained_vault/song.qxp"
+                          text="src=&quot;file:media/test_sawtooth.wav&quot;"/>
+    <!-- No vault reference left at all (inv. 7): the library's overlay had
+         written the vault src itself, and that verb is rewritten where it
+         stands, so no history keeps a <vaultref> alive either. -->
+    <assert-file-contains path="../../build/test-output/self_contained_vault/song.qxp"
+                          text="vault:" absent="true"/>
+    <assert-file-contains path="../../build/test-output/self_contained_vault/song.qxp"
+                          text="&lt;vaultref" absent="true"/>
+    <assert-file-contains path="../../build/test-output/self_contained_vault/song.qxp"
+                          text="vault/" absent="true"/>
+    <!-- The copies are the very bytes. -->
+    <assert-file-identical actual="../../build/test-output/self_contained_vault/media/a440.wav"
+                           expected="vault/Tones/a440.wav"/>
+    <assert-file-identical actual="../../build/test-output/self_contained_vault/media/kick.wav"
+                           expected="vault/Drums/kick.wav"/>
+
+    <!-- ============================================ AC2: one undo -->
+    <undo count="1"/>
+    <assert-extern-files count="2" missing="0" external="3"/>
+    <assert-vault-refs vaultWaves="1" placeholders="0"/>
+    <save-project path="../../build/test-output/self_contained_vault/s2.qxp"/>
+    <assert-file-identical actual="../../build/test-output/self_contained_vault/s2.qxp"
+                           expected="../../build/test-output/self_contained_vault/s0.qxp"/>
+    <wait-sampler-generations trackPath="1" slotIndex="0"/>
+    <wait-sampler-generations trackPath="2" slotIndex="0"/>
+    <wait-sampler-generations trackPath="3" slotIndex="0"/>
+    <render filename="undone.wav" format="wav" quality="10" durationSec="2.5"/>
+    <assert-file-identical actual="undone.wav" expected="before.wav"/>
+
+    <!-- A redo is the pass again: the copies are REUSED (the same bytes), no
+         "(2)" is made. -->
+    <redo count="1"/>
+    <assert-log level="info" contains="make-self-contained: copied=3 waves=2 layers=3 missing=0 failed=0"/>
+    <assert-extern-files count="2" missing="0" external="0"/>
+    <save-project path="../../build/test-output/self_contained_vault/s3.qxp"/>
+    <assert-file-contains path="../../build/test-output/self_contained_vault/s3.qxp"
+                          text="(2)" absent="true"/>
+  </actions>
+
+</SActionScript>

@@ -758,7 +758,16 @@ changed for it.
       FOUND, the layer plays nothing and keeps its src: <name> (hint: …,
       sha256:…) -- <why>`) and listed in `SProject::missingVaultRefs()`.
       `vaultMissing( layerId )` says why. It resolves again at the next
-      reconcile (a bind, an edit) or load.
+      reconcile (a bind, an edit) or load, and LIVE when "Find missing"
+      finds it (QBX-368, shell inv. 85): `relinkVaultItem( hash, path )`
+      resolves it again through the vault, else at the found file (kept for
+      this document only, never saved), and the layer decodes; its src stays
+      `vault:<hash>`.
+    - **A `file:` layer whose file is not there** (QBX-368) is announced once
+      per layer and src (`NassauDigital: layer <id>: sample file NOT FOUND,
+      the layer plays nothing and keeps its src: file:… -- looked for …`) and
+      listed in `SProject::missingFiles()` with `where` = "sampler layer", so
+      the load's one dialog names it. Its job still runs and fails as before.
     - **Writing one**: `place-vault-item … slotIndex= layer=` (shell) submits
       `set-layer src="vault:<hash>"` for an item that resolves now; the sampler
       verbs refuse a `vault:` src that is not `vault:sha256:<64 lowercase
@@ -767,6 +776,36 @@ changed for it.
     - **Not gated**: the sampler editor's display of a vault layer (it shows
       the src text); a library BASE whose own file names a `vault:` src (the
       core carries it as text either way; only the overlay path is measured).
+
+### QBX-360: the media a program references (plan 59 V3)
+
+39. **A LAYER THAT PLAYS A FILE IS A MEDIA REFERENCE OF THE PROJECT** (plan 59
+    §3.8, inv. 7; shell inv. 83). Before V3 a layer's `file:` source was
+    outside the self-contained check and outside collect.
+    - **`fileSources()`** lists every layer that PLAYS (the applied program
+      of a library instance: a hidden base layer or an orphaned overlay verb
+      plays nothing) whose src is `file:` or `vault:`, resolved as the job
+      would (a `vault:` src through svaultref, by hash), reporting nothing.
+    - **The self-contained check**: this slice registers an
+      `SProject::ExternalSourceProvider` that adds to
+      `externalMediaPaths()` every `vault:` source (as `vault:<hash>`) and
+      every `file:` source outside the project folder (absolute; one that does
+      not resolve is outside by definition, as a missing extern file is).
+    - **`withSources( srcs, … )`** is the program with its sources replaced,
+      computed ON A COPY and changing nothing: on a program of its own a
+      set-layer per layer; on a LIBRARY instance a recorded overlay set-layer
+      (`src` with its `src.was`), never a write into the base -- invariant 35
+      holds for the shell's passes as for every verb. `make-self-contained`
+      and `bundle-media-into-vault` apply the result with
+      `restoreProgramState()`, and their undo restores the state before, byte
+      for byte; `serialize()` writes it instead of the live program while an
+      export's `SProject::MediaRewrite` is set, so an export changes nothing.
+    - **A `<vaultref>` stays while the text names its hash**: an overlay
+      verb's `src.was` or a library base that names a `vault:` item keeps its
+      reference element after a pass that replaced what PLAYS. That is
+      history, not a reference: the check reads what plays.
+    - **Not gated**: an unreadable program (kept verbatim) is skipped by every
+      pass and written as it is.
 
 ## Value syntax (the front end's, DESIGN §2.1)
 

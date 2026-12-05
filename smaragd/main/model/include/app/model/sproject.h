@@ -523,11 +523,15 @@ public:
     struct MissingFile {
         QString stored;      // the spelling in the project file
         QString resolved;    // the absolute path searched on this machine
+        // What uses it: "clip" (a wave placeholder), or "sampler layer" (a
+        // NassauDigital layer's `file:` src, QBX-368).
+        QString where = QStringLiteral( "clip" );
     };
     void beginLoad();
     void endLoad();
     bool isLoading() const { return isLoading_; }
-    void noteMissingFile( const QString &stored, const QString &resolved );
+    void noteMissingFile( const QString &stored, const QString &resolved,
+                          const QString &where = QStringLiteral( "clip" ) );
     const QVector<MissingFile> &missingFiles() const { return missingFiles_; }
 
     // ---- VAULT REFERENCES THAT DID NOT RESOLVE (plan 59 V2, QBX-359) -----
@@ -546,6 +550,24 @@ public:
                               const QString &where );
     const QVector<MissingVaultRef> &missingVaultRefs() const { return missingVaultRefs_; }
 
+    // ---- "FIND MISSING" RE-LINKS LIVE (QBX-368) ------------------------------
+    //
+    // The vault item `hash` was found (by its bytes) and is no longer missing:
+    // its entry leaves missingVaultRefs(), and the clip line the placeholder
+    // gave missingFiles() leaves that list too, so a dialog re-reading both
+    // lists shows only what is still missing.
+    void forgetMissingVaultRef( const QString &hash );
+    // Re-link the MISSING placeholder registered under `key` (a vault item's
+    // is `vault:<hash>`) to `localPath`, live (SExternFile::relinkMissingTo),
+    // and rekey the dictionary as relocateExternFile does. `ref`, when given,
+    // replaces the object's vault reference (the hint where it was found in
+    // the vault). Not an action and not a modification: what is SAVED does
+    // not change (a vault item is saved as its reference either way), exactly
+    // as a load that resolves it does not dirty the project. Returns "" when
+    // re-linked, else why not.
+    QString relinkMissingExternFile( const QString &key, const QString &localPath,
+                                     const SVaultRef *ref = nullptr );
+
     // Re-point an already-loaded extern file at a different path on disk, with
     // the SAME content (a COPY made by "Collect external media"). Rekeys
     // externFileDict_ and tells the object, so the next save serializes the new
@@ -554,12 +576,46 @@ public:
     // valid. Returns false when `from` is not a known extern file.
     bool relocateExternFile( const QString &from, const QString &to );
 
-    // Extern files that live OUTSIDE the project file's own directory tree.
-    // Empty for an untitled project (nothing to be outside OF) and for a
-    // project whose every sample sits beside it — which is what makes a project
-    // portable as one folder. MISSING placeholders are included: an unreachable
-    // file is by definition not inside the project folder.
+    // WHAT KEEPS THIS PROJECT FROM BEING SELF-CONTAINED (plan 59 inv. 7, V3,
+    // QBX-360): every reference to media OUTSIDE the project file's own
+    // directory tree, one entry per item, sorted. Three kinds:
+    //   - an extern file outside the folder: its absolute path. MISSING
+    //     placeholders are included: an unreachable file is by definition not
+    //     inside the project folder;
+    //   - a VAULT reference (a clip's, resolved or a placeholder): `vault:<hash>`,
+    //     wherever the vault keeps the file -- a project that references the
+    //     vault does not travel as one folder (D3);
+    //   - a sampler layer source, from the providers below (objects/sampler:
+    //     a `file:` source outside the folder by its absolute path, a `vault:`
+    //     source as `vault:<hash>`).
+    // A clip and a layer on the same item are ONE entry. Empty for an untitled
+    // project (nothing to be outside OF) and for a project whose every sample
+    // sits beside it -- which is what makes a project portable as one folder.
     QStringList externalMediaPaths() const;
+
+    // Media a slice the model cannot name references outside the extern-file
+    // dictionary (a sampler layer's source), in externalMediaPaths()'s
+    // spelling: an absolute path outside `projectDir`, or `vault:<hash>`.
+    // Registered by the owning slice from a static initializer, as the extern
+    // file factory is.
+    typedef QStringList (*ExternalSourceProvider)( const SProject &, const QString &projectDir );
+    static void registerExternalSourceProvider( ExternalSourceProvider );
+
+    // A SERIALIZATION REWRITE (plan 59 §3.8, export; QBX-360). While one is
+    // set, the objects that write media references write them as it says
+    // instead of as they are: an extern file listed in `files` as the
+    // project-relative spelling of its target against `anchor` (and no
+    // <vaultref>), a sampler layer whose src is a key of `srcs` with the
+    // mapped src. Everything else is written as usual. It changes nothing in
+    // the project: export writes a bundle with it set, then clears it. Not
+    // owned; the caller keeps it alive while it is set.
+    struct MediaRewrite {
+        QString anchor;                                  // the .qxp being written
+        QHash<const SExternFile *, QString> files;       // -> absolute target
+        QHash<QString, QString> srcs;                    // sampler src -> src
+    };
+    void setMediaRewrite( const MediaRewrite *r ) { mediaRewrite_ = r; }
+    const MediaRewrite *mediaRewrite() const { return mediaRewrite_; }
 
 signals:
     void fileNameChanged( const QString & );
@@ -653,6 +709,7 @@ private:
     bool isLoading_ = false;
     QVector<MissingFile> missingFiles_;
     QVector<MissingVaultRef> missingVaultRefs_;
+    const MediaRewrite *mediaRewrite_ = nullptr;   // see setMediaRewrite()
     QHash<QString,SObject*> assetDict_;
     QHash<QString,SObject*> arrangementDict_;
     // See pinLoadedOrphan(). One reference per entry, taken with addRef().

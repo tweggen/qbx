@@ -925,6 +925,33 @@ void SCut::invalidateCapture()
     emit windowParamsChanged();
 }
 
+void SCut::contentRebound()
+{
+    // Everything this cut built was built over a placeholder: a source-less
+    // content has no random source, so the cut took it for container content,
+    // captured its silence and read THAT through its reader. The reader's
+    // fast path keys on the window only and would keep that chain, and
+    // lastGoodCapture_ would be served again by a held capture, so all three
+    // go -- the reader to oldReader_, where a snapshot the audio thread still
+    // holds keeps it alive (the swap model rebuildReader uses).
+    {
+        std::lock_guard<std::mutex> lock( mutex() );
+        oldReader_ = currentReader_;
+        currentReader_.reader.reset();
+        currentReader_.grain.reset();
+        currentReader_.captureRef.reset();
+        currentReader_.looping = false;
+        currentReader_.generation++;
+        lastGoodCapture_.reset();
+        buildSnapshot_nolock();
+    }
+    invalidateCapture();
+    // Rebuilt now, on the main thread, as setWindow does, so the first block
+    // after the re-link does not pay for it.
+    rebuildReader( getSnapshotBlocking() );
+    invalidateRenderPathRange( 0, (offset_t) getDuration() );
+}
+
 // IRevalidatable: runs on a revalidator worker before the generic preview
 // render, no locks held. Container-backed (and grained) cuts preview from the
 // offline capture; historically that was only built when PLAYBACK first

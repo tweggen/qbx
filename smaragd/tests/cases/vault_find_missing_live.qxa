@@ -1,0 +1,164 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-368: the load's "Samples not found" dialog, its "Find missing..."
+  button, and the LIVE re-link (plan 59 §3.7; shell CONTRACT inv. 82, item 6
+  and 7).
+
+  Every file is GENERATED (write-test-sample). Two one-shots of the same
+  length have the same SIZE and different BYTES (a kick and a snare of
+  300 ms; a 440 Hz and an 880 Hz tone of 1500 ms).
+
+  The project: a clip placed from the vault's Drums/kick.wav on track 0, a
+  sampler layer (track 1, layer 2) placed from Tones/a440.wav and played by
+  a note, and a second layer whose `file:` src names a file that is not
+  there (a file referenced by its PATH; it is never played).
+
+  Gated here (ticket QBX-368's acceptance criteria):
+    - the dialog's list (its own widgets, SMissingSamplesDialog::describe())
+      names each item by NAME and HINT and what uses it, the clip, the vault
+      layer AND the plain-file layer; the hash is only in the Details;
+    - the button press (the button's clicked signal, the folder picker
+      answered with `elsewhere`) finds both vault items BY HASH : the
+      folder also holds DECOYS under the items' own names, with other bytes
+      of the same size, which a name match would take : and re-links both
+      LIVE, with no load in between: the placeholder becomes the wave, the
+      layer decodes, and the render is byte-identical to the render of the
+      project loaded with both items present from the start;
+    - the same with "Add found files to the vault": the finds are copied
+      into the vault, the clip's hint follows them there, and the render
+      matches again;
+    - a find re-links THIS document only: what is saved is unchanged, and a
+      reload without the vault holding the items misses them again.
+-->
+<SActionScript version="1" name="vault_find_missing_live">
+
+  <setup project="new"/>
+
+  <actions>
+    <set-vault-path path=""/>
+    <write-test-sample clear="vault" path="vault/Drums/kick.wav" kind="kick"/>
+    <write-test-sample path="vault/Tones/a440.wav" kind="tone" hz="440" ms="1500"/>
+    <!-- The originals OUTSIDE the vault under other names, and DECOYS under
+         the items' own names: other bytes of the same size, sorted BEFORE
+         the originals, so a search that took a name (or a size) would take
+         them first. -->
+    <write-test-sample clear="elsewhere" path="elsewhere/a/kick.wav" kind="snare"/>
+    <write-test-sample path="elsewhere/a/a440.wav" kind="tone" hz="880" ms="1500"/>
+    <write-test-sample path="elsewhere/old/bd.wav" kind="kick"/>
+    <write-test-sample path="elsewhere/pads/sine.wav" kind="tone" hz="440" ms="1500"/>
+    <set-vault-path path="vault"/>
+    <rescan-vault/>
+
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <insert-plugin trackPath="1" slotIndex="0"
+                   format="tw" uid="tw.native.nassaudigital"
+                   name="NassauDigital" vendor="Nassau"
+                   path="" nIn="0" nOut="2"/>
+    <insert-midi-clip trackPath="1" timePos="0" duration="3840" name="Hit"/>
+    <add-note clip="1,0" tick="0" dur="960" key="60" velocity="127" channel="0"/>
+    <add-zone trackPath="1" slotIndex="0" keyLo="0" keyHi="100" rootKey="60" mode="oneshot">
+      <layer src="test:none"/>
+    </add-zone>
+    <!-- A layer on a file referenced by its path that is not there; no note
+         reaches its key. -->
+    <add-zone trackPath="1" slotIndex="0" keyLo="110" keyHi="127" rootKey="110" mode="oneshot">
+      <layer src="file:q368_not_there.wav"/>
+    </add-zone>
+    <place-vault-item path="Drums/kick.wav" trackPath="0" timePos="0"/>
+    <place-vault-item path="Tones/a440.wav" trackPath="1" slotIndex="0" layer="2"/>
+    <wait-sampler-generations trackPath="1" slotIndex="0"/>
+    <save-project path="../../build/test-output/vault_find_missing_live/f1.qxp"/>
+
+    <!-- ================== the reference: both items there from the start -->
+    <load-project path="../../build/test-output/vault_find_missing_live/f1.qxp"/>
+    <drain-pending-deletes/>
+    <wait-sampler-generations trackPath="1" slotIndex="0"/>
+    <assert-vault-refs missing="0" placeholders="0"/>
+    <assert-sampler-layer trackPath="1" slotIndex="0" layer="2" generation="1"/>
+    <!-- Only the plain-file layer is missing, and Find missing cannot look
+         for it (no recorded contents): the button is disabled. -->
+    <missing-samples-dialog rows="1" findable="0" findEnabled="0"
+                            contains="&quot;q368_not_there.wav&quot; -- "/>
+    <missing-samples-dialog contains="(sampler layer)"/>
+    <render filename="from_start.wav" format="wav" quality="10" durationSec="2.0"/>
+
+    <!-- ============================ both vault items missing: the dialog -->
+    <!-- Other bytes of the same size at the very paths the hints name. -->
+    <write-test-sample path="vault/Drums/kick.wav" kind="snare"/>
+    <write-test-sample path="vault/Tones/a440.wav" kind="tone" hz="880" ms="1500"/>
+    <rescan-vault/>
+    <load-project path="../../build/test-output/vault_find_missing_live/f1.qxp"/>
+    <drain-pending-deletes/>
+    <wait-sampler-generations trackPath="1" slotIndex="0"/>
+    <assert-vault-refs missing="2" placeholders="1"/>
+    <assert-sampler-layer trackPath="1" slotIndex="0" layer="2" generation="0"/>
+    <render filename="missing.wav" format="wav" quality="10" durationSec="2.0"/>
+    <assert-file-identical actual="missing.wav" expected="from_start.wav" expectReject="true"/>
+    <!-- One row per item, named by NAME and HINT, saying what uses it: the
+         clip, the vault layer, the plain-file layer. The hash is not shown in
+         the list; it is in the Details. -->
+    <missing-samples-dialog rows="3" findable="2" findEnabled="1"
+                            contains="&quot;kick.wav&quot; -- Drums/kick.wav (clip)"
+                            absent="sha256"
+                            detailsContains="vault item sha256:"/>
+    <missing-samples-dialog contains="&quot;a440.wav&quot; -- Tones/a440.wav (sampler layer)"/>
+    <missing-samples-dialog contains="&quot;q368_not_there.wav&quot; -- "/>
+
+    <!-- ============================== PRESS Find missing, not into the vault -->
+    <missing-samples-dialog find="elsewhere"
+                            rows="1" findable="0"
+                            contains="status=Found 2 of 2 vault item(s); 2 re-linked."
+                            absent="kick.wav"/>
+    <!-- RE-LINKED LIVE, no load in between: no placeholder is left, nothing
+         is missing, and the hint stays (the find is not in the vault). -->
+    <assert-vault-refs missing="0" placeholders="0"
+                       contains=":Drums/kick.wav:0"/>
+    <!-- BY HASH: the originals were linked, never the decoys of the same
+         name and size. -->
+    <assert-log since="missing-samples-dialog" level="info" minCount="1" maxCount="1"
+                contains="SPlainWave: re-linked live to "/>
+    <assert-log since="missing-samples-dialog" level="info" minCount="1"
+                contains="/elsewhere/old/bd.wav"/>
+    <assert-log since="missing-samples-dialog" level="info" minCount="0" maxCount="0"
+                contains="/elsewhere/a/"/>
+    <wait-sampler-generations trackPath="1" slotIndex="0"/>
+    <assert-sampler-layer trackPath="1" slotIndex="0" layer="2" generation="1"/>
+    <render filename="relinked.wav" format="wav" quality="10" durationSec="2.0"/>
+    <assert-file-identical actual="relinked.wav" expected="from_start.wav"/>
+    <!-- What is saved does not change: the references, verbatim. -->
+    <save-project path="../../build/test-output/vault_find_missing_live/f2.qxp"/>
+    <assert-file-matches actual="../../build/test-output/vault_find_missing_live/f2.qxp"
+                         expected="../../build/test-output/vault_find_missing_live/f1.qxp"
+                         pattern="&lt;vaultref [^>]*/>" count="2"/>
+    <assert-file-matches actual="../../build/test-output/vault_find_missing_live/f2.qxp"
+                         expected="../../build/test-output/vault_find_missing_live/f1.qxp"
+                         pattern="filename='vault:[^']*'" count="1"/>
+
+    <!-- =================== a find re-links THIS document only: a reload of
+         the project misses them again (the vault still has other bytes). -->
+    <load-project path="../../build/test-output/vault_find_missing_live/f1.qxp"/>
+    <drain-pending-deletes/>
+    <wait-sampler-generations trackPath="1" slotIndex="0"/>
+    <assert-vault-refs missing="2" placeholders="1"/>
+
+    <!-- ================================ PRESS Find missing, into the vault -->
+    <missing-samples-dialog find="elsewhere" into="Found"
+                            rows="1"
+                            contains="status=Found 2 of 2 vault item(s); 2 re-linked. 2 added to the vault."/>
+    <assert-vault-index path="Found/bd.wav" indexed="1"/>
+    <assert-vault-index path="Found/sine.wav" indexed="1"/>
+    <!-- Linked to the vault's copy: the hint follows it there. -->
+    <assert-vault-refs missing="0" placeholders="0" contains=":Found/bd.wav:0"/>
+    <wait-sampler-generations trackPath="1" slotIndex="0"/>
+    <assert-sampler-layer trackPath="1" slotIndex="0" layer="2" generation="1"/>
+    <render filename="relinked_vault.wav" format="wav" quality="10" durationSec="2.0"/>
+    <assert-file-identical actual="relinked_vault.wav" expected="from_start.wav"/>
+    <!-- ...and now the next load resolves both. -->
+    <load-project path="../../build/test-output/vault_find_missing_live/f1.qxp"/>
+    <drain-pending-deletes/>
+    <wait-sampler-generations trackPath="1" slotIndex="0"/>
+    <assert-vault-refs missing="0" placeholders="0" contains=":Found/bd.wav:0"/>
+  </actions>
+
+</SActionScript>

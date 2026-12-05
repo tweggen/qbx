@@ -1286,14 +1286,39 @@ QString SSamplerProgram::layerPath_( std::uint32_t layerId, const QString &src )
 {
     if( !SVaultRef::isVaultSrc( src ) ) {
         vaultMissing_.erase( layerId );
-        return resolveFileSrc( getProjectSafe(), src );
+        const QString path = resolveFileSrc( getProjectSafe(), src );
+        // A `file:` layer whose file is not there (QBX-368): announced once
+        // per layer and src, and listed beside the missing clips, so the
+        // load's one "Samples not found" dialog names it. The job still runs
+        // and fails as before ("generation N FAILED"): nothing here changes
+        // what the layer plays.
+        if( isFileSrc( src.toStdString() ) && !path.isEmpty() && !QFileInfo::exists( path ) ) {
+            if( vaultReported_.insert( { layerId, src } ).second )
+                qWarning().noquote()
+                    << QStringLiteral( "NassauDigital: layer %1: sample file NOT FOUND, the layer "
+                                       "plays nothing and keeps its src: %2 -- looked for %3" )
+                           .arg( layerId ).arg( src, path );
+            if( SProject *p = getProjectSafe() )
+                p->noteMissingFile( src.mid( 5 ), path, QStringLiteral( "sampler layer" ) );
+        }
+        return path;
     }
     // By HASH only (plan 59 §3.7, inv. 1): the kept name and hint are passed
     // along for the report, never used to find the file.
     const QString hash = src.mid( 6 );
     SVaultRef ref      = vaultRefFor( hash );
     ref.hash           = hash;
-    const svaultref::Resolution r = svaultref::resolve( ref );
+    svaultref::Resolution r = svaultref::resolve( ref );
+    if( r.path.isEmpty() ) {
+        // Found by "Find missing" outside the vault, this document only
+        // (QBX-368). Still by hash: the find hashed it.
+        auto f = foundPaths_.find( hash );
+        if( f != foundPaths_.end() && QFileInfo::exists( f->second ) ) {
+            r.path  = f->second;
+            r.found = ref;   // the hint stays: it names a place IN the vault
+            r.why.clear();
+        }
+    }
     if( !r.path.isEmpty() ) {
         vaultMissing_.erase( layerId );
         // Keep the reference's fields; the hint is where it was found now.
@@ -1316,6 +1341,221 @@ QString SSamplerProgram::layerPath_( std::uint32_t layerId, const QString &src )
             p->noteMissingVaultRef( ref, r.why, QStringLiteral( "sampler layer" ) );
     }
     return QString();
+}
+
+namespace {
+
+// A value as the core writes it inside a double-quoted attribute.
+std::string xmlAttr( const QString &v )
+{
+    std::string out;
+    for( char c : v.toStdString() ) {
+        switch( c ) {
+        case '&': out += "&amp;"; break;
+        case '<': out += "&lt;"; break;
+        case '>': out += "&gt;"; break;
+        case '"': out += "&quot;"; break;
+        default:  out += c;
+        }
+    }
+    return out;
+}
+
+}  // namespace
+
+// --- the media this program references (plan 59 V3, QBX-360) -------------------
+
+QList<SSamplerProgram *> SSamplerProgram::programsOf( const SProject *project )
+{
+    QList<SSamplerProgram *> out;
+    if( !project ) return out;
+    for( SSamplerProgram *p : allPrograms() )
+        if( p->getProjectSafe() == project ) out.append( p );
+    return out;
+}
+
+QVector<SSamplerProgram::FileSource> SSamplerProgram::fileSources() const
+{
+    QVector<FileSource> out;
+    if( !isReadable() ) return out;
+    SProject *project = getProjectSafe();
+    for( std::uint32_t z : model_.zoneIds() ) {
+        for( std::uint32_t id : model_.layerIds( z ) ) {
+            std::string s;
+            model_.value( audio::twSamplerScope::Layer, id, "src", &s );
+            if( !isFileSrc( s ) && !isVaultSrc( s ) ) continue;
+            FileSource f;
+            f.layer = id;
+            f.src   = QString::fromStdString( s );
+            if( isVaultSrc( s ) ) {
+                // By HASH (plan 59 §3.7), as the job resolves it.
+                f.vault  = true;
+                const QString hash = SVaultRef::hashOfSrc( f.src );
+                f.ref      = vaultRefFor( hash );
+                f.ref.hash = hash.isEmpty() ? f.src.mid( 6 ) : hash;
+                const svaultref::Resolution r = svaultref::resolve( f.ref );
+                f.path = r.path;
+                f.why  = r.why;
+            } else {
+                const QString p = resolveFileSrc( project, f.src );
+                if( !p.isEmpty() && QFileInfo( p ).isFile() ) f.path = p;
+                else f.why = QStringLiteral( "%1 does not exist" ).arg( p );
+            }
+            out.append( f );
+        }
+    }
+    return out;
+}
+
+bool SSamplerProgram::withSources( const QHash<QString, QString> &srcs, ProgramState *out,
+                                   std::string *applied, int *changed, QString *why ) const
+{
+    if( changed ) *changed = 0;
+    if( !isReadable() ) {
+        if( why )
+            *why = QStringLiteral( "the stored program could not be read (%1)" ).arg( loadError_ );
+        return false;
+    }
+    // The layers that play, and the src each gets.
+    std::vector<std::pair<std::uint32_t, std::string>> edits;
+    for( std::uint32_t z : model_.zoneIds() )
+        for( std::uint32_t id : model_.layerIds( z ) ) {
+            std::string s;
+            model_.value( audio::twSamplerScope::Layer, id, "src", &s );
+            const auto it = srcs.constFind( QString::fromStdString( s ) );
+            if( it != srcs.constEnd() && it.value().toStdString() != s )
+                edits.emplace_back( id, it.value().toStdString() );
+        }
+    std::string err;
+    ProgramState st;
+    if( library_ ) {
+        // A source the OVERLAY wrote (a set-layer's or an add-layer's `src`)
+        // is the reference itself, and is rewritten where it stands: its
+        // `.was` stays, so the overlay keeps saying what it replaced. Only
+        // the attribute `src` is matched, never `src.was`; a spelling the
+        // core escapes otherwise simply does not match and falls through.
+        audio::twSamplerLibrary lib = *library_;
+        {
+            const std::string before = library_->overlayXml();
+            std::string overlay = before;
+            for( auto it = srcs.constBegin(); it != srcs.constEnd(); ++it ) {
+                const std::string from = " src=\"" + xmlAttr( it.key() ) + "\"";
+                const std::string to   = " src=\"" + xmlAttr( it.value() ) + "\"";
+                for( std::size_t at = overlay.find( from ); at != std::string::npos;
+                     at = overlay.find( from, at + to.size() ) )
+                    overlay.replace( at, from.size(), to );
+            }
+            if( overlay != before ) {
+                audio::twSamplerLibrary re;
+                if( !audio::twSamplerLibrary::fromXml( library_->baseXml(), overlay, re, &err ) ) {
+                    if( why ) *why = QString::fromStdString( err );
+                    return false;
+                }
+                re.raiseOverlayNextId( library_->overlayNextId() );
+                lib = re;
+            }
+        }
+        // What the BASE supplies is an OVERLAY edit per layer (invariant 35):
+        // the base stays the library's, the overlay says what replaced it.
+        const audio::twSamplerProgramModel now = lib.applied();
+        for( const auto &e : edits ) {
+            std::string cur;
+            now.value( audio::twSamplerScope::Layer, e.first, "src", &cur );
+            if( cur == e.second ) continue;   // rewritten in the overlay above
+            audio::twSamplerEdit ed;
+            ed.attr  = "src";
+            ed.value = e.second;
+            if( !lib.recordSet( audio::twSamplerScope::Layer, false, { e.first }, { ed }, &err ) ) {
+                if( why ) *why = QString::fromStdString( err );
+                return false;
+            }
+        }
+        st.library = true;
+        st.base    = lib.baseXml();
+        st.overlay = lib.overlayXml();
+        if( applied ) *applied = lib.applied().toXml();
+    } else {
+        audio::twSamplerProgramModel m = model_;
+        for( const auto &e : edits ) {
+            audio::twSamplerEdit ed;
+            ed.attr  = "src";
+            ed.value = e.second;
+            std::vector<audio::twSamplerPrior> prior;
+            if( !m.set( audio::twSamplerScope::Layer, false, { e.first }, { ed }, &prior, &err ) ) {
+                if( why ) *why = QString::fromStdString( err );
+                return false;
+            }
+        }
+        st.program = m.toXml();
+        if( applied ) *applied = st.program;
+    }
+    if( out ) *out = st;
+    if( changed ) *changed = (int) edits.size();
+    return true;
+}
+
+namespace {
+
+// THE SELF-CONTAINED CHECK'S SAMPLER HALF (plan 59 inv. 7): every source a
+// program of `project` plays from outside `projectDir` -- a `vault:` source
+// (wherever the vault keeps it) as `vault:<hash>`, a `file:` source by its
+// absolute path. One that does not resolve is outside by definition, as a
+// missing extern file is.
+QStringList externalSamplerSources( const SProject &project, const QString &projectDir )
+{
+    QStringList out;
+    for( SSamplerProgram *p : SSamplerProgram::programsOf( &project ) ) {
+        for( const SSamplerProgram::FileSource &f : p->fileSources() ) {
+            if( f.vault ) { out << SVaultRef::srcOf( f.ref.hash ); continue; }
+            const QString abs = QDir::cleanPath(
+                QFileInfo( f.path.isEmpty() ? resolveFileSrc( const_cast<SProject *>( &project ),
+                                                              f.src )
+                                            : f.path ).absoluteFilePath() );
+            if( abs == projectDir || abs.startsWith( projectDir + QLatin1Char( '/' ) ) ) continue;
+            out << abs;
+        }
+    }
+    return out;
+}
+
+const bool s_registerExternalSamplerSources =
+    ( SProject::registerExternalSourceProvider( &externalSamplerSources ), true );
+
+}  // namespace
+
+int SSamplerProgram::relinkVaultItem( const QString &hash, const QString &localPath )
+{
+    if( !SVaultRef::isValidHash( hash ) ) return 0;
+    std::vector<std::uint32_t> missing;
+    for( const auto &kv : vaultMissing_ ) {
+        std::string src;
+        model_.value( audio::twSamplerScope::Layer, kv.first, "src", &src );
+        if( QString::fromStdString( src ) == SVaultRef::srcOf( hash ) ) missing.push_back( kv.first );
+    }
+    if( missing.empty() ) return 0;
+    if( !localPath.isEmpty() ) foundPaths_[hash] = localPath;
+    for( std::uint32_t id : missing ) {
+        vaultMissing_.erase( id );
+        vaultReported_.erase( { id, SVaultRef::srcOf( hash ) } );
+    }
+    // The reconcile any edit runs: a missing vault layer has no generation
+    // installed, so its src differs from what is installed and it starts a
+    // job, which resolves the hash again (layerPath_) and decodes.
+    reconcileSamples_();
+    int started = 0;
+    for( std::uint32_t id : missing ) started += jobs_.count( id ) ? 1 : 0;
+    qInfo().noquote() << QStringLiteral( "NassauDigital: vault item %1 re-linked live: %2 "
+                                         "layer(s) decoding" )
+                             .arg( hash ).arg( started );
+    return started;
+}
+
+int SSamplerProgram::relinkVaultItemEverywhere( const QString &hash, const QString &localPath )
+{
+    int n = 0;
+    const std::set<SSamplerProgram *> all = allPrograms();
+    for( SSamplerProgram *p : all ) n += p->relinkVaultItem( hash, localPath );
+    return n;
 }
 
 void SSamplerProgram::cancelJob_( std::uint32_t layerId )
@@ -1796,7 +2036,36 @@ int SSamplerProgram::serialize( QTextStream &o )
     if( pad_ != 0 ) o << " pad='" << pad_ << "'";
     if( !recordInput_.isEmpty() ) o << " recordInput='" << recordInput_.toHtmlEscaped() << "'";
     o << ">\n";
-    const QString text = isReadable() ? QString::fromStdString( model_.toXml() ) : rawText_;
+    QString text = isReadable() ? QString::fromStdString( model_.toXml() ) : rawText_;
+    QString base, overlay;
+    if( library_ ) {
+        base    = QString::fromStdString( library_->baseXml() );
+        overlay = QString::fromStdString( library_->overlayXml() );
+    }
+    // AN EXPORT (plan 59 §3.8, QBX-360): the sources as the bundle holds them,
+    // computed on a copy (withSources), so this object stays as it is.
+    if( const SProject *project = getProjectSafe() ) {
+        const SProject::MediaRewrite *rw = project->mediaRewrite();
+        ProgramState st;
+        std::string  applied;
+        int          changed = 0;
+        QString      why;
+        if( rw && !rw->srcs.isEmpty() && isReadable() ) {
+            if( withSources( rw->srcs, &st, &applied, &changed, &why ) ) {
+                if( changed > 0 ) {
+                    text = QString::fromStdString( applied );
+                    if( st.library ) {
+                        base    = QString::fromStdString( st.base );
+                        overlay = QString::fromStdString( st.overlay );
+                    }
+                }
+            } else {
+                qWarning().noquote()
+                    << QStringLiteral( "NassauDigital: the export could not rewrite this "
+                                       "program's sources; it is written as it is: %1" ).arg( why );
+            }
+        }
+    }
     o << "<program>" << cdata( text ) << "</program>\n";
     // A LIBRARY program (QBX-278): the base and the overlay, each as the core
     // writes it; <program> above is what they play, for a reader that does
@@ -1805,8 +2074,7 @@ int SSamplerProgram::serialize( QTextStream &o )
     if( !rawLibrary_.isEmpty() ) {
         o << rawLibrary_ << "\n";
     } else if( library_ ) {
-        o << "<library><base>" << cdata( QString::fromStdString( library_->baseXml() ) )
-          << "</base><overlay>" << cdata( QString::fromStdString( library_->overlayXml() ) )
+        o << "<library><base>" << cdata( base ) << "</base><overlay>" << cdata( overlay )
           << "</overlay></library>\n";
     }
     // THE VAULT REFERENCES (plan 59 V2): one per hash the program (or its
@@ -1815,9 +2083,7 @@ int SSamplerProgram::serialize( QTextStream &o )
     if( !vaultRefs_.empty() ) {
         QString all = text;
         if( !rawLibrary_.isEmpty() ) all += rawLibrary_;
-        else if( library_ )
-            all += QString::fromStdString( library_->baseXml() )
-                   + QString::fromStdString( library_->overlayXml() );
+        else if( library_ ) all += base + overlay;
         for( const auto &v : vaultRefs_ )   // std::map: sorted by hash
             if( all.contains( SVaultRef::srcOf( v.first ) ) )
                 o << v.second.toXml() << "\n";

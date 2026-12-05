@@ -61,12 +61,16 @@
 #include "app/model/sappcontext.h"
 #include "app/model/sexternfile.h"
 #include "app/media/smediadrop.h"
+#include "app/shell/sselfcontained.h"
+#include "app/shell/svaultindex.h"
 #include "app/objects/midi/smidiclipactions.h"
 #include "app/model/sarmcensus.h"
 #include "app/model/splacements.h"
 #include "app/model/sunusedclips.h"
 #include "app/persistence/spurgeunusedclipsaction.h"
 #include "app/servicesui/spurgeunusedclipsdialog.h"
+#include "app/servicesui/smissingsamplesdialog.h"
+#include "app/shell/smissingsamples.h"
 #include "app/model/ssolorules.h"
 #include "app/actions/scompositeaction.h"
 #include "app/actions/ssetpropertyaction.h"
@@ -1253,13 +1257,13 @@ void SMainWindow::refreshSelfContainedBanner_()
     selfContainedBanner_->show();
 }
 
-void SMainWindow::collectExternalMedia_()
+void SMainWindow::makeSelfContained_()
 {
     if( !currentProject_ ) return;
     if( currentProject_->projectFilePath().isEmpty() ) {
         QMessageBox::information(
-            this, tr( "Collect external media" ),
-            tr( "Save the project first. The files are collected into the "
+            this, tr( "Make self-contained" ),
+            tr( "Save the project first. The files are copied into the "
                 "project file's own folder, and an unsaved project does not "
                 "have one yet." ) );
         return;
@@ -1273,103 +1277,152 @@ void SMainWindow::collectExternalMedia_()
             .filePath( QStringLiteral( "media" ) );
 
     if( QMessageBox::question(
-            this, tr( "Collect external media" ),
-            tr( "Copy %n file(s) into\n\n%1\n\nand point the project at the "
-                "copies?\n\nThe originals are left exactly where they are. "
-                "This cannot be undone, and the project must be saved "
-                "afterwards for the new locations to stick.",
+            this, tr( "Make self-contained" ),
+            tr( "Copy %n item(s) -- files outside the project folder, vault "
+                "items and sampler sources -- into\n\n%1\n\nand point the "
+                "project at the copies?\n\nThe originals are left exactly "
+                "where they are. Undo points the project back at them (the "
+                "copies stay). Save the project afterwards for the new "
+                "locations to stick.",
                 "", outside.size() ).arg( QDir::toNativeSeparators( mediaDir ) ),
             QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Yes )
         != QMessageBox::Yes )
         return;
 
-    // The copy itself lives in app/media, beside materialiseIntoProject whose
-    // rules it inherits, so a test verb and this button run the SAME pass.
+    // THE SAME VERB a script runs (plan 59 V3, QBX-360): one undoable step,
+    // through the action history, so the references move back on Undo.
     QGuiApplication::setOverrideCursor( Qt::WaitCursor );
-    QStringList skippedMissing, failed;
-    const int copied = smediadrop::collectExternalMedia(
-        currentProject_, &skippedMissing, &failed );
+    if( SActionHistory *hist = SApplication::app().actionHistory() )
+        hist->submit( new SMakeSelfContainedAction );
     QGuiApplication::restoreOverrideCursor();
-
-    if( copied > 0 ) {
-        // The references have moved IN MEMORY ONLY. Nothing here writes the
-        // .qxp — a collect that silently saved would be the one file operation
-        // in this app the user did not ask for.
-        //
-        // There is no dirty FLAG to set: hasUnsavedChanges() reads the undo
-        // stack's clean marker. A collect is deliberately not an action (it
-        // copies files, and no undo step can put a file system back the way it
-        // found it), so markModified() - resetClean() - is how a non-action
-        // change tells the window there is now something worth saving.
-        if( SActionHistory *hist = SApplication::app().actionHistory() )
-            hist->markModified();
-        updateWindowTitle();
-    }
+    const sselfcontained::Report &rep = SMakeSelfContainedAction::lastReport();
+    updateWindowTitle();
     refreshSelfContainedBanner_();
 
-    QString msg = tr( "Copied %n file(s) into the project folder.", "", copied );
-    if( !skippedMissing.isEmpty() )
-        msg += tr( "\n\n%n file(s) could not be copied because they are missing "
+    QString msg = tr( "Copied %n file(s) into the project folder.", "", rep.copied );
+    if( !rep.missing.isEmpty() )
+        msg += tr( "\n\n%n item(s) could not be copied because they are missing "
                    "on this computer. Open the project on a machine that has "
-                   "them, collect there, and save.", "", skippedMissing.size() );
-    if( !failed.isEmpty() )
-        msg += tr( "\n\n%n file(s) could not be copied.", "", failed.size() );
+                   "them, make it self-contained there, and save.", "",
+                   rep.missing.size() );
+    if( !rep.failed.isEmpty() )
+        msg += tr( "\n\n%n item(s) could not be copied.", "", rep.failed.size() );
 
     QMessageBox box( this );
-    box.setIcon( failed.isEmpty() && skippedMissing.isEmpty()
+    box.setIcon( rep.failed.isEmpty() && rep.missing.isEmpty()
                      ? QMessageBox::Information : QMessageBox::Warning );
-    box.setWindowTitle( tr( "Collect external media" ) );
+    box.setWindowTitle( tr( "Make self-contained" ) );
     box.setText( msg );
-    if( !skippedMissing.isEmpty() || !failed.isEmpty() )
-        box.setDetailedText( ( skippedMissing + failed ).join( QStringLiteral( "\n" ) ) );
+    if( !rep.missing.isEmpty() || !rep.failed.isEmpty() )
+        box.setDetailedText( ( rep.missing + rep.failed ).join( QStringLiteral( "\n" ) ) );
     box.exec();
+}
+
+void SMainWindow::fileExportBundle()
+{
+    if( !currentProject_ ) return;
+    const QString base =
+        currentProject_->projectFilePath().isEmpty()
+            ? QStringLiteral( "Untitled" )
+            : QFileInfo( currentProject_->projectFilePath() ).completeBaseName();
+    // A NEW FOLDER, named by the user: the bundle is the folder.
+    const QString folder = QFileDialog::getSaveFileName(
+        this, tr( "Export bundle" ),
+        QDir( defaultProjectDir() ).filePath( base + tr( " bundle" ) ), QString(), nullptr,
+        QFileDialog::DontUseNativeDialog );
+    if( folder.isEmpty() ) return;
+    const QString qxp = QDir( folder ).filePath( base + QStringLiteral( ".qxp" ) );
+    if( QFileInfo::exists( qxp ) ) {
+        QMessageBox::warning( this, tr( "Export bundle" ),
+                              tr( "%1 exists. An export never overwrites; choose "
+                                  "another folder." ).arg( QDir::toNativeSeparators( qxp ) ) );
+        return;
+    }
+    // Not an action on the history: it changes nothing in this project.
+    QGuiApplication::setOverrideCursor( Qt::WaitCursor );
+    SExportBundleAction exp( qxp );
+    const SApplyResult r = exp.apply( currentProject_ );
+    QGuiApplication::restoreOverrideCursor();
+    delete r.inverse;
+    if( r.applied )
+        QMessageBox::information( this, tr( "Export bundle" ),
+                                  tr( "Exported to\n\n%1\n\nwith every file it uses in "
+                                      "its media folder." ).arg( QDir::toNativeSeparators( qxp ) ) );
+    else
+        QMessageBox::warning( this, tr( "Export bundle" ),
+                              tr( "The bundle was not written. An item the project "
+                                  "uses may be missing on this computer; the log "
+                                  "names it." ) );
+}
+
+void SMainWindow::fileImportBundle()
+{
+    QFileDialog dialog( this, tr( "Import bundle" ), defaultProjectDir(),
+                        QStringLiteral( "%1 Projects (*.qxp *.QXP)" )
+                            .arg( QGuiApplication::applicationDisplayName() ) );
+    dialog.setFileMode( QFileDialog::ExistingFile );
+    dialog.setOptions( QFileDialog::DontUseNativeDialog );
+    if( dialog.exec() != QDialog::Accepted || dialog.selectedFiles().isEmpty() ) return;
+    const QString qxp = dialog.selectedFiles().at( 0 );
+
+    // THE USER CHOOSES (plan 59 §3.8): the bundle's media/ into the vault, or
+    // left with the project.
+    bool intoVault = false;
+    if( SVaultIndex::instance().isActive() ) {
+        QMessageBox ask( this );
+        ask.setWindowTitle( tr( "Import bundle" ) );
+        ask.setText( tr( "Where should the bundle's media go?" ) );
+        ask.setInformativeText(
+            tr( "Into your vault: each file is added to the vault (one the vault "
+                "already has is recognised and not copied again) and the project "
+                "references it there.\n\nWith the project: the files stay in the "
+                "bundle's media folder, beside the project." ) );
+        QPushButton *vault = ask.addButton( tr( "Into my vault" ), QMessageBox::AcceptRole );
+        QPushButton *keep  = ask.addButton( tr( "Keep with the project" ), QMessageBox::AcceptRole );
+        ask.addButton( QMessageBox::Cancel );
+        ask.setDefaultButton( keep );
+        ask.exec();
+        if( ask.clickedButton() != vault && ask.clickedButton() != keep ) return;
+        intoVault = ask.clickedButton() == vault;
+    }
+    if( !openProjectFile( qxp ) ) return;
+    if( !intoVault || !currentProject_ ) return;
+    QGuiApplication::setOverrideCursor( Qt::WaitCursor );
+    if( SActionHistory *hist = SApplication::app().actionHistory() )
+        hist->submit( new SBundleMediaIntoVaultAction );
+    QGuiApplication::restoreOverrideCursor();
+    updateWindowTitle();
+    refreshSelfContainedBanner_();
 }
 
 void SMainWindow::reportMissingSamples_()
 {
     if( !currentProject_ ) return;
-    const QVector<SProject::MissingFile> &missing = currentProject_->missingFiles();
-    if( missing.isEmpty() ) return;
+    // ONE ROW PER MISSING ITEM (QBX-368): the clips' samples and the sampler
+    // layers', vault items and files referenced by path alike.
+    const QList<smissingsamples::Row> rows = smissingsamples::rows( currentProject_ );
+    if( rows.isEmpty() ) return;
 
-    // NEVER MODAL IN A HEADLESS RUN. box.exec() would block the process until
+    // The items are in the log either way (each placeholder and each layer
+    // warns once), and this line counts them.
+    TW_LOGW( "ui.shell", "load: %d sample file(s) could not be found",
+             (int) rows.size() );
+
+    // NEVER MODAL IN A HEADLESS RUN. exec() would block the process until
     // CTest killed it at its timeout, and the failure would read as a hang
     // rather than as a dialog nobody can see — the qoffscreen failure mode
     // this repo has already paid for once. The same guard SPlainWave::setWave
     // and SPluginNativeEditor::restoreOpenEditors use, for the same reason.
-    // The paths are already in the log either way (SPlainWave warns per file).
+    // The testkit drives the dialog through its own seams instead
+    // (missing-samples-dialog).
     if( !SAppContext::get().testOutputDir().isEmpty() ) return;
 
-    // ONE dialog for the whole load, naming every file. What this replaced was
-    // one anonymous "Unable to load file." per miss, raised from inside the
-    // loader — so three unreachable samples meant three modal boxes and not one
-    // path between them. Both spellings are shown: the project says one thing
-    // (portable, possibly written on another OS) and this machine searched
-    // another, and a user whose project travels between machines needs to see
-    // which of the two is wrong.
-    QStringList lines;
-    TW_LOGW( "ui.shell", "load: %d sample file(s) could not be found",
-             (int) missing.size() );
-    for( const SProject::MissingFile &m : missing ) {
-        lines << ( m.stored == m.resolved
-                       ? m.resolved
-                       : QString( "%1\n    (searched: %2)" ).arg( m.stored, m.resolved ) );
-    }
-
-    QMessageBox box( this );
-    box.setIcon( QMessageBox::Warning );
-    box.setWindowTitle( tr( "Samples not found" ) );
-    box.setText( tr( "%n sample file(s) referenced by this project could not be "
-                     "found on this computer.", "", missing.size() ) );
-    // Say plainly what was NOT done, because the old behaviour was the opposite
-    // and a user who met it once will assume it still holds.
-    box.setInformativeText(
-        tr( "The clips using them have been kept and are SILENT. Nothing was "
-            "removed from the arrangement, and saving the project will not "
-            "discard them — they play again as soon as the files are back in "
-            "place.\n\nThey are listed in the Extern file list." ) );
-    box.setDetailedText( lines.join( "\n" ) );
-    box.setStandardButtons( QMessageBox::Ok );
-    box.exec();
+    // ONE dialog for the whole load, naming every item. What this replaced
+    // was one anonymous "Unable to load file." per miss, raised from inside
+    // the loader. Its Find missing... button re-links what it finds live
+    // (SMissingSamplesDialog).
+    SMissingSamplesDialog dlg( currentProject_, this );
+    dlg.exec();
 }
 
 void SMainWindow::updateRecentMenu()
@@ -2272,6 +2325,10 @@ SMainWindow::SMainWindow()
     updateRecentMenu();
     qFileMenu_->addAction( "&Save", Qt::CTRL | Qt::Key_S, this, SLOT( fileSave() ) );
     actSaveAs_ = qFileMenu_->addAction( "Save &as...", Qt::CTRL | Qt::SHIFT | Qt::Key_S, this, SLOT( fileSaveAs() ) );
+    // Plan 59 V3 (QBX-360): a folder another user can open, and opening one
+    // -- beside Save as, the other ways a project leaves or enters as files.
+    qFileMenu_->addAction( "&Export Bundle...", this, SLOT( fileExportBundle() ) );
+    qFileMenu_->addAction( "&Import Bundle...", this, SLOT( fileImportBundle() ) );
     qFileMenu_->addSeparator();
     qFileMenu_->addAction( "&Render...", this, SLOT( onRenderTriggered() ) );
     qFileMenu_->addSeparator();
@@ -2434,14 +2491,15 @@ SMainWindow::SMainWindow()
         selfContainedLabel_->setWordWrap( true );
         bl->addWidget( selfContainedLabel_ );
         QPushButton *collect =
-            new QPushButton( tr( "Collect external media" ), selfContainedBanner_ );
+            new QPushButton( tr( "Make self-contained" ), selfContainedBanner_ );
         collect->setToolTip(
-            tr( "Copy every file that lives outside this project's folder into "
+            tr( "Copy every file this project uses from outside its folder -- "
+                "vault items and sampler sources included -- into "
                 "<project folder>/media/ and point the project at the copies, "
-                "so the whole project travels as one folder." ) );
+                "so the whole project travels as one folder. Undoable." ) );
         bl->addWidget( collect, 0, Qt::AlignLeft );
         connect( collect, &QPushButton::clicked,
-                 this, &SMainWindow::collectExternalMedia_ );
+                 this, &SMainWindow::makeSelfContained_ );
         selfContainedBanner_->hide();
 
         vb->addWidget( selfContainedBanner_ );

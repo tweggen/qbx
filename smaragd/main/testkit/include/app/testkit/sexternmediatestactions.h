@@ -79,10 +79,11 @@ private:
 };
 
 // collect-external-media — run the SAME pass the resources dock's button runs
-// (smediadrop::collectExternalMedia), with the confirmation dialog and the
-// report replaced by attribute assertions.
+// (make-self-contained, plan 59 V3: SMakeSelfContainedAction), with the
+// confirmation dialog and the report replaced by attribute assertions. Its
+// inverse is the pass's: undoable since QBX-360.
 //
-//   expectCopied  = files re-pointed into <projectdir>/media/   (-1 = skip)
+//   expectCopied  = files copied into <projectdir>/media/       (-1 = skip)
 //   expectMissing = placeholders skipped (nothing to copy)      (-1 = skip)
 //   expectFailed  = copies that did not happen                  (-1 = skip)
 class SCollectExternalMediaAction : public SAction {
