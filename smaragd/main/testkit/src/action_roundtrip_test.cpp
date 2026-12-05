@@ -958,6 +958,20 @@ const Fixture kFixtures[] = {
       "<export-sampler-program trackPath='Drums:0' slotIndex='1' path='kit/Kit.xml'/>" },
     { "bundle-media-into-vault",
       "<bundle-media-into-vault into='Imported/Bundle'/>" },
+    // Plan 59 V4 (QBX-361): add-to-vault rejects an element with neither a
+    // path nor a layer (the layer form is the lane-addressed one, below);
+    // import-into-vault one without a path; convert-outside-media one without
+    // a <file> child; write-test-zip one without path and from.
+    { "add-to-vault",
+      "<add-to-vault trackPath='Drums:0' slotIndex='1' layer='3' into='Kits/In' reference='1'/>" },
+    { "import-into-vault",
+      "<import-into-vault path='in/My Kit.zip' into='Kits'/>" },
+    { "convert-outside-media",
+      "<convert-outside-media into='Inbox'><file path='a/kick.wav' to='vault'/>"
+      "<file path='b/snare.wav' to='project'/></convert-outside-media>" },
+    { "write-test-zip",
+      "<write-test-zip path='in/My Kit.zip' from='kit' prefix='My Kit/' deflate='0'"
+      " deflate64='Tom.wav' encrypted='Clap.wav;Rim.wav'/>" },
     { "media-browser-source",
       "<media-browser-source sourceId='local' waitMs='3000'/>" },
     { "media-browser-path",
@@ -1428,6 +1442,9 @@ const LaneRow kLaneRows[] = {
     // Plan 59 V3 (QBX-360): reads a NassauDigital program and writes FILES;
     // the lane is never touched.
     { "export-sampler-program", Accept, "read-only on a NassauDigital program, which a system lane cannot hold; writes files" },
+    // Plan 59 V4 (QBX-361): the layer form reads which file a NassauDigital
+    // layer plays (a system lane cannot hold one) and rewrites references.
+    { "add-to-vault",           Accept, "reads a NassauDigital layer's file, which a system lane cannot hold; the lane is never touched" },
     { "set-sampler-program",    Accept, "as add-zone" },
     { "restore-sampler-values", Accept, "as add-zone (the set verbs' inverse)" },
     { "select-zones",           Accept, "as add-zone; selection only" },

@@ -175,6 +175,23 @@ module starts no thread of its own and touches no other one.
    optional 4th field for the new tooltip (below), because otherwise nothing
    in the tooltip would be assertable at all.
 
+12. **LOCAL ROWS GO INTO THE VAULT FROM THEIR MENU** (plan 59 V4,
+   QBX-361). `svaultentrybrowsermenu` (shell) is a provider on the row
+   context-menu hook (`addRowMenuProvider()`, item 13, QBX-370); the panel
+   adds no item of its own and learns no vault verb. On a LOCAL row only (its
+   source has no `NeedsFetch` and no payload of its own -- a Vault row is a
+   vault item already):
+   - a FILE row: "Add to vault…" (`row-add-to-vault`): the shell's "Add to
+     vault" dialog, then `add-to-vault` (shell CONTRACT inv. 87);
+   - a FOLDER row, or a `.zip` file row (shown only with the suffix filter
+     off: the filter is audio / MIDI): "Import into vault…"
+     (`row-import-into-vault`): `import-into-vault`, a NEW vault folder named
+     after it.
+   Gated: which rows offer which item, through item 13's seam
+   (`media-browser-menu`, in `vault_zip_import`). Not gated: triggering them
+   -- their dialogs take more than a yes/no; the verbs they submit are gated
+   (hand check).
+
 13. **A ROW'S CONTEXT MENU IS BUILT FROM PROVIDERS; THE PANEL ADDS NO ITEM OF
    ITS OWN** (QBX-370). `addRowMenuProvider()` appends an
    `SMediaBrowserMenuProvider` -- `(QMenu *, const SMediaBrowserRow &,

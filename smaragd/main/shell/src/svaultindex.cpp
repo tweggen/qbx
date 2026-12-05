@@ -1012,6 +1012,25 @@ void SVaultIndex::installResolver()
         r.found.vault = v.id();
         return r;
     } );
+    // ...and the other direction (plan 59 V4, QBX-361): a local path inside
+    // the vault, as the item it is.
+    svaultref::setItemLookup( []( const QString &absPath ) {
+        SVaultRef ref;
+        SVaultIndex &idx = instance();
+        if( !idx.isActive() || !SVault::instance().isPresent() ) return ref;
+        const QString abs  = QDir::cleanPath( QFileInfo( absPath ).absoluteFilePath() );
+        const QString root = QDir::cleanPath( idx.root_ );
+        if( !abs.startsWith( root + QLatin1Char( '/' ) ) ) return ref;
+        const QString rel = idx.relOf_( abs );
+        if( !idx.contains( rel ) ) return ref;
+        ref.hash = idx.ensureHashed( rel );
+        if( !ref.isValid() ) return SVaultRef();
+        ref.size  = QFileInfo( abs ).size();
+        ref.name  = QFileInfo( rel ).fileName();
+        ref.hint  = rel;
+        ref.vault = SVault::instance().id();
+        return ref;
+    } );
 }
 
 QHash<QString, QString> SVaultIndex::searchFolders( const QStringList &folders,

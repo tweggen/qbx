@@ -296,6 +296,34 @@ rules; what the build had to decide that this section leaves open:
 - **Converting old projects** (D7): the banner's command offers, per outside
   file, either "add to vault and reference" or "collect into the project".
 
+**As built (V4, QBX-361, 2026-12-05).** Shell CONTRACT inv. 87 holds the
+rules; the author's zip decision of the same day settled the decompressor
+(miniz, MIT, vendored; Deflate64 and encrypted entries refused with a reason;
+ONE decompressor, `app/media/smediaarchive.h`, shared with QBX-351 stage 4)
+and the destination (it follows where the user imports to: into the vault a
+new vault folder named after the archive, into a project the project's
+folder). What the build had to decide that this section leaves open:
+
+- *Bytes the vault already holds* are not copied again by "Add to vault":
+  the item is that one, wherever it is (by hash, as V3's bundle import does),
+  and the report says so. The folder the user picked is used only for a new
+  copy.
+- *The reference* is one undo step over every clip and sampler layer that
+  names the file by path; undo leaves the vault copy (no undo step deletes a
+  file). A sampler layer's "Add to vault" (the editor's zone menu) takes the
+  files of the selected zones' layers.
+- *An import* is always a NEW folder ("<name> (2)" when taken), is hashed and
+  indexed before it returns, writes no sidecar (§3.4), and is not an undo
+  step. A single top folder inside an archive is kept as it is ("My Kit/My
+  Kit/..."): stripping it is a question left to the author.
+- *The conversion dialog* defaults each file to "Add to vault and reference"
+  when a vault exists, else "Collect into the project" (the vault choice
+  greyed); "Leave as it is" is the third choice. One undo step for all.
+- *Zip files in the media browser*: the browser's suffix filter (audio /
+  MIDI) does not show `.zip` rows, so a zip is imported from File > Import
+  Zip into Vault...; the browser's row menu imports a FOLDER, and a `.zip`
+  row when the filter is off.
+
 ### 3.10 Roaming preferences (D9)
 
 - `.prefs/<group>.json`, one file per group, for example `metronome`, `mixer`,

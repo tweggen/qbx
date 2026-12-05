@@ -3787,6 +3787,104 @@ check per platform), the Up button, the dock's pixels, the tag-editing UI
 vault (measured by hand for the PR; the search is a linear pass over the
 snapshot on the GUI thread).
 
+## inv. 87 — content ENTERS the vault only by an explicit act: "Add to vault", a zip or folder IMPORT into a NEW vault folder, or the banner's CONVERSION of old outside paths; one decompressor serves every zip (plan 59 V4, QBX-361)
+
+`svaultentry.h` holds the verbs, `svaultentryui.h` the gestures that submit
+them. They are built from inv. 83's passes, exposed in `sselfcontained.h`
+for this: `planIntoVault()` (a file becomes a vault item -- the vault's own
+when it holds the BYTES anywhere, else a copy -- and every reference to it a
+vault reference), `planIntoProject()` (make-self-contained's copy, for the
+files a filter takes), `finish()` (the programs rewritten once over every
+src, then everything moved in ONE step, whose inverse puts every reference
+back byte for byte). make-self-contained and bundle-media-into-vault run on
+the same pieces, so the copy rules (`smediadrop::materialiseIntoDir`: never an
+overwrite, the same bytes reused) and the undo are one implementation.
+
+1. **Add to vault** (`add-to-vault`, §3.9) is a command on a clip's file (the
+   extern file list's row menu), a media-browser sample (mediabrowser item
+   12) and a sampler layer (the sampler editor's zone menu: the files of the
+   selected zones' layers). The file is copied into the vault folder the user
+   picks (default `Inbox/`, created when missing), HASHED, and its SIDECAR
+   written (§3.4: "Add to vault" is one of the two writers' callers; inv.
+   80's `writeSidecar()` keeps tags and note an item already has). Bytes the
+   vault already holds anywhere are NOT copied again: the item is that one
+   (`present`). This is a decision of this milestone: identity is the hash
+   (D4), and a second copy would only be a duplicate the index notes.
+2. **The reference is offered, and undoable.** When the project uses the
+   file, the dialog offers "Use the vault copy in this project" (checked);
+   with it, every clip and every sampler layer that names the file BY PATH
+   becomes a vault reference in ONE undo step, and one undo restores the old
+   references exactly (the saved `.qxp` byte-identical to the one before; the
+   vault copy stays -- no undo step deletes a file). Without it, or for a
+   sample nothing in the project uses, the project does not change and there
+   is no undo step.
+3. **Zip or folder import** (`import-into-vault`) goes into a NEW folder at
+   the vault's top named after the archive or folder -- `"<name> (2)"`, ...
+   when taken: an import never merges into, or writes over, anything the
+   vault holds (D13, inv. 2) -- and the index rescans and hashes everything
+   before the verb returns (§3.9: "hashed and indexed"). No sidecar is
+   written (§3.4). Not an undo step: it changes no project, and what it
+   copied stays, as every vault copy does. The DESTINATION FOLLOWS WHERE THE
+   USER IMPORTS TO (the author, 2026-12-05): File > Import Zip / Folder into
+   Vault... and the media browser's row menu import into the vault; an
+   import into a PROJECT (QBX-351 stage 4, the drum mapper's zip input) calls
+   the same decompressor with the project's folder.
+4. **ONE DECOMPRESSOR** (the author, 2026-12-05): `app/media/smediaarchive.h`
+   over miniz (MIT, `smaragd/third_party/miniz` with its LICENSE). Deflate64,
+   encrypted (and AES) entries, any method but stored and Deflate, symbolic
+   links, a path that leaves the destination (`..`, a drive letter) and an
+   entry that fails its CRC are REFUSED with the reason, and the REST OF THE
+   ARCHIVE STILL IMPORTS; the import's report names each refusal. Folder
+   entries, hidden entries and `__MACOSX/` are skipped and counted. Each file
+   lands by the copy rules. Nothing else in the product reads a zip.
+5. **Conversion of old outside paths** (D7, `convert-outside-media`): the
+   self-contained banner's "Convert outside files..." lists every OLD outside
+   path (`sselfcontained::outsideFiles()`: a file a clip or a layer names by
+   path outside the project folder; vault references are not old paths) and
+   offers, per file, "Add to vault and reference" (as item 2), "Collect into
+   the project" (as make-self-contained) or "Leave as it is" -- ALL IN ONE
+   UNDO STEP. A file not in that list (or missing here) is left alone and
+   logged. With no vault the vault choice is greyed. Its default is "Add to
+   vault and reference" when a vault exists, else "Collect into the project"
+   (a decision of this milestone; the plan names the two choices only).
+6. **The drum mapper over a vault folder writes references** (§3.9):
+   `map-drum-folder` asks `svaultref::itemAt()` (the index's inverse lookup,
+   installed beside the resolver) per file, and a vault item becomes
+   `vault:<hash>`, never a path into the vault (D6).
+
+Gates: `vault_add_to_vault.qxa` (AC1: a clip's file added to `Inbox/` with its
+sidecar and referenced, the render byte-identical; one undo restoring the
+saved `.qxp` byte-identically, the copy kept; redo without a second copy;
+bytes the vault holds found BY HASH for a clip and a layer at once; a layer's
+file by the layer form; a media-browser sample with no reference leaving the
+project byte-identical; refusals), `vault_zip_import.qxa` (AC2/AC3: a
+GENERATED zip into a new folder, files=3 refused=2 skipped=1, the Deflate64
+and encrypted refusals logged with their reasons, every file byte-identical
+and HASHED when the verb returns, no sidecar; the same zip again into `"My
+Kit (2)"`; a folder import; refusals; map-drum-folder over the imported
+folder writing `vault:` layers that play), `vault_convert_outside.qxa` (AC4:
+two files to the vault, two into the project, one step; no `src/` left in
+the `.qxp`; the render byte-identical; one undo byte-identical) and
+`media_archive_test` (the decompressor: ordinary, Deflate64 / encrypted /
+AES, zip slip, hidden entries, never-overwrite, a CRC mismatch, not a zip, a
+symbolic link -- every archive generated in the test).
+
+The media browser's items are a row-menu provider (`svaultentrybrowsermenu`,
+mediabrowser items 12/13); which rows offer them is gated in
+`vault_zip_import` through `media-browser-menu`.
+
+**NOT GATED (hand checks):** the widgets -- the extern file list's row menu,
+triggering the media browser's items, the sampler editor's zone-menu item, the "Add to
+vault" and "Convert outside files" dialogs, File > Import Zip / Folder into
+Vault... and their reports (no testkit seam builds them off screen, inv. 83's
+gap); a REAL archive from another tool (7-Zip, macOS Archive Utility, a
+WinZip AES file) -- the gates' archives are generated, so a third-party
+writer's quirks (data descriptors, ZIP64, CP437 names) are exercised only by
+miniz's own reading of them; an import of a very large archive or folder
+(synchronous, on the GUI thread, with a wait cursor); Windows paths outside
+the ANSI code page (the archive is read through QFile for them, not
+exercised here).
+
 ## inv. 88 — the vault's TRASH lives in the media browser's Vault view: "Move to vault trash…" on an item, a Trash folder with "Restore", "Empty trash…" on the folder; trash items are browse-only (plan 59 §3.12/§3.14, QBX-370)
 
 The author's decision of 2026-12-05: V7's trash (inv. 84) is reached where a

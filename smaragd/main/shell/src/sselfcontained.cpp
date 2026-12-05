@@ -160,17 +160,14 @@ QString resolvedAgainstCwd( const QString &path )
 
 }  // namespace
 
-}  // namespace sselfcontained
-
-using namespace sselfcontained;
-
 // ============================================================ restore ===
 
 namespace {
 
-// THE INVERSE of make-self-contained and bundle-media-into-vault: every
-// reference back where it was. Live-only (it holds the objects), not a verb;
-// its own inverse moves them forward again.
+// THE INVERSE of make-self-contained, bundle-media-into-vault and plan 59
+// V4's add-to-vault and convert-outside-media: every reference back where it
+// was. Live-only (it holds the objects), not a verb; its own inverse moves
+// them forward again.
 class SMoveMediaRefsAction : public SAction
 {
 public:
@@ -202,6 +199,223 @@ private:
     QString what_;
 };
 
+}  // namespace
+
+// ============================================================ the plans ===
+
+void planIntoProject( SProject *project, const Filter &only, Plan *plan, Report *rep )
+{
+    const QString projectDir = QDir::cleanPath( project->projectDir() );
+    const QString mediaDir   = QDir( projectDir ).filePath( QStringLiteral( "media" ) );
+    const int copiesBefore   = plan->copies.size();
+    QHash<QString, QString> copyOf;   // local source -> its copy
+
+    // THE EXTERN FILES. Two references may not share one dictionary key, so a
+    // copy whose name another extern file already holds (or that this pass
+    // gave to another one) is not reused: its bytes go to "(2)".
+    const auto files = sortedExternFiles( project );
+    QSet<QString> keys;
+    for( const auto &kv : files ) keys.insert( kv.first );
+    QSet<QString> taken;
+    for( const auto &kv : files ) {
+        SExternFile *f = kv.second;
+        const bool vault = isVaultFile( f );
+        if( !vault && insideDir( resolvedAgainstCwd( kv.first ), projectDir ) ) continue;
+        if( only && !only( resolvedAgainstCwd( f->isMissing() ? kv.first : f->getFileName() ) ) )
+            continue;
+        if( f->isMissing() ) {
+            rep->missing << ( vault ? f->vaultRef().label() : kv.first );
+            continue;
+        }
+        const QString local = f->getFileName();
+        QString why;
+        const QString to = smediadrop::materialiseIntoDir(
+            local, copyName( local, f->vaultRef() ), mediaDir,
+            [&]( const QString &t ) { return !keys.contains( t ) && !taken.contains( t ); }, &why );
+        if( to.isEmpty() ) {
+            rep->failed << QStringLiteral( "%1: %2" ).arg( local, why );
+            continue;
+        }
+        taken.insert( to );
+        plan->copies.insert( to );
+        copyOf.insert( local, to );
+        plan->c.waves.append( WaveChange{ f, kv.first, to, f->vaultRef(), SVaultRef() } );
+    }
+
+    // THE SAMPLER LAYER SOURCES: a vault source, or a file outside the folder,
+    // becomes `file:<the copy, relative to the project file>`.
+    for( const auto &kv : sourcesOf( project ) ) {
+        const SSamplerProgram::FileSource &f = kv.second.source;
+        if( !f.vault && !f.path.isEmpty() && insideDir( f.path, projectDir ) ) continue;
+        if( only && !only( f.path ) ) continue;
+        if( f.path.isEmpty() ) {
+            rep->missing << ( f.vault ? f.ref.label() : f.src ) + QStringLiteral( " -- " ) + f.why;
+            continue;
+        }
+        QString to = copyOf.value( f.path );
+        if( to.isEmpty() ) {
+            QString why;
+            to = smediadrop::materialiseIntoDir( f.path, copyName( f.path, f.ref ), mediaDir, {},
+                                                 &why );
+            if( to.isEmpty() ) {
+                rep->failed << QStringLiteral( "%1: %2" ).arg( f.path, why );
+                continue;
+            }
+            copyOf.insert( f.path, to );
+            plan->copies.insert( to );
+        }
+        plan->srcs.insert( f.src, QStringLiteral( "file:" )
+                                      + SFilePathRef::toStored( to, project->projectFilePath() ) );
+    }
+    rep->copied += plan->copies.size() - copiesBefore;
+}
+
+QString addFileToVault( const QString &absLocal, const QString &into, bool sidecar,
+                        bool *present, QString *why, QString *hashOut )
+{
+    SVaultIndex &idx = SVaultIndex::instance();
+    if( present ) *present = false;
+    if( !idx.isActive() ) {
+        if( why ) *why = QStringLiteral( "no vault is open" );
+        return QString();
+    }
+    QString err;
+    const QString hash = SVaultIndex::hashFile( absLocal, &err );
+    if( hash.isEmpty() ) {
+        if( why ) *why = err.isEmpty() ? QStringLiteral( "cannot read %1" ).arg( absLocal ) : err;
+        return QString();
+    }
+    if( hashOut ) *hashOut = hash;
+    QString rel = idx.find( hash, QFileInfo( absLocal ).size() ).rel;
+    if( !rel.isEmpty() ) {
+        if( present ) *present = true;
+    } else {
+        const QString w = idx.copyIntoVault( absLocal, into, &rel );
+        if( !w.isEmpty() ) {
+            if( why ) *why = w;
+            return QString();
+        }
+    }
+    if( sidecar ) {
+        // §3.4: "Add to vault" writes the item's sidecar. The one writer keeps
+        // any tags and note the item already has (and merges a stray's).
+        const QString w = idx.writeSidecar( rel, idx.tagsAt( rel ), idx.noteAt( rel ) );
+        if( !w.isEmpty() )
+            qWarning().noquote() << "vault: the sidecar of" << rel << "was not written:" << w;
+    }
+    return rel;
+}
+
+void planIntoVault( SProject *project, const QSet<QString> &files, const QString &into,
+                    bool sidecar, Plan *plan, Report *rep )
+{
+    // One vault item per FILE: the vault's own copy when it has these bytes
+    // anywhere (by hash), else a copy into `into`.
+    QHash<QString, svaultref::Resolution> itemOf;   // local file -> the vault item
+    auto vaultItem = [&]( const QString &abs ) -> svaultref::Resolution {
+        auto it = itemOf.constFind( abs );
+        if( it != itemOf.constEnd() ) return it.value();
+        svaultref::Resolution r;
+        bool present = false;
+        QString why, hash;
+        if( addFileToVault( abs, into, sidecar, &present, &why, &hash ).isEmpty() ) {
+            rep->failed << QStringLiteral( "%1: %2" ).arg( abs, why );
+            return r;
+        }
+        ++( present ? rep->present : rep->added );
+        SVaultRef ref;
+        ref.hash = hash;
+        ref.size = QFileInfo( abs ).size();
+        r = svaultref::resolve( ref );
+        if( r.path.isEmpty() ) {
+            rep->failed << QStringLiteral( "%1: %2" ).arg( abs, r.why );
+            return r;
+        }
+        if( r.found.name.isEmpty() ) r.found.name = QFileInfo( abs ).fileName();
+        itemOf.insert( abs, r );
+        return r;
+    };
+
+    const auto ext = sortedExternFiles( project );
+    QSet<QString> keys;
+    for( const auto &kv : ext ) keys.insert( kv.first );
+    for( const WaveChange &w : plan->c.waves ) keys.insert( w.to );
+    for( const auto &kv : ext ) {
+        SExternFile *f = kv.second;
+        if( isVaultFile( f ) || f->isMissing() ) continue;
+        const QString abs = resolvedAgainstCwd( kv.first );
+        if( !files.contains( abs ) ) continue;
+        const svaultref::Resolution r = vaultItem( abs );
+        if( r.path.isEmpty() ) continue;
+        if( keys.contains( r.path ) ) {
+            rep->failed << QStringLiteral( "%1: the vault file %2 is already a file of this project" )
+                               .arg( abs, r.path );
+            continue;
+        }
+        keys.insert( r.path );
+        plan->c.waves.append( WaveChange{ f, kv.first, r.path, f->vaultRef(), r.found } );
+    }
+    for( const auto &kv : sourcesOf( project ) ) {
+        const SSamplerProgram::FileSource &f = kv.second.source;
+        if( f.vault || f.path.isEmpty() || !files.contains( f.path ) ) continue;
+        const svaultref::Resolution r = vaultItem( f.path );
+        if( r.path.isEmpty() ) continue;
+        plan->srcs.insert( f.src, SVaultRef::srcOf( r.found.hash ) );
+    }
+    rep->copied += itemOf.size();
+}
+
+SApplyResult finish( SProject *project, Plan *plan, Report *rep, const QString &verb )
+{
+    programChanges( project, plan->srcs, &plan->c, &rep->layers, &rep->failed );
+    rep->waves = plan->c.waves.size();
+    QString why;
+    if( !plan->c.isEmpty() && !applyChanges( project, plan->c, true, &why ) ) {
+        rep->failed << why;
+        rep->waves = rep->layers = 0;
+        qWarning().noquote() << QStringLiteral( "%1: REFUSED: %2" ).arg( verb, why );
+        return { false, nullptr };
+    }
+    if( plan->c.isEmpty() ) return { true, nullptr };   // nothing moved: no undo step
+    return { true, new SMoveMediaRefsAction( plan->c, false, verb ) };
+}
+
+QVector<OutsideFile> outsideFiles( const SProject *project )
+{
+    QVector<OutsideFile> out;
+    if( !project || project->projectFilePath().isEmpty() ) return out;
+    const QString projectDir = QDir::cleanPath( project->projectDir() );
+    std::map<QString, OutsideFile> byPath;
+    for( const auto &kv : sortedExternFiles( project ) ) {
+        SExternFile *f = kv.second;
+        if( isVaultFile( f ) ) continue;
+        const QString abs = resolvedAgainstCwd( f->isMissing() ? kv.first : f->getFileName() );
+        if( insideDir( abs, projectDir ) ) continue;
+        OutsideFile &o = byPath[abs];
+        o.path = abs;
+        ++o.clips;
+        o.missing = o.missing || f->isMissing();
+    }
+    for( const auto &kv : sourcesOf( project ) ) {
+        const SSamplerProgram::FileSource &f = kv.second.source;
+        if( f.vault ) continue;
+        const QString abs = f.path.isEmpty() ? kv.first : f.path;
+        if( !f.path.isEmpty() && insideDir( abs, projectDir ) ) continue;
+        OutsideFile &o = byPath[abs];
+        o.path = abs;
+        o.layers += kv.second.layers;
+        o.missing = o.missing || f.path.isEmpty();
+    }
+    for( const auto &kv : byPath ) out.append( kv.second );
+    return out;
+}
+
+}  // namespace sselfcontained
+
+using namespace sselfcontained;
+
+namespace {
+
 Report &lastMakeReport()
 {
     static Report r;
@@ -227,86 +441,16 @@ SApplyResult SMakeSelfContainedAction::apply( SProject *project )
                                 "saved, so it has no folder to copy into";
         return { false, nullptr };
     }
-    const QString projectDir = QDir::cleanPath( project->projectDir() );
-    const QString mediaDir   = QDir( projectDir ).filePath( QStringLiteral( "media" ) );
-
-    Changes c;
-    QHash<QString, QString> copyOf;   // local source -> its copy
-    QSet<QString> copies;             // every copy this pass made or reused
-
-    // THE EXTERN FILES. Two references may not share one dictionary key, so a
-    // copy whose name another extern file already holds (or that this pass
-    // gave to another one) is not reused: its bytes go to "(2)".
-    const auto files = sortedExternFiles( project );
-    QSet<QString> keys;
-    for( const auto &kv : files ) keys.insert( kv.first );
-    QSet<QString> taken;
-    for( const auto &kv : files ) {
-        SExternFile *f = kv.second;
-        const bool vault = isVaultFile( f );
-        if( !vault && insideDir( resolvedAgainstCwd( kv.first ), projectDir ) ) continue;
-        if( f->isMissing() ) {
-            rep.missing << ( vault ? f->vaultRef().label() : kv.first );
-            continue;
-        }
-        const QString local = f->getFileName();
-        QString why;
-        const QString to = smediadrop::materialiseIntoDir(
-            local, copyName( local, f->vaultRef() ), mediaDir,
-            [&]( const QString &t ) { return !keys.contains( t ) && !taken.contains( t ); }, &why );
-        if( to.isEmpty() ) {
-            rep.failed << QStringLiteral( "%1: %2" ).arg( local, why );
-            continue;
-        }
-        taken.insert( to );
-        copies.insert( to );
-        copyOf.insert( local, to );
-        c.waves.append( WaveChange{ f, kv.first, to, f->vaultRef(), SVaultRef() } );
-    }
-
-    // THE SAMPLER LAYER SOURCES: a vault source, or a file outside the folder,
-    // becomes `file:<the copy, relative to the project file>`.
-    QHash<QString, QString> srcs;
-    for( const auto &kv : sourcesOf( project ) ) {
-        const SSamplerProgram::FileSource &f = kv.second.source;
-        if( !f.vault && !f.path.isEmpty() && insideDir( f.path, projectDir ) ) continue;
-        if( f.path.isEmpty() ) {
-            rep.missing << ( f.vault ? f.ref.label() : f.src ) + QStringLiteral( " -- " ) + f.why;
-            continue;
-        }
-        QString to = copyOf.value( f.path );
-        if( to.isEmpty() ) {
-            QString why;
-            to = smediadrop::materialiseIntoDir( f.path, copyName( f.path, f.ref ), mediaDir, {},
-                                                 &why );
-            if( to.isEmpty() ) {
-                rep.failed << QStringLiteral( "%1: %2" ).arg( f.path, why );
-                continue;
-            }
-            copyOf.insert( f.path, to );
-            copies.insert( to );
-        }
-        srcs.insert( f.src, QStringLiteral( "file:" )
-                                + SFilePathRef::toStored( to, project->projectFilePath() ) );
-    }
-    programChanges( project, srcs, &c, &rep.layers, &rep.failed );
-    rep.copied = copies.size();
-    rep.waves  = c.waves.size();
-
-    QString why;
-    if( !c.isEmpty() && !applyChanges( project, c, true, &why ) ) {
-        rep.failed << why;
-        rep.waves = rep.layers = 0;
-        qWarning().noquote() << "make-self-contained: REFUSED:" << why;
-        return { false, nullptr };
-    }
+    Plan plan;
+    planIntoProject( project, {}, &plan, &rep );
+    const SApplyResult res = finish( project, &plan, &rep, name() );
+    if( !res.applied ) return res;
     qInfo().noquote() << QStringLiteral( "make-self-contained: %1" ).arg( rep.line() );
     for( const QString &m : rep.missing )
         qWarning().noquote() << "make-self-contained: missing here, not copied:" << m;
     for( const QString &f : rep.failed )
         qWarning().noquote() << "make-self-contained: not copied:" << f;
-    if( c.isEmpty() ) return { true, nullptr };   // nothing moved: no undo step
-    return { true, new SMoveMediaRefsAction( c, false, name() ) };
+    return res;
 }
 
 // ====================================================== export-bundle ===
@@ -419,8 +563,7 @@ SApplyResult SBundleMediaIntoVaultAction::apply( SProject *project )
 {
     Report rep;
     if( !project ) return { false, nullptr };
-    SVaultIndex &idx = SVaultIndex::instance();
-    if( !idx.isActive() ) {
+    if( !SVaultIndex::instance().isActive() ) {
         qWarning().noquote() << "bundle-media-into-vault: REFUSED: no vault is open";
         return { false, nullptr };
     }
@@ -434,85 +577,27 @@ SApplyResult SBundleMediaIntoVaultAction::apply( SProject *project )
     const QString into =
         into_.isEmpty() ? QFileInfo( projectDir ).fileName() : into_;
 
-    // One vault item per FILE of media/: the vault's own copy when it has
-    // these bytes anywhere (by hash), else a copy into `into`.
-    QHash<QString, svaultref::Resolution> itemOf;   // media file -> the vault item
-    auto vaultItem = [&]( const QString &abs ) -> svaultref::Resolution {
-        auto it = itemOf.constFind( abs );
-        if( it != itemOf.constEnd() ) return it.value();
-        svaultref::Resolution r;
-        QString err;
-        SVaultRef ref;
-        ref.hash = SVaultIndex::hashFile( abs, &err );
-        ref.size = QFileInfo( abs ).size();
-        if( ref.hash.isEmpty() ) {
-            rep.failed << QStringLiteral( "%1: %2" ).arg( abs, err );
-            return r;
-        }
-        const SVaultIndex::Found found = idx.find( ref.hash, ref.size );
-        if( !found.rel.isEmpty() ) {
-            ++rep.present;
-        } else {
-            QString rel;
-            const QString why = idx.copyIntoVault( abs, into, &rel );
-            if( !why.isEmpty() ) {
-                rep.failed << QStringLiteral( "%1: %2" ).arg( abs, why );
-                return r;
-            }
-            ++rep.added;
-        }
-        r = svaultref::resolve( ref );
-        if( r.path.isEmpty() ) {
-            rep.failed << QStringLiteral( "%1: %2" ).arg( abs, r.why );
-            return r;
-        }
-        if( r.found.name.isEmpty() ) r.found.name = QFileInfo( abs ).fileName();
-        itemOf.insert( abs, r );
-        return r;
-    };
-
-    Changes c;
-    const auto files = sortedExternFiles( project );
-    QSet<QString> keys;
-    for( const auto &kv : files ) keys.insert( kv.first );
-    for( const auto &kv : files ) {
-        SExternFile *f = kv.second;
-        if( isVaultFile( f ) || f->isMissing() ) continue;
+    // Every file of media/ a clip or a layer uses (not through a vault
+    // reference already) becomes a vault item.
+    QSet<QString> files;
+    for( const auto &kv : sortedExternFiles( project ) ) {
+        if( isVaultFile( kv.second ) || kv.second->isMissing() ) continue;
         const QString abs = resolvedAgainstCwd( kv.first );
-        if( !insideDir( abs, mediaDir ) ) continue;
-        const svaultref::Resolution r = vaultItem( abs );
-        if( r.path.isEmpty() ) continue;
-        if( keys.contains( r.path ) ) {
-            rep.failed << QStringLiteral( "%1: the vault file %2 is already a file of this project" )
-                              .arg( abs, r.path );
-            continue;
-        }
-        keys.insert( r.path );
-        c.waves.append( WaveChange{ f, kv.first, r.path, f->vaultRef(), r.found } );
+        if( insideDir( abs, mediaDir ) ) files.insert( abs );
     }
-    QHash<QString, QString> srcs;
     for( const auto &kv : sourcesOf( project ) ) {
         const SSamplerProgram::FileSource &f = kv.second.source;
-        if( f.vault || f.path.isEmpty() || !insideDir( f.path, mediaDir ) ) continue;
-        const svaultref::Resolution r = vaultItem( f.path );
-        if( r.path.isEmpty() ) continue;
-        srcs.insert( f.src, SVaultRef::srcOf( r.found.hash ) );
+        if( !f.vault && !f.path.isEmpty() && insideDir( f.path, mediaDir ) ) files.insert( f.path );
     }
-    programChanges( project, srcs, &c, &rep.layers, &rep.failed );
-    rep.waves  = c.waves.size();
-    rep.copied = itemOf.size();
-
-    QString why;
-    if( !c.isEmpty() && !applyChanges( project, c, true, &why ) ) {
-        qWarning().noquote() << "bundle-media-into-vault: REFUSED:" << why;
-        return { false, nullptr };
-    }
+    Plan plan;
+    planIntoVault( project, files, into, false, &plan, &rep );
+    const SApplyResult res = finish( project, &plan, &rep, name() );
+    if( !res.applied ) return res;
     qInfo().noquote() << QStringLiteral( "bundle-media-into-vault: %1 (into %2)" )
                              .arg( rep.line(), into );
     for( const QString &f : rep.failed )
         qWarning().noquote() << "bundle-media-into-vault: not moved:" << f;
-    if( c.isEmpty() ) return { true, nullptr };
-    return { true, new SMoveMediaRefsAction( c, false, name() ) };
+    return res;
 }
 
 void SBundleMediaIntoVaultAction::writeXml( QDomElement &elem ) const

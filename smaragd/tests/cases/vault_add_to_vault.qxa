@@ -1,0 +1,139 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Plan 59 V4 (QBX-361), AC1: "Add to vault" hashes the file and rewrites the
+  reference; undo restores the old reference. Shell CONTRACT inv. 87.
+
+  The vault holds Existing/a440.wav. The project uses four files from a plain
+  folder (src/): kick.wav and a440.wav as clips, a440.wav (the vault's bytes,
+  write-test-sample is deterministic) and hat.wav as sampler layers.
+
+  Gated:
+    - a CLIP'S FILE: add-to-vault reference="1" copies kick.wav into Inbox/
+      (added), writes its sidecar, and the clip references the vault (the
+      saved project names it by hash and hint, never by src/); the render is
+      byte-identical;
+    - ONE UNDO puts the old reference back: the saved project is byte-identical
+      to the one saved before; the vault copy stays; a REDO is a vault
+      reference again and makes no second copy;
+    - a file the vault already holds (a440, used by a clip AND a layer) is
+      recognised BY HASH and not copied: present=1, both references move to
+      Existing/a440.wav;
+    - a SAMPLER LAYER (the layer form): hat.wav into Inbox/, the layer's src
+      becomes vault:<hash>; the render is byte-identical;
+    - a MEDIA-BROWSER SAMPLE (path, no reference): snare.wav into Inbox/,
+      sidecar written, and the project does not change (byte-identical);
+    - refusals: a layer that plays a vault item already, a file that is not
+      there.
+-->
+<SActionScript version="1" name="vault_add_to_vault">
+
+  <setup project="new"/>
+
+  <actions>
+    <set-vault-path path=""/>
+    <write-test-sample clear="vault" path="vault/Existing/a440.wav" kind="tone" hz="440" ms="1500"/>
+    <write-test-sample clear="src" path="src/a440.wav" kind="tone" hz="440" ms="1500"/>
+    <write-test-sample path="src/kick.wav" kind="kick"/>
+    <write-test-sample path="src/hat.wav" kind="hat"/>
+    <write-test-sample path="src/snare.wav" kind="snare"/>
+    <write-test-sample clear="work" path="work/readme.txt" kind="text"/>
+    <set-vault-path path="vault"/>
+    <rescan-vault/>
+    <assert-vault-index files="1" hashed="1"/>
+
+    <!-- ======================================================= the project -->
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <insert-plugin trackPath="1" slotIndex="0"
+                   format="tw" uid="tw.native.nassaudigital"
+                   name="NassauDigital" vendor="Nassau"
+                   path="" nIn="0" nOut="2"/>
+    <add-zone trackPath="1" slotIndex="0" keyLo="0" keyHi="59" rootKey="40" mode="oneshot">
+      <layer src="file:../../build/test-output/vault_add_to_vault/src/a440.wav"/>
+    </add-zone>
+    <add-zone trackPath="1" slotIndex="0" keyLo="60" keyHi="127" rootKey="60" mode="oneshot">
+      <layer src="file:../../build/test-output/vault_add_to_vault/src/hat.wav"/>
+    </add-zone>
+    <insert-midi-clip trackPath="1" timePos="0" duration="3840" name="Hit"/>
+    <add-note clip="1,0" tick="0" dur="960" key="40" velocity="110" channel="0"/>
+    <add-note clip="1,0" tick="960" dur="480" key="60" velocity="110" channel="0"/>
+    <add-sample trackIndex="0" filePath="../../build/test-output/vault_add_to_vault/src/kick.wav"
+                timePos="0"/>
+    <add-sample trackIndex="0" filePath="../../build/test-output/vault_add_to_vault/src/a440.wav"
+                timePos="48000"/>
+    <wait-sampler-generations trackPath="1" slotIndex="0"/>
+    <save-project path="../../build/test-output/vault_add_to_vault/work/song.qxp"/>
+    <save-project path="../../build/test-output/vault_add_to_vault/work/e0.qxp"/>
+    <assert-extern-files count="2" external="3"/>
+    <assert-vault-refs vaultWaves="0"/>
+    <render filename="source.wav" format="wav" quality="10" durationSec="2"/>
+    <assert-audio-energy filename="source.wav" startFrame="0" frameCount="96000" minRms="0.03"/>
+
+    <!-- ============================================ a clip's file, referenced -->
+    <add-to-vault path="../../build/test-output/vault_add_to_vault/src/kick.wav" reference="1"/>
+    <assert-log level="info" contains="add-to-vault: Inbox/kick.wav (added) copied=1 waves=1 layers=0 missing=0 failed=0 added=1 present=0"/>
+    <assert-vault-index path="Inbox/kick.wav" indexed="1"/>
+    <assert-file-identical actual="vault/Inbox/kick.wav" expected="src/kick.wav"/>
+    <!-- Its sidecar (§3.4), and only its. -->
+    <assert-vault-index sidecarPaths="Inbox/kick.wav.qbxv"/>
+    <assert-file-contains path="../../build/test-output/vault_add_to_vault/vault/Inbox/kick.wav.qbxv"
+                          text="&quot;hash&quot;: &quot;sha256:"/>
+    <assert-vault-refs vaultWaves="1" placeholders="0"/>
+    <assert-vault-refs contains=":Inbox/kick.wav:0"/>
+    <assert-extern-files count="2" external="3"/>
+    <save-project path="../../build/test-output/vault_add_to_vault/work/e1.qxp"/>
+    <assert-file-contains path="../../build/test-output/vault_add_to_vault/work/e1.qxp"
+                          text="hint='Inbox/kick.wav'"/>
+    <assert-file-contains path="../../build/test-output/vault_add_to_vault/work/e1.qxp"
+                          text="src/kick.wav" absent="true"/>
+    <render filename="kick-vaulted.wav" format="wav" quality="10" durationSec="2"/>
+    <assert-file-identical actual="kick-vaulted.wav" expected="source.wav"/>
+
+    <!-- ONE UNDO: the old reference, byte for byte. The vault copy stays. -->
+    <undo count="1"/>
+    <assert-vault-refs vaultWaves="0"/>
+    <save-project path="../../build/test-output/vault_add_to_vault/work/e2.qxp"/>
+    <assert-file-identical actual="../../build/test-output/vault_add_to_vault/work/e2.qxp"
+                           expected="../../build/test-output/vault_add_to_vault/work/e0.qxp"/>
+    <assert-vault-index path="Inbox/kick.wav" indexed="1"/>
+    <!-- REDO: a vault reference again, and no second copy. -->
+    <redo count="1"/>
+    <assert-vault-refs vaultWaves="1" contains=":Inbox/kick.wav:0"/>
+    <assert-vault-index files="2" duplicates="0"/>
+
+    <!-- ================================== bytes the vault holds already -->
+    <add-to-vault path="../../build/test-output/vault_add_to_vault/src/a440.wav" reference="1"/>
+    <assert-log level="info" contains="add-to-vault: Existing/a440.wav (present) copied=1 waves=1 layers=1 missing=0 failed=0 added=0 present=1"/>
+    <assert-vault-index files="2" duplicates="0"/>
+    <assert-vault-refs vaultWaves="2" contains=":Existing/a440.wav:0"/>
+
+    <!-- ====================================================== a sampler layer -->
+    <add-to-vault trackPath="1" slotIndex="0" layer="4" reference="1"/>
+    <assert-log level="info" contains="add-to-vault: Inbox/hat.wav (added) copied=1 waves=0 layers=1 missing=0 failed=0 added=1 present=0"/>
+    <assert-vault-index path="Inbox/hat.wav" indexed="1"/>
+    <assert-file-identical actual="vault/Inbox/hat.wav" expected="src/hat.wav"/>
+    <save-project path="../../build/test-output/vault_add_to_vault/work/e3.qxp"/>
+    <assert-file-contains path="../../build/test-output/vault_add_to_vault/work/e3.qxp"
+                          text="src/" absent="true"/>
+    <assert-file-contains path="../../build/test-output/vault_add_to_vault/work/e3.qxp"
+                          text="hint='Inbox/hat.wav'"/>
+    <wait-sampler-generations trackPath="1" slotIndex="0"/>
+    <render filename="all-vaulted.wav" format="wav" quality="10" durationSec="2"/>
+    <assert-file-identical actual="all-vaulted.wav" expected="source.wav"/>
+    <!-- A layer that plays a vault item already is refused. -->
+    <add-to-vault trackPath="1" slotIndex="0" layer="2" reference="1" expectReject="true"/>
+
+    <!-- ============================== a media-browser sample: no reference -->
+    <add-to-vault path="../../build/test-output/vault_add_to_vault/src/snare.wav"/>
+    <assert-log level="info" contains="add-to-vault: Inbox/snare.wav (added) copied=0 waves=0 layers=0 missing=0 failed=0 added=1 present=0"/>
+    <assert-vault-index path="Inbox/snare.wav" indexed="1"/>
+    <assert-file-contains path="../../build/test-output/vault_add_to_vault/vault/Inbox/snare.wav.qbxv"
+                          text="&quot;hash&quot;: &quot;sha256:"/>
+    <save-project path="../../build/test-output/vault_add_to_vault/work/e4.qxp"/>
+    <assert-file-identical actual="../../build/test-output/vault_add_to_vault/work/e4.qxp"
+                           expected="../../build/test-output/vault_add_to_vault/work/e3.qxp"/>
+    <!-- A file that is not there is refused. -->
+    <add-to-vault path="../../build/test-output/vault_add_to_vault/src/nothere.wav" expectReject="true"/>
+  </actions>
+
+</SActionScript>

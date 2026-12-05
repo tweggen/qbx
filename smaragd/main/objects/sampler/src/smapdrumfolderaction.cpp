@@ -4,6 +4,7 @@
 #include "app/model/sappcontext.h"
 #include "app/model/sfilepathref.h"
 #include "app/model/sproject.h"
+#include "app/model/svaultref.h"
 #include "app/objects/sampler/sdrumaudio.h"
 #include "app/objects/sampler/sdrumkitmap.h"
 #include "app/objects/sampler/ssamplerlibraryactions.h"
@@ -138,7 +139,12 @@ struct Built {
     std::vector<twSamplerAttrs> layers;
 };
 
-QVector<Built> buildZones( const sdrumkit::Plan &plan, const QString &given )
+// A FOLDER INSIDE THE VAULT (plan 59 V4, QBX-361) is mapped as vault items:
+// a layer whose file is one gets `vault:<hash>` -- the reference, never a
+// path into the vault (D6) -- and every other layer `file:` as before.
+// `*vaultLayers` counts the former.
+QVector<Built> buildZones( const sdrumkit::Plan &plan, const QString &given, const QString &folder,
+                           int *vaultLayers )
 {
     QVector<Built> out;
     for( const sdrumkit::PlanZone &z : plan.zones ) {
@@ -148,8 +154,14 @@ QVector<Built> buildZones( const sdrumkit::Plan &plan, const QString &given )
                    { "keyTrack", "0" }, { "mode", "oneshot" } };
         if( z.choke > 0 ) b.zone.emplace_back( "choke", std::to_string( z.choke ) );
         for( const sdrumkit::PlanLayer &l : z.layers ) {
-            twSamplerAttrs la = { { "src", ( QStringLiteral( "file:" ) +
-                                             QDir::cleanPath( given + QLatin1Char( '/' ) + l.relPath ) )
+            const SVaultRef item =
+                svaultref::itemAt( QDir::cleanPath( folder + QLatin1Char( '/' ) + l.relPath ) );
+            if( item.isValid() ) ++*vaultLayers;
+            twSamplerAttrs la = { { "src", ( item.isValid()
+                                                 ? SVaultRef::srcOf( item.hash )
+                                                 : QStringLiteral( "file:" ) +
+                                                       QDir::cleanPath( given + QLatin1Char( '/' ) +
+                                                                        l.relPath ) )
                                                .toStdString() } };
             if( l.velLo != 1 ) la.emplace_back( "velLo", std::to_string( l.velLo ) );
             if( l.velHi != 127 ) la.emplace_back( "velHi", std::to_string( l.velHi ) );
@@ -241,7 +253,12 @@ SApplyResult SMapDrumFolderAction::apply( SProject *project )
                                  QString::number( scan.notAudio ),
                                  QString::number( scan.undecodable ) ) );
 
-    const QVector<Built> zones = buildZones( plan, path_ );
+    int vaultLayers = 0;
+    const QVector<Built> zones = buildZones( plan, path_, folder, &vaultLayers );
+    if( vaultLayers > 0 )
+        qInfo().noquote() << QStringLiteral( "map-drum-folder: track %1 slot %2: %3 layer(s) from the "
+                                             "vault, written as vault references" )
+                                 .arg( trackPath_ ).arg( slotIndex_ ).arg( vaultLayers );
     const std::string    name  = QFileInfo( folder ).fileName().toStdString();
 
     SSamplerProgram *prog = program( project, false, nullptr );
