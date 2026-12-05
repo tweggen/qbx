@@ -28,6 +28,10 @@
     <assert-option key="mouse/wheelSensitivityPercent" value="150" source="vault"/>
     <assert-option key="media/searchRecursive" value="true" source="vault"/>
     <assert-option key="midi/outOffsetMs" value="12" source="ini"/>
+    <!-- QBX-365: chaseNoteOns roams in 'recording', and the Options MIDI
+         page shows the vault's value. -->
+    <assert-option key="midi/chaseNoteOns" value="true" source="vault"/>
+    <assert-midi-options contains="chaseNoteOns=1"/>
     <assert-option key="metronome/level" value="0.5" source="default"/>
   </actions>
 

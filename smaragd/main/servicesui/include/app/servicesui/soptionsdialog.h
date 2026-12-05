@@ -2,6 +2,9 @@
 #define SOPTIONSDIALOG_H
 
 #include <QDialog>
+#include <QHash>
+#include <QList>
+#include <QVariant>
 
 class QTreeWidget;
 class QStackedWidget;
@@ -174,6 +177,18 @@ private:
     void applyMidiPage();
     void applyPluginsPage();
     void applyMixingPage();
+
+    // OK writes only what the user CHANGED (QBX-365, servicesui inv. 15).
+    // Each load*Page() ends by remembering what its setting controls show
+    // (rememberShown); edited() answers whether a control now shows
+    // something else, and re-remembers it, so a second Apply writes nothing.
+    // A control no load remembered counts as edited (the old write-
+    // everything behaviour) and says so in the log: a forgotten control must
+    // never lose a user's change in silence.
+    QVariant controlValue( const QWidget *control ) const;
+    void rememberShown( const QList<QWidget *> &controls );
+    bool edited( QWidget *control );
+    QHash<const QWidget *, QVariant> shown_;
     // Plugins page helpers.
     void addPluginDir();
     void removePluginDirs();

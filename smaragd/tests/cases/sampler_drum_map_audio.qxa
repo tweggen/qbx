@@ -81,7 +81,7 @@
     <assert-drum-map trackPath="0" slotIndex="0" lines="9" mapped="7" zones="7" unclassified="1"
                      ambiguous="0" notOneShot="1" noFreeKey="0" skipped="0" byAudio="5"/>
     <assert-drum-map trackPath="0" slotIndex="0"
-                     line="summary|files=8|mapped=7|zones=7|unclassified=1|ambiguous=0|not-one-shot=1|no-free-key=0|skipped=0|by-audio=5"/>
+                     line="summary|files=8|mapped=7|zones=7|unclassified=1|ambiguous=0|not-one-shot=1|no-free-key=0|skipped=0|by-audio=5|split-by-sound=0"/>
     <assert-drum-map trackPath="0" slotIndex="0"
                      contains="key=36|role=kick|file=Sample 01.wav|layer=1/1|vel=1-127|rr=0|choke=0|by-audio|features=centroid="/>
     <assert-drum-map trackPath="0" slotIndex="0"
