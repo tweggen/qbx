@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-368 x QBX-360: a vault item that "Find missing" re-linked LIVE from a
+  folder OUTSIDE the vault (not added to it) PLAYS, so "Make self-contained"
+  and "Export Bundle" must see it as present and copy it. Before the fix the
+  sampler program's media census (fileSources()) asked only the vault, while
+  the layer's job also took the found path: the playing layer was reported
+  "missing here, not copied" and an export of the project was refused. Both
+  now ask SSamplerProgram::resolveVault_.
+
+  Found while gating the merge of the open vault PRs (#467 with #469); each
+  was green on its own.
+
+  Every file is GENERATED (write-test-sample).
+-->
+<SActionScript version="1" name="vault_find_missing_self_contained">
+
+  <setup project="new"/>
+
+  <actions>
+    <set-vault-path path=""/>
+    <write-test-sample clear="vault" path="vault/Drums/kick.wav" kind="kick"/>
+    <write-test-sample path="vault/Tones/a440.wav" kind="tone" hz="440" ms="1500"/>
+    <!-- The originals OUTSIDE the vault, under other names. -->
+    <write-test-sample clear="elsewhere" path="elsewhere/old/bd.wav" kind="kick"/>
+    <write-test-sample path="elsewhere/pads/sine.wav" kind="tone" hz="440" ms="1500"/>
+    <!-- Fresh export and copy targets on every run. -->
+    <write-test-sample clear="bundle" path="bundle/readme.txt" kind="text"/>
+    <write-test-sample clear="media" path="media/readme.txt" kind="text"/>
+    <set-vault-path path="vault"/>
+    <rescan-vault/>
+
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <insert-plugin trackPath="1" slotIndex="0"
+                   format="tw" uid="tw.native.nassaudigital"
+                   name="NassauDigital" vendor="Nassau"
+                   path="" nIn="0" nOut="2"/>
+    <insert-midi-clip trackPath="1" timePos="0" duration="3840" name="Hit"/>
+    <add-note clip="1,0" tick="0" dur="960" key="60" velocity="127" channel="0"/>
+    <add-zone trackPath="1" slotIndex="0" keyLo="0" keyHi="100" rootKey="60" mode="oneshot">
+      <layer src="test:none"/>
+    </add-zone>
+    <place-vault-item path="Drums/kick.wav" trackPath="0" timePos="0"/>
+    <place-vault-item path="Tones/a440.wav" trackPath="1" slotIndex="0" layer="2"/>
+    <wait-sampler-generations trackPath="1" slotIndex="0"/>
+    <save-project path="../../build/test-output/vault_find_missing_self_contained/f1.qxp"/>
+
+    <!-- Both vault items go missing: other bytes at the hinted paths. -->
+    <write-test-sample path="vault/Drums/kick.wav" kind="snare"/>
+    <write-test-sample path="vault/Tones/a440.wav" kind="tone" hz="880" ms="1500"/>
+    <rescan-vault/>
+    <load-project path="../../build/test-output/vault_find_missing_self_contained/f1.qxp"/>
+    <drain-pending-deletes/>
+    <wait-sampler-generations trackPath="1" slotIndex="0"/>
+    <assert-vault-refs missing="2" placeholders="1"/>
+
+    <!-- Find missing, NOT into the vault: both re-link live and play. -->
+    <missing-samples-dialog find="elsewhere"
+                            contains="status=Found 2 of 2 vault item(s); 2 re-linked."/>
+    <assert-vault-refs missing="0" placeholders="0"/>
+    <wait-sampler-generations trackPath="1" slotIndex="0"/>
+    <assert-sampler-layer trackPath="1" slotIndex="0" layer="2" generation="1"/>
+
+    <!-- Both count as outside and PRESENT; the export takes them. -->
+    <assert-extern-files missing="0" external="2"/>
+    <export-bundle path="../../build/test-output/vault_find_missing_self_contained/bundle/song.qxp"/>
+    <assert-log level="info" contains="export-bundle: copied=2 waves=1 layers=1 missing=0 failed=0"/>
+
+    <!-- Make self-contained copies both; nothing is left outside. -->
+    <make-self-contained/>
+    <assert-log level="info" contains="make-self-contained: copied=2 waves=1 layers=1 missing=0 failed=0"/>
+    <assert-extern-files missing="0" external="0"/>
+  </actions>
+</SActionScript>

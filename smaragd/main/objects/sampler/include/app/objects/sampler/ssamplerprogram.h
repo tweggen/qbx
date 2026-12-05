@@ -543,6 +543,12 @@ private:
     // QBX-368: hash -> a local file "Find missing" found it at, OUTSIDE the
     // vault. Consulted only when the vault does not resolve it; not saved.
     std::map<QString, QString>                     foundPaths_;
+    // THE ONE resolution of a vault reference for this program: by hash
+    // through the vault, else at the path "Find missing" found it at
+    // (foundPaths_). The layer's job (layerPath_) and the media census
+    // (fileSources(), plan 59 V3) both ask this, so a layer that PLAYS is
+    // never reported missing by "Make self-contained" or an export.
+    svaultref::Resolution resolveVault_( const SVaultRef &ref ) const;
     // The local path `src` names (`file:` or `vault:`); "" when it does not
     // resolve, which for a vault src is announced once for `layerId`.
     QString layerPath_( std::uint32_t layerId, const QString &src );
