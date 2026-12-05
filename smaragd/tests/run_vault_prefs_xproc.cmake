@@ -126,6 +126,8 @@ endif()
 run_pass(p2_first_use "${CONFIG_A}" "${VAULT}")
 expect_contains("${PREFS}/mixer-sampler.json" "\"mixer/soloScope\": \"arrangement\"")
 expect_contains("${PREFS}/recording.json" "\"transport/countInBars\": \"2\"")
+# QBX-365: a work style, no longer a machine fact.
+expect_contains("${PREFS}/recording.json" "\"midi/chaseNoteOns\": \"true\"")
 expect_contains("${PREFS}/look-and-feel.json" "\"mouse/wheelSensitivityPercent\": \"150\"")
 expect_contains("${PREFS}/media-browser.json" "\"media/searchRecursive\": \"true\"")
 foreach(_g ${GROUPS})
@@ -234,5 +236,24 @@ file(WRITE "${PREFS}/media-browser.json" "{\n    \"format\": 1,\n    \"values\":
 read_hex("${PREFS}/media-browser.json" _half11)
 run_pass(p11_unreadable_kept "${CONFIG_A}" "${VAULT}")
 expect_same("${PREFS}/media-browser.json" "${_half11}" "although it could not be parsed")
+
+# --- 12. Options OK writes only what the user changed (QBX-365) -----------
+# A solo scope no build knows, as a newer build on another device would leave
+# it, and a parseable media-browser.json again after pass 11.
+write_group("${PREFS}/mixer-sampler.json" "mixer-sampler"
+    "        \"mixer/soloScope\": \"per-bus\"")
+write_group("${PREFS}/media-browser.json" "media-browser"
+    "        \"media/searchRecursive\": \"true\"")
+file(MAKE_DIRECTORY "${OUTDIR}/before12")
+foreach(_g ${GROUPS})
+    file(COPY_FILE "${PREFS}/${_g}.json" "${OUTDIR}/before12/${_g}.json")
+endforeach()
+run_pass(p12_options_ok_changed_only "${CONFIG_A}" "${VAULT}")
+expect_contains("${PREFS}/mixer-sampler.json" "\"mixer/soloScope\": \"per-bus\"")
+expect_contains("${PREFS}/recording.json" "\"audio/autoFadeMs\"")
+foreach(_g mixer-sampler look-and-feel media-browser)
+    read_hex("${OUTDIR}/before12/${_g}.json" _b12)
+    expect_same("${PREFS}/${_g}.json" "${_b12}" "when Options OK changed only a recording control")
+endforeach()
 
 message(STATUS "vault_prefs_xproc: all passes held")

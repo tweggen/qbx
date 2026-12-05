@@ -32,6 +32,10 @@
          vault; the file tree itself is checked by the xproc driver.
     the watcher: a file written into the vault, with no rescan asked for,
          is indexed.
+    QBX-367 a stray sidecar is merged (tags: union; note: both, the new
+         first) into the one written beside the item tagged and removed,
+         also where the item already had one; the bytes on disk are checked
+         by the xproc driver's pass 4.
 -->
 <SActionScript version="1" name="vault_index">
 
@@ -133,6 +137,48 @@
     <write-test-sample path="vault/Tones/a220.wav" kind="tone" hz="220"/>
     <assert-vault-index path="Tones/a220.wav" sameAs="Tones/a220.wav" timeoutMs="10000"/>
     <assert-vault-index idle="1" files="7" sidecarWrites="1"/>
+
+    <!-- QBX-367: tagging an item whose sidecar is a STRAY (re-paired above,
+         Elsewhere/old kick.wav.qbxv) merges it into the sidecar written
+         beside the file tagged, and removes it. The kick has two locations;
+         the stray goes with the one tagged, so none appears beside
+         Dup/kick copy.wav. Tags: the union. Note: both, the new first. -->
+    <assert-vault-index rehashes="9" repaired="1"
+                        sidecarPaths="Elsewhere/old kick.wav.qbxv"/>
+    <tag-vault-item path="Drums/kick.wav" tags="fresh" note="tagged again"/>
+    <assert-vault-index sidecarWrites="2" strayMerges="1" sidecars="1"
+                        orphanSidecars="0" repaired="0"
+                        sidecarPaths="Drums/kick.wav.qbxv"
+                        path="Drums/kick.wav" tags="dusty,fresh,kick"
+                        note="tagged again\n\nfrom the generator"/>
+    <!-- From disk: exactly one sidecar, beside the file; no user file's
+         size or mtime moved (nothing rehashed). -->
+    <rescan-vault/>
+    <assert-vault-index sidecars="1" orphanSidecars="0" rehashes="9"
+                        sidecarPaths="Drums/kick.wav.qbxv"
+                        path="Dup/kick copy.wav" tags="dusty,fresh,kick"
+                        note="tagged again\n\nfrom the generator"/>
+
+    <!-- QBX-367: a stray is merged even where the item already has a sidecar
+         beside its file (the index does not re-pair it then). A stray note
+         the written one already contains is not added twice. -->
+    <tag-vault-item path="Dup/kick copy.wav" tags="other" note="tagged again"/>
+    <test-file-op op="rename" path="vault/Dup/kick copy.wav.qbxv"
+                  to="vault/Gone/copy.wav.qbxv"/>
+    <rescan-vault/>
+    <assert-vault-index sidecars="2" orphanSidecars="1" repaired="0"
+                        sidecarPaths="Drums/kick.wav.qbxv;Gone/copy.wav.qbxv"
+                        path="Drums/kick.wav" tags="dusty,fresh,kick"/>
+    <tag-vault-item path="Drums/kick.wav" tags="dusty,fresh,kick" note="tagged again"/>
+    <rescan-vault/>
+    <assert-vault-index sidecarWrites="4" strayMerges="2" sidecars="1"
+                        orphanSidecars="0" rehashes="9"
+                        sidecarPaths="Drums/kick.wav.qbxv"
+                        path="Drums/kick.wav" tags="dusty,fresh,kick,other"
+                        note="tagged again"/>
+    <!-- The fixed text file's bytes are still the ones its hash names. -->
+    <assert-vault-index path="Moved/renamed notes.txt"
+                        hash="sha256:bf8049b81018576b8fe1da77f39f658f84471c641eb5c850864885f7280b503b"/>
 
     <!-- Leave nothing configured for the next run's startup. -->
     <set-vault-path path=""/>

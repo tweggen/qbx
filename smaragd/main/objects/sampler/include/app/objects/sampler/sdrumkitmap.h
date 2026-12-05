@@ -62,7 +62,14 @@
 //     by pitch, lowest on 41: 41 43 45 47 48 50;
 //   - its report line carries `|by-audio|features=...` at the END (and
 //     `|name-ambiguous=a/b` for an ambiguous name), the summary `|by-audio=N`.
-// A name that classifies is never overridden by its sound.
+// A name that classifies is never overridden by its sound, with ONE
+// refinement (QBX-366, the author's decision of 2026-12-05): a name that says
+// only HAT ("Hat 01", "HH 2", "Hats/01"; no open, closed or pedal, so it
+// classifies as a closed hat at 0.7) keeps the hat role and lets its DECAY
+// decide closed (42) or open (46), via Input::hat (sdrumaudio.h hatByDecay).
+// A name that says open, closed or pedal still wins over the sound. Such a
+// line APPENDS `|split-by-sound|features=...`, the summary
+// `|split-by-sound=N`. `audio="0"` turns it off with the rest of the audio.
 
 #include <QString>
 #include <QStringList>
@@ -119,6 +126,7 @@ struct Classification {
     int         velRank    = 0;    // 0 = no velocity tag
     int         number     = -1;   // the variant number, -1 = none
     QString     stem;              // the folder plus the name without number/velocity tag
+    bool        hatOnly    = false;  // the name says hat and no open/closed/pedal (QBX-366)
 };
 
 // relPath: the file's path below the mapped folder, '/'-separated, extension
@@ -133,6 +141,9 @@ struct Input {
     Role    audio    = Role::None;
     double  pitch    = 0.0;    // Hz, for spreading toms; 0 = none
     QString features;          // featuresText, for the report
+    // A hat name's closed/open split by its decay (hatByDecay, QBX-366):
+    // ClosedHat or OpenHat, None when not analysed.
+    Role    hat      = Role::None;
 };
 
 struct Options {
@@ -146,6 +157,10 @@ struct PlanLayer {
     int     velLo   = 1;   // velocity runs 1..127 (QBX-337)
     int     velHi   = 127;
     int     rrGroup = 0;
+    // QBX-366: a hat name whose closed/open came from its decay; the
+    // features that decided, for the report.
+    bool    splitBySound = false;
+    QString features;
 };
 
 struct PlanZone {
@@ -170,6 +185,7 @@ struct Plan {
     // the grammar).
     QStringList report;
     int mapped = 0, unclassified = 0, ambiguous = 0, notOneShot = 0, noKey = 0, byAudio = 0;
+    int splitBySound = 0;   // hat names split closed/open by their decay (QBX-366)
 };
 
 // inputs: every audio file found, any order (they are sorted by path here).

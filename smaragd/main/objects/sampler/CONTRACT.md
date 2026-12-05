@@ -684,7 +684,9 @@ changed for it.
 
 ### QBX-351: the audio fallback (stage 2)
 
-37. **A NAME THAT CLASSIFIES IS NEVER OVERRIDDEN BY ITS SOUND.**
+37. **A NAME THAT CLASSIFIES IS NEVER OVERRIDDEN BY ITS SOUND** (with one
+    refinement, QBX-366: a name that says only HAT is split closed/open by
+    its decay, below).
     - **The analysis is pure** (`sdrumaudio.h`): mono samples and a rate in;
       spectral centroid, the shares below 150 Hz (`low`), below 400 Hz
       (`body`) and above 5 kHz (`high`), spectral flatness, the decay to
@@ -710,6 +712,23 @@ changed for it.
     - **The accuracy** is MEASURED, not claimed: `drumaudio_test` prints the
       confusion matrix of a held-out set of synthesised hits (`drumsynth.h`,
       six families, every parameter varied); the PR states the number.
+    - **A NAME THAT SAYS ONLY HAT IS SPLIT BY ITS DECAY** (QBX-366, the
+      author's decision of 2026-12-05). A name that classifies as a hi-hat
+      but says neither open, closed nor pedal (`Hat 01`, `HH 2`, a numbered
+      file in a `Hats` folder: `Classification::hatOnly`) is a hat BY NAME,
+      and its decay decides: closed (42) below `kClosedHatMaxDecay` (0.25 s,
+      the METAL rule's own boundary, shared), open (46) from there up,
+      however long (`hatByDecay`; the name said hat, so a long one is no
+      cymbal). It is the decay alone, not the family: a hat name whose
+      spectrum the METAL rule would not call metal is still split. A name
+      that says open, closed or pedal (or an abbreviation that does: `ch`,
+      `oh`, `phh`) keeps its own word. The split keeps the name's role
+      family, so it is not a by-audio placement: the line keeps `by=` and
+      APPENDS `|split-by-sound|features=…`, the summary `|split-by-sound=N`
+      (after `by-audio`). Grouping is by the split role, so two generic hats
+      that both sound closed stay one round-robin group. Not analysed, or
+      `audio="0"`: the name alone (closed). Ride vs crash stays unsplit, and
+      cymbals found by sound stay on 49 (the author's decision).
 
 ### QBX-359: a layer that plays a VAULT item (plan 59 V2)
 
@@ -1012,6 +1031,14 @@ absolute (there is nothing to be relative to).
   signals (pitch, decay reached and extrapolated, silence, steady noise), and
   the planner's threshold: names at every confidence heard as something else
   are kept, unclassified and ambiguous ones are not.
+- `qxa.sampler_drum_map_hat_split` (QBX-366) — a GENERATED folder `Hat 01`
+  (long, open-hat synth) and `Hat 02` (short) lands on 46 and 42 with
+  `split-by-sound`; the same folder with `audio="0"` is one closed-hat
+  round-robin group on 42; `Open Hat` (short) and `Closed Hat` (long) keep
+  their names' keys, 46 and 42, and no line says `split-by-sound`.
+  `drumaudio_test`'s `hatSplit()` — the boundary, `HH 2` and a `Hats/01`
+  folder name, two closed-sounding hats as one round-robin zone, explicit
+  open/closed/pedal names kept, audio off and not analysed by name.
 
 ## Not gated / known limits
 

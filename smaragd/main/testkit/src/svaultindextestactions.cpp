@@ -32,6 +32,9 @@ const char *const kFields[] = {
     // Plan 59 V2 (QBX-359): hashes made on demand by a resolution, references
     // resolved, and refused size matches with other bytes.
     "onDemand", "resolves", "mismatches",
+    // QBX-367: stray sidecars merged and removed; the sidecars the index
+    // read, ';'-separated and sorted (exact, like every field here).
+    "strayMerges", "sidecarPaths",
 };
 
 QStringList sortedList( const QString &s, QChar sep )
@@ -115,7 +118,8 @@ QStringList SAssertVaultIndexAction::knownAttributes() const
     for( const char *f : kFields ) a << QLatin1String( f );
     a << QStringLiteral( "path" ) << QStringLiteral( "hash" )
       << QStringLiteral( "indexed" ) << QStringLiteral( "sameAs" )
-      << QStringLiteral( "tags" ) << QStringLiteral( "paths" )
+      << QStringLiteral( "tags" ) << QStringLiteral( "note" )
+      << QStringLiteral( "paths" )
       << QStringLiteral( "contains" ) << QStringLiteral( "absent" )
       << QStringLiteral( "idle" ) << QStringLiteral( "timeoutMs" );
     return a;
@@ -163,6 +167,16 @@ QStringList SAssertVaultIndexAction::check_() const
             if( h.isEmpty() || got != exp )
                 problems << QString( "expected tags '%1' on %2, got '%3'" )
                                 .arg( exp, hasPath ? path : h, got );
+        } else if( key == QLatin1String( "note" ) ) {
+            // QBX-367. Exact; `\n` in the attribute stands for a newline.
+            const QString h = hasPath ? idx.hashOf( path )
+                                      : want_.value( QStringLiteral( "hash" ) );
+            const QString got = idx.noteOf( h );
+            QString exp = want;
+            exp.replace( QStringLiteral( "\\n" ), QStringLiteral( "\n" ) );
+            if( h.isEmpty() || got != exp )
+                problems << QString( "expected note '%1' on %2, got '%3'" )
+                                .arg( exp, hasPath ? path : h, got );
         } else if( key == QLatin1String( "paths" ) ) {
             const QString got = idx.pathsOf( want_.value( QStringLiteral( "hash" ) ) )
                                     .join( QLatin1Char( ';' ) );
@@ -172,8 +186,9 @@ QStringList SAssertVaultIndexAction::check_() const
         } else if( key == QLatin1String( "hash" ) ) {
             // A hash without a path only selects for paths/tags.
             if( !want_.contains( QStringLiteral( "paths" ) )
-                && !want_.contains( QStringLiteral( "tags" ) ) )
-                problems << QStringLiteral( "hash= without path= needs paths= or tags=" );
+                && !want_.contains( QStringLiteral( "tags" ) )
+                && !want_.contains( QStringLiteral( "note" ) ) )
+                problems << QStringLiteral( "hash= without path= needs paths=, tags= or note=" );
         } else {
             const QString got = fieldOf( desc, key );
             if( got.isNull() || got != want )

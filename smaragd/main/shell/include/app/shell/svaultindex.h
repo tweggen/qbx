@@ -53,10 +53,12 @@ class QTimer;
 // added}. Read on every scan. An item's tags and note come from the sidecar
 // BESIDE one of its files; failing that, from a sidecar whose own file is gone
 // (it was moved away without it) and whose `hash` names the item -- RE-PAIRED
-// BY HASH, in the index only: the stray sidecar is not moved. A file without a
-// sidecar is an item all the same. writeSidecar() is the ONLY writer, and only
-// a user's tag or "Add to vault" calls it (inv. 2: qbx never writes a user
-// file; a sidecar is qbx's own).
+// BY HASH; a scan does not move the stray sidecar. A file without a sidecar
+// is an item all the same. writeSidecar() is the ONLY writer, and only a
+// user's tag or "Add to vault" calls it (inv. 2: qbx never writes a user
+// file; a sidecar is qbx's own). It MERGES every stray sidecar of the item
+// into the one it writes beside the file, then removes the strays (QBX-367):
+// only sidecars move.
 //
 // THE WATCHER. A QFileSystemWatcher on every indexed folder; a change rescans
 // after a short debounce. Plus a scan at bind (startup or a new vault), so
@@ -99,6 +101,14 @@ public:
     // hashing it first (synchronously) when the index has no hash yet. Keeps
     // `added` from a sidecar already there; writes nothing when the bytes
     // would not change. Returns "" or why it refused.
+    //
+    // STRAYS (QBX-367): every sidecar whose own file is gone and whose hash
+    // names this item is merged in -- the UNION of the tags; the note
+    // written now, followed by each stray's note that is non-empty and not
+    // already contained in it (both are kept when they differ); the earliest
+    // `added` -- and, once the merged sidecar is written (atomically, beside
+    // `relPath`), removed. With several locations, the strays go with
+    // `relPath`. A stray that cannot be removed is logged and kept.
     QString writeSidecar( const QString &relPath, const QStringList &tags,
                           const QString &note );
 
@@ -161,7 +171,8 @@ public:
     // `active=..|root=..|index=..|indexOutsideVault=..|files=..|hashed=..|
     // pending=..|items=..|duplicates=..|conflicts=..|sidecars=..|
     // orphanSidecars=..|repaired=..|rehashes=..|scans=..|sidecarWrites=..|
-    // indexWrites=..|watched=..|conflictList=a>b;c>d`. For assert-vault-index;
+    // indexWrites=..|watched=..|conflictList=a>b;c>d|onDemand=..|resolves=..|
+    // mismatches=..|strayMerges=..|sidecarPaths=a;b`. For assert-vault-index;
     // never parsed by production code. Fields are APPENDED, never inserted.
     QString describe() const;
 
@@ -245,6 +256,7 @@ private:
     int scans_         = 0;
     int sidecarWrites_ = 0;
     int indexWrites_   = 0;
+    int strayMerges_   = 0;
 };
 
 #endif

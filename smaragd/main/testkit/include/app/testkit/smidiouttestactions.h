@@ -272,6 +272,12 @@ private:
 // locatorAfterRecord (return | stay), expandOnLanding (never | landing |
 // armed). It writes the developer's real smaragd.ini exactly as set-option
 // does, so the same rule holds: only the case that OWNS a key may set it.
+//
+// `press` = "page" (the default: applyRecordingPage() alone, as above) |
+// "ok" (QBX-365: the dialog's OK, which applies EVERY page and closes).
+// Since OK writes only the controls that changed, "ok" with one control set
+// writes that one key and nothing else; qxa.vault_prefs_xproc pass 12 holds
+// it to that, byte for byte.
 class SSetRecordingOptionsAction : public SAction
 {
 public:
@@ -287,6 +293,7 @@ public:
 private:
     // field -> value, in the describe() field order; only the given ones.
     QList<QPair<QString, QString>> fields_;
+    QString press_ = QStringLiteral( "page" );
 };
 
 // wait-ms - pump the event loop for a wall-clock duration.

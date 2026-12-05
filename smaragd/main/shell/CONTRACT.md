@@ -3187,10 +3187,25 @@ on `SVault::changed()` and never resolves the location itself (inv. 79).
 6. **Sidecars** (§3.4): `<file>.qbxv`, `{format, hash, size, tags, note,
    added}`, read on every scan. An item's tags come from the sidecar beside
    one of its files, else from a sidecar whose own file is gone and whose
-   `hash` names the item — RE-PAIRED in the index only; the stray sidecar is
-   not moved. `writeSidecar()` is the only writer (a user's tag, later "Add to
+   `hash` names the item — RE-PAIRED by hash; a scan does not move the stray
+   sidecar. `writeSidecar()` is the only writer (a user's tag, later "Add to
    vault"); it hashes first if needed, keeps `added`, and writes nothing when
    the bytes would not change. A scan never writes into the vault (inv. 2).
+   - 6a. **A stray sidecar is merged when its item is next written**
+     (QBX-367, the author's answer of 2026-12-05). `writeSidecar()` takes
+     every sidecar whose own file is gone and whose `hash` is the item's —
+     re-paired or not, so also where the item already has one beside a
+     file — and merges it into what it writes: the UNION of the tags; the
+     note written now, followed (after a blank line) by each stray's note
+     that is non-empty and not already contained in it, so both are kept
+     when they differ; the earliest `added`. The merged sidecar is written
+     atomically beside the path tagged, and only THEN the strays are
+     removed (a failure between leaves two sidecars, never none; one that
+     cannot be removed is logged and merged again next time). With several
+     locations of the item the strays go with the one tagged. Only
+     sidecars move; no user file is touched. A consequence of the union:
+     the write that merges a stray cannot also remove one of its tags, nor
+     clear its note; the next write, with no stray left, can.
 7. **The watcher and the startup scan.** A `QFileSystemWatcher` on every
    indexed folder rescans after a 300 ms debounce; bind schedules a scan from
    the event loop (startup, or a new vault), so what a sync tool brought in
@@ -3202,17 +3217,24 @@ one item in two places, a dot-folder skipped, the three conflict spellings
 recognised and reported once, an unchanged rescan reading nothing, a changed
 file rehashed once, a rename found by hash, a sidecar written only by tagging
 and re-paired by hash after it was moved, a file without one still an item,
-the watcher picking up a new file in a new and in an existing folder) and
+the watcher picking up a new file in a new and in an existing folder, and
+— 6a — a stray merged into the sidecar beside the file tagged, also where
+one was already there, and removed) and
 `qxa.vault_index_xproc` (`tests/run_vault_index_xproc.cmake`: every index
 hash against CMake's `file(SHA256)`, the vault's tree exactly the generated
 files plus `.vault/id` and `.vault/format`, a second start rehashing only the
-renamed and the changed file, a deleted index rebuilt to the same hashes).
+renamed and the changed file, a deleted index rebuilt to the same hashes,
+and — 6a — a stray written by the driver merged: the tree then exactly the
+user files plus the one sidecar beside the file tagged, the merged JSON's
+tags, note and `added`, and every user file's SHA-256 unchanged).
 **NOT GATED:** real sync tools (only their file names are); the watcher's
 latency on Windows and macOS, and a file modified IN PLACE without a folder
 event (the next startup scan catches it); a change that keeps both size and
 mtime (it is not rehashed, by design); the drop of a hash read while the file
 was still being written; very large collections — the stat walk runs on the
-GUI thread, and Linux's inotify watch limit bounds the watcher.
+GUI thread, and Linux's inotify watch limit bounds the watcher; (6a) a stray
+whose removal fails (only the log path), and a sync tool bringing the stray
+back from another device after the merge (it is merged again, a union).
 
 ## inv. 81 — WORK-STYLE PREFERENCES ROAM WITH THE VAULT, one file per group; precedence is decided in `SSettings::value()` alone (plan 59 V6, QBX-358)
 
@@ -3293,6 +3315,7 @@ below `key/`.
 | `metronome/clickWhileRecording` | exact | recording | metronome |
 | `transport/countInBars` | exact | recording | count-in |
 | `transport/preRollBars` | exact | recording | pre-roll |
+| `midi/chaseNoteOns` | exact | recording | how this person starts playback mid-note, a work style (QBX-365; was machine) |
 | `mixer/sections` | exact | mixer-sampler | mixer display options |
 | `mixer/soloScope` | exact | mixer-sampler | solo scope (the audible one, D9) |
 | `mixer/monitorArming` | exact | mixer-sampler | whether a monitor mode needs the arm |
@@ -3332,7 +3355,6 @@ below `key/`.
 | `midi/inputPortId` | prefix | machine | MIDI ports |
 | `midi/inputPortIds` | exact | machine | MIDI ports |
 | `midi/outOffsetMs` | exact | machine | compensates this rig's MIDI interface |
-| `midi/chaseNoteOns` | exact | machine | about the hardware synths on this rig |
 | `plugins/searchPaths` | exact | machine | paths, the plugin scan |
 | `plugins/scanOnStartup` | exact | machine | the plugin scan |
 | `pluginui/editorGeometry` | prefix | machine | window layout |
@@ -3366,18 +3388,22 @@ three tools' conflict copies, not read, not touched, reported once across a
 rescan. Pass 9: a plugin format, a solo scope and a sampler view this machine
 cannot offer are kept, with ZERO group writes. Pass 10: a test run with a
 configured (not environment) vault binds nothing. Pass 11: an unparseable
-group file is not rewritten. `tools/check_pref_groups.py` gates the table.
+group file is not rewritten. Pass 12 (QBX-365): the Options dialog's OK, untouched,
+keeps a solo scope this build cannot offer with zero group writes, and with
+one Recording control changed writes only `recording.json` (servicesui
+inv. 15). Passes 1-2 also carry `midi/chaseNoteOns` from the INI into
+`recording.json` (it was a machine fact until QBX-365). `tools/check_pref_groups.py` gates the table.
 Each claim was watched failing under its own sabotage (QBX-358's PR lists the
 arms). **NOT GATED:** two real devices and real sync tools (only their
 conflict-copy file NAMES are); a sync tool replacing a group file within the
 same millisecond with the same size (the cache would not notice until the
 next change); the announcement of moved keys when a vault is chosen or
 forgotten mid-session (a test run binds only an environment vault, which
-cannot change mid-run); the Options dialog's OK writing every control's value,
-which can replace a vault value this build does not offer (a solo scope a
-newer build added) with what the combo shows -- an explicit user action, not
-a restore, and unchanged from the INI behaviour; Windows and macOS file
-systems (Linux CI only).
+cannot change mid-run); Windows and macOS file systems (Linux CI only).
+*(Correction, QBX-365, 2026-12-05: this list also named the Options dialog's
+OK writing every control's shown value, which replaced a vault value this
+build does not offer with the combo's fallback. OK now writes only the
+controls the user changed (servicesui inv. 15), gated by pass 12.)*
 
 ## inv. 82 — a VAULT REFERENCE resolves by HASH ONLY, to a LOCAL path, before anything downstream sees it; one that does not resolve is a placeholder saved back verbatim (plan 59 V2, QBX-359)
 
@@ -3454,7 +3480,7 @@ for files of the reference's size).
 ## inv. 83 — a vault item is DELETED INTO `.trash/`, with its sidecar, after a warning that names the users this machine knows; only an explicit empty deletes for good (plan 59 V7, QBX-363)
 
 `svaulttrash` (`svaulttrash.h`) is the trash; `SVaultTrashDialog`
-(servicesui inv. 15) is its confirmation. The verbs `trash-vault-item`,
+(servicesui inv. 16) is its confirmation. The verbs `trash-vault-item`,
 `restore-vault-item` and `empty-vault-trash` are the CONFIRMED acts, as
 `purge-unused-clips` is; the user's route asks first.
 
