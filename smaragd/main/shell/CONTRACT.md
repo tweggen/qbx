@@ -3476,3 +3476,63 @@ live re-link of a placeholder once its item is found (it resolves at the
 next load); a vault reference in a preset (no presets yet); hashing on demand
 of a very large vault at load (it is synchronous, on the GUI thread, but only
 for files of the reference's size).
+
+## inv. 83 — the media browser's VAULT source shows the INDEX, places a REFERENCE (Alt: a project COPY), and tags through the one sidecar writer (plan 59 V5, QBX-362)
+
+`SVaultMediaSource` (`app/shell/svaultmediasource.h`) is plan 38's fourth
+`SMediaSource`: id `vault`, `CanBrowse | CanSearch | CanTag`, NO `NeedsFetch`
+(the vault is a local folder). It lives in the shell because the index does;
+`app/media` cannot see it.
+
+1. **Present only with a vault** (plan 59 inv. 9). Created in SApplication's
+   constructor after `installResolver()`, registered while `SVaultIndex` is
+   bound to a vault and unregistered otherwise, re-evaluated on every
+   `SVault::changed()`. With no vault the combo does not offer it and
+   selecting it by id shows the dock's "not available" banner.
+2. **What it shows is the index, never a second walk.** Browse and search read
+   one SNAPSHOT of `SVaultIndex::items()` (rebuilt on the first request after
+   `indexChanged()`), so what is an item -- no dot-names or anything below
+   them (`.vault/`, `.prefs/`, `.trash/`), no sidecar, no conflict copy -- is
+   decided in ONE place, the index. A folder is listed when an item lies below
+   it; a path with a `.`-segment, `..`, or naming no folder is refused into
+   the banner. Paths are vault-relative (`Drums/Kick 01.wav`), `/` the root.
+3. **Search (D14)** is over names, folders and tags: the needle is split on
+   white space and EVERY term must occur, case-folded, in the file name, its
+   vault-relative folder or one of its tags. Files only, under the request's
+   folder (directly in it unless recursive), the suffix filter applied, sorted
+   by path, bounded and announced (app/media inv. 4). An item not hashed yet
+   takes its tags from the sidecar beside it when that records its size
+   (`SVaultIndex::tagsAt()`).
+4. **Async and id-tagged** (app/media inv. 1-3): the id is returned first, the
+   answer comes from the event loop in batches with `final` once; a request
+   cancelled or superseded before its turn computes nothing.
+5. **A drag places a REFERENCE.** A row's payload is `vaultitem:<path>`
+   (`dragPayload()`); the arranger's drop hands it to `place-vault-item`
+   (`SPlaceVaultItemAction`, inv. 82.5) -- the same code a script runs, so the
+   saved `.qxp` holds the `<vaultref>` and no path into the vault. **With Alt
+   held at the drop** it is `place-vault-item copy="1"`: the file is copied
+   into `<project>/media/` and a plain clip placed over the copy (no
+   reference). In a never-saved project that copy has nowhere to go: the drop
+   places nothing and says so in the status bar, and the action refuses too.
+   One undo step each; undoing a copy leaves the copied file (plan 38 §B.6).
+6. **Tagging writes one sidecar.** `setTags()` calls
+   `SVaultIndex::writeSidecar()` -- the only sidecar writer (inv. 80),
+   atomic -- for that item, with the note it already has; no other sidecar is
+   touched. The dock reaches it through `SMediaBrowserPanel::tagRowNamed()`.
+
+Gate: `vault_media_source.qxa` (no vault: absent; a generated vault with a
+conflict copy, `.trash/`, `.prefs/` and a `.hidden/` folder, each holding an
+AUDIO file, browsed two levels deep with the filter on and off; a hidden
+folder and a missing one refused; search by tag (the untagged kick of a
+similar name not found), by name, by folder, AND of terms, non-recursive,
+through the real debounce; a tag through the browser: the item's sidecar
+written, the other two byte-identical, the note kept, the next search finding
+the new tag; a drag saved as a `<vaultref>` with no vault path in the `.qxp`,
+an Alt drag copied byte-identical into `p/media/` with no reference, an Alt
+drag in an unsaved project placing nothing; one undo each, redo; forgotten:
+gone again). **NOT GATED:** a real drag gesture (`startDrag`, the cursor, a
+hand holding Alt -- a window manager may take Alt-drags for itself, so a hand
+check per platform), the Up button, the dock's pixels, the tag-editing UI
+(not built: its form is an open question), and search latency on a large
+vault (measured by hand for the PR; the search is a linear pass over the
+snapshot on the GUI thread).

@@ -112,7 +112,7 @@ const Fixture kFixtures[] = {
     // checks nothing.
     { "place-vault-item",
       "<place-vault-item hash='sha256:4e839bfa329bb8610c6977e99a00fac8d4cd7106b4c68722431072509180134a'"
-      " trackPath='0,1' timePos='96000'/>" },
+      " trackPath='0,1' timePos='96000' copy='1'/>" },
     { "find-missing",        "<find-missing folders='elsewhere;more' into='Found'/>" },
     { "assert-vault-refs",
       "<assert-vault-refs missing='2' vaultWaves='1' placeholders='1' contains='@clip'"
@@ -941,7 +941,9 @@ const Fixture kFixtures[] = {
       "<media-browser-filter categories='audio,midi' waitMs='3000'/>" },
     { "media-browser-drag",
       "<media-browser-drag row='2' name='kick.wav' trackPath='0,1'"
-      " timePos='48000'/>" },
+      " timePos='48000' modifiers='alt'/>" },
+    { "media-browser-tag",
+      "<media-browser-tag name='Kick 01.wav' tags='punchy,dusty'/>" },
     { "assert-media-browser",
       "<assert-media-browser contains='rows=4' absent='notes.txt'"
       " rowCount='4' truncated='0' mode='browse' waitMs='2000'/>" },

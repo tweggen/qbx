@@ -4417,6 +4417,12 @@ bool SMainWindow::mediaBrowserSetFilter( const QString &categories )
     return mediaBrowser_->setCategories( categories );
 }
 
+QString SMainWindow::mediaBrowserTag( const QString &name, const QStringList &tags )
+{
+    if( !mediaBrowser_ ) return QStringLiteral( "no media browser" );
+    return mediaBrowser_->tagRowNamed( name, tags );
+}
+
 QString SMainWindow::describeMediaBrowser() const
 {
     return mediaBrowser_ ? mediaBrowser_->describe() : QString();
@@ -4439,7 +4445,8 @@ bool SMainWindow::mediaBrowserBusy() const
 // drop handler reads the position off the event and nothing else.
 bool SMainWindow::mediaBrowserDrag( int row, const QString &name,
                                     const QString &trackPath, offset_t timePos,
-                                    bool belowLastTrack )
+                                    bool belowLastTrack,
+                                    Qt::KeyboardModifiers modifiers )
 {
     if( !mediaBrowser_ ) return false;
     SStdMixerView *v = ensureArranger_();
@@ -4506,13 +4513,13 @@ bool SMainWindow::mediaBrowserDrag( int row, const QString &name,
     // handlers that decide whether the arranger accepts this MIME type at all,
     // and a verb that skipped them would pass on a build that rejected it.
     QDragEnterEvent enter( QPoint( x, y ), Qt::CopyAction, mime,
-                           Qt::LeftButton, Qt::NoModifier );
+                           Qt::LeftButton, modifiers );
     QApplication::sendEvent( canvas, &enter );
     QDragMoveEvent move( QPoint( x, y ), Qt::CopyAction, mime,
-                         Qt::LeftButton, Qt::NoModifier );
+                         Qt::LeftButton, modifiers );
     QApplication::sendEvent( canvas, &move );
     QDropEvent drop( QPointF( x, y ), Qt::CopyAction, mime,
-                     Qt::LeftButton, Qt::NoModifier );
+                     Qt::LeftButton, modifiers );
     const bool delivered = QApplication::sendEvent( canvas, &drop );
     const bool accepted  = drop.isAccepted();
     delete mime;   // the events do not take ownership

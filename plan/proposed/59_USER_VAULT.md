@@ -339,6 +339,15 @@ The sidecar is `<file>.qbxv`, a small JSON file written atomically (§3.11).
   copy into the project instead.
 - Tagging edits the sidecar.
 
+*(As built, QBX-362, 2026-12-05: the source lives in the shell beside the
+index and shows the index's items, so what is hidden is decided in one place;
+a row's drag payload is `vaultitem:<vault path>`, placed by `place-vault-item`
+(a reference) or, with Alt held at the drop, `place-vault-item copy="1"` (a
+copy into `<project>/media/`; refused in a never-saved project). Search terms
+are AND-ed over name, folder and tags. Tagging goes through the panel's
+`tagRowNamed()` seam to `SVaultIndex::writeSidecar()`, keeping the note; the
+tag-editing UI's form was left open for the author. Shell CONTRACT inv. 83.)*
+
 ## 4. Invariants
 
 1. Identity is `sha256` of the file bytes. A reference never resolves by name

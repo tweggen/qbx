@@ -120,12 +120,15 @@ private:
 //   belowLastTrack = "0"    target the EMPTY canvas space below the last lane
 //                           instead of a track (trackPath is then ignored) —
 //                           the drop handler's own new-track gesture.
+//   modifiers      = ""     keys held at the DROP: "alt" (plan 59 V5: a vault
+//                           row then places a project COPY, not a reference)
 class SMediaBrowserDragAction : public SAction {
 public:
     QString name() const override
     { return QStringLiteral( "media-browser-drag" ); }
     QStringList knownAttributes() const override
-    { return { "row", "name", "trackPath", "timePos", "belowLastTrack" }; }
+    { return { "row", "name", "trackPath", "timePos", "belowLastTrack",
+               "modifiers" }; }
     SApplyResult apply( SProject *project ) override;
     void writeXml( QDomElement &elem ) const override;
     bool readXml( const QDomElement &elem, int version ) override;
@@ -136,6 +139,28 @@ private:
     int      row_            = -1;
     qint64   timePos_        = 0;
     bool     belowLastTrack_ = false;
+    QString  modifiers_;
+};
+
+// media-browser-tag — TAG a file row of the current source (plan 59 V5,
+// QBX-362), through SMediaBrowserPanel::tagRowNamed(): the source's
+// setTags(), which for the vault writes THAT item's sidecar through
+// SVaultIndex::writeSidecar() and keeps its note. Refused (the action fails)
+// with no such file row or a source without tags.
+//   name = ""   REQUIRED, the first FILE row with this name
+//   tags = ""   comma list; "" clears the tags
+class SMediaBrowserTagAction : public SAction {
+public:
+    QString name() const override
+    { return QStringLiteral( "media-browser-tag" ); }
+    QStringList knownAttributes() const override { return { "name", "tags" }; }
+    SApplyResult apply( SProject *project ) override;
+    void writeXml( QDomElement &elem ) const override;
+    bool readXml( const QDomElement &elem, int version ) override;
+
+private:
+    QString name_;
+    QString tags_;
 };
 
 // --------------------------------------------------------------------------

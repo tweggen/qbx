@@ -1,6 +1,7 @@
 #include "app/shell/svaultrefactions.h"
 
 #include "app/actions/sactionregistry.h"
+#include "app/media/smediadrop.h"
 #include "app/model/sobjectpath.h"
 #include "app/model/sproject.h"
 #include "app/model/svaultref.h"
@@ -52,6 +53,38 @@ SApplyResult SPlaceVaultItemAction::apply( SProject *project )
         return { false, nullptr };
     }
 
+    if( copy_ ) {
+        // A PROJECT COPY (§8.3): the bytes go into the project, and what is
+        // placed is a plain clip over that copy -- no reference, and no path
+        // into the vault (D6).
+        if( layer_ > 0 ) {
+            TW_LOGW( "vault", "place-vault-item: copy= places a clip, not a "
+                     "sampler layer" );
+            return { false, nullptr };
+        }
+        if( project->projectFilePath().isEmpty() ) {
+            TW_LOGW( "vault", "place-vault-item: %s cannot be copied into the "
+                     "project: it has never been saved, so it has no folder",
+                     r.found.label().toUtf8().constData() );
+            return { false, nullptr };
+        }
+        const QString copy = smediadrop::materialiseIntoProject(
+            r.path, QFileInfo( r.path ).fileName(), project );
+        if( QDir::cleanPath( copy ) == QDir::cleanPath( r.path ) ) {
+            // materialiseIntoProject() falls back to its SOURCE on a failure.
+            TW_LOGW( "vault", "place-vault-item: %s could not be copied into "
+                     "the project", r.found.label().toUtf8().constData() );
+            return { false, nullptr };
+        }
+        SAddSampleAction add( trackPath_, copy, timePos_ );
+        add.setPathRoot( pathRoot_ );
+        const SApplyResult res = applyPropagatingRoot( &add, project );
+        if( res.applied )
+            TW_LOGI( "vault", "place-vault-item: %s copied into the project as %s",
+                     r.found.label().toUtf8().constData(), copy.toUtf8().constData() );
+        return res;
+    }
+
     if( layer_ > 0 ) {
         // A SAMPLER LAYER: its src becomes `vault:<hash>` through set-layer,
         // whose inverse puts the previous src back; the program resolves the
@@ -92,6 +125,7 @@ void SPlaceVaultItemAction::writeXml( QDomElement &elem ) const
     } else {
         elem.setAttribute( "timePos", QString::fromStdString( Fraction( timePos_, 1 ).toString() ) );
     }
+    if( copy_ ) elem.setAttribute( "copy", "1" );
 }
 
 bool SPlaceVaultItemAction::readXml( const QDomElement &elem, int )
@@ -103,6 +137,7 @@ bool SPlaceVaultItemAction::readXml( const QDomElement &elem, int )
     timePos_   = f.denominator == 1 ? f.numerator : (offset_t)f.toDouble();
     slotIndex_ = elem.attribute( "slotIndex", "0" ).toInt();
     layer_     = elem.attribute( "layer", "0" ).toInt();
+    copy_      = elem.attribute( "copy", "0" ).toInt() != 0;
     return !hash_.isEmpty() || !path_.isEmpty();
 }
 

@@ -97,6 +97,29 @@ public:
     QStringList tagsOf( const QString &hash ) const;        // sorted
     QString     noteOf( const QString &hash ) const;
 
+    // BY PATH (plan 59 V5, QBX-362): the tags and note of the item at
+    // `relPath`. A hashed item answers as tagsOf()/noteOf() its hash; one not
+    // hashed yet answers from the sidecar BESIDE it when that sidecar records
+    // the file's size (a sidecar a sync tool brought in before the hasher
+    // reached its file), and otherwise has none.
+    QStringList tagsAt( const QString &relPath ) const;
+    QString     noteAt( const QString &relPath ) const;
+
+    // EVERY ITEM, for the media browser's Vault source (plan 59 V5): one
+    // entry per indexed file (unsorted), with the tags and note the rules
+    // above give it -- computed in ONE pass over the sidecars, so a search
+    // snapshot of a large vault costs O(files + sidecars), not a sidecar
+    // walk per file.
+    struct Item {
+        QString     rel;
+        qint64      size  = -1;
+        qint64      mtime = 0;    // ms since the epoch, UTC
+        QString     hash;         // "" until hashed
+        QStringList tags;         // sorted
+        QString     note;
+    };
+    QVector<Item> items() const;
+
     // The ONLY sidecar writer: tags and note for the item at `relPath`,
     // hashing it first (synchronously) when the index has no hash yet. Keeps
     // `added` from a sidecar already there; writes nothing when the bytes
@@ -216,6 +239,8 @@ private:
     void noteDuplicates_( const QString &only = QString() );
     // The sidecar that gives an item its tags (see the header), or null.
     const Sidecar *sidecarFor_( const QString &hash ) const;
+    // ...and the one for the item at `rel` (see tagsAt()), or null.
+    const Sidecar *sidecarAt_( const QString &rel ) const;
     QString absOf_( const QString &rel ) const;
     QString relOf_( const QString &abs ) const;
 

@@ -808,9 +808,14 @@ public:
     bool mediaBrowserSearch( const QString &needle, bool recursive,
                              bool viaDebounce );
     bool mediaBrowserSetFilter( const QString &categories );
+    //   `modifiers` are the keys held at the DROP (plan 59 V5: Alt on a
+    //   vault row places a project copy instead of a reference).
+    //   mediaBrowserTag        — SMediaBrowserPanel::tagRowNamed(): "" or why.
     bool mediaBrowserDrag( int row, const QString &name,
                            const QString &trackPath, offset_t timePos,
-                           bool belowLastTrack = false );
+                           bool belowLastTrack = false,
+                           Qt::KeyboardModifiers modifiers = Qt::NoModifier );
+    QString mediaBrowserTag( const QString &name, const QStringList &tags );
     QString describeMediaBrowser() const;
     bool    mediaBrowserBusy() const;
 

@@ -22,6 +22,21 @@ QStringList SMediaSource::suffixFilter() const
     return suffixFilter_;
 }
 
+QString SMediaSource::dragPayload( const QString & /*path*/ ) const
+{
+    return QString();
+}
+
+QStringList SMediaSource::tagsOf( const QString & /*path*/ ) const
+{
+    return QStringList();
+}
+
+QString SMediaSource::setTags( const QString & /*path*/, const QStringList & /*tags*/ )
+{
+    return QStringLiteral( "the source \"%1\" keeps no tags" ).arg( id() );
+}
+
 int SMediaSource::nextRequestId()
 {
     return ++nextRequestId_;
