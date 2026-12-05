@@ -66,8 +66,12 @@
     <assert-media-browser contains="Test Kit,-1,1"/>
 
     <!-- ================================================= offered: where -->
-    <!-- a FILE row: no provider offers anything, so no menu at all -->
-    <media-browser-menu name="loose.wav" item="Build drum kit" expect="refused"/>
+    <!-- a FILE row: no provider offers anything, so no menu at all. The
+         ENABLED item is the one tried: a prefix that also matched the greyed
+         "on “Bass”" item would be refused for being greyed, and would pass
+         with the item wrongly offered (measured: that sabotage passed). -->
+    <media-browser-menu name="loose.wav" absent="Build drum kit"/>
+    <media-browser-menu name="loose.wav" item="Build drum kit from folder on a new track" expect="refused"/>
     <!-- the folder row: one item per target. "Bass" is selected (add-track
          selects the track it adds) and has no sampler: greyed, the reason
          in the label. -->
@@ -142,7 +146,8 @@
     <rescan-vault/>
     <media-browser-source sourceId="vault"/>
     <assert-media-browser contains="&#10;Drums,-1,1"/>
-    <media-browser-menu name="Drums" item="Build drum kit" expect="refused"/>
+    <media-browser-menu name="Drums" absent="Build drum kit"/>
+    <media-browser-menu name="Drums" item="Build drum kit from folder on a new track" expect="refused"/>
     <set-vault-path path=""/>
 
     <!-- Restore every key this case owns to its SOpt default (inv. 7). -->
