@@ -519,6 +519,7 @@ set(APP_UI_FILES
     servicesui/include/app/servicesui/srenderprogress.h
     servicesui/include/app/servicesui/stransportoptionactions.h
     servicesui/include/app/servicesui/svaultdialog.h
+    servicesui/include/app/servicesui/smissingsamplesdialog.h
     servicesui/src/scleanuptakesdialog.cpp
     servicesui/src/spurgeunusedclipsdialog.cpp
     servicesui/src/slogmodel.cpp
@@ -531,6 +532,7 @@ set(APP_UI_FILES
     servicesui/src/srenderprogress.cpp
     servicesui/src/stransportoptionactions.cpp
     servicesui/src/svaultdialog.cpp
+    servicesui/src/smissingsamplesdialog.cpp
     # --- app/shell
     shell/include/app/shell/sapplication.h
     shell/include/app/shell/sautomationrecorder.h
@@ -561,6 +563,7 @@ set(APP_UI_FILES
     shell/include/app/shell/sprefgroups.h
     shell/include/app/shell/sroamingprefs.h
     shell/include/app/shell/svaultrefactions.h
+    shell/include/app/shell/smissingsamples.h
     shell/src/sautomationrecorder.cpp
     shell/src/sapplication.cpp
     shell/include/app/shell/ssamplerwiring.h
@@ -591,6 +594,7 @@ set(APP_UI_FILES
     shell/src/sprefgroups.cpp
     shell/src/sroamingprefs.cpp
     shell/src/svaultrefactions.cpp
+    shell/src/smissingsamples.cpp
     # --- app/testkit
     testkit/include/app/testkit/sactionrunner.h
     testkit/include/app/testkit/sactionscript.h

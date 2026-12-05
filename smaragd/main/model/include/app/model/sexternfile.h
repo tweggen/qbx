@@ -56,6 +56,22 @@ public:
     const SVaultRef &vaultRef() const { return vaultRef_; }
     void setVaultRef( const SVaultRef &ref ) { vaultRef_ = ref; }
 
+    /**
+     * RE-LINK A MISSING PLACEHOLDER, LIVE (QBX-368): this object stops being
+     * a placeholder and reads `localPath`, a file "Find missing" found by its
+     * HASH. The object keeps its identity -- every clip on it stays where it
+     * is -- and its dependents are told (SObject::notifyDependentsRebound),
+     * so they rebuild over the new source without a reload. Callers go
+     * through SProject::relinkMissingExternFile(), which rekeys the project's
+     * dictionary. Returns "" when re-linked, else why not; by default a
+     * subclass does not participate.
+     */
+    virtual QString relinkMissingTo( const QString &localPath )
+    {
+        (void) localPath;
+        return QStringLiteral( "this kind of file cannot be re-linked" );
+    }
+
 private:
     SVaultRef vaultRef_;
 };

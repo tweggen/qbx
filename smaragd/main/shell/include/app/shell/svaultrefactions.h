@@ -56,9 +56,13 @@ private:
 /// else the working directory) for files whose BYTES are one of the current
 /// project's unresolved vault references (SProject::missingVaultRefs()). With
 /// `into` (a folder of the vault) each found file is COPIED into the vault
-/// there (never moved, nothing overwritten), and the index rescanned; the
-/// references resolve at the next load. Not undoable: it edits no project.
-/// The result is logged and kept for assert-vault-refs (lastFindMissing()).
+/// there (never moved, nothing overwritten), and the index rescanned. Every
+/// find RE-LINKS LIVE (QBX-368): the clip placeholder and each sampler layer
+/// on it play the found file now, without a reload. The engine is
+/// smissingsamples::findAndRelink, which the "Samples not found" dialog's
+/// Find missing button runs too. Not undoable, and no modification: what is
+/// saved does not change. The result is logged and kept for assert-vault-refs
+/// (lastResult()).
 class SFindMissingAction : public SAction
 {
 public:
@@ -69,8 +73,8 @@ public:
     void writeXml( QDomElement &elem ) const override;
     bool readXml( const QDomElement &elem, int version ) override;
 
-    // `wanted=..|hashed=..|found=..|added=..|list=<hash>><path>;...`, of the
-    // last run in this process.
+    // `wanted=..|hashed=..|found=..|added=..|list=<hash>><path>;...|relinked=..`,
+    // of the last run in this process.
     static QString lastResult();
 
 private:

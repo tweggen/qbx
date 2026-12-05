@@ -3425,8 +3425,8 @@ from SApplication's constructor right after `bind()`).
 6. **Find missing** (`find-missing`): searches folders the user names for
    files whose BYTES are one of `missingVaultRefs()` (only files of a wanted
    size are hashed), and may copy each find into a vault folder (never moved,
-   nothing overwritten, the same bytes reused). The references resolve at the
-   next load.
+   nothing overwritten, the same bytes reused). Every find re-links LIVE
+   (inv. 83, QBX-368).
 
 Gate: `vault_ref_roundtrip.qxa` (a clip and two sampler layers — a plain
 program and a library's overlay — placed from the vault, saved with no path
@@ -3444,9 +3444,66 @@ project with both kinds of reference: placeholders, every reference, the `filena
 and the program text saved back byte-identical to the committed file, an
 attribute no build knows included). A whole `.qxp` is never byte-identical
 across a load (object ids are addresses, the loader orders objects), so
-"verbatim" is gated per element (`assert-file-matches`). **NOT GATED:** the "Find missing"
-UI (there is none yet: the flow and its wording are open, see QBX-359), a
-live re-link of a placeholder once its item is found (it resolves at the
-next load); a vault reference in a preset (no presets yet); hashing on demand
+"verbatim" is gated per element (`assert-file-matches`). **NOT GATED:** a vault reference in a preset (no presets yet); hashing on demand
 of a very large vault at load (it is synchronous, on the GUI thread, but only
 for files of the reference's size).
+
+## inv. 83 — the load's ONE "Samples not found" dialog lists every missing item, clips and sampler layers alike, and its "Find missing…" RE-LINKS LIVE by hash (plan 59 §3.7, QBX-368)
+
+The author's decisions of 2026-12-05. `SMissingSamplesDialog` (servicesui)
+is what `SMainWindow::reportMissingSamples_()` exec()s after File > Open
+(never under `--test-case`); `smissingsamples` (shell) is its engine, and the
+`find-missing` verb's.
+
+1. **One row per missing ITEM** (`smissingsamples::rows`): every vault
+   reference of the document that did not resolve
+   (`SProject::missingVaultRefs()`, a clip's and a sampler layer's), and every
+   file referenced by its PATH that is not there (`SProject::missingFiles()`
+   minus the vault items' lines: a clip's placeholder, and since QBX-368 a
+   sampler layer's `file:` src, noted by `SSamplerProgram::layerPath_` with
+   `where` = "sampler layer" and announced once per layer and src). A row
+   names the item by **name and hint** (a file's path) and what uses it; the
+   **hash and the reason are detail only** (tooltip, Details).
+2. **Find missing… searches BY HASH** (inv. 82 item 6): the user picks one
+   or more folders; only files of a wanted size are read; a name is never
+   used. Only a vault item can be looked for: a file referenced by its path
+   has no recorded contents to compare, so its row stays, and the button is
+   disabled when no row can be looked for. Ticked, "Add found files to the
+   vault, in folder:" copies each find there.
+3. **A find re-links LIVE, without a reload.** The clip placeholder keeps its
+   identity and becomes the wave of the found file
+   (`SProject::relinkMissingExternFile` -> `SPlainWave::relinkMissingTo`;
+   the dictionary is rekeyed as `relocateExternFile` does), and every object
+   built over it is told (`SObject::notifyDependentsRebound` ->
+   `SCut::contentRebound`: the capture, the last good capture and the reader
+   built over the placeholder's silence are dropped and the reader rebuilt
+   over the file, the render path staled). Each sampler layer on the item
+   resolves again and decodes (`SSamplerProgram::relinkVaultItem`; its src
+   stays `vault:<hash>`). What is linked is the vault's copy when the vault
+   has the item now (the hint then follows it, as a load sets it), else the
+   found file -- for THIS document only: the next load misses it again unless
+   it was added to the vault. The found item leaves both missing lists
+   (`SProject::forgetMissingVaultRef`), so the dialog shows what is left.
+4. **Not an undo step, and not a modification.** There is no existing
+   missing-file relink to follow but a load resolving the reference, which is
+   neither; and what is SAVED does not change (a vault item is saved as its
+   reference either way; only the hint can move, as a load moves it).
+5. **The wave's component is replaced on the main thread**, read atomically
+   off it (`SPlainWave::getRootComponent`/`getRandomSource`, a capture build
+   on a worker), and the placeholder's silent component is retired, never
+   freed, for the object's lifetime.
+
+Gate: `vault_find_missing_live.qxa` -- the dialog's list over a project with
+a vault clip, a vault layer and a missing `file:` layer (every row by name
+and hint, no hash in the list, the hash in the Details); the button clicked
+over a folder holding both vault items under other names AND decoys under
+their own names with other bytes of the same size: both re-linked with no
+load in between, no placeholder left, and the render byte-identical to the
+project loaded with both present from the start; the saved references
+unchanged; a reload missing them again; the same click with "Add found files
+to the vault": the copies in the vault, the hint moved there, the render
+identical, and the next load resolving both. `vault_ref_missing.qxa` drives
+the same engine through `find-missing`. **NOT GATED:** the folder picker
+itself (a QFileDialog; the seam answers it), the dialog's layout and the
+wait cursor; a re-link refused because the found file is already in the
+project as another sample (logged, reported in the dialog's Details).

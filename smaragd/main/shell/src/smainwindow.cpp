@@ -67,6 +67,8 @@
 #include "app/model/sunusedclips.h"
 #include "app/persistence/spurgeunusedclipsaction.h"
 #include "app/servicesui/spurgeunusedclipsdialog.h"
+#include "app/servicesui/smissingsamplesdialog.h"
+#include "app/shell/smissingsamples.h"
 #include "app/model/ssolorules.h"
 #include "app/actions/scompositeaction.h"
 #include "app/actions/ssetpropertyaction.h"
@@ -1328,48 +1330,31 @@ void SMainWindow::collectExternalMedia_()
 void SMainWindow::reportMissingSamples_()
 {
     if( !currentProject_ ) return;
-    const QVector<SProject::MissingFile> &missing = currentProject_->missingFiles();
-    if( missing.isEmpty() ) return;
+    // ONE ROW PER MISSING ITEM (QBX-368): the clips' samples and the sampler
+    // layers', vault items and files referenced by path alike.
+    const QList<smissingsamples::Row> rows = smissingsamples::rows( currentProject_ );
+    if( rows.isEmpty() ) return;
 
-    // NEVER MODAL IN A HEADLESS RUN. box.exec() would block the process until
+    // The items are in the log either way (each placeholder and each layer
+    // warns once), and this line counts them.
+    TW_LOGW( "ui.shell", "load: %d sample file(s) could not be found",
+             (int) rows.size() );
+
+    // NEVER MODAL IN A HEADLESS RUN. exec() would block the process until
     // CTest killed it at its timeout, and the failure would read as a hang
     // rather than as a dialog nobody can see — the qoffscreen failure mode
     // this repo has already paid for once. The same guard SPlainWave::setWave
     // and SPluginNativeEditor::restoreOpenEditors use, for the same reason.
-    // The paths are already in the log either way (SPlainWave warns per file).
+    // The testkit drives the dialog through its own seams instead
+    // (missing-samples-dialog).
     if( !SAppContext::get().testOutputDir().isEmpty() ) return;
 
-    // ONE dialog for the whole load, naming every file. What this replaced was
-    // one anonymous "Unable to load file." per miss, raised from inside the
-    // loader — so three unreachable samples meant three modal boxes and not one
-    // path between them. Both spellings are shown: the project says one thing
-    // (portable, possibly written on another OS) and this machine searched
-    // another, and a user whose project travels between machines needs to see
-    // which of the two is wrong.
-    QStringList lines;
-    TW_LOGW( "ui.shell", "load: %d sample file(s) could not be found",
-             (int) missing.size() );
-    for( const SProject::MissingFile &m : missing ) {
-        lines << ( m.stored == m.resolved
-                       ? m.resolved
-                       : QString( "%1\n    (searched: %2)" ).arg( m.stored, m.resolved ) );
-    }
-
-    QMessageBox box( this );
-    box.setIcon( QMessageBox::Warning );
-    box.setWindowTitle( tr( "Samples not found" ) );
-    box.setText( tr( "%n sample file(s) referenced by this project could not be "
-                     "found on this computer.", "", missing.size() ) );
-    // Say plainly what was NOT done, because the old behaviour was the opposite
-    // and a user who met it once will assume it still holds.
-    box.setInformativeText(
-        tr( "The clips using them have been kept and are SILENT. Nothing was "
-            "removed from the arrangement, and saving the project will not "
-            "discard them — they play again as soon as the files are back in "
-            "place.\n\nThey are listed in the Extern file list." ) );
-    box.setDetailedText( lines.join( "\n" ) );
-    box.setStandardButtons( QMessageBox::Ok );
-    box.exec();
+    // ONE dialog for the whole load, naming every item. What this replaced
+    // was one anonymous "Unable to load file." per miss, raised from inside
+    // the loader. Its Find missing... button re-links what it finds live
+    // (SMissingSamplesDialog).
+    SMissingSamplesDialog dlg( currentProject_, this );
+    dlg.exec();
 }
 
 void SMainWindow::updateRecentMenu()

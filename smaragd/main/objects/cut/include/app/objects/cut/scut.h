@@ -518,6 +518,13 @@ public slots:
     // Async model: schedules revalidation, returns immediately (no hang).
     void invalidateCapture();
 
+    // QBX-368: the content (a missing sample's placeholder) was re-linked live
+    // to a real file (SObject::notifyDependentsRebound). Drops the capture,
+    // the last good capture and the reader built over the placeholder's
+    // silence and rebuilds the reader over the new source, then stales the
+    // render path. Main thread.
+    void contentRebound() override;
+
     // Lazy invalidation + aspect-based caching (Phase 3/4).
     // Invalidate specific aspects of the capture (Preview, Playback, Metadata, Export).
     // Schedules async revalidation to background thread; returns immediately.

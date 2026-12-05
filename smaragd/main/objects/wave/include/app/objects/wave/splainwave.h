@@ -51,6 +51,9 @@ public:
     virtual QString getFileName() const;
     virtual bool relocateTo( const QString &newPath ) override;
     virtual bool isMissing() const override { return missing_; }
+    // QBX-368: a placeholder becomes the wave of `localPath` in place (see
+    // SExternFile::relinkMissingTo). Main thread.
+    virtual QString relinkMissingTo( const QString &localPath ) override;
 
     /**
      * Become a MISSING PLACEHOLDER for a sample that could not be loaded.
@@ -174,7 +177,14 @@ private:
     // validate. Called from setWave() (load + import).
     void enqueueAnalysis();
 
+    // Read with std::atomic_load off the main thread (getRootComponent,
+    // getRandomSource: a capture build on a revalidator worker), because a
+    // live re-link (relinkMissingTo, QBX-368) REPLACES it on the main thread.
     std::shared_ptr<twWavInput> cpWave_;
+    // The placeholder's silent component a re-link replaced. Kept for the
+    // object's lifetime: a worker may still hold its raw source pointer or a
+    // capture build may still be reading it, and it costs nothing (no file).
+    std::shared_ptr<twWavInput> retiredWave_;
     QString fileName_;
     // Set by setMissingWave(): this object stands in for a file that could not
     // be loaded. See setMissingWave() for what a placeholder is and is not.

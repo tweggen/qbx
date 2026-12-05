@@ -1431,6 +1431,23 @@ void SObject::notifyDependentsChanged(uint32_t affectedAspects)
     }
 }
 
+void SObject::notifyDependentsRebound()
+{
+    // The same snapshot discipline as notifyDependentsChanged().
+    QSet<SLink*> dependents;
+    {
+        std::lock_guard<std::mutex> lock(dependentsMutex_);
+        dependents = dependentLinks_;
+    }
+    // The HOLDER of each link is what built over this content (an SCut
+    // parents its content link), so it is the holder that is told.
+    for (SLink *link : dependents) {
+        if (!link) continue;
+        if (SObject *holder = qobject_cast<SObject *>(link->parent()))
+            holder->contentRebound();
+    }
+}
+
 // Phase 5e: Page cache API
 // Base implementation: just returns current page without scheduling.
 // Derived classes (SCut, STrack, etc.) override to call scheduleRevalidation().

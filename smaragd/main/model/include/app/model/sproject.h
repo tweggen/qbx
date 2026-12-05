@@ -523,11 +523,15 @@ public:
     struct MissingFile {
         QString stored;      // the spelling in the project file
         QString resolved;    // the absolute path searched on this machine
+        // What uses it: "clip" (a wave placeholder), or "sampler layer" (a
+        // NassauDigital layer's `file:` src, QBX-368).
+        QString where = QStringLiteral( "clip" );
     };
     void beginLoad();
     void endLoad();
     bool isLoading() const { return isLoading_; }
-    void noteMissingFile( const QString &stored, const QString &resolved );
+    void noteMissingFile( const QString &stored, const QString &resolved,
+                          const QString &where = QStringLiteral( "clip" ) );
     const QVector<MissingFile> &missingFiles() const { return missingFiles_; }
 
     // ---- VAULT REFERENCES THAT DID NOT RESOLVE (plan 59 V2, QBX-359) -----
@@ -545,6 +549,24 @@ public:
     void noteMissingVaultRef( const SVaultRef &ref, const QString &why,
                               const QString &where );
     const QVector<MissingVaultRef> &missingVaultRefs() const { return missingVaultRefs_; }
+
+    // ---- "FIND MISSING" RE-LINKS LIVE (QBX-368) ------------------------------
+    //
+    // The vault item `hash` was found (by its bytes) and is no longer missing:
+    // its entry leaves missingVaultRefs(), and the clip line the placeholder
+    // gave missingFiles() leaves that list too, so a dialog re-reading both
+    // lists shows only what is still missing.
+    void forgetMissingVaultRef( const QString &hash );
+    // Re-link the MISSING placeholder registered under `key` (a vault item's
+    // is `vault:<hash>`) to `localPath`, live (SExternFile::relinkMissingTo),
+    // and rekey the dictionary as relocateExternFile does. `ref`, when given,
+    // replaces the object's vault reference (the hint where it was found in
+    // the vault). Not an action and not a modification: what is SAVED does
+    // not change (a vault item is saved as its reference either way), exactly
+    // as a load that resolves it does not dirty the project. Returns "" when
+    // re-linked, else why not.
+    QString relinkMissingExternFile( const QString &key, const QString &localPath,
+                                     const SVaultRef *ref = nullptr );
 
     // Re-point an already-loaded extern file at a different path on disk, with
     // the SAME content (a COPY made by "Collect external media"). Rekeys

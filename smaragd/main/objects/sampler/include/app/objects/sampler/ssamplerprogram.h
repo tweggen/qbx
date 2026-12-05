@@ -538,8 +538,11 @@ private:
     // hint updated where the item was found. A hash that does not resolve
     // leaves the layer playing nothing, announced ONCE per layer and hash.
     std::map<QString, SVaultRef>                   vaultRefs_;      // hash -> ref
-    std::set<std::pair<std::uint32_t, QString>>    vaultReported_;  // (layer, hash)
+    std::set<std::pair<std::uint32_t, QString>>    vaultReported_;  // (layer, hash or file: src)
     std::map<std::uint32_t, QString>               vaultMissing_;   // layer -> why
+    // QBX-368: hash -> a local file "Find missing" found it at, OUTSIDE the
+    // vault. Consulted only when the vault does not resolve it; not saved.
+    std::map<QString, QString>                     foundPaths_;
     // The local path `src` names (`file:` or `vault:`); "" when it does not
     // resolve, which for a vault src is announced once for `layerId`.
     QString layerPath_( std::uint32_t layerId, const QString &src );
@@ -557,6 +560,17 @@ public:
         auto it = vaultRefs_.find( hash );
         return it != vaultRefs_.end() ? it->second : SVaultRef();
     }
+
+    // "FIND MISSING" RE-LINKS LIVE (QBX-368). The vault item `hash` was found
+    // by its bytes at `localPath`: every layer of this program naming
+    // `vault:<hash>` that did not resolve resolves again NOW (through the
+    // vault first -- the find may have added it there -- else at
+    // `localPath`) and decodes, with no reload and no edit of the program:
+    // its src stays `vault:<hash>`. `localPath` is this document's only,
+    // never saved. Returns how many layers started decoding.
+    int relinkVaultItem( const QString &hash, const QString &localPath );
+    // ...for every program that exists.
+    static int relinkVaultItemEverywhere( const QString &hash, const QString &localPath );
 };
 
 #endif

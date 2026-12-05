@@ -2058,3 +2058,17 @@ when the local path no longer links (the item moved inside the vault since)
 it resolves the HASH again. `remove-sample` copies the wave's reference onto
 its inverse, so undoing a vault placement and redoing it is a vault placement
 still and never saves the local path. Gate: `vault_ref_roundtrip` (AC6).
+
+## A clip whose content was re-linked LIVE rebuilds over the new source (QBX-368)
+
+`SCut::contentRebound()` (from `SObject::notifyDependentsRebound()` of its
+content) is called when a missing sample's placeholder becomes the wave of
+a file "Find missing" found (shell CONTRACT inv. 83). Everything the cut
+built was built over the placeholder's silence -- a source-less content is
+taken for container content, so the cut captured it and read the capture --
+and the reader's fast path keys on the window only, so it would keep that
+chain: the reader, the capture and the last good capture are dropped, the
+reader is rebuilt at once over the new random source, and the render path is
+staled. Gate: `vault_find_missing_live` (the render after the re-link is
+byte-identical to the project loaded with the file present).
+

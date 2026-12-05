@@ -3,10 +3,15 @@
 #include "app/actions/sactionregistry.h"
 #include "app/model/sexternfile.h"
 #include "app/model/sproject.h"
+#include "app/servicesui/smissingsamplesdialog.h"
+#include "app/shell/sapplication.h"
 #include "app/shell/svaultrefactions.h"
 
 #include <QDebug>
+#include <QDir>
 #include <QDomElement>
+#include <QFileInfo>
+#include <QPushButton>
 #include <QFile>
 #include <QRegularExpression>
 
@@ -151,9 +156,82 @@ bool SAssertFileMatchesAction::readXml( const QDomElement &elem, int )
     return !actual_.isEmpty() && !pattern_.isEmpty() && ( !expected_.isEmpty() || count_ >= 0 );
 }
 
+// --- missing-samples-dialog (QBX-368) ------------------------------------------
+
+SApplyResult SMissingSamplesDialogAction::apply( SProject *project )
+{
+    if( !project ) return { false, nullptr };
+    // The dialog the main window exec()s after a load, over the same project
+    // -- built, never shown.
+    SMissingSamplesDialog dlg( project, nullptr );
+    QStringList fails;
+    if( want_.contains( "findEnabled" ) ) {
+        // Read off the button itself: the seam must not recompute the rule.
+        QPushButton *b = dlg.findChild<QPushButton *>( QStringLiteral( "missingSamplesFind" ) );
+        const QString got = b && b->isEnabled() ? QStringLiteral( "1" ) : QStringLiteral( "0" );
+        if( got != want_.value( "findEnabled" ) )
+            fails << QStringLiteral( "findEnabled=%1, expected %2" ).arg( got, want_.value( "findEnabled" ) );
+    }
+    if( want_.contains( "find" ) ) {
+        const QString base = SApplication::app().testOutputDir().isEmpty()
+                                 ? QDir::currentPath()
+                                 : SApplication::app().testOutputDir();
+        QStringList folders;
+        for( const QString &f : want_.value( "find" ).split( QLatin1Char( ';' ), Qt::SkipEmptyParts ) ) {
+            const QString t = f.trimmed();
+            folders << QDir::cleanPath( QFileInfo( t ).isAbsolute() ? t : QDir( base ).filePath( t ) );
+        }
+        dlg.setScriptedFolders( folders );
+        dlg.setAddToVault( !want_.value( "into" ).isEmpty(), want_.value( "into" ) );
+        if( !dlg.clickFindMissing() )
+            fails << QStringLiteral( "Find missing... is disabled, it could not be clicked" );
+    }
+    const QString d = dlg.describe();
+    const QString details = dlg.detailsText();
+    for( const QString &key : { QStringLiteral( "rows" ), QStringLiteral( "findable" ) } ) {
+        if( !want_.contains( key ) ) continue;
+        QString got;
+        for( const QString &part : d.split( QLatin1Char( '|' ) ) )
+            if( part.startsWith( key + QLatin1Char( '=' ) ) ) { got = part.mid( key.size() + 1 ); break; }
+        if( got != want_.value( key ) )
+            fails << QStringLiteral( "%1=%2, expected %3" ).arg( key, got, want_.value( key ) );
+    }
+    if( want_.contains( "contains" ) && !d.contains( want_.value( "contains" ) ) )
+        fails << QStringLiteral( "the dialog does not show '%1'" ).arg( want_.value( "contains" ) );
+    if( want_.contains( "absent" ) && d.contains( want_.value( "absent" ) ) )
+        fails << QStringLiteral( "the dialog shows '%1'" ).arg( want_.value( "absent" ) );
+    if( want_.contains( "detailsContains" ) && !details.contains( want_.value( "detailsContains" ) ) )
+        fails << QStringLiteral( "the details do not contain '%1'" ).arg( want_.value( "detailsContains" ) );
+    if( want_.contains( "detailsAbsent" ) && details.contains( want_.value( "detailsAbsent" ) ) )
+        fails << QStringLiteral( "the details contain '%1'" ).arg( want_.value( "detailsAbsent" ) );
+    if( !fails.isEmpty() ) {
+        qWarning().noquote() << "missing-samples-dialog: FAILED -" << fails.join( QStringLiteral( "; " ) )
+                             << "-- got:" << d << "-- details:" << details;
+        return { false, nullptr };
+    }
+    qDebug().noquote() << "missing-samples-dialog: PASS -" << d << "-- details:" << details;
+    return { true, nullptr };
+}
+
+void SMissingSamplesDialogAction::writeXml( QDomElement &elem ) const
+{
+    for( auto it = want_.cbegin(); it != want_.cend(); ++it )
+        elem.setAttribute( it.key(), it.value() );
+}
+
+bool SMissingSamplesDialogAction::readXml( const QDomElement &elem, int )
+{
+    want_.clear();
+    for( const QString &k : knownAttributes() )
+        if( elem.hasAttribute( k ) ) want_.insert( k, elem.attribute( k ) );
+    return true;
+}
+
 static const bool s_reg_assertvaultrefs = (
     SActionRegistry::instance().registerType(
         QStringLiteral( "assert-vault-refs" ), [] { return new SAssertVaultRefsAction; } ),
     SActionRegistry::instance().registerType(
         QStringLiteral( "assert-file-matches" ), [] { return new SAssertFileMatchesAction; } ),
+    SActionRegistry::instance().registerType(
+        QStringLiteral( "missing-samples-dialog" ), [] { return new SMissingSamplesDialogAction; } ),
     true );
