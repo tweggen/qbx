@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<SActionScript version="1" name="sampler_drum_map_hat_split">
+
+  <!-- QBX-366: A NAME THAT SAYS ONLY "HAT" IS SPLIT CLOSED / OPEN BY ITS DECAY
+       (the author's decision of 2026-12-05; sampler CONTRACT inv. 37).
+
+       A file whose name classifies as a hi-hat but says neither open, closed
+       nor pedal ("Hat 01") is a hat BY NAME, and its decay to -30 dB decides
+       closed (42, below sdrumaudio's kClosedHatMaxDecay, 0.25 s) or open
+       (46). A name that says open or closed still wins over the sound. The
+       folders are GENERATED (write-test-sample: synthesised hits, no
+       third-party sound, invented names):
+
+           A/Hat 01      open-hat, 0.43 s to -30 dB   -> 46 open-hat, split
+           A/Hat 02      hat, 0.09 s                  -> 42 closed-hat, split
+           B/Open Hat    hat, 0.09 s (SHORT)          -> 46 open-hat, by name
+           B/Closed Hat  open-hat, 0.43 s (LONG)      -> 42 closed-hat, by name
+
+       Without the split (the planner's split sabotaged, or audio="0") both
+       of A's hats are one closed-hat round-robin group on 42, and the 46
+       assertion fails. With the split applied to every hat name (the
+       explicit-name sabotage) B's two land the other way round. -->
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+    <insert-plugin trackPath="0" slotIndex="0"
+                   format="tw" uid="tw.native.nassaudigital"
+                   name="NassauDigital" vendor="Nassau"
+                   path="" nIn="0" nOut="2"/>
+
+    <!-- ===================================================== the fixtures -->
+    <write-test-sample path="kit/A/Hat 01.wav" kind="open-hat" ms="800" seed="51" clear="kit"/>
+    <write-test-sample path="kit/A/Hat 02.wav" kind="hat" ms="150" seed="52"/>
+    <write-test-sample path="kit/B/Open Hat.wav" kind="hat" ms="150" seed="53"/>
+    <write-test-sample path="kit/B/Closed Hat.wav" kind="open-hat" ms="800" seed="54"/>
+
+    <!-- ============================================== A: split by the decay -->
+    <map-drum-folder trackPath="0" slotIndex="0"
+                     path="../../build/test-output/sampler_drum_map_hat_split/kit/A"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" zoneIds="1;3" nextId="5"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="1" attr="keyLo" value="42"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="2" attr="src"
+                            value="file:../../build/test-output/sampler_drum_map_hat_split/kit/A/Hat 02.wav"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="1" attr="choke" value="1"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="3" attr="keyLo" value="46"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="4" attr="src"
+                            value="file:../../build/test-output/sampler_drum_map_hat_split/kit/A/Hat 01.wav"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="3" attr="choke" value="1"/>
+    <assert-drum-map trackPath="0" slotIndex="0" lines="3" mapped="2" zones="2" byAudio="0"
+                     splitBySound="2"/>
+    <assert-drum-map trackPath="0" slotIndex="0"
+                     line="summary|files=2|mapped=2|zones=2|unclassified=0|ambiguous=0|not-one-shot=0|no-free-key=0|skipped=0|by-audio=0|split-by-sound=2"/>
+    <!-- stage 1's fields untouched (by=hat), the split APPENDED -->
+    <assert-drum-map trackPath="0" slotIndex="0"
+                     contains="key=42|role=closed-hat|file=Hat 02.wav|layer=1/1|vel=1-127|rr=0|choke=1|by=hat|split-by-sound|features=centroid="/>
+    <assert-drum-map trackPath="0" slotIndex="0"
+                     contains="key=46|role=open-hat|file=Hat 01.wav|layer=1/1|vel=1-127|rr=0|choke=1|by=hat|split-by-sound|features=centroid="/>
+
+    <!-- ======================================== A again, audio="0": by name -->
+    <undo/>
+    <map-drum-folder trackPath="0" slotIndex="0" audio="0"
+                     path="../../build/test-output/sampler_drum_map_hat_split/kit/A"/>
+    <assert-drum-map trackPath="0" slotIndex="0" mapped="2" zones="1" splitBySound="0"/>
+    <assert-drum-map trackPath="0" slotIndex="0"
+                     line="key=42|role=closed-hat|file=Hat 01.wav|layer=1/2|vel=1-127|rr=1|choke=1|by=hat"/>
+    <assert-drum-map trackPath="0" slotIndex="0"
+                     line="key=42|role=closed-hat|file=Hat 02.wav|layer=2/2|vel=1-127|rr=1|choke=1|by=hat"/>
+
+    <!-- ================================= B: an explicit name wins over sound -->
+    <undo/>
+    <map-drum-folder trackPath="0" slotIndex="0"
+                     path="../../build/test-output/sampler_drum_map_hat_split/kit/B"/>
+    <assert-drum-map trackPath="0" slotIndex="0" mapped="2" zones="2" splitBySound="0" byAudio="0"/>
+    <assert-drum-map trackPath="0" slotIndex="0"
+                     line="key=42|role=closed-hat|file=Closed Hat.wav|layer=1/1|vel=1-127|rr=0|choke=1|by=hat"/>
+    <assert-drum-map trackPath="0" slotIndex="0"
+                     line="key=46|role=open-hat|file=Open Hat.wav|layer=1/1|vel=1-127|rr=0|choke=1|by=hat"/>
+    <assert-drum-map trackPath="0" slotIndex="0" absent="split-by-sound|"/>
+  </actions>
+</SActionScript>
