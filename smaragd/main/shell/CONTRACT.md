@@ -3556,3 +3556,75 @@ are not (no testkit seam builds them off screen, inv. 49's gap). Zip bundles
 (no zip writer). Playing an exported sampler program back (a library file's
 `file:` sources resolve against the project, plan 59 §2). The refusal of a
 live asset link by `export-sampler-program`.
+
+## inv. 84 — a vault item is DELETED INTO `.trash/`, with its sidecar, after a warning that names the users this machine knows; only an explicit empty deletes for good (plan 59 V7, QBX-363)
+
+`svaulttrash` (`svaulttrash.h`) is the trash; `SVaultTrashDialog`
+(servicesui inv. 16) is its confirmation. The verbs `trash-vault-item`,
+`restore-vault-item` and `empty-vault-trash` are the CONFIRMED acts, as
+`purge-unused-clips` is; the user's route asks first.
+
+1. **A delete is a MOVE** to `<vault>/.trash/<folder>/<the item's path>`,
+   the sidecar beside it (`<file>.qbxv`) moved along; if the sidecar cannot
+   move, the item is moved back and the delete refused. `<folder>` is the
+   local date `yyyy-MM-dd`, or `yyyy-MM-dd-2`, `-3`, ... when that folder
+   already holds a file at the same path: a trash entry is never
+   overwritten. *(The suffix is a decision this milestone made; plan 59
+   says only `.trash/<date>/…`.)* Nothing else in the vault is written: the
+   folder the item was in stays, even when it is left empty (it is the
+   user's). The index skips `.trash/` (a dot-folder, inv. 80) and is
+   rescanned at once, so a trashed item stops resolving.
+2. **The warning names the users this machine knows** (§3.12, §8.6): the
+   open project (SERIALIZED IN MEMORY, so unsaved edits count), the recent
+   projects (their files; the open project's own file is skipped, and a file
+   that cannot be read is named as such), and the files under the vault's
+   `Presets/` and `Templates/`. A document USES the item when its text names
+   the item's hash -- a `<vaultref>`, a wave's `filename='vault:…'` and a
+   layer's `src="vault:…"` all spell it -- so the check needs no parser per
+   document kind, and a preset format the presets plan has yet to define is
+   covered as long as it spells the hash. Other vault paths holding the same
+   bytes are named too (the references keep resolving to them). The
+   warning ALWAYS ends saying that projects this computer has never opened
+   cannot be checked. There is NO registry of referencing projects (it
+   would write into the synced folder on every save).
+3. **Headless, the confirmation answers NO**, without building a widget,
+   and logs the warning it would have shown; nothing changes.
+4. **Restore moves the entry back to its original path**, with its sidecar,
+   creating the folders it needs, and REFUSES (changing nothing) when a file
+   or the sidecar it brings is already there: a restore never overwrites.
+   It prunes the trash folders it leaves empty and rescans. References are
+   by hash (inv. 82), so every user resolves again at its next load.
+   `path=` restores the NEWEST entry for that path.
+5. **Emptying the trash is the only permanent delete**, and only on an
+   explicit request (`empty-vault-trash`, behind its own confirmation): it
+   removes `.trash/` and nothing else.
+
+Gate: `vault_trash.qxa` (a headless delete without an answer asks the real
+question, declines and leaves the vault tree byte-identical; the warning names
+the open project through a clip and through a sampler layer, a recent project
+and a vault template that use the item, and not a recent project or a preset
+that do not; a recent project that cannot be read is named; an item nobody
+uses gets no names and the same never-opened sentence; a delete leaves every
+other file and folder byte-identical and puts the item and its sidecar in the
+trash; a load in between finds both items missing; restore makes the tree
+byte-identical again, the tags come back, the project loads with no missing
+reference and renders byte-identical to before the delete; a restore over an
+existing file is refused and changes nothing; a second delete of the same path
+the same day gets its own folder and `path=` restores the newest; the empty
+declines headless, then removes the trash and nothing else; another copy of
+the same bytes is named). **NOT GATED:** any UI entry point (there is none:
+plan 59 places the delete in no menu, and V5's Vault source, where a user would
+meet an item, is not built; nor is there a UI to list or restore the trash);
+the message box on screen; a LIVE re-link of the open project's placeholders
+after a restore (they resolve at the next load, as with V2's find-missing --
+while the project stays open it keeps the samples it already decoded, so a
+delete does not silence it until it is reloaded: measured once, a render after
+both deletes byte-identical to the one before, and deliberately not pinned); renaming an item that is
+open in another program (Windows refuses to rename a file opened without
+`FILE_SHARE_DELETE`; the delete is then refused, untested); a vault whose
+`.trash/` is on another file system (Qt then copies and removes); a stray
+sidecar re-paired by hash (inv. 80) stays where it is and is not trashed with
+the item; the users a library program in the vault, or a preset in a user
+folder, would be (only `Presets/` and `Templates/` are read); recent projects
+larger than 64 MB are not read (named as unreadable).
+

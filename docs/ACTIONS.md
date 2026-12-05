@@ -231,6 +231,28 @@ CONTRACT inv. 82. The SELF-CONTAINED verbs (plan 59 V3, QBX-360:
 | `bundle-media-into-vault` | SBundleMediaIntoVaultAction | shell/src/sselfcontained.cpp | `into` = "" (a folder of the vault; "" = the project folder's own name). **Plan 59 V3 (QBX-360), bundle import "into the vault"** (File > Import Bundle submits it after opening the bundle when the user chooses the vault): each file of `<projectdir>/media/` a clip or a sampler layer uses becomes a VAULT item -- the vault's own when it holds those bytes anywhere (by hash, `present`), else a copy into `into` (`added`) -- and the references become vault references (`<vaultref>`, `vault:<hash>`). ONE undoable step (the vault copies stay). Refused without a vault. Logs `bundle-media-into-vault: ...added=..|present=..`. Gate: `bundle_import_vault` |
 | `export-sampler-program` | SExportSamplerProgramAction | shell/src/sselfcontained.cpp | `trackPath` = "0" (root-qualified; the root is `pathRoot_`), `slotIndex` = "0", `path` (REQUIRED: the program file). **Plan 59 V3 (QBX-360)**, nassau-digital DESIGN §10/§12's exported program: the program the instance PLAYS (a library's base with its overlay applied), every file layer copied into `<folder>/audio/` and named `file:audio/<name>`. REFUSED, writing nothing, when `path` exists, an item is missing, or a layer plays a live asset link (baking it is not built). Not undoable. Gate: `export_sampler_program` |
 
+### The vault's trash (plan 59 V7, QBX-363)
+
+A deleted vault item is MOVED, with its sidecar, to
+`<vault>/.trash/<yyyy-MM-dd[-n]>/<its path>`; only an explicit empty deletes for
+good. The three product verbs are the CONFIRMED acts (as `purge-unused-clips`
+is); the user's route is `SVaultTrashDialog` (servicesui), which warns with the
+known users and answers NO headless, and `vault-trash-gesture` drives it. None
+is undoable: `restore-vault-item` is the way back. No menu or button reaches
+them yet (plan 59 places none; V5's Vault source is not built). The rules are
+shell CONTRACT inv. 84.
+
+| Verb | Class | Source (under smaragd/main/) | Attributes (name = default) |
+|---|---|---|---|
+| `trash-vault-item` | STrashVaultItemAction | shell/src/svaulttrash.cpp | `path` (REQUIRED, the item's path inside the vault). Moves the item and the sidecar beside it into the trash (a new `-2`, `-3` folder when that date already holds the path: nothing is overwritten) and rescans the index. Refused, changing nothing, with no vault or when the path is not an item (a dot-name, a sidecar, a conflict copy, a missing file). Gate: `vault_trash` |
+| `restore-vault-item` | SRestoreVaultItemAction | shell/src/svaulttrash.cpp | Exactly one of `entry` (`<folder>/<path>` as `assert-vault-trash` lists it) and `path` (the original path: its NEWEST entry). Moves it and its sidecar back, creating the folders, and rescans. REFUSED, changing nothing, when a file or the sidecar it brings is already at the path. Gate: `vault_trash` |
+| `empty-vault-trash` | SEmptyVaultTrashAction | shell/src/svaulttrash.cpp | No attributes. Removes `.trash/` and everything in it: the one permanent delete. Gate: `vault_trash` |
+| `vault-trash-gesture` | SVaultTrashGestureAction | testkit/src/svaulttrashtestactions.cpp | `op` = "delete" \| `empty`, `path` (required for delete), `answer` = "" (ask the REAL question, which answers NO under `--test-case`) \| `yes` \| `no` (replaces the question, nothing else), `expect` = "" \| `declined` \| `done` \| `refused` (without it a refusal fails the verb). The user's delete or empty as `SVaultTrashDialog` runs it: known users, warning, question, and the move or the emptying only on a yes. |
+| `assert-vault-trash` | SAssertVaultTrashAction | testkit/src/svaulttrashtestactions.cpp | `entries`, `moves`, `restores`, `emptied`, `refusals`, `gesture` (exact), `contains` / `absent` (substrings, `;`-separated, each must hold); at least one. Matches `svaulttrash::describe()`: `entries=<n>\|list=<entry>[+sidecar];…\|moves=..\|restores=..\|emptied=..\|refusals=..\|gesture=<declined\|trashed\|refused\|empty-declined\|emptied>\|users=hash=..\|open=<0/1>:<file>\|recent=a;b\|recentUnread=..\|recentChecked=n\|vault=a;b\|copies=a;b\|warning=<text, lines joined by ' / '>`. |
+| `set-recent-projects` | SSetRecentProjectsAction | testkit/src/svaulttrashtestactions.cpp | `paths` = "" (`;`-separated, newest first; relative to the working directory, as save-project's). Replaces File > Open Recent's list through `SSettings::addRecentProject()`. |
+| `capture-file-tree` | SCaptureFileTreeAction | testkit/src/svaulttrashtestactions.cpp | `dir`, `name` (both required; `dir` relative to the test output dir). Remembers every file (SHA-256 of its bytes) and folder below `dir`, dot-names included. |
+| `assert-file-tree` | SAssertFileTreeAction | testkit/src/svaulttrashtestactions.cpp | `dir`, `equalsCaptured` (both required), `except` = "" (`;`-separated path prefixes relative to `dir`; a folder is spelled with its `/`). The tree is the captured one byte for byte and folder for folder outside `except`; every added, removed and changed path is reported. |
+
 ## Roaming preferences (plan 59 V6, QBX-358)
 
 Work-style preferences roam with the vault, one file per group in
