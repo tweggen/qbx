@@ -1,0 +1,144 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<SActionScript version="1" name="sampler_drum_map_copy">
+
+  <!-- QBX-371: A DRUM KIT FROM A FOLDER ON DISK COPIES ITS SAMPLES INTO THE
+       PROJECT (objects/sampler CONTRACT invariant 41; the author's decision
+       of 2026-12-05, plan 59's rule that a project never newly references a
+       file outside it by path).
+
+       The kit is GENERATED (write-test-sample: synthesised hits, the legal
+       rule of 2026-12-03) twice, from the same seeds, so byte for byte the
+       same sounds: once in disk/ (outside the project), once in proj/own/
+       (inside it). The project is saved as proj/song.qxp.
+
+       Gated:
+         untitled  a disk folder in a project never saved is REFUSED with the
+                   reason ("save it first"), in the log and in the editor's
+                   words; nothing is created;
+         copied    every layer names a copy under media/My Kit/ (subfolders
+                   kept), project-relative; the copies are byte-identical to
+                   the originals; externalMediaPaths() is empty; the report's
+                   last line and the report dialog say where they went;
+         undo      takes the program back and LEAVES the copies (QBX-360's
+                   rule); the redo puts the kit back on them;
+         again     a second mapping of the same folder REUSES every copy: no
+                   "(2)" file, the media tree byte-identical;
+         in place  the same kit inside the project is used where it is: no
+                   copy, the media tree unchanged; and its render is
+                   byte-identical to the copied kit's (and not silence).
+       A vault folder (vault references) is vault_zip_import's. -->
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+    <insert-plugin trackPath="0" slotIndex="0"
+                   format="tw" uid="tw.native.nassaudigital"
+                   name="NassauDigital" vendor="Nassau"
+                   path="" nIn="0" nOut="2"/>
+
+    <!-- ===================================================== the fixture -->
+    <write-test-sample path="disk/My Kit/Kick 01.wav" kind="kick" ms="300" clear="disk"/>
+    <write-test-sample path="disk/My Kit/Snares/Snare 01.wav" kind="snare" ms="200" seed="11"/>
+    <write-test-sample path="disk/My Kit/Hats/Closed Hat.wav" kind="hat" ms="100" seed="31"/>
+    <write-test-sample path="disk/My Kit/Hats/Open Hat.wav" kind="hat" ms="600" seed="33"/>
+    <write-test-sample path="disk/My Kit/notes.txt" kind="text"/>
+    <write-test-sample path="proj/own/My Kit/Kick 01.wav" kind="kick" ms="300" clear="proj"/>
+    <write-test-sample path="proj/own/My Kit/Snares/Snare 01.wav" kind="snare" ms="200" seed="11"/>
+    <write-test-sample path="proj/own/My Kit/Hats/Closed Hat.wav" kind="hat" ms="100" seed="31"/>
+    <write-test-sample path="proj/own/My Kit/Hats/Open Hat.wav" kind="hat" ms="600" seed="33"/>
+
+    <!-- ============================================ untitled: refused -->
+    <map-drum-folder trackPath="0" slotIndex="0" audio="0" expectReject="true"
+                     path="../../build/test-output/sampler_drum_map_copy/disk/My Kit"/>
+    <assert-log level="warn" contains="an untitled project has no folder to copy its 4 sample(s) into: save the project first"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" exists="0"/>
+    <!-- the same refusal, in the words the editor shows -->
+    <sampler-editor trackPath="0" slotIndex="0" action="open"/>
+    <drum-kit-queue reset="1" folder="../../build/test-output/sampler_drum_map_copy/disk/My Kit"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="drum-kit" expect="0" nestedRejects="1"/>
+    <assert-drum-kit-report open="0"
+                            message="No drum kit was built from “My Kit”: the project has never been saved: save it first, so the kit's samples can be copied into it"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" exists="0"/>
+
+    <save-project path="../../build/test-output/sampler_drum_map_copy/proj/song.qxp"/>
+
+    <!-- ============================================ copied into the project -->
+    <map-drum-folder trackPath="0" slotIndex="0" audio="0"
+                     path="../../build/test-output/sampler_drum_map_copy/disk/My Kit"/>
+    <assert-log level="info" contains="4 sample(s) copied into &quot;media/My Kit&quot;, 0 already there"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" zoneIds="1;3;5;7" capture="copied"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="2" attr="src"
+                            value="file:media/My Kit/Kick 01.wav"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="4" attr="src"
+                            value="file:media/My Kit/Snares/Snare 01.wav"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="6" attr="src"
+                            value="file:media/My Kit/Hats/Closed Hat.wav"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="8" attr="src"
+                            value="file:media/My Kit/Hats/Open Hat.wav"/>
+    <assert-drum-map trackPath="0" slotIndex="0" lines="6" mapped="4"
+                     line="samples|copied=4|reused=0|vault=0|in-place=0|into=media/My Kit"/>
+    <assert-extern-files external="0"/>
+    <assert-file-identical actual="proj/media/My Kit/Kick 01.wav" expected="disk/My Kit/Kick 01.wav"/>
+    <assert-file-identical actual="proj/media/My Kit/Snares/Snare 01.wav" expected="disk/My Kit/Snares/Snare 01.wav"/>
+    <assert-file-identical actual="proj/media/My Kit/Hats/Closed Hat.wav" expected="disk/My Kit/Hats/Closed Hat.wav"/>
+    <assert-file-identical actual="proj/media/My Kit/Hats/Open Hat.wav" expected="disk/My Kit/Hats/Open Hat.wav"/>
+    <capture-file-tree dir="proj/media" name="copies"/>
+    <!-- saved: no path outside the project in the file -->
+    <save-project path="../../build/test-output/sampler_drum_map_copy/proj/song.qxp"/>
+    <assert-file-contains path="../../build/test-output/sampler_drum_map_copy/proj/song.qxp"
+                          text="src=&quot;file:media/My Kit/Kick 01.wav&quot;"/>
+    <assert-file-contains path="../../build/test-output/sampler_drum_map_copy/proj/song.qxp"
+                          text="disk/My Kit" absent="true"/>
+
+    <!-- ============================================ undo keeps the copies -->
+    <undo/>
+    <assert-sampler-program trackPath="0" slotIndex="0" zones="0"/>
+    <assert-file-tree dir="proj/media" equalsCaptured="copies"/>
+    <redo/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="copied"/>
+
+    <!-- the kit plays from the copies -->
+    <insert-midi-clip trackPath="0" timePos="0" duration="3840" name="Hits"/>
+    <add-note clip="0,0" tick="0" dur="240" key="36" velocity="110" channel="0"/>
+    <add-note clip="0,0" tick="480" dur="240" key="38" velocity="110" channel="0"/>
+    <add-note clip="0,0" tick="960" dur="240" key="42" velocity="110" channel="0"/>
+    <add-note clip="0,0" tick="1440" dur="240" key="46" velocity="110" channel="0"/>
+    <wait-sampler-generations trackPath="0" slotIndex="0"/>
+    <render filename="copied.wav" format="wav" quality="10" durationSec="2"/>
+    <assert-audio-energy filename="copied.wav" startFrame="0" frameCount="12000" minRms="0.02"/>
+
+    <!-- ===================================== again: the copies are reused -->
+    <map-drum-folder trackPath="0" slotIndex="0" audio="0"
+                     path="../../build/test-output/sampler_drum_map_copy/disk/My Kit"/>
+    <assert-drum-map trackPath="0" slotIndex="0"
+                     line="samples|copied=0|reused=4|vault=0|in-place=0|into=media/My Kit"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="10" attr="src"
+                            value="file:media/My Kit/Kick 01.wav"/>
+    <assert-file-tree dir="proj/media" equalsCaptured="copies"/>
+
+    <!-- ...and through the editor, whose report says where they went -->
+    <drum-kit-queue reset="1" folder="../../build/test-output/sampler_drum_map_copy/disk/My Kit" answer="yes"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="drum-kit"/>
+    <assert-drum-kit-report open="1"
+                            contains="|samples=4 samples copied into the project, in “media/My Kit” (4 were there already)."/>
+    <assert-file-tree dir="proj/media" equalsCaptured="copies"/>
+
+    <!-- ======================================== in place: nothing copied -->
+    <map-drum-folder trackPath="0" slotIndex="0" audio="0"
+                     path="../../build/test-output/sampler_drum_map_copy/proj/own/My Kit"/>
+    <assert-drum-map trackPath="0" slotIndex="0"
+                     line="samples|copied=0|reused=0|vault=0|in-place=4|into=-"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="program" id="0" attr="name" value="My Kit"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" xmlContains="file:own/My Kit/Kick 01.wav"/>
+    <assert-file-tree dir="proj/media" equalsCaptured="copies"/>
+    <assert-extern-files external="0"/>
+    <!-- the copied kit sounds exactly as the kit in place -->
+    <wait-sampler-generations trackPath="0" slotIndex="0"/>
+    <render filename="inplace.wav" format="wav" quality="10" durationSec="2"/>
+    <assert-file-identical actual="inplace.wav" expected="copied.wav"/>
+
+    <sampler-editor trackPath="0" slotIndex="0" action="close"/>
+  </actions>
+
+</SActionScript>

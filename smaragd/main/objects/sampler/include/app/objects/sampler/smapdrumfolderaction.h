@@ -23,8 +23,14 @@
 //   - each zone is one key (keyLo = keyHi = rootKey), keyTrack off, mode
 //     oneshot; the hats are choke group 1, so a closed or pedal hat cuts an
 //     open one (nassau-digital DESIGN §2);
-//   - each layer's src is `file:` + `path` + the file's path below it, spelled
-//     as `path` was given, so it resolves the way every file layer does.
+//   - each layer's src says WHERE ITS SAMPLE COMES FROM (QBX-371, invariant
+//     41; a project never newly references a file outside it by path): a
+//     file inside the project's folder is used in place (`file:` + its
+//     project-relative spelling); a vault item is `vault:<hash>`; any other
+//     file is COPIED into <project>/media/<folder name>/ (its subfolders
+//     kept; plan 38's copy rules, smediadrop::materialiseIntoDir: "(2)" on a
+//     clash, the same bytes reused, nothing overwritten) and the layer names
+//     the copy, project-relative. The copies stay on undo (QBX-360's rule).
 //
 // WHY ONE REPLACEMENT AND NOT A COMPOSITE OF add-zone / remove-zone: the
 // mapping is one edit of the program through SSamplerProgram::edit(), so it
@@ -59,8 +65,15 @@
 // object (SSamplerProgram::drumMapReport), which assert-drum-map reads.
 //
 // REFUSED, changing nothing: no `path`; a path that is not a folder; a folder
-// with nothing to map (every file skipped or not a one-shot); a slot that does
-// not host NassauDigital.
+// with nothing to map (every file skipped or not a one-shot); a folder whose
+// samples would need copying while the project is UNTITLED ("save the project
+// first": there is no folder to copy into); a slot that does not host
+// NassauDigital. (A refusal that comes after the copies -- a copy that fails,
+// a slot that hosts no NassauDigital, a library overlay the core refuses --
+// leaves the copies made, as an undo does.)
+//
+// THE REPORT's last line says where the samples went:
+//   samples|copied=N|reused=R|vault=V|in-place=P|into=<media/<folder> or ->
 
 #include "app/objects/sampler/ssampleractions.h"
 

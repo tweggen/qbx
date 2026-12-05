@@ -685,8 +685,8 @@ changed for it.
       QBX-361; §3.9: "the drum auto-mapper can then map from there, writing
       `vaultref` layers"): each file `svaultref::itemAt()` names as a vault
       item gets `src="vault:<hash>"` (invariant 38), never a `file:` path
-      into the vault (plan 59 D6); any other file keeps `file:` + `path` as
-      above. Gate: `vault_zip_import` (a generated zip imported into the
+      into the vault (plan 59 D6); any other file was `file:` + `path` until
+      QBX-371 (invariant 41: copied into the project, or used in place). Gate: `vault_zip_import` (a generated zip imported into the
       vault, then mapped).
 
 ### QBX-351: the audio fallback (stage 2)
@@ -871,6 +871,60 @@ changed for it.
       refused" from "never asked".
     - **The scan still runs on the main thread** (invariant 36's limit): the
       flow shows a wait cursor; a worker is not built.
+
+### QBX-371: a drum kit's samples come INTO the project
+
+41. **A KIT FROM A FOLDER NEVER LEAVES A LAYER POINTING OUTSIDE THE PROJECT
+    BY PATH** (the author's decision of 2026-12-05; plan 59's rule that path
+    references are never newly written). `map-drum-folder` decides, per
+    planned file, where its sample comes from, the first that applies:
+    - **inside the project's folder** (the project file's directory or below
+      it, symbolic links resolved): USED IN PLACE, `file:` + its spelling
+      relative to the project file (`SFilePathRef::toStored`), so a project
+      folder that moves keeps its kit;
+    - **a vault item** (`svaultref::itemAt()`, invariant 36's V4 rule):
+      `vault:<hash>`;
+    - **anywhere else**: COPIED into `<project>/media/<folder name>/`, the
+      file's subfolders below the kit kept (each name sanitised), by the
+      media browser's copy rules (`smediadrop::materialiseIntoDir`, plan 38
+      §B.6): "name (2).ext" on a clash, NEVER an overwrite, and a file whose
+      bytes are already there REUSED, so mapping one folder twice copies
+      nothing the second time. The layer names the copy, project-relative.
+    - **An untitled project** has no folder to copy into: a folder that needs
+      a copy is REFUSED with the reason ("the project has never been saved:
+      save it first, …", the UI's words through `lastRefusal()`), as
+      `make-self-contained` refuses; nothing is created. The UI does not
+      offer to save: the user saves and builds again. A vault folder, which
+      needs no copy, maps in an untitled project as before.
+    - **The order is decided before anything is written**: the scan, the
+      plan, the untitled refusal and (on a program of its own) the core's
+      validation on a scratch copy all come first, so a refused plan copies
+      nothing. A refusal AFTER the copies (a copy that fails, a slot that
+      hosts no NassauDigital, an overlay edit the core refuses) leaves the
+      copies made.
+    - **Undo** puts the previous program back and LEAVES the copies, as
+      `make-self-contained`'s undo does (QBX-360); the redo puts the mapped
+      state back on them, without copying again.
+    - **The report says where they went**: its LAST line is
+      `samples|copied=N|reused=R|vault=V|in-place=P|into=<media/<folder>, or ->`
+      (appended after the per-file lines, so no stage-1/2 line moved), the log
+      `<n> sample(s) copied into "media/<folder>", <r> already there`, and the
+      report dialog a sentence under its headline
+      (`SDrumKitReportDialog::samplesOf`, `describe()`'s appended
+      `|samples=`).
+    - **Gates**: `sampler_drum_map_copy` (untitled refused in the log and in
+      the editor's words; copies under `media/My Kit/`, byte-identical,
+      `externalMediaPaths()` empty, the saved file naming no outside path;
+      undo keeps the copies; a second mapping reuses them, the media tree
+      byte-identical; the same kit inside the project used in place, nothing
+      copied, its render byte-identical to the copied kit's and not silent);
+      `vault_zip_import` (`vault=3`); every other drum-map case now saves its
+      project beside its kit and so maps IN PLACE (`in-place=15` in
+      `sampler_drum_map`).
+    - **Not gated**: a copy that fails (a full or read-only volume); symbolic
+      links inside the project (resolved by `canonicalFilePath`, measured
+      nowhere); a project inside the vault (in place wins, so a kit there is
+      used in place, never a vault reference).
 
 ## Value syntax (the front end's, DESIGN §2.1)
 

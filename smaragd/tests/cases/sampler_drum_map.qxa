@@ -54,6 +54,11 @@
   <setup project="new"/>
 
   <actions>
+    <!-- SAVED FIRST (QBX-371, sampler CONTRACT 41): a kit from a folder
+         outside an untitled project would be refused ("save the project
+         first"). Saved beside kit/, the folder is INSIDE the project, so it
+         is used in place and its layers are project-relative. -->
+    <save-project path="../../build/test-output/sampler_drum_map/song.qxp"/>
     <add-track index="-1"/>
     <insert-plugin trackPath="0" slotIndex="0"
                    format="tw" uid="tw.native.nassaudigital"
@@ -124,9 +129,9 @@
     <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="26" attr="keyLo" value="82"/>
     <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="28" attr="keyLo" value="83"/>
     <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="6" attr="src"
-                            value="file:../../build/test-output/sampler_drum_map/kit/My Kit/BD Punch.wav"/>
+                            value="file:kit/My Kit/BD Punch.wav"/>
     <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="23" attr="src"
-                            value="file:../../build/test-output/sampler_drum_map/kit/My Kit/Hats/Open 01.wav"/>
+                            value="file:kit/My Kit/Hats/Open 01.wav"/>
 
     <!-- the velocity set: three windows, softest lowest -->
     <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="8" attr="velHi" value="41"/>
@@ -134,7 +139,7 @@
     <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="9" attr="velHi" value="84"/>
     <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="10" attr="velLo" value="85"/>
     <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="10" attr="src"
-                            value="file:../../build/test-output/sampler_drum_map/kit/My Kit/Snare_v3.wav"/>
+                            value="file:kit/My Kit/Snare_v3.wav"/>
     <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="9" attr="rrGroup" value="0"/>
 
     <!-- the round-robin set: one group, the full range -->
@@ -151,8 +156,12 @@
     <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="20" attr="choke" value="0"/>
 
     <!-- the report, the seam the user's list will read -->
-    <assert-drum-map trackPath="0" slotIndex="0" lines="18" mapped="15" zones="12" unclassified="1"
+    <assert-drum-map trackPath="0" slotIndex="0" lines="19" mapped="15" zones="12" unclassified="1"
                      ambiguous="1" notOneShot="2" noFreeKey="0" skipped="3"/>
+    <!-- the last line says where the samples are (QBX-371): the kit is
+         inside the saved project, so all fifteen are used in place -->
+    <assert-drum-map trackPath="0" slotIndex="0"
+                     line="samples|copied=0|reused=0|vault=0|in-place=15|into=-"/>
     <assert-drum-map trackPath="0" slotIndex="0"
                      line="summary|files=17|mapped=15|zones=12|unclassified=1|ambiguous=1|not-one-shot=2|no-free-key=0|skipped=3|by-audio=0|split-by-sound=0"/>
     <assert-drum-map trackPath="0" slotIndex="0"

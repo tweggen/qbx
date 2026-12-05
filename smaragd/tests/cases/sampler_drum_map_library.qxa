@@ -19,6 +19,11 @@
   <setup project="new"/>
 
   <actions>
+    <!-- SAVED FIRST (QBX-371, sampler CONTRACT 41): a kit from a folder
+         outside an untitled project would be refused ("save the project
+         first"). Saved beside kit/, the folder is INSIDE the project, so it
+         is used in place and its layers are project-relative. -->
+    <save-project path="../../build/test-output/sampler_drum_map_library/song.qxp"/>
     <add-track index="-1"/>
     <insert-plugin trackPath="0" slotIndex="0"
                    format="tw" uid="tw.native.nassaudigital"

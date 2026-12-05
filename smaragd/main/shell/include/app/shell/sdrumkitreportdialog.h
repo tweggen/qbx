@@ -47,6 +47,10 @@ public:
     // The headline: how many sounds on how many keys, and what needs a look.
     static QString summaryOf( const QString &folderName, const QString &where,
                               const QStringList &report );
+    // WHERE THE SAMPLES WENT (QBX-371), from the report's `samples|` line: how
+    // many were copied into the project and where, how many are vault
+    // references, how many were already in the project. "" without the line.
+    static QString samplesOf( const QStringList &report );
 
     // Show (replacing any open report) the report of mapping `folder` onto
     // `where` (the track's name). Parented to `parent`'s window.
@@ -56,7 +60,7 @@ public:
     static SDrumKitReportDialog *current();
 
     // THE SEAM: one state line, then one line per row:
-    //   open=1|title=<window title>|summary=<headline>|rows=<n>|marked=<n>
+    //   open=1|title=<window title>|summary=<headline>|rows=<n>|marked=<n>|samples=<samplesOf>
     //   <key>|<note>|<sound>|<file>|<detail>|<mark>|<remark>
     // joined by '\n'. A field is APPENDED, never inserted.
     QString describe() const;
@@ -69,6 +73,7 @@ private:
                           const QStringList &report );
 
     QString       summary_;
+    QString       samples_;
     QVector<Row>  rows_;
     QLabel       *headline_ = nullptr;
     QTreeWidget  *table_    = nullptr;

@@ -101,6 +101,7 @@ QVector<SDrumKitReportDialog::Row> SDrumKitReportDialog::rowsOf( const QStringLi
     QVector<Row> rows;
     for( const QString &line : report ) {
         if( line.startsWith( QLatin1String( "summary|" ) ) ) continue;
+        if( line.startsWith( QLatin1String( "samples|" ) ) ) continue;   // samplesOf()
         const QHash<QString, QString> f = fieldsOf( line );
         Row r;
         bool ok = false;
@@ -199,6 +200,38 @@ QString SDrumKitReportDialog::summaryOf( const QString &folderName, const QStrin
     return s;
 }
 
+QString SDrumKitReportDialog::samplesOf( const QStringList &report )
+{
+    QString line;
+    for( const QString &l : report )
+        if( l.startsWith( QLatin1String( "samples|" ) ) ) line = l;
+    if( line.isEmpty() ) return QString();
+    QHash<QString, QString> f;
+    for( const QString &part : line.split( QLatin1Char( '|' ) ) ) {
+        const int eq = part.indexOf( QLatin1Char( '=' ) );
+        if( eq > 0 ) f.insert( part.left( eq ), part.mid( eq + 1 ) );
+    }
+    const int copied = f.value( QStringLiteral( "copied" ) ).toInt();
+    const int reused = f.value( QStringLiteral( "reused" ) ).toInt();
+    const int vault  = f.value( QStringLiteral( "vault" ) ).toInt();
+    const int here   = f.value( QStringLiteral( "in-place" ) ).toInt();
+    QStringList s;
+    if( copied + reused > 0 ) {
+        QString t = copied + reused == 1 ? tr_( "1 sample copied into the project, in “%1”" )
+                                         : tr_( "%1 samples copied into the project, in “%2”" )
+                                               .arg( copied + reused );
+        t = t.arg( f.value( QStringLiteral( "into" ) ) );
+        if( reused == 1 ) t += tr_( " (1 was there already)" );
+        else if( reused > 1 ) t += tr_( " (%1 were there already)" ).arg( reused );
+        s << t;
+    }
+    if( vault == 1 ) s << tr_( "1 sample from your vault, referenced there" );
+    else if( vault > 1 ) s << tr_( "%1 samples from your vault, referenced there" ).arg( vault );
+    if( here == 1 ) s << tr_( "1 sample already in the project, used where it is" );
+    else if( here > 1 ) s << tr_( "%1 samples already in the project, used where they are" ).arg( here );
+    return s.isEmpty() ? QString() : s.join( QStringLiteral( "; " ) ) + QLatin1Char( '.' );
+}
+
 SDrumKitReportDialog::SDrumKitReportDialog( QWidget *parent, const QString &folder,
                                             const QString &where, const QStringList &report )
     : QDialog( parent )
@@ -210,12 +243,20 @@ SDrumKitReportDialog::SDrumKitReportDialog( QWidget *parent, const QString &fold
     setWindowTitle( tr( "Drum kit from “%1”" ).arg( folderName ) );
 
     summary_ = summaryOf( folderName, where, report );
+    samples_ = samplesOf( report );
     rows_    = rowsOf( report );
 
     auto *layout = new QVBoxLayout( this );
     headline_ = new QLabel( summary_, this );
     headline_->setWordWrap( true );
     layout->addWidget( headline_ );
+    // WHERE THE SAMPLES WENT (QBX-371): copied into the project, referenced
+    // in the vault, or used where they are.
+    if( !samples_.isEmpty() ) {
+        auto *where = new QLabel( samples_, this );
+        where->setWordWrap( true );
+        layout->addWidget( where );
+    }
 
     table_ = new QTreeWidget( this );
     table_->setRootIsDecorated( false );
@@ -292,7 +333,8 @@ QString SDrumKitReportDialog::describe() const
     QStringList lines;
     lines << QStringLiteral( "open=%1" ).arg( closed_ ? 0 : 1 ) + QStringLiteral( "|title=" ) + windowTitle() +
                  QStringLiteral( "|summary=" ) + summary_ +
-                 QStringLiteral( "|rows=%1|marked=%2" ).arg( rows_.size() ).arg( marked );
+                 QStringLiteral( "|rows=%1|marked=%2" ).arg( rows_.size() ).arg( marked ) +
+                 QStringLiteral( "|samples=" ) + samples_;
     // What the TABLE holds, read back from its items: a row the table lost
     // would be missing here too.
     for( int i = 0; i < table_->topLevelItemCount(); ++i ) {
