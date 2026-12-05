@@ -569,7 +569,11 @@ set(APP_UI_FILES
     shell/include/app/shell/sselfcontained.h
     shell/include/app/shell/smissingsamples.h
     shell/include/app/shell/svaultmediasource.h
+    shell/include/app/shell/sdrumkitui.h
+    shell/include/app/shell/sdrumkitreportdialog.h
     shell/src/sautomationrecorder.cpp
+    shell/src/sdrumkitui.cpp
+    shell/src/sdrumkitreportdialog.cpp
     shell/src/sapplication.cpp
     shell/include/app/shell/ssamplerwiring.h
     shell/src/ssamplerwiring.cpp
@@ -651,6 +655,7 @@ set(APP_UI_FILES
     testkit/include/app/testkit/ssamplertestactions.h
     testkit/include/app/testkit/sqtfreetestactions.h
     testkit/include/app/testkit/ssampleruitestactions.h
+    testkit/include/app/testkit/sdrumkituitestactions.h
     testkit/include/app/testkit/sreportpagememoryaction.h
     testkit/include/app/testkit/sscreenshotaction.h
     testkit/include/app/testkit/sclicklaneaction.h
@@ -743,6 +748,7 @@ set(APP_UI_FILES
     testkit/src/ssamplertestactions.cpp
     testkit/src/sqtfreetestactions.cpp
     testkit/src/ssampleruitestactions.cpp
+    testkit/src/sdrumkituitestactions.cpp
     testkit/src/sreportpagememoryaction.cpp
     testkit/src/sscreenshotaction.cpp
     testkit/src/ssidecartestactions.cpp

@@ -73,7 +73,19 @@ public:
     bool readXml( const QDomElement &elem, int version ) override;
     QStringList knownAttributes() const override;
 
+    // THE LAST REFUSAL, in words a user can read (QBX-351 stage 3, invariant
+    // 40): the UI's "Build drum kit from folder…" shows it, because a refused
+    // action reaches its submitter only as a count. Set by every refusal of
+    // apply(), cleared by clearLastRefusal() (the UI, before its submit); main
+    // thread only, as every apply is.
+    static QString lastRefusal();
+    static void    clearLastRefusal();
+
 private:
+    // refuse(), noting `words` (default: the logged reason) as lastRefusal().
+    SApplyResult refuseNoted( const QString &words, const QString &why ) const;
+    SApplyResult refuseNoted( const QString &why ) const;
+
     QString path_;
     double  maxSeconds_ = 10.0;
     bool    audio_ = true;

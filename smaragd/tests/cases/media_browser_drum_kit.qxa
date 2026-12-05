@@ -1,0 +1,143 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-351 STAGE 3: "Build drum kit from folder" ON THE MEDIA BROWSER'S FOLDER
+  ROWS (objects/sampler CONTRACT invariant 40; mediabrowser CONTRACT "The row
+  menu").
+
+  The row menu is built by the panel's own builder from its CONTRIBUTORS (the
+  shell contributes this item; the dock learns no feature), opened here as a
+  right-click on the row opens it, minus the popup. Its items run the ONE flow
+  the sampler editor's button runs (shell/sdrumkitui).
+
+  The folders are GENERATED (write-test-sample: synthesised hits, invented
+  names; the author's legal rule of 2026-12-03).
+
+  Gated:
+    offered   on a LOCAL FOLDER row only: a file row has no menu, a vault
+              folder row (the vault names its own payload: its paths are not
+              this file system's) has none either;
+    targets   the selected track's sampler, greyed with the reason when the
+              selected track has none (and refused when triggered), and a new
+              track with a sampler;
+    new       a NEW track named after the folder, with a NassauDigital
+              instance playing the kit, the report open, nothing asked; ONE
+              undo takes the track and the kit back, the redo puts them back;
+    selected  the selected track's sampler: nothing asked while its program
+              plays no zone; once it does, the question, and NO keeps it;
+    refused   a folder with nothing to map onto a new track: the composite
+              takes the new track back, the reason in words.
+
+  OWNERSHIP (mediabrowser CONTRACT inv. 7): this case OWNS media/lastSourceId,
+  media/lastPath/local, media/lastPath/vault, media/categoryMask and
+  media/searchRecursive, and restores them to their SOpt defaults at the end;
+  it sets the vault path and clears it again.
+
+  Not gated: the popup on screen and the tree's itemAt() hit test of a real
+  right-click (the seam opens the row by name), the report's pixels.
+-->
+<SActionScript version="1" name="media_browser_drum_kit">
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+    <set-track-name trackPath="0" name="Drums"/>
+    <insert-plugin trackPath="0" slotIndex="0"
+                   format="tw" uid="tw.native.nassaudigital"
+                   name="NassauDigital" vendor="Nassau"
+                   path="" nIn="0" nOut="2"/>
+    <add-track index="-1"/>
+    <set-track-name trackPath="1" name="Bass"/>
+
+    <!-- ===================================================== the fixture -->
+    <write-test-sample path="kit/Test Kit/Kick 01.wav" kind="kick" ms="300" clear="kit"/>
+    <write-test-sample path="kit/Test Kit/Snare.wav" kind="snare" ms="200" seed="11"/>
+    <write-test-sample path="kit/Test Kit/Open Hat.wav" kind="hat" ms="600" seed="33"/>
+    <write-test-sample path="kit/Test Kit/Texture.wav" kind="noise" ms="300"/>
+    <write-test-sample path="kit/Empty Kit/readme.txt" kind="text"/>
+    <write-test-sample path="kit/loose.wav" kind="kick" ms="200"/>
+
+    <media-browser-filter categories="audio"/>
+    <set-option key="media/lastPath/local" value="../../build/test-output/media_browser_drum_kit/kit"/>
+    <media-browser-source sourceId="local"/>
+    <assert-media-browser contains="Test Kit,-1,1"/>
+
+    <!-- ================================================= offered: where -->
+    <!-- a FILE row: no contributor offers anything, so no menu at all -->
+    <media-browser-menu name="loose.wav" expect="0"/>
+    <!-- the folder row: the item, and its two targets. "Bass" is selected
+         (add-track selects the track it adds) and has no sampler. -->
+    <assert-track-selection paths="1" primary="1"/>
+    <assert-media-browser-menu name="Test Kit" contains="drum-kit:1:Build drum kit from folder&#10;"/>
+    <assert-media-browser-menu contains="&#10;drum-kit/selected:0:On “Bass” — “Bass” has no sampler&#10;"/>
+    <assert-media-browser-menu contains="&#10;drum-kit/new:1:On a new track with a sampler"/>
+    <!-- the greyed target is refused, as a menu refuses it: nothing happens -->
+    <drum-kit-queue reset="1"/>
+    <media-browser-menu name="Test Kit" item="drum-kit/selected" expect="0"/>
+    <assert-track-count count="2"/>
+    <assert-drum-kit-report open="0" asked="0"/>
+
+    <!-- ========================================= new: a track that plays it -->
+    <media-browser-menu name="Test Kit" item="drum-kit/new"/>
+    <assert-track-count count="3"/>
+    <assert-track-name trackPath="2" name="Test Kit"/>
+    <assert-sampler-program trackPath="2" slotIndex="0" zones="4" capture="kit"/>
+    <assert-sampler-program trackPath="2" slotIndex="0" scope="program" id="0" attr="name" value="Test Kit"/>
+    <assert-drum-map trackPath="2" slotIndex="0"
+                     line="key=36|role=kick|file=Kick 01.wav|layer=1/1|vel=1-127|rr=0|choke=0|by=kick"/>
+    <assert-drum-kit-report open="1" asked="0" message="Drum kit from “Test Kit” on “Test Kit”: 4 keys."/>
+    <assert-drum-kit-report contains="|summary=4 sounds from “Test Kit” on 4 keys of “Test Kit”. Marked below: 1 unclassified.|rows=4|marked=1"/>
+    <assert-drum-kit-report contains="&#10;36|C2|Kick|Kick 01.wav|||&#10;"/>
+    <assert-drum-kit-report contains="&#10;82|A#5|-|Texture.wav||unclassified|"/>
+    <!-- ONE undo takes the kit AND the track back; the redo puts both back -->
+    <undo/>
+    <assert-track-count count="2"/>
+    <redo/>
+    <assert-track-count count="3"/>
+    <assert-track-name trackPath="2" name="Test Kit"/>
+    <assert-sampler-program trackPath="2" slotIndex="0" equalsCaptured="kit"/>
+    <undo/>
+    <assert-track-count count="2"/>
+
+    <!-- ==================================== selected: the track's sampler -->
+    <select-track trackPath="0"/>
+    <assert-media-browser-menu name="Test Kit" contains="&#10;drum-kit/selected:1:On “Drums”&#10;"/>
+    <!-- its program plays nothing: nothing is asked -->
+    <drum-kit-queue reset="1"/>
+    <media-browser-menu name="Test Kit" item="drum-kit/selected"/>
+    <assert-track-count count="2"/>
+    <assert-drum-kit-report open="1" asked="0" message="Drum kit from “Test Kit” on “Drums”: 4 keys."/>
+    <assert-sampler-program trackPath="0" slotIndex="0" zones="4" capture="drums"/>
+    <!-- now it plays four zones: asked, and NO keeps them -->
+    <drum-kit-queue reset="1" answer="no"/>
+    <media-browser-menu name="Test Kit" item="drum-kit/selected"/>
+    <assert-drum-kit-report asked="1" question="“Drums” plays 4 zones. A drum kit from “Test Kit” replaces them all."
+                            message="Kept the program"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="drums"/>
+    <undo/>
+    <assert-sampler-program trackPath="0" slotIndex="0" zones="0"/>
+
+    <!-- ====================== refused: the new track goes back with the kit -->
+    <drum-kit-queue reset="1"/>
+    <media-browser-menu name="Empty Kit" item="drum-kit/new" nestedRejects="1"/>
+    <assert-track-count count="2"/>
+    <assert-drum-kit-report message="No drum kit was built from “Empty Kit”: nothing in it is a one-shot the sampler can play"/>
+
+    <!-- ============================ a vault folder is not local: no item -->
+    <write-test-sample path="vault/Drums/Kick 01.wav" kind="kick" clear="vault"/>
+    <set-vault-path path="vault"/>
+    <rescan-vault/>
+    <media-browser-source sourceId="vault"/>
+    <assert-media-browser contains="&#10;Drums,-1,1"/>
+    <media-browser-menu name="Drums" expect="0"/>
+    <set-vault-path path=""/>
+
+    <!-- Restore every key this case owns to its SOpt default (inv. 7). -->
+    <set-option key="media/lastSourceId" value="local"/>
+    <set-option key="media/lastPath/local" value=""/>
+    <set-option key="media/lastPath/vault" value=""/>
+    <set-option key="media/categoryMask" value="1"/>
+    <set-option key="media/searchRecursive" value="false"/>
+  </actions>
+
+</SActionScript>

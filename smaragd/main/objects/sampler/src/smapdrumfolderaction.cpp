@@ -201,21 +201,47 @@ SAction *restoreOf( const QString &trackPath, int slotIndex, const SSamplerProgr
 
 }  // namespace
 
+namespace {
+QString &lastRefusalText()
+{
+    static QString t;
+    return t;
+}
+}  // namespace
+
+QString SMapDrumFolderAction::lastRefusal() { return lastRefusalText(); }
+void SMapDrumFolderAction::clearLastRefusal() { lastRefusalText().clear(); }
+
+SApplyResult SMapDrumFolderAction::refuseNoted( const QString &words, const QString &why ) const
+{
+    lastRefusalText() = words;
+    return refuse( why );
+}
+
+SApplyResult SMapDrumFolderAction::refuseNoted( const QString &why ) const
+{
+    return refuseNoted( why, why );
+}
+
 SApplyResult SMapDrumFolderAction::apply( SProject *project )
 {
     QString why;
 
-    // THE REDO: the very state the first apply left.
+    // THE REDO: the very state the first apply left. On a slot with no
+    // program object yet the object is CREATED, as the first apply creates
+    // it (QBX-351 stage 3): the redo of the browser's new-track composite
+    // re-runs add-track and insert-plugin, so the slot it lands on is a NEW
+    // one, which has none. A library state cannot be put on a new object.
     if( done_ ) {
-        SSamplerProgram *prog = program( project, false, &why );
-        if( !prog ) return refuse( why );
+        SSamplerProgram *prog = program( project, !doneLibrary_, &why );
+        if( !prog ) return refuseNoted( why );
         const SSamplerProgram::ProgramState before = prog->programState();
         SSamplerProgram::ProgramState after;
         after.library = doneLibrary_;
         after.program = doneProgram_;
         after.base    = doneBase_;
         after.overlay = doneOverlay_;
-        if( !prog->restoreProgramState( after, &why ) ) return refuse( why );
+        if( !prog->restoreProgramState( after, &why ) ) return refuseNoted( why );
         prog->setDrumMapReport( doneReport_ );
         qInfo().noquote() << QStringLiteral( "map-drum-folder: track %1 slot %2: the kit from \"%3\" "
                                              "put back" )
@@ -223,10 +249,10 @@ SApplyResult SMapDrumFolderAction::apply( SProject *project )
         return { true, restoreOf( trackPath_, slotIndex_, before ) };
     }
 
-    if( path_.isEmpty() ) return refuse( QStringLiteral( "map-drum-folder needs path=" ) );
+    if( path_.isEmpty() ) return refuseNoted( QStringLiteral( "map-drum-folder needs path=" ) );
     const QString folder = resolveFolder( project, path_ );
     if( !QFileInfo( folder ).isDir() )
-        return refuse( QStringLiteral( "\"%1\" is not a folder (resolved to \"%2\")" )
+        return refuseNoted( QStringLiteral( "it is not a folder" ), QStringLiteral( "\"%1\" is not a folder (resolved to \"%2\")" )
                            .arg( path_, folder ) );
 
     const Scan scan = scanFolder( folder, audio_, maxSeconds_ );
@@ -235,7 +261,11 @@ SApplyResult SMapDrumFolderAction::apply( SProject *project )
     opts.audio      = audio_;
     const sdrumkit::Plan plan = sdrumkit::plan( scan.inputs, opts, scan.skipped() );
     if( plan.zones.isEmpty() )
-        return refuse( QStringLiteral( "nothing to map in \"%1\": %2 (hidden %3, not audio %4, "
+        return refuseNoted( QStringLiteral( "nothing in it is a one-shot the sampler can play "
+                                            "(%1 audio files, %2 not one-shots, %3 skipped)" )
+                                .arg( scan.inputs.size() )
+                                .arg( plan.notOneShot )
+                                .arg( scan.skipped() ), QStringLiteral( "nothing to map in \"%1\": %2 (hidden %3, not audio %4, "
                                        "undecodable %5)" )
                            .arg( path_, plan.report.value( 0 ), QString::number( scan.hidden ),
                                  QString::number( scan.notAudio ),
@@ -252,22 +282,22 @@ SApplyResult SMapDrumFolderAction::apply( SProject *project )
         if( !prog->editLibrary( [&]( audio::twSamplerLibrary &lib ) {
                 return replaceLibrary( lib, zones, name, &err );
             }, &why ) )
-            return refuse( err.empty() ? why : QString::fromStdString( err ) );
+            return refuseNoted( err.empty() ? why : QString::fromStdString( err ) );
     } else {
         // Validated on a scratch copy first, so the program OBJECT is created
         // only for a mapping that is going to succeed (invariant 4).
         {
             twSamplerProgramModel scratch = prog ? prog->model() : twSamplerProgramModel();
             if( !replaceProgram( scratch, zones, name, &err ) )
-                return refuse( QString::fromStdString( err ) );
+                return refuseNoted( QString::fromStdString( err ) );
         }
         if( !prog ) prog = program( project, true, &why );
-        if( !prog ) return refuse( why );
+        if( !prog ) return refuseNoted( why );
         before = prog->programState();
         if( !prog->edit( [&]( twSamplerProgramModel &m ) {
                 return replaceProgram( m, zones, name, &err );
             }, &why ) )
-            return refuse( why.isEmpty() ? QString::fromStdString( err ) : why );
+            return refuseNoted( why.isEmpty() ? QString::fromStdString( err ) : why );
     }
 
     const SSamplerProgram::ProgramState after = prog->programState();

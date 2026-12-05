@@ -43,6 +43,9 @@
 //                           real QContextMenuEvent, no popup
 //          | menu-trigger   choose the open zone menu's item whose label starts
 //                           with `item`; a greyed item is refused
+//          | drum-kit       click "Build drum kit from folder…" (QBX-351
+//                           stage 3); the folder and the replace answer come
+//                           from drum-kit-queue (sdrumkituitestactions.h)
 //   expect = "1"            what the gesture must return ("0": a refusal)
 // REJECTED when there is no such slot or (for every action but open) no open
 // editor. Not undoable itself: what the gesture submits is.

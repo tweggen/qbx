@@ -259,6 +259,8 @@ geometry or a grab (sizes are asserted as constraints, minimum == maximum).
   `deleteKey=<0|1>` are the widgets' own state; `menu=<item:0|1:label;…>`
   (proposal 57 Z2) is the open zone menu's actions as a user sees them
   (`zone-new`, `zone-delete`), empty while none is open.
+  `drumKit=<0|1>:<tooltip>` (QBX-351 stage 3) is the drum-kit button's own
+  state.
 * `clickView` / `clickBank` (a real `QPushButton::click`), `clickPad` /
   `clickKey` / `clickMap` (a real mouse press at the target's position in the
   view SHOWN — a hidden view refuses, as a user cannot click it),
@@ -278,7 +280,10 @@ geometry or a grab (sizes are asserted as constraints, minimum == maximum).
   own hit test and handler run and only `popup()` is skipped; the Pad view
   opens nothing) and `triggerMenuItem` (the open menu's item whose label
   starts with `item`; a GREYED item is refused here, as a menu refuses it,
-  since `QAction::trigger()` would not; the menu closes as an item is chosen).
+  since `QAction::trigger()` would not; the menu closes as an item is chosen);
+  since QBX-351 stage 3 `clickDrumKit` (a real `QPushButton::click` on
+  "Build drum kit from folder…", whose chooser and question take the answers
+  `drum-kit-queue` queued; objects/sampler invariant 40).
 * The testkit verbs: `sampler-editor` (trigger), `assert-sampler-editor`
   (describe, the registry, the flag), `sampler-hold-keys` (injects into the
   capture MIDI input, then `pollTap`).
@@ -300,6 +305,7 @@ geometry or a grab (sizes are asserted as constraints, minimum == maximum).
 | `sampler_q9_zone_menu` | proposal 57 Z2.1–Z2.4: no menu on the Pad view or on a view not shown; on the Zone view with nothing to make or delete both items greyed with their reasons and `menu-trigger` refusing both (nothing changes, no step); the clicked key (no chord, a different last key) offers and makes E3, the reason absent; a right-click on an unselected zone selects it first (one step), on a selected zone or empty grid keeps it (no step), and the menu deletes it; the Key view too, and `Delete 2 zones`; held keys beat the click, the last chord beats the click (the keys let go with the menu open re-label it), each label equal to the zone it makes; the menu closes after a choice |
 | `sampler_q9_empty_layer_gap` | proposal 57 §7 q5: New zone's empty layer is one gap over 1..127; a file dropped on it closes it, the undo opens it again; a linked asset closes it; an empty layer beside a sampled one on 0..63 leaves 64..127 a gap, and its sample closes it |
 | `sampler_q9_zone_library` | proposal 57 Z1.5: on a library instance New zone is an overlay `add-zone` with the overlay's next id, selected; Delete of a base zone and an overlay zone records two `hide-zone`s; each one undo step (`libraryEqualsCaptured`) |
+| `sampler_drum_kit_editor` | QBX-351 stage 3 (objects/sampler inv. 40): "Build drum kit from folder…" with nothing queued cancels and changes nothing; on a program that plays no zone nothing is asked and the kit goes in with its report; on one that plays a zone the question is asked, NO keeps it exactly with no step, YES replaces it in one undo step; the report marks the unclassified, ambiguous, by-audio, split-by-sound and not-one-shot lines; a folder with nothing to map is refused in words |
 | `sampler_q7_drop` | a file on an empty key, on a covered key, on a key two zones cover (refused, unchanged), on a Map rectangle and on empty Map grid, an asset as one composite (one undo), on a pad, on the Zone view's zone with and without a layer; media and unknown payloads and a hidden view refused |
 
 ### Sabotages (QBX-279)

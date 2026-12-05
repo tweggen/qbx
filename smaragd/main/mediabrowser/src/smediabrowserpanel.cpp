@@ -256,6 +256,9 @@ void SMediaBrowserPanel::buildUi()
     // navigation, and the toggle would issue a lazy listDirectory for a row
     // that is about to be deleted. The triangle still expands in place.
     tree_->setExpandsOnDoubleClick( false );
+    // THE ROW MENU (QBX-351 stage 3): a right-click builds it from the
+    // contributors (onTreeContextMenu -> buildRowMenu).
+    tree_->setContextMenuPolicy( Qt::CustomContextMenu );
     root->addWidget( tree_, 1 );
 
     footer_ = new QLabel( this );
@@ -288,6 +291,8 @@ void SMediaBrowserPanel::buildUi()
              this, &SMediaBrowserPanel::onItemDoubleClicked );
     connect( bannerRetry_, &QPushButton::clicked,
              this, &SMediaBrowserPanel::onRetryClicked );
+    connect( tree_, &QWidget::customContextMenuRequested,
+             this, &SMediaBrowserPanel::onTreeContextMenu );
 }
 
 void SMediaBrowserPanel::registerBuiltinSources()
@@ -629,6 +634,137 @@ QMimeData *SMediaBrowserPanel::mimeForItem( const QTreeWidgetItem *item ) const
                        ( QStringLiteral( "file:" ) + path ).toUtf8() );
     }
     return mime;
+}
+
+bool SMediaBrowserPanel::pathIsLocal( const QString &path ) const
+{
+    // mimeForItem's rule, asked without building a payload: a source that
+    // names its own payload (the vault) or needs a fetch (WebDAV) has paths
+    // that are not this file system's.
+    if( !source_ || path.isEmpty() ) return false;
+    if( !source_->dragPayload( path ).isEmpty() ) return false;
+    return !( source_->caps() & SMediaSource::NeedsFetch );
+}
+
+// --------------------------------------------------------------------------
+// the row menu (QBX-351 stage 3)
+// --------------------------------------------------------------------------
+
+namespace {
+
+struct Contributor {
+    QString                                id;
+    SMediaBrowserPanel::RowMenuContributor fn;
+};
+
+QVector<Contributor> &contributors()
+{
+    static QVector<Contributor> c;
+    return c;
+}
+
+// `prefix` + the menu's items, a submenu's after its own line (describeRowMenu).
+void describeMenu( const QMenu *menu, const QString &prefix, QStringList &out )
+{
+    for( QAction *a : menu->actions() ) {
+        if( a->isSeparator() ) continue;
+        const QString id = prefix + ( a->menu() ? a->menu()->objectName() : a->objectName() );
+        out << QStringLiteral( "%1:%2:%3" ).arg( id ).arg( a->isEnabled() ? 1 : 0 ).arg( a->text() );
+        if( a->menu() ) describeMenu( a->menu(), id + QLatin1Char( '/' ), out );
+    }
+}
+
+QAction *findItem( const QMenu *menu, const QString &id, bool *enabled )
+{
+    const int slash = id.indexOf( QLatin1Char( '/' ) );
+    const QString head = slash < 0 ? id : id.left( slash );
+    for( QAction *a : menu->actions() ) {
+        if( a->isSeparator() ) continue;
+        if( slash >= 0 ) {
+            if( a->menu() && a->menu()->objectName() == head ) {
+                *enabled = *enabled && a->isEnabled();
+                return findItem( a->menu(), id.mid( slash + 1 ), enabled );
+            }
+        } else if( !a->menu() && a->objectName() == head ) {
+            *enabled = *enabled && a->isEnabled();
+            return a;
+        }
+    }
+    return nullptr;
+}
+
+}  // namespace
+
+void SMediaBrowserPanel::addRowMenuContributor( const QString &id, RowMenuContributor contributor )
+{
+    for( Contributor &c : contributors() )
+        if( c.id == id ) {
+            c.fn = std::move( contributor );
+            return;
+        }
+    contributors().append( { id, std::move( contributor ) } );
+}
+
+QMenu *SMediaBrowserPanel::buildRowMenu( QTreeWidgetItem *item )
+{
+    if( !item ) return nullptr;
+    const QString path = item->data( 0, kRolePath ).toString();
+    if( path.isEmpty() ) return nullptr;   // a placeholder row
+    RowMenuContext row;
+    row.sourceId = sourceId_;
+    row.path     = path;
+    row.name     = item->text( 0 );
+    row.isDir    = item->data( 0, kRoleIsDir ).toBool();
+    row.local    = pathIsLocal( path );
+
+    // A new menu per right-click: the contributors' submenus and closures
+    // belong to the row they were built for.
+    if( rowMenu_ ) rowMenu_->deleteLater();
+    rowMenu_ = new QMenu( this );
+    rowMenu_->setObjectName( QStringLiteral( "rowMenu" ) );
+    rowMenuOpen_ = false;
+    for( const Contributor &c : contributors() ) c.fn( rowMenu_, row, this );
+    if( rowMenu_->actions().isEmpty() ) return nullptr;
+    QMenu *menu = rowMenu_;
+    connect( menu, &QMenu::aboutToHide, this, [this, menu]() {
+        if( rowMenu_ == menu ) rowMenuOpen_ = false;
+    } );
+    rowMenuOpen_ = true;
+    return menu;
+}
+
+void SMediaBrowserPanel::onTreeContextMenu( const QPoint &pos )
+{
+    QMenu *menu = buildRowMenu( tree_->itemAt( pos ) );
+    if( menu ) menu->popup( tree_->viewport()->mapToGlobal( pos ) );
+}
+
+bool SMediaBrowserPanel::openRowMenuNamed( const QString &name )
+{
+    for( QTreeWidgetItem *r : visibleRows() )
+        if( r->text( 0 ) == name ) return buildRowMenu( r ) != nullptr;
+    rowMenuOpen_ = false;
+    return false;
+}
+
+QString SMediaBrowserPanel::describeRowMenu() const
+{
+    if( !rowMenuOpen_ || !rowMenu_ ) return QString();
+    QStringList out;
+    describeMenu( rowMenu_, QString(), out );
+    return out.join( QLatin1Char( '\n' ) );
+}
+
+bool SMediaBrowserPanel::triggerRowMenuItem( const QString &id )
+{
+    if( !rowMenuOpen_ || !rowMenu_ ) return false;
+    bool enabled = true;
+    QAction *a = findItem( rowMenu_, id, &enabled );
+    // A greyed item does nothing in a menu; QAction::trigger() would run it.
+    if( !a || !enabled ) return false;
+    rowMenuOpen_ = false;   // a menu closes as an item is chosen
+    a->trigger();
+    return true;
 }
 
 QMimeData *SMediaBrowserPanel::createDragMime( int row, const QString &name ) const

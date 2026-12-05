@@ -175,6 +175,35 @@ module starts no thread of its own and touches no other one.
    optional 4th field for the new tooltip (below), because otherwise nothing
    in the tooltip would be assertable at all.
 
+## The row menu (QBX-351 stage 3)
+
+*Not yet a numbered invariant: the number is the author's to assign.*
+
+A right-click on a row (`customContextMenuRequested` -> `itemAt` ->
+`buildRowMenu`) opens ONE menu, built afresh for that row from the
+CONTRIBUTORS registered with `SMediaBrowserPanel::addRowMenuContributor(id,
+fn)`. The dock learns no feature: a contributor (the shell's "Build drum kit
+from folder", `shell/sdrumkitui.cpp`, objects/sampler inv. 40) is handed the
+menu, the row (`RowMenuContext`: source id, path, name, `isDir`, `local`) and
+the panel, and APPENDS its items, each with a stable `objectName` (a submenu's
+items are addressed `submenu/item`). A row no contributor offers anything for
+opens no menu.
+
+`local` is mimeForItem's `file:` rule asked without a payload
+(`pathIsLocal`): the source names no payload of its own and needs no fetch.
+So the vault (`vaultitem:`) and WebDAV (`NeedsFetch`) rows are not local, and
+an item that needs a path of this file system asks `local`, never a source
+id.
+
+Seams: `openRowMenuNamed(name)` (the first row of that name, depth-first:
+the same builder, no `popup()`), `describeRowMenu()` (one item a line,
+`id:<0|1>:label`, a submenu's items after its line as `submenu/id:…`; empty
+while none is open), `triggerRowMenuItem(id)` (a GREYED item is refused, as a
+menu refuses it; the menu closes). Verbs: `media-browser-menu`,
+`assert-media-browser-menu` (testkit `sdrumkituitestactions.h`; they find the
+panel under the main window). Not gated: the popup on screen and the
+`itemAt()` hit test of a real right-click.
+
 ## `describe()` — the format `assert-media-browser` matches
 
 One state line, then one `name,size,dir[,tooltip=…]` row per row in
@@ -217,6 +246,7 @@ names and defaults live in `app/servicesui/soptions.h`.
 | `media_browser_browse` | the exact row set under the Audio filter, the empty-mask positive control, two levels of lazy expand, and the banner on an unreachable path |
 | `media_browser_search` | recursive vs non-recursive counts, the real 250 ms debounce, the return to browse mode, and SUPERSESSION (three searches back to back, the third's results stand) |
 | `vault_media_source` | plan 59 V5: the Vault source -- browse two levels with qbx's own files hidden, search by tag/name/folder, `vaultitem:` drags (reference; Alt = project copy), `tagRowNamed()` writing one sidecar |
+| `media_browser_drum_kit` | QBX-351 stage 3: the row menu's "Build drum kit from folder" on a local folder row only (none on a file row or a vault folder row); its targets (the selected track's sampler, greyed with the reason when there is none; a new track); a new track named after the folder playing the kit in one undo step; the selected track's sampler, asked before replacing; a refused folder takes the new track back |
 | `media_browser_drag_local` | the whole drag: the real `QMimeData`, the real `dragEnterEvent`/`dragMoveEvent`/`dropEvent`, a clip at frame 48000, the fixture's own RMS in the render, one undo, and the refusal of a directory row |
 
 The verbs go through `SMainWindow` (`mediaBrowserSetSource` / `-SetPath` /

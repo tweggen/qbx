@@ -972,6 +972,16 @@ const Fixture kFixtures[] = {
       " timePos='48000' modifiers='alt'/>" },
     { "media-browser-tag",
       "<media-browser-tag name='Kick 01.wav' tags='punchy,dusty'/>" },
+    // QBX-351 stage 3: the row menu's seams and the drum-kit flow's.
+    { "media-browser-menu",
+      "<media-browser-menu name='Test Kit' item='drum-kit/new' expect='0'/>" },
+    { "assert-media-browser-menu",
+      "<assert-media-browser-menu name='Test Kit' contains='drum-kit/new:1:' absent='drum-kit/selected:1:'/>" },
+    { "drum-kit-queue",
+      "<drum-kit-queue folder='kit/Test Kit' answer='no' reset='1'/>" },
+    { "assert-drum-kit-report",
+      "<assert-drum-kit-report open='1' asked='0' contains='|rows=4|' absent='notes.txt'"
+      " question='plays 1 zone' message='Kept the program'/>" },
     { "assert-media-browser",
       "<assert-media-browser contains='rows=4' absent='notes.txt'"
       " rowCount='4' truncated='0' mode='browse' waitMs='2000'/>" },

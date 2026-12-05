@@ -177,7 +177,8 @@ public:
     //   deleteZones=<ids ; | refused:reason>|
     //   buttons=zone-new:<0|1>:<tooltip>;zone-delete:<0|1>:<tooltip>|
     //   deleteKey=<0|1>|
-    //   menu=<item:0|1:label;…, empty while no zone menu is open> (Z2)
+    //   menu=<item:0|1:label;…, empty while no zone menu is open> (Z2)|
+    //   drumKit=<0|1 enabled>:<tooltip> (QBX-351 stage 3)
     QString describe() const;
 
     // Click a view button: "key" | "pad" | "map" | "zone".
@@ -233,6 +234,16 @@ public:
     // GREYED item is refused here, as a menu refuses it (QAction::trigger
     // would not). True when an item was triggered; the menu then closes.
     bool triggerMenuItem( const QString &item );
+    // Click the top bar's "Build drum kit from folder…" button (QBX-351
+    // stage 3; objects/sampler CONTRACT invariant 40): the real
+    // QPushButton::click, so the folder chooser and the replace question run
+    // as for a user (their answers queued by `drum-kit-queue`). True when a
+    // kit was built.
+    bool clickDrumKit();
+    // What that button runs: choose a folder, then sdrumkitui::buildOnInstance
+    // on THIS instance (asks before replacing a program that plays a zone,
+    // ONE submit, shows the report). The outcome is the status line.
+    bool buildDrumKitFromFolder();
 
     // --- for the views --------------------------------------------------------
     QSet<int>     heldKeys() const { return held_; }
@@ -287,6 +298,8 @@ private:
     QLabel           *status_ = nullptr;
     QPushButton      *zoneNew_ = nullptr;
     QPushButton      *zoneDelete_ = nullptr;
+    QPushButton      *drumKit_ = nullptr;      // "Build drum kit from folder…"
+    bool              lastDrumKitOk_ = false;
     QAction          *deleteKey_ = nullptr;
     bool              lastZoneEditOk_ = false;   // what the last button/key edit did
     // THE ZONE MENU (Z2): built by buildZoneMenu, open from the build until

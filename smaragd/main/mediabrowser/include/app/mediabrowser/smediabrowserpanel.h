@@ -32,12 +32,15 @@
 #include "app/media/smediaref.h"
 
 #include <QHash>
+#include <QPointer>
 #include <QVariant>
 #include <QString>
 #include <QStringList>
 #include <QTreeWidget>
 #include <QVector>
 #include <QWidget>
+
+#include <functional>
 
 class QCheckBox;
 class QComboBox;
@@ -129,6 +132,42 @@ public:
     /// source without CanTag. The seam the tag-editing UI will call.
     QString tagRowNamed( const QString &name, const QStringList &tags );
 
+    // --- THE ROW MENU (QBX-351 stage 3; see CONTRACT.md "The row menu") ---
+    //
+    // A right-click on a row opens ONE menu, built by buildRowMenu() from the
+    // CONTRIBUTORS registered here: the dock is "the dock and nothing else"
+    // and learns no feature that offers an item (the shell contributes
+    // "Build drum kit from folder" for a local folder row). A contributor
+    // APPENDS its items; it gives each a stable objectName (a submenu's items
+    // are addressed `submenu/item`), which is what the seams below name.
+    struct RowMenuContext {
+        QString sourceId;
+        QString path;          // the row's source path
+        QString name;          // the row's text
+        bool    isDir = false;
+        // The row's path is THIS file system's: the source names no payload
+        // of its own and does not need a fetch -- the rule mimeForItem's
+        // `file:` branch follows (inv. 4), so a local-shaped source needs no
+        // list here either.
+        bool    local = false;
+    };
+    using RowMenuContributor =
+        std::function<void( QMenu *menu, const RowMenuContext &row, QWidget *panel )>;
+    /// Register (or, under the same id, replace) a contributor. Contributors
+    /// run in registration order. Safe from a static initializer.
+    static void addRowMenuContributor( const QString &id, RowMenuContributor contributor );
+    /// THE SEAM: open the menu of the first row named `name` (depth-first) as
+    /// a right-click on it does -- the same builder, every contributor -- but
+    /// without popup(). False for no such row, or a menu with no item.
+    bool openRowMenuNamed( const QString &name );
+    /// The open row menu as a user sees it, one item a line,
+    /// `id:<0|1 enabled>:label`, a submenu's items as `submenu/id:…` after the
+    /// submenu's own line. Empty while none is open.
+    QString describeRowMenu() const;
+    /// Trigger the open row menu's item `id` (`submenu/id` inside a submenu).
+    /// A GREYED item is refused, as a menu refuses it; the menu closes.
+    bool triggerRowMenuItem( const QString &id );
+
     /// One line of state plus one `name,size,dir` triple per row. THE oracle:
     /// see CONTRACT.md for the exact format, which `assert-media-browser`
     /// matches against.
@@ -157,6 +196,7 @@ private slots:
     void onItemExpanded( QTreeWidgetItem *item );
     void onItemDoubleClicked( QTreeWidgetItem *item, int column );
     void onRetryClicked();
+    void onTreeContextMenu( const QPoint &pos );
 
     void onEntriesReady( int requestId, const QVector<SMediaEntry> &batch,
                          bool final, int truncatedCount );
@@ -187,6 +227,11 @@ private:
     QVector<QTreeWidgetItem *> visibleRows() const;
 
     QMimeData *mimeForItem( const QTreeWidgetItem *item ) const;
+    /// Is `path` a path of this file system (mimeForItem's `file:` rule)?
+    bool pathIsLocal( const QString &path ) const;
+    /// Build the row menu of `item` (every contributor); null when no
+    /// contributor offered an item.
+    QMenu *buildRowMenu( QTreeWidgetItem *item );
 
     void showBanner( const QString &message );
     void hideBanner();
@@ -231,6 +276,11 @@ private:
 
     int     truncated_ = 0;
     QString error_;
+
+    // The row menu open now (built by buildRowMenu, open until it hides or an
+    // item is triggered). A new one is built for every right-click.
+    QPointer<QMenu> rowMenu_;
+    bool            rowMenuOpen_ = false;
 };
 
 #endif // SMEDIABROWSERPANEL_H
