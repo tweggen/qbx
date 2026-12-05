@@ -930,6 +930,15 @@ const Fixture kFixtures[] = {
     { "collect-external-media",
       "<collect-external-media expectCopied='2' expectMissing='1'"
       " expectFailed='0'/>" },
+    // Plan 59 V3 (QBX-360): export-bundle and export-sampler-program REJECT
+    // an element without a path; bundle-media-into-vault's `into` is written
+    // only when set, so it gets a row too.
+    { "export-bundle",
+      "<export-bundle path='../out/bundle/song.qxp'/>" },
+    { "export-sampler-program",
+      "<export-sampler-program trackPath='Drums:0' slotIndex='1' path='kit/Kit.xml'/>" },
+    { "bundle-media-into-vault",
+      "<bundle-media-into-vault into='Imported/Bundle'/>" },
     { "media-browser-source",
       "<media-browser-source sourceId='local' waitMs='3000'/>" },
     { "media-browser-path",
@@ -1388,6 +1397,9 @@ const LaneRow kLaneRows[] = {
     // system lane by placementLaneAt), a `layer` through set-layer (accepted,
     // as set-layer is).
     { "place-vault-item",       Conditional, "a clip as add-sample (refused), a layer as set-layer" },
+    // Plan 59 V3 (QBX-360): reads a NassauDigital program and writes FILES;
+    // the lane is never touched.
+    { "export-sampler-program", Accept, "read-only on a NassauDigital program, which a system lane cannot hold; writes files" },
     { "set-sampler-program",    Accept, "as add-zone" },
     { "restore-sampler-values", Accept, "as add-zone (the set verbs' inverse)" },
     { "select-zones",           Accept, "as add-zone; selection only" },

@@ -16,6 +16,7 @@ using namespace std;
 #include "app/model/sproject.h"
 #include "app/model/sprojectprops.h"
 #include "app/model/sexternfile.h"
+#include "app/model/svaultref.h"
 #include "tw/schedule/capture_revalidator.h"
 
 // Minimal XML escaping for embedding a JSON string inside a single-quoted
@@ -462,6 +463,17 @@ bool SProject::relocateExternFile( const QString &from, const QString &to )
     return true;
 }
 
+static QVector<SProject::ExternalSourceProvider> &externalSourceProviders()
+{
+    static QVector<SProject::ExternalSourceProvider> providers;
+    return providers;
+}
+
+void SProject::registerExternalSourceProvider( ExternalSourceProvider p )
+{
+    if( p && !externalSourceProviders().contains( p ) ) externalSourceProviders().append( p );
+}
+
 QStringList SProject::externalMediaPaths() const
 {
     QStringList out;
@@ -473,6 +485,15 @@ QStringList SProject::externalMediaPaths() const
     for( auto it = externFileDict_.constBegin();
          it != externFileDict_.constEnd(); ++it ) {
         if( !it.value() ) continue;
+        // A VAULT REFERENCE (plan 59 inv. 7) is outside wherever the vault
+        // keeps its file: the project does not carry it. A placeholder is
+        // keyed `vault:<hash>` and carries the reference it was read with.
+        const SVaultRef &ref = it.value()->vaultRef();
+        if( ref.isValid() ) { out << SVaultRef::srcOf( ref.hash ); continue; }
+        if( SVaultRef::isVaultSrc( it.value()->getFileName() ) ) {
+            out << it.value()->getFileName();
+            continue;
+        }
         const QString abs = QDir::cleanPath(
             QFileInfo( it.value()->getFileName() ).absoluteFilePath() );
         // "Inside the project folder" means inside it OR ANY SUBDIRECTORY of
@@ -483,7 +504,11 @@ QStringList SProject::externalMediaPaths() const
             continue;
         out << abs;
     }
+    // The slices' own references (a sampler layer's source).
+    for( ExternalSourceProvider p : externalSourceProviders() )
+        out << p( *this, projectDir );
     out.sort();
+    out.removeDuplicates();   // a clip and a layer on one item are one item
     return out;
 }
 

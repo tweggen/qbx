@@ -1,0 +1,125 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Plan 59 V3 (QBX-360), AC4: importing a bundle "into the vault" recognises
+  an item the vault already has BY HASH and does not copy it again; an item it
+  does not have is copied into the vault folder the import names. The
+  project's references become vault references, in one undoable step.
+
+  The bundle is made here, by export-bundle, from a project whose two samples
+  live in a plain folder (src/): a440.wav (the same bytes as the vault's
+  Tones/a440.wav (write-test-sample is deterministic)) and kick.wav, which
+  the vault does not hold. a440.wav is used by a clip AND a sampler layer.
+
+  Gated:
+    - the bundle holds both files in its media/ and names them
+      project-relative (export never changes the source project: saved before
+      and after, byte-identical);
+    - opened, the bundle is self-contained (externalMediaPaths() empty);
+    - bundle-media-into-vault: added=1 present=1; the vault then holds three
+      files and no duplicate (the a440 was NOT copied in again), the clips
+      and the layer reference the vault (Tones/a440.wav by its hash, the kick
+      in Imported/), and the bundle renders the same;
+    - one undo puts every reference back on the bundle's media/ (the saved
+      project byte-identical to the one saved before the import).
+-->
+<SActionScript version="1" name="bundle_import_vault">
+
+  <setup project="new"/>
+
+  <actions>
+    <set-vault-path path=""/>
+    <write-test-sample clear="vault" path="vault/Tones/a440.wav" kind="tone" hz="440" ms="1500"/>
+    <write-test-sample clear="src" path="src/a440.wav" kind="tone" hz="440" ms="1500"/>
+    <write-test-sample path="src/kick.wav" kind="kick"/>
+    <write-test-sample clear="bundle" path="bundle/readme.txt" kind="text"/>
+    <write-test-sample clear="work" path="work/readme.txt" kind="text"/>
+    <set-vault-path path="vault"/>
+    <rescan-vault/>
+    <assert-vault-index files="1" hashed="1"/>
+
+    <!-- ======================================= the project, and its bundle -->
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <insert-plugin trackPath="1" slotIndex="0"
+                   format="tw" uid="tw.native.nassaudigital"
+                   name="NassauDigital" vendor="Nassau"
+                   path="" nIn="0" nOut="2"/>
+    <add-zone trackPath="1" slotIndex="0" keyLo="0" keyHi="127" rootKey="60" mode="oneshot">
+      <layer src="file:../../build/test-output/bundle_import_vault/src/a440.wav"/>
+    </add-zone>
+    <insert-midi-clip trackPath="1" timePos="0" duration="3840" name="Hit"/>
+    <add-note clip="1,0" tick="480" dur="960" key="60" velocity="110" channel="0"/>
+    <add-sample trackIndex="0" filePath="../../build/test-output/bundle_import_vault/src/kick.wav"
+                timePos="0"/>
+    <add-sample trackIndex="0" filePath="../../build/test-output/bundle_import_vault/src/a440.wav"
+                timePos="48000"/>
+    <wait-sampler-generations trackPath="1" slotIndex="0"/>
+    <save-project path="../../build/test-output/bundle_import_vault/work/song.qxp"/>
+    <save-project path="../../build/test-output/bundle_import_vault/work/e0.qxp"/>
+    <assert-extern-files count="2" external="2"/>
+    <render filename="source.wav" format="wav" quality="10" durationSec="2"/>
+    <assert-audio-energy filename="source.wav" startFrame="0" frameCount="96000" minRms="0.03"/>
+
+    <export-bundle path="../../build/test-output/bundle_import_vault/bundle/song.qxp"/>
+    <assert-log level="info" contains="export-bundle: copied=2 waves=2 layers=1 missing=0 failed=0"/>
+    <!-- Export never changes the source project. -->
+    <assert-extern-files count="2" external="2"/>
+    <save-project path="../../build/test-output/bundle_import_vault/work/e1.qxp"/>
+    <assert-file-identical actual="../../build/test-output/bundle_import_vault/work/e1.qxp"
+                           expected="../../build/test-output/bundle_import_vault/work/e0.qxp"/>
+    <assert-file-contains path="../../build/test-output/bundle_import_vault/bundle/song.qxp"
+                          text="filename='media/kick.wav'"/>
+    <assert-file-contains path="../../build/test-output/bundle_import_vault/bundle/song.qxp"
+                          text="filename='media/a440.wav'"/>
+    <assert-file-contains path="../../build/test-output/bundle_import_vault/bundle/song.qxp"
+                          text="src=&quot;file:media/a440.wav&quot;"/>
+    <assert-file-contains path="../../build/test-output/bundle_import_vault/bundle/song.qxp"
+                          text="src/" absent="true"/>
+    <assert-file-identical actual="bundle/media/a440.wav" expected="src/a440.wav"/>
+    <assert-file-identical actual="bundle/media/kick.wav" expected="src/kick.wav"/>
+    <!-- An export never overwrites: a second one to the same file is refused. -->
+    <export-bundle path="../../build/test-output/bundle_import_vault/bundle/song.qxp"
+                   expectReject="true"/>
+
+    <!-- ===================================== the import: into the vault -->
+    <!-- As File > Import Bundle does: the bundle OPENED (a fresh project). -->
+    <open-project path="../../build/test-output/bundle_import_vault/bundle/song.qxp"/>
+    <wait-sampler-generations trackPath="1" slotIndex="0"/>
+    <assert-extern-files count="2" missing="0" external="0"/>
+    <save-project path="../../build/test-output/bundle_import_vault/bundle/song.qxp"/>
+    <save-project path="../../build/test-output/bundle_import_vault/bundle/i0.qxp"/>
+    <save-project path="../../build/test-output/bundle_import_vault/bundle/song.qxp"/>
+    <render filename="bundle.wav" format="wav" quality="10" durationSec="2"/>
+    <assert-file-identical actual="bundle.wav" expected="source.wav"/>
+
+    <bundle-media-into-vault into="Imported"/>
+    <assert-log level="info" contains="bundle-media-into-vault: copied=2 waves=2 layers=1 missing=0 failed=0 added=1 present=1"/>
+    <!-- The vault: the a440 it had, and the kick, once. No second a440. -->
+    <assert-vault-index files="2" duplicates="0"/>
+    <assert-vault-refs vaultWaves="2" placeholders="0"/>
+    <assert-vault-refs contains=":Tones/a440.wav:0"/>
+    <assert-vault-refs contains=":Imported/kick.wav:0"/>
+    <assert-extern-files count="2" external="2"/>
+    <wait-sampler-generations trackPath="1" slotIndex="0"/>
+    <render filename="vaulted.wav" format="wav" quality="10" durationSec="2"/>
+    <assert-file-identical actual="vaulted.wav" expected="source.wav"/>
+    <save-project path="../../build/test-output/bundle_import_vault/bundle/i1.qxp"/>
+    <assert-file-contains path="../../build/test-output/bundle_import_vault/bundle/i1.qxp"
+                          text="src=&quot;vault:sha256:"/>
+    <assert-file-contains path="../../build/test-output/bundle_import_vault/bundle/i1.qxp"
+                          text="hint='Tones/a440.wav'"/>
+    <assert-file-contains path="../../build/test-output/bundle_import_vault/bundle/i1.qxp"
+                          text="hint='Imported/kick.wav'"/>
+    <assert-file-contains path="../../build/test-output/bundle_import_vault/bundle/i1.qxp"
+                          text="filename='media/" absent="true"/>
+
+    <!-- ===================================== one undo -->
+    <undo count="1"/>
+    <assert-vault-refs vaultWaves="0"/>
+    <assert-extern-files count="2" external="0"/>
+    <save-project path="../../build/test-output/bundle_import_vault/bundle/i2.qxp"/>
+    <assert-file-identical actual="../../build/test-output/bundle_import_vault/bundle/i2.qxp"
+                           expected="../../build/test-output/bundle_import_vault/bundle/i0.qxp"/>
+  </actions>
+
+</SActionScript>

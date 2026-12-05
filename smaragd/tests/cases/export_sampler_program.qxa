@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Plan 59 V3 (QBX-360): the EXPORTED SAMPLER PROGRAM, nassau-digital DESIGN
+  §10/§12's "program plus audio/". A NassauDigital program whose layers play a
+  vault item and a file outside the project is written as a program file whose
+  layers name `file:audio/<name>`, beside an audio/ folder holding the very
+  bytes. The instance itself is unchanged; an export never overwrites; and a
+  layer playing a live asset link is refused (baking it to audio is not built).
+
+  Not gated: playing the exported file back. qbx resolves a library file's
+  `file:` sources against the PROJECT, not the program file (plan 59 §2), so
+  loading the export in another project is a later concern.
+-->
+<SActionScript version="1" name="export_sampler_program">
+
+  <setup project="new"/>
+
+  <actions>
+    <set-vault-path path=""/>
+    <write-test-sample clear="vault" path="vault/Tones/a440.wav" kind="tone" hz="440" ms="800"/>
+    <write-test-sample clear="kit" path="kit/readme.txt" kind="text"/>
+    <set-vault-path path="vault"/>
+    <rescan-vault/>
+
+    <add-track index="-1"/>
+    <insert-plugin trackPath="0" slotIndex="0"
+                   format="tw" uid="tw.native.nassaudigital"
+                   name="NassauDigital" vendor="Nassau"
+                   path="" nIn="0" nOut="2"/>
+    <add-zone trackPath="0" slotIndex="0" keyLo="36" keyHi="47" rootKey="40" mode="oneshot">
+      <layer src="test:none"/>
+    </add-zone>
+    <add-zone trackPath="0" slotIndex="0" keyLo="48" keyHi="59" rootKey="52" mode="oneshot">
+      <layer src="file:../test_sawtooth.wav"/>
+    </add-zone>
+    <place-vault-item path="Tones/a440.wav" trackPath="0" slotIndex="0" layer="2"/>
+    <wait-sampler-generations trackPath="0" slotIndex="0"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" capture="before"/>
+
+    <export-sampler-program trackPath="0" slotIndex="0"
+                            path="../../build/test-output/export_sampler_program/kit/Kit.xml"/>
+    <assert-log level="info" contains="export-sampler-program: copied=2 waves=0 layers=2 missing=0 failed=0"/>
+    <assert-file-contains path="../../build/test-output/export_sampler_program/kit/Kit.xml"
+                          text="src=&quot;file:audio/a440.wav&quot;"/>
+    <assert-file-contains path="../../build/test-output/export_sampler_program/kit/Kit.xml"
+                          text="src=&quot;file:audio/test_sawtooth.wav&quot;"/>
+    <assert-file-contains path="../../build/test-output/export_sampler_program/kit/Kit.xml"
+                          text="vault:" absent="true"/>
+    <assert-file-identical actual="kit/audio/a440.wav" expected="vault/Tones/a440.wav"/>
+    <assert-file-identical actual="kit/audio/test_sawtooth.wav" expected="../test_sawtooth.wav"/>
+    <!-- The instance is as it was. -->
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="before"/>
+
+    <!-- Never overwrites. -->
+    <export-sampler-program trackPath="0" slotIndex="0"
+                            path="../../build/test-output/export_sampler_program/kit/Kit.xml"
+                            expectReject="true"/>
+  </actions>
+
+</SActionScript>

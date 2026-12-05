@@ -756,13 +756,37 @@ OR A SUBDIRECTORY OF IT. Two things are contractual:
 MISSING placeholders ARE counted: a file this machine cannot see is by
 definition not inside the project folder.
 
+**Since plan 59 V3 (QBX-360) it is the WHOLE of inv. 7** ("self-contained
+means no `vaultref`, no outside path, and no outside sampler source"), one
+entry per ITEM, sorted:
+
+* an extern file holding a VAULT REFERENCE (resolved or a placeholder) is
+  `vault:<hash>`, wherever the vault keeps its file -- a project that
+  references the vault does not travel as one folder;
+* a sampler layer source comes from the registered
+  `ExternalSourceProvider`s (objects/sampler registers one from a static
+  initializer, as the extern-file factory is registered: the model names no
+  concrete type): a `vault:` source as `vault:<hash>`, a `file:` source
+  outside the folder by its absolute path;
+* a clip and a layer on the same item are ONE entry (`removeDuplicates`).
+
+**`MediaRewrite`** (`setMediaRewrite()`) is how an EXPORT writes a bundle
+without touching the project: while one is set, `SPlainWave` writes a listed
+extern file as its target spelled against the rewrite's `anchor` (and no
+`<vaultref>`), and `SSamplerProgram` writes the program with the mapped
+sources (computed on a copy). Nothing in the project changes, so an export
+leaves its path, its references and its undo state as they were; the shell's
+`export-bundle` sets it, serializes, and clears it (shell inv. 83).
+
 **`relocateExternFile( from, to )`** re-points an extern file at a different
 path holding the SAME BYTES — what a collect produces. It rekeys
 `externFileDict_` (the project's only index, and `~SPlainWave` deregisters by
 its own CURRENT name, so a stale key would dangle at teardown) and announces the
 move as `externFileRemoved` + `externFileAdded`, because there is no rename
 signal and inventing one would make every consumer learn about a case that
-happens once per collect. It deliberately does NOT reload: a copy is not a
+happens once per collect. It deliberately does NOT reload (its caller --
+since QBX-360 `make-self-contained` and `bundle-media-into-vault` -- sets or
+clears the file's vault reference beside it): a copy is not a
 different sample, so the resident data, its content hash and every sidecar keyed
 on that hash stay valid.
 

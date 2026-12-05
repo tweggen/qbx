@@ -498,40 +498,38 @@ Gate 3's, first:
   nothing here streams to disk in a way that would behave differently at
   100 MB, but that claim itself is untested).
 
-## `collectExternalMedia()` — the project copy, run over a whole project
+## The copy rules, run over a whole project (`materialiseIntoDir()`)
 
-`smediadrop::collectExternalMedia( project, skippedMissing, failed )`
-(2026-08-22). Copies every sample the project references from OUTSIDE its own
-folder into `<projectDir>/media/` and re-points the project at the copies. It is
-what the resources dock's **"Collect external media"** button runs; the shell
-adds only a confirmation and a report on top of it, and the
-`collect-external-media` test verb calls exactly the same function.
+`smediadrop::collectExternalMedia()` (2026-08-22) copied every sample the
+project referenced from outside its folder into `<projectDir>/media/`. Since
+plan 59 V3 (QBX-360) that pass is the shell's `make-self-contained`
+(`sselfcontained.cpp`, shell inv. 83): it also covers VAULT references and
+sampler layer sources, which this module cannot see (`media` depends on
+`model` only), and it is ONE UNDOABLE STEP. What stays here is the part
+every copy shares, `smediadrop::materialiseIntoDir( localPath, name, dir,
+mayReuse, why )`:
 
-It lives here rather than in the shell for one reason: it is
-`materialiseIntoProject` applied to a list. Sanitising for this file system, the
-never-overwrite `"name (2).ext"` collision rule and the reuse-an-identical-copy
-rule are all inherited from it, so there is no second set of them to keep in
-step — and reusing identical bytes is what makes running the pass twice cost
-nothing.
+* sanitised for this file system (`sanitiseFileName`);
+* a collision NEVER overwrites: `"name (2).ext"`, … up to 999;
+* the same BYTES already under a candidate name are REUSED (so a repeat pass
+  costs nothing and a redo makes no second copy), unless the caller's
+  `mayReuse` says no for that path (make-self-contained forbids a name
+  another extern file already holds: two references may not share one
+  dictionary key);
+* "" and `why` on a failure; it never falls back to the source.
 
-Two properties are contractual:
+`materialiseIntoProject()` is the drop's wrapper (into `<projectDir>/media/`,
+falling back to the source with a warning, as before). `make-self-contained`,
+`export-bundle` (into `<bundle>/media/`) and `export-sampler-program` (into
+`<folder>/audio/`) call `materialiseIntoDir` directly, so there is one set of
+copy rules (plan 38 §B.6), not four.
 
-* **A MISSING placeholder is NAMED, never counted.** It has no bytes to copy
-  (`SExternFile::relocateTo` refuses on one), and this is not an edge case: it
-  is precisely what a user meets when they carry a project to the machine that
-  does NOT hold the originals — which is the machine they are most likely to
-  press the button on. Reporting it as collected would be a lie they discover
-  only on the NEXT machine.
-* **It does not save, and it is not undoable.** It touches the file system;
-  writing the .qxp stays the caller's decision. Note the consequence, which is
-  the same asymmetry a deferred drop already has (see above): the copies stay
-  behind if the user never saves, and *Cleanup…* is the precedent for that class
-  of orphan.
-
-Which files are "outside" is `SProject::externalMediaPaths()`, not a rule
-restated here — including its two contractual answers, that a SUBDIRECTORY of
+Which items are "outside" is `SProject::externalMediaPaths()`, not a rule
+restated here -- including its two contractual answers, that a SUBDIRECTORY of
 the project folder counts as inside and that an untitled project reports empty.
 
-Gates: `collect_external_media.qxa` (the half that works, through to rendered
-audio out of the copy) and `collect_external_media_missing.qxa` (the half that
-cannot: one collectable file and one placeholder in a single pass).
+Gates: `collect_external_media.qxa` and `collect_external_media_missing.qxa`
+(through the testkit verb, which runs `make-self-contained`),
+`self_contained_vault.qxa`, `self_contained_sampler_source.qxa`,
+`bundle_import_vault.qxa`, `export_sampler_program.qxa`.
+

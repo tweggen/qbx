@@ -96,36 +96,29 @@ void resetCounters();
 // this repo is tested on Windows first. Never empty.
 QString sanitiseFileName( const QString &name );
 
-// Copy `localPath` to <projectDir>/media/<sanitised name>, disambiguating a
-// collision as "name (2).ext" — NEVER overwriting — and reusing an existing
-// copy whose bytes are already the same file. Returns the path the clip should
-// reference; falls back to `localPath` itself (with a warning) when there is no
-// project directory to copy into.
+// THE COPY RULES (plan 38 §B.6; plan 59 §3.8 reuses them for "Make
+// self-contained" and the export bundle). Copy `localPath` into `dir` as
+// <sanitised name>, disambiguating a collision as "name (2).ext" — NEVER
+// overwriting — and reusing an existing copy whose bytes are already the same
+// file, unless `mayReuse` (when given) says no for that path: a caller whose
+// references must not share one file forbids the names they already hold.
+// Returns the copy's absolute path, or "" and `why`.
+QString materialiseIntoDir( const QString &localPath, const QString &displayName,
+                            const QString &dir,
+                            const std::function<bool( const QString & )> &mayReuse = {},
+                            QString *why = nullptr );
+
+// materialiseIntoDir into <projectDir>/media/. Returns the path the clip
+// should reference; falls back to `localPath` itself (with a warning) when
+// there is no project directory to copy into, or the copy failed.
 QString materialiseIntoProject( const QString &localPath,
                                 const QString &displayName,
                                 SProject *project );
 
-// --- "Collect external media" -------------------------------------------
-//
-// Copy every sample the project references from OUTSIDE its own folder into
-// <projectDir>/media/ (through materialiseIntoProject above, so the sanitising,
-// the never-overwrite collision rule and the reuse-identical-bytes rule are the
-// media browser's, not a second set) and re-point the project at the copies.
-// That is what turns a project referencing a shared library into one that
-// travels as a single folder.
-//
-// Returns the number of files actually re-pointed. `skippedMissing` collects
-// the placeholders — a sample this machine cannot see has no bytes to copy, and
-// a collect that reported it as done would be a lie the user only discovers on
-// the next machine. `failed` collects the rest (unreadable source, no room,
-// 999 name collisions). Either pointer may be null.
-//
-// NOT undoable and it does NOT save: it copies files, which no undo step can
-// put back, and writing the .qxp is the caller's decision. Copies nothing at
-// all for an untitled project — there is no folder to be outside OF yet.
-int collectExternalMedia( SProject *project,
-                          QStringList *skippedMissing = nullptr,
-                          QStringList *failed = nullptr );
+// "Collect external media" became "Make self-contained" (plan 59 V3,
+// QBX-360): the pass lives in the shell (sselfcontained.h), which sees the
+// sampler's layer sources and the vault as well as the extern files, and it
+// copies with materialiseIntoDir above.
 
 }   // namespace smediadrop
 
