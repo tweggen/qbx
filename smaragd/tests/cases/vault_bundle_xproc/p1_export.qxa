@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  qxa.vault_bundle_xproc, pass 1 (plan 59 V3, QBX-360, AC3); the driver is
+  tests/run_vault_bundle_xproc.cmake. SMARAGD_VAULT_DIR is the output dir's
+  vault/.
+
+  A project on every kind of outside reference: a vault clip, a vault
+  sampler layer (a plain program and a library's overlay), a clip and a layer
+  on a file outside the project; rendered (bundle_ref.wav) and exported to
+  bundle/song.qxp. Pass 2 opens the bundle with the vault OFF.
+-->
+<SActionScript version="1" name="vault_bundle_xproc_p1">
+
+  <setup project="new"/>
+
+  <actions>
+    <write-test-sample path="vault/Drums/kick.wav" kind="kick"/>
+    <write-test-sample path="vault/Tones/a440.wav" kind="tone" hz="440" ms="1500"/>
+    <rescan-vault/>
+    <assert-vault-index files="2" hashed="2"/>
+
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <insert-plugin trackPath="1" slotIndex="0"
+                   format="tw" uid="tw.native.nassaudigital"
+                   name="NassauDigital" vendor="Nassau"
+                   path="" nIn="0" nOut="2"/>
+    <insert-midi-clip trackPath="1" timePos="0" duration="3840" name="Hit"/>
+    <add-note clip="1,0" tick="0" dur="960" key="60" velocity="127" channel="0"/>
+    <add-zone trackPath="1" slotIndex="0" keyLo="0" keyHi="127" rootKey="60" mode="oneshot">
+      <layer src="test:none"/>
+    </add-zone>
+    <insert-plugin trackPath="2" slotIndex="0"
+                   format="tw" uid="tw.native.nassaudigital"
+                   name="NassauDigital" vendor="Nassau"
+                   path="" nIn="0" nOut="2"/>
+    <set-sampler-library trackPath="2" slotIndex="0" path="../sampler_library_keys_v1.xml"/>
+    <insert-midi-clip trackPath="2" timePos="0" duration="3840" name="Lib"/>
+    <add-note clip="2,0" tick="480" dur="960" key="40" velocity="100" channel="0"/>
+    <insert-plugin trackPath="3" slotIndex="0"
+                   format="tw" uid="tw.native.nassaudigital"
+                   name="NassauDigital" vendor="Nassau"
+                   path="" nIn="0" nOut="2"/>
+    <add-zone trackPath="3" slotIndex="0" keyLo="0" keyHi="127" rootKey="60" mode="oneshot">
+      <layer src="file:../test_sawtooth.wav"/>
+    </add-zone>
+    <insert-midi-clip trackPath="3" timePos="0" duration="3840" name="Saw"/>
+    <add-note clip="3,0" tick="960" dur="960" key="60" velocity="90" channel="0"/>
+
+    <place-vault-item path="Drums/kick.wav" trackPath="0" timePos="0"/>
+    <add-sample trackIndex="0" filePath="../test_sawtooth.wav" timePos="48000"/>
+    <place-vault-item path="Tones/a440.wav" trackPath="1" slotIndex="0" layer="2"/>
+    <place-vault-item path="Tones/a440.wav" trackPath="2" slotIndex="0" layer="2"/>
+    <wait-sampler-generations trackPath="1" slotIndex="0"/>
+    <wait-sampler-generations trackPath="2" slotIndex="0"/>
+    <wait-sampler-generations trackPath="3" slotIndex="0"/>
+    <save-project path="../../build/test-output/vault_bundle_xproc/work/song.qxp"/>
+    <assert-extern-files count="2" missing="0" external="3"/>
+
+    <render filename="bundle_ref.wav" format="wav" quality="10" durationSec="2.5"/>
+    <assert-audio-energy filename="bundle_ref.wav" startFrame="0" frameCount="96000" minRms="0.05"/>
+
+    <export-bundle path="../../build/test-output/vault_bundle_xproc/bundle/song.qxp"/>
+    <assert-log level="info" contains="export-bundle: copied=3 waves=2 layers=3 missing=0 failed=0"/>
+    <!-- The source project is unchanged: still on the vault and outside. -->
+    <assert-extern-files count="2" missing="0" external="3"/>
+    <assert-vault-refs vaultWaves="1"/>
+    <assert-file-contains path="../../build/test-output/vault_bundle_xproc/bundle/song.qxp"
+                          text="vault:" absent="true"/>
+    <assert-file-contains path="../../build/test-output/vault_bundle_xproc/bundle/song.qxp"
+                          text="filename='media/kick.wav'"/>
+    <assert-file-contains path="../../build/test-output/vault_bundle_xproc/bundle/song.qxp"
+                          text="src=&quot;file:media/a440.wav&quot;"/>
+  </actions>
+
+</SActionScript>

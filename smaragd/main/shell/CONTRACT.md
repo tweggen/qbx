@@ -1428,7 +1428,11 @@ every reference is measured against, so self-containment can change with no file
 changing at all.
 
 **inv. 50. `collectExternalMedia_()` confirms, delegates, and reports — it does
-not copy.** The pass itself is `smediadrop::collectExternalMedia` in `app/media`,
+not copy.** *(Since plan 59 V3, QBX-360, the button is "Make self-contained"
+and the handler `makeSelfContained_()`: it SUBMITS `make-self-contained`
+through the action history, so it is one undo step rather than a
+`resetClean()`; see inv. 83. The rest of this entry is the history it
+replaced.)* The pass itself is `smediadrop::collectExternalMedia` in `app/media`,
 beside `materialiseIntoProject` whose rules it inherits, so the button and the
 `collect-external-media` test verb run the SAME code.
 
@@ -3473,6 +3477,153 @@ across a load (object ids are addresses, the loader orders objects), so
 "verbatim" is gated per element (`assert-file-matches`). **NOT GATED:** a vault reference in a preset (no presets yet); hashing on demand
 of a very large vault at load (it is synchronous, on the GUI thread, but only
 for files of the reference's size).
+
+## inv. 83 — SELF-CONTAINED means no vault reference, no outside path and no outside sampler source; making it so is ONE undo step, and an export changes nothing (plan 59 V3, QBX-360)
+
+Plan 59 §3.8 and inv. 7. `sselfcontained.h` holds the four verbs; they live
+in the shell because only the shell sees all three holders of a media
+reference: the extern files (model), the sampler programs (objects/sampler)
+and the vault (`SVaultIndex`). Every copy goes through
+`smediadrop::materialiseIntoDir` (plan 38 §B.6: sanitised, `"name (2).ext"`,
+never an overwrite, the same bytes reused).
+
+1. **The check** is `SProject::externalMediaPaths()` (model CONTRACT): a vault
+   reference counts as outside wherever the vault keeps the file, and so does
+   a sampler layer's `vault:` or outside `file:` source (sampler inv. 39). The
+   banner's number is that list's length, one entry per item.
+2. **`make-self-contained`** copies every outside item into
+   `<projectdir>/media/` and rewrites the references in ONE undoable step:
+   an extern file is re-pointed (`relocateExternFile`, no reload) with its
+   vault reference cleared; a layer's src becomes `file:<project-relative
+   copy>` -- an overlay set-layer on a library instance. Its inverse holds
+   the objects and the states before and after (`sselfcontained::Changes`):
+   undo puts every key, reference and program state back byte for byte, and
+   the COPIES STAY (no undo step deletes a file the user may already use; a
+   redo is the pass again and reuses them by their bytes). A copy never
+   reuses a name another extern file holds (two references cannot share a
+   dictionary key). Refused on an untitled project. A placeholder or an
+   unresolved layer is NAMED (`missing`), never counted. Nothing to do is no
+   undo step. The dock's button and the testkit's `collect-external-media`
+   both run it.
+3. **`export-bundle path=`** writes `<folder>/<name>.qxp` and every item the
+   project references -- inside its folder or not -- into `<folder>/media/`,
+   named relative to the bundle's own file. The project is written through
+   `SProject::MediaRewrite` (the wave and the program write the rewritten
+   references; the program's are computed on a copy), so the project's path,
+   references and undo state do not change. REFUSED, writing nothing, when the
+   file exists (an export never overwrites) or an item is missing here (a
+   bundle without it would not open as the project does). Zip bundles are not
+   written (no zip writer exists; miniz is the decompressor, QBX-351).
+4. **Import** is File > Import Bundle: the user picks the bundle's `.qxp` and,
+   when a vault is open, chooses "Into my vault" or "Keep with the project"
+   (no vault: it stays with the project); the bundle is OPENED where it is,
+   and "into the vault" then submits **`bundle-media-into-vault into=`**:
+   each file of `<projectdir>/media/` a clip or a layer uses becomes a vault
+   item -- the vault's own when it holds those bytes anywhere (BY HASH,
+   counted `present`), else a copy into `into` (default the bundle folder's
+   name, as a folder import is named, §3.9; counted `added`) -- and the
+   references become vault references, in ONE undoable step (the vault copies
+   stay). The bundle's own `media/` is left as it is (qbx never deletes a
+   user file).
+5. **`export-sampler-program`** writes the program an instance PLAYS (a
+   library's base with its overlay applied) with every file layer copied into
+   `<folder>/audio/` and named `file:audio/<name>` (nassau-digital DESIGN
+   §10/§12). Refused on a live asset link (baking it is not built), a missing
+   item or an existing file.
+
+Gates: `self_contained_vault.qxa` (AC1/AC2: a vault clip, an outside clip,
+vault layers on a plain program and a library's overlay, an outside layer;
+`externalMediaPaths()` from 3 items to 0, the render byte-identical before,
+after and after undo, the saved `.qxp` after one undo byte-identical to the
+one before, a redo making no second copy), `self_contained_sampler_source.qxa`
+(AC5: only a sampler outside source; watched failing on main with `external
+is 0 expected 1`), `qxa.vault_bundle_xproc` (AC3: the bundle exported with the
+vault on opens with `SMARAGD_VAULT_DIR=off`, nothing missing, and renders
+byte-identically), `bundle_import_vault.qxa` (AC4: the bundle's a440, already
+in the vault under another folder, is recognised by hash and not copied:
+`added=1 present=1`, the vault holds no duplicate; export leaves the source
+project byte-identical; a second export is refused; one undo restores the
+bundle's references byte-identically), `export_sampler_program.qxa`, and
+`collect_external_media*.qxa` through the testkit verb.
+
+**NOT GATED (hand checks):** the banner's button, its confirmation and report
+dialogs, File > Export Bundle… and File > Import Bundle… (their file dialogs
+and the vault/project choice) -- the verbs they submit are gated, the widgets
+are not (no testkit seam builds them off screen, inv. 49's gap). Zip bundles
+(no zip writer). Playing an exported sampler program back (a library file's
+`file:` sources resolve against the project, plan 59 §2). The refusal of a
+live asset link by `export-sampler-program`.
+
+## inv. 84 — a vault item is DELETED INTO `.trash/`, with its sidecar, after a warning that names the users this machine knows; only an explicit empty deletes for good (plan 59 V7, QBX-363)
+
+`svaulttrash` (`svaulttrash.h`) is the trash; `SVaultTrashDialog`
+(servicesui inv. 16) is its confirmation. The verbs `trash-vault-item`,
+`restore-vault-item` and `empty-vault-trash` are the CONFIRMED acts, as
+`purge-unused-clips` is; the user's route asks first.
+
+1. **A delete is a MOVE** to `<vault>/.trash/<folder>/<the item's path>`,
+   the sidecar beside it (`<file>.qbxv`) moved along; if the sidecar cannot
+   move, the item is moved back and the delete refused. `<folder>` is the
+   local date `yyyy-MM-dd`, or `yyyy-MM-dd-2`, `-3`, ... when that folder
+   already holds a file at the same path: a trash entry is never
+   overwritten. *(The suffix is a decision this milestone made; plan 59
+   says only `.trash/<date>/…`.)* Nothing else in the vault is written: the
+   folder the item was in stays, even when it is left empty (it is the
+   user's). The index skips `.trash/` (a dot-folder, inv. 80) and is
+   rescanned at once, so a trashed item stops resolving.
+2. **The warning names the users this machine knows** (§3.12, §8.6): the
+   open project (SERIALIZED IN MEMORY, so unsaved edits count), the recent
+   projects (their files; the open project's own file is skipped, and a file
+   that cannot be read is named as such), and the files under the vault's
+   `Presets/` and `Templates/`. A document USES the item when its text names
+   the item's hash -- a `<vaultref>`, a wave's `filename='vault:…'` and a
+   layer's `src="vault:…"` all spell it -- so the check needs no parser per
+   document kind, and a preset format the presets plan has yet to define is
+   covered as long as it spells the hash. Other vault paths holding the same
+   bytes are named too (the references keep resolving to them). The
+   warning ALWAYS ends saying that projects this computer has never opened
+   cannot be checked. There is NO registry of referencing projects (it
+   would write into the synced folder on every save).
+3. **Headless, the confirmation answers NO**, without building a widget,
+   and logs the warning it would have shown; nothing changes.
+4. **Restore moves the entry back to its original path**, with its sidecar,
+   creating the folders it needs, and REFUSES (changing nothing) when a file
+   or the sidecar it brings is already there: a restore never overwrites.
+   It prunes the trash folders it leaves empty and rescans. References are
+   by hash (inv. 82), so every user resolves again at its next load.
+   `path=` restores the NEWEST entry for that path.
+5. **Emptying the trash is the only permanent delete**, and only on an
+   explicit request (`empty-vault-trash`, behind its own confirmation): it
+   removes `.trash/` and nothing else.
+
+Gate: `vault_trash.qxa` (a headless delete without an answer asks the real
+question, declines and leaves the vault tree byte-identical; the warning names
+the open project through a clip and through a sampler layer, a recent project
+and a vault template that use the item, and not a recent project or a preset
+that do not; a recent project that cannot be read is named; an item nobody
+uses gets no names and the same never-opened sentence; a delete leaves every
+other file and folder byte-identical and puts the item and its sidecar in the
+trash; a load in between finds both items missing; restore makes the tree
+byte-identical again, the tags come back, the project loads with no missing
+reference and renders byte-identical to before the delete; a restore over an
+existing file is refused and changes nothing; a second delete of the same path
+the same day gets its own folder and `path=` restores the newest; the empty
+declines headless, then removes the trash and nothing else; another copy of
+the same bytes is named). **NOT GATED:** any UI entry point (there is none:
+plan 59 places the delete in no menu, and V5's Vault source, where a user would
+meet an item, is not built; nor is there a UI to list or restore the trash);
+the message box on screen; a LIVE re-link of the open project's placeholders
+after a restore (they resolve at the next load, as with V2's find-missing --
+while the project stays open it keeps the samples it already decoded, so a
+delete does not silence it until it is reloaded: measured once, a render after
+both deletes byte-identical to the one before, and deliberately not pinned); renaming an item that is
+open in another program (Windows refuses to rename a file opened without
+`FILE_SHARE_DELETE`; the delete is then refused, untested); a vault whose
+`.trash/` is on another file system (Qt then copies and removes); a stray
+sidecar re-paired by hash (inv. 80) stays where it is and is not trashed with
+the item; the users a library program in the vault, or a preset in a user
+folder, would be (only `Presets/` and `Templates/` are read); recent projects
+larger than 64 MB are not read (named as unreadable).
 
 ## inv. 85 — the load's ONE "Samples not found" dialog lists every missing item, clips and sampler layers alike, and its "Find missing…" RE-LINKS LIVE by hash (plan 59 §3.7, QBX-368)
 

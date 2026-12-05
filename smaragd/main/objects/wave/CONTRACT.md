@@ -257,5 +257,8 @@ shell CONTRACT inv. 82 is the rule, this is the wave's half.
 | A placeholder RE-LINKS LIVE when "Find missing" finds its item (`relinkMissingTo`, through `SProject::relinkMissingExternFile`, QBX-368): the object keeps its identity, its component is replaced on the main thread (read with `std::atomic_load` by `getRootComponent`/`getRandomSource`; the silent one retired, never freed), and `notifyDependentsRebound()` tells every clip on it | Every clip on the placeholder links THIS object, so re-pointing the object re-links them all with their windows intact, without a reload. Shell CONTRACT inv. 85. Gate: `vault_find_missing_live`. |
 | A wave that is ALSO referenced by path in the same project shares the one object and is saved as the reference | Two references to the same local file are one `SPlainWave` (linkToFile's cache); the vault reference is the one that survives a move to another machine. Logged as a warning. Not gated. |
 
+| While the project carries an export's `SProject::MediaRewrite` that lists this wave, it serializes as the bundle's copy, spelled against the rewrite's anchor, with NO `<vaultref>` (plan 59 V3, QBX-360) | The bundle carries the file; nothing in the wave changes, so the export leaves the project as it was (shell inv. 83) |
+
 Gates: `vault_ref_roundtrip`, `vault_ref_missing`, `vault_ref_off` (shell
-CONTRACT inv. 82).
+CONTRACT inv. 82); the export row `qxa.vault_bundle_xproc` and
+`bundle_import_vault` (inv. 83).

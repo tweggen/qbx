@@ -519,6 +519,7 @@ set(APP_UI_FILES
     servicesui/include/app/servicesui/srenderprogress.h
     servicesui/include/app/servicesui/stransportoptionactions.h
     servicesui/include/app/servicesui/svaultdialog.h
+    servicesui/include/app/servicesui/svaulttrashdialog.h
     servicesui/include/app/servicesui/smissingsamplesdialog.h
     servicesui/src/scleanuptakesdialog.cpp
     servicesui/src/spurgeunusedclipsdialog.cpp
@@ -532,6 +533,7 @@ set(APP_UI_FILES
     servicesui/src/srenderprogress.cpp
     servicesui/src/stransportoptionactions.cpp
     servicesui/src/svaultdialog.cpp
+    servicesui/src/svaulttrashdialog.cpp
     servicesui/src/smissingsamplesdialog.cpp
     # --- app/shell
     shell/include/app/shell/sapplication.h
@@ -563,6 +565,8 @@ set(APP_UI_FILES
     shell/include/app/shell/sprefgroups.h
     shell/include/app/shell/sroamingprefs.h
     shell/include/app/shell/svaultrefactions.h
+    shell/include/app/shell/svaulttrash.h
+    shell/include/app/shell/sselfcontained.h
     shell/include/app/shell/smissingsamples.h
     shell/src/sautomationrecorder.cpp
     shell/src/sapplication.cpp
@@ -594,6 +598,8 @@ set(APP_UI_FILES
     shell/src/sprefgroups.cpp
     shell/src/sroamingprefs.cpp
     shell/src/svaultrefactions.cpp
+    shell/src/svaulttrash.cpp
+    shell/src/sselfcontained.cpp
     shell/src/smissingsamples.cpp
     # --- app/testkit
     testkit/include/app/testkit/sactionrunner.h
@@ -679,6 +685,7 @@ set(APP_UI_FILES
     testkit/include/app/testkit/svaultindextestactions.h
     testkit/include/app/testkit/sroamingprefstestactions.h
     testkit/include/app/testkit/svaultreftestactions.h
+    testkit/include/app/testkit/svaulttrashtestactions.h
     testkit/src/sactionrunner.cpp
     testkit/src/sactionscript.cpp
     testkit/src/sassertaudioenergyaction.cpp
@@ -746,6 +753,7 @@ set(APP_UI_FILES
     testkit/src/svaultindextestactions.cpp
     testkit/src/sroamingprefstestactions.cpp
     testkit/src/svaultreftestactions.cpp
+    testkit/src/svaulttrashtestactions.cpp
     testkit/src/sarrangementtestactions.cpp
     testkit/src/strackselectionactions.cpp
     testkit/src/stransporttestactions.cpp

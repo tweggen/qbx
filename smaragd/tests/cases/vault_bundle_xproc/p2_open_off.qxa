@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  qxa.vault_bundle_xproc, pass 2 (plan 59 V3, QBX-360, AC3): the bundle pass 1
+  exported, opened with the vault OFF (SMARAGD_VAULT_DIR=off). Every
+  reference resolves from the bundle's own media/: nothing is missing, the
+  project is self-contained, and it renders exactly what pass 1 rendered.
+-->
+<SActionScript version="1" name="vault_bundle_xproc_p2">
+
+  <setup project="new"/>
+
+  <actions>
+    <assert-vault state="disabled"/>
+    <load-project path="../../build/test-output/vault_bundle_xproc/bundle/song.qxp"/>
+    <assert-log level="warn" contains="NOT FOUND" minCount="0" maxCount="0"/>
+    <wait-sampler-generations trackPath="1" slotIndex="0"/>
+    <wait-sampler-generations trackPath="2" slotIndex="0"/>
+    <wait-sampler-generations trackPath="3" slotIndex="0"/>
+    <assert-extern-files count="2" missing="0" external="0"/>
+    <assert-vault-refs vaultWaves="0" missing="0"/>
+    <assert-sampler-layer trackPath="1" slotIndex="0" layer="2" generation="1" rendering="0"/>
+    <assert-sampler-layer trackPath="2" slotIndex="0" layer="2" generation="1" rendering="0"/>
+    <render filename="bundle_off.wav" format="wav" quality="10" durationSec="2.5"/>
+    <assert-file-identical actual="bundle_off.wav" expected="bundle_ref.wav"/>
+  </actions>
+
+</SActionScript>
