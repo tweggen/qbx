@@ -63,6 +63,17 @@ AudioFeatures analyseAudio( const float *mono, int frames, int rate );
 // Crash (any cymbal), Tom; None when no rule matches.
 Role classifyAudio( const AudioFeatures &f );
 
+// The METAL rule's closed/open boundary: a hat whose decay to -30 dB is
+// shorter than this is closed. classifyAudio and hatByDecay share it.
+constexpr double kClosedHatMaxDecay = 0.25;   // seconds
+
+// QBX-366: a file whose NAME already says hat, and nothing more (no open,
+// closed or pedal), is split by its decay alone: ClosedHat below
+// kClosedHatMaxDecay, OpenHat from there up (however long: the name said hat,
+// so a long one is an open hat, not a cymbal). None when the analysis is not
+// valid. Pure.
+Role hatByDecay( const AudioFeatures &f );
+
 // "centroid=2100Hz;low=0.12;body=0.30;high=0.40;flat=0.31;decay=0.18s;pitch=185Hz",
 // the report's `features=` field.
 QString featuresText( const AudioFeatures &f );
