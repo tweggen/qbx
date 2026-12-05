@@ -25,7 +25,10 @@ class twTempoMap;
  * position label reserves the width of the longest reading it can show, because
  * the first alone does not stop the LABEL from resizing when the bar number
  * gains a digit -- which slid the tempo box, the master meter, the latency
- * readout and every toolbar sharing the row. See the constructor.
+ * readout and every toolbar sharing the row. See the constructor. Since
+ * QBX-364 the selection label reserves its widest reading too, and the
+ * range-reading label a fixed width, so nothing the readout shows moves the
+ * row (the author: every member of that row keeps a constant width).
  *
  * Positions are formatted the way the ruler shows them: "bars" mode as
  * bar.beat.tick (1-based bar and beat, ticks within the beat), "time" mode as
@@ -65,6 +68,13 @@ public:
      *  range-reading label's own text, or `-` while it is empty. Fields are
      *  APPENDED, never inserted. */
     QString describe() const;
+    /** QBX-364: then `|selPinned=<0|1>|rolePinned=<0|1>`, appended: the
+     *  selection label's hint fits the width it reserved (four bar digits,
+     *  like the position), and the range-reading label has a FIXED width
+     *  (the widest srecrange::allLabels() text) and stays in the row while
+     *  empty. widthPinned() is all three: nothing this widget shows can move
+     *  anything right of it. */
+    bool widthPinned() const;
 
     // The formatting, exposed for setState() and for anyone else that must
     // spell a position the way the ruler does.
@@ -74,6 +84,10 @@ public:
                                  int sampleRate, bool barsMode );
 
 private:
+    bool posPinned_() const;
+    bool selPinned_() const;
+    bool rolePinned_() const;
+
     QLabel *pos_  = nullptr;
     QLabel *sel_  = nullptr;
     QLabel *role_ = nullptr;

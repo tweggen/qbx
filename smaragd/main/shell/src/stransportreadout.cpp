@@ -1,4 +1,5 @@
 #include "app/shell/stransportreadout.h"
+#include "app/shell/srecordrange.h"
 
 #include <QHBoxLayout>
 #include <QLabel>
@@ -47,15 +48,14 @@ STransportReadout::STransportReadout( QWidget *parent )
     sel_->setToolTip( tr( "Time selection: start – end (length)" ) );
     l->addWidget( sel_ );
 
-    // What the range MEANS to the next take (QBX-174). Not monospace and not
-    // reserved: it changes only when the user flips Cycle or Punch or sets a
-    // range, never with the playhead -- the selection label's reasoning below.
+    // What the range MEANS to the next take (QBX-174). Not monospace, but
+    // RESERVED since QBX-364 (below), and never hidden: an empty reading is an
+    // empty label of the same width, not a label that leaves the row.
     role_ = new QLabel( this );
     role_->setObjectName( QStringLiteral( "transport_range_role" ) );
     role_->setToolTip( tr( "What the time selection does to a recording: the "
                            "loop (Cycle), the punch region (Punch, with Cycle "
                            "off), or nothing" ) );
-    role_->setHidden( true );
     l->addWidget( role_ );
 
     // Fixed-width digits, so the GLYPHS do not shuffle while the playhead
@@ -94,11 +94,27 @@ STransportReadout::STransportReadout( QWidget *parent )
     // the hint back asks the widget the same question the layout will.
     pos_->setText( QStringLiteral( "\u25B6 0000.0.000" ) );
     pos_->setMinimumWidth( pos_->sizeHint().width() );
-    // NOT the selection label, deliberately. It changes only when the user
-    // changes the selection -- never with the playhead -- so reserving its
-    // worst case ("[ 0000.0.000 - 0000.0.000 ] (0000.0.000)", some 300 px)
-    // would spend the toolbar's scarcest resource to hold still something that
-    // only moves when the user moves it.
+
+    // THE SELECTION AND THE RANGE'S READING TOO (QBX-364). They used not to be
+    // reserved, on the grounds that they move only when the user moves the
+    // selection or flips Cycle/Punch -- but the author's rule for this row is
+    // that EVERY member keeps a constant width and the layout never moves, so
+    // the scarce toolbar width is spent on holding them still.
+    //
+    // The selection: the same four bar digits as the position, a minimum for
+    // the same reason (past bar 9999 it grows once more rather than elide).
+    sel_->setText( QStringLiteral( "[ 0000.0.000 – 0000.0.000 ] (0000.0.000)" ) );
+    sel_->setMinimumWidth( sel_->sizeHint().width() );
+    // The reading: a FIXED width, the widest of the texts srecrange::label()
+    // can return (a finite vocabulary, so nothing can outgrow it), and the
+    // label stays in the row when it is empty.
+    int roleWidth = 0;
+    for( const QString &t : srecrange::allLabels() ) {
+        role_->setText( t );
+        roleWidth = qMax( roleWidth, role_->sizeHint().width() );
+    }
+    role_->setText( QString() );
+    role_->setFixedWidth( roleWidth );
 
     pos_->setText( QStringLiteral( "▶ —" ) );
     sel_->setText( QStringLiteral( "[ — ]" ) );
@@ -170,7 +186,30 @@ void STransportReadout::setRangeRole( const QString &text )
 {
     if( role_->text() == text ) return;
     role_->setText( text );
-    role_->setHidden( text.isEmpty() );
+}
+
+bool STransportReadout::widthPinned() const
+{
+    return posPinned_() && selPinned_() && rolePinned_();
+}
+
+// Each answers from the WIDGET's own constraints, never from a remembered
+// reservation (the posPinned discipline, see describe()).
+bool STransportReadout::posPinned_() const
+{
+    return pos_->minimumWidth() > 0 && pos_->sizeHint().width() <= pos_->minimumWidth();
+}
+
+bool STransportReadout::selPinned_() const
+{
+    return sel_->minimumWidth() > 0 && sel_->sizeHint().width() <= sel_->minimumWidth();
+}
+
+bool STransportReadout::rolePinned_() const
+{
+    return !role_->isHidden() && role_->minimumWidth() > 0
+        && role_->minimumWidth() == role_->maximumWidth()
+        && role_->sizeHint().width() <= role_->minimumWidth();
 }
 
 QString STransportReadout::describe() const
@@ -200,13 +239,17 @@ QString STransportReadout::describe() const
         .arg( pos_->text(), sel_->text(),
               bars_ ? QStringLiteral( "bars" ) : QStringLiteral( "time" ),
               selFrames_ )
-        + QStringLiteral( "|posPinned=%1" )
-              .arg( pos_->minimumWidth() > 0
-                        && pos_->sizeHint().width() <= pos_->minimumWidth()
-                    ? 1 : 0 )
+        + QStringLiteral( "|posPinned=%1" ).arg( posPinned_() ? 1 : 0 )
         // The LABEL's text, not the reading it was made from (QBX-174): what
         // is asserted is what is shown.
         + QStringLiteral( "|rangeRole=%1" )
               .arg( role_->text().isEmpty() ? QStringLiteral( "-" )
-                                            : role_->text() );
+                                            : role_->text() )
+        // QBX-364, APPENDED: the selection's and the reading's widths, the
+        // same yes/no as posPinned. The reading's is a FIXED width (min ==
+        // max) that its own hint fits, and the label is in the row (not
+        // hidden) even while it is empty.
+        + QStringLiteral( "|selPinned=%1|rolePinned=%2" )
+              .arg( selPinned_() ? 1 : 0 )
+              .arg( rolePinned_() ? 1 : 0 );
 }

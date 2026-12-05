@@ -235,6 +235,40 @@ private:
     QString absent_;
 };
 
+// `assert-transport-row` (QBX-364): matches SMainWindow::describeTransportRow(),
+// one `<objectName>=<0|1>` per widget of the transport toolbar (1: its width
+// cannot follow what it shows), then `|latency=<shown>`. `contains` is a
+// contiguous substring, `absent` must not occur; at least one is required.
+class SAssertTransportRowAction : public SAction {
+public:
+    QString name() const override { return QStringLiteral("assert-transport-row"); }
+    QStringList knownAttributes() const override;
+    SApplyResult apply(SProject *project) override;
+    void writeXml(QDomElement &elem) const override;
+    bool readXml(const QDomElement &elem, int version) override;
+
+private:
+    QString contains_;
+    QString absent_;
+};
+
+// `show-latency-reading` (QBX-364): hands SMainWindow::showLatencyReading()
+// a round trip of `ms` milliseconds (one decimal shown), the call the
+// meterTick refresh makes, so a case can put the widest plausible reading on
+// the REAL label. Display only: it changes no latency anywhere, and the next
+// real change of the latency report overwrites it. Not undoable.
+class SShowLatencyReadingAction : public SAction {
+public:
+    QString name() const override { return QStringLiteral("show-latency-reading"); }
+    QStringList knownAttributes() const override { return { QStringLiteral("ms") }; }
+    SApplyResult apply(SProject *project) override;
+    void writeXml(QDomElement &elem) const override;
+    bool readXml(const QDomElement &elem, int version) override;
+
+private:
+    QString ms_;
+};
+
 // The record BUTTON and its dialog (QBX-290). `press-record` triggers the
 // real record QAction (SMainWindow::onRecordTriggered: a press starts a take
 // and shows the dialog, a press during one stops it); `recording-dialog`
