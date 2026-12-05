@@ -1091,6 +1091,22 @@ public slots:
     void notifyDependentsChanged(uint32_t affectedAspects);
 
     /**
+     * THE CONTENT UNDER A DEPENDENT WAS RE-BOUND (QBX-368): this object now
+     * renders from a different source than every dependent built over -- a
+     * MISSING placeholder that "Find missing" re-linked live to the file it
+     * found (SExternFile::relinkMissingTo). Calls contentRebound() on the
+     * object HOLDING each dependent link (an SCut holds its content link).
+     */
+    void notifyDependentsRebound();
+
+    /**
+     * Called by notifyDependentsRebound() of a content this object holds a
+     * link to. Default: nothing. SCut drops the capture and the reader it
+     * built over the placeholder's silence and rebuilds over the new source.
+     */
+    virtual void contentRebound() {}
+
+    /**
      * Register a dependent link (object that references this one via SLink).
      * Called when an asset is placed or a cut references this object.
      * Uses SLink (the native reference primitive) to track who depends on this object.

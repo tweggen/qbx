@@ -1286,14 +1286,29 @@ QString SSamplerProgram::layerPath_( std::uint32_t layerId, const QString &src )
 {
     if( !SVaultRef::isVaultSrc( src ) ) {
         vaultMissing_.erase( layerId );
-        return resolveFileSrc( getProjectSafe(), src );
+        const QString path = resolveFileSrc( getProjectSafe(), src );
+        // A `file:` layer whose file is not there (QBX-368): announced once
+        // per layer and src, and listed beside the missing clips, so the
+        // load's one "Samples not found" dialog names it. The job still runs
+        // and fails as before ("generation N FAILED"): nothing here changes
+        // what the layer plays.
+        if( isFileSrc( src.toStdString() ) && !path.isEmpty() && !QFileInfo::exists( path ) ) {
+            if( vaultReported_.insert( { layerId, src } ).second )
+                qWarning().noquote()
+                    << QStringLiteral( "NassauDigital: layer %1: sample file NOT FOUND, the layer "
+                                       "plays nothing and keeps its src: %2 -- looked for %3" )
+                           .arg( layerId ).arg( src, path );
+            if( SProject *p = getProjectSafe() )
+                p->noteMissingFile( src.mid( 5 ), path, QStringLiteral( "sampler layer" ) );
+        }
+        return path;
     }
     // By HASH only (plan 59 §3.7, inv. 1): the kept name and hint are passed
     // along for the report, never used to find the file.
     const QString hash = src.mid( 6 );
     SVaultRef ref      = vaultRefFor( hash );
     ref.hash           = hash;
-    const svaultref::Resolution r = svaultref::resolve( ref );
+    svaultref::Resolution r = resolveVault_( ref );
     if( !r.path.isEmpty() ) {
         vaultMissing_.erase( layerId );
         // Keep the reference's fields; the hint is where it was found now.
@@ -1316,6 +1331,22 @@ QString SSamplerProgram::layerPath_( std::uint32_t layerId, const QString &src )
             p->noteMissingVaultRef( ref, r.why, QStringLiteral( "sampler layer" ) );
     }
     return QString();
+}
+
+svaultref::Resolution SSamplerProgram::resolveVault_( const SVaultRef &ref ) const
+{
+    svaultref::Resolution r = svaultref::resolve( ref );
+    if( r.path.isEmpty() ) {
+        // Found by "Find missing" outside the vault, this document only
+        // (QBX-368). Still by hash: the find hashed it.
+        auto f = foundPaths_.find( ref.hash );
+        if( f != foundPaths_.end() && QFileInfo::exists( f->second ) ) {
+            r.path  = f->second;
+            r.found = ref;   // the hint stays: it names a place IN the vault
+            r.why.clear();
+        }
+    }
+    return r;
 }
 
 namespace {
@@ -1363,12 +1394,14 @@ QVector<SSamplerProgram::FileSource> SSamplerProgram::fileSources() const
             f.layer = id;
             f.src   = QString::fromStdString( s );
             if( isVaultSrc( s ) ) {
-                // By HASH (plan 59 §3.7), as the job resolves it.
+                // By HASH (plan 59 §3.7), AS THE JOB RESOLVES IT: the same
+                // resolveVault_, so a layer "Find missing" re-linked from
+                // outside the vault counts as present (QBX-368).
                 f.vault  = true;
                 const QString hash = SVaultRef::hashOfSrc( f.src );
                 f.ref      = vaultRefFor( hash );
                 f.ref.hash = hash.isEmpty() ? f.src.mid( 6 ) : hash;
-                const svaultref::Resolution r = svaultref::resolve( f.ref );
+                const svaultref::Resolution r = resolveVault_( f.ref );
                 f.path = r.path;
                 f.why  = r.why;
             } else {
@@ -1497,6 +1530,41 @@ const bool s_registerExternalSamplerSources =
     ( SProject::registerExternalSourceProvider( &externalSamplerSources ), true );
 
 }  // namespace
+
+int SSamplerProgram::relinkVaultItem( const QString &hash, const QString &localPath )
+{
+    if( !SVaultRef::isValidHash( hash ) ) return 0;
+    std::vector<std::uint32_t> missing;
+    for( const auto &kv : vaultMissing_ ) {
+        std::string src;
+        model_.value( audio::twSamplerScope::Layer, kv.first, "src", &src );
+        if( QString::fromStdString( src ) == SVaultRef::srcOf( hash ) ) missing.push_back( kv.first );
+    }
+    if( missing.empty() ) return 0;
+    if( !localPath.isEmpty() ) foundPaths_[hash] = localPath;
+    for( std::uint32_t id : missing ) {
+        vaultMissing_.erase( id );
+        vaultReported_.erase( { id, SVaultRef::srcOf( hash ) } );
+    }
+    // The reconcile any edit runs: a missing vault layer has no generation
+    // installed, so its src differs from what is installed and it starts a
+    // job, which resolves the hash again (layerPath_) and decodes.
+    reconcileSamples_();
+    int started = 0;
+    for( std::uint32_t id : missing ) started += jobs_.count( id ) ? 1 : 0;
+    qInfo().noquote() << QStringLiteral( "NassauDigital: vault item %1 re-linked live: %2 "
+                                         "layer(s) decoding" )
+                             .arg( hash ).arg( started );
+    return started;
+}
+
+int SSamplerProgram::relinkVaultItemEverywhere( const QString &hash, const QString &localPath )
+{
+    int n = 0;
+    const std::set<SSamplerProgram *> all = allPrograms();
+    for( SSamplerProgram *p : all ) n += p->relinkVaultItem( hash, localPath );
+    return n;
+}
 
 void SSamplerProgram::cancelJob_( std::uint32_t layerId )
 {

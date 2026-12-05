@@ -64,4 +64,36 @@ private:
     int     count_ = -1;
 };
 
+/// `missing-samples-dialog [find= into=] [rows= findable= findEnabled=
+/// contains= absent= detailsContains= detailsAbsent=]` (QBX-368) -- builds
+/// the load's "Samples not found" dialog (SMissingSamplesDialog, never shown)
+/// over the current project, as the main window does after a load. With
+/// `find` (';'-separated folders, a relative one below the test output dir,
+/// as find-missing's) it answers the folder picker with them, ticks "Add
+/// found files to the vault" when `into` names a vault folder, and CLICKS
+/// Find missing... -- the button's own clicked signal. Then it asserts on
+/// the dialog's list as shown (SMissingSamplesDialog::describe():
+/// `rows=N|findable=M|list=<"name" -- where (kind)>;...|status=...`) and on
+/// its Details text. `findEnabled` (0/1) is the button's state BEFORE the
+/// click.
+class SMissingSamplesDialogAction : public SAction
+{
+public:
+    QString name() const override { return QStringLiteral( "missing-samples-dialog" ); }
+    QStringList knownAttributes() const override
+    {
+        return { QStringLiteral( "find" ), QStringLiteral( "into" ),
+                 QStringLiteral( "rows" ), QStringLiteral( "findable" ),
+                 QStringLiteral( "findEnabled" ), QStringLiteral( "contains" ),
+                 QStringLiteral( "absent" ), QStringLiteral( "detailsContains" ),
+                 QStringLiteral( "detailsAbsent" ) };
+    }
+    SApplyResult apply( SProject *project ) override;
+    void writeXml( QDomElement &elem ) const override;
+    bool readXml( const QDomElement &elem, int version ) override;
+
+private:
+    QMap<QString, QString> want_;
+};
+
 #endif // SVAULTREFTESTACTIONS_H

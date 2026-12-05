@@ -6,6 +6,7 @@
 #include "app/model/svaultref.h"
 #include "app/objects/cut/saddsampleaction.h"
 #include "app/shell/sapplication.h"
+#include "app/shell/smissingsamples.h"
 #include "app/shell/svaultindex.h"
 #include "tw/core/twfraction.h"
 #include "tw/core/twlog.h"
@@ -126,10 +127,6 @@ QString SFindMissingAction::lastResult()
 SApplyResult SFindMissingAction::apply( SProject *project )
 {
     if( !project ) return { false, nullptr };
-    QHash<QString, qint64> wanted;
-    for( const SProject::MissingVaultRef &m : project->missingVaultRefs() )
-        if( m.ref.isValid() ) wanted.insert( m.ref.hash, m.ref.size );
-
     const QString base = SApplication::app().testOutputDir().isEmpty()
                              ? QDir::currentPath()
                              : SApplication::app().testOutputDir();
@@ -142,34 +139,12 @@ SApplyResult SFindMissingAction::apply( SProject *project )
         TW_LOGW( "vault", "find-missing: no folder to search" );
         return { false, nullptr };
     }
-
-    int hashed = 0;
-    const QHash<QString, QString> found =
-        wanted.isEmpty() ? QHash<QString, QString>()
-                         : SVaultIndex::searchFolders( folders, wanted, &hashed );
-
-    QStringList list, added;
-    QStringList hashes = found.keys();
-    std::sort( hashes.begin(), hashes.end() );
-    bool ok = true;
-    for( const QString &h : hashes ) {
-        list << h + QLatin1Char( '>' ) + QDir( base ).relativeFilePath( found.value( h ) );
-        if( into_.isEmpty() ) continue;
-        QString rel;
-        const QString why = SVaultIndex::instance().copyIntoVault( found.value( h ), into_, &rel );
-        if( !why.isEmpty() ) {
-            TW_LOGW( "vault", "find-missing: %s cannot be added to the vault: %s",
-                     found.value( h ).toUtf8().constData(), why.toUtf8().constData() );
-            ok = false;
-            continue;
-        }
-        added << rel;
-    }
-    lastFind() = QStringLiteral( "wanted=%1|hashed=%2|found=%3|added=%4|list=%5" )
-                     .arg( wanted.size() ).arg( hashed ).arg( found.size() )
-                     .arg( added.join( QLatin1Char( ';' ) ), list.join( QLatin1Char( ';' ) ) );
-    TW_LOGI( "vault", "find-missing: %s", lastFind().toUtf8().constData() );
-    return { ok, nullptr };
+    // The engine the "Samples not found" dialog's Find missing button runs
+    // (QBX-368): found by hash, optionally added to the vault, re-linked live.
+    const smissingsamples::FindResult res =
+        smissingsamples::findAndRelink( project, folders, into_, base );
+    lastFind() = res.describe();
+    return { res.ok, nullptr };
 }
 
 void SFindMissingAction::writeXml( QDomElement &elem ) const

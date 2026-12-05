@@ -212,12 +212,15 @@ QString SPlainWave::getFileName() const
 
 std::shared_ptr<twComponent> SPlainWave::getRootComponent()
 {
-    return cpWave_;
+    // Atomic: a live re-link (QBX-368) replaces cpWave_ on the main thread
+    // while a capture build may read it on a worker.
+    return std::atomic_load( &cpWave_ );
 }
 
 twRandomSource *SPlainWave::getRandomSource()
 {
-    return cpWave_ ? cpWave_->getSource() : NULL;
+    const std::shared_ptr<twWavInput> w = std::atomic_load( &cpWave_ );
+    return w ? w->getSource() : NULL;
 }
 
 QWidget *SPlainWave::getDetailEditWidget( QWidget *parent )
@@ -660,6 +663,40 @@ bool SPlainWave::relocateTo( const QString &newPath )
     if( newPath.isEmpty() || newPath == fileName_ ) return false;
     fileName_ = newPath;
     return true;
+}
+
+QString SPlainWave::relinkMissingTo( const QString &localPath )
+{
+    if( !missing_ ) return QStringLiteral( "it is not missing" );
+    if( localPath.isEmpty() ) return QStringLiteral( "no file to re-link to" );
+    // The file first, then the swap: a file that does not load leaves the
+    // placeholder exactly as it was.
+    auto w = std::make_shared<twWavInput>( *( SAppContext::get().get303aEnvironment() ),
+                                           localPath );
+    w->init();
+    if( !w->wasLoaded() ) return QStringLiteral( "%1 cannot be loaded" ).arg( localPath );
+
+    // THE OBJECT KEEPS ITS IDENTITY: every clip on the placeholder links THIS
+    // object, so re-pointing the object re-links every one of them at once,
+    // with their positions, windows and fades untouched -- what a load that
+    // found the file would have built, without the load. The placeholder's
+    // silent component is retired, not freed (see retiredWave_).
+    retiredWave_ = std::atomic_load( &cpWave_ );
+    std::atomic_store( &cpWave_, w );
+    fileName_        = localPath;
+    missing_         = false;
+    storedSpelling_.clear();
+    missingDuration_ = 0;
+    // A found vault item is saved as a resolved one is: the reference, with
+    // its <vaultref> element (only a MISSING bare spelling is kept bare).
+    writeVaultRefElement_ = true;
+    qInfo().noquote() << QStringLiteral( "SPlainWave: re-linked live to %1" ).arg( localPath );
+    invalidatePreview();
+    enqueueAnalysis();
+    // Everything built over the placeholder's silence -- each clip's capture
+    // and reader, and the frozen pages above them -- is rebuilt now.
+    notifyDependentsRebound();
+    return QString();
 }
 
 SLink *SPlainWave::linkToMissingFile( SProject &project,

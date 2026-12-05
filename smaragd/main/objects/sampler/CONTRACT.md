@@ -758,7 +758,16 @@ changed for it.
       FOUND, the layer plays nothing and keeps its src: <name> (hint: …,
       sha256:…) -- <why>`) and listed in `SProject::missingVaultRefs()`.
       `vaultMissing( layerId )` says why. It resolves again at the next
-      reconcile (a bind, an edit) or load.
+      reconcile (a bind, an edit) or load, and LIVE when "Find missing"
+      finds it (QBX-368, shell inv. 85): `relinkVaultItem( hash, path )`
+      resolves it again through the vault, else at the found file (kept for
+      this document only, never saved), and the layer decodes; its src stays
+      `vault:<hash>`.
+    - **A `file:` layer whose file is not there** (QBX-368) is announced once
+      per layer and src (`NassauDigital: layer <id>: sample file NOT FOUND,
+      the layer plays nothing and keeps its src: file:… -- looked for …`) and
+      listed in `SProject::missingFiles()` with `where` = "sampler layer", so
+      the load's one dialog names it. Its job still runs and fails as before.
     - **Writing one**: `place-vault-item … slotIndex= layer=` (shell) submits
       `set-layer src="vault:<hash>"` for an item that resolves now; the sampler
       verbs refuse a `vault:` src that is not `vault:sha256:<64 lowercase
