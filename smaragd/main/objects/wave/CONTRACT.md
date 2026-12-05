@@ -256,5 +256,8 @@ shell CONTRACT inv. 82 is the rule, this is the wave's half.
 | One that does not resolve is the ordinary PLACEHOLDER, keyed `vault:<hash>` in the extern-file dictionary, holding the reference VERBATIM (unknown attributes too; a bare `filename='vault:…'` gets no `<vaultref>` it did not have) | Inv. 5 here and plan 59 inv. 5. Announced ONCE PER LOAD per item (`SPlainWave: vault item NOT FOUND, keeping a silent placeholder: <name> (hint: …, sha256:…) -- <why>`), listed in `missingFiles()` (the load's one dialog) and `missingVaultRefs()`. A placeholder the replaced document still holds is reused, and reported all the same. |
 | A wave that is ALSO referenced by path in the same project shares the one object and is saved as the reference | Two references to the same local file are one `SPlainWave` (linkToFile's cache); the vault reference is the one that survives a move to another machine. Logged as a warning. Not gated. |
 
+| While the project carries an export's `SProject::MediaRewrite` that lists this wave, it serializes as the bundle's copy, spelled against the rewrite's anchor, with NO `<vaultref>` (plan 59 V3, QBX-360) | The bundle carries the file; nothing in the wave changes, so the export leaves the project as it was (shell inv. 83) |
+
 Gates: `vault_ref_roundtrip`, `vault_ref_missing`, `vault_ref_off` (shell
-CONTRACT inv. 82).
+CONTRACT inv. 82); the export row `qxa.vault_bundle_xproc` and
+`bundle_import_vault` (inv. 83).

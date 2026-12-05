@@ -554,12 +554,46 @@ public:
     // valid. Returns false when `from` is not a known extern file.
     bool relocateExternFile( const QString &from, const QString &to );
 
-    // Extern files that live OUTSIDE the project file's own directory tree.
-    // Empty for an untitled project (nothing to be outside OF) and for a
-    // project whose every sample sits beside it — which is what makes a project
-    // portable as one folder. MISSING placeholders are included: an unreachable
-    // file is by definition not inside the project folder.
+    // WHAT KEEPS THIS PROJECT FROM BEING SELF-CONTAINED (plan 59 inv. 7, V3,
+    // QBX-360): every reference to media OUTSIDE the project file's own
+    // directory tree, one entry per item, sorted. Three kinds:
+    //   - an extern file outside the folder: its absolute path. MISSING
+    //     placeholders are included: an unreachable file is by definition not
+    //     inside the project folder;
+    //   - a VAULT reference (a clip's, resolved or a placeholder): `vault:<hash>`,
+    //     wherever the vault keeps the file -- a project that references the
+    //     vault does not travel as one folder (D3);
+    //   - a sampler layer source, from the providers below (objects/sampler:
+    //     a `file:` source outside the folder by its absolute path, a `vault:`
+    //     source as `vault:<hash>`).
+    // A clip and a layer on the same item are ONE entry. Empty for an untitled
+    // project (nothing to be outside OF) and for a project whose every sample
+    // sits beside it -- which is what makes a project portable as one folder.
     QStringList externalMediaPaths() const;
+
+    // Media a slice the model cannot name references outside the extern-file
+    // dictionary (a sampler layer's source), in externalMediaPaths()'s
+    // spelling: an absolute path outside `projectDir`, or `vault:<hash>`.
+    // Registered by the owning slice from a static initializer, as the extern
+    // file factory is.
+    typedef QStringList (*ExternalSourceProvider)( const SProject &, const QString &projectDir );
+    static void registerExternalSourceProvider( ExternalSourceProvider );
+
+    // A SERIALIZATION REWRITE (plan 59 §3.8, export; QBX-360). While one is
+    // set, the objects that write media references write them as it says
+    // instead of as they are: an extern file listed in `files` as the
+    // project-relative spelling of its target against `anchor` (and no
+    // <vaultref>), a sampler layer whose src is a key of `srcs` with the
+    // mapped src. Everything else is written as usual. It changes nothing in
+    // the project: export writes a bundle with it set, then clears it. Not
+    // owned; the caller keeps it alive while it is set.
+    struct MediaRewrite {
+        QString anchor;                                  // the .qxp being written
+        QHash<const SExternFile *, QString> files;       // -> absolute target
+        QHash<QString, QString> srcs;                    // sampler src -> src
+    };
+    void setMediaRewrite( const MediaRewrite *r ) { mediaRewrite_ = r; }
+    const MediaRewrite *mediaRewrite() const { return mediaRewrite_; }
 
 signals:
     void fileNameChanged( const QString & );
@@ -653,6 +687,7 @@ private:
     bool isLoading_ = false;
     QVector<MissingFile> missingFiles_;
     QVector<MissingVaultRef> missingVaultRefs_;
+    const MediaRewrite *mediaRewrite_ = nullptr;   // see setMediaRewrite()
     QHash<QString,SObject*> assetDict_;
     QHash<QString,SObject*> arrangementDict_;
     // See pinLoadedOrphan(). One reference per entry, taken with addRef().

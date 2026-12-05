@@ -246,6 +246,72 @@ QString sanitiseFileName( const QString &name )
     return out;
 }
 
+QString materialiseIntoDir( const QString &localPath, const QString &displayName,
+                            const QString &mediaDir,
+                            const std::function<bool( const QString & )> &mayReuse,
+                            QString *why )
+{
+    if( !QDir().mkpath( mediaDir ) ) {
+        if( why ) *why = QStringLiteral( "could not create %1" ).arg( mediaDir );
+        return QString();
+    }
+
+    QString base =
+        sanitiseFileName( displayName.isEmpty()
+                              ? QFileInfo( localPath ).fileName()
+                              : displayName );
+    QString stem   = QFileInfo( base ).completeBaseName();
+    QString suffix = QFileInfo( base ).suffix();
+    if( stem.isEmpty() ) { stem = base; suffix.clear(); }
+
+    // CAP THE PATH so <dir>/<name> stays inside MAX_PATH on a default Windows
+    // configuration. The room left over is for the " (99)" a collision may
+    // add. Never below 8: a directory long enough to make `room` negative has
+    // already blown the budget, and leaving the stem untruncated there is
+    // strictly worse than shortening it as far as we can.
+    const int room =
+        qMax( 8, 255 - (int) mediaDir.size() - 1
+                     - ( suffix.isEmpty() ? 0 : (int) suffix.size() + 1 ) - 5 );
+    if( stem.size() > room ) stem = stem.left( room );
+    if( stem.isEmpty() ) stem = QStringLiteral( "media" );
+
+    const QByteArray wantHash = fileSha1( localPath );
+
+    for( int n = 1; n < 1000; ++n ) {
+        QString name = ( n == 1 )
+                           ? stem
+                           : stem + QStringLiteral( " (%1)" ).arg( n );
+        if( !suffix.isEmpty() ) name += QLatin1Char( '.' ) + suffix;
+        const QString target = QDir::cleanPath( QDir( mediaDir ).filePath( name ) );
+
+        if( !QFileInfo::exists( target ) ) {
+            if( !QFile::copy( localPath, target ) ) {
+                if( why ) *why = QStringLiteral( "could not copy %1 to %2" ).arg( localPath, target );
+                return QString();
+            }
+            TW_LOGI( "media", "copied %s as %s", localPath.toUtf8().constData(),
+                     target.toUtf8().constData() );
+            return target;
+        }
+
+        // A NAME COLLISION NEVER OVERWRITES (§B.6). The bytes decide which of
+        // the two it is: identical content is a REPEAT drop of the same remote
+        // file and reuses the existing copy (a user dragging one loop onto four
+        // tracks gets one file, across sessions as well as within one);
+        // different content takes the next " (n)". A caller may forbid a
+        // reuse (a name another reference already holds, see the header).
+        if( !wantHash.isEmpty() && fileSha1( target ) == wantHash
+            && ( !mayReuse || mayReuse( target ) ) ) {
+            TW_LOGD( "media", "reusing the existing copy %s",
+                     name.toUtf8().constData() );
+            return target;
+        }
+    }
+
+    if( why ) *why = QStringLiteral( "999 name collisions under %1" ).arg( mediaDir );
+    return QString();
+}
+
 QString materialiseIntoProject( const QString &localPath,
                                 const QString &displayName,
                                 SProject *project )
@@ -268,110 +334,14 @@ QString materialiseIntoProject( const QString &localPath,
     const QString mediaDir =
         QDir( QFileInfo( projectFile ).absolutePath() )
             .filePath( QStringLiteral( "media" ) );
-    if( !QDir().mkpath( mediaDir ) ) {
-        TW_LOGE( "media", "drop: could not create %s — the clip references the "
-                          "cache instead",
-                 mediaDir.toUtf8().constData() );
+    QString why;
+    const QString target = materialiseIntoDir( localPath, displayName, mediaDir, {}, &why );
+    if( target.isEmpty() ) {
+        TW_LOGE( "media", "drop: %s — the clip references the cache instead",
+                 why.toUtf8().constData() );
         return localPath;
     }
-
-    QString base =
-        sanitiseFileName( displayName.isEmpty()
-                              ? QFileInfo( localPath ).fileName()
-                              : displayName );
-    QString stem   = QFileInfo( base ).completeBaseName();
-    QString suffix = QFileInfo( base ).suffix();
-    if( stem.isEmpty() ) { stem = base; suffix.clear(); }
-
-    // CAP THE PATH so <projectdir>/media/<name> stays inside MAX_PATH on a
-    // default Windows configuration. The room left over is for the " (99)" a
-    // collision may add.
-    // Never below 8: a project directory long enough to make `room` negative
-    // has already blown the budget, and leaving the stem untruncated there is
-    // strictly worse than shortening it as far as we can.
-    const int room =
-        qMax( 8, 255 - (int) mediaDir.size() - 1
-                     - ( suffix.isEmpty() ? 0 : (int) suffix.size() + 1 ) - 5 );
-    if( stem.size() > room ) stem = stem.left( room );
-    if( stem.isEmpty() ) stem = QStringLiteral( "media" );
-
-    const QByteArray wantHash = fileSha1( localPath );
-
-    for( int n = 1; n < 1000; ++n ) {
-        QString name = ( n == 1 )
-                           ? stem
-                           : stem + QStringLiteral( " (%1)" ).arg( n );
-        if( !suffix.isEmpty() ) name += QLatin1Char( '.' ) + suffix;
-        const QString target = QDir( mediaDir ).filePath( name );
-
-        if( !QFileInfo::exists( target ) ) {
-            if( !QFile::copy( localPath, target ) ) {
-                TW_LOGE( "media", "drop: could not copy into %s — the clip "
-                                  "references the cache instead",
-                         target.toUtf8().constData() );
-                return localPath;
-            }
-            TW_LOGI( "media", "drop: copied into the project as %s",
-                     name.toUtf8().constData() );
-            return target;
-        }
-
-        // A NAME COLLISION NEVER OVERWRITES (§B.6). The bytes decide which of
-        // the two it is: identical content is a REPEAT drop of the same remote
-        // file and reuses the existing copy (a user dragging one loop onto four
-        // tracks gets one file, across sessions as well as within one);
-        // different content takes the next " (n)".
-        if( !wantHash.isEmpty() && fileSha1( target ) == wantHash ) {
-            TW_LOGD( "media", "drop: reusing the existing project copy %s",
-                     name.toUtf8().constData() );
-            return target;
-        }
-    }
-
-    TW_LOGE( "media", "drop: 999 name collisions under %s — the clip references "
-                      "the cache instead",
-             mediaDir.toUtf8().constData() );
-    return localPath;
-}
-
-int collectExternalMedia( SProject *project, QStringList *skippedMissing,
-                          QStringList *failed )
-{
-    if( !project ) return 0;
-    const QStringList outside = project->externalMediaPaths();
-    if( outside.isEmpty() ) return 0;
-
-    int copied = 0;
-    for( const QString &from : outside ) {
-        // A MISSING placeholder has no bytes to copy. Named, never counted:
-        // this is exactly the case a user meets when they open a travelled
-        // project on the machine that does NOT hold the originals, and the one
-        // answer that helps is "collect on the machine that has them".
-        const SExternFile *ef = project->externFiles().value( from );
-        if( ef && ef->isMissing() ) {
-            if( skippedMissing ) *skippedMissing << from;
-            continue;
-        }
-        const QString to = materialiseIntoProject(
-            from, QFileInfo( from ).fileName(), project );
-        // materialiseIntoProject falls back to the SOURCE path on every failure
-        // (it logs the reason), so "nothing moved" is how a failure reads here.
-        if( to.isEmpty() || to == from ) {
-            if( failed ) *failed << from;
-            continue;
-        }
-        if( !project->relocateExternFile( from, to ) ) {
-            if( failed ) *failed << from;
-            continue;
-        }
-        ++copied;
-    }
-    TW_LOGI( "media", "collect: %d file(s) copied into the project, "
-                      "%d missing, %d failed",
-             copied,
-             skippedMissing ? (int) skippedMissing->size() : 0,
-             failed ? (int) failed->size() : 0 );
-    return copied;
+    return target;
 }
 
 void placeWhenLocal( const SMediaRef &ref, SObject *track, offset_t timePos )

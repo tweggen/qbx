@@ -557,6 +557,33 @@ public:
         auto it = vaultRefs_.find( hash );
         return it != vaultRefs_.end() ? it->second : SVaultRef();
     }
+
+    // --- the media this program references (plan 59 V3, QBX-360) -------------
+    // Every program of `project` (main thread only), in no particular order.
+    static QList<SSamplerProgram *> programsOf( const SProject *project );
+    // A layer that PLAYS A FILE: its src is `file:<path>` or `vault:<hash>`.
+    // Only what plays now (the applied program of a library instance): a
+    // hidden base layer or an orphaned overlay verb plays nothing.
+    struct FileSource {
+        std::uint32_t layer = 0;
+        QString       src;     // as the program holds it
+        QString       path;    // the LOCAL absolute file; "" when it does not resolve
+        QString       why;     // why not
+        bool          vault = false;
+        SVaultRef     ref;     // a vault src: the reference the program keeps
+    };
+    // Resolves each (a `file:` src as the job would, a `vault:` src through
+    // svaultref by hash); reports nothing and changes nothing.
+    QVector<FileSource> fileSources() const;
+    // THE PROGRAM WITH ITS SOURCES REPLACED, computed on a copy and changing
+    // nothing: every layer that plays and whose src is a key of `srcs` gets
+    // the mapped src, as the verbs would set it -- a set-layer on a program
+    // of its own, a recorded overlay set-layer (with src.was) on a library
+    // instance (invariant 35). `applied` is the program the state plays.
+    // `changed` counts the layers. False (and `why`) on an unreadable program
+    // or a refusal of the core's.
+    bool withSources( const QHash<QString, QString> &srcs, ProgramState *out,
+                      std::string *applied, int *changed, QString *why ) const;
 };
 
 #endif

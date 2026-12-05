@@ -1269,10 +1269,12 @@ hardcoded kinds (`assert-track-count`, `assert-project-matches`) and knows no
 verbs at all.
 
 **57. `collect-external-media` runs the production pass**
-(`smediadrop::collectExternalMedia`), the same one the resources dock's button
-runs, with the confirmation and the report replaced by attribute assertions. It
-is NOT undoable, and that is the feature's own contract rather than a testkit
-shortcut: the pass copies files.
+(`make-self-contained` since plan 59 V3, QBX-360: `SMakeSelfContainedAction`),
+the same one the resources dock's button submits, with the confirmation and the
+report replaced by attribute assertions. It returns the pass's inverse, so it is
+UNDOABLE as the feature is (the references move back; the copies stay, as no
+undo step deletes a file), and a failed expectation puts the references back
+before it reports.
 
 A case using it must save the project **into `build/test-output/`** before
 collecting. Two reasons, and both matter: it is what makes the fixture's own

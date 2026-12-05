@@ -1,7 +1,7 @@
 #include "app/testkit/sexternmediatestactions.h"
 
 #include "app/actions/sactionregistry.h"
-#include "app/media/smediadrop.h"
+#include "app/shell/sselfcontained.h"
 #include "app/model/srecordingfiles.h"
 #include "app/model/sexternfile.h"
 #include "app/model/sproject.h"
@@ -143,11 +143,16 @@ SApplyResult SCollectExternalMediaAction::apply( SProject *project )
         return { false, nullptr };
     }
 
-    QStringList skippedMissing, failed;
-    const int copied =
-        smediadrop::collectExternalMedia( project, &skippedMissing, &failed );
+    // THE PRODUCTION PASS (plan 59 V3, QBX-360): make-self-contained, the
+    // verb the resources dock's button submits.
+    SMakeSelfContainedAction pass;
+    const SApplyResult res = pass.apply( project );
+    const sselfcontained::Report &r = SMakeSelfContainedAction::lastReport();
+    const int copied = r.copied;
+    const QStringList &skippedMissing = r.missing;
+    const QStringList &failed = r.failed;
 
-    bool ok = true;
+    bool ok = res.applied;
     if( expectCopied_ >= 0 && copied != expectCopied_ ) {
         qWarning() << "collect-external-media FAILED: copied" << copied
                    << "expected" << expectCopied_;
@@ -164,15 +169,19 @@ SApplyResult SCollectExternalMediaAction::apply( SProject *project )
                    << "expected" << expectFailed_ << "—" << failed;
         ok = false;
     }
-    if( !ok ) return { false, nullptr };
+    if( !ok ) {
+        if( res.inverse ) {   // put the references back: a failed step changes nothing
+            delete res.inverse->apply( project ).inverse;
+            delete res.inverse;
+        }
+        return { false, nullptr };
+    }
 
     qDebug() << "collect-external-media: OK — copied" << copied
              << "missing" << skippedMissing.size()
              << "failed" << failed.size();
-    // NOT undoable, and that is the feature's own contract rather than a
-    // testkit shortcut: the pass copies files, and no undo step can put a file
-    // system back the way it found it.
-    return { true, nullptr };
+    // UNDOABLE since plan 59 V3: the references move back; the copies stay.
+    return { true, res.inverse };
 }
 
 void SCollectExternalMediaAction::writeXml( QDomElement &elem ) const
