@@ -36,9 +36,9 @@
 // The archive is read through QFile (so a Windows path outside the ANSI code
 // page opens), never with miniz's own stdio.
 //
-// Synchronous, on the calling thread; constructs no QObject but QFile /
-// QSaveFile-family objects, so a caller on a raw std::thread must not use it
-// (see twqtfree.h). No widget, ever (media CONTRACT).
+// Synchronous, on the calling thread; it constructs QFile-family objects, so
+// a raw OS thread that claims to be Qt-free must not call it (see
+// twqtfree.h). No widget, ever (media CONTRACT).
 
 #ifndef SMEDIAARCHIVE_H
 #define SMEDIAARCHIVE_H

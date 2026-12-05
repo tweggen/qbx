@@ -428,7 +428,7 @@ the DESTINATION FOLLOWS WHERE THE USER IMPORTS TO, and the caller passes it.
   the same bytes reused (`reused`). The temporary never survives.
 - **Read through `QFile`** (miniz's custom reader), so a path outside the
   ANSI code page opens on Windows. Synchronous; constructs `QFile`s, so not
-  for a raw `std::thread`.
+  for a raw OS thread that claims to be Qt-free (`twqtfree.h`).
 
 Gate: `media_archive_test` (every archive generated in the test by
 `app/testkit/stestzip.h`, which writes the format by hand so an entry can

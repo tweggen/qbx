@@ -1621,9 +1621,9 @@ set_tests_properties(media_source_test PROPERTIES
 # the refused Deflate64 / encrypted / AES ones, zip slip, hidden entries,
 # never-overwrite, a CRC mismatch, a symbolic link. media CONTRACT, "The one
 # decompressor".
-add_executable(media_archive_test media/tests/media_archive_test.cpp)
-target_include_directories(media_archive_test PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/testkit/include)
+# It lives in testkit/src because the generated-zip writer is the testkit's
+# (app/media may not include app/testkit).
+add_executable(media_archive_test testkit/src/media_archive_test.cpp)
 target_link_libraries(media_archive_test
     PRIVATE
         app_ui app_objects app_core app_model
