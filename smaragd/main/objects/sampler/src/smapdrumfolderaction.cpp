@@ -92,6 +92,7 @@ void analyse( const twSampleSource &src, double maxSeconds, sdrumkit::Input &in 
     in.audio    = sdrumkit::classifyAudio( f );
     in.pitch    = f.pitch;
     in.features = sdrumkit::featuresText( f );
+    in.hat      = sdrumkit::hatByDecay( f );   // QBX-366: used only for a name that says just "hat"
 }
 
 Scan scanFolder( const QString &root, bool useAudio, double maxSeconds )

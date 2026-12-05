@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-367: pass 4 of qxa.vault_index_xproc (see p1_build.qxa).
+
+  Between the passes the driver wrote a STRAY sidecar, Elsewhere/gone kick.wav.qbxv
+  (its own file never existed), naming the kick's hash with tags dusty,old,
+  the note "old note" and an `added` older than any qbx writes. The kick has
+  two locations, Drums/kick.wav and Dup/kick.wav, and neither has a sidecar.
+
+  PASS 4: the startup scan re-pairs the stray by hash; tagging Drums/kick.wav
+  merges it into the sidecar written beside Drums/kick.wav and removes it.
+  The driver then reads the bytes: the vault's tree (the stray gone, one
+  sidecar, beside the file tagged and not beside Dup/kick.wav), the merged
+  sidecar's content, and every user file byte for byte.
+-->
+<SActionScript version="1" name="p4_stray">
+
+  <setup project="new"/>
+
+  <actions>
+    <assert-vault-index idle="1" active="1" files="7" hashed="7" items="6"
+                        sidecars="1" orphanSidecars="1" repaired="1"
+                        sidecarPaths="Elsewhere/gone kick.wav.qbxv"
+                        path="Drums/kick.wav" tags="dusty,old" note="old note"/>
+    <tag-vault-item path="Drums/kick.wav" tags="fresh" note="new note"/>
+    <assert-vault-index sidecarWrites="1" strayMerges="1" sidecars="1"
+                        orphanSidecars="0" repaired="0"
+                        sidecarPaths="Drums/kick.wav.qbxv"
+                        path="Drums/kick.wav" tags="dusty,fresh,old"
+                        note="new note\n\nold note"/>
+    <rescan-vault/>
+    <!-- No user file's size or mtime moved: nothing was read again. -->
+    <assert-vault-index sidecars="1" orphanSidecars="0" rehashes="0"
+                        sidecarPaths="Drums/kick.wav.qbxv"
+                        path="Dup/kick.wav" tags="dusty,fresh,old"/>
+  </actions>
+
+</SActionScript>

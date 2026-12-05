@@ -182,6 +182,32 @@ Invariants:
     Browse button, and the refusal message box (headless can neither show
     nor confirm it).
 
+15. **OK (and Apply) writes only the controls the user CHANGED** (QBX-365,
+    the author's decision of 2026-12-05). Each `load*Page()` ends by
+    remembering what its setting controls show (`rememberShown()`), and each
+    `apply*Page()` writes a key only when `edited()` finds its control
+    showing something else, then remembers the new value, so a second Apply
+    writes nothing. An untouched control never rewrites its stored value:
+    a combo that cannot show a stored value (a solo scope from a newer
+    build, roaming in the vault, shell inv. 81) shows its fallback, and OK
+    used to write that fallback back, downgrading the other device's
+    setting. The live side effects follow their control too: an untouched
+    Log page leaves a run's `--log-console`/`--log-level` alone, an
+    untouched output-device combo does not write the device the speaker
+    fell back to over the stored one, and an untouched buffer-size combo
+    resizes nothing. Changing a control and changing it back is no change.
+    A control no load remembered counts as edited and logs a warning,
+    because losing a user's change in silence is the worse failure. Gate:
+    `qxa.vault_prefs_xproc` pass 12 (OK untouched: zero group writes, four
+    files byte-identical, the unknown solo scope kept; one Recording control
+    changed and OK through `set-recording-options press="ok"`: one group
+    write, only `recording.json` differs). **Not gated:** the pages other
+    than Mixing and Recording one by one (pass 12's untouched OK runs every
+    page's apply, but only roaming keys reach the vault files it compares;
+    the machine keys' INI writes are not compared), the Audio page's device
+    and buffer side effects (headless has no real device), and the dialog on
+    screen.
+
 How to test: `ctest -R qxa.log_dock_scale` covers the log dock's scale
 requirement numerically (300k records, asserts the worst drain tick). The
 other dialogs are manual; the headless render action bypasses them by design.

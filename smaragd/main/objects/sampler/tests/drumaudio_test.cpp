@@ -232,7 +232,7 @@ static void planner()
         lands( p, "Takes/Thing G.wav", 82, Role::None, false );
         check( p.byAudio == 6 && p.unclassified == 1,
                QStringLiteral( "6 by audio, 1 unclassified (got %1, %2)" ).arg( p.byAudio ).arg( p.unclassified ) );
-        check( p.report.value( 0 ).endsWith( QLatin1String( "|skipped=0|by-audio=6" ) ),
+        check( p.report.value( 0 ).endsWith( QLatin1String( "|skipped=0|by-audio=6|split-by-sound=0" ) ),
                QStringLiteral( "the summary APPENDS by-audio: %1" ).arg( p.report.value( 0 ) ) );
         check( p.report.contains( QStringLiteral( "key=38|role=snare|file=Takes/Thing B.wav|layer=1/1|"
                                                   "vel=1-127|rr=0|choke=0|by-audio|features=test" ) ),
@@ -295,6 +295,102 @@ static void planner()
     }
 }
 
+// ================================================ a hat name, split by decay ====
+// QBX-366 (the author, 2026-12-05): a name that says only HAT keeps the hat
+// role, and its decay decides closed or open. A name that says open, closed
+// or pedal wins over the sound.
+
+static Input hatHeard( const char *path, Role hat, Role audio = Role::None )
+{
+    Input in = heard( path, audio );
+    in.hat   = hat;
+    return in;
+}
+
+static void hatSplit()
+{
+    // The boundary is classifyAudio's own.
+    {
+        AudioFeatures f;
+        f.valid = true;
+        f.decay = kClosedHatMaxDecay - 0.01;
+        check( hatByDecay( f ) == Role::ClosedHat, QStringLiteral( "just below the boundary: closed" ) );
+        f.decay = kClosedHatMaxDecay;
+        check( hatByDecay( f ) == Role::OpenHat, QStringLiteral( "at the boundary: open" ) );
+        f.decay = 3.0;
+        check( hatByDecay( f ) == Role::OpenHat, QStringLiteral( "a long hat is an open hat, not a cymbal" ) );
+        f.valid = false;
+        check( hatByDecay( f ) == Role::None, QStringLiteral( "no analysis, no split" ) );
+    }
+    // Generic hat names, each heard long or short.
+    {
+        const Plan p = plan( { hatHeard( "Kit/Hat 01.wav", Role::OpenHat ),
+                               hatHeard( "Kit/Hat 02.wav", Role::ClosedHat ) },
+                             Options{} );
+        lands( p, "Kit/Hat 01.wav", 46, Role::OpenHat, false );
+        lands( p, "Kit/Hat 02.wav", 42, Role::ClosedHat, false );
+        check( p.splitBySound == 2 && p.byAudio == 0,
+               QStringLiteral( "2 split by sound, 0 by audio (got %1, %2)" ).arg( p.splitBySound ).arg( p.byAudio ) );
+        check( p.report.value( 0 ).endsWith( QLatin1String( "|by-audio=0|split-by-sound=2" ) ),
+               QStringLiteral( "the summary APPENDS split-by-sound: %1" ).arg( p.report.value( 0 ) ) );
+        check( p.report.contains( QStringLiteral( "key=46|role=open-hat|file=Kit/Hat 01.wav|layer=1/1|"
+                                                  "vel=1-127|rr=0|choke=1|by=hat|split-by-sound|features=test" ) ),
+               QStringLiteral( "the open line keeps by=hat and appends split-by-sound" ) );
+    }
+    // The abbreviation, and a folder that says hat over a numbered file.
+    {
+        const Plan p = plan( { hatHeard( "Kit/HH 2.wav", Role::OpenHat ),
+                               hatHeard( "Hats/01.wav", Role::ClosedHat ) },
+                             Options{} );
+        lands( p, "Kit/HH 2.wav", 46, Role::OpenHat, false );
+        lands( p, "Hats/01.wav", 42, Role::ClosedHat, false );
+    }
+    // Two generic hats that both sound closed stay one round-robin group.
+    {
+        const Plan p = plan( { hatHeard( "Kit/Hat 01.wav", Role::ClosedHat ),
+                               hatHeard( "Kit/Hat 02.wav", Role::ClosedHat ) },
+                             Options{} );
+        const PlanZone *z = zoneOf( p, QStringLiteral( "Kit/Hat 02.wav" ) );
+        check( z && z->key == 42 && z->layers.size() == 2 && z->layers[0].rrGroup == 1,
+               QStringLiteral( "two closed-sounding hats: one zone on 42, round robin" ) );
+    }
+    // A name that says open, closed or pedal wins over the sound.
+    {
+        const Plan p = plan( { hatHeard( "Kit/Open Hat.wav", Role::ClosedHat ),
+                               hatHeard( "Kit/Closed Hat.wav", Role::OpenHat ),
+                               hatHeard( "Kit/Pedal Hat.wav", Role::OpenHat ) },
+                             Options{} );
+        lands( p, "Kit/Open Hat.wav", 46, Role::OpenHat, false );
+        lands( p, "Kit/Closed Hat.wav", 42, Role::ClosedHat, false );
+        lands( p, "Kit/Pedal Hat.wav", 44, Role::PedalHat, false );
+        check( p.splitBySound == 0, QStringLiteral( "no explicit name is split (got %1)" ).arg( p.splitBySound ) );
+        check( !p.report.join( QLatin1Char( '\n' ) ).contains( QLatin1String( "split-by-sound|" ) ),
+               QStringLiteral( "no line says split-by-sound" ) );
+    }
+    // ...and so does an abbreviation that says which hat.
+    {
+        const Plan p = plan( { hatHeard( "Kit/OH 3.wav", Role::ClosedHat ),
+                               hatHeard( "Kit/CH 1.wav", Role::OpenHat ) },
+                             Options{} );
+        lands( p, "Kit/OH 3.wav", 46, Role::OpenHat, false );
+        lands( p, "Kit/CH 1.wav", 42, Role::ClosedHat, false );
+        check( p.splitBySound == 0, QStringLiteral( "no abbreviation is split (got %1)" ).arg( p.splitBySound ) );
+    }
+    // audio off: the name alone, a generic hat is closed.
+    {
+        Options off;
+        off.audio = false;
+        const Plan p = plan( { hatHeard( "Kit/Hat 01.wav", Role::OpenHat ) }, off );
+        lands( p, "Kit/Hat 01.wav", 42, Role::ClosedHat, false );
+        check( p.splitBySound == 0, QStringLiteral( "audio off splits nothing" ) );
+    }
+    // Not analysed (no hat role): the name alone.
+    {
+        const Plan p = plan( { hatHeard( "Kit/Hat 01.wav", Role::None ) }, Options{} );
+        lands( p, "Kit/Hat 01.wav", 42, Role::ClosedHat, false );
+    }
+}
+
 // ================================================ sound to key, end to end ====
 
 static void endToEnd()
@@ -332,6 +428,7 @@ int main()
     accuracy();
     features();
     planner();
+    hatSplit();
     endToEnd();
     std::printf( "%s: %d failure(s)\n", gFailures ? "FAILED" : "OK", gFailures );
     return gFailures ? 1 : 0;

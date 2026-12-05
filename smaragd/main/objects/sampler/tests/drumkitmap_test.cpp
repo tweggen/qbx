@@ -322,7 +322,7 @@ int main()
                                { "My Kit/Texture.wav", 0.3 }, { "My Kit/Kick Snare.wav", 0.3 } },
                              Options{}, 2 );
         const QStringList want = {
-            "summary|files=4|mapped=4|zones=3|unclassified=1|ambiguous=1|not-one-shot=0|no-free-key=0|skipped=2|by-audio=0",
+            "summary|files=4|mapped=4|zones=3|unclassified=1|ambiguous=1|not-one-shot=0|no-free-key=0|skipped=2|by-audio=0|split-by-sound=0",
             "key=36|role=kick|file=My Kit/BD 01.wav|layer=1/2|vel=1-127|rr=1|choke=0|by=bd",
             "key=36|role=kick|file=My Kit/BD 02.wav|layer=2/2|vel=1-127|rr=1|choke=0|by=bd",
             "key=82|role=-|file=My Kit/Kick Snare.wav|layer=1/1|vel=1-127|rr=0|choke=0|by=kick+snare|ambiguous=kick/snare",

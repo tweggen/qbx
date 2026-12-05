@@ -609,6 +609,7 @@ Classification classify( const QString &relPath, const FolderContext &ctx )
     c.second     = r.second;
     c.by         = r.by.join( QLatin1Char( '+' ) );
     c.confidence = ( r.genericHat ? 0.7 : r.abbrevOnly ? 0.8 : 1.0 ) * scale;
+    c.hatOnly    = r.genericHat;
     return c;
 }
 
@@ -620,6 +621,7 @@ struct Item {
     Input          in;
     Classification c;
     bool           byAudio = false;
+    bool           splitBySound = false;   // QBX-366
     QString        nameAmbiguous;
 };
 
@@ -664,6 +666,14 @@ Plan plan( const QVector<Input> &inputsIn, const Options &options, int skipped )
                         .arg( roleName( it.c.role ), in.relPath,
                               it.c.loop ? QStringLiteral( "loop" ) : secondsText( in.seconds ) );
             continue;
+        }
+        // A NAME THAT SAYS ONLY HAT (QBX-366): still a hat by its name, and
+        // its decay decides closed or open. A name with open, closed or pedal
+        // in it is not hatOnly, so it keeps its own word.
+        if( options.audio && it.c.hatOnly && ( in.hat == Role::ClosedHat || in.hat == Role::OpenHat ) ) {
+            it.c.role       = in.hat;
+            it.splitBySound = true;
+            ++p.splitBySound;
         }
         // THE AUDIO FALLBACK: only for a name below the threshold, and for an
         // ambiguous one only within its own candidates.
@@ -784,6 +794,8 @@ Plan plan( const QVector<Input> &inputsIn, const Options &options, int skipped )
                     l.velLo   = band == 0 ? 1 : 128 * band / n;
                     l.velHi   = 128 * ( band + 1 ) / n - 1;
                     l.rrGroup = shared > 1 ? band + 1 : 0;
+                    l.splitBySound = it.splitBySound;
+                    l.features     = it.splitBySound ? it.in.features : QString();
                     z.layers << l;
                 }
             } else {
@@ -791,6 +803,8 @@ Plan plan( const QVector<Input> &inputsIn, const Options &options, int skipped )
                     PlanLayer l;
                     l.relPath = it.in.relPath;
                     l.rrGroup = chunk.size() > 1 ? 1 : 0;
+                    l.splitBySound = it.splitBySound;
+                    l.features     = it.splitBySound ? it.in.features : QString();
                     z.layers << l;
                 }
             }
@@ -870,6 +884,9 @@ Plan plan( const QVector<Input> &inputsIn, const Options &options, int skipped )
                 if( !z.nameAmbiguous.isEmpty() )
                     line += QStringLiteral( "|name-ambiguous=" ) + z.nameAmbiguous;
             }
+            // QBX-366's, APPENDED after them: a hat name split by its decay.
+            if( l.splitBySound )
+                line += QStringLiteral( "|split-by-sound|features=" ) + l.features;
             lines << line;
             ++p.mapped;
         }
@@ -885,7 +902,8 @@ Plan plan( const QVector<Input> &inputsIn, const Options &options, int skipped )
                                 "not-one-shot=%6|no-free-key=%7|skipped=%8|by-audio=%9" )
                     .arg( inputs.size() ).arg( p.mapped ).arg( p.zones.size() ).arg( p.unclassified )
                     .arg( p.ambiguous ).arg( p.notOneShot ).arg( p.noKey ).arg( skipped )
-                    .arg( p.byAudio );
+                    .arg( p.byAudio )
+                + QStringLiteral( "|split-by-sound=" ) + QString::number( p.splitBySound );
     p.report << lines << tail;
     return p;
 }

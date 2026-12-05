@@ -25,6 +25,9 @@
     <set-option key="mouse/wheelSensitivityPercent" value="150"/>
     <set-option key="media/searchRecursive" value="true"/>
     <set-option key="midi/outOffsetMs" value="12"/>
+    <!-- QBX-365: a work style in the recording group, no longer a machine
+         fact, so first use (pass 2) carries it into recording.json. -->
+    <set-option key="midi/chaseNoteOns" value="true"/>
     <assert-option key="mixer/soloScope" value="arrangement" source="ini"/>
     <assert-option key="metronome/level" value="0.5" source="default"/>
     <assert-roaming-prefs bound="0" groupWrites="0"/>
