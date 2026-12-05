@@ -386,6 +386,23 @@ media layer's job ends at producing that path.
   drop's frame in 4 runs of 10 — and the case now puts the two concurrent drops
   on two different tracks, which states the real claim.
 
+### The ABI's two optional parts (plan 59 V5, QBX-362)
+
+The media browser's **Vault** source (`SVaultMediaSource`, in `main/shell`
+beside the index it reads -- this module cannot see it) needed two things a
+file-system or WebDAV source does not, and both are OPTIONAL virtuals whose
+defaults keep every existing source exactly as it was:
+
+- **`dragPayload( path )`** -- the payload a FILE row carries, when a source
+  places through something other than the panel's capability rule (`file:`
+  without `NeedsFetch`, `media:<uri>` with it). Default `""`: the rule. The
+  vault answers `vaultitem:<vault path>`, because a drag from it places a
+  REFERENCE (plan 59 D3); the payload stays the whole interface to the
+  arranger, as `file:` and `media:` are.
+- **`CanTag` + `tagsOf( path )` / `setTags( path, tags )`** -- user tags per
+  file, synchronous (small, local metadata). Default: no tags, `setTags`
+  refuses with a reason.
+
 ### `SDelayedLocalSource` — TEST ONLY
 
 Registered as `testdelay` **only when `SMARAGD_MEDIA_TEST_SOURCE=1`**. It

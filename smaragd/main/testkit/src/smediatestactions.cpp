@@ -225,8 +225,12 @@ SApplyResult SMediaBrowserDragAction::apply( SProject * /*project*/ )
 {
     SMainWindow *win = mainWindow();
     if( !win ) { qWarning() << "media-browser-drag: no main window"; return { false, nullptr }; }
+    Qt::KeyboardModifiers mods = Qt::NoModifier;
+    if( modifiers_.split( QLatin1Char( ',' ), Qt::SkipEmptyParts )
+            .contains( QStringLiteral( "alt" ), Qt::CaseInsensitive ) )
+        mods |= Qt::AltModifier;
     if( !win->mediaBrowserDrag( row_, name_, trackPath_, (offset_t) timePos_,
-                               belowLastTrack_ ) )
+                               belowLastTrack_, mods ) )
         return { false, nullptr };
     // The drop submits its own SAddSampleAction (and, for belowLastTrack, an
     // add-track ahead of it, as a SEPARATE undo step — see
@@ -242,6 +246,7 @@ void SMediaBrowserDragAction::writeXml( QDomElement &elem ) const
     elem.setAttribute( "trackPath", trackPath_ );
     elem.setAttribute( "timePos", QString::number( timePos_ ) );
     if( belowLastTrack_ ) elem.setAttribute( "belowLastTrack", "1" );
+    if( !modifiers_.isEmpty() ) elem.setAttribute( "modifiers", modifiers_ );
 }
 
 bool SMediaBrowserDragAction::readXml( const QDomElement &elem, int )
@@ -251,8 +256,53 @@ bool SMediaBrowserDragAction::readXml( const QDomElement &elem, int )
     trackPath_      = elem.attribute( "trackPath", "0" );
     timePos_        = elem.attribute( "timePos", "0" ).toLongLong();
     belowLastTrack_ = elem.attribute( "belowLastTrack", "0" ).toInt() != 0;
+    modifiers_      = elem.attribute( "modifiers" );
     if( row_ < 0 && name_.isEmpty() ) {
         qWarning() << "media-browser-drag: needs a row= or a name=";
+        return false;
+    }
+    for( const QString &m : modifiers_.split( QLatin1Char( ',' ), Qt::SkipEmptyParts ) ) {
+        if( m.trimmed().compare( QStringLiteral( "alt" ), Qt::CaseInsensitive ) != 0 ) {
+            qWarning() << "media-browser-drag: unknown modifier" << m << "(alt)";
+            return false;
+        }
+    }
+    return true;
+}
+
+// --------------------------------------------------------------------------
+// media-browser-tag (plan 59 V5, QBX-362)
+// --------------------------------------------------------------------------
+
+SApplyResult SMediaBrowserTagAction::apply( SProject * /*project*/ )
+{
+    SMainWindow *win = mainWindow();
+    if( !win ) { qWarning() << "media-browser-tag: no main window"; return { false, nullptr }; }
+    QStringList tags;
+    for( const QString &t : tags_.split( QLatin1Char( ',' ), Qt::SkipEmptyParts ) )
+        if( !t.trimmed().isEmpty() ) tags << t.trimmed();
+    const QString why = win->mediaBrowserTag( name_, tags );
+    if( !why.isEmpty() ) {
+        qWarning() << "media-browser-tag:" << name_ << "refused:" << why;
+        return { false, nullptr };
+    }
+    // A sidecar is the user's metadata about a file, not an edit to the
+    // arrangement: nothing to undo (as tag-vault-item).
+    return { true, nullptr };
+}
+
+void SMediaBrowserTagAction::writeXml( QDomElement &elem ) const
+{
+    elem.setAttribute( "name", name_ );
+    elem.setAttribute( "tags", tags_ );
+}
+
+bool SMediaBrowserTagAction::readXml( const QDomElement &elem, int )
+{
+    name_ = elem.attribute( "name" );
+    tags_ = elem.attribute( "tags" );
+    if( name_.isEmpty() ) {
+        qWarning() << "media-browser-tag: needs a name=";
         return false;
     }
     return true;
@@ -1094,6 +1144,9 @@ static const bool s_reg_media =
       SActionRegistry::instance().registerType(
           QStringLiteral( "media-browser-drag" ),
           [] { return new SMediaBrowserDragAction; } ),
+      SActionRegistry::instance().registerType(
+          QStringLiteral( "media-browser-tag" ),
+          [] { return new SMediaBrowserTagAction; } ),
       SActionRegistry::instance().registerType(
           QStringLiteral( "assert-media-browser" ),
           [] { return new SAssertMediaBrowserAction; } ),

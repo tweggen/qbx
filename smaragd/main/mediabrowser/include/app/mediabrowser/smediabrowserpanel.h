@@ -123,6 +123,12 @@ public:
     /// (§B.5). Ownership passes to the caller.
     QMimeData *createDragMime( int row, const QString &name ) const;
 
+    /// TAG the first FILE row named `name` (plan 59 V5, QBX-362): the
+    /// source's setTags(), which for the vault writes that item's sidecar and
+    /// nothing else. Returns "" or why it refused: no such file row, or a
+    /// source without CanTag. The seam the tag-editing UI will call.
+    QString tagRowNamed( const QString &name, const QStringList &tags );
+
     /// One line of state plus one `name,size,dir` triple per row. THE oracle:
     /// see CONTRACT.md for the exact format, which `assert-media-browser`
     /// matches against.

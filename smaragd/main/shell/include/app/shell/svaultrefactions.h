@@ -28,15 +28,36 @@
 ///     set-layer src="vault:<hash>", with set-layer's inverse.
 /// `trackPath` is root-qualified as add-sample's; the root is
 /// SAction::pathRoot_ (check_pathroot job 2).
+///
+/// `copy`="1" (plan 59 V5, QBX-362; §8.3): a COPY into the project instead of
+/// a reference -- what a drag from the media browser's Vault source places
+/// with Alt held. The item is resolved the same way, copied to
+/// `<project dir>/media/` (smediadrop::materialiseIntoProject: the media
+/// browser's naming, never overwriting, the same bytes reused), and placed by
+/// a PLAIN add-sample over the copy: no reference, no path into the vault.
+/// Clips only (refused with `layer`), and refused while the project has never
+/// been saved -- there is no project folder to copy into, and placing the
+/// vault's own path instead would write an outside path (D6). Undo removes
+/// the clip and leaves the copied file, as a `media:` drop does (plan 38
+/// §B.6).
 class SPlaceVaultItemAction : public SAction
 {
 public:
+    SPlaceVaultItemAction() = default;
+    // A drag from the Vault source: the item by its vault path (what the
+    // browser shows), a CLIP at `timePos`, referenced or (`copy`) copied.
+    SPlaceVaultItemAction( const QString &path, const QList<int> &trackPath,
+                           offset_t timePos, bool copy )
+        : path_( path ), trackPath_( trackPath ), timePos_( timePos ),
+          copy_( copy ) {}
+
     QString name() const override { return QStringLiteral( "place-vault-item" ); }
     QStringList knownAttributes() const override
     {
         return { QStringLiteral( "hash" ), QStringLiteral( "path" ),
                  QStringLiteral( "trackPath" ), QStringLiteral( "timePos" ),
-                 QStringLiteral( "slotIndex" ), QStringLiteral( "layer" ) };
+                 QStringLiteral( "slotIndex" ), QStringLiteral( "layer" ),
+                 QStringLiteral( "copy" ) };
     }
     SApplyResult apply( SProject *project ) override;
     void writeXml( QDomElement &elem ) const override;
@@ -49,6 +70,7 @@ private:
     offset_t   timePos_   = 0;
     int        slotIndex_ = 0;
     int        layer_     = 0;    // > 0: a sampler layer, not a clip
+    bool       copy_      = false;   // a project copy, not a reference
 };
 
 /// `find-missing folders= into=` -- "Find missing" (§3.7): search the folders

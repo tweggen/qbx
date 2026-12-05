@@ -609,6 +609,15 @@ QMimeData *SMediaBrowserPanel::mimeForItem( const QTreeWidgetItem *item ) const
     // is already on this file system and its path is directly placeable, which
     // is exactly what the `file:` branch wants.
     QMimeData *mime = new QMimeData;
+    // A source that names its OWN payload (plan 59 V5: the vault's
+    // `vaultitem:<path>`, which places a reference) is asked first; "" keeps
+    // the capability rule below.
+    const QString own = source_ ? source_->dragPayload( path ) : QString();
+    if( !own.isEmpty() ) {
+        mime->setData( QStringLiteral( "application/x-smaragd-resource" ),
+                       own.toUtf8() );
+        return mime;
+    }
     const bool needsFetch =
         source_ && ( source_->caps() & SMediaSource::NeedsFetch );
     if( needsFetch ) {
@@ -635,6 +644,18 @@ QMimeData *SMediaBrowserPanel::createDragMime( int row, const QString &name ) co
     return mimeForItem( item );
 }
 
+QString SMediaBrowserPanel::tagRowNamed( const QString &name,
+                                         const QStringList &tags )
+{
+    if( !source_ || !( source_->caps() & SMediaSource::CanTag ) )
+        return tr( "This source keeps no tags." );
+    for( QTreeWidgetItem *r : visibleRows() ) {
+        if( r->text( 0 ) != name || r->data( 0, kRoleIsDir ).toBool() ) continue;
+        return source_->setTags( r->data( 0, kRolePath ).toString(), tags );
+    }
+    return tr( "No file row named \"%1\"." ).arg( name );
+}
+
 // --------------------------------------------------------------------------
 // the widget's own signals
 // --------------------------------------------------------------------------
@@ -659,6 +680,18 @@ void SMediaBrowserPanel::onPathEdited()
 void SMediaBrowserPanel::onUpClicked()
 {
     if( path_.isEmpty() ) return;
+    // A LOCAL source's paths are this file system's, so QDir walks them. Any
+    // other source's (the vault's, a WebDAV server's) are its own and go up
+    // LEXICALLY: cdUp() would ask the local disk whether "Drums" exists
+    // relative to the working directory, which is the wrong file system.
+    if( !qobject_cast<SLocalMediaSource *>( source_ ) ) {
+        QString p = QDir::fromNativeSeparators( path_ );
+        while( p.endsWith( QLatin1Char( '/' ) ) ) p.chop( 1 );
+        const int slash = p.lastIndexOf( QLatin1Char( '/' ) );
+        const QString up = slash <= 0 ? QStringLiteral( "/" ) : p.left( slash );
+        if( up != path_ ) setBrowsePath( up );
+        return;
+    }
     QDir dir( path_ );
     if( !dir.cdUp() ) return;
     setBrowsePath( dir.absolutePath() );

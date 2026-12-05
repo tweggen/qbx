@@ -622,6 +622,76 @@ QString SVaultIndex::noteOf( const QString &hash ) const
     return sc ? sc->note : QString();
 }
 
+const SVaultIndex::Sidecar *SVaultIndex::sidecarAt_( const QString &rel ) const
+{
+    const auto e = entries_.constFind( rel );
+    if( e == entries_.constEnd() ) return nullptr;
+    if( !e->hash.isEmpty() ) return sidecarFor_( e->hash );
+    // Not hashed yet: only the sidecar beside the file, and only when it
+    // records this file's size -- other bytes under the same name would
+    // otherwise inherit tags meant for something else.
+    const auto sc = sidecars_.constFind( rel + kSidecarSuffix );
+    if( sc == sidecars_.constEnd() || !sc->valid || sc->size != e->size )
+        return nullptr;
+    return &*sc;
+}
+
+QStringList SVaultIndex::tagsAt( const QString &relPath ) const
+{
+    const Sidecar *sc = sidecarAt_( relPath );
+    return sc ? sc->tags : QStringList();
+}
+
+QString SVaultIndex::noteAt( const QString &relPath ) const
+{
+    const Sidecar *sc = sidecarAt_( relPath );
+    return sc ? sc->note : QString();
+}
+
+QVector<SVaultIndex::Item> SVaultIndex::items() const
+{
+    // sidecarFor_()'s second rule -- a stray sidecar whose own file is gone,
+    // naming the hash: RE-PAIRED -- in one pass, first in sorted order as
+    // there, instead of a sidecar walk per item.
+    QHash<QString, const Sidecar *> strays;
+    QStringList keys = sidecars_.keys();
+    std::sort( keys.begin(), keys.end() );
+    for( const QString &k : keys ) {
+        const auto sc = sidecars_.constFind( k );
+        if( !sc->valid ) continue;
+        const QString file = k.left( k.size() - kSidecarSuffix.size() );
+        if( entries_.contains( file ) ) continue;
+        if( !strays.contains( sc->hash ) ) strays.insert( sc->hash, &*sc );
+    }
+
+    QVector<Item> out;
+    out.reserve( entries_.size() );
+    for( auto it = entries_.cbegin(); it != entries_.cend(); ++it ) {
+        Item i;
+        i.rel   = it.key();
+        i.size  = it->size;
+        i.mtime = it->mtime;
+        i.hash  = it->hash;
+        const Sidecar *sc = nullptr;
+        if( !it->hash.isEmpty() ) {
+            // Beside one of the item's files first, as sidecarFor_().
+            for( const QString &p : byHash_.value( it->hash ) ) {
+                const auto b = sidecars_.constFind( p + kSidecarSuffix );
+                if( b != sidecars_.constEnd() && b->valid ) { sc = &*b; break; }
+            }
+            if( !sc ) sc = strays.value( it->hash, nullptr );
+        } else {
+            sc = sidecarAt_( it.key() );
+        }
+        if( sc ) {
+            i.tags = sc->tags;
+            i.note = sc->note;
+        }
+        out.append( i );
+    }
+    return out;
+}
+
 QString SVaultIndex::writeSidecar( const QString &relPath,
                                    const QStringList &tags, const QString &note )
 {

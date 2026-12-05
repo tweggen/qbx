@@ -31,6 +31,9 @@ public:
         CanSearch  = 2,
         CanStream  = 4,
         NeedsFetch = 8,
+        // The source keeps user TAGS per file: tagsOf() / setTags() answer
+        // (plan 59 V5, QBX-362: the vault's sidecars). Absent = no tags.
+        CanTag     = 16,
     };
 
     explicit SMediaSource( QObject *parent = nullptr );
@@ -60,6 +63,19 @@ public:
     // `suffixes` argument: a search request is a snapshot of the whole query.
     void        setSuffixFilter( const QStringList &suffixes );
     QStringList suffixFilter() const;
+
+    // THE DRAG PAYLOAD of a FILE row at `path`, when this source places
+    // through something other than the panel's capability rule (`file:` for
+    // a source without NeedsFetch, `media:<uri>` with it). "" -- the default
+    // -- keeps that rule. The vault (plan 59 V5, QBX-362) answers
+    // `vaultitem:<path>`, because a drag from it places a REFERENCE (D3), not
+    // a path; the payload is still the whole interface to the arranger.
+    virtual QString dragPayload( const QString &path ) const;
+
+    // TAGS (CanTag). Synchronous: tags are small, local metadata. setTags()
+    // returns "" or why it refused; the defaults refuse / answer none.
+    virtual QStringList tagsOf( const QString &path ) const;
+    virtual QString     setTags( const QString &path, const QStringList &tags );
 
 signals:
     // `batch` may be partial: batches stream (inv. 3). `final` is emitted

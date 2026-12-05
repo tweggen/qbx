@@ -44,6 +44,7 @@
 #include "app/shell/ssettings.h"
 #include "app/shell/svault.h"
 #include "app/shell/svaultindex.h"
+#include "app/shell/svaultmediasource.h"
 #include "app/shell/smidiinputhub.h"
 #include "app/shell/smidioutpump.h"
 #include "app/shell/saudiorecorder.h"
@@ -1280,6 +1281,10 @@ SApplication::SApplication( int &argc, char **argv )
     // Plan 59 V2 (QBX-359): vault references in a project resolve through the
     // index, by hash, before anything downstream sees them.
     SVaultIndex::installResolver();
+    // Plan 59 V5 (QBX-362): the media browser's "Vault" source, registered
+    // while the index is bound to a vault and absent otherwise (inv. 9). It
+    // follows SVault::changed() from here on; owned by the application.
+    ( new SVaultMediaSource( this ) )->followVault();
 
     // Proposal 38 gate 3: the media cache's root and cap, and the two hooks
     // the media layer places through. Before the plugin scan for no reason

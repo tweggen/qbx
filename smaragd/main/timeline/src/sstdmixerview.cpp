@@ -37,6 +37,8 @@
 #include "app/timeline/ssubmit.h"
 #include "app/timeline/strackgestures.h"
 #include "app/shell/sviewtabs.h"
+#include "app/shell/svaultmediasource.h"
+#include "app/shell/svaultrefactions.h"
 #include "app/timeline/strackheaderresizer.h"
 #include "app/objects/track/strack.h"
 #include "app/objects/track/strackrndrinline.h"
@@ -7326,6 +7328,25 @@ void SMVActualView::dropEvent(QDropEvent *e)
         // a position in a tree the user can edit during a 40 MB download (T18).
         smediadrop::placeWhenLocal(SMediaRef::fromUri(payload.mid(6)),
                                    track, timePos);
+    } else if (payload.startsWith(SVaultMediaSource::payloadPrefix())) {
+        // A VAULT row out of the media browser (plan 59 V5, §3.14/§8.3): a
+        // REFERENCE by default (D3), a COPY into the project with Alt held
+        // at the drop. Both are place-vault-item, the verb's own code, so a
+        // dragged and a scripted placement cannot differ.
+        const bool copy = e->modifiers().testFlag(Qt::AltModifier);
+        if (copy && project->projectFilePath().isEmpty()) {
+            // The action refuses this too (the backstop for scripts); here
+            // the user is told why nothing landed.
+            if (QMainWindow *mw = qobject_cast<QMainWindow*>(window()))
+                mw->statusBar()->showMessage(
+                    tr("Save the project first: a copy goes into its media folder."),
+                    4000);
+            update();
+            return;
+        }
+        stimeline::submitFor(&smv_, new SPlaceVaultItemAction(
+            payload.mid(SVaultMediaSource::payloadPrefix().size()),
+            trackPath, timePos, copy));
     }
 
     // Repaint the lanes so the newly placed clip becomes visible — the view's

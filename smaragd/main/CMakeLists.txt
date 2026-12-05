@@ -568,6 +568,7 @@ set(APP_UI_FILES
     shell/include/app/shell/svaulttrash.h
     shell/include/app/shell/sselfcontained.h
     shell/include/app/shell/smissingsamples.h
+    shell/include/app/shell/svaultmediasource.h
     shell/src/sautomationrecorder.cpp
     shell/src/sapplication.cpp
     shell/include/app/shell/ssamplerwiring.h
@@ -601,6 +602,7 @@ set(APP_UI_FILES
     shell/src/svaulttrash.cpp
     shell/src/sselfcontained.cpp
     shell/src/smissingsamples.cpp
+    shell/src/svaultmediasource.cpp
     # --- app/testkit
     testkit/include/app/testkit/sactionrunner.h
     testkit/include/app/testkit/sactionscript.h

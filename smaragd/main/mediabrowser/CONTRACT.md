@@ -68,6 +68,30 @@ module starts no thread of its own and touches no other one.
    this file system, which is exactly what the `file:` branch wants, so a second
    local-shaped provider needs no entry in a list here.
 
+   **Since plan 59 V5 (QBX-362), a source may name its OWN payload**
+   (`SMediaSource::dragPayload()`), and `mimeForItem` asks it FIRST: the
+   Vault source answers `vaultitem:<vault path>`, which the arranger hands to
+   `place-vault-item` (a REFERENCE; Alt held at the drop places a project
+   COPY). Still a question to the SOURCE, never a list of ids here: a source
+   that answers `""` gets the capability rule above, unchanged.
+
+4b. **TAGGING IS THE SOURCE'S** (plan 59 V5). `tagRowNamed( name, tags )`
+   finds the first FILE row of that name and calls the source's `setTags()`
+   with the row's own path; a source without `CanTag`, a folder row or an
+   unknown name is refused with the reason. The panel writes nothing itself:
+   for the vault, the one sidecar writer (`SVaultIndex::writeSidecar()`)
+   does, on that item alone, keeping its note. This is the seam the
+   tag-editing UI calls; WHICH UI (a context-menu dialog, an inline editor,
+   tags shown on the row) is an open question to the author, so the dock
+   shows no tag control yet.
+
+4c. **UP IS LEXICAL for a source whose paths are not this file system's.**
+   `onUpClicked` walks a LOCAL source's path with `QDir::cdUp()` as before;
+   any other source (the vault's vault-relative paths, a WebDAV path) goes up
+   by dropping the last segment, "/" at the top -- `cdUp()` would ask the
+   local disk whether "Drums" exists relative to the working directory.
+   Not gated: no verb drives the Up button (hand check).
+
 4a. **THE PANEL FEEDS THE CACHE WHAT A LISTING KNEW** — `appendEntries` calls
    `SMediaCache::noteEntry()` for every row. A `media:` payload carries an
    `SMediaRef` and nothing else (that is what keeps the arranger's branch five
@@ -186,12 +210,13 @@ names and defaults live in `app/servicesui/soptions.h`.
 
 ## How to test
 
-`ctest -R "qxa.media_browser"` — three cases, parallel since QBX-343:
+`ctest -R "qxa.media_browser|qxa.vault_media_source"` — the cases below, parallel since QBX-343:
 
 | Case | What it pins |
 |---|---|
 | `media_browser_browse` | the exact row set under the Audio filter, the empty-mask positive control, two levels of lazy expand, and the banner on an unreachable path |
 | `media_browser_search` | recursive vs non-recursive counts, the real 250 ms debounce, the return to browse mode, and SUPERSESSION (three searches back to back, the third's results stand) |
+| `vault_media_source` | plan 59 V5: the Vault source -- browse two levels with qbx's own files hidden, search by tag/name/folder, `vaultitem:` drags (reference; Alt = project copy), `tagRowNamed()` writing one sidecar |
 | `media_browser_drag_local` | the whole drag: the real `QMimeData`, the real `dragEnterEvent`/`dragMoveEvent`/`dropEvent`, a clip at frame 48000, the fixture's own RMS in the render, one undo, and the refusal of a directory row |
 
 The verbs go through `SMainWindow` (`mediaBrowserSetSource` / `-SetPath` /
@@ -230,5 +255,6 @@ is gated.
   `timeline -> media` edge design §B.1 lists, and gate 2 was scoped to touch no
   timeline file. Adding a suffix therefore still means editing two places until
   that lands.
-- Only `local` is registered. Gate 5 adds account sources, and the combo, the
-  banner and the per-source path key are already shaped for them.
+- Only `local` is registered by the panel. Gate 5 added account sources and
+  plan 59 V5 the Vault (both registered by the shell); the combo, the banner
+  and the per-source path key were already shaped for them.

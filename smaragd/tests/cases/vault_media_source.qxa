@@ -1,0 +1,222 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Plan 59 V5 (QBX-362): the media browser's VAULT source: browse, search
+  over names, folders and tags, a drag that places a REFERENCE (and with Alt
+  a project COPY), and tagging that writes only that item's sidecar.
+
+  Every file is GENERATED (write-test-sample); no third-party sound. The
+  fixture vault:
+    Drums/Kick 01.wav          tagged "punchy", note "keep this one"
+    Drums/Kick 02.wav          untagged, other bytes, a similar name
+    Drums/Analog/Snare A.wav
+    Tones/a440.wav             tagged "tuning,reference"
+    notes.txt                  not audio
+  and what the browser must NOT show, each an AUDIO file so the media-type
+  filter is not what hides it:
+    Drums/Kick 01 (conflicted copy ...).wav    a sync tool's conflict copy
+    .trash/Trashed kick.wav, .prefs/Prefs kick.wav, .hidden/Hidden kick.wav
+    the sidecars (*.qbxv) and .vault/
+
+  Gated here (the ticket's acceptance criteria, in plan 38's seam form):
+    AC1  browse lists the folders and items, two levels deep, and hides
+         qbx's own files; a hidden folder cannot be browsed at all.
+    AC2  search by tag finds the tagged item and not the untagged one with a
+         similar name; names and folders are searched too, every term must
+         match, and non-recursive means "this folder".
+    AC3  a drag places a vaultref (the saved .qxp holds the hash and no path
+         into the vault); Alt places a project copy (no reference); Alt in an
+         unsaved project places nothing. One undo step each.
+    AC4  tagging through the browser writes only that item's sidecar: the
+         other sidecars stay byte-identical, the item's note is kept, and the
+         next search finds the new tag.
+    And: with no vault the source is absent, and it is gone again when the
+    vault is forgotten.
+
+  OWNERSHIP (media browser CONTRACT inv. 7): this case owns media/lastSourceId,
+  media/lastPath/vault, media/categoryMask and media/searchRecursive, and
+  restores them at the end.
+
+  NOT gated: a real drag gesture (startDrag, the cursor, Alt held by a hand),
+  the dock's pixels, the Up button (no verb drives it), and search latency on
+  a large vault (measured by hand; see the PR).
+-->
+<SActionScript version="1" name="vault_media_source">
+
+  <setup project="new"/>
+
+  <actions>
+    <!-- ================================================ no vault: absent -->
+    <set-vault-path path=""/>
+    <media-browser-filter categories="audio"/>
+    <media-browser-source sourceId="vault" expectReject="true"/>
+    <assert-media-browser contains="|source=vault|" rowCount="0"/>
+    <assert-media-browser contains="|banner=1|"/>
+
+    <!-- ================================================== the fixture -->
+    <write-test-sample clear="vault" path="vault/Drums/Kick 01.wav" kind="kick"/>
+    <write-test-sample path="vault/Drums/Kick 02.wav" kind="kick" ms="250"/>
+    <write-test-sample path="vault/Drums/Analog/Snare A.wav" kind="snare"/>
+    <write-test-sample path="vault/Tones/a440.wav" kind="tone" hz="440" ms="1500"/>
+    <write-test-sample path="vault/notes.txt" kind="text"/>
+    <write-test-sample path="vault/Drums/Kick 01 (conflicted copy 2026-12-05 101500).wav"
+                       kind="kick" ms="200"/>
+    <write-test-sample path="vault/.trash/Trashed kick.wav" kind="kick"/>
+    <write-test-sample path="vault/.prefs/Prefs kick.wav" kind="kick"/>
+    <write-test-sample path="vault/.hidden/Hidden kick.wav" kind="kick"/>
+    <set-vault-path path="vault"/>
+    <rescan-vault/>
+    <tag-vault-item path="Drums/Kick 01.wav" tags="punchy" note="keep this one"/>
+    <tag-vault-item path="Tones/a440.wav" tags="tuning,reference"/>
+    <assert-vault-index files="5" conflicts="1" sidecarWrites="2"/>
+
+    <!-- ===================================================== AC1: browse -->
+    <media-browser-source sourceId="vault"/>
+    <assert-media-browser mode="browse" rowCount="2" contains="|banner=0|"/>
+    <assert-media-browser contains="&#10;Drums,-1,1&#10;Tones,-1,1"/>
+    <media-browser-path expand="Drums"/>
+    <assert-media-browser rowCount="5"
+                          contains="&#10;Drums,-1,1&#10;Analog,-1,1&#10;Kick 01.wav,"/>
+    <assert-media-browser contains="&#10;Kick 02.wav,"/>
+    <media-browser-path expand="Analog"/>
+    <assert-media-browser rowCount="6" contains="&#10;Snare A.wav,"/>
+    <assert-media-browser absent="conflicted copy"/>
+    <assert-media-browser absent="Trashed kick"/>
+    <assert-media-browser absent="Prefs kick"/>
+    <assert-media-browser absent="Hidden kick"/>
+    <!-- With NO filter the non-audio item shows, and still no sidecar, no
+         dot-folder. -->
+    <media-browser-filter categories=""/>
+    <media-browser-path expand="Drums"/>
+    <media-browser-path expand="Tones"/>
+    <assert-media-browser rowCount="7" contains="&#10;notes.txt,"/>
+    <assert-media-browser contains="&#10;a440.wav,"/>
+    <assert-media-browser absent=".qbxv"/>
+    <assert-media-browser absent=".trash"/>
+    <assert-media-browser absent=".prefs"/>
+    <assert-media-browser absent=".vault"/>
+    <assert-media-browser absent=".hidden"/>
+    <media-browser-filter categories="audio"/>
+    <!-- A double-click NAVIGATES into a folder (inv. 10), by vault path. -->
+    <media-browser-path activate="Drums"/>
+    <assert-media-browser contains="|path=Drums|" rowCount="3"/>
+    <!-- A hidden folder is not part of the browsable tree: refused, banner. -->
+    <media-browser-path path=".trash"/>
+    <assert-media-browser contains="|banner=1|" rowCount="0"/>
+    <media-browser-path path="Nope"/>
+    <assert-media-browser contains="|banner=1|" rowCount="0"/>
+
+    <!-- ===================================================== AC2: search -->
+    <media-browser-path path="/"/>
+    <media-browser-search needle="punchy" recursive="1"/>
+    <assert-media-browser mode="search" rowCount="1" contains="&#10;Kick 01.wav,"/>
+    <assert-media-browser absent="Kick 02.wav"/>
+    <!-- by name: both kicks, never the conflict copy or a hidden one -->
+    <media-browser-search needle="kick" recursive="1"/>
+    <assert-media-browser rowCount="2" contains="&#10;Kick 02.wav,"/>
+    <!-- by folder -->
+    <media-browser-search needle="analog" recursive="1"/>
+    <assert-media-browser rowCount="1" contains="&#10;Snare A.wav,"/>
+    <!-- every term must match, in any field, case-insensitively -->
+    <media-browser-search needle="KICK   Punchy" recursive="1"/>
+    <assert-media-browser rowCount="1" contains="&#10;Kick 01.wav,"/>
+    <media-browser-search needle="tuning tones" recursive="1"/>
+    <assert-media-browser rowCount="1" contains="&#10;a440.wav,"/>
+    <!-- non-recursive is THIS folder only -->
+    <media-browser-search needle="kick" recursive="0"/>
+    <assert-media-browser rowCount="0"/>
+    <media-browser-path path="Drums"/>
+    <media-browser-search needle="kick" recursive="0"/>
+    <assert-media-browser rowCount="2"/>
+    <media-browser-search needle="snare" recursive="0"/>
+    <assert-media-browser rowCount="0"/>
+    <media-browser-search needle="snare" recursive="1"/>
+    <assert-media-browser rowCount="1" contains="&#10;Snare A.wav,"/>
+    <!-- the real 250 ms debounce issues it, as typing does -->
+    <media-browser-search needle="punchy" recursive="1" debounce="1" waitMs="4000"/>
+    <assert-media-browser rowCount="1" contains="&#10;Kick 01.wav,"/>
+
+    <!-- ====================================== AC4: tagging, one sidecar -->
+    <media-browser-search needle="" recursive="1"/>
+    <assert-media-browser mode="browse" contains="|path=Drums|"/>
+    <!-- (clear= empties the folders a previous run left behind) -->
+    <write-test-sample clear="before" path="before/run.txt" kind="text"/>
+    <write-test-sample clear="p" path="p/run.txt" kind="text"/>
+    <test-file-op op="copy" path="vault/Drums/Kick 01.wav.qbxv" to="before/kick01.qbxv"/>
+    <test-file-op op="copy" path="vault/Tones/a440.wav.qbxv" to="before/a440.qbxv"/>
+    <media-browser-tag name="Kick 02.wav" tags="dusty, lofi"/>
+    <assert-vault-index path="Drums/Kick 02.wav" tags="dusty,lofi" sidecarWrites="3"/>
+    <assert-file-identical actual="vault/Drums/Kick 01.wav.qbxv" expected="before/kick01.qbxv"/>
+    <assert-file-identical actual="vault/Tones/a440.wav.qbxv" expected="before/a440.qbxv"/>
+    <rescan-vault/>
+    <assert-vault-index contains="|sidecarPaths=Drums/Kick 01.wav.qbxv;Drums/Kick 02.wav.qbxv;Tones/a440.wav.qbxv"/>
+    <!-- the next search sees it -->
+    <media-browser-search needle="lofi" recursive="1"/>
+    <assert-media-browser rowCount="1" contains="&#10;Kick 02.wav,"/>
+    <media-browser-search needle="" recursive="1"/>
+    <!-- re-tagging keeps the note; the other sidecar is untouched -->
+    <media-browser-tag name="Kick 01.wav" tags="punchy,bright"/>
+    <assert-vault-index path="Drums/Kick 01.wav" tags="bright,punchy" note="keep this one"/>
+    <assert-file-identical actual="vault/Tones/a440.wav.qbxv" expected="before/a440.qbxv"/>
+    <!-- a folder row has no sidecar, and an unknown row is refused -->
+    <media-browser-tag name="Analog" tags="x" expectReject="true"/>
+    <media-browser-tag name="No such.wav" tags="x" expectReject="true"/>
+
+    <!-- ======================================== AC3: drag as reference -->
+    <add-track index="-1"/>
+    <!-- Alt in an UNSAVED project: no folder to copy into, nothing placed. -->
+    <media-browser-drag name="Kick 01.wav" trackPath="0" timePos="0" modifiers="alt"/>
+    <assert-clip-window clip="0,0" expectReject="true"/>
+    <save-project path="../../build/test-output/vault_media_source/p/p.qxp"/>
+
+    <media-browser-drag name="Kick 01.wav" trackPath="0" timePos="48000"/>
+    <assert-clip-window clip="0,0" startTime="48000"/>
+    <assert-vault-refs vaultWaves="1" placeholders="0" contains=":Drums/Kick 01.wav:0|"/>
+
+    <!-- Alt: a COPY into the project, and no reference. -->
+    <media-browser-path path="Tones"/>
+    <media-browser-drag name="a440.wav" trackPath="0" timePos="144000" modifiers="alt"/>
+    <assert-clip-window clip="0,1" startTime="144000"/>
+    <assert-vault-refs vaultWaves="1" absent="a440"/>
+    <assert-file-identical actual="p/media/a440.wav" expected="vault/Tones/a440.wav"/>
+
+    <save-project path="../../build/test-output/vault_media_source/p/p.qxp"/>
+    <assert-file-matches actual="../../build/test-output/vault_media_source/p/p.qxp"
+                         pattern="&lt;vaultref [^>]*/>" count="1"/>
+    <assert-file-contains path="../../build/test-output/vault_media_source/p/p.qxp"
+                          text="name='Kick 01.wav' hint='Drums/Kick 01.wav' vault='"/>
+    <assert-file-contains path="../../build/test-output/vault_media_source/p/p.qxp"
+                          text="filename='vault:sha256:"/>
+    <assert-file-contains path="../../build/test-output/vault_media_source/p/p.qxp"
+                          text="media/a440.wav"/>
+    <assert-file-contains path="../../build/test-output/vault_media_source/p/p.qxp"
+                          text="vault/Drums" absent="true"/>
+    <assert-file-contains path="../../build/test-output/vault_media_source/p/p.qxp"
+                          text="vault/Tones" absent="true"/>
+    <!-- the reference was not copied anywhere -->
+    <assert-file-identical actual="p/media/Kick 01.wav" expected="vault/Drums/Kick 01.wav"
+                           expectReject="true"/>
+
+    <!-- one undo step each -->
+    <undo count="1"/>
+    <assert-clip-window clip="0,1" expectReject="true"/>
+    <assert-clip-window clip="0,0" startTime="48000"/>
+    <undo count="1"/>
+    <assert-clip-window clip="0,0" expectReject="true"/>
+    <drain-pending-deletes/>
+    <assert-vault-refs vaultWaves="0"/>
+    <redo count="2"/>
+    <assert-vault-refs vaultWaves="1" contains=":Drums/Kick 01.wav:0|"/>
+    <assert-clip-window clip="0,1" startTime="144000"/>
+
+    <!-- =========================================== forgotten: gone again -->
+    <set-vault-path path=""/>
+    <media-browser-source sourceId="vault" expectReject="true"/>
+
+    <!-- Restore every key this case owns to its SOpt default (inv. 7). -->
+    <set-option key="media/lastSourceId" value="local"/>
+    <set-option key="media/lastPath/vault" value=""/>
+    <set-option key="media/categoryMask" value="1"/>
+    <set-option key="media/searchRecursive" value="false"/>
+  </actions>
+
+</SActionScript>
