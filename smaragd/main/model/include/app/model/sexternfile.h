@@ -3,6 +3,7 @@
 #define _SEXTERN_FILE_H_
 
 #include "app/model/sobject.h"
+#include "app/model/svaultref.h"
 
 class SProject;
 
@@ -44,6 +45,19 @@ public:
      */
     virtual bool relocateTo( const QString & ) { return false; }
 
+    /**
+     * THE VAULT REFERENCE this file was placed by (plan 59 V2, QBX-359), or
+     * an invalid one for a file referenced by path. When valid, the file is
+     * SAVED as the reference -- never as the local path it resolved to, which
+     * is outside the project (D6) -- and getFileName() is that local path (or,
+     * for a missing placeholder, `vault:<hash>`). Set by the loader after it
+     * resolved the reference, and by add-sample when it places a vault item.
+     */
+    const SVaultRef &vaultRef() const { return vaultRef_; }
+    void setVaultRef( const SVaultRef &ref ) { vaultRef_ = ref; }
+
+private:
+    SVaultRef vaultRef_;
 };
 
 #endif

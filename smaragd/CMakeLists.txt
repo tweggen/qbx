@@ -340,6 +340,16 @@ if(TEST qxa.mc_legacy_pull_wide)
     )
 endif()
 
+# vault_ref_off is plan 59 V2's AC5 (QBX-359): a project holding vault
+# references, opened with the vault SWITCHED OFF. `off` is read by SVault at
+# startup, so it is set here rather than in the .qxa. The render timeout is
+# re-stated because set_tests_properties REPLACES the ENVIRONMENT property.
+if(TEST qxa.vault_ref_off)
+    set_tests_properties(qxa.vault_ref_off PROPERTIES
+        ENVIRONMENT "SMARAGD_RENDER_TIMEOUT_MS=180000;SMARAGD_VAULT_DIR=off"
+    )
+endif()
+
 # legacy_project_recovery guards a loader bug whose symptom is a HANG, not a
 # failure (an element that can never resolve made createObjects() rescan
 # forever). Without a timeout a regression would keep ctest running until

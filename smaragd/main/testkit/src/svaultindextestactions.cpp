@@ -29,6 +29,9 @@ const char *const kFields[] = {
     "active", "files", "hashed", "pending", "items", "duplicates", "conflicts",
     "sidecars", "orphanSidecars", "repaired", "rehashes", "sidecarWrites",
     "indexOutsideVault",
+    // Plan 59 V2 (QBX-359): hashes made on demand by a resolution, references
+    // resolved, and refused size matches with other bytes.
+    "onDemand", "resolves", "mismatches",
 };
 
 QStringList sortedList( const QString &s, QChar sep )
@@ -67,6 +70,8 @@ SApplyResult SRescanVaultAction::apply( SProject * )
         qWarning().noquote() << "rescan-vault: no vault index is active";
         return { false, nullptr };
     }
+    if( !holdHashing_.isEmpty() )
+        idx.setHashingHeld( holdHashing_ == QLatin1String( "1" ) );
     idx.rescan();
     if( wait_ && !idx.waitIdle( timeoutMs_ ) ) {
         qWarning().noquote() << "rescan-vault: FAILED - not idle after"
@@ -81,12 +86,19 @@ void SRescanVaultAction::writeXml( QDomElement &elem ) const
 {
     elem.setAttribute( "wait", wait_ ? "1" : "0" );
     elem.setAttribute( "timeoutMs", timeoutMs_ );
+    if( !holdHashing_.isEmpty() ) elem.setAttribute( "holdHashing", holdHashing_ );
 }
 
 bool SRescanVaultAction::readXml( const QDomElement &elem, int )
 {
     wait_ = elem.attribute( "wait", "1" ) != QLatin1String( "0" );
     timeoutMs_ = elem.attribute( "timeoutMs", "60000" ).toInt();
+    holdHashing_ = elem.attribute( "holdHashing" );
+    if( !holdHashing_.isEmpty() && holdHashing_ != QLatin1String( "0" )
+        && holdHashing_ != QLatin1String( "1" ) )
+        return false;
+    // Held, the queue never empties: waiting for it would only time out.
+    if( holdHashing_ == QLatin1String( "1" ) && wait_ ) return false;
     return timeoutMs_ > 0;
 }
 

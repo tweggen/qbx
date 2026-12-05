@@ -243,3 +243,18 @@ re-linking by pointing the project at the file again through the UI (there is no
 a placeholder inside a take stack or a fragment; and `setMissingWave` on a file
 that EXISTS but whose FORMAT this build cannot decode, which takes the same path
 and has no case of its own.
+
+## A wave placed from the VAULT is saved as its reference (plan 59 V2, QBX-359)
+
+`SExternFile::vaultRef()` (model) holds the `SVaultRef` a wave was placed by;
+shell CONTRACT inv. 82 is the rule, this is the wave's half.
+
+| Rule | Why |
+|---|---|
+| A wave with a valid reference SERIALIZES as `filename='vault:<hash>'` plus a `<vaultref …/>` child (`serializeInlineChildren`), never as its local path | The local path is inside the user's vault, outside the project, and means nothing on another machine (plan 59 D6). The bare `filename` is what an OLDER build reads: it finds no file and keeps a placeholder that saves the string back, and this build resolves that bare spelling by its hash too. |
+| `instantiateFromDomElement` reads the `<vaultref>` child (else a bare `filename='vault:…'`) and RESOLVES IT BY HASH through `svaultref::resolve` before anything else, then links the LOCAL path through `linkToFile` | Plan 59 inv. 1 and 4: the name and the hint are never consulted; downstream (the factory, the decoder, the capture) sees an ordinary local file. The hint is updated to where the item was found. |
+| One that does not resolve is the ordinary PLACEHOLDER, keyed `vault:<hash>` in the extern-file dictionary, holding the reference VERBATIM (unknown attributes too; a bare `filename='vault:…'` gets no `<vaultref>` it did not have) | Inv. 5 here and plan 59 inv. 5. Announced ONCE PER LOAD per item (`SPlainWave: vault item NOT FOUND, keeping a silent placeholder: <name> (hint: …, sha256:…) -- <why>`), listed in `missingFiles()` (the load's one dialog) and `missingVaultRefs()`. A placeholder the replaced document still holds is reused, and reported all the same. |
+| A wave that is ALSO referenced by path in the same project shares the one object and is saved as the reference | Two references to the same local file are one `SPlainWave` (linkToFile's cache); the vault reference is the one that survives a move to another machine. Logged as a warning. Not gated. |
+
+Gates: `vault_ref_roundtrip`, `vault_ref_missing`, `vault_ref_off` (shell
+CONTRACT inv. 82).

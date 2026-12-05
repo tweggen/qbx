@@ -1,0 +1,195 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Plan 59 V2 (QBX-359): a VAULT REFERENCE in the model and the .qxp: a clip
+  and a sampler layer placed from the vault, saved, loaded, undone, moved.
+
+  Every file is GENERATED (write-test-sample); no third-party sound. No hash
+  is spelled here: the verbs take the item by its path in the vault and the
+  index gives its hash, so nothing below depends on a synthesiser's last bit.
+
+  The fixture: a vault holding Drums/kick.wav (the clip) and Tones/a440.wav
+  (the sampler layer). Track 0 is an audio track; track 1 holds a
+  NassauDigital instance with one zone (id 1) over every key and one layer
+  (id 2), and a note on it. Track 2 holds a LIBRARY instance (the core's
+  overlay records the vault src, which the core must carry unchanged).
+
+  Gated here (ticket QBX-359's acceptance criteria):
+    AC1  a vault reference round-trips save -> load -> save byte for byte, for
+         an extern file AND a sampler layer source (the plain program and a
+         library's overlay), and the saved file names no path into the vault.
+    AC2  the reference survives moving the files inside the vault: rescanned,
+         reloaded, still resolved (by hash; the hint is updated), and an item
+         the index has not hashed yet is hashed ON DEMAND (the background
+         hasher is held, so the count is exact).
+    AC6  undo of a vault placement is exact (the saved project is the one
+         before it, byte for byte) and redo is a vault placement again.
+  The missing half (AC3, AC4, AC5 in one process, find-missing) is
+  vault_ref_missing; the vault switched off is vault_ref_off.
+-->
+<SActionScript version="1" name="vault_ref_roundtrip">
+
+  <setup project="new"/>
+
+  <actions>
+    <set-vault-path path=""/>
+    <write-test-sample clear="vault" path="vault/Drums/kick.wav" kind="kick"/>
+    <write-test-sample path="vault/Tones/a440.wav" kind="tone" hz="440" ms="1500"/>
+    <set-vault-path path="vault"/>
+    <rescan-vault/>
+    <assert-vault-index files="2" hashed="2" onDemand="0"/>
+
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <insert-plugin trackPath="1" slotIndex="0"
+                   format="tw" uid="tw.native.nassaudigital"
+                   name="NassauDigital" vendor="Nassau"
+                   path="" nIn="0" nOut="2"/>
+    <insert-midi-clip trackPath="1" timePos="0" duration="3840" name="Hit"/>
+    <add-note clip="1,0" tick="0" dur="960" key="60" velocity="127" channel="0"/>
+    <add-zone trackPath="1" slotIndex="0" keyLo="0" keyHi="127" rootKey="60" mode="oneshot">
+      <layer src="test:none"/>
+    </add-zone>
+    <insert-plugin trackPath="2" slotIndex="0"
+                   format="tw" uid="tw.native.nassaudigital"
+                   name="NassauDigital" vendor="Nassau"
+                   path="" nIn="0" nOut="2"/>
+    <set-sampler-library trackPath="2" slotIndex="0" path="../sampler_library_keys_v1.xml"/>
+    <save-project path="../../build/test-output/vault_ref_roundtrip/s0.qxp"/>
+
+    <!-- ===================================================== the placements -->
+    <place-vault-item path="Drums/kick.wav" trackPath="0" timePos="0"/>
+    <place-vault-item path="Tones/a440.wav" trackPath="1" slotIndex="0" layer="2"/>
+    <place-vault-item path="Tones/a440.wav" trackPath="2" slotIndex="0" layer="2"/>
+    <wait-sampler-generations trackPath="1" slotIndex="0"/>
+    <wait-sampler-generations trackPath="2" slotIndex="0"/>
+    <assert-sampler-layer trackPath="1" slotIndex="0" layer="2" generation="1" rendering="0"/>
+    <assert-sampler-layer trackPath="2" slotIndex="0" layer="2" generation="1" rendering="0"/>
+    <!-- The core's overlay holds the vault src as text, unchanged. -->
+    <assert-sampler-program trackPath="2" slotIndex="0"
+                            overlayContains="src=&quot;vault:sha256:"
+                            capture="libvault"/>
+    <assert-vault-refs vaultWaves="1" placeholders="0" missing="0"
+                       contains="waves=kick.wav:sha256:"/>
+    <assert-vault-refs contains=":Drums/kick.wav:0|"/>
+    <save-project path="../../build/test-output/vault_ref_roundtrip/s1.qxp"/>
+
+    <!-- The file holds the REFERENCES, and no path into the vault (D6). -->
+    <assert-file-contains path="../../build/test-output/vault_ref_roundtrip/s1.qxp"
+                          text="filename='vault:sha256:"/>
+    <assert-file-contains path="../../build/test-output/vault_ref_roundtrip/s1.qxp"
+                          text="&lt;vaultref hash='sha256:"/>
+    <assert-file-contains path="../../build/test-output/vault_ref_roundtrip/s1.qxp"
+                          text="name='kick.wav' hint='Drums/kick.wav' vault='"/>
+    <assert-file-contains path="../../build/test-output/vault_ref_roundtrip/s1.qxp"
+                          text="name='a440.wav' hint='Tones/a440.wav' vault='"/>
+    <assert-file-contains path="../../build/test-output/vault_ref_roundtrip/s1.qxp"
+                          text="src=&quot;vault:sha256:"/>
+    <assert-file-contains path="../../build/test-output/vault_ref_roundtrip/s1.qxp"
+                          text="vault/Drums" absent="true"/>
+    <assert-file-contains path="../../build/test-output/vault_ref_roundtrip/s1.qxp"
+                          text="vault/Tones" absent="true"/>
+
+    <!-- ============================================ AC6: undo is exact -->
+    <undo count="3"/>
+    <drain-pending-deletes/>
+    <assert-vault-refs vaultWaves="0"/>
+    <save-project path="../../build/test-output/vault_ref_roundtrip/s2.qxp"/>
+    <!-- A whole .qxp is never byte-identical to another save (object ids are
+         addresses; the mixer's duration is not shrunk by an undo, as for any
+         add-sample), so the claim is gated on what the placement wrote: no
+         reference left, and the program texts as they were. -->
+    <assert-file-matches actual="../../build/test-output/vault_ref_roundtrip/s2.qxp" expected="../../build/test-output/vault_ref_roundtrip/s0.qxp"
+                         pattern="&lt;vaultref [^>]*/>" count="0"/>
+    <assert-file-matches actual="../../build/test-output/vault_ref_roundtrip/s2.qxp" expected="../../build/test-output/vault_ref_roundtrip/s0.qxp"
+                         pattern="filename='vault:[^']*'" count="0"/>
+    <assert-file-matches actual="../../build/test-output/vault_ref_roundtrip/s2.qxp" expected="../../build/test-output/vault_ref_roundtrip/s0.qxp"
+                         pattern="&lt;program>.*?&lt;/program>"/>
+    <assert-file-matches actual="../../build/test-output/vault_ref_roundtrip/s2.qxp" expected="../../build/test-output/vault_ref_roundtrip/s0.qxp"
+                         pattern="&lt;library>.*?&lt;/library>"/>
+    <redo count="3"/>
+    <wait-sampler-generations trackPath="1" slotIndex="0"/>
+    <wait-sampler-generations trackPath="2" slotIndex="0"/>
+    <assert-vault-refs vaultWaves="1" placeholders="0"/>
+    <save-project path="../../build/test-output/vault_ref_roundtrip/s3.qxp"/>
+    <assert-file-matches actual="../../build/test-output/vault_ref_roundtrip/s3.qxp" expected="../../build/test-output/vault_ref_roundtrip/s1.qxp"
+                         pattern="&lt;vaultref [^>]*/>" count="3"/>
+    <assert-file-matches actual="../../build/test-output/vault_ref_roundtrip/s3.qxp" expected="../../build/test-output/vault_ref_roundtrip/s1.qxp"
+                         pattern="filename='vault:[^']*'" count="1"/>
+    <assert-file-matches actual="../../build/test-output/vault_ref_roundtrip/s3.qxp" expected="../../build/test-output/vault_ref_roundtrip/s1.qxp"
+                         pattern="&lt;program>.*?&lt;/program>"/>
+    <assert-file-matches actual="../../build/test-output/vault_ref_roundtrip/s3.qxp" expected="../../build/test-output/vault_ref_roundtrip/s1.qxp"
+                         pattern="&lt;library>.*?&lt;/library>"/>
+
+    <!-- Deleting the vault clip and undoing THAT: the undo is remove-sample's
+         inverse (an add-sample built from the live wave), and the wave is gone
+         by then (drained), so only the reference it carries can make the
+         restored clip a vault placement again rather than a path into the
+         vault. (A redo above re-applies place-vault-item itself.) -->
+    <remove-sample trackPath="0" clipIndex="0"/>
+    <drain-pending-deletes/>
+    <assert-vault-refs vaultWaves="0"/>
+    <undo count="1"/>
+    <assert-vault-refs vaultWaves="1" placeholders="0" contains=":Drums/kick.wav:0|"/>
+    <save-project path="../../build/test-output/vault_ref_roundtrip/s3b.qxp"/>
+    <assert-file-matches actual="../../build/test-output/vault_ref_roundtrip/s3b.qxp" expected="../../build/test-output/vault_ref_roundtrip/s1.qxp"
+                         pattern="&lt;vaultref [^>]*/>" count="3"/>
+    <assert-file-matches actual="../../build/test-output/vault_ref_roundtrip/s3b.qxp" expected="../../build/test-output/vault_ref_roundtrip/s1.qxp"
+                         pattern="filename='vault:[^']*'" count="1"/>
+    <assert-file-contains path="../../build/test-output/vault_ref_roundtrip/s3b.qxp" text="vault/Drums" absent="true"/>
+
+    <!-- ======================================= AC1: save -> load -> save -->
+    <load-project path="../../build/test-output/vault_ref_roundtrip/s1.qxp"/>
+    <assert-log level="warn" contains="NOT FOUND" minCount="0" maxCount="0"/>
+    <wait-sampler-generations trackPath="1" slotIndex="0"/>
+    <wait-sampler-generations trackPath="2" slotIndex="0"/>
+    <assert-vault-refs vaultWaves="1" placeholders="0" missing="0"/>
+    <assert-sampler-layer trackPath="1" slotIndex="0" layer="2" generation="1" rendering="0"/>
+    <assert-sampler-layer trackPath="2" slotIndex="0" layer="2" generation="1" rendering="0"/>
+    <assert-sampler-program trackPath="2" slotIndex="0" equalsCaptured="libvault"/>
+    <render filename="vrr_loaded.wav" format="wav" quality="10" durationSec="1"/>
+    <!-- 0.4-0.9 s: the kick (300 ms) is over; the vault tone plays on the
+         two sampler tracks. Silence here would be an unresolved layer. -->
+    <assert-audio-energy filename="vrr_loaded.wav" startFrame="19200" frameCount="24000"
+                         minRms="0.05"/>
+    <save-project path="../../build/test-output/vault_ref_roundtrip/s4.qxp"/>
+    <!-- Every reference and both program texts byte for byte (the file as a
+         whole cannot be: object ids are addresses, and the loader orders). -->
+    <assert-file-matches actual="../../build/test-output/vault_ref_roundtrip/s4.qxp" expected="../../build/test-output/vault_ref_roundtrip/s1.qxp"
+                         pattern="&lt;vaultref [^>]*/>" count="3"/>
+    <assert-file-matches actual="../../build/test-output/vault_ref_roundtrip/s4.qxp" expected="../../build/test-output/vault_ref_roundtrip/s1.qxp"
+                         pattern="filename='vault:[^']*'" count="1"/>
+    <assert-file-matches actual="../../build/test-output/vault_ref_roundtrip/s4.qxp" expected="../../build/test-output/vault_ref_roundtrip/s1.qxp"
+                         pattern="&lt;program>.*?&lt;/program>"/>
+    <assert-file-matches actual="../../build/test-output/vault_ref_roundtrip/s4.qxp" expected="../../build/test-output/vault_ref_roundtrip/s1.qxp"
+                         pattern="&lt;library>.*?&lt;/library>"/>
+
+    <!-- ============================ AC2: moved inside the vault, by hash -->
+    <test-file-op op="rename" path="vault/Drums/kick.wav" to="vault/Moved/Deep/kick-renamed.wav"/>
+    <test-file-op op="rename" path="vault/Tones/a440.wav" to="vault/Elsewhere/tone.wav"/>
+    <!-- Stat only: the background hasher is HELD, so the moved files are
+         indexed and NOT hashed when the project loads. -->
+    <rescan-vault wait="0" holdHashing="1"/>
+    <assert-vault-index files="2" hashed="0" onDemand="0"/>
+    <load-project path="../../build/test-output/vault_ref_roundtrip/s1.qxp"/>
+    <assert-log level="warn" contains="NOT FOUND" minCount="0" maxCount="0"/>
+    <!-- Each item hashed ONCE, on demand: the clip's at load, the layers'
+         (two layers, one item) when their program bound. -->
+    <assert-vault-index onDemand="2" hashed="2"/>
+    <rescan-vault holdHashing="0"/>
+    <wait-sampler-generations trackPath="1" slotIndex="0"/>
+    <wait-sampler-generations trackPath="2" slotIndex="0"/>
+    <assert-vault-refs vaultWaves="1" placeholders="0" missing="0"
+                       contains="waves=kick.wav:sha256:"/>
+    <assert-vault-refs contains=":Moved/Deep/kick-renamed.wav:0|"/>
+    <assert-sampler-layer trackPath="1" slotIndex="0" layer="2" generation="1" rendering="0"/>
+    <assert-sampler-layer trackPath="2" slotIndex="0" layer="2" generation="1" rendering="0"/>
+    <save-project path="../../build/test-output/vault_ref_roundtrip/s5.qxp"/>
+    <!-- The hint is the LAST KNOWN path; the name stays the one placed. -->
+    <assert-file-contains path="../../build/test-output/vault_ref_roundtrip/s5.qxp"
+                          text="name='kick.wav' hint='Moved/Deep/kick-renamed.wav' vault='"/>
+    <assert-file-contains path="../../build/test-output/vault_ref_roundtrip/s5.qxp"
+                          text="name='a440.wav' hint='Elsewhere/tone.wav' vault='"/>
+  </actions>
+
+</SActionScript>

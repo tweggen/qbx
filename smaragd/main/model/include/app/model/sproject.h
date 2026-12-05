@@ -22,6 +22,7 @@
 #include "tw/core/twtypes.h"
 #include "tw/events/twtempomap.h"
 #include "tw/pages/capture_page_pool.h"
+#include "app/model/svaultref.h"
 
 class QDomElement;
 
@@ -529,6 +530,22 @@ public:
     void noteMissingFile( const QString &stored, const QString &resolved );
     const QVector<MissingFile> &missingFiles() const { return missingFiles_; }
 
+    // ---- VAULT REFERENCES THAT DID NOT RESOLVE (plan 59 V2, QBX-359) -----
+    //
+    // Every vault reference of this document that has no local file here --
+    // a clip's (the placeholder) and a sampler layer's -- ONE entry per hash,
+    // with why it did not resolve. It is what "Find missing" searches for.
+    // Cleared by beginLoad() like missingFiles(); unlike it, a sampler layer
+    // can add to it after the load, when its program binds.
+    struct MissingVaultRef {
+        SVaultRef ref;
+        QString   why;
+        QString   where;     // "clip" or "sampler layer"
+    };
+    void noteMissingVaultRef( const SVaultRef &ref, const QString &why,
+                              const QString &where );
+    const QVector<MissingVaultRef> &missingVaultRefs() const { return missingVaultRefs_; }
+
     // Re-point an already-loaded extern file at a different path on disk, with
     // the SAME content (a COPY made by "Collect external media"). Rekeys
     // externFileDict_ and tells the object, so the next save serializes the new
@@ -635,6 +652,7 @@ private:
     // See missingFiles() / isLoading() above.
     bool isLoading_ = false;
     QVector<MissingFile> missingFiles_;
+    QVector<MissingVaultRef> missingVaultRefs_;
     QHash<QString,SObject*> assetDict_;
     QHash<QString,SObject*> arrangementDict_;
     // See pinLoadedOrphan(). One reference per entry, taken with addRef().

@@ -1277,6 +1277,9 @@ SApplication::SApplication( int &argc, char **argv )
     // below reads a preference; main() reads the log and theme keys after
     // this constructor returns. With no vault, nothing changes (inv. 9).
     SSettings::instance().attachVault();
+    // Plan 59 V2 (QBX-359): vault references in a project resolve through the
+    // index, by hash, before anything downstream sees them.
+    SVaultIndex::installResolver();
 
     // Proposal 38 gate 3: the media cache's root and cap, and the two hooks
     // the media layer places through. Before the plugin scan for no reason

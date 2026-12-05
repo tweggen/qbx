@@ -147,6 +147,8 @@ public:
 
 protected:
     virtual int serializeSelfAttributes( QTextStream &o );
+    // The <vaultref> of a vault item (plan 59 V2).
+    int serializeInlineChildren( QTextStream &o ) override;
 
     // Proposal 27 (M0): persist/restore the straight preview via the sidecar
     // store, keyed by the decoded content hash + project rate. UI thread only
@@ -159,6 +161,13 @@ protected:
                               offset_t skip, offset_t forLength ) override;
 
 private:
+    // The load of a VAULT REFERENCE (plan 59 V2, QBX-359): resolved through
+    // the index by hash to a local file, else a placeholder that keeps the
+    // reference verbatim. `stored` is the element's own `filename`.
+    static SLink *instantiateVaultRef_( SProject &project, const QDomElement &element,
+                                        const SVaultRef &ref, const QString &stored,
+                                        bool hadElement );
+
     // Proposal 27 M1: enqueue background sidecar analysis (onsets, loudness)
     // for this wave's content on the project's worker pool. No-ops when the
     // revalidator is disabled, the store is disabled, or the sidecars already
@@ -175,6 +184,9 @@ private:
     // accident at best: the reference is unresolvable HERE, so this machine has
     // no standing to rewrite where it points.
     QString storedSpelling_;
+    // False only for a MISSING vault item read from a bare
+    // `filename='vault:…'` with no <vaultref> child: written back as it was.
+    bool    writeVaultRefElement_ = true;
     // The duration the project recorded for the absent file, in project frames.
     length_t missingDuration_ = 0;
     SPlainWaveRendererInline *inlineRenderer_;

@@ -1,5 +1,6 @@
 #include "app/shell/svaultindex.h"
 #include "app/shell/svault.h"
+#include "app/model/svaultref.h"
 
 #include "tw/core/twlog.h"
 
@@ -463,6 +464,10 @@ void SVaultIndex::queueHash_( const QString &rel, const Entry &e )
     if( fl != inFlight_.constEnd() && fl->first == e.size && fl->second == e.mtime )
         return;   // already queued for exactly this state
     inFlight_.insert( rel, qMakePair( e.size, e.mtime ) );
+    if( hashingHeld_ ) {   // the test seam: indexed, not hashed
+        heldRels_ << rel;
+        return;
+    }
 
     const QString abs = absOf_( rel );
     const quint64 gen = gen_;
@@ -498,6 +503,7 @@ void SVaultIndex::applyHash_( quint64 gen, const QString &rel, qint64 size,
     auto it = entries_.find( rel );
     if( it == entries_.end() || it->size != size || it->mtime != mtime )
         return;   // the scan has moved on; its own job is queued
+    if( stable && it->hash == hash ) return;   // hashed on demand meanwhile (find)
     if( !stable ) {
         TW_LOGI( "vault", "vault index: '%s' changed while it was read; the "
                  "next scan hashes it", rel.toUtf8().constData() );
@@ -722,6 +728,241 @@ QString SVaultIndex::describe() const
       << QStringLiteral( "indexWrites=" ) + QString::number( indexWrites_ )
       << QStringLiteral( "watched=" )
          + QString::number( watcher_ ? watcher_->directories().size() : 0 )
-      << QStringLiteral( "conflictList=" ) + cl.join( QLatin1Char( ';' ) );
+      << QStringLiteral( "conflictList=" ) + cl.join( QLatin1Char( ';' ) )
+      // Plan 59 V2 (QBX-359), appended.
+      << QStringLiteral( "onDemand=" ) + QString::number( onDemand_ )
+      << QStringLiteral( "resolves=" ) + QString::number( resolves_ )
+      << QStringLiteral( "mismatches=" ) + QString::number( mismatches_ );
     return f.join( QLatin1Char( '|' ) );
+}
+
+// --- resolution (plan 59 V2, QBX-359) ---------------------------------------
+
+QString SVaultIndex::hashNow_( const QString &rel )
+{
+    auto it = entries_.find( rel );
+    if( it == entries_.end() ) return QString();
+    const QString abs = absOf_( rel );
+    QString err;
+    const QString h = hashFile( abs, &err );
+    if( h.isEmpty() ) {
+        TW_LOGW( "vault", "vault: '%s' cannot be read to hash it: %s",
+                 rel.toUtf8().constData(), err.toUtf8().constData() );
+        return QString();
+    }
+    const QFileInfo fi( abs );
+    it->size  = fi.size();
+    it->mtime = mtimeOf( fi );
+    it->hash  = h;
+    // A queued job for this file is now redundant; applyHash_ ignores a hash
+    // the entry already has.
+    inFlight_.remove( rel );
+    ++rehashes_;
+    ++onDemand_;
+    rebuildByHash_();
+    scheduleSave_();
+    emit indexChanged();
+    return h;
+}
+
+QString SVaultIndex::ensureHashed( const QString &relPath )
+{
+    if( !active_ || !entries_.contains( relPath ) ) return QString();
+    const QString h = entries_.value( relPath ).hash;
+    return h.isEmpty() ? hashNow_( relPath ) : h;
+}
+
+void SVaultIndex::setHashingHeld( bool held )
+{
+    if( held == hashingHeld_ ) return;
+    hashingHeld_ = held;
+    if( held ) return;
+    // Hand back what was held: forget it was queued, and let a scan queue
+    // whatever still has no hash.
+    for( const QString &rel : heldRels_ ) inFlight_.remove( rel );
+    heldRels_.clear();
+    if( active_ ) rescan();
+}
+
+SVaultIndex::Found SVaultIndex::find( const QString &hash, qint64 size )
+{
+    Found f;
+    if( !active_ ) {
+        f.why = QStringLiteral( "no vault index is active" );
+        return f;
+    }
+    // A project opened at startup is read before the event loop runs the
+    // startup scan: run it now (a stat walk; hashing stays lazy).
+    if( scanScheduled_ ) rescan();
+
+    // 1. The paths the index holds for this hash, unchanged since hashed.
+    const QStringList known = byHash_.value( hash );
+    for( const QString &rel : known ) {
+        const QFileInfo fi( absOf_( rel ) );
+        if( !fi.isFile() ) continue;
+        const Entry e = entries_.value( rel );
+        if( fi.size() == e.size && mtimeOf( fi ) == e.mtime ) {
+            f.rel = rel;
+            break;
+        }
+        // Changed since it was hashed: identity is the bytes, read them.
+        if( hashNow_( rel ) == hash ) {
+            f.rel = rel;
+            break;
+        }
+    }
+
+    // 2. Not hashed yet, and of this size: hash it now.
+    QStringList keys = entries_.keys();
+    std::sort( keys.begin(), keys.end() );
+    if( f.rel.isEmpty() && size > 0 ) {
+        for( const QString &rel : keys ) {
+            const Entry e = entries_.value( rel );
+            if( !e.hash.isEmpty() || e.size != size ) continue;
+            if( hashNow_( rel ) == hash ) {
+                f.rel = rel;
+                break;
+            }
+        }
+    }
+    if( !f.rel.isEmpty() ) {
+        ++resolves_;
+        return f;
+    }
+
+    // Not here. A file of the same size with other bytes is REPORTED (§7 V2):
+    // it is exactly what a name- or size-based resolver would wrongly use.
+    QString example;
+    int unhashed = 0;
+    for( const QString &rel : keys ) {
+        const Entry e = entries_.value( rel );
+        if( e.hash.isEmpty() ) { ++unhashed; continue; }
+        if( size > 0 && e.size == size && e.hash != hash ) {
+            if( example.isEmpty() ) example = rel;
+            ++f.sizeMatches;
+        }
+    }
+    if( f.sizeMatches > 0 ) {
+        ++mismatches_;
+        f.why = QStringLiteral( "no vault file has these bytes; %1 file(s) of the same "
+                                "size hash differently (e.g. '%2'), not used" )
+                    .arg( f.sizeMatches ).arg( example );
+    } else {
+        f.why = QStringLiteral( "no vault file has these bytes (%1 file(s) indexed, "
+                                "%2 not hashed yet)" )
+                    .arg( entries_.size() ).arg( unhashed );
+    }
+    return f;
+}
+
+void SVaultIndex::installResolver()
+{
+    svaultref::setResolver( []( const SVaultRef &ref ) {
+        svaultref::Resolution r;
+        const SVault &v = SVault::instance();
+        switch( v.state() ) {
+        case SVault::State::Disabled:
+            r.why = QStringLiteral( "the vault is disabled (SMARAGD_VAULT_DIR=off)" );
+            return r;
+        case SVault::State::Absent:
+            r.why = QStringLiteral( "no vault is set up on this machine" );
+            return r;
+        case SVault::State::Unavailable:
+            r.why = QStringLiteral( "the vault is unavailable: %1" ).arg( v.reason() );
+            return r;
+        case SVault::State::Present:
+            break;
+        }
+        SVaultIndex &idx = instance();
+        const Found f = idx.find( ref.hash, ref.size );
+        if( f.rel.isEmpty() ) {
+            r.why = f.why;
+            return r;
+        }
+        r.path        = QDir::cleanPath( idx.absOf_( f.rel ) );
+        r.found       = ref;
+        r.found.hint  = f.rel;
+        r.found.name  = QFileInfo( f.rel ).fileName();
+        r.found.size  = QFileInfo( r.path ).size();
+        r.found.vault = v.id();
+        return r;
+    } );
+}
+
+QHash<QString, QString> SVaultIndex::searchFolders( const QStringList &folders,
+                                                    const QHash<QString, qint64> &wanted,
+                                                    int *hashed )
+{
+    QHash<QString, QString> out;
+    int n = 0;
+    QSet<qint64> sizes;
+    bool anySize = false;
+    for( auto it = wanted.cbegin(); it != wanted.cend(); ++it ) {
+        if( it.value() > 0 ) sizes.insert( it.value() );
+        else anySize = true;
+    }
+    QStringList stack;
+    for( const QString &f : folders ) stack << QDir::cleanPath( f );
+    std::sort( stack.begin(), stack.end() );
+    // Depth first, sorted, so "the first found" is reproducible.
+    while( !stack.isEmpty() && out.size() < wanted.size() ) {
+        const QString dir = stack.takeFirst();
+        const QFileInfoList list = QDir( dir ).entryInfoList(
+            QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot | QDir::Hidden, QDir::Name );
+        QStringList sub;
+        for( const QFileInfo &fi : list ) {
+            if( fi.isDir() ) {
+                if( !fi.isSymLink() ) sub << fi.absoluteFilePath();
+                continue;
+            }
+            if( !fi.isFile() ) continue;
+            if( !anySize && !sizes.contains( fi.size() ) ) continue;
+            const QString h = hashFile( fi.absoluteFilePath() );
+            ++n;
+            if( h.isEmpty() || !wanted.contains( h ) || out.contains( h ) ) continue;
+            out.insert( h, fi.absoluteFilePath() );
+        }
+        stack = sub + stack;
+    }
+    if( hashed ) *hashed = n;
+    return out;
+}
+
+QString SVaultIndex::copyIntoVault( const QString &absSource, const QString &intoRel,
+                                    QString *rel )
+{
+    if( !active_ ) return QStringLiteral( "no vault is open" );
+    const QString into = QDir::cleanPath( intoRel.isEmpty() ? QStringLiteral( "." ) : intoRel );
+    if( QDir::isAbsolutePath( into ) || into.startsWith( QLatin1String( ".." ) )
+        || ( into.startsWith( QLatin1Char( '.' ) ) && into != QLatin1String( "." ) ) )
+        return QStringLiteral( "'%1' is not a folder of the vault" ).arg( intoRel );
+    const QString dir = absOf_( into );
+    if( !QDir().mkpath( dir ) ) return QStringLiteral( "cannot create %1" ).arg( dir );
+
+    const QString srcHash = hashFile( absSource );
+    if( srcHash.isEmpty() ) return QStringLiteral( "cannot read %1" ).arg( absSource );
+    const QFileInfo src( absSource );
+    const QString base = src.completeBaseName();
+    const QString ext  = src.suffix().isEmpty() ? QString() : QLatin1Char( '.' ) + src.suffix();
+    for( int i = 1; i < 1000; ++i ) {
+        const QString name = i == 1 ? src.fileName()
+                                    : QStringLiteral( "%1 (%2)%3" ).arg( base ).arg( i ).arg( ext );
+        const QString dest = QDir( dir ).filePath( name );
+        if( QFileInfo::exists( dest ) ) {
+            if( hashFile( dest ) == srcHash ) {   // the same bytes: reuse
+                if( rel ) *rel = relOf_( dest );
+                return QString();
+            }
+            continue;                             // never overwrite
+        }
+        if( !QFile::copy( absSource, dest ) )
+            return QStringLiteral( "cannot copy %1 to %2" ).arg( absSource, dest );
+        TW_LOGI( "vault", "vault: %s added as %s", absSource.toUtf8().constData(),
+                 relOf_( dest ).toUtf8().constData() );
+        rescan();
+        waitIdle( 60000 );
+        if( rel ) *rel = relOf_( dest );
+        return QString();
+    }
+    return QStringLiteral( "no free name for %1 in %2" ).arg( src.fileName(), into );
 }

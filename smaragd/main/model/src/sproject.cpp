@@ -413,6 +413,17 @@ void SProject::beginLoad()
 {
     isLoading_ = true;
     missingFiles_.clear();
+    missingVaultRefs_.clear();
+}
+
+void SProject::noteMissingVaultRef( const SVaultRef &ref, const QString &why,
+                                    const QString &where )
+{
+    // One entry per ITEM: six clips and a layer on one absent sample are one
+    // thing to find.
+    for( const MissingVaultRef &m : missingVaultRefs_ )
+        if( m.ref.hash == ref.hash ) return;
+    missingVaultRefs_.push_back( MissingVaultRef{ ref, why, where } );
 }
 
 void SProject::endLoad()

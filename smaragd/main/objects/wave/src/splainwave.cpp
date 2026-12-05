@@ -12,6 +12,9 @@
 #include "app/model/sappcontext.h"
 #include "app/model/sfilepathref.h"
 #include "app/model/sproject.h"
+#include "app/model/slink.h"
+#include "app/model/svaultref.h"
+#include "tw/core/twlog.h"
 #include "tw/schedule/capture_aspects.h"  // Preview/Playback/... bits
 #include "tw/schedule/capture_revalidator.h"
 #include "tw/graph/twcomponent.h"
@@ -38,6 +41,22 @@ int SPlainWave::serializeSelfAttributes( QTextStream &o )
     // machine — a project carried here from another OS would come back with its
     // unreachable samples rewritten relative to a folder they were never in,
     // and would then be broken on the machine where they do exist.
+    // A VAULT ITEM (plan 59 V2) is saved as its reference, never as the local
+    // path it resolved to: that path is outside the project and means nothing
+    // on another machine (D6). `filename` carries `vault:<hash>` -- what an
+    // older build keeps as a placeholder, and enough for this one to resolve
+    // -- and the <vaultref> child (serializeInlineChildren) the rest. A
+    // missing one writes back exactly the `filename` the file had, or none.
+    if( vaultRef().isValid() || ( missing_ && fileName_.startsWith( QLatin1String( "vault:" ) ) ) ) {
+        const QString stored = missing_ ? storedSpelling_
+                                        : SVaultRef::srcOf( vaultRef().hash );
+        if( !stored.isEmpty() )
+            o << " filename='" << stored.toHtmlEscaped().replace( QLatin1Char( '\'' ),
+                                                                  QStringLiteral( "&apos;" ) )
+              << "'";
+        SExternFile::serializeSelfAttributes( o );
+        return 0;
+    }
     const QString stored =
         missing_ ? storedSpelling_
                  : SFilePathRef::toStored(
@@ -45,6 +64,16 @@ int SPlainWave::serializeSelfAttributes( QTextStream &o )
                        project ? project->projectFilePath() : QString() );
     o << " filename='" << stored << "'";
     SExternFile::serializeSelfAttributes( o );
+    return 0;
+}
+
+int SPlainWave::serializeInlineChildren( QTextStream &o )
+{
+    // The reference itself, verbatim for a missing one (inv. 5): what was read
+    // is what is written, unknown attributes included.
+    if( !writeVaultRefElement_ ) return 0;
+    if( vaultRef().isValid() || ( missing_ && fileName_.startsWith( QLatin1String( "vault:" ) ) ) )
+        o << vaultRef().toXml() << "\n";
     return 0;
 }
 
@@ -653,6 +682,85 @@ SLink *SPlainWave::linkToMissingFile( SProject &project,
     return new SLink( *w );
 }
 
+namespace {
+
+// The duration the element recorded, in project frames (0 when absent): a
+// placeholder has no file to ask.
+length_t recordedDuration( SProject &project, const QDomElement &element )
+{
+    const QString durationSec = element.attribute( "durationSec" );
+    if( durationSec.isEmpty() ) return 0;
+    const int srate = project.getSRate() > 0 ? project.getSRate() : 48000;
+    return (length_t) ( durationSec.toDouble() * srate + 0.5 );
+}
+
+}  // namespace
+
+SLink *SPlainWave::instantiateVaultRef_( SProject &project, const QDomElement &element,
+                                         const SVaultRef &ref, const QString &stored,
+                                         bool hadElement )
+{
+    // RESOLVED THROUGH THE INDEX, BY HASH ONLY (plan 59 §3.7, inv. 1 and 4):
+    // the name and the hint are never consulted, and everything downstream --
+    // linkToFile, the factory, the decoder -- sees a LOCAL path.
+    const svaultref::Resolution r = svaultref::resolve( ref );
+    QString why = r.why;
+    if( !r.path.isEmpty() ) {
+        QString local = r.path;
+        if( SLink *lk = project.linkToFile( local ) ) {
+            if( SExternFile *xf = qobject_cast<SExternFile *>( &lk->getSObject() ) ) {
+                if( !xf->vaultRef().isValid() && !xf->isMissing() ) {
+                    // The same file is ALSO referenced by its path elsewhere
+                    // in this project; one object holds both, and it is saved
+                    // as the vault reference from now on.
+                    TW_LOGW( "vault", "vault: %s is also referenced by path in this "
+                             "project; both are saved as the vault reference",
+                             local.toUtf8().constData() );
+                }
+                // The hint is the LAST KNOWN path (§3.6): where it was found.
+                SVaultRef now = ref;
+                if( !r.found.hint.isEmpty() ) now.hint = r.found.hint;
+                xf->setVaultRef( now );
+            }
+            TW_LOGI( "vault", "vault: %s resolved to %s",
+                     ref.label().toUtf8().constData(), local.toUtf8().constData() );
+            return lk;
+        }
+        why = QStringLiteral( "the vault file %1 cannot be read" ).arg( r.path );
+    }
+
+    // MISSING (§3.7): no vault, no entry, or a hash mismatch. The placeholder
+    // every unreachable sample gets, keyed by the hash so every clip on the
+    // item shares it, saved back verbatim (inv. 5), announced and reported.
+    const QString key = SVaultRef::srcOf( ref.hash );
+    // Announced ONCE PER LOAD per item: the first clip on it in this load
+    // logs, the others only share the placeholder. (A load replaces the
+    // document in place, so a placeholder the previous document holds can
+    // still be in the dictionary; it is reused, and reported all the same.)
+    bool reported = false;
+    for( const SProject::MissingVaultRef &m : project.missingVaultRefs() )
+        if( m.ref.hash == ref.hash ) reported = true;
+    if( !reported )
+        qWarning().noquote() << QStringLiteral( "SPlainWave: vault item NOT FOUND, keeping a "
+                                                "silent placeholder: %1 -- %2" )
+                                    .arg( ref.label(), why );
+    project.noteMissingFile( QStringLiteral( "vault item " ) + ref.label(),
+                             key + QStringLiteral( " -- " ) + why );
+    project.noteMissingVaultRef( ref, why, QStringLiteral( "clip" ) );
+    if( SExternFile *existing = project.externFiles().value( key ) )
+        return new SLink( *existing );
+    SPlainWave *w = new SPlainWave( &project );
+    w->setVaultRef( ref );
+    // Verbatim means verbatim: a bare `filename='vault:…'` (an older build's
+    // save) gets no <vaultref> it did not have.
+    w->writeVaultRefElement_ = hadElement;
+    if( w->setMissingWave( key, stored, recordedDuration( project, element ) ) < 0 ) {
+        delete w;
+        return NULL;
+    }
+    return new SLink( *w );
+}
+
 SLink *SPlainWave::instantiateFromDomElement( 
     SProjectLoader &projectLoader, QDomElement &element, SObject *parent )
 {
@@ -662,6 +770,23 @@ SLink *SPlainWave::instantiateFromDomElement(
     // NB: use the QString directly. Casting QString::data() (QChar*, UTF-16) to
     // const char* truncates the path at the first byte (e.g. "C:/..." -> "C").
     QString fileName = element.attribute( "filename" );
+
+    // A VAULT REFERENCE (plan 59 V2): the <vaultref> child, else a bare
+    // `filename='vault:<hash>'` (a file an older build saved back).
+    {
+        SVaultRef ref;
+        bool vault = SVaultRef::fromElement(
+            element.firstChildElement( QStringLiteral( "vaultref" ) ), &ref );
+        const bool hadElement = vault;
+        if( !vault && SVaultRef::isVaultSrc( fileName ) ) {
+            ref.hash = fileName.mid( 6 );
+            vault    = true;
+        }
+        if( vault )
+            return instantiateVaultRef_( projectLoader.getProject(), element, ref,
+                                         fileName, hadElement );
+    }
+
     if( fileName.isEmpty() ) {
         qWarning() << "SPlainWave: missing/empty filename attribute.";
         return NULL;
@@ -723,14 +848,8 @@ SLink *SPlainWave::instantiateFromDomElement(
     // SPlainWave overrides hasDuration()/getDuration() out of its component, so
     // SObject::readPreChildrenAttributes' `duration_` is never consulted for a
     // wave and reading the attribute here is the only way to recover it.
-    length_t durationFrames = 0;
-    const QString durationSec = element.attribute( "durationSec" );
-    if( !durationSec.isEmpty() ) {
-        const int srate = project.getSRate() > 0 ? project.getSRate() : 48000;
-        durationFrames = (length_t) ( durationSec.toDouble() * srate + 0.5 );
-    }
     return SPlainWave::linkToMissingFile( project, resolved, fileName,
-                                          durationFrames );
+                                          recordedDuration( project, element ) );
 }
 
 // Phase 5e: Page cache implementation

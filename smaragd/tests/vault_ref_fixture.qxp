@@ -1,0 +1,62 @@
+<SProject fileName='' rootId='106507358755120' formatVersion='3' bpmTempo='120' sampleRate='48000' channels='2' posFactor='1/48000' candidateRates='44100,48000,88200,96000' properties='{"cycle":false,"gridVisible":true,"metronome":false,"rangeEnd":0,"rangeStart":0,"rangeValid":false,"rulerMode":"bars","snapToGrid":true,"timelineScrollX":0,"timelineZoomSecondWidth":30}'>
+<SStdMixer masterLaneId='106507362652736' id='106507358755120' nRefs='1' hasDuration='1' durationSec='2.05' muted='false' solo='false' armedForRecording='false' volume='0' pan='0' delay='0'>
+<SLink objectId='106507362645872' hasStartTime='1' startTime='0'>
+</SLink>
+<SLink objectId='106507362852848' hasStartTime='1' startTime='0'>
+</SLink>
+</SStdMixer>
+<STrack pluginChainId='106507361755872' systemRole='master' id='106507362652736' nRefs='1' hasDuration='1' durationSec='2.08333e-05' muted='false' solo='false' armedForRecording='false' volume='0' pan='0' delay='0' hidden='true' sName='Master'>
+<SLink objectId='106507362636800' hasStartTime='1' startTime='0'>
+</SLink>
+</STrack>
+<SPluginChain id='106507361755872' nRefs='1' hasDuration='1' durationSec='2.08333e-05' muted='false' solo='false' armedForRecording='false' volume='0' pan='0' delay='0' sName='Effects'>
+</SPluginChain>
+<STrack pluginChainId='106507362484128' systemRole='conductor' id='106507362636800' nRefs='1' hasDuration='1' durationSec='2.08333e-05' muted='false' solo='false' armedForRecording='false' volume='0' pan='0' delay='0' sName='Conductor'>
+</STrack>
+<SPluginChain id='106507362484128' nRefs='1' hasDuration='1' durationSec='2.08333e-05' muted='false' solo='false' armedForRecording='false' volume='0' pan='0' delay='0' sName='Effects'>
+</SPluginChain>
+<STrack pluginChainId='106507362643264' id='106507362645872' nRefs='1' hasDuration='1' durationSec='0.3' muted='false' solo='false' armedForRecording='false' volume='0' pan='0' delay='0' sName='GrumpyNarwhal'>
+<SLink objectId='106507362723552' hasStartTime='1' startTime='0'>
+</SLink>
+</STrack>
+<SPluginChain id='106507362643264' nRefs='1' hasDuration='1' durationSec='2.08333e-05' muted='false' solo='false' armedForRecording='false' volume='0' pan='0' delay='0' sName='Effects'>
+</SPluginChain>
+<STrack pluginChainId='106507362763200' id='106507362852848' nRefs='1' hasDuration='1' durationSec='3.5' muted='false' solo='false' armedForRecording='false' volume='0' pan='0' delay='0' sName='GrumpyWaffle'>
+<SLink objectId='106507358744240' hasStartTime='1' startTime='0' startTicks='0'>
+</SLink>
+</STrack>
+<SPluginChain id='106507362763200' nRefs='1' hasDuration='0' muted='false' solo='false' armedForRecording='false' volume='0' pan='0' delay='0' sName='Effects'>
+<SLink objectId='106507362784400' hasStartTime='1' startTime='0'>
+</SLink>
+</SPluginChain>
+<SPluginSlot id='106507362784400' nRefs='1' hasDuration='0' muted='false' solo='false' armedForRecording='false' volume='0' pan='0' delay='0' sName='NassauDigital' bypassed='false' format='tw' uid='tw.native.nassaudigital' name='NassauDigital' vendor='Nassau' path='' nIn='0' nOut='2' isInstrument='true'>
+<state encoding='base64'>VFdORAEAAAA=</state>
+<SLink objectId='106507362794624' hasStartTime='1' startTime='0'>
+</SLink>
+</SPluginSlot>
+<SMidiSequence ppq='960' lengthTicks='3840' origin='drawn' id='106507362669648' nRefs='1' hasDuration='1' durationSec='2' muted='false' solo='false' armedForRecording='false' volume='0' pan='0' delay='0' sName='Hit'>
+ <events count='1'>
+  <e k='note' t='0' d='960' ch='0' key='60' v='127' v2='64'/>
+ </events>
+</SMidiSequence>
+<SMidiCut srcStartTicks='0' lengthTicks='3840' loopTicks='0' rate='1' id='106507358744240' nRefs='1' hasDuration='1' durationSec='2' muted='false' solo='false' armedForRecording='false' volume='0' pan='0' delay='0' sName='Hit'>
+<SLink objectId='106507362669648' hasStartTime='1' startTime='0' startTicks='0'>
+</SLink>
+</SMidiCut>
+<SSamplerProgram id='106507362794624' nRefs='1' hasDuration='0' muted='false' solo='false' armedForRecording='false' volume='0' pan='0' delay='0' sName='NassauDigital program'>
+<program><![CDATA[<NassauDigitalProgram version="1" name="" polyphony="32" busDrive="0" outputLevel="0" masterTune="0" busDrive1="0" busDrive2="0" busDrive3="0" busDrive4="0" busDrive5="0" busDrive6="0" busDrive7="0" busDrive8="0" outputLevel1="0" outputLevel2="0" outputLevel3="0" outputLevel4="0" outputLevel5="0" outputLevel6="0" outputLevel7="0" outputLevel8="0" nextId="3">
+  <zone id="1" keyLo="0" keyHi="127" velLo="1" velHi="127" rootKey="60" keyTrack="1" mode="oneshot" tempoMethod="stretch" drive="0" driveCurve="soft" driveMix="1" filter="off" cutoff="20000" resonance="0" filterKeyTrack="0" filterEnvAmount="0" attack="0" hold="0" decay="0" sustain="1" release="0.05" filterAttack="0" filterDecay="0" filterSustain="1" filterRelease="0.05" lfoRate="2" lfoToPitch="0" lfoToCutoff="0" lfoToPan="0" velToLevel="1" velToCutoff="0" velToStart="0" modWheelToLfoDepth="0" modWheelToCutoff="0" pan="0" level="0" tune="0" choke="0" output="main" pad="-1" oversample="4">
+    <layer id="2" src="vault:sha256:1c3b7c500eb006d6d1a37681b4800c9c17b8de794468f5bfeaf68a3b5ad2b3b1" start="0" end="-1" loopStart="-1" loopEnd="-1" beats="0" velLo="1" velHi="127" velFade="0" rrGroup="0" tune="0" level="0" pan="0" reverse="0"/>
+  </zone>
+</NassauDigitalProgram>
+]]></program>
+<vaultref hash='sha256:1c3b7c500eb006d6d1a37681b4800c9c17b8de794468f5bfeaf68a3b5ad2b3b1' size='144044' name='a440.wav' hint='Tones/a440.wav' vault='2ebe94ff-4113-40a6-b633-43da5b03aaa9'/>
+</SSamplerProgram>
+<SPlainWave filename='vault:sha256:4e839bfa329bb8610c6977e99a00fac8d4cd7106b4c68722431072509180134a' id='106507362650496' nRefs='1' hasDuration='1' durationSec='0.3' muted='false' solo='false' armedForRecording='false' volume='0' pan='0' delay='0'>
+<vaultref hash='sha256:4e839bfa329bb8610c6977e99a00fac8d4cd7106b4c68722431072509180134a' size='28844' name='kick.wav' hint='Drums/kick.wav' vault='2ebe94ff-4113-40a6-b633-43da5b03aaa9' zfuture='kept by a build that does not know it'/>
+</SPlainWave>
+<SCut srcStart='0' startOffset='0' cutDuration='14400' loopLength='0' stretch='1' pitchCents='0' grainSizeMs='42.6667' crossfadeMs='10.6667' id='106507362723552' nRefs='1' hasDuration='1' durationSec='0.3' muted='false' solo='false' armedForRecording='false' volume='0' pan='0' delay='0'>
+<SLink objectId='106507362650496' hasStartTime='1' startTime='0'>
+</SLink>
+</SCut>
+</SProject>
