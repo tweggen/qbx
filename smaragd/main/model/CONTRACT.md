@@ -1438,7 +1438,7 @@ by, and `SProject::missingVaultRefs()` lists, one per hash, the references
 of the current document that did not resolve (cleared by `beginLoad()`; a
 sampler layer may add to it after the load, when its program binds). The
 rules are shell CONTRACT inv. 82. "Find missing" re-links LIVE (QBX-368,
-shell inv. 83): `SProject::relinkMissingExternFile()` turns a placeholder
+shell inv. 85): `SProject::relinkMissingExternFile()` turns a placeholder
 into the wave of the found file (`SExternFile::relinkMissingTo`, which tells
 its dependents through `SObject::notifyDependentsRebound()`), and
 `forgetMissingVaultRef()` takes the item off both missing lists.

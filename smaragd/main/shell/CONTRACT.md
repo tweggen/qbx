@@ -3452,7 +3452,7 @@ from SApplication's constructor right after `bind()`).
    files whose BYTES are one of `missingVaultRefs()` (only files of a wanted
    size are hashed), and may copy each find into a vault folder (never moved,
    nothing overwritten, the same bytes reused). Every find re-links LIVE
-   (inv. 83, QBX-368).
+   (inv. 85, QBX-368).
 
 Gate: `vault_ref_roundtrip.qxa` (a clip and two sampler layers — a plain
 program and a library's overlay — placed from the vault, saved with no path
@@ -3474,7 +3474,7 @@ across a load (object ids are addresses, the loader orders objects), so
 of a very large vault at load (it is synchronous, on the GUI thread, but only
 for files of the reference's size).
 
-## inv. 83 — the load's ONE "Samples not found" dialog lists every missing item, clips and sampler layers alike, and its "Find missing…" RE-LINKS LIVE by hash (plan 59 §3.7, QBX-368)
+## inv. 85 — the load's ONE "Samples not found" dialog lists every missing item, clips and sampler layers alike, and its "Find missing…" RE-LINKS LIVE by hash (plan 59 §3.7, QBX-368)
 
 The author's decisions of 2026-12-05. `SMissingSamplesDialog` (servicesui)
 is what `SMainWindow::reportMissingSamples_()` exec()s after File > Open

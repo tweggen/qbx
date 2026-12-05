@@ -2063,7 +2063,7 @@ still and never saves the local path. Gate: `vault_ref_roundtrip` (AC6).
 
 `SCut::contentRebound()` (from `SObject::notifyDependentsRebound()` of its
 content) is called when a missing sample's placeholder becomes the wave of
-a file "Find missing" found (shell CONTRACT inv. 83). Everything the cut
+a file "Find missing" found (shell CONTRACT inv. 85). Everything the cut
 built was built over the placeholder's silence -- a source-less content is
 taken for container content, so the cut captured it and read the capture --
 and the reader's fast path keys on the window only, so it would keep that

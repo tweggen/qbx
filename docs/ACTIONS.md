@@ -212,7 +212,7 @@ root unless said otherwise. None is undoable but `place-vault-item`. What
 needs separate starts is `qxa.vault_index_xproc`; `vault_index` is the
 one-process case. The REFERENCE verbs (plan 59 V2, QBX-359: `place-vault-item`,
 `find-missing`, `assert-vault-refs`; QBX-368: `missing-samples-dialog`) follow
-`test-file-op`; the rules are shell CONTRACT inv. 82 and 83.
+`test-file-op`; the rules are shell CONTRACT inv. 82 and 85.
 
 | Verb | Class | Source (under smaragd/main/) | Attributes (name = default) |
 |---|---|---|---|

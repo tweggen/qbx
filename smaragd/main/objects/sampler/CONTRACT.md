@@ -759,7 +759,7 @@ changed for it.
       sha256:…) -- <why>`) and listed in `SProject::missingVaultRefs()`.
       `vaultMissing( layerId )` says why. It resolves again at the next
       reconcile (a bind, an edit) or load, and LIVE when "Find missing"
-      finds it (QBX-368, shell inv. 83): `relinkVaultItem( hash, path )`
+      finds it (QBX-368, shell inv. 85): `relinkVaultItem( hash, path )`
       resolves it again through the vault, else at the found file (kept for
       this document only, never saved), and the layer decodes; its src stays
       `vault:<hash>`.
