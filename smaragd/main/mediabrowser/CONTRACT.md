@@ -175,22 +175,20 @@ module starts no thread of its own and touches no other one.
    optional 4th field for the new tooltip (below), because otherwise nothing
    in the tooltip would be assertable at all.
 
-12. **A ROW HAS A MENU, and the panel only ANNOUNCES what is chosen there**
-   (plan 59 V4, QBX-361). A right-click on a row opens
-   `buildRowMenu( item )`: ONE menu, rebuilt for that row on every
-   right-click, each entry with an objectName; a feature that adds a row
-   command APPENDS its entries there. The panel decides nothing itself: each
-   entry emits a signal and the shell asks and acts (as `SExternFileList`'s
-   menu does). Plan 59 V4's entries, on a LOCAL row only (no `NeedsFetch`, no
-   payload of the source's own -- a vault row is a vault item already):
-   - a FILE row: "Add to vault..." (`row-add-to-vault`) ->
-     `addToVaultRequested( absPath )`: the shell's "Add to vault" dialog and
-     `add-to-vault` (shell CONTRACT inv. 87);
+12. **LOCAL ROWS GO INTO THE VAULT FROM THEIR MENU** (plan 59 V4,
+   QBX-361). `svaultentrybrowsermenu` (shell) is a provider on the row
+   context-menu hook (`addRowMenuProvider()`, item 13, QBX-370); the panel
+   adds no item of its own and learns no vault verb. On a LOCAL row only (its
+   source has no `NeedsFetch` and no payload of its own -- a Vault row is a
+   vault item already):
+   - a FILE row: "Add to vault…" (`row-add-to-vault`): the shell's "Add to
+     vault" dialog, then `add-to-vault` (shell CONTRACT inv. 87);
    - a FOLDER row, or a `.zip` file row (shown only with the suffix filter
-     off: the filter is audio / MIDI): "Import into vault..."
-     (`row-import-into-vault`) -> `importIntoVaultRequested( absPath )`:
-     `import-into-vault`, a new vault folder named after it.
-   Not gated: no verb opens the menu (hand check); the verbs it leads to are.
+     off: the filter is audio / MIDI): "Import into vault…"
+     (`row-import-into-vault`): `import-into-vault`, a NEW vault folder named
+     after it.
+   Not gated: the items open dialogs that take more than a yes/no; the verbs
+   they submit are gated (hand check).
 
 ## `describe()` — the format `assert-media-browser` matches
 

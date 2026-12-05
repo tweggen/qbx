@@ -3,7 +3,6 @@
 
 #include "app/media/sdelayedlocalsource.h"
 #include "app/media/slocalmediasource.h"
-#include "app/media/smediaarchive.h"
 #include "app/media/smediacache.h"
 #include "app/media/smediaref.h"
 #include "app/media/smediaregistry.h"
@@ -16,7 +15,6 @@
 
 #include <QCheckBox>
 #include <QComboBox>
-#include <QContextMenuEvent>
 #include <QDir>
 #include <QDrag>
 #include <QFileInfo>
@@ -37,6 +35,8 @@
 #include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
+
+#include <memory>
 
 namespace {
 
@@ -140,13 +140,6 @@ void SMediaBrowserTree::startDrag( Qt::DropActions /*supportedActions*/ )
     drag->setHotSpot( QPoint( w / 2, h / 2 ) );
 
     drag->exec( Qt::CopyAction );
-}
-
-void SMediaBrowserTree::contextMenuEvent( QContextMenuEvent *event )
-{
-    if( !owner_ ) return;
-    QMenu *menu = owner_->buildRowMenu( itemAt( event->pos() ) );
-    if( menu ) menu->popup( event->globalPos() );
 }
 
 // --------------------------------------------------------------------------
@@ -265,6 +258,9 @@ void SMediaBrowserPanel::buildUi()
     // navigation, and the toggle would issue a lazy listDirectory for a row
     // that is about to be deleted. The triangle still expands in place.
     tree_->setExpandsOnDoubleClick( false );
+    // A right-click asks the registered providers for the row's items
+    // (QBX-370, CONTRACT item 13); the panel itself adds none.
+    tree_->setContextMenuPolicy( Qt::CustomContextMenu );
     root->addWidget( tree_, 1 );
 
     footer_ = new QLabel( this );
@@ -297,6 +293,8 @@ void SMediaBrowserPanel::buildUi()
              this, &SMediaBrowserPanel::onItemDoubleClicked );
     connect( bannerRetry_, &QPushButton::clicked,
              this, &SMediaBrowserPanel::onRetryClicked );
+    connect( tree_, &QWidget::customContextMenuRequested,
+             this, &SMediaBrowserPanel::onContextMenuRequested );
 }
 
 void SMediaBrowserPanel::registerBuiltinSources()
@@ -595,48 +593,6 @@ QVector<QTreeWidgetItem *> SMediaBrowserPanel::visibleRows() const
 }
 
 // --------------------------------------------------------------------------
-// the row menu (item 12)
-// --------------------------------------------------------------------------
-
-QMenu *SMediaBrowserPanel::buildRowMenu( QTreeWidgetItem *item )
-{
-    if( !item ) return nullptr;
-    const QString path = item->data( 0, kRolePath ).toString();
-    if( path.isEmpty() ) return nullptr;   // a placeholder row
-    const bool isDir = item->data( 0, kRoleIsDir ).toBool();
-    if( !rowMenu_ ) {
-        rowMenu_ = new QMenu( this );
-        rowMenu_->setObjectName( QStringLiteral( "mediaRowMenu" ) );
-    }
-    rowMenu_->clear();
-
-    // A LOCAL row: its path is this file system's (no NeedsFetch, and no
-    // payload of the source's own -- the vault's rows are vault items).
-    const bool local = source_ && !( source_->caps() & SMediaSource::NeedsFetch )
-                       && source_->dragPayload( path ).isEmpty();
-
-    // --- plan 59 V4 (QBX-361): into the vault. A file is ADDED (copied in,
-    // hashed, its sidecar written); a folder or a zip is IMPORTED into a new
-    // vault folder named after it. The shell asks where and acts.
-    if( local ) {
-        if( isDir || smediaarchive::isZipPath( path ) ) {
-            QAction *a = rowMenu_->addAction( tr( "Import into vault..." ) );
-            a->setObjectName( QStringLiteral( "row-import-into-vault" ) );
-            connect( a, &QAction::triggered, this,
-                     [this, path]() { emit importIntoVaultRequested( path ); } );
-        } else {
-            QAction *a = rowMenu_->addAction( tr( "Add to vault..." ) );
-            a->setObjectName( QStringLiteral( "row-add-to-vault" ) );
-            connect( a, &QAction::triggered, this,
-                     [this, path]() { emit addToVaultRequested( path ); } );
-        }
-    }
-    // (Further row commands APPEND here.)
-
-    return rowMenu_->isEmpty() ? nullptr : rowMenu_;
-}
-
-// --------------------------------------------------------------------------
 // the drag payload
 // --------------------------------------------------------------------------
 
@@ -693,6 +649,46 @@ QMimeData *SMediaBrowserPanel::createDragMime( int row, const QString &name ) co
         item = rows.at( row );
     }
     return mimeForItem( item );
+}
+
+// --------------------------------------------------------------------------
+// the row context menu (QBX-370, CONTRACT item 13)
+// --------------------------------------------------------------------------
+
+void SMediaBrowserPanel::addRowMenuProvider( const SMediaBrowserMenuProvider &provider )
+{
+    if( provider ) menuProviders_.push_back( provider );
+}
+
+QMenu *SMediaBrowserPanel::buildRowMenu( const QTreeWidgetItem *item, QWidget *parent )
+{
+    if( !item || menuProviders_.empty() ) return nullptr;
+    const QString path = item->data( 0, kRolePath ).toString();
+    if( path.isEmpty() ) return nullptr;   // the expander placeholder
+    SMediaBrowserRow row;
+    row.sourceId = sourceId_;
+    row.path     = path;
+    row.name     = item->text( 0 );
+    row.isDir    = item->data( 0, kRoleIsDir ).toBool();
+    QMenu *menu = new QMenu( parent );
+    for( const SMediaBrowserMenuProvider &p : menuProviders_ ) p( menu, row, this );
+    if( menu->actions().isEmpty() ) {
+        delete menu;
+        return nullptr;
+    }
+    return menu;
+}
+
+void SMediaBrowserPanel::onContextMenuRequested( const QPoint &pos )
+{
+    QTreeWidgetItem *item = tree_->itemAt( pos );
+    if( !item ) return;
+    tree_->setCurrentItem( item );
+    std::unique_ptr<QMenu> menu( buildRowMenu( item, this ) );
+    if( !menu ) return;
+    // The handlers run inside exec(), on the QAction's triggered() -- the
+    // same signal triggerRowMenuItem() fires.
+    menu->exec( tree_->viewport()->mapToGlobal( pos ) );
 }
 
 QString SMediaBrowserPanel::tagRowNamed( const QString &name,

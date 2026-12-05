@@ -571,6 +571,7 @@ set(APP_UI_FILES
     shell/include/app/shell/sselfcontained.h
     shell/include/app/shell/svaultentry.h
     shell/include/app/shell/svaultentryui.h
+    shell/include/app/shell/svaultentrybrowsermenu.h
     shell/include/app/shell/smissingsamples.h
     shell/include/app/shell/svaultmediasource.h
     shell/src/sautomationrecorder.cpp
@@ -607,6 +608,7 @@ set(APP_UI_FILES
     shell/src/sselfcontained.cpp
     shell/src/svaultentry.cpp
     shell/src/svaultentryui.cpp
+    shell/src/svaultentrybrowsermenu.cpp
     shell/src/smissingsamples.cpp
     shell/src/svaultmediasource.cpp
     # --- app/testkit

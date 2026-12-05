@@ -39,8 +39,10 @@
 #include <QVector>
 #include <QWidget>
 
+#include <functional>
+#include <vector>
+
 class QCheckBox;
-class QContextMenuEvent;
 class QComboBox;
 class QFrame;
 class QLabel;
@@ -56,6 +58,27 @@ class SDelayedLocalSource;
 class SLocalMediaSource;
 class SMediaSource;
 class SMediaBrowserPanel;
+
+// ONE ROW, as a context menu sees it (QBX-370; CONTRACT item 13). Copied out of
+// the tree item when the menu is built, so a handler that re-lists the panel
+// (and so deletes the item) still holds what it acted on.
+struct SMediaBrowserRow
+{
+    QString sourceId;   // the source the row came from ("local", "vault", ...)
+    QString path;       // the source's own path for the row
+    QString name;       // as the row shows it
+    bool    isDir = false;
+};
+
+// A CONTEXT-MENU PROVIDER: adds whatever items it has for `row` to `menu`, or
+// nothing. Registered by whoever owns the behaviour (the shell, for the vault
+// trash), so this module learns no source's verbs. `panel` is the dialog
+// parent, the scripted answer (scriptedAnswer()) and the reload() to call
+// after an act that changes the listing. Every item's handler must run on its
+// QAction's triggered() -- the headless seam triggers exactly that.
+using SMediaBrowserMenuProvider =
+    std::function<void( QMenu *menu, const SMediaBrowserRow &row,
+                        SMediaBrowserPanel *panel )>;
 
 // A compact byte-size spelling: at most 3 significant digits, plus an
 // optional decimal (1000-based, §k) k/M/G unit-prefix suffix — never "B", and
@@ -77,8 +100,6 @@ public:
 
 protected:
     void startDrag( Qt::DropActions supportedActions ) override;
-    // The ROW MENU (mediabrowser CONTRACT item 12): the panel builds it.
-    void contextMenuEvent( QContextMenuEvent *event ) override;
 
 private:
     SMediaBrowserPanel *owner_ = nullptr;
@@ -132,12 +153,13 @@ public:
     /// source without CanTag. The seam the tag-editing UI will call.
     QString tagRowNamed( const QString &name, const QStringList &tags );
 
-    /// THE ROW MENU (mediabrowser CONTRACT item 12): built afresh for `item`
-    /// on every right-click, owned by the panel; null when the row offers
-    /// nothing. Every feature that adds a row command APPENDS its entries
-    /// here, each with an objectName, and announces the request by a signal
-    /// (the shell asks and acts: this dock decides nothing itself).
-    QMenu *buildRowMenu( QTreeWidgetItem *item );
+    // --- the row context menu (QBX-370, CONTRACT item 13) ---
+    //
+    // A right-click on a row builds a QMenu from every registered provider,
+    // in registration order; with no item from any provider no menu opens.
+
+    /// Append a provider. Providers are asked in the order they were added.
+    void addRowMenuProvider( const SMediaBrowserMenuProvider &provider );
 
     /// One line of state plus one `name,size,dir` triple per row. THE oracle:
     /// see CONTRACT.md for the exact format, which `assert-media-browser`
@@ -148,13 +170,6 @@ public:
     /// root listing/search, a lazy expand, or a search still inside its
     /// debounce window. A test verb waits on this rather than sleeping.
     bool isBusy() const;
-
-signals:
-    // Plan 59 V4 (QBX-361), the row menu's vault entries: "Add to vault..." on
-    // a LOCAL file row, "Import into vault..." on a local folder row or a
-    // `.zip` row. The path is absolute (a local row's path is).
-    void addToVaultRequested( const QString &absPath );
-    void importIntoVaultRequested( const QString &absPath );
 
 protected:
     // The first time the dock is actually shown is the first time a source may
@@ -174,6 +189,7 @@ private slots:
     void onItemExpanded( QTreeWidgetItem *item );
     void onItemDoubleClicked( QTreeWidgetItem *item, int column );
     void onRetryClicked();
+    void onContextMenuRequested( const QPoint &pos );
 
     void onEntriesReady( int requestId, const QVector<SMediaEntry> &batch,
                          bool final, int truncatedCount );
@@ -205,6 +221,10 @@ private:
 
     QMimeData *mimeForItem( const QTreeWidgetItem *item ) const;
 
+    /// The menu every provider builds for `item`; null when none adds an item.
+    /// The caller owns it.
+    QMenu *buildRowMenu( const QTreeWidgetItem *item, QWidget *parent );
+
     void showBanner( const QString &message );
     void hideBanner();
     void updateFooter();
@@ -225,7 +245,6 @@ private:
     QLabel      *bannerLabel_   = nullptr;
     QPushButton *bannerRetry_   = nullptr;
     QTimer      *debounce_      = nullptr;
-    QMenu       *rowMenu_       = nullptr;   // buildRowMenu()'s, reused
 
     // --- state ---
     QString  sourceId_;
@@ -249,6 +268,9 @@ private:
 
     int     truncated_ = 0;
     QString error_;
+
+    // The row context menu (QBX-370).
+    std::vector<SMediaBrowserMenuProvider> menuProviders_;
 };
 
 #endif // SMEDIABROWSERPANEL_H

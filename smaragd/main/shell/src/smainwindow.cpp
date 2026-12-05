@@ -62,6 +62,7 @@
 #include "app/model/sexternfile.h"
 #include "app/media/smediadrop.h"
 #include "app/shell/sselfcontained.h"
+#include "app/shell/svaultentrybrowsermenu.h"
 #include "app/shell/svaultentryui.h"
 #include "app/shell/svaultindex.h"
 #include "app/objects/midi/smidiclipactions.h"
@@ -2729,16 +2730,9 @@ SMainWindow::SMainWindow()
     qDockMediaBrowser_->setObjectName( "dock_media_browser" );
     mediaBrowser_ = new SMediaBrowserPanel( qDockMediaBrowser_ );
     qDockMediaBrowser_->setWidget( mediaBrowser_ );
-    // Its row menu's vault entries (plan 59 V4, QBX-361; mediabrowser
-    // CONTRACT item 12): the dock announces, the shell asks and acts.
-    connect( mediaBrowser_, &SMediaBrowserPanel::addToVaultRequested, this,
-             [this]( const QString &path ) {
-                 svaultentryui::addFileToVault( this, path );
-                 updateWindowTitle();
-                 refreshSelfContainedBanner_();
-             } );
-    connect( mediaBrowser_, &SMediaBrowserPanel::importIntoVaultRequested, this,
-             [this]( const QString &path ) { svaultentryui::importIntoVault( this, path ); } );
+    // "Add to vault…" / "Import into vault…" on local rows (plan 59 V4,
+    // QBX-361), a provider on the rows' context menu (mediabrowser item 13).
+    svaultentrybrowsermenu::install( mediaBrowser_ );
     addDockWidget( Qt::RightDockWidgetArea, qDockMediaBrowser_ );
     tabifyDockWidget( qDockClipProps_, qDockMediaBrowser_ );
     // Visible by default on a FIRST run (no ui/windowState stored yet) — AC-e1.
