@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Plan 59 V6 (QBX-358): one pass of qxa.vault_prefs_xproc. Run ONLY by
+  tests/run_vault_prefs_xproc.cmake, which runs the passes in order as
+  separate processes over one output directory, one vault and (unless a pass
+  says otherwise) one private smaragd.ini, sets SMARAGD_VAULT_DIR per pass,
+  writes the fixtures a sync tool would deliver, and compares the vault's
+  files byte for byte between passes. Outside the qxa glob on purpose: alone,
+  a pass would find none of the state the passes before it left.
+
+  PASS 10, A TEST-CASE RUN AND A CONFIGURED VAULT (no SMARAGD_VAULT_DIR):
+  the user's choice is stored as vault/path and the vault is open, but a test
+  run binds only a vault the ENVIRONMENT names, so its preferences are not
+  read or written: run by hand without SMARAGD_CONFIG_DIR, a case must not
+  write into the developer's synced vault. Forgotten again at the end.
+-->
+<SActionScript version="1" name="p10_test_mode_configured">
+
+  <setup project="new"/>
+
+  <actions>
+    <set-vault-path path="vault"/>
+    <assert-vault state="present" source="settings" root="vault"/>
+    <assert-roaming-prefs bound="0" groupWrites="0" migrationWrites="0"/>
+    <assert-option key="mixer/soloScope" value="arrangement" source="ini"/>
+    <set-vault-path path=""/>
+    <assert-roaming-prefs bound="0"/>
+  </actions>
+
+</SActionScript>

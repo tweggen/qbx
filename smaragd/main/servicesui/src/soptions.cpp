@@ -135,6 +135,8 @@ QVariant SOpt::def( const QString &key )
     // No vault until the user confirms one (plan 59 §8.1): an empty default,
     // never a proposed path, or every install would read as configured.
     if( key == VaultPath )            return QString();
+    // No vault has been migrated into until one is (plan 59 V6).
+    if( key == VaultPrefsMigrated )   return QStringList();
     return QVariant();
 }
 

@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Plan 59 V6 (QBX-358): one pass of qxa.vault_prefs_xproc. Run ONLY by
+  tests/run_vault_prefs_xproc.cmake, which runs the passes in order as
+  separate processes over one output directory, one vault and (unless a pass
+  says otherwise) one private smaragd.ini, sets SMARAGD_VAULT_DIR per pass,
+  writes the fixtures a sync tool would deliver, and compares the vault's
+  files byte for byte between passes. Outside the qxa glob on purpose: alone,
+  a pass would find none of the state the passes before it left.
+
+  PASS 1, NO VAULT (SMARAGD_VAULT_DIR unset, nothing configured): every key
+  reads the INI as before (plan 59 inv. 9). Writes the INI values the next
+  pass's first use copies: one key in each roaming group, and one machine fact
+  (midi/outOffsetMs) that must never reach the vault. A key nobody wrote reads
+  its built-in DEFAULT (precedence step 3, with no vault).
+-->
+<SActionScript version="1" name="p1_ini_only">
+
+  <setup project="new"/>
+
+  <actions>
+    <assert-roaming-prefs bound="0" migrationWrites="0" groupWrites="0"/>
+    <set-option key="mixer/soloScope" value="arrangement"/>
+    <set-option key="transport/countInBars" value="2"/>
+    <set-option key="mouse/wheelSensitivityPercent" value="150"/>
+    <set-option key="media/searchRecursive" value="true"/>
+    <set-option key="midi/outOffsetMs" value="12"/>
+    <assert-option key="mixer/soloScope" value="arrangement" source="ini"/>
+    <assert-option key="metronome/level" value="0.5" source="default"/>
+    <assert-roaming-prefs bound="0" groupWrites="0"/>
+  </actions>
+
+</SActionScript>

@@ -1437,4 +1437,4 @@ shell installs (the index is the shell's); without one nothing resolves
 by, and `SProject::missingVaultRefs()` lists, one per hash, the references
 of the current document that did not resolve (cleared by `beginLoad()`; a
 sampler layer may add to it after the load, when its program binds). The
-rules are shell CONTRACT inv. 81.
+rules are shell CONTRACT inv. 82.

@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Plan 59 V6 (QBX-358): one pass of qxa.vault_prefs_xproc. Run ONLY by
+  tests/run_vault_prefs_xproc.cmake, which runs the passes in order as
+  separate processes over one output directory, one vault and (unless a pass
+  says otherwise) one private smaragd.ini, sets SMARAGD_VAULT_DIR per pass,
+  writes the fixtures a sync tool would deliver, and compares the vault's
+  files byte for byte between passes. Outside the qxa glob on purpose: alone,
+  a pass would find none of the state the passes before it left.
+
+  PASS 2, FIRST USE (SMARAGD_VAULT_DIR names a new folder): the INI's
+  work-style values are copied into the vault, one file per group, and the
+  answer now comes from the VAULT (precedence step 1). The machine fact stays
+  in the INI; a key in neither still reads its DEFAULT (step 3, bound). The
+  driver checks the files and the INI's vault/prefsMigrated afterwards.
+-->
+<SActionScript version="1" name="p2_first_use">
+
+  <setup project="new"/>
+
+  <actions>
+    <assert-vault state="present" source="env"/>
+    <assert-roaming-prefs bound="1" migrated="1" migrationWrites="4" groupWrites="0"
+                          files="recording,mixer-sampler,look-and-feel,media-browser"
+                          conflictReports="0"/>
+    <assert-option key="mixer/soloScope" value="arrangement" source="vault"/>
+    <assert-option key="transport/countInBars" value="2" source="vault"/>
+    <assert-option key="mouse/wheelSensitivityPercent" value="150" source="vault"/>
+    <assert-option key="media/searchRecursive" value="true" source="vault"/>
+    <assert-option key="midi/outOffsetMs" value="12" source="ini"/>
+    <assert-option key="metronome/level" value="0.5" source="default"/>
+  </actions>
+
+</SActionScript>

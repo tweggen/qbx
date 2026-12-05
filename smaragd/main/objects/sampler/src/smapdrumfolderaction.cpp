@@ -4,6 +4,7 @@
 #include "app/model/sappcontext.h"
 #include "app/model/sfilepathref.h"
 #include "app/model/sproject.h"
+#include "app/objects/sampler/sdrumaudio.h"
 #include "app/objects/sampler/sdrumkitmap.h"
 #include "app/objects/sampler/ssamplerlibraryactions.h"
 #include "app/objects/sampler/ssamplerprogram.h"
@@ -73,7 +74,27 @@ struct Scan {
     int skipped() const { return hidden + notAudio + undecodable; }
 };
 
-Scan scanFolder( const QString &root )
+// What a decoded file SOUNDS like (sdrumaudio.h), filled into `in`: the
+// channels averaged to mono at the file's own rate. Only a file short enough
+// to be a one-shot is analysed; a longer one is listed not-one-shot anyway.
+void analyse( const twSampleSource &src, double maxSeconds, sdrumkit::Input &in )
+{
+    const int frames = (int)src.length(), channels = (int)src.channels();
+    if( frames <= 0 || channels <= 0 || in.seconds > maxSeconds ) return;
+    std::vector<float> mono( (size_t)frames, 0.0f );
+    for( int c = 0; c < channels; ++c ) {
+        const sample_t *d = src.channelData( c );
+        if( !d ) return;
+        for( int i = 0; i < frames; ++i ) mono[(size_t)i] += d[i] / (float)channels;
+    }
+    const sdrumkit::AudioFeatures f = sdrumkit::analyseAudio( mono.data(), frames, src.sampleRate() );
+    in.analysed = f.valid;
+    in.audio    = sdrumkit::classifyAudio( f );
+    in.pitch    = f.pitch;
+    in.features = sdrumkit::featuresText( f );
+}
+
+Scan scanFolder( const QString &root, bool useAudio, double maxSeconds )
 {
     Scan s;
     tw303aEnvironment *env = SAppContext::hasInstance() ? SAppContext::get().get303aEnvironment()
@@ -104,6 +125,7 @@ Scan scanFolder( const QString &root )
                 continue;
             }
             in.seconds = (double)src.length() / (double)src.sampleRate();
+            if( useAudio ) analyse( src, maxSeconds, in );
         }
         s.inputs << in;
     }
@@ -206,9 +228,10 @@ SApplyResult SMapDrumFolderAction::apply( SProject *project )
         return refuse( QStringLiteral( "\"%1\" is not a folder (resolved to \"%2\")" )
                            .arg( path_, folder ) );
 
-    const Scan scan = scanFolder( folder );
+    const Scan scan = scanFolder( folder, audio_, maxSeconds_ );
     sdrumkit::Options opts;
     opts.maxSeconds = maxSeconds_;
+    opts.audio      = audio_;
     const sdrumkit::Plan plan = sdrumkit::plan( scan.inputs, opts, scan.skipped() );
     if( plan.zones.isEmpty() )
         return refuse( QStringLiteral( "nothing to map in \"%1\": %2 (hidden %3, not audio %4, "
@@ -270,6 +293,7 @@ void SMapDrumFolderAction::writeXml( QDomElement &elem ) const
     writeAddress( elem );
     elem.setAttribute( "path", path_ );
     elem.setAttribute( "maxSeconds", QString::number( maxSeconds_ ) );
+    elem.setAttribute( "audio", audio_ ? "1" : "0" );
 }
 
 bool SMapDrumFolderAction::readXml( const QDomElement &elem, int /*version*/ )
@@ -279,13 +303,15 @@ bool SMapDrumFolderAction::readXml( const QDomElement &elem, int /*version*/ )
     bool ok = false;
     const double s = QLocale::c().toDouble( elem.attribute( "maxSeconds", "10" ), &ok );
     maxSeconds_ = ok && s > 0.0 ? s : 10.0;
+    audio_      = elem.attribute( "audio", "1" ) != QLatin1String( "0" );
     done_ = false;
     return true;
 }
 
 QStringList SMapDrumFolderAction::knownAttributes() const
 {
-    return addressAttributes() << QStringLiteral( "path" ) << QStringLiteral( "maxSeconds" );
+    return addressAttributes() << QStringLiteral( "path" ) << QStringLiteral( "maxSeconds" )
+                                 << QStringLiteral( "audio" );
 }
 
 static const bool s_reg_map_drum_folder = [] {

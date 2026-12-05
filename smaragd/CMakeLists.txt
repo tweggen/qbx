@@ -301,6 +301,29 @@ set_tests_properties(qxa.vault_index_xproc PROPERTIES
     TIMEOUT 600
 )
 
+# --- roaming preferences across STARTS and DEVICES (plan 59 V6, QBX-358) ----
+#
+# First use copies the INI into the vault ONCE, a second start does not
+# overwrite the vault with the INI, a second machine binding the vault copies
+# only into groups with no file, a conflict copy is never read, a restore never
+# writes: claims about separate processes and about files another device or a
+# sync tool left, so a driver over the passes in tests/cases/vault_prefs_xproc/
+# (outside the glob), as qxa.vault_xproc above. The driver gives each pass its
+# machine's SMARAGD_CONFIG_DIR inside the output directory itself.
+add_test(NAME qxa.vault_prefs_xproc
+    COMMAND ${CMAKE_COMMAND}
+            -DRUNNER=$<TARGET_FILE:smaragd>
+            -DCASEDIR=${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/vault_prefs_xproc
+            -DOUTDIR=${CMAKE_BINARY_DIR}/test-output/vault_prefs_xproc
+            -DWORKDIR=${CMAKE_CURRENT_SOURCE_DIR}/tests/cases
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_vault_prefs_xproc.cmake
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases
+)
+set_tests_properties(qxa.vault_prefs_xproc PROPERTIES
+    ENVIRONMENT "SMARAGD_RENDER_TIMEOUT_MS=180000"
+    TIMEOUT 600
+)
+
 # mc_legacy_pull_wide is proposal 36 AC B4.6: the LEGACY PULL path, exercised
 # wide. SMARAGD_REVAL_WORKERS=0 disables the revalidator entirely, so there is no
 # scheduler, no plan and no bound input pages -- every page is materialised by

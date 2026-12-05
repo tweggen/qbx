@@ -247,7 +247,7 @@ and has no case of its own.
 ## A wave placed from the VAULT is saved as its reference (plan 59 V2, QBX-359)
 
 `SExternFile::vaultRef()` (model) holds the `SVaultRef` a wave was placed by;
-shell CONTRACT inv. 81 is the rule, this is the wave's half.
+shell CONTRACT inv. 82 is the rule, this is the wave's half.
 
 | Rule | Why |
 |---|---|
@@ -257,4 +257,4 @@ shell CONTRACT inv. 81 is the rule, this is the wave's half.
 | A wave that is ALSO referenced by path in the same project shares the one object and is saved as the reference | Two references to the same local file are one `SPlainWave` (linkToFile's cache); the vault reference is the one that survives a move to another machine. Logged as a warning. Not gated. |
 
 Gates: `vault_ref_roundtrip`, `vault_ref_missing`, `vault_ref_off` (shell
-CONTRACT inv. 81).
+CONTRACT inv. 82).
