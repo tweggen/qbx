@@ -4,10 +4,12 @@
   ROWS (objects/sampler CONTRACT invariant 40; mediabrowser CONTRACT "The row
   menu").
 
-  The row menu is built by the panel's own builder from its CONTRIBUTORS (the
-  shell contributes this item; the dock learns no feature), opened here as a
-  right-click on the row opens it, minus the popup. Its items run the ONE flow
-  the sampler editor's button runs (shell/sdrumkitui).
+  The row menu is the dock's provider seam (QBX-370, mediabrowser CONTRACT
+  item 13): the shell's provider adds one item per target; the dock learns no
+  feature. `media-browser-menu` builds the menu the right-click builds and
+  TRIGGERS an item's QAction, its `answer=` standing in for the replace
+  question. The items run the ONE flow the sampler editor's button runs
+  (shell/sdrumkitui).
 
   The folders are GENERATED (write-test-sample: synthesised hits, invented
   names; the author's legal rule of 2026-12-03).
@@ -23,7 +25,8 @@
               instance playing the kit, the report open, nothing asked; ONE
               undo takes the track and the kit back, the redo puts them back;
     selected  the selected track's sampler: nothing asked while its program
-              plays no zone; once it does, the question, and NO keeps it;
+              plays no zone; once it does, the question: NO keeps it, YES
+              replaces it in one undo step;
     refused   a folder with nothing to map onto a new track: the composite
               takes the new track back, the reason in words.
 
@@ -32,8 +35,8 @@
   media/searchRecursive, and restores them to their SOpt defaults at the end;
   it sets the vault path and clears it again.
 
-  Not gated: the popup on screen and the tree's itemAt() hit test of a real
-  right-click (the seam opens the row by name), the report's pixels.
+  Not gated: the right-click event, itemAt() and QMenu::exec() (the seam
+  builds and triggers the menu by the row's name), the report's pixels.
 -->
 <SActionScript version="1" name="media_browser_drum_kit">
 
@@ -63,22 +66,23 @@
     <assert-media-browser contains="Test Kit,-1,1"/>
 
     <!-- ================================================= offered: where -->
-    <!-- a FILE row: no contributor offers anything, so no menu at all -->
-    <media-browser-menu name="loose.wav" expect="0"/>
-    <!-- the folder row: the item, and its two targets. "Bass" is selected
-         (add-track selects the track it adds) and has no sampler. -->
+    <!-- a FILE row: no provider offers anything, so no menu at all -->
+    <media-browser-menu name="loose.wav" item="Build drum kit" expect="refused"/>
+    <!-- the folder row: one item per target. "Bass" is selected (add-track
+         selects the track it adds) and has no sampler: greyed, the reason
+         in the label. -->
     <assert-track-selection paths="1" primary="1"/>
-    <assert-media-browser-menu name="Test Kit" contains="drum-kit:1:Build drum kit from folder&#10;"/>
-    <assert-media-browser-menu contains="&#10;drum-kit/selected:0:On “Bass” — “Bass” has no sampler&#10;"/>
-    <assert-media-browser-menu contains="&#10;drum-kit/new:1:On a new track with a sampler"/>
-    <!-- the greyed target is refused, as a menu refuses it: nothing happens -->
+    <media-browser-menu name="Test Kit"
+                        contains="Build drum kit from folder on “Bass” — “Bass” has no sampler [disabled];Build drum kit from folder on a new track"/>
+    <media-browser-menu name="Test Kit" absent="Build drum kit from folder on a new track [disabled]"/>
+    <!-- the greyed target is refused, as a click on it is: nothing happens -->
     <drum-kit-queue reset="1"/>
-    <media-browser-menu name="Test Kit" item="drum-kit/selected" expect="0"/>
+    <media-browser-menu name="Test Kit" item="Build drum kit from folder on “Bass”" expect="refused"/>
     <assert-track-count count="2"/>
     <assert-drum-kit-report open="0" asked="0"/>
 
     <!-- ========================================= new: a track that plays it -->
-    <media-browser-menu name="Test Kit" item="drum-kit/new"/>
+    <media-browser-menu name="Test Kit" item="Build drum kit from folder on a new track"/>
     <assert-track-count count="3"/>
     <assert-track-name trackPath="2" name="Test Kit"/>
     <assert-sampler-program trackPath="2" slotIndex="0" zones="4" capture="kit"/>
@@ -101,25 +105,34 @@
 
     <!-- ==================================== selected: the track's sampler -->
     <select-track trackPath="0"/>
-    <assert-media-browser-menu name="Test Kit" contains="&#10;drum-kit/selected:1:On “Drums”&#10;"/>
+    <media-browser-menu name="Test Kit" contains="Build drum kit from folder on “Drums”"
+                        absent="Build drum kit from folder on “Drums” [disabled]"/>
     <!-- its program plays nothing: nothing is asked -->
     <drum-kit-queue reset="1"/>
-    <media-browser-menu name="Test Kit" item="drum-kit/selected"/>
+    <media-browser-menu name="Test Kit" item="Build drum kit from folder on “Drums”"/>
     <assert-track-count count="2"/>
     <assert-drum-kit-report open="1" asked="0" message="Drum kit from “Test Kit” on “Drums”: 4 keys."/>
     <assert-sampler-program trackPath="0" slotIndex="0" zones="4" capture="drums"/>
-    <!-- now it plays four zones: asked, and NO keeps them -->
-    <drum-kit-queue reset="1" answer="no"/>
-    <media-browser-menu name="Test Kit" item="drum-kit/selected"/>
+    <!-- now it plays four zones: asked; the seam's answer NO keeps them -->
+    <drum-kit-queue reset="1"/>
+    <media-browser-menu name="Test Kit" item="Build drum kit from folder on “Drums”" answer="no"/>
     <assert-drum-kit-report asked="1" question="“Drums” plays 4 zones. A drum kit from “Test Kit” replaces them all."
                             message="Kept the program"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="drums"/>
+    <!-- ...and YES replaces them, one undo step -->
+    <write-test-sample path="kit/Test Kit/Clap.wav" kind="clap" ms="200" seed="21"/>
+    <drum-kit-queue reset="1"/>
+    <media-browser-menu name="Test Kit" item="Build drum kit from folder on “Drums”" answer="yes"/>
+    <assert-drum-kit-report asked="1"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" zones="5" differsFromCaptured="drums"/>
+    <undo/>
     <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="drums"/>
     <undo/>
     <assert-sampler-program trackPath="0" slotIndex="0" zones="0"/>
 
     <!-- ====================== refused: the new track goes back with the kit -->
     <drum-kit-queue reset="1"/>
-    <media-browser-menu name="Empty Kit" item="drum-kit/new" nestedRejects="1"/>
+    <media-browser-menu name="Empty Kit" item="Build drum kit from folder on a new track" nestedRejects="1"/>
     <assert-track-count count="2"/>
     <assert-drum-kit-report message="No drum kit was built from “Empty Kit”: nothing in it is a one-shot the sampler can play"/>
 
@@ -129,7 +142,7 @@
     <rescan-vault/>
     <media-browser-source sourceId="vault"/>
     <assert-media-browser contains="&#10;Drums,-1,1"/>
-    <media-browser-menu name="Drums" expect="0"/>
+    <media-browser-menu name="Drums" item="Build drum kit" expect="refused"/>
     <set-vault-path path=""/>
 
     <!-- Restore every key this case owns to its SOpt default (inv. 7). -->

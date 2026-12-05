@@ -32,7 +32,7 @@
 #include "app/media/smediaref.h"
 
 #include <QHash>
-#include <QPointer>
+#include <QSet>
 #include <QVariant>
 #include <QString>
 #include <QStringList>
@@ -41,6 +41,7 @@
 #include <QWidget>
 
 #include <functional>
+#include <vector>
 
 class QCheckBox;
 class QComboBox;
@@ -58,6 +59,27 @@ class SDelayedLocalSource;
 class SLocalMediaSource;
 class SMediaSource;
 class SMediaBrowserPanel;
+
+// ONE ROW, as a context menu sees it (QBX-370; CONTRACT item 13). Copied out of
+// the tree item when the menu is built, so a handler that re-lists the panel
+// (and so deletes the item) still holds what it acted on.
+struct SMediaBrowserRow
+{
+    QString sourceId;   // the source the row came from ("local", "vault", ...)
+    QString path;       // the source's own path for the row
+    QString name;       // as the row shows it
+    bool    isDir = false;
+};
+
+// A CONTEXT-MENU PROVIDER: adds whatever items it has for `row` to `menu`, or
+// nothing. Registered by whoever owns the behaviour (the shell, for the vault
+// trash), so this module learns no source's verbs. `panel` is the dialog
+// parent, the scripted answer (scriptedAnswer()) and the reload() to call
+// after an act that changes the listing. Every item's handler must run on its
+// QAction's triggered() -- the headless seam triggers exactly that.
+using SMediaBrowserMenuProvider =
+    std::function<void( QMenu *menu, const SMediaBrowserRow &row,
+                        SMediaBrowserPanel *panel )>;
 
 // A compact byte-size spelling: at most 3 significant digits, plus an
 // optional decimal (1000-based, §k) k/M/G unit-prefix suffix — never "B", and
@@ -132,41 +154,37 @@ public:
     /// source without CanTag. The seam the tag-editing UI will call.
     QString tagRowNamed( const QString &name, const QStringList &tags );
 
-    // --- THE ROW MENU (QBX-351 stage 3; see CONTRACT.md "The row menu") ---
+    /// Expand the directory row at depth-first index `row` (describe()'s
+    /// order), as expandRowNamed() does -- for a row whose name a case cannot
+    /// know in advance (the Trash folder's date folders, QBX-370).
+    bool expandRowAt( int row );
+
+    // --- the row context menu (QBX-370, CONTRACT item 13) ---
     //
-    // A right-click on a row opens ONE menu, built by buildRowMenu() from the
-    // CONTRIBUTORS registered here: the dock is "the dock and nothing else"
-    // and learns no feature that offers an item (the shell contributes
-    // "Build drum kit from folder" for a local folder row). A contributor
-    // APPENDS its items; it gives each a stable objectName (a submenu's items
-    // are addressed `submenu/item`), which is what the seams below name.
-    struct RowMenuContext {
-        QString sourceId;
-        QString path;          // the row's source path
-        QString name;          // the row's text
-        bool    isDir = false;
-        // The row's path is THIS file system's: the source names no payload
-        // of its own and does not need a fetch -- the rule mimeForItem's
-        // `file:` branch follows (inv. 4), so a local-shaped source needs no
-        // list here either.
-        bool    local = false;
-    };
-    using RowMenuContributor =
-        std::function<void( QMenu *menu, const RowMenuContext &row, QWidget *panel )>;
-    /// Register (or, under the same id, replace) a contributor. Contributors
-    /// run in registration order. Safe from a static initializer.
-    static void addRowMenuContributor( const QString &id, RowMenuContributor contributor );
-    /// THE SEAM: open the menu of the first row named `name` (depth-first) as
-    /// a right-click on it does -- the same builder, every contributor -- but
-    /// without popup(). False for no such row, or a menu with no item.
-    bool openRowMenuNamed( const QString &name );
-    /// The open row menu as a user sees it, one item a line,
-    /// `id:<0|1 enabled>:label`, a submenu's items as `submenu/id:…` after the
-    /// submenu's own line. Empty while none is open.
-    QString describeRowMenu() const;
-    /// Trigger the open row menu's item `id` (`submenu/id` inside a submenu).
-    /// A GREYED item is refused, as a menu refuses it; the menu closes.
-    bool triggerRowMenuItem( const QString &id );
+    // A right-click on a row builds a QMenu from every registered provider,
+    // in registration order; with no item from any provider no menu opens.
+
+    /// Append a provider. Providers are asked in the order they were added.
+    void addRowMenuProvider( const SMediaBrowserMenuProvider &provider );
+    /// The labels the menu for the row (depth-first index `row`, or the first
+    /// row named `name`, which wins) would show, '&' removed, a greyed one
+    /// suffixed " [disabled]". Empty for no such row or no item.
+    QStringList rowMenuItems( int row, const QString &name );
+    /// THE HEADLESS SEAM: build the menu the right-click builds for the row
+    /// and TRIGGER the item whose label (without '&') starts with `item`.
+    /// `answer` stands in for the user at a confirmation the handler asks
+    /// (null: the real question, which a --test-case run answers NO). ""
+    /// when it was triggered, else why not: no such row, no such item, or a
+    /// greyed one -- refused exactly as a click on it would be.
+    QString triggerRowMenuItem( int row, const QString &name, const QString &item,
+                                const bool *answer );
+    /// The answer a seam supplied for the handler running now; null when a
+    /// user is asking (the real dialog asks).
+    const bool *scriptedAnswer() const { return scriptedAnswer_; }
+    /// Re-list the current path (or search), re-expanding the directory rows
+    /// that were expanded, as their listings arrive. What a menu act that
+    /// changed the source's contents calls.
+    void reload();
 
     /// One line of state plus one `name,size,dir` triple per row. THE oracle:
     /// see CONTRACT.md for the exact format, which `assert-media-browser`
@@ -196,7 +214,7 @@ private slots:
     void onItemExpanded( QTreeWidgetItem *item );
     void onItemDoubleClicked( QTreeWidgetItem *item, int column );
     void onRetryClicked();
-    void onTreeContextMenu( const QPoint &pos );
+    void onContextMenuRequested( const QPoint &pos );
 
     void onEntriesReady( int requestId, const QVector<SMediaEntry> &batch,
                          bool final, int truncatedCount );
@@ -227,11 +245,12 @@ private:
     QVector<QTreeWidgetItem *> visibleRows() const;
 
     QMimeData *mimeForItem( const QTreeWidgetItem *item ) const;
-    /// Is `path` a path of this file system (mimeForItem's `file:` rule)?
-    bool pathIsLocal( const QString &path ) const;
-    /// Build the row menu of `item` (every contributor); null when no
-    /// contributor offered an item.
-    QMenu *buildRowMenu( QTreeWidgetItem *item );
+
+    /// The row at depth-first index `row`, or the first named `name` (wins).
+    QTreeWidgetItem *rowItem( int row, const QString &name ) const;
+    /// The menu every provider builds for `item`; null when none adds an item.
+    /// The caller owns it.
+    QMenu *buildRowMenu( const QTreeWidgetItem *item, QWidget *parent );
 
     void showBanner( const QString &message );
     void hideBanner();
@@ -277,10 +296,11 @@ private:
     int     truncated_ = 0;
     QString error_;
 
-    // The row menu open now (built by buildRowMenu, open until it hides or an
-    // item is triggered). A new one is built for every right-click.
-    QPointer<QMenu> rowMenu_;
-    bool            rowMenuOpen_ = false;
+    // The row context menu (QBX-370).
+    std::vector<SMediaBrowserMenuProvider> menuProviders_;
+    const bool *scriptedAnswer_ = nullptr;
+    // Directory paths reload() re-expands as their rows arrive.
+    QSet<QString> reexpand_;
 };
 
 #endif // SMEDIABROWSERPANEL_H

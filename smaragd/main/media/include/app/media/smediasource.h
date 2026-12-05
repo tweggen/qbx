@@ -72,6 +72,13 @@ public:
     // a path; the payload is still the whole interface to the arranger.
     virtual QString dragPayload( const QString &path ) const;
 
+    // May a FILE row at `path` be dragged at all? Default true. A row the
+    // source answers false for is BROWSE-ONLY: the panel gives it no drag
+    // flag and builds no payload for it, so it cannot reach the arranger by
+    // any route (QBX-370: the vault's Trash folder lists items that must not
+    // be placed -- they no longer resolve).
+    virtual bool canDrag( const QString &path ) const;
+
     // TAGS (CanTag). Synchronous: tags are small, local metadata. setTags()
     // returns "" or why it refused; the defaults refuse / answer none.
     virtual QStringList tagsOf( const QString &path ) const;

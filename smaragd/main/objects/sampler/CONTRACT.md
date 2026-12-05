@@ -815,9 +815,10 @@ changed for it.
     - **The entry points**: the sampler editor's top-bar button (samplerui,
       `SSamplerEditor::buildDrumKitFromFolder`: a folder chooser, then THIS
       instance) and the media browser's row menu on a LOCAL FOLDER row (a
-      submenu: the selected track's NassauDigital instance, greyed with the
-      reason when the selected track of the active root has none or none is
-      selected, and a NEW track with a sampler). Both call
+      provider on the dock's row-menu seam, QBX-370; one item per target:
+      "… on “<track>”", the selected track's NassauDigital instance, greyed
+      with the reason when the selected track of the active root has none or
+      none is selected, and "… on a new track"). Both call
       `sdrumkitui::buildOnInstance` / `buildOnNewTrack`, so they cannot ask
       different questions or show different reports. The browser offers the
       item only where the row's path is THIS file system's (the source names
@@ -857,6 +858,8 @@ changed for it.
     - **Headless**: the two modal answers are QUEUED (`drum-kit-queue`); a
       `--test-case` run with nothing queued cancels the chooser and answers
       the question NO, and says so in the log, so no modal can hang a case.
+      In the browser the seam's `answer` (`scriptedAnswer()`) is the
+      question's answer.
       `lastQuestion()` keeps the question PUT, so a gate tells "asked and
       refused" from "never asked".
     - **The scan still runs on the main thread** (invariant 36's limit): the

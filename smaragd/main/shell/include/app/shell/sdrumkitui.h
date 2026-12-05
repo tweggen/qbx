@@ -40,7 +40,9 @@
 #include <QVector>
 
 class QWidget;
+class SMediaBrowserPanel;
 class SProject;
+struct SMediaBrowserRow;
 
 namespace sdrumkitui {
 
@@ -89,7 +91,8 @@ Outcome buildOnInstance( QWidget *parent, const QString &trackPath, int slotInde
 Outcome buildOnNewTrack( QWidget *parent, const QString &root, const QString &folder );
 
 // --- the media browser's targets ----------------------------------------------
-// What the folder menu offers, in order: the SELECTED track of the active
+// What the folder menu offers (each its own item, the label in full), in
+// order: the SELECTED track of the active
 // root (its NassauDigital instance; greyed with the reason when it has none,
 // or when no track is selected), then a new track in that root.
 struct Target {
@@ -102,6 +105,14 @@ struct Target {
     int     slotIndex = -1;
 };
 QVector<Target> targets( SProject *project );
+
+// Is the row a FOLDER whose path is this file system's (its source names no
+// payload of its own and needs no fetch: mimeForItem's `file:` rule)?
+bool rowIsLocalFolder( const SMediaBrowserRow &row );
+// Add the drum-kit items to `panel`'s row menu, as a provider on the dock's
+// seam (mediabrowser CONTRACT item 13). The shell calls it once, where it
+// builds the dock.
+void installBrowserMenu( SMediaBrowserPanel *panel );
 
 }  // namespace sdrumkitui
 

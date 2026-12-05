@@ -4,6 +4,8 @@
 #include "app/actions/sactionhistory.h"
 #include "app/actions/sactionregistry.h"
 #include "app/actions/scompositeaction.h"
+#include "app/media/smediaregistry.h"
+#include "app/media/smediasource.h"
 #include "app/mediabrowser/smediabrowserpanel.h"
 #include "app/model/splacements.h"
 #include "app/model/sproject.h"
@@ -333,9 +335,11 @@ QVector<Target> targets( SProject *project )
     STrack *track = mixer ? mixer->getSelectedTrack() : nullptr;
     if( !track ) {
         sel.why = QCoreApplication::translate( "sdrumkitui", "select a track that plays the sampler" );
-        sel.label = QCoreApplication::translate( "sdrumkitui", "On the selected track" );
+        sel.label = QCoreApplication::translate( "sdrumkitui",
+                                                 "Build drum kit from folder on the selected track" );
     } else {
-        sel.label = QCoreApplication::translate( "sdrumkitui", "On “%1”" ).arg( track->getSName() );
+        sel.label = QCoreApplication::translate( "sdrumkitui", "Build drum kit from folder on “%1”" )
+                        .arg( track->getSName() );
         SPluginChain *chain = track->getPluginChain();
         for( int i = 0; chain && i < chain->getSlotCount(); ++i )
             if( ssamplerwiring::slotHostsNassauDigital( chain->getSlotAt( i ) ) ) {
@@ -354,7 +358,8 @@ QVector<Target> targets( SProject *project )
     Target add;
     add.id      = QStringLiteral( "new" );
     add.root    = root;
-    add.label   = QCoreApplication::translate( "sdrumkitui", "On a new track with a sampler" );
+    add.label   = QCoreApplication::translate( "sdrumkitui",
+                                           "Build drum kit from folder on a new track" );
     add.enabled = mixer != nullptr;
     if( !add.enabled ) {
         add.why = QCoreApplication::translate( "sdrumkitui", "open a project first" );
@@ -368,37 +373,49 @@ QVector<Target> targets( SProject *project )
 
 // ------------------------------------------------------------- the browser item
 
-namespace {
+namespace sdrumkitui {
 
-// THE MEDIA BROWSER'S FOLDER ITEM (QBX-351 stage 3), contributed to the dock's
-// row menu from here: the dock is "the dock and nothing else" (mediabrowser
-// CONTRACT) and must not learn what a sampler is, and the shell is the module
-// that sees both. Offered on a LOCAL FOLDER row only (the mapper takes a local
-// path, proposal 38); a submenu of the targets.
-const bool s_registered = [] {
-    SMediaBrowserPanel::addRowMenuContributor(
-        QStringLiteral( "drum-kit" ),
-        []( QMenu *menu, const SMediaBrowserPanel::RowMenuContext &row, QWidget *panel ) {
-            if( !row.isDir || !row.local ) return;
-            QMenu *sub = menu->addMenu(
-                QCoreApplication::translate( "sdrumkitui", "Build drum kit from folder" ) );
-            sub->setObjectName( QStringLiteral( "drum-kit" ) );
-            const QString folder = row.path;
-            for( const sdrumkitui::Target &t :
-                 sdrumkitui::targets( SApplication::app().getCurrentProject() ) ) {
-                QAction *a = sub->addAction( t.label );
-                a->setObjectName( t.id );
-                a->setEnabled( t.enabled );
-                QPointer<QWidget> parent( panel );
-                QObject::connect( a, &QAction::triggered, a, [t, folder, parent]() {
-                    if( t.id == QLatin1String( "new" ) )
-                        sdrumkitui::buildOnNewTrack( parent.data(), t.root, folder );
-                    else
-                        sdrumkitui::buildOnInstance( parent.data(), t.trackPath, t.slotIndex, folder );
-                } );
-            }
-        } );
-    return true;
-}();
+bool rowIsLocalFolder( const SMediaBrowserRow &row )
+{
+    if( !row.isDir || row.path.isEmpty() ) return false;
+    // mimeForItem's `file:` rule, asked of the row's source: one that names
+    // a payload of its own (the vault's vaultitem:) or needs a fetch (WebDAV)
+    // has paths that are not this file system's. Asked by CAPABILITY, never
+    // by the id "local" (mediabrowser CONTRACT inv. 4).
+    SMediaSource *src = SMediaRegistry::instance().source( row.sourceId );
+    if( !src ) return false;
+    if( !src->dragPayload( row.path ).isEmpty() ) return false;
+    return !( src->caps() & SMediaSource::NeedsFetch );
+}
 
-}  // namespace
+// THE MEDIA BROWSER'S FOLDER ITEMS (QBX-351 stage 3), a row-menu PROVIDER on
+// the dock's seam (QBX-370, mediabrowser CONTRACT item 13): the dock is "the
+// dock and nothing else" and learns no sampler; the shell sees both. Offered
+// on a LOCAL FOLDER row only (the mapper takes a local path, proposal 38):
+// one item per target. A scripted answer (the seam's `answer`) stands in for
+// the user at the replace question.
+void installBrowserMenu( SMediaBrowserPanel *panel )
+{
+    if( !panel ) return;
+    panel->addRowMenuProvider( []( QMenu *menu, const SMediaBrowserRow &row,
+                                   SMediaBrowserPanel *p ) {
+        if( !rowIsLocalFolder( row ) ) return;
+        const QString folder = row.path;
+        for( const Target &t : targets( SApplication::app().getCurrentProject() ) ) {
+            QAction *a = menu->addAction( t.label );
+            a->setObjectName( QStringLiteral( "drum-kit-" ) + t.id );
+            a->setEnabled( t.enabled );
+            QPointer<SMediaBrowserPanel> parent( p );
+            QObject::connect( a, &QAction::triggered, a, [t, folder, parent]() {
+                if( parent && parent->scriptedAnswer() )
+                    queueReplaceAnswer( *parent->scriptedAnswer() );
+                if( t.id == QLatin1String( "new" ) )
+                    buildOnNewTrack( parent.data(), t.root, folder );
+                else
+                    buildOnInstance( parent.data(), t.trackPath, t.slotIndex, folder );
+            } );
+        }
+    } );
+}
+
+}  // namespace sdrumkitui

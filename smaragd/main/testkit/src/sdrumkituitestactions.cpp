@@ -1,48 +1,16 @@
 #include "app/testkit/sdrumkituitestactions.h"
 
 #include "app/actions/sactionregistry.h"
-#include "app/mediabrowser/smediabrowserpanel.h"
 #include "app/shell/sdrumkitreportdialog.h"
 #include "app/shell/sdrumkitui.h"
-#include "app/shell/smainwindow.h"
 
-#include <QApplication>
 #include <QDebug>
 #include <QDomElement>
-#include <QElapsedTimer>
-#include <QThread>
 
 // The test verbs of "Build drum kit from folder…" (QBX-351 stage 3). See the
 // header.
 
 namespace {
-
-// The dock's panel, under the main window (the media-browser verbs' route,
-// without a new SMainWindow entry point: the panel is the oracle here).
-SMediaBrowserPanel *panel()
-{
-    for( QWidget *w : QApplication::topLevelWidgets() )
-        if( SMainWindow *win = qobject_cast<SMainWindow *>( w ) )
-            return win->findChild<SMediaBrowserPanel *>();
-    return nullptr;
-}
-
-// Wait for the panel to go idle (its listing arrives on a pool thread): the
-// row must be THERE before its menu is opened. Never a fixed sleep.
-bool waitIdle( SMediaBrowserPanel *p, int timeoutMs = 5000 )
-{
-    QElapsedTimer t;
-    t.start();
-    for( ;; ) {
-        QCoreApplication::processEvents();
-        if( !p->isBusy() ) return true;
-        if( t.elapsed() > timeoutMs ) {
-            qWarning() << "media browser: still busy after" << timeoutMs << "ms";
-            return false;
-        }
-        QThread::msleep( 2 );
-    }
-}
 
 bool checkSubstrings( const QString &verb, const QString &text, const QString &contains,
                       const QString &absent )
@@ -163,94 +131,6 @@ bool SAssertDrumKitReportAction::readXml( const QDomElement &elem, int )
     return true;
 }
 
-// ====================================================== media-browser-menu ==
-
-QStringList SMediaBrowserMenuAction::knownAttributes() const
-{
-    return { QStringLiteral( "name" ), QStringLiteral( "item" ), QStringLiteral( "expect" ) };
-}
-
-SApplyResult SMediaBrowserMenuAction::apply( SProject * )
-{
-    SMediaBrowserPanel *p = panel();
-    if( !p ) {
-        qWarning() << "media-browser-menu: no media browser panel";
-        return { false, nullptr };
-    }
-    if( !waitIdle( p ) ) return { false, nullptr };
-    bool ok = p->openRowMenuNamed( row_ );
-    if( ok && !item_.isEmpty() ) ok = p->triggerRowMenuItem( item_ );
-    if( ok != ( expect_ != 0 ) ) {
-        qWarning().noquote() << "media-browser-menu FAILED:" << row_ << item_ << "returned" << ok
-                             << "expected" << ( expect_ != 0 ) << "| menu:\n"
-                             << p->describeRowMenu();
-        return { false, nullptr };
-    }
-    return { true, nullptr };
-}
-
-void SMediaBrowserMenuAction::writeXml( QDomElement &elem ) const
-{
-    elem.setAttribute( "name", row_ );
-    if( !item_.isEmpty() ) elem.setAttribute( "item", item_ );
-    elem.setAttribute( "expect", QString::number( expect_ ) );
-}
-
-bool SMediaBrowserMenuAction::readXml( const QDomElement &elem, int )
-{
-    row_    = elem.attribute( "name" );
-    item_   = elem.attribute( "item" );
-    expect_ = elem.attribute( "expect", "1" ).toInt();
-    if( row_.isEmpty() ) {
-        qWarning() << "media-browser-menu: needs name=";
-        return false;
-    }
-    return true;
-}
-
-// ================================================ assert-media-browser-menu ==
-
-QStringList SAssertMediaBrowserMenuAction::knownAttributes() const
-{
-    return { QStringLiteral( "name" ), QStringLiteral( "contains" ), QStringLiteral( "absent" ) };
-}
-
-SApplyResult SAssertMediaBrowserMenuAction::apply( SProject * )
-{
-    SMediaBrowserPanel *p = panel();
-    if( !p ) {
-        qWarning() << "assert-media-browser-menu: no media browser panel";
-        return { false, nullptr };
-    }
-    if( !row_.isEmpty() ) {
-        if( !waitIdle( p ) ) return { false, nullptr };
-        if( !p->openRowMenuNamed( row_ ) ) {
-            qWarning().noquote() << "assert-media-browser-menu FAILED: no row named" << row_;
-            return { false, nullptr };
-        }
-    }
-    return { checkSubstrings( name(), p->describeRowMenu(), contains_, absent_ ), nullptr };
-}
-
-void SAssertMediaBrowserMenuAction::writeXml( QDomElement &elem ) const
-{
-    if( !row_.isEmpty() ) elem.setAttribute( "name", row_ );
-    if( !contains_.isEmpty() ) elem.setAttribute( "contains", contains_ );
-    if( !absent_.isEmpty() ) elem.setAttribute( "absent", absent_ );
-}
-
-bool SAssertMediaBrowserMenuAction::readXml( const QDomElement &elem, int )
-{
-    row_      = elem.attribute( "name" );
-    contains_ = elem.attribute( "contains" );
-    absent_   = elem.attribute( "absent" );
-    if( contains_.isEmpty() && absent_.isEmpty() ) {
-        qWarning() << "assert-media-browser-menu: needs contains= or absent=";
-        return false;
-    }
-    return true;
-}
-
 // ================================================================ registry ==
 
 namespace {
@@ -259,9 +139,6 @@ const bool s_registered = [] {
     r.registerType( QStringLiteral( "drum-kit-queue" ), [] { return new SDrumKitQueueAction; } );
     r.registerType( QStringLiteral( "assert-drum-kit-report" ),
                     [] { return new SAssertDrumKitReportAction; } );
-    r.registerType( QStringLiteral( "media-browser-menu" ), [] { return new SMediaBrowserMenuAction; } );
-    r.registerType( QStringLiteral( "assert-media-browser-menu" ),
-                    [] { return new SAssertMediaBrowserMenuAction; } );
     return true;
 }();
 }  // namespace
