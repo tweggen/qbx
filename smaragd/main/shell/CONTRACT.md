@@ -3685,6 +3685,14 @@ itself (a QFileDialog; the seam answers it), the dialog's layout and the
 wait cursor; a re-link refused because the found file is already in the
 project as another sample (logged, reported in the dialog's Details).
 
+**A re-linked item counts as PRESENT for inv. 83.** A sampler layer re-linked
+from OUTSIDE the vault plays from the found path, so the program's media
+census (`fileSources()`) resolves it the same way the layer's job does, through
+`SSamplerProgram::resolveVault_` (vault first, then the found path): "Make
+self-contained" copies it and an export takes it, instead of reporting a
+playing layer "missing here". Gate: `vault_find_missing_self_contained.qxa`
+(found by gating #467 with #469 together; each was green alone).
+
 ## inv. 86 — the media browser's VAULT source shows the INDEX, places a REFERENCE (Alt: a project COPY), and tags through the one sidecar writer (plan 59 V5, QBX-362)
 
 `SVaultMediaSource` (`app/shell/svaultmediasource.h`) is plan 38's fourth

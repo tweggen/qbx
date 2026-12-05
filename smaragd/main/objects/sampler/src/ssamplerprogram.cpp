@@ -1308,17 +1308,7 @@ QString SSamplerProgram::layerPath_( std::uint32_t layerId, const QString &src )
     const QString hash = src.mid( 6 );
     SVaultRef ref      = vaultRefFor( hash );
     ref.hash           = hash;
-    svaultref::Resolution r = svaultref::resolve( ref );
-    if( r.path.isEmpty() ) {
-        // Found by "Find missing" outside the vault, this document only
-        // (QBX-368). Still by hash: the find hashed it.
-        auto f = foundPaths_.find( hash );
-        if( f != foundPaths_.end() && QFileInfo::exists( f->second ) ) {
-            r.path  = f->second;
-            r.found = ref;   // the hint stays: it names a place IN the vault
-            r.why.clear();
-        }
-    }
+    svaultref::Resolution r = resolveVault_( ref );
     if( !r.path.isEmpty() ) {
         vaultMissing_.erase( layerId );
         // Keep the reference's fields; the hint is where it was found now.
@@ -1341,6 +1331,22 @@ QString SSamplerProgram::layerPath_( std::uint32_t layerId, const QString &src )
             p->noteMissingVaultRef( ref, r.why, QStringLiteral( "sampler layer" ) );
     }
     return QString();
+}
+
+svaultref::Resolution SSamplerProgram::resolveVault_( const SVaultRef &ref ) const
+{
+    svaultref::Resolution r = svaultref::resolve( ref );
+    if( r.path.isEmpty() ) {
+        // Found by "Find missing" outside the vault, this document only
+        // (QBX-368). Still by hash: the find hashed it.
+        auto f = foundPaths_.find( ref.hash );
+        if( f != foundPaths_.end() && QFileInfo::exists( f->second ) ) {
+            r.path  = f->second;
+            r.found = ref;   // the hint stays: it names a place IN the vault
+            r.why.clear();
+        }
+    }
+    return r;
 }
 
 namespace {
@@ -1388,12 +1394,14 @@ QVector<SSamplerProgram::FileSource> SSamplerProgram::fileSources() const
             f.layer = id;
             f.src   = QString::fromStdString( s );
             if( isVaultSrc( s ) ) {
-                // By HASH (plan 59 §3.7), as the job resolves it.
+                // By HASH (plan 59 §3.7), AS THE JOB RESOLVES IT: the same
+                // resolveVault_, so a layer "Find missing" re-linked from
+                // outside the vault counts as present (QBX-368).
                 f.vault  = true;
                 const QString hash = SVaultRef::hashOfSrc( f.src );
                 f.ref      = vaultRefFor( hash );
                 f.ref.hash = hash.isEmpty() ? f.src.mid( 6 ) : hash;
-                const svaultref::Resolution r = svaultref::resolve( f.ref );
+                const svaultref::Resolution r = resolveVault_( f.ref );
                 f.path = r.path;
                 f.why  = r.why;
             } else {
