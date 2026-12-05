@@ -3477,7 +3477,7 @@ next load); a vault reference in a preset (no presets yet); hashing on demand
 of a very large vault at load (it is synchronous, on the GUI thread, but only
 for files of the reference's size).
 
-## inv. 83 — the media browser's VAULT source shows the INDEX, places a REFERENCE (Alt: a project COPY), and tags through the one sidecar writer (plan 59 V5, QBX-362)
+## inv. 86 — the media browser's VAULT source shows the INDEX, places a REFERENCE (Alt: a project COPY), and tags through the one sidecar writer (plan 59 V5, QBX-362)
 
 `SVaultMediaSource` (`app/shell/svaultmediasource.h`) is plan 38's fourth
 `SMediaSource`: id `vault`, `CanBrowse | CanSearch | CanTag`, NO `NeedsFetch`

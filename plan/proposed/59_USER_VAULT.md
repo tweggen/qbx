@@ -346,7 +346,7 @@ a row's drag payload is `vaultitem:<vault path>`, placed by `place-vault-item`
 copy into `<project>/media/`; refused in a never-saved project). Search terms
 are AND-ed over name, folder and tags. Tagging goes through the panel's
 `tagRowNamed()` seam to `SVaultIndex::writeSidecar()`, keeping the note; the
-tag-editing UI's form was left open for the author. Shell CONTRACT inv. 83.)*
+tag-editing UI's form was left open for the author. Shell CONTRACT inv. 86.)*
 
 ## 4. Invariants
 
