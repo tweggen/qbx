@@ -25,6 +25,7 @@ const Row kRows[] = {
     { SOpt::ClickWhileRecording,     Exact,  Group::Recording },
     { SOpt::CountInBars,             Exact,  Group::Recording },
     { SOpt::PreRollBars,             Exact,  Group::Recording },
+    { SOpt::MidiChaseNoteOns,        Exact,  Group::Recording },
 
     // --- mixer and sampler --------------------------------------------------
     { SOpt::MixerSections,           Exact,  Group::MixerSampler },
@@ -73,7 +74,6 @@ const Row kRows[] = {
     { "midi/inputPortId",            Prefix, Group::Machine },
     { SOpt::MidiInputPortIds,        Exact,  Group::Machine },
     { SOpt::MidiOutOffsetMs,         Exact,  Group::Machine },
-    { SOpt::MidiChaseNoteOns,        Exact,  Group::Machine },
     { SOpt::PluginSearchPaths,       Exact,  Group::Machine },
     { SOpt::PluginScanOnStartup,     Exact,  Group::Machine },
     { "pluginui/editorGeometry",     Prefix, Group::Machine },

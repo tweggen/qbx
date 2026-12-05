@@ -573,6 +573,7 @@ QStringList SSetRecordingOptionsAction::knownAttributes() const
 {
     QStringList out;
     for( const char *f : kRecordingFields ) out << QString::fromLatin1( f );
+    out << QStringLiteral( "press" );
     return out;
 }
 
@@ -588,15 +589,25 @@ SApplyResult SSetRecordingOptionsAction::apply( SProject * )
             return { false, nullptr };
         }
     }
-    dialog.applyRecordingPage();
-    qDebug().noquote() << "set-recording-options: applied"
-                       << dialog.describeRecordingPage();
+    const QString shown = dialog.describeRecordingPage();
+    if( press_ == QStringLiteral( "ok" ) ) {
+        // The dialog's own OK (QBX-365): every page's apply, then close.
+        // Since OK writes only what changed, an untouched page writes
+        // nothing, which is what this press gates.
+        QDialog *base = &dialog;
+        base->accept();
+    } else {
+        dialog.applyRecordingPage();
+    }
+    qDebug().noquote() << "set-recording-options: applied (" << press_ << ")"
+                       << shown;
     return { true, nullptr };   // Not undoable: a per-user preference.
 }
 
 void SSetRecordingOptionsAction::writeXml( QDomElement &elem ) const
 {
     for( const auto &f : fields_ ) elem.setAttribute( f.first, f.second );
+    if( press_ != QStringLiteral( "page" ) ) elem.setAttribute( "press", press_ );
 }
 
 bool SSetRecordingOptionsAction::readXml( const QDomElement &elem, int )
@@ -606,6 +617,12 @@ bool SSetRecordingOptionsAction::readXml( const QDomElement &elem, int )
         const QString key = QString::fromLatin1( f );
         if( elem.hasAttribute( key ) )
             fields_.append( { key, elem.attribute( key ) } );
+    }
+    press_ = elem.attribute( "press", "page" );
+    if( press_ != QStringLiteral( "page" ) && press_ != QStringLiteral( "ok" ) ) {
+        qWarning().noquote() << "set-recording-options: press must be page or ok, not"
+                             << press_;
+        return false;
     }
     return !fields_.isEmpty();
 }

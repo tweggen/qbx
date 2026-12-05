@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-365: one pass of qxa.vault_prefs_xproc. Run ONLY by
+  tests/run_vault_prefs_xproc.cmake, which runs the passes in order as
+  separate processes over one output directory, one vault and (unless a pass
+  says otherwise) one private smaragd.ini, sets SMARAGD_VAULT_DIR per pass,
+  writes the fixtures a sync tool would deliver, and compares the vault's
+  files byte for byte between passes. Outside the qxa glob on purpose: alone,
+  a pass would find none of the state the passes before it left.
+
+  PASS 12, OPTIONS OK WRITES ONLY WHAT THE USER CHANGED (servicesui inv. 15).
+  The driver wrote a mixer-sampler.json holding a solo scope no build knows
+  ("per-bus", as a newer build on another device might have written) and
+  copied every group file to before12/. The Mixing page cannot show it, so
+  its combo sits on its fallback.
+
+  1. The dialog opened and closed with OK, untouched: no group write, and
+     all four files byte-identical. Before QBX-365, OK wrote every control's
+     shown value and so replaced "per-bus" with the fallback.
+  2. One control changed (Recording -> auto-fade) and OK: one group write,
+     recording.json changed, the other three byte-identical, per-bus
+     included, which is what a write-everything OK would revert.
+-->
+<SActionScript version="1" name="p12_options_ok_changed_only">
+
+  <setup project="new"/>
+
+  <actions>
+    <assert-roaming-prefs bound="1" migrationWrites="0" groupWrites="0"/>
+    <assert-option key="mixer/soloScope" value="per-bus" source="vault"/>
+    <!-- What the page shows for it: the combo's fallback, its first item. -->
+    <assert-mixing-options soloScope="global"/>
+
+    <!-- 1. Open, touch nothing, OK. -->
+    <close-options-dialog result="ok"/>
+    <assert-roaming-prefs groupWrites="0"/>
+    <assert-option key="mixer/soloScope" value="per-bus" source="vault"/>
+    <assert-file-identical actual="vault/.prefs/mixer-sampler.json"
+                           expected="before12/mixer-sampler.json"/>
+    <assert-file-identical actual="vault/.prefs/recording.json"
+                           expected="before12/recording.json"/>
+    <assert-file-identical actual="vault/.prefs/look-and-feel.json"
+                           expected="before12/look-and-feel.json"/>
+    <assert-file-identical actual="vault/.prefs/media-browser.json"
+                           expected="before12/media-browser.json"/>
+
+    <!-- 2. Change one control, OK. -->
+    <set-recording-options autoFadeMs="7" press="ok"/>
+    <assert-roaming-prefs groupWrites="1"/>
+    <assert-option key="audio/autoFadeMs" value="7" source="vault"/>
+    <assert-option key="mixer/soloScope" value="per-bus" source="vault"/>
+    <assert-file-identical actual="vault/.prefs/recording.json"
+                           expected="before12/recording.json" expectReject="true"/>
+    <assert-file-identical actual="vault/.prefs/mixer-sampler.json"
+                           expected="before12/mixer-sampler.json"/>
+    <assert-file-identical actual="vault/.prefs/look-and-feel.json"
+                           expected="before12/look-and-feel.json"/>
+    <assert-file-identical actual="vault/.prefs/media-browser.json"
+                           expected="before12/media-browser.json"/>
+  </actions>
+
+</SActionScript>

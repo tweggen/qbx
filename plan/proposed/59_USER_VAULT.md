@@ -440,6 +440,10 @@ real sync tools are never gated: only their conflict-copy file names are.
      options);
    - look and feel (theme, mouse, editor preferences, log settings);
    - the media browser's options. Accounts and secrets stay per device.
+   *(Correction, QBX-365, 2026-12-05: `midi/chaseNoteOns` roams in the
+   recording group; V6 had filed it as a machine fact. And the Options
+   dialog's OK writes only the controls the user changed, so a vault value
+   this build cannot offer survives an untouched OK.)*
 6. **The delete warning knows** the open project, recent projects, and vault
    presets and templates, and says that projects qbx has never seen can't be
    checked (§3.12). There is no registry of referencing projects, since it

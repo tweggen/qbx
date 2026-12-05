@@ -858,13 +858,13 @@ const Fixture kFixtures[] = {
       "<midi-out-emit trackPath='0' kind='chase' key='62' velocity='0.3'"
       " channel='1'/>" },
     // QBX-192. Every attribute of both is written only when given, so the
-    // fixtures name all of them.
+    // fixtures name all of them (press, QBX-365, only when not "page").
     { "assert-recording-options",
       "<assert-recording-options contains='autoFadeMs=3.0' absent='page=Audio'"
       " initialPage='8'/>" },
     { "set-recording-options",
       "<set-recording-options autoFadeMs='5' recordMode='overdub'"
-      " locatorAfterRecord='stay' expandOnLanding='armed'/>" },
+      " locatorAfterRecord='stay' expandOnLanding='armed' press='ok'/>" },
     // QBX-326. Optional attributes are written only when given, so the
     // fixtures name all of them.
     { "set-property",
