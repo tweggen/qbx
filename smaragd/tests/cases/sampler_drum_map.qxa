@@ -93,7 +93,11 @@
                             capture="before"/>
 
     <!-- ===================================================== the mapping -->
-    <map-drum-folder trackPath="0" slotIndex="0" maxSeconds="2"
+    <!-- audio="0": this case gates the NAMES (stage 1). The sound of a file
+         the name leaves open is stage 2's, gated by sampler_drum_map_audio
+         (here it would move "Kick Snare Layer", a snare, onto the snare's
+         second key). -->
+    <map-drum-folder trackPath="0" slotIndex="0" maxSeconds="2" audio="0"
                      path="../../build/test-output/sampler_drum_map/kit/My Kit"/>
 
     <assert-sampler-program trackPath="0" slotIndex="0" differsFromCaptured="before" capture="after"
@@ -150,7 +154,7 @@
     <assert-drum-map trackPath="0" slotIndex="0" lines="18" mapped="15" zones="12" unclassified="1"
                      ambiguous="1" notOneShot="2" noFreeKey="0" skipped="3"/>
     <assert-drum-map trackPath="0" slotIndex="0"
-                     line="summary|files=17|mapped=15|zones=12|unclassified=1|ambiguous=1|not-one-shot=2|no-free-key=0|skipped=3"/>
+                     line="summary|files=17|mapped=15|zones=12|unclassified=1|ambiguous=1|not-one-shot=2|no-free-key=0|skipped=3|by-audio=0"/>
     <assert-drum-map trackPath="0" slotIndex="0"
                      line="key=35|role=kick|file=Kick Deep.wav|layer=1/1|vel=1-127|rr=0|choke=0|by=kick|overflow"/>
     <assert-drum-map trackPath="0" slotIndex="0"

@@ -264,6 +264,7 @@ set(APP_OBJECTS_FILES
     objects/sampler/include/app/objects/sampler/ssamplerrecordactions.h
     objects/sampler/include/app/objects/sampler/ssamplerlibraryactions.h
     objects/sampler/include/app/objects/sampler/sdrumkitmap.h
+    objects/sampler/include/app/objects/sampler/sdrumaudio.h
     objects/sampler/include/app/objects/sampler/smapdrumfolderaction.h
     objects/sampler/src/ssamplerprogram.cpp
     objects/sampler/src/ssamplerslots.cpp
@@ -271,6 +272,7 @@ set(APP_OBJECTS_FILES
     objects/sampler/src/ssamplerrecordactions.cpp
     objects/sampler/src/ssamplerlibraryactions.cpp
     objects/sampler/src/sdrumkitmap.cpp
+    objects/sampler/src/sdrumaudio.cpp
     objects/sampler/src/smapdrumfolderaction.cpp
     # --- app/objects/track
     objects/track/include/app/objects/track/sinsertpluginaction.h
@@ -1282,6 +1284,19 @@ target_link_libraries(drumkitmap_test
 )
 add_test(NAME drumkitmap_test COMMAND drumkitmap_test)
 set_tests_properties(drumkitmap_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# THE DRUM-KIT AUDIO FALLBACK (QBX-351, stage 2): sdrumaudio's features and
+# family rules over SYNTHESISED hits (drumsynth.h; no third-party sound), the
+# held-out accuracy and confusion matrix the PR states, and the planner's
+# threshold: a name that classifies is never overridden by its sound.
+add_executable(drumaudio_test objects/sampler/tests/drumaudio_test.cpp)
+target_link_libraries(drumaudio_test
+    PRIVATE
+        app_ui app_objects app_core app_model
+)
+add_test(NAME drumaudio_test COMMAND drumaudio_test)
+set_tests_properties(drumaudio_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 # The routing graph (proposal 55 D7, M0 AC0.3): a pure graph over opaque node

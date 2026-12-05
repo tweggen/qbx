@@ -47,7 +47,22 @@
 // file that finds no key at all is reported `no-free-key`.
 //
 // NOT A ONE-SHOT: a name with `loop` in it, or a file longer than
-// Options::maxSeconds, is listed `not-one-shot` and not mapped.
+// Options::maxSeconds, is listed `not-one-shot` and not mapped, whatever it
+// sounds like.
+//
+// THE AUDIO FALLBACK (stage 2, sdrumaudio.h): a file whose name's confidence
+// is below Options::audioBelow (0.5: every name that classifies scores at
+// least 0.525, so this is exactly an UNCLASSIFIED or AMBIGUOUS name) takes the
+// role its sound says (Input::audio), when there is one:
+//   - an ambiguous name takes it only when it is one of the name's own
+//     candidates ("Kick Snare Layer" may become a snare, never a hat);
+//   - a file placed by its sound is its own group (no variants are read from
+//     a name that said nothing), on its role's keys as any other group;
+//   - toms placed by their sound, two or more, are spread over the tom keys
+//     by pitch, lowest on 41: 41 43 45 47 48 50;
+//   - its report line carries `|by-audio|features=...` at the END (and
+//     `|name-ambiguous=a/b` for an ambiguous name), the summary `|by-audio=N`.
+// A name that classifies is never overridden by its sound.
 
 #include <QString>
 #include <QStringList>
@@ -113,10 +128,17 @@ Classification classify( const QString &relPath, const FolderContext &ctx );
 struct Input {
     QString relPath;
     double  seconds = -1.0;   // the decoded length; < 0 = not known
+    // What the file SOUNDS like (sdrumaudio.h), filled by the scan.
+    bool    analysed = false;
+    Role    audio    = Role::None;
+    double  pitch    = 0.0;    // Hz, for spreading toms; 0 = none
+    QString features;          // featuresText, for the report
 };
 
 struct Options {
     double maxSeconds = 10.0;  // longer than this is not a one-shot
+    bool   audio      = true;  // the audio fallback
+    double audioBelow = 0.5;   // a name's confidence below this asks the audio
 };
 
 struct PlanLayer {
@@ -135,6 +157,9 @@ struct PlanZone {
     bool               ambiguous    = false;
     QString            by;                   // the first layer's classification
     QString            candidates;           // ambiguous: "kick/snare"
+    bool               byAudio = false;      // the role came from the sound
+    QString            features;             // byAudio: featuresText
+    QString            nameAmbiguous;        // byAudio: the name's candidates, if it had any
     QVector<PlanLayer> layers;
 };
 
@@ -144,7 +169,7 @@ struct Plan {
     // after a summary line; the seam assert-drum-map reads (see the .cpp for
     // the grammar).
     QStringList report;
-    int mapped = 0, unclassified = 0, ambiguous = 0, notOneShot = 0, noKey = 0;
+    int mapped = 0, unclassified = 0, ambiguous = 0, notOneShot = 0, noKey = 0, byAudio = 0;
 };
 
 // inputs: every audio file found, any order (they are sorted by path here).
