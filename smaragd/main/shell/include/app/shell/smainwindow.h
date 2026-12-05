@@ -835,6 +835,15 @@ public:
                            bool belowLastTrack = false,
                            Qt::KeyboardModifiers modifiers = Qt::NoModifier );
     QString mediaBrowserTag( const QString &name, const QStringList &tags );
+    //   mediaBrowserMenuItems  — the row context menu's labels (QBX-370).
+    //   mediaBrowserMenuTrigger— trigger one of them, `answer` standing in for
+    //                            the user at a confirmation: "" or why not.
+    //   mediaBrowserExpandAt   — expand the directory row at a depth-first
+    //                            index (a name a case cannot know: a date).
+    QStringList mediaBrowserMenuItems( int row, const QString &name );
+    QString mediaBrowserMenuTrigger( int row, const QString &name,
+                                     const QString &item, const bool *answer );
+    bool    mediaBrowserExpandAt( int row );
     QString describeMediaBrowser() const;
     bool    mediaBrowserBusy() const;
 

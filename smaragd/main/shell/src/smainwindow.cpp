@@ -64,6 +64,7 @@
 #include "app/shell/sselfcontained.h"
 #include "app/shell/svaultentrybrowsermenu.h"
 #include "app/shell/svaultentryui.h"
+#include "app/shell/svaultbrowsermenu.h"
 #include "app/shell/svaultindex.h"
 #include "app/objects/midi/smidiclipactions.h"
 #include "app/model/sarmcensus.h"
@@ -2729,6 +2730,8 @@ SMainWindow::SMainWindow()
     qDockMediaBrowser_ = new QDockWidget( tr( "Media Browser" ), this );
     qDockMediaBrowser_->setObjectName( "dock_media_browser" );
     mediaBrowser_ = new SMediaBrowserPanel( qDockMediaBrowser_ );
+    // The Vault view's trash items on the rows' context menu (QBX-370).
+    svaultbrowsermenu::install( mediaBrowser_ );
     qDockMediaBrowser_->setWidget( mediaBrowser_ );
     // "Add to vault…" / "Import into vault…" on local rows (plan 59 V4,
     // QBX-361), a provider on the rows' context menu (mediabrowser item 13).
@@ -4588,6 +4591,24 @@ QString SMainWindow::mediaBrowserTag( const QString &name, const QStringList &ta
 {
     if( !mediaBrowser_ ) return QStringLiteral( "no media browser" );
     return mediaBrowser_->tagRowNamed( name, tags );
+}
+
+QStringList SMainWindow::mediaBrowserMenuItems( int row, const QString &name )
+{
+    if( !mediaBrowser_ ) return {};
+    return mediaBrowser_->rowMenuItems( row, name );
+}
+
+QString SMainWindow::mediaBrowserMenuTrigger( int row, const QString &name,
+                                              const QString &item, const bool *answer )
+{
+    if( !mediaBrowser_ ) return QStringLiteral( "no media browser" );
+    return mediaBrowser_->triggerRowMenuItem( row, name, item, answer );
+}
+
+bool SMainWindow::mediaBrowserExpandAt( int row )
+{
+    return mediaBrowser_ && mediaBrowser_->expandRowAt( row );
 }
 
 QString SMainWindow::describeMediaBrowser() const

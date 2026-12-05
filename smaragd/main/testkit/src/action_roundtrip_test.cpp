@@ -975,7 +975,8 @@ const Fixture kFixtures[] = {
     { "media-browser-source",
       "<media-browser-source sourceId='local' waitMs='3000'/>" },
     { "media-browser-path",
-      "<media-browser-path path='../media/lib' expand='sub' waitMs='3000'/>" },
+      "<media-browser-path path='../media/lib' expand='sub' expandIndex='3'"
+      " waitMs='3000'/>" },
     { "media-browser-search",
       "<media-browser-search needle='kick' recursive='1' waitMs='0'"
       " debounce='1'/>" },
@@ -986,6 +987,12 @@ const Fixture kFixtures[] = {
       " timePos='48000' modifiers='alt'/>" },
     { "media-browser-tag",
       "<media-browser-tag name='Kick 01.wav' tags='punchy,dusty'/>" },
+    // QBX-370: media-browser-menu REJECTS an element naming no row or asking
+    // nothing, so it needs a fixture; every attribute is non-default.
+    { "media-browser-menu",
+      "<media-browser-menu row='3' name='Trash' contains='Empty trash'"
+      " absent='Restore' item='Empty trash' answer='no' expect='refused'"
+      " waitMs='3000'/>" },
     { "assert-media-browser",
       "<assert-media-browser contains='rows=4' absent='notes.txt'"
       " rowCount='4' truncated='0' mode='browse' waitMs='2000'/>" },

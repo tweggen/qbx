@@ -90,3 +90,37 @@ SVaultTrashDialog::Outcome SVaultTrashDialog::emptyTrash( QWidget *parent,
     }
     return Outcome::Done;
 }
+
+void SVaultTrashDialog::tell( QWidget *parent, const QString &title, const QString &text )
+{
+    if( SApplication::app().isTestCaseMode() ) {
+        TW_LOGW( "vault", "vault trash: would tell the user (scripted run): %s",
+                 QString( text ).replace( QLatin1Char( '\n' ), QStringLiteral( " / " ) )
+                     .toUtf8().constData() );
+        return;
+    }
+    QMessageBox::warning( parent, title.isEmpty()
+                              ? QGuiApplication::applicationDisplayName() : title,
+                          text );
+}
+
+SVaultTrashDialog::Outcome SVaultTrashDialog::restoreEntry( QWidget *parent,
+                                                            const QString &entry,
+                                                            QString *why )
+{
+    QString rel;
+    const QString w = svaulttrash::restore( entry, &rel );
+    if( w.isEmpty() ) {
+        svaulttrash::noteGesture( QStringLiteral( "restored" ), {},
+                                  QStringLiteral( "Restored to %1" ).arg( rel ) );
+        return Outcome::Done;
+    }
+    // The ENTRY's original path is the part after its date folder.
+    const int slash = entry.indexOf( QLatin1Char( '/' ) );
+    const QString orig = slash > 0 ? entry.mid( slash + 1 ) : entry;
+    const QString text = QStringLiteral( "\"%1\" cannot be restored: %2." ).arg( orig, w );
+    svaulttrash::noteGesture( QStringLiteral( "restore-refused" ), {}, text );
+    tell( parent, QStringLiteral( "Restore from the vault's trash" ), text );
+    if( why ) *why = w;
+    return Outcome::Refused;
+}

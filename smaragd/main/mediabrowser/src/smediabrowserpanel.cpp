@@ -446,6 +446,7 @@ void SMediaBrowserPanel::refreshRoot()
     // a courtesy that saves the walk, not the correctness property.
     cancelAll();
     tree_->clear();
+    reexpand_.clear();
     truncated_ = 0;
     error_.clear();
     hideBanner();
@@ -546,6 +547,10 @@ QTreeWidgetItem *SMediaBrowserPanel::makeItem( const SMediaEntry &entry ) const
         // on the first expand (lazy listDirectory, §B.4).
         item->addChild( new QTreeWidgetItem( QStringList{ QStringLiteral( "..." ) } ) );
         item->setFlags( item->flags() & ~Qt::ItemIsDragEnabled );
+    } else if( source_ && !source_->canDrag( entry.ref.path ) ) {
+        // A BROWSE-ONLY file (QBX-370: the vault's Trash): no drag flag, and
+        // mimeForItem() builds nothing for it either.
+        item->setFlags( item->flags() & ~Qt::ItemIsDragEnabled );
     }
     return item;
 }
@@ -569,6 +574,18 @@ void SMediaBrowserPanel::appendEntries( QTreeWidgetItem *parent,
     } else {
         for( const SMediaEntry &e : batch )
             tree_->addTopLevelItem( makeItem( e ) );
+    }
+    // reload() asked for these directories to come back expanded: expand
+    // each as its row arrives, through the same lazy listDirectory a click on
+    // the triangle issues (its own children may be in reexpand_ too).
+    if( reexpand_.isEmpty() ) return;
+    const int n = parent ? parent->childCount() : tree_->topLevelItemCount();
+    for( int i = 0; i < n; ++i ) {
+        QTreeWidgetItem *c = parent ? parent->child( i ) : tree_->topLevelItem( i );
+        if( !c->data( 0, kRoleIsDir ).toBool() ) continue;
+        if( !reexpand_.remove( c->data( 0, kRolePath ).toString() ) ) continue;
+        c->setExpanded( true );
+        onItemExpanded( c );
     }
 }
 
@@ -602,6 +619,9 @@ QMimeData *SMediaBrowserPanel::mimeForItem( const QTreeWidgetItem *item ) const
     if( item->data( 0, kRoleIsDir ).toBool() ) return nullptr;
     const QString path = item->data( 0, kRolePath ).toString();
     if( path.isEmpty() ) return nullptr;
+    // A BROWSE-ONLY row (the source says so, QBX-370) carries NO payload:
+    // not the source's own and not the capability rule's `file:` either.
+    if( source_ && !source_->canDrag( path ) ) return nullptr;
 
     // TWO PAYLOADS, ONE PLACEMENT PATH (§B.5).
     //
@@ -638,17 +658,21 @@ QMimeData *SMediaBrowserPanel::mimeForItem( const QTreeWidgetItem *item ) const
     return mime;
 }
 
-QMimeData *SMediaBrowserPanel::createDragMime( int row, const QString &name ) const
+QTreeWidgetItem *SMediaBrowserPanel::rowItem( int row, const QString &name ) const
 {
     const QVector<QTreeWidgetItem *> rows = visibleRows();
-    const QTreeWidgetItem *item = nullptr;
     if( !name.isEmpty() ) {
         for( QTreeWidgetItem *r : rows )
-            if( r->text( 0 ) == name ) { item = r; break; }
-    } else if( row >= 0 && row < rows.size() ) {
-        item = rows.at( row );
+            if( r->text( 0 ) == name ) return r;
+        return nullptr;
     }
-    return mimeForItem( item );
+    if( row >= 0 && row < rows.size() ) return rows.at( row );
+    return nullptr;
+}
+
+QMimeData *SMediaBrowserPanel::createDragMime( int row, const QString &name ) const
+{
+    return mimeForItem( rowItem( row, name ) );
 }
 
 // --------------------------------------------------------------------------
@@ -689,6 +713,60 @@ void SMediaBrowserPanel::onContextMenuRequested( const QPoint &pos )
     // The handlers run inside exec(), on the QAction's triggered() -- the
     // same signal triggerRowMenuItem() fires.
     menu->exec( tree_->viewport()->mapToGlobal( pos ) );
+}
+
+namespace {
+QString plainLabel( const QAction *a )
+{
+    QString t = a->text();
+    t.remove( QLatin1Char( '&' ) );
+    return t;
+}
+}   // namespace
+
+QStringList SMediaBrowserPanel::rowMenuItems( int row, const QString &name )
+{
+    std::unique_ptr<QMenu> menu( buildRowMenu( rowItem( row, name ), nullptr ) );
+    QStringList out;
+    if( !menu ) return out;
+    for( const QAction *a : menu->actions() ) {
+        if( a->isSeparator() ) continue;
+        out << plainLabel( a ) + ( a->isEnabled() ? QString()
+                                                  : QStringLiteral( " [disabled]" ) );
+    }
+    return out;
+}
+
+QString SMediaBrowserPanel::triggerRowMenuItem( int row, const QString &name,
+                                                const QString &item,
+                                                const bool *answer )
+{
+    QTreeWidgetItem *it = rowItem( row, name );
+    if( !it ) return tr( "No row %1." ).arg( name.isEmpty() ? QString::number( row ) : name );
+    std::unique_ptr<QMenu> menu( buildRowMenu( it, this ) );
+    if( !menu ) return tr( "The row \"%1\" has no context menu." ).arg( it->text( 0 ) );
+    for( QAction *a : menu->actions() ) {
+        if( a->isSeparator() || !plainLabel( a ).startsWith( item ) ) continue;
+        if( !a->isEnabled() )
+            return tr( "\"%1\" is greyed out." ).arg( plainLabel( a ) );
+        // The answer stands in for the user only while THIS handler runs.
+        scriptedAnswer_ = answer;
+        a->trigger();
+        scriptedAnswer_ = nullptr;
+        return QString();
+    }
+    return tr( "The menu of \"%1\" has no item \"%2\"." ).arg( it->text( 0 ), item );
+}
+
+void SMediaBrowserPanel::reload()
+{
+    if( !source_ ) return;
+    QSet<QString> open;
+    for( QTreeWidgetItem *r : visibleRows() )
+        if( r->data( 0, kRoleIsDir ).toBool() && r->isExpanded() )
+            open.insert( r->data( 0, kRolePath ).toString() );
+    refreshRoot();
+    reexpand_ = open;
 }
 
 QString SMediaBrowserPanel::tagRowNamed( const QString &name,
@@ -890,6 +968,15 @@ bool SMediaBrowserPanel::expandRowNamed( const QString &name )
         return true;
     }
     return false;
+}
+
+bool SMediaBrowserPanel::expandRowAt( int row )
+{
+    QTreeWidgetItem *r = rowItem( row, QString() );
+    if( !r || !r->data( 0, kRoleIsDir ).toBool() ) return false;
+    r->setExpanded( true );
+    onItemExpanded( r );
+    return true;
 }
 
 bool SMediaBrowserPanel::setSearch( const QString &needle, bool recursive,

@@ -23,7 +23,13 @@
     - refusals: a file that is neither a zip nor a folder, a folder inside
       the vault;
     - map-drum-folder over "My Kit" writes `vault:<hash>` layers (no path into
-      the vault), and the kit plays.
+      the vault), and the kit plays;
+    - the media browser's row menu (mediabrowser item 12, through item 13's
+      seam): a local file offers "Add to vault…", a local folder "Import
+      into vault…", a Vault row neither. The items' dialogs are not driven.
+  OWNERSHIP (mediabrowser CONTRACT inv. 7): this case owns media/lastSourceId,
+  media/lastPath/local, media/lastPath/vault, media/categoryMask and
+  media/searchRecursive, and restores them.
 -->
 <SActionScript version="1" name="vault_zip_import">
 
@@ -81,6 +87,23 @@
                        expectReject="true"/>
     <import-into-vault path="../../build/test-output/vault_zip_import/vault/kit"
                        expectReject="true"/>
+
+    <!-- ======================= the media browser's row menu (item 12) -->
+    <!-- A LOCAL file row offers "Add to vault…", a local folder "Import into
+         vault…"; a Vault row neither (it is a vault item already). -->
+    <media-browser-filter categories="audio"/>
+    <media-browser-source sourceId="local"/>
+    <media-browser-path path="../../build/test-output/vault_zip_import/kit"/>
+    <media-browser-menu name="BD 01.wav" contains="Add to vault…"
+                        absent="Import into vault;Move to vault trash"/>
+    <media-browser-menu name="Snares" contains="Import into vault…" absent="Add to vault"/>
+    <media-browser-source sourceId="vault"/>
+    <media-browser-menu name="kit" absent="Add to vault;Import into vault"/>
+    <set-option key="media/lastSourceId" value="local"/>
+    <set-option key="media/lastPath/local" value=""/>
+    <set-option key="media/lastPath/vault" value=""/>
+    <set-option key="media/categoryMask" value="1"/>
+    <set-option key="media/searchRecursive" value="false"/>
 
     <!-- ============================ the drum mapper over the imported folder -->
     <add-track index="-1"/>

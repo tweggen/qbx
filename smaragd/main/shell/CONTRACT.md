@@ -3642,7 +3642,8 @@ the same day gets its own folder and `path=` restores the newest; the empty
 declines headless, then removes the trash and nothing else; another copy of
 the same bytes is named). **NOT GATED:** any UI entry point (there is none:
 plan 59 places the delete in no menu, and V5's Vault source, where a user would
-meet an item, is not built; nor is there a UI to list or restore the trash);
+meet an item, is not built; nor is there a UI to list or restore the trash --
+*since QBX-370 there is: inv. 88, gated by `vault_trash_browser.qxa`*);
 the message box on screen; a LIVE re-link of the open project's placeholders
 after a restore (they resolve at the next load, as with V2's find-missing --
 while the project stays open it keeps the samples it already decoded, so a
@@ -3743,6 +3744,8 @@ playing layer "missing here". Gate: `vault_find_missing_self_contained.qxa`
    decided in ONE place, the index. A folder is listed when an item lies below
    it; a path with a `.`-segment, `..`, or naming no folder is refused into
    the banner. Paths are vault-relative (`Drums/Kick 01.wav`), `/` the root.
+   *(Since QBX-370 one exception, inv. 88: `.trash` is the Trash folder at
+   the bottom of the root, read from disk and never through the index.)*
 3. **Search (D14)** is over names, folders and tags: the needle is split on
    white space and EVERY term must occur, case-folded, in the file name, its
    vault-relative folder or one of its tags. Files only, under the request's
@@ -3866,8 +3869,12 @@ the `.qxp`; the render byte-identical; one undo byte-identical) and
 AES, zip slip, hidden entries, never-overwrite, a CRC mismatch, not a zip, a
 symbolic link -- every archive generated in the test).
 
-**NOT GATED (hand checks):** the widgets -- the extern file list's and the
-media browser's row menus, the sampler editor's zone-menu item, the "Add to
+The media browser's items are a row-menu provider (`svaultentrybrowsermenu`,
+mediabrowser items 12/13); which rows offer them is gated in
+`vault_zip_import` through `media-browser-menu`.
+
+**NOT GATED (hand checks):** the widgets -- the extern file list's row menu,
+triggering the media browser's items, the sampler editor's zone-menu item, the "Add to
 vault" and "Convert outside files" dialogs, File > Import Zip / Folder into
 Vault... and their reports (no testkit seam builds them off screen, inv. 83's
 gap); a REAL archive from another tool (7-Zip, macOS Archive Utility, a
@@ -3877,3 +3884,61 @@ miniz's own reading of them; an import of a very large archive or folder
 (synchronous, on the GUI thread, with a wait cursor); Windows paths outside
 the ANSI code page (the archive is read through QFile for them, not
 exercised here).
+
+## inv. 88 — the vault's TRASH lives in the media browser's Vault view: "Move to vault trash…" on an item, a Trash folder with "Restore", "Empty trash…" on the folder; trash items are browse-only (plan 59 §3.12/§3.14, QBX-370)
+
+The author's decision of 2026-12-05: V7's trash (inv. 84) is reached where a
+user meets a vault item, the Vault source of inv. 86. Two halves: the LISTING
+is the source's (`SVaultMediaSource`), the ITEMS are the shell's
+(`svaultbrowsermenu::install()`, registered on the dock by `SMainWindow`
+through the panel's generic provider hook, mediabrowser CONTRACT item 13), so
+the dock learns no vault verb.
+
+1. **The Trash folder closes the root's listing, always** -- empty or not, so
+   a user knows where a deleted item went. It is the row `Trash` with the path
+   `.trash`, the one dot-folder the source reads, and it reads it FROM DISK
+   (`svaulttrash::entries()`), never through the index, which keeps skipping
+   `.trash/` (inv. 80): a trashed item stays out of every resolution and every
+   search. `.trash` lists one folder per date folder (`2026-12-05`,
+   `2026-12-05-2`); a date folder lists its items FLAT, each row named by its
+   ORIGINAL path (`Drums/Kick 01.wav`) with the path `.trash/<entry>`. The
+   suffix filter applies there as everywhere; a file lying loose in `.trash/`
+   is no entry and does not show.
+2. **Trash rows are BROWSE-ONLY.** `canDrag()` is false for every `.trash`
+   path, so the panel gives the row no drag flag and builds no payload at all
+   (not even the capability rule's `file:`); `dragPayload()`, `fetch()` and
+   `setTags()` refuse; a search rooted in the trash is REFUSED into the banner
+   with the reason ("not searched; browse it instead"), never answered empty.
+3. **The items, by row.** A vault ITEM (a file row outside the trash, browse
+   or search) offers "Move to vault trash…": `SVaultTrashDialog::deleteItem()`
+   -- inv. 84's known-users warning, then the move on a yes. The Trash FOLDER
+   offers "Empty trash…": `emptyTrash()`, behind its own confirmation, greyed
+   while the trash is empty. A TRASH ITEM offers "Restore":
+   `SVaultTrashDialog::restoreEntry()` (inv. 84.4's restore of that ENTRY,
+   no question), and a refusal ("a file is already at …") is SHOWN with its
+   reason. A vault folder and a date folder offer nothing (a delete is per
+   item). Headless, both questions answer NO (inv. 84.3).
+4. **Every act that changed the vault re-lists the view** (`reload()`),
+   keeping the folders that were open open; a declined question and a refused
+   restore change nothing, the listing included.
+
+Gate: `vault_trash_browser.qxa` (the menus each row kind offers, the greyed
+Empty trash on an empty trash; the Trash folder last at the root; the delete
+asked for real and declined headless, declined by "no", both with the vault
+byte-identical; a yes: item and sidecar in the trash, the view re-listed
+with Drums and Trash open, the date folder's row named by the original path;
+a dragged trash item refused at the panel and nothing placed; a trash item
+not taggable; search by name and by the trashed item's tag never returning
+it; a search inside the trash refused with the reason; a load in between
+finding the reference missing; Restore from the Trash folder: the vault
+byte-identical again, the project loading with no missing reference and
+rendering byte-identical to before the delete; a restore over a file at the
+path refused, the user told exactly that, nothing changed; Empty trash
+declined headless and by "no" with the vault byte-identical, then a yes
+removing the trash and nothing else) and `vault_media_source.qxa` (the Trash
+row at the root; `.trash` browsable and empty while `.prefs` is refused).
+**NOT GATED:** the right-click itself (`customContextMenuRequested`,
+`itemAt()`, `QMenu::exec()` -- the seam builds the same menu from the same
+providers and triggers the item's `QAction`), the message boxes on screen, a
+real drag gesture of a trash row (`startDrag` reads the same `mimeForItem`),
+and the dock's pixels. Hand checks are listed in the PR.

@@ -379,6 +379,19 @@ source of §3.14 (V5), where a user would meet an item, does not exist yet; nor
 is there a UI to list or restore the trash. The verbs and
 `SVaultTrashDialog` are what that UI will call.)*
 
+*(UI built, QBX-370, 2026-12-05, the author's decision of that day: the trash
+lives in §3.14's Vault view. Right-click a vault item → "Move to vault
+trash…" (the known-users warning); a "Trash" folder at the bottom of the
+view's root, read from `.trash/` on disk (the index keeps skipping it),
+lists the date folders, each listing its items by original path, with
+"Restore" (a refusal is shown with its reason); "Empty trash…" on the Trash
+folder, behind its own confirmation, greyed while empty. Trash items are
+browse-only: not draggable, not taggable, and never searched -- a search
+inside the Trash is refused with the reason. Decisions the build made: the
+Trash folder shows even when empty; the media-type filter applies inside it
+as everywhere; a folder offers no delete. Shell CONTRACT inv. 88; the
+dock's menu is a generic provider hook, mediabrowser CONTRACT item 13.)*
+
 ### 3.13 Later: built-in WebDAV sync (D1)
 
 - For devices without a sync client. It reuses plan 38's connector, which has

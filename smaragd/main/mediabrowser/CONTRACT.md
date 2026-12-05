@@ -187,8 +187,38 @@ module starts no thread of its own and touches no other one.
      off: the filter is audio / MIDI): "Import into vault…"
      (`row-import-into-vault`): `import-into-vault`, a NEW vault folder named
      after it.
-   Not gated: the items open dialogs that take more than a yes/no; the verbs
-   they submit are gated (hand check).
+   Gated: which rows offer which item, through item 13's seam
+   (`media-browser-menu`, in `vault_zip_import`). Not gated: triggering them
+   -- their dialogs take more than a yes/no; the verbs they submit are gated
+   (hand check).
+
+13. **A ROW'S CONTEXT MENU IS BUILT FROM PROVIDERS; THE PANEL ADDS NO ITEM OF
+   ITS OWN** (QBX-370). `addRowMenuProvider()` appends an
+   `SMediaBrowserMenuProvider` -- `(QMenu *, const SMediaBrowserRow &,
+   SMediaBrowserPanel *)` -- and a right-click (`customContextMenuRequested`)
+   asks every provider, in registration order, about the row under the
+   cursor; with no item from any of them no menu opens. The row is COPIED
+   out of the tree item (`sourceId`, `path`, `name`, `isDir`), so a handler
+   that re-lists the panel still holds what it acted on. The behaviour
+   belongs to whoever registers it (the shell's `svaultbrowsermenu`, shell
+   inv. 88, for the vault trash), so this module learns no source's verbs.
+   A provider's handler runs on its `QAction`'s `triggered()`; a handler that
+   asks a question takes `scriptedAnswer()` (null = ask the user), and one
+   that changed the source's contents calls `reload()`, which re-lists the
+   current path and re-expands the folders that were open as their rows
+   arrive.
+
+   THE HEADLESS SEAM is `triggerRowMenuItem( row, name, item, answer )`:
+   the menu `buildRowMenu()` builds for the right-click, and the item whose
+   label starts with `item` TRIGGERED -- a greyed item is refused as a click
+   would be -- with `answer` standing in for the user only while that handler
+   runs; `rowMenuItems()` lists the labels (a greyed one suffixed
+   ` [disabled]`). Verb: `media-browser-menu`. Not reached by any verb: the
+   right-click event, `itemAt()` and `QMenu::exec()` (a hand check).
+
+   **A BROWSE-ONLY ROW** (app/media `canDrag()` false) loses its drag flag in
+   `makeItem()` and `mimeForItem()` builds NO payload for it, before the
+   source's own payload and the capability rule are consulted.
 
 ## `describe()` — the format `assert-media-browser` matches
 
@@ -225,13 +255,14 @@ names and defaults live in `app/servicesui/soptions.h`.
 
 ## How to test
 
-`ctest -R "qxa.media_browser|qxa.vault_media_source"` — the cases below, parallel since QBX-343:
+`ctest -R "qxa.media_browser|qxa.vault_media_source|qxa.vault_trash_browser"` — the cases below, parallel since QBX-343:
 
 | Case | What it pins |
 |---|---|
 | `media_browser_browse` | the exact row set under the Audio filter, the empty-mask positive control, two levels of lazy expand, and the banner on an unreachable path |
 | `media_browser_search` | recursive vs non-recursive counts, the real 250 ms debounce, the return to browse mode, and SUPERSESSION (three searches back to back, the third's results stand) |
 | `vault_media_source` | plan 59 V5: the Vault source -- browse two levels with qbx's own files hidden, search by tag/name/folder, `vaultitem:` drags (reference; Alt = project copy), `tagRowNamed()` writing one sidecar |
+| `vault_trash_browser` | QBX-370: the row context menu (item 13) -- the vault trash's Move to vault trash…, Restore and Empty trash… through `media-browser-menu`, the Trash folder's listing, a browse-only row's drag refused |
 | `media_browser_drag_local` | the whole drag: the real `QMimeData`, the real `dragEnterEvent`/`dragMoveEvent`/`dropEvent`, a clip at frame 48000, the fixture's own RMS in the render, one undo, and the refusal of a directory row |
 
 The verbs go through `SMainWindow` (`mediaBrowserSetSource` / `-SetPath` /

@@ -27,6 +27,11 @@ QString SMediaSource::dragPayload( const QString & /*path*/ ) const
     return QString();
 }
 
+bool SMediaSource::canDrag( const QString & /*path*/ ) const
+{
+    return true;
+}
+
 QStringList SMediaSource::tagsOf( const QString & /*path*/ ) const
 {
     return QStringList();

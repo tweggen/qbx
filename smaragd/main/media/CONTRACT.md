@@ -402,6 +402,12 @@ defaults keep every existing source exactly as it was:
 - **`CanTag` + `tagsOf( path )` / `setTags( path, tags )`** -- user tags per
   file, synchronous (small, local metadata). Default: no tags, `setTags`
   refuses with a reason.
+- **`canDrag( path )`** (QBX-370) -- whether a FILE row may be dragged at
+  all. Default `true`. A row answered `false` is BROWSE-ONLY: the panel
+  clears its drag flag and `mimeForItem` builds NO payload for it, so the
+  capability rule above cannot turn it into a `file:` either. The vault
+  answers `false` for everything in its Trash folder (`.trash/...`), whose
+  items no longer resolve and must not be placed.
 
 ### The one decompressor (`smediaarchive`, plan 59 V4, QBX-361)
 
