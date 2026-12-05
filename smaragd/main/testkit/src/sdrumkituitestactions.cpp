@@ -32,7 +32,8 @@ bool checkSubstrings( const QString &verb, const QString &text, const QString &c
 
 QStringList SDrumKitQueueAction::knownAttributes() const
 {
-    return { QStringLiteral( "folder" ), QStringLiteral( "answer" ), QStringLiteral( "reset" ) };
+    return { QStringLiteral( "folder" ), QStringLiteral( "answer" ), QStringLiteral( "reset" ),
+             QStringLiteral( "destination" ) };
 }
 
 SApplyResult SDrumKitQueueAction::apply( SProject * )
@@ -41,6 +42,7 @@ SApplyResult SDrumKitQueueAction::apply( SProject * )
     if( hasFolder_ ) sdrumkitui::queueFolder( folder_ );
     if( answer_ == QLatin1String( "yes" ) ) sdrumkitui::queueReplaceAnswer( true );
     else if( answer_ == QLatin1String( "no" ) ) sdrumkitui::queueReplaceAnswer( false );
+    if( hasDestination_ ) sdrumkitui::queueDestination( destination_ );
     return { true, nullptr };
 }
 
@@ -49,6 +51,7 @@ void SDrumKitQueueAction::writeXml( QDomElement &elem ) const
     if( hasFolder_ ) elem.setAttribute( "folder", folder_ );
     if( !answer_.isEmpty() ) elem.setAttribute( "answer", answer_ );
     if( reset_ ) elem.setAttribute( "reset", QString::number( reset_ ) );
+    if( hasDestination_ ) elem.setAttribute( "destination", destination_ );
 }
 
 bool SDrumKitQueueAction::readXml( const QDomElement &elem, int )
@@ -57,6 +60,14 @@ bool SDrumKitQueueAction::readXml( const QDomElement &elem, int )
     folder_    = elem.attribute( "folder" );
     answer_    = elem.attribute( "answer" );
     reset_     = elem.attribute( "reset", "0" ).toInt();
+    hasDestination_ = elem.hasAttribute( "destination" );
+    destination_    = elem.attribute( "destination" );
+    if( hasDestination_ && !destination_.isEmpty() && destination_ != QLatin1String( "project" ) &&
+        destination_ != QLatin1String( "vault" ) ) {
+        qWarning().noquote() << "drum-kit-queue: destination must be project, vault or \"\", not"
+                             << destination_;
+        return false;
+    }
     if( !answer_.isEmpty() && answer_ != QLatin1String( "yes" ) && answer_ != QLatin1String( "no" ) ) {
         qWarning().noquote() << "drum-kit-queue: answer must be yes or no, not" << answer_;
         return false;
@@ -69,7 +80,8 @@ bool SDrumKitQueueAction::readXml( const QDomElement &elem, int )
 QStringList SAssertDrumKitReportAction::knownAttributes() const
 {
     return { QStringLiteral( "open" ),     QStringLiteral( "contains" ), QStringLiteral( "absent" ),
-             QStringLiteral( "asked" ),    QStringLiteral( "question" ), QStringLiteral( "message" ) };
+             QStringLiteral( "asked" ),    QStringLiteral( "question" ), QStringLiteral( "message" ),
+             QStringLiteral( "destinationAsked" ) };
 }
 
 SApplyResult SAssertDrumKitReportAction::apply( SProject * )
@@ -97,6 +109,11 @@ SApplyResult SAssertDrumKitReportAction::apply( SProject * )
         qWarning().noquote() << "assert-drum-kit-report FAILED: the question" << q << "lacks" << question_;
         return { false, nullptr };
     }
+    if( hasDestinationAsked_ && sdrumkitui::lastDestinationAsked() != destinationAsked_ ) {
+        qWarning().noquote() << "assert-drum-kit-report FAILED: the destination question was put about"
+                             << sdrumkitui::lastDestinationAsked() << "expected" << destinationAsked_;
+        return { false, nullptr };
+    }
     const QString m = sdrumkitui::lastMessage();
     if( !message_.isEmpty() && !m.contains( message_ ) ) {
         qWarning().noquote() << "assert-drum-kit-report FAILED: the message" << m << "lacks" << message_;
@@ -113,6 +130,7 @@ void SAssertDrumKitReportAction::writeXml( QDomElement &elem ) const
     if( !absent_.isEmpty() ) elem.setAttribute( "absent", absent_ );
     if( !question_.isEmpty() ) elem.setAttribute( "question", question_ );
     if( !message_.isEmpty() ) elem.setAttribute( "message", message_ );
+    if( hasDestinationAsked_ ) elem.setAttribute( "destinationAsked", destinationAsked_ );
 }
 
 bool SAssertDrumKitReportAction::readXml( const QDomElement &elem, int )
@@ -123,8 +141,10 @@ bool SAssertDrumKitReportAction::readXml( const QDomElement &elem, int )
     absent_   = elem.attribute( "absent" );
     question_ = elem.attribute( "question" );
     message_  = elem.attribute( "message" );
+    hasDestinationAsked_ = elem.hasAttribute( "destinationAsked" );
+    destinationAsked_    = elem.attribute( "destinationAsked" );
     if( open_ < 0 && asked_ < 0 && contains_.isEmpty() && absent_.isEmpty() && question_.isEmpty() &&
-        message_.isEmpty() ) {
+        message_.isEmpty() && !hasDestinationAsked_ ) {
         qWarning() << "assert-drum-kit-report: checks nothing";
         return false;
     }

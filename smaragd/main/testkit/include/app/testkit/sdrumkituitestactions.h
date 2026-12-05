@@ -20,6 +20,9 @@
 //   answer  = "yes" | "no" the replace question's answer
 //   reset   = "1"          first forget every queued answer, the last
 //                          question and the last message
+//   destination = "project" | "vault" | ""
+//                          a ZIP's destination question's answer (QBX-351
+//                          stage 4; "" = cancelled); ABSENT queues nothing
 // Not undoable: nothing in the project changes.
 class SDrumKitQueueAction : public SAction {
 public:
@@ -34,6 +37,8 @@ private:
     QString folder_;
     QString answer_;
     int     reset_ = 0;
+    bool    hasDestination_ = false;
+    QString destination_;
 };
 
 // assert-drum-kit-report — read what the flow showed and asked:
@@ -42,6 +47,9 @@ private:
 //   asked    = "1" | "0"   a replace question was (not) put since the reset
 //   question               a substring of that question
 //   message                a substring of the last outcome told the user
+//   destinationAsked       the zip's file name the destination question was
+//                          last put about, EXACTLY ("" = never asked: no zip,
+//                          or no vault open) (QBX-351 stage 4)
 // An element that checks nothing is REJECTED.
 class SAssertDrumKitReportAction : public SAction {
 public:
@@ -58,6 +66,8 @@ private:
     QString absent_;
     QString question_;
     QString message_;
+    bool    hasDestinationAsked_ = false;
+    QString destinationAsked_;
 };
 
 #endif
