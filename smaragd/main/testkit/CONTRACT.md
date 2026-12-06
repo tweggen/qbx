@@ -1596,7 +1596,9 @@ Two verbs open a saved project, and they differ on purpose:
   `assert-project-surfaces` after a load reads the loaded file (shell inv. 78).
 - **`open-project` is File -> Open**: close, new `SProject`, load,
   `setCurrentProject()` again. Use it when the claim is about the switch itself
-  (an armed track arriving inert, design D9).
+  (QBX-291 built it for design D9's inert loaded arm, which QBX-382 replaced:
+  an armed instrument track now arrives live and an armed audio-input track
+  arrives disarmed, on this route and after `load-project` alike).
 
 **Why the rebind and not "route `load-project` through the UI path".** QBX-316
 allowed either, and both were measured over the 90 cases that use

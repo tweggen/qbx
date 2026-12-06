@@ -91,6 +91,13 @@ Invariants:
    host times onto an index no decoder can reach. SMARAGD_CAPTURE_SPEED != 1
    still works (the log is empirical), but it changes what a project frame means
    in wall-clock terms, so MIDI-out cases run at 1.0.
+10. CaptureBackend LISTS TWO ENDPOINTS, `capture` and `capture-b`, identical
+   but for the id, and records the id each openDevice() NAMED
+   (lastDeviceName(); any id opens, a test starts on `default`). It is the seam
+   for "which output device is the device session on" (QBX-387): a case
+   switches the device as Options does (`set-output-device`) and asserts the
+   name (`assert-output-device device=`). Because an open clears the
+   recording, the capture after a switch is the new device's audio.
 
 --- MIDI (proposal 37 P7a) ---
 
@@ -455,6 +462,16 @@ idle before reading a failure as a regression.
     nodes only once a CC / bend / program has actually been received - the same
     shape the sequenced feed'''s collect already has, and zero for the notes-only
     performance the gates measure.
+
+**MIDI input presence (QBX-386, shell inv. 95).** `MidiInput::isConnected()`
+says whether the DEVICE behind an open port is still there; the default is
+`isOpen()`. ALSA overrides it with the subscription check (a subscription dies
+with its sender, even when the device returns at the same `client:port`), and
+`AlsaSeqMidiInput::listPorts()` keeps one enumeration client while the port is
+not open. `CaptureMidiInput` carries a SIMULATED device per port id
+(`setPortState`: Present | Failing | Gone; Gone bumps a replug count, and an
+instance opened before it never delivers again until re-opened), which the
+`midi-in-port-state` verb drives. CoreMIDI and WinMM are unchanged.
 
 Known debt (proposal 21 L2): `twLiveEventSource`'s deferred queue is UNBOUNDED.
 An event whose mapped frame lands PAST the block is kept for the next collect,

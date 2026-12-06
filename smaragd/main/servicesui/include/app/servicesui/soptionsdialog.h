@@ -166,6 +166,13 @@ private:
     void loadAudioPage();
     void loadLogPage();
     void loadMidiPage();
+    // Fills the two port lists and the status line from the live backend;
+    // `wanted` are the input ids to show selected. Shared by loadMidiPage()
+    // and refreshMidiPorts() (QBX-386).
+    void fillMidiPorts( const QStringList &wanted );
+    // A port came or went while the page is open (QBX-386, shell inv. 95):
+    // rebuild the lists, keep what the user selected.
+    void refreshMidiPorts();
     void loadPluginsPage();
     void loadMediaPage();
     void loadMixingPage();

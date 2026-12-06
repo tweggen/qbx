@@ -1,6 +1,8 @@
 
 
 #include <QTimer>
+#include <QPointer>
+#include <QMetaObject>
 #include <QDir>
 #include <QFileInfo>
 #include <QStandardPaths>
@@ -153,9 +155,10 @@ void SApplication::setCurrentProject( SProject *cp )
     if( t3Speaker_ )
         t3Speaker_->setPageScheduler( cp ? cp->getRevalidator() : nullptr );
     rewireSpeaker();
-    // Every track that arrived ARMED out of a project file is inert until the
-    // user arms it in this session (design D9): loading a project must not open
-    // the microphone.
+    // The live set for the project now current. A track that arrived ARMED out
+    // of a project file is an ordinary arm (QBX-382): an instrument track goes
+    // live here, and an audio-input one was disarmed by the load, so loading a
+    // project still never opens the microphone.
     if( liveMonitor_ ) liveMonitor_->projectChanged();
     // THE METRONOME SWITCH IS A PLAN-REBUILD TRIGGER (proposal 21 L5, design
     // section 3). It is a project PROPERTY, so the only signal it raises is
@@ -212,6 +215,12 @@ void SApplication::setCurrentProject( SProject *cp )
         connect( cp, &SProject::propertyChanged, this,
                  &SApplication::onProjectPropertyChangedForLive,
                  Qt::UniqueConnection );
+    // A load INTO this project (`load-project`) rebuilds the live set too
+    // (QBX-382): see onProjectLoadedForLive().
+    if( cp )
+        connect( cp, &SProject::loaded, this,
+                 &SApplication::onProjectLoadedForLive,
+                 Qt::UniqueConnection );
     // A SOLO FLIP IS A PLAN-REBUILD TRIGGER (QBX-307). SLivePlanBuilder asks
     // ssolo::isLaneAudible which unarmed children join the plan as frozen
     // inputs, so the plan's MEMBERSHIP is a function of the solo topology --
@@ -246,6 +255,33 @@ void SApplication::setCurrentProject( SProject *cp )
     if( cp )
         connect( cp, &SProject::muteSetChanged, this,
                  &SApplication::liveLanesChanged, Qt::UniqueConnection );
+}
+
+void SApplication::onProjectLoadedForLive()
+{
+    // A loaded instrument arm is LIVE at once (QBX-382, shell CONTRACT 11b);
+    // the audio-input arms are already cleared, by the load's own post-load
+    // pass.
+    //
+    // QUEUED, and only for the project still current then: File -> Open's
+    // second setCurrentProject() (which pushes the loaded project's rate) runs
+    // between the emit and this, so there it finds the set projectChanged()
+    // just built; after a `load-project` it is the only rebuild there is.
+    //
+    // It is ALSO what releases the live state of the document a
+    // `load-project` replaced: its refresh() finds the old tracks leaving and
+    // disarms them. Without any rebuild that state dangled, and the next
+    // project switch's teardown read the freed tracks (measured: SIGSEGV in
+    // releaseLiveEntry at the next open-project). A synchronous
+    // projectAboutToChange() here was tried and gated NOTHING: the replaced
+    // root was still alive at this rebuild in every run, with and without an
+    // arranger holding it and under glibc's perturb, so it was dropped.
+    QPointer<SProject> loadedProject( qobject_cast<SProject *>( sender() ) );
+    QMetaObject::invokeMethod( this, [this, loadedProject]() {
+        if( !loadedProject || loadedProject.data() != currentProject_ ) return;
+        TW_LOGD( "shell", "[LIVE] project loaded: rebuilding the live set" );
+        liveLanesChanged();
+    }, Qt::QueuedConnection );
 }
 
 void SApplication::onProjectPropertyChangedForLive( const QString &key,
@@ -1166,6 +1202,16 @@ SApplication::SApplication( int &argc, char **argv )
     // that a headless case's `midi-in-event` reaches the port the live lane
     // drains rather than the probe (see SMidiInputHub's constructor).
     midiInputHub_.reset( new SMidiInputHub() );
+    // THE PORTS FOLLOW THE DEVICES (QBX-386, shell inv. 95): a port that
+    // failed to open, or whose device was unplugged, is re-opened when the
+    // device is back, and the armed tracks re-attach by themselves. A POLL on
+    // every backend, never a backend notification - WinMM has none, and one
+    // mechanism that is gated headless beats three of which two are compiled
+    // nowhere this repository's CI runs. Its cost is one port listing.
+    midiPortTimer_ = new QTimer( this );
+    midiPortTimer_->setInterval( SMidiInputHub::kPollMs );
+    connect( midiPortTimer_, &QTimer::timeout, this, &SApplication::pollMidiInputs );
+    midiPortTimer_->start();
     // The Nextcloud accounts model (proposal 38 GATE 5b). No ordering
     // dependency on anything around it -- it only touches SSettings (always
     // usable) and SMediaRegistry (a lazily-constructed static) -- but it is
@@ -1611,9 +1657,37 @@ void SApplication::keyboardNoteOff( int key, int channel )
         kb->noteOff( key, channel );
 }
 
-void SApplication::trackArmedInSession( const SObject *track )
+void SApplication::pollMidiInputs()
 {
-    if( liveMonitor_ ) liveMonitor_->armedInSession( track );
+    if( !midiInputHub_ ) return;
+    const SMidiInputHub::PollResult r = midiInputHub_->poll();
+    if( !r.changed() ) return;
+    if( !r.gone.isEmpty() || !r.back.isEmpty() ) {
+        // A port that came back with sinks on it is heard already (they sit on
+        // its fan-out); one that was NEVER open has no consumer yet, and the
+        // re-attach is what asks for it again. A port that WENT is announced
+        // too, so the live lane releases what its device can no longer send
+        // the note-offs for and the heads say why.
+        liveLanesChanged();
+        if( samplerKeyTaps_ ) samplerKeyTaps_->sync();
+    }
+    emit midiInputPortsChanged();
+}
+
+void SApplication::applyOutputDevice( const QString &id )
+{
+    if( id.isEmpty() || !t3Speaker_ ) return;
+    // A genuinely different choice gets its own first chance at the "audio
+    // device unavailable" dialog (notifyAudioOutputUnavailable). Applying the
+    // SAME device again must not reset it, or a user stuck on a still-broken
+    // device could re-trigger the dialog by opening and closing Options with
+    // no actual change.
+    if( QString::fromStdString( t3Speaker_->outputDevice() ) != id )
+        clearAudioOutputFailureNotice();
+    t3Speaker_->setOutputDevice( id.toStdString() );
+    // The speaker only STORES the id. A device the live lane holds open would
+    // otherwise stay the old one until every armed track was disarmed.
+    if( liveMonitor_ ) liveMonitor_->outputDeviceChanged();
 }
 
 void SApplication::liveLanesChanged()

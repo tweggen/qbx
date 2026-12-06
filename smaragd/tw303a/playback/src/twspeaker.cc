@@ -732,8 +732,15 @@ void twSpeaker::requestSeek(offset_t frame)
 void twSpeaker::setOutputDevice(const std::string &id)
 {
     outputDeviceId_ = id.empty() ? "default" : id;
-    TWSPK_LOG( "output device set to '%s' (takes effect on next startOutput)",
-               outputDeviceId_.c_str() );
+    TWSPK_LOG( "output device set to '%s' (takes effect on the next device "
+               "open; open now: '%s')",
+               outputDeviceId_.c_str(), openOutputDevice().c_str() );
+}
+
+std::string twSpeaker::openOutputDevice() const
+{
+    std::lock_guard<std::mutex> lock(openDeviceIdMutex_);
+    return openDeviceId_;
 }
 
 std::vector<audio::AudioDeviceInfo> twSpeaker::outputDevices() const
@@ -785,6 +792,10 @@ int twSpeaker::ensureDeviceOpen(std::uint32_t rate)
         return -1;
     }
     TWSPK_LOG( "openDevice succeeded" );
+    {
+        std::lock_guard<std::mutex> lock(openDeviceIdMutex_);
+        openDeviceId_ = outputDeviceId_;
+    }
 
     const audio::AudioConfig cfg = backend_->getConfig();
 
@@ -817,6 +828,8 @@ void twSpeaker::closeDeviceNoLock()
     backend_->closeDevice();
     deviceRunning_.store(false, std::memory_order_release);
     deviceState_.store(DeviceState::CLOSED, std::memory_order_release);
+    std::lock_guard<std::mutex> lock(openDeviceIdMutex_);
+    openDeviceId_.clear();
 }
 
 void twSpeaker::setLiveCrossfadeMs(double ms)

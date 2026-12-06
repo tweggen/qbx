@@ -107,6 +107,11 @@ Invariants:
       would leave it writing into a ring nobody drains.
     - With live OFF every path is exactly what it was: Play opens, priming
       defers the backend start, Stop closes.
+    - `setOutputDevice()` only STORES the id; the device is opened on it at the
+      next openDevice. A device the live lane holds open therefore stays on
+      the OLD id, and `openOutputDevice()` (the id the open session was opened
+      on, "" while closed) is how the app tells (QBX-387). Re-opening it is the
+      app's, in the live lane's own order: shell CONTRACT inv. 96.
 
 12. THE ENGINE IS PUBLISHED TO THE CALLBACK, NEVER OWNED BY IT (QBX-297). A new
     AudioEngine can be minted, and the old one released, while the callback is

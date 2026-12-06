@@ -84,6 +84,7 @@ public:
     int  open(const std::string &portId = "default") override;
     int  close() override;
     bool isOpen() const override { return open_; }
+    bool isConnected() const override;
 
     std::vector<MidiPortInfo> listPorts() const override;
     bool createVirtualPort(const std::string &name) override;
@@ -92,16 +93,36 @@ public:
     const char *backendName() const override { return "capture"; }
 
     // Deliver bytes to the callback as a device would, stamped with the
-    // caller's clock (0 = now). Callable from any thread.
+    // caller's clock (0 = now). Callable from any thread. Dropped while the
+    // port is closed, and while its SIMULATED device is gone or was replugged
+    // since this instance opened (below).
     void inject(const std::uint8_t *bytes, std::size_t size,
                 std::int64_t hostTimeNs = 0);
 
     static CaptureMidiInput *active();
 
+    // THE SIMULATED DEVICE (QBX-386, the `midi-in-port-state` verb). Process
+    // wide and keyed by port id ("capture" - "default" means it too), because
+    // a device is not an instance: every CaptureMidiInput open on that id
+    // sees the same one.
+    //   Present  listed, opens, delivers (the state every id starts in);
+    //   Failing  listed, but open() refuses (a device another program holds,
+    //            a driver error); an instance already open keeps delivering;
+    //   Gone     unplugged: not listed, open() refuses, and every instance
+    //            open on it goes deaf FOR GOOD - like an ALSA subscription,
+    //            it does not come back with the device. Only a re-open after
+    //            the device is Present again hears it.
+    // Only "capture" is ever listed; another id can be set but no list shows it.
+    enum class PortState { Present, Failing, Gone };
+    static void      setPortState(const std::string &portId, PortState s);
+    static PortState portState(const std::string &portId);
+
 private:
     mutable std::mutex mutex_;
     MidiInputCallback  cb_;
-    bool               open_ = false;
+    bool               open_  = false;
+    std::string        portId_ = "capture";
+    std::uint64_t      epoch_  = 0;   // the device's replug count when opened
 };
 
 }  // namespace audio
