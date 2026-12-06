@@ -548,6 +548,17 @@ if(TEST qxa.unused_files_drop_copy)
         ENVIRONMENT "SMARAGD_RENDER_TIMEOUT_MS=180000;SMARAGD_MEDIA_TEST_SOURCE=1;SMARAGD_MEDIA_CACHE_DIR=${CMAKE_BINARY_DIR}/test-output/unused_files_drop_copy/mediacache")
 endif()
 
+# QBX-375: `cleanup-takes files="1"` must bin nothing a registered asset or a
+# sampler layer uses. With the defect the sweep MOVES files to the OS trash, so
+# the case gets a trash of its own: on Linux QFile::moveToTrash writes below
+# XDG_DATA_HOME, here this case's output folder (the same filesystem as the
+# files, so a defective sweep really moves them rather than failing to). With
+# the fix nothing moves anywhere. No clock is asserted, so it stays parallel.
+if(TEST qxa.unused_recordings_file_asset)
+    set_tests_properties(qxa.unused_recordings_file_asset PROPERTIES
+        ENVIRONMENT "SMARAGD_RENDER_TIMEOUT_MS=180000;XDG_DATA_HOME=${CMAKE_BINARY_DIR}/test-output/unused_recordings_file_asset/xdg-data")
+endif()
+
 if(TEST qxa.media_drop_deferred)
     set_tests_properties(qxa.media_drop_deferred PROPERTIES
         RUN_SERIAL TRUE
