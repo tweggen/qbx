@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-386, gate 1. A TRACK ARMED WHILE ITS MIDI PORT WILL NOT OPEN IS HEARD
+  ONCE THE PORT COMES BACK, WITH NO RE-ARM (shell inv. 95).
+
+  Before QBX-386 SMidiInputHub put a port whose open() failed on a `failed_`
+  list and refused that name for the rest of the process: plugging the
+  controller in and re-arming changed nothing, only an application restart
+  did. Now the hub keeps the port, re-tries it on every attach and on its
+  500 ms port-list poll, and raises liveLanesChanged() when it opens, so the
+  armed track attaches by itself.
+
+  `midi-in-port-state` is the seam (gate 0): the CAPTURE backend's simulated
+  device presence. `fail` keeps the port listed and refuses every open (a
+  device another program holds, a driver error); `back` makes it openable.
+
+  THE AUDIBLE CHECK is live_instrument_play's, unchanged: the test sine, one
+  held C4, the onset measured against the audio backend's own block log within
+  12288 frames, and the closed-form level (100/127)/sqrt(2) = 0.556769 +-4 %.
+
+  RUN_SERIAL at SMARAGD_CAPTURE_SPEED=1 (smaragd/CMakeLists.txt), like every
+  live-instrument case: the onset bound is a wall-clock bound.
+-->
+<SActionScript version="1" name="midi_port_recovery_arm">
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+    <insert-plugin trackPath="0" slotIndex="0"
+                   format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="0" nOut="2"
+                   isInstrument="true"/>
+    <set-track-input trackPath="0" input="midi:capture:any"/>
+
+    <!-- ........................................ the port will not open -->
+    <midi-in-port-state port="capture" state="fail"/>
+    <arm-track trackPath="0" armed="1"/>
+    <!-- The head says why, and so does the log. -->
+    <assert-log contains="is armed but not live: its MIDI input 'capture' is not open"
+                level="info"/>
+    <assert-log contains="would not open" level="warn" minCount="1" maxCount="1"/>
+    <assert-track-head trackPath="0"
+                       contains="NOT MONITORED: its MIDI input 'capture' is not open"/>
+    <!-- A failing port is re-tried on every poll (three in this wait), but it
+         says so ONCE, not per retry. -->
+    <wait-ms ms="1500"/>
+    <assert-log contains="would not open" minCount="0" maxCount="0"/>
+    <assert-track-head trackPath="0"
+                       contains="NOT MONITORED: its MIDI input 'capture' is not open"/>
+
+    <!-- ...................................... the port comes back. NO re-arm -->
+    <midi-in-port-state port="capture" state="back"/>
+    <wait-ms ms="1500"/>
+    <assert-track-head trackPath="0" absent="NOT MONITORED"/>
+    <assert-input-meter trackPath="0" contains="live=on"/>
+
+    <midi-in-event kind="noteon" key="60" velocity="100" channel="0"/>
+    <wait-ms ms="1500"/>
+    <dump-playback-capture filename="recovery_arm.wav" minFrames="72000"/>
+    <assert-audio-onset filename="recovery_arm.wav" afterMidiIn="1" channel="0"
+                        threshold="0.05" maxFrame="12288"/>
+    <!-- The first sound in this capture, so the window anchors on it:
+         (100/127)/sqrt(2) = 0.556769 +-4 %. -->
+    <assert-audio-energy filename="recovery_arm.wav" channel="0" anchorOnset="1"
+                         startFrame="8000" frameCount="20000"
+                         minRms="0.53450" maxRms="0.57904"/>
+    <midi-in-event kind="noteoff" key="60" channel="0"/>
+    <wait-ms ms="300"/>
+
+    <arm-track trackPath="0" armed="0"/>
+    <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="1"/>
+  </assertions>
+
+</SActionScript>

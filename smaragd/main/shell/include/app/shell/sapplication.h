@@ -664,6 +664,14 @@ signals:
     // A LATER scan (not the startup one) re-attached inserts whose plugin it
     // found (QBX-302); `notice` is the status line to show.
     void latePluginsReattached( const QString &notice );
+    /**
+     * A MIDI INPUT PORT CAME OR WENT (QBX-386, shell inv. 95): the backend's
+     * port list moved, or SMidiInputHub closed a port whose device left or
+     * (re-)opened one whose device is back. Raised from pollMidiInputs(), on
+     * the main thread, AFTER liveLanesChanged() has re-attached the armed
+     * tracks. The Options MIDI page rebuilds its lists from it.
+     */
+    void midiInputPortsChanged();
 
     // Proposal 34 — one tick for EVERY meter in the app, ~30 Hz.
     //   pos    is already LATENCY-COMPENSATED (see meterLatencyFrames): it is the
@@ -727,6 +735,9 @@ private slots:
     // from ITS OWN thread, so this is reached by a queued invocation and runs
     // where every other model edit runs.
     void resumeLiveAfterRender();
+    // The MIDI input device layer's tick (QBX-386): SMidiInputHub::poll()
+    // every SMidiInputHub::kPollMs, on every backend.
+    void pollMidiInputs();
 
 private:
     // Remove a DYING link from every root, by pointer value, touching nothing
@@ -832,6 +843,7 @@ private:
     void noteScanStarted_( bool startup ) { pluginScanIsStartup_ = startup; }
     void onPluginScanFinished_();
     QTimer *meterTimer_ = nullptr;    // drives meterTick (proposal 34)
+    QTimer *midiPortTimer_ = nullptr; // drives pollMidiInputs (QBX-386)
     // The count-in / pre-roll sequencer (proposal 21 L5). A 5 ms poll rather
     // than a single-shot QTimer of the count-in's DURATION: the count-in ends
     // when the RT has actually been handed N bars of click, which is a frame

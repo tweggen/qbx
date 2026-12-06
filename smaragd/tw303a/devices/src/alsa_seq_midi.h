@@ -61,6 +61,7 @@ public:
     int  open(const std::string &portId = "default") override;
     int  close() override;
     bool isOpen() const override { return seq_ != nullptr; }
+    bool isConnected() const override;
 
     std::vector<MidiPortInfo> listPorts() const override;
     bool createVirtualPort(const std::string &name) override;
@@ -75,6 +76,14 @@ private:
     snd_seq_t        *seq_    = nullptr;
     snd_midi_event_t *parser_ = nullptr;
     int               port_   = -1;
+    // The sender open() subscribed to, for isConnected(); -1 = "default",
+    // which subscribes to nothing (QBX-386).
+    int               srcClient_ = -1;
+    int               srcPort_   = -1;
+    // listPorts()' own handle while the port is not open (QBX-386): the hub
+    // polls the list twice a second, and a throwaway client per call would
+    // announce a client start and exit to every sequencer user each time.
+    mutable snd_seq_t *enumSeq_ = nullptr;
     std::thread       thread_;
     std::atomic<bool> running_{ false };
     std::mutex        mutex_;

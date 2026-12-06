@@ -55,6 +55,13 @@ void   setLastInjectedHostNs( qint64 ns );
  * its notes take the same device input path as midi-in-event's.
  */
 audio::CaptureMidiInput *injectionPort( QString &why );
+/**
+ * Set the CAPTURE backend's simulated device state for `port` (QBX-386):
+ * `fail` | `gone` | `back`. False + `why` when the MIDI backend is not
+ * `capture` or the state is not one of the three. Shared by
+ * midi-in-port-state and assert-midi-options' whileOpenState.
+ */
+bool setCapturePortState( const QString &port, const QString &state, QString &why );
 }  // namespace smidiin
 
 // midi-in-event — inject ONE message.
@@ -151,6 +158,36 @@ private:
     bool    hasStartFrame_ = false;
     qint64  startFrame_    = 0;
     int     timeoutMs_     = 10000;
+};
+
+// midi-in-port-state - the capture MIDI INPUT's simulated DEVICE (QBX-386,
+// acceptance gate 0). The seam the port-recovery cases are written against.
+//
+//   port   the port id (default "capture"; only "capture" is ever listed)
+//   state  fail  - listed, but every open() is refused (a busy device, a
+//                  driver error); an instance already open keeps delivering;
+//          gone  - unplugged: leaves the list, open() is refused, and every
+//                  instance open on it goes deaf for good (its connection
+//                  died, as an ALSA subscription does);
+//          back  - present again: listed and openable. An instance opened
+//                  before `gone` stays deaf - only a RE-OPEN hears it.
+//
+// REJECTED unless SMARAGD_MIDI_BACKEND is `capture`. Not undoable - it is the
+// world outside the app, like plugging a cable.
+class SMidiInPortStateAction : public SAction
+{
+public:
+    SMidiInPortStateAction() = default;
+
+    QString name() const override { return QStringLiteral( "midi-in-port-state" ); }
+    QStringList knownAttributes() const override;
+    SApplyResult apply( SProject *project ) override;
+    void writeXml( QDomElement &elem ) const override;
+    bool readXml( const QDomElement &elem, int version ) override;
+
+private:
+    QString port_  = QStringLiteral( "capture" );
+    QString state_ = QStringLiteral( "back" );
 };
 
 #endif // _SMIDIINTESTACTIONS_H_
