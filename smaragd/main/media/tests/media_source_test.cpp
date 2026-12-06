@@ -450,6 +450,27 @@ int main( int argc, char **argv )
         checkEq( smedia::categoryMaskFromString( QStringLiteral( "audio" ) ),
                  int( smedia::Audio ),
                  QStringLiteral( "the mask parses back" ) );
+        // QBX-373: the archive category. Its one suffix is the one the one
+        // decompressor reads; the old INI value (1, audio) still means audio.
+        check( smedia::kArchive == QStringList{ QStringLiteral( "zip" ) },
+               QStringLiteral( "kArchive is zip, and only zip" ),
+               smedia::kArchive.join( ' ' ) );
+        check( smedia::suffixesFor( smedia::Archive ) == smedia::kArchive,
+               QStringLiteral( "suffixesFor(Archive) == kArchive" ) );
+        check( !smedia::suffixesFor( smedia::Audio ).contains( QStringLiteral( "zip" ) ),
+               QStringLiteral( "the audio filter does not show a zip" ) );
+        checkEq( smedia::categoryMaskToString( smedia::Archive ),
+                 QStringLiteral( "archives" ),
+                 QStringLiteral( "the archive category is spelled archives" ) );
+        checkEq( smedia::categoryMaskToString( smedia::Audio | smedia::Archive ),
+                 QStringLiteral( "audio,archives" ),
+                 QStringLiteral( "audio then archives" ) );
+        checkEq( smedia::categoryMaskFromString( QStringLiteral( "audio,archives" ) ),
+                 int( smedia::Audio | smedia::Archive ),
+                 QStringLiteral( "audio,archives parses back" ) );
+        check( smedia::suffixAccepted( QStringLiteral( "My Kit.ZIP" ),
+                                       smedia::suffixesFor( smedia::Archive ) ),
+               QStringLiteral( "a .ZIP passes the archive filter" ) );
     }
 
     // -------------------------------------------------------------- AC 2/8

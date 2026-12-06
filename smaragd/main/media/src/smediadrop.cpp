@@ -312,6 +312,15 @@ QString materialiseIntoDir( const QString &localPath, const QString &displayName
     return QString();
 }
 
+QString archiveFolderInProject( const QString &zipPath, SProject *project )
+{
+    if( !project || project->projectFilePath().isEmpty() ) return QString();
+    QString base = sanitiseFileName( QFileInfo( zipPath ).completeBaseName() );
+    if( base.startsWith( QLatin1Char( '.' ) ) ) base.prepend( QLatin1Char( '_' ) );   // never hidden
+    return QDir::cleanPath( QDir( project->projectDir() )
+                                .filePath( QStringLiteral( "media/" ) + base ) );
+}
+
 QString materialiseIntoProject( const QString &localPath,
                                 const QString &displayName,
                                 SProject *project )

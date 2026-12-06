@@ -421,6 +421,72 @@ bool SMediaBrowserMenuAction::readXml( const QDomElement &elem, int )
 }
 
 // --------------------------------------------------------------------------
+// drop-files (QBX-373)
+// --------------------------------------------------------------------------
+
+SApplyResult SDropFilesAction::apply( SProject * /*project*/ )
+{
+    SMainWindow *win = mainWindow();
+    if( !win ) { qWarning() << "drop-files: no main window"; return { false, nullptr }; }
+    bool yes = false;
+    const bool *answer = nullptr;
+    if( answer_ == QLatin1String( "yes" ) ) { yes = true; answer = &yes; }
+    else if( answer_ == QLatin1String( "no" ) ) { yes = false; answer = &yes; }
+    const QStringList paths = paths_.split( QLatin1Char( ';' ), Qt::SkipEmptyParts );
+    const QString why = win->dropFilesOn( target_, paths, answer );
+    const bool refused = !why.isEmpty();
+    TW_LOGI( "media", "drop-files: %s on %s: %s", paths_.toUtf8().constData(),
+             target_.toUtf8().constData(),
+             refused ? why.toUtf8().constData() : "taken" );
+    if( refused != ( expect_ == QLatin1String( "refused" ) ) ) {
+        qWarning() << "drop-files FAILED: expected" << expect_ << "on" << target_
+                   << "got" << ( refused ? QStringLiteral( "refused: " ) + why
+                                         : QStringLiteral( "taken" ) );
+        return { false, nullptr };
+    }
+    if( target_ == QLatin1String( "media-browser" ) && !waitIdle( win, waitMs_ ) )
+        return { false, nullptr };
+    // What a drop does is the verb it runs; the drop itself is no undo step.
+    return { true, nullptr };
+}
+
+void SDropFilesAction::writeXml( QDomElement &elem ) const
+{
+    elem.setAttribute( "target", target_ );
+    elem.setAttribute( "paths", paths_ );
+    elem.setAttribute( "answer", answer_ );
+    elem.setAttribute( "expect", expect_ );
+    elem.setAttribute( "waitMs", waitMs_ );
+}
+
+bool SDropFilesAction::readXml( const QDomElement &elem, int )
+{
+    target_ = elem.attribute( "target" );
+    paths_  = elem.attribute( "paths" );
+    answer_ = elem.attribute( "answer" );
+    expect_ = elem.attribute( "expect", "taken" );
+    waitMs_ = elem.attribute( "waitMs", "2000" ).toInt();
+    if( target_ != QLatin1String( "assets" ) && target_ != QLatin1String( "media-browser" ) ) {
+        qWarning() << "drop-files: target is assets or media-browser, not" << target_;
+        return false;
+    }
+    if( paths_.isEmpty() ) {
+        qWarning() << "drop-files: needs paths=";
+        return false;
+    }
+    if( !answer_.isEmpty() && answer_ != QLatin1String( "yes" )
+        && answer_ != QLatin1String( "no" ) ) {
+        qWarning() << "drop-files: answer is \"\", yes or no, not" << answer_;
+        return false;
+    }
+    if( expect_ != QLatin1String( "taken" ) && expect_ != QLatin1String( "refused" ) ) {
+        qWarning() << "drop-files: expect is taken or refused, not" << expect_;
+        return false;
+    }
+    return true;
+}
+
+// --------------------------------------------------------------------------
 // assert-media-browser
 // --------------------------------------------------------------------------
 
@@ -1262,6 +1328,9 @@ static const bool s_reg_media =
       SActionRegistry::instance().registerType(
           QStringLiteral( "media-browser-menu" ),
           [] { return new SMediaBrowserMenuAction; } ),
+      SActionRegistry::instance().registerType(
+          QStringLiteral( "drop-files" ),
+          [] { return new SDropFilesAction; } ),
       SActionRegistry::instance().registerType(
           QStringLiteral( "assert-media-browser" ),
           [] { return new SAssertMediaBrowserAction; } ),

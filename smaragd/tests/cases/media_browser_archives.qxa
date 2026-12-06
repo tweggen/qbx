@@ -1,0 +1,174 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-373: ZIPS ARE MEDIA (the author's decision of 2026-12-06: the media
+  browser's filter has an "archives" category, so zips are read through the
+  same interface as other media, and a zip dropped from outside is handled the
+  same way as one picked in the browser). mediabrowser CONTRACT items 8, 12
+  and 14; shell CONTRACT inv. 89.
+
+  THE ZIP IS GENERATED HERE (the author's rule: no third-party samples):
+  synthesised hits zipped by write-test-zip.
+
+  Gated:
+    filter   under filter=audio the zip row is ABSENT and the wav shows; under
+             filter=archives the zip row shows and the wav is absent; both
+             under audio,archives; the mask persists in media/categoryMask
+             (archives = 4, audio,archives = 5);
+    menu     the zip row shown under the archive filter carries "Import into
+             vault…" and "Build drum kit from zip on a new track" (item 12),
+             never "Add to vault…"; TRIGGERED with answer=yes it imports the
+             zip into a new vault folder (the question answered no imports
+             nothing);
+    assets   a zip dropped from OUTSIDE onto the asset store (the resources
+             dock's list) is imported into the PROJECT: refused while the
+             project has never been saved; then extracted into
+             <project>/media/<archive name>/ byte for byte, no undo step and
+             no unsaved change; the same zip again reuses every file (no
+             "(2)"); map-drum-folder over the same zip extracts into the SAME
+             folder and reuses them; a drop of a zip and a wav imports the zip
+             only; a drop holding no zip is not taken;
+    vault    a zip dropped onto the media browser while it shows the VAULT is
+             import-into-vault, after the question (answer=no: nothing; yes: a
+             new vault folder, the listing re-read); a wav dropped there, and a
+             zip dropped while it shows the LOCAL disk, are not taken.
+  OWNERSHIP (mediabrowser CONTRACT inv. 7): this case owns media/lastSourceId,
+  media/lastPath/local, media/lastPath/vault, media/categoryMask and
+  media/searchRecursive, and restores them.
+-->
+<SActionScript version="1" name="media_browser_archives">
+
+  <setup project="new"/>
+
+  <actions>
+    <set-vault-path path=""/>
+    <add-track index="-1"/>
+    <insert-plugin trackPath="0" slotIndex="0"
+                   format="tw" uid="tw.native.nassaudigital"
+                   name="NassauDigital" vendor="Nassau"
+                   path="" nIn="0" nOut="2"/>
+
+    <!-- ===================================================== the fixture -->
+    <write-test-sample clear="kit" path="kit/Kick 01.wav" kind="kick" ms="300"/>
+    <write-test-sample path="kit/Snares/Snare 01.wav" kind="snare" ms="200" seed="11"/>
+    <write-test-sample clear="in" path="in/Loose Hat.wav" kind="hat" ms="100" seed="31"/>
+    <write-test-zip path="in/My Kit.zip" from="kit"/>
+    <write-test-sample clear="proj" path="proj/readme.txt" kind="text"/>
+    <write-test-sample clear="vault" path="vault/readme.txt" kind="text"/>
+
+    <!-- ======================================== the filter (items 8, 12) -->
+    <media-browser-filter categories="audio"/>
+    <media-browser-source sourceId="local"/>
+    <media-browser-path path="../../build/test-output/media_browser_archives/in"/>
+    <assert-media-browser contains="|filter=audio|"/>
+    <assert-media-browser contains="Loose Hat.wav," absent="My Kit.zip"/>
+
+    <media-browser-filter categories="archives"/>
+    <assert-media-browser contains="|filter=archives|"/>
+    <assert-media-browser contains="&#10;My Kit.zip," absent="Loose Hat.wav"/>
+    <assert-option key="media/categoryMask" value="4"/>
+
+    <!-- the row menu of a zip shown under the archive filter (item 12) -->
+    <media-browser-menu name="My Kit.zip"
+                        contains="Import into vault…;Build drum kit from zip on a new track"
+                        absent="Add to vault"/>
+
+    <media-browser-filter categories="audio,archives"/>
+    <assert-media-browser contains="|filter=audio,archives|"/>
+    <assert-media-browser contains="Loose Hat.wav,"/>
+    <assert-media-browser contains="My Kit.zip,"/>
+    <assert-option key="media/categoryMask" value="5"/>
+
+    <!-- ====================================== into the project: assets -->
+    <!-- a project never saved has no folder to extract into -->
+    <drop-files target="assets"
+                paths="../../build/test-output/media_browser_archives/in/My Kit.zip"/>
+    <assert-log level="warn"
+                contains="import-into-project: REFUSED: the project has never been saved"/>
+    <assert-log level="info" contains="My Kit.zip was not imported: the project has never been saved"/>
+
+    <save-project path="../../build/test-output/media_browser_archives/proj/song.qxp"/>
+    <assert-unsaved-changes expect="0"/>
+    <drop-files target="assets"
+                paths="../../build/test-output/media_browser_archives/in/My Kit.zip"/>
+    <assert-log level="info"
+                contains="import-into-project: files=2 refused=0 skipped=0 reused=0 into=media/My Kit"/>
+    <assert-log level="info" contains="My Kit.zip: 2 file(s) extracted into media/My Kit"/>
+    <assert-file-identical actual="proj/media/My Kit/Kick 01.wav" expected="kit/Kick 01.wav"/>
+    <assert-file-identical actual="proj/media/My Kit/Snares/Snare 01.wav"
+                           expected="kit/Snares/Snare 01.wav"/>
+    <!-- nothing in the project changed: no undo step, nothing unsaved -->
+    <assert-unsaved-changes expect="0"/>
+    <capture-file-tree dir="proj/media" name="extracted"/>
+
+    <!-- the same zip again: every file reused, never a "(2)" -->
+    <drop-files target="assets"
+                paths="../../build/test-output/media_browser_archives/in/My Kit.zip"/>
+    <assert-log level="info"
+                contains="import-into-project: files=2 refused=0 skipped=0 reused=2 into=media/My Kit"/>
+    <assert-file-tree dir="proj/media" equalsCaptured="extracted"/>
+
+    <!-- the drum mapper extracts the same zip into the SAME folder -->
+    <map-drum-folder trackPath="0" slotIndex="0" audio="0"
+                     path="../../build/test-output/media_browser_archives/in/My Kit.zip"/>
+    <assert-log level="info" contains="extracted into &quot;media/My Kit&quot;: files=2 refused=0 skipped=0 reused=2"/>
+    <assert-file-tree dir="proj/media" equalsCaptured="extracted"/>
+    <undo/>
+
+    <!-- a zip and a wav: the zip is imported, the wav left alone -->
+    <drop-files target="assets"
+                paths="../../build/test-output/media_browser_archives/in/Loose Hat.wav;../../build/test-output/media_browser_archives/in/My Kit.zip"/>
+    <assert-log level="info"
+                contains="import-into-project: files=2 refused=0 skipped=0 reused=2 into=media/My Kit"/>
+    <assert-file-tree dir="proj/media" equalsCaptured="extracted"/>
+    <!-- a drop holding no zip is not taken -->
+    <drop-files target="assets" expect="refused"
+                paths="../../build/test-output/media_browser_archives/in/Loose Hat.wav"/>
+    <!-- the verb refuses what is not a zip -->
+    <import-into-project path="../../build/test-output/media_browser_archives/in/Loose Hat.wav"
+                         expectReject="true"/>
+    <assert-log level="warn" contains="import-into-project: REFUSED: Loose Hat.wav is not a zip archive"/>
+
+    <!-- ========================================= into the vault: the dock -->
+    <set-vault-path path="vault"/>
+    <rescan-vault/>
+    <assert-vault-index files="1"/>
+    <!-- on the LOCAL disk's listing a drop means nothing: not taken -->
+    <drop-files target="media-browser" expect="refused"
+                paths="../../build/test-output/media_browser_archives/in/My Kit.zip"/>
+
+    <media-browser-source sourceId="vault"/>
+    <!-- a wav dropped on the vault is not a zip: not taken -->
+    <drop-files target="media-browser" expect="refused"
+                paths="../../build/test-output/media_browser_archives/in/Loose Hat.wav"/>
+    <!-- the question answered no: taken, nothing imported -->
+    <drop-files target="media-browser" answer="no"
+                paths="../../build/test-output/media_browser_archives/in/My Kit.zip"/>
+    <assert-log level="info" contains="media browser: zip dropped on the vault"/>
+    <assert-vault-index files="1"/>
+    <!-- yes: a new vault folder named after the zip, the listing re-read -->
+    <drop-files target="media-browser" answer="yes"
+                paths="../../build/test-output/media_browser_archives/in/My Kit.zip"/>
+    <assert-log level="info" contains="import-into-vault: files=2 refused=0 skipped=0 reused=0 into=My Kit"/>
+    <assert-file-identical actual="vault/My Kit/Kick 01.wav" expected="kit/Kick 01.wav"/>
+    <assert-media-browser contains="&#10;My Kit,-1,1"/>
+
+    <!-- ================= the zip row's "Import into vault…", triggered -->
+    <media-browser-source sourceId="local"/>
+    <media-browser-path path="../../build/test-output/media_browser_archives/in"/>
+    <media-browser-filter categories="archives"/>
+    <media-browser-menu name="My Kit.zip" item="Import into vault…" answer="no"/>
+    <assert-log level="info" contains="import-into-vault:" since="media-browser-menu"
+                minCount="0" maxCount="0"/>
+    <media-browser-menu name="My Kit.zip" item="Import into vault…" answer="yes"/>
+    <assert-log level="info" contains="import-into-vault: files=2 refused=0 skipped=0 reused=0 into=My Kit (2)"/>
+    <assert-vault-index path="My Kit (2)/Kick 01.wav" sameAs="My Kit/Kick 01.wav"/>
+
+    <!-- ========================================== restore the owned keys -->
+    <set-option key="media/lastSourceId" value="local"/>
+    <set-option key="media/lastPath/local" value=""/>
+    <set-option key="media/lastPath/vault" value=""/>
+    <set-option key="media/categoryMask" value="1"/>
+    <set-option key="media/searchRecursive" value="false"/>
+  </actions>
+
+</SActionScript>

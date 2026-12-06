@@ -966,6 +966,13 @@ const Fixture kFixtures[] = {
       "<add-to-vault trackPath='Drums:0' slotIndex='1' layer='3' into='Kits/In' reference='1'/>" },
     { "import-into-vault",
       "<import-into-vault path='in/My Kit.zip' into='Kits'/>" },
+    // QBX-373: import-into-project rejects an element without a path, and
+    // drop-files one without a target or paths.
+    { "import-into-project",
+      "<import-into-project path='in/My Kit.zip'/>" },
+    { "drop-files",
+      "<drop-files target='media-browser' paths='in/My Kit.zip;in/b.zip' answer='yes'"
+      " expect='refused' waitMs='3000'/>" },
     { "convert-outside-media",
       "<convert-outside-media into='Inbox'><file path='a/kick.wav' to='vault'/>"
       "<file path='b/snare.wav' to='project'/></convert-outside-media>" },
