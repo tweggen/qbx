@@ -6,6 +6,8 @@
 #include <QString>
 #include <QStringList>
 
+#include <cstdint>
+
 // The NassauDigital editor's test verbs (proposal 56 Q7, QBX-279). The editor is
 // widgets, and no headless case can look at a widget, so these drive the REAL
 // window off screen and read back what it shows (the arranger-menu precedent:
@@ -34,7 +36,7 @@
 //                           "map:<k>:<v>", "zone")
 //          | zone-new       click the top bar's New zone button (proposal 57 Z1)
 //          | zone-delete    click the Delete zone button
-//          | keypress       press `key` = "Delete" | "Backspace" with `focus` =
+//          | keypress       press `key` = "Delete" | "Backspace" | "Escape" with `focus` =
 //                           "view" | "xml", through the shortcut map:
 //                           ShortcutOverride first, then the window's action
 //          | menu           right-click the view shown (proposal 57 Z2): `view`
@@ -46,6 +48,16 @@
 //          | drum-kit       click "Build drum kit from folder…" (QBX-351
 //                           stage 3); the folder and the replace answer come
 //                           from drum-kit-queue (sdrumkituitestactions.h)
+//          | drag-press     QBX-379: a left press on `edge` (low|high|root on
+//                           the Key view, low|high|vlo|vhi on the Map view)
+//                           of `zone` on the view shown `view`; true when it
+//                           armed a drag (which one: describe's drag=)
+//          | drag-move      move, button held, to each value of `to` ("a;b"),
+//                           then by (`dx`, `dy`) pixels from the press
+//          | drag-release   release the button
+//          | drag-edge      drag-press, drag-move, drag-release in one
+//          | hover          move with no button onto `edge` of `zone`, or over
+//                           `key` (+ `vel` on the Map view)
 //   expect = "1"            what the gesture must return ("0": a refusal)
 // REJECTED when there is no such slot or (for every action but open) no open
 // editor. Not undoable itself: what the gesture submits is.
@@ -77,6 +89,13 @@ private:
     QString choice_;
     QString payload_;
     QString target_;
+    // QBX-379, the zone edge drag: the zone and edge pressed, the values moved
+    // to (`;`-separated), or a pixel offset from the press.
+    std::uint32_t zone_ = 0;
+    QString       edge_;
+    QString       to_;
+    int           dx_ = 0;
+    int           dy_ = 0;
     int     expect_ = 1;
 };
 

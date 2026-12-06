@@ -1104,6 +1104,34 @@ changed for it.
       project folder dropped from outside is copied into `media/` too (no
       in-place rule here, unlike invariant 41).
 
+45. **A ZONE EDGE DRAG IS ONE `set-zone`; THE INVERSION RULE IS THE EDITOR'S,
+    THE ROOT IS FREE** (the author's decision of 2026-12-06; QBX-379,
+    absorbing QBX-280; samplerui item 20).
+    - **One verb, one step**: the Key view's low/high edge and root-key
+      marker and the Map view's key and velocity edges each submit ONE
+      `<set-zone zone="<id>" keyLo|keyHi|rootKey|velLo|velHi="=<v>"/>` on
+      release, absolute and without a gesture token, so it is one undo step
+      by QBX-206's default. Nothing is submitted while the pointer moves.
+    - **On a library instance** it is the verb's overlay path (invariant
+      35): one overlay `set-zone` with `<attr>.was`, the base untouched; no
+      editor code knows the instance is a library.
+    - **The verb does not refuse an inverted range** (the core does not
+      either: `keyLo > keyHi` is a zone that covers no key). The refusal of
+      an inverting drag is the EDITOR's (`ssampleredges::refusal`), made
+      before anything is submitted; an XML-pane or script `set-zone` that
+      inverts a range is applied as written.
+    - **`rootKey` is tied to no range** (nassau-digital `nd_program.cpp`'s
+      table: an Int 0..127): a root outside `keyLo..keyHi` is legal and plays
+      every key transposed from it, so neither the drag nor the verb refuses
+      it, and an edge drag never moves the root.
+    - **Overlap is allowed** (the author): an edge may be dragged over a
+      neighbour; zones covering the same key play together, as for any
+      overlap New zone makes (samplerui item 17).
+    - **Velocities stay 1..127** in a drag: an editor never writes a velocity
+      0 (the notebook-wide velocity rule); a script may still write
+      `velLo="0"`, which the core's table allows.
+    - **Gate**: `sampler_zone_edge_drag`.
+
 ## Value syntax (the front end's, DESIGN §2.1)
 
 On a numeric parameter a leading `+`/`-` is a RELATIVE edit; on an enum or a

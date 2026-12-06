@@ -5,8 +5,9 @@
 // DESIGN §7; QBX-279). Each is a FIXED-SIZE widget (setFixedSize in its
 // constructor, the size SSamplerEditor::*ViewSize() names) painting from
 // ssamplerzones over the instance's program, in the application palette (the
-// app theme sets it). Key, Pad and Map display and select only; the Zone view's
-// knobs are the editing surface (the author, 2026-11-03).
+// app theme sets it). Key, Pad and Map display and select; the Zone view's
+// knobs are the editing surface (the author, 2026-11-03) -- except the zone
+// edges, which the Key and Map views drag (the author, 2026-12-06; below).
 //
 // Every view takes a drop of `application/x-smaragd-resource` and resolves the
 // position to a key, a pad's key or a zone with ITS OWN hit test, then hands it
@@ -16,6 +17,14 @@
 // (proposal 57 Z2, QBX-338): the view resolves the click with its own hit
 // test (menuTargetAt) and hands it to SSamplerEditor::openZoneMenu(). The Pad
 // view has none (the author, 2026-11-30).
+//
+// THE ZONE EDGE DRAG (QBX-379, absorbing QBX-280; samplerui CONTRACT item 20):
+// a left press on a zone's edge -- the Key view's low and high edges and root
+// marker, the Map view's key and velocity edges (ssampleredges) -- starts a
+// drag instead of a selection. The drag previews LOCALLY and submits ONE
+// set-zone on release, so one undo step; Escape cancels it. A press on an
+// edge that never moves Qt's start-drag distance is a CLICK, and selects what
+// a plain click at the press point selects.
 
 #include <QPoint>
 #include <QString>
@@ -25,6 +34,7 @@
 #include <cstdint>
 
 #include "app/objects/sampler/ssamplerprogram.h"
+#include "app/samplerui/ssampleredges.h"
 
 class QButtonGroup;
 class QDial;
@@ -43,7 +53,42 @@ public:
     bool    lastDropSubmitted() const { return lastDropOk_; }
     QString lastDropWhy() const { return lastDropWhy_; }
 
+    // --- THE ZONE EDGE DRAG (QBX-379; samplerui CONTRACT item 20) ----------
+    // A drag from its press to its release (or Escape). `started` once the
+    // pointer has moved Qt's start-drag distance from the press: before that
+    // the press is a click. `to` is the local preview; nothing is submitted
+    // until the release. `why` is the refusal the release would give.
+    struct EdgeDrag {
+        bool                 active  = false;
+        bool                 started = false;
+        std::uint32_t        zone    = 0;
+        ssampleredges::Edge  edge    = ssampleredges::Edge::None;
+        int                  from    = 0;
+        int                  to      = 0;
+        QPoint               press;
+        QPoint               last;
+        QString              why;
+    };
+    const EdgeDrag &edgeDrag() const { return drag_; }
+    // The surface this view's edges are dragged on (Key, Map); false: none
+    // (Pad, Zone).
+    virtual bool edgeSurface( ssampleredges::Surface * ) const { return false; }
+    // "<zone>:<edge>:<from>><to>:<armed|dragging|refused>", "" with no drag.
+    QString describeDrag() const;
+    // The pointer shape this view shows: arrow | hsize | vsize | other.
+    QString cursorName() const;
+    // `z` as the drag in progress previews it (unchanged for any other zone).
+    ssamplerzones::ZoneInfo previewOf( const ssamplerzones::ZoneInfo &z ) const;
+
 protected:
+    void mouseMoveEvent( QMouseEvent *e ) override;
+    void mouseReleaseEvent( QMouseEvent *e ) override;
+    void keyPressEvent( QKeyEvent *e ) override;
+    bool event( QEvent *e ) override;
+    // A press at `pos` on an edge: start a drag (true). False: no edge there.
+    bool beginEdgeDrag( const QPoint &pos );
+    // What a plain left click at `pos` does (Key, Map: select-zones).
+    virtual void clickAt( const QPoint & ) {}
     void dragEnterEvent( QDragEnterEvent *e ) override;
     void dragMoveEvent( QDragMoveEvent *e ) override;
     void dropEvent( QDropEvent *e ) override;
@@ -60,11 +105,19 @@ protected:
     SSamplerEditor *editor_;
     bool            lastDropOk_ = false;
     QString         lastDropWhy_;
+
+private:
+    void cancelEdgeDrag_();
+    void hoverCursor_( const QPoint &pos );
+    void showDragWhy_( const QString &why );
+    EdgeDrag drag_;
+    QString  shownWhy_;   // the refusal this drag put on the status line
 };
 
 // KEY: the keyboard, 128 keys, the zones drawn as bars above it (selected
 // ones in the highlight colour), the held keys marked. A press selects the
-// zones covering the key (select-zones).
+// zones covering the key (select-zones); a press on a bar's edge or its root
+// marker drags it (QBX-379).
 class SSamplerKeyView : public SSamplerViewBase {
     Q_OBJECT
 public:
@@ -77,10 +130,12 @@ public:
     // The centre of `key` on the keyboard, in this widget's coordinates.
     static QPoint keyCentre( int key );
     static int    keyAt( const QPoint &pos );
+    bool edgeSurface( ssampleredges::Surface *s ) const override;
 
 protected:
     void paintEvent( QPaintEvent *e ) override;
     void mousePressEvent( QMouseEvent *e ) override;
+    void clickAt( const QPoint &pos ) override;
     bool dropTargetAt( const QPoint &pos, int *key, std::uint32_t *zone ) const override;
     bool menuTargetAt( const QPoint &pos, SSamplerProgram::View *view, int *key, int *vel,
                        QVector<std::uint32_t> *pointed ) const override;
@@ -115,7 +170,8 @@ private:
 // MAP: key (x) × velocity (y, 127 at the top), every zone a rectangle, the
 // selected ones in the highlight colour, each VELOCITY GAP (ssamplerzones)
 // hatched across its zone's keys. A press selects the zones whose rectangle
-// holds the point (none: an empty selection).
+// holds the point (none: an empty selection); a press on a rectangle's key or
+// velocity edge drags it (QBX-280, QBX-379).
 class SSamplerMapView : public SSamplerViewBase {
     Q_OBJECT
 public:
@@ -126,10 +182,12 @@ public:
     static constexpr int kVelH   = 3;
     static QPoint pointFor( int key, int vel );
     static bool   cellAt( const QPoint &pos, int *key, int *vel );
+    bool edgeSurface( ssampleredges::Surface *s ) const override;
 
 protected:
     void paintEvent( QPaintEvent *e ) override;
     void mousePressEvent( QMouseEvent *e ) override;
+    void clickAt( const QPoint &pos ) override;
     bool dropTargetAt( const QPoint &pos, int *key, std::uint32_t *zone ) const override;
     bool menuTargetAt( const QPoint &pos, SSamplerProgram::View *view, int *key, int *vel,
                        QVector<std::uint32_t> *pointed ) const override;

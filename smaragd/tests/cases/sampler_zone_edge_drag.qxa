@@ -1,0 +1,323 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-379 (absorbing QBX-280): THE ZONE EDGE DRAG of the sampler editor's Key
+  and Map views (the author, 2026-12-06; samplerui CONTRACT items 7 and 20,
+  objects/sampler CONTRACT 45).
+
+  Driven through REAL mouse events on the view shown (sampler-editor
+  drag-press / drag-move / drag-release / drag-edge / hover), so the view's
+  own hit test and handlers run; read back through describe()'s drag= (the
+  drag in progress: zone:edge:from>to:armed|dragging|refused) and cursor=.
+
+  Gated:
+    - Key view: a LOW edge and a HIGH edge drag, each ONE set-zone, ONE undo
+      step; undo and redo;
+    - NOTHING is submitted during the drag: mid-drag the zones and undoIndex
+      are unchanged and drag= shows the local preview;
+    - a high edge dragged OVER the neighbour overlaps it (allowed);
+    - the ROOT KEY marker drags, inside the range and OUT of it (the core ties
+      rootKey to no range), and is grabbed again where it now is;
+    - an INVERTING drag (low past high) is REFUSED: drag= says refused while
+      it lasts, the release submits nothing and the status line says why;
+    - CLICK vs DRAG: a press on an edge that moves less than Qt's start-drag
+      distance (10 px offscreen) is a click and selects what a plain click
+      there selects (one select-zones); a move of one Key-view key (7 px) is
+      not yet a drag, two keys (14 px) start it, and back to one key it stays
+      a drag; a drag back to where it began submits nothing;
+    - Escape cancels a drag: nothing submitted, the release does nothing;
+    - Map view: a KEY edge and a VELOCITY edge; velocities clamp to 1..127
+      (an editor never writes velocity 0); an inverting velocity drag refused;
+    - TWO ZONES ON ONE BORDER: with neither selected the one drawn on top
+      (later in program order) is grabbed; with the other selected, it is;
+    - the resize cursor over an edge and the root marker, none elsewhere;
+    - a LIBRARY instance: the drag is an overlay set-zone with .was, the base
+      untouched, one undo step.
+
+  Zones (track 0, ids from nextId): 1 = keys 36..47 root 40, 3 = 48..59
+  root 52, 5 = 60..71 vel 1..100 root 64. Track 1 is a library instance of
+  ../sampler_library_keys_v1.xml: zones 1 (36..47), 3 (48..59), 6 (60..72).
+-->
+<SActionScript version="1" name="sampler_zone_edge_drag">
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+    <insert-plugin trackPath="0" slotIndex="0"
+                   format="tw" uid="tw.native.nassaudigital"
+                   name="NassauDigital" vendor="Nassau"
+                   path="" nIn="0" nOut="2"/>
+    <add-zone trackPath="0" slotIndex="0" keyLo="36" keyHi="47" rootKey="40"><layer src="test:a"/></add-zone>
+    <add-zone trackPath="0" slotIndex="0" keyLo="48" keyHi="59" rootKey="52"><layer src="test:b"/></add-zone>
+    <add-zone trackPath="0" slotIndex="0" keyLo="60" keyHi="71" velLo="1" velHi="100" rootKey="64"><layer src="test:c"/></add-zone>
+    <assert-sampler-program trackPath="0" slotIndex="0" zoneIds="1;3;5"/>
+    <plugin-row-command trackPath="0" slotIndex="0" command="edit" gesture="menu" compact="0"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0"
+                           contains="|page=key|"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0"
+                           contains="|zones=1:36-47/1-127;3:48-59/1-127;5:60-71/1-100|"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|selected=|"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|undoIndex=5|"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|drag=|cursor=arrow"/>
+
+    <!-- ......................................... THE CURSOR (hover, no button) -->
+    <sampler-editor trackPath="0" slotIndex="0" action="hover" view="key" zone="1" edge="low"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|cursor=hsize"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="hover" view="key" key="42"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|cursor=arrow"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="hover" view="key" zone="3" edge="root"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|cursor=hsize"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="hover" view="key" zone="3" edge="high"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|cursor=hsize"/>
+
+    <!-- ........................ KEY VIEW, LOW EDGE: one set-zone on release -->
+    <!-- The press arms a drag and selects NOTHING (no select-zones step). -->
+    <sampler-editor trackPath="0" slotIndex="0" action="drag-press" view="key" zone="1" edge="low"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|drag=key:1:low:36>36:armed|"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|selected=|"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|undoIndex=5|"/>
+    <!-- During the drag: the preview moves, NOTHING is submitted. -->
+    <sampler-editor trackPath="0" slotIndex="0" action="drag-move" to="34;33"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|drag=key:1:low:36>33:dragging|"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|zones=1:36-47/1-127;"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|undoIndex=5|"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="1" attr="keyLo" value="36"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="drag-release"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="1" attr="keyLo" value="33"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|zones=1:33-47/1-127;"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|undoIndex=6|"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|drag=|"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|selected=|"/>
+    <!-- One undo takes the whole drag back; redo puts it again. -->
+    <undo/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="1" attr="keyLo" value="36"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|undoIndex=5|"/>
+    <redo/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="1" attr="keyLo" value="33"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|undoIndex=6|"/>
+
+    <!-- ............ KEY VIEW, HIGH EDGE OVER THE NEIGHBOUR: overlap allowed -->
+    <sampler-editor trackPath="0" slotIndex="0" action="drag-edge" view="key" zone="1" edge="high" to="50"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0"
+                           contains="|zones=1:33-50/1-127;3:48-59/1-127;5:60-71/1-100|"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|undoIndex=7|"/>
+    <undo/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="1" attr="keyHi" value="47"/>
+    <redo/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="1" attr="keyHi" value="50"/>
+
+    <!-- .............................................. KEY VIEW, THE ROOT KEY -->
+    <sampler-editor trackPath="0" slotIndex="0" action="drag-press" view="key" zone="1" edge="root"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|drag=key:1:root:40>40:armed|"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="drag-move" to="45"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|drag=key:1:root:40>45:dragging|"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="1" attr="rootKey" value="40"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="drag-release"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="1" attr="rootKey" value="45"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|undoIndex=8|"/>
+    <!-- Out of the zone's range (33..50): allowed, the core ties rootKey to
+         no range; no refusal. -->
+    <sampler-editor trackPath="0" slotIndex="0" action="drag-edge" view="key" zone="1" edge="root" to="28"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="1" attr="rootKey" value="28"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|undoIndex=9|"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" absent="would pass"/>
+    <!-- ...and grabbed again OUTSIDE the bar, where it is drawn now. -->
+    <sampler-editor trackPath="0" slotIndex="0" action="hover" view="key" zone="1" edge="root"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|cursor=hsize"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="drag-edge" view="key" zone="1" edge="root" to="40"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="1" attr="rootKey" value="40"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|undoIndex=10|"/>
+    <undo count="3"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="1" attr="rootKey" value="40"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|undoIndex=7|"/>
+    <redo count="3"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|undoIndex=10|"/>
+
+    <!-- ........................... AN INVERTING DRAG IS REFUSED (not clamped) -->
+    <!-- Zone 1 is 33..50: its low edge to 52 passes the high edge. -->
+    <sampler-editor trackPath="0" slotIndex="0" action="drag-press" view="key" zone="1" edge="low"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="drag-move" to="52"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|drag=key:1:low:33>52:refused|"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0"
+                           contains="|status=Zone 1: the low key E3 would pass the high key D3; nothing changed.|"/>
+    <!-- Back inside the range it is a drag again, and the reason leaves. -->
+    <sampler-editor trackPath="0" slotIndex="0" action="drag-move" to="50"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|drag=key:1:low:33>50:dragging|"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" absent="would pass"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="drag-move" to="51"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="drag-release"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="1" attr="keyLo" value="33"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|undoIndex=10|"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0"
+                           contains="|status=Zone 1: the low key D#3 would pass the high key D3; nothing changed.|"/>
+    <!-- The high edge below the low edge: refused the same way. -->
+    <sampler-editor trackPath="0" slotIndex="0" action="drag-edge" view="key" zone="3" edge="high" to="40"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="3" attr="keyHi" value="59"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|undoIndex=10|"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="the high key E2 would pass the low key C3"/>
+
+    <!-- ....................................................... CLICK vs DRAG -->
+    <!-- A press on zone 3's low edge (key 48) moved 3 px: a CLICK. It selects
+         what a plain click on key 48 selects (zones 1 and 3 cover it), one
+         select-zones step, and changes no zone. -->
+    <sampler-editor trackPath="0" slotIndex="0" action="drag-press" view="key" zone="3" edge="low"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="drag-move" dx="3"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|drag=key:3:low:48>48:armed|"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="drag-release"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|selected=1;3|"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|undoIndex=11|"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="3" attr="keyLo" value="48"/>
+    <undo/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|selected=|"/>
+    <!-- One key (7 px) is not yet a drag; two keys (14 px) start it; back to
+         one key it stays a drag, and the release sets 49. -->
+    <sampler-editor trackPath="0" slotIndex="0" action="drag-press" view="key" zone="3" edge="low"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="drag-move" to="49"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|drag=key:3:low:48>48:armed|"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="drag-move" to="50"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|drag=key:3:low:48>50:dragging|"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="drag-move" to="49"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|drag=key:3:low:48>49:dragging|"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="drag-release"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="3" attr="keyLo" value="49"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|selected=|"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|undoIndex=11|"/>
+    <undo/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="3" attr="keyLo" value="48"/>
+    <!-- A drag back to where it began submits nothing and selects nothing. -->
+    <sampler-editor trackPath="0" slotIndex="0" action="drag-edge" view="key" zone="3" edge="low" to="45;48"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|undoIndex=10|"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|selected=|"/>
+
+    <!-- ............................................ ESCAPE CANCELS A DRAG -->
+    <sampler-editor trackPath="0" slotIndex="0" action="drag-press" view="key" zone="3" edge="high"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="drag-move" to="62"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|drag=key:3:high:59>62:dragging|"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="keypress" key="Escape" focus="view"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|drag=|"/>
+    <!-- The release that follows has no drag to finish. -->
+    <sampler-editor trackPath="0" slotIndex="0" action="drag-release" expect="0"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="3" attr="keyHi" value="59"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|undoIndex=10|"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|selected=|"/>
+
+    <!-- ............................................................ MAP VIEW -->
+    <sampler-editor trackPath="0" slotIndex="0" action="view" view="map"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|page=map|"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|undoIndex=11|"/>
+    <!-- The cursor: a key edge sizes horizontally, a velocity edge vertically. -->
+    <sampler-editor trackPath="0" slotIndex="0" action="hover" view="map" zone="5" edge="vhi"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|cursor=vsize"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="hover" view="map" zone="5" edge="low"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|cursor=hsize"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="hover" view="map" key="65" vel="50"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|cursor=arrow"/>
+
+    <!-- TWO ZONES ON ONE BORDER: zone 3's high edge and zone 5's low edge are
+         the line between keys 59 and 60. With neither selected, the press
+         grabs the one drawn on top, zone 5 (later in program order). -->
+    <sampler-editor trackPath="0" slotIndex="0" action="drag-press" view="map" zone="3" edge="high"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|drag=map:5:low:60>60:armed|"/>
+    <!-- Released where it was pressed: a click, which selects what a plain
+         click there (key 59) selects: zone 3. -->
+    <sampler-editor trackPath="0" slotIndex="0" action="drag-release"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|selected=3|"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|undoIndex=12|"/>
+    <!-- Now zone 3 is selected, so the same press grabs ITS edge. -->
+    <sampler-editor trackPath="0" slotIndex="0" action="drag-press" view="map" zone="3" edge="high"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|drag=map:3:high:59>59:armed|"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="drag-move" to="62"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|undoIndex=12|"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="drag-release"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0"
+                           contains="|zones=1:33-50/1-127;3:48-62/1-127;5:60-71/1-100|"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|undoIndex=13|"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|selected=3|"/>
+
+    <!-- A KEY EDGE of the Map view. -->
+    <sampler-editor trackPath="0" slotIndex="0" action="drag-edge" view="map" zone="5" edge="high" to="75"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="5" attr="keyHi" value="75"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|undoIndex=14|"/>
+
+    <!-- A VELOCITY EDGE: the top edge of zone 5, 100 up to 110; nothing
+         submitted until the release. -->
+    <sampler-editor trackPath="0" slotIndex="0" action="drag-press" view="map" zone="5" edge="vhi"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|drag=map:5:vhi:100>100:armed|"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="drag-move" to="110"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|drag=map:5:vhi:100>110:dragging|"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|undoIndex=14|"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="drag-release"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains=";5:60-75/1-110|"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|undoIndex=15|"/>
+    <!-- The bottom edge: 1 up to 20. -->
+    <sampler-editor trackPath="0" slotIndex="0" action="drag-edge" view="map" zone="5" edge="vlo" to="20"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains=";5:60-75/20-110|"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|undoIndex=16|"/>
+    <!-- Below 1 it stops at 1: an editor never writes velocity 0. -->
+    <sampler-editor trackPath="0" slotIndex="0" action="drag-press" view="map" zone="5" edge="vlo"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="drag-move" to="-5"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|drag=map:5:vlo:20>1:dragging|"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="drag-release"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="5" attr="velLo" value="1"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|undoIndex=17|"/>
+    <!-- An inverting velocity drag (the bottom over the top) is refused. -->
+    <sampler-editor trackPath="0" slotIndex="0" action="drag-press" view="map" zone="5" edge="vlo"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="drag-move" to="115"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|drag=map:5:vlo:1>115:refused|"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="drag-release"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains=";5:60-75/1-110|"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|undoIndex=17|"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0"
+                           contains="Zone 5: the low velocity 115 would pass the high velocity 110; nothing changed."/>
+    <!-- Escape cancels on the Map view too. -->
+    <sampler-editor trackPath="0" slotIndex="0" action="drag-press" view="map" zone="5" edge="vhi"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="drag-move" to="80"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="keypress" key="Escape" focus="view"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="drag-release" expect="0"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains=";5:60-75/1-110|"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|undoIndex=17|"/>
+    <!-- Each drag was one step: four undos take the Map drags back. -->
+    <undo count="4"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0"
+                           contains="|zones=1:33-50/1-127;3:48-62/1-127;5:60-71/1-100|"/>
+    <redo count="4"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains=";5:60-75/1-110|"/>
+
+    <!-- A press on a view NOT shown is refused, as a user cannot press it. -->
+    <sampler-editor trackPath="0" slotIndex="0" action="drag-press" view="key" zone="1" edge="low" expect="0"/>
+
+    <!-- ...................................... A LIBRARY INSTANCE: the overlay -->
+    <add-track index="-1"/>
+    <insert-plugin trackPath="1" slotIndex="0"
+                   format="tw" uid="tw.native.nassaudigital"
+                   name="NassauDigital" vendor="Nassau"
+                   path="" nIn="0" nOut="2"/>
+    <set-sampler-library trackPath="1" slotIndex="0" path="../sampler_library_keys_v1.xml"/>
+    <assert-sampler-program trackPath="1" slotIndex="0" library="1" zoneIds="1;3;6" overlayEdits="0"
+                            capture="lib" captureLibrary="lib"/>
+    <plugin-row-command trackPath="1" slotIndex="0" command="edit" gesture="menu" compact="0"/>
+    <sampler-editor trackPath="1" slotIndex="0" action="view" view="key"/>
+    <sampler-editor trackPath="1" slotIndex="0" action="drag-edge" view="key" zone="1" edge="high" to="44"/>
+    <assert-sampler-program trackPath="1" slotIndex="0" overlayEdits="1"
+                            overlayContains="&lt;set-zone zone=&quot;1&quot; keyHi=&quot;44&quot; keyHi.was=&quot;47&quot;/&gt;"
+                            scope="zone" id="1" attr="keyHi" value="44"/>
+    <assert-sampler-program trackPath="1" slotIndex="0"
+                            libraryBaseContains="&lt;zone id=&quot;1&quot; keyLo=&quot;36&quot; keyHi=&quot;47&quot;"/>
+    <undo/>
+    <assert-sampler-program trackPath="1" slotIndex="0" equalsCaptured="lib" libraryEqualsCaptured="lib"
+                            overlayEdits="0"/>
+    <!-- A velocity edge on the Map view, the same way. -->
+    <sampler-editor trackPath="1" slotIndex="0" action="view" view="map"/>
+    <sampler-editor trackPath="1" slotIndex="0" action="drag-edge" view="map" zone="6" edge="vhi" to="90"/>
+    <assert-sampler-program trackPath="1" slotIndex="0" overlayEdits="1"
+                            overlayContains="velHi=&quot;90&quot; velHi.was=&quot;127&quot;"
+                            scope="zone" id="6" attr="velHi" value="90"/>
+    <undo/>
+    <assert-sampler-program trackPath="1" slotIndex="0" overlayEdits="0" scope="zone" id="6" attr="velHi" value="127"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="2"/>
+  </assertions>
+
+</SActionScript>

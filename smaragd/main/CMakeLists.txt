@@ -503,10 +503,12 @@ set(APP_UI_FILES
     # app-editor registry from a static initializer (legal in an OBJECT
     # library), so the FX strip opens it without naming it.
     samplerui/include/app/samplerui/ssamplereditor.h
+    samplerui/include/app/samplerui/ssampleredges.h
     samplerui/include/app/samplerui/ssamplerviews.h
     samplerui/include/app/samplerui/ssamplerxmlpane.h
     samplerui/include/app/samplerui/ssamplerzones.h
     samplerui/src/ssamplereditor.cpp
+    samplerui/src/ssampleredges.cpp
     samplerui/src/ssamplerviews.cpp
     samplerui/src/ssamplerxmlpane.cpp
     samplerui/src/ssamplerzones.cpp
