@@ -1,0 +1,144 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-384, shell CONTRACT inv. 94. AN ARMED AUDIO-INPUT TRACK FOLLOWS A
+  STRUCTURAL EDIT WITH NO RE-ARM: MOVED INTO A FOLDER IT IS HEARD THROUGH THE
+  FOLDER, AND REMOVED IT IS NOT HEARD AT ALL.
+
+  Measured on main 36c2a2c4 by the QBX-383 audit:
+
+    A  a06  an armed track reparented INTO a folder: the plan stayed
+            `[track] out=track`, so the folder's fader was bypassed - the
+            folder at -60 dB still gave the full input (rms 0.231)
+    B  a05  the armed track REMOVED: its input still sounded (0.557 in the
+            audit's sine-backed run), and describe said live
+
+  and four that pass on main and must stay green:
+
+    C  a02  a gain-0 effect inserted on the live track: silent
+    D  a03  that effect removed again: heard
+    E  a07  play, then stop: heard again at the stop
+    F  a08  record-start, record-stop: heard again after the take
+
+  THE INPUT is SMARAGD_AUDIO_INPUT_BACKEND=file:../test_autosaw.wav: a 480 Hz
+  saw of amplitude 0.4 with a period of EXACTLY 100 frames
+  (tests/tools/gen_auto_fixture.py), so any window of whole hundreds of frames
+  has rms 0.4/sqrt(3) = 0.230940. Every window below is such a window, and
+  every band is two-sided (a dead upstream must not pass an attenuation).
+
+  THE WINDOWS ARE ABSOLUTE. Capture frame 0 is the device start, which is the
+  section's first arm (close-project closed the device the section before),
+  and SMARAGD_CAPTURE_SPEED=1 paces the capture at wall clock, so a window is
+  placed by the waits in front of it with ~0.3 s of slack either side. An
+  onset anchor cannot be used: the input sounds from the arm on, so the first
+  onset is the arm, not the edit.
+-->
+<SActionScript version="1" name="live_rederive_audio">
+
+  <setup project="new"/>
+
+  <actions>
+    <!-- ............................. A. a06: reparented into a folder at
+         -20 dB. 0.230940 * 0.1 = 0.023094, +-5 %. -->
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <set-track-name trackPath="0" name="Fold"/>
+    <set-track-name trackPath="1" name="Arm"/>
+    <set-track-input trackPath="1" input="audio:file:3"/>
+    <arm-track trackPath="1" armed="1"/>
+    <wait-ms ms="600"/>
+    <reparent-track source="1" destParent="0" destIndex="-1"/>
+    <set-track-volume trackPath="0" volume="-20"/>
+    <wait-ms ms="1400"/>
+    <assert-live-plan contains="out=Fold"/>
+    <assert-input-meter trackPath="0,0" minPeak="0.01"/>
+    <dump-playback-capture filename="rederive_audio_a.wav"/>
+    <assert-audio-energy filename="rederive_audio_a.wav" channel="0"
+                         startFrame="72000" frameCount="19200"
+                         minRms="0.021939" maxRms="0.024249"/>
+    <close-project/>
+
+    <!-- ............................. B. a05: the armed track removed, then
+         undone. An armed MIDI instrument (no notes played) keeps the lane
+         and the device up, so the capture goes on past the removal. -->
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <insert-plugin trackPath="1" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <set-track-input trackPath="1" input="midi:capture:any"/>
+    <set-track-input trackPath="0" input="audio:file:3"/>
+    <arm-track trackPath="1" armed="1"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-ms ms="600"/>
+    <assert-input-meter trackPath="0" contains=" sources=2 "/>
+    <remove-track trackPath="0"/>
+    <wait-ms ms="1000"/>
+    <assert-input-meter trackPath="0" contains=" sources=1 "/>
+    <dump-playback-capture filename="rederive_audio_b_removed.wav"/>
+    <assert-audio-energy filename="rederive_audio_b_removed.wav" channel="0"
+                         startFrame="62400" frameCount="9600"
+                         minRms="0" maxRms="0.0005"/>
+    <undo/>
+    <wait-ms ms="1000"/>
+    <assert-input-meter trackPath="0" contains=" sources=2 "/>
+    <assert-input-meter trackPath="0" minPeak="0.01"/>
+    <dump-playback-capture filename="rederive_audio_b_undone.wav"/>
+    <assert-audio-energy filename="rederive_audio_b_undone.wav" channel="0"
+                         startFrame="110400" frameCount="9600"
+                         minRms="0.219393" maxRms="0.242487"/>
+    <close-project/>
+
+    <!-- ............................. C. a02 (regression): a gain-0 effect
+         inserted on the live track -->
+    <add-track index="-1"/>
+    <set-track-input trackPath="0" input="audio:file:3"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-ms ms="600"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="clap" uid="tw.test.clap.gain"
+                   name="Smaragd Test Gain" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="2" nOut="2"/>
+    <set-plugin-param trackPath="0" slotIndex="0" paramId="0" value="0.0"/>
+    <wait-ms ms="1000"/>
+    <assert-input-meter trackPath="0" minPeak="0.01"/>
+    <dump-playback-capture filename="rederive_audio_c.wav"/>
+    <assert-audio-energy filename="rederive_audio_c.wav" channel="0"
+                         startFrame="62400" frameCount="9600"
+                         minRms="0" maxRms="0.0005"/>
+    <!-- ............................. D. a03 (regression): ...and removed -->
+    <remove-plugin trackPath="0" slotIndex="0"/>
+    <wait-ms ms="1000"/>
+    <dump-playback-capture filename="rederive_audio_d.wav"/>
+    <assert-audio-energy filename="rederive_audio_d.wav" channel="0"
+                         startFrame="110400" frameCount="9600"
+                         minRms="0.219393" maxRms="0.242487"/>
+    <close-project/>
+
+    <!-- ............................. E. a07 (regression): play, stop -->
+    <add-track index="-1"/>
+    <set-track-input trackPath="0" input="audio:file:3"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-ms ms="600"/>
+    <press-play/>
+    <wait-ms ms="600"/>
+    <press-stop/>
+    <wait-ms ms="1000"/>
+    <assert-input-meter trackPath="0" contains="live=on"/>
+    <assert-input-meter trackPath="0" minPeak="0.01"/>
+    <close-project/>
+
+    <!-- ............................. F. a08 (regression): a take -->
+    <add-track index="-1"/>
+    <set-track-input trackPath="0" input="audio:file:3"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-ms ms="600"/>
+    <record-start/>
+    <wait-ms ms="800"/>
+    <record-stop/>
+    <wait-ms ms="1000"/>
+    <assert-input-meter trackPath="0" contains="live=on"/>
+    <assert-input-meter trackPath="0" minPeak="0.01"/>
+    <arm-track trackPath="0" armed="0"/>
+    <wait-ms ms="300"/>
+    <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"/>
+  </actions>
+</SActionScript>

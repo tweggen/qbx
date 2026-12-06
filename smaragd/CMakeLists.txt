@@ -1032,6 +1032,16 @@ foreach(_pre record_count_in record_count_in_primed record_pre_roll
     endif()
 endforeach()
 
+# QBX-384 (shell inv. 94): an armed AUDIO-input track moved into a folder and
+# removed. A live audio input read at wall clock, like the L1b group above:
+# RUN_SERIAL, CAPTURE_SPEED=1 and the 100-frame autosaw, whose rms is a closed
+# form over any whole number of periods.
+if(TEST qxa.live_rederive_audio)
+    set_tests_properties(qxa.live_rederive_audio PROPERTIES
+        RUN_SERIAL TRUE
+        ENVIRONMENT "SMARAGD_RENDER_TIMEOUT_MS=180000;SMARAGD_CAPTURE_SPEED=1;SMARAGD_AUDIO_INPUT_BACKEND=file:../test_autosaw.wav")
+endif()
+
 if(TEST qxa.monitor_latency)
     set_tests_properties(qxa.monitor_latency PROPERTIES
         RUN_SERIAL TRUE
@@ -1094,7 +1104,12 @@ foreach(_liveinst live_instrument_play live_instrument_merge live_arm_loaded_ins
                   # back is heard with no re-arm (live_instrument_play's bound).
                   midi_port_recovery_arm midi_port_recovery_replug
                   # QBX-387: the output device switched while armed.
-                  live_output_device_switch)
+                  live_output_device_switch
+                  # QBX-384/385 (shell inv. 94): edits under an armed
+                  # instrument track re-derive its live path, no re-arm.
+                  live_rederive_instrument live_rederive_feed
+                  live_rederive_structure live_rederive_moved_out
+                  live_rederive_regressions)
     if(TEST qxa.${_liveinst})
         set_tests_properties(qxa.${_liveinst} PROPERTIES
             RUN_SERIAL TRUE

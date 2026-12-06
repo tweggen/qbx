@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-385, shell CONTRACT inv. 94. AN INSTRUMENT MOVED OUT OF A LIVE TRACK IS
+  HANDED BACK: ITS NEW TRACK RENDERS ITS OWN CLIPS.
+
+  Live ownership used to be granted to ARRIVING tracks and released for
+  LEAVING tracks, by walking each track's chain as it stood. move-plugin takes
+  the processor out of the armed track's chain first, so the release that
+  followed walked a chain that no longer held it: the processor stayed
+  live-owned under track B, which the pump never renders, and every freeze of
+  B's clips was refused (`liveOwnedRefusals`) and rendered SILENT - even after
+  the source was disarmed and armed again. Only arming and disarming B
+  released it (QBX-383, p22d). Ownership is now a set of processors, diffed
+  against the model on every re-derivation; a release gives back every owned
+  processor the members that stay do not hold.
+
+    A  p22b  moved out, the source disarmed, B's clip rendered
+    B  p22c  ...and the source armed and disarmed once more first
+
+  The render reads B's clip through the frozen path, so it is the very freeze
+  the stale ownership refused. `owned=0` is the seam's half: no processor in
+  the project is live-owned once nothing is armed. The sine closed form at
+  velocity 100 is 0.556769 rms; the render's window is past the note's start
+  and inside its one-beat length.
+-->
+<SActionScript version="1" name="live_rederive_moved_out">
+
+  <setup project="new"/>
+
+  <actions>
+    <!-- ............................. A. p22b -->
+    <add-track index="-1"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <set-track-input trackPath="0" input="midi:capture:any"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-ms ms="500"/>
+    <add-track index="-1"/>
+    <move-plugin trackPath="0" slotIndex="0" destTrack="1" destIndex="0"/>
+    <wait-ms ms="300"/>
+    <arm-track trackPath="0" armed="0"/>
+    <wait-ms ms="400"/>
+    <assert-input-meter trackPath="0" contains=" owned=0"/>
+    <insert-midi-clip trackPath="1" timePos="0" duration="1920" name="C"/>
+    <add-note clip="1,0" tick="0" dur="1920" key="60" velocity="100" channel="0"/>
+    <render filename="rederive_moved_a.wav" format="wav" quality="10" durationSec="1.0"/>
+    <assert-audio-energy filename="rederive_moved_a.wav" channel="0"
+                         startFrame="2000" frameCount="20000"
+                         minRms="0.53450" maxRms="0.57904"/>
+    <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"/>
+    <close-project/>
+
+    <!-- ............................. B. p22c: the source re-armed first -->
+    <add-track index="-1"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <set-track-input trackPath="0" input="midi:capture:any"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-ms ms="500"/>
+    <add-track index="-1"/>
+    <move-plugin trackPath="0" slotIndex="0" destTrack="1" destIndex="0"/>
+    <wait-ms ms="300"/>
+    <arm-track trackPath="0" armed="0"/>
+    <wait-ms ms="300"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-ms ms="300"/>
+    <arm-track trackPath="0" armed="0"/>
+    <wait-ms ms="300"/>
+    <assert-input-meter trackPath="0" contains=" owned=0"/>
+    <insert-midi-clip trackPath="1" timePos="0" duration="1920" name="C"/>
+    <add-note clip="1,0" tick="0" dur="1920" key="60" velocity="100" channel="0"/>
+    <render filename="rederive_moved_b.wav" format="wav" quality="10" durationSec="1.0"/>
+    <assert-audio-energy filename="rederive_moved_b.wav" channel="0"
+                         startFrame="2000" frameCount="20000"
+                         minRms="0.53450" maxRms="0.57904"/>
+    <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"/>
+  </actions>
+</SActionScript>
