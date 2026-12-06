@@ -1240,8 +1240,14 @@ QString SSamplerEditor::describe() const
 // runs too, aimed at THIS instance, addressed afresh (invariant 2).
 bool SSamplerEditor::buildDrumKitFromFolder()
 {
-    const QString folder = sdrumkitui::chooseFolder( this );
-    if( folder.isEmpty() ) return false;   // cancelled: nothing changes, nothing said
+    QString refused;
+    const QString folder = sdrumkitui::chooseFolder( this, &refused );
+    if( folder.isEmpty() ) {
+        // Cancelled: nothing changes, nothing said. Refused (QBX-388: "From
+        // the vault…" with no vault, or a pick outside it): said.
+        if( !refused.isEmpty() ) setStatus( refused );
+        return false;
+    }
     return buildDrumKitFrom( folder );
 }
 
@@ -1265,35 +1271,69 @@ bool SSamplerEditor::carriesZip( const QMimeData *mime )
     return !sarchivedrop::zipsOf( mime ).isEmpty();
 }
 
-bool SSamplerEditor::zipDrop( QDropEvent *e, bool *built, QString *why )
+bool SSamplerEditor::carriesFolder( const QMimeData *mime )
 {
-    const QStringList zips = sarchivedrop::zipsOf( e->mimeData() );
-    if( zips.isEmpty() ) return false;
+    return !sarchivedrop::foldersOf( mime ).isEmpty();
+}
+
+bool SSamplerEditor::carriesKit( const QMimeData *mime )
+{
+    return carriesZip( mime ) || carriesFolder( mime );
+}
+
+// QBX-388 (objects/sampler CONTRACT 47): a FOLDER dropped anywhere in the
+// editor builds a kit on this instance as a zip does, from every source a
+// folder comes from -- an OS file manager, a local media-browser row, a VAULT
+// row (a vault folder maps as `vault:` references, invariant 41). One kit
+// source per drop: anything beside the folder is refused, nothing asked.
+bool SSamplerEditor::kitDrop( QDropEvent *e, bool *built, QString *why )
+{
+    const QStringList folders = sarchivedrop::foldersOf( e->mimeData() );
+    const QStringList zips    = sarchivedrop::zipsOf( e->mimeData() );
+    if( folders.isEmpty() && zips.isEmpty() ) return false;
     *built = false;
+    auto refuse = [this, why]( const QString &text ) {
+        *why = text;
+        qWarning().noquote() << "sampler editor: kit drop refused:" << text;
+        setStatus( text );
+        return true;
+    };
+    auto namesOf = []( const QStringList &paths ) {
+        QStringList names;
+        for( const QString &p : paths ) names << QFileInfo( p ).fileName();
+        return names.join( QStringLiteral( ", " ) );
+    };
+    if( !folders.isEmpty() ) {
+        if( folders.size() > 1 )
+            return refuse( tr( "Drop one folder: a drum kit is built from one folder, and this drop "
+                               "holds %1 (%2)." )
+                               .arg( folders.size() )
+                               .arg( namesOf( folders ) ) );
+        // A folder with files or a zip beside it (an OS drop): which one the
+        // kit is, nobody can say without asking.
+        const QStringList files = sarchivedrop::filesOf( e->mimeData() );
+        if( !files.isEmpty() )
+            return refuse( tr( "A folder and files in one drop (%1, %2): drop the folder alone to "
+                               "build a drum kit from it." )
+                               .arg( QFileInfo( folders.front() ).fileName(), namesOf( files ) ) );
+        e->acceptProposedAction();
+        qInfo().noquote() << "sampler editor: folder dropped:" << folders.front();
+        *built = buildDrumKitFrom( folders.front() );   // the key it landed on is ignored
+        *why   = statusText();
+        return true;
+    }
     // A zip and audio files in one drop (QBX-378): neither a kit nor a layer
     // is what the user meant without asking, so it is REFUSED, nothing asked.
     const QStringList audio = outsideAudioOf( e->mimeData() );
-    if( !audio.isEmpty() ) {
-        QStringList names;
-        for( const QString &z : zips ) names << QFileInfo( z ).fileName();
-        for( const QString &a : audio ) names << QFileInfo( a ).fileName();
-        *why = tr( "A zip and audio files in one drop (%1): drop the zip alone to build a drum kit, "
-                   "or one audio file on a key, pad or zone." )
-                   .arg( names.join( QStringLiteral( ", " ) ) );
-        qWarning().noquote() << "sampler editor: mixed drop refused:" << *why;
-        setStatus( *why );
-        return true;
-    }
-    if( zips.size() > 1 ) {
-        QStringList names;
-        for( const QString &z : zips ) names << QFileInfo( z ).fileName();
-        *why = tr( "Drop one zip: a drum kit is built from one archive, and this drop holds %1 (%2)." )
-                   .arg( zips.size() )
-                   .arg( names.join( QStringLiteral( ", " ) ) );
-        qWarning().noquote() << "sampler editor: zip drop refused:" << *why;
-        setStatus( *why );
-        return true;
-    }
+    if( !audio.isEmpty() )
+        return refuse( tr( "A zip and audio files in one drop (%1): drop the zip alone to build a "
+                           "drum kit, or one audio file on a key, pad or zone." )
+                           .arg( namesOf( zips + audio ) ) );
+    if( zips.size() > 1 )
+        return refuse( tr( "Drop one zip: a drum kit is built from one archive, and this drop holds "
+                           "%1 (%2)." )
+                           .arg( zips.size() )
+                           .arg( namesOf( zips ) ) );
     e->acceptProposedAction();
     qInfo().noquote() << "sampler editor: zip dropped:" << zips.front();
     *built = buildDrumKitFrom( zips.front() );   // the key it landed on is ignored
@@ -1321,7 +1361,7 @@ QStringList SSamplerEditor::outsideAudioOf( const QMimeData *mime )
 
 bool SSamplerEditor::carriesOutsideAudio( const QMimeData *mime )
 {
-    return !outsideAudioOf( mime ).isEmpty() && !carriesZip( mime );
+    return !outsideAudioOf( mime ).isEmpty() && !carriesKit( mime );
 }
 
 bool SSamplerEditor::outsideAudioDrop( const QMimeData *mime, int key, std::uint32_t zoneId,
@@ -1356,12 +1396,12 @@ bool SSamplerEditor::outsideAudioDrop( const QMimeData *mime, int key, std::uint
 
 void SSamplerEditor::dragEnterEvent( QDragEnterEvent *e )
 {
-    if( carriesZip( e->mimeData() ) ) e->acceptProposedAction();
+    if( carriesKit( e->mimeData() ) ) e->acceptProposedAction();
 }
 
 void SSamplerEditor::dragMoveEvent( QDragMoveEvent *e )
 {
-    if( carriesZip( e->mimeData() ) )
+    if( carriesKit( e->mimeData() ) )
         e->acceptProposedAction();
     else
         e->ignore();
@@ -1371,7 +1411,7 @@ void SSamplerEditor::dropEvent( QDropEvent *e )
 {
     bool built = false;
     lastBodyDropWhy_.clear();
-    zipDrop( e, &built, &lastBodyDropWhy_ );
+    kitDrop( e, &built, &lastBodyDropWhy_ );
 }
 
 bool SSamplerEditor::clickDrumKit()
@@ -1742,6 +1782,15 @@ bool SSamplerEditor::dropResource( const QString &payload, const QString &target
 
 QString SSamplerEditor::dropFiles( const QStringList &paths, const QString &at )
 {
+    QList<QUrl> urls;
+    for( const QString &p : paths ) urls << QUrl::fromLocalFile( QFileInfo( p ).absoluteFilePath() );
+    QMimeData mime;
+    mime.setUrls( urls );
+    return dropMime( mime, at );
+}
+
+QString SSamplerEditor::dropMime( const QMimeData &mime, const QString &at )
+{
     QWidget *target = nullptr;
     SSamplerViewBase *view = nullptr;
     QPoint pos( 1, 1 );
@@ -1755,10 +1804,6 @@ QString SSamplerEditor::dropFiles( const QStringList &paths, const QString &at )
     // sendEvent() delivers to a widget whatever it says; Qt delivers a real
     // drag only to one that accepts drops.
     if( !target->acceptDrops() ) return QStringLiteral( "the drop target takes no drops" );
-    QList<QUrl> urls;
-    for( const QString &p : paths ) urls << QUrl::fromLocalFile( QFileInfo( p ).absoluteFilePath() );
-    QMimeData mime;
-    mime.setUrls( urls );
     // The THREE events, as the shell's dropFilesOn sends them; the move starts
     // with the enter's verdict, as Qt carries it over, and a view that ignores
     // the move refuses the drop. Qt delivers the move and the drop to the

@@ -142,7 +142,7 @@ void SMediaBrowserTree::startDrag( Qt::DropActions /*supportedActions*/ )
     const QTreeWidgetItem *item = currentItem();
     if( !item || !owner_ ) return;
     QMimeData *mime = owner_->mimeForItem( item );
-    if( !mime ) return;    // a directory row is not draggable (§B.5)
+    if( !mime ) return;    // a browse-only row, or a folder with no local path
 
     QDrag *drag = new QDrag( this );
     drag->setMimeData( mime );
@@ -595,7 +595,13 @@ QTreeWidgetItem *SMediaBrowserPanel::makeItem( const SMediaEntry &entry ) const
         // A placeholder child so the expander appears; the real children arrive
         // on the first expand (lazy listDirectory, §B.4).
         item->addChild( new QTreeWidgetItem( QStringList{ QStringLiteral( "..." ) } ) );
-        item->setFlags( item->flags() & ~Qt::ItemIsDragEnabled );
+        // A folder drags as a FOLDER (QBX-388, item 15: mimeForItem), unless
+        // the source cannot drag it (the vault's Trash) or it has no local
+        // path (a source that needs a fetch).
+        if( ( source_ && !source_->canDrag( entry.ref.path ) )
+            || ( source_ && source_->dragPayload( entry.ref.path ).isEmpty()
+                 && ( source_->caps() & SMediaSource::NeedsFetch ) ) )
+            item->setFlags( item->flags() & ~Qt::ItemIsDragEnabled );
     } else if( source_ && !source_->canDrag( entry.ref.path ) ) {
         // A BROWSE-ONLY file (QBX-370: the vault's Trash): no drag flag, and
         // mimeForItem() builds nothing for it either.
@@ -662,15 +668,37 @@ QVector<QTreeWidgetItem *> SMediaBrowserPanel::visibleRows() const
 // the drag payload
 // --------------------------------------------------------------------------
 
+QString SMediaBrowserPanel::folderMime()
+{
+    return QStringLiteral( "application/x-smaragd-folder" );
+}
+
 QMimeData *SMediaBrowserPanel::mimeForItem( const QTreeWidgetItem *item ) const
 {
     if( !item ) return nullptr;
-    if( item->data( 0, kRoleIsDir ).toBool() ) return nullptr;
     const QString path = item->data( 0, kRolePath ).toString();
     if( path.isEmpty() ) return nullptr;
     // A BROWSE-ONLY row (the source says so, QBX-370) carries NO payload:
     // not the source's own and not the capability rule's `file:` either.
     if( source_ && !source_->canDrag( path ) ) return nullptr;
+
+    // A FOLDER (QBX-388, item 15): its OWN MIME type and nothing else, so only
+    // a target that asks for folders takes it (the sampler editor's drum
+    // kit); every file-placing target refuses it at the enter. The data is
+    // what a file row of this source carries: the source's own payload (the
+    // vault's `vaultitem:<folder>`), else `file:<path>`. A folder of a source
+    // that needs a fetch (WebDAV) has no local path: not draggable.
+    if( item->data( 0, kRoleIsDir ).toBool() ) {
+        const QString own = source_ ? source_->dragPayload( path ) : QString();
+        QString payload = own;
+        if( payload.isEmpty() ) {
+            if( source_ && ( source_->caps() & SMediaSource::NeedsFetch ) ) return nullptr;
+            payload = QStringLiteral( "file:" ) + path;
+        }
+        QMimeData *folder = new QMimeData;
+        folder->setData( folderMime(), payload.toUtf8() );
+        return folder;
+    }
 
     // TWO PAYLOADS, ONE PLACEMENT PATH (§B.5).
     //

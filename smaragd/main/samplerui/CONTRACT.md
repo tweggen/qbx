@@ -222,7 +222,8 @@ Files: `ssamplereditor.h` (the window, its registry, the tap, the seams),
     as `sarchivedrop::zipsOf()` reads it — never reaches `dropOn`; every view
     and the editor's own body take it ANYWHERE (no hit test) and build a drum
     kit on this instance through `buildDrumKitFrom()`, the flow the top bar's
-    button runs. An OS drop without a zip is invariant 19's.
+    button runs. An OS drop without a zip is invariant 19's. *Since QBX-388*
+    a FOLDER is not a source either: it builds a kit the same way (item 21).
 
 15. **NO PRODUCT NAME IN USER-VISIBLE TEXT** (`check_product_name`). The
     window title is the track's name and the instrument's descriptor name.
@@ -357,6 +358,46 @@ Files: `ssamplereditor.h` (the window, its registry, the tap, the seams),
       or the root marker `Qt::SizeHorCursor`, over a velocity edge
       `Qt::SizeVerCursor`, elsewhere none set.
 
+21. **A FOLDER DROPPED ANYWHERE IN THE EDITOR BUILDS A DRUM KIT; THE CHOOSER
+    OFFERS THE VAULT** (the author, 2026-12-06; QBX-388, objects/sampler
+    CONTRACT 47).
+    * **What counts as a folder drop**: `SSamplerEditor::carriesFolder`, i.e.
+      `sarchivedrop::foldersOf()`: an OS drop's local DIRECTORY URLs, and a
+      media-browser FOLDER row's own drag (`SMediaBrowserPanel::folderMime()`,
+      mediabrowser item 15) -- a local row's `file:<path>`, a VAULT row's
+      `vaultitem:<folder>` resolved against the open vault. A folder or a zip
+      is a KIT drop (`carriesKit`); `kitDrop` is item 14's zip path widened.
+    * **Anywhere, the key ignored**: every view ACCEPTS a folder's enter
+      (from outside too, unlike a zip from outside, which the body takes),
+      takes its moves at any point and routes its drop to `kitDrop` before
+      anything else; the editor's body takes it as it takes a zip. It never
+      reaches `dropOn`, and an audio file beside it is not invariant 19's
+      (`carriesOutsideAudio` is false for a drop that carries a kit).
+    * **The one flow**: `buildDrumKitFrom(<absolute folder>)`, so the replace
+      question on a program that plays a zone, ONE `map-drum-folder`, the
+      report, one undo step. A local folder's samples come INTO the project
+      (objects/sampler 41); a vault folder's are `vault:` references.
+    * **One kit source per drop**: two or more folders, a folder with any
+      file beside it (audio, a zip, anything), are REFUSED with the names on
+      the status line, nothing asked, the drop not accepted.
+    * **The chooser's third entry** (`sdrumkitui::chooserEntries()`): "From a
+      folder…", "From a zip archive…", "From the vault…". The vault entry
+      asks for the vault first when none is set up (the first-use rule; a
+      `--test-case` run declines), then a folder dialog rooted at the vault;
+      a pick outside it, the vault itself or a hidden folder of it is refused
+      with the reason and the dialog asked again (the status line has the
+      reason when the queued seam's pick is refused). Greyed, with the reason,
+      only where no vault can be opened (turned off; the environment names
+      one that cannot be opened).
+    * **Seams**: `dropMime( mime, at )` sends the three real events for any
+      MIME data (`dropFiles` is it with URLs); `media-browser-drag
+      target="sampler-editor"` sends a browser row's REAL drag MIME through
+      it; `drum-kit-queue vaultFolder=` answers the vault dialog;
+      `assert-drum-kit-report chooser=` reads `describeChooser()`.
+    * **Gate**: `sampler_drum_kit_folders`. **Not gated**: a drag from a real
+      file manager, the chooser's menu and the vault dialog themselves (hand
+      checks).
+
 ## Seams (off screen, the arranger-menu precedent)
 
 No headless case can look at a widget, so the window has a DESCRIBE seam and
@@ -432,6 +473,7 @@ geometry or a grab (sizes are asserted as constraints, minimum == maximum).
 | `sampler_audio_drops` | QBX-378 (item 19, objects/sampler inv. 44): untitled, the file used where it lies and said so; an empty octave gives the whole octave rooted on the drop key; between two zones only the free run; at the octave's top it stops at B; a covered key replaces layer 1; copied into `media/` byte for byte, the same bytes reused, a same-named file "(2)", undo keeps the copy, a key two zones cover refused and nothing copied; a pad (uncovered, covered, two zones), a Map rectangle and empty grid, the Zone view; each one undo step, redo the same zone; several audio files and a text file refused; an outside wav on the arranger still a clip |
 | `sampler_drops_copy` | QBX-380 (item 19, objects/sampler inv. 46, shell inv. 92): a browser row and an OS drop each: untitled used where it lies (absolute) and said; copied into `media/` byte for byte, the src `file:media/<name>`, nothing outside; undo lists the copy in Unused files and the file list, redo takes it off; a file inside the project folder used in place (`file:loops/Loop.wav`), nothing copied |
 | `sampler_zone_edge_drag` | QBX-379 (absorbing QBX-280), item 20: Key-view low and high edge drags, each one `set-zone` and one undo step, undo/redo; nothing submitted mid-drag (zones, `undoIndex` unchanged, `drag=` the preview); a high edge over the neighbour overlaps; the root marker inside and OUT of the range, grabbed again outside; inverting drags refused (`refused` live, the reason on the status line, nothing submitted, the reason leaving when the pointer comes back); a 3 px press-move-release is a click (selects as a plain click, one step), one key (7 px) not yet a drag, two keys start it, back to one stays one; a drag back to its start submits nothing; Escape cancels and the release after it does nothing; Map key and velocity edges, velocity clamped at 1, an inverting velocity drag refused; two zones on one border (on top first, then the selected); the cursor over edges, the root marker and elsewhere; a library instance's Key and Map drags as overlay `set-zone`s with `.was`, one undo each |
+| `sampler_drum_kit_folders` | QBX-388 (item 21, objects/sampler inv. 47): an OS folder on a key (nothing asked, copies, one undo) and on the body (NO keeps, YES replaces, one undo restores); two folders, a folder and a wav, a folder and a zip refused with the reason; a local folder row's and a vault folder row's real drag build the kit (the vault's as `vault:` references only); the chooser's "From the vault…" builds the same kit and refuses a pick outside the vault, the vault itself and a hidden folder; with no vault it asks (first use) and a headless run declines |
 | `zip_drops` | QBX-376 (objects/sampler inv. 43): a zip from outside or a browser zip row, dropped on a key, a pad with no key, a Map point, the Zone view or the editor's body, builds a drum kit through the one flow (untitled refused; nothing asked on an empty program; NO keeps a program that plays a zone, YES replaces it, one undo restores it); no layer names the zip; two zips refused with the reason; a zip and a wav refused with the reason (QBX-378), on a key and on the body |
 
 ### Sabotages (QBX-279)

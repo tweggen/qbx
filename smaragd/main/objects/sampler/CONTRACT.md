@@ -883,7 +883,13 @@ changed for it.
       no payload of its own and needs no fetch: mimeForItem's `file:` rule),
       so a vault or WebDAV folder gets none: the mapper takes a LOCAL path
       (proposal 38). The chooser's and the browser's path is made absolute
-      before it reaches the verb.
+      before it reaches the verb. *Amended by QBX-388 (invariant 47)*: a VAULT
+      folder row gets the items too (`sdrumkitui::kitFolderOf` resolves its
+      `vaultitem:` payload against the open vault, so the verb still takes a
+      local, absolute path and maps the vault's files as `vault:` references,
+      invariant 41); a WebDAV folder and the vault's trash still get none. A
+      third entry point exists since QBX-388: a FOLDER dropped on the editor
+      (invariant 47).
     - **The question**: the mapping REPLACES the program (invariant 36), so
       an instance whose program PLAYS a zone (`model().zoneCount()`, what
       plays: on a library instance the base with the overlay) is asked first
@@ -1007,8 +1013,9 @@ changed for it.
       NO imports nothing.
     - **The entry points**: the sampler editor's "Build drum kit from folder…"
       asks first "From a folder…" / "From a zip archive…" (no file dialog
-      picks either); the media browser offers "Build drum kit from zip on …"
-      on a LOCAL zip file row (mediabrowser item 13).
+      picks either) -- and since QBX-388 "From the vault…" (invariant 47);
+      the media browser offers "Build drum kit from zip on …" on a LOCAL zip
+      file row (mediabrowser item 13).
     - **The report**: each entry the decompressor refused (Deflate64,
       encrypted, a symbolic link, a path leaving the folder, a damaged entry)
       is a line `key=-|role=-|file=<entry>|not-extracted=<why>` (the dialog
@@ -1210,6 +1217,63 @@ changed for it.
       (untitled browser rows: the src is now the file's absolute path).
     - **Not gated**: a drag out of the real browser panel (the seam sends the
       row's payload in the same three events); a copy that fails.
+
+### QBX-388: a drum kit from a dropped folder, and from the vault
+
+47. **A FOLDER DROPPED ANYWHERE IN THE SAMPLER EDITOR BUILDS A DRUM KIT ON
+    THAT INSTANCE, FROM EVERY SOURCE A FOLDER COMES FROM; THE CHOOSER OFFERS
+    THE VAULT** (the author's request of 2026-12-06: the vault's drum folder
+    dragged "just as any other folder", and "import from vault" as a third
+    option beside a folder and a zip).
+    - **What counts as a folder drop**: `sarchivedrop::foldersOf()` (shell):
+      an OS drop's local DIRECTORY URLs; a media-browser folder row's own
+      drag (`SMediaBrowserPanel::folderMime()`, mediabrowser item 15) -- a
+      local row's `file:<path>`, a VAULT row's `vaultitem:<folder>` resolved
+      by `sdrumkitui::vaultFolder` (inside the open vault, not the vault
+      itself, not hidden: its trash, `.vault`, `.prefs`). Measured on main
+      (36c2a2c4): a folder row was not draggable at all and a folder from
+      outside was ignored by the editor.
+    - **Anywhere, the key ignored**, as a zip (invariant 43): every view and
+      the editor's body take it without a hit test; it never reaches
+      `SSamplerEditor::dropOn`.
+    - **The one flow**: `buildDrumKitFrom(<absolute folder>)` =
+      `sdrumkitui::buildOnInstance` (invariant 40): the replace question on a
+      program that plays a zone (NO: nothing submitted), ONE `map-drum-folder`
+      (one undo step), the report. Where the samples come from is invariant
+      41's rule per file: a local folder outside the project is COPIED into
+      `<project>/media/<folder>/` (an untitled project refuses it); a vault
+      folder is mapped as `vault:<hash>` references, never a `file:` path
+      into the vault, and needs no saved project.
+    - **One kit source per drop**: two or more folders, or a folder with any
+      FILE beside it (audio, a zip, anything else), are REFUSED with the names
+      on the status line, nothing asked, the drop not accepted. (A zip keeps
+      invariant 43's rule: other non-audio files beside it are left alone.)
+    - **"From the vault…"** (`sdrumkitui::chooserEntries()`, the chooser's
+      third entry): with no vault set up it asks for the vault's location
+      first (`SVaultDialog::request`, the first-use rule; a `--test-case` run
+      declines and the flow says "no vault is set up"); then a folder dialog
+      rooted at the vault (where the last vault pick was); a pick that
+      `vaultFolder()` refuses (outside the vault, the vault itself, a hidden
+      folder, not a folder) is told with the reason and the dialog asked
+      again. The pick goes to the same `buildOnInstance`. The entry is GREYED,
+      its reason in the label, only where no vault can be opened: the vault
+      turned off for the run (`SMARAGD_VAULT_DIR=off`) or named by the
+      environment and unavailable. Headless, `drum-kit-queue vaultFolder=`
+      answers the dialog (relative to the vault's root, or absolute) and the
+      entry's checks still run.
+    - **A folder row is no clip**: the arranger, the asset store and the
+      browser tree do not accept the folder MIME type (only a target that
+      asks for folders does), so a folder dragged anywhere else is refused at
+      the enter and creates nothing.
+    - **Gate**: `sampler_drum_kit_folders` (its vault lies OUTSIDE the
+      project folder, so the kit is `vault:` references);
+      `media_browser_drum_kit` (a vault folder row's menu item, flipped from
+      "absent" by QBX-388; that case's vault lies INSIDE its project folder,
+      so invariant 41's in-place rule wins there, measured).
+    - **Not gated**: a drag from a real file manager (the seam sends the same
+      three events with `QMimeData::setUrls`); the chooser's menu and the
+      vault folder dialog (the seam answers after them); the greyed entry
+      under `SMARAGD_VAULT_DIR=off` (read at startup; no cross-process case).
 
 ## Value syntax (the front end's, DESIGN §2.1)
 

@@ -70,6 +70,18 @@ namespace sarchivedrop {
 // zip picked in the browser and one dropped from outside are one thing.
 QStringList zipsOf( const QMimeData *mime );
 
+// THE FOLDERS a drop carries (QBX-388; objects/sampler CONTRACT 47), in its
+// order, absolute and cleaned: an OS drop's local DIRECTORY URLs, and a
+// media-browser FOLDER row (SMediaBrowserPanel::folderMime(), mediabrowser
+// item 15): `file:<path>` as it is, the vault's `vaultitem:<folder>` resolved
+// against the open vault (sdrumkitui::vaultFolder: inside the vault, not
+// hidden, not the trash, a folder). A payload that names no folder is not one.
+QStringList foldersOf( const QMimeData *mime );
+
+// The local FILES (not folders) of an OS drop's URLs, in its order: what a
+// folder drop refuses beside it.
+QStringList filesOf( const QMimeData *mime );
+
 // THE ASSET STORE'S DROP HOOK (SExternFileList::setDropHook): takes a drop
 // that carries at least one zip (`commit` false: would take it); at the drop,
 // imports each zip into the project, in order, and tells the user what

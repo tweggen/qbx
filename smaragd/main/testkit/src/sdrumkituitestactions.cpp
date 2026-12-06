@@ -33,7 +33,7 @@ bool checkSubstrings( const QString &verb, const QString &text, const QString &c
 QStringList SDrumKitQueueAction::knownAttributes() const
 {
     return { QStringLiteral( "folder" ), QStringLiteral( "answer" ), QStringLiteral( "reset" ),
-             QStringLiteral( "destination" ) };
+             QStringLiteral( "destination" ), QStringLiteral( "vaultFolder" ) };
 }
 
 SApplyResult SDrumKitQueueAction::apply( SProject * )
@@ -43,6 +43,7 @@ SApplyResult SDrumKitQueueAction::apply( SProject * )
     if( answer_ == QLatin1String( "yes" ) ) sdrumkitui::queueReplaceAnswer( true );
     else if( answer_ == QLatin1String( "no" ) ) sdrumkitui::queueReplaceAnswer( false );
     if( hasDestination_ ) sdrumkitui::queueDestination( destination_ );
+    if( hasVaultFolder_ ) sdrumkitui::queueVaultFolder( vaultFolder_ );
     return { true, nullptr };
 }
 
@@ -52,6 +53,7 @@ void SDrumKitQueueAction::writeXml( QDomElement &elem ) const
     if( !answer_.isEmpty() ) elem.setAttribute( "answer", answer_ );
     if( reset_ ) elem.setAttribute( "reset", QString::number( reset_ ) );
     if( hasDestination_ ) elem.setAttribute( "destination", destination_ );
+    if( hasVaultFolder_ ) elem.setAttribute( "vaultFolder", vaultFolder_ );
 }
 
 bool SDrumKitQueueAction::readXml( const QDomElement &elem, int )
@@ -62,6 +64,8 @@ bool SDrumKitQueueAction::readXml( const QDomElement &elem, int )
     reset_     = elem.attribute( "reset", "0" ).toInt();
     hasDestination_ = elem.hasAttribute( "destination" );
     destination_    = elem.attribute( "destination" );
+    hasVaultFolder_ = elem.hasAttribute( "vaultFolder" );
+    vaultFolder_    = elem.attribute( "vaultFolder" );
     if( hasDestination_ && !destination_.isEmpty() && destination_ != QLatin1String( "project" ) &&
         destination_ != QLatin1String( "vault" ) ) {
         qWarning().noquote() << "drum-kit-queue: destination must be project, vault or \"\", not"
@@ -81,7 +85,8 @@ QStringList SAssertDrumKitReportAction::knownAttributes() const
 {
     return { QStringLiteral( "open" ),     QStringLiteral( "contains" ), QStringLiteral( "absent" ),
              QStringLiteral( "asked" ),    QStringLiteral( "question" ), QStringLiteral( "message" ),
-             QStringLiteral( "destinationAsked" ) };
+             QStringLiteral( "destinationAsked" ), QStringLiteral( "chooser" ),
+             QStringLiteral( "chooserAbsent" ) };
 }
 
 SApplyResult SAssertDrumKitReportAction::apply( SProject * )
@@ -114,6 +119,11 @@ SApplyResult SAssertDrumKitReportAction::apply( SProject * )
                              << sdrumkitui::lastDestinationAsked() << "expected" << destinationAsked_;
         return { false, nullptr };
     }
+    if( !chooser_.isEmpty() || !chooserAbsent_.isEmpty() ) {
+        if( !checkSubstrings( QStringLiteral( "assert-drum-kit-report chooser" ),
+                              sdrumkitui::describeChooser(), chooser_, chooserAbsent_ ) )
+            return { false, nullptr };
+    }
     const QString m = sdrumkitui::lastMessage();
     if( !message_.isEmpty() && !m.contains( message_ ) ) {
         qWarning().noquote() << "assert-drum-kit-report FAILED: the message" << m << "lacks" << message_;
@@ -131,6 +141,8 @@ void SAssertDrumKitReportAction::writeXml( QDomElement &elem ) const
     if( !question_.isEmpty() ) elem.setAttribute( "question", question_ );
     if( !message_.isEmpty() ) elem.setAttribute( "message", message_ );
     if( hasDestinationAsked_ ) elem.setAttribute( "destinationAsked", destinationAsked_ );
+    if( !chooser_.isEmpty() ) elem.setAttribute( "chooser", chooser_ );
+    if( !chooserAbsent_.isEmpty() ) elem.setAttribute( "chooserAbsent", chooserAbsent_ );
 }
 
 bool SAssertDrumKitReportAction::readXml( const QDomElement &elem, int )
@@ -143,8 +155,10 @@ bool SAssertDrumKitReportAction::readXml( const QDomElement &elem, int )
     message_  = elem.attribute( "message" );
     hasDestinationAsked_ = elem.hasAttribute( "destinationAsked" );
     destinationAsked_    = elem.attribute( "destinationAsked" );
+    chooser_             = elem.attribute( "chooser" );
+    chooserAbsent_       = elem.attribute( "chooserAbsent" );
     if( open_ < 0 && asked_ < 0 && contains_.isEmpty() && absent_.isEmpty() && question_.isEmpty() &&
-        message_.isEmpty() && !hasDestinationAsked_ ) {
+        message_.isEmpty() && !hasDestinationAsked_ && chooser_.isEmpty() && chooserAbsent_.isEmpty() ) {
         qWarning() << "assert-drum-kit-report: checks nothing";
         return false;
     }

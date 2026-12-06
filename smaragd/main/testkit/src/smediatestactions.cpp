@@ -27,6 +27,7 @@
 #include <QDebug>
 #include <QDir>
 #include <QFileInfo>
+#include <QMimeData>
 #include <QPointer>
 #include <QDomElement>
 #include <QElapsedTimer>
@@ -239,10 +240,37 @@ bool SMediaBrowserFilterAction::readXml( const QDomElement &elem, int )
 // media-browser-drag
 // --------------------------------------------------------------------------
 
-SApplyResult SMediaBrowserDragAction::apply( SProject * /*project*/ )
+SApplyResult SMediaBrowserDragAction::apply( SProject *project )
 {
     SMainWindow *win = mainWindow();
     if( !win ) { qWarning() << "media-browser-drag: no main window"; return { false, nullptr }; }
+    if( target_ == QLatin1String( "sampler-editor" ) ) {
+        // QBX-388: the row's REAL drag MIME on the open sampler editor.
+        std::unique_ptr<QMimeData> mime( win->mediaBrowserDragMime( row_, name_ ) );
+        if( !mime ) {
+            qWarning() << "media-browser-drag: no draggable row for row" << row_ << "name" << name_;
+            return { false, nullptr };
+        }
+        QString root = pathRoot_;
+        STrack *track = dynamic_cast<STrack *>( splacements::laneBySpec( project, trackPath_, root ) );
+        SPluginChain *chain = track ? track->getPluginChain() : nullptr;
+        SPluginSlot *slot = chain ? chain->getSlotAt( slotIndex_ ) : nullptr;
+        SSamplerEditor *ed = slot ? SSamplerEditor::editorFor( slot ) : nullptr;
+        if( !ed ) {
+            qWarning().noquote() << "media-browser-drag: REJECTED - no sampler editor is open on track"
+                                 << trackPath_ << "slot" << slotIndex_;
+            return { false, nullptr };
+        }
+        const QString why = ed->dropMime( *mime, at_ );
+        TW_LOGI( "media", "media-browser-drag: '%s' on the sampler editor at %s: %s",
+                 name_.toUtf8().constData(), at_.toUtf8().constData(),
+                 why.isEmpty() ? "taken" : why.toUtf8().constData() );
+        if( !why.isEmpty() ) {
+            qWarning().noquote() << "media-browser-drag: the sampler editor refused the drop:" << why;
+            return { false, nullptr };
+        }
+        return { true, nullptr };
+    }
     Qt::KeyboardModifiers mods = Qt::NoModifier;
     if( modifiers_.split( QLatin1Char( ',' ), Qt::SkipEmptyParts )
             .contains( QStringLiteral( "alt" ), Qt::CaseInsensitive ) )
@@ -265,6 +293,11 @@ void SMediaBrowserDragAction::writeXml( QDomElement &elem ) const
     elem.setAttribute( "timePos", QString::number( timePos_ ) );
     if( belowLastTrack_ ) elem.setAttribute( "belowLastTrack", "1" );
     if( !modifiers_.isEmpty() ) elem.setAttribute( "modifiers", modifiers_ );
+    if( target_ != QLatin1String( "arranger" ) ) {
+        elem.setAttribute( "target", target_ );
+        elem.setAttribute( "slotIndex", slotIndex_ );
+        elem.setAttribute( "at", at_ );
+    }
 }
 
 bool SMediaBrowserDragAction::readXml( const QDomElement &elem, int )
@@ -275,8 +308,20 @@ bool SMediaBrowserDragAction::readXml( const QDomElement &elem, int )
     timePos_        = elem.attribute( "timePos", "0" ).toLongLong();
     belowLastTrack_ = elem.attribute( "belowLastTrack", "0" ).toInt() != 0;
     modifiers_      = elem.attribute( "modifiers" );
+    target_         = elem.attribute( "target", "arranger" );
+    slotIndex_      = elem.attribute( "slotIndex", "0" ).toInt();
+    at_             = elem.attribute( "at" );
     if( row_ < 0 && name_.isEmpty() ) {
         qWarning() << "media-browser-drag: needs a row= or a name=";
+        return false;
+    }
+    if( target_ != QLatin1String( "arranger" ) && target_ != QLatin1String( "sampler-editor" ) ) {
+        qWarning() << "media-browser-drag: target is arranger or sampler-editor, not" << target_;
+        return false;
+    }
+    if( target_ == QLatin1String( "sampler-editor" ) && at_.isEmpty() ) {
+        qWarning() << "media-browser-drag: a sampler-editor drop needs at= (key:<k>, pad:<p>, "
+                      "map:<k>:<v>, zone or editor)";
         return false;
     }
     for( const QString &m : modifiers_.split( QLatin1Char( ',' ), Qt::SkipEmptyParts ) ) {

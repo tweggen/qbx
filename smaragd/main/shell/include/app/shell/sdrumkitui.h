@@ -10,9 +10,12 @@
 // ask different questions or show different reports:
 //
 //   1. a FOLDER: the editor asks for one (chooseFolder); the browser has the
-//      folder row the menu was opened on, and offers it only when the row is
-//      LOCAL (the source's paths are this file system's: proposal 38's
-//      placement rule, the mapper takes a local path). Or a ZIP (QBX-351
+//      folder row the menu was opened on, and offers it when the row has a
+//      local folder (kitFolderOf: a local source's, or since QBX-388 a VAULT
+//      folder, resolved against the vault, whose files the mapper writes as
+//      `vault:` references); a FOLDER DROPPED on the editor (QBX-388) is one
+//      too. The chooser has a third entry since QBX-388, "From the vault…"
+//      (objects/sampler CONTRACT 47). Or a ZIP (QBX-351
 //      stage 4, objects/sampler CONTRACT 42): the editor's chooser asks
 //      "from a folder or from a zip archive" first, the browser offers its
 //      items on a local zip row too; when a vault is open the user picks the
@@ -67,13 +70,44 @@ QString lastDestinationAsked();
 QString lastQuestion();
 // The last outcome the flow reported to the user (status text or warning).
 QString lastMessage();
+// The next chooseFolder() takes the "From the vault…" entry (QBX-388) and
+// its folder dialog answers `path`: relative to the vault's root, or
+// absolute; "" = the dialog was cancelled. The entry's own steps still run
+// (greyed: refused; no vault yet: the first-use question, which a
+// --test-case run declines; the pick checked by vaultFolder()).
+void queueVaultFolder( const QString &path );
 // Forget the queued answers, the last question and the last message.
 void resetSeams();
 
 // --- the flow ----------------------------------------------------------------
-// The folder chooser (QFileDialog::getExistingDirectory), starting where the
-// last chosen folder was. "" when cancelled.
-QString chooseFolder( QWidget *parent );
+// THE CHOOSER'S ENTRIES, in order (QBX-351 stage 4, QBX-388): "folder" (From
+// a folder…), "zip" (From a zip archive…), "vault" (From the vault…). The
+// vault entry is greyed, the reason in `why` and after " — " in the label,
+// only where asking for a vault cannot open one: the vault is turned off for
+// this run, or the environment names one that cannot be opened. With no
+// vault set up yet it is ENABLED and asks for the vault's location first
+// (plan 59 §8.1, the vault's first-use rule).
+struct ChooserEntry {
+    QString id;
+    QString label;
+    bool    enabled = true;
+    QString why;
+};
+QVector<ChooserEntry> chooserEntries();
+// `id;label[ [disabled]]` per entry, joined by "\n" (assert-drum-kit-report).
+QString describeChooser();
+
+// The chooser: a menu of chooserEntries(), then the entry's dialog (a folder,
+// a zip, or a folder of the vault, which must lie inside it: vaultFolder()).
+// "" when cancelled or refused; a refusal (not a plain cancel) also in
+// *refused and lastMessage().
+QString chooseFolder( QWidget *parent, QString *refused = nullptr );
+
+// A FOLDER OF THE VAULT (QBX-388): `path` relative to the vault's root, or
+// absolute. Its absolute, cleaned path when it is a folder INSIDE the open
+// vault, not the vault itself and not hidden (its trash, `.vault`, `.prefs`);
+// otherwise "" and *why says which rule it broke.
+QString vaultFolder( const QString &path, QString *why );
 
 // THE QUESTION: what to ask before mapping `folder` onto the instance at
 // (`trackPath`, `slotIndex`); "" when its program plays no zone (nothing is
@@ -121,6 +155,11 @@ QVector<Target> targets( SProject *project, bool zip = false );
 // Is the row a FOLDER whose path is this file system's (its source names no
 // payload of its own and needs no fetch: mimeForItem's `file:` rule)?
 bool rowIsLocalFolder( const SMediaBrowserRow &row );
+// The FOLDER a row stands for, absolute, or "" (QBX-388): a local folder row
+// as it is; a VAULT folder row resolved against the vault (vaultFolder; its
+// trash rows are none). What the browser's "Build drum kit from folder"
+// items are offered on and build from.
+QString kitFolderOf( const SMediaBrowserRow &row );
 // Is the row a ZIP FILE (by its suffix) whose path is this file system's
 // (QBX-351 stage 4)? It gets the same items, "from zip".
 bool rowIsLocalZip( const SMediaBrowserRow &row );

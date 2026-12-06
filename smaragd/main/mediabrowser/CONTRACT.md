@@ -58,8 +58,10 @@ module starts no thread of its own and touches no other one.
    `application/x-smaragd-resource` — byte for byte the payload
    `SExternFileList::startDrag` emits and `SMVActualView::dropEvent` has always
    accepted (design §A.1). That identity is why gate 2 changes not one line of
-   `app/timeline`. A DIRECTORY row is not draggable (`mimeForItem` returns
-   null and the item loses `Qt::ItemIsDragEnabled`).
+   `app/timeline`. A DIRECTORY row carries no `application/x-smaragd-resource`:
+   until QBX-388 it was not draggable at all; since then it drags as a
+   FOLDER under its own MIME type only (item 15), which the arranger refuses
+   at the enter, so the arranger still never receives a directory.
 
    **Since gate 3, a row whose source reports `NeedsFetch` emits
    `media:<uri>`** instead, and the arranger's one new branch hands that to
@@ -237,9 +239,13 @@ module starts no thread of its own and touches no other one.
    **Providers** (besides the vault trash, and "Edit tags…" on a vault item
    beside it: shell inv. 86.7, QBX-372): **"Build drum kit from folder"**
    (QBX-351 stage 3, `sdrumkitui::installBrowserMenu`, objects/sampler
-   inv. 40), one item per target, on a LOCAL folder row only
+   inv. 40), one item per target, on a LOCAL folder row
    (`sdrumkitui::rowIsLocalFolder`: the row's source names no payload of its
-   own and needs no fetch -- mimeForItem's `file:` rule, asked by capability).
+   own and needs no fetch -- mimeForItem's `file:` rule, asked by capability)
+   and, *amended by QBX-388* (objects/sampler inv. 47), on a VAULT folder
+   row too (`sdrumkitui::kitFolderOf` resolves its `vaultitem:` payload
+   against the open vault; the vault's files are mapped as `vault:`
+   references). A WebDAV folder row and a vault trash row get none.
    The same items, "Build drum kit from zip …", on a LOCAL ZIP file row
    (QBX-351 stage 4, `sdrumkitui::rowIsLocalZip`, objects/sampler inv. 42).
    A zip row shows under the "Archives" filter (item 8, QBX-373) or with no
@@ -272,6 +278,30 @@ module starts no thread of its own and touches no other one.
    (`scriptedAnswer()`). Verb: `drop-files target="media-browser"`. Not
    reached by any verb: a drag from a real file manager (the platform's
    drag) -- a hand check.
+
+15. **A FOLDER ROW DRAGS AS A FOLDER, UNDER ITS OWN MIME TYPE ONLY**
+   (QBX-388; objects/sampler inv. 47). `mimeForItem()` gives a directory row
+   `SMediaBrowserPanel::folderMime()` (`application/x-smaragd-folder`) and
+   NOTHING else -- no `application/x-smaragd-resource`, no URLs -- so a target
+   that places files (the arranger, the asset store, this tree's own drop,
+   which takes only URLs) refuses it at the enter, and only a target that
+   asks for folders takes it: the sampler editor, which builds a drum kit
+   from it (`sarchivedrop::foldersOf`, shell). The data is the payload a FILE
+   row of the same source carries: the source's own (`dragPayload()`, the
+   vault's `vaultitem:<vault-relative folder>`), else `file:<path>`. A folder
+   of a source that `NeedsFetch` (WebDAV) has no local path and a browse-only
+   one (`canDrag()` false: the vault's trash) is not draggable: no drag flag
+   in `makeItem()`, no MIME from `mimeForItem()`. The panel learns no
+   consumer; the payload stays the source's.
+
+   THE HEADLESS SEAM is `createDragMime( row, name )`, which
+   `SMainWindow::mediaBrowserDragMime` hands to the testkit: `media-browser-drag
+   target="sampler-editor"` drops it on the open sampler editor through
+   `SSamplerEditor::dropMime` (the three real events). Gate:
+   `sampler_drum_kit_folders` (a local and a vault folder row on the editor;
+   the arranger refusing the same drag); `media_browser_drag_local` (the
+   arranger refusing a directory row). Not reached by any verb: the
+   platform's drag out of the tree (`startDrag`) -- a hand check.
 
 ## `describe()` — the format `assert-media-browser` matches
 
@@ -320,9 +350,10 @@ names and defaults live in `app/servicesui/soptions.h`.
 | `vault_media_source` | plan 59 V5: the Vault source -- browse two levels with qbx's own files hidden, search by tag/name/folder, `vaultitem:` drags (reference; Alt = project copy), `tagRowNamed()` writing one sidecar |
 | `vault_edit_tags` | QBX-372: "Edit tags…" on a vault item through `media-browser-menu text=`, the tags in the row's tooltip (item 11), no item on a trash row |
 | `vault_trash_browser` | QBX-370: the row context menu (item 13) -- the vault trash's Move to vault trash…, Restore and Empty trash… through `media-browser-menu`, the Trash folder's listing, a browse-only row's drag refused |
-| `media_browser_drum_kit` | QBX-351 stage 3: the row menu's "Build drum kit from folder" items on a local folder row only (no item on a file row or a vault folder row); its targets (the selected track's sampler, greyed with the reason when there is none; a new track); a new track named after the folder playing the kit in one undo step; the selected track's sampler, asked before replacing (`answer=`); a refused folder takes the new track back |
+| `media_browser_drum_kit` | QBX-351 stage 3: the row menu's "Build drum kit from folder" items on a local folder row (no item on a file row; since QBX-388 a vault folder row has them too and builds the kit from it); its targets (the selected track's sampler, greyed with the reason when there is none; a new track); a new track named after the folder playing the kit in one undo step; the selected track's sampler, asked before replacing (`answer=`); a refused folder takes the new track back |
 | `media_browser_archives` | QBX-373: the "Archives" filter (a zip row absent under `audio`, present under `archives`, both under `audio,archives`, the mask persisted), the zip row's menu under it, "Import into vault…" triggered; a zip dropped from outside on the Vault source imported into the vault (item 14) and not taken on the local source; a zip dropped on the asset store imported into the project (shell inv. 89) |
-| `media_browser_drag_local` | the whole drag: the real `QMimeData`, the real `dragEnterEvent`/`dragMoveEvent`/`dropEvent`, a clip at frame 48000, the fixture's own RMS in the render, one undo, and the refusal of a directory row |
+| `media_browser_drag_local` | the whole drag: the real `QMimeData`, the real `dragEnterEvent`/`dragMoveEvent`/`dropEvent`, a clip at frame 48000, the fixture's own RMS in the render, one undo, and the arranger's refusal of a directory row (a folder drag since QBX-388, item 15) |
+| `sampler_drum_kit_folders` | QBX-388 (item 15): a local and a vault folder row's real drag on the sampler editor build a drum kit; the arranger refuses the same drag |
 
 The verbs go through `SMainWindow` (`mediaBrowserSetSource` / `-SetPath` /
 `-Search` / `-SetFilter` / `-Drag` / `describeMediaBrowser` /

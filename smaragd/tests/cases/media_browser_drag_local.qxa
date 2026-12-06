@@ -58,7 +58,9 @@
     <assert-media-browser mode="browse" rowCount="3"
                           contains="kick.wav,768044,0"/>
 
-    <!-- (4) A DIRECTORY is not draggable. Refused BEFORE the real drop, so a
+    <!-- (4) A DIRECTORY is no clip: since QBX-388 it drags as a FOLDER, under
+         its own MIME type only (mediabrowser item 15), and the arranger
+         refuses it at the enter. Refused BEFORE the real drop, so a
          regression here cannot be masked by the clip the next line places. -->
     <media-browser-drag name="sub" trackPath="0" timePos="0"
                         expectReject="true"/>

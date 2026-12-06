@@ -1,0 +1,233 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-388: A DRUM KIT FROM A FOLDER DROPPED ON THE SAMPLER EDITOR, FROM EVERY
+  SOURCE A FOLDER COMES FROM, AND "FROM THE VAULT…" IN THE CHOOSER
+  (objects/sampler CONTRACT 47; samplerui item 21; mediabrowser items 13, 15).
+
+  The author's request of 2026-12-06: a drum folder dragged from the media
+  browser showing the VAULT ("just as any other folder") builds the kit; and
+  the sampler's chooser offers "import from vault" as a third entry beside a
+  folder and a zip. Every folder drop runs the ONE flow the top bar's button
+  runs (sdrumkitui::buildOnInstance): the replace question first on a program
+  that plays a zone, ONE map-drum-folder, the report.
+
+  The folders are GENERATED (write-test-sample: synthesised hits, invented
+  names; the author's legal rule of 2026-12-03).
+
+  Gated:
+    OS folder   a folder from OUTSIDE (QMimeData::setUrls, the three real
+                events) on a key with an empty program: nothing asked, the
+                samples COPIED into the project (QBX-371, sampler inv. 41),
+                byte for byte, one undo step; on the editor's body over a
+                program that plays zones: NO keeps it, YES replaces it, ONE
+                undo restores it;
+    mixed       two folders, a folder and a wav, a folder and a zip: REFUSED
+                with the reason, nothing asked, nothing changed;
+    local row   a LOCAL folder row's REAL drag (the panel's own MIME, mediabrowser
+                item 15) on a pad: the kit, its samples reused from the
+                first copy; the arranger refuses the same drag at the enter;
+    vault row   a VAULT folder row's real drag on a key: `vault:` layers only,
+                no `file:` anywhere, the report's `vault=2`; the row's menu
+                offers "Build drum kit from folder" now and builds a new track
+                from it;
+    chooser     three entries, "From the vault…" enabled; its pick (queued)
+                builds the same vault kit; a pick outside the vault, the
+                vault itself and a hidden folder are refused with the reason
+                (the editor's status line too), nothing asked or changed;
+    no vault    the entry stays ENABLED (the vault's first-use rule): it asks
+                for the vault's location, a headless test-case run declines, and the
+                flow says no vault is set up.
+
+  OWNERSHIP (mediabrowser CONTRACT inv. 7): this case OWNS media/lastSourceId,
+  media/lastPath/local, media/lastPath/vault, media/categoryMask and
+  media/searchRecursive, and restores them to their SOpt defaults at the end;
+  it sets the vault path and clears it again.
+
+  Not gated: a drag from a real file manager (the seam sends the three events
+  with QMimeData::setUrls); the chooser's menu and the vault folder dialog
+  (the seam queues the dialog's answer; the entry's checks after it are the
+  product's); the greyed entry under SMARAGD_VAULT_DIR=off (read at startup:
+  a cross-process case would be needed); the report's pixels.
+-->
+<SActionScript version="1" name="sampler_drum_kit_folders">
+
+  <setup project="new"/>
+
+  <actions>
+    <set-vault-path path=""/>
+    <add-track index="-1"/>
+    <set-track-name trackPath="0" name="Drums"/>
+    <insert-plugin trackPath="0" slotIndex="0"
+                   format="tw" uid="tw.native.nassaudigital"
+                   name="NassauDigital" vendor="Nassau"
+                   path="" nIn="0" nOut="2"/>
+
+    <!-- ===================================================== the fixture -->
+    <write-test-sample clear="kit" path="kit/Test Kit/Kick 01.wav" kind="kick" ms="300"/>
+    <write-test-sample path="kit/Test Kit/Snare.wav" kind="snare" ms="200" seed="11"/>
+    <write-test-sample path="kit/Test Kit/Open Hat.wav" kind="hat" ms="600" seed="33"/>
+    <write-test-sample path="kit/Other Kit/Kick 01.wav" kind="kick" ms="250" seed="7"/>
+    <write-test-sample path="kit/Other Kit/Clap.wav" kind="clap" ms="200" seed="21"/>
+    <write-test-sample path="kit/loose.wav" kind="kick" ms="200"/>
+    <write-test-sample clear="in" path="in/readme.txt" kind="text"/>
+    <write-test-zip path="in/My Kit.zip" from="kit/Other Kit"/>
+    <write-test-sample clear="vault" path="vault/Vault Kit/Kick.wav" kind="kick" ms="300" seed="3"/>
+    <write-test-sample path="vault/Vault Kit/Snare.wav" kind="snare" ms="200" seed="5"/>
+    <write-test-sample path="vault/.secret/Kick.wav" kind="kick" ms="200" seed="9"/>
+    <write-test-sample clear="proj" path="proj/readme.txt" kind="text"/>
+
+    <!-- SAVED, outside kit/ and vault/: a local folder is COPIED into it -->
+    <save-project path="../../build/test-output/sampler_drum_kit_folders/proj/song.qxp"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="open"/>
+    <media-browser-filter categories="audio"/>
+
+    <!-- ======================= an OS folder on a key, an empty program -->
+    <drum-kit-queue reset="1"/>
+    <drop-files target="sampler-editor" trackPath="0" slotIndex="0" at="key:60"
+                paths="../../build/test-output/sampler_drum_kit_folders/kit/Test Kit"/>
+    <assert-drum-kit-report open="1" asked="0" message="Drum kit from “Test Kit” on “Drums”: 3 keys."/>
+    <assert-sampler-editor trackPath="0" slotIndex="0"
+                           contains="|status=Drum kit from “Test Kit” on “Drums”: 3 keys."/>
+    <assert-sampler-program trackPath="0" slotIndex="0" zones="3"
+                            xmlContains="media/Test Kit/Kick 01.wav" capture="testkit"/>
+    <assert-drum-map trackPath="0" slotIndex="0"
+                     line="samples|copied=3|reused=0|vault=0|in-place=0|into=media/Test Kit"/>
+    <assert-file-identical actual="proj/media/Test Kit/Kick 01.wav" expected="kit/Test Kit/Kick 01.wav"/>
+    <!-- one undo step takes the whole kit back; the redo puts it back -->
+    <undo/>
+    <assert-sampler-program trackPath="0" slotIndex="0" zones="0"/>
+    <redo/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="testkit"/>
+
+    <!-- ============ an OS folder on the body, a program that plays zones -->
+    <drum-kit-queue reset="1" answer="no"/>
+    <drop-files target="sampler-editor" trackPath="0" slotIndex="0" at="editor"
+                paths="../../build/test-output/sampler_drum_kit_folders/kit/Other Kit"/>
+    <assert-drum-kit-report asked="1"
+                            question="“Drums” plays 3 zones. A drum kit from “Other Kit” replaces them all."
+                            message="Kept the program: no drum kit was built."/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="testkit"/>
+    <drum-kit-queue reset="1" answer="yes"/>
+    <drop-files target="sampler-editor" trackPath="0" slotIndex="0" at="editor"
+                paths="../../build/test-output/sampler_drum_kit_folders/kit/Other Kit"/>
+    <assert-drum-kit-report open="1" asked="1" message="Drum kit from “Other Kit” on “Drums”: 2 keys."/>
+    <assert-sampler-program trackPath="0" slotIndex="0" zones="2" differsFromCaptured="testkit"
+                            xmlContains="media/Other Kit/Clap.wav" capture="otherkit"/>
+    <undo/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="testkit"/>
+
+    <!-- ============================ mixed drops: refused, nothing asked -->
+    <drum-kit-queue reset="1" answer="yes"/>
+    <drop-files target="sampler-editor" trackPath="0" slotIndex="0" at="key:60" expect="refused"
+                paths="../../build/test-output/sampler_drum_kit_folders/kit/Test Kit;../../build/test-output/sampler_drum_kit_folders/kit/Other Kit"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0"
+                           contains="|status=Drop one folder: a drum kit is built from one folder, and this drop holds 2 (Test Kit, Other Kit).|"/>
+    <assert-drum-kit-report asked="0"/>
+    <drop-files target="sampler-editor" trackPath="0" slotIndex="0" at="key:60" expect="refused"
+                paths="../../build/test-output/sampler_drum_kit_folders/kit/Test Kit;../../build/test-output/sampler_drum_kit_folders/kit/loose.wav"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0"
+                           contains="|status=A folder and files in one drop (Test Kit, loose.wav): drop the folder alone to build a drum kit from it.|"/>
+    <assert-drum-kit-report asked="0"/>
+    <drop-files target="sampler-editor" trackPath="0" slotIndex="0" at="editor" expect="refused"
+                paths="../../build/test-output/sampler_drum_kit_folders/in/My Kit.zip;../../build/test-output/sampler_drum_kit_folders/kit/Test Kit"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0"
+                           contains="|status=A folder and files in one drop (Test Kit, My Kit.zip): drop the folder alone to build a drum kit from it.|"/>
+    <assert-drum-kit-report asked="0"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="testkit"/>
+
+    <!-- ============== a LOCAL folder row: the panel's own drag, on a pad -->
+    <set-option key="media/lastPath/local" value="../../build/test-output/sampler_drum_kit_folders/kit"/>
+    <media-browser-source sourceId="local"/>
+    <assert-media-browser contains="Other Kit,-1,1"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="view" view="pad"/>
+    <drum-kit-queue reset="1" answer="yes"/>
+    <media-browser-drag name="Other Kit" target="sampler-editor" trackPath="0" slotIndex="0" at="pad:12"/>
+    <assert-drum-kit-report asked="1" message="Drum kit from “Other Kit” on “Drums”: 2 keys."/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="otherkit"/>
+    <assert-drum-map trackPath="0" slotIndex="0"
+                     line="samples|copied=0|reused=2|vault=0|in-place=0|into=media/Other Kit"/>
+    <undo/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="testkit"/>
+    <!-- the same drag on the arranger: refused at the enter (a folder is no
+         clip), nothing placed, no track added -->
+    <media-browser-drag name="Other Kit" trackPath="0" timePos="0" expectReject="true"/>
+    <!-- ...at the ENTER, not later: a folder drag that also carried the
+         file resource type was accepted and the arranger tried to load the
+         folder as a wave before refusing (measured, sabotage arm S2) -->
+    <assert-log contains="the arranger refused the drag ENTER"/>
+    <assert-track-count count="1"/>
+
+    <!-- ================ a VAULT folder row: vault references, no paths -->
+    <set-vault-path path="vault"/>
+    <rescan-vault/>
+    <media-browser-source sourceId="vault"/>
+    <assert-media-browser contains="&#10;Vault Kit,-1,1"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="view" view="key"/>
+    <drum-kit-queue reset="1" answer="yes"/>
+    <media-browser-drag name="Vault Kit" target="sampler-editor" trackPath="0" slotIndex="0" at="key:72"/>
+    <assert-drum-kit-report open="1" asked="1" message="Drum kit from “Vault Kit” on “Drums”: 2 keys."/>
+    <assert-sampler-program trackPath="0" slotIndex="0" zones="2" xmlContains="vault:sha256:"
+                            capture="vaultkit"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" xmlContains="file:" expectReject="true"/>
+    <assert-drum-map trackPath="0" slotIndex="0"
+                     line="samples|copied=0|reused=0|vault=2|in-place=0|into=-"/>
+    <undo/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="testkit"/>
+
+    <!-- the vault folder row's menu (mediabrowser item 13, amended) -->
+    <media-browser-menu name="Vault Kit" contains="Build drum kit from folder on a new track"/>
+    <drum-kit-queue reset="1"/>
+    <media-browser-menu name="Vault Kit" item="Build drum kit from folder on a new track"/>
+    <assert-track-count count="2"/>
+    <assert-track-name trackPath="1" name="Vault Kit"/>
+    <assert-sampler-program trackPath="1" slotIndex="0" zones="2" xmlContains="vault:sha256:"/>
+    <assert-sampler-program trackPath="1" slotIndex="0" xmlContains="file:" expectReject="true"/>
+    <undo/>
+    <assert-track-count count="1"/>
+
+    <!-- ===================================== the chooser: From the vault… -->
+    <assert-drum-kit-report chooser="folder;From a folder…&#10;zip;From a zip archive…&#10;vault;From the vault…"
+                            chooserAbsent="[disabled]"/>
+    <drum-kit-queue reset="1" vaultFolder="Vault Kit" answer="yes"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="drum-kit"/>
+    <assert-drum-kit-report asked="1" message="Drum kit from “Vault Kit” on “Drums”: 2 keys."/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="vaultkit"/>
+    <undo/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="testkit"/>
+    <!-- a pick OUTSIDE the vault: refused, nothing asked or changed -->
+    <drum-kit-queue reset="1" vaultFolder="../kit/Test Kit" answer="yes"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="drum-kit" expect="0"/>
+    <assert-drum-kit-report asked="0" message="No drum kit was built from the vault: “Test Kit” is not in your vault"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0"
+                           contains="|status=No drum kit was built from the vault: “Test Kit” is not in your vault"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="testkit"/>
+    <!-- the whole vault, and a hidden folder of it -->
+    <drum-kit-queue reset="1" vaultFolder="." answer="yes"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="drum-kit" expect="0"/>
+    <assert-drum-kit-report asked="0" message="No drum kit was built from the vault: that is your whole vault"/>
+    <drum-kit-queue reset="1" vaultFolder=".secret" answer="yes"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="drum-kit" expect="0"/>
+    <assert-drum-kit-report asked="0" message="No drum kit was built from the vault: “.secret” is one of your vault's hidden folders"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="testkit"/>
+
+    <!-- ===== no vault: the entry stays enabled, it asks (first use), NO -->
+    <set-vault-path path=""/>
+    <assert-vault state="absent" asks="0" declined="0"/>
+    <assert-drum-kit-report chooser="vault;From the vault…" chooserAbsent="[disabled]"/>
+    <drum-kit-queue reset="1" vaultFolder="Vault Kit" answer="yes"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="drum-kit" expect="0"/>
+    <assert-vault state="absent" asks="1" declined="1"/>
+    <assert-drum-kit-report asked="0" message="No drum kit was built from the vault: no vault is set up"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0"
+                           contains="|status=No drum kit was built from the vault: no vault is set up"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="testkit"/>
+
+    <!-- Restore every key this case owns to its SOpt default (inv. 7). -->
+    <set-option key="media/lastSourceId" value="local"/>
+    <set-option key="media/lastPath/local" value=""/>
+    <set-option key="media/lastPath/vault" value=""/>
+    <set-option key="media/categoryMask" value="1"/>
+    <set-option key="media/searchRecursive" value="false"/>
+  </actions>
+
+</SActionScript>

@@ -22,7 +22,10 @@
 #include "app/shell/sdrumkitreportdialog.h"
 #include "app/shell/ssamplerwiring.h"
 #include "app/shell/svaultentry.h"
+#include "app/shell/svault.h"
 #include "app/shell/svaultindex.h"
+#include "app/shell/svaultmediasource.h"
+#include "app/servicesui/svaultdialog.h"
 
 #include "tw/plugins/twplugindescriptor.h"
 #include "tw/sampler/twsamplerregistry.h"
@@ -34,6 +37,7 @@
 #include <QDomDocument>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QMap>
 #include <QMenu>
 #include <QCursor>
 #include <QMessageBox>
@@ -55,6 +59,7 @@ struct Seams {
     std::optional<QString> folder;       // queued chooser answer
     std::optional<bool>    replace;      // queued question answer
     std::optional<QString> destination;  // queued zip destination ("project"|"vault"|"")
+    std::optional<QString> vaultFolder;  // queued "From the vault…" pick (QBX-388)
     QString                question;     // the last one put
     QString                destinationAsked;   // the zip the last destination question named
     QStringList            vaultRefused;  // report lines: entries a vault import refused
@@ -69,6 +74,13 @@ Seams &seams()
 
 // Where the chooser starts: the last folder chosen this session.
 QString &lastFolder()
+{
+    static QString f;
+    return f;
+}
+
+// Where "From the vault…" starts: the last vault folder chosen (QBX-388).
+QString &lastVaultFolder()
 {
     static QString f;
     return f;
@@ -278,6 +290,7 @@ QString localFolder( const QString &folder )
 void queueFolder( const QString &path ) { seams().folder = path; }
 void queueReplaceAnswer( bool replace ) { seams().replace = replace; }
 void queueDestination( const QString &destination ) { seams().destination = destination; }
+void queueVaultFolder( const QString &path ) { seams().vaultFolder = path; }
 QString lastDestinationAsked() { return seams().destinationAsked; }
 QString lastQuestion() { return seams().question; }
 QString lastMessage() { return seams().message; }
@@ -285,8 +298,155 @@ void resetSeams() { seams() = Seams(); }
 
 // ------------------------------------------------------------------ the flow
 
-QString chooseFolder( QWidget *parent )
+// ---------------------------------------------------------- the vault (QBX-388)
+
+QString vaultFolder( const QString &path, QString *why )
 {
+    auto fail = [why]( const QString &w ) {
+        if( why ) *why = w;
+        return QString();
+    };
+    SVaultIndex &idx = SVaultIndex::instance();
+    if( !idx.isActive() || idx.root().isEmpty() )
+        return fail( QCoreApplication::translate( "sdrumkitui", "no vault is open" ) );
+    const QString root = QDir::cleanPath( idx.root() );
+    const QString given = QDir::fromNativeSeparators( path.trimmed() );
+    const QString abs = QDir::cleanPath( QDir::isRelativePath( given ) ? QDir( root ).filePath( given )
+                                                                        : given );
+    const QString name = QFileInfo( abs ).fileName().isEmpty() ? abs : QFileInfo( abs ).fileName();
+    // Symbolic links resolved on both sides, so a vault reached through a
+    // link is still the vault.
+    const QString canon     = QFileInfo( abs ).canonicalFilePath();
+    const QString rootCanon = QFileInfo( root ).canonicalFilePath();
+    if( canon.isEmpty() || !QFileInfo( canon ).isDir() )
+        return fail( QCoreApplication::translate( "sdrumkitui", "“%1” is not a folder" ).arg( name ) );
+    const QString rel = rootCanon.isEmpty() ? QString() : QDir( rootCanon ).relativeFilePath( canon );
+    if( rootCanon.isEmpty() || rel == QLatin1String( ".." ) || rel.startsWith( QLatin1String( "../" ) )
+        || QDir::isAbsolutePath( rel ) )
+        return fail( QCoreApplication::translate( "sdrumkitui",
+                                                  "“%1” is not in your vault (%2): pick a folder "
+                                                  "inside it, or use From a folder…" )
+                         .arg( name, QDir::toNativeSeparators( root ) ) );
+    if( rel.isEmpty() || rel == QLatin1String( "." ) )
+        return fail( QCoreApplication::translate( "sdrumkitui",
+                                                  "that is your whole vault: pick the kit's folder "
+                                                  "inside it" ) );
+    bool ok = false;
+    const QString clean = SVaultMediaSource::normalise( rel, &ok );
+    if( !ok || clean.isEmpty() )
+        return fail( QCoreApplication::translate( "sdrumkitui",
+                                                  "“%1” is one of your vault's hidden folders (its "
+                                                  "trash, or the product's own): pick a folder of "
+                                                  "your own" )
+                         .arg( name ) );
+    if( why ) why->clear();
+    return QDir::cleanPath( QDir( root ).filePath( clean ) );
+}
+
+QVector<ChooserEntry> chooserEntries()
+{
+    QVector<ChooserEntry> out;
+    ChooserEntry folder;
+    folder.id    = QStringLiteral( "folder" );
+    folder.label = QCoreApplication::translate( "sdrumkitui", "From a folder…" );
+    out << folder;
+    ChooserEntry zip;
+    zip.id    = QStringLiteral( "zip" );
+    zip.label = QCoreApplication::translate( "sdrumkitui", "From a zip archive…" );
+    out << zip;
+    // FROM THE VAULT (QBX-388). Greyed only where asking cannot open a vault:
+    // SVault::request() would not ask (turned off; the environment names a
+    // folder that cannot be opened). With no vault set up yet it asks for the
+    // location first (the first-use rule, plan 59 §8.1).
+    ChooserEntry vault;
+    vault.id    = QStringLiteral( "vault" );
+    vault.label = QCoreApplication::translate( "sdrumkitui", "From the vault…" );
+    const SVault &v = SVault::instance();
+    if( v.state() == SVault::State::Disabled )
+        vault.why = QCoreApplication::translate( "sdrumkitui", "the vault is turned off for this run" );
+    else if( !v.isPresent() && v.envOwnsLocation() )
+        vault.why = QCoreApplication::translate( "sdrumkitui", "the vault this run names cannot be "
+                                                               "opened: %1" )
+                        .arg( v.reason() );
+    vault.enabled = vault.why.isEmpty();
+    if( !vault.enabled ) vault.label += QStringLiteral( " — " ) + vault.why;
+    out << vault;
+    return out;
+}
+
+QString describeChooser()
+{
+    QStringList lines;
+    for( const ChooserEntry &e : chooserEntries() )
+        lines << e.id + QLatin1Char( ';' ) + e.label + ( e.enabled ? QString() : QStringLiteral( " [disabled]" ) );
+    return lines.join( QLatin1Char( '\n' ) );
+}
+
+namespace {
+
+// "From the vault…" after the menu: the entry's own checks, the vault's
+// first-use question, then a folder of the vault (queued, or the dialog,
+// rooted at the vault, asking again after a pick outside it).
+QString chooseFromVault( QWidget *parent, QString *refused )
+{
+    auto refuse = [refused]( const QString &text ) {
+        tell( text );
+        if( refused ) *refused = text;
+        return QString();
+    };
+    std::optional<QString> queued = seams().vaultFolder;
+    seams().vaultFolder.reset();
+    const ChooserEntry entry = chooserEntries().value( 2 );
+    if( !entry.enabled )
+        return refuse( QCoreApplication::translate( "sdrumkitui",
+                                                    "No drum kit was built from the vault: %1." )
+                           .arg( entry.why ) );
+    // The first thing that needs the vault asks for it (headless: NO).
+    if( !SVaultDialog::request( parent ) || !SVaultIndex::instance().isActive() )
+        return refuse( QCoreApplication::translate( "sdrumkitui",
+                                                    "No drum kit was built from the vault: no vault "
+                                                    "is set up (its location was not chosen)." ) );
+    QString why;
+    if( queued ) {
+        if( queued->isEmpty() ) return QString();   // the dialog cancelled
+        const QString abs = vaultFolder( *queued, &why );
+        if( abs.isEmpty() )
+            return refuse( QCoreApplication::translate( "sdrumkitui",
+                                                        "No drum kit was built from the vault: %1." )
+                               .arg( why ) );
+        lastVaultFolder() = abs;
+        return abs;
+    }
+    if( testCase() ) {
+        qWarning().noquote() << "drum kit from folder: no vault folder queued, so the dialog is cancelled";
+        return QString();
+    }
+    QString start = lastVaultFolder().isEmpty() || !QFileInfo( lastVaultFolder() ).isDir()
+                        ? SVaultIndex::instance().root()
+                        : lastVaultFolder();
+    for( ;; ) {
+        const QString picked = QFileDialog::getExistingDirectory(
+            parent ? parent->window() : nullptr,
+            QCoreApplication::translate( "sdrumkitui", "Build drum kit from the vault" ), start );
+        if( picked.isEmpty() ) return QString();
+        const QString abs = vaultFolder( picked, &why );
+        if( !abs.isEmpty() ) {
+            lastVaultFolder() = abs;
+            return abs;
+        }
+        QMessageBox::warning( parent ? parent->window() : nullptr,
+                              QCoreApplication::translate( "sdrumkitui", "Build drum kit from the vault" ),
+                              QCoreApplication::translate( "sdrumkitui", "%1." ).arg( why ) );
+        start = SVaultIndex::instance().root();
+    }
+}
+
+}  // namespace
+
+QString chooseFolder( QWidget *parent, QString *refused )
+{
+    if( refused ) refused->clear();
+    if( seams().vaultFolder ) return chooseFromVault( parent, refused );
     if( seams().folder ) {
         const QString f = *seams().folder;
         seams().folder.reset();
@@ -301,22 +461,29 @@ QString chooseFolder( QWidget *parent )
                               ? QStandardPaths::writableLocation( QStandardPaths::MusicLocation )
                               : QFileInfo( lastFolder() ).isFile() ? QFileInfo( lastFolder() ).absolutePath()
                                                                    : lastFolder();
-    // A FOLDER OR A ZIP (QBX-351 stage 4): no file dialog picks either, so
-    // the user says which first.
+    // A FOLDER, A ZIP (QBX-351 stage 4) OR A FOLDER OF THE VAULT (QBX-388):
+    // no file dialog picks all three, so the user says which first.
     QMenu which( parent ? parent->window() : nullptr );
-    QAction *fromFolder = which.addAction( QCoreApplication::translate( "sdrumkitui", "From a folder…" ) );
-    QAction *fromZip    = which.addAction( QCoreApplication::translate( "sdrumkitui", "From a zip archive…" ) );
-    QAction *picked     = which.exec( QCursor::pos() );
+    QMap<QAction *, QString> ids;
+    for( const ChooserEntry &e : chooserEntries() ) {
+        QAction *a = which.addAction( e.label );
+        a->setEnabled( e.enabled );
+        ids.insert( a, e.id );
+    }
+    const QString picked = ids.value( which.exec( QCursor::pos() ) );
     QString chosen;
-    if( picked == fromFolder ) {
+    if( picked == QLatin1String( "folder" ) ) {
         chosen = QFileDialog::getExistingDirectory(
             parent ? parent->window() : nullptr,
             QCoreApplication::translate( "sdrumkitui", "Build drum kit from folder" ), start );
-    } else if( picked == fromZip ) {
+    } else if( picked == QLatin1String( "zip" ) ) {
         chosen = QFileDialog::getOpenFileName(
             parent ? parent->window() : nullptr,
             QCoreApplication::translate( "sdrumkitui", "Build drum kit from zip" ), start,
             QCoreApplication::translate( "sdrumkitui", "Zip archives (*.zip *.ZIP)" ) );
+    } else if( picked == QLatin1String( "vault" ) ) {
+        // Its own start, and the vault's folder as it is: never lastFolder().
+        return chooseFromVault( parent, refused );
     }
     if( chosen.isEmpty() ) return QString();
     lastFolder() = localFolder( chosen );
@@ -531,6 +698,21 @@ bool rowIsLocalZip( const SMediaBrowserRow &row )
     return !row.isDir && smediaarchive::isZipPath( row.path ) && rowIsLocal( row );
 }
 
+QString kitFolderOf( const SMediaBrowserRow &row )
+{
+    if( !row.isDir || row.path.isEmpty() ) return QString();
+    if( rowIsLocalFolder( row ) ) return localFolder( row.path );
+    // A VAULT folder (QBX-388): its payload names the folder vault-relative;
+    // the trash and the hidden folders resolve to none.
+    if( row.sourceId != SVaultMediaSource::sourceIdString() ) return QString();
+    SMediaSource *src = SMediaRegistry::instance().source( row.sourceId );
+    if( !src || !src->canDrag( row.path ) ) return QString();
+    const QString payload = src->dragPayload( row.path );
+    const QString prefix  = SVaultMediaSource::payloadPrefix();
+    if( !payload.startsWith( prefix ) ) return QString();
+    return vaultFolder( payload.mid( prefix.size() ), nullptr );
+}
+
 bool rowIsLocalFolder( const SMediaBrowserRow &row )
 {
     if( !row.isDir || row.path.isEmpty() ) return false;
@@ -547,18 +729,21 @@ bool rowIsLocalFolder( const SMediaBrowserRow &row )
 // THE MEDIA BROWSER'S FOLDER ITEMS (QBX-351 stage 3), a row-menu PROVIDER on
 // the dock's seam (QBX-370, mediabrowser CONTRACT item 13): the dock is "the
 // dock and nothing else" and learns no sampler; the shell sees both. Offered
-// on a LOCAL FOLDER row only (the mapper takes a local path, proposal 38):
-// one item per target. A scripted answer (the seam's `answer`) stands in for
+// on a folder row that has a local folder (kitFolderOf: a local source's, or
+// since QBX-388 a VAULT folder, mapped as `vault:` references; never a
+// WebDAV folder or the vault's trash), and on a local zip row: one item per
+// target. A scripted answer (the seam's `answer`) stands in for
 // the user at the replace question.
 void installBrowserMenu( SMediaBrowserPanel *panel )
 {
     if( !panel ) return;
     panel->addRowMenuProvider( []( QMenu *menu, const SMediaBrowserRow &row,
                                    SMediaBrowserPanel *p ) {
-        // A local FOLDER, or (QBX-351 stage 4) a local ZIP file.
+        // A local FOLDER, a VAULT folder (QBX-388), or (QBX-351 stage 4) a
+        // local ZIP file.
         const bool zip = rowIsLocalZip( row );
-        if( !zip && !rowIsLocalFolder( row ) ) return;
-        const QString folder = row.path;
+        const QString folder = zip ? row.path : kitFolderOf( row );
+        if( folder.isEmpty() ) return;
         for( const Target &t : targets( SApplication::app().getCurrentProject(), zip ) ) {
             QAction *a = menu->addAction( t.label );
             a->setObjectName( QStringLiteral( "drum-kit-" ) + t.id );
