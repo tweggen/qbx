@@ -40,6 +40,11 @@
   <setup project="new"/>
 
   <actions>
+    <!-- SAVED FIRST (QBX-371, sampler CONTRACT 41): a kit from a folder
+         outside an untitled project would be refused ("save the project
+         first"). Saved beside kit/, the folder is INSIDE the project, so it
+         is used in place and its layers are project-relative. -->
+    <save-project path="../../build/test-output/sampler_drum_kit_editor/song.qxp"/>
     <add-track index="-1"/>
     <set-track-name trackPath="0" name="Drums"/>
     <insert-plugin trackPath="0" slotIndex="0"

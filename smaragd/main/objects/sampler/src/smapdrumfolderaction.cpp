@@ -1,6 +1,7 @@
 #include "app/objects/sampler/smapdrumfolderaction.h"
 
 #include "app/actions/sactionregistry.h"
+#include "app/media/smediadrop.h"
 #include "app/model/sappcontext.h"
 #include "app/model/sfilepathref.h"
 #include "app/model/sproject.h"
@@ -18,9 +19,11 @@
 #include <QDirIterator>
 #include <QDomElement>
 #include <QFileInfo>
+#include <QHash>
 #include <QLocale>
 #include <QSet>
 
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -139,12 +142,113 @@ struct Built {
     std::vector<twSamplerAttrs> layers;
 };
 
-// A FOLDER INSIDE THE VAULT (plan 59 V4, QBX-361) is mapped as vault items:
-// a layer whose file is one gets `vault:<hash>` -- the reference, never a
-// path into the vault (D6) -- and every other layer `file:` as before.
-// `*vaultLayers` counts the former.
-QVector<Built> buildZones( const sdrumkit::Plan &plan, const QString &given, const QString &folder,
-                           int *vaultLayers )
+// WHERE EACH SAMPLE COMES FROM (QBX-371, invariant 41; plan 59's rule that a
+// project never newly references a file outside it by path). Per planned
+// file, the first that applies:
+//   - INSIDE THE PROJECT's folder: used in place, `file:` + its spelling
+//     relative to the project file (SFilePathRef::toStored);
+//   - a VAULT ITEM (plan 59 V4, QBX-361; svaultref::itemAt): `vault:<hash>`,
+//     the reference, never a path into the vault (D6);
+//   - anywhere else: COPIED into <project>/media/<folder name>/ (its
+//     subfolders kept) by the media browser's copy rules,
+//     smediadrop::materialiseIntoDir -- "(2)" on a clash, the same bytes
+//     reused, nothing overwritten -- and `file:` + the copy's project-relative
+//     spelling. An untitled project has nowhere to copy to: refused.
+struct Placement {
+    QHash<QString, QString> src;        // relPath -> the layer's src
+    QStringList             toCopy;     // relPaths that need a copy
+    int copied = 0, reused = 0, vault = 0, inPlace = 0;
+    QString into;                       // project-relative media folder, "" = none
+    // `samples|copied=N|reused=R|vault=V|in-place=P|into=<media folder or ->`,
+    // the report's last line (sdrumkitmap.cpp's grammar, appended).
+    QString line() const
+    {
+        return QStringLiteral( "samples|copied=%1|reused=%2|vault=%3|in-place=%4|into=%5" )
+            .arg( copied ).arg( reused ).arg( vault ).arg( inPlace )
+            .arg( into.isEmpty() ? QStringLiteral( "-" ) : into );
+    }
+};
+
+// `path` resolved through symbolic links when it exists, so "inside" is asked
+// of the real folders (macOS's /tmp, a linked home).
+QString realPath( const QString &path )
+{
+    const QString c = QFileInfo( path ).canonicalFilePath();
+    return c.isEmpty() ? QDir::cleanPath( QFileInfo( path ).absoluteFilePath() ) : c;
+}
+
+bool insideDir( const QString &abs, const QString &dir )
+{
+    return !dir.isEmpty() && ( abs == dir || abs.startsWith( dir + QLatin1Char( '/' ) ) );
+}
+
+// Decides where every planned file comes from, copying nothing yet.
+Placement placementOf( SProject *project, const sdrumkit::Plan &plan, const QString &folder )
+{
+    Placement p;
+    const QString projectFile = project ? project->projectFilePath() : QString();
+    const QString projectDir  = projectFile.isEmpty() ? QString() : realPath( project->projectDir() );
+    for( const sdrumkit::PlanZone &z : plan.zones )
+        for( const sdrumkit::PlanLayer &l : z.layers ) {
+            const QString abs = QDir::cleanPath( folder + QLatin1Char( '/' ) + l.relPath );
+            if( insideDir( realPath( abs ), projectDir ) ) {
+                p.src.insert( l.relPath, QStringLiteral( "file:" ) +
+                                             SFilePathRef::toStored( abs, projectFile ) );
+                ++p.inPlace;
+                continue;
+            }
+            const SVaultRef item = svaultref::itemAt( abs );
+            if( item.isValid() ) {
+                p.src.insert( l.relPath, SVaultRef::srcOf( item.hash ) );
+                ++p.vault;
+                continue;
+            }
+            p.toCopy << l.relPath;
+        }
+    return p;
+}
+
+// Copies `p.toCopy` into <project>/media/<folder name>/. False with `why` on
+// the first copy that fails (the copies made so far stay, as every copy does).
+bool copyInto( SProject *project, const QString &folder, Placement *p, QString *why )
+{
+    if( p->toCopy.isEmpty() ) return true;
+    const QString projectFile = project->projectFilePath();
+    const QString top = QDir( project->projectDir() )
+                            .filePath( QStringLiteral( "media/" ) +
+                                       smediadrop::sanitiseFileName( QFileInfo( folder ).fileName() ) );
+    p->into = SFilePathRef::toStored( top, projectFile );
+    QHash<QString, QSet<QString>> before;   // dir -> the files there before this pass
+    for( const QString &rel : p->toCopy ) {
+        const QString abs = QDir::cleanPath( folder + QLatin1Char( '/' ) + rel );
+        // The file's subfolders below the kit, each sanitised as a name is.
+        QString dir = top;
+        const QStringList segs = rel.split( QLatin1Char( '/' ), Qt::SkipEmptyParts );
+        for( int i = 0; i + 1 < segs.size(); ++i )
+            dir = QDir( dir ).filePath( smediadrop::sanitiseFileName( segs[i] ) );
+        dir = QDir::cleanPath( dir );
+        if( !before.contains( dir ) ) {
+            QSet<QString> have;
+            for( const QFileInfo &fi : QDir( dir ).entryInfoList( QDir::Files | QDir::Hidden ) )
+                have.insert( QDir::cleanPath( fi.absoluteFilePath() ) );
+            before.insert( dir, have );
+        }
+        QString w;
+        const QString to = smediadrop::materialiseIntoDir( abs, QFileInfo( abs ).fileName(), dir, {}, &w );
+        if( to.isEmpty() ) {
+            if( why ) *why = w;
+            return false;
+        }
+        if( before.value( dir ).contains( QDir::cleanPath( to ) ) ) ++p->reused;
+        else ++p->copied;
+        p->src.insert( rel, QStringLiteral( "file:" ) + SFilePathRef::toStored( to, projectFile ) );
+    }
+    return true;
+}
+
+// The zones of the plan, each layer's src from `srcOf( relPath )`.
+QVector<Built> buildZones( const sdrumkit::Plan &plan,
+                           const std::function<QString( const QString & )> &srcOf )
 {
     QVector<Built> out;
     for( const sdrumkit::PlanZone &z : plan.zones ) {
@@ -154,15 +258,7 @@ QVector<Built> buildZones( const sdrumkit::Plan &plan, const QString &given, con
                    { "keyTrack", "0" }, { "mode", "oneshot" } };
         if( z.choke > 0 ) b.zone.emplace_back( "choke", std::to_string( z.choke ) );
         for( const sdrumkit::PlanLayer &l : z.layers ) {
-            const SVaultRef item =
-                svaultref::itemAt( QDir::cleanPath( folder + QLatin1Char( '/' ) + l.relPath ) );
-            if( item.isValid() ) ++*vaultLayers;
-            twSamplerAttrs la = { { "src", ( item.isValid()
-                                                 ? SVaultRef::srcOf( item.hash )
-                                                 : QStringLiteral( "file:" ) +
-                                                       QDir::cleanPath( given + QLatin1Char( '/' ) +
-                                                                        l.relPath ) )
-                                               .toStdString() } };
+            twSamplerAttrs la = { { "src", srcOf( l.relPath ).toStdString() } };
             if( l.velLo != 1 ) la.emplace_back( "velLo", std::to_string( l.velLo ) );
             if( l.velHi != 127 ) la.emplace_back( "velHi", std::to_string( l.velHi ) );
             if( l.rrGroup != 0 ) la.emplace_back( "rrGroup", std::to_string( l.rrGroup ) );
@@ -283,17 +379,47 @@ SApplyResult SMapDrumFolderAction::apply( SProject *project )
                                  QString::number( scan.notAudio ),
                                  QString::number( scan.undecodable ) ) );
 
-    int vaultLayers = 0;
-    const QVector<Built> zones = buildZones( plan, path_, folder, &vaultLayers );
-    if( vaultLayers > 0 )
-        qInfo().noquote() << QStringLiteral( "map-drum-folder: track %1 slot %2: %3 layer(s) from the "
-                                             "vault, written as vault references" )
-                                 .arg( trackPath_ ).arg( slotIndex_ ).arg( vaultLayers );
-    const std::string    name  = QFileInfo( folder ).fileName().toStdString();
+    // WHERE THE SAMPLES COME FROM (QBX-371, invariant 41), decided before
+    // anything is written: an untitled project has nowhere to copy to.
+    Placement place = placementOf( project, plan, folder );
+    if( !place.toCopy.isEmpty() && ( !project || project->projectFilePath().isEmpty() ) )
+        return refuseNoted( QStringLiteral( "the project has never been saved: save it first, so "
+                                            "the kit's samples can be copied into it" ),
+                            QStringLiteral( "\"%1\" is outside the project and the vault, and an "
+                                            "untitled project has no folder to copy its %2 "
+                                            "sample(s) into: save the project first" )
+                                .arg( path_ ).arg( place.toCopy.size() ) );
+    const std::string name = QFileInfo( folder ).fileName().toStdString();
 
     SSamplerProgram *prog = program( project, false, nullptr );
-    SSamplerProgram::ProgramState before;
+    // A program of its own is validated on a scratch copy FIRST (with the
+    // folder's own paths standing in for the srcs, which the core does not
+    // read), so a refused plan copies nothing.
     std::string err;
+    if( !( prog && prog->isLibrary() ) ) {
+        twSamplerProgramModel scratch = prog ? prog->model() : twSamplerProgramModel();
+        const QVector<Built> trial = buildZones( plan, [&]( const QString &rel ) {
+            return QStringLiteral( "file:" ) + QDir::cleanPath( folder + QLatin1Char( '/' ) + rel );
+        } );
+        if( !replaceProgram( scratch, trial, name, &err ) )
+            return refuseNoted( QString::fromStdString( err ) );
+    }
+    if( !copyInto( project, folder, &place, &why ) )
+        return refuseNoted( QStringLiteral( "a sample could not be copied into the project: %1" ).arg( why ) );
+    const QVector<Built> zones =
+        buildZones( plan, [&]( const QString &rel ) { return place.src.value( rel ); } );
+    if( place.vault > 0 )
+        qInfo().noquote() << QStringLiteral( "map-drum-folder: track %1 slot %2: %3 layer(s) from the "
+                                             "vault, written as vault references" )
+                                 .arg( trackPath_ ).arg( slotIndex_ ).arg( place.vault );
+    if( place.copied + place.reused > 0 )
+        qInfo().noquote() << QStringLiteral( "map-drum-folder: track %1 slot %2: %3 sample(s) copied "
+                                             "into \"%4\", %5 already there" )
+                                 .arg( trackPath_ ).arg( slotIndex_ ).arg( place.copied )
+                                 .arg( place.into ).arg( place.reused );
+    const QStringList report = QStringList( plan.report ) << place.line();
+
+    SSamplerProgram::ProgramState before;
     if( prog && prog->isLibrary() ) {
         before = prog->programState();
         if( !prog->editLibrary( [&]( audio::twSamplerLibrary &lib ) {
@@ -301,13 +427,8 @@ SApplyResult SMapDrumFolderAction::apply( SProject *project )
             }, &why ) )
             return refuseNoted( err.empty() ? why : QString::fromStdString( err ) );
     } else {
-        // Validated on a scratch copy first, so the program OBJECT is created
-        // only for a mapping that is going to succeed (invariant 4).
-        {
-            twSamplerProgramModel scratch = prog ? prog->model() : twSamplerProgramModel();
-            if( !replaceProgram( scratch, zones, name, &err ) )
-                return refuseNoted( QString::fromStdString( err ) );
-        }
+        // Validated on the scratch copy above, so the program OBJECT is
+        // created only for a mapping that is going to succeed (invariant 4).
         if( !prog ) prog = program( project, true, &why );
         if( !prog ) return refuseNoted( why );
         before = prog->programState();
@@ -323,15 +444,15 @@ SApplyResult SMapDrumFolderAction::apply( SProject *project )
     doneProgram_ = after.program;
     doneBase_    = after.base;
     doneOverlay_ = after.overlay;
-    doneReport_  = plan.report;
-    prog->setDrumMapReport( plan.report );
+    doneReport_  = report;
+    prog->setDrumMapReport( report );
 
     qInfo().noquote() << QStringLiteral( "map-drum-folder: track %1 slot %2: a drum kit from \"%3\", "
                                          "%4 zone(s)%5" )
                              .arg( trackPath_ ).arg( slotIndex_ ).arg( path_ ).arg( plan.zones.size() )
                              .arg( after.library ? QStringLiteral( ", an overlay edit on the library" )
                                                  : QString() );
-    for( const QString &line : plan.report )
+    for( const QString &line : report )
         qInfo().noquote() << QStringLiteral( "map-drum-folder: " ) + line;
     return { true, restoreOf( trackPath_, slotIndex_, before ) };
 }

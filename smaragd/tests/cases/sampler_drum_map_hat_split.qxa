@@ -24,6 +24,11 @@
   <setup project="new"/>
 
   <actions>
+    <!-- SAVED FIRST (QBX-371, sampler CONTRACT 41): a kit from a folder
+         outside an untitled project would be refused ("save the project
+         first"). Saved beside kit/, the folder is INSIDE the project, so it
+         is used in place and its layers are project-relative. -->
+    <save-project path="../../build/test-output/sampler_drum_map_hat_split/song.qxp"/>
     <add-track index="-1"/>
     <insert-plugin trackPath="0" slotIndex="0"
                    format="tw" uid="tw.native.nassaudigital"
@@ -42,13 +47,13 @@
     <assert-sampler-program trackPath="0" slotIndex="0" zoneIds="1;3" nextId="5"/>
     <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="1" attr="keyLo" value="42"/>
     <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="2" attr="src"
-                            value="file:../../build/test-output/sampler_drum_map_hat_split/kit/A/Hat 02.wav"/>
+                            value="file:kit/A/Hat 02.wav"/>
     <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="1" attr="choke" value="1"/>
     <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="3" attr="keyLo" value="46"/>
     <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="4" attr="src"
-                            value="file:../../build/test-output/sampler_drum_map_hat_split/kit/A/Hat 01.wav"/>
+                            value="file:kit/A/Hat 01.wav"/>
     <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="3" attr="choke" value="1"/>
-    <assert-drum-map trackPath="0" slotIndex="0" lines="3" mapped="2" zones="2" byAudio="0"
+    <assert-drum-map trackPath="0" slotIndex="0" lines="4" mapped="2" zones="2" byAudio="0"
                      splitBySound="2"/>
     <assert-drum-map trackPath="0" slotIndex="0"
                      line="summary|files=2|mapped=2|zones=2|unclassified=0|ambiguous=0|not-one-shot=0|no-free-key=0|skipped=0|by-audio=0|split-by-sound=2"/>

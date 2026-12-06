@@ -115,6 +115,9 @@
                      path="../../build/test-output/vault_zip_import/vault/My Kit"/>
     <assert-log level="info" contains="3 layer(s) from the vault, written as vault references"/>
     <assert-drum-map trackPath="0" slotIndex="0" contains="file=BD 01.wav" mapped="3"/>
+    <!-- the report says where the samples are (QBX-371): in the vault -->
+    <assert-drum-map trackPath="0" slotIndex="0"
+                     line="samples|copied=0|reused=0|vault=3|in-place=0|into=-"/>
     <save-project path="../../build/test-output/vault_zip_import/song.qxp"/>
     <assert-file-contains path="../../build/test-output/vault_zip_import/song.qxp"
                           text="src=&quot;vault:sha256:"/>
