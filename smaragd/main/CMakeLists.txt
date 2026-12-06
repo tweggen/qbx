@@ -574,6 +574,7 @@ set(APP_UI_FILES
     shell/include/app/shell/svaultentry.h
     shell/include/app/shell/svaultentryui.h
     shell/include/app/shell/svaultentrybrowsermenu.h
+    shell/include/app/shell/sarchivedrop.h
     shell/include/app/shell/smissingsamples.h
     shell/include/app/shell/svaultbrowsermenu.h
     shell/include/app/shell/svaultmediasource.h
@@ -616,6 +617,7 @@ set(APP_UI_FILES
     shell/src/svaultentry.cpp
     shell/src/svaultentryui.cpp
     shell/src/svaultentrybrowsermenu.cpp
+    shell/src/sarchivedrop.cpp
     shell/src/smissingsamples.cpp
     shell/src/svaultbrowsermenu.cpp
     shell/src/svaultmediasource.cpp

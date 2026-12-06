@@ -945,7 +945,10 @@ changed for it.
       (`smediaarchive::extractZip`, media CONTRACT) into
       `<project>/media/<archive name>/` (the name sanitised, never hidden):
       plan 38's copy rules, so the same archive again REUSES every file and
-      writes no "(2)". The kit is then planned from the files THIS extraction
+      writes no "(2)". The folder's ONE spelling is
+      `smediadrop::archiveFolderInProject` (QBX-373), shared with
+      `import-into-project`, the zip dropped on the asset store (shell inv.
+      89): a kit built from a zip already dropped there reuses its files. The kit is then planned from the files THIS extraction
       wrote (`written`), never from whatever else the folder holds, and they
       are inside the project, so invariant 41 maps them in place.
     - **Into the vault** (the UI only: the vault is the shell's): the archive

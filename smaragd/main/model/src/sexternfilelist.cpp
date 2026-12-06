@@ -3,6 +3,9 @@
 #include "app/model/suifonts.h"
 #include <QDebug>
 #include <QDrag>
+#include <QDragEnterEvent>
+#include <QDragMoveEvent>
+#include <QDropEvent>
 #include <QMenu>
 #include <QMimeData>
 #include <QPixmap>
@@ -306,9 +309,34 @@ SExternFileList::SExternFileList( QWidget *parent, SProject *project )
     setHeaderLabels(headers);
     setDragEnabled(true);
     setDragDropMode(QAbstractItemView::DragOnly);
+    // ...and yet the viewport takes a DROP (QBX-373): DragOnly cleared its
+    // flag, and the viewport is the widget a drop is delivered to. WHICH drops
+    // it takes is the shell's hook's answer (setDropHook); without one, none.
+    viewport()->setAcceptDrops(true);
     setSelectionMode(QAbstractItemView::SingleSelection);
 
     if( project ) {
         setProject( project );
     }
+}
+
+// QBX-373: only what the shell's hook takes (a zip, into the project). Our own
+// rows dragged back onto the list are refused by the same question.
+void SExternFileList::dragEnterEvent( QDragEnterEvent *e )
+{
+    if( dropHook_ && dropHook_( e->mimeData(), false ) ) e->acceptProposedAction();
+    else e->ignore();
+}
+
+void SExternFileList::dragMoveEvent( QDragMoveEvent *e )
+{
+    if( dropHook_ && dropHook_( e->mimeData(), false ) ) e->acceptProposedAction();
+    else e->ignore();
+}
+
+void SExternFileList::dropEvent( QDropEvent *e )
+{
+    if( !dropHook_ || !dropHook_( e->mimeData(), false ) ) { e->ignore(); return; }
+    e->acceptProposedAction();
+    dropHook_( e->mimeData(), true );
 }

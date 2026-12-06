@@ -115,6 +115,16 @@ QString materialiseIntoProject( const QString &localPath,
                                 const QString &displayName,
                                 SProject *project );
 
+// THE FOLDER A ZIP EXTRACTS INTO, inside a project (QBX-351 stage 4,
+// QBX-373): <project dir>/media/<archive name>/, the name the archive's base
+// name sanitised for this file system and never hidden (a leading '.' gets a
+// '_'). ONE spelling for every caller that extracts into the project
+// (map-drum-folder over a .zip, import-into-project: a zip dropped on the
+// asset store), so the same zip always lands in the same folder and the one
+// decompressor reuses what is there. "" when the project has never been
+// saved (it has no folder).
+QString archiveFolderInProject( const QString &zipPath, SProject *project );
+
 // "Collect external media" became "Make self-contained" (plan 59 V3,
 // QBX-360): the pass lives in the shell (sselfcontained.h), which sees the
 // sampler's layer sources and the vault as well as the extern files, and it

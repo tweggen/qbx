@@ -14,6 +14,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
+#include <QDebug>
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QFileInfo>
@@ -161,18 +162,27 @@ void addFileToVault( QWidget *parent, const QString &absPath )
     reportAdded( parent, name );
 }
 
-void importIntoVault( QWidget *parent, const QString &absPath )
+bool importIntoVault( QWidget *parent, const QString &absPath, const bool *answer )
 {
-    if( !SVaultDialog::request( parent ) ) return;
+    const bool headless = answer || SApplication::app().isTestCaseMode();
+    if( !SVaultDialog::request( parent ) ) return false;
     const QFileInfo fi( absPath );
-    if( QMessageBox::question(
-            parent, QObject::tr( "Import into vault" ),
-            QObject::tr( "Import %1 into a new folder of your vault, named after it?\n\n"
-                         "Nothing already in the vault is changed or overwritten." )
-                .arg( fi.fileName() ),
-            QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Yes )
-        != QMessageBox::Yes )
-        return;
+    bool yes = false;
+    if( answer ) {
+        yes = *answer;
+    } else if( SApplication::app().isTestCaseMode() ) {
+        qInfo().noquote() << "import into vault:" << fi.fileName()
+                          << "-- the question is answered NO in a --test-case run";
+    } else {
+        yes = QMessageBox::question(
+                  parent, QObject::tr( "Import into vault" ),
+                  QObject::tr( "Import %1 into a new folder of your vault, named after it?\n\n"
+                               "Nothing already in the vault is changed or overwritten." )
+                      .arg( fi.fileName() ),
+                  QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Yes )
+              == QMessageBox::Yes;
+    }
+    if( !yes ) return false;
     // Not an undo step: it changes no project, and the files stay.
     QGuiApplication::setOverrideCursor( Qt::WaitCursor );
     SImportIntoVaultAction imp( absPath );
@@ -181,23 +191,31 @@ void importIntoVault( QWidget *parent, const QString &absPath )
     delete r.inverse;
     const SImportIntoVaultAction::Result &res = SImportIntoVaultAction::lastResult();
     if( !r.applied ) {
-        QMessageBox::warning( parent, QObject::tr( "Import into vault" ),
-                              QObject::tr( "Nothing was imported: %1" ).arg( res.error ) );
-        return;
+        if( headless )
+            qWarning().noquote() << "import into vault: nothing was imported:" << res.error;
+        else
+            QMessageBox::warning( parent, QObject::tr( "Import into vault" ),
+                                  QObject::tr( "Nothing was imported: %1" ).arg( res.error ) );
+        return false;
     }
-    QMessageBox box( parent );
-    box.setWindowTitle( QObject::tr( "Import into vault" ) );
-    box.setIcon( res.refused.isEmpty() ? QMessageBox::Information : QMessageBox::Warning );
     QString msg = QObject::tr( "%n file(s) imported into the vault folder \"%1\".", "", res.files )
                       .arg( res.into );
     if( !res.refused.isEmpty() )
         msg += QObject::tr( "\n\n%n file(s) could not be imported (encrypted or Deflate64 "
                             "entries, for instance); the details say which and why.",
                             "", res.refused.size() );
+    if( headless ) {
+        qInfo().noquote() << "import into vault:" << msg.simplified();
+        return true;
+    }
+    QMessageBox box( parent );
+    box.setWindowTitle( QObject::tr( "Import into vault" ) );
+    box.setIcon( res.refused.isEmpty() ? QMessageBox::Information : QMessageBox::Warning );
     box.setText( msg );
     if( !res.refused.isEmpty() || !res.skipped.isEmpty() )
         box.setDetailedText( ( res.refused + res.skipped ).join( QStringLiteral( "\n" ) ) );
     box.exec();
+    return true;
 }
 
 void convertOutsideFiles( QWidget *parent, SProject *project )

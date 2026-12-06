@@ -22,6 +22,12 @@ class SProject;
  * keep the copies on undo -- a plan-38 drop copy, `map-drum-folder`'s copies
  * and its zip extraction, `make-self-contained`, `place-vault-item copy=`,
  * `convert-outside-media` -- and before this nothing listed what an undo left.
+ * `import-into-project` (a zip dropped on the asset store, QBX-373) places
+ * nothing at all, so its files are listed until something uses them.
+ *
+ * REUSABLE: scanMedia( project ) is the media half on its own (a project in,
+ * the unused media paths out, `Orphan::path`), for any other view that wants
+ * to show unused project media; the dock renders scan().
  *
  * TWO GROUPS, ONE LIST:
  *

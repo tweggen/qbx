@@ -26,6 +26,7 @@ const QStringList &suffixesFor( int categoryMask )
     QStringList combined;
     if( categoryMask & Audio ) combined += kAudio;
     if( categoryMask & Midi )  combined += kMidi;
+    if( categoryMask & Archive ) combined += kArchive;
     combined.removeDuplicates();
     return *cache.insert( categoryMask, combined );
 }
@@ -35,6 +36,7 @@ QString categoryMaskToString( int categoryMask )
     QStringList parts;
     if( categoryMask & Audio ) parts << QStringLiteral( "audio" );
     if( categoryMask & Midi )  parts << QStringLiteral( "midi" );
+    if( categoryMask & Archive ) parts << QStringLiteral( "archives" );
     return parts.join( QLatin1Char( ',' ) );
 }
 
@@ -47,6 +49,7 @@ int categoryMaskFromString( const QString &spelling )
         const QString t = p.trimmed().toLower();
         if( t == QLatin1String( "audio" ) ) mask |= Audio;
         else if( t == QLatin1String( "midi" ) ) mask |= Midi;
+        else if( t == QLatin1String( "archives" ) ) mask |= Archive;
     }
     return mask;
 }

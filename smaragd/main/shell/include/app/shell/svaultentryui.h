@@ -40,7 +40,11 @@ void reportAdded( QWidget *parent, const QString &what );
 
 // "Import into vault…" of a zip archive or a folder (§3.9): always a NEW vault
 // folder named after it; the report lists what was refused, and why.
-void importIntoVault( QWidget *parent, const QString &absPath );
+// `answer` (QBX-373) stands in for the user at the yes/cancel question (null:
+// the real question, which a --test-case run answers NO); with an answer, or
+// in a --test-case run, the report is logged instead of shown in a box.
+// True when something was imported.
+bool importIntoVault( QWidget *parent, const QString &absPath, const bool *answer = nullptr );
 
 // The banner's "Convert outside files…" (D7): one row per OLD outside file,
 // each "Add to vault and reference", "Collect into the project" or "Leave as

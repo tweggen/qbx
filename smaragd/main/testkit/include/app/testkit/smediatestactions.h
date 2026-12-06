@@ -214,6 +214,38 @@ private:
     int     waitMs_ = 2000;
 };
 
+// drop-files — local files dropped from OUTSIDE the product (an OS drop,
+// QMimeData::setUrls) onto a drop target (QBX-373, shell CONTRACT inv. 89,
+// mediabrowser CONTRACT item 14), through SMainWindow::dropFilesOn(): the REAL
+// DragEnter, DragMove and Drop on the target's viewport, so what the target
+// accepts by and what its drop does are both on the path.
+//   target = ""      "assets" (the resources dock's list: a zip is imported
+//                    into the project) | "media-browser" (the dock's tree: on
+//                    the Vault source a zip is imported into the vault)
+//   paths  = ""      `;`-separated local files, relative to the working
+//                    directory (as import-into-vault's `path`)
+//   answer = ""      "" = a question the handler asks is the REAL one (a
+//                    --test-case run answers NO); "yes" / "no" stand in
+//   expect = "taken" "refused": the target must NOT take the drop
+//   waitMs = "2000"  wait for the media browser to go idle afterwards
+class SDropFilesAction : public SAction {
+public:
+    QString name() const override
+    { return QStringLiteral( "drop-files" ); }
+    QStringList knownAttributes() const override
+    { return { "target", "paths", "answer", "expect", "waitMs" }; }
+    SApplyResult apply( SProject *project ) override;
+    void writeXml( QDomElement &elem ) const override;
+    bool readXml( const QDomElement &elem, int version ) override;
+
+private:
+    QString target_;
+    QString paths_;
+    QString answer_;
+    QString expect_ = QStringLiteral( "taken" );
+    int     waitMs_ = 2000;
+};
+
 // --------------------------------------------------------------------------
 // proposal 38 GATE 5b -- the Nextcloud accounts model and Options -> Media.
 // --------------------------------------------------------------------------

@@ -33,6 +33,7 @@
 #include <QDragEnterEvent>
 #include <QDragMoveEvent>
 #include <QDropEvent>
+#include <QUrl>
 #include <QMimeData>
 #include <QPushButton>
 #include <QAbstractSpinBox>
@@ -66,6 +67,7 @@
 #include "app/shell/svaultentryui.h"
 #include "app/shell/svaultbrowsermenu.h"
 #include "app/shell/sdrumkitui.h"
+#include "app/shell/sarchivedrop.h"
 #include "app/shell/svaultindex.h"
 #include "app/objects/midi/smidiclipactions.h"
 #include "app/model/sarmcensus.h"
@@ -2613,6 +2615,11 @@ SMainWindow::SMainWindow()
     // app module); the shell owns the docks and the current project.
     connect( externFileList_, &SExternFileList::unusedRecordingsRequested,
              this, &SMainWindow::showUnusedRecordings );
+    // A ZIP DROPPED ON THE LIST is imported into the project (QBX-373, shell
+    // inv. 89): the list asks this hook, it knows no archive itself.
+    externFileList_->setDropHook( [this]( const QMimeData *mime, bool commit ) {
+        return sarchivedrop::dropOnProject( this, mime, commit );
+    } );
     // "Add to vault..." on a clip's file (plan 59 V4, QBX-361).
     connect( externFileList_, &SExternFileList::addToVaultRequested, this,
              [this]( const QString &path ) {
@@ -4618,6 +4625,41 @@ QString SMainWindow::mediaBrowserMenuTrigger( int row, const QString &name,
 bool SMainWindow::mediaBrowserExpandAt( int row )
 {
     return mediaBrowser_ && mediaBrowser_->expandRowAt( row );
+}
+
+QString SMainWindow::dropFilesOn( const QString &target, const QStringList &paths,
+                                  const bool *answer )
+{
+    if( target == QLatin1String( "media-browser" ) ) {
+        if( !mediaBrowser_ ) return QStringLiteral( "no media browser" );
+        return mediaBrowser_->dropFiles( paths, answer );
+    }
+    if( target != QLatin1String( "assets" ) )
+        return QStringLiteral( "no drop target \"%1\"" ).arg( target );
+    if( !externFileList_ ) return QStringLiteral( "no asset store" );
+    // The asset store asks no question: `answer` has nothing to stand in for.
+    Q_UNUSED( answer );
+    QList<QUrl> urls;
+    for( const QString &p : paths ) urls << QUrl::fromLocalFile( QFileInfo( p ).absoluteFilePath() );
+    QMimeData mime;
+    mime.setUrls( urls );
+    QWidget *vp = externFileList_->viewport();
+    // Never shown headless: give the list a size to drop into.
+    if( vp->width() < 32 || vp->height() < 32 )
+        externFileList_->resize( qMax( externFileList_->width(), 200 ),
+                                 qMax( externFileList_->height(), 200 ) );
+    const QPoint at( qMax( 1, vp->width() / 2 ), qMax( 1, vp->height() / 2 ) );
+    // THREE events, as mediaBrowserDrag sends them: a Drop with no target a
+    // DragEnter established is discarded by Qt.
+    QDragEnterEvent enter( at, Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier );
+    QApplication::sendEvent( vp, &enter );
+    if( !enter.isAccepted() ) return QStringLiteral( "the asset store takes no such drop" );
+    QDragMoveEvent move( at, Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier );
+    QApplication::sendEvent( vp, &move );
+    QDropEvent drop( QPointF( at ), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier );
+    QApplication::sendEvent( vp, &drop );
+    if( !drop.isAccepted() ) return QStringLiteral( "the asset store refused the drop" );
+    return QString();
 }
 
 QString SMainWindow::describeMediaBrowser() const

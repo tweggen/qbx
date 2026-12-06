@@ -25,7 +25,10 @@
          remove     the sampler's TRACK removed (remove-track pins it, so its
                     program is ALIVE): its samples are listed, because only a
                     lane a root places references anything; undo: not;
-         the dock   its title, View menu label, heading and rows. -->
+         the dock   its title, View menu label, heading and rows;
+         a drop     import-into-project (a zip dropped on the asset store,
+                    QBX-373, shell inv. 89): the files it extracted are
+                    listed, since it places nothing. -->
 
   <setup project="new"/>
 
@@ -43,6 +46,8 @@
     <write-test-sample path="kit/notes.txt" kind="text"/>
     <write-test-sample clear="in" path="in/readme.txt" kind="text"/>
     <write-test-zip path="in/My Kit.zip" from="kit"/>
+    <write-test-sample path="loops/Loop 1.wav" kind="tone" ms="200" clear="loops"/>
+    <write-test-zip path="in/Loops.zip" from="loops"/>
     <write-test-sample clear="proj" path="proj/readme.txt" kind="text"/>
 
     <!-- ============================================ untitled: no folder -->
@@ -102,6 +107,13 @@
                          contains="dock=Unused files|menu=&amp;Unused files|recordings=0|media=2|skipped=0|row0=Media folder|row1=media/Loose.wav — nothing in the project uses it|row2=media/My Kit/notes.txt — nothing in the project uses it"/>
     <assert-unused-files dock="1" absent="row0=Recordings"/>
     <assert-unused-files dock="1" absent="row3="/>
+
+    <!-- ===================== a zip dropped on the asset store (QBX-373) -->
+    <!-- import-into-project extracts into media/<archive>/ and places
+         nothing (shell inv. 89): what it brought is listed at once -->
+    <import-into-project path="../../build/test-output/unused_files_drum_zip/in/Loops.zip"/>
+    <assert-unused-files recordings="0" media="3"
+                         contains="m0=media/Loops/Loop 1.wav — nothing in the project uses it|m1=media/Loose.wav"/>
   </actions>
 
   <assertions>

@@ -15,8 +15,12 @@
 
 #include <QCheckBox>
 #include <QComboBox>
+#include <QApplication>
 #include <QDir>
 #include <QDrag>
+#include <QDragEnterEvent>
+#include <QDragMoveEvent>
+#include <QDropEvent>
 #include <QFileInfo>
 #include <QFontMetrics>
 #include <QFrame>
@@ -34,6 +38,7 @@
 #include <QStandardPaths>
 #include <QTimer>
 #include <QToolButton>
+#include <QUrl>
 #include <QVBoxLayout>
 
 #include <memory>
@@ -108,6 +113,26 @@ QString mediaBrowserFormatSize( qint64 bytes )
 SMediaBrowserTree::SMediaBrowserTree( SMediaBrowserPanel *owner, QWidget *parent )
     : QTreeWidget( parent ), owner_( owner )
 {
+}
+
+// OS drops (QBX-373, item 14): only what a drop provider takes.
+void SMediaBrowserTree::dragEnterEvent( QDragEnterEvent *e )
+{
+    if( owner_ && owner_->acceptsDrop( e->mimeData() ) ) e->acceptProposedAction();
+    else e->ignore();
+}
+
+void SMediaBrowserTree::dragMoveEvent( QDragMoveEvent *e )
+{
+    if( owner_ && owner_->acceptsDrop( e->mimeData() ) ) e->acceptProposedAction();
+    else e->ignore();
+}
+
+void SMediaBrowserTree::dropEvent( QDropEvent *e )
+{
+    if( !owner_ || !owner_->acceptsDrop( e->mimeData() ) ) { e->ignore(); return; }
+    e->acceptProposedAction();
+    owner_->takeDrop( e->mimeData() );
 }
 
 void SMediaBrowserTree::startDrag( Qt::DropActions /*supportedActions*/ )
@@ -192,6 +217,12 @@ void SMediaBrowserPanel::buildUi()
     QAction *audio = filterMenu_->addAction( tr( "Audio" ) );
     audio->setCheckable( true );
     audio->setData( (int) smedia::Audio );
+    // QBX-373 (the author's decision of 2026-12-06): archives are media too,
+    // read through this same filter; a zip row then offers what the row menu
+    // has for it (item 12).
+    QAction *archives = filterMenu_->addAction( tr( "Archives" ) );
+    archives->setCheckable( true );
+    archives->setData( (int) smedia::Archive );
     filterButton_->setMenu( filterMenu_ );
     row1->addWidget( filterButton_ );
     root->addLayout( row1 );
@@ -251,6 +282,10 @@ void SMediaBrowserPanel::buildUi()
     tree_->setIndentation( 2 * tree_->fontMetrics().horizontalAdvance( 'M' ) );
     tree_->setDragEnabled( true );
     tree_->setDragDropMode( QAbstractItemView::DragOnly );
+    // ...and yet it takes an OS DROP (QBX-373, item 14): DragOnly clears the
+    // viewport's flag, and the viewport is the widget a drop is delivered to.
+    // Which drops it takes is the drop providers' answer (acceptsDrop()).
+    tree_->viewport()->setAcceptDrops( true );
     tree_->setSelectionMode( QAbstractItemView::SingleSelection );
     tree_->setUniformRowHeights( true );
     // Double-click NAVIGATES into a directory (onItemDoubleClicked), so it
@@ -774,6 +809,54 @@ QString SMediaBrowserPanel::triggerRowMenuItem( int row, const QString &name,
         return QString();
     }
     return tr( "The menu of \"%1\" has no item \"%2\"." ).arg( it->text( 0 ), item );
+}
+
+void SMediaBrowserPanel::addDropProvider( const SMediaBrowserDropProvider &provider )
+{
+    if( provider ) dropProviders_.push_back( provider );
+}
+
+bool SMediaBrowserPanel::acceptsDrop( const QMimeData *mime )
+{
+    if( !mime || !mime->hasUrls() ) return false;   // from OUTSIDE only
+    for( const SMediaBrowserDropProvider &p : dropProviders_ )
+        if( p( mime, this, false ) ) return true;
+    return false;
+}
+
+bool SMediaBrowserPanel::takeDrop( const QMimeData *mime )
+{
+    if( !mime || !mime->hasUrls() ) return false;
+    for( const SMediaBrowserDropProvider &p : dropProviders_ )
+        if( p( mime, this, false ) ) return p( mime, this, true );
+    return false;
+}
+
+QString SMediaBrowserPanel::dropFiles( const QStringList &paths, const bool *answer )
+{
+    QList<QUrl> urls;
+    for( const QString &p : paths ) urls << QUrl::fromLocalFile( QFileInfo( p ).absoluteFilePath() );
+    QMimeData mime;
+    mime.setUrls( urls );
+    QWidget *target = tree_->viewport();
+    // The window is never shown headless: give the viewport a size to drop in.
+    if( target->width() < 32 || target->height() < 32 )
+        tree_->resize( qMax( tree_->width(), 200 ), qMax( tree_->height(), 200 ) );
+    const QPoint at( qMax( 1, target->width() / 2 ), qMax( 1, target->height() / 2 ) );
+    // Three events, as SMainWindow::mediaBrowserDrag sends them: Qt discards
+    // a Drop no DragEnter established a target for.
+    QDragEnterEvent enter( at, Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier );
+    QApplication::sendEvent( target, &enter );
+    if( !enter.isAccepted() )
+        return tr( "The %1 source takes no such drop." ).arg( sourceId_ );
+    QDragMoveEvent move( at, Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier );
+    QApplication::sendEvent( target, &move );
+    QDropEvent drop( QPointF( at ), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier );
+    scriptedAnswer_ = answer;
+    QApplication::sendEvent( target, &drop );
+    scriptedAnswer_ = nullptr;
+    if( !drop.isAccepted() ) return tr( "The drop was refused." );
+    return QString();
 }
 
 void SMediaBrowserPanel::reload()

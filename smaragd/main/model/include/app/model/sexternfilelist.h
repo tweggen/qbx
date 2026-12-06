@@ -6,12 +6,18 @@
 #include <QTreeWidget>
 #include <qhash.h>
 
+#include <functional>
+
 #include "app/model/sobject.h"
 #include "app/model/sproject.h"
 #include "app/model/sexternfile.h"
 
 class SExternFileList;
 class QContextMenuEvent;
+class QDragEnterEvent;
+class QDragMoveEvent;
+class QDropEvent;
+class QMimeData;
 
 class SExternFileItem
     : public QTreeWidgetItem
@@ -33,6 +39,15 @@ public:
 
     void setProject( SProject *project );
 
+    // A DROP ONTO THE LIST (QBX-373; shell CONTRACT inv. 89). This widget
+    // lives in app/model, which may include no other app module, so it knows
+    // no archive, no verb and no project folder: the shell installs the hook
+    // that decides. Asked with `commit` false while a drag hovers (true: it
+    // would take this drop), then with `commit` true at the drop (true: it
+    // took it). With no hook the list takes no drop, as before.
+    using DropHook = std::function<bool( const QMimeData *mime, bool commit )>;
+    void setDropHook( DropHook hook ) { dropHook_ = std::move( hook ); }
+
 signals:
     // The user picked "Unused files..." from the context menu. This widget
     // lives in app/model, which may include NO other app module
@@ -53,6 +68,9 @@ signals:
 protected:
     void startDrag(Qt::DropActions supportedActions) override;
     void contextMenuEvent( QContextMenuEvent * ) override;
+    void dragEnterEvent( QDragEnterEvent *e ) override;
+    void dragMoveEvent( QDragMoveEvent *e ) override;
+    void dropEvent( QDropEvent *e ) override;
 
 private:
     void connectSignals();
@@ -72,6 +90,7 @@ private slots:
     void assetRefChanged();
 
 private:
+    DropHook dropHook_;
     SProject *project_;
     // This is ugly, but I don't know a better solution. We keep a second dict here
     // for the items, though they must also be kept inside the list...

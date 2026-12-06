@@ -17,6 +17,12 @@
 // `Midi` exists in the enum and in suffixesFor() so the filter control is
 // multi-category BY SHAPE — the requester asked for a checkbox list — but the
 // MVP registers only Audio.
+//
+// `Archive` (QBX-373, the author's decision of 2026-12-06: zips are read
+// through the same interface as other media) is the third category, spelled
+// "archives". Its one suffix is `zip`, because the product has exactly ONE
+// decompressor (smediaarchive::extractZip) and it reads zip only; a suffix
+// listed here that nothing can open would be the `.m4a` mistake again.
 
 #ifndef SMEDIATYPES_H
 #define SMEDIATYPES_H
@@ -29,6 +35,7 @@ namespace smedia {
 enum Category {
     Audio = 1,
     Midi  = 2,
+    Archive = 4,   // QBX-373: "archives", persisted in media/categoryMask
 };
 
 // == sstdmixerview.cpp's "Audio files (*.wav *.mp3 *.flac *.aiff *.aif *.ogg
@@ -45,13 +52,17 @@ inline const QStringList kAudio = { QStringLiteral( "wav" ),
 inline const QStringList kMidi = { QStringLiteral( "mid" ),
                                    QStringLiteral( "midi" ) };
 
+// The archives the one decompressor reads (smediaarchive::isZipPath).
+inline const QStringList kArchive = { QStringLiteral( "zip" ) };
+
 // Every suffix the mask covers, in category order, de-duplicated. An empty
 // mask means "no filter" and yields an EMPTY list — which every provider
 // reads as "accept everything", never as "accept nothing".
 const QStringList &suffixesFor( int categoryMask );
 
 // The mask's canonical spelling for a describe() line or a settings key:
-// "audio", "midi", "audio,midi", or "" for none.
+// "audio", "midi", "archives", joined by ',' in that order ("audio,archives"),
+// or "" for none.
 QString categoryMaskToString( int categoryMask );
 int      categoryMaskFromString( const QString &spelling );
 
