@@ -7,12 +7,15 @@
        third-party sound, the author's rule of 2026-12-03), maps it onto a
        NassauDigital instance that already plays a program, and asserts:
 
-         keys     kick / snare / hats / toms on their General MIDI keys, a
-                  second, DIFFERENT kick on the kick family's next key (35,
-                  marked overflow);
+         keys     kick / snare / hats on their General MIDI keys, the toms
+                  PACKED low to high on 41 43 45 (QBX-381), a second,
+                  DIFFERENT kick on the kick family's next key (35, marked
+                  overflow), two PLAIN-NUMBERED claps as two sounds (QBX-381:
+                  Clap 01 on 39, Clap 02 on the nearest free key, 40,
+                  overflow);
          layers   a velocity set (Snare_v1..v3) as three layers of one zone
-                  with equal velocity windows, a numbered set (Clap 01, 02)
-                  as one round-robin group;
+                  with equal velocity windows, an rr set (Rim rr1, rr2) as
+                  one round-robin group;
          choke    the three hats in choke group 1, the kick in none;
          the rest an unclassified file and an AMBIGUOUS name on free keys
                   above the GM range (82, 83, by path), a loop and a file
@@ -32,18 +35,20 @@
        removes zone 1 and adds its zones in KEY order with ids from nextId,
        zone first and then its layers:
 
-           key 35  zone  3  layer  4        Kick Deep         (overflow)
-           key 36  zone  5  layer  6        BD Punch
-           key 38  zone  7  layers 8 9 10   Snare_v1..v3      (velocity)
-           key 39  zone 11  layers 12 13    Clap 01, 02       (round robin)
-           key 41  zone 14  layer 15        Toms/Floor Tom
-           key 42  zone 16  layer 17        CH                (choke 1)
-           key 44  zone 18  layer 19        Pedal Hat         (choke 1)
-           key 45  zone 20  layer 21        Toms/Tom Low
-           key 46  zone 22  layer 23        Hats/Open 01      (choke 1)
-           key 50  zone 24  layer 25        Toms/Tom High
-           key 82  zone 26  layer 27        Kick Snare Layer  (ambiguous)
-           key 83  zone 28  layer 29        Texture           (unclassified)
+           key 35  zone  3  layer  4         Kick Deep         (overflow)
+           key 36  zone  5  layer  6         BD Punch
+           key 37  zone  7  layers 8 9       Rim rr1, rr2      (round robin)
+           key 38  zone 10  layers 11 12 13  Snare_v1..v3      (velocity)
+           key 39  zone 14  layer 15         Clap 01
+           key 40  zone 16  layer 17         Clap 02           (overflow)
+           key 41  zone 18  layer 19         Toms/Floor Tom
+           key 42  zone 20  layer 21         CH                (choke 1)
+           key 43  zone 22  layer 23         Toms/Tom Low
+           key 44  zone 24  layer 25         Pedal Hat         (choke 1)
+           key 45  zone 26  layer 27         Toms/Tom High
+           key 46  zone 28  layer 29         Hats/Open 01      (choke 1)
+           key 82  zone 30  layer 31         Kick Snare Layer  (ambiguous)
+           key 83  zone 32  layer 33         Texture           (unclassified)
 
        BD Punch takes 36 because the two kick groups are placed in path
        order ("BD Punch" before "Kick Deep").
@@ -71,6 +76,8 @@
     <write-test-sample path="kit/My Kit/Snare_v1.wav" kind="snare" ms="200" seed="11"/>
     <write-test-sample path="kit/My Kit/Snare_v2.wav" kind="snare" ms="200" seed="12"/>
     <write-test-sample path="kit/My Kit/Snare_v3.wav" kind="snare" ms="200" seed="13"/>
+    <write-test-sample path="kit/My Kit/Rim rr1.wav" kind="clap" ms="150" seed="25"/>
+    <write-test-sample path="kit/My Kit/Rim rr2.wav" kind="clap" ms="150" seed="26"/>
     <write-test-sample path="kit/My Kit/Clap 01.wav" kind="clap" ms="200" seed="21"/>
     <write-test-sample path="kit/My Kit/Clap 02.wav" kind="clap" ms="200" seed="22"/>
     <write-test-sample path="kit/My Kit/CH.wav" kind="hat" ms="100" seed="31"/>
@@ -106,7 +113,7 @@
                      path="../../build/test-output/sampler_drum_map/kit/My Kit"/>
 
     <assert-sampler-program trackPath="0" slotIndex="0" differsFromCaptured="before" capture="after"
-                            zoneIds="3;5;7;11;14;16;18;20;22;24;26;28" nextId="30"/>
+                            zoneIds="3;5;7;10;14;16;18;20;22;24;26;28;30;32" nextId="34"/>
     <assert-sampler-program trackPath="0" slotIndex="0" scope="program" id="0" attr="name" value="My Kit"/>
     <assert-sampler-program trackPath="0" slotIndex="0" pads="3:60"/>
     <assert-sampler-program trackPath="0" slotIndex="0" padsOnKey="0" onKey="36"/>
@@ -118,66 +125,87 @@
     <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="5" attr="rootKey" value="36"/>
     <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="5" attr="keyTrack" value="0"/>
     <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="5" attr="mode" value="oneshot"/>
-    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="7" attr="keyLo" value="38"/>
-    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="11" attr="keyLo" value="39"/>
-    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="14" attr="keyLo" value="41"/>
-    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="16" attr="keyLo" value="42"/>
-    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="18" attr="keyLo" value="44"/>
-    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="20" attr="keyLo" value="45"/>
-    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="22" attr="keyLo" value="46"/>
-    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="24" attr="keyLo" value="50"/>
-    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="26" attr="keyLo" value="82"/>
-    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="28" attr="keyLo" value="83"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="7" attr="keyLo" value="37"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="10" attr="keyLo" value="38"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="14" attr="keyLo" value="39"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="16" attr="keyLo" value="40"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="18" attr="keyLo" value="41"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="20" attr="keyLo" value="42"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="22" attr="keyLo" value="43"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="24" attr="keyLo" value="44"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="26" attr="keyLo" value="45"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="28" attr="keyLo" value="46"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="30" attr="keyLo" value="82"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="32" attr="keyLo" value="83"/>
     <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="6" attr="src"
                             value="file:kit/My Kit/BD Punch.wav"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="15" attr="src"
+                            value="file:kit/My Kit/Clap 01.wav"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="17" attr="src"
+                            value="file:kit/My Kit/Clap 02.wav"/>
     <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="23" attr="src"
+                            value="file:kit/My Kit/Toms/Tom Low.wav"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="27" attr="src"
+                            value="file:kit/My Kit/Toms/Tom High.wav"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="29" attr="src"
                             value="file:kit/My Kit/Hats/Open 01.wav"/>
 
     <!-- the velocity set: three windows, softest lowest -->
-    <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="8" attr="velHi" value="41"/>
-    <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="9" attr="velLo" value="42"/>
-    <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="9" attr="velHi" value="84"/>
-    <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="10" attr="velLo" value="85"/>
-    <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="10" attr="src"
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="11" attr="velHi" value="41"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="12" attr="velLo" value="42"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="12" attr="velHi" value="84"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="13" attr="velLo" value="85"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="13" attr="src"
                             value="file:kit/My Kit/Snare_v3.wav"/>
-    <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="9" attr="rrGroup" value="0"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="12" attr="rrGroup" value="0"/>
 
     <!-- the round-robin set: one group, the full range -->
-    <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="12" attr="rrGroup" value="1"/>
-    <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="13" attr="rrGroup" value="1"/>
-    <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="13" attr="velLo" value="1"/>
-    <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="13" attr="velHi" value="127"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="8" attr="rrGroup" value="1"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="9" attr="rrGroup" value="1"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="9" attr="velLo" value="1"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="9" attr="velHi" value="127"/>
+    <!-- the plain-numbered claps: two sounds, no round robin (QBX-381) -->
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="15" attr="rrGroup" value="0"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="17" attr="rrGroup" value="0"/>
 
     <!-- the hats choke each other, nothing else does -->
-    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="16" attr="choke" value="1"/>
-    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="18" attr="choke" value="1"/>
-    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="22" attr="choke" value="1"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="20" attr="choke" value="1"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="24" attr="choke" value="1"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="28" attr="choke" value="1"/>
     <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="5" attr="choke" value="0"/>
-    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="20" attr="choke" value="0"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="22" attr="choke" value="0"/>
 
     <!-- the report, the seam the user's list will read -->
-    <assert-drum-map trackPath="0" slotIndex="0" lines="19" mapped="15" zones="12" unclassified="1"
+    <assert-drum-map trackPath="0" slotIndex="0" lines="21" mapped="17" zones="14" unclassified="1"
                      ambiguous="1" notOneShot="2" noFreeKey="0" skipped="3"/>
     <!-- the last line says where the samples are (QBX-371): the kit is
-         inside the saved project, so all fifteen are used in place -->
+         inside the saved project, so all seventeen are used in place -->
     <assert-drum-map trackPath="0" slotIndex="0"
-                     line="samples|copied=0|reused=0|vault=0|in-place=15|into=-"/>
+                     line="samples|copied=0|reused=0|vault=0|in-place=17|into=-"/>
     <assert-drum-map trackPath="0" slotIndex="0"
-                     line="summary|files=17|mapped=15|zones=12|unclassified=1|ambiguous=1|not-one-shot=2|no-free-key=0|skipped=3|by-audio=0|split-by-sound=0"/>
+                     line="summary|files=19|mapped=17|zones=14|unclassified=1|ambiguous=1|not-one-shot=2|no-free-key=0|skipped=3|by-audio=0|split-by-sound=0"/>
     <assert-drum-map trackPath="0" slotIndex="0"
                      line="key=35|role=kick|file=Kick Deep.wav|layer=1/1|vel=1-127|rr=0|choke=0|by=kick|overflow"/>
     <assert-drum-map trackPath="0" slotIndex="0"
                      line="key=36|role=kick|file=BD Punch.wav|layer=1/1|vel=1-127|rr=0|choke=0|by=bd"/>
     <assert-drum-map trackPath="0" slotIndex="0"
+                     line="key=37|role=side-stick|file=Rim rr2.wav|layer=2/2|vel=1-127|rr=1|choke=0|by=rim"/>
+    <assert-drum-map trackPath="0" slotIndex="0"
                      line="key=38|role=snare|file=Snare_v2.wav|layer=2/3|vel=42-84|rr=0|choke=0|by=snare"/>
     <assert-drum-map trackPath="0" slotIndex="0"
-                     line="key=39|role=clap|file=Clap 02.wav|layer=2/2|vel=1-127|rr=1|choke=0|by=clap"/>
+                     line="key=39|role=clap|file=Clap 01.wav|layer=1/1|vel=1-127|rr=0|choke=0|by=clap"/>
+    <assert-drum-map trackPath="0" slotIndex="0"
+                     line="key=40|role=clap|file=Clap 02.wav|layer=1/1|vel=1-127|rr=0|choke=0|by=clap|overflow"/>
     <assert-drum-map trackPath="0" slotIndex="0"
                      line="key=42|role=closed-hat|file=CH.wav|layer=1/1|vel=1-127|rr=0|choke=1|by=ch"/>
     <assert-drum-map trackPath="0" slotIndex="0"
                      line="key=46|role=open-hat|file=Hats/Open 01.wav|layer=1/1|vel=1-127|rr=0|choke=1|by=hats"/>
     <assert-drum-map trackPath="0" slotIndex="0"
                      line="key=41|role=floor-tom|file=Toms/Floor Tom.wav|layer=1/1|vel=1-127|rr=0|choke=0|by=floortom"/>
+    <assert-drum-map trackPath="0" slotIndex="0"
+                     line="key=43|role=low-tom|file=Toms/Tom Low.wav|layer=1/1|vel=1-127|rr=0|choke=0|by=tom"/>
+    <assert-drum-map trackPath="0" slotIndex="0"
+                     line="key=45|role=high-tom|file=Toms/Tom High.wav|layer=1/1|vel=1-127|rr=0|choke=0|by=tom"/>
     <assert-drum-map trackPath="0" slotIndex="0"
                      line="key=82|role=-|file=Kick Snare Layer.wav|layer=1/1|vel=1-127|rr=0|choke=0|by=kick+snare|ambiguous=kick/snare"/>
     <assert-drum-map trackPath="0" slotIndex="0"
@@ -190,7 +218,7 @@
     <!-- the files decode where the layers say they are -->
     <wait-sampler-generations trackPath="0" slotIndex="0" timeoutMs="15000"/>
     <assert-sampler-layer trackPath="0" slotIndex="0" layer="6" generation="1" rendering="0"/>
-    <assert-sampler-layer trackPath="0" slotIndex="0" layer="23" generation="1" rendering="0"/>
+    <assert-sampler-layer trackPath="0" slotIndex="0" layer="29" generation="1" rendering="0"/>
 
     <!-- ===================================================== undo, redo -->
     <undo/>
@@ -203,7 +231,7 @@
     <write-test-sample path="kit/My Kit/Crash Late.wav" kind="cymbal" ms="900"/>
     <redo/>
     <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="after"
-                            zoneIds="3;5;7;11;14;16;18;20;22;24;26;28" nextId="30"/>
+                            zoneIds="3;5;7;10;14;16;18;20;22;24;26;28;30;32" nextId="34"/>
     <undo/>
     <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="before"/>
 

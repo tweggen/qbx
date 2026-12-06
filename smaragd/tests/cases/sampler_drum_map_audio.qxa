@@ -12,7 +12,8 @@
            Sample 01   a kick          unnamed   -> 36 kick, by audio
            Sample 03   a closed hat    unnamed   -> 42 closed-hat, by audio
            Sample 04   a cymbal        unnamed   -> 49 crash, by audio
-           Sample 05   a 110 Hz tom    unnamed   -> 45 tom, by audio
+           Sample 05   a 110 Hz tom    unnamed   -> 41 tom, by audio (the
+                                       kit's only tom: packed lowest, QBX-381)
            Kick Snare Layer  a snare   AMBIGUOUS kick/snare: the sound picks
                                        one of the name's own candidates
                                                  -> 38 snare, by audio
@@ -24,7 +25,7 @@
                                        whatever it sounds like
 
        The ids (a fresh program, nextId 1, zones in key order, zone then
-       layer): 36 z1 l2, 38 z3 l4, 39 z5 l6, 42 z7 l8, 45 z9 l10, 49 z11 l12,
+       layer): 36 z1 l2, 38 z3 l4, 39 z5 l6, 41 z7 l8, 42 z9 l10, 49 z11 l12,
        82 z13 l14.
 
        Without the fallback (audio="0", the second mapping below, or the
@@ -70,13 +71,13 @@
     <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="5" attr="keyLo" value="39"/>
     <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="6" attr="src"
                             value="file:kit/Found Sounds/Clap Dry.wav"/>
-    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="7" attr="keyLo" value="42"/>
-    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="7" attr="choke" value="1"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="7" attr="keyLo" value="41"/>
     <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="8" attr="src"
-                            value="file:kit/Found Sounds/Sample 03.wav"/>
-    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="9" attr="keyLo" value="45"/>
-    <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="10" attr="src"
                             value="file:kit/Found Sounds/Sample 05.wav"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="9" attr="keyLo" value="42"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="9" attr="choke" value="1"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="10" attr="src"
+                            value="file:kit/Found Sounds/Sample 03.wav"/>
     <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="11" attr="keyLo" value="49"/>
     <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="12" attr="src"
                             value="file:kit/Found Sounds/Sample 04.wav"/>
@@ -95,7 +96,7 @@
     <assert-drum-map trackPath="0" slotIndex="0"
                      contains="key=42|role=closed-hat|file=Sample 03.wav|layer=1/1|vel=1-127|rr=0|choke=1|by-audio|features="/>
     <assert-drum-map trackPath="0" slotIndex="0"
-                     contains="key=45|role=tom|file=Sample 05.wav|layer=1/1|vel=1-127|rr=0|choke=0|by-audio|features="/>
+                     contains="key=41|role=tom|file=Sample 05.wav|layer=1/1|vel=1-127|rr=0|choke=0|by-audio|features="/>
     <assert-drum-map trackPath="0" slotIndex="0"
                      contains="key=49|role=crash|file=Sample 04.wav|layer=1/1|vel=1-127|rr=0|choke=0|by-audio|features="/>
     <!-- the name wins: a clap that sounds like a kick is a clap, and says so -->
