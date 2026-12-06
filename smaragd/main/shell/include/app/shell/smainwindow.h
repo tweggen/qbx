@@ -530,6 +530,11 @@ public:
     /// attaches the dock (a scripted run never reaches the attach sites), so a
     /// case calls it once before the gestures whose following it asserts.
     QString describeTrackDetailDock();
+    /// QBX-374 (shell CONTRACT inv. 90): the LIVE Unused files dock --
+    /// `dock=<its title>|menu=<the View menu entry's text>|` followed by
+    /// SUnusedRecordingsView::describe() after a refresh(). Fields are only
+    /// ever APPENDED.
+    QString describeUnusedFilesDock();
     bool clickTrackDetailSection( const QString &trackPath, const QString &section );
 
     /// Every QBX-102 font mount, read off REAL widgets:
@@ -1008,7 +1013,8 @@ protected slots:
     void showOptionsDialog();
     // Opened from the resources dock's context menu (SExternFileList).
     /**
-     * Show, raise and refresh the Unused recordings dock (QBX-197).
+     * Show, raise and refresh the Unused files dock (QBX-197; named
+     * "Unused recordings" until QBX-374 widened it, inv. 90).
      *
      * The resources window's context-menu item lands here. It replaced
      * showCleanupDialog(), which opened SCleanupDialog -- a second answer to
@@ -1363,7 +1369,8 @@ private:
     // through the existing saveState/restoreState round trip, so it needs no
     // settings key of its own either.
     QDockWidget          *qDockClipProps_ = nullptr;
-    QDockWidget    *qDockUnusedRecordings_ = nullptr;  // plan 53 P6
+    QDockWidget    *qDockUnusedRecordings_ = nullptr;  // plan 53 P6; "Unused files" (QBX-374)
+    QAction        *actUnusedFiles_ = nullptr;         // its View menu entry
     SClipPropertiesPanel *clipPropsPanel_ = nullptr;
     SUnusedRecordingsView  *unusedRecordingsView_ = nullptr;
     QMetaObject::Connection clipPropsConn_;

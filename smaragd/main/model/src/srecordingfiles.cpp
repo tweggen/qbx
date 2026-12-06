@@ -40,8 +40,7 @@ void collectPlaced_( SObject *obj, QSet<const SObject *> &out )
 
 namespace srecfiles {
 
-static void collectPlacedContent( SProject *project,
-                                  QSet<const SObject *> &out )
+void collectPlacedContent( SProject *project, QSet<const SObject *> &out )
 {
     if( !project ) return;
     // check_root_resolution: master -- enumerates EVERY root -- the master here, then project->arrangements() below

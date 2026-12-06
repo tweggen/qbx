@@ -1,0 +1,123 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<SActionScript version="1" name="unused_files_drum_zip">
+
+  <!-- QBX-374 AC1 (shell CONTRACT inv. 90; the author's rule of 2026-12-06:
+       files an undone import leaves on disk stay there, but they are never
+       left untracked: project-side files are listed in Unused files).
+
+       A ZIP DRUM KIT, UNDONE, LEAVES ITS FILES IN media/ AND THEY ARE LISTED.
+       map-drum-folder over a .zip extracts it into <project>/media/<archive>/
+       (sampler CONTRACT inv. 42) and its undo keeps the files. The Unused
+       files scan reads the media folder FROM DISK and strikes off what the
+       project REFERENCES: here, the `file:` sources of the layers that play
+       on a lane a root places (objects/sampler's reference provider).
+
+       Gated:
+         untitled   nothing to list (no media folder);
+         disk       a user's own file already in media/ that nothing uses is
+                    listed (it is the DISK that is read, not a log of
+                    imports); a hidden file is not;
+         mapped     the kit's samples are in use and not listed; the archive's
+                    notes.txt, which no layer can play, IS (nothing uses it);
+         undo       the two samples are listed, with the objects alive and
+                    after drain-pending-deletes collect="1";
+         redo       they leave the list again;
+         remove     the sampler's TRACK removed (remove-track pins it, so its
+                    program is ALIVE): its samples are listed, because only a
+                    lane a root places references anything; undo: not;
+         the dock   its title, View menu label, heading and rows;
+         a drop     import-into-project (a zip dropped on the asset store,
+                    QBX-373, shell inv. 89): the files it extracted are
+                    listed, since it places nothing. -->
+
+  <setup project="new"/>
+
+  <actions>
+    <set-vault-path path=""/>
+    <add-track index="-1"/>
+    <insert-plugin trackPath="0" slotIndex="0"
+                   format="tw" uid="tw.native.nassaudigital"
+                   name="NassauDigital" vendor="Nassau"
+                   path="" nIn="0" nOut="2"/>
+
+    <!-- ===================================================== the fixture -->
+    <write-test-sample path="kit/Kick 01.wav" kind="kick" ms="300" clear="kit"/>
+    <write-test-sample path="kit/Snares/Snare 01.wav" kind="snare" ms="200" seed="11"/>
+    <write-test-sample path="kit/notes.txt" kind="text"/>
+    <write-test-sample clear="in" path="in/readme.txt" kind="text"/>
+    <write-test-zip path="in/My Kit.zip" from="kit"/>
+    <write-test-sample path="loops/Loop 1.wav" kind="tone" ms="200" clear="loops"/>
+    <write-test-zip path="in/Loops.zip" from="loops"/>
+    <write-test-sample clear="proj" path="proj/readme.txt" kind="text"/>
+
+    <!-- ============================================ untitled: no folder -->
+    <assert-unused-files recordings="0" media="0"/>
+
+    <save-project path="../../build/test-output/unused_files_drum_zip/proj/song.qxp"/>
+    <assert-unused-files recordings="0" media="0"/>
+
+    <!-- the DISK is read: a file of the user's in media/ that nothing uses is
+         listed; a hidden one is not; a file beside the project (not in
+         media/) is not the media folder's -->
+    <write-test-sample path="proj/media/Loose.wav" kind="tone" ms="100"/>
+    <write-test-sample path="proj/media/.DS_Store" kind="text"/>
+    <assert-unused-files recordings="0" media="1"
+                         contains="m0=media/Loose.wav — nothing in the project uses it"/>
+    <assert-unused-files absent=".DS_Store"/>
+    <assert-unused-files absent="readme.txt"/>
+
+    <!-- ============================================ the kit, extracted -->
+    <map-drum-folder trackPath="0" slotIndex="0" audio="0"
+                     path="../../build/test-output/unused_files_drum_zip/in/My Kit.zip"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" zones="2"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" xmlContains="file:media/My Kit/Kick 01.wav"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" xmlContains="file:media/My Kit/Snares/Snare 01.wav"/>
+    <!-- in use: not listed. notes.txt came with the archive and nothing can
+         use it, so it is listed, now and after the redo below. -->
+    <assert-unused-files recordings="0" media="2"
+                         contains="m1=media/My Kit/notes.txt — nothing in the project uses it"/>
+    <assert-unused-files absent="Kick 01.wav"/>
+    <assert-unused-files absent="Snare 01.wav"/>
+
+    <!-- ============================================ undo: listed -->
+    <undo/>
+    <assert-sampler-program trackPath="0" slotIndex="0" zones="0"/>
+    <assert-unused-files recordings="0" media="4"
+                         contains="|m1=media/My Kit/Kick 01.wav — nothing in the project uses it|m2=media/My Kit/Snares/Snare 01.wav — nothing in the project uses it|m3=media/My Kit/notes.txt"/>
+    <!-- and with everything the undo released collected: the list is read
+         from the disk, so it does not move -->
+    <drain-pending-deletes collect="1"/>
+    <assert-unused-files recordings="0" media="4" contains="m1=media/My Kit/Kick 01.wav"/>
+
+    <!-- ============================================ redo: gone again -->
+    <redo/>
+    <assert-sampler-program trackPath="0" slotIndex="0" zones="2"/>
+    <assert-unused-files recordings="0" media="2" contains="m1=media/My Kit/notes.txt"/>
+    <assert-unused-files absent="Kick 01.wav"/>
+    <assert-unused-files absent="Snare 01.wav"/>
+
+    <!-- ============================ the sampler's track removed, then back -->
+    <remove-track trackPath="0"/>
+    <assert-unused-files media="4" contains="m1=media/My Kit/Kick 01.wav"/>
+    <undo/>
+    <assert-unused-files media="2" absent="Kick 01.wav"/>
+
+    <!-- ============================================ the dock -->
+    <assert-unused-files dock="1" recordings="0" media="2"
+                         contains="dock=Unused files|menu=&amp;Unused files|recordings=0|media=2|skipped=0|row0=Media folder|row1=media/Loose.wav — nothing in the project uses it|row2=media/My Kit/notes.txt — nothing in the project uses it"/>
+    <assert-unused-files dock="1" absent="row0=Recordings"/>
+    <assert-unused-files dock="1" absent="row3="/>
+
+    <!-- ===================== a zip dropped on the asset store (QBX-373) -->
+    <!-- import-into-project extracts into media/<archive>/ and places
+         nothing (shell inv. 89): what it brought is listed at once -->
+    <import-into-project path="../../build/test-output/unused_files_drum_zip/in/Loops.zip"/>
+    <assert-unused-files recordings="0" media="3"
+                         contains="m0=media/Loops/Loop 1.wav — nothing in the project uses it|m1=media/Loose.wav"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="1"/>
+  </assertions>
+
+</SActionScript>

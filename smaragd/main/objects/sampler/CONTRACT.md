@@ -807,6 +807,13 @@ changed for it.
       `restoreProgramState()`, and their undo restores the state before, byte
       for byte; `serialize()` writes it instead of the live program while an
       export's `SProject::MediaRewrite` is set, so an export changes nothing.
+    - **The Unused files scan** (QBX-374, shell inv. 90): this slice also
+      registers a `sunusedfiles::ReferenceProvider` that reports the local
+      file (`fileSources()`' `path`) of every layer that plays on a program
+      whose LANE a root places (`ssampler::programsOnLane()`, through the
+      shell's lane-programs hook), so a kit's copies in `media/` are listed
+      only while nothing plays them. Never every program alive: one on a
+      track an undo removed is pinned by the inverse and references nothing.
     - **A `<vaultref>` stays while the text names its hash**: an overlay
       verb's `src.was` or a library base that names a `vault:` item keeps its
       reference element after a pass that replaced what PLAYS. That is
@@ -904,7 +911,8 @@ changed for it.
       copies made.
     - **Undo** puts the previous program back and LEAVES the copies, as
       `make-self-contained`'s undo does (QBX-360); the redo puts the mapped
-      state back on them, without copying again.
+      state back on them, without copying again. What an undo leaves is
+      listed in Unused files (QBX-374, shell inv. 90).
     - **The report says where they went**: its LAST line is
       `samples|copied=N|reused=R|vault=V|in-place=P|into=<media/<folder>, or ->`
       (appended after the per-file lines, so no stage-1/2 line moved), the log
@@ -969,7 +977,9 @@ changed for it.
       program's report holds only what the verb saw, the vault folder).
     - **What stays**: the extracted files stay on undo and after a refusal
       that comes after the extraction (nothing to map, a slot without
-      NassauDigital), as copies do (invariant 41).
+      NassauDigital), as copies do (invariant 41), and Unused files lists
+      each one nothing plays (QBX-374, shell inv. 90;
+      `unused_files_drum_zip`).
     - **A single top folder is KEPT** ("My Kit.zip" holding "My Kit/…" lands
       as `media/My Kit/My Kit/…`, V4's behaviour for the vault too), pinned by
       `sampler_drum_map_zip`; whether to strip it is the author's open

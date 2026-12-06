@@ -538,6 +538,16 @@ endif()
 #     silently make wrong. The same reason SMARAGD_SIDECAR_DIR exists.
 #
 # ENVIRONMENT is REPLACED, not appended, so the render timeout is restated.
+# QBX-374 AC2: a plan-38 drop copy undone is listed in Unused files. The
+# `media:` drop is the branch that copies into <project>/media/, so the case
+# needs the remote-shaped test source, and its own media cache (emptied by the
+# case) for the reason media_webdav_drop gives. It asserts no wall-clock
+# window (media-drop-wait's waitMs is a timeout), so it is not RUN_SERIAL.
+if(TEST qxa.unused_files_drop_copy)
+    set_tests_properties(qxa.unused_files_drop_copy PROPERTIES
+        ENVIRONMENT "SMARAGD_RENDER_TIMEOUT_MS=180000;SMARAGD_MEDIA_TEST_SOURCE=1;SMARAGD_MEDIA_CACHE_DIR=${CMAKE_BINARY_DIR}/test-output/unused_files_drop_copy/mediacache")
+endif()
+
 if(TEST qxa.media_drop_deferred)
     set_tests_properties(qxa.media_drop_deferred PROPERTIES
         RUN_SERIAL TRUE

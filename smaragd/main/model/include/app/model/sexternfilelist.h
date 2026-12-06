@@ -49,7 +49,7 @@ public:
     void setDropHook( DropHook hook ) { dropHook_ = std::move( hook ); }
 
 signals:
-    // The user picked "Unused recordings..." from the context menu. This widget
+    // The user picked "Unused files..." from the context menu. This widget
     // lives in app/model, which may include NO other app module
     // (tools/check_layering.py, APP_DEPS['model'] == set()), so it cannot open
     // anything itself — the shell, which owns the docks, does that.
