@@ -988,11 +988,12 @@ const Fixture kFixtures[] = {
     { "media-browser-tag",
       "<media-browser-tag name='Kick 01.wav' tags='punchy,dusty'/>" },
     // QBX-370: media-browser-menu REJECTS an element naming no row or asking
-    // nothing, so it needs a fixture; every attribute is non-default.
+    // nothing, so it needs a fixture; every attribute is non-default (text=,
+    // QBX-372, is written only when present).
     { "media-browser-menu",
       "<media-browser-menu row='3' name='Trash' contains='Empty trash'"
-      " absent='Restore' item='Empty trash' answer='no' expect='refused'"
-      " waitMs='3000'/>" },
+      " absent='Restore' item='Empty trash' answer='no' text='dusty, lofi'"
+      " expect='refused' waitMs='3000'/>" },
     // QBX-351 stage 3: the drum-kit flow's seams.
     { "drum-kit-queue",
       "<drum-kit-queue folder='kit/Test Kit' answer='no' reset='1'/>" },

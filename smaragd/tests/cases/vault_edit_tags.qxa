@@ -1,0 +1,181 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-372 (plan 59 V5's missing UI; shell CONTRACT inv. 86, mediabrowser
+  CONTRACT items 11 and 13): "Edit tags…" on a vault item in the media
+  browser's Vault view, and the item's tags in its row's tooltip.
+
+  Every file is GENERATED (write-test-sample); no third-party sound. The
+  fixture vault:
+    Drums/Kick 01.wav   tagged "punchy", note "keep this one"
+    Drums/Kick 02.wav   untagged (no sidecar)
+    Tones/a440.wav      tagged "tuning"
+
+  The panel is never shown (mediabrowser CONTRACT inv. 3): the menu is
+  reached through media-browser-menu, which builds the menu a right-click
+  builds, from the same providers, and TRIGGERS the item's QAction. Its
+  `text=` stands in for what the user types into the tags dialog before OK;
+  `answer="no"` is Cancel; with neither, a test-case run cancels the
+  dialog without opening it.
+
+  Gated here (the ticket's acceptance criteria):
+    AC1  the seam drives "Edit tags…" with a typed list: the sidecar holds
+         EXACTLY the new tags (trimmed, empties dropped, duplicates removed
+         case-insensitively, the first spelling's case KEPT; the old tag
+         gone), read back from disk by a rescan and in the file's own JSON;
+         the note is kept; a search finds the item by a new tag and no
+         longer by the old one.
+    AC2  no other file of the vault changes byte-wise (a whole-tree capture,
+         excepting only the edited item's sidecar), on every edit; a
+         cancelled dialog (headless with no text, or "no") changes nothing.
+    AC3  the row's tooltip shows the tags (describe()'s `tooltip=`, a line
+         break spelled " / "), before and after an edit, in browse and in
+         search; an untagged row's tooltip has the size alone.
+    AC4  a trash row (and the Trash folder) offers no "Edit tags…"; a vault
+         folder offers none either.
+    and: an item with no sidecar yet gets one holding just its tags, and an
+         emptied field clears the tags while keeping the note.
+
+  OWNERSHIP (media browser CONTRACT inv. 7): this case owns media/lastSourceId,
+  media/lastPath/vault, media/categoryMask and media/searchRecursive, and
+  restores them at the end.
+
+  NOT gated: the right-click itself (customContextMenuRequested, itemAt, a
+  QMenu on screen), the QInputDialog on screen (its pre-filled current tags),
+  the tooltip popping up over the row (hand checks, listed in the PR).
+-->
+<SActionScript version="1" name="vault_edit_tags">
+
+  <setup project="new"/>
+
+  <actions>
+    <!-- ================================================== the fixture -->
+    <set-vault-path path=""/>
+    <write-test-sample clear="vault" path="vault/Drums/Kick 01.wav" kind="kick"/>
+    <write-test-sample path="vault/Drums/Kick 02.wav" kind="kick" ms="250"/>
+    <write-test-sample path="vault/Tones/a440.wav" kind="tone" hz="440" ms="1500"/>
+    <set-vault-path path="vault"/>
+    <rescan-vault/>
+    <tag-vault-item path="Drums/Kick 01.wav" tags="punchy" note="keep this one"/>
+    <tag-vault-item path="Tones/a440.wav" tags="tuning"/>
+    <assert-vault-index path="Drums/Kick 01.wav" tags="punchy" note="keep this one"/>
+
+    <media-browser-filter categories="audio"/>
+    <media-browser-source sourceId="vault"/>
+    <media-browser-path expand="Drums"/>
+    <assert-media-browser rowCount="5"
+                          contains="&#10;Drums,-1,1&#10;Kick 01.wav,"/>
+
+    <!-- ============================================ AC3: the tooltip -->
+    <assert-media-browser
+        contains="&#10;Kick 01.wav,28844,0,tooltip=Size: 28.8k / Tags: punchy&#10;Kick 02.wav,24044,0,tooltip=Size: 24.0k&#10;Tones,-1,1"/>
+
+    <!-- ============================================ AC4 (part): the menus -->
+    <media-browser-menu name="Kick 01.wav" contains="Edit tags…;Move to vault trash…"/>
+    <media-browser-menu name="Kick 02.wav" contains="Edit tags…"/>
+    <media-browser-menu name="Drums" absent="Edit tags"/>
+    <media-browser-menu name="Drums" item="Edit tags" expect="refused"/>
+    <media-browser-menu name="Trash" absent="Edit tags"/>
+
+    <capture-file-tree dir="vault" name="v0"/>
+
+    <!-- ============== AC2: a cancelled dialog changes nothing at all -->
+    <media-browser-menu name="Kick 01.wav" item="Edit tags"/>
+    <assert-log level="warn" minCount="1" maxCount="1"
+                contains="vault tags: dialog cancelled (scripted run, no text supplied): Tags of &quot;Drums/Kick 01.wav&quot;"/>
+    <assert-file-tree dir="vault" equalsCaptured="v0"/>
+    <media-browser-menu name="Kick 01.wav" item="Edit tags" answer="no" text="ignored"/>
+    <assert-file-tree dir="vault" equalsCaptured="v0"/>
+    <assert-vault-index path="Drums/Kick 01.wav" tags="punchy" note="keep this one"/>
+
+    <!-- ===================================== AC1: OK with a typed list -->
+    <media-browser-menu name="Kick 01.wav" item="Edit tags"
+                        text="  Dusty, lofi,, dusty , LOFI,warm , "/>
+    <assert-log level="info" minCount="1" maxCount="1"
+                contains="vault tags: 'Drums/Kick 01.wav' tagged [Dusty,lofi,warm]"/>
+    <!-- AC2: only that item's sidecar changed, byte-wise. -->
+    <assert-file-tree dir="vault" equalsCaptured="v0" except="Drums/Kick 01.wav.qbxv"/>
+    <!-- The sidecar ON DISK holds exactly these tags, and the note. -->
+    <assert-file-contains path="../../build/test-output/vault_edit_tags/vault/Drums/Kick 01.wav.qbxv"
+                          text="&quot;tags&quot;: [&#10;        &quot;Dusty&quot;,&#10;        &quot;lofi&quot;,&#10;        &quot;warm&quot;&#10;    ]"/>
+    <assert-file-contains path="../../build/test-output/vault_edit_tags/vault/Drums/Kick 01.wav.qbxv"
+                          text="&quot;note&quot;: &quot;keep this one&quot;"/>
+    <!-- AC3: the view re-listed by itself, Drums still open, and the row's
+         tooltip shows the new tags. -->
+    <assert-media-browser rowCount="5"
+        contains="&#10;Kick 01.wav,28844,0,tooltip=Size: 28.8k / Tags: Dusty, lofi, warm&#10;Kick 02.wav,"/>
+
+    <!-- AC1: search finds it by a new tag, not by the old one, straight
+         after the edit, with no rescan in between. -->
+    <media-browser-search needle="warm" recursive="1"/>
+    <assert-media-browser mode="search" rowCount="1"
+        contains="&#10;Kick 01.wav,28844,0,tooltip=Size: 28.8k / Tags: Dusty, lofi, warm"/>
+    <media-browser-search needle="dusty" recursive="1"/>
+    <assert-media-browser mode="search" rowCount="1" contains="&#10;Kick 01.wav,"/>
+    <media-browser-search needle="punchy" recursive="1"/>
+    <assert-media-browser mode="search" rowCount="0" contains="|banner=0|"/>
+    <!-- ...and the index, re-read from the disk, agrees. -->
+    <rescan-vault/>
+    <assert-vault-index path="Drums/Kick 01.wav" tags="Dusty,lofi,warm" note="keep this one"/>
+    <assert-vault-index path="Tones/a440.wav" tags="tuning"/>
+    <!-- Edit tags is offered on a search row, and a row there is re-tagged. -->
+    <media-browser-search needle="tuning" recursive="1"/>
+    <assert-media-browser mode="search" rowCount="1"
+        contains="&#10;a440.wav,144044,0,tooltip=Size: 144k / Tags: tuning"/>
+    <capture-file-tree dir="vault" name="v1"/>
+    <media-browser-menu name="a440.wav" item="Edit tags" text="tuning, reference"/>
+    <assert-file-tree dir="vault" equalsCaptured="v1" except="Tones/a440.wav.qbxv"/>
+    <assert-vault-index path="Tones/a440.wav" tags="reference,tuning"/>
+    <assert-media-browser mode="search" rowCount="1"
+        contains="&#10;a440.wav,144044,0,tooltip=Size: 144k / Tags: reference, tuning"/>
+    <media-browser-search needle="" recursive="1"/>
+
+    <!-- ====== an item without a sidecar gets one holding just its tags -->
+    <media-browser-path path="/"/>
+    <media-browser-path expand="Drums"/>
+    <capture-file-tree dir="vault" name="v2"/>
+    <media-browser-menu name="Kick 02.wav" item="Edit tags" text="lofi"/>
+    <assert-file-tree dir="vault" equalsCaptured="v2" except="Drums/Kick 02.wav.qbxv"/>
+    <assert-file-contains path="../../build/test-output/vault_edit_tags/vault/Drums/Kick 02.wav.qbxv"
+                          text="&quot;tags&quot;: [&#10;        &quot;lofi&quot;&#10;    ]"/>
+    <rescan-vault/>
+    <assert-vault-index path="Drums/Kick 02.wav" tags="lofi" note=""/>
+    <media-browser-search needle="lofi" recursive="1"/>
+    <assert-media-browser mode="search" rowCount="2"
+                          contains="&#10;Kick 01.wav,"/>
+    <assert-media-browser contains="&#10;Kick 02.wav,24044,0,tooltip=Size: 24.0k / Tags: lofi"/>
+    <media-browser-search needle="" recursive="1"/>
+
+    <!-- ========= an emptied field clears the tags; the note is kept -->
+    <media-browser-path path="/"/>
+    <media-browser-path expand="Drums"/>
+    <capture-file-tree dir="vault" name="v3"/>
+    <media-browser-menu name="Kick 01.wav" item="Edit tags" text=" , "/>
+    <assert-file-tree dir="vault" equalsCaptured="v3" except="Drums/Kick 01.wav.qbxv"/>
+    <assert-file-contains path="../../build/test-output/vault_edit_tags/vault/Drums/Kick 01.wav.qbxv"
+                          text="&quot;tags&quot;: [&#10;    ]"/>
+    <rescan-vault/>
+    <assert-vault-index path="Drums/Kick 01.wav" tags="" note="keep this one"/>
+    <assert-media-browser
+        contains="&#10;Kick 01.wav,28844,0,tooltip=Size: 28.8k&#10;Kick 02.wav,"/>
+
+    <!-- ========================== AC4: a trash row offers no Edit tags -->
+    <media-browser-menu name="Kick 02.wav" item="Move to vault trash" answer="yes"/>
+    <assert-vault-trash entries="1" gesture="trashed"/>
+    <media-browser-path expand="Trash"/>
+    <!-- Rows: Drums 0, Kick 01 1, Tones 2, Trash 3, <date> 4. -->
+    <media-browser-path expandIndex="4"/>
+    <assert-media-browser contains="&#10;Drums/Kick 02.wav,"/>
+    <media-browser-menu name="Drums/Kick 02.wav" contains="Restore" absent="Edit tags"/>
+    <media-browser-menu name="Drums/Kick 02.wav" item="Edit tags" expect="refused"/>
+    <media-browser-menu row="4" absent="Edit tags"/>
+    <media-browser-menu name="Trash" absent="Edit tags"/>
+
+    <!-- Restore every key this case owns to its SOpt default (inv. 7). -->
+    <set-vault-path path=""/>
+    <set-option key="media/lastSourceId" value="local"/>
+    <set-option key="media/lastPath/vault" value=""/>
+    <set-option key="media/categoryMask" value="1"/>
+    <set-option key="media/searchRecursive" value="false"/>
+  </actions>
+
+</SActionScript>

@@ -536,8 +536,22 @@ QTreeWidgetItem *SMediaBrowserPanel::makeItem( const SMediaEntry &entry ) const
     // to show. A directory's size is unknown (entry.sizeBytes < 0) and gets
     // no tooltip at all, rather than a misleading "-1" or an empty one that
     // still pops up.
-    if( !entry.isDir && entry.sizeBytes >= 0 )
-        item->setToolTip( 0, tr( "Size: %1" ).arg( mediaBrowserFormatSize( entry.sizeBytes ) ) );
+    //
+    // A source that keeps TAGS (CanTag; the vault, QBX-372) adds the file's
+    // tags as a second line, so the user reads them where the size is. Asked
+    // of the source (tagsOf(), synchronous: the vault answers from its
+    // in-memory index), so a re-list after a tag edit shows the new ones.
+    if( !entry.isDir ) {
+        QStringList tip;
+        if( entry.sizeBytes >= 0 )
+            tip << tr( "Size: %1" ).arg( mediaBrowserFormatSize( entry.sizeBytes ) );
+        if( source_ && ( source_->caps() & SMediaSource::CanTag ) ) {
+            const QStringList tags = source_->tagsOf( entry.ref.path );
+            if( !tags.isEmpty() )
+                tip << tr( "Tags: %1" ).arg( tags.join( QStringLiteral( ", " ) ) );
+        }
+        if( !tip.isEmpty() ) item->setToolTip( 0, tip.join( QLatin1Char( '\n' ) ) );
+    }
     item->setData( 0, kRolePath, entry.ref.path );
     item->setData( 0, kRoleIsDir, entry.isDir );
     item->setData( 0, kRoleSize, (qlonglong) entry.sizeBytes );
@@ -739,7 +753,8 @@ QStringList SMediaBrowserPanel::rowMenuItems( int row, const QString &name )
 
 QString SMediaBrowserPanel::triggerRowMenuItem( int row, const QString &name,
                                                 const QString &item,
-                                                const bool *answer )
+                                                const bool *answer,
+                                                const QString *text )
 {
     QTreeWidgetItem *it = rowItem( row, name );
     if( !it ) return tr( "No row %1." ).arg( name.isEmpty() ? QString::number( row ) : name );
@@ -749,10 +764,13 @@ QString SMediaBrowserPanel::triggerRowMenuItem( int row, const QString &name,
         if( a->isSeparator() || !plainLabel( a ).startsWith( item ) ) continue;
         if( !a->isEnabled() )
             return tr( "\"%1\" is greyed out." ).arg( plainLabel( a ) );
-        // The answer stands in for the user only while THIS handler runs.
+        // The answer (and the text) stand in for the user only while THIS
+        // handler runs.
         scriptedAnswer_ = answer;
+        scriptedText_   = text;
         a->trigger();
         scriptedAnswer_ = nullptr;
+        scriptedText_   = nullptr;
         return QString();
     }
     return tr( "The menu of \"%1\" has no item \"%2\"." ).arg( it->text( 0 ), item );
@@ -1041,8 +1059,13 @@ QString SMediaBrowserPanel::describe() const
         // The size moved from a column to a tooltip (AC-d1); appended here,
         // never inserted, so every existing `contains="name,size,dir"`
         // substring match still matches — it is a PREFIX of this longer line.
+        // A tooltip of several lines (size, then tags: QBX-372) keeps its
+        // row on ONE line here: each line break is spelled " / ".
         const QString tip = r->toolTip( 0 );
-        if( !tip.isEmpty() ) out += QStringLiteral( ",tooltip=%1" ).arg( tip );
+        if( !tip.isEmpty() )
+            out += QStringLiteral( ",tooltip=%1" )
+                       .arg( QString( tip ).replace( QLatin1Char( '\n' ),
+                                                     QStringLiteral( " / " ) ) );
     }
     return out;
 }

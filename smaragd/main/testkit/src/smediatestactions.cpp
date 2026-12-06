@@ -358,7 +358,8 @@ SApplyResult SMediaBrowserMenuAction::apply( SProject * /*project*/ )
     const bool *answer = nullptr;
     if( answer_ == QLatin1String( "yes" ) ) { yes = true; answer = &yes; }
     else if( answer_ == QLatin1String( "no" ) ) { yes = false; answer = &yes; }
-    const QString why = win->mediaBrowserMenuTrigger( row_, name_, item_, answer );
+    const QString why = win->mediaBrowserMenuTrigger( row_, name_, item_, answer,
+                                                      hasText_ ? &text_ : nullptr );
     const bool refused = !why.isEmpty();
     if( refused )
         qWarning() << "media-browser-menu:" << item_ << "refused:" << why;
@@ -381,6 +382,8 @@ void SMediaBrowserMenuAction::writeXml( QDomElement &elem ) const
     elem.setAttribute( "absent", absent_ );
     elem.setAttribute( "item", item_ );
     elem.setAttribute( "answer", answer_ );
+    // Absent and empty differ (the real dialog vs. an emptied field).
+    if( hasText_ ) elem.setAttribute( "text", text_ );
     elem.setAttribute( "expect", expect_ );
     elem.setAttribute( "waitMs", waitMs_ );
 }
@@ -393,6 +396,8 @@ bool SMediaBrowserMenuAction::readXml( const QDomElement &elem, int )
     absent_   = elem.attribute( "absent" );
     item_     = elem.attribute( "item" );
     answer_   = elem.attribute( "answer" );
+    hasText_  = elem.hasAttribute( "text" );
+    text_     = elem.attribute( "text" );
     expect_   = elem.attribute( "expect", "done" );
     waitMs_   = elem.attribute( "waitMs", "2000" ).toInt();
     if( row_ < 0 && name_.isEmpty() ) {
