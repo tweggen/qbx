@@ -480,7 +480,6 @@ public:
     // SAppContext: a track was armed / disarmed, or its input or monitor mode
     // moved. One plan rebuild, here, on the main thread.
     void liveLanesChanged() override;
-    void trackArmedInSession( const SObject *track ) override;
 
     // Test output directory for artifacts (screenshots, renders, etc.)
     void setTestOutputDir(const QString &path);
@@ -755,6 +754,15 @@ private:
     // until the next unrelated live-plan rebuild (e.g. a transport stop).
     // See setCurrentProject() for the connect() call.
     void onProjectPropertyChangedForLive( const QString &key, const QVariant &value );
+    // A LOAD INTO THE CURRENT PROJECT rebuilds the live set (QBX-382, shell
+    // CONTRACT 11b). `load-project` loads into the running SProject and runs
+    // no project switch, so projectChanged() never sees what the file armed;
+    // without this an instrument track saved armed was not live after it,
+    // and the live state of the REPLACED document dangled. QUEUED: File ->
+    // Open emits loaded() BEFORE its second setCurrentProject() has pushed
+    // the loaded project's rate. Pointer-to-member, for UniqueConnection
+    // (see above).
+    void onProjectLoadedForLive();
     // An unregistered arrangement takes its selection entry with it.
     // `selections_` is keyed by arrangement NAME, so an entry left behind is
     // inherited by the next root registered under that name. QBX-230.

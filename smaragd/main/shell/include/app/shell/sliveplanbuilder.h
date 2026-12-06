@@ -152,11 +152,11 @@ enum class MonitorArming {
  * when `arming` is `Any`, closed upward to the master (design D9, narrowed by
  * QBX-260).
  *
- * `inertlyArmed` is the set of tracks whose `ArmedForRecording` came out of a
- * PROJECT FILE and has not been touched in this session. Design D9 says arm
- * "never starts monitoring on load", so those are not sources — a loaded
- * project must not open the developer's microphone — while the flag itself
- * still round-trips through the file untouched.
+ * An arm that came out of a PROJECT FILE is no different from one made in
+ * this session (QBX-382, replacing design D9's inert loaded arm): the load
+ * itself disarms every AUDIO-input track (a post-load pass in objects/track,
+ * so a loaded project still never opens the microphone), and what is left
+ * armed -- an instrument track -- is live at once.
  *
  * `arming` is the per-user `SOpt::MonitorArming` policy. Under the default
  * `ArmedOnly` a monitor mode is inert until the lane is armed: the second
@@ -173,7 +173,6 @@ enum class MonitorArming {
  * still not a source: excluding it would trade the arrangement for silence.
  */
 SLiveClosure computeClosure( SObject *rootMixer, bool playing, bool recording,
-                             const std::vector<const STrack *> &inertlyArmed,
                              MonitorArming arming );
 
 /**

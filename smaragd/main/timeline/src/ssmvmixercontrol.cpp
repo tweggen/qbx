@@ -1748,7 +1748,14 @@ QString SSMVMixerControl::describeHead()
         + QStringLiteral( "|recMode=" ) + recordModeState_().resolved
         + QStringLiteral( "|recModeMark=" )
         + ( qRecModeMark_ && !qRecModeMark_->isHidden() && !qArm_->isHidden()
-                ? QStringLiteral( "1" ) : QStringLiteral( "0" ) );
+                ? QStringLiteral( "1" ) : QStringLiteral( "0" ) )
+        // QBX-382, APPENDED LAST: whether the R button is LIT, read off the
+        // button itself (its checked state, which follows the track's
+        // armedForRecordingChanged), never recomputed from the model -- so a
+        // gate can hold it against the live monitor's own answer and see the
+        // two agree: lit and live, or off and not live.
+        + QStringLiteral( "|armLit=" )
+        + ( qArm_ && qArm_->isChecked() ? QStringLiteral( "1" ) : QStringLiteral( "0" ) );
 }
 
 QString SSMVMixerControl::describeMeter()
