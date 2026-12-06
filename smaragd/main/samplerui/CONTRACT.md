@@ -12,8 +12,9 @@ Depends on (engine): tw/core, tw/graph, **tw/devices** (the `MidiInFanout`
 sink of the hand-selection tap), **tw/sampler** (`twSamplerProgramModel`'s
 readers and parameter ranges, which the views draw and the knobs span),
 tw/plugins, tw/events (declared with the slice, proposal 56 §4.4). App edges:
-actions, model, objects/sampler, objects/track, pluginui, shell (per
-`tools/check_layering.py`). It sits at the RANK of `pluginui` and `eventui`.
+actions, media, model, objects/sampler, objects/track, pluginui, shell (per
+`tools/check_layering.py`; `media` since QBX-378, for plan 38's copier and
+`smedia::kAudio`, invariant 19). It sits at the RANK of `pluginui` and `eventui`.
 
 * `pluginui` because it REGISTERS into pluginui's app-editor registry
   (`spluginappeditors.h`); pluginui never names this module.
@@ -117,7 +118,10 @@ Files: `ssamplereditor.h` (the window, its registry, the tap, the seams),
      now make.
    *Proposal 57 Z1 (QBX-331) adds the TOP BAR's New zone and Delete zone
    buttons and the WINDOW's Delete/Backspace action (invariants 16–18); they
-   live outside Key, Pad and Map.*
+   live outside Key, Pad and Map. A DROP on Key, Pad or Map writes too, as it
+   always has (invariant 14: a media-browser row; invariant 19, QBX-378: an
+   audio file from outside), and its new zone takes the drop rule's range,
+   not invariant 16's.*
 
 8. **WHAT A VIEW DRAWS IS `ssamplerzones`, AND SO IS WHAT `describe()`
    REPORTS.** Every value comes from `twSamplerProgramModel::value()` (the
@@ -198,8 +202,13 @@ Files: `ssamplereditor.h` (the window, its registry, the tap, the seams),
     simplest reading of DESIGN §9.3, mirroring §7's pad landing): a zone's
     layer 1 takes the source (`set-layer src`), a zone with no layer gets one
     (`add-layer`); a key's ONE covering zone is that zone; no covering zone,
-    a new one-key zone rooted on the key (`add-zone`); more than one, REFUSED
-    with the zones named. `file:<path>` is the src as written; `asset:<name>`
+    a new zone (`add-zone`) over the run of FREE keys around the key inside
+    its octave (C..B, MIDI octave = key / 12), stopping before any key a zone
+    covers, so it may be one key; rootKey is the key dropped on
+    (`SSamplerEditor::dropZoneRange`; the author, 2026-12-06, QBX-378, which
+    replaced the one-key zone for browser rows and outside files alike;
+    velocity as `add-zone` defaults, 1..127); more than one, REFUSED with the
+    zones named. `file:<path>` is the src as written; `asset:<name>`
     links the asset, which only `set-layer` can do, so a new zone or layer for
     an asset is ONE `SCompositeAction` (the add with an explicit id from
     `nextId`, QBX-265, then `set-layer` on the layer id after it). `media:` is
@@ -210,7 +219,7 @@ Files: `ssamplereditor.h` (the window, its registry, the tap, the seams),
     as `sarchivedrop::zipsOf()` reads it — never reaches `dropOn`; every view
     and the editor's own body take it ANYWHERE (no hit test) and build a drum
     kit on this instance through `buildDrumKitFrom()`, the flow the top bar's
-    button runs. The OS drop is taken for a zip only.
+    button runs. An OS drop without a zip is invariant 19's.
 
 15. **NO PRODUCT NAME IN USER-VISIBLE TEXT** (`check_product_name`). The
     window title is the track's name and the instrument's descriptor name.
@@ -253,6 +262,39 @@ Files: `ssamplereditor.h` (the window, its registry, the tap, the seams),
     fires the action while the pane has the focus, and the key edits the text.
     The four views take the focus on a click (`Qt::ClickFocus`), so a zone
     clicked after typing moves the focus out of the pane.
+
+19. **AN AUDIO FILE DROPPED FROM OUTSIDE LANDS BY THE VIEW IT IS OVER**
+    (the author, 2026-12-06; QBX-378, objects/sampler CONTRACT 44). An OS
+    drop (`text/uri-list`) carrying a local audio file (`smedia::kAudio`, the
+    Insert-sample dialog's seven suffixes) and NO zip
+    (`SSamplerEditor::carriesOutsideAudio`; a product resource drag is never
+    read as one) is the VIEW's: its `dragEnterEvent` accepts it, so Qt sends
+    its moves and its drop there (the QBX-376 measurement under invariant 14),
+    the move is accepted only over a target (`dropTargetAt`, the hit test a
+    browser row gets), and the drop is `outsideAudioDrop` -> invariant 14's
+    rule (`dropOn( "file:<path>", key, zone, why, copyIn = true )`): on a pad
+    the pad's key (the pad-recording rule; a pad with no key takes nothing),
+    on a key or empty Map grid the key, on a Map rectangle or the Zone view
+    the zone.
+    * **The file is COPIED into the project** once the target is known to
+      take it (a refused drop copies nothing): plan 38's copier,
+      `smediadrop::materialiseIntoDir` into `<project>/media/`, so "name
+      (2).ext" on a clash, never an overwrite, and the same bytes REUSE the
+      copy; the layer's src is `file:` + the copy project-relative
+      (`SFilePathRef::toStored`). Undo leaves the copy (plan 38). A copy that
+      fails refuses the drop with the reason. The status line names the copy.
+    * **An untitled project** has no folder: as plan 38 does (its
+      `materialiseIntoProject` falls back to the source), the layer names the
+      file WHERE IT LIES, absolute, and the status line says it was not copied
+      and to save and drop again.
+    * **One audio file per drop**: two or more are REFUSED with the files
+      named ("Drop one audio file: …"), nothing changed. Other non-audio files
+      beside the one are left alone; a drop of no audio file and no zip is
+      not taken (its enter is ignored).
+    * **A zip and audio files together** are REFUSED by the zip path (the
+      body, invariant 14), with the files named, nothing asked.
+    * The editor's BODY takes no audio (it has no key to land on); the XML
+      pane, a text edit, takes a dropped file as text, as before.
 
 20. **A ZONE EDGE DRAG IS ONE `set-zone`, PREVIEWED LOCALLY** (the author,
     2026-12-06; QBX-379, absorbing QBX-280; objects/sampler CONTRACT 45). The
@@ -378,8 +420,9 @@ geometry or a grab (sizes are asserted as constraints, minimum == maximum).
 | `sampler_q9_zone_library` | proposal 57 Z1.5: on a library instance New zone is an overlay `add-zone` with the overlay's next id, selected; Delete of a base zone and an overlay zone records two `hide-zone`s; each one undo step (`libraryEqualsCaptured`) |
 | `sampler_drum_kit_editor` | QBX-351 stage 3 (objects/sampler inv. 40): "Build drum kit from folder…" with nothing queued cancels and changes nothing; on a program that plays no zone nothing is asked and the kit goes in with its report; on one that plays a zone the question is asked, NO keeps it exactly with no step, YES replaces it in one undo step; the report marks the unclassified, ambiguous, by-audio, split-by-sound and not-one-shot lines; a folder with nothing to map is refused in words |
 | `sampler_q7_drop` | a file on an empty key, on a covered key, on a key two zones cover (refused, unchanged), on a Map rectangle and on empty Map grid, an asset as one composite (one undo), on a pad, on the Zone view's zone with and without a layer; media and unknown payloads and a hidden view refused |
+| `sampler_audio_drops` | QBX-378 (item 19, objects/sampler inv. 44): untitled, the file used where it lies and said so; an empty octave gives the whole octave rooted on the drop key; between two zones only the free run; at the octave's top it stops at B; a covered key replaces layer 1; copied into `media/` byte for byte, the same bytes reused, a same-named file "(2)", undo keeps the copy, a key two zones cover refused and nothing copied; a pad (uncovered, covered, two zones), a Map rectangle and empty grid, the Zone view; each one undo step, redo the same zone; several audio files and a text file refused; an outside wav on the arranger still a clip |
 | `sampler_zone_edge_drag` | QBX-379 (absorbing QBX-280), item 20: Key-view low and high edge drags, each one `set-zone` and one undo step, undo/redo; nothing submitted mid-drag (zones, `undoIndex` unchanged, `drag=` the preview); a high edge over the neighbour overlaps; the root marker inside and OUT of the range, grabbed again outside; inverting drags refused (`refused` live, the reason on the status line, nothing submitted, the reason leaving when the pointer comes back); a 3 px press-move-release is a click (selects as a plain click, one step), one key (7 px) not yet a drag, two keys start it, back to one stays one; a drag back to its start submits nothing; Escape cancels and the release after it does nothing; Map key and velocity edges, velocity clamped at 1, an inverting velocity drag refused; two zones on one border (on top first, then the selected); the cursor over edges, the root marker and elsewhere; a library instance's Key and Map drags as overlay `set-zone`s with `.was`, one undo each |
-| `zip_drops` | QBX-376 (objects/sampler inv. 43): a zip from outside or a browser zip row, dropped on a key, a pad with no key, a Map point, the Zone view or the editor's body, builds a drum kit through the one flow (untitled refused; nothing asked on an empty program; NO keeps a program that plays a zone, YES replaces it, one undo restores it); no layer names the zip; two zips refused with the reason; a zip and a wav build from the zip; a wav alone from outside not taken |
+| `zip_drops` | QBX-376 (objects/sampler inv. 43): a zip from outside or a browser zip row, dropped on a key, a pad with no key, a Map point, the Zone view or the editor's body, builds a drum kit through the one flow (untitled refused; nothing asked on an empty program; NO keeps a program that plays a zone, YES replaces it, one undo restores it); no layer names the zip; two zips refused with the reason; a zip and a wav refused with the reason (QBX-378), on a key and on the body |
 
 ### Sabotages (QBX-279)
 
@@ -418,9 +461,13 @@ later one.
 - `restoreOpenEditors()` reopening the window after a load returns at once
   under `--test-case`; the flag's round trip is gated, the reopen is not.
 - A `media:` drop is refused, not placed; an OS file drop (`text/uri-list`)
-  is not taken unless it carries a zip (QBX-376: whether outside AUDIO files
-  should be taken too is an open question for the author). A drop's key on the Pad view is the pad's key as the program
-  maps it; a pad with no key takes no drop.
+  is taken for a zip (item 14) or one audio file (item 19, QBX-378). A drop's
+  key on the Pad view is the pad's key as the program maps it; a pad with no
+  key takes no drop. A media-browser `file:` row is still the layer's src as
+  written (not copied): QBX-378 copies only what comes from outside.
+- QBX-378: a drag from a real file manager and the drag cursor over a view
+  (the seam sends the same three events with `QMimeData::setUrls`); a copy
+  that fails (a full or read-only volume).
 - The knob step (1000 per range, linear except cutoff) is coarse for wide
   ranges such as the envelope times (`kMaxTime`); a value typed in the XML
   pane is exact.

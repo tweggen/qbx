@@ -108,7 +108,11 @@ void SSamplerViewBase::dragEnterEvent( QDragEnterEvent *e )
     // A zip ROW of the media browser is a resource, so it is accepted here and
     // its moves and its drop come HERE: the move below takes a zip anywhere,
     // the drop routes it to the kit.
-    if( e->mimeData()->hasFormat( QLatin1String( kResourceMime ) ) ) e->acceptProposedAction();
+    // An AUDIO file from outside with no zip (QBX-378) is this view's: its
+    // moves and its drop come here and land by the view's own hit test.
+    if( e->mimeData()->hasFormat( QLatin1String( kResourceMime ) ) ||
+        SSamplerEditor::carriesOutsideAudio( e->mimeData() ) )
+        e->acceptProposedAction();
 }
 
 void SSamplerViewBase::dragMoveEvent( QDragMoveEvent *e )
@@ -120,7 +124,8 @@ void SSamplerViewBase::dragMoveEvent( QDragMoveEvent *e )
     }
     int key = -1;
     std::uint32_t zone = 0;
-    if( e->mimeData()->hasFormat( QLatin1String( kResourceMime ) ) &&
+    if( ( e->mimeData()->hasFormat( QLatin1String( kResourceMime ) ) ||
+          SSamplerEditor::carriesOutsideAudio( e->mimeData() ) ) &&
         dropTargetAt( e->position().toPoint(), &key, &zone ) )
         e->acceptProposedAction();
     else
@@ -134,6 +139,20 @@ void SSamplerViewBase::dropEvent( QDropEvent *e )
     // A zip builds a drum kit on the instance, whatever it landed on; it never
     // reaches dropOn(), so it never becomes a layer naming the zip.
     if( editor_->zipDrop( e, &lastDropOk_, &lastDropWhy_ ) ) return;
+    // An audio file from outside (QBX-378): the same hit test, then the drop
+    // rule with the file copied into the project.
+    if( SSamplerEditor::carriesOutsideAudio( e->mimeData() ) ) {
+        int key = -1;
+        std::uint32_t zone = 0;
+        if( !dropTargetAt( e->position().toPoint(), &key, &zone ) ) {
+            lastDropWhy_ = QStringLiteral( "nothing to drop on there" );
+            editor_->setStatus( lastDropWhy_ );
+            return;
+        }
+        lastDropOk_ = editor_->outsideAudioDrop( e->mimeData(), key, zone, &lastDropWhy_ );
+        if( lastDropOk_ ) e->acceptProposedAction();
+        return;
+    }
     if( !e->mimeData()->hasFormat( QLatin1String( kResourceMime ) ) ) {
         lastDropWhy_ = QStringLiteral( "not a resource drop" );
         return;

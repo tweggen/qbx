@@ -113,6 +113,44 @@ private:
     bool    dock_ = false;
 };
 
+/**
+ * assert-file-list — the project's file list (QBX-377, shell CONTRACT inv.
+ * 91): the LIVE resources dock's SExternFileList, read through
+ * `SMainWindow::describeExternFileList()` (`files=N|assets=A|media=M|
+ * unused=U|scans=S|row0=<name> — <type> — <refs>[ — unused]|...`). The
+ * first call binds the list to the run's project; each call re-reads the
+ * media folder only if a trigger marked it stale since.
+ *
+ *   files      extern-file (clip) rows                     (-1 = not checked)
+ *   assets     asset rows                                  (-1 = not checked)
+ *   media      media-folder rows (files no clip row shows) (-1 = not checked)
+ *   unused     rows SHOWN as unused (italic)               (-1 = not checked)
+ *   scansSinceLast  reads of the media folder since the previous
+ *              assert-file-list's                          (-1 = not checked)
+ *   contains   a substring the string must hold
+ *   absent     a substring it must not hold
+ */
+class SAssertFileListAction : public SAction {
+public:
+    QString name() const override
+    { return QStringLiteral( "assert-file-list" ); }
+    QStringList knownAttributes() const override
+    { return { "files", "assets", "media", "unused", "scansSinceLast",
+               "contains", "absent" }; }
+    SApplyResult apply( SProject *project ) override;
+    void writeXml( QDomElement &elem ) const override;
+    bool readXml( const QDomElement &elem, int version ) override;
+
+private:
+    int     files_  = -1;
+    int     assets_ = -1;
+    int     media_  = -1;
+    int     unused_ = -1;
+    int     scansSinceLast_ = -1;
+    QString contains_;
+    QString absent_;
+};
+
 // collect-external-media — run the SAME pass the resources dock's button runs
 // (make-self-contained, plan 59 V3: SMakeSelfContainedAction), with the
 // confirmation dialog and the report replaced by attribute assertions. Its

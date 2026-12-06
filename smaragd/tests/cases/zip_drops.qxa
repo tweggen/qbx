@@ -29,10 +29,9 @@
                own body; and a zip ROW of the media browser dropped on a key
                (QBX-373's measured bug: a one-key zone whose layer named the
                zip) builds the kit too, no layer names the zip. Two zips in
-               one drop are refused with a reason, nothing asked; a zip and a
-               wav build the kit from the zip; a wav alone from outside is
-               still not taken (whether the editor should take outside audio
-               is not decided here).
+               one drop are refused with a reason, nothing asked; so is a zip
+               and a wav (QBX-378: a mixed drop is refused; an outside wav
+               alone is sampler_audio_drops').
   Not gated: a drag from a real file manager (the seam sends the same three
   events with QMimeData::setUrls), the status bar and the warning box on
   screen, the replace question's message box itself (queued), the XML pane
@@ -223,12 +222,19 @@
     <undo/>
     <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="before"/>
 
-    <!-- a zip and a wav from outside: the kit from the zip -->
+    <!-- a zip and a wav from outside: REFUSED with the reason, nothing asked,
+         nothing changed (QBX-378, objects/sampler CONTRACT 44) - on a key and
+         on the editor's body -->
     <drum-kit-queue reset="1" answer="yes"/>
-    <drop-files target="sampler-editor" trackPath="0" slotIndex="0" at="key:60"
+    <drop-files target="sampler-editor" trackPath="0" slotIndex="0" at="key:60" expect="refused"
                 paths="../../build/test-output/zip_drops/in/Loose Hat.wav;../../build/test-output/zip_drops/in/My Kit.zip"/>
-    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="kit"/>
-    <undo/>
+    <assert-sampler-editor trackPath="0" slotIndex="0"
+                           contains="|status=A zip and audio files in one drop (My Kit.zip, Loose Hat.wav): drop the zip alone to build a drum kit, or one audio file on a key, pad or zone.|"/>
+    <assert-drum-kit-report asked="0"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="before"/>
+    <drop-files target="sampler-editor" trackPath="0" slotIndex="0" at="editor" expect="refused"
+                paths="../../build/test-output/zip_drops/in/My Kit.zip;../../build/test-output/zip_drops/in/Loose Hat.wav"/>
+    <assert-drum-kit-report asked="0"/>
     <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="before"/>
 
     <!-- two zips: refused with the reason, nothing asked, nothing changed -->
@@ -240,10 +246,6 @@
     <assert-drum-kit-report asked="0"/>
     <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="before"/>
 
-    <!-- a wav alone from outside: still not taken (out of scope here) -->
-    <drop-files target="sampler-editor" trackPath="0" slotIndex="0" at="key:60" expect="refused"
-                paths="../../build/test-output/zip_drops/in/Loose Hat.wav"/>
-    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="before"/>
     <sampler-editor trackPath="0" slotIndex="0" action="close"/>
 
     <!-- ========================================== restore the owned keys -->

@@ -4128,3 +4128,90 @@ summary line's wording -- and the resources list's right-click item (no seam
 opens its `QMenu`); a project whose folder sits behind a symbolic link
 (compared by canonical path, measured nowhere); a very large media folder
 (the scan walks it on every refresh, on the GUI thread).
+
+## inv. 91 — the project's FILE LIST shows the media folder too: every file below `<project>/media/`, the ones nothing uses marked UNUSED, read by the Unused files dock's own walk (QBX-377)
+
+The author's decision of 2026-12-06: the project's file list (the asset
+store, the resources dock's `SExternFileList`) shows project media that
+nothing uses yet -- files unpacked from a zip (inv. 89), a drum kit's copies,
+copies an undo kept (inv. 90) -- as well as the files clips use; Unused files
+is not the only place they appear.
+
+1. **ONE WALK.** The list's media rows are `sunusedfiles::mediaFiles()`
+   (model CONTRACT, "The unused-files scan"): every regular, non-hidden file
+   below `<project>/media/` with whether the project references it. The
+   Unused files dock's media group is `scanMedia()`, that walk's unused
+   entries, so the two can never disagree about a file. There is no second
+   reading of the folder.
+2. **ONE FILE, ONE ROW.** A media file a clip uses already has its
+   extern-file row; it is shown there, and marked there when the walk says
+   nothing uses it. Every other media file gets a MEDIA ROW: its path below
+   the project folder (`media/My Kit/Kick 01.wav`), type `Media` when the
+   project references it (a sampler layer that plays, an asset body) and
+   `Unused` when nothing does. The media rows are the list's tail, after the
+   clip and asset rows, in path order. When a clip comes to use a media
+   file its media row goes at once (`externFileAdded`).
+3. **THE MARK.** A row nothing uses is drawn italic in the disabled text
+   colour, with a tooltip saying nothing uses it and that Unused files
+   lists it too (`setUnusedMark_`, the one spelling). The seam reads the
+   mark off the row's own font, which is what the user sees.
+4. **WHEN IT IS READ.** The walk lists a directory and walks the project's
+   references, so no signal runs it. These only mark the media rows STALE
+   (`scheduleMediaRefresh`): every applied action, undo and redo
+   (`SProject::arrangementChanged`, raised by `SActionHistory`'s chokepoint
+   -- this is what catches `map-drum-folder`, whose references are sampler
+   layers no extern-file signal announces), a load (`SProject::loaded`),
+   binding a project, an extern file added or removed, a drop the list took
+   (`import-into-project` from the list is applied directly, not submitted,
+   so no action announces it), the application becoming active again (files
+   copied into `media/` from outside), and the shell's Save As (the media
+   folder moved). A single-shot 250 ms timer, restarted by each, reads the
+   folder once the burst settles, and only while the list is VISIBLE; a
+   hidden list (its dock closed or a background tab) stays stale and reads
+   when shown. Measured (QBX-377, Linux, ext4, warm cache, a project of
+   two tracks): a read costs about 24 µs per file below `media/` -- 2,000
+   files 49-51 ms, 20,000 files 481-486 ms, the first read (which builds the
+   rows) 115 ms and 616 ms. So a visible list over a very large media folder
+   pauses the GUI for that long once a burst of edits settles; a typical
+   kit-sized folder (tens to hundreds of files) costs a few milliseconds.
+5. **A PROJECT DELETED UNDER THE LIST** (a scripted run binds the live list
+   through the seam and never unbinds it) is forgotten on its `destroyed()`
+   without touching a row's file: they are gone by then.
+6. **NOTHING ELSE CHANGED.** The list still drags only clip and asset rows
+   (a media row starts no drag), "Add to vault..." is still offered on clip
+   rows only, and a drop is still the shell's hook's (inv. 89).
+
+Seam: `SMainWindow::describeExternFileList()` -- binds the LIVE list to the
+app's project on the first call, then `flushMediaRefresh()` (re-reads only
+if a trigger marked the rows stale) and `SExternFileList::describe()`:
+`files=N|assets=A|media=M|unused=U|scans=S|row<i>=<name> — <type> —
+<refs>[ — unused]`. `assert-file-list` reads it (`scansSinceLast=` counts
+reads between two calls). Fields are only ever appended. The list's older
+seams are unchanged and still pass: `drop-files target="assets"` (the three
+drop events on its viewport, `media_browser_archives`, `unused_files_drum_zip`
+via `import-into-project`), the `extern` mount of `describeUiFonts`
+(`ui_fonts`), and `assert-extern-files`, which reads the project's
+extern-file dictionary, not the widget.
+
+Gate: `file_list_unused_media.qxa` (untitled: no media rows; a zip dropped
+on the list: its three files rows marked unused, the Unused files dock
+listing the same; `map-drum-folder` over that folder, used in place: the two
+samples `Media`, unmarked, the notes file still unused, no clip row; undo:
+unused again, also after a collecting drain; redo: used; a user's own file
+in `media/`: a media row first in path order; a clip placing it: its clip
+row, no media row, the media rows after it; the clip undone: its extern
+file lives on, placed by nothing, until the event loop collects it, and
+for that one action its CLIP row is marked unused, still with no media row;
+collected: a media row again, unused; four actions in a burst: one read of
+the folder).
+**NOT GATED (hand checks):** the pixels of the mark (italic, the dimmed
+colour) and the tooltip -- the seam reads the font only; the 250 ms timer
+and the visibility test (a `--test-case` run never shows the list, so the
+seam flushes instead); the application-activation and Save As triggers
+(no seam raises either); a drop from a real file manager. MEASURED AS NOT
+REACHED by the gate (sabotage, QBX-377): the drop's own trigger -- the
+seam's `drop-files` is itself a submitted action, so `arrangementChanged`
+marks the rows stale anyway; the trigger exists for the real drop, which
+is not -- and `externFileAdded` taking a media row away at once, which the
+next read does too (it only spares a visible list a duplicate row for up to
+250 ms).

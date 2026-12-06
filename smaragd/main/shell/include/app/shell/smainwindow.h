@@ -535,6 +535,14 @@ public:
     /// SUnusedRecordingsView::describe() after a refresh(). Fields are only
     /// ever APPENDED.
     QString describeUnusedFilesDock();
+    /// QBX-377 (shell CONTRACT inv. 91): the LIVE project file list (the
+    /// resources dock's SExternFileList) -- SExternFileList::describe(),
+    /// after flushMediaRefresh(): the media rows are re-read only if one of
+    /// the list's own triggers marked them stale. The FIRST call binds the
+    /// list to the app's project (a scripted run never adopts one into the
+    /// window), so a case calls it once before the gestures it asserts.
+    /// Fields are only ever APPENDED.
+    QString describeExternFileList();
     bool clickTrackDetailSection( const QString &trackPath, const QString &section );
 
     /// Every QBX-102 font mount, read off REAL widgets:

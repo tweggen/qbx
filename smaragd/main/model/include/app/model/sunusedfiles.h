@@ -27,7 +27,9 @@ class SProject;
  *
  * REUSABLE: scanMedia( project ) is the media half on its own (a project in,
  * the unused media paths out, `Orphan::path`), for any other view that wants
- * to show unused project media; the dock renders scan().
+ * to show unused project media; the dock renders scan(). Both read
+ * mediaFiles(), the one walk, which the project's file list renders whole
+ * (QBX-377).
  *
  * TWO GROUPS, ONE LIST:
  *
@@ -80,6 +82,22 @@ QSet<QString> referencedFiles( SProject *project );
 /// the cleaned absolute path. Both sides of the scan are compared by it, so
 /// a symbolic link in the project's path (macOS's /tmp) cannot split them.
 QString keyOf( const QString &path );
+
+/**
+ * EVERY regular, non-hidden file below mediaDirOf(), sorted by path, each
+ * with whether the project references it -- THE ONE WALK of the media folder
+ * (QBX-377). scanMedia() is this list's unused entries; the project's file
+ * list (SExternFileList) shows all of it, the unused rows marked, so a file
+ * the drum mapper or an undo left there is visible where the project's
+ * files are. Same rules as scanMedia(): hidden files and hidden folders are
+ * skipped, paths are absolute, an untitled project has none.
+ */
+struct MediaFile {
+    QString path;
+    QString key;          // keyOf( path ), computed once by the walk
+    bool    used = false;
+};
+QList<MediaFile> mediaFiles( SProject *project );
 
 /**
  * The files below mediaDirOf() nothing references, sorted by path. Each
