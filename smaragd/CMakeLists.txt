@@ -554,6 +554,15 @@ if(TEST qxa.media_drop_deferred)
         ENVIRONMENT "SMARAGD_RENDER_TIMEOUT_MS=180000;SMARAGD_MEDIA_TEST_SOURCE=1;SMARAGD_MEDIA_CACHE_DIR=${CMAKE_BINARY_DIR}/test-output/media_drop_deferred/mediacache")
 endif()
 
+# zip_drops (QBX-376) drags a ZIP row of the remote-shaped test source onto the
+# arranger, to show a `media:` zip is refused before any fetch starts. It needs
+# the source registered (SMARAGD_MEDIA_TEST_SOURCE=1) and its own media cache
+# directory; it asserts nothing about a clock, so it stays parallel.
+if(TEST qxa.zip_drops)
+    set_tests_properties(qxa.zip_drops PROPERTIES
+        ENVIRONMENT "SMARAGD_RENDER_TIMEOUT_MS=180000;SMARAGD_MEDIA_TEST_SOURCE=1;SMARAGD_MEDIA_CACHE_DIR=${CMAKE_BINARY_DIR}/test-output/zip_drops/mediacache")
+endif()
+
 # --- MIDI out (proposal 37 P7b) ----------------------------------------------
 #
 # These four PLAY, in real time, and assert WHEN a MIDI message reached the wire

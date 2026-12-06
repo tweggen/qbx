@@ -14,6 +14,7 @@
 #include "app/samplerui/ssamplerxmlpane.h"
 #include "app/samplerui/ssamplerzones.h"
 #include "app/shell/sapplication.h"
+#include "app/shell/sarchivedrop.h"
 #include "app/shell/sdrumkitui.h"
 #include "app/shell/smidiinputhub.h"
 #include "app/shell/ssamplerwiring.h"
@@ -40,6 +41,7 @@
 #include <QLabel>
 #include <QMenu>
 #include <QMimeData>
+#include <QUrl>
 #include <QMouseEvent>
 #include <QPlainTextEdit>
 #include <QPushButton>
@@ -178,6 +180,9 @@ SSamplerEditor::SSamplerEditor( STrack *track, SPluginSlot *slot, QWidget *paren
 {
     setAttribute( Qt::WA_DeleteOnClose );
     setObjectName( QStringLiteral( "samplerEditor" ) );
+    // A zip dropped on the editor's own body, beside the views, builds a kit
+    // too (QBX-376, objects/sampler CONTRACT 43).
+    setAcceptDrops( true );
 
     auto *outer = new QVBoxLayout( this );
     outer->setContentsMargins( 8, 8, 8, 8 );
@@ -1159,10 +1164,69 @@ bool SSamplerEditor::buildDrumKitFromFolder()
 {
     const QString folder = sdrumkitui::chooseFolder( this );
     if( folder.isEmpty() ) return false;   // cancelled: nothing changes, nothing said
+    return buildDrumKitFrom( folder );
+}
+
+bool SSamplerEditor::buildDrumKitFrom( const QString &path )
+{
     const sdrumkitui::Outcome o =
-        sdrumkitui::buildOnInstance( this, currentTrackPath(), currentSlotIndex(), folder );
+        sdrumkitui::buildOnInstance( this, currentTrackPath(), currentSlotIndex(), path );
     setStatus( sdrumkitui::lastMessage() );
     return o.ok;
+}
+
+// ------------------------------------------------------------- a zip dropped
+
+// QBX-376 (objects/sampler CONTRACT 43; the author's decision of 2026-12-06):
+// a zip dropped ANYWHERE in the editor builds a drum kit on this instance,
+// through the flow the top bar's button runs after its chooser. What counts as
+// a zip drop is the asset store's own reading (sarchivedrop::zipsOf: an OS
+// drop's .zip URLs and a zip row's `file:` payload).
+bool SSamplerEditor::carriesZip( const QMimeData *mime )
+{
+    return !sarchivedrop::zipsOf( mime ).isEmpty();
+}
+
+bool SSamplerEditor::zipDrop( QDropEvent *e, bool *built, QString *why )
+{
+    const QStringList zips = sarchivedrop::zipsOf( e->mimeData() );
+    if( zips.isEmpty() ) return false;
+    *built = false;
+    if( zips.size() > 1 ) {
+        QStringList names;
+        for( const QString &z : zips ) names << QFileInfo( z ).fileName();
+        *why = tr( "Drop one zip: a drum kit is built from one archive, and this drop holds %1 (%2)." )
+                   .arg( zips.size() )
+                   .arg( names.join( QStringLiteral( ", " ) ) );
+        qWarning().noquote() << "sampler editor: zip drop refused:" << *why;
+        setStatus( *why );
+        return true;
+    }
+    e->acceptProposedAction();
+    qInfo().noquote() << "sampler editor: zip dropped:" << zips.front();
+    *built = buildDrumKitFrom( zips.front() );   // the key it landed on is ignored
+    *why   = statusText();
+    return true;
+}
+
+void SSamplerEditor::dragEnterEvent( QDragEnterEvent *e )
+{
+    if( carriesZip( e->mimeData() ) ) e->acceptProposedAction();
+}
+
+void SSamplerEditor::dragMoveEvent( QDragMoveEvent *e )
+{
+    if( carriesZip( e->mimeData() ) )
+        e->acceptProposedAction();
+    else
+        e->ignore();
+}
+
+void SSamplerEditor::dropEvent( QDropEvent *e )
+{
+    bool built = false;
+    lastBodyDropWhy_.clear();
+    zipDrop( e, &built, &lastBodyDropWhy_ );
 }
 
 bool SSamplerEditor::clickDrumKit()
@@ -1393,7 +1457,8 @@ bool SSamplerEditor::xmlApply()
     return xmlPane_->status() == tr( "Applied." );
 }
 
-bool SSamplerEditor::dropResource( const QString &payload, const QString &target )
+bool SSamplerEditor::dropTarget_( const QString &target, SSamplerViewBase **viewOut,
+                                  QPoint *posOut ) const
 {
     SSamplerViewBase *view = nullptr;
     QPoint pos;
@@ -1411,7 +1476,16 @@ bool SSamplerEditor::dropResource( const QString &payload, const QString &target
         view = zoneView_;
         pos  = QPoint( 10, 10 );
     }
-    if( !view ) return false;
+    *viewOut = view;
+    *posOut  = pos;
+    return view != nullptr;
+}
+
+bool SSamplerEditor::dropResource( const QString &payload, const QString &target )
+{
+    SSamplerViewBase *view = nullptr;
+    QPoint pos;
+    if( !dropTarget_( target, &view, &pos ) ) return false;
     if( stack_->currentWidget() != view ) {
         setStatus( tr( "Drop target is not the view shown." ) );
         return false;
@@ -1421,7 +1495,56 @@ bool SSamplerEditor::dropResource( const QString &payload, const QString &target
     QDragEnterEvent enter( pos, Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier );
     QCoreApplication::sendEvent( view, &enter );
     if( !enter.isAccepted() ) return false;
+    // The DragMove too (QBX-376): a move the view ignores refuses the drop,
+    // as Qt refuses it then; it starts with the enter's verdict.
+    QDragMoveEvent move( pos, Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier );
+    move.setAccepted( true );
+    QCoreApplication::sendEvent( view, &move );
+    if( !move.isAccepted() ) {
+        setStatus( tr( "Nothing to drop on there." ) );
+        return false;
+    }
     QDropEvent drop( QPointF( pos ), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier );
     QCoreApplication::sendEvent( view, &drop );
     return view->lastDropSubmitted();
+}
+
+QString SSamplerEditor::dropFiles( const QStringList &paths, const QString &at )
+{
+    QWidget *target = nullptr;
+    SSamplerViewBase *view = nullptr;
+    QPoint pos( 1, 1 );
+    if( at == QLatin1String( "editor" ) ) {
+        target = this;   // the body: sent to the editor itself, beside the views
+    } else {
+        if( !dropTarget_( at, &view, &pos ) ) return QStringLiteral( "no drop target \"%1\"" ).arg( at );
+        if( stack_->currentWidget() != view ) return QStringLiteral( "the drop target is not the view shown" );
+        target = view;
+    }
+    // sendEvent() delivers to a widget whatever it says; Qt delivers a real
+    // drag only to one that accepts drops.
+    if( !target->acceptDrops() ) return QStringLiteral( "the drop target takes no drops" );
+    QList<QUrl> urls;
+    for( const QString &p : paths ) urls << QUrl::fromLocalFile( QFileInfo( p ).absoluteFilePath() );
+    QMimeData mime;
+    mime.setUrls( urls );
+    // The THREE events, as the shell's dropFilesOn sends them; the move starts
+    // with the enter's verdict, as Qt carries it over, and a view that ignores
+    // the move refuses the drop. Qt delivers the move and the drop to the
+    // widget that ACCEPTED the enter: for a zip from outside that is the
+    // editor's body, whichever view it is over (measured).
+    QDragEnterEvent enter( pos, Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier );
+    QCoreApplication::sendEvent( target, &enter );
+    if( !enter.isAccepted() ) return QStringLiteral( "the editor takes no such drop" );
+    QDragMoveEvent move( pos, Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier );
+    move.setAccepted( true );
+    QCoreApplication::sendEvent( target, &move );
+    if( !move.isAccepted() ) return QStringLiteral( "the editor refused the drag move" );
+    QDropEvent drop( QPointF( pos ), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier );
+    QCoreApplication::sendEvent( target, &drop );
+    if( !drop.isAccepted() ) {
+        const QString why = view ? view->lastDropWhy() : lastBodyDropWhy_;
+        return why.isEmpty() ? QStringLiteral( "the editor refused the drop" ) : why;
+    }
+    return QString();
 }

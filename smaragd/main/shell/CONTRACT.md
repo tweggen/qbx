@@ -3976,7 +3976,7 @@ providers and triggers the item's `QAction`), the message boxes on screen, a
 real drag gesture of a trash row (`startDrag` reads the same `mimeForItem`),
 and the dock's pixels. Hand checks are listed in the PR.
 
-## inv. 89 — a ZIP DROPPED FROM OUTSIDE goes where it was dropped: on the asset store into the PROJECT (`import-into-project`), on the media browser's Vault view into the VAULT (`import-into-vault`); every other target is unchanged and an open question (QBX-373)
+## inv. 89 — a ZIP DROPPED FROM OUTSIDE goes where it was dropped: on the asset store into the PROJECT (`import-into-project`), on the media browser's Vault view into the VAULT (`import-into-vault`); the arranger refuses it and the sampler editor builds a drum kit from it (QBX-373, QBX-376)
 
 The author's decisions: zips are read through the same interface as other
 media, and a zip dropped from outside is handled the same way as one picked
@@ -4017,14 +4017,18 @@ TO (2026-12-05). Two drop targets take a zip:
    `importIntoVault()` takes an `answer` (the seam's, or the row menu's
    `scriptedAnswer()`); with one, or under `--test-case`, its report is
    logged instead of shown in a box, and with neither a test run answers NO.
-4. **The other drop targets are UNCHANGED, and their meaning for a zip is an
-   open question to the author** (measured on main 9fa877c6): the
-   ARRANGER's lane drop submits `add-sample` over the zip, which loads
-   nothing (no clip; the log says libsndfile cannot read it); the SAMPLER
-   EDITOR (key, pad, zone, map) takes the product's own `file:` payload only,
-   never an OS drop, and a zip row dragged onto a key becomes a one-key zone
-   whose layer names the zip and cannot play. The plugin chain strips take
-   plugins, not media.
+4. **The other drop targets** (measured on main 9fa877c6: the arranger's
+   lane drop submitted `add-sample` over the zip, which loaded nothing; the
+   sampler editor made a zip row dropped on a key a one-key zone whose layer
+   named the zip). **Decided by the author on 2026-12-06 (QBX-376):** a zip
+   dropped on an ARRANGER lane is REFUSED with a reason that says where a zip
+   goes -- the project's file list (this invariant's item 1) or the vault --
+   and never placed (timeline CONTRACT, the zip refusal under item 56); a
+   zip dropped ANYWHERE in the SAMPLER EDITOR builds a drum kit on that
+   instance through "Build drum kit from zip …"'s one flow, the key it lands
+   on ignored (objects/sampler CONTRACT inv. 43; it reads a drop with
+   `sarchivedrop::zipsOf()`, this invariant's reading). The plugin chain
+   strips take plugins, not media.
 
 Gate: `media_browser_archives.qxa` (the asset store: refused on an untitled
 project; extracted byte for byte with nothing unsaved; again with every file

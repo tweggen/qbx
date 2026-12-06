@@ -973,6 +973,10 @@ const Fixture kFixtures[] = {
     { "drop-files",
       "<drop-files target='media-browser' paths='in/My Kit.zip;in/b.zip' answer='yes'"
       " expect='refused' waitMs='3000'/>" },
+    // QBX-376: the arranger and sampler-editor targets, and their addresses.
+    { "drop-files",
+      "<drop-files target='sampler-editor' paths='in/My Kit.zip' trackPath='Drums:0'"
+      " slotIndex='1' at='map:40:100' timePos='96000' expect='refused'/>" },
     { "convert-outside-media",
       "<convert-outside-media into='Inbox'><file path='a/kick.wav' to='vault'/>"
       "<file path='b/snare.wav' to='project'/></convert-outside-media>" },
@@ -1676,6 +1680,13 @@ const LaneRow kLaneRows[] = {
     { "media-browser-drag", NotApplicable,
       "produces a path and hands it to add-sample, which is Refused above -- the "
       "media layer's job ends at the path (proposal 38)" },
+    // QBX-376: drop-files' `trackPath` aims the arranger drop (a file it hands
+    // to add-sample, Refused above) or names the sampler editor's slot (as
+    // sampler-editor, Accept above).
+    { "drop-files", NotApplicable,
+      "an OS drop: on the arranger it hands the file to add-sample, which is "
+      "Refused above; on the sampler editor it drives a NassauDigital slot's "
+      "editor, which a system lane cannot hold" },
     { "learn-feel-flow",       NotApplicable, "Feel Flow is a per-user-lane analysis (proposal 40)" },
     { "click-feel-flow-panel", NotApplicable, "as learn-feel-flow" },
     { "set-feel-flow-mode",    NotApplicable, "as learn-feel-flow" },

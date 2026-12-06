@@ -739,6 +739,28 @@ things are contractual:
 The arranger never learns what a source, a fetch or a cache is. The payload is
 the whole interface, exactly as it already was for `file:` and `asset:`.
 
+**A ZIP IS REFUSED BEFORE ANY BRANCH (QBX-376; the author's decision of
+2026-12-06).** *Amends "byte-unchanged" above:* ahead of the branches,
+`dropEvent` takes every `.zip` out of the drop (`smediaarchive::isZipPath`,
+the one decompressor's own test): an OS drop's local file URL, and a browser
+row's `file:`, `vaultitem:` or `media:` payload (by its path). A zip is never
+placed: the user is told WHERE A ZIP GOES -- *"“<name>” is a zip archive and
+is not placed on a lane. A zip goes into the project's file list (drop it
+there: it is extracted into the project) or into your vault (Import into
+vault… on its row in the media browser)."* -- on the status bar, logged as a
+warning (`arranger: zip refused: …`), and, outside `--test-case`, in a warning
+box shown AFTER the drop returns (a modal inside a drop handler holds the
+source application's drag loop). A drop holding only zips is not accepted;
+no clip, no undo step, and a `media:` zip starts no fetch. The rest of a mixed
+OS drop proceeds as before: its first non-zip local file is placed (one clip
+per drop), so the `file:` and `asset:` branches themselves are unchanged.
+The asset store's import of a dropped zip is shell inv. 89; the sampler
+editor's drum kit is objects/sampler inv. 43. Gate: `zip_drops` (an OS zip
+refused with the reason and no clip; a zip and a wav: the wav placed, the zip
+refused; a local, a vault and a remote-shaped zip row refused, no fetch).
+**Not gated**: the status bar's text on screen and the warning box (hand
+checks), a drag from a real file manager.
+
 ### inv. 24 — the playhead a view draws is ITS OWN root's (proposal 09 §15)
 
 `SMVActualView` draws `localPlayhead()`, never

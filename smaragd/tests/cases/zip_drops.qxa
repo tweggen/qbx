@@ -1,0 +1,258 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-376: A ZIP DROPPED ON THE ARRANGER OR IN THE SAMPLER EDITOR (the
+  author's decisions of 2026-12-06). timeline CONTRACT item 56 (the zip
+  refusal, QBX-376); objects/sampler CONTRACT item 43; shell CONTRACT inv.
+  89.4.
+
+  THE ZIPS ARE GENERATED HERE (the author's rule: no third-party samples):
+  synthesised hits zipped by write-test-zip.
+
+  Gated:
+    arranger   a zip dropped from OUTSIDE on a lane is REFUSED with a reason
+               that says where a zip goes (the project's file list or the
+               vault), logged; no clip, no undo step. A zip and a wav dropped
+               together: the zip refused with the reason, the wav placed as
+               before (one clip; one undo takes it back). A zip ROW of the
+               media browser (the local disk's `file:`, the vault's
+               `vaultitem:`, a remote-shaped source's `media:`) is refused
+               the same way, and no fetch is started for the remote one.
+    sampler    a zip dropped ANYWHERE in the editor builds a drum kit on THIS
+               instance through the one flow ("Build drum kit from zip …",
+               sdrumkitui::buildOnInstance -> map-drum-folder): refused on an
+               untitled project, nothing extracted; extracted into
+               <project>/media/<archive name>/ byte for byte; on an empty
+               program nothing asked; on a program that plays a zone the
+               replace question first (NO keeps it exactly, YES replaces it,
+               one undo restores it). The key it lands on is IGNORED: a key,
+               a pad with no key, a Map point, the Zone view, the editor's
+               own body; and a zip ROW of the media browser dropped on a key
+               (QBX-373's measured bug: a one-key zone whose layer named the
+               zip) builds the kit too, no layer names the zip. Two zips in
+               one drop are refused with a reason, nothing asked; a zip and a
+               wav build the kit from the zip; a wav alone from outside is
+               still not taken (whether the editor should take outside audio
+               is not decided here).
+  Not gated: a drag from a real file manager (the seam sends the same three
+  events with QMimeData::setUrls), the status bar and the warning box on
+  screen, the replace question's message box itself (queued), the XML pane
+  (a text edit: it takes a dropped zip as text, as before).
+  OWNERSHIP (mediabrowser CONTRACT inv. 7): this case owns
+  media/lastSourceId, media/lastPath/local, media/lastPath/vault,
+  media/lastPath/testdelay, media/categoryMask and media/searchRecursive, and
+  restores them.
+-->
+<SActionScript version="1" name="zip_drops">
+
+  <setup project="new"/>
+
+  <actions>
+    <set-vault-path path=""/>
+    <add-track index="-1"/>
+    <set-track-name trackPath="0" name="Drums"/>
+    <insert-plugin trackPath="0" slotIndex="0"
+                   format="tw" uid="tw.native.nassaudigital"
+                   name="NassauDigital" vendor="Nassau"
+                   path="" nIn="0" nOut="2"/>
+    <add-track index="-1"/>
+    <set-track-name trackPath="1" name="Audio"/>
+
+    <!-- ===================================================== the fixture -->
+    <write-test-sample clear="kit" path="kit/Kick 01.wav" kind="kick" ms="300"/>
+    <write-test-sample path="kit/Snares/Snare 01.wav" kind="snare" ms="200" seed="11"/>
+    <write-test-sample clear="in" path="in/Loose Hat.wav" kind="hat" ms="100" seed="31"/>
+    <write-test-zip path="in/My Kit.zip" from="kit"/>
+    <write-test-zip path="in/Other Kit.zip" from="kit"/>
+    <write-test-sample clear="proj" path="proj/readme.txt" kind="text"/>
+    <write-test-sample clear="vault" path="vault/readme.txt" kind="text"/>
+    <write-test-zip path="vault/Vault Kit.zip" from="kit"/>
+
+    <sampler-editor trackPath="0" slotIndex="0" action="open"/>
+
+    <!-- ================================ sampler, untitled: refused -->
+    <drum-kit-queue reset="1"/>
+    <drop-files target="sampler-editor" trackPath="0" slotIndex="0" at="key:60"
+                nestedRejects="1"
+                paths="../../build/test-output/zip_drops/in/My Kit.zip"/>
+    <assert-drum-kit-report asked="0"
+                            message="No drum kit was built from “My Kit.zip”: "/>
+    <assert-sampler-editor trackPath="0" slotIndex="0"
+                           contains="|status=No drum kit was built from “My Kit.zip”: "/>
+    <assert-sampler-program trackPath="0" slotIndex="0" exists="0"/>
+
+    <save-project path="../../build/test-output/zip_drops/proj/song.qxp"/>
+    <assert-unsaved-changes expect="0"/>
+
+    <!-- ======================================= arranger: an OS drop -->
+    <drop-files target="arranger" trackPath="1" timePos="48000" expect="refused"
+                paths="../../build/test-output/zip_drops/in/My Kit.zip"/>
+    <assert-log level="warn"
+                contains="arranger: zip refused: “My Kit.zip” is a zip archive and is not placed on a lane. A zip goes into the project's file list (drop it there: it is extracted into the project) or into your vault (Import into vault… on its row in the media browser)."/>
+    <assert-clip-window clip="1,0" expectReject="true"/>
+    <assert-unsaved-changes expect="0"/>
+
+    <!-- a zip and a wav: the zip refused, the wav placed as before -->
+    <drop-files target="arranger" trackPath="1" timePos="48000"
+                paths="../../build/test-output/zip_drops/in/My Kit.zip;../../build/test-output/zip_drops/in/Loose Hat.wav"/>
+    <assert-log level="warn" contains="arranger: zip refused: “My Kit.zip” is a zip archive"/>
+    <assert-clip-window clip="1,0" startTime="48000"/>
+    <assert-clip-window clip="1,1" expectReject="true"/>
+    <undo/>
+    <assert-clip-window clip="1,0" expectReject="true"/>
+    <assert-unsaved-changes expect="0"/>
+
+    <!-- ================================ arranger: a browser zip row -->
+    <media-browser-filter categories="audio,archives"/>
+    <media-browser-source sourceId="local"/>
+    <media-browser-path path="../../build/test-output/zip_drops/in"/>
+    <assert-media-browser contains="My Kit.zip,"/>
+    <media-browser-drag name="My Kit.zip" trackPath="1" timePos="0" expectReject="true"/>
+    <assert-log level="warn" contains="arranger: zip refused: “My Kit.zip” is a zip archive"/>
+    <assert-clip-window clip="1,0" expectReject="true"/>
+    <assert-unsaved-changes expect="0"/>
+
+    <!-- ============== arranger: a vault zip row, a remote-shaped zip row -->
+    <set-vault-path path="vault"/>
+    <rescan-vault/>
+    <media-browser-source sourceId="vault"/>
+    <assert-media-browser contains="Vault Kit.zip,"/>
+    <media-browser-drag name="Vault Kit.zip" trackPath="1" timePos="0" expectReject="true"/>
+    <assert-log level="warn" contains="arranger: zip refused: “Vault Kit.zip” is a zip archive"/>
+    <assert-clip-window clip="1,0" expectReject="true"/>
+
+    <set-option key="media/lastPath/testdelay" value="../../build/test-output/zip_drops/in"/>
+    <media-test-source delayMs="150" failPath="" reset="1"/>
+    <media-browser-source sourceId="testdelay"/>
+    <assert-media-browser contains="My Kit.zip,"/>
+    <media-browser-drag name="My Kit.zip" trackPath="1" timePos="0" expectReject="true"/>
+    <assert-log level="warn" contains="arranger: zip refused: “My Kit.zip” is a zip archive"/>
+    <media-drop-wait waitMs="2000" placed="0" failed="0" abandoned="0" fetches="0"/>
+    <assert-clip-window clip="1,0" expectReject="true"/>
+    <assert-unsaved-changes expect="0"/>
+    <set-vault-path path=""/>
+    <media-browser-source sourceId="local"/>
+
+    <!-- ============== sampler: an empty program, nothing asked, on a key -->
+    <drum-kit-queue reset="1"/>
+    <drop-files target="sampler-editor" trackPath="0" slotIndex="0" at="key:60"
+                paths="../../build/test-output/zip_drops/in/My Kit.zip"/>
+    <assert-drum-kit-report open="1" asked="0" message="Drum kit from “My Kit.zip” on “Drums”"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0"
+                           contains="|status=Drum kit from “My Kit.zip” on “Drums”"/>
+    <assert-file-identical actual="proj/media/My Kit/Kick 01.wav" expected="kit/Kick 01.wav"/>
+    <assert-file-identical actual="proj/media/My Kit/Snares/Snare 01.wav"
+                           expected="kit/Snares/Snare 01.wav"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" zones="2"
+                            xmlContains="media/My Kit/Kick 01.wav"/>
+    <!-- no layer names the zip -->
+    <assert-sampler-program trackPath="0" slotIndex="0" xmlContains=".zip" expectReject="true"/>
+    <undo/>
+    <assert-sampler-program trackPath="0" slotIndex="0" zones="0"/>
+
+    <!-- ================= a program that plays a zone: the question first -->
+    <add-zone trackPath="0" slotIndex="0" keyLo="60" keyHi="60" rootKey="60" mode="oneshot">
+      <layer src="file:../../build/test-output/zip_drops/in/Loose Hat.wav"/>
+    </add-zone>
+    <set-sampler-program trackPath="0" slotIndex="0" name="Before Kit"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" zones="1" capture="before"/>
+
+    <!-- NO, on a pad that has no key (bank 6, pad 92): the drop is taken
+         anywhere, the question asked, the program kept exactly -->
+    <sampler-editor trackPath="0" slotIndex="0" action="view" view="pad"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="bank" bank="5"/>
+    <drum-kit-queue reset="1" answer="no"/>
+    <drop-files target="sampler-editor" trackPath="0" slotIndex="0" at="pad:12"
+                paths="../../build/test-output/zip_drops/in/My Kit.zip"/>
+    <assert-drum-kit-report asked="1"
+                            question="“Drums” plays 1 zone. A drum kit from “My Kit.zip” replaces it."
+                            message="Kept the program: no drum kit was built."/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="before"/>
+
+    <!-- YES, on the Map view: replaced; one undo restores it -->
+    <sampler-editor trackPath="0" slotIndex="0" action="view" view="map"/>
+    <drum-kit-queue reset="1" answer="yes"/>
+    <drop-files target="sampler-editor" trackPath="0" slotIndex="0" at="map:40:100"
+                paths="../../build/test-output/zip_drops/in/My Kit.zip"/>
+    <assert-drum-kit-report open="1" asked="1" message="Drum kit from “My Kit.zip” on “Drums”"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" differsFromCaptured="before" zones="2"
+                            capture="kit"/>
+    <undo/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="before"/>
+
+    <!-- the Zone view, a zip ROW of the browser (the product's own payload) -->
+    <sampler-editor trackPath="0" slotIndex="0" action="view" view="zone"/>
+    <drum-kit-queue reset="1" answer="yes"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="drop" target="zone"
+                    payload="file:../../build/test-output/zip_drops/in/My Kit.zip"/>
+    <assert-drum-kit-report asked="1" message="Drum kit from “My Kit.zip” on “Drums”"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="kit"/>
+    <undo/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="before"/>
+
+    <!-- the editor's own body (outside the views) -->
+    <drum-kit-queue reset="1" answer="yes"/>
+    <drop-files target="sampler-editor" trackPath="0" slotIndex="0" at="editor"
+                paths="../../build/test-output/zip_drops/in/My Kit.zip"/>
+    <assert-drum-kit-report asked="1" message="Drum kit from “My Kit.zip” on “Drums”"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="kit"/>
+    <undo/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="before"/>
+
+    <!-- a browser zip ROW on a pad with no key: the view takes its move
+         anywhere -->
+    <sampler-editor trackPath="0" slotIndex="0" action="view" view="pad"/>
+    <drum-kit-queue reset="1" answer="yes"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="drop" target="pad:12"
+                    payload="file:../../build/test-output/zip_drops/in/My Kit.zip"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="kit"/>
+    <undo/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="before"/>
+    <!-- ...while a FILE row there is refused: nothing to drop on -->
+    <sampler-editor trackPath="0" slotIndex="0" action="drop" target="pad:12" expect="0"
+                    payload="file:../../build/test-output/zip_drops/in/Loose Hat.wav"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="before"/>
+
+    <!-- a browser zip ROW on a KEY (QBX-373's measured bug: a one-key zone
+         whose layer named the zip): the kit, the key ignored -->
+    <sampler-editor trackPath="0" slotIndex="0" action="view" view="key"/>
+    <drum-kit-queue reset="1" answer="yes"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="drop" target="key:72"
+                    payload="file:../../build/test-output/zip_drops/in/My Kit.zip"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="kit"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" xmlContains=".zip" expectReject="true"/>
+    <undo/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="before"/>
+
+    <!-- a zip and a wav from outside: the kit from the zip -->
+    <drum-kit-queue reset="1" answer="yes"/>
+    <drop-files target="sampler-editor" trackPath="0" slotIndex="0" at="key:60"
+                paths="../../build/test-output/zip_drops/in/Loose Hat.wav;../../build/test-output/zip_drops/in/My Kit.zip"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="kit"/>
+    <undo/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="before"/>
+
+    <!-- two zips: refused with the reason, nothing asked, nothing changed -->
+    <drum-kit-queue reset="1" answer="yes"/>
+    <drop-files target="sampler-editor" trackPath="0" slotIndex="0" at="key:60" expect="refused"
+                paths="../../build/test-output/zip_drops/in/My Kit.zip;../../build/test-output/zip_drops/in/Other Kit.zip"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0"
+                           contains="|status=Drop one zip: a drum kit is built from one archive, and this drop holds 2 (My Kit.zip, Other Kit.zip).|"/>
+    <assert-drum-kit-report asked="0"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="before"/>
+
+    <!-- a wav alone from outside: still not taken (out of scope here) -->
+    <drop-files target="sampler-editor" trackPath="0" slotIndex="0" at="key:60" expect="refused"
+                paths="../../build/test-output/zip_drops/in/Loose Hat.wav"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="before"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="close"/>
+
+    <!-- ========================================== restore the owned keys -->
+    <set-vault-path path=""/>
+    <set-option key="media/lastSourceId" value="local"/>
+    <set-option key="media/lastPath/local" value=""/>
+    <set-option key="media/lastPath/vault" value=""/>
+    <set-option key="media/lastPath/testdelay" value=""/>
+    <set-option key="media/categoryMask" value="1"/>
+    <set-option key="media/searchRecursive" value="false"/>
+  </actions>
+</SActionScript>

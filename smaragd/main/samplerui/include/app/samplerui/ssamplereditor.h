@@ -72,8 +72,12 @@
 
 class QAction;
 class QButtonGroup;
+class QDragEnterEvent;
+class QDragMoveEvent;
+class QDropEvent;
 class QLabel;
 class QMenu;
+class QMimeData;
 class QPlainTextEdit;
 class QPushButton;
 class QStackedWidget;
@@ -85,6 +89,7 @@ class STrack;
 class SSamplerKeyView;
 class SSamplerMapView;
 class SSamplerPadView;
+class SSamplerViewBase;
 class SSamplerZoneView;
 class SSamplerXmlPane;
 
@@ -206,10 +211,15 @@ public:
     // Drop `payload` (`file:<path>` | `asset:<name>` | `media:<uri>`) on
     // `target`: "key:<k>" (Key view), "pad:<p>" (Pad view, visible bank),
     // "zone" (the zone the Zone view shows), "map:<k>:<v>" (a zone rectangle
-    // of the Map view). A real QDropEvent at the target's position in the
+    // of the Map view). A real DragEnter, DragMove and Drop at the target's position in the
     // view, so the view's own hit test is on the path. False when nothing
     // was submitted (refused, or not accepted).
     bool dropResource( const QString &payload, const QString &target );
+    // Local files dropped from OUTSIDE the product (QMimeData::setUrls) at
+    // `at`: a target dropResource() names, or "editor" (the editor's own
+    // body, beside the views). The real DragEnter, DragMove and Drop. ""
+    // when the drop was taken, else why not (QBX-376).
+    QString dropFiles( const QStringList &paths, const QString &at );
     // Drain the hand-selection tap now (what the poll does). Returns how many
     // messages it took.
     int  pollTap();
@@ -244,6 +254,19 @@ public:
     // on THIS instance (asks before replacing a program that plays a zone,
     // ONE submit, shows the report). The outcome is the status line.
     bool buildDrumKitFromFolder();
+    // The flow after the chooser: sdrumkitui::buildOnInstance on THIS
+    // instance for `path` (a folder or a zip); the outcome is the status line.
+    bool buildDrumKitFrom( const QString &path );
+
+    // A ZIP DROPPED ANYWHERE IN THE EDITOR (QBX-376, objects/sampler
+    // CONTRACT 43): does the drag carry a zip (sarchivedrop::zipsOf)? And the
+    // drop: false when it carries none (the caller's own rule applies);
+    // otherwise true, the drop accepted and a drum kit built from the zip
+    // through buildDrumKitFrom(), the key it landed on ignored -- or, with
+    // more than one zip, refused (not accepted) with the reason. `built` and
+    // `why` say the outcome.
+    static bool carriesZip( const QMimeData *mime );
+    bool zipDrop( QDropEvent *e, bool *built, QString *why );
 
     // --- for the views --------------------------------------------------------
     QSet<int>     heldKeys() const { return held_; }
@@ -265,6 +288,9 @@ public:
 
 protected:
     void closeEvent( QCloseEvent *e ) override;
+    void dragEnterEvent( QDragEnterEvent *e ) override;
+    void dragMoveEvent( QDragMoveEvent *e ) override;
+    void dropEvent( QDropEvent *e ) override;
 
 private slots:
     void refresh();
@@ -281,6 +307,7 @@ private:
     void updateZoneButtons_();
     void updateZoneMenu_();
     void runZoneEdit_( bool create );
+    bool dropTarget_( const QString &target, SSamplerViewBase **view, QPoint *pos ) const;
 
     QPointer<STrack>          track_;
     QPointer<SPluginSlot>     slot_;
@@ -300,6 +327,7 @@ private:
     QPushButton      *zoneDelete_ = nullptr;
     QPushButton      *drumKit_ = nullptr;      // "Build drum kit from folder…"
     bool              lastDrumKitOk_ = false;
+    QString           lastBodyDropWhy_;   // the body's last zip drop (dropFiles)
     QAction          *deleteKey_ = nullptr;
     bool              lastZoneEditOk_ = false;   // what the last button/key edit did
     // THE ZONE MENU (Z2): built by buildZoneMenu, open from the build until

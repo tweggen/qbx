@@ -221,7 +221,15 @@ private:
 // accepts by and what its drop does are both on the path.
 //   target = ""      "assets" (the resources dock's list: a zip is imported
 //                    into the project) | "media-browser" (the dock's tree: on
-//                    the Vault source a zip is imported into the vault)
+//                    the Vault source a zip is imported into the vault) |
+//                    "arranger" (QBX-376: the canvas, at the lane of
+//                    `trackPath` and `timePos`; a zip is refused there) |
+//                    "sampler-editor" (QBX-376: the open editor of
+//                    `trackPath`/`slotIndex`, at `at`; a zip builds a kit)
+//   trackPath = "0", timePos = "0"     the arranger's lane and project frame
+//   slotIndex = "0", at = ""           the sampler editor's slot and target:
+//                    "key:<k>" | "pad:<p>" | "map:<k>:<v>" | "zone" (the
+//                    view shown) | "editor" (its own body)
 //   paths  = ""      `;`-separated local files, relative to the working
 //                    directory (as import-into-vault's `path`)
 //   answer = ""      "" = a question the handler asks is the REAL one (a
@@ -233,7 +241,8 @@ public:
     QString name() const override
     { return QStringLiteral( "drop-files" ); }
     QStringList knownAttributes() const override
-    { return { "target", "paths", "answer", "expect", "waitMs" }; }
+    { return { "target", "paths", "answer", "expect", "waitMs",
+               "trackPath", "timePos", "slotIndex", "at" }; }
     SApplyResult apply( SProject *project ) override;
     void writeXml( QDomElement &elem ) const override;
     bool readXml( const QDomElement &elem, int version ) override;
@@ -244,6 +253,10 @@ private:
     QString answer_;
     QString expect_ = QStringLiteral( "taken" );
     int     waitMs_ = 2000;
+    QString trackPath_ = QStringLiteral( "0" );
+    qint64  timePos_   = 0;
+    int     slotIndex_ = 0;
+    QString at_;
 };
 
 // --------------------------------------------------------------------------

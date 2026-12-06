@@ -860,9 +860,13 @@ public:
     //                            "media-browser" (the dock's tree). `answer`
     //                            stands in for the user at a question the
     //                            handler asks. "" when the target took the
-    //                            drop, else why not.
+    //                            drop, else why not. QBX-376: also
+    //                            "arranger", on the canvas at the lane of
+    //                            `trackPath` and `timePos` (a zip is
+    //                            refused there, timeline CONTRACT item 56).
     QString dropFilesOn( const QString &target, const QStringList &paths,
-                         const bool *answer );
+                         const bool *answer, const QString &trackPath = QString(),
+                         offset_t timePos = 0 );
     QString describeMediaBrowser() const;
     bool    mediaBrowserBusy() const;
 
