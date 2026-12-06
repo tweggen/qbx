@@ -149,6 +149,12 @@ private:
     QString absent_;
     int     outputPorts_ = -1;
     int     inputPorts_  = -1;
+    // QBX-386: a capture port's simulated device state, applied WHILE the
+    // dialog exists, then `waitMs` of event pumping before the page is read -
+    // so the case sees an OPEN page following a hot-plug.
+    QString whileOpenPort_;
+    QString whileOpenState_;
+    int     waitMs_ = 0;
 };
 
 // set-option - write one per-user SSettings key.

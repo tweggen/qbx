@@ -31,6 +31,14 @@ public:
     virtual int  close()                                     = 0;
     virtual bool isOpen() const                              = 0;
 
+    // Is the DEVICE behind an open port still there? (QBX-386, shell inv. 95)
+    // A port can stay "open" after its device was unplugged: ALSA keeps our
+    // client while the subscription dies with the sender, even when the device
+    // comes back at the same client:port. The default is isOpen() - a backend
+    // that cannot tell says what it can, and the hub's port-list poll covers
+    // the rest. MAIN thread, like open() and close().
+    virtual bool isConnected() const { return isOpen(); }
+
     virtual std::vector<MidiPortInfo> listPorts() const       = 0;
 
     // Create (and open) a virtual destination other applications can send to.
