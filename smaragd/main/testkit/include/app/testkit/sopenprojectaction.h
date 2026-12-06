@@ -9,9 +9,10 @@
  *
  * WHY IT EXISTS: `load-project` loads INTO the running project and never runs
  * SApplication's project switch, so everything that switch does is invisible
- * to a script -- above all SLiveMonitor::projectChanged(), which marks every
- * track that arrived ARMED as inert (design D9). A gate for an inert arm needs
- * the real path.
+ * to a script -- above all SLiveMonitor::projectChanged(). Built (QBX-291) to
+ * gate design D9's inert loaded arm; since QBX-382 a loaded instrument arm is
+ * live and a loaded audio-input arm is disarmed by the load itself, and the
+ * gates hold that on this path and after `load-project` alike.
  *
  * The sequence is close-project's (stop a count-in, a take and playback,
  * detach, clear the undo history, delete), then SMainWindow::openProjectFile's:

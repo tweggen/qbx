@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-386, gate 2. AN ARMED TRACK'S CONTROLLER IS UNPLUGGED AND PLUGGED BACK
+  IN: THE NEXT NOTE IS HEARD WITH NO RE-ARM (shell inv. 95).
+
+  Before QBX-386 nothing noticed a device going away. ALSA gives a replugged
+  device a new subscription (often a new client:port), the old one is dead,
+  and the hub never re-opened a port it had opened once - so neither a re-arm
+  nor a transport restart brought the keyboard back, only an application
+  restart did. Now the hub's 500 ms poll sees the port leave the list (or its
+  subscription die), closes it, and re-opens it into the SAME fan-out when it
+  is back, so every sink a consumer holds - the live lane's, the recorder's -
+  hears it again without being told.
+
+  `midi-in-port-state state=gone` is the seam (gate 0): the capture port leaves
+  the list, an open instance goes deaf for good (its "subscription" is dead),
+  and `back` lists it again. Only a RE-OPEN hears the port after `back`.
+
+  THREE PHASES:
+    A. a note held while the port is there is heard (live_instrument_play's
+       closed form), and when the port GOES AWAY WHILE THE KEY IS DOWN the note
+       is released - the device can no longer send its note-off, so the live
+       source flushes (it would otherwise hang until the next disarm);
+    B. the head says why while the port is gone;
+    C. the port comes back and the next note is heard, NO re-arm. Its onset is
+       scanned from the note's own injection (fromMidiIn), because the capture
+       already holds phase A's note;
+    D. gone and back again between two polls: the port list looks unchanged,
+       and only the dead connection tells the hub to re-open.
+-->
+<SActionScript version="1" name="midi_port_recovery_replug">
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+    <insert-plugin trackPath="0" slotIndex="0"
+                   format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="0" nOut="2"
+                   isInstrument="true"/>
+    <set-track-input trackPath="0" input="midi:capture:any"/>
+    <arm-track trackPath="0" armed="1"/>
+    <assert-input-meter trackPath="0" contains="live=on"/>
+    <assert-track-head trackPath="0" absent="NOT MONITORED"/>
+    <wait-ms ms="600"/>
+
+    <!-- ................................. A. a held note; the cable is pulled -->
+    <midi-in-event kind="noteon" key="60" velocity="100" channel="0"/>
+    <wait-ms ms="1500"/>
+    <midi-in-port-state port="capture" state="gone"/>
+    <wait-ms ms="2500"/>
+    <assert-log contains="MIDI input port 'capture' (id 'capture') went away" level="warn"/>
+    <dump-playback-capture filename="replug_a.wav" minFrames="190000"/>
+    <assert-audio-onset filename="replug_a.wav" afterMidiIn="1" channel="0"
+                        threshold="0.05" maxFrame="12288"/>
+    <!-- Held: the closed form (100/127)/sqrt(2) = 0.556769 +-4 %. -->
+    <assert-audio-energy filename="replug_a.wav" channel="0" anchorOnset="1"
+                         startFrame="8000" frameCount="20000"
+                         minRms="0.53450" maxRms="0.57904"/>
+    <!-- ...and released once the port went away: from 2.5 s after the onset
+         (gone at ~1.5 s, seen by the poll within 0.5 s, flushed within a pump
+         lead) the sine is below one 16-bit lsb. -->
+    <assert-audio-energy filename="replug_a.wav" channel="0" anchorOnset="1"
+                         startFrame="120000" frameCount="20000"
+                         minRms="0" maxRms="0.0005"/>
+
+    <!-- ...................................... B. the head says why -->
+    <assert-track-head trackPath="0"
+                       contains="NOT MONITORED: its MIDI input 'capture' went away"/>
+
+    <!-- ............................. C. plugged back in. NO re-arm -->
+    <midi-in-port-state port="capture" state="back"/>
+    <wait-ms ms="1500"/>
+    <assert-track-head trackPath="0" absent="NOT MONITORED"/>
+    <midi-in-event kind="noteon" key="60" velocity="100" channel="0"/>
+    <wait-ms ms="1500"/>
+    <dump-playback-capture filename="replug_c.wav"/>
+    <assert-audio-onset filename="replug_c.wav" afterMidiIn="1" fromMidiIn="1"
+                        channel="0" threshold="0.05" minFrame="0" maxFrame="12288"/>
+    <midi-in-event kind="noteoff" key="60" channel="0"/>
+    <wait-ms ms="300"/>
+
+    <!-- ........ D. unplugged and back FASTER than one poll: the list never
+         looked different, so only the dead CONNECTION (MidiInput::isConnected
+         - on ALSA the subscription that died with the sender) says the port
+         must be re-opened. -->
+    <midi-in-port-state port="capture" state="gone"/>
+    <midi-in-port-state port="capture" state="back"/>
+    <wait-ms ms="1500"/>
+    <assert-log contains="MIDI input re-opened" level="info"/>
+    <midi-in-event kind="noteon" key="62" velocity="100" channel="0"/>
+    <wait-ms ms="1500"/>
+    <dump-playback-capture filename="replug_d.wav"/>
+    <assert-audio-onset filename="replug_d.wav" afterMidiIn="1" fromMidiIn="1"
+                        channel="0" threshold="0.05" minFrame="0" maxFrame="12288"/>
+    <midi-in-event kind="noteoff" key="62" channel="0"/>
+    <wait-ms ms="300"/>
+
+    <arm-track trackPath="0" armed="0"/>
+    <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="1"/>
+  </assertions>
+
+</SActionScript>

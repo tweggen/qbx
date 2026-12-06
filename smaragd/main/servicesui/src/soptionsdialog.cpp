@@ -188,6 +188,10 @@ SOptionsDialog::SOptionsDialog( QWidget *parent, int initialPage )
     loadEventEditorPage();
     loadAudioPage();
     loadMidiPage();
+    // A MIDI device plugged in or pulled while the dialog is open (QBX-386):
+    // the MIDI page follows it, keeping what the user selected.
+    connect( &SApplication::app(), &SApplication::midiInputPortsChanged,
+             this, &SOptionsDialog::refreshMidiPorts );
 
     // -1 is the "no explicit page" sentinel (AC-b1): resolve it to the page
     // this dialog was last CLOSED on, by NAME (see SOpt::OptionsLastPage's
@@ -446,8 +450,6 @@ QWidget *SOptionsDialog::buildMidiPage()
 
 void SOptionsDialog::loadMidiPage()
 {
-    SMidiOutPump *pump = SApplication::app().midiOutPump();
-
     // The two per-user values first: they do not depend on the MIDI system,
     // and a page with no pump must still show (and so remember) them.
     SSettings &s = SSettings::instance();
@@ -457,12 +459,19 @@ void SOptionsDialog::loadMidiPage()
         s.value( SOpt::MidiChaseNoteOns,
                  SOpt::def( SOpt::MidiChaseNoteOns ) ).toBool() );
 
+    fillMidiPorts( SSettings::instance().midiInputPortIds() );
+    rememberShown( { midiOffsetMs_, midiChaseNoteOns_, midiInputs_ } );
+}
+
+void SOptionsDialog::fillMidiPorts( const QStringList &wanted )
+{
+    SMidiOutPump *pump = SApplication::app().midiOutPump();
+
     midiOutputs_->clear();
     midiInputs_->clear();
     if( !pump ) {
         midiStatusLabel_->setText( "MIDI is not available." );
         midiVirtualBtn_->setEnabled( false );
-        rememberShown( { midiOffsetMs_, midiChaseNoteOns_, midiInputs_ } );
         return;
     }
 
@@ -475,7 +484,6 @@ void SOptionsDialog::loadMidiPage()
     if( outs.empty() )
         midiOutputs_->addItem( "(no MIDI output ports on this machine)" );
 
-    const QStringList wanted = SSettings::instance().midiInputPortIds();
     SMidiInputHub *hub = SApplication::app().midiInputHub();
     const std::vector<audio::MidiPortInfo> ins =
         hub ? hub->listPorts() : pump->inputPorts();
@@ -506,7 +514,32 @@ void SOptionsDialog::loadMidiPage()
             .arg( pump->backendName() )
             .arg( (int) outs.size() )
             .arg( (int) ins.size() ) );
-    rememberShown( { midiOffsetMs_, midiChaseNoteOns_, midiInputs_ } );
+}
+
+void SOptionsDialog::refreshMidiPorts()
+{
+    if( !midiInputs_ ) return;
+    // WAS THE LIST EDITED before the device moved? An untouched list is
+    // re-remembered after the rebuild, so OK still writes nothing for it
+    // (servicesui inv. 15); an edited one keeps its baseline and stays edited.
+    const auto it = shown_.constFind( midiInputs_ );
+    const bool wasEdited = ( it == shown_.constEnd() )
+                           || ( it.value() != controlValue( midiInputs_ ) );
+    QStringList wanted;
+    QStringList listedBefore;
+    for( int i = 0; i < midiInputs_->count(); ++i ) {
+        const QListWidgetItem *item = midiInputs_->item( i );
+        const QString id = item->data( Qt::UserRole ).toString();
+        if( id.isEmpty() ) continue;
+        listedBefore << id;
+        if( item->isSelected() ) wanted << id;
+    }
+    // A port that was not listed when the page was built and is now: shown
+    // selected if the STORED selection names it, as a page built now would.
+    for( const QString &id : SSettings::instance().midiInputPortIds() )
+        if( !listedBefore.contains( id ) && !wanted.contains( id ) ) wanted << id;
+    fillMidiPorts( wanted );
+    if( !wasEdited ) rememberShown( { midiInputs_ } );
 }
 
 void SOptionsDialog::applyMidiPage()

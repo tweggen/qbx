@@ -480,7 +480,6 @@ public:
     // SAppContext: a track was armed / disarmed, or its input or monitor mode
     // moved. One plan rebuild, here, on the main thread.
     void liveLanesChanged() override;
-    void trackArmedInSession( const SObject *track ) override;
 
     // Test output directory for artifacts (screenshots, renders, etc.)
     void setTestOutputDir(const QString &path);
@@ -676,6 +675,14 @@ signals:
     // A LATER scan (not the startup one) re-attached inserts whose plugin it
     // found (QBX-302); `notice` is the status line to show.
     void latePluginsReattached( const QString &notice );
+    /**
+     * A MIDI INPUT PORT CAME OR WENT (QBX-386, shell inv. 95): the backend's
+     * port list moved, or SMidiInputHub closed a port whose device left or
+     * (re-)opened one whose device is back. Raised from pollMidiInputs(), on
+     * the main thread, AFTER liveLanesChanged() has re-attached the armed
+     * tracks. The Options MIDI page rebuilds its lists from it.
+     */
+    void midiInputPortsChanged();
 
     // Proposal 34 — one tick for EVERY meter in the app, ~30 Hz.
     //   pos    is already LATENCY-COMPENSATED (see meterLatencyFrames): it is the
@@ -739,6 +746,9 @@ private slots:
     // from ITS OWN thread, so this is reached by a queued invocation and runs
     // where every other model edit runs.
     void resumeLiveAfterRender();
+    // The MIDI input device layer's tick (QBX-386): SMidiInputHub::poll()
+    // every SMidiInputHub::kPollMs, on every backend.
+    void pollMidiInputs();
 
 private:
     // Remove a DYING link from every root, by pointer value, touching nothing
@@ -767,6 +777,15 @@ private:
     // until the next unrelated live-plan rebuild (e.g. a transport stop).
     // See setCurrentProject() for the connect() call.
     void onProjectPropertyChangedForLive( const QString &key, const QVariant &value );
+    // A LOAD INTO THE CURRENT PROJECT rebuilds the live set (QBX-382, shell
+    // CONTRACT 11b). `load-project` loads into the running SProject and runs
+    // no project switch, so projectChanged() never sees what the file armed;
+    // without this an instrument track saved armed was not live after it,
+    // and the live state of the REPLACED document dangled. QUEUED: File ->
+    // Open emits loaded() BEFORE its second setCurrentProject() has pushed
+    // the loaded project's rate. Pointer-to-member, for UniqueConnection
+    // (see above).
+    void onProjectLoadedForLive();
     // An unregistered arrangement takes its selection entry with it.
     // `selections_` is keyed by arrangement NAME, so an entry left behind is
     // inherited by the next root registered under that name. QBX-230.
@@ -844,6 +863,7 @@ private:
     void noteScanStarted_( bool startup ) { pluginScanIsStartup_ = startup; }
     void onPluginScanFinished_();
     QTimer *meterTimer_ = nullptr;    // drives meterTick (proposal 34)
+    QTimer *midiPortTimer_ = nullptr; // drives pollMidiInputs (QBX-386)
     // The count-in / pre-roll sequencer (proposal 21 L5). A 5 ms poll rather
     // than a single-shot QTimer of the count-in's DURATION: the count-in ends
     // when the RT has actually been handed N bars of click, which is a frame

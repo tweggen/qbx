@@ -5,10 +5,13 @@
 
 #include "app/actions/sactionregistry.h"
 #include "app/model/sappcontext.h"
+#include "app/model/sarmcensus.h"
 #include "app/model/sobjectpath.h"
 #include "app/model/splacements.h"
 #include "app/model/sproject.h"
 #include "app/objects/track/strack.h"
+#include "app/persistence/sprojectloader.h"
+#include "tw/core/twlog.h"
 
 using namespace strackpath;
 
@@ -64,11 +67,6 @@ SApplyResult SArmTrackAction::apply( SProject *project )
 
     SAction *inverse = new SArmTrackAction( trackPath_, track->isArmedForRecording() );
     track->setArmedForRecording( armed_ );
-    // An arm OR a disarm made now ends the inertness a loaded arm starts with
-    // (design D9, QBX-291): a disarm too, because the button shows a loaded
-    // arm as armed, so the user's first click on it disarms and the second
-    // arms -- and that second click must make the track live.
-    SAppContext::get().trackArmedInSession( track );
     // The live set is {armed && monitorEffective}, plus {monitor == on} under
     // `mixer/monitorArming=any` (design D9, narrowed by QBX-260), so arming is
     // a plan-rebuild trigger even when nothing else moved -- and under the
@@ -185,4 +183,34 @@ static const bool s_reg_live_input_actions = (
         QStringLiteral( "set-track-input" ), []{ return new SSetTrackInputAction; } ),
     SActionRegistry::instance().registerType(
         QStringLiteral( "set-monitor-mode" ), []{ return new SSetMonitorModeAction; } ),
+    true );
+
+// --- a project saved ARMED (QBX-382, shell CONTRACT 11b) --------------------
+//
+// The author's decision of 2026-12-06, replacing design D9's "every loaded arm
+// is inert": a track that comes out of a project file armed is LIVE at once
+// when its input is MIDI (an instrument track -- nothing here touches it, the
+// live monitor's next refresh simply finds it armed), and DISARMED when its
+// input is AUDIO, because a live microphone into the speakers can feed back.
+// Cleared rather than kept inert so the R button shows what is true: a lit
+// button on a silent track is what the user called a bug.
+//
+// A POST-LOAD PASS, so File -> Open, the testkit's `open-project` and
+// `load-project` all run it: every one of them goes through
+// SLoadProjectAction, and only that runs these passes. A direct model write,
+// NOT `arm-track`: a load is not undoable and starts with a clean stack, so
+// the clear is no undo step and does not mark the project modified -- the
+// next save simply writes the track disarmed. Every root, as the census walks
+// them: an arm loaded inside an arrangement is disarmed the same way.
+static const bool s_reg_loaded_arm_postload = (
+    SProjectLoader::registerPostLoadPass( []( SProject &p ) {
+        for( SObject *lane : sarm::armedLanesInProject( &p ) ) {
+            STrack *t = dynamic_cast<STrack *>( lane );
+            if( !t || !t->hasAudioTrackInput() ) continue;
+            t->setArmedForRecording( false );
+            TW_LOGI( "model", "[LOAD] '%s' was saved armed with an audio input; "
+                              "loaded disarmed (QBX-382)",
+                     t->getSName().toStdString().c_str() );
+        }
+    } ),
     true );

@@ -1,0 +1,111 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-382: A TRACK SAVED ARMED WITH AN AUDIO INPUT LOADS DISARMED, AND ITS R
+  BUTTON SAYS SO (shell CONTRACT 11b).
+
+  The author's decision of 2026-12-06, replacing design D9's inert loaded
+  arm: an armed AUDIO-input track must not monitor on load (a live microphone
+  into the speakers can feed back), and rather than staying armed-but-inert
+  - the R button lit over a silent track, which is what the author called a
+  bug - its arm flag is CLEARED by the load. The clear is a post-load pass, so
+  it runs on every route through SLoadProjectAction; it is a direct model
+  write, so it is NO undo step and does NOT mark the project modified (the
+  next save writes the track disarmed). The instrument half (an instrument
+  track saved armed is live at once) is live_arm_loaded_instrument; it rides
+  along here as the CONTROL that the pass discriminates by input and does not
+  simply drop every arm.
+
+  One project, three armed tracks:
+    0     audio input (the paced file input; RUN_SERIAL with
+          SMARAGD_AUDIO_INPUT_BACKEND set in smaragd/CMakeLists.txt, so the
+          track is provably LIVE before the save)
+    1     an instrument on a MIDI input (the control)
+    Arr:0 audio input, inside an arrangement (the pass walks every root)
+  Sections:
+    A. armed in this session: all three live (sources=3), every R button lit
+    B. load-project: two [LOAD] lines; the two audio tracks' flags OFF and
+       their buttons OFF, the instrument still armed, lit and live; the live
+       set is the instrument alone (sources=1); nothing to save
+    C. open-project: the same, and the undo history empty
+    D. the next save writes them disarmed: save, open again, no [LOAD] line
+    E. the user arms the audio track again: live, button lit (the button is
+       an ordinary arm, nothing about the load lingers)
+-->
+<SActionScript version="1" name="live_arm_loaded_audio">
+
+  <setup project="new"/>
+
+  <actions>
+    <!-- ===================================== A. armed in this session -->
+    <add-track index="-1"/>
+    <set-track-input trackPath="0" input="audio:file:1"/>
+    <arm-track trackPath="0" armed="1"/>
+    <add-track index="-1"/>
+    <insert-plugin trackPath="1" slotIndex="0"
+                   format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="0" nOut="2"
+                   isInstrument="true"/>
+    <set-track-input trackPath="1" input="midi:capture:any"/>
+    <arm-track trackPath="1" armed="1"/>
+    <create-arrangement name="Arr"/>
+    <add-track arrangement="Arr" index="-1"/>
+    <set-track-input trackPath="Arr:0" input="audio:file:1"/>
+    <arm-track trackPath="Arr:0" armed="1"/>
+    <wait-ms ms="300"/>
+    <assert-input-meter trackPath="0" contains="live=on"/>
+    <assert-input-meter trackPath="0" contains=" sources=3"/>
+    <assert-input-meter trackPath="0" contains=" midi=1"/>
+    <assert-track-head trackPath="0" contains="|armLit=1"/>
+    <assert-track-head trackPath="1" contains="|armLit=1"/>
+    <assert-track-head trackPath="Arr:0" contains="|armLit=1"/>
+    <save-project path="../../build/test-output/live_arm_loaded_audio/armed.qxp"/>
+
+    <!-- ================================== B. load-project: disarmed -->
+    <load-project path="../../build/test-output/live_arm_loaded_audio/armed.qxp"/>
+    <assert-log contains="was saved armed with an audio input; loaded disarmed (QBX-382)"
+                level="info" minCount="2" maxCount="2" since="load-project"/>
+    <assert-input-meter trackPath="0" contains="live=on"/>
+    <assert-input-meter trackPath="0" contains=" sources=1"/>
+    <assert-input-meter trackPath="0" contains=" midi=1"/>
+    <assert-track-head trackPath="0" contains="|armLit=0"/>
+    <assert-track-head trackPath="1" contains="|armLit=1"/>
+    <assert-track-head trackPath="1" absent="NOT MONITORED"/>
+    <assert-track-head trackPath="Arr:0" contains="|armLit=0"/>
+    <assert-unsaved-changes expect="0"/>
+
+    <!-- ================================== C. open-project: the same -->
+    <open-project path="../../build/test-output/live_arm_loaded_audio/armed.qxp"/>
+    <assert-log contains="was saved armed with an audio input; loaded disarmed (QBX-382)"
+                level="info" minCount="2" maxCount="2" since="open-project"/>
+    <assert-input-meter trackPath="0" contains="live=on"/>
+    <assert-input-meter trackPath="0" contains=" sources=1"/>
+    <assert-input-meter trackPath="0" contains=" midi=1"/>
+    <assert-track-head trackPath="0" contains="|armLit=0"/>
+    <assert-track-head trackPath="0" absent="NOT MONITORED"/>
+    <assert-track-head trackPath="1" contains="|armLit=1"/>
+    <assert-track-head trackPath="1" absent="NOT MONITORED"/>
+    <assert-track-head trackPath="Arr:0" contains="|armLit=0"/>
+    <assert-unsaved-changes expect="0" undoEntries="0"/>
+
+    <!-- ============================ D. the next save writes them disarmed -->
+    <save-project path="../../build/test-output/live_arm_loaded_audio/resaved.qxp"/>
+    <open-project path="../../build/test-output/live_arm_loaded_audio/resaved.qxp"/>
+    <assert-log contains="loaded disarmed" minCount="0" maxCount="0" since="open-project"/>
+    <assert-input-meter trackPath="0" contains=" sources=1"/>
+    <assert-track-head trackPath="0" contains="|armLit=0"/>
+    <assert-track-head trackPath="1" contains="|armLit=1"/>
+
+    <!-- ================================ E. armed again: an ordinary arm -->
+    <arm-track trackPath="0" armed="1"/>
+    <wait-ms ms="300"/>
+    <assert-input-meter trackPath="0" contains="live=on"/>
+    <assert-input-meter trackPath="0" contains=" sources=2"/>
+    <assert-track-head trackPath="0" contains="|armLit=1"/>
+    <assert-track-head trackPath="0" absent="NOT MONITORED"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="2"/>
+  </assertions>
+</SActionScript>

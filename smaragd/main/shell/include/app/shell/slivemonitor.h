@@ -157,16 +157,11 @@ public:
      * pumpEdits() -> planSignature() read the dead tracks.
      */
     void projectAboutToChange();
-    /// A project was loaded: every track that arrived armed is INERT until the
-    /// user arms it in this session (design D9).
+    /// A project became current: rebuild the live set from what it holds. A
+    /// track that arrived ARMED is an ordinary arm (QBX-382, replacing design
+    /// D9's inert loaded arm): an instrument track is live at once, and an
+    /// audio-input track never gets here armed, because the load disarmed it.
     void projectChanged();
-    /// The track was armed or disarmed in THIS session (arm-track): it is no
-    /// longer inert (design D9, QBX-291). Nothing else ever took a track off
-    /// the inert list, so a project saved with an armed track could not be
-    /// monitored on that track for the rest of the session.
-    void armedInSession( const SObject *track );
-    /// How many tracks are inert right now (describe(), the gate).
-    int inertCount() const { return (int) inertlyArmed_.size(); }
     /// Why an ARMED track is not live right now, "" when it is live or not
     /// armed (QBX-292). The arm button's tooltip reads it.
     QString skipReason( const STrack *track ) const;
@@ -321,9 +316,8 @@ private:
     SStdMixer *rootMixer() const;
     // The live set over EVERY root: the master's closure, then each
     // arrangement's, in name order (QBX-286). The one spelling refresh() and
-    // projectChanged() both use, so the inert seed and the plan agree.
-    SLiveClosure computeLiveClosure( bool playing, bool recording,
-                                     const std::vector<const STrack *> &inert ) const;
+    // projectChanged() both use.
+    SLiveClosure computeLiveClosure( bool playing, bool recording ) const;
     // Every registered arrangement root that is a mixer, in name order.
     std::vector<std::pair<QString, SStdMixer *> > arrangementMixers() const;
     void applyExclusion( const SLiveClosure &affected );  // flags -> wiring
@@ -517,9 +511,6 @@ private:
     std::map<const STrack *, QString> skips_;
     bool refreshPlan_();
     void reportSkips_();
-
-    // Tracks whose ArmedForRecording came out of a file (design D9).
-    std::vector<const STrack *> inertlyArmed_;
 
     // >= 0 while a transport edge is in flight: the state the closure must
     // be computed for, which is not yet the app's own flag.

@@ -600,6 +600,11 @@ const Fixture kFixtures[] = {
       "<assert-audio-onset filename='cap.wav' channel='1' startFrame='4096'"
       " threshold='0.05' window='128' minFrame='0' maxFrame='12288'"
       " afterMidiIn='1'/>" },
+    // ...scanning from the last injection (QBX-386).
+    { "assert-audio-onset",
+      "<assert-audio-onset filename='cap.wav' channel='0' startFrame='0'"
+      " threshold='0.05' window='64' minFrame='0' maxFrame='12288'"
+      " afterMidiIn='1' fromMidiIn='1'/>" },
     // ...and its two-channel form (QBX-271): exclusive with afterMidiIn.
     { "assert-audio-onset",
       "<assert-audio-onset filename='cap.wav' channel='0' startFrame='0'"
@@ -868,6 +873,10 @@ const Fixture kFixtures[] = {
     { "assert-midi-options",
       "<assert-midi-options contains='backend=capture' absent='virtual=no'"
       " outputPorts='1' inputPorts='1'/>" },
+    // ...read after the capture device moved while the dialog was open (QBX-386).
+    { "assert-midi-options",
+      "<assert-midi-options outputPorts='-1' inputPorts='1' absent='id=capture'"
+      " whileOpenPort='capture' whileOpenState='gone' waitMs='1500'/>" },
     { "set-option", "<set-option key='midi/outOffsetMs' value='120'/>" },
     // QBX-387. device/running are written only when given.
     { "set-output-device", "<set-output-device id='capture-b'/>" },
@@ -914,6 +923,8 @@ const Fixture kFixtures[] = {
     { "midi-in-replay",
       "<midi-in-replay filePath='perf.mid' track='1' channel='3'"
       " startFrame='96000' timeoutMs='5000'/>" },
+    // QBX-386: the capture port's simulated device.
+    { "midi-in-port-state", "<midi-in-port-state port='capture' state='gone'/>" },
     { "wait-ms", "<wait-ms ms='3600'/>" },
 
     // assert-plugin-browser (QBX-78). `plugins`, `filter`, `format`,
