@@ -644,14 +644,50 @@ changed for it.
       (`ch`, `oh`, `bd`, `sd`, `cp`, …) in a folder that also holds a longer
       non-drum word it could stand for (`ch` beside `chord`). An ambiguous or
       unclassified file is never dropped: it goes on a free key above the GM
-      range (82..127, then 34..0), in path order, marked in the report.
+      range (82..127, then 34..0), in path order, after every leftover of
+      pass 2 below, marked in the report.
     - **Variants**: velocity tags split the range into equal windows
       (softest lowest; a tag shared by several files is a round robin inside
-      its window), plain numbering is one round-robin group, at most four
-      layers a zone; the rest goes on the role's next GM key (a second kick
-      on 35) and then on free keys, marked `overflow`. Different names of one
-      role are different groups. A `loop` name or a file longer than
-      `maxSeconds` is `not-one-shot` and not mapped.
+      its window), an explicit round-robin marker and its number (`rr 2`,
+      `alt1`, `var 3`) makes one round-robin group, at most four layers a
+      zone. **A PLAIN number is a different sound, not a variant** (QBX-381,
+      the author's decision of 2026-12-06): `Kick 1` and `Kick 2`, like
+      `Kick Deep` and `BD Punch`, are two kicks on two keys. Several sounds
+      of one role are ordered by their name without the number, then by the
+      number's VALUE (`Kick 2` before `Kick 10`), then by path. A `loop` name
+      or a file longer than `maxSeconds` is `not-one-shot` and not mapped.
+    - **The keys: TWO PASSES** (QBX-381, the author's decisions of
+      2026-12-06).
+      **Pass 1** gives every sound its role's standard key: each role's
+      first sound its first key, then the role's other standard keys to the
+      next sounds (a second kick on 35, a second snare on 40, a low bongo on
+      61 before a second high one may take it), a group's first zone before
+      its further ones (more than four layers). **The toms are PACKED** on
+      the white keys F..C, 41 43 45 47 48, lowest on 41, in the order floor
+      < high floor < low < tom < mid < high; toms of one word follow their
+      plain number the drummer's way, **Tom 1 the HIGHEST** (`Tom 1..5` on 48
+      47 45 43 41, `Tom 1..3` on 45 43 41); toms placed by their sound (role
+      `tom`) come after the named plain toms, by measured pitch. So a lone tom
+      of any word plays on 41, floor/low/mid/high on 41/43/45/47, and a fifth
+      named one puts the high tom on 48. `roleKeys()` gives a tom its place in
+      a full five-tom kit; the packing decides.
+      **Pass 2** places the LEFTOVERS (a role's sounds beyond its standard
+      keys, a sixth tom, a group's further zones) on a key the kit leaves
+      empty after pass 1, NEAR the role's standard keys: **at most 6
+      semitones** away (`kNearby`, a tritone), the nearest first, the lower of
+      two equally near; **kicks only downward** from 36 (`Kick 1..4` on 36
+      35 34 33, at most down to 30), **toms only upward** from 48 (the
+      leftovers are the highest toms: 49, or 50 beside a crash). Nothing free
+      that near: **on top**, the free keys 82..127, then 34..0. "Nearby" is a
+      bounded distance rather than "anywhere in the GM range 27..81" so a
+      leftover snare never lands an octave away among the percussion.
+      Leftovers are placed in group order, all of them before the
+      unclassified and ambiguous files take their free keys.
+      **`overflow`** still marks every zone off its role's first standard key
+      (for a tom: off its packed key, i.e. a sixth tom or a further zone);
+      the report grammar is unchanged. Gates: `drumkitmap_test` (each rule
+      over invented names), `sampler_drum_map`, `sampler_drum_kit_editor`,
+      `sampler_drum_map_audio`, `sampler_drum_map_hat_split`.
     - **The zones**: one key each (`keyLo` = `keyHi` = `rootKey`), `keyTrack`
       0, `mode` oneshot; the three hats share CHOKE GROUP 1 (the core's
       groups, DESIGN §2), so a closed or pedal hat cuts an open one. The
@@ -711,8 +747,10 @@ changed for it.
       for an ambiguous name only when the sound's role is one of the name's
       own candidates. Not-one-shot is decided before, and stays.
     - A file placed by its sound is its OWN group (no variants are read from
-      a name that said nothing); two or more toms placed by sound are spread
-      over 41 43 45 47 48 50 by pitch.
+      a name that said nothing); toms placed by sound keep the role `tom` and
+      are packed with the kit's other toms on 41 43 45 47 48 by their
+      measured pitch, lowest first (invariant 36's keys, QBX-381; until then
+      they were spread over 41 43 45 47 48 50 and renamed by rung).
     - **The report** APPENDS `|by-audio|features=…` (and
       `|name-ambiguous=a/b`) to such a line and `|by-audio=N` to the summary;
       no stage-1 field moves. `audio="0"` on the verb turns the fallback off.
@@ -733,7 +771,9 @@ changed for it.
       family, so it is not a by-audio placement: the line keeps `by=` and
       APPENDS `|split-by-sound|features=…`, the summary `|split-by-sound=N`
       (after `by-audio`). Grouping is by the split role, so two generic hats
-      that both sound closed stay one round-robin group. Not analysed, or
+      of one round-robin set (`Hat rr1`, `Hat rr2`) that both sound closed
+      stay one group; `Hat 01` and `Hat 02` are two sounds since QBX-381
+      (invariant 36), the second near 42. Not analysed, or
       `audio="0"`: the name alone (closed). Ride vs crash stays unsplit, and
       cymbals found by sound stay on 49 (the author's decision).
 
@@ -1374,9 +1414,10 @@ absolute (there is nothing to be relative to).
   orphaned link dropped).
 
 - `qxa.sampler_drum_map` (QBX-351) — a GENERATED folder (write-test-sample)
-  mapped over a one-zone program: kick / snare / hats / toms on their GM keys,
-  a second kick on 35 (overflow), a velocity set as three windows, a numbered
-  set as one round-robin group, the hats in choke group 1, an ambiguous and an
+  mapped over a one-zone program: kick / snare / hats on their GM keys, the
+  toms packed (41 43 45, QBX-381), a second kick on 35 (overflow), a velocity
+  set as three windows, an `rr` set as one round-robin group, a plain-numbered
+  clap pair as two sounds (the second near 39, on 40), the hats in choke group 1, an ambiguous and an
   unclassified file on 82 / 83, a loop and a long file not-one-shot, three
   skipped files counted, the name replaced and the pads kept, the files
   decoding where the layers say; undo EXACT (no ignoreNextId), redo the same
@@ -1384,10 +1425,13 @@ absolute (there is nothing to be relative to).
   the same on a library instance as overlay verbs, undo exact but for the
   overlay's nextId. `drumkitmap_test` — every role the vocabulary claims, the
   ambiguity rules, each variant rule, overflow, the free-key order and
-  exhaustion, not-one-shot and the report line for line.
+  exhaustion, not-one-shot and the report line for line; since QBX-381
+  plain numbers as separate sounds, kicks downward, snares 38/40 then near,
+  the tom packing (numbered, named, by pitch, a sixth tom), the two passes
+  (a leftover never takes a later role's key) and a crowded kit on top.
 - `qxa.sampler_drum_map_audio` (QBX-351 stage 2) — a GENERATED folder of
-  unnamed hits mapped by their sound (kick 36, closed hat 42, tom 45, crash
-  49), an ambiguous name resolved within its candidates (snare 38,
+  unnamed hits mapped by their sound (kick 36, closed hat 42, tom 41 since
+  QBX-381, crash 49), an ambiguous name resolved within its candidates (snare 38,
   `name-ambiguous`), a CLAP NAME on a kick's sound kept a clap (the name
   wins), steady noise left unclassified, a long kick left not-one-shot; then
   the same folder with `audio="0"`. `drumaudio_test` — the held-out accuracy
@@ -1397,11 +1441,12 @@ absolute (there is nothing to be relative to).
   are kept, unclassified and ambiguous ones are not.
 - `qxa.sampler_drum_map_hat_split` (QBX-366) — a GENERATED folder `Hat 01`
   (long, open-hat synth) and `Hat 02` (short) lands on 46 and 42 with
-  `split-by-sound`; the same folder with `audio="0"` is one closed-hat
-  round-robin group on 42; `Open Hat` (short) and `Closed Hat` (long) keep
+  `split-by-sound`; the same folder with `audio="0"` is two closed hats, 42
+  and 41 (QBX-381: plain numbers are two sounds); `Open Hat` (short) and `Closed Hat` (long) keep
   their names' keys, 46 and 42, and no line says `split-by-sound`.
   `drumaudio_test`'s `hatSplit()` — the boundary, `HH 2` and a `Hats/01`
-  folder name, two closed-sounding hats as one round-robin zone, explicit
+  folder name, two closed-sounding `rr` hats as one round-robin zone (two
+  plain-numbered ones as two, QBX-381), explicit
   open/closed/pedal names kept, audio off and not analysed by name.
 
 ## Not gated / known limits

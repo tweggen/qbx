@@ -13,8 +13,9 @@
        the question "no".
 
        The folder is GENERATED (write-test-sample: synthesised hits, invented
-       names; the author's legal rule of 2026-12-03). It holds a kick pair (a
-       round robin), a snare, an open hat by name, a plain "Hat 01" (closed or
+       names; the author's legal rule of 2026-12-03). It holds a numbered kick
+       pair (two kicks since QBX-381: Kick 01 on 36, Kick 02 below it on 35,
+       marked overflow), a snare, an open hat by name, a plain "Hat 01" (closed or
        open by its decay: split-by-sound), "Mystery" (a tom by its sound:
        by-audio), an ambiguous "Kick Snare Layer" and an unclassified
        "Texture" (both noise, which the sound does not settle), a loop, and a
@@ -82,10 +83,10 @@
     <assert-sampler-editor trackPath="0" slotIndex="0" contains="|status=Drum kit from “Test Kit” on “Drums”"/>
     <!-- the report: the program's own lines, in words, the marked ones marked -->
     <assert-drum-kit-report contains="|title=Drum kit from “Test Kit”|"/>
-    <assert-drum-kit-report contains="|summary=8 sounds from “Test Kit” on 7 keys of “Drums”. Marked below: 1 unclassified, 1 ambiguous, 1 placed by its sound, 1 hat split by its sound, 1 not a one-shot. 1 file skipped (hidden, not audio, or unreadable).|rows=9|marked=5"/>
-    <assert-drum-kit-report contains="&#10;36|C2|Kick|Kick 01.wav|layer 1/2, round robin||&#10;36|C2|Kick|Kick 02.wav|layer 2/2, round robin||&#10;38|D2|Snare|Snare.wav|||&#10;"/>
+    <assert-drum-kit-report contains="|summary=8 sounds from “Test Kit” on 8 keys of “Drums”. Marked below: 1 unclassified, 1 ambiguous, 1 placed by its sound, 1 hat split by its sound, 1 not a one-shot. 1 file skipped (hidden, not audio, or unreadable).|rows=9|marked=6"/>
+    <assert-drum-kit-report contains="&#10;35|B1|Kick|Kick 02.wav||overflow|Another kick: on a free key near its family's own.&#10;36|C2|Kick|Kick 01.wav|||&#10;38|D2|Snare|Snare.wav|||&#10;"/>
     <assert-drum-kit-report contains="&#10;42|F#2|Closed hat|Hat 01.wav|choke group 1|split-by-sound|The name says only hat; its decay says closed hat."/>
-    <assert-drum-kit-report contains="&#10;45|A2|Tom|Mystery.wav||by-audio|The name says no drum; its sound says tom."/>
+    <assert-drum-kit-report contains="&#10;41|F2|Tom|Mystery.wav||by-audio|The name says no drum; its sound says tom."/>
     <assert-drum-kit-report contains="&#10;46|A#2|Open hat|Open Hat.wav|choke group 1||&#10;"/>
     <assert-drum-kit-report contains="&#10;82|A#5|-|Kick Snare Layer.wav||ambiguous|The name could be kick or snare: it is on a free key, move it where it belongs."/>
     <assert-drum-kit-report contains="&#10;83|B5|-|Texture.wav||unclassified|The name says no drum: it is on a free key, move it where it belongs."/>
@@ -93,9 +94,9 @@
     <assert-drum-kit-report absent="notes.txt"/>
     <!-- ...and they ARE the program's report (the seam assert-drum-map reads) -->
     <assert-drum-map trackPath="0" slotIndex="0"
-                     line="summary|files=9|mapped=8|zones=7|unclassified=1|ambiguous=1|not-one-shot=1|no-free-key=0|skipped=1|by-audio=1|split-by-sound=1"/>
-    <assert-drum-map trackPath="0" slotIndex="0" contains="key=45|role=tom|file=Mystery.wav|layer=1/1|vel=1-127|rr=0|choke=0|by-audio"/>
-    <assert-sampler-program trackPath="0" slotIndex="0" zones="7"/>
+                     line="summary|files=9|mapped=8|zones=8|unclassified=1|ambiguous=1|not-one-shot=1|no-free-key=0|skipped=1|by-audio=1|split-by-sound=1"/>
+    <assert-drum-map trackPath="0" slotIndex="0" contains="key=41|role=tom|file=Mystery.wav|layer=1/1|vel=1-127|rr=0|choke=0|by-audio"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" zones="8"/>
 
     <!-- one undo takes the kit back: the program plays nothing again -->
     <undo/>
@@ -121,10 +122,10 @@
     <drum-kit-queue reset="1" folder="../../build/test-output/sampler_drum_kit_editor/kit/Test Kit" answer="yes"/>
     <sampler-editor trackPath="0" slotIndex="0" action="drum-kit"/>
     <assert-drum-kit-report open="1" asked="1" question="“Drums” plays 1 zone."/>
-    <assert-sampler-program trackPath="0" slotIndex="0" differsFromCaptured="before" zones="7" capture="after"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" differsFromCaptured="before" zones="8" capture="after"/>
     <assert-sampler-program trackPath="0" slotIndex="0" scope="program" id="0" attr="name" value="Test Kit"/>
     <assert-sampler-editor trackPath="0" slotIndex="0" contains="|undoIndex=6|"/>
-    <assert-drum-kit-report contains="|rows=9|marked=5"/>
+    <assert-drum-kit-report contains="|rows=9|marked=6"/>
     <assert-drum-kit-report contains="&#10;83|B5|-|Texture.wav||unclassified|"/>
     <undo/>
     <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="before" zones="1" nextId="3"/>
