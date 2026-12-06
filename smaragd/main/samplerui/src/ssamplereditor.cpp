@@ -4,6 +4,9 @@
 #include "app/actions/sactionhistory.h"
 #include "app/actions/sactionregistry.h"
 #include "app/actions/scompositeaction.h"
+#include "app/media/smediadrop.h"
+#include "app/media/smediatypes.h"
+#include "app/model/sfilepathref.h"
 #include "app/model/splacements.h"
 #include "app/model/sproject.h"
 #include "app/objects/track/spluginchain.h"
@@ -31,6 +34,7 @@
 #include <QContextMenuEvent>
 #include <QCoreApplication>
 #include <QDial>
+#include <QDir>
 #include <QDomDocument>
 #include <QDragEnterEvent>
 #include <QDropEvent>
@@ -539,15 +543,17 @@ bool SSamplerEditor::submitVerbXml( const QString &xml, quint64 gesture, QString
 //   * a zone (the Zone view's, a Map rectangle): its layer 1 takes the source
 //     (set-layer src); a zone with no layer gets one (add-layer);
 //   * a key, or a pad's key: the ONE zone covering it is the target, as above;
-//     no zone: a new one-key zone rooted there with the source as its layer;
-//     more than one zone: REFUSED with a reason (drop on a zone instead).
+//     no zone: a new zone over the FREE keys of that key's octave around it
+//     (dropZoneRange, QBX-378), rooted on the key, with the source as its
+//     layer; more than one zone: REFUSED with a reason (drop on a zone instead).
 // `file:<path>` is the layer's src as written; `asset:<name>` links the asset
 // (proposal 56 §4.7), which only set-layer can do, so a new zone or layer for
 // an asset is ONE composite: the add with an explicit id from nextId (QBX-265)
 // and the set-layer naming the layer id that follows it. `media:` (a remote
 // item) is refused: the media cache's fetch-then-place hook is not reachable
 // from this module.
-bool SSamplerEditor::dropOn( const QString &payload, int key, std::uint32_t zoneId, QString *why )
+bool SSamplerEditor::dropOn( const QString &payload, int key, std::uint32_t zoneId, QString *why,
+                             bool copyIn )
 {
     auto fail = [why]( const QString &w ) {
         if( why ) *why = w;
@@ -584,6 +590,37 @@ bool SSamplerEditor::dropOn( const QString &payload, int key, std::uint32_t zone
         if( covering.size() == 1 ) zoneId = covering.front();
     }
 
+    // AN OS DROP'S FILE IS COPIED INTO THE PROJECT (QBX-378, objects/sampler
+    // CONTRACT 44), now that the target takes it: plan 38's copy rules into
+    // <project>/media/ ("name (2).ext" on a clash, never an overwrite, the
+    // same bytes reused), the layer naming the copy project-relative. An
+    // untitled project has no folder: plan 38 then references the file where
+    // it lies (materialiseIntoProject's fallback), and so does this, saying so.
+    QString copied;
+    if( copyIn && !asset ) {
+        const QString given = QDir::cleanPath( QFileInfo( src.mid( 5 ) ).absoluteFilePath() );
+        SProject *project = SApplication::app().getCurrentProject();
+        const QString projectFile = project ? project->projectFilePath() : QString();
+        if( projectFile.isEmpty() ) {
+            src = QStringLiteral( "file:" ) + given;
+            copied = tr( "The project is unsaved, so “%1” was not copied into it: the layer uses it "
+                         "where it lies. Save the project and drop it again to copy it in." )
+                         .arg( QFileInfo( given ).fileName() );
+            qWarning().noquote() << "sampler editor: outside drop on an untitled project:" << given;
+        } else {
+            QString w;
+            const QString to = smediadrop::materialiseIntoDir(
+                given, QFileInfo( given ).fileName(),
+                QDir( project->projectDir() ).filePath( QStringLiteral( "media" ) ), {}, &w );
+            if( to.isEmpty() ) return fail( tr( "“%1” could not be copied into the project: %2" )
+                                                .arg( QFileInfo( given ).fileName(), w ) );
+            src    = QStringLiteral( "file:" ) + SFilePathRef::toStored( to, projectFile );
+            copied = tr( "Copied “%1” into the project as %2." )
+                         .arg( QFileInfo( given ).fileName(), src.mid( 5 ) );
+            qInfo().noquote() << "sampler editor: outside drop copied" << given << "to" << to;
+        }
+    }
+
     const QString trackPath = currentTrackPath();
     const int     slotIndex = currentSlotIndex();
     QDomDocument doc;
@@ -604,10 +641,12 @@ bool SSamplerEditor::dropOn( const QString &payload, int key, std::uint32_t zone
     const std::uint32_t nextId = ( prog && prog->isLibrary() ) ? prog->library()->nextOverlayId() : m.nextId();
     const QString next = QString::number( nextId );
     if( !zoneId ) {
-        // A new one-key zone rooted on the key.
+        // A new zone over the free keys of the octave around the key, rooted
+        // on the key (QBX-378).
+        const ZoneRange r = dropZoneRange( key );
         QDomElement z = verbElement( doc, QStringLiteral( "add-zone" ),
-                                     { { QStringLiteral( "keyLo" ), k },
-                                       { QStringLiteral( "keyHi" ), k },
+                                     { { QStringLiteral( "keyLo" ), QString::number( r.lo ) },
+                                       { QStringLiteral( "keyHi" ), QString::number( r.hi ) },
                                        { QStringLiteral( "rootKey" ), k } } );
         if( asset ) z.setAttribute( QStringLiteral( "id" ), next );
         QDomElement layer = doc.createElement( QStringLiteral( "layer" ) );
@@ -643,9 +682,30 @@ bool SSamplerEditor::dropOn( const QString &payload, int key, std::uint32_t zone
             }
         }
     }
-    if( verbs.size() == 1 ) return submitCounted( verbs.front(), verbs.front()->name(), why );
-    auto *comp = new SCompositeAction( verbs );
-    return submitCounted( comp, QStringLiteral( "drop" ), why );
+    const bool ok = verbs.size() == 1
+                        ? submitCounted( verbs.front(), verbs.front()->name(), why )
+                        : submitCounted( new SCompositeAction( verbs ), QStringLiteral( "drop" ), why );
+    if( ok && !copied.isEmpty() ) setStatus( copied );
+    return ok;
+}
+
+SSamplerEditor::ZoneRange SSamplerEditor::dropZoneRange( int key ) const
+{
+    ZoneRange r;
+    if( key < 0 || key > 127 ) return r;
+    const audio::twSamplerProgramModel emptyModel;
+    SSamplerProgram *prog = program();
+    const audio::twSamplerProgramModel &m = prog ? prog->model() : emptyModel;
+    // The octave C..B holding the key (MIDI octave = key / 12; the top one
+    // ends at 127).
+    const int base = key - key % 12;
+    const int top  = std::min( base + 11, 127 );
+    auto free = [&m]( int k ) { return m.zonesCoveringKey( k ).empty(); };
+    r.lo = r.hi = key;
+    while( r.lo - 1 >= base && free( r.lo - 1 ) ) --r.lo;
+    while( r.hi + 1 <= top && free( r.hi + 1 ) ) ++r.hi;
+    r.rule = QStringLiteral( "drop" );
+    return r;
 }
 
 // ---------------------------------------------------------------- new / delete
@@ -1192,6 +1252,20 @@ bool SSamplerEditor::zipDrop( QDropEvent *e, bool *built, QString *why )
     const QStringList zips = sarchivedrop::zipsOf( e->mimeData() );
     if( zips.isEmpty() ) return false;
     *built = false;
+    // A zip and audio files in one drop (QBX-378): neither a kit nor a layer
+    // is what the user meant without asking, so it is REFUSED, nothing asked.
+    const QStringList audio = outsideAudioOf( e->mimeData() );
+    if( !audio.isEmpty() ) {
+        QStringList names;
+        for( const QString &z : zips ) names << QFileInfo( z ).fileName();
+        for( const QString &a : audio ) names << QFileInfo( a ).fileName();
+        *why = tr( "A zip and audio files in one drop (%1): drop the zip alone to build a drum kit, "
+                   "or one audio file on a key, pad or zone." )
+                   .arg( names.join( QStringLiteral( ", " ) ) );
+        qWarning().noquote() << "sampler editor: mixed drop refused:" << *why;
+        setStatus( *why );
+        return true;
+    }
     if( zips.size() > 1 ) {
         QStringList names;
         for( const QString &z : zips ) names << QFileInfo( z ).fileName();
@@ -1206,6 +1280,59 @@ bool SSamplerEditor::zipDrop( QDropEvent *e, bool *built, QString *why )
     qInfo().noquote() << "sampler editor: zip dropped:" << zips.front();
     *built = buildDrumKitFrom( zips.front() );   // the key it landed on is ignored
     *why   = statusText();
+    return true;
+}
+
+// ------------------------------------------------ audio dropped from outside
+
+// QBX-378 (objects/sampler CONTRACT 44; the author's decision of 2026-12-06):
+// an audio file dropped from OUTSIDE lands by the view it is over -- the drop
+// rule (dropOn), its file copied into the project. A resource drag (the
+// product's own rows) is never read as one.
+QStringList SSamplerEditor::outsideAudioOf( const QMimeData *mime )
+{
+    QStringList out;
+    if( !mime || mime->hasFormat( QStringLiteral( "application/x-smaragd-resource" ) ) ) return out;
+    for( const QUrl &u : mime->urls() ) {
+        if( !u.isLocalFile() ) continue;
+        const QString path = u.toLocalFile();
+        if( smedia::suffixAccepted( path, smedia::kAudio ) && !out.contains( path ) ) out << path;
+    }
+    return out;
+}
+
+bool SSamplerEditor::carriesOutsideAudio( const QMimeData *mime )
+{
+    return !outsideAudioOf( mime ).isEmpty() && !carriesZip( mime );
+}
+
+bool SSamplerEditor::outsideAudioDrop( const QMimeData *mime, int key, std::uint32_t zoneId,
+                                       QString *why )
+{
+    const QStringList audio = outsideAudioOf( mime );
+    auto fail = [this, why]( const QString &w ) {
+        if( why ) *why = w;
+        setStatus( w );
+        return false;
+    };
+    if( audio.isEmpty() ) return fail( tr( "Only audio files can be dropped here." ) );
+    // SEVERAL audio files are REFUSED (QBX-378's choice, the zip rule's
+    // shape): one drop lands on one key, pad or zone, and taking the first
+    // would silently drop the rest.
+    if( audio.size() > 1 ) {
+        QStringList names;
+        for( const QString &a : audio ) names << QFileInfo( a ).fileName();
+        qWarning().noquote() << "sampler editor: several audio files refused:" << names.join( "; " );
+        return fail( tr( "Drop one audio file: one drop lands on one key, pad or zone, and this "
+                         "drop holds %1 (%2)." )
+                         .arg( audio.size() )
+                         .arg( names.join( QStringLiteral( ", " ) ) ) );
+    }
+    qInfo().noquote() << "sampler editor: audio dropped from outside:" << audio.front();
+    QString w;
+    const bool ok = dropOn( QStringLiteral( "file:" ) + audio.front(), key, zoneId, &w, true );
+    if( !ok ) return fail( w );
+    if( why ) why->clear();
     return true;
 }
 

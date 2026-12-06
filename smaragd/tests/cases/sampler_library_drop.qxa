@@ -30,11 +30,16 @@
     <plugin-row-command trackPath="0" slotIndex="0" command="edit" gesture="menu" compact="0"/>
     <assert-sampler-program trackPath="0" slotIndex="0" library="1" zoneIds="1;3;6" capture="lib1"/>
 
-    <!-- A FILE ON AN EMPTY KEY: an overlay one-key zone. -->
+    <!-- A FILE ON AN EMPTY KEY: an overlay zone over the free keys of its
+         octave (QBX-378): key 76's octave is 72..83, and base zone 6 covers
+         60..72, so the zone is 73..83, rooted on 76. -->
     <sampler-editor trackPath="0" slotIndex="0" action="drop"
-                    payload="file:../test_stereo.wav" target="key:84"/>
+                    payload="file:../test_stereo.wav" target="key:76"/>
     <assert-sampler-program trackPath="0" slotIndex="0" zoneIds="1;3;6;1000000" overlayEdits="2"
                             scope="layer" id="1000001" attr="src" value="file:../test_stereo.wav"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="1000000" attr="keyLo" value="73"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="1000000" attr="keyHi" value="83"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="1000000" attr="rootKey" value="76"/>
     <undo/>
     <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="lib1" nextOverlayId="1000002"/>
 
@@ -45,6 +50,8 @@
                             overlayContains="&lt;set-layer layer=&quot;1000003&quot; src=&quot;link:1&quot;"
                             capture="asset" captureLibrary="asset"/>
     <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="1000002" attr="rootKey" value="84"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="1000002" attr="keyLo" value="84"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="1000002" attr="keyHi" value="95"/>
     <undo/>
     <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="lib1" overlayEdits="0" heldLinks=""/>
     <redo/>

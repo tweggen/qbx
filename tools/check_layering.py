@@ -261,7 +261,11 @@ APP_DEPS = {
     # default view, each read in ONE place). Not servicesui: the default
     # view's SOpt key is read by the shell (proposal 56 §4.4 named that edge;
     # one reader is better than two).
-    'samplerui':      {'actions', 'model', 'objects/sampler', 'objects/track',
+    # media since QBX-378: an audio file dropped from outside is COPIED into
+    # the project by plan 38's one copier (smediadrop::materialiseIntoDir), and
+    # what counts as audio is smedia::kAudio, the one suffix list -- neither is
+    # re-spelled here.
+    'samplerui':      {'actions', 'media', 'model', 'objects/sampler', 'objects/track',
                        'pluginui', 'shell'},
     # eventui (proposal 37 P4) sits at the RANK of pluginui: a UI slice that
     # edits ONE object kind through the action system and is hosted by the

@@ -1,0 +1,246 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-378: AUDIO DROPPED FROM OUTSIDE INTO THE SAMPLER EDITOR, AND THE
+  NEW-ZONE RANGE OF A DROP (the author's decisions of 2026-12-06).
+  objects/sampler CONTRACT item 44; samplerui CONTRACT items 14 and 19.
+
+  THE SAMPLES ARE GENERATED HERE (the author's rule: no third-party samples).
+
+  Every drop is drop-files target="sampler-editor": the real DragEnter,
+  DragMove and Drop of QMimeData::setUrls at the target's position in the
+  view shown, so the view's own hit test resolves the key, the pad's key or
+  the zone.
+
+  Gated:
+    untitled   the file is NOT copied (plan 38's fallback: the layer names it
+               where it lies), and the status line says so.
+    the range  an uncovered key in an EMPTY octave: a zone over the whole
+               octave C..B, rootKey = the drop key (not the octave's C);
+               between two zones in one octave: only the free run; at the
+               octave's top: it stops at B although the next octave is free.
+    covered    a covered key replaces the zone's layer 1; undo restores it.
+    copy       copied into <project>/media/ byte for byte, the layer naming
+               the copy project-relative; the same bytes again REUSE the copy;
+               a different file of the same name becomes "Kick (2).wav"; undo
+               leaves the copy (plan 38); a refused drop (a key two zones
+               cover) copies nothing.
+    views      a pad (its key: covered, uncovered, two zones = refused), the
+               Map view (a zone rectangle; empty grid), the Zone view.
+    undo/redo  each landing drop is one undo step; the redo brings the same
+               zone back.
+    refused    several audio files (the choice: refused with the reason, not
+               "the first"), a text file alone (not taken).
+    arranger   an outside wav dropped on a lane becomes a clip (unchanged).
+  Not gated: a drag from a real file manager (the seam sends the same three
+  events), the drag cursor, a copy that fails (a full or read-only volume).
+-->
+<SActionScript version="1" name="sampler_audio_drops">
+
+  <setup project="new"/>
+
+  <actions>
+    <set-vault-path path=""/>
+    <add-track index="-1"/>
+    <set-track-name trackPath="0" name="Drums"/>
+    <insert-plugin trackPath="0" slotIndex="0"
+                   format="tw" uid="tw.native.nassaudigital"
+                   name="NassauDigital" vendor="Nassau"
+                   path="" nIn="0" nOut="2"/>
+    <add-track index="-1"/>
+    <set-track-name trackPath="1" name="Audio"/>
+
+    <!-- ===================================================== the fixture -->
+    <write-test-sample clear="in" path="in/Kick.wav" kind="kick" ms="300"/>
+    <write-test-sample path="in/Snare.wav" kind="snare" ms="200" seed="11"/>
+    <write-test-sample path="in/Hat.wav" kind="hat" ms="100" seed="31"/>
+    <write-test-sample path="in/Clap.wav" kind="clap" ms="150" seed="41"/>
+    <write-test-sample path="in/Tom.wav" kind="tom" ms="250" seed="51"/>
+    <write-test-sample path="in/Other/Kick.wav" kind="kick" ms="250" seed="5"/>
+    <write-test-sample path="in/notes.txt" kind="text"/>
+    <write-test-sample clear="proj" path="proj/readme.txt" kind="text"/>
+
+    <sampler-editor trackPath="0" slotIndex="0" action="open"/>
+
+    <!-- ======================== untitled: not copied, used where it lies -->
+    <drop-files target="sampler-editor" trackPath="0" slotIndex="0" at="key:60"
+                paths="../../build/test-output/sampler_audio_drops/in/Kick.wav"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|zones=1:60-71/1-127|"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="1" attr="rootKey" value="60"/>
+    <assert-sampler-program trackPath="0" slotIndex="0"
+                            xmlContains="test-output/sampler_audio_drops/in/Kick.wav"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0"
+                           contains="|status=The project is unsaved, so “Kick.wav” was not copied into it: the layer uses it where it lies."/>
+    <undo/>
+    <assert-sampler-program trackPath="0" slotIndex="0" zones="0"/>
+
+    <save-project path="../../build/test-output/sampler_audio_drops/proj/song.qxp"/>
+
+    <!-- ===== an EMPTY octave: the whole octave, rootKey = the drop key -->
+    <drop-files target="sampler-editor" trackPath="0" slotIndex="0" at="key:62"
+                paths="../../build/test-output/sampler_audio_drops/in/Kick.wav"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|zones=3:60-71/1-127|"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="3" attr="rootKey" value="62"/>
+    <!-- copied into the project, the layer naming the copy -->
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="4" attr="src"
+                            value="file:media/Kick.wav"/>
+    <assert-file-identical actual="proj/media/Kick.wav" expected="in/Kick.wav"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0"
+                           contains="|status=Copied “Kick.wav” into the project as media/Kick.wav.|"/>
+    <!-- one undo step; the undo leaves the copy (plan 38) -->
+    <undo/>
+    <assert-sampler-program trackPath="0" slotIndex="0" zones="0"/>
+    <assert-file-identical actual="proj/media/Kick.wav" expected="in/Kick.wav"/>
+    <redo/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|zones=3:60-71/1-127|"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="4" attr="src"
+                            value="file:media/Kick.wav"/>
+
+    <!-- ===== between two zones in one octave: only the free run -->
+    <add-zone trackPath="0" slotIndex="0" keyLo="36" keyHi="38"><layer src="test:a"/></add-zone>
+    <add-zone trackPath="0" slotIndex="0" keyLo="44" keyHi="45"><layer src="test:b"/></add-zone>
+    <assert-sampler-program trackPath="0" slotIndex="0" zoneIds="3;5;7"/>
+    <drop-files target="sampler-editor" trackPath="0" slotIndex="0" at="key:41"
+                paths="../../build/test-output/sampler_audio_drops/in/Snare.wav"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0"
+                           contains="|zones=3:60-71/1-127;5:36-38/1-127;7:44-45/1-127;9:39-43/1-127|"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="9" attr="rootKey" value="41"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="10" attr="src"
+                            value="file:media/Snare.wav"/>
+    <assert-file-identical actual="proj/media/Snare.wav" expected="in/Snare.wav"/>
+    <undo/>
+    <assert-sampler-program trackPath="0" slotIndex="0" zoneIds="3;5;7"/>
+    <redo/>
+    <assert-sampler-program trackPath="0" slotIndex="0" zoneIds="3;5;7;9"/>
+
+    <!-- ===== the octave's top: it stops at B, although 48..59 are free -->
+    <drop-files target="sampler-editor" trackPath="0" slotIndex="0" at="key:46"
+                paths="../../build/test-output/sampler_audio_drops/in/Hat.wav"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains=";11:46-47/1-127|"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="11" attr="rootKey" value="46"/>
+
+    <!-- ===== a covered key: that zone's layer 1 takes the file -->
+    <drop-files target="sampler-editor" trackPath="0" slotIndex="0" at="key:65"
+                paths="../../build/test-output/sampler_audio_drops/in/Hat.wav"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="4" attr="src"
+                            value="file:media/Hat.wav"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" zoneIds="3;5;7;9;11"/>
+    <undo/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="4" attr="src"
+                            value="file:media/Kick.wav"/>
+
+    <!-- ===== the copy rules: the same bytes reuse the copy, a different file
+         of the same name is "Kick (2).wav" -->
+    <capture-file-tree dir="proj/media" name="three"/>
+    <drop-files target="sampler-editor" trackPath="0" slotIndex="0" at="key:64"
+                paths="../../build/test-output/sampler_audio_drops/in/Kick.wav"/>
+    <assert-file-tree dir="proj/media" equalsCaptured="three"/>
+    <undo/>
+    <drop-files target="sampler-editor" trackPath="0" slotIndex="0" at="key:50"
+                paths="../../build/test-output/sampler_audio_drops/in/Other/Kick.wav"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains=";13:48-59/1-127|"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="13" attr="rootKey" value="50"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="14" attr="src"
+                            value="file:media/Kick (2).wav"/>
+    <assert-file-identical actual="proj/media/Kick (2).wav" expected="in/Other/Kick.wav"/>
+    <assert-file-identical actual="proj/media/Kick.wav" expected="in/Kick.wav"/>
+
+    <!-- ===== a key two zones cover: refused with the reason, nothing copied -->
+    <add-zone trackPath="0" slotIndex="0" keyLo="84" keyHi="86"><layer src="test:c"/></add-zone>
+    <add-zone trackPath="0" slotIndex="0" keyLo="85" keyHi="90"><layer src="test:d"/></add-zone>
+    <assert-sampler-program trackPath="0" slotIndex="0" zoneIds="3;5;7;9;11;13;15;17" capture="before-two"/>
+    <capture-file-tree dir="proj/media" name="four"/>
+    <drop-files target="sampler-editor" trackPath="0" slotIndex="0" at="key:85" expect="refused"
+                paths="../../build/test-output/sampler_audio_drops/in/Clap.wav"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0"
+                           contains="|status=Key C#6 is covered by zones 15, 17: drop on one zone instead"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="before-two"/>
+    <assert-file-tree dir="proj/media" equalsCaptured="four"/>
+
+    <!-- ===== THE PAD VIEW: the pad's key. Bank 2 pad 6 plays key 74 (an
+         empty octave, 72..83): a new zone over it rooted on 74. -->
+    <sampler-editor trackPath="0" slotIndex="0" action="view" view="pad"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="bank" bank="2"/>
+    <drop-files target="sampler-editor" trackPath="0" slotIndex="0" at="pad:6"
+                paths="../../build/test-output/sampler_audio_drops/in/Clap.wav"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains=";19:72-83/1-127|"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="19" attr="rootKey" value="74"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="20" attr="src"
+                            value="file:media/Clap.wav"/>
+    <assert-file-identical actual="proj/media/Clap.wav" expected="in/Clap.wav"/>
+    <undo/>
+    <assert-sampler-program trackPath="0" slotIndex="0" zoneIds="3;5;7;9;11;13;15;17"/>
+    <!-- a pad whose key one zone covers (bank 0 pad 5: key 41, zone 9) -->
+    <sampler-editor trackPath="0" slotIndex="0" action="bank" bank="0"/>
+    <drop-files target="sampler-editor" trackPath="0" slotIndex="0" at="pad:5"
+                paths="../../build/test-output/sampler_audio_drops/in/Tom.wav"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="10" attr="src"
+                            value="file:media/Tom.wav"/>
+    <undo/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="10" attr="src"
+                            value="file:media/Snare.wav"/>
+    <!-- a pad whose key two zones cover (bank 3 pad 1: key 85): refused -->
+    <sampler-editor trackPath="0" slotIndex="0" action="bank" bank="3"/>
+    <capture-file-tree dir="proj/media" name="six"/>
+    <drop-files target="sampler-editor" trackPath="0" slotIndex="0" at="pad:1" expect="refused"
+                paths="../../build/test-output/sampler_audio_drops/in/Tom.wav"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0"
+                           contains="|status=Key C#6 is covered by zones 15, 17: drop on one zone instead"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" zoneIds="3;5;7;9;11;13;15;17"
+                            scope="layer" id="16" attr="src" value="test:c"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="18" attr="src" value="test:d"/>
+    <assert-file-tree dir="proj/media" equalsCaptured="six"/>
+
+    <!-- ===== THE MAP VIEW: a zone rectangle takes it as layer 1 (key 85,
+         refused on the Key view, is zone 15's rectangle here); empty grid
+         is a key (an empty octave, 96..107) -->
+    <sampler-editor trackPath="0" slotIndex="0" action="view" view="map"/>
+    <drop-files target="sampler-editor" trackPath="0" slotIndex="0" at="map:85:100"
+                paths="../../build/test-output/sampler_audio_drops/in/Clap.wav"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="16" attr="src"
+                            value="file:media/Clap.wav"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="18" attr="src" value="test:d"/>
+    <undo/>
+    <assert-sampler-program trackPath="0" slotIndex="0" zoneIds="3;5;7;9;11;13;15;17"/>
+    <drop-files target="sampler-editor" trackPath="0" slotIndex="0" at="map:100:64"
+                paths="../../build/test-output/sampler_audio_drops/in/Clap.wav"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains=";21:96-107/1-127|"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="21" attr="rootKey" value="100"/>
+    <undo/>
+    <assert-sampler-program trackPath="0" slotIndex="0" zoneIds="3;5;7;9;11;13;15;17"/>
+
+    <!-- ===== THE ZONE VIEW: the zone it shows -->
+    <select-zones trackPath="0" slotIndex="0" zones="7"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="view" view="zone"/>
+    <drop-files target="sampler-editor" trackPath="0" slotIndex="0" at="zone"
+                paths="../../build/test-output/sampler_audio_drops/in/Tom.wav"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="8" attr="src"
+                            value="file:media/Tom.wav"/>
+    <undo/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="8" attr="src" value="test:b"/>
+
+    <!-- ===== several audio files: REFUSED with the reason, nothing changed -->
+    <sampler-editor trackPath="0" slotIndex="0" action="view" view="key"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" capture="before-many"/>
+    <drop-files target="sampler-editor" trackPath="0" slotIndex="0" at="key:100" expect="refused"
+                paths="../../build/test-output/sampler_audio_drops/in/Kick.wav;../../build/test-output/sampler_audio_drops/in/Snare.wav"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0"
+                           contains="|status=Drop one audio file: one drop lands on one key, pad or zone, and this drop holds 2 (Kick.wav, Snare.wav).|"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="before-many"/>
+
+    <!-- ===== a text file alone: not taken -->
+    <drop-files target="sampler-editor" trackPath="0" slotIndex="0" at="key:100" expect="refused"
+                paths="../../build/test-output/sampler_audio_drops/in/notes.txt"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="before-many"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="close"/>
+
+    <!-- ===== the arranger, unchanged: an outside wav becomes a clip -->
+    <assert-clip-window clip="1,0" expectReject="true"/>
+    <drop-files target="arranger" trackPath="1" timePos="48000"
+                paths="../../build/test-output/sampler_audio_drops/in/Kick.wav"/>
+    <assert-clip-window clip="1,0" startTime="48000"/>
+    <undo/>
+    <assert-clip-window clip="1,0" expectReject="true"/>
+
+    <set-vault-path path=""/>
+  </actions>
+</SActionScript>
