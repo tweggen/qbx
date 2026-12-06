@@ -132,11 +132,16 @@ module starts no thread of its own and touches no other one.
    since QBX-194 the per-case config directory does that, and the convention
    remains as documentation of which case writes what.
 
-8. **THE SUFFIX FILTER IS SOURCE STATE, and `smedia::kAudio` is its only
-   source of truth.** One dock control governs browse and search alike; the
-   panel never invents a suffix list. An EMPTY mask means "no filter" (show
-   everything), not "show nothing" — the one place that decision is made is
-   `smedia::suffixAccepted`.
+8. **THE SUFFIX FILTER IS SOURCE STATE, and `smedia`'s category lists are
+   its only source of truth** -- `kAudio` for "Audio" and, since QBX-373,
+   `kArchive` (`zip`, the one format the one decompressor reads) for
+   "Archives" (the author's decision of 2026-12-06: zips are read through the
+   same interface as other media). One dock control governs browse and search
+   alike; the panel never invents a suffix list. An EMPTY mask means "no
+   filter" (show everything), not "show nothing" — the one place that
+   decision is made is `smedia::suffixAccepted`. The mask persists in
+   `media/categoryMask` as before (Audio 1, Archive 4), so every value an
+   older build wrote still reads the same; no new key.
 
 9. **SIZING FOLLOWS `SExternFileList`'s POLICY, verbatim**:
    `QSizePolicy::Preferred/Expanding`, `minimumWidth 200`, `maximumWidth 360`.
@@ -187,14 +192,17 @@ module starts no thread of its own and touches no other one.
    vault item already):
    - a FILE row: "Add to vault…" (`row-add-to-vault`): the shell's "Add to
      vault" dialog, then `add-to-vault` (shell CONTRACT inv. 87);
-   - a FOLDER row, or a `.zip` file row (shown only with the suffix filter
-     off: the filter is audio / MIDI): "Import into vault…"
+   - a FOLDER row, or a `.zip` file row (shown under the "Archives" filter,
+     item 8, QBX-373, or with no filter): "Import into vault…"
      (`row-import-into-vault`): `import-into-vault`, a NEW vault folder named
      after it.
    Gated: which rows offer which item, through item 13's seam
-   (`media-browser-menu`, in `vault_zip_import`). Not gated: triggering them
-   -- their dialogs take more than a yes/no; the verbs they submit are gated
-   (hand check).
+   (`media-browser-menu`, in `vault_zip_import` and, for a zip row under the
+   archive filter, `media_browser_archives`). "Import into vault…" is
+   TRIGGERED there too since QBX-373: its yes/cancel question takes the
+   seam's `answer`, and with one (or headless) its report is logged instead
+   of shown in a box. Not gated: triggering "Add to vault…", whose dialog
+   takes more than a yes/no; the verb it submits is gated (hand check).
 
 13. **A ROW'S CONTEXT MENU IS BUILT FROM PROVIDERS; THE PANEL ADDS NO ITEM OF
    ITS OWN** (QBX-370). `addRowMenuProvider()` appends an
@@ -234,8 +242,36 @@ module starts no thread of its own and touches no other one.
    own and needs no fetch -- mimeForItem's `file:` rule, asked by capability).
    The same items, "Build drum kit from zip …", on a LOCAL ZIP file row
    (QBX-351 stage 4, `sdrumkitui::rowIsLocalZip`, objects/sampler inv. 42).
-   A zip row exists only without a category filter (the audio filter hides
-   `.zip`; adding an archive category is a decision of its own, not taken).
+   A zip row shows under the "Archives" filter (item 8, QBX-373) or with no
+   filter; the audio filter hides it.
+
+14. **A FILE DROPPED FROM OUTSIDE ONTO THE TREE IS OFFERED TO DROP PROVIDERS;
+   THE PANEL TAKES NO DROP OF ITS OWN** (QBX-373). `addDropProvider()`
+   appends an `SMediaBrowserDropProvider` -- `(const QMimeData *,
+   SMediaBrowserPanel *, bool commit)` -- asked in registration order, with
+   `commit` false while the drag hovers (`dragEnterEvent`/`dragMoveEvent`
+   accept by `acceptsDrop()`) and true at the drop, where the first provider
+   that would take it has it. Only an OS drop (`QMimeData::hasUrls()`) is
+   offered: a row dragged out of the tree and back onto it is refused. The
+   tree stays `DragOnly` (its own rows are never moved by a drop); its
+   VIEWPORT, the widget a drop is delivered to, accepts drops explicitly.
+   With no provider, the dock takes no drop, as before.
+
+   The one provider is the shell's (`svaultentrybrowsermenu`, shell inv. 89):
+   while the dock shows the VAULT source, a `.zip` in the drop is
+   `import-into-vault` of it -- the same question and verb as the row's
+   "Import into vault…" (item 12), the destination following where the user
+   imports to. A drop holding no zip, and any drop while another source is
+   shown (the local disk's listing: a drop there has no meaning), is not
+   taken.
+
+   THE HEADLESS SEAM is `dropFiles( paths, answer )`: a `QMimeData` with
+   `setUrls()`, sent as the REAL DragEnter, DragMove and Drop to the tree's
+   viewport (a bare Drop is discarded by Qt, see "A synthetic drop is THREE
+   events"), `answer` standing in for the user while the handler runs
+   (`scriptedAnswer()`). Verb: `drop-files target="media-browser"`. Not
+   reached by any verb: a drag from a real file manager (the platform's
+   drag) -- a hand check.
 
 ## `describe()` — the format `assert-media-browser` matches
 
@@ -251,7 +287,8 @@ snare.wav,768044,0,tooltip=Size: 768k
 ```
 
 - `mode` is `browse` or `search`; `filter` is `smedia::categoryMaskToString`
-  (`audio`, `midi`, `audio,midi`, or empty for "no filter").
+  (`audio`, `midi`, `archives`, joined by `,` in that order -- `audio,archives`
+  -- or empty for "no filter"; `archives` since QBX-373, no field added).
 - `size` is `-1` for a directory — the documented "unknown", never
   `QFileInfo::size()`, which is platform junk and would make an exact-count
   gate disagree between Windows and Linux.
@@ -274,7 +311,7 @@ names and defaults live in `app/servicesui/soptions.h`.
 
 ## How to test
 
-`ctest -R "qxa.media_browser|qxa.vault_media_source|qxa.vault_trash_browser"` — the cases below, parallel since QBX-343:
+`ctest -R "qxa.media_browser|qxa.vault_media_source|qxa.vault_trash_browser"` (`media_browser_archives` included) — the cases below, parallel since QBX-343:
 
 | Case | What it pins |
 |---|---|
@@ -284,6 +321,7 @@ names and defaults live in `app/servicesui/soptions.h`.
 | `vault_edit_tags` | QBX-372: "Edit tags…" on a vault item through `media-browser-menu text=`, the tags in the row's tooltip (item 11), no item on a trash row |
 | `vault_trash_browser` | QBX-370: the row context menu (item 13) -- the vault trash's Move to vault trash…, Restore and Empty trash… through `media-browser-menu`, the Trash folder's listing, a browse-only row's drag refused |
 | `media_browser_drum_kit` | QBX-351 stage 3: the row menu's "Build drum kit from folder" items on a local folder row only (no item on a file row or a vault folder row); its targets (the selected track's sampler, greyed with the reason when there is none; a new track); a new track named after the folder playing the kit in one undo step; the selected track's sampler, asked before replacing (`answer=`); a refused folder takes the new track back |
+| `media_browser_archives` | QBX-373: the "Archives" filter (a zip row absent under `audio`, present under `archives`, both under `audio,archives`, the mask persisted), the zip row's menu under it, "Import into vault…" triggered; a zip dropped from outside on the Vault source imported into the vault (item 14) and not taken on the local source; a zip dropped on the asset store imported into the project (shell inv. 89) |
 | `media_browser_drag_local` | the whole drag: the real `QMimeData`, the real `dragEnterEvent`/`dragMoveEvent`/`dropEvent`, a clip at frame 48000, the fixture's own RMS in the render, one undo, and the refusal of a directory row |
 
 The verbs go through `SMainWindow` (`mediaBrowserSetSource` / `-SetPath` /

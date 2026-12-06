@@ -436,6 +436,16 @@ the DESTINATION FOLLOWS WHERE THE USER IMPORTS TO, and the caller passes it.
   ANSI code page opens on Windows. Synchronous; constructs `QFile`s, so not
   for a raw OS thread that claims to be Qt-free (`twqtfree.h`).
 
+- **Into a project, ONE folder** (QBX-373): every caller that extracts into
+  the project asks `smediadrop::archiveFolderInProject( zip, project )` for
+  `<project dir>/media/<archive name>/` (sanitised, never hidden; "" for an
+  untitled project) -- `map-drum-folder` over a zip (objects/sampler inv. 42)
+  and `import-into-project`, a zip dropped on the asset store (shell inv.
+  89) -- so the same zip always lands in the same folder and reuses it.
+- **"Archives" is a media category** (QBX-373, `smediatypes.h`):
+  `smedia::Archive` = 4, spelled `archives`, whose one suffix (`kArchive`) is
+  `zip` -- what this decompressor reads, and nothing it cannot.
+
 Gate: `media_archive_test` (every archive generated in the test by
 `app/testkit/stestzip.h`, which writes the format by hand so an entry can
 claim Deflate64 or carry the encrypted flag) and `vault_zip_import.qxa`.

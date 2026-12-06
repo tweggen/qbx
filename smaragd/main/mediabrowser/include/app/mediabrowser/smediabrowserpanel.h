@@ -81,6 +81,17 @@ using SMediaBrowserMenuProvider =
     std::function<void( QMenu *menu, const SMediaBrowserRow &row,
                         SMediaBrowserPanel *panel )>;
 
+// A DROP PROVIDER (QBX-373, CONTRACT item 14): files dragged in from OUTSIDE
+// the product (an OS drop: `QMimeData::urls()`) onto the dock's tree. Asked
+// with `commit` false while the drag hovers (true: it would take this drop),
+// then with `commit` true at the drop (true: it took it). Registered by whoever
+// owns the behaviour -- the shell, for a zip dropped on the Vault source
+// (import-into-vault) -- so this module learns no source's verbs, exactly as
+// with the row menu. A handler that asks a question takes scriptedAnswer()
+// (null = ask the user) and calls reload() when it changed the listing.
+using SMediaBrowserDropProvider =
+    std::function<bool( const QMimeData *mime, SMediaBrowserPanel *panel, bool commit )>;
+
 // A compact byte-size spelling: at most 3 significant digits, plus an
 // optional decimal (1000-based, §k) k/M/G unit-prefix suffix — never "B", and
 // never a prefix letter under 1000 bytes. `bytes < 0` (the panel's own
@@ -101,6 +112,12 @@ public:
 
 protected:
     void startDrag( Qt::DropActions supportedActions ) override;
+    // QBX-373: an OS drop is offered to the panel's drop providers (item 14);
+    // nothing else is accepted, so a row dragged out of this tree and back
+    // onto it is still refused.
+    void dragEnterEvent( QDragEnterEvent *e ) override;
+    void dragMoveEvent( QDragMoveEvent *e ) override;
+    void dropEvent( QDropEvent *e ) override;
 
 private:
     SMediaBrowserPanel *owner_ = nullptr;
@@ -139,8 +156,11 @@ public:
     /// 250 ms timer fire; otherwise the debounce is flushed at once, which is
     /// what keeps a case deterministic.
     bool setSearch( const QString &needle, bool recursive, bool viaDebounce );
-    /// "audio", "midi", "audio,midi", "" — the checkbox menu's state.
+    /// "audio", "archives", "audio,archives", "" — the checkbox menu's
+    /// state (QBX-373 added "archives"; "midi" has no menu entry).
     bool setCategories( const QString &spelling );
+    /// The id of the source the dock shows ("local", "vault", ...).
+    QString currentSourceId() const { return sourceId_; }
 
     /// The MIME a drag out of `row` (depth-first index, matching describe())
     /// or of the first row named `name` would carry. NULL for a directory row,
@@ -187,6 +207,20 @@ public:
     /// The text a seam supplied for the handler running now (typed, then OK);
     /// null when a user is asked (the real dialog opens). QBX-372.
     const QString *scriptedText() const { return scriptedText_; }
+    // --- OS drops onto the tree (QBX-373, CONTRACT item 14) ---
+
+    /// Append a drop provider. Asked in the order they were added; the first
+    /// that takes the drop has it.
+    void addDropProvider( const SMediaBrowserDropProvider &provider );
+    /// Would any provider take `mime`? (What dragEnter/dragMove accept by.)
+    bool acceptsDrop( const QMimeData *mime );
+    /// THE HEADLESS SEAM: drop the local files `paths` from outside onto the
+    /// tree, as the REAL three events (DragEnter, DragMove, Drop) on its
+    /// viewport carrying `QMimeData::setUrls()`, `answer` standing in for the
+    /// user at a question the handler asks (null: the real question, which a
+    /// --test-case run answers NO). "" when a provider took it, else why not.
+    QString dropFiles( const QStringList &paths, const bool *answer );
+
     /// Re-list the current path (or search), re-expanding the directory rows
     /// that were expanded, as their listings arrive. What a menu act that
     /// changed the source's contents calls.
@@ -304,6 +338,9 @@ private:
 
     // The row context menu (QBX-370).
     std::vector<SMediaBrowserMenuProvider> menuProviders_;
+    // OS drops (QBX-373, item 14).
+    std::vector<SMediaBrowserDropProvider> dropProviders_;
+    bool takeDrop( const QMimeData *mime );
     const bool *scriptedAnswer_ = nullptr;
     const QString *scriptedText_ = nullptr;
     // Directory paths reload() re-expands as their rows arrive.

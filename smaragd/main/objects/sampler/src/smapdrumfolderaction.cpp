@@ -392,10 +392,9 @@ SApplyResult SMapDrumFolderAction::apply( SProject *project )
                                 QStringLiteral( "\"%1\": an untitled project has no folder to extract "
                                                 "the archive into: save the project first" )
                                     .arg( path_ ) );
-        QString base = smediadrop::sanitiseFileName( QFileInfo( zip ).completeBaseName() );
-        if( base.startsWith( QLatin1Char( '.' ) ) ) base.prepend( QLatin1Char( '_' ) );   // never hidden
-        folder = QDir::cleanPath( QDir( project->projectDir() )
-                                      .filePath( QStringLiteral( "media/" ) + base ) );
+        // The one spelling of that folder, shared with import-into-project
+        // (QBX-373: a zip dropped on the asset store lands in the same one).
+        folder = smediadrop::archiveFolderInProject( zip, project );
         const smediaarchive::Result x = smediaarchive::extractZip( zip, folder );
         if( !x.opened )
             return refuseNoted( QStringLiteral( "the archive cannot be read: %1" ).arg( x.error ) );

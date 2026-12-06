@@ -847,6 +847,17 @@ public:
                                      const QString &item, const bool *answer,
                                      const QString *text = nullptr );
     bool    mediaBrowserExpandAt( int row );
+    //   dropFilesOn            — QBX-373 (shell inv. 89): the local files
+    //                            `paths` dropped from OUTSIDE the product
+    //                            (QMimeData::setUrls) onto `target`, as the
+    //                            REAL DragEnter/DragMove/Drop on its viewport:
+    //                            "assets" (the resources dock's list) or
+    //                            "media-browser" (the dock's tree). `answer`
+    //                            stands in for the user at a question the
+    //                            handler asks. "" when the target took the
+    //                            drop, else why not.
+    QString dropFilesOn( const QString &target, const QStringList &paths,
+                         const bool *answer );
     QString describeMediaBrowser() const;
     bool    mediaBrowserBusy() const;
 

@@ -3972,3 +3972,64 @@ row at the root; `.trash` browsable and empty while `.prefs` is refused).
 providers and triggers the item's `QAction`), the message boxes on screen, a
 real drag gesture of a trash row (`startDrag` reads the same `mimeForItem`),
 and the dock's pixels. Hand checks are listed in the PR.
+
+## inv. 89 — a ZIP DROPPED FROM OUTSIDE goes where it was dropped: on the asset store into the PROJECT (`import-into-project`), on the media browser's Vault view into the VAULT (`import-into-vault`); every other target is unchanged and an open question (QBX-373)
+
+The author's decisions: zips are read through the same interface as other
+media, and a zip dropped from outside is handled the same way as one picked
+in the browser (2026-12-06); the DESTINATION FOLLOWS WHERE THE USER IMPORTS
+TO (2026-12-05). Two drop targets take a zip:
+
+1. **The asset store (the resources dock's `SExternFileList`) imports it into
+   the PROJECT.** The list lives in app/model and knows no archive: it asks
+   the hook the shell installs (`SExternFileList::setDropHook`,
+   `sarchivedrop::dropOnProject`), and takes a drop only when the hook says
+   so -- a drop carrying at least one `.zip`, as an OS drop's file URL or as
+   the product's own `file:` payload (a zip row of the media browser), so a
+   zip from outside and one picked in the browser are one thing. Each zip of
+   the drop, in order, is `import-into-project path=<zip>`
+   (`SImportIntoProjectAction`, `sarchivedrop.cpp`): extracted by the ONE
+   decompressor (inv. 87.4) into `<project>/media/<archive name>/`, whose
+   ONE spelling is `smediadrop::archiveFolderInProject` -- the folder
+   `map-drum-folder` extracts the same zip into (objects/sampler inv. 42), so
+   a kit built from it later reuses every file, and the same zip dropped
+   twice lands in the same folder with every file `reused`, never a
+   `"(2)"`. The folder layout of the archive is kept (a single top folder
+   included). Any other file in the drop is left alone; a drop holding no zip
+   is not taken (the list keeps taking no other drop).
+2. **Not an undo step, not a modification.** Nothing in the project changes:
+   no clip is placed and no reference written, so the extracted files are
+   what "Unused files" lists until something uses them. REFUSED, extracting
+   nothing: an untitled project (no folder), not a zip, an archive that
+   cannot be read, an archive of which nothing could be extracted. What
+   happened is said on the status bar (`<zip>: N file(s) extracted into
+   media/<name>`, or why not); a refusal is also a warning box, except under
+   `--test-case`.
+3. **The media browser's Vault view imports it into the VAULT.** A drop
+   provider (`svaultentrybrowsermenu`, mediabrowser CONTRACT item 14), while
+   the dock shows the Vault source: each `.zip` of an OS drop is
+   `svaultentryui::importIntoVault()` -- the row menu's "Import into vault…"
+   (inv. 87.3): the yes/cancel question, then a NEW vault folder named after
+   the zip, the listing re-read. On any other source the dock takes no drop.
+   `importIntoVault()` takes an `answer` (the seam's, or the row menu's
+   `scriptedAnswer()`); with one, or under `--test-case`, its report is
+   logged instead of shown in a box, and with neither a test run answers NO.
+4. **The other drop targets are UNCHANGED, and their meaning for a zip is an
+   open question to the author** (measured on main 9fa877c6): the
+   ARRANGER's lane drop submits `add-sample` over the zip, which loads
+   nothing (no clip; the log says libsndfile cannot read it); the SAMPLER
+   EDITOR (key, pad, zone, map) takes the product's own `file:` payload only,
+   never an OS drop, and a zip row dragged onto a key becomes a one-key zone
+   whose layer names the zip and cannot play. The plugin chain strips take
+   plugins, not media.
+
+Gate: `media_browser_archives.qxa` (the asset store: refused on an untitled
+project; extracted byte for byte with nothing unsaved; again with every file
+reused; `map-drum-folder` over the same zip into the same folder; a zip and a
+wav dropped together, only the zip imported; a wav alone not taken; the verb
+refusing a wav. The Vault view: a wav not taken, a zip not taken on the
+local source, answered no nothing imported, yes a new folder and the listing
+re-read; the row's "Import into vault…" triggered no / yes).
+**NOT GATED:** a drag from a real file manager (the platform's drag; the
+seam sends the same three events with `QMimeData::setUrls`), the status bar's
+text on screen and the warning box (hand checks in the PR).
