@@ -200,6 +200,12 @@ Files: `ssamplereditor.h` (the window, its registry, the tap, the seams),
     `nextId`, QBX-265, then `set-layer` on the layer id after it). `media:` is
     refused (the media cache's fetch hook is not in reach). Every landing drop
     is one undo step.
+    **A ZIP is not a source** (QBX-376, objects/sampler CONTRACT 43): a drop
+    carrying a `.zip` — an OS drop's file URL or a zip row's `file:` payload,
+    as `sarchivedrop::zipsOf()` reads it — never reaches `dropOn`; every view
+    and the editor's own body take it ANYWHERE (no hit test) and build a drum
+    kit on this instance through `buildDrumKitFrom()`, the flow the top bar's
+    button runs. The OS drop is taken for a zip only.
 
 15. **NO PRODUCT NAME IN USER-VISIBLE TEXT** (`check_product_name`). The
     window title is the track's name and the instrument's descriptor name.
@@ -307,6 +313,7 @@ geometry or a grab (sizes are asserted as constraints, minimum == maximum).
 | `sampler_q9_zone_library` | proposal 57 Z1.5: on a library instance New zone is an overlay `add-zone` with the overlay's next id, selected; Delete of a base zone and an overlay zone records two `hide-zone`s; each one undo step (`libraryEqualsCaptured`) |
 | `sampler_drum_kit_editor` | QBX-351 stage 3 (objects/sampler inv. 40): "Build drum kit from folder…" with nothing queued cancels and changes nothing; on a program that plays no zone nothing is asked and the kit goes in with its report; on one that plays a zone the question is asked, NO keeps it exactly with no step, YES replaces it in one undo step; the report marks the unclassified, ambiguous, by-audio, split-by-sound and not-one-shot lines; a folder with nothing to map is refused in words |
 | `sampler_q7_drop` | a file on an empty key, on a covered key, on a key two zones cover (refused, unchanged), on a Map rectangle and on empty Map grid, an asset as one composite (one undo), on a pad, on the Zone view's zone with and without a layer; media and unknown payloads and a hidden view refused |
+| `zip_drops` | QBX-376 (objects/sampler inv. 43): a zip from outside or a browser zip row, dropped on a key, a pad with no key, a Map point, the Zone view or the editor's body, builds a drum kit through the one flow (untitled refused; nothing asked on an empty program; NO keeps a program that plays a zone, YES replaces it, one undo restores it); no layer names the zip; two zips refused with the reason; a zip and a wav build from the zip; a wav alone from outside not taken |
 
 ### Sabotages (QBX-279)
 
@@ -329,7 +336,8 @@ blank). The full list is in proposal 56 §11 "Q7 as built".
 - `restoreOpenEditors()` reopening the window after a load returns at once
   under `--test-case`; the flag's round trip is gated, the reopen is not.
 - A `media:` drop is refused, not placed; an OS file drop (`text/uri-list`)
-  is not taken. A drop's key on the Pad view is the pad's key as the program
+  is not taken unless it carries a zip (QBX-376: whether outside AUDIO files
+  should be taken too is an open question for the author). A drop's key on the Pad view is the pad's key as the program
   maps it; a pad with no key takes no drop.
 - The knob step (1000 per range, linear except cutoff) is coarse for wide
   ranges such as the envelope times (`kMaxTime`); a value typed in the XML

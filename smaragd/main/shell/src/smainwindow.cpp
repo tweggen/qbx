@@ -4623,11 +4623,49 @@ bool SMainWindow::mediaBrowserExpandAt( int row )
 }
 
 QString SMainWindow::dropFilesOn( const QString &target, const QStringList &paths,
-                                  const bool *answer )
+                                  const bool *answer, const QString &trackPath,
+                                  offset_t timePos )
 {
     if( target == QLatin1String( "media-browser" ) ) {
         if( !mediaBrowser_ ) return QStringLiteral( "no media browser" );
         return mediaBrowser_->dropFiles( paths, answer );
+    }
+    if( target == QLatin1String( "arranger" ) ) {
+        // QBX-376: the arranger asks no question either.
+        Q_UNUSED( answer );
+        SStdMixerView *v = ensureArranger_();
+        SMVActualView *canvas = v ? v->contentView() : nullptr;
+        if( !canvas ) return QStringLiteral( "no arranger" );
+        STrack *track = trackAtPath_( trackPath );
+        const int rowIdx = track ? v->rowIndexOfTrack( track ) : -1;
+        if( rowIdx < 0 ) return QStringLiteral( "no lane at track path %1" ).arg( trackPath );
+        const int th = v->rowHeight( rowIdx );
+        const int y  = canvas->laneTop( rowIdx ) + th / 2;
+        const int x  = canvas->getXPosOfOffset( timePos );
+        if( x < 0 || y < 0 ) return QStringLiteral( "the drop point is off the canvas" );
+        // Never shown headless: grow the canvas so the point is inside it, as
+        // mediaBrowserDrag does.
+        if( canvas->width() < x + 64 || canvas->height() < y + th + 64 )
+            canvas->resize( qMax( canvas->width(), x + 64 ), qMax( canvas->height(), y + th + 64 ) );
+        QList<QUrl> urls;
+        for( const QString &p : paths ) urls << QUrl::fromLocalFile( QFileInfo( p ).absoluteFilePath() );
+        QMimeData mime;
+        mime.setUrls( urls );
+        const QPoint at( x, y );
+        // The THREE events (see mediaBrowserDrag). The move starts with the
+        // enter's verdict, as Qt carries it over; a handler that ignores the
+        // move refuses the drop.
+        QDragEnterEvent enter( at, Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier );
+        QApplication::sendEvent( canvas, &enter );
+        if( !enter.isAccepted() ) return QStringLiteral( "the arranger takes no such drop" );
+        QDragMoveEvent move( at, Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier );
+        move.setAccepted( true );
+        QApplication::sendEvent( canvas, &move );
+        if( !move.isAccepted() ) return QStringLiteral( "the arranger refused the drag move" );
+        QDropEvent drop( QPointF( at ), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier );
+        QApplication::sendEvent( canvas, &drop );
+        if( !drop.isAccepted() ) return QStringLiteral( "the arranger refused the drop" );
+        return QString();
     }
     if( target != QLatin1String( "assets" ) )
         return QStringLiteral( "no drop target \"%1\"" ).arg( target );

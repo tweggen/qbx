@@ -99,11 +99,23 @@ SSamplerViewBase::SSamplerViewBase( SSamplerEditor *editor, QWidget *parent )
 
 void SSamplerViewBase::dragEnterEvent( QDragEnterEvent *e )
 {
+    // A ZIP from outside is not this view's to accept: Qt hands an enter a
+    // view ignores up to the editor's body, which takes a zip anywhere, and
+    // then delivers the moves and the drop to the body (QBX-376,
+    // objects/sampler CONTRACT 43; measured -- a clause here gated nothing).
+    // A zip ROW of the media browser is a resource, so it is accepted here and
+    // its moves and its drop come HERE: the move below takes a zip anywhere,
+    // the drop routes it to the kit.
     if( e->mimeData()->hasFormat( QLatin1String( kResourceMime ) ) ) e->acceptProposedAction();
 }
 
 void SSamplerViewBase::dragMoveEvent( QDragMoveEvent *e )
 {
+    // A zip is taken ANYWHERE: the key under it is ignored.
+    if( SSamplerEditor::carriesZip( e->mimeData() ) ) {
+        e->acceptProposedAction();
+        return;
+    }
     int key = -1;
     std::uint32_t zone = 0;
     if( e->mimeData()->hasFormat( QLatin1String( kResourceMime ) ) &&
@@ -117,6 +129,9 @@ void SSamplerViewBase::dropEvent( QDropEvent *e )
 {
     lastDropOk_ = false;
     lastDropWhy_.clear();
+    // A zip builds a drum kit on the instance, whatever it landed on; it never
+    // reaches dropOn(), so it never becomes a layer naming the zip.
+    if( editor_->zipDrop( e, &lastDropOk_, &lastDropWhy_ ) ) return;
     if( !e->mimeData()->hasFormat( QLatin1String( kResourceMime ) ) ) {
         lastDropWhy_ = QStringLiteral( "not a resource drop" );
         return;

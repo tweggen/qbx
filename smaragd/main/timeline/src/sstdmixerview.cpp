@@ -24,6 +24,8 @@
 #include <QStatusBar>
 #include <QApplication>
 #include <QToolTip>
+#include <QPointer>
+#include <QTimer>
 
 #include "tw/sources/twwavinput.h"
 #include "tw/playback/twspeaker.h"
@@ -94,6 +96,7 @@
 #include "app/actions/scompositeaction.h"
 #include "app/objects/track/strackpath.h"
 #include "app/objects/mixer/sremoveassetplacementaction.h"
+#include "app/media/smediaarchive.h"
 #include "app/media/smediadrop.h"
 #include "app/media/smediaref.h"
 #include "app/model/splacements.h"
@@ -7192,6 +7195,58 @@ bool SMVActualView::applyWheel( QWheelEvent *ev, int anchorX )
     return true;
 }
 
+namespace {
+
+// QBX-376 (timeline CONTRACT, the zip refusal under item 56): the archive a
+// product payload names, by its file name ("" = not a zip): a local browser
+// row (`file:`), a vault row (`vaultitem:`) or a remote one (`media:`). The
+// test is the one decompressor's own (smediaarchive::isZipPath).
+QString zipOfPayload(const QString &payload)
+{
+    QString path;
+    if (payload.startsWith(QStringLiteral("file:")))
+        path = payload.mid(5);
+    else if (payload.startsWith(SVaultMediaSource::payloadPrefix()))
+        path = payload.mid(SVaultMediaSource::payloadPrefix().size());
+    else if (payload.startsWith(QStringLiteral("media:")))
+        path = SMediaRef::fromUri(payload.mid(6)).path;
+    if (path.isEmpty() || !smediaarchive::isZipPath(path)) return QString();
+    return QFileInfo(path).fileName();
+}
+
+// A zip is never placed on a lane: say where a zip goes (the author,
+// 2026-12-06) -- the status bar, the log, and outside --test-case a warning
+// box shown once the drop has returned (a modal inside a drop handler holds
+// the source application's drag loop).
+void refuseZips(QWidget *view, const QStringList &names)
+{
+    QStringList quoted;
+    for (const QString &n : names) quoted << QStringLiteral("“%1”").arg(n);
+    const QString what = names.size() == 1
+        ? QCoreApplication::translate("SMVActualView",
+                                      "%1 is a zip archive and is not placed on a lane.")
+        : QCoreApplication::translate("SMVActualView",
+                                      "%1 are zip archives and are not placed on a lane.");
+    const QString why = what.arg(quoted.join(QStringLiteral(", "))) + QLatin1Char(' ')
+        + QCoreApplication::translate(
+              "SMVActualView",
+              "A zip goes into the project's file list (drop it there: it is extracted "
+              "into the project) or into your vault (Import into vault… on its row in "
+              "the media browser).");
+    qWarning().noquote() << "arranger: zip refused:" << why;
+    QMainWindow *mw = qobject_cast<QMainWindow*>(view ? view->window() : nullptr);
+    if (mw) mw->statusBar()->showMessage(why, 8000);
+    if (SApplication::app().isTestCaseMode()) return;
+    const QPointer<QWidget> parent(mw ? static_cast<QWidget*>(mw) : view);
+    QTimer::singleShot(0, qApp, [parent, why]() {
+        QMessageBox::warning(parent.data(),
+                             QCoreApplication::translate("SMVActualView", "Zip archive"),
+                             why);
+    });
+}
+
+}  // namespace
+
 void SMVActualView::dragEnterEvent(QDragEnterEvent *e)
 {
     dndOver_ = true;   // QBX-237: no following while a drop is being aimed
@@ -7220,9 +7275,18 @@ void SMVActualView::dropEvent(QDropEvent *e)
     dndOver_ = false;   // QBX-237
     const QMimeData *mimeData = e->mimeData();
     QString payload;
+    // QBX-376: every zip in the drop is taken out of it and refused with a
+    // reason (timeline CONTRACT, the zip refusal under item 56); the rest of
+    // the drop proceeds as before.
+    QStringList zips;
     if (mimeData->hasFormat(QStringLiteral("application/x-smaragd-resource"))) {
         payload = QString::fromUtf8(
             mimeData->data(QStringLiteral("application/x-smaragd-resource")));
+        const QString zip = zipOfPayload(payload);
+        if (!zip.isEmpty()) {
+            zips << zip;
+            payload.clear();
+        }
     } else if (mimeData->hasUrls()) {
         // An OS file drop (proposal 37 6.1). Normalised into the same "file:"
         // payload the internal drag uses, so there is one placement path and
@@ -7230,9 +7294,17 @@ void SMVActualView::dropEvent(QDropEvent *e)
         // because SProject::linkToFile says so, not because this branch knows.
         for (const QUrl &url : mimeData->urls()) {
             if (!url.isLocalFile()) continue;
-            payload = QStringLiteral("file:") + url.toLocalFile();
-            break;   // one clip per drop; multi-file drops are a later gesture
+            const QString path = url.toLocalFile();
+            if (smediaarchive::isZipPath(path)) {
+                zips << QFileInfo(path).fileName();
+                continue;
+            }
+            // one clip per drop; multi-file drops are a later gesture
+            if (payload.isEmpty()) payload = QStringLiteral("file:") + path;
         }
+    }
+    if (!zips.isEmpty()) {
+        refuseZips(this, zips);
     }
     if (payload.isEmpty()) {
         return;

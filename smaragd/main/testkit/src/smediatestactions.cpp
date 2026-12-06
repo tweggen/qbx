@@ -7,6 +7,11 @@
 #include "app/media/sdelayedlocalsource.h"
 #include "app/media/smediacache.h"
 #include "app/media/smediadrop.h"
+#include "app/model/splacements.h"
+#include "app/objects/track/spluginchain.h"
+#include "app/objects/track/spluginslot.h"
+#include "app/objects/track/strack.h"
+#include "app/samplerui/ssamplereditor.h"
 #include "app/shell/smainwindow.h"
 #include "app/shell/smediaaccountmanager.h"
 #include "app/shell/ssettings.h"
@@ -424,7 +429,7 @@ bool SMediaBrowserMenuAction::readXml( const QDomElement &elem, int )
 // drop-files (QBX-373)
 // --------------------------------------------------------------------------
 
-SApplyResult SDropFilesAction::apply( SProject * /*project*/ )
+SApplyResult SDropFilesAction::apply( SProject *project )
 {
     SMainWindow *win = mainWindow();
     if( !win ) { qWarning() << "drop-files: no main window"; return { false, nullptr }; }
@@ -433,7 +438,24 @@ SApplyResult SDropFilesAction::apply( SProject * /*project*/ )
     if( answer_ == QLatin1String( "yes" ) ) { yes = true; answer = &yes; }
     else if( answer_ == QLatin1String( "no" ) ) { yes = false; answer = &yes; }
     const QStringList paths = paths_.split( QLatin1Char( ';' ), Qt::SkipEmptyParts );
-    const QString why = win->dropFilesOn( target_, paths, answer );
+    QString why;
+    if( target_ == QLatin1String( "sampler-editor" ) ) {
+        // QBX-376: the open editor of the slot (testkit may reach samplerui;
+        // the shell may not). Its questions are drum-kit-queue's.
+        QString root = pathRoot_;
+        STrack *track = dynamic_cast<STrack *>( splacements::laneBySpec( project, trackPath_, root ) );
+        SPluginChain *chain = track ? track->getPluginChain() : nullptr;
+        SPluginSlot *slot = chain ? chain->getSlotAt( slotIndex_ ) : nullptr;
+        SSamplerEditor *ed = slot ? SSamplerEditor::editorFor( slot ) : nullptr;
+        if( !ed ) {
+            qWarning().noquote() << "drop-files: REJECTED - no sampler editor is open on track"
+                                 << trackPath_ << "slot" << slotIndex_;
+            return { false, nullptr };
+        }
+        why = ed->dropFiles( paths, at_ );
+    } else {
+        why = win->dropFilesOn( target_, paths, answer, trackPath_, (offset_t) timePos_ );
+    }
     const bool refused = !why.isEmpty();
     TW_LOGI( "media", "drop-files: %s on %s: %s", paths_.toUtf8().constData(),
              target_.toUtf8().constData(),
@@ -457,17 +479,32 @@ void SDropFilesAction::writeXml( QDomElement &elem ) const
     elem.setAttribute( "answer", answer_ );
     elem.setAttribute( "expect", expect_ );
     elem.setAttribute( "waitMs", waitMs_ );
+    elem.setAttribute( "trackPath", trackPath_ );
+    elem.setAttribute( "timePos", QString::number( timePos_ ) );
+    elem.setAttribute( "slotIndex", slotIndex_ );
+    if( !at_.isEmpty() ) elem.setAttribute( "at", at_ );
 }
 
 bool SDropFilesAction::readXml( const QDomElement &elem, int )
 {
-    target_ = elem.attribute( "target" );
-    paths_  = elem.attribute( "paths" );
-    answer_ = elem.attribute( "answer" );
-    expect_ = elem.attribute( "expect", "taken" );
-    waitMs_ = elem.attribute( "waitMs", "2000" ).toInt();
-    if( target_ != QLatin1String( "assets" ) && target_ != QLatin1String( "media-browser" ) ) {
-        qWarning() << "drop-files: target is assets or media-browser, not" << target_;
+    target_    = elem.attribute( "target" );
+    paths_     = elem.attribute( "paths" );
+    answer_    = elem.attribute( "answer" );
+    expect_    = elem.attribute( "expect", "taken" );
+    waitMs_    = elem.attribute( "waitMs", "2000" ).toInt();
+    trackPath_ = elem.attribute( "trackPath", "0" );
+    timePos_   = elem.attribute( "timePos", "0" ).toLongLong();
+    slotIndex_ = elem.attribute( "slotIndex", "0" ).toInt();
+    at_        = elem.attribute( "at" );
+    if( target_ != QLatin1String( "assets" ) && target_ != QLatin1String( "media-browser" )
+        && target_ != QLatin1String( "arranger" ) && target_ != QLatin1String( "sampler-editor" ) ) {
+        qWarning() << "drop-files: target is assets, media-browser, arranger or sampler-editor, not"
+                   << target_;
+        return false;
+    }
+    if( target_ == QLatin1String( "sampler-editor" ) && at_.isEmpty() ) {
+        qWarning() << "drop-files: a sampler-editor drop needs at= (key:<k>, pad:<p>, "
+                      "map:<k>:<v>, zone or editor)";
         return false;
     }
     if( paths_.isEmpty() ) {

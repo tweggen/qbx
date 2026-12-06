@@ -985,6 +985,56 @@ changed for it.
       bypasses them); the destination message box itself (its answers are
       queued); a zip row under the default audio filter (it is hidden there).
 
+### QBX-376: a zip dropped in the sampler editor
+
+43. **A ZIP DROPPED ANYWHERE IN THE SAMPLER EDITOR BUILDS A DRUM KIT ON THAT
+    INSTANCE, THROUGH THE ONE FLOW** (the author's decision of 2026-12-06).
+    - **What counts as a zip drop**: `sarchivedrop::zipsOf()` (shell inv. 89,
+      the asset store's own reading): an OS drop's local `.zip` file URLs and
+      the product's own `file:` payload of a zip (a zip row of the media
+      browser), so a zip from outside and one picked in the browser are one
+      thing.
+    - **Anywhere**: each of the four views (Key, Pad, Map, Zone) and the
+      editor's own body take it at ANY point, without the view's hit test, so
+      a pad with no key, a Map point outside every zone and the space beside
+      the views take it too. The key, pad or zone it lands on is IGNORED.
+      Qt delivers a drag's moves and its drop to the widget that ACCEPTED its
+      enter (measured), so: a zip from OUTSIDE is the body's
+      (`SSamplerEditor`, which accepts drops) -- a view ignores its enter, Qt
+      hands that up -- wherever it is over; a zip ROW of the media browser is
+      a resource, so the view under it accepts the enter and then takes its
+      moves anywhere (`dragMoveEvent`) and routes its drop to the kit before
+      anything else (`dropEvent`).
+    - **The one flow**: `SSamplerEditor::buildDrumKitFrom(zip)` is what the
+      top bar's "Build drum kit from folder…" runs after its chooser:
+      `sdrumkitui::buildOnInstance` on THIS instance (invariant 40), so the
+      replace question comes first on a program that plays a zone (NO keeps
+      it, no step), then the destination question when a vault is open
+      (invariant 42), then ONE `map-drum-folder path="….zip"` (extracted into
+      `<project>/media/<archive name>/`, `smediadrop::archiveFolderInProject`;
+      refused on an untitled project, nothing extracted), then the report.
+      One undo restores the program. No second extractor and no second kit
+      flow exist.
+    - **Never a layer naming the zip**: a zip never reaches
+      `SSamplerEditor::dropOn` (samplerui item 14), so QBX-373's measured
+      one-key zone whose layer named the zip is gone.
+    - **One zip per drop**: a drop carrying two or more zips is REFUSED,
+      nothing asked, with the reason on the status line ("Drop one zip: a
+      drum kit is built from one archive, …"); the drop is not accepted.
+      Other files beside the one zip are left alone (the kit is the zip's).
+    - **Not decided here**: whether the editor should also take dropped
+      outside AUDIO files; an OS drop with no zip is still not taken
+      (samplerui item 14), and a `vaultitem:` row is still refused as before.
+    - **Gate**: `zip_drops` (untitled refused; on a key with an empty program
+      nothing asked, the files byte for byte, no layer names the zip, undo;
+      on a pad with no key NO keeps the program; on the Map view YES replaces
+      it, undo restores it; a browser zip row on the Zone view and on a key;
+      the editor's body; a zip and a wav; two zips refused; a wav alone not
+      taken).
+    - **Not gated**: a drag from a real file manager (the seam sends the same
+      three events with `QMimeData::setUrls`); the XML pane, a text edit that
+      takes a dropped zip as text, as before.
+
 ## Value syntax (the front end's, DESIGN §2.1)
 
 On a numeric parameter a leading `+`/`-` is a RELATIVE edit; on an enum or a
