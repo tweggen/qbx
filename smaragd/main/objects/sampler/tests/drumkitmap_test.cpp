@@ -447,6 +447,121 @@ int main()
                "...keeping the role tom, marked by-audio" );
     }
 
+    // ============================================ QBX-389: glued words
+    std::printf( "=== glued variant suffixes are read (QBX-389) ===\n" );
+    auto variantOf = []( const char *path, Role want, int variant, bool second = false ) {
+        const QString p = QString::fromUtf8( path );
+        const Classification c = one( p );
+        check( c.role == want && !c.ambiguous && c.variant == variant && c.second == second,
+               QStringLiteral( "%1 is %2, variant %3%4 (got %5, variant %6, second %7, by %8)" )
+                   .arg( p, roleName( want ) ).arg( variant ).arg( second ? ", the low one" : "" )
+                   .arg( roleName( c.role ) ).arg( c.variant ).arg( c.second ).arg( c.by ) );
+    };
+    variantOf( "My Kit/Kickl.wav", Role::Kick, -1 );
+    variantOf( "My Kit/Rimh.wav", Role::SideStick, 1 );
+    variantOf( "My Kit/Claphhh.wav", Role::Clap, 3 );
+    variantOf( "Perc/Bongoh.wav", Role::Bongo, 1 );
+    variantOf( "Perc/Bongolll.wav", Role::Bongo, -3, true );      // a lower bongo is the LOW one
+    variantOf( "Perc/Bongo Hi l.wav", Role::Bongo, 0 );           // "l" alone is no glued suffix
+    variantOf( "Perc/Bongo High.wav", Role::Bongo, 0 );
+    variantOf( "Perc/Timbalehh.wav", Role::Timbale, 2 );
+    variantOf( "Toms/Rack Tomll.wav", Role::Tom, -2 );
+    variantOf( "Toms/Floor Tomh.wav", Role::TomFloor, 1 );        // a compound's word carries it
+    variantOf( "My Kit/BassDrumh.wav", Role::Kick, 1 );
+    variantOf( "My Kit/SideStickl.wav", Role::SideStick, -1 );
+    variantOf( "My Kit/Drml.wav", Role::None, 0 );                // not a stem: nothing
+    variantOf( "My Kit/Snrl.wav", Role::Snare, -1 );              // an abbreviation is a stem
+    // Hats and cymbals: s short, l long; an s after a full word is a plural.
+    variantOf( "Hats/Ohhl.wav", Role::OpenHat, 1 );
+    variantOf( "Hats/Phhs.wav", Role::PedalHat, -1 );
+    variantOf( "Cymbals/Crashl.wav", Role::Crash, 1 );
+    variantOf( "Cymbals/Rides.wav", Role::Ride, 0 );
+    variantOf( "My Kit/Hats/Bright.wav", Role::ClosedHat, 0 );
+    check( one( "My Kit/Crashh.wav" ).role == Role::None, "h is no variant of a cymbal: Crashh says nothing" );
+    check( one( "My Kit/Kicks.wav" ).role == Role::Kick && one( "My Kit/Kicks.wav" ).variant == 0,
+           "s is no variant of a kick: Kicks is a plural" );
+
+    std::printf( "=== ordinary words are not split (QBX-389) ===\n" );
+    for( const char *w : { "Hall", "Shell", "Dull", "Chill", "Spill", "Toll", "Doll", "Tomb", "Hatch",
+                           "Kickzo", "Snareme", "Hhl" } ) {
+        const QString p = QStringLiteral( "My Kit/%1.wav" ).arg( QString::fromUtf8( w ) );
+        const Classification c = one( p );
+        check( c.role == Role::None && !c.ambiguous && c.variant == 0,
+               QStringLiteral( "%1 says nothing (got %2, variant %3)" ).arg( p, roleName( c.role ) ).arg( c.variant ) );
+    }
+
+    std::printf( "=== short forms and abbreviations (QBX-389) ===\n" );
+    role( "My Kit/Cowbe.wav", Role::Cowbell, 56 );
+    role( "My Kit/Shak 2.wav", Role::Shaker, 70 );
+    role( "My Kit/Caba.wav", Role::Cabasa, 69 );
+    role( "My Kit/Tria.wav", Role::Triangle, 81 );
+    role( "My Kit/Snar.wav", Role::Snare, 38 );                   // two snare words, one role
+    role( "My Kit/Hiha.wav", Role::ClosedHat, 42 );
+    role( "My Kit/SST 02.wav", Role::SideStick, 37 );
+    role( "My Kit/Sstk.wav", Role::SideStick, 37 );
+    check( one( "My Kit/Clos.wav" ).role == Role::None, "Clos is no short form: closed hat and the modifier closed" );
+    check( one( "My Kit/Cow.wav" ).role == Role::None, "three letters are no short form" );
+    check( one( "My Kit/Shak.wav" ).confidence < one( "My Kit/Shaker.wav" ).confidence,
+           "a short form counts as an abbreviation" );
+    ambiguous( "My Kit/Shak.wav", { "My Kit/Shak.wav", "My Kit/Shakuhachi.wav" }, "shaker/shakuhachi" );
+
+    std::printf( "=== an abbreviation never collides with its own variants (QBX-389) ===\n" );
+    {
+        const QStringList f = { "Hats/Ohh.wav", "Hats/Ohhl.wav", "Hats/Ohhs.wav" };
+        check( one( "Hats/Ohh.wav", f ).role == Role::OpenHat && !one( "Hats/Ohh.wav", f ).ambiguous,
+               "Ohh beside Ohhl and Ohhs is an open hat" );
+        check( one( "My Kit/Sstk.wav", { "My Kit/Sstk.wav", "My Kit/Sstkl.wav" } ).role == Role::SideStick,
+               "Sstk beside Sstkl is a side stick" );
+        check( one( "My Kit/Ch.wav", { "My Kit/Ch.wav", "My Kit/Chl.wav" } ).role == Role::ClosedHat,
+               "Ch beside Chl (its own variant letters) is a closed hat" );
+        check( one( "My Kit/Oh.wav", { "My Kit/Oh.wav", "My Kit/Ohhl.wav" } ).role == Role::OpenHat,
+               "Oh beside Ohhl (a longer abbreviation's variant: drum vocabulary) is an open hat" );
+        check( one( "My Kit/Ch.wav", { "My Kit/Ch.wav", "My Kit/Chin Up.wav" } ).role == Role::ClosedHat,
+               "Ch beside Chin (a short form of china: drum vocabulary) is a closed hat" );
+        check( one( "My Kit/CP.wav", { "My Kit/CP.wav", "My Kit/Cpxl.wav" } ).ambiguous,
+               "...but CP beside Cpxl is still ambiguous" );
+    }
+
+    std::printf( "=== variants: the plain one first, then nearest (QBX-389) ===\n" );
+    {
+        const Plan p = planOf( { "My Kit/Snareh.wav", "My Kit/Snare.wav", "My Kit/Snarel.wav" } );
+        check( p.zones.size() == 3, "three snare variants are three sounds" );
+        check( zoneOn( p, 38 ) && zoneOn( p, 38 )->layers[0].relPath == QLatin1String( "My Kit/Snare.wav" ) &&
+                   !zoneOn( p, 38 )->overflow,
+               "the plain snare is the primary, on 38" );
+        check( zoneOn( p, 40 ) && zoneOn( p, 40 )->layers[0].relPath == QLatin1String( "My Kit/Snarel.wav" ) &&
+                   zoneOn( p, 37 ) && zoneOn( p, 37 )->layers[0].relPath == QLatin1String( "My Kit/Snareh.wav" ),
+               "...the lower one on 40, the higher one near 38 (37)" );
+        check( p.report.contains( "key=40|role=snare|file=My Kit/Snarel.wav|layer=1/1|vel=1-127|rr=0|choke=0|"
+                                  "by=snarel|overflow" ),
+               "the report names the glued word: " + p.report.join( " / " ) );
+    }
+    {
+        const Plan p = planOf( { "Toms/Rack Tomhh.wav", "Toms/Rack Tom.wav", "Toms/Rack Toml.wav", "Toms/Rack Tomh.wav",
+                                 "Toms/Rack Tomll.wav" } );
+        check( tomsOn( p, { 41, 43, 45, 47, 48 },
+                       { "Toms/Rack Tomll.wav", "Toms/Rack Toml.wav", "Toms/Rack Tom.wav", "Toms/Rack Tomh.wav", "Toms/Rack Tomhh.wav" } ),
+               "Rack Tomll..Rack Tomhh packed lowest first on 41 43 45 47 48" );
+    }
+    {
+        const Plan p = planOf( { "Perc/Bongoh.wav", "Perc/Bongo.wav", "Perc/Bongol.wav" } );
+        check( zoneOn( p, 60 ) && zoneOn( p, 60 )->layers[0].relPath == QLatin1String( "Perc/Bongo.wav" ) &&
+                   zoneOn( p, 61 ) && zoneOn( p, 61 )->layers[0].relPath == QLatin1String( "Perc/Bongol.wav" ) &&
+                   !zoneOn( p, 61 )->overflow,
+               "the plain bongo on the high key 60, the lower one on the low key 61" );
+        check( zoneOn( p, 59 ) && zoneOn( p, 59 )->layers[0].relPath == QLatin1String( "Perc/Bongoh.wav" ) &&
+                   zoneOn( p, 59 )->overflow,
+               "...the higher one near, on 59" );
+    }
+    {
+        const Plan p = planOf( { "Hats/Ohhl.wav", "Hats/Ohh.wav", "Hats/Ohhs.wav", "Kick.wav" } );
+        check( zoneOn( p, 46 ) && zoneOn( p, 46 )->layers[0].relPath == QLatin1String( "Hats/Ohh.wav" ) &&
+                   zoneOn( p, 45 ) && zoneOn( p, 45 )->layers[0].relPath == QLatin1String( "Hats/Ohhs.wav" ) &&
+                   zoneOn( p, 47 ) && zoneOn( p, 47 )->layers[0].relPath == QLatin1String( "Hats/Ohhl.wav" ) &&
+                   zoneOn( p, 45 )->choke == 1 && zoneOn( p, 47 )->choke == 1 && p.ambiguous == 0,
+               "the plain open hat on 46, the short one on 45, the long one on 47, all choke 1" );
+    }
+
     std::printf( "=== a crowded kit: near home, else on top (QBX-381) ===\n" );
     {
         // A full GM-ish kit: every key 36..48 taken in pass 1, so a second

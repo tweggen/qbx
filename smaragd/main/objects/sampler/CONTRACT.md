@@ -656,6 +656,43 @@ changed for it.
       of one role are ordered by their name without the number, then by the
       number's VALUE (`Kick 2` before `Kick 10`), then by path. A `loop` name
       or a file longer than `maxSeconds` is `not-one-shot` and not mapped.
+    - **Glued words are read** (QBX-389, 2026-12-06). A name is often one
+      word with no case or digit edge to split it (`Bongoh`, `Timbalell`, `Ohhs`,
+      `BassDruml`, `Cowbe`), and before QBX-389 such a word was not read at
+      all, so the audio fallback decided.
+      **A variant suffix**: a STEM of at least three letters that names a
+      role on its own (a role word or abbreviation, `tom`, a hat word; a
+      compound's second word carries it for the compound, `BassDrumh`),
+      followed by NOTHING BUT one variant letter, one to three times. On a
+      hat or cymbal `s` is short (after an abbreviation only: after a full
+      word an `s` is a plural, `Hats`, `Rides`) and `l` long; on every other
+      role `l` is lower and `h` higher: lll < ll < l < plain < h < hh < hhh
+      (`Classification::variant`, -3..3). The narrow shape is what keeps
+      ordinary words whole: `hall`, `shell`, `dull`, `toll` have no stem, a
+      two-letter stem is none (`hhl`), and `Snareme`-shaped words, whose rest
+      is not variant letters, say nothing more than their sound.
+      **A short form**: a word of at least four letters that is the start of
+      vocabulary words all naming ONE role (or the hat, tom or cymbal word)
+      is that word, read as an ABBREVIATION (confidence 0.8, the folder rule
+      applies: `shak` beside `shakuhachi` is ambiguous): `cowbe` cowbell,
+      `shak` shaker, `caba` cabasa, `snar` snare. A start shared with a
+      modifier or another role is none (`clos`: closed hat and `closed`).
+      The side stick gained `sst` and `sstk` (`ss` alone is too short to be
+      safe). **An abbreviation never collides with its own variants**: a
+      word of the folder that is a glued variant or a short form is drum
+      vocabulary, and so is the abbreviation followed by nothing but one
+      variant letter (`ohh` beside `ohhl` and `ohhs`, `ch` beside `chl`).
+      A name that says nothing (a pack, vendor or machine word) stays with
+      the audio fallback; no such word is ever added to the vocabulary.
+      **A glued variant is a different sound** (its own group, like a plain
+      number). The plain one is the PRIMARY, on the role's first key (plain
+      snare on 38); the others follow nearest to it first, the lower of two
+      equally near (plain, l, h, ll, hh, …; on a hat plain, s, l), through
+      the two passes below. **The toms are packed by it**, lowest first
+      (`Rack Tomll` .. `Rack Tomhh` on 41 43 45 47 48), after their word and name and
+      before their plain number. **A lower variant of a low-pair
+      instrument** (bongo, conga, timbale, agogo, woodblock) is its LOW one,
+      on the pair's low key (`Bongol` on 61), unless the name says high.
     - **The keys: TWO PASSES** (QBX-381, the author's decisions of
       2026-12-06).
       **Pass 1** gives every sound its role's standard key: each role's
@@ -666,7 +703,8 @@ changed for it.
       the white keys F..C, 41 43 45 47 48, lowest on 41, in the order floor
       < high floor < low < tom < mid < high; toms of one word follow their
       plain number the drummer's way, **Tom 1 the HIGHEST** (`Tom 1..5` on 48
-      47 45 43 41, `Tom 1..3` on 45 43 41); toms placed by their sound (role
+      47 45 43 41, `Tom 1..3` on 45 43 41), and by their glued variant
+      lowest first (QBX-389); toms placed by their sound (role
       `tom`) come after the named plain toms, by measured pitch. So a lone tom
       of any word plays on 41, floor/low/mid/high on 41/43/45/47, and a fifth
       named one puts the high tom on 48. `roleKeys()` gives a tom its place in
