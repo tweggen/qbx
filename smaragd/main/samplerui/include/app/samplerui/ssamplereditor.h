@@ -321,10 +321,12 @@ public:
     void          setStatus( const QString &text );
     // The drop rule (dropResource), as the views call it with a resolved
     // target: `key` >= 0 for a key or a pad's key, else `zoneId` != 0.
-    // `copyIn` (an OS drop, QBX-378): a `file:` source is copied into the
-    // project after the target is resolved, so a refused drop copies nothing.
+    // A `file:` source -- an OS drop's (QBX-378) or a media-browser row's
+    // (QBX-380) -- comes into the project (smediadrop::bringIntoProject:
+    // copied, or in place when inside the project folder) after the target
+    // is resolved, so a refused drop copies nothing.
     bool          dropOn( const QString &payload, int key, std::uint32_t zoneId,
-                          QString *why, bool copyIn = false );
+                          QString *why );
 
     // The window's views' fixed sizes (DESIGN §7: "fixed-size views").
     static QSize keyViewSize();

@@ -99,6 +99,8 @@
 #include "app/media/smediaarchive.h"
 #include "app/media/smediadrop.h"
 #include "app/media/smediaref.h"
+#include "app/media/smediatypes.h"
+#include "app/model/sfilepathref.h"
 #include "app/model/splacements.h"
 #include "app/model/splayheadmap.h"
 #include "app/actions/sactionhistory.h"
@@ -7385,12 +7387,58 @@ void SMVActualView::dropEvent(QDropEvent *e)
         stimeline::submitFor(&smv_, new SPlaceAssetAction(assetName, trackPath, timePos));
     } else if (payload.startsWith(QStringLiteral("file:"))) {
         QString filePath = payload.mid(5);
+        // QBX-380 (amending item 56's "byte-unchanged", timeline CONTRACT; shell
+        // inv. 92): an AUDIO file from disk -- an OS drop, or a local media-
+        // browser row, which emit the same `file:` -- comes INTO THE PROJECT
+        // before it is placed, by the one rule the sampler editor's drops follow
+        // (smediadrop::bringIntoProject): inside the project folder it is used in
+        // place, anywhere else copied into <project>/media/ (plan 38's copy
+        // rules), and on an untitled project used where it lies, the status bar
+        // saying so. Only now, with the lane resolved, so a drop refused above
+        // copies nothing. A .mid is materialised inline (SProject's content-file
+        // factory) and names no file, so it needs no copy.
+        QString said;
+        if (smedia::suffixAccepted(filePath, smedia::kAudio)) {
+            const smediadrop::DroppedFile f = smediadrop::bringIntoProject(filePath, project);
+            const QString name = QFileInfo(filePath).fileName();
+            const QString projectFile = project->projectFilePath();
+            switch (f.how) {
+            case smediadrop::DroppedFile::Failed:
+                said = tr("“%1” could not be copied into the project, so nothing was placed: %2")
+                           .arg(name, f.why);
+                qWarning().noquote() << "arranger: drop refused:" << said;
+                if (QMainWindow *mw = qobject_cast<QMainWindow*>(window()))
+                    mw->statusBar()->showMessage(said, 8000);
+                update();
+                return;
+            case smediadrop::DroppedFile::Untitled:
+                said = tr("The project is unsaved, so “%1” was not copied into it: the clip uses "
+                          "it where it lies. Save the project and drop it again to copy it in.")
+                           .arg(name);
+                break;
+            case smediadrop::DroppedFile::InPlace:
+                said = tr("“%1” is in the project folder already: the clip uses it in place as %2.")
+                           .arg(name, SFilePathRef::toStored(f.path, projectFile));
+                break;
+            case smediadrop::DroppedFile::Copied:
+                said = tr("Copied “%1” into the project as %2.")
+                           .arg(name, SFilePathRef::toStored(f.path, projectFile));
+                break;
+            }
+            qInfo().noquote() << "arranger: drop" << smediadrop::howName(f.how) << filePath
+                              << "->" << f.path;
+            filePath = f.path;
+        }
         // For file drops, use SAddSampleAction (same as Insert Sample dialog).
         // The same trackPath the asset branch above uses: an index-path, so a
         // drop onto a track nested in a folder lands too. This was
         // mixer->indexOfChildObject(), which only sees top-level children and
         // made a drop onto a grouped lane a silent no-op.
         stimeline::submitFor(&smv_, new SAddSampleAction(trackPath, filePath, timePos));
+        if (!said.isEmpty()) {
+            if (QMainWindow *mw = qobject_cast<QMainWindow*>(window()))
+                mw->statusBar()->showMessage(said, 8000);
+        }
     } else if (payload.startsWith(QStringLiteral("media:"))) {
         // A REMOTE row out of the media browser (proposal 38 §B.5). Everything
         // under this line is app/media's: get a local path, then submit the

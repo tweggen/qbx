@@ -588,6 +588,16 @@ falling back to the source with a warning, as before). `make-self-contained`,
 `<folder>/audio/`) call `materialiseIntoDir` directly, so there is one set of
 copy rules (plan 38 §B.6), not four.
 
+`bringIntoProject( path, project )` (QBX-380, shell inv. 92) is the wrapper
+for a LOCAL file dropped from disk -- an OS drop or a local browser row, on
+the arranger or in the sampler editor: an untitled project uses the file
+where it lies (absolute; it never builds a path from the empty
+`projectDir()`), a file inside the project's folder (canonical paths) is used
+IN PLACE, anything else is copied by `materialiseIntoDir` into
+`<projectDir>/media/`; a failed copy is `Failed` with `why`, never a fallback
+to the source. It returns HOW (`copied`, `in-place`, `untitled`, `failed`)
+so each caller words its own status line.
+
 Which items are "outside" is `SProject::externalMediaPaths()`, not a rule
 restated here -- including its two contractual answers, that a SUBDIRECTORY of
 the project folder counts as inside and that an untitled project reports empty.

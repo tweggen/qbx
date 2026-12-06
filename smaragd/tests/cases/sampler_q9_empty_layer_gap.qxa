@@ -52,7 +52,7 @@
     <sampler-editor trackPath="0" slotIndex="0" action="drop"
                     payload="file:../test_stereo.wav" target="map:62:64"/>
     <assert-sampler-program trackPath="0" slotIndex="0"
-                            scope="layer" id="4" attr="src" value="file:../test_stereo.wav"/>
+                            scope="layer" id="4" attr="src" valueFile="../test_stereo.wav"/>
     <assert-sampler-editor trackPath="0" slotIndex="0" contains="|gaps=|zoneShown="/>
     <!-- The undo takes the sample away, and the gap comes back. -->
     <undo/>

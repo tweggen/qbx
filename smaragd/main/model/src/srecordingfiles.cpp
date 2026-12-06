@@ -10,6 +10,7 @@
 
 #include "app/model/sclipwindow.h"
 #include "app/model/slink.h"
+#include "app/model/sunusedfiles.h"
 
 namespace {
 
@@ -36,9 +37,31 @@ void collectPlaced_( SObject *obj, QSet<const SObject *> &out )
     }
 }
 
+// What an ASSET BODY reaches: the body itself, each link's object and each
+// window's content (QBX-375). Its own `seen` set, so a body a root already
+// reached is still walked: the root walk records a window's content without
+// walking into it.
+void collectFromBody_( SObject *obj, QSet<const SObject *> &seen )
+{
+    if( !obj || seen.contains( obj ) ) return;
+    seen.insert( obj );
+    if( SClipWindow *w = SClipWindow::of( obj ) ) seen.insert( &w->windowContent() );
+    for( SLink *lk : obj->childLinks() )
+        if( lk ) collectFromBody_( &lk->getSObject(), seen );
+}
+
 } // namespace
 
 namespace srecfiles {
+
+void collectAssetContent( SProject *project, QSet<const SObject *> &out )
+{
+    if( !project ) return;
+    QSet<const SObject *> seen;
+    for( const QString &name : project->assetNames() )
+        collectFromBody_( project->asset( name ), seen );
+    out.unite( seen );
+}
 
 void collectPlacedContent( SProject *project, QSet<const SObject *> &out )
 {
@@ -87,7 +110,7 @@ QList<Orphan> scanUnused( SProject *project )
     QList<Orphan> out;
     if( !project ) return out;
 
-    // ---- WHAT IS IN USE: extern files a clip PLACES, and asset bodies ----
+    // ---- WHAT IS IN USE: what a root places, what an asset holds --------
     //
     // "PLACED" MEANS A CLIP WINDOWS IT, and that has to be answered by walking
     // the arrangement. `SObject::refCount()` is NOT the question, although it
@@ -96,26 +119,45 @@ QList<Orphan> scanUnused( SProject *project )
     // away still reports a positive count. Measured -- a recording undone left
     // the count at 1 and this scan reported nothing at all.
     //
-    // A REGISTERED ASSET IS IN USE whatever the walk finds: an asset body is
-    // something the user named and can place later, so "nothing places it
-    // right now" is not a reason to offer to bin it.
+    // WHAT A REGISTERED ASSET HOLDS IS IN USE whatever the walk finds: an
+    // asset body is something the user named and can place later, so "nothing
+    // places it right now" is not a reason to offer to bin it. The BODY is
+    // walked as a root is (QBX-375): a FILE-BACKED asset (`create-file-asset`,
+    // and so every recording made in the sampler) registers an SCut OVER the
+    // extern file, so asking `assetNameOf()` of the extern file itself -- what
+    // this did before -- never matched, and `cleanup-takes files="1"` binned
+    // the WAV the asset plays.
+    //
+    // AND WHAT A SLICE PLAYS FROM A FILE (QBX-375): a sampler layer's `file:`
+    // source on a placed lane, reported through the Unused files scan's own
+    // ReferenceProvider -- the sampler keeps playing a recording after its
+    // asset is removed. The same references, so the two scans agree.
     //
     // This is the ONLY thing the objects are asked (QBX-315). A file in use is
-    // held by a live clip or a pinned asset, so asking about it is asking about
-    // objects that are alive BECAUSE they are in use. What is NOT in use is
-    // the opposite: its objects are garbage, and whether a DeferredDelete has
-    // reached them yet is timing. So the list itself is read from the disk.
+    // held by a live clip, a pinned asset or a placed lane, so asking about it
+    // is asking about objects that are alive BECAUSE they are in use. What is
+    // NOT in use is the opposite: its objects are garbage, and whether a
+    // DeferredDelete has reached them yet is timing. So the list itself is
+    // read from the disk.
     QSet<const SObject *> placed;
     collectPlacedContent( project, placed );
+    collectAssetContent( project, placed );
 
     QSet<QString> usedNames;
+    QSet<QString> providedKeys;
+    for( const QString &path : sunusedfiles::providedFiles( project, placed ) ) {
+        usedNames.insert( QFileInfo( path ).fileName() );
+        providedKeys.insert( sunusedfiles::keyOf( path ) );
+    }
+
     QList<SExternFile *> unused;
     const QHash<QString, SExternFile *> &xf = project->externFiles();
     for( auto it = xf.cbegin(); it != xf.cend(); ++it ) {
         SExternFile *f = it.value();
         if( !f ) continue;
-        if( placed.contains( f ) || !project->assetNameOf( f ).isEmpty() ) {
-            const QString path = f->getFileName();
+        const QString path = f->getFileName();
+        if( placed.contains( f )
+            || ( !path.isEmpty() && providedKeys.contains( sunusedfiles::keyOf( path ) ) ) ) {
             if( !path.isEmpty() ) usedNames.insert( QFileInfo( path ).fileName() );
         } else {
             unused.append( f );

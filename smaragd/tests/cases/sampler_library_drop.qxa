@@ -36,7 +36,7 @@
     <sampler-editor trackPath="0" slotIndex="0" action="drop"
                     payload="file:../test_stereo.wav" target="key:76"/>
     <assert-sampler-program trackPath="0" slotIndex="0" zoneIds="1;3;6;1000000" overlayEdits="2"
-                            scope="layer" id="1000001" attr="src" value="file:../test_stereo.wav"/>
+                            scope="layer" id="1000001" attr="src" valueFile="../test_stereo.wav"/>
     <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="1000000" attr="keyLo" value="73"/>
     <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="1000000" attr="keyHi" value="83"/>
     <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="1000000" attr="rootKey" value="76"/>

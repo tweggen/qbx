@@ -13,7 +13,9 @@
       a new zone over the FREE keys of that key's octave around it, rooted
       on the key (QBX-378; sampler_audio_drops gates the run between zones);
       more than one: REFUSED, with a reason;
-    * file:<path> is the layer's src as written; asset:<name> LINKS the
+    * file:<path> comes into the project (QBX-380, objects/sampler CONTRACT
+      46); this project is untitled, so the layer names the file where it
+      lies, ABSOLUTE (valueFile= spells that); asset:<name> LINKS the
       asset, which only set-layer can do, so a new zone for an asset is ONE
       composite (add-zone with an explicit id from nextId, set-layer on the
       layer id after it): one undo removes both;
@@ -38,7 +40,7 @@
     <sampler-editor trackPath="0" slotIndex="0" action="drop"
                     payload="file:../test_stereo.wav" target="key:60"/>
     <assert-sampler-program trackPath="0" slotIndex="0" zoneIds="1"
-                            scope="layer" id="2" attr="src" value="file:../test_stereo.wav"/>
+                            scope="layer" id="2" attr="src" valueFile="../test_stereo.wav"/>
     <assert-sampler-editor trackPath="0" slotIndex="0" contains="|zones=1:60-71/1-127|"/>
     <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="1" attr="rootKey" value="60"/>
     <undo/>
@@ -55,7 +57,7 @@
     <sampler-editor trackPath="0" slotIndex="0" action="drop"
                     payload="file:../test_autosaw.wav" target="key:40"/>
     <assert-sampler-program trackPath="0" slotIndex="0" zoneIds="1;3"
-                            scope="layer" id="4" attr="src" value="file:../test_autosaw.wav"/>
+                            scope="layer" id="4" attr="src" valueFile="../test_autosaw.wav"/>
     <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="5" attr="src" value="test:b"/>
     <undo/>
     <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="4" attr="src" value="test:a"/>
@@ -76,7 +78,7 @@
     <sampler-editor trackPath="0" slotIndex="0" action="drop"
                     payload="file:../test_autosaw.wav" target="map:45:100"/>
     <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="4" attr="src"
-                            value="file:../test_autosaw.wav"/>
+                            valueFile="../test_autosaw.wav"/>
     <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="7" attr="src"
                             value="test:c"/>
     <undo/>
@@ -115,7 +117,7 @@
     <sampler-editor trackPath="0" slotIndex="0" action="drop"
                     payload="file:../test_stereo.wav" target="zone"/>
     <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="7" attr="src"
-                            value="file:../test_stereo.wav"/>
+                            valueFile="../test_stereo.wav"/>
     <undo/>
     <!-- A zone with no layer gets one: the asset as a composite again. -->
     <remove-layer trackPath="0" slotIndex="0" layer="7"/>

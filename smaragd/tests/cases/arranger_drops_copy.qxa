@@ -1,0 +1,166 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-380: A FILE DROPPED ON THE ARRANGER FROM DISK COMES INTO THE PROJECT:
+  an OS drop and a local media-browser row alike (the author's rules: "a file
+  dropped from disk is copied into the project"; a path outside the project
+  is never newly written). shell CONTRACT inv. 92; timeline CONTRACT, the
+  amendment under item 56 (QBX-380).
+
+  THE SAMPLES ARE GENERATED HERE (the author's rule: no third-party samples).
+
+  Two gestures, one rule (smediadrop::bringIntoProject):
+    outside  drop-files target="arranger": the real DragEnter, DragMove and
+             Drop of QMimeData::setUrls on the lane;
+    row      media-browser-drag: the LOCAL source's real `file:` payload,
+             built by the panel, on the arranger's real dropEvent.
+
+  Gated, for each gesture:
+    untitled   the clip uses the file where it lies, nothing copied, and the
+               status bar says so (save, then drop again);
+    copy       copied into <project>/media/ byte for byte; the clip's extern
+               file is the copy, so nothing is outside the project and the
+               saved project names it project-relative (media/<name>);
+    undo       the clip goes, the copy stays, and Unused files and the
+               project's file list (inv. 90, 91) list it;
+    redo       in use again, listed nowhere as unused;
+    in place   a file inside the project folder (not in media/) is used
+               where it is: no copy, nothing outside the project.
+  And: the same bytes again reuse the copy (the media folder unchanged).
+  Not gated: a drag from a real file manager (the seam sends the same three
+  events), a copy that fails (a full or read-only volume).
+
+  SETTINGS: writes media/lastSourceId, media/lastPath/local, media/categoryMask
+  and restores them (this case's own config dir under CTest, QBX-194).
+-->
+<SActionScript version="1" name="arranger_drops_copy">
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+
+    <!-- ===================================================== the fixture -->
+    <write-test-sample clear="in" path="in/Kick.wav" kind="kick" ms="300"/>
+    <write-test-sample path="in/Snare.wav" kind="snare" ms="200" seed="11"/>
+    <write-test-sample clear="proj" path="proj/loops/Loop.wav" kind="tom" ms="250" seed="51"/>
+
+    <media-browser-filter categories="audio"/>
+    <set-option key="media/lastPath/local" value="../../build/test-output/arranger_drops_copy/in"/>
+    <media-browser-source sourceId="local"/>
+    <assert-media-browser mode="browse" rowCount="2" contains="Snare.wav"/>
+
+    <!-- ============== untitled: used where it lies, and the status says so -->
+    <drop-files target="arranger" trackPath="0" timePos="48000"
+                paths="../../build/test-output/arranger_drops_copy/in/Kick.wav"/>
+    <assert-clip-window clip="0,0" startTime="48000"/>
+    <assert-status-bar contains="|message=The project is unsaved, so “Kick.wav” was not copied into it: the clip uses it where it lies. Save the project and drop it again to copy it in."/>
+    <assert-extern-files count="1" external="0"/>
+    <assert-file-list contains="/test-output/arranger_drops_copy/in/Kick.wav — SPlainWave — 1"/>
+    <undo/>
+    <assert-clip-window clip="0,0" expectReject="true"/>
+    <!-- the browser row, the same -->
+    <media-browser-drag name="Snare.wav" trackPath="0" timePos="48000"/>
+    <assert-clip-window clip="0,0" startTime="48000"/>
+    <assert-status-bar contains="|message=The project is unsaved, so “Snare.wav” was not copied into it: the clip uses it where it lies."/>
+    <assert-file-list contains="/test-output/arranger_drops_copy/in/Snare.wav — SPlainWave — 1"/>
+    <undo/>
+    <assert-clip-window clip="0,0" expectReject="true"/>
+    <drain-pending-deletes collect="1"/>
+
+    <save-project path="../../build/test-output/arranger_drops_copy/proj/song.qxp"/>
+    <assert-unused-files media="0"/>
+
+    <!-- ===================================== an OUTSIDE drop: copied in -->
+    <drop-files target="arranger" trackPath="0" timePos="48000"
+                paths="../../build/test-output/arranger_drops_copy/in/Kick.wav"/>
+    <assert-log contains="arranger: drop copied"/>
+    <assert-clip-window clip="0,0" startTime="48000"/>
+    <assert-file-identical actual="proj/media/Kick.wav" expected="in/Kick.wav"/>
+    <assert-status-bar contains="|message=Copied “Kick.wav” into the project as media/Kick.wav."/>
+    <!-- the clip's file is the copy: nothing outside the project -->
+    <assert-extern-files count="1" external="0"/>
+    <assert-file-list files="1" media="0" contains="/proj/media/Kick.wav — SPlainWave — 1"/>
+    <assert-unused-files media="0"/>
+    <!-- saved, it names the copy project-relative -->
+    <save-project path="../../build/test-output/arranger_drops_copy/proj/song.qxp"/>
+    <assert-file-contains path="../../build/test-output/arranger_drops_copy/proj/song.qxp"
+                          text="filename='media/Kick.wav'"/>
+    <assert-file-contains path="../../build/test-output/arranger_drops_copy/proj/song.qxp"
+                          text="in/Kick.wav" absent="true"/>
+    <!-- undo: the clip goes, the copy stays, and it is LISTED -->
+    <undo/>
+    <assert-clip-window clip="0,0" expectReject="true"/>
+    <assert-file-identical actual="proj/media/Kick.wav" expected="in/Kick.wav"/>
+    <drain-pending-deletes collect="1"/>
+    <assert-unused-files media="1" contains="m0=media/Kick.wav — nothing in the project uses it"/>
+    <assert-file-list files="0" media="1" unused="1"
+                      contains="|row0=media/Kick.wav — Unused — 0 — unused"/>
+    <!-- redo: in use again -->
+    <redo/>
+    <assert-clip-window clip="0,0" startTime="48000"/>
+    <assert-unused-files media="0"/>
+    <assert-file-list files="1" media="0" unused="0"/>
+    <!-- the same bytes again: the copy is reused, the media folder unchanged -->
+    <capture-file-tree dir="proj/media" name="one"/>
+    <drop-files target="arranger" trackPath="0" timePos="144000"
+                paths="../../build/test-output/arranger_drops_copy/in/Kick.wav"/>
+    <assert-clip-window clip="0,1" startTime="144000"/>
+    <assert-file-tree dir="proj/media" equalsCaptured="one"/>
+    <assert-extern-files count="1" external="0"/>
+    <undo count="2"/>
+    <assert-clip-window clip="0,0" expectReject="true"/>
+    <drain-pending-deletes collect="1"/>
+
+    <!-- ======================== a BROWSER ROW (the local source): copied in -->
+    <media-browser-drag name="Snare.wav" trackPath="0" timePos="48000"/>
+    <assert-clip-window clip="0,0" startTime="48000"/>
+    <assert-file-identical actual="proj/media/Snare.wav" expected="in/Snare.wav"/>
+    <assert-status-bar contains="|message=Copied “Snare.wav” into the project as media/Snare.wav."/>
+    <assert-extern-files count="1" external="0"/>
+    <assert-file-list files="1" contains="/proj/media/Snare.wav — SPlainWave — 1"/>
+    <undo/>
+    <assert-clip-window clip="0,0" expectReject="true"/>
+    <assert-file-identical actual="proj/media/Snare.wav" expected="in/Snare.wav"/>
+    <drain-pending-deletes collect="1"/>
+    <assert-unused-files media="2" contains="m0=media/Kick.wav — nothing in the project uses it"/>
+    <assert-unused-files contains="m1=media/Snare.wav — nothing in the project uses it"/>
+    <assert-file-list files="0" media="2" unused="2"
+                      contains="|row1=media/Snare.wav — Unused — 0 — unused"/>
+    <redo/>
+    <assert-unused-files media="1" absent="Snare.wav"/>
+    <undo/>
+    <drain-pending-deletes collect="1"/>
+
+    <!-- ===================== IN PLACE: a file inside the project folder -->
+    <capture-file-tree dir="proj/media" name="two"/>
+    <drop-files target="arranger" trackPath="0" timePos="48000"
+                paths="../../build/test-output/arranger_drops_copy/proj/loops/Loop.wav"/>
+    <assert-clip-window clip="0,0" startTime="48000"/>
+    <assert-file-tree dir="proj/media" equalsCaptured="two"/>
+    <assert-status-bar contains="|message=“Loop.wav” is in the project folder already: the clip uses it in place as loops/Loop.wav."/>
+    <assert-extern-files count="1" external="0"/>
+    <assert-file-list files="1" contains="/proj/loops/Loop.wav — SPlainWave — 1"/>
+    <undo/>
+    <drain-pending-deletes collect="1"/>
+    <!-- the browser row of a folder inside the project, the same -->
+    <set-option key="media/lastPath/local" value="../../build/test-output/arranger_drops_copy/proj/loops"/>
+    <media-browser-source sourceId="local"/>
+    <assert-media-browser mode="browse" rowCount="1" contains="Loop.wav"/>
+    <media-browser-drag name="Loop.wav" trackPath="0" timePos="48000"/>
+    <assert-clip-window clip="0,0" startTime="48000"/>
+    <assert-file-tree dir="proj/media" equalsCaptured="two"/>
+    <assert-status-bar contains="|message=“Loop.wav” is in the project folder already: the clip uses it in place as loops/Loop.wav."/>
+    <assert-extern-files count="1" external="0"/>
+    <undo/>
+
+    <!-- Restore every key this case writes. -->
+    <set-option key="media/lastSourceId" value="local"/>
+    <set-option key="media/lastPath/local" value=""/>
+    <set-option key="media/categoryMask" value="1"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="1"/>
+  </assertions>
+
+</SActionScript>
