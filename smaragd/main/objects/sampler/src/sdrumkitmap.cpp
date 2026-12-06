@@ -1030,6 +1030,7 @@ Plan plan( const QVector<Input> &inputsIn, const Options &options, int skipped )
         PlanZone zone;
         bool     second = false;
         int      chunk  = 0;      // 0: the group's first zone
+        int      variant = 0;     // the group's glued variant (QBX-390's direction)
         bool     placed = false;
     };
     QList<Pending> zones;
@@ -1075,7 +1076,7 @@ Plan plan( const QVector<Input> &inputsIn, const Options &options, int skipped )
                     z.layers << l;
                 }
             }
-            zones << Pending{ z, g.second, at / 4 };
+            zones << Pending{ z, g.second, at / 4, g.items.first().c.variant };
         }
     }
     auto place = [&]( Pending &z, int key, bool overflow ) {
@@ -1089,7 +1090,30 @@ Plan plan( const QVector<Input> &inputsIn, const Options &options, int skipped )
     // kit leaves empty NEAR its role's standard keys (at most kNearby away;
     // the nearest, the lower of two equally near), kicks only downward from
     // 36, toms only upward from 48; -1 when none is free that near.
-    auto nearFree = [&]( Role role, bool second ) -> int {
+    //   QBX-390 (the author's decision of 2026-12-06): a leftover with a
+    // glued VARIANT goes its own way from its role's first key (the plain
+    // sound's; for a low-pair instrument's lower variants, the low key). One
+    // marked above the plain one (variant > 0: h, hh, ...; on a hat or cymbal
+    // l, long) looks upward first, one marked below (variant < 0: l, ll, ...;
+    // on a hat or cymbal s, short) downward first, the nearest free key that
+    // way within kNearby; only when that way has none, the other way, then
+    // (-1) the top. Leftovers are taken nearest-to-plain first (variantOrder),
+    // each going outward, so a series lll .. hh lands in ascending keys. A
+    // kick's variant follows it too (a plain-numbered kick keeps going down);
+    // the toms keep their packing and go upward.
+    auto nearFree = [&]( Role role, bool second, int variant ) -> int {
+        if( variant != 0 && !isTom( role ) ) {
+            const int anchor = roleKeys( role, second ).value( 0, -1 );
+            if( anchor < 0 ) return -1;
+            const int way = variant > 0 ? 1 : -1;
+            for( const int dir : { way, -way } )
+                for( int d = 1; d <= kNearby; ++d ) {
+                    const int k = anchor + dir * d;
+                    if( k < 0 || k > 127 ) break;
+                    if( !taken.contains( k ) ) return k;
+                }
+            return -1;
+        }
         if( role == Role::Kick ) {
             for( int d = 1; d <= kNearby; ++d )
                 if( 36 - d >= 0 && !taken.contains( 36 - d ) ) return 36 - d;
@@ -1145,7 +1169,7 @@ Plan plan( const QVector<Input> &inputsIn, const Options &options, int skipped )
     for( int i = 0; i < zones.size(); ++i ) {
         Pending &z = zones[i];
         if( z.placed ) continue;
-        const int k = nearFree( z.zone.role, z.second );
+        const int k = nearFree( z.zone.role, z.second, z.variant );
         if( k >= 0 ) place( z, k, true );
         else onTop << i;
     }

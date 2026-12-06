@@ -9,7 +9,9 @@
 // QBX-381 (the author's decisions of 2026-12-06) changed the KEYS: a plain
 // number is a different sound, kicks go down from 36, snares on 38 and 40,
 // the toms packed on 41 43 45 47 48, and the leftovers placed in a second
-// pass near their role's keys or on top. Its sections are marked.
+// pass near their role's keys or on top. Its sections are marked. QBX-390
+// gave that second pass a direction for a glued variant (higher upward, lower
+// downward), so a series lands in ascending keys.
 //
 // WHY A UNIT TEST BESIDE THE .qxa: the case (sampler_drum_map) maps ONE
 // generated folder, and one folder cannot hold every GM role the vocabulary
@@ -21,6 +23,7 @@
 
 #include <QString>
 #include <QStringList>
+#include <algorithm>
 #include <cstdio>
 
 using namespace sdrumkit;
@@ -530,8 +533,8 @@ int main()
                    !zoneOn( p, 38 )->overflow,
                "the plain snare is the primary, on 38" );
         check( zoneOn( p, 40 ) && zoneOn( p, 40 )->layers[0].relPath == QLatin1String( "My Kit/Snarel.wav" ) &&
-                   zoneOn( p, 37 ) && zoneOn( p, 37 )->layers[0].relPath == QLatin1String( "My Kit/Snareh.wav" ),
-               "...the lower one on 40, the higher one near 38 (37)" );
+                   zoneOn( p, 39 ) && zoneOn( p, 39 )->layers[0].relPath == QLatin1String( "My Kit/Snareh.wav" ),
+               "...the lower one on 40, the higher one near 38 and above it (39; QBX-390)" );
         check( p.report.contains( "key=40|role=snare|file=My Kit/Snarel.wav|layer=1/1|vel=1-127|rr=0|choke=0|"
                                   "by=snarel|overflow" ),
                "the report names the glued word: " + p.report.join( " / " ) );
@@ -549,9 +552,9 @@ int main()
                    zoneOn( p, 61 ) && zoneOn( p, 61 )->layers[0].relPath == QLatin1String( "Perc/Bongol.wav" ) &&
                    !zoneOn( p, 61 )->overflow,
                "the plain bongo on the high key 60, the lower one on the low key 61" );
-        check( zoneOn( p, 59 ) && zoneOn( p, 59 )->layers[0].relPath == QLatin1String( "Perc/Bongoh.wav" ) &&
-                   zoneOn( p, 59 )->overflow,
-               "...the higher one near, on 59" );
+        check( zoneOn( p, 62 ) && zoneOn( p, 62 )->layers[0].relPath == QLatin1String( "Perc/Bongoh.wav" ) &&
+                   zoneOn( p, 62 )->overflow,
+               "...the higher one near and upward, on 62 (QBX-390)" );
     }
     {
         const Plan p = planOf( { "Hats/Ohhl.wav", "Hats/Ohh.wav", "Hats/Ohhs.wav", "Kick.wav" } );
@@ -560,6 +563,79 @@ int main()
                    zoneOn( p, 47 ) && zoneOn( p, 47 )->layers[0].relPath == QLatin1String( "Hats/Ohhl.wav" ) &&
                    zoneOn( p, 45 )->choke == 1 && zoneOn( p, 47 )->choke == 1 && p.ambiguous == 0,
                "the plain open hat on 46, the short one on 45, the long one on 47, all choke 1" );
+    }
+
+    // ===================================== QBX-390: pass 2 has a direction
+    std::printf( "=== variants go their own way in pass 2 (QBX-390) ===\n" );
+    // A leftover marked above the plain sound looks upward first, one marked
+    // below downward first, so a series lands in ascending keys. The shaker
+    // has ONE standard key (70), so every variant of it is a pass-2 leftover.
+    const QStringList series = { "Perc/Shakerlll.wav", "Perc/Shakerll.wav", "Perc/Shakerl.wav",
+                                 "Perc/Shaker.wav",    "Perc/Shakerh.wav",  "Perc/Shakerhh.wav" };
+    auto keyOf = []( const Plan &p, const QString &file ) {
+        for( const PlanZone &z : p.zones )
+            for( const PlanLayer &l : z.layers )
+                if( l.relPath == file ) return z.key;
+        return -1;
+    };
+    auto ascending = [&]( const Plan &p, const QList<int> &want, const QString &what ) {
+        QList<int> got;
+        bool up = true;
+        for( int i = 0; i < series.size(); ++i ) {
+            got << keyOf( p, series[i] );
+            if( i > 0 ) up = up && got[i] > got[i - 1];
+        }
+        QStringList g;
+        for( int k : got ) g << QString::number( k );
+        check( up && !got.contains( -1 ),
+               what + QStringLiteral( ": lll < ll < l < plain < h < hh in keys (got %1)" ).arg( g.join( ' ' ) ) );
+        check( got == want, what + QStringLiteral( ": the keys are %1" ).arg( g.join( ' ' ) ) );
+    };
+    {
+        QStringList in = series;
+        std::reverse( in.begin(), in.end() );
+        const Plan p = planOf( in );
+        ascending( p, { 67, 68, 69, 70, 71, 72 }, "an empty kit" );
+        check( zoneOn( p, 70 ) && !zoneOn( p, 70 )->overflow && zoneOn( p, 69 ) && zoneOn( p, 69 )->overflow &&
+                   zoneOn( p, 71 ) && zoneOn( p, 71 )->overflow,
+               "...the plain shaker on 70, the variants off it marked overflow" );
+    }
+    {
+        // The plain key's neighbours partly taken, and not alike on its two
+        // sides: the cabasa on 69 (below), the guiro on 73 (above). A search
+        // in both directions puts l on 71, above the plain one.
+        QStringList in = series;
+        in << "Perc/Cabasa.wav" << "Perc/Guiro.wav";
+        const Plan p = planOf( in );
+        check( zoneOn( p, 69 ) && zoneOn( p, 69 )->role == Role::Cabasa && zoneOn( p, 73 ) &&
+                   zoneOn( p, 73 )->role == Role::Guiro,
+               "the cabasa keeps 69 and the guiro 73" );
+        ascending( p, { 66, 67, 68, 70, 71, 72 }, "a partly filled kit" );
+    }
+    {
+        // Its own way full within kNearby: the other way, then the top.
+        QStringList in = { "Perc/Shaker.wav", "Perc/Shakerh.wav", "Perc/Whistle.wav", "Perc/Whistle Long.wav",
+                           "Perc/Guiro.wav", "Perc/Guiro Long.wav", "Perc/Claves.wav", "Perc/Woodblock.wav" };
+        const Plan p = planOf( in );
+        check( keyOf( p, "Perc/Shakerh.wav" ) == 69,
+               QStringLiteral( "71..76 taken: the higher shaker goes the other way, 69 (got %1)" )
+                   .arg( keyOf( p, "Perc/Shakerh.wav" ) ) );
+        in << "Perc/Cabasa.wav" << "Perc/Agogo.wav" << "Perc/Agogo Low.wav" << "Perc/Timbale.wav"
+           << "Perc/Timbale Low.wav" << "Perc/Conga.wav" << "Perc/Conga Low.wav";
+        const Plan q = planOf( in );
+        check( keyOf( q, "Perc/Shakerh.wav" ) == 82 && zoneOn( q, 82 ) && zoneOn( q, 82 )->overflow,
+               QStringLiteral( "64..76 taken: on top, 82 (got %1)" ).arg( keyOf( q, "Perc/Shakerh.wav" ) ) );
+    }
+    {
+        // A plain NUMBER is no mark: numbered sounds keep the nearest key
+        // either way (Snare 3 on 37, Snare 4 on 39 above), numbered kicks
+        // keep going down. A kick marked higher goes up.
+        const Plan p = planOf( { "My Kit/Kick.wav", "My Kit/Kickl.wav", "My Kit/Kickh.wav", "My Kit/Kickll.wav" } );
+        check( keyOf( p, "My Kit/Kickll.wav" ) == 34 && keyOf( p, "My Kit/Kickl.wav" ) == 35 &&
+                   keyOf( p, "My Kit/Kick.wav" ) == 36 && keyOf( p, "My Kit/Kickh.wav" ) == 37,
+               QStringLiteral( "kicks ll, l, plain, h on 34 35 36 37 (got %1 %2 %3 %4)" )
+                   .arg( keyOf( p, "My Kit/Kickll.wav" ) ).arg( keyOf( p, "My Kit/Kickl.wav" ) )
+                   .arg( keyOf( p, "My Kit/Kick.wav" ) ).arg( keyOf( p, "My Kit/Kickh.wav" ) ) );
     }
 
     std::printf( "=== a crowded kit: near home, else on top (QBX-381) ===\n" );

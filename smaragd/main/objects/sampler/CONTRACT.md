@@ -715,7 +715,22 @@ changed for it.
       semitones** away (`kNearby`, a tritone), the nearest first, the lower of
       two equally near; **kicks only downward** from 36 (`Kick 1..4` on 36
       35 34 33, at most down to 30), **toms only upward** from 48 (the
-      leftovers are the highest toms: 49, or 50 beside a crash). Nothing free
+      leftovers are the highest toms: 49, or 50 beside a crash). **A glued
+      variant goes its own way** (QBX-390, the author's decision of
+      2026-12-06): from its role's first key (the plain sound's; a low-pair
+      instrument's lower variants: the low key), one marked ABOVE the plain
+      sound (variant > 0: `h`, `hh`, …; on a hat or cymbal `l`, long) takes
+      the nearest free key UPWARD, one marked BELOW (`l`, `ll`, …; on a hat
+      or cymbal `s`, short) DOWNWARD, within the same 6; only when its own
+      way has none, the other way. Leftovers are taken nearest-to-plain
+      first, each going outward, so a series `lll` .. `hh` of a one-key role
+      lands in ascending keys (`Shakerlll` .. `Shakerhh` on 67..72). This
+      holds for a kick's variant too (`Kickh` on 37); a plain-numbered kick
+      still goes only down, and a sound with no mark (a plain number, a name
+      without a variant, a file placed by its sound) keeps the nearest key
+      either way. Pass 1 is unchanged, so a role's OTHER standard keys still
+      go to its next sounds in variant order (`Snarel` on 40, `Bongol` on
+      the low bongo's 61). Nothing free
       that near: **on top**, the free keys 82..127, then 34..0. "Nearby" is a
       bounded distance rather than "anywhere in the GM range 27..81" so a
       leftover snare never lands an octave away among the percussion.
@@ -1569,7 +1584,10 @@ absolute (there is nothing to be relative to).
   exhaustion, not-one-shot and the report line for line; since QBX-381
   plain numbers as separate sounds, kicks downward, snares 38/40 then near,
   the tom packing (numbered, named, by pitch, a sixth tom), the two passes
-  (a leftover never takes a later role's key) and a crowded kit on top.
+  (a leftover never takes a later role's key) and a crowded kit on top;
+  since QBX-390 a variant series of a one-key role in ascending keys in an
+  empty and a partly filled kit, the other way and the top when its own way
+  is full, and a kick's variants around 36.
 - `qxa.sampler_drum_map_audio` (QBX-351 stage 2) — a GENERATED folder of
   unnamed hits mapped by their sound (kick 36, closed hat 42, tom 41 since
   QBX-381, crash 49), an ambiguous name resolved within its candidates (snare 38,
