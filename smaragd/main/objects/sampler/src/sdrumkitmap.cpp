@@ -21,6 +21,7 @@
 #include <QHash>
 
 #include <algorithm>
+#include <cstdlib>
 #include <set>
 
 namespace sdrumkit {
@@ -455,11 +456,13 @@ QVector<int> roleKeys( Role role, bool second )
     case Role::ClosedHat:  k = { 42 }; break;
     case Role::PedalHat:   k = { 44 }; break;
     case Role::OpenHat:    k = { 46 }; break;
+    // The toms: their place in a full five-tom kit. plan() PACKS the toms a
+    // kit has onto 41 43 45 47 48 (QBX-381), so this is not where they land.
     case Role::TomFloor:   k = { 41, 43 }; break;
-    case Role::TomLow:     k = { 45, 43 }; break;
-    case Role::Tom:        k = { 45, 47, 48 }; break;
-    case Role::TomMid:     k = { 47, 48 }; break;
-    case Role::TomHigh:    k = { 50, 48 }; break;
+    case Role::TomLow:     k = { 43 }; break;
+    case Role::Tom:        k = { 45 }; break;
+    case Role::TomMid:     k = { 47 }; break;
+    case Role::TomHigh:    k = { 48 }; break;
     case Role::Crash:      k = { 49, 57 }; break;
     case Role::Ride:       k = { 51, 59 }; break;
     case Role::RideBell:   k = { 53 }; break;
@@ -562,9 +565,11 @@ Classification classify( const QString &relPath, const FolderContext &ctx )
             continue;
         }
         if( isNumber( w ) ) {
-            // The LAST number is the variant's; an earlier one stays in the stem.
-            if( c.number >= 0 ) stemWords << QString::number( c.number );
-            c.number = w.toInt();
+            // A PLAIN number names a different sound (QBX-381), not a
+            // variant: it stays in the stem, so "Kick 1" and "Kick 2" are two
+            // groups. The LAST one orders them; an earlier one is just a word.
+            if( c.plain >= 0 ) stemWords << QString::number( c.plain );
+            c.plain = w.toInt();
             continue;
         }
         stemWords << w;
@@ -572,7 +577,8 @@ Classification classify( const QString &relPath, const FolderContext &ctx )
     for( const QString &s : segs )
         for( const QString &t : tokens( s ) )
             if( isLoopWord( t ) ) c.loop = true;
-    c.stem = segs.join( QLatin1Char( '/' ) ) + QLatin1Char( '/' ) + stemWords.join( QLatin1Char( ' ' ) );
+    c.base = segs.join( QLatin1Char( '/' ) ) + QLatin1Char( '/' ) + stemWords.join( QLatin1Char( ' ' ) );
+    c.stem = c.plain >= 0 ? c.base + QStringLiteral( " #" ) + QString::number( c.plain ) : c.base;
 
     // The file name first; then each folder, nearest first, with the file
     // name's modifiers still applying.
@@ -625,14 +631,33 @@ struct Item {
     QString        nameAmbiguous;
 };
 
-// The tom keys low to high, as (role, second) pairs roleKeys puts first.
-struct TomRung {
-    Role role;
-    bool second;
-};
-const TomRung kTomLadder[] = { { Role::TomFloor, false }, { Role::TomFloor, true },
-                               { Role::TomLow, false },   { Role::TomMid, false },
-                               { Role::TomHigh, true },   { Role::TomHigh, false } };
+// THE TOMS (QBX-381): the primary toms are packed on the white keys F..C,
+// lowest on 41.
+const int kTomKeys[]  = { 41, 43, 45, 47, 48 };
+const int kTomCount   = (int)( sizeof kTomKeys / sizeof kTomKeys[0] );
+// Pass 2's "nearby": at most this many semitones from the role's standard
+// keys (a tritone, half an octave either way).
+const int kNearby     = 6;
+
+bool isTom( Role r )
+{
+    return r == Role::TomFloor || r == Role::TomLow || r == Role::Tom || r == Role::TomMid ||
+           r == Role::TomHigh;
+}
+
+// A tom's place in the packing, low to high: floor < high floor < low < tom <
+// mid < high.
+int tomRank( Role r, bool second )
+{
+    switch( r ) {
+    case Role::TomFloor: return second ? 1 : 0;
+    case Role::TomLow:   return 2;
+    case Role::Tom:      return 3;
+    case Role::TomMid:   return 4;
+    case Role::TomHigh:  return 5;
+    default:             return 6;
+    }
+}
 
 struct Group {
     Role         role   = Role::None;
@@ -640,6 +665,37 @@ struct Group {
     QString      stem;
     QList<Item>  items;
 };
+
+// The order of several sounds of one role: the name without its plain number,
+// then the number's VALUE (none first), then the path.
+bool soundBefore( const Item &a, const Item &b )
+{
+    const int c = QString::compare( a.c.base, b.c.base, Qt::CaseInsensitive );
+    if( c != 0 ) return c < 0;
+    if( a.c.plain != b.c.plain ) return a.c.plain < b.c.plain;
+    return pathCompare( a.in.relPath, b.in.relPath ) < 0;
+}
+
+// The toms' order, low to high: by their word; toms of one word by their
+// plain number the drummer's way (Tom 1 the HIGHEST, an unnumbered one
+// lowest); toms placed by their sound (all `tom`) after the named plain toms,
+// by their measured pitch.
+bool tomBefore( const Group &ga, const Group &gb )
+{
+    const Item &a = ga.items.first(), &b = gb.items.first();
+    const int ra = tomRank( ga.role, ga.second ), rb = tomRank( gb.role, gb.second );
+    if( ra != rb ) return ra < rb;
+    if( a.byAudio != b.byAudio ) return !a.byAudio;
+    if( a.byAudio && a.in.pitch != b.in.pitch ) return a.in.pitch < b.in.pitch;
+    const int c = QString::compare( a.c.base, b.c.base, Qt::CaseInsensitive );
+    if( c != 0 ) return c < 0;
+    if( a.c.plain != b.c.plain ) {
+        if( a.c.plain < 0 ) return true;
+        if( b.c.plain < 0 ) return false;
+        return a.c.plain > b.c.plain;
+    }
+    return pathCompare( a.in.relPath, b.in.relPath ) < 0;
+}
 
 }  // namespace
 
@@ -689,28 +745,16 @@ Plan plan( const QVector<Input> &inputsIn, const Options &options, int skipped )
             it.c.by.clear();
             it.c.velRank = 0;
             it.c.number  = -1;
+            it.c.plain   = -1;
             it.c.stem    = QString( QChar( 1 ) ) + in.relPath;   // a group of its own: no name has a U+0001
+            it.c.base    = stripExtension( in.relPath );
             ++p.byAudio;
         }
         items << it;
     }
 
-    // Toms placed by their sound, two or more: spread over the tom keys by
-    // pitch, lowest first.
-    {
-        QList<int> toms;
-        for( int i = 0; i < items.size(); ++i )
-            if( items[i].byAudio && items[i].c.role == Role::Tom ) toms << i;
-        std::stable_sort( toms.begin(), toms.end(), [&]( int a, int b ) {
-            return items[a].in.pitch < items[b].in.pitch;
-        } );
-        const int n = toms.size(), rungs = (int)( sizeof kTomLadder / sizeof kTomLadder[0] );
-        for( int r = 0; n >= 2 && r < n; ++r ) {
-            const int at = std::min( rungs - 1, ( r * ( rungs - 1 ) + ( n - 1 ) / 2 ) / ( n - 1 ) );
-            items[toms[r]].c.role   = kTomLadder[at].role;
-            items[toms[r]].c.second = kTomLadder[at].second;
-        }
-    }
+    // Toms placed by their sound keep the role `tom`: the packing below sorts
+    // them by their measured pitch (QBX-381; this was kTomLadder).
 
     for( const Item &it : items ) {
         if( it.c.ambiguous ) {
@@ -734,12 +778,21 @@ Plan plan( const QVector<Input> &inputsIn, const Options &options, int skipped )
         if( !found ) groups << Group{ it.c.role, it.c.second, it.c.stem, { it } };
     }
 
-    // Groups in the order of their role's first key, then of their first path.
+    // Groups in the order of their role's first key (the toms together, in
+    // their packing order), then each role's sounds in their order.
+    for( Group &g : groups )
+        std::stable_sort( g.items.begin(), g.items.end(), []( const Item &a, const Item &b ) {
+            if( a.c.velRank != b.c.velRank ) return a.c.velRank < b.c.velRank;
+            if( a.c.number != b.c.number ) return a.c.number < b.c.number;
+            return pathCompare( a.in.relPath, b.in.relPath ) < 0;
+        } );
     std::stable_sort( groups.begin(), groups.end(), []( const Group &a, const Group &b ) {
-        const int ka = roleKeys( a.role, a.second ).value( 0 );
-        const int kb = roleKeys( b.role, b.second ).value( 0 );
+        const bool ta = isTom( a.role ), tb = isTom( b.role );
+        const int  ka = ta ? kTomKeys[0] : roleKeys( a.role, a.second ).value( 0 );
+        const int  kb = tb ? kTomKeys[0] : roleKeys( b.role, b.second ).value( 0 );
         if( ka != kb ) return ka < kb;
-        return pathCompare( a.items.first().in.relPath, b.items.first().in.relPath ) < 0;
+        if( ta && tb ) return tomBefore( a, b );
+        return soundBefore( a.items.first(), b.items.first() );
     } );
 
     QSet<int> taken;
@@ -754,19 +807,15 @@ Plan plan( const QVector<Input> &inputsIn, const Options &options, int skipped )
         return -1;
     };
 
-    // Each group, in chunks of four layers: the role's keys first, the rest
-    // on free keys once every role has had its own.
+    // Each group in chunks of four layers, one zone each, keys to come.
     struct Pending {
         PlanZone zone;
-        QList<Item> items;
+        bool     second = false;
+        int      chunk  = 0;      // 0: the group's first zone
+        bool     placed = false;
     };
-    QList<Pending> overflow;
+    QList<Pending> zones;
     for( Group &g : groups ) {
-        std::stable_sort( g.items.begin(), g.items.end(), []( const Item &a, const Item &b ) {
-            if( a.c.velRank != b.c.velRank ) return a.c.velRank < b.c.velRank;
-            if( a.c.number != b.c.number ) return a.c.number < b.c.number;
-            return pathCompare( a.in.relPath, b.in.relPath ) < 0;
-        } );
         bool velocity = false;
         for( const Item &it : g.items ) velocity = velocity || it.c.velRank > 0;
         for( int at = 0; at < g.items.size(); at += 4 ) {
@@ -808,36 +857,97 @@ Plan plan( const QVector<Input> &inputsIn, const Options &options, int skipped )
                     z.layers << l;
                 }
             }
-            const QVector<int> keys = roleKeys( g.role, g.second );
-            for( int i = 0; i < keys.size(); ++i ) {
-                if( taken.contains( keys[i] ) ) continue;
-                z.key      = keys[i];
-                z.overflow = i > 0;
-                break;
-            }
-            if( z.key < 0 ) {
-                z.overflow = true;
-                overflow << Pending{ z, chunk };
-                continue;
-            }
-            taken.insert( z.key );
-            p.zones << z;
+            zones << Pending{ z, g.second, at / 4 };
         }
     }
+    auto place = [&]( Pending &z, int key, bool overflow ) {
+        z.zone.key      = key;
+        z.zone.overflow = overflow;
+        z.placed        = true;
+        taken.insert( key );
+    };
+
+    // PASS 2's search (run once pass 1 is done): a leftover goes on a key the
+    // kit leaves empty NEAR its role's standard keys (at most kNearby away;
+    // the nearest, the lower of two equally near), kicks only downward from
+    // 36, toms only upward from 48; -1 when none is free that near.
+    auto nearFree = [&]( Role role, bool second ) -> int {
+        if( role == Role::Kick ) {
+            for( int d = 1; d <= kNearby; ++d )
+                if( 36 - d >= 0 && !taken.contains( 36 - d ) ) return 36 - d;
+            return -1;
+        }
+        if( isTom( role ) ) {
+            const int top = kTomKeys[kTomCount - 1];
+            for( int d = 1; d <= kNearby; ++d )
+                if( top + d <= 127 && !taken.contains( top + d ) ) return top + d;
+            return -1;
+        }
+        const QVector<int> homes = roleKeys( role, second );
+        if( homes.isEmpty() ) return -1;
+        const auto [lo, hi] = std::minmax_element( homes.begin(), homes.end() );
+        for( int d = 1; d <= kNearby; ++d )
+            for( int k = std::max( 0, *lo - d ); k <= std::min( 127, *hi + d ); ++k ) {
+                if( taken.contains( k ) ) continue;
+                int dist = 128;
+                for( int h : homes ) dist = std::min( dist, std::abs( k - h ) );
+                if( dist == d ) return k;
+            }
+        return -1;
+    };
+
+    // PASS 1 (QBX-381): every sound on its role's standard key.
+    //   The toms, packed low to high on 41 43 45 47 48; a further zone of a
+    //   tom (more than four layers) is the next tom up, marked overflow.
+    int slot = 0;
+    for( Pending &z : zones )
+        if( isTom( z.zone.role ) && slot < kTomCount ) place( z, kTomKeys[slot++], z.chunk > 0 );
+    //   Every other role's first sound on its first key ...
+    for( Pending &z : zones ) {
+        if( isTom( z.zone.role ) || z.chunk > 0 ) continue;
+        const int k = roleKeys( z.zone.role, z.second ).value( 0, -1 );
+        if( k >= 0 && !taken.contains( k ) ) place( z, k, false );
+    }
+    //   ... then its next sounds on its other standard keys (a second kick
+    //   on 35, a second snare on 40), first zones before further ones.
+    for( int further = 0; further < 2; ++further )
+        for( Pending &z : zones ) {
+            if( z.placed || isTom( z.zone.role ) || ( z.chunk > 0 ) != ( further == 1 ) ) continue;
+            const QVector<int> keys = roleKeys( z.zone.role, z.second );
+            for( int i = 0; i < keys.size(); ++i )
+                if( !taken.contains( keys[i] ) ) {
+                    place( z, keys[i], i > 0 );
+                    break;
+                }
+        }
+
+    // PASS 2: each leftover, in order, near its role's keys; else "on top",
+    // the free keys from 82 (then 34 down).
+    QList<int> onTop;
+    for( int i = 0; i < zones.size(); ++i ) {
+        Pending &z = zones[i];
+        if( z.placed ) continue;
+        const int k = nearFree( z.zone.role, z.second );
+        if( k >= 0 ) place( z, k, true );
+        else onTop << i;
+    }
     QStringList noKeyLines;
-    for( Pending &o : overflow ) {
-        o.zone.key = nextFree();
-        if( o.zone.key < 0 ) {
-            for( const PlanLayer &l : o.zone.layers ) {
+    for( int i : onTop ) {
+        Pending &z = zones[i];
+        const int k = nextFree();
+        if( k < 0 ) {
+            for( const PlanLayer &l : z.zone.layers ) {
                 ++p.noKey;
                 noKeyLines << QStringLiteral( "key=-|role=%1|file=%2|no-free-key" )
-                                  .arg( roleName( o.zone.role ), l.relPath );
+                                  .arg( roleName( z.zone.role ), l.relPath );
             }
             continue;
         }
-        taken.insert( o.zone.key );
-        p.zones << o.zone;
+        place( z, k, true );
     }
+    for( const Pending &z : zones )
+        if( z.placed ) p.zones << z.zone;
+
     // What is not classified, each file on its own key, by path.
     for( const Item &it : loose ) {
         PlanZone z;

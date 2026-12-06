@@ -17,8 +17,8 @@
            B/Closed Hat  open-hat, 0.43 s (LONG)      -> 42 closed-hat, by name
 
        Without the split (the planner's split sabotaged, or audio="0") both
-       of A's hats are one closed-hat round-robin group on 42, and the 46
-       assertion fails. With the split applied to every hat name (the
+       of A's hats are closed hats, on 42 and (QBX-381: two plain-numbered
+       sounds) 41, and the 46 assertion fails. With the split applied to every hat name (the
        explicit-name sabotage) B's two land the other way round. -->
 
   <setup project="new"/>
@@ -64,14 +64,16 @@
                      contains="key=46|role=open-hat|file=Hat 01.wav|layer=1/1|vel=1-127|rr=0|choke=1|by=hat|split-by-sound|features=centroid="/>
 
     <!-- ======================================== A again, audio="0": by name -->
+    <!-- Two closed hats by name; plain numbers are two sounds (QBX-381), the
+         second on the free key nearest 42, the lower of two: 41. -->
     <undo/>
     <map-drum-folder trackPath="0" slotIndex="0" audio="0"
                      path="../../build/test-output/sampler_drum_map_hat_split/kit/A"/>
-    <assert-drum-map trackPath="0" slotIndex="0" mapped="2" zones="1" splitBySound="0"/>
+    <assert-drum-map trackPath="0" slotIndex="0" mapped="2" zones="2" splitBySound="0"/>
     <assert-drum-map trackPath="0" slotIndex="0"
-                     line="key=42|role=closed-hat|file=Hat 01.wav|layer=1/2|vel=1-127|rr=1|choke=1|by=hat"/>
+                     line="key=42|role=closed-hat|file=Hat 01.wav|layer=1/1|vel=1-127|rr=0|choke=1|by=hat"/>
     <assert-drum-map trackPath="0" slotIndex="0"
-                     line="key=42|role=closed-hat|file=Hat 02.wav|layer=2/2|vel=1-127|rr=1|choke=1|by=hat"/>
+                     line="key=41|role=closed-hat|file=Hat 02.wav|layer=1/1|vel=1-127|rr=0|choke=1|by=hat|overflow"/>
 
     <!-- ================================= B: an explicit name wins over sound -->
     <undo/>

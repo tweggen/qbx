@@ -164,7 +164,9 @@ QVector<SDrumKitReportDialog::Row> SDrumKitReportDialog::rowsOf( const QStringLi
             r.remark = tr_( "The name says only hat; its decay says %1." ).arg( r.sound.toLower() );
         } else if( f.contains( QStringLiteral( "overflow" ) ) ) {
             r.mark   = QStringLiteral( "overflow" );
-            r.remark = tr_( "Another %1: on the next free key of its family." ).arg( r.sound.toLower() );
+            // QBX-381: a further sound of its role, on a free key near the
+            // role's own (or on top when none is near).
+            r.remark = tr_( "Another %1: on a free key near its family's own." ).arg( r.sound.toLower() );
         }
         rows << r;
     }
