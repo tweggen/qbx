@@ -41,6 +41,7 @@ set(APP_MODEL_FILES
     model/include/app/model/sautofade.h
     model/include/app/model/srecordingfiles.h
     model/include/app/model/sunusedclips.h
+    model/include/app/model/sunusedfiles.h
     model/include/app/model/sprojectprops.h
     model/include/app/model/srangeseed.h
     model/include/app/model/sarmcensus.h
@@ -68,6 +69,7 @@ set(APP_MODEL_FILES
     model/src/sproject.cpp
     model/src/srecordingfiles.cpp
     model/src/sunusedclips.cpp
+    model/src/sunusedfiles.cpp
     model/src/sroutinggraph.cpp
 )
 

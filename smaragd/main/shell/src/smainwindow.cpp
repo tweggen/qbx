@@ -2668,7 +2668,11 @@ SMainWindow::SMainWindow()
     // project, so there is nothing to dereference after closeProject() deletes
     // it. The mixer pane needs the detach precisely because it does hold
     // tracks (inv. 61).
-    qDockUnusedRecordings_ = new QDockWidget( tr( "Unused recordings" ), this );
+    //
+    // "UNUSED FILES" SINCE QBX-374 (inv. 90): it lists the media-folder files
+    // nothing uses as well as recordings. The objectName stays the old one,
+    // because it is the key ui/windowState places the dock by.
+    qDockUnusedRecordings_ = new QDockWidget( tr( "Unused files" ), this );
     qDockUnusedRecordings_->setObjectName( "dock_unused_recordings" );
     unusedRecordingsView_ = new SUnusedRecordingsView( qDockUnusedRecordings_ );
     qDockUnusedRecordings_->setWidget( unusedRecordingsView_ );
@@ -2867,8 +2871,9 @@ SMainWindow::SMainWindow()
     // one. No shortcut, for the reason the mixer's comment gives: a binding
     // nobody chose is worse than none.
     QAction *actUnused = qDockUnusedRecordings_->toggleViewAction();
-    actUnused->setText( tr( "&Unused recordings" ) );
+    actUnused->setText( tr( "&Unused files" ) );   // QBX-374, inv. 90
     viewMenu->addAction( actUnused );
+    actUnusedFiles_ = actUnused;
     menuBar()->insertMenu( qTestMenu_->menuAction(), viewMenu );
 
     // F2 (default) opens the clip properties panel. There is no keybinding UI,
@@ -6939,6 +6944,18 @@ void SMainWindow::showUnusedRecordings()
     qDockUnusedRecordings_->show();
     qDockUnusedRecordings_->raise();
     if( unusedRecordingsView_ ) unusedRecordingsView_->refresh();
+}
+
+QString SMainWindow::describeUnusedFilesDock()
+{
+    if( !qDockUnusedRecordings_ || !unusedRecordingsView_ ) return QString();
+    // Refreshed first, as showUnusedRecordings() does: a scripted run never
+    // shows the dock, and what is asserted is what a user opening it sees.
+    unusedRecordingsView_->refresh();
+    return QStringLiteral( "dock=%1|menu=%2|" )
+               .arg( qDockUnusedRecordings_->windowTitle(),
+                     actUnusedFiles_ ? actUnusedFiles_->text() : QString() )
+           + unusedRecordingsView_->describe();
 }
 
 void SMainWindow::measureAudioLatenciesIfNeeded()

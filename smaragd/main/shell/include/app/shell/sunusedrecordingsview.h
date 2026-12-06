@@ -9,7 +9,17 @@ class QListWidget;
 class QPushButton;
 
 /**
- * THE "UNUSED RECORDINGS" DOCK (plan 53 §6.3, P6) — read-only.
+ * THE "UNUSED FILES" DOCK (plan 53 §6.3, P6; widened by QBX-374) — read-only.
+ *
+ * NAMED "Unused files" SINCE QBX-374 (shell CONTRACT inv. 90), and it lists
+ * TWO GROUPS, one heading each: "Recordings" (what follows below: the
+ * recording scan and the session's skipped lanes) and "Media folder" (files
+ * below `<project>/media/` nothing in the project references, which is where
+ * an undone import's copies stay: sunusedfiles::scanMedia). Both come from
+ * ONE call, sunusedfiles::scan(), which is also what `assert-unused-files`
+ * reads, so a file is listed once. The class keeps its name and the dock its
+ * objectName (`dock_unused_recordings`, the key `ui/windowState` places it
+ * by): renaming either would only lose a user's dock placement.
  *
  * This is where X7 ends. Three things can leave a capture file with nothing
  * playing it: a lane REFUSED the pass (§5.4, which QBX-164 made reportable), the
@@ -74,6 +84,14 @@ public slots:
      */
     void onRecordingLanesSkipped( int count, const QString &firstWhy );
 
+public:
+    /**
+     * What the list shows, for a gate (QBX-374):
+     * `recordings=N|media=M|skipped=K|row0=<text>|row1=<text>...`, the rows
+     * in display order, headings included. Fields are only ever APPENDED.
+     */
+    QString describe() const;
+
 signals:
     /**
      * The user asked for the clean-up sweep from this dock. The SHELL runs it
@@ -88,6 +106,10 @@ private:
     QLabel      *summary_ = nullptr;
     QPushButton *refresh_ = nullptr;
     QPushButton *cleanup_ = nullptr;
+
+    /// What the last refresh() found, for describe().
+    int recordings_ = 0;
+    int media_      = 0;
 
     /// Everything this SESSION reported as skipped, newest last. Strings only
     /// (see the class comment).

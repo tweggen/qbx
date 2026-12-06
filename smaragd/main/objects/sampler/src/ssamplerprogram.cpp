@@ -4,6 +4,7 @@
 #include "app/model/sfilepathref.h"
 #include "app/model/slink.h"
 #include "app/model/sproject.h"
+#include "app/model/sunusedfiles.h"
 #include "app/objects/sampler/ssamplerslots.h"
 #include "app/persistence/sprojectloader.h"
 
@@ -1528,6 +1529,29 @@ QStringList externalSamplerSources( const SProject &project, const QString &proj
 
 const bool s_registerExternalSamplerSources =
     ( SProject::registerExternalSourceProvider( &externalSamplerSources ), true );
+
+// THE UNUSED FILES SCAN'S SAMPLER HALF (QBX-374, invariant 39; shell inv. 90):
+// the local file of every layer that PLAYS (fileSources(), a `file:` source
+// or a `vault:` one resolved to a local path) on a program whose lane a root
+// places. Asked of the PLACED lanes, never of every program alive: a program
+// on a track an undo removed is garbage, and whether it is deleted yet is
+// timing (the convention the recording scan keeps).
+QStringList referencedSamplerFiles( const SProject &, const QSet<const SObject *> &placed )
+{
+    QStringList out;
+    for( const SObject *o : placed ) {
+        if( !o || !o->isLane() ) continue;
+        for( SSamplerProgram *p : ssampler::programsOnLane( const_cast<SObject *>( o ) ) ) {
+            if( !p ) continue;
+            for( const SSamplerProgram::FileSource &f : p->fileSources() )
+                if( !f.path.isEmpty() ) out << f.path;
+        }
+    }
+    return out;
+}
+
+const bool s_registerReferencedSamplerFiles =
+    ( sunusedfiles::registerReferenceProvider( &referencedSamplerFiles ), true );
 
 }  // namespace
 

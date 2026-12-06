@@ -2,8 +2,10 @@
 #define _SRECORDINGFILES_H_
 
 #include <QList>
+#include <QSet>
 #include <QString>
 
+class SObject;
 class SProject;
 
 /**
@@ -84,6 +86,14 @@ struct Orphan {
  * deletion is not.
  */
 QList<Orphan> scanUnused( SProject *project );
+
+/**
+ * EVERY OBJECT A ROOT PLACES NOW: what the master root and every arrangement
+ * reach through child links, plus each clip window's content. The walk
+ * scanUnused() asks "is this extern file placed?" of, exposed (QBX-374) so the
+ * Unused files scan asks the SAME question rather than a copy of it.
+ */
+void collectPlacedContent( SProject *project, QSet<const SObject *> &out );
 
 } // namespace srecfiles
 

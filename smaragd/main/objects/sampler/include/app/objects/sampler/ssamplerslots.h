@@ -59,6 +59,10 @@ SSamplerProgram *programAt( SProject *project, const QString &pathRoot, const QS
 // (ssamplerwiring installs it); without one the walk follows child links only.
 using LanePrograms = std::function<QList<SSamplerProgram *>( SObject *lane )>;
 void setLaneProgramsHook( LanePrograms hook );
+// The NassauDigital programs on `lane`'s slots, through the hook above (empty
+// without one). The Unused files scan asks it for every lane a root places
+// (QBX-374), so a program on a track an undo took away references nothing.
+QList<SSamplerProgram *> programsOnLane( SObject *lane );
 
 // ROUTING EDGES ARE EDGES TOO (QBX-269). A lane's output can depend on a lane
 // it does not contain: a return track renders its source's aux bus, a keyed

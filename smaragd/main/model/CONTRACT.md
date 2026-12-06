@@ -1399,6 +1399,38 @@ renders it, `cleanup-takes files="1"` acts on it, and
 `assert-unused-recordings` asserts it — one function, so the display and the
 sweep cannot disagree about which files are orphans.
 
+## The unused-files scan: the media folder, from disk against references (QBX-374)
+
+`app/model/sunusedfiles.h` is what the Unused files dock lists (shell
+CONTRACT inv. 90): the recording scan above, UNCHANGED, and every regular,
+non-hidden file below `<project>/media/` that nothing in the project
+references -- where an undone import's copies stay (the author's rule of
+2026-12-06: never left untracked).
+
+**THE DISK IS THE LIST, A REFERENCE ONLY STRIKES A FILE OFF IT**, and no
+object is asked whether it is alive (convention
+unused-recordings-independent-of-lifetime). References, compared by
+`keyOf()` (canonical path when the file exists):
+- an extern file `srecfiles::collectPlacedContent()` reaches -- the recording
+  scan's own walk, exposed so the two cannot disagree about "placed" -- or an
+  asset body holds;
+- a LOADED ORPHAN's file (`sunusedclips::list()`): the project pinned the
+  clip at load and saves it, so the file is still named by the project file;
+- what a slice reports through `sunusedfiles::registerReferenceProvider()`,
+  given the PLACED set: objects/sampler reports the local file of every layer
+  that plays on a lane in it (sampler CONTRACT inv. 39).
+
+**THE RECORDING SCAN IS NOT WIDENED**: `cleanup-takes files="1"` acts on it,
+and a media copy may never become something the takes sweep offers to bin.
+`scan()` returns both groups and drops from the recordings group an entry
+the media group lists (the recording scan's MODEL half lists a still-alive
+extern file nothing places, which may be a media copy whose clip was
+undone), so one file is one row. Measured (QBX-374): a drop copy's extern
+file leaves the project with its last clip, but after `remove-asset` of a
+file-backed asset over it the extern file stays, placed by nothing, until it
+is collected -- the overlap `unused_files_drop_copy` reaches. `describe()`
+(`recordings=N|media=M|r<i>=…|m<i>=…`) is what `assert-unused-files` reads.
+
 ## `SProject::removeProp`: a key can be taken away again (QBX-326)
 
 `removeProp(key)` removes a property and emits `propertyChanged(key,

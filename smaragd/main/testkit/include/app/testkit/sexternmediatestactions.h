@@ -78,6 +78,41 @@ private:
     QString absent_;
 };
 
+/**
+ * assert-unused-files — the Unused files list (QBX-374, shell CONTRACT inv.
+ * 90): substring and count checks against `sunusedfiles::describe()`
+ * (`recordings=N|media=M|r0=<name> — <why>|...|m0=<name> — <why>|...`), the
+ * string built from `sunusedfiles::scan()`, which is the ONE call the dock
+ * renders. With `dock="1"` the string is the LIVE dock's instead,
+ * `SMainWindow::describeUnusedFilesDock()` (`dock=<title>|menu=<View menu
+ * entry>|recordings=N|media=M|skipped=K|row0=...`), refreshed first: the
+ * title, the menu label, the headings and the rows as a user sees them.
+ *
+ *   recordings  the recordings group's count (the scan's, without the
+ *               session's skipped lanes)                    (-1 = not checked)
+ *   media       the media-folder group's count              (-1 = not checked)
+ *   contains    a substring the string must hold
+ *   absent      a substring it must not hold
+ *   dock        "0" (the scan) or "1" (the live dock)
+ */
+class SAssertUnusedFilesAction : public SAction {
+public:
+    QString name() const override
+    { return QStringLiteral( "assert-unused-files" ); }
+    QStringList knownAttributes() const override
+    { return { "recordings", "media", "contains", "absent", "dock" }; }
+    SApplyResult apply( SProject *project ) override;
+    void writeXml( QDomElement &elem ) const override;
+    bool readXml( const QDomElement &elem, int version ) override;
+
+private:
+    int     recordings_ = -1;
+    int     media_      = -1;
+    QString contains_;
+    QString absent_;
+    bool    dock_ = false;
+};
+
 // collect-external-media — run the SAME pass the resources dock's button runs
 // (make-self-contained, plan 59 V3: SMakeSelfContainedAction), with the
 // confirmation dialog and the report replaced by attribute assertions. Its

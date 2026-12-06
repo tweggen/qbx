@@ -2329,6 +2329,9 @@ user change their mind during a take. `stay` leaves the locator where the take
 stopped; the transport still stops either way and the standing limitation above
 is unchanged.
 
+*(Since QBX-374 the dock is named "Unused files" and also lists the media
+folder's unreferenced files: inv. 90. What follows still holds for it.)*
+
 **THE UNUSED RECORDINGS DOCK HOLDS ONLY STRINGS.** It is created in the
 constructor like every other dock (inv. 4), bottom area, hidden on a first run,
 placed thereafter by `ui/windowState` with no settings key of its own — and it
@@ -3972,3 +3975,88 @@ row at the root; `.trash` browsable and empty while `.prefs` is refused).
 providers and triggers the item's `QAction`), the message boxes on screen, a
 real drag gesture of a trash row (`startDrag` reads the same `mimeForItem`),
 and the dock's pixels. Hand checks are listed in the PR.
+
+## inv. 90 — files an undone import leaves in `<project>/media/` are LISTED: the "Unused files" dock shows the recordings group AND the media folder's unreferenced files, read from disk against references (QBX-374)
+
+The author's rule of 2026-12-06: files an undone import leaves on disk STAY
+there, but they are never left untracked. Project-side files are listed in
+Unused files; vault-side files are among the vault's own. Every verb that
+copies into `<project>/media/` keeps its copies on undo (a plan-38 drop copy,
+`map-drum-folder`'s copies and zip extraction -- sampler CONTRACT inv. 41/42
+-- `make-self-contained` and `convert-outside-media`, inv. 83/87,
+`place-vault-item copy=`), and until this nothing listed what an undo left.
+
+1. **ONE SCAN, TWO GROUPS.** `sunusedfiles::scan()` (model CONTRACT, "The
+   unused-files scan") returns the RECORDINGS group -- `srecfiles::scanUnused`
+   exactly as inv. 67 has it, untouched, because `cleanup-takes files="1"`
+   acts on that list and a media copy must never become something the takes
+   sweep offers to bin -- and the MEDIA FOLDER group: every regular,
+   non-hidden file below `<project>/media/` that nothing references. A file
+   both would list (the recording scan's MODEL half sees a still-alive extern
+   file nothing places, which may be a drop copy whose clip was undone) is
+   listed ONCE, in the media group, the one that does not depend on whether
+   its objects are alive yet. *(Measured: a drop copy's extern file leaves
+   the project with its last CLIP, by undo or by `remove-sample`, so the
+   model half has nothing to say about it; but after `remove-asset` of a
+   file-backed asset over it, the extern file stays in the project, alive
+   and placed by nothing, until a collecting drain -- that is the overlap,
+   and `unused_files_drop_copy` reaches it.)*
+2. **FROM DISK, AGAINST REFERENCES, never from object lifetime** (convention
+   unused-recordings-independent-of-lifetime). The disk is the list; a
+   reference only strikes a file off it. A reference is an extern file a root
+   PLACES or an asset body holds (the recording scan's own walk), a LOADED
+   ORPHAN's file (it is saved with the project; Edit > Purge unused clips is
+   where that clip is offered), and what a slice reports through a
+   `sunusedfiles::ReferenceProvider` -- objects/sampler reports the local
+   file of every layer that PLAYS on a lane a root places (sampler inv. 39).
+   A program on a track an undo removed is alive (the inverse pins it) and
+   references nothing.
+3. **THE NAME IS "Unused files"**: the dock's title, the View menu entry
+   (`&Unused files`) and the resources list's item (`Unused files...`). The
+   list shows a bold, inert HEADING per group that has rows -- "Recordings"
+   (the scan's entries, then the session's skipped lanes, inv. 67) and "Media
+   folder" -- and a media entry by its path relative to the project folder
+   (`media/My Kit/Kick 01.wav`). The dock's objectName stays
+   `dock_unused_recordings` and the class `SUnusedRecordingsView`: the
+   objectName is the key `ui/windowState` places the dock by, and renaming it
+   would only lose a user's placement.
+4. **STILL READ-ONLY** (inv. 67's rule). "Clean up takes..." removes unused
+   TAKES, and the trash choice in its dialog acts on the recordings scan
+   only; a media-folder file is LISTED, never removed from here. An untitled
+   project has no media folder, so the group is empty.
+5. **THE VAULT SIDE NEEDS NOTHING NEW.** The vault index lists every regular
+   file below the vault root except dot-names (inv. 80.4), and every verb that
+   writes into the vault (`add-to-vault`, `import-into-vault`,
+   `bundle-media-into-vault`, `convert-outside-media`) writes a regular file
+   there, so what an undo leaves in the vault is among the vault's own files
+   by construction; what a delete moves into `.trash/` is listed by the Trash
+   folder (inv. 88).
+
+Seams: `SMainWindow::describeUnusedFilesDock()` (`dock=<title>|menu=<View
+entry>|` + `SUnusedRecordingsView::describe()`: `recordings=|media=|skipped=|row0=...`)
+and `sunusedfiles::describe()`; `assert-unused-files` reads either
+(`dock="1"`). Fields are only ever appended.
+
+Gates: `unused_files_drum_zip.qxa` (AC1: a zip kit extracted into
+`media/My Kit/`, its samples in use and not listed, the archive's
+`notes.txt` listed; undo lists the two samples, before and after
+`drain-pending-deletes collect="1"`; redo takes them off; the sampler's
+track removed lists them, its undo does not; a user's own file in `media/`
+listed, a hidden one not; the dock's title, menu label, heading and rows)
+and `unused_files_drop_copy.qxa` (AC2: a `testdelay` drop on a saved project
+copied into `media/`, in use and not listed; undo lists it in the media
+group, the dock with no Recordings heading; still after a collecting drain;
+redo takes it off; `remove-sample` lists it again, the recording scan
+listing nothing; a `create-file-asset` over it takes it off -- the asset's
+BODY is walked -- and `remove-asset` lists it again, before and after a
+collecting drain; the undos take it off). The recording scan asks
+`assetNameOf()` of the extern file itself and so lists a file-backed
+asset's file as "no clip places it": a defect of its own, filed as QBX-375
+and not changed here (the recording rule did not move). `unused_recordings_list.qxa` and the cleanup cases are
+unchanged and still pass: the recording rule did not move.
+
+**NOT GATED (hand checks):** the dock's pixels -- the bold heading, the
+summary line's wording -- and the resources list's right-click item (no seam
+opens its `QMenu`); a project whose folder sits behind a symbolic link
+(compared by canonical path, measured nowhere); a very large media folder
+(the scan walks it on every refresh, on the GUI thread).

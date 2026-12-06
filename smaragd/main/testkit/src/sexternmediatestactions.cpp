@@ -5,7 +5,10 @@
 #include "app/model/srecordingfiles.h"
 #include "app/model/sexternfile.h"
 #include "app/model/sproject.h"
+#include "app/model/sunusedfiles.h"
+#include "app/shell/smainwindow.h"
 
+#include <QApplication>
 #include <QDebug>
 #include <QDomElement>
 #include <QStringList>
@@ -107,6 +110,101 @@ static const bool s_reg_assert_unused_recordings = (
     SActionRegistry::instance().registerType(
         QStringLiteral( "assert-unused-recordings" ),
         []{ return new SAssertUnusedRecordingsAction; } ), true );
+
+// --- assert-unused-files (QBX-374) ---------------------------------------
+
+namespace {
+
+SMainWindow *unusedFilesWindow()
+{
+    // NOT QApplication::activeWindow(): a --test-case run never shows the
+    // window, so nothing is ever "active" under QT_QPA_PLATFORM=offscreen.
+    for( QWidget *w : QApplication::topLevelWidgets() )
+        if( SMainWindow *win = qobject_cast<SMainWindow *>( w ) ) return win;
+    return nullptr;
+}
+
+int unusedField( const QString &desc, const QString &key )
+{
+    for( const QString &part : desc.split( QLatin1Char( '|' ) ) )
+        if( part.startsWith( key + QLatin1Char( '=' ) ) ) {
+            bool ok = false;
+            const int n = part.mid( key.size() + 1 ).toInt( &ok );
+            return ok ? n : -1;
+        }
+    return -1;
+}
+
+}  // namespace
+
+SApplyResult SAssertUnusedFilesAction::apply( SProject *project )
+{
+    QString desc;
+    if( dock_ ) {
+        SMainWindow *win = unusedFilesWindow();
+        if( !win ) {
+            qWarning() << "assert-unused-files FAILED: no main window";
+            return { false, nullptr };
+        }
+        desc = win->describeUnusedFilesDock();
+    } else {
+        if( !project ) {
+            qWarning() << "assert-unused-files FAILED: no project";
+            return { false, nullptr };
+        }
+        desc = sunusedfiles::describe( project );
+    }
+
+    bool ok = true;
+    if( recordings_ >= 0 && unusedField( desc, QStringLiteral( "recordings" ) ) != recordings_ ) {
+        qWarning().noquote() << "assert-unused-files FAILED: recordings is"
+                             << unusedField( desc, QStringLiteral( "recordings" ) )
+                             << "expected" << recordings_ << "—" << desc;
+        ok = false;
+    }
+    if( media_ >= 0 && unusedField( desc, QStringLiteral( "media" ) ) != media_ ) {
+        qWarning().noquote() << "assert-unused-files FAILED: media is"
+                             << unusedField( desc, QStringLiteral( "media" ) )
+                             << "expected" << media_ << "—" << desc;
+        ok = false;
+    }
+    if( !contains_.isEmpty() && !desc.contains( contains_ ) ) {
+        qWarning().noquote() << "assert-unused-files FAILED: expected" << contains_
+                             << "in" << desc;
+        ok = false;
+    }
+    if( !absent_.isEmpty() && desc.contains( absent_ ) ) {
+        qWarning().noquote() << "assert-unused-files FAILED: did not expect" << absent_
+                             << "in" << desc;
+        ok = false;
+    }
+    if( ok ) qDebug().noquote() << "assert-unused-files: OK —" << desc;
+    return { ok, nullptr };   // assertions are not undoable
+}
+
+void SAssertUnusedFilesAction::writeXml( QDomElement &elem ) const
+{
+    if( recordings_ >= 0 ) elem.setAttribute( "recordings", recordings_ );
+    if( media_ >= 0 )      elem.setAttribute( "media", media_ );
+    if( !contains_.isEmpty() ) elem.setAttribute( "contains", contains_ );
+    if( !absent_.isEmpty() )   elem.setAttribute( "absent", absent_ );
+    if( dock_ ) elem.setAttribute( "dock", "1" );
+}
+
+bool SAssertUnusedFilesAction::readXml( const QDomElement &elem, int )
+{
+    recordings_ = elem.attribute( "recordings", "-1" ).toInt();
+    media_      = elem.attribute( "media", "-1" ).toInt();
+    contains_   = elem.attribute( "contains", "" );
+    absent_     = elem.attribute( "absent", "" );
+    dock_       = elem.attribute( "dock", "0" ) == QLatin1String( "1" );
+    return true;
+}
+
+static const bool s_reg_assert_unused_files = (
+    SActionRegistry::instance().registerType(
+        QStringLiteral( "assert-unused-files" ),
+        []{ return new SAssertUnusedFilesAction; } ), true );
 
 void SAssertExternFilesAction::writeXml( QDomElement &elem ) const
 {

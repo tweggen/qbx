@@ -1,0 +1,120 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<SActionScript version="1" name="unused_files_drop_copy">
+
+  <!-- QBX-374 AC2 (shell CONTRACT inv. 90; the author's rule of 2026-12-06:
+       files an undone import leaves on disk stay there, but they are never
+       left untracked).
+
+       A PLAN-38 DROP COPY, UNDONE, IS LISTED. A media-browser row dropped on
+       a SAVED project is copied into <project>/media/ (proposal 38 T11,
+       smediadrop::materialiseIntoProject) and the clip references the copy.
+       Undoing the drop takes the clip away and leaves the copy on disk. The
+       Unused files scan reads the media folder from disk and strikes off
+       what a root PLACES: here, the clip's extern file.
+
+       The source is `testdelay` (SMARAGD_MEDIA_TEST_SOURCE=1 on the CTest
+       entry), the remote-SHAPED provider: a `media:` drop is the branch that
+       copies. Nothing here asserts a wall-clock window; media-drop-wait's
+       waitMs is a timeout.
+
+       Gated:
+         placed  the copy is in use: not listed;
+         undo    the copy is listed, in the media group, and the dock shows
+                 no Recordings group;
+         drain   with what the undo released collected, still listed: the
+                 list is the disk's, not the objects';
+         redo    gone again;
+         removed the clip removed with remove-sample (not an undo): listed,
+                 in the media group, and the recording scan does not list
+                 it (measured: the drop copy's extern file leaves the project
+                 with its last clip, so its MODEL half has nothing to say);
+                 an asset over the copy (create-file-asset) holds it; the
+                 asset removed lists it ONCE, before and after a collecting
+                 drain: before, the extern file is still in the project,
+                 alive and placed by nothing, so the recording scan's model
+                 half lists it as well and the media group must win; undo:
+                 gone.
+
+       SETTINGS: writes media/lastSourceId and media/lastPath/testdelay and
+       restores both (this case's own config dir under CTest, QBX-194). -->
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+
+    <set-option key="media/lastPath/testdelay" value="../media/lib"/>
+    <media-test-source delayMs="100" failPath="" reset="1" clearCache="1"/>
+    <media-browser-source sourceId="testdelay"/>
+    <assert-media-browser mode="browse" contains="kick.wav"/>
+
+    <write-test-sample clear="proj" path="proj/readme.txt" kind="text"/>
+    <save-project path="../../build/test-output/unused_files_drop_copy/proj/song.qxp"/>
+    <assert-unused-files recordings="0" media="0"/>
+
+    <!-- ============================================ the drop, copied -->
+    <media-browser-drag name="kick.wav" trackPath="0" timePos="48000"/>
+    <media-drop-wait waitMs="15000" placed="1" failed="0" abandoned="0"/>
+    <assert-clip-window clip="0,0" startTime="48000"/>
+    <assert-unused-files recordings="0" media="0"/>
+
+    <!-- ============================================ undo: listed -->
+    <undo/>
+    <assert-clip-window clip="0,0" expectReject="true"/>
+    <assert-unused-files recordings="0" media="1"
+                         contains="m0=media/kick.wav — nothing in the project uses it"/>
+    <assert-unused-files dock="1" recordings="0" media="1"
+                         contains="|row0=Media folder|row1=media/kick.wav — nothing in the project uses it"/>
+    <assert-unused-files dock="1" absent="Recordings"/>
+
+    <drain-pending-deletes collect="1"/>
+    <assert-unused-files recordings="0" media="1" contains="m0=media/kick.wav"/>
+
+    <!-- ============================================ redo: gone -->
+    <redo/>
+    <assert-clip-window clip="0,0" startTime="48000"/>
+    <assert-unused-files recordings="0" media="0"/>
+    <assert-unused-files dock="1" contains="dock=Unused files|menu=&amp;Unused files|recordings=0|media=0|skipped=0"/>
+
+    <!-- ============================== removed (not undone): listed -->
+    <remove-sample trackPath="0" clipIndex="0" timePos="48000"/>
+    <assert-clip-window clip="0,0" expectReject="true"/>
+    <assert-unused-recordings count="0"/>
+    <assert-unused-files recordings="0" media="1"
+                         contains="m0=media/kick.wav — nothing in the project uses it"/>
+    <assert-unused-files dock="1" recordings="0" media="1" absent="Recordings"/>
+    <!-- ============================== an ASSET over the copy: in use -->
+    <create-file-asset filePath="../../build/test-output/unused_files_drop_copy/proj/media/kick.wav"
+                       assetName="Kick"/>
+    <!-- The media group walks the asset BODY (an SCut over the file). The
+         recording group is not asserted here: it asks
+         assetNameOf() of the extern file itself and so lists a file-backed
+         asset's file as "no clip places it" (a defect of its own, QBX-375). -->
+    <assert-unused-files media="0" absent="m0="/>
+    <!-- the asset removed: listed, before anything the removal released is
+         collected and after. Before, the extern file is STILL IN THE PROJECT,
+         alive and placed by nothing, so the recording scan's MODEL half
+         lists it too ("no clip places it"): one file, one row, in the media
+         group (recordings="0" is the dedupe's gate), and nothing here may
+         depend on whether those objects are alive (media="1" is the
+         lifetime rule's gate). -->
+    <remove-asset assetName="Kick"/>
+    <assert-unused-recordings count="1" contains="kick.wav (no clip places it)"/>
+    <assert-unused-files recordings="0" media="1" contains="m0=media/kick.wav"/>
+    <drain-pending-deletes collect="1"/>
+    <assert-unused-files recordings="0" media="1" contains="m0=media/kick.wav"/>
+    <!-- remove-asset, create-file-asset, remove-sample -->
+    <undo count="3"/>
+    <assert-clip-window clip="0,0" startTime="48000"/>
+    <assert-unused-files recordings="0" media="0"/>
+
+    <!-- Restore every key this case writes. -->
+    <set-option key="media/lastSourceId" value="local"/>
+    <set-option key="media/lastPath/testdelay" value=""/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="1"/>
+  </assertions>
+
+</SActionScript>

@@ -161,10 +161,12 @@ void SExternFileList::contextMenuEvent( QContextMenuEvent *event )
     // the last row has to offer it too.
     //
     // It said "Cleanup..." and opened a dialog that deleted files permanently
-    // (QBX-197). It now opens the Unused recordings dock, so the item is named
-    // after what the user gets: a LIST. Nothing on this path removes anything.
+    // (QBX-197). It now opens the Unused files dock (named "Unused
+    // recordings" until QBX-374 widened it to the media folder), so the item
+    // is named after what the user gets: a LIST. Nothing on this path removes
+    // anything.
     QMenu menu( this );
-    QAction *unusedAction = menu.addAction( tr( "Unused recordings..." ) );
+    QAction *unusedAction = menu.addAction( tr( "Unused files..." ) );
 
     // A FILE ROW adds "Add to vault..." (plan 59 V4, QBX-361): the clip's
     // file, when it is a file here referenced by path -- a vault reference is

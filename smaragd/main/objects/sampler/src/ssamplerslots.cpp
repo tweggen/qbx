@@ -102,6 +102,12 @@ bool reachesRec( SObject *from, const SObject *to, QSet<const SObject *> &seen, 
 
 void setLaneProgramsHook( LanePrograms hook ) { laneProgramsSlot() = std::move( hook ); }
 
+QList<SSamplerProgram *> programsOnLane( SObject *lane )
+{
+    if( !lane || !lane->isLane() || !laneProgramsSlot() ) return {};
+    return laneProgramsSlot()( lane );
+}
+
 void setLaneRoutingSourcesHook( LaneRoutingSources hook )
 {
     laneRoutingSlot() = std::move( hook );
