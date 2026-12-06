@@ -360,7 +360,13 @@ live-owned, it leaves the frozen sum, a pump starts -- and a monitor mode is a
 preference, not a gesture that asks for any of them. `any` restores this
 sentence exactly. Nothing about an ARMED lane differs between the two, because
 `monitorEffective` already answers true for mode On. Gate:
-`monitor_needs_arm`. `SVirtualKeyboardDock` becomes an in-process `MidiInput` port
+`monitor_needs_arm`. **Correction, 2026-12-06 (QBX-382):** "never starts
+monitoring on load" no longer holds as one rule. The author's decision: an
+armed track whose input is MIDI (an instrument track) monitors as soon as the
+project is loaded, with no re-arm; an armed track whose input is AUDIO has its
+arm flag CLEARED by the load (a live microphone can feed back), so its R button
+shows off. The inert loaded arm (QBX-291's re-arm cure included) is gone. See
+shell CONTRACT 11b. `SVirtualKeyboardDock` becomes an in-process `MidiInput` port
 ("Computer keyboard") so live play and recording treat it like hardware; step-
 input at the locator stays the stopped-transport behaviour. Meters: the pre-FX
 input meter is a lock-free peak pair from the bridge; a live track's post-FX
@@ -429,6 +435,8 @@ NOT a stand-in (it drains import-time analysis and hangs the UI).
 
 ## 6. Model, verbs, settings
 - `STrack`: `trackInput`, `monitorMode`; `ArmedForRecording` inert on load.
+  **Correction, 2026-12-06 (QBX-382):** live on load for a MIDI input, cleared
+  on load for an audio input (D9's correction).
 - `SSettings`: `audio/recordingOffsetMs/<deviceName>`, `midi/inputOffsetMs/<port>`,
   `midi/inputPortId/<name>`; `SOpt`: record mode, count-in bars, punch, input
   quantise, retro buffer.

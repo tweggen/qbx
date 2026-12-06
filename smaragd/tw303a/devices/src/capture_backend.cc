@@ -60,7 +60,7 @@ CaptureBackend::~CaptureBackend()
     stopOutput();
 }
 
-int CaptureBackend::openDevice(const std::string & /*deviceName*/,
+int CaptureBackend::openDevice(const std::string &deviceName,
                                std::uint32_t preferredRate)
 {
     // No hardware to constrain us: adopt the requested rate, so the speaker's
@@ -84,6 +84,7 @@ int CaptureBackend::openDevice(const std::string & /*deviceName*/,
         std::lock_guard<std::mutex> lock(captureMutex_);
         capture_.sampleRate = config_.sampleRate;
         capture_.channels   = config_.channels;
+        lastDeviceName_     = deviceName;
     }
 
     syslog(LOG_INFO,
@@ -140,7 +141,19 @@ std::vector<AudioDeviceInfo> CaptureBackend::enumerateDevices() const
     // One synthetic endpoint. Not an empty list: an empty list means "only the
     // system default exists", and a device picker showing the system's real
     // speakers while this backend is active would be a lie.
-    return { AudioDeviceInfo{ "capture", "Capture (in-memory test device)" } };
+    //
+    // TWO of them (QBX-387), identical in every way but the id, so a case can
+    // switch the output device as Options does and lastDeviceName() can tell
+    // which one the device session is on. Any other id opens too (a test
+    // starts on "default"); the list is what a picker would offer.
+    return { AudioDeviceInfo{ "capture", "Capture (in-memory test device)" },
+             AudioDeviceInfo{ "capture-b", "Capture B (second in-memory test device)" } };
+}
+
+std::string CaptureBackend::lastDeviceName() const
+{
+    std::lock_guard<std::mutex> lock(captureMutex_);
+    return lastDeviceName_;
 }
 
 CaptureBackend::CaptureBuffer CaptureBackend::capturedAudio() const

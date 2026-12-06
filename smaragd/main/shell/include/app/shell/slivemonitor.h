@@ -122,6 +122,22 @@ public:
      */
     void transportAboutToChange( bool playing );
     void seeked();
+    /**
+     * The OUTPUT DEVICE was changed (Options -> Audio, `set-output-device`),
+     * AFTER `twSpeaker::setOutputDevice()` stored the new id (QBX-387, shell
+     * inv. 96).
+     *
+     * The speaker only stores the id; a device the live lane holds open would
+     * keep running on the OLD one until every track disarmed. So a live lane
+     * that is up is RE-OPENED on the new device here, the way a fresh arm
+     * opens it: pump stopped, closeLive(), openLive(), the plan republished,
+     * one reposition. While the frozen lane holds the device (playing,
+     * recording, a count-in) the change is left for the transport stop, which
+     * reconciles it (transportChanged() and the demand tick). With no lane up
+     * this is a refresh(): an armed track that is not live - its last open was
+     * refused - gets its chance on the new device without a re-arm.
+     */
+    void outputDeviceChanged();
 
     /// A render suspends every live lane for its duration and comes back as a
     /// FRESH arm, never a resume (design D4). Export ignores the split.
@@ -141,16 +157,11 @@ public:
      * pumpEdits() -> planSignature() read the dead tracks.
      */
     void projectAboutToChange();
-    /// A project was loaded: every track that arrived armed is INERT until the
-    /// user arms it in this session (design D9).
+    /// A project became current: rebuild the live set from what it holds. A
+    /// track that arrived ARMED is an ordinary arm (QBX-382, replacing design
+    /// D9's inert loaded arm): an instrument track is live at once, and an
+    /// audio-input track never gets here armed, because the load disarmed it.
     void projectChanged();
-    /// The track was armed or disarmed in THIS session (arm-track): it is no
-    /// longer inert (design D9, QBX-291). Nothing else ever took a track off
-    /// the inert list, so a project saved with an armed track could not be
-    /// monitored on that track for the rest of the session.
-    void armedInSession( const SObject *track );
-    /// How many tracks are inert right now (describe(), the gate).
-    int inertCount() const { return (int) inertlyArmed_.size(); }
     /// Why an ARMED track is not live right now, "" when it is live or not
     /// armed (QBX-292). The arm button's tooltip reads it.
     QString skipReason( const STrack *track ) const;
@@ -305,9 +316,8 @@ private:
     SStdMixer *rootMixer() const;
     // The live set over EVERY root: the master's closure, then each
     // arrangement's, in name order (QBX-286). The one spelling refresh() and
-    // projectChanged() both use, so the inert seed and the plan agree.
-    SLiveClosure computeLiveClosure( bool playing, bool recording,
-                                     const std::vector<const STrack *> &inert ) const;
+    // projectChanged() both use.
+    SLiveClosure computeLiveClosure( bool playing, bool recording ) const;
     // Every registered arrangement root that is a mixer, in name order.
     std::vector<std::pair<QString, SStdMixer *> > arrangementMixers() const;
     void applyExclusion( const SLiveClosure &affected );  // flags -> wiring
@@ -318,6 +328,15 @@ private:
     void setClosureOwned( const SLiveClosure &closure, bool owned );
     bool ensureInput( STrack *track );
     void closeInputIfUnused();
+    /// QBX-387: re-open the live lane on the speaker's CURRENT output device
+    /// when the open session is on another one and nothing else holds it.
+    /// `fromApply` only decides whether a deferral is logged (once, at the
+    /// change, never every tick).
+    void reconcileOutputDevice_( bool fromApply );
+    /// Refresh's step 6, shared with the re-open: openLive() at the project
+    /// rate, or - refused - the closure handed back to the frozen lane and
+    /// emptied, with the reason in lastRefusal_. True when the lane is open.
+    bool openLiveOrRefuse_();
     /**
      * THE MASTER-SHAPE PRECONDITION (design D3 / D4a), asked on EVERY route to
      * publishPlan() and not just the one that re-wires.
@@ -492,9 +511,6 @@ private:
     std::map<const STrack *, QString> skips_;
     bool refreshPlan_();
     void reportSkips_();
-
-    // Tracks whose ArmedForRecording came out of a file (design D9).
-    std::vector<const STrack *> inertlyArmed_;
 
     // >= 0 while a transport edge is in flight: the state the closure must
     // be computed for, which is not yet the app's own flag.

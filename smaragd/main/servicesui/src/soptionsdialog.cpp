@@ -1066,17 +1066,10 @@ void SOptionsDialog::applyAudioPage()
     // the stored choice with the fallback (QBX-365).
     QString id = audioDevice_->currentData().toString();
     if( !id.isEmpty() && edited( audioDevice_ ) ) {
-        if( auto spk = SApplication::app().getSpeaker() ) {
-            // A genuinely different choice gets its own first chance at the
-            // "audio device unavailable" dialog — see
-            // SApplication::notifyAudioOutputUnavailable(). Applying the page
-            // with the SAME device re-selected must not reset it, or a user
-            // stuck on a still-broken device could re-trigger the dialog by
-            // opening and closing Options with no actual change.
-            if( QString::fromStdString( spk->outputDevice() ) != id )
-                SApplication::app().clearAudioOutputFailureNotice();
-            spk->setOutputDevice( id.toStdString() );
-        }
+        // ONE route for the dialog and the `set-output-device` verb (QBX-387):
+        // the failure notice, the speaker, and the live lane's re-open on the
+        // new device when a track is armed.
+        SApplication::app().applyOutputDevice( id );
         SSettings::instance().setAudioDeviceId( id );
     }
 

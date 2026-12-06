@@ -878,6 +878,11 @@ const Fixture kFixtures[] = {
       "<assert-midi-options outputPorts='-1' inputPorts='1' absent='id=capture'"
       " whileOpenPort='capture' whileOpenState='gone' waitMs='1500'/>" },
     { "set-option", "<set-option key='midi/outOffsetMs' value='120'/>" },
+    // QBX-387. device/running are written only when given.
+    { "set-output-device", "<set-output-device id='capture-b'/>" },
+    { "assert-output-device",
+      "<assert-output-device requestedRate='48000' opens='2' device='capture-b'"
+      " running='1'/>" },
     // QBX-350. Both attributes are written only when given.
     { "assert-render-dialog",
       "<assert-render-dialog contains='extent=selection' absent='start=0.000000'/>" },

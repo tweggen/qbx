@@ -773,7 +773,12 @@ foreach(_live monitor_through_chain monitor_folder_closure arm_during_playback
               # QBX-311: the same for a MUTE flip, and the stale plan is
               # heard: the case reads the ring through dump-playback-capture.
               # Writes mixer/monitorArming, which RUN_SERIAL covers.
-              mute_rebuilds_live_plan)
+              mute_rebuilds_live_plan
+              # QBX-382: a project saved with an AUDIO-input track armed loads
+              # with the flag cleared and not live. Needs a real input so the
+              # track is provably live BEFORE the save -- without one "not
+              # live after the load" would hold whatever the load did.
+              live_arm_loaded_audio)
     if(TEST qxa.${_live})
         set_tests_properties(qxa.${_live} PROPERTIES
             RUN_SERIAL TRUE
@@ -903,7 +908,11 @@ foreach(_rec record_offset_zero record_loop_takes record_loop_late_start record_
               # normally.
               record_range_no_punch
               record_cycle_overrides_punch
-              record_punch_no_range)
+              record_punch_no_range
+              # An input device changed DURING a take is re-applied when the
+              # take lets go (QBX-387, shell inv. 96): a real press, and two
+              # input ids the file backend tells apart (`file`, `fileB`).
+              live_input_device_after_take)
     if(TEST qxa.${_rec})
         set_tests_properties(qxa.${_rec} PROPERTIES
             RUN_SERIAL TRUE
@@ -1037,8 +1046,10 @@ endif()
 # same note), played along to a running transport, and a generation installed
 # under a sounding live voice. Wall-clock in the same sense: same properties.
 #
-# QBX-291 adds live_arm_inert_after_open: an arm loaded with the project is inert
-# until armed in the session, then the note is heard (the same onset bound).
+# QBX-291 added live_arm_inert_after_open (a loaded arm inert until re-armed);
+# QBX-382 replaced that rule and rewrote it as live_arm_loaded_instrument: an
+# instrument track saved armed is live straight after open-project and
+# load-project, and the note is heard (the same onset bound).
 # QBX-292 adds live_skip_reasons: every armed track the live path leaves out logs
 # one [LIVE] reason and shows it on the arm button (it plays the transport).
 #
@@ -1069,7 +1080,7 @@ if(TEST qxa.midi_count_in_catch)
         ENVIRONMENT "SMARAGD_RENDER_TIMEOUT_MS=180000;SMARAGD_CAPTURE_SPEED=1")
 endif()
 
-foreach(_liveinst live_instrument_play live_instrument_merge live_arm_inert_after_open live_skip_reasons
+foreach(_liveinst live_instrument_play live_instrument_merge live_arm_loaded_instrument live_skip_reasons
                   live_instrument_disarm_playback live_instrument_ownership
                   live_instrument_thru live_instrument_keyboard
                   sampler_q5_live_play sampler_q5_live_playing
@@ -1081,13 +1092,44 @@ foreach(_liveinst live_instrument_play live_instrument_merge live_arm_inert_afte
                   live_arrangement_placed
                   # QBX-386: a port that failed to open / went away and came
                   # back is heard with no re-arm (live_instrument_play's bound).
-                  midi_port_recovery_arm midi_port_recovery_replug)
+                  midi_port_recovery_arm midi_port_recovery_replug
+                  # QBX-387: the output device switched while armed.
+                  live_output_device_switch)
     if(TEST qxa.${_liveinst})
         set_tests_properties(qxa.${_liveinst} PROPERTIES
             RUN_SERIAL TRUE
             ENVIRONMENT "SMARAGD_RENDER_TIMEOUT_MS=180000;SMARAGD_CAPTURE_SPEED=1")
     endif()
 endforeach()
+
+# QBX-382: the two loaded-arm cases `load-project` OVER A LIVE LANE, which
+# replaces the document the live monitor's state names. onProjectLoadedForLive
+# tears that state down while the replaced tracks are still alive; a teardown
+# that came a turn late would read freed tracks, and only a filled heap makes
+# such a read crash reliably. So each also runs under glibc's perturb, as the
+# QBX-288/300 variants above do, with its own live environment restated
+# (ENVIRONMENT is replaced, not appended) and RUN_SERIAL like the plain case.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    foreach(_name live_arm_loaded_instrument live_arm_loaded_audio)
+        if(TEST qxa.${_name})
+            add_test(NAME qxa.poisoned_heap.${_name}
+                COMMAND $<TARGET_FILE:smaragd>
+                        --test-case ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/${_name}.qxa
+                        --test-output-dir ${CMAKE_BINARY_DIR}/test-output/poisoned_heap.${_name}
+                WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases
+            )
+            set(_env "SMARAGD_RENDER_TIMEOUT_MS=180000;SMARAGD_CAPTURE_SPEED=1;GLIBC_TUNABLES=glibc.malloc.perturb=65:glibc.malloc.tcache_count=0")
+            if(_name STREQUAL "live_arm_loaded_audio")
+                set(_env "${_env};SMARAGD_AUDIO_INPUT_BACKEND=file:../test_autosaw.wav")
+            endif()
+            set_tests_properties(qxa.poisoned_heap.${_name} PROPERTIES
+                RUN_SERIAL TRUE TIMEOUT 600 ENVIRONMENT "${_env}")
+            # The same script spells the same save path: never overlap.
+            set_tests_properties(qxa.${_name} qxa.poisoned_heap.${_name} PROPERTIES
+                RESOURCE_LOCK qxa_script_${_name})
+        endif()
+    endforeach()
+endif()
 
 # QBX-274: the race half arms a track under a HELD asset bounce. The arm makes
 # the layer due, and the default 150 ms debounce would supersede the held job

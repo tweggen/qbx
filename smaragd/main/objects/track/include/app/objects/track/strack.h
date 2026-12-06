@@ -413,6 +413,14 @@ public:
     int trackInputMidiChannel() const;
     /** Is this a `midi:` or `keyboard` input (the L2 half)? */
     bool hasMidiTrackInput() const { return !trackInputMidiPort().isNull(); }
+    /**
+     * Is this an `audio:` input (the L1b half)? The one spelling of the test:
+     * the live plan builder asks it (`sliveplan::isAudioInput`), and so does
+     * the post-load pass that disarms an audio track a project was saved armed
+     * with (QBX-382, shell CONTRACT 11b).
+     */
+    bool hasAudioTrackInput() const
+    { return trackInput_.startsWith( QStringLiteral( "audio:" ) ); }
 
     // Off / On / Auto, design D9. AUTO is TAPE-MACHINE style (Cubase
     // "Tapemachine", REAPER "auto"): the input sounds while the transport is

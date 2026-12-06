@@ -81,6 +81,11 @@ SLiveMonitor::SLiveMonitor( SApplication *app )
     demandTimer_->setInterval( kDemandTickMs );
     connect( demandTimer_, &QTimer::timeout, this, &SLiveMonitor::pumpDemands );
     connect( demandTimer_, &QTimer::timeout, this, &SLiveMonitor::pumpEdits );
+    // QBX-387: an output device picked while the frozen lane held the device
+    // lands as soon as nothing does. transportChanged() asks at the stop; the
+    // tick is the belt for every other way the hold can end.
+    connect( demandTimer_, &QTimer::timeout, this,
+             [this]() { reconcileOutputDevice_( false ); } );
 }
 
 SLiveMonitor::~SLiveMonitor()
@@ -126,19 +131,18 @@ std::vector<std::pair<QString, SStdMixer *> > SLiveMonitor::arrangementMixers() 
     return out;
 }
 
-SLiveClosure SLiveMonitor::computeLiveClosure(
-    bool playing, bool recording, const std::vector<const STrack *> &inert ) const
+SLiveClosure SLiveMonitor::computeLiveClosure( bool playing, bool recording ) const
 {
     // THE MASTER FIRST, then every arrangement root (QBX-286). Each root is
     // walked on its own, so a MIDI track's consumer, a folder's members and a
     // skip reason are that root's - and an arrangement's members never meet
     // the master's folders.
     SLiveClosure out = sliveplan::computeClosure(
-        rootMixer(), playing, recording, inert, monitorArmingOption() );
+        rootMixer(), playing, recording, monitorArmingOption() );
     for( const auto &a : arrangementMixers() )
         sliveplan::mergeArrangement(
             out, a.second, a.first,
-            sliveplan::computeClosure( a.second, playing, recording, inert,
+            sliveplan::computeClosure( a.second, playing, recording,
                                        monitorArmingOption() ) );
     return out;
 }
@@ -379,8 +383,20 @@ bool SLiveMonitor::ensureBridge( const QString &want, std::uint64_t channelMask 
                      reopenForChannels ? "channel mask change" : "device change",
                      want.toStdString().c_str(),
                      inputDeviceId_.toStdString().c_str() );
+            // It lands at the transport stop that ends every take: its
+            // refresh() runs after the recorder released the bridge
+            // (measured, QBX-387).
             return true;
         }
+        // THE PUMP STOPS BEFORE THE BRIDGE GOES (QBX-387). Every live input
+        // source holds a RAW pointer to the bridge it was built on, and the
+        // pump keeps rendering the plan that holds those sources until it
+        // adopts the next one - so closing the bridge under a running pump
+        // is a use-after-free on the pump thread. Every route here is
+        // followed by a republish that restarts it with sources on the NEW
+        // bridge: publishPlan() itself, refresh()'s step 7, and for
+        // acquireBridge() the transport edge the recorder's start makes.
+        stopPump();
         closeBridge();
     }
 
@@ -987,8 +1003,7 @@ bool SLiveMonitor::refreshPlan_()
 
     const bool playing = ( pendingPlaying_ >= 0 ) ? ( pendingPlaying_ != 0 )
                                                   : app_->isPlaying();
-    SLiveClosure want = computeLiveClosure( playing, app_->isRecordingActive(),
-                                            inertlyArmed_ );
+    SLiveClosure want = computeLiveClosure( playing, app_->isRecordingActive() );
     planSkips_ = want.skipped;
     // A LIVE LANE EXISTS IFF armed u monitor u metronome (design D9), where
     // the monitor half needs `mixer/monitorArming=any` since QBX-260 and is
@@ -1192,29 +1207,7 @@ bool SLiveMonitor::refreshPlan_()
     //    rate: the ring is stamped in PROJECT frames and the RT sums it
     //    straight into the device buffer, so the two only line up while the
     //    rates are equal. Refusing loudly beats monitoring at the wrong pitch.
-    if( !liveOpened_ ) {
-        std::shared_ptr<twSpeaker> spk = app_->getSpeaker();
-        const int rate = app_->get303aEnvironment()
-                             ? app_->get303aEnvironment()->getSRate() : 48000;
-        if( spk && spk->openLive( (std::uint32_t) rate,
-                                  (idx_t) app_->masterChannels() ) == 0 ) {
-            liveOpened_ = true;
-            lastRefusal_.clear();
-        } else {
-            lastRefusal_ = QStringLiteral(
-                "the audio device will not run at the project rate (%1 Hz); "
-                "monitoring is off" ).arg( rate );
-            TW_LOGW( "shell", "[LIVE] %s", lastRefusal_.toStdString().c_str() );
-            // The exclusion stays UNDONE: a track nobody can monitor must keep
-            // being heard from its own clips.
-            for( STrack *t : current_.ordered ) t->setLiveOwnedLane( false );
-            detachLiveEvents( current_ );
-            setClosureOwned( current_, false );
-            applyExclusion( current_ );
-            current_ = SLiveClosure();
-            return true;
-        }
-    }
+    if( !liveOpened_ && !openLiveOrRefuse_() ) return true;
 
     // 7. publish, then one explicit reposition.
     publishPlan( current_, flipEpoch, 0 );
@@ -1225,6 +1218,97 @@ bool SLiveMonitor::refreshPlan_()
     // Meters keep ticking while a live lane is ON, at a standing playhead.
     app_->startMetering();
     return true;
+}
+
+bool SLiveMonitor::openLiveOrRefuse_()
+{
+    std::shared_ptr<twSpeaker> spk = app_->getSpeaker();
+    const int rate = app_->get303aEnvironment()
+                         ? app_->get303aEnvironment()->getSRate() : 48000;
+    if( spk && spk->openLive( (std::uint32_t) rate,
+                              (idx_t) app_->masterChannels() ) == 0 ) {
+        liveOpened_ = true;
+        lastRefusal_.clear();
+        return true;
+    }
+    lastRefusal_ = QStringLiteral(
+        "the audio device will not run at the project rate (%1 Hz); "
+        "monitoring is off" ).arg( rate );
+    TW_LOGW( "shell", "[LIVE] %s", lastRefusal_.toStdString().c_str() );
+    // The exclusion stays UNDONE: a track nobody can monitor must keep
+    // being heard from its own clips.
+    for( STrack *t : current_.ordered ) t->setLiveOwnedLane( false );
+    detachLiveEvents( current_ );
+    setClosureOwned( current_, false );
+    applyExclusion( current_ );
+    current_ = SLiveClosure();
+    return false;
+}
+
+void SLiveMonitor::outputDeviceChanged()
+{
+    // No lane up: nothing holds a device for the live path. refresh() is the
+    // one arm trigger, and with nothing armed it costs a closure walk; with a
+    // track armed that is NOT live because its last openLive() was refused,
+    // it is that track's next chance, on the device just chosen.
+    if( !liveOpened_ ) { refresh(); return; }
+    reconcileOutputDevice_( true );
+}
+
+void SLiveMonitor::reconcileOutputDevice_( bool fromApply )
+{
+    if( !app_ || !liveOpened_ || suspendedForRender_ ) return;
+    std::shared_ptr<twSpeaker> spk = app_->getSpeaker();
+    if( !spk ) return;
+    const std::string open = spk->openOutputDevice();
+    const std::string want = spk->outputDevice();
+    if( open.empty() || open == want ) return;
+
+    // THE TAKE-IN-PROGRESS SAFETY. While the FROZEN lane is on the device -
+    // playing, recording, a count-in about to become a take - re-opening it
+    // would cut the arrangement (and the take's playback) mid-run. The stop
+    // reconciles it: transportChanged() and the demand tick ask again.
+    const bool held = app_->isPlaying() || pendingPlaying_ == 1
+                      || app_->isRecordingActive() || countInActive_
+                      || spk->getOutputState() != OutputState::STOPPED;
+    if( held ) {
+        if( fromApply )
+            TW_LOGI( "shell", "[LIVE] output device '%s' -> '%s' deferred: the "
+                              "transport holds the device until it stops",
+                     open.c_str(), want.c_str() );
+        return;
+    }
+
+    // A tail in flight is finished against the device it was rendered for;
+    // if it took the last lane with it, the device is closed and the next arm
+    // opens the new one.
+    if( disarmTimer_->isActive() ) { disarmTimer_->stop(); finishDisarm(); }
+    if( !liveOpened_ ) return;
+
+    TW_LOGI( "shell", "[LIVE] output device '%s' -> '%s': re-opening the live "
+                      "lane on it", open.c_str(), want.c_str() );
+    // THE DISARM ORDER, THEN THE ARM ORDER (design D3), for the DEVICE only:
+    // the closure, its ownership and its exclusion are unchanged, so none of
+    // that is undone. The pump stops first - closeLive() requires it, and
+    // openLive() resets the ring the pump writes - and the master-closure flag
+    // is cleared before the close, as every route out of the lane does.
+    stopPump();
+    endMasterClosure();
+    spk->closeLive();
+    liveOpened_ = false;
+    if( !openLiveOrRefuse_() ) {
+        // Refused (the new device will not open, or not at the project rate):
+        // the closure went back to the frozen lane. Picking a device that
+        // works is a refresh() away - outputDeviceChanged() - not a re-arm.
+        demandTimer_->stop();
+        demands_.clear();
+        closeInputIfUnused();
+        return;
+    }
+    publishPlan( current_, rootEpoch(), 0 );
+    if( pump_ ) pump_->requestReposition();
+    requestLiveChase();
+    pumpDemands();
 }
 
 void SLiveMonitor::finishDisarm()
@@ -1272,6 +1356,9 @@ void SLiveMonitor::transportChanged()
     refresh();
     if( pump_ ) pump_->requestReposition();
     requestLiveChase();
+    // QBX-387: an output device chosen while the transport held the device
+    // lands at the stop.
+    reconcileOutputDevice_( false );
 }
 
 void SLiveMonitor::seeked()
@@ -1393,7 +1480,6 @@ void SLiveMonitor::forgetLiveState()
     current_   = SLiveClosure();
     departing_ = SLiveClosure();
     suspended_ = SLiveClosure();
-    inertlyArmed_.clear();
     skips_.clear();
     planSkips_.clear();
     attachSkips_.clear();
@@ -1428,7 +1514,7 @@ QString SLiveMonitor::skipReason( const STrack *track ) const
 
 // QBX-292: every armed track the live path leaves out, with its reason, ONE
 // [LIVE] line per track whose reason is new or changed (never one per
-// refresh). Two sources: the plan's (inert, monitor, no input, no
+// refresh). Two sources: the plan's (monitor, no input, no
 // instrument), attachLiveEvents' (no processor, no port, no sink). A third,
 // "it is in an arrangement", went with QBX-286: the plan walks every root now.
 void SLiveMonitor::reportSkips_()
@@ -1461,39 +1547,19 @@ void SLiveMonitor::reportSkips_()
     }
 }
 
-void SLiveMonitor::armedInSession( const SObject *track )
-{
-    const auto it = std::find_if( inertlyArmed_.begin(), inertlyArmed_.end(),
-                                  [track]( const STrack *t ) {
-                                      return static_cast<const SObject *>( t ) == track;
-                                  } );
-    if( it == inertlyArmed_.end() ) return;
-    TW_LOGI( "shell", "[LIVE] '%s' armed in this session: no longer inert",
-             ( *it )->getSName().toStdString().c_str() );
-    inertlyArmed_.erase( it );
-}
-
 void SLiveMonitor::projectChanged()
 {
-    // Arms that arrived in a project file are INERT (design D9). The flag
-    // itself is untouched -- it round-trips through the file exactly as it
-    // did -- but it does not make a track a monitoring source until the user
-    // arms it in THIS session, which is what `arm-track` clears.
-    inertlyArmed_.clear();
+    // A LOADED ARM IS AN ARM (QBX-382, the author's decision of 2026-12-06,
+    // replacing design D9's "a loaded arm is inert until armed again"). An
+    // instrument track saved armed is live as soon as the project is: this
+    // refresh() finds it armed and monitors it, with no re-arm. An AUDIO-input
+    // track saved armed never reaches here armed -- the load disarmed it (the
+    // post-load pass in objects/track/sliveinputactions.cpp), so a loaded
+    // project still opens no microphone, and its R button shows off rather
+    // than lit over a silent track.
     if( SProject *p = app_ ? app_->getCurrentProject() : nullptr )
         connect( p, &SProject::arrangementUnregistered, this,
                  &SLiveMonitor::onArrangementUnregistered, Qt::UniqueConnection );
-    if( rootMixer() ) {
-        // THE REAL POLICY, not a fixed one: this asks "which lanes would
-        // monitor", and seeding the inert set from a DIFFERENT rule than the
-        // one refresh() will apply is how a loaded project's arm would slip
-        // past design D9 under one of the two policies and not the other.
-        // Over EVERY root (QBX-286): an arm loaded inside an arrangement is
-        // just as inert.
-        const SLiveClosure all = computeLiveClosure( false, false, {} );
-        for( STrack *t : all.sources )
-            if( t->isArmedForRecording() ) inertlyArmed_.push_back( t );
-    }
     refresh();
 }
 
@@ -1503,8 +1569,11 @@ void SLiveMonitor::onArrangementUnregistered( const QString & )
     // removeRef() comes after this signal, and a delete is deferred), so the
     // recompute sees its members leave and the disarm path can still reach
     // them. A REGISTRATION is deliberately not followed: a load registers
-    // arrangements before projectChanged() has seeded the inert set, and a
-    // refresh then would monitor an arm that came out of the file (design D9).
+    // arrangements mid-load, before its post-load passes have disarmed the
+    // audio-input arms that came out of the file (QBX-382), and a refresh then
+    // would open their input. The rebuild comes once the load is done:
+    // projectChanged() on a switch, SApplication::onProjectLoadedForLive after
+    // a load into the current project.
     if( !current_.arrangements.empty() || !departing_.arrangements.empty() ) refresh();
 }
 
@@ -1768,8 +1837,6 @@ QString SLiveMonitor::describe() const
                  .arg( (qlonglong) countInRemainingFrames() )
                  .arg( (qlonglong) countInTotal_ );
     if( !lastRefusal_.isEmpty() ) s += QStringLiteral( " refused='%1'" ).arg( lastRefusal_ );
-    // APPENDED (QBX-291): how many loaded arms are still inert (design D9).
-    s += QStringLiteral( " inert=%1" ).arg( inertlyArmed_.size() );
     return s;
 }
 

@@ -53,7 +53,7 @@ twlive::twMasterChainState masterChainStateOf( const SStdMixer *mixer )
 
 bool isAudioInput( const STrack *t )
 {
-    return t && t->getTrackInput().startsWith( QStringLiteral( "audio:" ) );
+    return t && t->hasAudioTrackInput();
 }
 
 bool isMidiInput( const STrack *t )
@@ -127,12 +127,11 @@ STrack *midiConsumerIn( const TreeInfo &info, STrack *t )
 }
 
 // The reason an ARMED track with an input is not in the live set (QBX-292).
-// `inert` first: a loaded arm is left out whatever its monitor says.
-QString skipReasonFor( const STrack *t, bool inert, bool playing )
+// There is no "armed by loading the project" reason any more (QBX-382): a
+// loaded instrument arm is live, and a loaded audio arm is cleared at load,
+// so neither is ever an armed track left out for a reason a re-arm would cure.
+QString skipReasonFor( const STrack *t, bool playing )
 {
-    if( inert )
-        return QStringLiteral( "it was armed by loading the project; arm it "
-                               "again to monitor it (design D9)" );
     if( t->getMonitorMode() == STrack::MonitorMode::Off )
         return QStringLiteral( "its monitor is Off" );
     if( playing )
@@ -153,7 +152,6 @@ STrack *midiConsumerFor( SObject *rootMixer, STrack *t )
 }
 
 SLiveClosure computeClosure( SObject *rootMixer, bool playing, bool recording,
-                             const std::vector<const STrack *> &inertlyArmed,
                              MonitorArming arming )
 {
     SLiveClosure out;
@@ -180,10 +178,7 @@ SLiveClosure computeClosure( SObject *rootMixer, bool playing, bool recording,
                 out.skipped.push_back( { t, QStringLiteral( "it has no input selected" ) } );
             continue;
         }
-        const bool inert =
-            std::find( inertlyArmed.begin(), inertlyArmed.end(),
-                       (const STrack *) t ) != inertlyArmed.end();
-        const bool armed = t->isArmedForRecording() && !inert;
+        const bool armed = t->isArmedForRecording();
         // QBX-260. THE SECOND TERM IS THE ONE THE POLICY GOVERNS, and it is
         // the only one: `monitorEffective` answers true for mode On already,
         // so an ARMED lane behaves identically under both policies and what
@@ -197,7 +192,7 @@ SLiveClosure computeClosure( SObject *rootMixer, bool playing, bool recording,
             // WHY an armed track is left out (QBX-292). Unarmed tracks are not
             // expected to be live, so they carry no reason.
             if( t->isArmedForRecording() )
-                out.skipped.push_back( { t, skipReasonFor( t, inert, playing ) } );
+                out.skipped.push_back( { t, skipReasonFor( t, playing ) } );
             continue;
         }
         if( audio ) {

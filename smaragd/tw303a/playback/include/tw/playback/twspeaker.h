@@ -178,6 +178,11 @@ private:
     // Note: stateMutex_ (inherited from twComponent) protects outputState_ transitions.
     // Each lock scope is brief (no expensive I/O), preventing UI thread freezes.
     std::string outputDeviceId_ = "default";
+    // The id the open device session was opened on ("" when closed). Its own
+    // leaf mutex: written inside openLive()'s mutex() scope and read by the
+    // app's main thread at any time (QBX-387).
+    mutable std::mutex openDeviceIdMutex_;
+    std::string        openDeviceId_;
 
     // Cycle (loop) playback. When enabled with a valid range, the render
     // callback seamlessly wraps the play cursor from loopEnd_ back to loopStart_
@@ -297,9 +302,17 @@ public:
 
     // Output device selection (for a device-picker UI). The id is a backend
     // device id from outputDevices(); "default" / empty means the system
-    // default endpoint. Takes effect on the next startOutput().
+    // default endpoint. It only STORES the id: the device is opened on it at
+    // the next openDevice -- a Play from closed, or an openLive(). A device the
+    // live lane holds open keeps running on the old id until the app re-opens
+    // the lane (SLiveMonitor, QBX-387), which is why openOutputDevice() below
+    // exists.
     void setOutputDevice( const std::string &id );
     const std::string &outputDevice() const { return outputDeviceId_; }
+    // The id the CURRENT device session was opened on, "" while the device is
+    // closed (QBX-387). Differs from outputDevice() exactly when the user has
+    // picked another device while this one was held open.
+    std::string openOutputDevice() const;
     std::vector<audio::AudioDeviceInfo> outputDevices() const;
 
     // Get the audio backend for querying configuration, latency, and buffer sizes.

@@ -480,7 +480,6 @@ public:
     // SAppContext: a track was armed / disarmed, or its input or monitor mode
     // moved. One plan rebuild, here, on the main thread.
     void liveLanesChanged() override;
-    void trackArmedInSession( const SObject *track ) override;
 
     // Test output directory for artifacts (screenshots, renders, etc.)
     void setTestOutputDir(const QString &path);
@@ -559,6 +558,18 @@ public:
     // Give the next audio-output failure its own chance to notify (called
     // when the user changes the output device selection in Options).
     void clearAudioOutputFailureNotice() { audioDeviceFailureNotified_ = false; }
+
+    /**
+     * USE THIS OUTPUT DEVICE, NOW (QBX-387, shell inv. 96). What Options ->
+     * Audio's Apply/OK does with a changed output device, and what the
+     * `set-output-device` verb does: a genuinely different choice resets the
+     * "device unavailable" notice, the speaker stores the id, and the live
+     * monitor re-opens a live lane that holds the old device (or lets it land
+     * at the transport stop). Persisting the choice (`audio/deviceId`) is the
+     * caller's: the dialog writes it, the verb does not - a --test-case run
+     * never reads it back and shares the INI with the developer.
+     */
+    void applyOutputDevice( const QString &id );
 
     // --- plugin discovery (proposal 08 M2) ---------------------------------
     // Push the persisted search paths into the engine registry. Called at
@@ -766,6 +777,15 @@ private:
     // until the next unrelated live-plan rebuild (e.g. a transport stop).
     // See setCurrentProject() for the connect() call.
     void onProjectPropertyChangedForLive( const QString &key, const QVariant &value );
+    // A LOAD INTO THE CURRENT PROJECT rebuilds the live set (QBX-382, shell
+    // CONTRACT 11b). `load-project` loads into the running SProject and runs
+    // no project switch, so projectChanged() never sees what the file armed;
+    // without this an instrument track saved armed was not live after it,
+    // and the live state of the REPLACED document dangled. QUEUED: File ->
+    // Open emits loaded() BEFORE its second setCurrentProject() has pushed
+    // the loaded project's rate. Pointer-to-member, for UniqueConnection
+    // (see above).
+    void onProjectLoadedForLive();
     // An unregistered arrangement takes its selection entry with it.
     // `selections_` is keyed by arrangement NAME, so an entry left behind is
     // inherited by the next root registered under that name. QBX-230.
