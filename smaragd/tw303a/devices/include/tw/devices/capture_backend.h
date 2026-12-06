@@ -6,6 +6,7 @@
 #include <atomic>
 #include <cstdint>
 #include <mutex>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -139,6 +140,14 @@ public:
     std::uint32_t lastRequestedRate() const { return lastRequestedRate_.load(std::memory_order_relaxed); }
     std::uint32_t openCount() const { return openCount_.load(std::memory_order_relaxed); }
 
+    // WHICH DEVICE the latest openDevice() named (QBX-387), and whether the
+    // pump is running now. The capture backend has two endpoints ("capture"
+    // and "capture-b", see enumerateDevices) that behave identically, so a
+    // case can switch the output device the way Options does and ask which
+    // one the speaker's device session is on. Since an open clears the
+    // recording, the capture after a switch IS the new device's audio.
+    std::string lastDeviceName() const;
+
     // The same arithmetic over a caller-supplied log, so it can be tested
     // against a synthetic one without a running pump. `nominalFramesPerSecond`
     // is used only when a single stamp leaves no slope to read.
@@ -163,6 +172,7 @@ private:
 
     std::atomic<std::uint32_t> lastRequestedRate_{ 0 };
     std::atomic<std::uint32_t> openCount_{ 0 };
+    std::string                lastDeviceName_;   // guarded by captureMutex_
 
     // Real-time multiplier from SMARAGD_CAPTURE_SPEED, read once per instance.
     double            speed_ = 1.0;

@@ -1616,6 +1616,22 @@ void SApplication::trackArmedInSession( const SObject *track )
     if( liveMonitor_ ) liveMonitor_->armedInSession( track );
 }
 
+void SApplication::applyOutputDevice( const QString &id )
+{
+    if( id.isEmpty() || !t3Speaker_ ) return;
+    // A genuinely different choice gets its own first chance at the "audio
+    // device unavailable" dialog (notifyAudioOutputUnavailable). Applying the
+    // SAME device again must not reset it, or a user stuck on a still-broken
+    // device could re-trigger the dialog by opening and closing Options with
+    // no actual change.
+    if( QString::fromStdString( t3Speaker_->outputDevice() ) != id )
+        clearAudioOutputFailureNotice();
+    t3Speaker_->setOutputDevice( id.toStdString() );
+    // The speaker only STORES the id. A device the live lane holds open would
+    // otherwise stay the old one until every armed track was disarmed.
+    if( liveMonitor_ ) liveMonitor_->outputDeviceChanged();
+}
+
 void SApplication::liveLanesChanged()
 {
     if( liveMonitor_ ) liveMonitor_->refresh();

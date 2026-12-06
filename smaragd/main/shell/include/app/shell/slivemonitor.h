@@ -122,6 +122,22 @@ public:
      */
     void transportAboutToChange( bool playing );
     void seeked();
+    /**
+     * The OUTPUT DEVICE was changed (Options -> Audio, `set-output-device`),
+     * AFTER `twSpeaker::setOutputDevice()` stored the new id (QBX-387, shell
+     * inv. 96).
+     *
+     * The speaker only stores the id; a device the live lane holds open would
+     * keep running on the OLD one until every track disarmed. So a live lane
+     * that is up is RE-OPENED on the new device here, the way a fresh arm
+     * opens it: pump stopped, closeLive(), openLive(), the plan republished,
+     * one reposition. While the frozen lane holds the device (playing,
+     * recording, a count-in) the change is left for the transport stop, which
+     * reconciles it (transportChanged() and the demand tick). With no lane up
+     * this is a refresh(): an armed track that is not live - its last open was
+     * refused - gets its chance on the new device without a re-arm.
+     */
+    void outputDeviceChanged();
 
     /// A render suspends every live lane for its duration and comes back as a
     /// FRESH arm, never a resume (design D4). Export ignores the split.
@@ -318,6 +334,15 @@ private:
     void setClosureOwned( const SLiveClosure &closure, bool owned );
     bool ensureInput( STrack *track );
     void closeInputIfUnused();
+    /// QBX-387: re-open the live lane on the speaker's CURRENT output device
+    /// when the open session is on another one and nothing else holds it.
+    /// `fromApply` only decides whether a deferral is logged (once, at the
+    /// change, never every tick).
+    void reconcileOutputDevice_( bool fromApply );
+    /// Refresh's step 6, shared with the re-open: openLive() at the project
+    /// rate, or - refused - the closure handed back to the frozen lane and
+    /// emptied, with the reason in lastRefusal_. True when the lane is open.
+    bool openLiveOrRefuse_();
     /**
      * THE MASTER-SHAPE PRECONDITION (design D3 / D4a), asked on EVERY route to
      * publishPlan() and not just the one that re-wires.

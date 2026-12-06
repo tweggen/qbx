@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-387 (shell CONTRACT inv. 96, row 4): AN INPUT DEVICE CHANGED DURING A
+  TAKE IS USED WHEN THE TAKE ENDS, WITHOUT A RE-ARM.
+
+  Env, set on the CTest entry: SMARAGD_AUDIO_INPUT_BACKEND=file:../test_position.wav,
+  SMARAGD_AUDIO_INPUT_LATENCY_FRAMES=4800, SMARAGD_CAPTURE_SPEED=1; RUN_SERIAL.
+  The file backend opens ANY device id, so `file` and `fileB` are two devices
+  the live input can be told apart on (`assert-input-meter`'s `input=`).
+
+  While a take holds the input, a device change is DEFERRED - reopening would
+  throw the take away - and that stays (the take-in-progress safety). The
+  QBX-383 audit read that nothing re-applied it afterwards. MEASURED, it does:
+  every take ends with a transport stop, and that stop's refresh() runs AFTER
+  the recorder released the bridge, in both orders this case drives -
+    A  record-stop (the recorder releases, then stops the transport), and
+    B  the transport stopped first (the Stop button during a take: the
+       recorder ends inside the transport edge, whose rebuild comes after).
+  So THIS CASE PASSES ON MAIN (36c2a2c4, measured): it is a regression guard
+  for the rule, not a witness of a defect. What main got wrong on this path
+  is not visible here: the re-apply closed the old bridge under a running
+  pump (inv. 96 row 5).
+
+  THE CHANGE IS THE TRACK'S OWN INPUT, not Options' app-wide input device: a
+  test-case run reads `audio/inputDeviceId` as "default" whatever is stored
+  (QBX-329), so no case can move that one. Both reach the same code - each
+  calls liveLanesChanged(), whose republish runs ensureInput() and is deferred
+  in ensureBridge() - and the transport stop's refresh re-runs ensureInput()
+  for whatever each track asks for, the setting included.
+-->
+<SActionScript version="1" name="live_input_device_after_take">
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+    <set-track-input trackPath="0" input="audio:file:3"/>
+    <set-monitor-mode trackPath="0" mode="on"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-ms ms="1200"/>
+    <assert-input-meter trackPath="0" minPeak="0.02" maxPeak="1.0"
+                        contains="input=file inCh="/>
+
+    <record-start/>
+    <wait-ms ms="600"/>
+    <!-- The change during the take: deferred, the take keeps its device. -->
+    <set-track-input trackPath="0" input="audio:fileB:3"/>
+    <assert-log contains="input device change to 'fileB' deferred" minCount="1"/>
+    <assert-input-meter trackPath="0" contains="input=file inCh="/>
+    <wait-ms ms="1400"/>
+    <record-stop/>
+    <assert-recorded-clip trackPath="0" clips="1" passes="1"
+                          minDurationFrames="24000"/>
+
+    <!-- The take let go: the live input is on the new device, no re-arm. -->
+    <assert-input-meter trackPath="0" contains="input=fileB inCh="/>
+    <assert-input-meter trackPath="0" contains="live=on tracks=1 sources=1"/>
+    <wait-ms ms="800"/>
+    <assert-input-meter trackPath="0" minPeak="0.02" maxPeak="1.0"
+                        contains="input=fileB inCh="/>
+
+    <!-- B: the TRANSPORT is stopped first (the Stop button during a take).
+         The take ends inside that transport edge, and the edge's rebuild
+         comes after the release. -->
+    <record-start/>
+    <wait-ms ms="600"/>
+    <set-track-input trackPath="0" input="audio:file:3"/>
+    <assert-log contains="input device change to 'file' deferred" minCount="1"/>
+    <wait-ms ms="1400"/>
+    <toggle-playback play="0"/>
+    <record-stop/>
+    <assert-recorded-clip trackPath="0" passes="1"/>
+    <assert-input-meter trackPath="0" contains="input=file inCh="/>
+    <assert-input-meter trackPath="0" contains="live=on tracks=1 sources=1"/>
+    <wait-ms ms="800"/>
+    <assert-input-meter trackPath="0" minPeak="0.02" maxPeak="1.0"
+                        contains="input=file inCh="/>
+
+    <arm-track trackPath="0" armed="0"/>
+    <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="1"/>
+  </assertions>
+
+</SActionScript>

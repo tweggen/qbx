@@ -903,7 +903,11 @@ foreach(_rec record_offset_zero record_loop_takes record_loop_late_start record_
               # normally.
               record_range_no_punch
               record_cycle_overrides_punch
-              record_punch_no_range)
+              record_punch_no_range
+              # An input device changed DURING a take is re-applied when the
+              # take lets go (QBX-387, shell inv. 96): a real press, and two
+              # input ids the file backend tells apart (`file`, `fileB`).
+              live_input_device_after_take)
     if(TEST qxa.${_rec})
         set_tests_properties(qxa.${_rec} PROPERTIES
             RUN_SERIAL TRUE
@@ -1078,7 +1082,9 @@ foreach(_liveinst live_instrument_play live_instrument_merge live_arm_inert_afte
                   asset_capture_armed_holds asset_capture_armed_race
                   live_arrangement_arm live_arrangement_with_master
                   live_arrangement_no_feed live_arrangement_master_plays
-                  live_arrangement_placed)
+                  live_arrangement_placed
+                  # QBX-387: the output device switched while armed.
+                  live_output_device_switch)
     if(TEST qxa.${_liveinst})
         set_tests_properties(qxa.${_liveinst} PROPERTIES
             RUN_SERIAL TRUE

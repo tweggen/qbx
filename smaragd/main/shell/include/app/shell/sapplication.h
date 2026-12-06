@@ -560,6 +560,18 @@ public:
     // when the user changes the output device selection in Options).
     void clearAudioOutputFailureNotice() { audioDeviceFailureNotified_ = false; }
 
+    /**
+     * USE THIS OUTPUT DEVICE, NOW (QBX-387, shell inv. 96). What Options ->
+     * Audio's Apply/OK does with a changed output device, and what the
+     * `set-output-device` verb does: a genuinely different choice resets the
+     * "device unavailable" notice, the speaker stores the id, and the live
+     * monitor re-opens a live lane that holds the old device (or lets it land
+     * at the transport stop). Persisting the choice (`audio/deviceId`) is the
+     * caller's: the dialog writes it, the verb does not - a --test-case run
+     * never reads it back and shares the INI with the developer.
+     */
+    void applyOutputDevice( const QString &id );
+
     // --- plugin discovery (proposal 08 M2) ---------------------------------
     // Push the persisted search paths into the engine registry. Called at
     // startup and whenever the options dialog changes the list.

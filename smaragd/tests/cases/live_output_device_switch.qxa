@@ -1,0 +1,97 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-387 (shell CONTRACT inv. 96): AN OUTPUT DEVICE CHANGED WHILE A TRACK IS
+  ARMED IS USED WITHOUT A RE-ARM.
+
+  twSpeaker::setOutputDevice() only stores the id, and a device the live lane
+  holds open used to stay the OLD one until every armed track was disarmed.
+  The author's rule: no ordinary event may leave an armed track needing a
+  re-arm to be heard.
+
+  The seam is the capture backend's two endpoints (`capture`, `capture-b`) and
+  the id each open NAMED (`assert-output-device device=`); `set-output-device`
+  applies a device exactly as Options -> Audio's Apply does. An open clears the
+  capture, so the audio dumped after a switch is the new device's.
+
+    A  Armed and STOPPED: the switch re-opens the live lane on the new device
+       at once (one more open, device=capture-b), and a live note is heard
+       there with no re-arm.
+    B  Armed, monitor On and PLAYING: the frozen lane holds the device, so the switch is
+       DEFERRED (no open, still capture-b) - the take-in-progress safety - and
+       lands at the stop: one more open, device=capture, a live note heard.
+
+  Fails on main at A's device= (the lane stays on `default`, opens=1).
+
+  NOT GATED: a real CoreAudio / ASIO / WASAPI / ALSA device switch (the
+  capture backend opens any id); see the PR's hand checks.
+-->
+<SActionScript version="1" name="live_output_device_switch">
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+    <insert-plugin trackPath="0" slotIndex="0"
+                   format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="0" nOut="2"
+                   isInstrument="true"/>
+    <set-track-input trackPath="0" input="midi:capture:any"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-ms ms="600"/>
+    <!-- A test run starts on "default"; the arm opened it. -->
+    <assert-output-device device="default" opens="1" running="1"/>
+
+    <!-- A: armed and stopped. -->
+    <set-output-device id="capture-b"/>
+    <assert-log contains="re-opening the live lane on it" minCount="1" maxCount="1"/>
+    <assert-output-device device="capture-b" opens="2" running="1"/>
+    <assert-input-meter trackPath="0" contains="live=on tracks=1"/>
+    <wait-ms ms="300"/>
+    <midi-in-event kind="noteon" key="60" velocity="100" channel="0"/>
+    <wait-ms ms="1500"/>
+    <dump-playback-capture filename="a.wav"/>
+    <assert-audio-onset filename="a.wav" afterMidiIn="1" channel="0"
+                        threshold="0.05" maxFrame="12288"/>
+    <assert-audio-energy filename="a.wav" channel="0" anchorOnset="1"
+                         startFrame="8000" frameCount="20000"
+                         minRms="0.20" maxRms="0.60"/>
+    <midi-in-event kind="noteoff" key="60" channel="0"/>
+    <wait-ms ms="300"/>
+
+    <!-- B: armed and playing - deferred to the stop. Monitor ON, so the live
+         lane keeps the device through Play (under Auto the lane leaves on
+         Play, the device is re-opened by the Play itself, and the stop arms
+         afresh on the new device - nothing for the switch to defer). -->
+    <set-monitor-mode trackPath="0" mode="on"/>
+    <toggle-playback play="1"/>
+    <wait-playhead minAdvance="4800" timeoutMs="30000"/>
+    <set-output-device id="capture"/>
+    <assert-log contains="deferred: the transport holds the device" minCount="1" maxCount="1"/>
+    <assert-output-device device="capture-b" opens="2" running="1"/>
+    <wait-ms ms="300"/>
+    <assert-output-device device="capture-b" opens="2"/>
+    <toggle-playback play="0"/>
+    <assert-output-device device="capture" opens="3" running="1"/>
+    <assert-input-meter trackPath="0" contains="live=on tracks=1"/>
+    <wait-ms ms="300"/>
+    <midi-in-event kind="noteon" key="64" velocity="100" channel="0"/>
+    <wait-ms ms="1500"/>
+    <dump-playback-capture filename="b.wav"/>
+    <assert-audio-onset filename="b.wav" afterMidiIn="1" channel="0"
+                        threshold="0.05" maxFrame="12288"/>
+    <assert-audio-energy filename="b.wav" channel="0" anchorOnset="1"
+                         startFrame="8000" frameCount="20000"
+                         minRms="0.20" maxRms="0.60"/>
+    <midi-in-event kind="noteoff" key="64" channel="0"/>
+    <wait-ms ms="300"/>
+
+    <arm-track trackPath="0" armed="0"/>
+    <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="1"/>
+  </assertions>
+
+</SActionScript>

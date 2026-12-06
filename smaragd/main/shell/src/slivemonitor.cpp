@@ -81,6 +81,11 @@ SLiveMonitor::SLiveMonitor( SApplication *app )
     demandTimer_->setInterval( kDemandTickMs );
     connect( demandTimer_, &QTimer::timeout, this, &SLiveMonitor::pumpDemands );
     connect( demandTimer_, &QTimer::timeout, this, &SLiveMonitor::pumpEdits );
+    // QBX-387: an output device picked while the frozen lane held the device
+    // lands as soon as nothing does. transportChanged() asks at the stop; the
+    // tick is the belt for every other way the hold can end.
+    connect( demandTimer_, &QTimer::timeout, this,
+             [this]() { reconcileOutputDevice_( false ); } );
 }
 
 SLiveMonitor::~SLiveMonitor()
@@ -379,8 +384,20 @@ bool SLiveMonitor::ensureBridge( const QString &want, std::uint64_t channelMask 
                      reopenForChannels ? "channel mask change" : "device change",
                      want.toStdString().c_str(),
                      inputDeviceId_.toStdString().c_str() );
+            // It lands at the transport stop that ends every take: its
+            // refresh() runs after the recorder released the bridge
+            // (measured, QBX-387).
             return true;
         }
+        // THE PUMP STOPS BEFORE THE BRIDGE GOES (QBX-387). Every live input
+        // source holds a RAW pointer to the bridge it was built on, and the
+        // pump keeps rendering the plan that holds those sources until it
+        // adopts the next one - so closing the bridge under a running pump
+        // is a use-after-free on the pump thread. Every route here is
+        // followed by a republish that restarts it with sources on the NEW
+        // bridge: publishPlan() itself, refresh()'s step 7, and for
+        // acquireBridge() the transport edge the recorder's start makes.
+        stopPump();
         closeBridge();
     }
 
@@ -1178,29 +1195,7 @@ bool SLiveMonitor::refreshPlan_()
     //    rate: the ring is stamped in PROJECT frames and the RT sums it
     //    straight into the device buffer, so the two only line up while the
     //    rates are equal. Refusing loudly beats monitoring at the wrong pitch.
-    if( !liveOpened_ ) {
-        std::shared_ptr<twSpeaker> spk = app_->getSpeaker();
-        const int rate = app_->get303aEnvironment()
-                             ? app_->get303aEnvironment()->getSRate() : 48000;
-        if( spk && spk->openLive( (std::uint32_t) rate,
-                                  (idx_t) app_->masterChannels() ) == 0 ) {
-            liveOpened_ = true;
-            lastRefusal_.clear();
-        } else {
-            lastRefusal_ = QStringLiteral(
-                "the audio device will not run at the project rate (%1 Hz); "
-                "monitoring is off" ).arg( rate );
-            TW_LOGW( "shell", "[LIVE] %s", lastRefusal_.toStdString().c_str() );
-            // The exclusion stays UNDONE: a track nobody can monitor must keep
-            // being heard from its own clips.
-            for( STrack *t : current_.ordered ) t->setLiveOwnedLane( false );
-            detachLiveEvents( current_ );
-            setClosureOwned( current_, false );
-            applyExclusion( current_ );
-            current_ = SLiveClosure();
-            return true;
-        }
-    }
+    if( !liveOpened_ && !openLiveOrRefuse_() ) return true;
 
     // 7. publish, then one explicit reposition.
     publishPlan( current_, flipEpoch, 0 );
@@ -1211,6 +1206,97 @@ bool SLiveMonitor::refreshPlan_()
     // Meters keep ticking while a live lane is ON, at a standing playhead.
     app_->startMetering();
     return true;
+}
+
+bool SLiveMonitor::openLiveOrRefuse_()
+{
+    std::shared_ptr<twSpeaker> spk = app_->getSpeaker();
+    const int rate = app_->get303aEnvironment()
+                         ? app_->get303aEnvironment()->getSRate() : 48000;
+    if( spk && spk->openLive( (std::uint32_t) rate,
+                              (idx_t) app_->masterChannels() ) == 0 ) {
+        liveOpened_ = true;
+        lastRefusal_.clear();
+        return true;
+    }
+    lastRefusal_ = QStringLiteral(
+        "the audio device will not run at the project rate (%1 Hz); "
+        "monitoring is off" ).arg( rate );
+    TW_LOGW( "shell", "[LIVE] %s", lastRefusal_.toStdString().c_str() );
+    // The exclusion stays UNDONE: a track nobody can monitor must keep
+    // being heard from its own clips.
+    for( STrack *t : current_.ordered ) t->setLiveOwnedLane( false );
+    detachLiveEvents( current_ );
+    setClosureOwned( current_, false );
+    applyExclusion( current_ );
+    current_ = SLiveClosure();
+    return false;
+}
+
+void SLiveMonitor::outputDeviceChanged()
+{
+    // No lane up: nothing holds a device for the live path. refresh() is the
+    // one arm trigger, and with nothing armed it costs a closure walk; with a
+    // track armed that is NOT live because its last openLive() was refused,
+    // it is that track's next chance, on the device just chosen.
+    if( !liveOpened_ ) { refresh(); return; }
+    reconcileOutputDevice_( true );
+}
+
+void SLiveMonitor::reconcileOutputDevice_( bool fromApply )
+{
+    if( !app_ || !liveOpened_ || suspendedForRender_ ) return;
+    std::shared_ptr<twSpeaker> spk = app_->getSpeaker();
+    if( !spk ) return;
+    const std::string open = spk->openOutputDevice();
+    const std::string want = spk->outputDevice();
+    if( open.empty() || open == want ) return;
+
+    // THE TAKE-IN-PROGRESS SAFETY. While the FROZEN lane is on the device -
+    // playing, recording, a count-in about to become a take - re-opening it
+    // would cut the arrangement (and the take's playback) mid-run. The stop
+    // reconciles it: transportChanged() and the demand tick ask again.
+    const bool held = app_->isPlaying() || pendingPlaying_ == 1
+                      || app_->isRecordingActive() || countInActive_
+                      || spk->getOutputState() != OutputState::STOPPED;
+    if( held ) {
+        if( fromApply )
+            TW_LOGI( "shell", "[LIVE] output device '%s' -> '%s' deferred: the "
+                              "transport holds the device until it stops",
+                     open.c_str(), want.c_str() );
+        return;
+    }
+
+    // A tail in flight is finished against the device it was rendered for;
+    // if it took the last lane with it, the device is closed and the next arm
+    // opens the new one.
+    if( disarmTimer_->isActive() ) { disarmTimer_->stop(); finishDisarm(); }
+    if( !liveOpened_ ) return;
+
+    TW_LOGI( "shell", "[LIVE] output device '%s' -> '%s': re-opening the live "
+                      "lane on it", open.c_str(), want.c_str() );
+    // THE DISARM ORDER, THEN THE ARM ORDER (design D3), for the DEVICE only:
+    // the closure, its ownership and its exclusion are unchanged, so none of
+    // that is undone. The pump stops first - closeLive() requires it, and
+    // openLive() resets the ring the pump writes - and the master-closure flag
+    // is cleared before the close, as every route out of the lane does.
+    stopPump();
+    endMasterClosure();
+    spk->closeLive();
+    liveOpened_ = false;
+    if( !openLiveOrRefuse_() ) {
+        // Refused (the new device will not open, or not at the project rate):
+        // the closure went back to the frozen lane. Picking a device that
+        // works is a refresh() away - outputDeviceChanged() - not a re-arm.
+        demandTimer_->stop();
+        demands_.clear();
+        closeInputIfUnused();
+        return;
+    }
+    publishPlan( current_, rootEpoch(), 0 );
+    if( pump_ ) pump_->requestReposition();
+    requestLiveChase();
+    pumpDemands();
 }
 
 void SLiveMonitor::finishDisarm()
@@ -1258,6 +1344,9 @@ void SLiveMonitor::transportChanged()
     refresh();
     if( pump_ ) pump_->requestReposition();
     requestLiveChase();
+    // QBX-387: an output device chosen while the transport held the device
+    // lands at the stop.
+    reconcileOutputDevice_( false );
 }
 
 void SLiveMonitor::seeked()

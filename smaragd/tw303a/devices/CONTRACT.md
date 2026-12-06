@@ -91,6 +91,13 @@ Invariants:
    host times onto an index no decoder can reach. SMARAGD_CAPTURE_SPEED != 1
    still works (the log is empirical), but it changes what a project frame means
    in wall-clock terms, so MIDI-out cases run at 1.0.
+10. CaptureBackend LISTS TWO ENDPOINTS, `capture` and `capture-b`, identical
+   but for the id, and records the id each openDevice() NAMED
+   (lastDeviceName(); any id opens, a test starts on `default`). It is the seam
+   for "which output device is the device session on" (QBX-387): a case
+   switches the device as Options does (`set-output-device`) and asserts the
+   name (`assert-output-device device=`). Because an open clears the
+   recording, the capture after a switch is the new device's audio.
 
 --- MIDI (proposal 37 P7a) ---
 

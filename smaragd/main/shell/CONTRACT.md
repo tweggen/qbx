@@ -4313,3 +4313,79 @@ with the row's payload); the status bar's text on screen; a copy that fails
 (a full or read-only volume); a project folder behind a symbolic link
 (resolved by `canonicalFilePath`, measured nowhere); the file-list row drag of
 an outside clip (row 6, same code path as a browser row, no case drives it).
+
+## inv. 96 — an OUTPUT DEVICE changed while a track is armed is used without a re-arm: the live lane is re-opened on it at once, or at the transport stop; an input device changed during a take lands at the stop that ends it (QBX-387)
+
+The author's rule (2026-12-06): no ordinary event may leave an armed track
+needing a re-arm to be heard. The QBX-383 audit read two device events that
+would, from the code: `twSpeaker::setOutputDevice()` only STORES the id, so a
+device the live lane held open stayed the OLD one until every armed track was
+disarmed (measured: it did); and an input device change during a take was
+deferred by `ensureBridge()` and, it read, never re-applied (measured: it is,
+row 4).
+
+1. **ONE ROUTE FOR AN OUTPUT DEVICE.** `SApplication::applyOutputDevice( id )`
+   is what Options -> Audio's Apply/OK does with a changed output device and
+   what `set-output-device` does: the "device unavailable" notice reset for a
+   genuinely different choice, `twSpeaker::setOutputDevice()`, then
+   `SLiveMonitor::outputDeviceChanged()`. The dialog then writes
+   `audio/deviceId`; the verb does not (a `--test-case` run reads `default`
+   whatever is stored, and shares the INI with the developer).
+2. **A LIVE LANE THAT IS UP IS RE-OPENED ON THE NEW DEVICE**, in the live
+   lane's own order for the DEVICE half only: the pump stopped (closeLive()
+   requires it, and openLive() resets the ring it writes), the master-closure
+   flag cleared, `closeLive()`, `openLive()` at the project rate, the plan
+   republished, one reposition and a chase. The closure, its ownership and
+   its exclusion are untouched: nothing about WHAT is live changed. The
+   speaker says which device the open session is on
+   (`twSpeaker::openOutputDevice()`, playback CONTRACT item 11), so a lane
+   already on the chosen device is left alone. A refused open (the new device
+   will not open, or not at the project rate) hands the closure back to the
+   frozen lane exactly as a refused arm does (`openLiveOrRefuse_()`, shared
+   with refresh()'s step 6); picking a device that works then arms it through
+   `refresh()` - `outputDeviceChanged()` with no lane up - not a re-arm.
+3. **THE TAKE-IN-PROGRESS SAFETY.** While the FROZEN lane holds the device -
+   playing, recording, a count-in - the change is DEFERRED (logged once:
+   `[LIVE] output device '<old>' -> '<new>' deferred: the transport holds the
+   device until it stops`) and lands at the stop: `transportChanged()` asks
+   again, and so does the 40 ms demand tick. A tail in flight is finished
+   against the old device first.
+4. **AN INPUT CHANGE DEFERRED DURING A TAKE LANDS AT THE STOP THAT ENDS
+   IT.** `ensureBridge()` still defers a device or channel-mask change while a
+   recording holds the bridge (reopening would throw the take away). The
+   audit read that nothing re-applied it; MEASURED on main 36c2a2c4, the
+   transport stop does: every take ends with one, and its `refresh()` runs
+   after `SAudioRecorder::stop()` released the bridge, whether the record
+   button ends the take (release, then the transport stop) or the transport
+   is stopped first (the take ends inside the transport edge, whose rebuild
+   comes after). The rebuild republishes the plan, which re-runs
+   `ensureInput()` against what each track asks for now. A re-apply inside
+   `releaseBridge()` was tried and dropped: no case could tell it from that.
+5. **THE PUMP STOPS BEFORE A BRIDGE IS REPLACED.** Every live input source
+   holds a RAW pointer to the bridge it was built on, and the pump renders
+   the plan holding those sources until it adopts the next one, so closing
+   the bridge under a running pump was a use-after-free on the pump thread -
+   on every input device change while monitoring (Options', a track's, and
+   row 4's re-apply), measured on main as `closeBridge()` reached from
+   `publishPlan()`'s source builder with the pump running. `ensureBridge()`
+   stops the pump before `closeBridge()`; every route there is followed by a
+   republish that restarts it on the NEW bridge (`publishPlan()` itself,
+   `refresh()`'s step 7, and for `acquireBridge()` the transport edge the
+   recorder's start makes).
+
+Gates: `live_output_device_switch.qxa` (armed and stopped: one more open, on
+`capture-b`, a live note heard in the new device's capture; armed and
+playing: deferred - no open - and landed at the stop, a note heard again) and
+`live_input_device_after_take.qxa` (the track's input changed during a take:
+deferred, the take kept its device; after the take - ended by record-stop,
+and again with the transport stopped first - the live input is on the new
+device with a live peak, no re-arm; it PASSES ON MAIN, row 4, and is a
+regression guard).
+**NOT GATED (hand checks):** a real output device switch while armed on
+CoreAudio, ASIO, WASAPI and ALSA (the capture backend opens any id, and no
+real backend runs on CI); Options' app-wide INPUT device changed during a take
+(a test run reads `audio/inputDeviceId` as `default`, QBX-329 - the case moves
+the track's own input, which reaches the same deferral and the same
+re-apply); a new device that refuses to open or to run at the project rate
+(no backend in the suite refuses); the pump-before-bridge order of row 5 (a
+race on freed memory, which a passing run cannot show).
