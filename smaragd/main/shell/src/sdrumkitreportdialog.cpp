@@ -60,7 +60,7 @@ QHash<QString, QString> fieldsOf( const QString &line )
         QStringLiteral( "ambiguous" ),    QStringLiteral( "by-audio" ),
         QStringLiteral( "features" ),     QStringLiteral( "name-ambiguous" ),
         QStringLiteral( "split-by-sound" ), QStringLiteral( "not-one-shot" ),
-        QStringLiteral( "no-free-key" ) };
+        QStringLiteral( "no-free-key" ),  QStringLiteral( "not-extracted" ) };
     QHash<QString, QString> out;
     QString last;
     for( const QString &part : line.split( QLatin1Char( '|' ) ) ) {
@@ -102,6 +102,7 @@ QVector<SDrumKitReportDialog::Row> SDrumKitReportDialog::rowsOf( const QStringLi
     for( const QString &line : report ) {
         if( line.startsWith( QLatin1String( "summary|" ) ) ) continue;
         if( line.startsWith( QLatin1String( "samples|" ) ) ) continue;   // samplesOf()
+        if( line.startsWith( QLatin1String( "archive|" ) ) ) continue;   // samplesOf()
         const QHash<QString, QString> f = fieldsOf( line );
         Row r;
         bool ok = false;
@@ -127,7 +128,13 @@ QVector<SDrumKitReportDialog::Row> SDrumKitReportDialog::rowsOf( const QStringLi
 
         // THE MARK: the first that applies, the ones that leave a file
         // unmapped first.
-        if( f.contains( QStringLiteral( "not-one-shot" ) ) ) {
+        if( f.contains( QStringLiteral( "not-extracted" ) ) ) {
+            // QBX-351 stage 4: an entry of the archive the decompressor
+            // refused (Deflate64, encrypted, a path leaving the folder, …).
+            r.mark   = QStringLiteral( "not-extracted" );
+            r.remark = tr_( "Not mapped: the archive's entry could not be extracted (%1)." )
+                           .arg( f.value( QStringLiteral( "not-extracted" ) ) );
+        } else if( f.contains( QStringLiteral( "not-one-shot" ) ) ) {
             r.mark = QStringLiteral( "not-one-shot" );
             const QString why = f.value( QStringLiteral( "not-one-shot" ) );
             r.remark = why == QLatin1String( "loop" )
@@ -202,15 +209,39 @@ QString SDrumKitReportDialog::summaryOf( const QString &folderName, const QStrin
 
 QString SDrumKitReportDialog::samplesOf( const QStringList &report )
 {
-    QString line;
-    for( const QString &l : report )
+    QString line, archive;
+    for( const QString &l : report ) {
         if( l.startsWith( QLatin1String( "samples|" ) ) ) line = l;
-    if( line.isEmpty() ) return QString();
-    QHash<QString, QString> f;
-    for( const QString &part : line.split( QLatin1Char( '|' ) ) ) {
-        const int eq = part.indexOf( QLatin1Char( '=' ) );
-        if( eq > 0 ) f.insert( part.left( eq ), part.mid( eq + 1 ) );
+        if( l.startsWith( QLatin1String( "archive|" ) ) ) archive = l;
     }
+    auto fieldsOfLine = []( const QString &l ) {
+        QHash<QString, QString> f;
+        for( const QString &part : l.split( QLatin1Char( '|' ) ) ) {
+            const int eq = part.indexOf( QLatin1Char( '=' ) );
+            if( eq > 0 ) f.insert( part.left( eq ), part.mid( eq + 1 ) );
+        }
+        return f;
+    };
+    // A ZIP (QBX-351 stage 4): what the archive brought into the project,
+    // which is where the kit plays from (the samples line then counts them
+    // as in place, which says nothing a user needs).
+    if( !archive.isEmpty() ) {
+        const QHash<QString, QString> a = fieldsOfLine( archive );
+        const int files   = a.value( QStringLiteral( "files" ) ).toInt();
+        const int reused  = a.value( QStringLiteral( "reused" ) ).toInt();
+        const int refused = a.value( QStringLiteral( "refused" ) ).toInt();
+        QString t = files == 1 ? tr_( "1 file extracted from the archive into the project, in “%1”" )
+                               : tr_( "%1 files extracted from the archive into the project, in “%2”" )
+                                     .arg( files );
+        t = t.arg( a.value( QStringLiteral( "into" ) ) );
+        if( reused == 1 ) t += tr_( " (1 was there already)" );
+        else if( reused > 1 ) t += tr_( " (%1 were there already)" ).arg( reused );
+        if( refused == 1 ) t += tr_( "; 1 entry could not be extracted" );
+        else if( refused > 1 ) t += tr_( "; %1 entries could not be extracted" ).arg( refused );
+        return t + QLatin1Char( '.' );
+    }
+    if( line.isEmpty() ) return QString();
+    const QHash<QString, QString> f = fieldsOfLine( line );
     const int copied = f.value( QStringLiteral( "copied" ) ).toInt();
     const int reused = f.value( QStringLiteral( "reused" ) ).toInt();
     const int vault  = f.value( QStringLiteral( "vault" ) ).toInt();

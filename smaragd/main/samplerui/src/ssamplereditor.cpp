@@ -228,8 +228,10 @@ SSamplerEditor::SSamplerEditor( STrack *track, SPluginSlot *slot, QWidget *paren
     // rule of 2026-12-03); the program is named after the user's folder.
     drumKit_ = new QPushButton( tr( "Build drum kit from folder…" ), this );
     drumKit_->setObjectName( QStringLiteral( "drum-kit" ) );
-    drumKit_->setToolTip( tr( "Map a folder of one-shots onto the drum keys. It replaces this "
-                              "instrument's program; Undo puts it back." ) );
+    // A zip archive of one-shots too (QBX-351 stage 4): the chooser asks
+    // which, a folder or a zip, first.
+    drumKit_->setToolTip( tr( "Map a folder of one-shots onto the drum keys (or a zip archive of "
+                              "them). It replaces this instrument's program; Undo puts it back." ) );
     bar->addSpacing( 12 );
     bar->addWidget( drumKit_ );
     connect( drumKit_, &QPushButton::clicked, this,

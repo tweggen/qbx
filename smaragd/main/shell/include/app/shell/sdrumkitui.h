@@ -12,7 +12,12 @@
 //   1. a FOLDER: the editor asks for one (chooseFolder); the browser has the
 //      folder row the menu was opened on, and offers it only when the row is
 //      LOCAL (the source's paths are this file system's: proposal 38's
-//      placement rule, the mapper takes a local path);
+//      placement rule, the mapper takes a local path). Or a ZIP (QBX-351
+//      stage 4, objects/sampler CONTRACT 42): the editor's chooser asks
+//      "from a folder or from a zip archive" first, the browser offers its
+//      items on a local zip row too; when a vault is open the user picks the
+//      DESTINATION (into the vault: import-into-vault, then vault references;
+//      with the project: the verb extracts it into the project);
 //   2. a TARGET: the editor's own instance; in the browser the selected
 //      track's NassauDigital instance, or a NEW track that gets one
 //      (targets());
@@ -52,6 +57,12 @@ namespace sdrumkitui {
 void queueFolder( const QString &path );
 // The next replace question is answered `replace` without a message box.
 void queueReplaceAnswer( bool replace );
+// The next zip DESTINATION question (QBX-351 stage 4) is answered without a
+// message box: "project", "vault", or anything else (e.g. "") = cancelled.
+void queueDestination( const QString &destination );
+// The zip (its file name) the last destination question was PUT about since
+// resetSeams(); "" = none (no zip, or no vault open: nothing to ask).
+QString lastDestinationAsked();
 // The last replace question PUT to the user since resetSeams(); "" = none.
 QString lastQuestion();
 // The last outcome the flow reported to the user (status text or warning).
@@ -104,11 +115,15 @@ struct Target {
     QString trackPath;   // "selected": the instance's track, root-qualified
     int     slotIndex = -1;
 };
-QVector<Target> targets( SProject *project );
+// `zip`: the items of a zip row ("Build drum kit from zip on …").
+QVector<Target> targets( SProject *project, bool zip = false );
 
 // Is the row a FOLDER whose path is this file system's (its source names no
 // payload of its own and needs no fetch: mimeForItem's `file:` rule)?
 bool rowIsLocalFolder( const SMediaBrowserRow &row );
+// Is the row a ZIP FILE (by its suffix) whose path is this file system's
+// (QBX-351 stage 4)? It gets the same items, "from zip".
+bool rowIsLocalZip( const SMediaBrowserRow &row );
 // Add the drum-kit items to `panel`'s row menu, as a provider on the dock's
 // seam (mediabrowser CONTRACT item 13). The shell calls it once, where it
 // builds the dock.

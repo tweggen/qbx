@@ -1,0 +1,213 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<SActionScript version="1" name="sampler_drum_map_zip">
+
+  <!-- QBX-351 STAGE 4: A DRUM KIT FROM A ZIP (objects/sampler CONTRACT
+       invariant 42; the author's decision of 2026-12-05: miniz, and the
+       destination follows where the user imports to).
+
+       THE ZIPS ARE GENERATED HERE (the legal rule of 2026-12-03: no
+       third-party samples): synthesised hits zipped by write-test-zip, whose
+       headers make "D64 Tom.wav" CLAIM Deflate64 and "Secret Clap.wav" carry
+       the encrypted flag; kit/.DS_Store is a hidden file, kit/notes.txt not
+       audio.
+
+       Gated:
+         untitled   a zip in a project never saved is REFUSED ("save the
+                    project first"), nothing extracted;
+         project    map-drum-folder over the .zip extracts it into
+                    <project>/media/<archive name>/ and maps what it wrote, IN
+                    PLACE (project-relative layers, externalMediaPaths()
+                    empty); the two refused entries are report lines of their
+                    own (not-extracted=<why>), the archive line counts files,
+                    refusals, skips and reuse; the program is named after the
+                    archive; the kit plays;
+         undo       keeps the extracted files; the redo puts the kit back;
+         again      the same zip again reuses every file: no "(2)";
+         top folder a zip holding "My Kit/…" lands as media/Top Kit/My Kit/…
+                    (V4's behaviour, kept: an open question for the author);
+         refused    a file that is not a zip;
+         the editor without a vault: no destination question, the report
+                    says what the archive brought;
+         the vault  open: the question is put; "vault" imports the zip into a
+                    NEW vault folder (import-into-vault) and the kit names
+                    vault items; "project" extracts into the project; ""
+                    cancels, nothing changes;
+         browser    a local zip row offers "Build drum kit from zip on a new
+                    track" (with no category filter: the audio filter hides
+                    zips), and builds it.
+       OWNERSHIP (mediabrowser CONTRACT inv. 7): this case owns
+       media/lastSourceId, media/lastPath/local, media/lastPath/vault,
+       media/categoryMask and media/searchRecursive, and restores them. -->
+
+  <setup project="new"/>
+
+  <actions>
+    <set-vault-path path=""/>
+    <add-track index="-1"/>
+    <insert-plugin trackPath="0" slotIndex="0"
+                   format="tw" uid="tw.native.nassaudigital"
+                   name="NassauDigital" vendor="Nassau"
+                   path="" nIn="0" nOut="2"/>
+
+    <!-- ===================================================== the fixture -->
+    <write-test-sample path="kit/Kick 01.wav" kind="kick" ms="300" clear="kit"/>
+    <write-test-sample path="kit/Snares/Snare 01.wav" kind="snare" ms="200" seed="11"/>
+    <write-test-sample path="kit/Hats/Closed Hat.wav" kind="hat" ms="100" seed="31"/>
+    <write-test-sample path="kit/D64 Tom.wav" kind="tom" hz="110" ms="300"/>
+    <write-test-sample path="kit/Secret Clap.wav" kind="clap" ms="200" seed="21"/>
+    <write-test-sample path="kit/notes.txt" kind="text"/>
+    <write-test-sample path="kit/.DS_Store" kind="text"/>
+    <write-test-sample path="top/Kick 01.wav" kind="kick" ms="300" clear="top"/>
+    <write-test-sample clear="in" path="in/Not A Kit.zip" kind="text"/>
+    <write-test-sample path="in/readme.txt" kind="text"/>
+    <write-test-zip path="in/My Kit.zip" from="kit"
+                    deflate64="D64 Tom.wav" encrypted="Secret Clap.wav"/>
+    <write-test-zip path="in/Top Kit.zip" from="top" prefix="My Kit/"/>
+    <write-test-sample clear="proj" path="proj/readme.txt" kind="text"/>
+    <write-test-sample clear="vault" path="vault/readme.txt" kind="text"/>
+
+    <!-- ============================================ untitled: refused -->
+    <map-drum-folder trackPath="0" slotIndex="0" audio="0" expectReject="true"
+                     path="../../build/test-output/sampler_drum_map_zip/in/My Kit.zip"/>
+    <assert-log level="warn" contains="an untitled project has no folder to extract the archive into: save the project first"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" exists="0"/>
+
+    <save-project path="../../build/test-output/sampler_drum_map_zip/proj/song.qxp"/>
+    <!-- the folder the archive extracts into already holds a sound of the
+         user's: the kit is what THIS archive brought, never this -->
+    <write-test-sample path="proj/media/My Kit/Old Snare.wav" kind="snare" ms="200" seed="77"/>
+
+    <!-- ============================================ into the project -->
+    <map-drum-folder trackPath="0" slotIndex="0" audio="0"
+                     path="../../build/test-output/sampler_drum_map_zip/in/My Kit.zip"/>
+    <assert-log level="info" contains="extracted into &quot;media/My Kit&quot;: files=4 refused=2 skipped=1 reused=0"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" zones="3" capture="zip"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="program" id="0" attr="name" value="My Kit"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" xmlContains="file:media/My Kit/Kick 01.wav"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" xmlContains="file:media/My Kit/Snares/Snare 01.wav"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" xmlContains="file:media/My Kit/Hats/Closed Hat.wav"/>
+    <assert-drum-map trackPath="0" slotIndex="0" mapped="3" zones="3" skipped="2" absent="Old Snare"
+                     line="key=36|role=kick|file=Kick 01.wav|layer=1/1|vel=1-127|rr=0|choke=0|by=kick"/>
+    <assert-drum-map trackPath="0" slotIndex="0"
+                     contains="key=-|role=-|file=D64 Tom.wav|not-extracted=it is compressed with Deflate64, which is not supported"/>
+    <assert-drum-map trackPath="0" slotIndex="0"
+                     contains="key=-|role=-|file=Secret Clap.wav|not-extracted=it is encrypted; encrypted entries are not supported"/>
+    <assert-drum-map trackPath="0" slotIndex="0" lines="8"
+                     line="archive|files=4|refused=2|skipped=1|reused=0|into=media/My Kit"/>
+    <assert-drum-map trackPath="0" slotIndex="0"
+                     line="samples|copied=0|reused=0|vault=0|in-place=3|into=-"/>
+    <assert-extern-files external="0"/>
+    <assert-file-identical actual="proj/media/My Kit/Kick 01.wav" expected="kit/Kick 01.wav"/>
+    <assert-file-identical actual="proj/media/My Kit/Hats/Closed Hat.wav" expected="kit/Hats/Closed Hat.wav"/>
+    <capture-file-tree dir="proj/media" name="extracted"/>
+
+    <!-- undo keeps the extracted files; the redo puts the kit back -->
+    <undo/>
+    <assert-sampler-program trackPath="0" slotIndex="0" zones="0"/>
+    <assert-file-tree dir="proj/media" equalsCaptured="extracted"/>
+    <redo/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="zip"/>
+
+    <!-- the kit plays from the extracted files -->
+    <insert-midi-clip trackPath="0" timePos="0" duration="3840" name="Hits"/>
+    <add-note clip="0,0" tick="0" dur="240" key="36" velocity="110" channel="0"/>
+    <add-note clip="0,0" tick="480" dur="240" key="38" velocity="110" channel="0"/>
+    <wait-sampler-generations trackPath="0" slotIndex="0"/>
+    <render filename="zip.wav" format="wav" quality="10" durationSec="1"/>
+    <assert-audio-energy filename="zip.wav" startFrame="0" frameCount="12000" minRms="0.02"/>
+
+    <!-- the same archive again: every file reused, no "(2)" -->
+    <map-drum-folder trackPath="0" slotIndex="0" audio="0"
+                     path="../../build/test-output/sampler_drum_map_zip/in/My Kit.zip"/>
+    <assert-drum-map trackPath="0" slotIndex="0"
+                     line="archive|files=4|refused=2|skipped=1|reused=4|into=media/My Kit"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" xmlContains="file:media/My Kit/Kick 01.wav"/>
+    <assert-file-tree dir="proj/media" equalsCaptured="extracted"/>
+
+    <!-- a single top folder in the archive is KEPT (V4's behaviour) -->
+    <map-drum-folder trackPath="0" slotIndex="0" audio="0"
+                     path="../../build/test-output/sampler_drum_map_zip/in/Top Kit.zip"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="program" id="0" attr="name" value="Top Kit"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" xmlContains="file:media/Top Kit/My Kit/Kick 01.wav"/>
+    <assert-drum-map trackPath="0" slotIndex="0"
+                     line="key=36|role=kick|file=My Kit/Kick 01.wav|layer=1/1|vel=1-127|rr=0|choke=0|by=kick"/>
+
+    <!-- not a zip: refused with the decompressor's reason -->
+    <map-drum-folder trackPath="0" slotIndex="0" audio="0" expectReject="true"
+                     path="../../build/test-output/sampler_drum_map_zip/in/Not A Kit.zip"/>
+    <assert-log level="warn" contains="REFUSED: the archive cannot be read"/>
+
+    <!-- ================================= the editor, no vault: not asked -->
+    <sampler-editor trackPath="0" slotIndex="0" action="open"/>
+    <drum-kit-queue reset="1" folder="../../build/test-output/sampler_drum_map_zip/in/My Kit.zip" answer="yes"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="drum-kit"/>
+    <assert-drum-kit-report open="1" destinationAsked="" message="Drum kit from “My Kit.zip” on “"/>
+    <assert-drum-kit-report contains="|samples=4 files extracted from the archive into the project, in “media/My Kit” (4 were there already); 2 entries could not be extracted."/>
+    <assert-drum-kit-report contains="&#10;-|-|-|D64 Tom.wav||not-extracted|Not mapped: the archive's entry could not be extracted (it is compressed with Deflate64"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="program" id="0" attr="name" value="My Kit"/>
+
+    <!-- ================================= a vault open: the user chooses -->
+    <set-vault-path path="vault"/>
+    <rescan-vault/>
+    <!-- cancelled: nothing imported, nothing mapped -->
+    <assert-sampler-program trackPath="0" slotIndex="0" capture="beforeVault"/>
+    <drum-kit-queue reset="1" folder="../../build/test-output/sampler_drum_map_zip/in/My Kit.zip"
+                    answer="yes" destination=""/>
+    <sampler-editor trackPath="0" slotIndex="0" action="drum-kit" expect="0"/>
+    <assert-drum-kit-report destinationAsked="My Kit.zip" message="No drum kit was built from “My Kit.zip”: cancelled."/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="beforeVault"/>
+    <assert-vault-index files="1"/>
+    <!-- the replace question comes FIRST: a NO imports nothing, asks nothing -->
+    <drum-kit-queue reset="1" folder="../../build/test-output/sampler_drum_map_zip/in/My Kit.zip"
+                    answer="no" destination="vault"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="drum-kit" expect="0"/>
+    <assert-drum-kit-report asked="1" destinationAsked="" message="Kept the program"/>
+    <assert-vault-index files="1"/>
+    <!-- into the vault: a NEW vault folder, and the kit names vault items -->
+    <drum-kit-queue reset="1" folder="../../build/test-output/sampler_drum_map_zip/in/My Kit.zip"
+                    answer="yes" destination="vault"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="drum-kit"/>
+    <assert-drum-kit-report destinationAsked="My Kit.zip"/>
+    <assert-vault-index path="My Kit/Kick 01.wav" indexed="1"/>
+    <assert-drum-map trackPath="0" slotIndex="0"
+                     line="samples|copied=0|reused=0|vault=3|in-place=0|into=-"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" xmlContains="vault:sha256:"/>
+    <assert-drum-kit-report contains="|samples=3 samples from your vault, referenced there."/>
+    <!-- what the vault import refused is in the report too -->
+    <assert-drum-kit-report contains="&#10;-|-|-|Secret Clap.wav||not-extracted|Not mapped: the archive's entry could not be extracted (it is encrypted"/>
+    <assert-file-tree dir="proj/media" equalsCaptured="extracted"
+                      except="Top Kit/"/>
+    <!-- with the project: extracted into the project, as the verb does -->
+    <drum-kit-queue reset="1" folder="../../build/test-output/sampler_drum_map_zip/in/My Kit.zip"
+                    answer="yes" destination="project"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="drum-kit"/>
+    <assert-drum-kit-report destinationAsked="My Kit.zip"/>
+    <assert-drum-map trackPath="0" slotIndex="0"
+                     line="archive|files=4|refused=2|skipped=1|reused=4|into=media/My Kit"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" xmlContains="file:media/My Kit/Kick 01.wav"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="close"/>
+
+    <!-- ===================================== the media browser's zip row -->
+    <media-browser-filter categories=""/>
+    <media-browser-source sourceId="local"/>
+    <media-browser-path path="../../build/test-output/sampler_drum_map_zip/in"/>
+    <media-browser-menu name="My Kit.zip" contains="Build drum kit from zip on a new track"
+                        absent="Build drum kit from folder"/>
+    <drum-kit-queue reset="1" destination="project"/>
+    <media-browser-menu name="My Kit.zip" item="Build drum kit from zip on a new track"/>
+    <assert-track-count count="2"/>
+    <assert-track-name trackPath="1" name="My Kit"/>
+    <assert-sampler-program trackPath="1" slotIndex="0" zones="3"/>
+    <assert-drum-kit-report destinationAsked="My Kit.zip" message="Drum kit from “My Kit.zip” on “My Kit”"/>
+    <!-- a file that is no zip gets no drum-kit item -->
+    <media-browser-menu name="readme.txt" absent="Build drum kit"/>
+
+    <set-option key="media/lastSourceId" value="local"/>
+    <set-option key="media/lastPath/local" value=""/>
+    <set-option key="media/lastPath/vault" value=""/>
+    <set-option key="media/categoryMask" value="1"/>
+    <set-option key="media/searchRecursive" value="false"/>
+    <set-vault-path path=""/>
+  </actions>
+
+</SActionScript>

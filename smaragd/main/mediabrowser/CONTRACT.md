@@ -232,6 +232,10 @@ module starts no thread of its own and touches no other one.
    inv. 40), one item per target, on a LOCAL folder row only
    (`sdrumkitui::rowIsLocalFolder`: the row's source names no payload of its
    own and needs no fetch -- mimeForItem's `file:` rule, asked by capability).
+   The same items, "Build drum kit from zip …", on a LOCAL ZIP file row
+   (QBX-351 stage 4, `sdrumkitui::rowIsLocalZip`, objects/sampler inv. 42).
+   A zip row exists only without a category filter (the audio filter hides
+   `.zip`; adding an archive category is a decision of its own, not taken).
 
 ## `describe()` — the format `assert-media-browser` matches
 

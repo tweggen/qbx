@@ -996,10 +996,10 @@ const Fixture kFixtures[] = {
       " expect='refused' waitMs='3000'/>" },
     // QBX-351 stage 3: the drum-kit flow's seams.
     { "drum-kit-queue",
-      "<drum-kit-queue folder='kit/Test Kit' answer='no' reset='1'/>" },
+      "<drum-kit-queue folder='kit/Test Kit' answer='no' reset='1' destination='vault'/>" },
     { "assert-drum-kit-report",
       "<assert-drum-kit-report open='1' asked='0' contains='|rows=4|' absent='notes.txt'"
-      " question='plays 1 zone' message='Kept the program'/>" },
+      " question='plays 1 zone' message='Kept the program' destinationAsked='My Kit.zip'/>" },
     { "assert-media-browser",
       "<assert-media-browser contains='rows=4' absent='notes.txt'"
       " rowCount='4' truncated='0' mode='browse' waitMs='2000'/>" },

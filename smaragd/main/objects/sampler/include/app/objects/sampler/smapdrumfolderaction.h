@@ -72,6 +72,18 @@
 // a slot that hosts no NassauDigital, a library overlay the core refuses --
 // leaves the copies made, as an undo does.)
 //
+// A ZIP (QBX-351 stage 4, invariant 42): a `path` ending `.zip` is resolved
+// as a file and EXTRACTED INTO THE PROJECT, into <project>/media/<archive
+// name>/, by the one decompressor (smediaarchive::extractZip: plan 38's copy
+// rules, Deflate64 / encrypted / zip-slip entries refused with the reason);
+// the kit is planned from the files that extraction wrote and mapped in
+// place. Each refused entry is a report line
+// `key=-|role=-|file=<entry>|not-extracted=<why>`, then
+// `archive|files=|refused=|skipped=|reused=|into=`. Refused: an untitled
+// project, a zip that is not there or cannot be read, nothing extracted. The
+// VAULT's way in is the shell's import-into-vault, then this verb over the new
+// vault folder (sdrumkitui).
+//
 // THE REPORT's last line says where the samples went:
 //   samples|copied=N|reused=R|vault=V|in-place=P|into=<media/<folder> or ->
 

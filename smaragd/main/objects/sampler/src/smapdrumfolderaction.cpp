@@ -1,6 +1,7 @@
 #include "app/objects/sampler/smapdrumfolderaction.h"
 
 #include "app/actions/sactionregistry.h"
+#include "app/media/smediaarchive.h"
 #include "app/media/smediadrop.h"
 #include "app/model/sappcontext.h"
 #include "app/model/sfilepathref.h"
@@ -38,18 +39,23 @@ namespace {
 // resolveFileSrc): absolute as given; next to the action script (the
 // project's sample base dir); next to the project file; else the cwd. So
 // `path` + a file below it, written into a layer, resolves to that file.
-QString resolveFolder( SProject *project, const QString &given )
+// A ZIP (QBX-351 stage 4) is resolved the same way, as a FILE.
+QString resolveFolder( SProject *project, const QString &given, bool file = false )
 {
+    auto there = [file]( const QString &c ) {
+        const QFileInfo fi( c );
+        return file ? fi.isFile() : fi.isDir();
+    };
     if( QFileInfo( given ).isAbsolute() ) return QDir::cleanPath( given );
     if( project ) {
         const QString base = project->sampleBaseDir();
         if( !base.isEmpty() ) {
             const QString c = QDir::cleanPath( QDir( base ).filePath( given ) );
-            if( QFileInfo( c ).isDir() ) return c;
+            if( there( c ) ) return c;
         }
         if( !project->projectFilePath().isEmpty() ) {
             const QString c = SFilePathRef::fromStored( given, project->projectFilePath() );
-            if( QFileInfo( c ).isDir() ) return c;
+            if( there( c ) ) return c;
         }
     }
     return QDir::cleanPath( QDir::current().filePath( given ) );
@@ -99,7 +105,12 @@ void analyse( const twSampleSource &src, double maxSeconds, sdrumkit::Input &in 
     in.hat      = sdrumkit::hatByDecay( f );   // QBX-366: used only for a name that says just "hat"
 }
 
-Scan scanFolder( const QString &root, bool useAudio, double maxSeconds )
+// `only` (non-empty): scan just these files (absolute, clean), the ones an
+// archive's extraction wrote, so a folder that already held other files
+// (an earlier extraction of another archive of the same name) maps only what
+// THIS archive brought.
+Scan scanFolder( const QString &root, bool useAudio, double maxSeconds,
+                 const QSet<QString> &only = QSet<QString>() )
 {
     Scan s;
     tw303aEnvironment *env = SAppContext::hasInstance() ? SAppContext::get().get303aEnvironment()
@@ -110,6 +121,7 @@ Scan scanFolder( const QString &root, bool useAudio, double maxSeconds )
     while( it.hasNext() ) {
         it.next();
         const QFileInfo fi  = it.fileInfo();
+        if( !only.isEmpty() && !only.contains( QDir::cleanPath( fi.filePath() ) ) ) continue;
         const QString   rel = dir.relativeFilePath( fi.filePath() );
         if( isHiddenPath( rel, fi ) ) {
             ++s.hidden;
@@ -358,16 +370,71 @@ SApplyResult SMapDrumFolderAction::apply( SProject *project )
     }
 
     if( path_.isEmpty() ) return refuseNoted( QStringLiteral( "map-drum-folder needs path=" ) );
-    const QString folder = resolveFolder( project, path_ );
-    if( !QFileInfo( folder ).isDir() )
-        return refuseNoted( QStringLiteral( "it is not a folder" ), QStringLiteral( "\"%1\" is not a folder (resolved to \"%2\")" )
-                           .arg( path_, folder ) );
 
-    const Scan scan = scanFolder( folder, audio_, maxSeconds_ );
+    // A ZIP (QBX-351 stage 4, invariant 42) is EXTRACTED INTO THE PROJECT
+    // first (the author's decision of 2026-12-05: the destination follows
+    // where the user imports to; the vault's way in is import-into-vault, then
+    // this verb over the new vault folder), into <project>/media/<archive
+    // name>/ by the one decompressor, and the kit is mapped from what it
+    // wrote, in place.
+    QString folder;
+    QSet<QString> extracted;
+    QStringList archiveLines;
+    int archiveSkipped = 0;
+    if( smediaarchive::isZipPath( path_ ) ) {
+        const QString zip = resolveFolder( project, path_, true );
+        if( !QFileInfo( zip ).isFile() )
+            return refuseNoted( QStringLiteral( "the archive is not there" ),
+                                QStringLiteral( "\"%1\" is not a file (resolved to \"%2\")" ).arg( path_, zip ) );
+        if( !project || project->projectFilePath().isEmpty() )
+            return refuseNoted( QStringLiteral( "the project has never been saved: save it first, so "
+                                                "the archive can be extracted into it" ),
+                                QStringLiteral( "\"%1\": an untitled project has no folder to extract "
+                                                "the archive into: save the project first" )
+                                    .arg( path_ ) );
+        QString base = smediadrop::sanitiseFileName( QFileInfo( zip ).completeBaseName() );
+        if( base.startsWith( QLatin1Char( '.' ) ) ) base.prepend( QLatin1Char( '_' ) );   // never hidden
+        folder = QDir::cleanPath( QDir( project->projectDir() )
+                                      .filePath( QStringLiteral( "media/" ) + base ) );
+        const smediaarchive::Result x = smediaarchive::extractZip( zip, folder );
+        if( !x.opened )
+            return refuseNoted( QStringLiteral( "the archive cannot be read: %1" ).arg( x.error ) );
+        for( const QString &w : x.written ) extracted.insert( QDir::cleanPath( w ) );
+        archiveSkipped = x.skipped.size();
+        // Each entry the decompressor refused is a file the kit lacks: a
+        // report line of its own, by entry path, so the user sees why.
+        for( const QString &r : x.refused ) {
+            const int colon = r.indexOf( QStringLiteral( ": " ) );
+            archiveLines << QStringLiteral( "key=-|role=-|file=%1|not-extracted=%2" )
+                                .arg( colon < 0 ? r : r.left( colon ),
+                                      colon < 0 ? QString() : r.mid( colon + 2 ) );
+        }
+        archiveLines << QStringLiteral( "archive|files=%1|refused=%2|skipped=%3|reused=%4|into=%5" )
+                            .arg( x.written.size() ).arg( x.refused.size() ).arg( x.skipped.size() )
+                            .arg( x.reused )
+                            .arg( SFilePathRef::toStored( folder, project->projectFilePath() ) );
+        qInfo().noquote() << QStringLiteral( "map-drum-folder: track %1 slot %2: \"%3\" extracted into "
+                                             "\"%4\": %5" )
+                                 .arg( trackPath_ ).arg( slotIndex_ ).arg( path_ )
+                                 .arg( SFilePathRef::toStored( folder, project->projectFilePath() ),
+                                       x.line() );
+        for( const QString &r : x.refused )
+            qWarning().noquote() << QStringLiteral( "map-drum-folder: not extracted: " ) + r;
+        if( x.written.isEmpty() )
+            return refuseNoted( QStringLiteral( "nothing in the archive could be extracted (%1)" )
+                                    .arg( x.line() ) );
+    } else {
+        folder = resolveFolder( project, path_ );
+        if( !QFileInfo( folder ).isDir() )
+            return refuseNoted( QStringLiteral( "it is not a folder" ), QStringLiteral( "\"%1\" is not a folder (resolved to \"%2\")" )
+                               .arg( path_, folder ) );
+    }
+
+    const Scan scan = scanFolder( folder, audio_, maxSeconds_, extracted );
     sdrumkit::Options opts;
     opts.maxSeconds = maxSeconds_;
     opts.audio      = audio_;
-    const sdrumkit::Plan plan = sdrumkit::plan( scan.inputs, opts, scan.skipped() );
+    const sdrumkit::Plan plan = sdrumkit::plan( scan.inputs, opts, scan.skipped() + archiveSkipped );
     if( plan.zones.isEmpty() )
         return refuseNoted( QStringLiteral( "nothing in it is a one-shot the sampler can play "
                                             "(%1 audio files, %2 not one-shots, %3 skipped)" )
@@ -417,7 +484,7 @@ SApplyResult SMapDrumFolderAction::apply( SProject *project )
                                              "into \"%4\", %5 already there" )
                                  .arg( trackPath_ ).arg( slotIndex_ ).arg( place.copied )
                                  .arg( place.into ).arg( place.reused );
-    const QStringList report = QStringList( plan.report ) << place.line();
+    const QStringList report = QStringList( plan.report ) << archiveLines << place.line();
 
     SSamplerProgram::ProgramState before;
     if( prog && prog->isLibrary() ) {

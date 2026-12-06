@@ -15,6 +15,8 @@
 //   overflow        a second set of one drum, on the family's next key;
 //   not-one-shot    a loop or a long file: not mapped;
 //   no-free-key     no key left: not mapped.
+//   not-extracted   an entry of a zip the decompressor refused (QBX-351
+//                   stage 4: Deflate64, encrypted, …): not mapped.
 //
 // One dialog at a time (a new report replaces the old one), not modal, so the
 // user can play the kit with the report open. A --test-case run builds it
@@ -50,6 +52,8 @@ public:
     // WHERE THE SAMPLES WENT (QBX-371), from the report's `samples|` line: how
     // many were copied into the project and where, how many are vault
     // references, how many were already in the project. "" without the line.
+    // For a ZIP (QBX-351 stage 4, an `archive|` line) instead: how many files
+    // the archive brought into the project, where, and how many it could not.
     static QString samplesOf( const QStringList &report );
 
     // Show (replacing any open report) the report of mapping `folder` onto

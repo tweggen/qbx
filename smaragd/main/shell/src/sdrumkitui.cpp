@@ -4,6 +4,7 @@
 #include "app/actions/sactionhistory.h"
 #include "app/actions/sactionregistry.h"
 #include "app/actions/scompositeaction.h"
+#include "app/media/smediaarchive.h"
 #include "app/media/smediaregistry.h"
 #include "app/media/smediasource.h"
 #include "app/mediabrowser/smediabrowserpanel.h"
@@ -20,6 +21,8 @@
 #include "app/shell/sapplication.h"
 #include "app/shell/sdrumkitreportdialog.h"
 #include "app/shell/ssamplerwiring.h"
+#include "app/shell/svaultentry.h"
+#include "app/shell/svaultindex.h"
 
 #include "tw/plugins/twplugindescriptor.h"
 #include "tw/sampler/twsamplerregistry.h"
@@ -32,7 +35,9 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QMenu>
+#include <QCursor>
 #include <QMessageBox>
+#include <QPushButton>
 #include <QPointer>
 #include <QStandardPaths>
 
@@ -47,10 +52,13 @@ namespace sdrumkitui {
 namespace {
 
 struct Seams {
-    std::optional<QString> folder;    // queued chooser answer
-    std::optional<bool>    replace;   // queued question answer
-    QString                question;  // the last one put
-    QString                message;   // the last outcome told
+    std::optional<QString> folder;       // queued chooser answer
+    std::optional<bool>    replace;      // queued question answer
+    std::optional<QString> destination;  // queued zip destination ("project"|"vault"|"")
+    QString                question;     // the last one put
+    QString                destinationAsked;   // the zip the last destination question named
+    QStringList            vaultRefused;  // report lines: entries a vault import refused
+    QString                message;      // the last outcome told
 };
 
 Seams &seams()
@@ -132,6 +140,101 @@ bool askReplace( QWidget *parent, const QString &question )
                                   QMessageBox::No ) == QMessageBox::Yes;
 }
 
+// THE DESTINATION OF A ZIP (QBX-351 stage 4, objects/sampler CONTRACT 42;
+// the author's decision of 2026-12-05: it follows where the user imports to).
+// Asked only when a vault is open, as Import Bundle asks: into the vault (a
+// new vault folder through import-into-vault, then the kit names vault
+// items) or with the project (map-drum-folder extracts it into
+// <project>/media/<archive name>/). Without a vault there is nothing to ask:
+// the project. A --test-case run with nothing queued CANCELS, as the other
+// modals do.
+enum class Dest { Project, Vault, Cancel };
+
+Dest askDestination( QWidget *parent, const QString &zip )
+{
+    if( !SVaultIndex::instance().isActive() ) return Dest::Project;
+    const QString name = QFileInfo( zip ).fileName();
+    seams().destinationAsked = name;
+    if( seams().destination ) {
+        const QString d = *seams().destination;
+        seams().destination.reset();
+        return d == QLatin1String( "vault" )     ? Dest::Vault
+               : d == QLatin1String( "project" ) ? Dest::Project
+                                                 : Dest::Cancel;
+    }
+    if( testCase() ) {
+        qWarning().noquote() << "drum kit from folder: no destination queued for" << name
+                             << "so the import is cancelled";
+        return Dest::Cancel;
+    }
+    QMessageBox ask( parent ? parent->window() : nullptr );
+    ask.setWindowTitle( QCoreApplication::translate( "sdrumkitui", "Build drum kit from zip" ) );
+    ask.setText( QCoreApplication::translate( "sdrumkitui", "Where should the samples of “%1” go?" )
+                     .arg( name ) );
+    ask.setInformativeText( QCoreApplication::translate(
+        "sdrumkitui",
+        "Into your vault: the archive becomes a new folder of your vault and the kit "
+        "references the samples there.\n\nWith the project: the archive is extracted "
+        "into the project's media folder, beside the project." ) );
+    QPushButton *vault = ask.addButton( QCoreApplication::translate( "sdrumkitui", "Into my vault" ),
+                                        QMessageBox::AcceptRole );
+    QPushButton *keep = ask.addButton( QCoreApplication::translate( "sdrumkitui", "Keep with the project" ),
+                                       QMessageBox::AcceptRole );
+    ask.addButton( QMessageBox::Cancel );
+    ask.setDefaultButton( keep );
+    ask.exec();
+    if( ask.clickedButton() == vault ) return Dest::Vault;
+    if( ask.clickedButton() == keep ) return Dest::Project;
+    return Dest::Cancel;
+}
+
+// What map-drum-folder is given for `folder` (absolute): a folder as it is; a
+// ZIP with the project as its destination as it is too (the verb extracts it
+// into the project); a zip INTO THE VAULT is imported first (import-into-vault,
+// a new vault folder; not undoable, the vault keeps it, as every vault import
+// does) and the kit is mapped from that folder, as vault references. False
+// (with `o` filled and the outcome told) when cancelled or refused.
+bool sourceFor( QWidget *parent, const QString &folder, QString *source, Outcome *o )
+{
+    *source = folder;
+    seams().vaultRefused.clear();
+    if( !smediaarchive::isZipPath( folder ) ) return true;
+    const QString name = QFileInfo( folder ).fileName();
+    const Dest d = askDestination( parent, folder );
+    if( d == Dest::Cancel ) {
+        o->cancelled = true;
+        tell( QCoreApplication::translate( "sdrumkitui", "No drum kit was built from “%1”: cancelled." )
+                  .arg( name ) );
+        return false;
+    }
+    if( d == Dest::Project ) return true;
+    SApplication::app().submitAction( new SImportIntoVaultAction( folder ) );
+    const SImportIntoVaultAction::Result &r = SImportIntoVaultAction::lastResult();
+    if( !r.ok ) {
+        o->why = r.error.isEmpty() ? QCoreApplication::translate( "sdrumkitui", "the vault import was refused" )
+                                   : r.error;
+        tell( QCoreApplication::translate( "sdrumkitui", "No drum kit was built from “%1”: %2" )
+                  .arg( name, o->why ) );
+        if( !testCase() )
+            QMessageBox::warning( parent ? parent->window() : nullptr,
+                                  QCoreApplication::translate( "sdrumkitui", "Build drum kit from zip" ),
+                                  seams().message );
+        return false;
+    }
+    *source = QDir::cleanPath( QDir( SVaultIndex::instance().root() ).filePath( r.into ) );
+    // The entries the import refused are files the kit lacks: the report
+    // shows them as the verb's own extraction does (not-extracted=<why>).
+    for( const QString &x : r.refused ) {
+        const int colon = x.indexOf( QStringLiteral( ": " ) );
+        seams().vaultRefused << QStringLiteral( "key=-|role=-|file=%1|not-extracted=%2" )
+                                    .arg( colon < 0 ? x : x.left( colon ),
+                                          colon < 0 ? QString() : x.mid( colon + 2 ) );
+    }
+    qInfo().noquote() << "drum kit from folder:" << name << "imported into the vault as" << r.into
+                      << "--" << r.line();
+    return true;
+}
+
 // The kit is on the program now: read its report and show it.
 Outcome finish( QWidget *parent, SProject *project, Outcome o, const QString &folder )
 {
@@ -141,10 +244,18 @@ Outcome finish( QWidget *parent, SProject *project, Outcome o, const QString &fo
         o.report = prog->drumMapReport();
         o.zones  = int( prog->model().zoneCount() );
     }
+    // A zip imported into the vault: what the import refused (QBX-351 stage 4).
+    QStringList shown = o.report;
+    if( !seams().vaultRefused.isEmpty() ) {
+        int at = shown.size();
+        while( at > 0 && shown.at( at - 1 ).startsWith( QLatin1String( "samples|" ) ) ) --at;
+        for( const QString &l : seams().vaultRefused ) shown.insert( at++, l );
+        seams().vaultRefused.clear();
+    }
     STrack *track = trackAt( project, o.trackPath );
     const QString where = track ? track->getSName() : o.trackPath;
     const QString name  = QFileInfo( folder ).fileName();
-    SDrumKitReportDialog::showReport( parent, folder, where, o.report );
+    SDrumKitReportDialog::showReport( parent, folder, where, shown );
     tell( QCoreApplication::translate( "sdrumkitui", "Drum kit from “%1” on “%2”: %3 keys. "
                                                      "The report says what went where." )
               .arg( name, where )
@@ -166,6 +277,8 @@ QString localFolder( const QString &folder )
 
 void queueFolder( const QString &path ) { seams().folder = path; }
 void queueReplaceAnswer( bool replace ) { seams().replace = replace; }
+void queueDestination( const QString &destination ) { seams().destination = destination; }
+QString lastDestinationAsked() { return seams().destinationAsked; }
 QString lastQuestion() { return seams().question; }
 QString lastMessage() { return seams().message; }
 void resetSeams() { seams() = Seams(); }
@@ -186,12 +299,27 @@ QString chooseFolder( QWidget *parent )
     }
     const QString start = lastFolder().isEmpty()
                               ? QStandardPaths::writableLocation( QStandardPaths::MusicLocation )
-                              : lastFolder();
-    const QString dir = QFileDialog::getExistingDirectory(
-        parent ? parent->window() : nullptr,
-        QCoreApplication::translate( "sdrumkitui", "Build drum kit from folder" ), start );
-    if( dir.isEmpty() ) return QString();
-    lastFolder() = localFolder( dir );
+                              : QFileInfo( lastFolder() ).isFile() ? QFileInfo( lastFolder() ).absolutePath()
+                                                                   : lastFolder();
+    // A FOLDER OR A ZIP (QBX-351 stage 4): no file dialog picks either, so
+    // the user says which first.
+    QMenu which( parent ? parent->window() : nullptr );
+    QAction *fromFolder = which.addAction( QCoreApplication::translate( "sdrumkitui", "From a folder…" ) );
+    QAction *fromZip    = which.addAction( QCoreApplication::translate( "sdrumkitui", "From a zip archive…" ) );
+    QAction *picked     = which.exec( QCursor::pos() );
+    QString chosen;
+    if( picked == fromFolder ) {
+        chosen = QFileDialog::getExistingDirectory(
+            parent ? parent->window() : nullptr,
+            QCoreApplication::translate( "sdrumkitui", "Build drum kit from folder" ), start );
+    } else if( picked == fromZip ) {
+        chosen = QFileDialog::getOpenFileName(
+            parent ? parent->window() : nullptr,
+            QCoreApplication::translate( "sdrumkitui", "Build drum kit from zip" ), start,
+            QCoreApplication::translate( "sdrumkitui", "Zip archives (*.zip *.ZIP)" ) );
+    }
+    if( chosen.isEmpty() ) return QString();
+    lastFolder() = localFolder( chosen );
     return lastFolder();
 }
 
@@ -237,10 +365,12 @@ Outcome buildOnInstance( QWidget *parent, const QString &trackPath, int slotInde
         tell( QCoreApplication::translate( "sdrumkitui", "Kept the program: no drum kit was built." ) );
         return o;
     }
+    QString source;
+    if( !sourceFor( parent, folder, &source, &o ) ) return o;
     SAction *map = verb( QStringLiteral( "map-drum-folder" ),
                          { { QStringLiteral( "trackPath" ), trackPath },
                            { QStringLiteral( "slotIndex" ), QString::number( slotIndex ) },
-                           { QStringLiteral( "path" ), folder } } );
+                           { QStringLiteral( "path" ), source } } );
     if( !map ) {
         o.why = QStringLiteral( "map-drum-folder is not registered" );
         tell( o.why );
@@ -279,6 +409,8 @@ Outcome buildOnNewTrack( QWidget *parent, const QString &root, const QString &gi
         tell( QCoreApplication::translate( "sdrumkitui", "No drum kit was built: %1." ).arg( o.why ) );
         return o;
     }
+    QString source;
+    if( !sourceFor( parent, folder, &source, &o ) ) return o;
     // add-track appends at the end of the root's top level, so the new track's
     // path is the count before it (saddtrackaction.cpp), qualified by its root.
     const int index = mixer->getNTracks();
@@ -289,15 +421,18 @@ Outcome buildOnNewTrack( QWidget *parent, const QString &root, const QString &gi
     if( !root.isEmpty() ) addAttrs << qMakePair( QStringLiteral( "arrangement" ), root );
     QList<SAction *> steps;
     steps << verb( QStringLiteral( "add-track" ), addAttrs );
-    // The track is named after the user's folder, as the program is.
+    // The track is named after the user's folder, as the program is (a zip:
+    // after the archive, without its suffix, the folder it becomes).
     steps << verb( QStringLiteral( "set-track-name" ),
                    { { QStringLiteral( "trackPath" ), o.trackPath },
-                     { QStringLiteral( "name" ), QFileInfo( folder ).fileName() } } );
+                     { QStringLiteral( "name" ), smediaarchive::isZipPath( folder )
+                                                     ? QFileInfo( folder ).completeBaseName()
+                                                     : QFileInfo( folder ).fileName() } } );
     steps << new SInsertPluginAction( o.trackPath, 0, desc );
     steps << verb( QStringLiteral( "map-drum-folder" ),
                    { { QStringLiteral( "trackPath" ), o.trackPath },
                      { QStringLiteral( "slotIndex" ), QStringLiteral( "0" ) },
-                     { QStringLiteral( "path" ), folder } } );
+                     { QStringLiteral( "path" ), source } } );
     if( steps.contains( nullptr ) ) {
         qDeleteAll( steps );
         o.why = QStringLiteral( "a verb of the new-track step is not registered" );
@@ -323,7 +458,7 @@ Outcome buildOnNewTrack( QWidget *parent, const QString &root, const QString &gi
 
 // ------------------------------------------------------------------ targets
 
-QVector<Target> targets( SProject *project )
+QVector<Target> targets( SProject *project, bool zip )
 {
     QVector<Target> out;
     const QString root = SApplication::app().activeSelectionRoot();
@@ -335,10 +470,13 @@ QVector<Target> targets( SProject *project )
     STrack *track = mixer ? mixer->getSelectedTrack() : nullptr;
     if( !track ) {
         sel.why = QCoreApplication::translate( "sdrumkitui", "select a track that plays the sampler" );
-        sel.label = QCoreApplication::translate( "sdrumkitui",
-                                                 "Build drum kit from folder on the selected track" );
+        sel.label = zip ? QCoreApplication::translate( "sdrumkitui",
+                                                       "Build drum kit from zip on the selected track" )
+                        : QCoreApplication::translate( "sdrumkitui",
+                                                       "Build drum kit from folder on the selected track" );
     } else {
-        sel.label = QCoreApplication::translate( "sdrumkitui", "Build drum kit from folder on “%1”" )
+        sel.label = ( zip ? QCoreApplication::translate( "sdrumkitui", "Build drum kit from zip on “%1”" )
+                          : QCoreApplication::translate( "sdrumkitui", "Build drum kit from folder on “%1”" ) )
                         .arg( track->getSName() );
         SPluginChain *chain = track->getPluginChain();
         for( int i = 0; chain && i < chain->getSlotCount(); ++i )
@@ -358,8 +496,9 @@ QVector<Target> targets( SProject *project )
     Target add;
     add.id      = QStringLiteral( "new" );
     add.root    = root;
-    add.label   = QCoreApplication::translate( "sdrumkitui",
-                                           "Build drum kit from folder on a new track" );
+    add.label   = zip ? QCoreApplication::translate( "sdrumkitui", "Build drum kit from zip on a new track" )
+                      : QCoreApplication::translate( "sdrumkitui",
+                                                     "Build drum kit from folder on a new track" );
     add.enabled = mixer != nullptr;
     if( !add.enabled ) {
         add.why = QCoreApplication::translate( "sdrumkitui", "open a project first" );
@@ -374,6 +513,23 @@ QVector<Target> targets( SProject *project )
 // ------------------------------------------------------------- the browser item
 
 namespace sdrumkitui {
+
+namespace {
+// mimeForItem's `file:` rule, asked of the row's source by CAPABILITY.
+bool rowIsLocal( const SMediaBrowserRow &row )
+{
+    if( row.path.isEmpty() ) return false;
+    SMediaSource *src = SMediaRegistry::instance().source( row.sourceId );
+    if( !src ) return false;
+    if( !src->dragPayload( row.path ).isEmpty() ) return false;
+    return !( src->caps() & SMediaSource::NeedsFetch );
+}
+}  // namespace
+
+bool rowIsLocalZip( const SMediaBrowserRow &row )
+{
+    return !row.isDir && smediaarchive::isZipPath( row.path ) && rowIsLocal( row );
+}
 
 bool rowIsLocalFolder( const SMediaBrowserRow &row )
 {
@@ -399,9 +555,11 @@ void installBrowserMenu( SMediaBrowserPanel *panel )
     if( !panel ) return;
     panel->addRowMenuProvider( []( QMenu *menu, const SMediaBrowserRow &row,
                                    SMediaBrowserPanel *p ) {
-        if( !rowIsLocalFolder( row ) ) return;
+        // A local FOLDER, or (QBX-351 stage 4) a local ZIP file.
+        const bool zip = rowIsLocalZip( row );
+        if( !zip && !rowIsLocalFolder( row ) ) return;
         const QString folder = row.path;
-        for( const Target &t : targets( SApplication::app().getCurrentProject() ) ) {
+        for( const Target &t : targets( SApplication::app().getCurrentProject(), zip ) ) {
             QAction *a = menu->addAction( t.label );
             a->setObjectName( QStringLiteral( "drum-kit-" ) + t.id );
             a->setEnabled( t.enabled );

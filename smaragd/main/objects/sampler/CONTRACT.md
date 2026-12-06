@@ -926,6 +926,62 @@ changed for it.
       nowhere); a project inside the vault (in place wins, so a kit there is
       used in place, never a vault reference).
 
+### QBX-351: a drum kit from a ZIP (stage 4)
+
+42. **A ZIP GOES WHERE THE USER IMPORTS IT TO, AND THE KIT IS MAPPED FROM
+    WHAT IT BROUGHT** (the author's decision of 2026-12-05: miniz, shared
+    with vault V4; the destination follows where the user imports to).
+    - **Into the project** (the verb): `map-drum-folder path="….zip"` resolves
+      the archive as a file, refuses an untitled project ("save the project
+      first", nothing extracted), and extracts it with the ONE decompressor
+      (`smediaarchive::extractZip`, media CONTRACT) into
+      `<project>/media/<archive name>/` (the name sanitised, never hidden):
+      plan 38's copy rules, so the same archive again REUSES every file and
+      writes no "(2)". The kit is then planned from the files THIS extraction
+      wrote (`written`), never from whatever else the folder holds, and they
+      are inside the project, so invariant 41 maps them in place.
+    - **Into the vault** (the UI only: the vault is the shell's): the archive
+      becomes a NEW vault folder through `import-into-vault` (not undoable:
+      the vault keeps it, as every import), then `map-drum-folder` over that
+      folder writes `vault:<hash>` layers (invariant 41's vault rule).
+    - **The choice** is asked only when a vault is open, as Import Bundle asks
+      ("Into my vault" / "Keep with the project" / Cancel; shell
+      `sdrumkitui`); without a vault it is the project. A `--test-case` run
+      takes the queued answer (`drum-kit-queue destination=`) and with none
+      CANCELS. The replace question comes first, the destination second, so a
+      NO imports nothing.
+    - **The entry points**: the sampler editor's "Build drum kit from folder…"
+      asks first "From a folder…" / "From a zip archive…" (no file dialog
+      picks either); the media browser offers "Build drum kit from zip on …"
+      on a LOCAL zip file row (mediabrowser item 13).
+    - **The report**: each entry the decompressor refused (Deflate64,
+      encrypted, a symbolic link, a path leaving the folder, a damaged entry)
+      is a line `key=-|role=-|file=<entry>|not-extracted=<why>` (the dialog
+      marks it), then `archive|files=|refused=|skipped=|reused=|into=` (before
+      invariant 41's `samples` line); the summary's `skipped` adds the
+      archive's skipped entries (hidden files, `__MACOSX/`). The dialog's
+      sentence says what the archive brought into the project and how many
+      entries it could not. Into the vault, the entries `import-into-vault`
+      refused are added to the DIALOG's rows the same way (the shell's; the
+      program's report holds only what the verb saw, the vault folder).
+    - **What stays**: the extracted files stay on undo and after a refusal
+      that comes after the extraction (nothing to map, a slot without
+      NassauDigital), as copies do (invariant 41).
+    - **A single top folder is KEPT** ("My Kit.zip" holding "My Kit/…" lands
+      as `media/My Kit/My Kit/…`, V4's behaviour for the vault too), pinned by
+      `sampler_drum_map_zip`; whether to strip it is the author's open
+      question.
+    - **Gates**: `sampler_drum_map_zip` (untitled refused; extracted into
+      `media/My Kit/`, refusals as report lines, the archive line, in place,
+      `externalMediaPaths()` empty, the kit plays; undo keeps the files; the
+      same zip again reuses them; a top folder kept; a file that is no zip
+      refused; the editor with no vault not asked; with a vault: cancel,
+      "vault" (vault references), "project"; the browser's zip row builds a
+      new track).
+    - **Not gated**: the GUI's folder-or-zip menu and file dialogs (the seam
+      bypasses them); the destination message box itself (its answers are
+      queued); a zip row under the default audio filter (it is hidden there).
+
 ## Value syntax (the front end's, DESIGN §2.1)
 
 On a numeric parameter a leading `+`/`-` is a RELATIVE edit; on an enum or a
