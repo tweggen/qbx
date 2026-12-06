@@ -126,13 +126,21 @@ private:
 //                           the drop handler's own new-track gesture.
 //   modifiers      = ""     keys held at the DROP: "alt" (plan 59 V5: a vault
 //                           row then places a project COPY, not a reference)
+//   target         = "arranger" | "sampler-editor" (QBX-388): the row's REAL
+//                           drag MIME dropped on the open sampler editor of
+//                           trackPath/slotIndex at `at` (as drop-files' at=),
+//                           through SSamplerEditor::dropMime -- a folder row
+//                           builds a drum kit there. Refused when the editor
+//                           does not take the drop.
+//   slotIndex      = "0"    (sampler-editor)
+//   at             = ""     (sampler-editor, REQUIRED there)
 class SMediaBrowserDragAction : public SAction {
 public:
     QString name() const override
     { return QStringLiteral( "media-browser-drag" ); }
     QStringList knownAttributes() const override
     { return { "row", "name", "trackPath", "timePos", "belowLastTrack",
-               "modifiers" }; }
+               "modifiers", "target", "slotIndex", "at" }; }
     SApplyResult apply( SProject *project ) override;
     void writeXml( QDomElement &elem ) const override;
     bool readXml( const QDomElement &elem, int version ) override;
@@ -144,6 +152,9 @@ private:
     qint64   timePos_        = 0;
     bool     belowLastTrack_ = false;
     QString  modifiers_;
+    QString  target_ = QStringLiteral( "arranger" );
+    int      slotIndex_ = 0;
+    QString  at_;
 };
 
 // media-browser-tag — TAG a file row of the current source (plan 59 V5,

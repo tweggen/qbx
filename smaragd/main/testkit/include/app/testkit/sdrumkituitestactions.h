@@ -23,6 +23,12 @@
 //   destination = "project" | "vault" | ""
 //                          a ZIP's destination question's answer (QBX-351
 //                          stage 4; "" = cancelled); ABSENT queues nothing
+//   vaultFolder = "<path>" the chooser takes "From the vault…" (QBX-388) and
+//                          its folder dialog answers this: relative to the
+//                          vault's root, or absolute ("" = cancelled); the
+//                          entry's own checks run (greyed, the vault's
+//                          first-use question, a pick outside the vault).
+//                          ABSENT queues nothing
 // Not undoable: nothing in the project changes.
 class SDrumKitQueueAction : public SAction {
 public:
@@ -39,6 +45,8 @@ private:
     int     reset_ = 0;
     bool    hasDestination_ = false;
     QString destination_;
+    bool    hasVaultFolder_ = false;
+    QString vaultFolder_;
 };
 
 // assert-drum-kit-report — read what the flow showed and asked:
@@ -50,6 +58,10 @@ private:
 //   destinationAsked       the zip's file name the destination question was
 //                          last put about, EXACTLY ("" = never asked: no zip,
 //                          or no vault open) (QBX-351 stage 4)
+//   chooser                a substring of the chooser's entries
+//                          (sdrumkitui::describeChooser(): `id;label` per
+//                          line, a greyed one ending " [disabled]") (QBX-388)
+//   chooserAbsent          ...a substring they must NOT hold
 // An element that checks nothing is REJECTED.
 class SAssertDrumKitReportAction : public SAction {
 public:
@@ -68,6 +80,8 @@ private:
     QString message_;
     bool    hasDestinationAsked_ = false;
     QString destinationAsked_;
+    QString chooser_;
+    QString chooserAbsent_;
 };
 
 #endif

@@ -110,15 +110,19 @@ void SSamplerViewBase::dragEnterEvent( QDragEnterEvent *e )
     // the drop routes it to the kit.
     // An AUDIO file from outside with no zip (QBX-378) is this view's: its
     // moves and its drop come here and land by the view's own hit test.
+    // A FOLDER (QBX-388) -- a media-browser folder row (its own MIME type)
+    // or one from outside -- is accepted here, as a zip row is: its moves are
+    // taken anywhere and its drop is routed to the kit.
     if( e->mimeData()->hasFormat( QLatin1String( kResourceMime ) ) ||
+        SSamplerEditor::carriesFolder( e->mimeData() ) ||
         SSamplerEditor::carriesOutsideAudio( e->mimeData() ) )
         e->acceptProposedAction();
 }
 
 void SSamplerViewBase::dragMoveEvent( QDragMoveEvent *e )
 {
-    // A zip is taken ANYWHERE: the key under it is ignored.
-    if( SSamplerEditor::carriesZip( e->mimeData() ) ) {
+    // A zip or a folder is taken ANYWHERE: the key under it is ignored.
+    if( SSamplerEditor::carriesKit( e->mimeData() ) ) {
         e->acceptProposedAction();
         return;
     }
@@ -136,9 +140,9 @@ void SSamplerViewBase::dropEvent( QDropEvent *e )
 {
     lastDropOk_ = false;
     lastDropWhy_.clear();
-    // A zip builds a drum kit on the instance, whatever it landed on; it never
-    // reaches dropOn(), so it never becomes a layer naming the zip.
-    if( editor_->zipDrop( e, &lastDropOk_, &lastDropWhy_ ) ) return;
+    // A zip or a folder builds a drum kit on the instance, whatever it landed
+    // on; it never reaches dropOn(), so it never becomes a layer naming it.
+    if( editor_->kitDrop( e, &lastDropOk_, &lastDropWhy_ ) ) return;
     // An audio file from outside (QBX-378): the same hit test, then the drop
     // rule with the file copied into the project.
     if( SSamplerEditor::carriesOutsideAudio( e->mimeData() ) ) {

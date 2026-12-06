@@ -4820,6 +4820,11 @@ bool SMainWindow::mediaBrowserDrag( int row, const QString &name,
     return true;
 }
 
+QMimeData *SMainWindow::mediaBrowserDragMime( int row, const QString &name ) const
+{
+    return mediaBrowser_ ? mediaBrowser_->createDragMime( row, name ) : nullptr;
+}
+
 bool SMainWindow::selectTrackGesture( const QString &trackPath,
                                       Qt::KeyboardModifiers mods )
 {

@@ -15,9 +15,11 @@
   names; the author's legal rule of 2026-12-03).
 
   Gated:
-    offered   on a LOCAL FOLDER row only: a file row has no menu, a vault
-              folder row (the vault names its own payload: its paths are not
-              this file system's) has none either;
+    offered   on a LOCAL FOLDER row: a file row has no menu; a VAULT folder
+              row has the items too since QBX-388 (FLIPPED deliberately: until
+              then it had none, because the vault names its own payload);
+              this case's vault lies inside the project folder, so its kit
+              uses the files in place (sampler inv. 41);
     targets   the selected track's sampler, greyed with the reason when the
               selected track has none (and refused when triggered), and a new
               track with a sampler;
@@ -145,14 +147,28 @@
     <assert-track-count count="2"/>
     <assert-drum-kit-report message="No drum kit was built from “Empty Kit”: nothing in it is a one-shot the sampler can play"/>
 
-    <!-- ============================ a vault folder is not local: no item -->
+    <!-- ==================== a vault folder: the items too (QBX-388) -->
+    <!-- FLIPPED by QBX-388 (objects/sampler CONTRACT 47; mediabrowser item 13
+         amended): until then a vault folder row had no item. Now it has
+         them. THIS vault lies inside the project's folder (song.qxp is
+         beside vault/), so invariant 41's first rule wins and the kit uses
+         the files IN PLACE; a vault outside the project maps as `vault:`
+         references, which sampler_drum_kit_folders gates. -->
     <write-test-sample path="vault/Drums/Kick 01.wav" kind="kick" clear="vault"/>
     <set-vault-path path="vault"/>
     <rescan-vault/>
     <media-browser-source sourceId="vault"/>
     <assert-media-browser contains="&#10;Drums,-1,1"/>
-    <media-browser-menu name="Drums" absent="Build drum kit"/>
-    <media-browser-menu name="Drums" item="Build drum kit from folder on a new track" expect="refused"/>
+    <media-browser-menu name="Drums" contains="Build drum kit from folder on a new track"/>
+    <drum-kit-queue reset="1"/>
+    <media-browser-menu name="Drums" item="Build drum kit from folder on a new track"/>
+    <assert-track-count count="3"/>
+    <assert-track-name trackPath="2" name="Drums"/>
+    <assert-sampler-program trackPath="2" slotIndex="0" zones="1" xmlContains="vault/Drums/Kick 01.wav"/>
+    <assert-drum-map trackPath="2" slotIndex="0"
+                     line="samples|copied=0|reused=0|vault=0|in-place=1|into=-"/>
+    <undo/>
+    <assert-track-count count="2"/>
     <set-vault-path path=""/>
 
     <!-- Restore every key this case owns to its SOpt default (inv. 7). -->
