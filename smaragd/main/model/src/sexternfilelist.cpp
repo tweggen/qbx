@@ -11,11 +11,17 @@
 #include <QPixmap>
 #include <QPainter>
 #include <QFontMetrics>
+#include <QElapsedTimer>
+#include <QGuiApplication>
+#include <QShowEvent>
+#include <QTimer>
 
 #include "app/model/sobject.h"
 #include "app/model/sexternfile.h"
 #include "app/model/sexternfilelist.h"
 #include "app/model/sproject.h"
+#include "app/model/sunusedfiles.h"
+#include "tw/core/twlog.h"
 
 void SExternFileList::externFileAdded( const SExternFile &ef )
 {
@@ -30,6 +36,12 @@ void SExternFileList::externFileAdded( const SExternFile &ef )
     QObject::connect( &ef, SIGNAL( nRefsChanged() ), 
                       this, SLOT( externFileRefChanged() ) );
     itemDict_.insert( fileName, fi );
+    // ONE FILE, ONE ROW (QBX-377): a media file a clip now uses is shown by
+    // its extern-file row from here on, so its media row goes at once rather
+    // than at the next read of the folder.
+    if( !mediaItemDict_.isEmpty() )
+        delete mediaItemDict_.take( sunusedfiles::keyOf( fileName ) );
+    scheduleMediaRefresh();
 }
 
 void SExternFileList::externFileRemoved( const QString fileName )
@@ -43,6 +55,8 @@ void SExternFileList::externFileRemoved( const QString fileName )
     QObject::disconnect( &(oldEFI->getExternFile()), SIGNAL( nRefsChanged() ), 
                       this, SLOT( externFileRefChanged() ) );
     delete oldEFI;
+    // A media file no clip uses any more is shown by a media row again.
+    scheduleMediaRefresh();
 }
 
 void SExternFileList::assetAdded( const QString &name, SObject &body )
@@ -270,6 +284,15 @@ void SExternFileList::connectSignals()
                       this, SLOT( assetAdded( const QString &, SObject & ) ) );
     QObject::connect( project_, SIGNAL( assetRemoved( const QString & ) ),
                       this, SLOT( assetRemoved( const QString & ) ) );
+    // The media rows' triggers (QBX-377): every applied action, undo and redo
+    // ends in arrangementChanged (SActionHistory's chokepoint); a load in
+    // loaded(). They only mark the rows stale (scheduleMediaRefresh).
+    QObject::connect( project_, &SProject::arrangementChanged,
+                      this, &SExternFileList::scheduleMediaRefresh );
+    QObject::connect( project_, &SProject::loaded,
+                      this, &SExternFileList::scheduleMediaRefresh );
+    QObject::connect( project_, &QObject::destroyed,
+                      this, &SExternFileList::projectDestroyed_ );
 }
 
 void SExternFileList::setProject( SProject *project )
@@ -279,11 +302,14 @@ void SExternFileList::setProject( SProject *project )
     itemDict_.clear();
     assetItemDict_.clear();
     assetNameByBody_.clear();
+    mediaItemDict_.clear();   // their items went with clear()
+    mediaStale_ = false;
 
     project_ = project;
     if( project_ ) {
         populate();
         connectSignals();
+        scheduleMediaRefresh();
     }
 }
 
@@ -315,6 +341,20 @@ SExternFileList::SExternFileList( QWidget *parent, SProject *project )
     viewport()->setAcceptDrops(true);
     setSelectionMode(QAbstractItemView::SingleSelection);
 
+    // The media rows' one reader (QBX-377): a single-shot timer every trigger
+    // restarts, so a burst of changes costs one read of the folder.
+    mediaRefreshTimer_ = new QTimer( this );
+    mediaRefreshTimer_->setSingleShot( true );
+    mediaRefreshTimer_->setInterval( 250 );
+    connect( mediaRefreshTimer_, &QTimer::timeout,
+             this, &SExternFileList::mediaRefreshTimeout_ );
+    // Files copied into media/ from outside the product announce nothing:
+    // coming back to the application re-reads the folder.
+    connect( qApp, &QGuiApplication::applicationStateChanged, this,
+             [this]( Qt::ApplicationState st ) {
+                 if( st == Qt::ApplicationActive ) scheduleMediaRefresh();
+             } );
+
     if( project ) {
         setProject( project );
     }
@@ -338,5 +378,163 @@ void SExternFileList::dropEvent( QDropEvent *e )
 {
     if( !dropHook_ || !dropHook_( e->mimeData(), false ) ) { e->ignore(); return; }
     e->acceptProposedAction();
-    dropHook_( e->mimeData(), true );
+    // The hook extracts into media/ and submits nothing (shell inv. 89), so
+    // no action marks the media rows stale: the drop itself does (QBX-377).
+    if( dropHook_( e->mimeData(), true ) ) scheduleMediaRefresh();
+}
+
+// --- the media folder's rows (QBX-377) -------------------------------------
+
+void SExternFileList::scheduleMediaRefresh()
+{
+    if( !project_ ) return;
+    mediaStale_ = true;
+    // Restarted by every trigger: a burst of actions (a fader drag is one
+    // action per step) costs ONE read, after it settles.
+    if( mediaRefreshTimer_ ) mediaRefreshTimer_->start();
+}
+
+void SExternFileList::flushMediaRefresh()
+{
+    if( mediaStale_ ) refreshMedia_();
+}
+
+void SExternFileList::mediaRefreshTimeout_()
+{
+    // A hidden list (its dock closed, or a background tab) reads nothing; it
+    // stays stale and reads when it is shown.
+    if( !mediaStale_ || !isVisible() ) return;
+    refreshMedia_();
+}
+
+void SExternFileList::showEvent( QShowEvent *e )
+{
+    QTreeWidget::showEvent( e );
+    if( mediaStale_ ) refreshMedia_();
+}
+
+void SExternFileList::setUnusedMark_( QTreeWidgetItem *item, bool unused )
+{
+    if( !item ) return;
+    QFont f = font();
+    f.setItalic( true );
+    const QBrush dim = palette().brush( QPalette::Disabled, QPalette::Text );
+    for( int c = 0; c < columnCount(); ++c ) {
+        item->setData( c, Qt::FontRole, unused ? QVariant( f ) : QVariant() );
+        item->setData( c, Qt::ForegroundRole, unused ? QVariant( dim ) : QVariant() );
+    }
+    item->setToolTip( 0, unused ? tr( "Unused: nothing in the project uses this file. "
+                                      "It stays in the project folder until you remove it; "
+                                      "\"Unused files...\" lists it too." )
+                                : QString() );
+}
+
+void SExternFileList::refreshMedia_()
+{
+    mediaStale_ = false;
+    if( mediaRefreshTimer_ ) mediaRefreshTimer_->stop();
+    if( !project_ ) return;
+
+    // THE ONE WALK (sunusedfiles::mediaFiles), the Unused files dock's media
+    // group read from the same list: never a second scan.
+    QElapsedTimer took;
+    took.start();
+    const QList<sunusedfiles::MediaFile> files = sunusedfiles::mediaFiles( project_ );
+    ++mediaScans_;
+
+    QHash<QString,SExternFileItem *> externByKey;
+    for( auto it = itemDict_.constBegin(); it != itemDict_.constEnd(); ++it ) {
+        if( !it.value() ) continue;
+        externByKey.insert( sunusedfiles::keyOf( it.key() ), it.value() );
+        setUnusedMark_( it.value(), false );
+    }
+
+    QStringList keys;          // the media rows, in the walk's (path) order
+    QSet<QString> seen;
+    bool added = false;
+    int unused = 0;
+    for( const sunusedfiles::MediaFile &f : files ) {
+        const QString &key = f.key;
+        if( !f.used ) ++unused;
+        // A file a clip uses is its extern-file row's: marked there.
+        if( SExternFileItem *row = externByKey.value( key ) ) {
+            setUnusedMark_( row, !f.used );
+            continue;
+        }
+        QTreeWidgetItem *row = mediaItemDict_.value( key );
+        if( !row ) {
+            row = new QTreeWidgetItem();
+            mediaItemDict_.insert( key, row );
+            added = true;
+        }
+        row->setData( 0, Qt::UserRole, f.path );
+        row->setText( 0, sunusedfiles::shownName( project_, f.path ) );
+        row->setText( 1, f.used ? tr( "Media" ) : tr( "Unused" ) );
+        row->setText( 2, f.used ? QString() : QStringLiteral( "0" ) );
+        setUnusedMark_( row, !f.used );
+        if( f.used ) row->setToolTip( 0, f.path );
+        keys << key;
+        seen.insert( key );
+    }
+    for( auto it = mediaItemDict_.begin(); it != mediaItemDict_.end(); ) {
+        if( seen.contains( it.key() ) ) { ++it; continue; }
+        delete it.value();
+        it = mediaItemDict_.erase( it );
+    }
+    // THE MEDIA ROWS ARE THE TAIL, in path order, after the clip and asset
+    // rows: a new media row, or a clip row added since (it is appended),
+    // puts them back there.
+    bool inOrder = !added;
+    const int first = topLevelItemCount() - (int) keys.size();
+    for( int i = 0; inOrder && i < keys.size(); ++i )
+        inOrder = first >= 0 && topLevelItem( first + i ) == mediaItemDict_.value( keys[i] );
+    if( !inOrder ) {
+        for( const QString &key : keys ) {
+            QTreeWidgetItem *row = mediaItemDict_.value( key );
+            const int at = indexOfTopLevelItem( row );
+            if( at >= 0 ) takeTopLevelItem( at );
+        }
+        for( const QString &key : keys ) addTopLevelItem( mediaItemDict_.value( key ) );
+    }
+    TW_LOGD( "ui.resources", "file list: media folder read, %d file(s), %d unused, %lld ms",
+             (int) files.size(), unused, (long long) took.elapsed() );
+}
+
+QString SExternFileList::describe() const
+{
+    int unused = 0;
+    QStringList rows;
+    for( int i = 0; i < topLevelItemCount(); ++i ) {
+        const QTreeWidgetItem *it = topLevelItem( i );
+        // WHAT IS SHOWN: the mark is read from the row's own font.
+        const bool marked = it->data( 0, Qt::FontRole ).value<QFont>().italic();
+        if( marked ) ++unused;
+        QString row = QStringLiteral( "row%1=%2 — %3 — %4" )
+                          .arg( i ).arg( it->text( 0 ), it->text( 1 ), it->text( 2 ) );
+        if( marked ) row += QStringLiteral( " — unused" );
+        rows << row;
+    }
+    QStringList parts;
+    parts << QStringLiteral( "files=%1" ).arg( itemDict_.size() )
+          << QStringLiteral( "assets=%1" ).arg( assetItemDict_.size() )
+          << QStringLiteral( "media=%1" ).arg( mediaItemDict_.size() )
+          << QStringLiteral( "unused=%1" ).arg( unused )
+          << QStringLiteral( "scans=%1" ).arg( mediaScans_ );
+    return ( parts + rows ).join( QLatin1Char( '|' ) );
+}
+
+void SExternFileList::projectDestroyed_()
+{
+    // A project deleted while this list still shows it (a scripted run binds
+    // the live list through the seam and never unbinds it): every extern
+    // file and asset body is gone by now, and Qt dropped their connections
+    // with them, so nothing here may touch one. Forget the rows.
+    project_ = nullptr;
+    mediaStale_ = false;
+    if( mediaRefreshTimer_ ) mediaRefreshTimer_->stop();
+    clear();
+    itemDict_.clear();
+    assetItemDict_.clear();
+    assetNameByBody_.clear();
+    mediaItemDict_.clear();
 }

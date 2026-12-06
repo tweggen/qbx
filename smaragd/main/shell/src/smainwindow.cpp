@@ -1036,6 +1036,10 @@ bool SMainWindow::saveToPath( const QString &path )
     // a project that was self-contained can stop being one (saved elsewhere) or
     // become one (saved beside its samples) without a single file changing.
     refreshSelfContainedBanner_();
+    // ...and it moves <project>/media/, which the file list's media rows are
+    // read from (QBX-377). The save is applied here directly, not submitted,
+    // so no arrangementChanged says so.
+    if( externFileList_ ) externFileList_->scheduleMediaRefresh();
     statusBar()->showMessage( QString( "Saved %1" )
                                   .arg( QFileInfo( path ).fileName() ), 2000 );
     return true;
@@ -7036,6 +7040,21 @@ QString SMainWindow::describeUnusedFilesDock()
                .arg( qDockUnusedRecordings_->windowTitle(),
                      actUnusedFiles_ ? actUnusedFiles_->text() : QString() )
            + unusedRecordingsView_->describe();
+}
+
+QString SMainWindow::describeExternFileList()
+{
+    if( !externFileList_ ) return QString();
+    // BIND ONCE, as describeTrackDetailDock attaches once: a scripted run
+    // never reaches createDocksToolbars(), so the first call is where the
+    // list starts listening. Through setProject(), the production binding.
+    SProject *proj = SApplication::app().getCurrentProject();
+    if( proj && externFileList_->project() != proj ) externFileList_->setProject( proj );
+    // NOT a refresh: only what a trigger marked stale is re-read, as the
+    // list's own timer would once visible (a --test-case run never shows
+    // it). A list that missed a trigger shows the miss here.
+    externFileList_->flushMediaRefresh();
+    return externFileList_->describe();
 }
 
 void SMainWindow::measureAudioLatenciesIfNeeded()

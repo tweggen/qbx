@@ -99,14 +99,14 @@ QSet<QString> referencedFiles( SProject *project )
     return out;
 }
 
-QList<srecfiles::Orphan> scanMedia( SProject *project )
+QList<MediaFile> mediaFiles( SProject *project )
 {
-    QList<srecfiles::Orphan> out;
+    QList<MediaFile> out;
     const QString dir = mediaDirOf( project );
     if( dir.isEmpty() || !QFileInfo( dir ).isDir() ) return out;
 
-    // THE DISK FIRST: what is there is the list; the references only strike
-    // entries off it. Nothing here asks whether an object is alive.
+    // THE DISK FIRST: what is there is the list; the references only mark
+    // entries used. Nothing here asks whether an object is alive.
     QStringList files;
     QDirIterator it( dir, QDir::Files | QDir::NoDotAndDotDot, QDirIterator::Subdirectories );
     while( it.hasNext() ) {
@@ -118,10 +118,23 @@ QList<srecfiles::Orphan> scanMedia( SProject *project )
     files.sort();
 
     const QSet<QString> used = referencedFiles( project );
+    out.reserve( files.size() );
     for( const QString &abs : files ) {
-        if( used.contains( keyOf( abs ) ) ) continue;
-        out.append( { abs, QStringLiteral( "nothing in the project uses it" ) } );
+        MediaFile f;
+        f.path = abs;
+        f.key  = keyOf( abs );
+        f.used = used.contains( f.key );
+        out.append( f );
     }
+    return out;
+}
+
+QList<srecfiles::Orphan> scanMedia( SProject *project )
+{
+    QList<srecfiles::Orphan> out;
+    for( const MediaFile &f : mediaFiles( project ) )
+        if( !f.used )
+            out.append( { f.path, QStringLiteral( "nothing in the project uses it" ) } );
     return out;
 }
 
