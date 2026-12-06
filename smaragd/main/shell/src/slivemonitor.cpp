@@ -402,6 +402,15 @@ void SLiveMonitor::acquireOwned_( const std::vector<WantedProc> &want )
 void SLiveMonitor::setClosureOwned( const SLiveClosure &closure, bool owned )
 {
     if( owned ) {
+        // QBX-283: an ARM asks every asset capture about the arriving TRACKS
+        // before anything flips - all of them, including one with no
+        // processor at all (an audio input's track is live-owned as a LANE,
+        // and a capture that hears it must hold). acquireOwned_() asks again
+        // for the holders of the processors it takes, which here is a subset.
+        if( !closure.ordered.empty() ) {
+            std::vector<SObject *> arriving( closure.ordered.begin(), closure.ordered.end() );
+            SCut::recheckLiveHoldEverywhere( arriving );
+        }
         acquireOwned_( wantOwned_( closure.ordered, closure.arrangements ) );
         return;
     }
