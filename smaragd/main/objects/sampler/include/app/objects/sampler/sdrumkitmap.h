@@ -30,21 +30,37 @@
 // above the GM range like any unclassified one, and the report marks it.
 //
 // VARIANTS (plan): files of one role, in one folder, whose names differ only
-// by a number or a velocity tag form a GROUP:
+// by an explicit round-robin marker or a velocity tag form a GROUP, one zone:
 //   - velocity tags (`v1`..`v4`, `vel 2`, soft / medium / hard) split the
 //     velocity range into equal windows, softest lowest; files sharing a tag
 //     take turns as a round-robin group inside their window;
-//   - plain numbering (`01`..`04`, `rr 2`) makes one round-robin group;
-//   - at most four layers per zone (the core's limit): the next four go on
-//     the role's next key (a second kick on 35), then on free keys, and the
-//     report marks every zone off the role's first key `overflow`.
-// Different names of one role ("Kick Deep", "BD Punch") are different groups,
-// so the second also lands on the role's next key.
+//   - a round-robin marker and its number (`rr 2`, `alt1`, `var 3`) makes
+//     one round-robin group;
+//   - at most four layers per zone (the core's limit); a group's further
+//     zones are placed like further sounds (below).
+// A PLAIN number is NOT a variant (QBX-381, the author's decision of
+// 2026-12-06): "Kick 1" and "Kick 2" are two different kicks, each on its own
+// key, as are "Kick Deep" and "BD Punch". Several sounds of one role are
+// ordered by their name without the number, then by the number's VALUE
+// ("Kick 2" before "Kick 10"), then by path.
 //
-// KEYS: GM drum keys 35..81. Free keys for overflow and for what is not
-// classified are 82..127 upward, then 34..0 downward; overflow is placed first
-// (in key order), then the unclassified and ambiguous files in path order. A
-// file that finds no key at all is reported `no-free-key`.
+// KEYS (QBX-381): TWO PASSES.
+//   Pass 1 gives every sound its role's standard key: each role's first
+//   sound its first key, then the role's other standard keys (a second kick
+//   on 35, a second snare on 40) to the next. The TOMS are PACKED on the
+//   white keys 41 43 45 47 48, lowest on 41, sorted floor < high floor < low
+//   < tom < mid < high; toms of one word sort by their plain number the
+//   drummer's way, Tom 1 the HIGHEST (Tom 1..5 on 48 47 45 43 41); toms placed
+//   by their sound sort by their measured pitch. A sixth tom is a leftover.
+//   Pass 2 places the leftovers on a key the kit leaves empty NEAR their
+//   role's standard keys: at most kNearby (6) semitones away, the nearest
+//   first, the lower of two equally near; kicks only DOWNWARD from 36 (35,
+//   34, 33, ...), toms only UPWARD from 48. Nothing free nearby: "on top",
+//   the free keys 82..127 upward, then 34..0 downward. What is not
+//   classified, and what is ambiguous, takes the next of those free keys
+//   after every leftover, in path order. A file that finds no key at all is
+//   reported `no-free-key`. Every zone off its role's first standard key
+//   (for a tom: off its packed key) is marked `overflow`.
 //
 // NOT A ONE-SHOT: a name with `loop` in it, or a file longer than
 // Options::maxSeconds, is listed `not-one-shot` and not mapped, whatever it
@@ -58,8 +74,8 @@
 //     candidates ("Kick Snare Layer" may become a snare, never a hat);
 //   - a file placed by its sound is its own group (no variants are read from
 //     a name that said nothing), on its role's keys as any other group;
-//   - toms placed by their sound, two or more, are spread over the tom keys
-//     by pitch, lowest on 41: 41 43 45 47 48 50;
+//   - toms placed by their sound keep the role `tom` and are packed with
+//     the other toms by their measured pitch, lowest first (KEYS above);
 //   - its report line carries `|by-audio|features=...` at the END (and
 //     `|name-ambiguous=a/b` for an ambiguous name), the summary `|by-audio=N`.
 // A name that classifies is never overridden by its sound, with ONE
@@ -94,8 +110,10 @@ QString roleName( Role role );
 
 // The keys a role is placed on, first choice first. `second` puts a pair
 // instrument's other GM key first: a LOW bongo, conga, timbale, agogo or
-// woodblock, a HIGH floor tom (43), a LONG whistle or guiro, a MUTED cuica or
-// triangle.
+// woodblock, a HIGH floor tom, a LONG whistle or guiro, a MUTED cuica or
+// triangle. A tom's key is its place in a full five-tom kit (floor 41, low
+// 43, tom 45, mid 47, high 48); the planner PACKS the toms a kit has onto
+// 41 43 45 47 48 instead (QBX-381), so a lone tom of any word plays on 41.
 QVector<int> roleKeys( Role role, bool second = false );
 
 // The hi-hat roles share one choke group (nassau-digital DESIGN §2: a note in
@@ -124,9 +142,12 @@ struct Classification {
     bool        second     = false;  // the pair's other key first (roleKeys)
     bool        loop       = false;  // the name says `loop`
     int         velRank    = 0;    // 0 = no velocity tag
-    int         number     = -1;   // the variant number, -1 = none
-    QString     stem;              // the folder plus the name without number/velocity tag
+    int         number     = -1;   // the round-robin number (rr/alt/var), -1 = none
+    QString     stem;              // the folder plus the name without rr/velocity tag: one group
     bool        hatOnly    = false;  // the name says hat and no open/closed/pedal (QBX-366)
+    // QBX-381: a PLAIN number is a different sound, not a variant.
+    int         plain      = -1;   // the name's last plain number, -1 = none
+    QString     base;              // the stem without that number: the sounds' order
 };
 
 // relPath: the file's path below the mapped folder, '/'-separated, extension
