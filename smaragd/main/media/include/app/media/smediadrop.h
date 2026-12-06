@@ -115,6 +115,37 @@ QString materialiseIntoProject( const QString &localPath,
                                 const QString &displayName,
                                 SProject *project );
 
+// A LOCAL FILE DROPPED INTO THE PROJECT (QBX-380; shell CONTRACT inv. 92):
+// what a drop of a file from disk -- an OS drop, or a `file:` row of the media
+// browser's local source -- references, decided by ONE rule for the arranger
+// and the sampler editor alike ("a file dropped from disk is copied into the
+// project"; plan 59: a path outside the project is never newly written). The
+// first that applies:
+//   * the project is UNTITLED (no project file, so no folder: never build a
+//     path from projectDir(), which is "" then): USED WHERE IT LIES, and the
+//     caller says on its status line that it was not copied;
+//   * the file is INSIDE the project's folder (the project file's directory or
+//     below, symbolic links resolved, as map-drum-folder's rule, sampler
+//     CONTRACT 41): USED IN PLACE, nothing copied;
+//   * anywhere else: COPIED into <project>/media/ by materialiseIntoDir ("name
+//     (2).ext" on a clash, never an overwrite, the same bytes reused).
+// `path` is ALWAYS absolute: a relative `droppedPath` (a script's) is read
+// next to the project's sample base dir when it exists there, else against
+// the working directory, as SProject::linkToFile reads it. Call it only once
+// the drop's target is known to take the file, so a refused drop copies
+// nothing. An undo of the placement leaves the copy (plan 38), and Unused
+// files lists it (shell inv. 90).
+struct DroppedFile
+{
+    enum How { Copied, InPlace, Untitled, Failed };
+    How     how = Failed;
+    QString path;   // absolute: the file the placement references
+    QString why;    // Failed: the reason
+};
+DroppedFile bringIntoProject( const QString &droppedPath, SProject *project );
+// "copied" | "in-place" | "untitled" | "failed" (log lines, describe seams).
+QString howName( DroppedFile::How how );
+
 // THE FOLDER A ZIP EXTRACTS INTO, inside a project (QBX-351 stage 4,
 // QBX-373): <project dir>/media/<archive name>/, the name the archive's base
 // name sanitised for this file system and never hidden (a leading '.' gets a

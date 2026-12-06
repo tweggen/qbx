@@ -761,6 +761,31 @@ refused; a local, a vault and a remote-shaped zip row refused, no fetch).
 **Not gated**: the status bar's text on screen and the warning box (hand
 checks), a drag from a real file manager.
 
+**A FILE FROM DISK COMES INTO THE PROJECT BEFORE IT IS PLACED (QBX-380; the
+author's rules: "a file dropped from disk is copied into the project", a path
+outside the project is never newly written).** *Amends "byte-unchanged" above
+for the `file:` branch:* an AUDIO file (`smedia::kAudio`) -- an OS drop's,
+normalised into `file:`, and a LOCAL media-browser row's, which emits the
+same payload -- is handed to `smediadrop::bringIntoProject` (shell CONTRACT
+inv. 92) once the lane is resolved, so a drop refused above copies nothing,
+and the `SAddSampleAction` places what it returns: a file inside the project
+folder IN PLACE; anywhere else a COPY in `<project>/media/` (plan 38's copy
+rules, the same bytes reused); on an untitled project the file where it lies.
+The status bar says which ("Copied “<name>” into the project as
+media/<name>." / "… is in the project folder already: the clip uses it in
+place as <path>." / "The project is unsaved, so “<name>” was not copied into
+it: …"), the log `arranger: drop <copied|in-place|untitled> <from> -> <to>`.
+A copy that fails places nothing and says why. Undo removes the clip and
+leaves the copy, which Unused files and the file list then list (shell inv.
+90, 91). A `.mid` is materialised inline and names no file, so it is not
+copied. Gate: `arranger_drops_copy` (both gestures: untitled, copied, the
+saved project naming `media/<name>`, undo listed, redo used, the same bytes
+reused, in place). `media_browser_drag_local`, `media_browser_drag_belowlast`
+and `arrangement_arranger_gestures` run untitled and are unchanged.
+**Not gated**: a drag from a real file manager; a copy that fails; the
+Insert-sample DIALOG, which is not a drop and still places the chosen file
+where it lies.
+
 ### inv. 24 — the playhead a view draws is ITS OWN root's (proposal 09 §15)
 
 `SMVActualView` draws `localPlayhead()`, never

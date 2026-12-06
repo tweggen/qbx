@@ -210,6 +210,10 @@ const QStringList &checkNames()
         QStringLiteral( "ignoreNextId" ), QStringLiteral( "differsFromCaptured" ),
         QStringLiteral( "scope" ),        QStringLiteral( "id" ),
         QStringLiteral( "attr" ),         QStringLiteral( "value" ),
+        // QBX-380: `value` spelt as a file, `file:` + the path made absolute
+        // against the working directory (a layer an untitled drop names where
+        // it lies, which no machine-independent literal can spell).
+        QStringLiteral( "valueFile" ),
         QStringLiteral( "xmlContains" ),  QStringLiteral( "selected" ),
         QStringLiteral( "installed" ),
         // Q6 (QBX-272): the instance state outside the program, and the layer
@@ -361,23 +365,29 @@ SApplyResult SAssertSamplerProgramAction::apply( SProject *project )
         else if( captures()[key] == m )
             fails << QStringLiteral( "differsFromCaptured \"%1\": the program is UNCHANGED" ).arg( key );
     }
-    if( has( "attr" ) || has( "value" ) || has( "scope" ) || has( "id" ) ) {
+    if( has( "attr" ) || has( "value" ) || has( "valueFile" ) || has( "scope" ) || has( "id" ) ) {
         const QString sc = get( "scope" );
+        const bool    hasWant = has( "value" ) || has( "valueFile" );
+        const QString want =
+            has( "valueFile" )
+                ? QStringLiteral( "file:" ) +
+                      QDir::cleanPath( QDir::current().absoluteFilePath( get( "valueFile" ) ) )
+                : get( "value" );
         audio::twSamplerScope scope = audio::twSamplerScope::Zone;
         bool scopeOk = true;
         if( sc == QLatin1String( "program" ) )    scope = audio::twSamplerScope::Program;
         else if( sc == QLatin1String( "zone" ) )  scope = audio::twSamplerScope::Zone;
         else if( sc == QLatin1String( "layer" ) ) scope = audio::twSamplerScope::Layer;
         else scopeOk = false;
-        if( !scopeOk || !has( "attr" ) || !has( "value" ) ) {
-            fails << QStringLiteral( "a value check needs scope=program|zone|layer, attr= and value=" );
+        if( !scopeOk || !has( "attr" ) || !hasWant ) {
+            fails << QStringLiteral( "a value check needs scope=program|zone|layer, attr= and value= (or valueFile=)" );
         } else {
             std::string got;
             if( !m.value( scope, (std::uint32_t)get( "id" ).toULongLong(), get( "attr" ).toStdString(), &got ) )
                 fails << QStringLiteral( "%1 %2 has no attribute \"%3\"" ).arg( sc, get( "id" ), get( "attr" ) );
-            else if( QString::fromStdString( got ) != get( "value" ) )
+            else if( QString::fromStdString( got ) != want )
                 fails << QStringLiteral( "%1 %2 %3: want \"%4\", got \"%5\"" )
-                             .arg( sc, get( "id" ), get( "attr" ), get( "value" ),
+                             .arg( sc, get( "id" ), get( "attr" ), want,
                                    QString::fromStdString( got ) );
         }
     }

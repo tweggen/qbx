@@ -547,14 +547,14 @@ bool SSamplerEditor::submitVerbXml( const QString &xml, quint64 gesture, QString
 //     no zone: a new zone over the FREE keys of that key's octave around it
 //     (dropZoneRange, QBX-378), rooted on the key, with the source as its
 //     layer; more than one zone: REFUSED with a reason (drop on a zone instead).
-// `file:<path>` is the layer's src as written; `asset:<name>` links the asset
+// `file:<path>` comes into the project first (bringIntoProject, below) and
+// the layer names it project-relative; `asset:<name>` links the asset
 // (proposal 56 §4.7), which only set-layer can do, so a new zone or layer for
 // an asset is ONE composite: the add with an explicit id from nextId (QBX-265)
 // and the set-layer naming the layer id that follows it. `media:` (a remote
 // item) is refused: the media cache's fetch-then-place hook is not reachable
 // from this module.
-bool SSamplerEditor::dropOn( const QString &payload, int key, std::uint32_t zoneId, QString *why,
-                             bool copyIn )
+bool SSamplerEditor::dropOn( const QString &payload, int key, std::uint32_t zoneId, QString *why )
 {
     auto fail = [why]( const QString &w ) {
         if( why ) *why = w;
@@ -591,34 +591,43 @@ bool SSamplerEditor::dropOn( const QString &payload, int key, std::uint32_t zone
         if( covering.size() == 1 ) zoneId = covering.front();
     }
 
-    // AN OS DROP'S FILE IS COPIED INTO THE PROJECT (QBX-378, objects/sampler
-    // CONTRACT 44), now that the target takes it: plan 38's copy rules into
-    // <project>/media/ ("name (2).ext" on a clash, never an overwrite, the
-    // same bytes reused), the layer naming the copy project-relative. An
-    // untitled project has no folder: plan 38 then references the file where
-    // it lies (materialiseIntoProject's fallback), and so does this, saying so.
-    QString copied;
-    if( copyIn && !asset ) {
-        const QString given = QDir::cleanPath( QFileInfo( src.mid( 5 ) ).absoluteFilePath() );
+    // A FILE COMES INTO THE PROJECT (QBX-378 for an OS drop, QBX-380 for a
+    // media-browser `file:` row too; objects/sampler CONTRACT 44 and 46), now
+    // that the target takes it, by the ONE rule every drop of a file from disk
+    // follows (smediadrop::bringIntoProject, shell inv. 92): inside the
+    // project folder it is used in place; anywhere else it is copied into
+    // <project>/media/ by plan 38's copy rules ("name (2).ext" on a clash,
+    // never an overwrite, the same bytes reused); either way the layer names
+    // it relative to the project file. An untitled project has no folder:
+    // the layer names the file where it lies, absolute, and the status line
+    // says so.
+    QString said;
+    if( !asset ) {
         SProject *project = SApplication::app().getCurrentProject();
         const QString projectFile = project ? project->projectFilePath() : QString();
-        if( projectFile.isEmpty() ) {
-            src = QStringLiteral( "file:" ) + given;
-            copied = tr( "The project is unsaved, so “%1” was not copied into it: the layer uses it "
-                         "where it lies. Save the project and drop it again to copy it in." )
-                         .arg( QFileInfo( given ).fileName() );
-            qWarning().noquote() << "sampler editor: outside drop on an untitled project:" << given;
-        } else {
-            QString w;
-            const QString to = smediadrop::materialiseIntoDir(
-                given, QFileInfo( given ).fileName(),
-                QDir( project->projectDir() ).filePath( QStringLiteral( "media" ) ), {}, &w );
-            if( to.isEmpty() ) return fail( tr( "“%1” could not be copied into the project: %2" )
-                                                .arg( QFileInfo( given ).fileName(), w ) );
-            src    = QStringLiteral( "file:" ) + SFilePathRef::toStored( to, projectFile );
-            copied = tr( "Copied “%1” into the project as %2." )
-                         .arg( QFileInfo( given ).fileName(), src.mid( 5 ) );
-            qInfo().noquote() << "sampler editor: outside drop copied" << given << "to" << to;
+        const smediadrop::DroppedFile f = smediadrop::bringIntoProject( src.mid( 5 ), project );
+        const QString name = QFileInfo( src.mid( 5 ) ).fileName();   // the dropped file's
+        switch( f.how ) {
+        case smediadrop::DroppedFile::Failed:
+            return fail( tr( "“%1” could not be copied into the project: %2" ).arg( name, f.why ) );
+        case smediadrop::DroppedFile::Untitled:
+            src  = QStringLiteral( "file:" ) + f.path;
+            said = tr( "The project is unsaved, so “%1” was not copied into it: the layer uses it "
+                       "where it lies. Save the project and drop it again to copy it in." )
+                       .arg( name );
+            qWarning().noquote() << "sampler editor: drop on an untitled project:" << f.path;
+            break;
+        case smediadrop::DroppedFile::InPlace:
+            src  = QStringLiteral( "file:" ) + SFilePathRef::toStored( f.path, projectFile );
+            said = tr( "“%1” is in the project folder already: the layer uses it in place as %2." )
+                       .arg( name, src.mid( 5 ) );
+            qInfo().noquote() << "sampler editor: drop used in place:" << f.path;
+            break;
+        case smediadrop::DroppedFile::Copied:
+            src  = QStringLiteral( "file:" ) + SFilePathRef::toStored( f.path, projectFile );
+            said = tr( "Copied “%1” into the project as %2." ).arg( name, src.mid( 5 ) );
+            qInfo().noquote() << "sampler editor: drop copied" << payload.mid( 5 ) << "to" << f.path;
+            break;
         }
     }
 
@@ -686,7 +695,7 @@ bool SSamplerEditor::dropOn( const QString &payload, int key, std::uint32_t zone
     const bool ok = verbs.size() == 1
                         ? submitCounted( verbs.front(), verbs.front()->name(), why )
                         : submitCounted( new SCompositeAction( verbs ), QStringLiteral( "drop" ), why );
-    if( ok && !copied.isEmpty() ) setStatus( copied );
+    if( ok && !said.isEmpty() ) setStatus( said );
     return ok;
 }
 
@@ -1339,7 +1348,7 @@ bool SSamplerEditor::outsideAudioDrop( const QMimeData *mime, int key, std::uint
     }
     qInfo().noquote() << "sampler editor: audio dropped from outside:" << audio.front();
     QString w;
-    const bool ok = dropOn( QStringLiteral( "file:" ) + audio.front(), key, zoneId, &w, true );
+    const bool ok = dropOn( QStringLiteral( "file:" ) + audio.front(), key, zoneId, &w );
     if( !ok ) return fail( w );
     if( why ) why->clear();
     return true;

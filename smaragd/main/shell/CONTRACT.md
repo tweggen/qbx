@@ -4215,3 +4215,80 @@ marks the rows stale anyway; the trigger exists for the real drop, which
 is not -- and `externFileAdded` taking a media row away at once, which the
 next read does too (it only spares a visible list a duplicate row for up to
 250 ms).
+
+## inv. 92 — a file DROPPED FROM DISK comes INTO THE PROJECT: copied into `<project>/media/`, used in place when it is already inside the project folder, used where it lies only on an untitled project and SAID so -- on the arranger and in the sampler editor, for an OS drop and a local media-browser row alike (QBX-380)
+
+The author's rules (plan 59): "a file dropped from disk is copied into the
+project"; a path outside the project is never newly written -- a new
+placement goes through the vault (by hash) or into the project (a copy).
+QBX-378 measured two places that broke it: the arranger placed an OS drop's
+file where it lay (`SAddSampleAction` over an absolute path outside the
+project), and a media-browser `file:` row -- the LOCAL source's payload --
+kept its path as written, on the arranger and in the sampler editor.
+
+1. **ONE RULE, ONE PLACE.** `smediadrop::bringIntoProject( path, project )`
+   (main/media) decides what a dropped local file references, the first that
+   applies:
+   - an **untitled** project (no project file): the file WHERE IT LIES,
+     absolute (`projectDir()` is "" then, so no path is ever built from it);
+   - a file **inside the project's folder** (the project file's directory or
+     below, symbolic links resolved -- map-drum-folder's reading, sampler
+     CONTRACT 41): USED IN PLACE, nothing copied;
+   - **anywhere else**: COPIED into `<project>/media/` by plan 38's one
+     copier, `smediadrop::materialiseIntoDir` -- "name (2).ext" on a clash,
+     never an overwrite, a file whose bytes are already there REUSED. A copy
+     that fails refuses the drop with the reason.
+   A relative input path (a script's) is read as `SProject::linkToFile` reads
+   one: next to the sample base dir when it exists there, else the working
+   directory. There is no second copier.
+2. **WHO CALLS IT.** The arranger's `file:` branch
+   (`SMVActualView::dropEvent`, timeline CONTRACT under item 56) for an AUDIO
+   file (`smedia::kAudio`; a `.mid` is materialised inline and names no file),
+   and the sampler editor's drop rule (`SSamplerEditor::dropOn`, objects/sampler
+   CONTRACT 46) for every `file:` source. An OS drop is normalised into the
+   same `file:` payload a local browser row carries, so the two gestures
+   cannot differ. Each calls it only once the target is resolved (a lane, a
+   key, a pad's key or a zone that takes the file), so a refused drop copies
+   nothing.
+3. **THE REFERENCE IS PROJECT-RELATIVE.** A clip's extern file is the copy
+   (or the in-place file), so `externalMediaPaths()` stays empty and the
+   saved project names it `media/<name>` (`SFilePathRef`); a sampler layer's
+   src is `file:` + `SFilePathRef::toStored`.
+4. **SAID ON THE STATUS LINE** -- the main window's status bar for the
+   arranger, the editor's status line for the sampler: "Copied “<name>” into
+   the project as media/<name>." / "“<name>” is in the project folder
+   already: the clip (layer) uses it in place as <relative path>." / "The
+   project is unsaved, so “<name>” was not copied into it: the clip (layer)
+   uses it where it lies. Save the project and drop it again to copy it in."
+   The log has the same (`arranger: drop <copied|in-place|untitled> …`,
+   `sampler editor: drop …`).
+5. **UNDO LEAVES THE COPY** (plan 38): it is not part of the placing verb, so
+   its undo cannot know of it. It is never left untracked: Unused files
+   (inv. 90) and the project's file list (inv. 91) list it until something
+   uses it again; the redo uses it again.
+6. **WHAT IS NOT A DROP FROM DISK.** A vault row (`vaultitem:`) places a vault
+   reference (inv. 86), a remote row (`media:`) is fetched and copied by plan
+   38's own path, an `asset:` row links an asset: all unchanged. A row of the
+   project's file list (`SExternFileList`) also emits `file:`; it is read by
+   the same rule, so a clip row whose file lies OUTSIDE the project (an old
+   project's path reference) is copied in when dragged onto a lane, and the
+   old clips keep their reference (old path references stay readable).
+   The arranger's Insert-sample DIALOG is not a drop and is unchanged: it
+   still places the chosen file where it lies.
+
+Gates: `arranger_drops_copy.qxa` (an OS drop and a local browser row on the
+arranger: untitled used where it lies and said; copied byte for byte, the
+clip's file the copy, nothing outside, the saved project naming
+`media/<name>` and not the source; undo: the copy listed by Unused files and
+the file list, redo: in use; the same bytes reused, the media folder
+unchanged; a file inside the project folder used in place, nothing copied)
+and `sampler_drops_copy.qxa` (the same for a browser row and an OS drop in
+the sampler editor, the layer's src asserted). `sampler_audio_drops`
+(QBX-378) still gates the copy rules' clash and reuse in the editor.
+**NOT GATED (hand checks):** a drag from a real file manager or out of the
+real browser panel into the sampler editor (the seams send the same three
+events: `drop-files` with `QMimeData::setUrls`, `sampler-editor action="drop"`
+with the row's payload); the status bar's text on screen; a copy that fails
+(a full or read-only volume); a project folder behind a symbolic link
+(resolved by `canonicalFilePath`, measured nowhere); the file-list row drag of
+an outside clip (row 6, same code path as a browser row, no case drives it).

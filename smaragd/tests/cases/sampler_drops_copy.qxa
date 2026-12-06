@@ -1,0 +1,134 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-380: A FILE DROPPED IN THE SAMPLER EDITOR COMES INTO THE PROJECT: a
+  media-browser `file:` row as well as an OS drop (QBX-378 copied only the
+  OS drop's; a row kept the path as written), and a file already inside the
+  project folder is USED IN PLACE (QBX-378 copied it into media/ too).
+  objects/sampler CONTRACT item 46; shell CONTRACT inv. 92; samplerui item 19.
+
+  THE SAMPLES ARE GENERATED HERE (the author's rule: no third-party samples).
+
+  Two gestures, one rule (smediadrop::bringIntoProject, after the editor's
+  drop rule has resolved the target):
+    row      sampler-editor action="drop" payload="file:<path>": the payload
+             a local media-browser row carries, as a real DragEnter, DragMove
+             and Drop on the view shown;
+    outside  drop-files target="sampler-editor": QMimeData::setUrls, the
+             same three events.
+
+  Gated, for each gesture:
+    untitled   the layer names the file where it lies (absolute), nothing
+               copied, and the status line says so;
+    copy       copied into <project>/media/ byte for byte; the layer's src is
+               the copy project-relative (file:media/<name>), and nothing is
+               outside the project;
+    undo       the zone goes, the copy stays, and Unused files and the
+               project's file list (shell inv. 90, 91) list it; redo takes it
+               off both;
+    in place   a file inside the project folder (not in media/) is used where
+               it is: the layer names it project-relative, nothing copied.
+  Not gated: a drag from a real file manager or out of the real browser
+  panel (both seams send the three events the drop handler reads), a copy
+  that fails.
+-->
+<SActionScript version="1" name="sampler_drops_copy">
+
+  <setup project="new"/>
+
+  <actions>
+    <set-vault-path path=""/>
+    <add-track index="-1"/>
+    <set-track-name trackPath="0" name="Drums"/>
+    <insert-plugin trackPath="0" slotIndex="0"
+                   format="tw" uid="tw.native.nassaudigital"
+                   name="NassauDigital" vendor="Nassau"
+                   path="" nIn="0" nOut="2"/>
+
+    <!-- ===================================================== the fixture -->
+    <write-test-sample clear="in" path="in/Kick.wav" kind="kick" ms="300"/>
+    <write-test-sample path="in/Snare.wav" kind="snare" ms="200" seed="11"/>
+    <write-test-sample clear="proj" path="proj/loops/Loop.wav" kind="tom" ms="250" seed="51"/>
+
+    <sampler-editor trackPath="0" slotIndex="0" action="open"/>
+
+    <!-- ======================== untitled: used where it lies, status says so -->
+    <sampler-editor trackPath="0" slotIndex="0" action="drop"
+                    payload="file:../../build/test-output/sampler_drops_copy/in/Kick.wav" target="key:60"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" zoneIds="1" scope="layer" id="2" attr="src"
+                            valueFile="../../build/test-output/sampler_drops_copy/in/Kick.wav"/>
+    <!-- absolute: never the spelling the payload carried -->
+    <assert-sampler-program trackPath="0" slotIndex="0" expectReject="true"
+                            xmlContains="src=&quot;file:../"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0"
+                           contains="|status=The project is unsaved, so “Kick.wav” was not copied into it: the layer uses it where it lies. Save the project and drop it again to copy it in.|"/>
+    <undo/>
+    <assert-sampler-program trackPath="0" slotIndex="0" zones="0"/>
+
+    <save-project path="../../build/test-output/sampler_drops_copy/proj/song.qxp"/>
+    <assert-unused-files media="0"/>
+
+    <!-- ================================== a BROWSER ROW: copied in -->
+    <sampler-editor trackPath="0" slotIndex="0" action="drop"
+                    payload="file:../../build/test-output/sampler_drops_copy/in/Kick.wav" target="key:60"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" zoneIds="3"
+                            scope="layer" id="4" attr="src" value="file:media/Kick.wav"/>
+    <assert-file-identical actual="proj/media/Kick.wav" expected="in/Kick.wav"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0"
+                           contains="|status=Copied “Kick.wav” into the project as media/Kick.wav.|"/>
+    <assert-extern-files external="0"/>
+    <assert-unused-files media="0"/>
+    <assert-file-list media="1" unused="0" contains="|row0=media/Kick.wav — Media — "/>
+    <!-- undo: the zone goes, the copy stays and is LISTED -->
+    <undo/>
+    <assert-sampler-program trackPath="0" slotIndex="0" zones="0"/>
+    <assert-file-identical actual="proj/media/Kick.wav" expected="in/Kick.wav"/>
+    <assert-unused-files media="1" contains="m0=media/Kick.wav — nothing in the project uses it"/>
+    <assert-file-list media="1" unused="1" contains="|row0=media/Kick.wav — Unused — 0 — unused"/>
+    <redo/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="layer" id="4" attr="src"
+                            value="file:media/Kick.wav"/>
+    <assert-unused-files media="0"/>
+    <assert-file-list media="1" unused="0"/>
+    <undo/>
+
+    <!-- ================================== an OUTSIDE drop: copied in -->
+    <drop-files target="sampler-editor" trackPath="0" slotIndex="0" at="key:50"
+                paths="../../build/test-output/sampler_drops_copy/in/Snare.wav"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" zoneIds="5"
+                            scope="layer" id="6" attr="src" value="file:media/Snare.wav"/>
+    <assert-file-identical actual="proj/media/Snare.wav" expected="in/Snare.wav"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0"
+                           contains="|status=Copied “Snare.wav” into the project as media/Snare.wav.|"/>
+    <assert-extern-files external="0"/>
+    <assert-unused-files media="1" absent="Snare.wav"/>
+    <undo/>
+    <assert-sampler-program trackPath="0" slotIndex="0" zones="0"/>
+    <assert-unused-files media="2" contains="m1=media/Snare.wav — nothing in the project uses it"/>
+    <assert-file-list media="2" unused="2" contains="|row1=media/Snare.wav — Unused — 0 — unused"/>
+    <redo/>
+    <assert-unused-files media="1" absent="Snare.wav"/>
+    <undo/>
+
+    <!-- ============ IN PLACE: a file inside the project folder, not copied -->
+    <capture-file-tree dir="proj/media" name="two"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="drop"
+                    payload="file:../../build/test-output/sampler_drops_copy/proj/loops/Loop.wav" target="key:72"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" zoneIds="7"
+                            scope="layer" id="8" attr="src" value="file:loops/Loop.wav"/>
+    <assert-file-tree dir="proj/media" equalsCaptured="two"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0"
+                           contains="|status=“Loop.wav” is in the project folder already: the layer uses it in place as loops/Loop.wav.|"/>
+    <assert-extern-files external="0"/>
+    <undo/>
+    <drop-files target="sampler-editor" trackPath="0" slotIndex="0" at="key:72"
+                paths="../../build/test-output/sampler_drops_copy/proj/loops/Loop.wav"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" zoneIds="9"
+                            scope="layer" id="10" attr="src" value="file:loops/Loop.wav"/>
+    <assert-file-tree dir="proj/media" equalsCaptured="two"/>
+    <assert-extern-files external="0"/>
+    <undo/>
+
+    <sampler-editor trackPath="0" slotIndex="0" action="close"/>
+    <set-vault-path path=""/>
+  </actions>
+</SActionScript>

@@ -312,6 +312,80 @@ QString materialiseIntoDir( const QString &localPath, const QString &displayName
     return QString();
 }
 
+namespace {
+
+// `path` resolved through symbolic links when it exists, so "inside" is asked
+// of the real folders (macOS's /tmp, a linked home) -- map-drum-folder's own
+// reading (sampler CONTRACT 41).
+QString realPathOf( const QString &path )
+{
+    const QString c = QFileInfo( path ).canonicalFilePath();
+    return c.isEmpty() ? QDir::cleanPath( QFileInfo( path ).absoluteFilePath() ) : c;
+}
+
+}   // namespace
+
+DroppedFile bringIntoProject( const QString &droppedPath, SProject *project )
+{
+    DroppedFile out;
+    // Absolute, read as linkToFile reads a relative input path.
+    QString abs = droppedPath;
+    if( QFileInfo( abs ).isRelative() ) {
+        const QString base = project ? project->sampleBaseDir() : QString();
+        const QString nextToScript =
+            base.isEmpty() ? QString() : QDir::cleanPath( QDir( base ).filePath( abs ) );
+        abs = ( !nextToScript.isEmpty() && QFileInfo::exists( nextToScript ) )
+                  ? nextToScript
+                  : QDir::cleanPath( QDir::current().filePath( abs ) );
+    } else {
+        abs = QDir::cleanPath( abs );
+    }
+    out.path = abs;
+
+    const QString projectFile = project ? project->projectFilePath() : QString();
+    if( projectFile.isEmpty() ) {
+        out.how = DroppedFile::Untitled;
+        TW_LOGW( "media", "drop: the project has never been saved, so %s is "
+                          "used where it lies, not copied",
+                 abs.toUtf8().constData() );
+        return out;
+    }
+    const QString projectDir = realPathOf( QFileInfo( projectFile ).absolutePath() );
+    const QString real = realPathOf( abs );
+    if( real == projectDir || real.startsWith( projectDir + QLatin1Char( '/' ) ) ) {
+        out.how = DroppedFile::InPlace;
+        TW_LOGI( "media", "drop: %s is inside the project folder, used in place",
+                 abs.toUtf8().constData() );
+        return out;
+    }
+    QString why;
+    const QString to = materialiseIntoDir(
+        abs, QFileInfo( abs ).fileName(),
+        QDir( QFileInfo( projectFile ).absolutePath() ).filePath( QStringLiteral( "media" ) ),
+        {}, &why );
+    if( to.isEmpty() ) {
+        out.how = DroppedFile::Failed;
+        out.why = why;
+        TW_LOGE( "media", "drop: %s could not be copied into the project: %s",
+                 abs.toUtf8().constData(), why.toUtf8().constData() );
+        return out;
+    }
+    out.how  = DroppedFile::Copied;
+    out.path = to;
+    return out;
+}
+
+QString howName( DroppedFile::How how )
+{
+    switch( how ) {
+    case DroppedFile::Copied:   return QStringLiteral( "copied" );
+    case DroppedFile::InPlace:  return QStringLiteral( "in-place" );
+    case DroppedFile::Untitled: return QStringLiteral( "untitled" );
+    case DroppedFile::Failed:   break;
+    }
+    return QStringLiteral( "failed" );
+}
+
 QString archiveFolderInProject( const QString &zipPath, SProject *project )
 {
     if( !project || project->projectFilePath().isEmpty() ) return QString();

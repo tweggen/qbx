@@ -30,7 +30,8 @@
                zone back.
     refused    several audio files (the choice: refused with the reason, not
                "the first"), a text file alone (not taken).
-    arranger   an outside wav dropped on a lane becomes a clip (unchanged).
+    arranger   an outside wav dropped on a lane becomes a clip (QBX-380 copies
+               it into the project first: arranger_drops_copy gates that).
   Not gated: a drag from a real file manager (the seam sends the same three
   events), the drag cursor, a copy that fails (a full or read-only volume).
 -->
@@ -233,7 +234,7 @@
     <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="before-many"/>
     <sampler-editor trackPath="0" slotIndex="0" action="close"/>
 
-    <!-- ===== the arranger, unchanged: an outside wav becomes a clip -->
+    <!-- ===== the arranger: an outside wav becomes a clip -->
     <assert-clip-window clip="1,0" expectReject="true"/>
     <drop-files target="arranger" trackPath="1" timePos="48000"
                 paths="../../build/test-output/sampler_audio_drops/in/Kick.wav"/>
