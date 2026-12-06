@@ -151,6 +151,10 @@
     <!-- the same drag on the arranger: refused at the enter (a folder is no
          clip), nothing placed, no track added -->
     <media-browser-drag name="Other Kit" trackPath="0" timePos="0" expectReject="true"/>
+    <!-- ...at the ENTER, not later: a folder drag that also carried the
+         file resource type was accepted and the arranger tried to load the
+         folder as a wave before refusing (measured, sabotage arm S2) -->
+    <assert-log contains="the arranger refused the drag ENTER"/>
     <assert-track-count count="1"/>
 
     <!-- ================ a VAULT folder row: vault references, no paths -->
