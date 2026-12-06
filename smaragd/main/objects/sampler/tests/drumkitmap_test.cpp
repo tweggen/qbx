@@ -6,6 +6,11 @@
 // drum words in made-up folders, never a name copied from a real pack, vendor
 // or machine.
 //
+// QBX-381 (the author's decisions of 2026-12-06) changed the KEYS: a plain
+// number is a different sound, kicks go down from 36, snares on 38 and 40,
+// the toms packed on 41 43 45 47 48, and the leftovers placed in a second
+// pass near their role's keys or on top. Its sections are marked.
+//
 // WHY A UNIT TEST BESIDE THE .qxa: the case (sampler_drum_map) maps ONE
 // generated folder, and one folder cannot hold every GM role the vocabulary
 // claims, every ambiguity rule and every overflow path at once. Each section
@@ -113,15 +118,18 @@ int main()
     role( "My Kit/OH 01.wav", Role::OpenHat, 46 );
     role( "My Kit/HH Open.wav", Role::OpenHat, 46 );
     role( "My Kit/Hats/Open 01.wav", Role::OpenHat, 46 );
+    // A LONE tom of any word is the lowest tom of its kit: 41 (QBX-381, the
+    // toms are packed; "=== toms ===" below orders several).
     role( "My Kit/Floor Tom.wav", Role::TomFloor, 41 );
-    role( "My Kit/High Floor Tom.wav", Role::TomFloor, 43 );
+    role( "My Kit/High Floor Tom.wav", Role::TomFloor, 41 );
+    check( one( "My Kit/High Floor Tom.wav" ).second, "High Floor Tom is the floor tom's HIGH one" );
     role( "My Kit/Tom Floor.wav", Role::TomFloor, 41 );       // the modifier, not the compound
-    role( "My Kit/Tom 2 Floor Hi.wav", Role::TomFloor, 43 );
-    role( "My Kit/Tom Low.wav", Role::TomLow, 45 );
-    role( "My Kit/LT.wav", Role::TomLow, 45 );
-    role( "My Kit/Mid Tom.wav", Role::TomMid, 47 );
-    role( "My Kit/Tom Hi.wav", Role::TomHigh, 50 );
-    role( "My Kit/Tom.wav", Role::Tom, 45 );
+    role( "My Kit/Tom 2 Floor Hi.wav", Role::TomFloor, 41 );
+    role( "My Kit/Tom Low.wav", Role::TomLow, 41 );
+    role( "My Kit/LT.wav", Role::TomLow, 41 );
+    role( "My Kit/Mid Tom.wav", Role::TomMid, 41 );
+    role( "My Kit/Tom Hi.wav", Role::TomHigh, 41 );
+    role( "My Kit/Tom.wav", Role::Tom, 41 );
     role( "My Kit/Crash 1.wav", Role::Crash, 49 );
     role( "My Kit/Ride.wav", Role::Ride, 51 );
     role( "My Kit/Ride Bell.wav", Role::RideBell, 53 );
@@ -216,51 +224,246 @@ int main()
                "soft / hard split the range: " + layersText( z ) );
     }
     {
-        const Plan p = planOf( { "My Kit/Snare v1 01.wav", "My Kit/Snare v1 02.wav", "My Kit/Snare v2 01.wav",
-                                 "My Kit/Snare v2 02.wav" } );
+        const Plan p = planOf( { "My Kit/Snare v1 rr1.wav", "My Kit/Snare v1 rr2.wav", "My Kit/Snare v2 rr1.wav",
+                                 "My Kit/Snare v2 rr2.wav" } );
         const PlanZone *z = zoneOn( p, 38 );
-        check( layersText( z ) ==
-                   "My Kit/Snare v1 01.wav 1-63 rr1; My Kit/Snare v1 02.wav 1-63 rr1; "
-                   "My Kit/Snare v2 01.wav 64-127 rr2; My Kit/Snare v2 02.wav 64-127 rr2",
+        check( p.zones.size() == 1 && layersText( z ) ==
+                   "My Kit/Snare v1 rr1.wav 1-63 rr1; My Kit/Snare v1 rr2.wav 1-63 rr1; "
+                   "My Kit/Snare v2 rr1.wav 64-127 rr2; My Kit/Snare v2 rr2.wav 64-127 rr2",
                "a velocity tag shared by two files is a round robin inside its window: " + layersText( z ) );
+    }
+    {
+        const Plan p = planOf( { "My Kit/Kick 1 soft.wav", "My Kit/Kick 1 hard.wav", "My Kit/Kick 2 soft.wav",
+                                 "My Kit/Kick 2 hard.wav" } );
+        check( p.zones.size() == 2 &&
+                   layersText( zoneOn( p, 36 ) ) == "My Kit/Kick 1 soft.wav 1-63 rr0; My Kit/Kick 1 hard.wav 64-127 rr0" &&
+                   layersText( zoneOn( p, 35 ) ) == "My Kit/Kick 2 soft.wav 1-63 rr0; My Kit/Kick 2 hard.wav 64-127 rr0",
+               "velocity layers stay on one key; a plain number beside them is another sound (QBX-381)" );
     }
     std::printf( "=== variants: round robin ===\n" );
     {
-        const Plan p = planOf( { "My Kit/Clap 02.wav", "My Kit/Clap 01.wav", "My Kit/Clap 03.wav" } );
+        const Plan p = planOf( { "My Kit/Clap rr2.wav", "My Kit/Clap rr1.wav", "My Kit/Clap rr3.wav" } );
         const PlanZone *z = zoneOn( p, 39 );
         check( p.zones.size() == 1 && layersText( z ) ==
-                   "My Kit/Clap 01.wav 1-127 rr1; My Kit/Clap 02.wav 1-127 rr1; My Kit/Clap 03.wav 1-127 rr1",
-               "plain numbering is one round-robin group, in number order: " + layersText( z ) );
+                   "My Kit/Clap rr1.wav 1-127 rr1; My Kit/Clap rr2.wav 1-127 rr1; My Kit/Clap rr3.wav 1-127 rr1",
+               "an rr marker makes one round-robin group, in number order: " + layersText( z ) );
     }
     {
-        const Plan p = planOf( { "My Kit/Clap 2.wav", "My Kit/Clap 10.wav" } );
-        check( layersText( zoneOn( p, 39 ) ) == "My Kit/Clap 2.wav 1-127 rr1; My Kit/Clap 10.wav 1-127 rr1",
-               "numbers order by value, not by text" );
+        const Plan p = planOf( { "My Kit/Clap alt 1.wav", "My Kit/Clap alt 2.wav" } );
+        const Plan q = planOf( { "My Kit/Clap_var1.wav", "My Kit/Clap_var2.wav" } );
+        check( p.zones.size() == 1 && zoneOn( p, 39 ) && zoneOn( p, 39 )->layers.size() == 2 &&
+                   q.zones.size() == 1 && zoneOn( q, 39 ) && zoneOn( q, 39 )->layers.size() == 2,
+               "alt and var are round-robin markers too: one key" );
+    }
+    {
+        const Plan p = planOf( { "My Kit/Clap rr2.wav", "My Kit/Clap rr10.wav" } );
+        check( layersText( zoneOn( p, 39 ) ) == "My Kit/Clap rr2.wav 1-127 rr1; My Kit/Clap rr10.wav 1-127 rr1",
+               "rr numbers order by value, not by text" );
     }
     {
         const Plan p = planOf( { "My Kit/Clap.wav" } );
         check( layersText( zoneOn( p, 39 ) ) == "My Kit/Clap.wav 1-127 rr0", "one file is no round robin" );
     }
-    std::printf( "=== variants: overflow ===\n" );
+    std::printf( "=== variants: more than four layers ===\n" );
     {
         QStringList k;
-        for( int i = 1; i <= 6; ++i ) k << QStringLiteral( "My Kit/Kick %1.wav" ).arg( i, 2, 10, QLatin1Char( '0' ) );
+        for( int i = 1; i <= 6; ++i ) k << QStringLiteral( "My Kit/Kick rr%1.wav" ).arg( i );
         const Plan p = planOf( k );
         const PlanZone *a = zoneOn( p, 36 ), *b = zoneOn( p, 35 );
-        check( a && a->layers.size() == 4 && !a->overflow, "six kicks: four layers on 36" );
+        check( p.zones.size() == 2 && a && a->layers.size() == 4 && !a->overflow, "six round-robin kicks: four layers on 36" );
         check( b && b->layers.size() == 2 && b->overflow &&
-                   b->layers[0].relPath == QLatin1String( "My Kit/Kick 05.wav" ),
+                   b->layers[0].relPath == QLatin1String( "My Kit/Kick rr5.wav" ),
                "...and the next two on 35, the family's next key, marked overflow" );
     }
+
+    // ================================================= QBX-381: the keys
+    std::printf( "=== plain numbers are different sounds (QBX-381) ===\n" );
+    {
+        const Plan p = planOf( { "My Kit/Kick 3.wav", "My Kit/Kick 1.wav", "My Kit/Kick 4.wav", "My Kit/Kick 2.wav" } );
+        check( p.zones.size() == 4, "four numbered kicks are four zones" );
+        for( int i = 1; i <= 4; ++i ) {
+            const PlanZone *z = zoneOn( p, 37 - i );
+            check( z && z->layers.size() == 1 && z->role == Role::Kick &&
+                       z->layers[0].relPath == QStringLiteral( "My Kit/Kick %1.wav" ).arg( i ) &&
+                       z->overflow == ( i > 1 ) && z->layers[0].rrGroup == 0,
+                   QStringLiteral( "Kick %1 on %2, alone%3: %4" )
+                       .arg( i ).arg( 37 - i ).arg( i > 1 ? ", overflow" : "" ).arg( layersText( z ) ) );
+        }
+    }
+    {
+        const Plan p = planOf( { "My Kit/Kick 10.wav", "My Kit/Kick 2.wav" } );
+        check( zoneOn( p, 36 ) && zoneOn( p, 36 )->layers[0].relPath == QLatin1String( "My Kit/Kick 2.wav" ) &&
+                   zoneOn( p, 35 ) && zoneOn( p, 35 )->layers[0].relPath == QLatin1String( "My Kit/Kick 10.wav" ),
+               "plain numbers order by value, not by text: Kick 2 on 36, Kick 10 on 35" );
+    }
+    {
+        const Plan p = planOf( { "My Kit/Kicks/01.wav", "My Kit/Kicks/02.wav" } );
+        check( p.zones.size() == 2 && zoneOn( p, 36 ) && zoneOn( p, 35 ),
+               "numbered files in a role's folder are different sounds too" );
+    }
+    {
+        const Plan p = planOf( { "My Kit/Hat 1.wav", "My Kit/Hat 2.wav", "My Kit/Kick.wav" } );
+        check( zoneOn( p, 42 ) && zoneOn( p, 42 )->layers.size() == 1 && zoneOn( p, 41 ) &&
+                   zoneOn( p, 41 )->role == Role::ClosedHat && zoneOn( p, 41 )->overflow &&
+                   zoneOn( p, 41 )->choke == 1,
+               "Hat 2 is a second closed hat, near 42 (41), choke group 1, overflow" );
+    }
+
+    std::printf( "=== kicks: 36, then downward (QBX-381) ===\n" );
     {
         QStringList k;
-        for( int i = 1; i <= 9; ++i ) k << QStringLiteral( "My Kit/Kick %1.wav" ).arg( i );
+        for( int i = 1; i <= 10; ++i ) k << QStringLiteral( "My Kit/Kick %1.wav" ).arg( i );
         k << QStringLiteral( "My Kit/Alpha.wav" );
         const Plan p = planOf( k );
-        const PlanZone *c = zoneOn( p, 82 ), *u = zoneOn( p, 83 );
-        check( c && c->role == Role::Kick && c->overflow && c->layers.size() == 1,
-               "nine kicks: the ninth goes on the first free key, 82, marked overflow" );
-        check( u && u->unclassified, "...and an unclassified file comes after it, on 83" );
+        bool down = true;
+        for( int i = 1; i <= 7; ++i ) {
+            const PlanZone *z = zoneOn( p, 37 - i );
+            down = down && z && z->layers[0].relPath == QStringLiteral( "My Kit/Kick %1.wav" ).arg( i );
+        }
+        check( down, "kicks 1..7 on 36, 35, ..., 30: downward, at most six keys below 36" );
+        check( !zoneOn( p, 37 ) && !zoneOn( p, 29 ), "never above 36, never more than six below" );
+        check( zoneOn( p, 82 ) && zoneOn( p, 82 )->role == Role::Kick && zoneOn( p, 82 )->overflow &&
+                   zoneOn( p, 82 )->layers[0].relPath == QLatin1String( "My Kit/Kick 8.wav" ) &&
+                   zoneOn( p, 84 ) && zoneOn( p, 84 )->layers[0].relPath == QLatin1String( "My Kit/Kick 10.wav" ),
+               "nothing free nearby: kicks 8..10 go on top, 82..84, overflow" );
+        check( zoneOn( p, 85 ) && zoneOn( p, 85 )->unclassified,
+               "...and an unclassified file after every leftover, on 85" );
+    }
+
+    std::printf( "=== snares: 38 and 40, then near them (QBX-381) ===\n" );
+    {
+        const Plan p = planOf( { "My Kit/Snare 1.wav", "My Kit/Snare 2.wav", "My Kit/Snare 3.wav", "My Kit/Snare 4.wav" } );
+        check( zoneOn( p, 38 ) && zoneOn( p, 38 )->layers[0].relPath == QLatin1String( "My Kit/Snare 1.wav" ) &&
+                   !zoneOn( p, 38 )->overflow &&
+                   zoneOn( p, 40 ) && zoneOn( p, 40 )->layers[0].relPath == QLatin1String( "My Kit/Snare 2.wav" ) &&
+                   zoneOn( p, 40 )->overflow,
+               "Snare 1 on 38, Snare 2 on 40 (overflow: not the first key)" );
+        check( zoneOn( p, 37 ) && zoneOn( p, 37 )->layers[0].relPath == QLatin1String( "My Kit/Snare 3.wav" ) &&
+                   zoneOn( p, 39 ) && zoneOn( p, 39 )->layers[0].relPath == QLatin1String( "My Kit/Snare 4.wav" ),
+               "Snare 3 and 4 on the nearest free keys, the lower first: 37, 39" );
+    }
+    {
+        // TWO PASSES: the side stick and the clap get their own keys BEFORE
+        // the leftovers look for one; a third and fourth snare go round them.
+        const Plan p = planOf( { "My Kit/Snare 1.wav", "My Kit/Snare 2.wav", "My Kit/Snare 3.wav",
+                                 "My Kit/Snare 4.wav", "My Kit/Rim.wav", "My Kit/Clap.wav" } );
+        check( zoneOn( p, 37 ) && zoneOn( p, 37 )->role == Role::SideStick && zoneOn( p, 39 ) &&
+                   zoneOn( p, 39 )->role == Role::Clap,
+               "a leftover snare never takes the side stick's or the clap's key" );
+        check( zoneOn( p, 41 ) && zoneOn( p, 41 )->layers[0].relPath == QLatin1String( "My Kit/Snare 3.wav" ) &&
+                   zoneOn( p, 36 ) && zoneOn( p, 36 )->layers[0].relPath == QLatin1String( "My Kit/Snare 4.wav" ),
+               "...Snare 3 on 41 (one from 40), Snare 4 on 36 (two from 38, the lower of 36 and 42)" );
+    }
+    {
+        const Plan p = planOf( { "My Kit/Bongo Hi 1.wav", "My Kit/Bongo Hi 2.wav", "My Kit/Bongo Low.wav" } );
+        check( zoneOn( p, 60 ) && zoneOn( p, 60 )->layers[0].relPath == QLatin1String( "My Kit/Bongo Hi 1.wav" ) &&
+                   zoneOn( p, 61 ) && zoneOn( p, 61 )->layers[0].relPath == QLatin1String( "My Kit/Bongo Low.wav" ) &&
+                   !zoneOn( p, 61 )->overflow,
+               "pass 1 gives the low bongo its own key before a second high bongo may take it" );
+        check( zoneOn( p, 59 ) && zoneOn( p, 59 )->layers[0].relPath == QLatin1String( "My Kit/Bongo Hi 2.wav" ) &&
+                   zoneOn( p, 59 )->overflow,
+               "...the second high bongo goes near, on 59" );
+    }
+
+    std::printf( "=== toms: packed on 41 43 45 47 48 (QBX-381) ===\n" );
+    auto tomsOn = []( const Plan &p, const QList<int> &keys, const QStringList &files ) {
+        bool ok = p.zones.size() == keys.size();
+        for( int i = 0; i < keys.size(); ++i ) {
+            const PlanZone *z = zoneOn( p, keys[i] );
+            ok = ok && z && z->layers[0].relPath == files[i] && !z->overflow;
+        }
+        return ok;
+    };
+    {
+        const Plan p = planOf( { "My Kit/Tom 1.wav", "My Kit/Tom 2.wav", "My Kit/Tom 3.wav", "My Kit/Tom 4.wav",
+                                 "My Kit/Tom 5.wav" } );
+        check( tomsOn( p, { 48, 47, 45, 43, 41 },
+                       { "My Kit/Tom 1.wav", "My Kit/Tom 2.wav", "My Kit/Tom 3.wav", "My Kit/Tom 4.wav",
+                         "My Kit/Tom 5.wav" } ),
+               "Tom 1..5 on 48, 47, 45, 43, 41: Tom 1 is the highest" );
+    }
+    {
+        const Plan p = planOf( { "My Kit/Tom 1.wav", "My Kit/Tom 2.wav", "My Kit/Tom 3.wav" } );
+        check( tomsOn( p, { 45, 43, 41 }, { "My Kit/Tom 1.wav", "My Kit/Tom 2.wav", "My Kit/Tom 3.wav" } ),
+               "Tom 1..3 packed from 41: 45, 43, 41" );
+    }
+    {
+        const Plan p = planOf( { "My Kit/High Tom.wav", "My Kit/Mid Tom.wav", "My Kit/Low Tom.wav", "My Kit/Floor Tom.wav" } );
+        check( tomsOn( p, { 41, 43, 45, 47 },
+                       { "My Kit/Floor Tom.wav", "My Kit/Low Tom.wav", "My Kit/Mid Tom.wav", "My Kit/High Tom.wav" } ),
+               "floor, low, mid, high on 41, 43, 45, 47" );
+    }
+    {
+        const Plan p = planOf( { "My Kit/High Tom.wav", "My Kit/Mid Tom.wav", "My Kit/Low Tom.wav",
+                                 "My Kit/Floor Tom.wav", "My Kit/Tom.wav" } );
+        check( tomsOn( p, { 41, 43, 45, 47, 48 },
+                       { "My Kit/Floor Tom.wav", "My Kit/Low Tom.wav", "My Kit/Tom.wav", "My Kit/Mid Tom.wav",
+                         "My Kit/High Tom.wav" } ),
+               "with a plain tom: floor < low < tom < mid < high, the high one on 48" );
+    }
+    {
+        const Plan p = planOf( { "My Kit/High Floor Tom.wav", "My Kit/Floor Tom.wav", "My Kit/Low Tom.wav" } );
+        check( tomsOn( p, { 41, 43, 45 },
+                       { "My Kit/Floor Tom.wav", "My Kit/High Floor Tom.wav", "My Kit/Low Tom.wav" } ),
+               "the high floor tom between the floor tom and the low one" );
+    }
+    {
+        QStringList t;
+        for( int i = 1; i <= 6; ++i ) t << QStringLiteral( "My Kit/Tom %1.wav" ).arg( i );
+        const Plan p = planOf( t );
+        check( tomsOn( Plan{ p.zones.mid( 0, 5 ) }, { 41, 43, 45, 47, 48 },
+                       { "My Kit/Tom 6.wav", "My Kit/Tom 5.wav", "My Kit/Tom 4.wav", "My Kit/Tom 3.wav",
+                         "My Kit/Tom 2.wav" } ),
+               "six toms: Tom 6..2 packed on 41..48" );
+        check( zoneOn( p, 49 ) && zoneOn( p, 49 )->layers[0].relPath == QLatin1String( "My Kit/Tom 1.wav" ) &&
+                   zoneOn( p, 49 )->overflow,
+               "...the sixth, Tom 1, a leftover, upward from 48: 49, overflow" );
+        t << QStringLiteral( "My Kit/Crash.wav" );
+        const Plan q = planOf( t );
+        check( zoneOn( q, 49 ) && zoneOn( q, 49 )->role == Role::Crash && zoneOn( q, 50 ) &&
+                   zoneOn( q, 50 )->layers[0].relPath == QLatin1String( "My Kit/Tom 1.wav" ),
+               "...on 50 when the crash has 49" );
+    }
+    {
+        // Toms placed by their SOUND: packed by measured pitch, lowest on 41.
+        QVector<Input> in;
+        const double pitch[] = { 180.0, 90.0, 130.0 };
+        const char *names[] = { "My Kit/Sample A.wav", "My Kit/Sample B.wav", "My Kit/Sample C.wav" };
+        for( int i = 0; i < 3; ++i ) {
+            Input x{ QString::fromUtf8( names[i] ), 0.4 };
+            x.analysed = true;
+            x.audio    = Role::Tom;
+            x.pitch    = pitch[i];
+            in << x;
+        }
+        in << Input{ "My Kit/Floor Tom.wav", 0.4 };
+        const Plan p = plan( in, Options{} );
+        check( p.byAudio == 3 &&
+                   tomsOn( p, { 41, 43, 45, 47 },
+                           { "My Kit/Floor Tom.wav", "My Kit/Sample B.wav", "My Kit/Sample C.wav",
+                             "My Kit/Sample A.wav" } ),
+               "toms by sound sort by pitch (90, 130, 180 Hz) onto the packed keys, after the named floor tom" );
+        check( zoneOn( p, 43 ) && zoneOn( p, 43 )->role == Role::Tom && zoneOn( p, 43 )->byAudio,
+               "...keeping the role tom, marked by-audio" );
+    }
+
+    std::printf( "=== a crowded kit: near home, else on top (QBX-381) ===\n" );
+    {
+        // A full GM-ish kit: every key 36..48 taken in pass 1, so a second
+        // closed hat finds nothing within six keys of 42 but 35 ... and the
+        // second kick took that.
+        const Plan p = planOf( { "My Kit/Kick 1.wav", "My Kit/Kick 2.wav", "My Kit/Rim.wav", "My Kit/Snare 1.wav",
+                                 "My Kit/Snare 2.wav", "My Kit/Clap.wav", "My Kit/Closed Hat 1.wav",
+                                 "My Kit/Closed Hat 2.wav", "My Kit/Pedal Hat.wav", "My Kit/Open Hat.wav",
+                                 "My Kit/Tom 1.wav", "My Kit/Tom 2.wav", "My Kit/Tom 3.wav", "My Kit/Tom 4.wav",
+                                 "My Kit/Tom 5.wav", "My Kit/Texture.wav" } );
+        for( int k = 35; k <= 48; ++k )
+            check( zoneOn( p, k ) && !zoneOn( p, k )->unclassified, QStringLiteral( "the full kit plays %1" ).arg( k ) );
+        const PlanZone *z = zoneOn( p, 82 );
+        check( z && z->role == Role::ClosedHat && z->overflow && z->choke == 1 &&
+                   z->layers[0].relPath == QLatin1String( "My Kit/Closed Hat 2.wav" ),
+               "the second closed hat finds no key nearby: on top, 82, choke 1, overflow" );
+        check( zoneOn( p, 83 ) && zoneOn( p, 83 )->unclassified, "...the unclassified file after it, on 83" );
     }
     {
         const Plan p = planOf( { "My Kit/Kick Deep.wav", "My Kit/BD Punch.wav" } );
@@ -274,8 +477,9 @@ int main()
         check( zoneOn( p, 42 ) && zoneOn( p, 42 )->choke == 1, "a closed hat is choke group 1" );
         check( zoneOn( p, 44 ) && zoneOn( p, 44 )->choke == 1, "a pedal hat is choke group 1" );
         check( zoneOn( p, 46 ) && zoneOn( p, 46 )->choke == 1, "an open hat is choke group 1" );
-        check( zoneOn( p, 82 ) && zoneOn( p, 82 )->role == Role::ClosedHat && zoneOn( p, 82 )->choke == 1,
-               "a second closed hat on a free key keeps the choke group" );
+        check( zoneOn( p, 41 ) && zoneOn( p, 41 )->role == Role::ClosedHat && zoneOn( p, 41 )->choke == 1 &&
+                   zoneOn( p, 41 )->overflow,
+               "a second closed hat near its key (41) keeps the choke group" );
         check( zoneOn( p, 36 ) && zoneOn( p, 36 )->choke == 0, "a kick chokes nothing" );
     }
 
@@ -322,9 +526,9 @@ int main()
                                { "My Kit/Texture.wav", 0.3 }, { "My Kit/Kick Snare.wav", 0.3 } },
                              Options{}, 2 );
         const QStringList want = {
-            "summary|files=4|mapped=4|zones=3|unclassified=1|ambiguous=1|not-one-shot=0|no-free-key=0|skipped=2|by-audio=0|split-by-sound=0",
-            "key=36|role=kick|file=My Kit/BD 01.wav|layer=1/2|vel=1-127|rr=1|choke=0|by=bd",
-            "key=36|role=kick|file=My Kit/BD 02.wav|layer=2/2|vel=1-127|rr=1|choke=0|by=bd",
+            "summary|files=4|mapped=4|zones=4|unclassified=1|ambiguous=1|not-one-shot=0|no-free-key=0|skipped=2|by-audio=0|split-by-sound=0",
+            "key=35|role=kick|file=My Kit/BD 02.wav|layer=1/1|vel=1-127|rr=0|choke=0|by=bd|overflow",
+            "key=36|role=kick|file=My Kit/BD 01.wav|layer=1/1|vel=1-127|rr=0|choke=0|by=bd",
             "key=82|role=-|file=My Kit/Kick Snare.wav|layer=1/1|vel=1-127|rr=0|choke=0|by=kick+snare|ambiguous=kick/snare",
             "key=83|role=-|file=My Kit/Texture.wav|layer=1/1|vel=1-127|rr=0|choke=0|unclassified",
         };

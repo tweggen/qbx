@@ -206,7 +206,8 @@ static void planner()
         lands( p, "My Kit/SD 3.wav", 38, Role::Snare, false );
         lands( p, "My Kit/Hat Thin.wav", 42, Role::ClosedHat, false );
         lands( p, "My Kit/Claps/Whatever.wav", 39, Role::Clap, false );
-        lands( p, "My Kit/Hats/Thing.wav", 82, Role::ClosedHat, false );
+        // a second closed hat: near 42, the lower of two equally near (QBX-381)
+        lands( p, "My Kit/Hats/Thing.wav", 41, Role::ClosedHat, false );
         check( p.byAudio == 0, QStringLiteral( "no file by audio (got %1)" ).arg( p.byAudio ) );
         check( !p.report.join( QLatin1Char( '\n' ) ).contains( QLatin1String( "|by-audio|" ) ),
                QStringLiteral( "no report line says by-audio" ) );
@@ -228,7 +229,7 @@ static void planner()
         lands( p, "Takes/Thing C.wav", 42, Role::ClosedHat, true );
         lands( p, "Takes/Thing D.wav", 46, Role::OpenHat, true );
         lands( p, "Takes/Thing E.wav", 49, Role::Crash, true );
-        lands( p, "Takes/Thing F.wav", 45, Role::Tom, true );
+        lands( p, "Takes/Thing F.wav", 41, Role::Tom, true );   // the only tom: 41 (QBX-381)
         lands( p, "Takes/Thing G.wav", 82, Role::None, false );
         check( p.byAudio == 6 && p.unclassified == 1,
                QStringLiteral( "6 by audio, 1 unclassified (got %1, %2)" ).arg( p.byAudio ).arg( p.unclassified ) );
@@ -280,18 +281,20 @@ static void planner()
                    .arg( p.zones.size() ).arg( p.notOneShot ) );
     }
 
-    // TOMS BY SOUND spread over the tom keys by pitch, lowest on 41.
+    // TOMS BY SOUND keep the role tom and are PACKED by pitch on the tom
+    // keys 41 43 45 47 48, lowest on 41 (QBX-381; they used to be spread
+    // over 41..50 and renamed by rung).
     {
         const Plan p = plan( { heard( "T/A.wav", Role::Tom, 200.0 ), heard( "T/B.wav", Role::Tom, 90.0 ),
                                heard( "T/C.wav", Role::Tom, 130.0 ) },
                              Options{} );
-        lands( p, "T/B.wav", 41, Role::TomFloor, true );
-        lands( p, "T/C.wav", 47, Role::TomMid, true );
-        lands( p, "T/A.wav", 50, Role::TomHigh, true );
+        lands( p, "T/B.wav", 41, Role::Tom, true );
+        lands( p, "T/C.wav", 43, Role::Tom, true );
+        lands( p, "T/A.wav", 45, Role::Tom, true );
         const Plan two = plan( { heard( "T/A.wav", Role::Tom, 200.0 ), heard( "T/B.wav", Role::Tom, 90.0 ) },
                                Options{} );
-        lands( two, "T/B.wav", 41, Role::TomFloor, true );
-        lands( two, "T/A.wav", 50, Role::TomHigh, true );
+        lands( two, "T/B.wav", 41, Role::Tom, true );
+        lands( two, "T/A.wav", 43, Role::Tom, true );
     }
 }
 
@@ -345,14 +348,20 @@ static void hatSplit()
         lands( p, "Kit/HH 2.wav", 46, Role::OpenHat, false );
         lands( p, "Hats/01.wav", 42, Role::ClosedHat, false );
     }
-    // Two generic hats that both sound closed stay one round-robin group.
+    // Two generic hats of one round-robin set that both sound closed stay
+    // one group; two PLAIN-numbered ones are two sounds (QBX-381).
     {
-        const Plan p = plan( { hatHeard( "Kit/Hat 01.wav", Role::ClosedHat ),
+        const Plan p = plan( { hatHeard( "Kit/Hat rr1.wav", Role::ClosedHat ),
+                               hatHeard( "Kit/Hat rr2.wav", Role::ClosedHat ) },
+                             Options{} );
+        const PlanZone *z = zoneOf( p, QStringLiteral( "Kit/Hat rr2.wav" ) );
+        check( z && z->key == 42 && z->layers.size() == 2 && z->layers[0].rrGroup == 1,
+               QStringLiteral( "two closed-sounding rr hats: one zone on 42, round robin" ) );
+        const Plan q = plan( { hatHeard( "Kit/Hat 01.wav", Role::ClosedHat ),
                                hatHeard( "Kit/Hat 02.wav", Role::ClosedHat ) },
                              Options{} );
-        const PlanZone *z = zoneOf( p, QStringLiteral( "Kit/Hat 02.wav" ) );
-        check( z && z->key == 42 && z->layers.size() == 2 && z->layers[0].rrGroup == 1,
-               QStringLiteral( "two closed-sounding hats: one zone on 42, round robin" ) );
+        lands( q, "Kit/Hat 01.wav", 42, Role::ClosedHat, false );
+        lands( q, "Kit/Hat 02.wav", 41, Role::ClosedHat, false );
     }
     // A name that says open, closed or pedal wins over the sound.
     {
@@ -419,7 +428,7 @@ static void endToEnd()
     lands( p, "Unnamed/Sound C.wav", 42, Role::ClosedHat, true );
     lands( p, "Unnamed/Sound D.wav", 46, Role::OpenHat, true );
     lands( p, "Unnamed/Sound E.wav", 49, Role::Crash, true );
-    lands( p, "Unnamed/Sound F.wav", 45, Role::Tom, true );
+    lands( p, "Unnamed/Sound F.wav", 41, Role::Tom, true );
     for( const QString &l : p.report ) std::printf( "  %s\n", l.toLocal8Bit().constData() );
 }
 
