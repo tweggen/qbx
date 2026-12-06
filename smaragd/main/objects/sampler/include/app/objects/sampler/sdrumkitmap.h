@@ -26,6 +26,28 @@
 //   - a short ABBREVIATION (ch, oh, bd, sd, cp, ...) when the folder ALSO holds
 //     a longer word that starts with it and is not drum vocabulary ("ch" beside
 //     "chord") -> ambiguous, because the abbreviation may then be that word's.
+//     A word that is the abbreviation's own glued variant ("ohhl" beside
+//     "ohh") or another drum word's short form is drum vocabulary, never such
+//     a word (QBX-389).
+// GLUED WORDS (QBX-389): a name is often one word with no case or digit edge
+// to split it ("Bongoh", "Timbalell", "Ohhs", "BassDruml", "Cowbe"):
+//   - a VARIANT SUFFIX: a stem of at least three letters that names a role
+//     on its own (a role word or abbreviation, `tom`, a hat word; a compound's
+//     second word carries it for the compound: "BassDrumh"), followed by
+//     ONLY one variant letter, one to three times: on a hat or cymbal `s`
+//     short (after an abbreviation only: after a full word an `s` is a
+//     plural) and `l` long; on every other role `l` lower and `h` higher.
+//     Classification::variant is -3..3 (lll < ll < l < plain < h < hh < hhh;
+//     s < plain < l). Ordinary words are not split: "hall", "shell", "dull"
+//     have no stem, and "Snareme" is no variant (its remainder is not variant
+//     letters), so it says nothing more than its sound;
+//   - a SHORT FORM: a word of at least four letters that is the start of
+//     vocabulary words all naming ONE role (or the hat, tom or cymbal word)
+//     is that word, read as an abbreviation ("cowbe" cowbell, "shak" shaker,
+//     "caba" cabasa); a start shared with a modifier or another role is none
+//     ("clos": closed hat and "closed");
+//   - the side stick's abbreviations `sst` and `sstk`.
+// No pack, vendor or machine word is ever added for a name that says nothing.
 // An ambiguous or unclassified file is never dropped: it goes on a free key
 // above the GM range like any unclassified one, and the report marks it.
 //
@@ -43,6 +65,13 @@
 // key, as are "Kick Deep" and "BD Punch". Several sounds of one role are
 // ordered by their name without the number, then by the number's VALUE
 // ("Kick 2" before "Kick 10"), then by path.
+// A GLUED VARIANT is a different sound too (QBX-389): "Snare", "Snarel" and
+// "Snareh" are three snares. They share the name, and the plain one is the
+// PRIMARY (on the role's first key); the others follow nearest to it first,
+// the lower of two equally near (plain, l, h, ll, hh, ...). The toms take
+// their variants in pitch order, lowest first, when they are packed (KEYS).
+// A lower variant of a low-pair instrument (bongo, conga, timbale, agogo,
+// woodblock) is its LOW one, on the pair's low key ("Bongol" on 61).
 //
 // KEYS (QBX-381): TWO PASSES.
 //   Pass 1 gives every sound its role's standard key: each role's first
@@ -50,7 +79,8 @@
 //   on 35, a second snare on 40) to the next. The TOMS are PACKED on the
 //   white keys 41 43 45 47 48, lowest on 41, sorted floor < high floor < low
 //   < tom < mid < high; toms of one word sort by their plain number the
-//   drummer's way, Tom 1 the HIGHEST (Tom 1..5 on 48 47 45 43 41); toms placed
+//   drummer's way, Tom 1 the HIGHEST (Tom 1..5 on 48 47 45 43 41), and by
+//   their glued variant lowest first ("Rack Tomll" .. "Rack Tomhh" on 41 .. 48); toms placed
 //   by their sound sort by their measured pitch. A sixth tom is a leftover.
 //   Pass 2 places the leftovers on a key the kit leaves empty NEAR their
 //   role's standard keys: at most kNearby (6) semitones away, the nearest
@@ -148,6 +178,9 @@ struct Classification {
     // QBX-381: a PLAIN number is a different sound, not a variant.
     int         plain      = -1;   // the name's last plain number, -1 = none
     QString     base;              // the stem without that number: the sounds' order
+    // QBX-389: the glued variant suffix, -3..3 (0: none; see GLUED WORDS).
+    // A different sound, like a plain number; not part of `base`.
+    int         variant    = 0;
 };
 
 // relPath: the file's path below the mapped folder, '/'-separated, extension
