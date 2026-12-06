@@ -456,6 +456,16 @@ idle before reading a failure as a regression.
     shape the sequenced feed'''s collect already has, and zero for the notes-only
     performance the gates measure.
 
+**MIDI input presence (QBX-386, shell inv. 95).** `MidiInput::isConnected()`
+says whether the DEVICE behind an open port is still there; the default is
+`isOpen()`. ALSA overrides it with the subscription check (a subscription dies
+with its sender, even when the device returns at the same `client:port`), and
+`AlsaSeqMidiInput::listPorts()` keeps one enumeration client while the port is
+not open. `CaptureMidiInput` carries a SIMULATED device per port id
+(`setPortState`: Present | Failing | Gone; Gone bumps a replug count, and an
+instance opened before it never delivers again until re-opened), which the
+`midi-in-port-state` verb drives. CoreMIDI and WinMM are unchanged.
+
 Known debt (proposal 21 L2): `twLiveEventSource`'s deferred queue is UNBOUNDED.
 An event whose mapped frame lands PAST the block is kept for the next collect,
 which is right - but if the engine clock were to report `valid()` while the RT

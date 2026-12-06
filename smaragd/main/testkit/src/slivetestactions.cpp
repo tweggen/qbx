@@ -886,7 +886,7 @@ QStringList SAssertAudioOnsetAction::knownAttributes() const
              QStringLiteral( "startFrame" ), QStringLiteral( "threshold" ),
              QStringLiteral( "window" ),     QStringLiteral( "minFrame" ),
              QStringLiteral( "maxFrame" ),   QStringLiteral( "afterMidiIn" ),
-             QStringLiteral( "refChannel" ) };
+             QStringLiteral( "refChannel" ), QStringLiteral( "fromMidiIn" ) };
 }
 
 SApplyResult SAssertAudioOnsetAction::apply( SProject *project )
@@ -910,10 +910,27 @@ SApplyResult SAssertAudioOnsetAction::apply( SProject *project )
     // anchored on the onset and an assertion about the onset that disagreed on
     // where it is would be the one thing a capture gate must not do. The
     // running-RMS reasoning is on audio::findOnsetFrame.
+    // QBX-386: `fromMidiIn` starts the scan at the last injection's capture
+    // frame - the same mapping afterMidiIn uses below - so a capture that
+    // already holds an earlier note measures the note just played.
+    qint64 scanFrom = startFrame_;
+    if( fromMidiIn_ ) {
+        const qint64 injected = smidiin::lastInjectedHostNs();
+        std::shared_ptr<twSpeaker> speaker = SApplication::app().getSpeaker();
+        audio::CaptureBackend *cap = dynamic_cast<audio::CaptureBackend *>(
+            speaker ? speaker->getBackend() : nullptr );
+        if( !afterMidiIn_ || injected == 0 || !cap ) {
+            qWarning() << "assert-audio-onset: fromMidiIn=1 needs afterMidiIn=1, an"
+                          " injection in this run and the CAPTURE audio backend";
+            return { false, nullptr };
+        }
+        scanFrom = std::max( scanFrom, (qint64) cap->frameAtHostTime( injected ) );
+    }
+
     std::string err;
     int64_t absOnsetRaw = -1;
     int rate = 0;
-    if( !audio::findOnsetFrame( path.toStdString(), startFrame_, channel_,
+    if( !audio::findOnsetFrame( path.toStdString(), scanFrom, channel_,
                                 threshold_, window_, absOnsetRaw, err,
                                 &rate ) ) {
         qWarning() << "assert-audio-onset: cannot read" << path
@@ -923,7 +940,7 @@ SApplyResult SAssertAudioOnsetAction::apply( SProject *project )
     if( absOnsetRaw < 0 ) {
         qWarning() << "assert-audio-onset:" << filename_
                    << "never reaches RMS" << threshold_
-                   << "- no onset from frame" << startFrame_;
+                   << "- no onset from frame" << scanFrom;
         return { false, nullptr };
     }
     const qint64 absOnset = (qint64) absOnsetRaw;
@@ -1012,6 +1029,7 @@ void SAssertAudioOnsetAction::writeXml( QDomElement &elem ) const
     if( minFrame_ >= 0 ) elem.setAttribute( "minFrame", QString::number( minFrame_ ) );
     if( maxFrame_ >= 0 ) elem.setAttribute( "maxFrame", QString::number( maxFrame_ ) );
     if( afterMidiIn_ ) elem.setAttribute( "afterMidiIn", "1" );
+    if( fromMidiIn_ )  elem.setAttribute( "fromMidiIn", "1" );
     if( refChannel_ >= 0 ) elem.setAttribute( "refChannel", refChannel_ );
 }
 
@@ -1025,6 +1043,7 @@ bool SAssertAudioOnsetAction::readXml( const QDomElement &elem, int )
     minFrame_    = elem.attribute( "minFrame", "-1" ).toLongLong();
     maxFrame_    = elem.attribute( "maxFrame", "-1" ).toLongLong();
     afterMidiIn_ = elem.attribute( "afterMidiIn", "0" ).toInt() != 0;
+    fromMidiIn_  = elem.attribute( "fromMidiIn", "0" ).toInt() != 0;
     refChannel_  = elem.attribute( "refChannel", "-1" ).toInt();
     return true;
 }

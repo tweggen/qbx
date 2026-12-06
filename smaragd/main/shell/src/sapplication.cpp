@@ -1166,6 +1166,16 @@ SApplication::SApplication( int &argc, char **argv )
     // that a headless case's `midi-in-event` reaches the port the live lane
     // drains rather than the probe (see SMidiInputHub's constructor).
     midiInputHub_.reset( new SMidiInputHub() );
+    // THE PORTS FOLLOW THE DEVICES (QBX-386, shell inv. 95): a port that
+    // failed to open, or whose device was unplugged, is re-opened when the
+    // device is back, and the armed tracks re-attach by themselves. A POLL on
+    // every backend, never a backend notification - WinMM has none, and one
+    // mechanism that is gated headless beats three of which two are compiled
+    // nowhere this repository's CI runs. Its cost is one port listing.
+    midiPortTimer_ = new QTimer( this );
+    midiPortTimer_->setInterval( SMidiInputHub::kPollMs );
+    connect( midiPortTimer_, &QTimer::timeout, this, &SApplication::pollMidiInputs );
+    midiPortTimer_->start();
     // The Nextcloud accounts model (proposal 38 GATE 5b). No ordering
     // dependency on anything around it -- it only touches SSettings (always
     // usable) and SMediaRegistry (a lazily-constructed static) -- but it is
@@ -1614,6 +1624,23 @@ void SApplication::keyboardNoteOff( int key, int channel )
 void SApplication::trackArmedInSession( const SObject *track )
 {
     if( liveMonitor_ ) liveMonitor_->armedInSession( track );
+}
+
+void SApplication::pollMidiInputs()
+{
+    if( !midiInputHub_ ) return;
+    const SMidiInputHub::PollResult r = midiInputHub_->poll();
+    if( !r.changed() ) return;
+    if( !r.gone.isEmpty() || !r.back.isEmpty() ) {
+        // A port that came back with sinks on it is heard already (they sit on
+        // its fan-out); one that was NEVER open has no consumer yet, and the
+        // re-attach is what asks for it again. A port that WENT is announced
+        // too, so the live lane releases what its device can no longer send
+        // the note-offs for and the heads say why.
+        liveLanesChanged();
+        if( samplerKeyTaps_ ) samplerKeyTaps_->sync();
+    }
+    emit midiInputPortsChanged();
 }
 
 void SApplication::liveLanesChanged()

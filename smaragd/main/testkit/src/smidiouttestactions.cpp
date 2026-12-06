@@ -375,7 +375,9 @@ bool SDumpMidiCaptureAction::readXml( const QDomElement &elem, int )
 QStringList SAssertMidiOptionsAction::knownAttributes() const
 {
     return { QStringLiteral( "contains" ), QStringLiteral( "absent" ),
-             QStringLiteral( "outputPorts" ), QStringLiteral( "inputPorts" ) };
+             QStringLiteral( "outputPorts" ), QStringLiteral( "inputPorts" ),
+             QStringLiteral( "whileOpenPort" ), QStringLiteral( "whileOpenState" ),
+             QStringLiteral( "waitMs" ) };
 }
 
 SApplyResult SAssertMidiOptionsAction::apply( SProject * )
@@ -385,6 +387,27 @@ SApplyResult SAssertMidiOptionsAction::apply( SProject * )
     // developer's screen and could steal focus). Its constructor runs
     // loadMidiPage(), which is the code under test.
     SOptionsDialog dialog( nullptr );
+    // QBX-386: the device moves while THIS dialog exists, and the page is read
+    // only after `waitMs` of event pumping - long enough for the hub's poll
+    // to see it and the dialog to follow.
+    if( !whileOpenState_.isEmpty() ) {
+        QString why;
+        if( !smidiin::setCapturePortState( whileOpenPort_.isEmpty()
+                                               ? QStringLiteral( "capture" )
+                                               : whileOpenPort_,
+                                           whileOpenState_, why ) ) {
+            qWarning().noquote() << "assert-midi-options: REJECTED -" << why;
+            return { false, nullptr };
+        }
+    }
+    if( waitMs_ > 0 ) {
+        QElapsedTimer timer;
+        timer.start();
+        while( timer.elapsed() < waitMs_ ) {
+            QCoreApplication::processEvents();
+            QThread::msleep( 2 );
+        }
+    }
     const QString desc = dialog.describeMidiPage();
 
     bool ok = true;
@@ -423,6 +446,9 @@ void SAssertMidiOptionsAction::writeXml( QDomElement &elem ) const
     if( !absent_.isEmpty() )   elem.setAttribute( "absent", absent_ );
     elem.setAttribute( "outputPorts", QString::number( outputPorts_ ) );
     elem.setAttribute( "inputPorts", QString::number( inputPorts_ ) );
+    if( !whileOpenPort_.isEmpty() )  elem.setAttribute( "whileOpenPort", whileOpenPort_ );
+    if( !whileOpenState_.isEmpty() ) elem.setAttribute( "whileOpenState", whileOpenState_ );
+    if( waitMs_ > 0 ) elem.setAttribute( "waitMs", QString::number( waitMs_ ) );
 }
 
 bool SAssertMidiOptionsAction::readXml( const QDomElement &elem, int )
@@ -431,6 +457,9 @@ bool SAssertMidiOptionsAction::readXml( const QDomElement &elem, int )
     absent_      = elem.attribute( "absent", "" );
     outputPorts_ = elem.attribute( "outputPorts", "-1" ).toInt();
     inputPorts_  = elem.attribute( "inputPorts", "-1" ).toInt();
+    whileOpenPort_  = elem.attribute( "whileOpenPort", "" );
+    whileOpenState_ = elem.attribute( "whileOpenState", "" );
+    waitMs_         = elem.attribute( "waitMs", "0" ).toInt();
     return true;
 }
 

@@ -5,6 +5,7 @@
 #include "tw/core/twsyslog.h"
 
 #include <algorithm>
+#include <map>
 
 namespace audio {
 
@@ -15,6 +16,27 @@ namespace {
 // recent one — stated in the header rather than defended with machinery.
 std::atomic<CaptureMidiOutput *> g_activeOut{ nullptr };
 std::atomic<CaptureMidiInput *>  g_activeIn{ nullptr };
+
+// The SIMULATED devices (QBX-386): state and replug count per port id. Main
+// thread writes (the verb), any thread reads (inject), hence the lock.
+struct SimDevice {
+    CaptureMidiInput::PortState state = CaptureMidiInput::PortState::Present;
+    std::uint64_t               epoch = 0;
+};
+std::mutex                        g_simMutex;
+std::map<std::string, SimDevice>  g_sim;
+
+std::string simKey(const std::string &portId)
+{
+    return (portId.empty() || portId == "default") ? std::string("capture") : portId;
+}
+
+SimDevice simDevice(const std::string &portId)
+{
+    std::lock_guard<std::mutex> lock(g_simMutex);
+    auto it = g_sim.find(simKey(portId));
+    return it == g_sim.end() ? SimDevice{} : it->second;
+}
 
 }  // namespace
 
@@ -125,10 +147,21 @@ CaptureMidiInput *CaptureMidiInput::active()
     return g_activeIn.load(std::memory_order_acquire);
 }
 
-int CaptureMidiInput::open(const std::string & /*portId*/)
+int CaptureMidiInput::open(const std::string &portId)
 {
+    const std::string id  = simKey(portId);
+    const SimDevice   dev = simDevice(id);
     std::lock_guard<std::mutex> lock(mutex_);
-    open_ = true;
+    if (dev.state != PortState::Present) {
+        open_ = false;
+        syslog(LOG_INFO, "midi: CaptureMidiInput refuses to open '%s' - its simulated"
+                         " device is %s", id.c_str(),
+               dev.state == PortState::Gone ? "gone" : "failing");
+        return -1;
+    }
+    portId_ = id;
+    epoch_  = dev.epoch;
+    open_   = true;
     return 0;
 }
 
@@ -139,8 +172,40 @@ int CaptureMidiInput::close()
     return 0;
 }
 
+bool CaptureMidiInput::isConnected() const
+{
+    std::string id;
+    std::uint64_t epoch = 0;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!open_) return false;
+        id    = portId_;
+        epoch = epoch_;
+    }
+    const SimDevice dev = simDevice(id);
+    return dev.state != PortState::Gone && dev.epoch == epoch;
+}
+
+void CaptureMidiInput::setPortState(const std::string &portId, PortState s)
+{
+    std::lock_guard<std::mutex> lock(g_simMutex);
+    SimDevice &dev = g_sim[simKey(portId)];
+    // Unplugging is what kills the open connections, so the replug count
+    // moves HERE, not on the way back: an instance opened before the device
+    // went away stays deaf after it returns.
+    if (s == PortState::Gone && dev.state != PortState::Gone) ++dev.epoch;
+    dev.state = s;
+}
+
+CaptureMidiInput::PortState CaptureMidiInput::portState(const std::string &portId)
+{
+    return simDevice(portId).state;
+}
+
 std::vector<MidiPortInfo> CaptureMidiInput::listPorts() const
 {
+    // An unplugged device leaves the list (QBX-386); a failing one stays.
+    if (simDevice("capture").state == PortState::Gone) return {};
     return { MidiPortInfo{ "capture", "Capture (in-memory test port)", false } };
 }
 
@@ -163,11 +228,19 @@ void CaptureMidiInput::inject(const std::uint8_t *bytes, std::size_t size,
     if (!bytes || size == 0) return;
 
     MidiInputCallback cb;
+    std::string       id;
+    std::uint64_t     epoch = 0;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         if (!open_) return;
-        cb = cb_;               // copy, then call with NO lock held: a callback
-    }                           // that re-enters would otherwise self-deadlock.
+        cb    = cb_;            // copy, then call with NO lock held: a callback
+        id    = portId_;        // that re-enters would otherwise self-deadlock.
+        epoch = epoch_;
+    }
+    // A device that is gone, or came back since this instance opened, sends
+    // nothing here: its connection died with the unplug (QBX-386).
+    const SimDevice dev = simDevice(id);
+    if (dev.state == PortState::Gone || dev.epoch != epoch) return;
     if (cb) cb(bytes, size, hostTimeNs ? hostTimeNs : MidiOutScheduler::hostNowNs());
 }
 

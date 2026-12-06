@@ -430,6 +430,10 @@ private:
     qint64  minFrame_   = -1;
     qint64  maxFrame_   = -1;
     bool    afterMidiIn_ = false;
+    // QBX-386: scan from the last injection's capture frame instead of
+    // `startFrame` (the later of the two), so a capture that already holds an
+    // earlier note measures the note just played. Needs afterMidiIn.
+    bool    fromMidiIn_  = false;
     int     refChannel_  = -1;   // >= 0: bound onset(channel) - onset(refChannel)
 };
 
