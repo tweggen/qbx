@@ -31,12 +31,13 @@
  * clip, and never into a fragment either: a fragment is a path container but
  * not a lane.
  *
- * NOTE ON AN ARM THAT IS NOT LIVE. Since QBX-260 a project that was SAVED with
- * a track armed comes back armed but INERT — `SLiveMonitor` keeps it out of the
- * live set until the user arms it in this session, so loading a project does
- * not open the microphone (design D9). Such a lane is still armed, and this
- * census still reports it: that is the same answer the track's own Arm button
- * gives, and a badge that disagreed with the button would be the worse lie.
+ * NOTE ON A LOADED ARM. Until QBX-382 a project SAVED with a track armed came
+ * back armed but INERT (design D9), and this census reported it because the
+ * track's own Arm button did. Since QBX-382 the load itself DISARMS every
+ * audio-input track (a post-load pass in objects/track, which walks the roots
+ * through this census), so loading a project still opens no microphone, and an
+ * instrument track that stays armed is live: census, button and live set
+ * agree.
  */
 namespace sarm {
 

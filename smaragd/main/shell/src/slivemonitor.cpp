@@ -126,19 +126,18 @@ std::vector<std::pair<QString, SStdMixer *> > SLiveMonitor::arrangementMixers() 
     return out;
 }
 
-SLiveClosure SLiveMonitor::computeLiveClosure(
-    bool playing, bool recording, const std::vector<const STrack *> &inert ) const
+SLiveClosure SLiveMonitor::computeLiveClosure( bool playing, bool recording ) const
 {
     // THE MASTER FIRST, then every arrangement root (QBX-286). Each root is
     // walked on its own, so a MIDI track's consumer, a folder's members and a
     // skip reason are that root's - and an arrangement's members never meet
     // the master's folders.
     SLiveClosure out = sliveplan::computeClosure(
-        rootMixer(), playing, recording, inert, monitorArmingOption() );
+        rootMixer(), playing, recording, monitorArmingOption() );
     for( const auto &a : arrangementMixers() )
         sliveplan::mergeArrangement(
             out, a.second, a.first,
-            sliveplan::computeClosure( a.second, playing, recording, inert,
+            sliveplan::computeClosure( a.second, playing, recording,
                                        monitorArmingOption() ) );
     return out;
 }
@@ -530,6 +529,20 @@ void SLiveMonitor::attachLiveEvents( const SLiveClosure &closure )
             // would mean panicking and re-opening a port under a held key,
             // which is a worse failure than the one it fixes.
             if( it->source ) it->source->setSampleRate( rate );
+            // ITS DEVICE WENT AWAY (QBX-386, shell inv. 95). The entry stays:
+            // its sink is on the port's fan-out, which the hub keeps and feeds
+            // again when the device is back - no re-arm. Meanwhile the head
+            // says why, and the held notes are RELEASED: the device that would
+            // have sent their note-offs is gone, so a key down at the unplug
+            // would otherwise sound until the next disarm. Asking again on a
+            // later refresh while it is still gone is harmless - nothing can
+            // have been played since.
+            if( !hub->isOpen( feed.port ) ) {
+                if( it->source ) it->source->requestAllNotesOff();
+                attachSkips_.push_back( { feed.armed, QStringLiteral(
+                    "its MIDI input '%1' went away; it plays again when the "
+                    "device is back" ).arg( feed.port ) } );
+            }
             continue;
         }
 
@@ -973,8 +986,7 @@ bool SLiveMonitor::refreshPlan_()
 
     const bool playing = ( pendingPlaying_ >= 0 ) ? ( pendingPlaying_ != 0 )
                                                   : app_->isPlaying();
-    SLiveClosure want = computeLiveClosure( playing, app_->isRecordingActive(),
-                                            inertlyArmed_ );
+    SLiveClosure want = computeLiveClosure( playing, app_->isRecordingActive() );
     planSkips_ = want.skipped;
     // A LIVE LANE EXISTS IFF armed u monitor u metronome (design D9), where
     // the monitor half needs `mixer/monitorArming=any` since QBX-260 and is
@@ -1379,7 +1391,6 @@ void SLiveMonitor::forgetLiveState()
     current_   = SLiveClosure();
     departing_ = SLiveClosure();
     suspended_ = SLiveClosure();
-    inertlyArmed_.clear();
     skips_.clear();
     planSkips_.clear();
     attachSkips_.clear();
@@ -1414,7 +1425,7 @@ QString SLiveMonitor::skipReason( const STrack *track ) const
 
 // QBX-292: every armed track the live path leaves out, with its reason, ONE
 // [LIVE] line per track whose reason is new or changed (never one per
-// refresh). Two sources: the plan's (inert, monitor, no input, no
+// refresh). Two sources: the plan's (monitor, no input, no
 // instrument), attachLiveEvents' (no processor, no port, no sink). A third,
 // "it is in an arrangement", went with QBX-286: the plan walks every root now.
 void SLiveMonitor::reportSkips_()
@@ -1447,39 +1458,19 @@ void SLiveMonitor::reportSkips_()
     }
 }
 
-void SLiveMonitor::armedInSession( const SObject *track )
-{
-    const auto it = std::find_if( inertlyArmed_.begin(), inertlyArmed_.end(),
-                                  [track]( const STrack *t ) {
-                                      return static_cast<const SObject *>( t ) == track;
-                                  } );
-    if( it == inertlyArmed_.end() ) return;
-    TW_LOGI( "shell", "[LIVE] '%s' armed in this session: no longer inert",
-             ( *it )->getSName().toStdString().c_str() );
-    inertlyArmed_.erase( it );
-}
-
 void SLiveMonitor::projectChanged()
 {
-    // Arms that arrived in a project file are INERT (design D9). The flag
-    // itself is untouched -- it round-trips through the file exactly as it
-    // did -- but it does not make a track a monitoring source until the user
-    // arms it in THIS session, which is what `arm-track` clears.
-    inertlyArmed_.clear();
+    // A LOADED ARM IS AN ARM (QBX-382, the author's decision of 2026-12-06,
+    // replacing design D9's "a loaded arm is inert until armed again"). An
+    // instrument track saved armed is live as soon as the project is: this
+    // refresh() finds it armed and monitors it, with no re-arm. An AUDIO-input
+    // track saved armed never reaches here armed -- the load disarmed it (the
+    // post-load pass in objects/track/sliveinputactions.cpp), so a loaded
+    // project still opens no microphone, and its R button shows off rather
+    // than lit over a silent track.
     if( SProject *p = app_ ? app_->getCurrentProject() : nullptr )
         connect( p, &SProject::arrangementUnregistered, this,
                  &SLiveMonitor::onArrangementUnregistered, Qt::UniqueConnection );
-    if( rootMixer() ) {
-        // THE REAL POLICY, not a fixed one: this asks "which lanes would
-        // monitor", and seeding the inert set from a DIFFERENT rule than the
-        // one refresh() will apply is how a loaded project's arm would slip
-        // past design D9 under one of the two policies and not the other.
-        // Over EVERY root (QBX-286): an arm loaded inside an arrangement is
-        // just as inert.
-        const SLiveClosure all = computeLiveClosure( false, false, {} );
-        for( STrack *t : all.sources )
-            if( t->isArmedForRecording() ) inertlyArmed_.push_back( t );
-    }
     refresh();
 }
 
@@ -1489,8 +1480,11 @@ void SLiveMonitor::onArrangementUnregistered( const QString & )
     // removeRef() comes after this signal, and a delete is deferred), so the
     // recompute sees its members leave and the disarm path can still reach
     // them. A REGISTRATION is deliberately not followed: a load registers
-    // arrangements before projectChanged() has seeded the inert set, and a
-    // refresh then would monitor an arm that came out of the file (design D9).
+    // arrangements mid-load, before its post-load passes have disarmed the
+    // audio-input arms that came out of the file (QBX-382), and a refresh then
+    // would open their input. The rebuild comes once the load is done:
+    // projectChanged() on a switch, SApplication::onProjectLoadedForLive after
+    // a load into the current project.
     if( !current_.arrangements.empty() || !departing_.arrangements.empty() ) refresh();
 }
 
@@ -1754,8 +1748,6 @@ QString SLiveMonitor::describe() const
                  .arg( (qlonglong) countInRemainingFrames() )
                  .arg( (qlonglong) countInTotal_ );
     if( !lastRefusal_.isEmpty() ) s += QStringLiteral( " refused='%1'" ).arg( lastRefusal_ );
-    // APPENDED (QBX-291): how many loaded arms are still inert (design D9).
-    s += QStringLiteral( " inert=%1" ).arg( inertlyArmed_.size() );
     return s;
 }
 

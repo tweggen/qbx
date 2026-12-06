@@ -208,30 +208,87 @@ Phase 6 splits it into narrow context interfaces.
     `planSignature()` cannot see it and the `pumpEdits()` tick would never
     republish. Gate: `monitor_needs_arm`.
 
-11b. **A LOADED ARM IS INERT UNTIL IT IS ARMED OR DISARMED IN THIS SESSION**
-    (design D9; QBX-291). `projectChanged()` puts every track that arrives
-    armed, by the real policy, on `inertlyArmed_`: loading a project opens no
-    input and takes no lane live. `arm-track` raises
-    `SAppContext::trackArmedInSession(track)` BEFORE `liveLanesChanged()`, and
-    `SLiveMonitor::armedInSession()` takes the track off the list (one
-    `[LIVE] '<name>' armed in this session: no longer inert` line). A DISARM
-    counts too, because the button shows a loaded arm as armed, so its first
-    click disarms and its second must make the track live; and an
-    `arm-track armed="1"` on the still-armed track counts, with no flag
-    change. Before QBX-291 nothing took a track off the list, so such a track
-    could not be monitored for the rest of the session while a MIDI take on it
-    still recorded (the recorder does not consult the list). `describe()`
-    appends ` inert=<n>`. The testkit's `load-project` never runs the project
-    switch and so never fills the list; `open-project` does
-    (`SMainWindow::openProjectFile`'s sequence). Gate:
-    `live_arm_inert_after_open` (three sabotages: no session report, no second
-    `setCurrentProject` in the seam, only a flag CHANGE counting).
+11b. **A LOADED ARM: AN INSTRUMENT TRACK IS LIVE AT ONCE, AN AUDIO-INPUT TRACK
+    LOADS DISARMED** (QBX-382, the author's decision of 2026-12-06, which
+    replaces design D9's inert loaded arm). Until QBX-382 `projectChanged()`
+    put every track that arrived armed on an inert list (`inertlyArmed_`): the
+    R button was lit and nothing was heard until the user armed again, which
+    QBX-291 cured only by a re-arm (`arm-track` -> `armedInSession()`). The
+    author hit it with a sampler and a nassau-analogue track and called it a
+    bug. Now:
+    - an armed track whose input is MIDI (`midi:` / `keyboard`, an instrument
+      track whatever its slot 0 holds) is an ordinary arm. Nothing marks it:
+      `projectChanged()` only refreshes, and the plan takes it live with no
+      re-arm, its device notes heard.
+    - an armed track whose input is AUDIO (`STrack::hasAudioTrackInput()`,
+      the one spelling `sliveplan::isAudioInput` also reads) has its flag
+      CLEARED by the load, because a live microphone into the speakers can
+      feed back. The R button follows the flag, so it shows off: the button
+      is never lit over a track that is silent for a reason a re-arm would
+      cure. The clear is a POST-LOAD PASS registered from
+      `objects/track/sliveinputactions.cpp`, so every route through
+      `SLoadProjectAction` runs it -- File -> Open, the testkit's
+      `open-project` and `load-project` -- over every root
+      (`sarm::armedLanesInProject`), one
+      `[LOAD] '<name>' was saved armed with an audio input; loaded disarmed (QBX-382)`
+      line per track. It runs before `endLoad()`, so no refresh ever sees the
+      flag set.
+    - THE CLEAR IS NOT AN EDIT. It is a direct model write, not `arm-track`:
+      it is NO UNDO STEP (a load is not undoable and adds nothing to the
+      stack) and it does NOT MARK THE PROJECT MODIFIED (`hasUnsavedChanges()`
+      reads the undo stack's clean marker; see inv. 48-50), so opening a project
+      never asks to save because an arm was dropped; the next save simply
+      writes the track disarmed.
+    - NOT cleared, and still not live: an armed track with NO input, and an
+      armed MIDI track left out for a real reason (monitor Off, no
+      instrument). Their `[LIVE]` reasons (11c) are true, and a re-arm cures
+      none of them.
+    - `load-project` loads INTO the current project and runs no project
+      switch, so `projectChanged()` never sees it. `SApplication` therefore
+      hears `SProject::loaded()` of the current project
+      (`onProjectLoadedForLive`) and rebuilds the live set QUEUED: one
+      event-loop turn later, after File -> Open's second
+      `setCurrentProject()` has pushed the loaded rate (there it finds the
+      set `projectChanged()` built), and before the next script action after
+      a `load-project`. The same rebuild RELEASES the live state of the
+      document a `load-project` replaced (its refresh finds those tracks
+      leaving and disarms them). Without any rebuild that state dangled: the
+      next `open-project`'s teardown SIGSEGVed in `releaseLiveEntry` on the
+      freed track, a hazard that predates QBX-382 for any `load-project` over
+      a live lane. A synchronous `projectAboutToChange()` at `loaded()` was
+      tried and dropped because it gated nothing: the replaced root was
+      still alive at the queued rebuild in every run, with and without an
+      arranger holding it, under glibc's perturb (the `poisoned_heap`
+      variants of both cases).
+    - GONE with D9: `inertlyArmed_`, `SLiveMonitor::armedInSession()`,
+      `SAppContext::trackArmedInSession()`, the skip reason "it was armed by
+      loading the project", and `describe()`'s trailing ` inert=<n>` (it was
+      the last field, so nothing else moved). `open-project` stays: it is the
+      seam through the real project switch.
+    Gates: `live_arm_loaded_instrument` (QBX-291's `live_arm_inert_after_open`,
+    rewritten to this rule: open AND load-project, live at once, the note
+    heard), `live_arm_loaded_audio` (open AND load-project, the flag off, not
+    live, not modified, no undo step, an arrangement's arm too), each holding
+    the R button's `armLit=` (`describeHead()`) against the monitor's
+    `live=`; and `live_skip_reasons` F. Both new cases also run as
+    `poisoned_heap` variants (Linux), since each `load-project`s over a live
+    lane. SABOTAGES, six, all biting: no queued rebuild after a load (MIDI arm
+    left not live after `load-project`): both cases SIGSEGV at the next
+    `open-project`, the replaced document's live state dangling; no rebuild
+    on load NOR on the switch (the MIDI arm left inert on both routes): also
+    `live_skip_reasons` F fails on `live=on` and the button; the pass clears
+    nothing (audio arm left live): `live_arm_loaded_audio` fails on the
+    `[LOAD]` count, `sources=1` and `armLit=0`, on both routes; the pass sets
+    monitor Off instead of disarming (audio arm left LIT but silent): the live
+    set is right, and it fails on `armLit=0` and on the tooltip's
+    `NOT MONITORED` (then downstream on the resave still carrying the arm); the pass walks the master root only: fails on the count and on
+    `Arr:0`'s `armLit=0`; the load marks the project modified (the rejected
+    design): both cases fail on `assert-unsaved-changes`.
 
 11c. **AN ARMED TRACK THE LIVE PATH LEAVES OUT SAYS WHY** (QBX-292). Every
     skip used to be silent, so an armed instrument that played nothing live
     gave the log no line. Now `sliveplan::computeClosure` records each armed
-    track it leaves out in `SLiveClosure::skipped` (no input; inert, D9;
-    monitor Off; monitor Auto while the transport plays; no instrument in
+    track it leaves out in `SLiveClosure::skipped` (no input; monitor Off; monitor Auto while the transport plays; no instrument in
     slot 0 and no folder taking its events), `attachLiveEvents` records the
     three only it can know (no processor on the slot; its MIDI input does not
     open; no free consumer slot). A third source, "it is in an arrangement",
@@ -242,7 +299,8 @@ Phase 6 splits it into narrow context interfaces.
     reason is NEW OR CHANGED (never one per refresh), and raises
     `skipsChanged()`; `skipReason(track)` answers the arm button's tooltip
     (`NOT MONITORED: <reason>`), which every head refreshes on that signal.
-    `skipped` is diagnostics only and takes part in no set comparison, so a
+    The "inert, D9" reason went with QBX-382 (11b): no armed track is left out
+    for having been loaded any more. `skipped` is diagnostics only and takes part in no set comparison, so a
     reason changing never republishes a plan. Gate: `live_skip_reasons`
     (eight sabotages). Not gated: the three attach-time reasons (no headless
     MIDI backend refuses a port: capture and null both always open) and the
@@ -699,6 +757,10 @@ than guessed at. The trim floor already distinguishes the two cases
     the piano-roll dock has to be able to play it before any track is armed.
     `recorderSink()` is L4's hook and is spelled out now so the shape is fixed
     before there is a second consumer to argue with.
+    *Corrected by QBX-386 (inv. 95):* no CONSUMER closes a port, but the hub
+    itself closes one whose DEVICE went away and re-opens it, under the same
+    entry and fan-out, when the device is back; a port that fails to open is
+    kept and re-tried instead of being refused for the process.
 
 23. **MIDI-thru shares the sequenced feed's scheduler, and disarm PANICS it.**
     Two schedulers on one port would be two threads racing one device, and
@@ -2629,12 +2691,13 @@ above holds one flag over — and the mechanism is shared rather than copied.
   instrument live. "What is armed" therefore stopped being a question only the
   Record button cares about, and an armed lane can sit in an arrangement tab
   nobody has open — inv. 70's case, one flag over.
-- **AN INERT ARM STILL COUNTS.** A project saved with a track armed comes back
-  armed but NOT live (QBX-260 design D9 keeps a load from opening the
-  microphone). `sarm::armedLanesInProject()` reports it anyway, because that
-  is what the track's own Arm button shows and a badge disagreeing with the
-  button would be the worse lie. The tooltip states what an arm MEANS rather
-  than claiming a device state the badge does not read.
+- **A LOADED ARM COUNTS LIKE ANY OTHER.** Until QBX-382 a project saved with
+  a track armed came back armed but NOT live (design D9), and the badge
+  counted it because the track's own Arm button showed it. Since QBX-382
+  (11b) there is no such arm: an instrument track loads armed AND live, and an
+  audio-input track loads DISARMED, so badge, button and live set agree. The
+  tooltip still states what an arm MEANS rather than claiming a device state
+  the badge does not read.
 - **`sarmcensus.h` IS A SIBLING OF `ssolorules.h`, NOT A SHARED WALK.** Solo's
   walk lives with the audibility RULE because solo's effect IS that rule (in
   `global` scope it follows the reference graph, not the lane tree). An arm
@@ -2686,8 +2749,9 @@ and refusing visibly.
   `midiFeeds` like any other, so every retire, ownership and exclusion loop
   covers them unchanged; `SLiveClosure::arrangements` says which root holds
   them, and `topLevel` stays MASTER-only. `refresh()` and `projectChanged()`
-  both use it, so an arm loaded inside an arrangement is as inert as one on
-  the master (design D9).
+  both use it, so an instrument arm loaded inside an arrangement is as live as
+  one on the master, and the load disarms an arrangement's audio-input arm
+  exactly as it does the master's (QBX-382, 11b).
 - **THE PLAN.** One node per arrangement, shaped like the master node: its
   members as `liveChildren`, the arrangement's master-lane inserts, fader and
   channel map. The nodes are summed AFTER the master's half ("live output"),
@@ -2713,7 +2777,8 @@ and refusing visibly.
   master's under a closure. `SProject::arrangementUnregistered` triggers a
   `refresh()` while an arrangement is live (the root is out of the dictionary
   and still alive at that point); a REGISTRATION does not, because a load
-  registers arrangements before `projectChanged()` seeds the inert set.
+  registers arrangements before its post-load pass has disarmed the
+  audio-input arms the file carried (QBX-382, 11b).
 - Gates: `live_arrangement_arm` (unplaced; arrangement master lane 0.5, master
   lane 2.0: 0.278399 against the closed form 0.278385, every wrong route
   outside the band; released on disarm), `live_arrangement_with_master` (a
@@ -4313,3 +4378,92 @@ with the row's payload); the status bar's text on screen; a copy that fails
 (a full or read-only volume); a project folder behind a symbolic link
 (resolved by `canonicalFilePath`, measured nowhere); the file-list row drag of
 an outside clip (row 6, same code path as a browser row, no case drives it).
+
+## inv. 95 — a MIDI input port FOLLOWS ITS DEVICE: a port that failed to open, or whose device was unplugged, re-opens by itself when the device is (back) there, and every armed track, the recorder and the Options page follow with no re-arm (QBX-386)
+
+The author's rule (main/shell, 2026-12-06): no ordinary event may leave an
+armed track needing a re-arm to be heard; the live path follows by itself.
+The QBX-383 audit found the worse case (row C): `SMidiInputHub::portFor()`
+put a port whose `open()` failed on a `failed_` list and refused that name for
+the rest of the PROCESS, and no backend reported a disconnect, so a
+controller plugged in after the arm, or unplugged and plugged back in while
+armed, stayed dead until an application restart. Re-arming did not help.
+
+1. **A PORT IS AN ENTRY; ITS DEVICE COMES AND GOES BENEATH IT.** The hub's
+   `Port` (name, fan-out, every sink on it, the recorder's included) is made
+   on the first ask and kept for the process, OPEN OR NOT. `live` is the
+   hub's view: opened and its device still there. `isOpen()` and `describe()`
+   report it, not the backend's `isOpen()` (an ALSA port whose device left
+   still has its client).
+2. **A FAILED OPEN IS RE-TRIED, LOGGED ONCE.** Every attach (`fanoutFor`,
+   `recorderSink`) asks again while the device is LISTED - an unlisted name
+   (a project from another machine) waits for the poll, so a refresh never
+   makes and drops a sequencer client. `... would not open; it is retried
+   while it is listed` is logged once per failure streak.
+3. **ONE POLL, EVERY BACKEND.** `SApplication` runs `SMidiInputHub::poll()`
+   every `kPollMs` (500 ms) on the main thread. No backend notification is
+   used: WinMM has none, and the CoreMIDI notify proc and the ALSA announce
+   port would be two more mechanisms compiled nowhere this repository's CI
+   runs. One tick lists the ports once and, for every held port:
+   - **gone** - its device left the list (or, WinMM, its index now names a
+     different device), or `MidiInput::isConnected()` says the connection
+     died: ALSA checks the subscription (`snd_seq_get_port_subscription`),
+     which dies with its sender even when a fast replug lands at the same
+     `client:port` between two ticks; CoreMIDI and WinMM answer `isOpen()`
+     and rely on the list. The port is CLOSED and logged `went away`; the
+     fan-out and its sinks stay.
+   - **back** - not live and its device is listed: re-opened into the SAME
+     fan-out (same `MidiInput` object, the callback never moves). The id is
+     re-resolved by NAME (`resolveIn`); a port held by an id that no longer
+     resolves - ALSA renumbers a replugged client, WinMM shifts indices, and
+     the Options selection stores ids - is found by the device NAME it had
+     when it was last open.
+   The ALSA probe keeps ONE enumeration client for its `listPorts()` while
+   not open, rather than one throwaway client per call: a client per tick
+   would announce a client start and exit to every sequencer user twice a
+   second.
+4. **WHO FOLLOWS.** `pollMidiInputs()` raises `liveLanesChanged()` when a
+   port went or came back, then `SSamplerKeyTaps::sync()`, then
+   `midiInputPortsChanged()`:
+   - a port that came back WITH sinks is heard already (the live lane's,
+     the recorder's and the sampler taps' rings sit on its fan-out); one that
+     was never open re-attaches through the refresh, whose attach asks again;
+   - while a live entry's port is gone, `attachLiveEvents` keeps the entry,
+     RELEASES its held notes (`requestAllNotesOff`: the device that would
+     have sent the note-offs is gone, so a key down at the unplug would sound
+     until the next disarm) and reports `its MIDI input '<port>' went away;
+     it plays again when the device is back` as the head's NOT MONITORED
+     reason; an arm while the port fails still reads `its MIDI input
+     '<port>' is not open`;
+   - the Options MIDI page, while open, rebuilds both port lists from
+     `midiInputPortsChanged()` (`refreshMidiPorts`), keeping the user's
+     selection, and showing a port the STORED selection names selected when
+     it appears; an untouched list is re-remembered, so OK still writes
+     nothing for it (servicesui inv. 15).
+5. **NOTHING WAITS FOR A DEVICE.** A failing or vanished port costs one
+   failed `open()` per tick; every backend's `open()` fails fast, and a gone
+   port's close joins only our own ALSA poll thread.
+
+Gates (all fail on main 36c2a2c4 with this PR's capture seam in place - the
+shell files reverted, the devices and testkit halves kept):
+`midi_port_recovery_arm` (gate 1: armed while the capture port FAILS, the head
+and log say why, logged once across three polls; back, no re-arm, a note's
+onset within 12288 frames and the closed-form level),
+`midi_port_recovery_replug` (gate 2: a held note, the port GOES, the note is
+released, the head says why; back, the next note heard with no re-arm; gone
+and back between two polls, re-opened through `isConnected`),
+`midi_port_recovery_record` (gate 3: a take refused while the port fails,
+then four notes recorded once it is back; gone and back, four notes again),
+`midi_port_recovery_options` (an open Options page loses and regains the
+capture port). The seam is `midi-in-port-state` (gate 0): the capture
+backend's simulated device, process-wide per port id (`fail` | `gone` |
+`back`; gone kills every open connection for good, as an ALSA subscription
+dies).
+**NOT GATED (hand checks):** a real USB controller unplugged and plugged back
+in on Linux (ALSA), macOS (CoreMIDI) and Windows (WinMM); the ALSA
+`isConnected()` subscription check and the persistent enumeration client run
+only against a real sequencer, and the CoreMIDI and WinMM paths are not
+compiled by Linux CI (their backend files are unchanged: they rely on the
+list poll); the Options page on screen while a device is plugged in; a
+CoreMIDI device whose endpoint keeps its unique id across a replug and is
+re-connected by CoreMIDI itself (the hub then sees nothing to do).

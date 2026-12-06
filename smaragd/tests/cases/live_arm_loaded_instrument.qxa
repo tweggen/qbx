@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-382: AN INSTRUMENT TRACK SAVED ARMED IS LIVE AS SOON AS THE PROJECT IS
+  LOADED - NO RE-ARM (shell CONTRACT 11b).
+
+  This case was live_arm_inert_after_open (QBX-291), which gated design D9's
+  rule that a loaded arm is INERT until the user arms it again in the session.
+  The author replaced that rule on 2026-12-06 after hitting it with a sampler
+  and a nassau-analogue track: the R button was lit and nothing was heard. Its
+  three sections became the two below; the inert half and the re-arm cure are
+  gone because there is nothing left to cure. The AUDIO half of the decision
+  (an audio-input track loads disarmed) is live_arm_loaded_audio.
+
+  BOTH LOAD ROUTES. load-project loads INTO the running project and runs no
+  project switch, so SLiveMonitor::projectChanged() never sees it (the
+  finding QBX-291 was built on): what makes the track live there is
+  SApplication::onProjectLoadedForLive, the queued rebuild on
+  SProject::loaded(). open-project is File -> Open's sequence (an empty
+  project made current, the load, setCurrentProject() again).
+
+  Each section holds THREE readings against each other: the live monitor
+  (assert-input-meter's describe(): live=, midi=), the R button
+  (assert-track-head's armLit=, read off the button), and its tooltip (no
+  "NOT MONITORED" reason). A lit button over a track that is not live is the
+  bug; so is a live track whose button is off.
+    A. armed in THIS session: live (the baseline the loads must reproduce)
+    B. load-project: live at once, the button lit, no reason; nothing to
+       save and no undo step pushed by the load
+    C. open-project: the same, the undo history empty; then a note is played
+       on the input and HEARD, against live_instrument_play's 12288-frame
+       onset bound.
+-->
+<SActionScript version="1" name="live_arm_loaded_instrument">
+
+  <setup project="new"/>
+
+  <actions>
+    <!-- ===================================== A. armed in this session -->
+    <add-track index="-1"/>
+    <insert-plugin trackPath="0" slotIndex="0"
+                   format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="0" nOut="2"
+                   isInstrument="true"/>
+    <set-track-input trackPath="0" input="midi:capture:any"/>
+    <arm-track trackPath="0" armed="1"/>
+    <assert-input-meter trackPath="0" contains="live=on"/>
+    <assert-input-meter trackPath="0" contains=" midi=1"/>
+    <assert-track-head trackPath="0" contains="|armLit=1"/>
+    <save-project path="../../build/test-output/live_arm_loaded_instrument/armed.qxp"/>
+
+    <!-- ======================== B. load-project: live, no re-arm -->
+    <load-project path="../../build/test-output/live_arm_loaded_instrument/armed.qxp"/>
+    <assert-instrument-slot trackPath="0" present="1" format="clap"
+                            uid="tw.test.clap.sine" state="Active"/>
+    <assert-input-meter trackPath="0" contains="live=on"/>
+    <assert-input-meter trackPath="0" contains=" midi=1"/>
+    <assert-track-head trackPath="0" contains="|armLit=1"/>
+    <assert-track-head trackPath="0" absent="NOT MONITORED"/>
+    <!-- An instrument arm is never touched by the load: no disarm line. -->
+    <assert-log contains="loaded disarmed" minCount="0" maxCount="0" since="load-project"/>
+    <!-- The save marked the stack clean; a load that pushed anything would
+         have moved it off the clean index. -->
+    <assert-unsaved-changes expect="0"/>
+
+    <!-- ========================= C. open-project: live, and heard -->
+    <open-project path="../../build/test-output/live_arm_loaded_instrument/armed.qxp"/>
+    <assert-instrument-slot trackPath="0" present="1" format="clap"
+                            uid="tw.test.clap.sine" state="Active"/>
+    <assert-input-meter trackPath="0" contains="live=on"/>
+    <assert-input-meter trackPath="0" contains=" midi=1"/>
+    <assert-track-head trackPath="0" contains="|armLit=1"/>
+    <assert-track-head trackPath="0" absent="NOT MONITORED"/>
+    <assert-unsaved-changes expect="0" undoEntries="0"/>
+
+    <wait-ms ms="600"/>
+    <midi-in-event kind="noteon" key="60" velocity="100" channel="0"/>
+    <wait-ms ms="1500"/>
+    <dump-playback-capture filename="loaded_open.wav" minFrames="72000"/>
+    <assert-audio-onset filename="loaded_open.wav" afterMidiIn="1" channel="0"
+                        threshold="0.05" maxFrame="12288"/>
+    <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="1"/>
+  </assertions>
+</SActionScript>
