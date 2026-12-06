@@ -203,7 +203,10 @@ Files: `ssamplereditor.h` (the window, its registry, the tap, the seams),
     (`SSamplerEditor::dropZoneRange`; the author, 2026-12-06, QBX-378, which
     replaced the one-key zone for browser rows and outside files alike;
     velocity as `add-zone` defaults, 1..127); more than one, REFUSED with the
-    zones named. `file:<path>` is the src as written; `asset:<name>`
+    zones named. `file:<path>` comes INTO THE PROJECT first (QBX-380,
+    item 19 below, objects/sampler CONTRACT 46): copied into `media/`, or
+    in place when inside the project folder, the src naming it
+    project-relative (untitled: where it lies, absolute); `asset:<name>`
     links the asset, which only `set-layer` can do, so a new zone or layer for
     an asset is ONE `SCompositeAction` (the add with an explicit id from
     `nextId`, QBX-265, then `set-layer` on the layer id after it). `media:` is
@@ -267,7 +270,7 @@ Files: `ssamplereditor.h` (the window, its registry, the tap, the seams),
     its moves and its drop there (the QBX-376 measurement under invariant 14),
     the move is accepted only over a target (`dropTargetAt`, the hit test a
     browser row gets), and the drop is `outsideAudioDrop` -> invariant 14's
-    rule (`dropOn( "file:<path>", key, zone, why, copyIn = true )`): on a pad
+    rule (`dropOn( "file:<path>", key, zone, why )`): on a pad
     the pad's key (the pad-recording rule; a pad with no key takes nothing),
     on a key or empty Map grid the key, on a Map rectangle or the Zone view
     the zone.
@@ -278,6 +281,12 @@ Files: `ssamplereditor.h` (the window, its registry, the tap, the seams),
       copy; the layer's src is `file:` + the copy project-relative
       (`SFilePathRef::toStored`). Undo leaves the copy (plan 38). A copy that
       fails refuses the drop with the reason. The status line names the copy.
+      *Since QBX-380* the decision is `smediadrop::bringIntoProject` (shell
+      inv. 92), taken by `dropOn` for EVERY `file:` source, so a
+      media-browser row is copied the same way, and a file already INSIDE
+      the project folder is used IN PLACE (src project-relative, nothing
+      copied, the status line "“<name>” is in the project folder already:
+      the layer uses it in place as <path>.").
     * **An untitled project** has no folder: as plan 38 does (its
       `materialiseIntoProject` falls back to the source), the layer names the
       file WHERE IT LIES, absolute, and the status line says it was not copied
@@ -356,6 +365,7 @@ geometry or a grab (sizes are asserted as constraints, minimum == maximum).
 | `sampler_drum_kit_editor` | QBX-351 stage 3 (objects/sampler inv. 40): "Build drum kit from folder…" with nothing queued cancels and changes nothing; on a program that plays no zone nothing is asked and the kit goes in with its report; on one that plays a zone the question is asked, NO keeps it exactly with no step, YES replaces it in one undo step; the report marks the unclassified, ambiguous, by-audio, split-by-sound and not-one-shot lines; a folder with nothing to map is refused in words |
 | `sampler_q7_drop` | a file on an empty key, on a covered key, on a key two zones cover (refused, unchanged), on a Map rectangle and on empty Map grid, an asset as one composite (one undo), on a pad, on the Zone view's zone with and without a layer; media and unknown payloads and a hidden view refused |
 | `sampler_audio_drops` | QBX-378 (item 19, objects/sampler inv. 44): untitled, the file used where it lies and said so; an empty octave gives the whole octave rooted on the drop key; between two zones only the free run; at the octave's top it stops at B; a covered key replaces layer 1; copied into `media/` byte for byte, the same bytes reused, a same-named file "(2)", undo keeps the copy, a key two zones cover refused and nothing copied; a pad (uncovered, covered, two zones), a Map rectangle and empty grid, the Zone view; each one undo step, redo the same zone; several audio files and a text file refused; an outside wav on the arranger still a clip |
+| `sampler_drops_copy` | QBX-380 (item 19, objects/sampler inv. 46, shell inv. 92): a browser row and an OS drop each: untitled used where it lies (absolute) and said; copied into `media/` byte for byte, the src `file:media/<name>`, nothing outside; undo lists the copy in Unused files and the file list, redo takes it off; a file inside the project folder used in place (`file:loops/Loop.wav`), nothing copied |
 | `zip_drops` | QBX-376 (objects/sampler inv. 43): a zip from outside or a browser zip row, dropped on a key, a pad with no key, a Map point, the Zone view or the editor's body, builds a drum kit through the one flow (untitled refused; nothing asked on an empty program; NO keeps a program that plays a zone, YES replaces it, one undo restores it); no layer names the zip; two zips refused with the reason; a zip and a wav refused with the reason (QBX-378), on a key and on the body |
 
 ### Sabotages (QBX-279)
@@ -381,8 +391,9 @@ blank). The full list is in proposal 56 §11 "Q7 as built".
 - A `media:` drop is refused, not placed; an OS file drop (`text/uri-list`)
   is taken for a zip (item 14) or one audio file (item 19, QBX-378). A drop's
   key on the Pad view is the pad's key as the program maps it; a pad with no
-  key takes no drop. A media-browser `file:` row is still the layer's src as
-  written (not copied): QBX-378 copies only what comes from outside.
+  key takes no drop. *(QBX-380: a media-browser `file:` row is brought into
+  the project as an OS drop is -- item 19; it used to be the src as
+  written.)*
 - QBX-378: a drag from a real file manager and the drag cursor over a view
   (the seam sends the same three events with `QMimeData::setUrls`); a copy
   that fails (a full or read-only volume).

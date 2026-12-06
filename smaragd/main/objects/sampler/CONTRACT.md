@@ -1092,7 +1092,8 @@ changed for it.
       (invariant 43). A drop with no audio file and no zip is not taken.
     - **The arranger is unchanged**: an outside audio file dropped on a lane
       becomes a clip (`SAddSampleAction` over the file as it lies), asserted
-      in `sampler_audio_drops`.
+      in `sampler_audio_drops`. *(QBX-380: the arranger now brings it into
+      the project first, shell inv. 92; the clip is still asserted there.)*
     - **Gate**: `sampler_audio_drops` (every branch above, with undo/redo and
       the copy byte for byte); `sampler_q7_drop` and `sampler_library_drop`
       (the range for browser rows, on a program of its own and on a library
@@ -1102,7 +1103,41 @@ changed for it.
       view (the seam sends the same three events with
       `QMimeData::setUrls`); a copy that fails; a file already inside the
       project folder dropped from outside is copied into `media/` too (no
-      in-place rule here, unlike invariant 41).
+      in-place rule here, unlike invariant 41). *(Superseded by invariant
+      46: such a file is used in place.)*
+
+### QBX-380: every file dropped in the sampler editor comes into the project
+
+46. **A `file:` SOURCE DROPPED IN THE SAMPLER EDITOR COMES INTO THE PROJECT,
+    WHATEVER CARRIED IT** (the author's rules: "a file dropped from disk is
+    copied into the project"; a path outside the project is never newly
+    written). Invariant 44 copied an OS drop's file only; a media-browser
+    `file:` row (the local source's payload, `drop-resource`'s) kept its path
+    as written. Now `SSamplerEditor::dropOn` brings EVERY `file:` source in,
+    after the target is resolved (a refused drop copies nothing), by the one
+    rule shell CONTRACT inv. 92 states (`smediadrop::bringIntoProject`), the
+    first that applies:
+    - **untitled** project: the layer names the file WHERE IT LIES, absolute
+      (no longer the spelling the payload carried), and the status line says
+      it was not copied and to save and drop again; not refused;
+    - **inside the project's folder** (symbolic links resolved, invariant
+      41's reading): USED IN PLACE, src `file:` + its path relative to the
+      project file, nothing copied, the status line "“<name>” is in the
+      project folder already: the layer uses it in place as <path>.";
+    - **anywhere else**: COPIED into `<project>/media/` by
+      `smediadrop::materialiseIntoDir` (invariant 44's copy rules), src
+      `file:media/<name>`; a copy that fails refuses the drop with the reason.
+    - **Undo** removes the zone or puts the layer back and LEAVES the copy;
+      Unused files (shell inv. 90) and the project's file list (inv. 91) list
+      it, the redo takes it off both.
+    - An `asset:` source is linked as before; `media:` is still refused.
+    - **Gates**: `sampler_drops_copy` (a browser row and an OS drop: untitled,
+      copied, the reference project-relative, nothing outside, undo listed,
+      redo used, in place); `sampler_audio_drops` (invariant 44's, unchanged);
+      `sampler_q7_drop`, `sampler_library_drop`, `sampler_q9_empty_layer_gap`
+      (untitled browser rows: the src is now the file's absolute path).
+    - **Not gated**: a drag out of the real browser panel (the seam sends the
+      row's payload in the same three events); a copy that fails.
 
 ## Value syntax (the front end's, DESIGN §2.1)
 
