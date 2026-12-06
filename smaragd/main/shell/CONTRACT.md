@@ -4055,9 +4055,9 @@ nothing at all, so what it extracts is listed here until something uses it.
 
 1. **ONE SCAN, TWO GROUPS.** `sunusedfiles::scan()` (model CONTRACT, "The
    unused-files scan") returns the RECORDINGS group -- `srecfiles::scanUnused`
-   exactly as inv. 67 has it, untouched, because `cleanup-takes files="1"`
-   acts on that list and a media copy must never become something the takes
-   sweep offers to bin -- and the MEDIA FOLDER group: every regular,
+   as inv. 67 has it, never WIDENED, because `cleanup-takes files="1"` acts
+   on that list and a media copy must never become something the takes sweep
+   offers to bin -- and the MEDIA FOLDER group: every regular,
    non-hidden file below `<project>/media/` that nothing references. A file
    both would list (the recording scan's MODEL half sees a still-alive extern
    file nothing places, which may be a drop copy whose clip was undone) is
@@ -4078,6 +4078,17 @@ nothing at all, so what it extracts is listed here until something uses it.
    file of every layer that PLAYS on a lane a root places (sampler inv. 39).
    A program on a track an undo removed is alive (the inverse pins it) and
    references nothing.
+   **THE RECORDINGS GROUP COUNTS THE SAME REFERENCES** (QBX-375), minus a
+   loaded orphan's file: what an asset BODY reaches
+   (`srecfiles::collectAssetContent()`, one walk for both scans) and what a
+   ReferenceProvider reports (`sunusedfiles::providedFiles()`). Until then
+   the recording scan asked `assetNameOf()` of the extern file ITSELF, which
+   a file-backed asset (`create-file-asset`; every recording made in the
+   sampler) never is -- its body is an `SCut` over the file -- so the dock
+   listed a sampler recording from the moment it landed, and "Clean up
+   takes..." with its trash choice moved to the OS trash the WAV the asset
+   and the sampler play. A file a group calls used is never one the sweep
+   bins.
 3. **THE NAME IS "Unused files"**: the dock's title, the View menu entry
    (`&Unused files`) and the resources list's item (`Unused files...`). The
    list shows a bold, inert HEADING per group that has rows -- "Recordings"
@@ -4117,11 +4128,21 @@ group, the dock with no Recordings heading; still after a collecting drain;
 redo takes it off; `remove-sample` lists it again, the recording scan
 listing nothing; a `create-file-asset` over it takes it off -- the asset's
 BODY is walked -- and `remove-asset` lists it again, before and after a
-collecting drain; the undos take it off). The recording scan asks
-`assetNameOf()` of the extern file itself and so lists a file-backed
-asset's file as "no clip places it": a defect of its own, filed as QBX-375
-and not changed here (the recording rule did not move). `unused_recordings_list.qxa` and the cleanup cases are
-unchanged and still pass: the recording rule did not move.
+collecting drain; the undos take it off; since QBX-375 the recording scan
+lists nothing while the asset holds it). `unused_recordings_list.qxa` and
+the cleanup cases are unchanged and still pass. `unused_recordings_file_asset.qxa`
+(QBX-375, on a saved project): a user's own file and a capture in the
+project folder, each held by a `create-file-asset` (count 0, the dock's
+Recordings group 0) and listed again by `remove-asset` (the capture before
+and after a collecting drain); a `place-sampler-recording` landing (not
+listed; its asset removed, still not listed, because the sampler plays it;
+both undone, listed; redone, not); then `cleanup-takes files="1"` -- the one
+case that runs it -- logging `binned 0 orphan recording(s), 0 could not be
+moved` with all three files still on disk. Its CTest entry points
+XDG_DATA_HOME into its own output folder, so on Linux a defective sweep
+moves the files into a trash of the case's own; with the fix nothing moves.
+Sabotage, each measured: the old `assetNameOf()` check restored, the
+providers left out, and main's scan whole each fail it.
 
 **NOT GATED (hand checks):** the dock's pixels -- the bold heading, the
 summary line's wording -- and the resources list's right-click item (no seam

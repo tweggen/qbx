@@ -86,11 +86,11 @@
     <!-- ============================== an ASSET over the copy: in use -->
     <create-file-asset filePath="../../build/test-output/unused_files_drop_copy/proj/media/kick.wav"
                        assetName="Kick"/>
-    <!-- The media group walks the asset BODY (an SCut over the file). The
-         recording group is not asserted here: it asks
-         assetNameOf() of the extern file itself and so lists a file-backed
-         asset's file as "no clip places it" (a defect of its own, QBX-375). -->
-    <assert-unused-files media="0" absent="m0="/>
+    <!-- Both groups walk the asset BODY (an SCut over the file). Until
+         QBX-375 the recording group asked assetNameOf() of the extern file
+         itself and listed the file as "no clip places it". -->
+    <assert-unused-files recordings="0" media="0" absent="m0="/>
+    <assert-unused-recordings count="0"/>
     <!-- the asset removed: listed, before anything the removal released is
          collected and after. Before, the extern file is STILL IN THE PROJECT,
          alive and placed by nothing, so the recording scan's MODEL half

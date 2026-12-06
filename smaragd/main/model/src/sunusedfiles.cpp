@@ -5,9 +5,7 @@
 #include <QFileInfo>
 #include <QVector>
 
-#include "app/model/sclipwindow.h"
 #include "app/model/sexternfile.h"
-#include "app/model/slink.h"
 #include "app/model/sproject.h"
 #include "app/model/sunusedclips.h"
 #include "app/model/svaultref.h"
@@ -18,18 +16,6 @@ QVector<sunusedfiles::ReferenceProvider> &providers()
 {
     static QVector<sunusedfiles::ReferenceProvider> p;
     return p;
-}
-
-// What an ASSET BODY reaches: the body, each link's object and each window's
-// content, as srecfiles::collectPlacedContent walks a root. An asset is
-// something the user named and can place later, so what it holds is in use.
-void collectFrom( SObject *obj, QSet<const SObject *> &out )
-{
-    if( !obj || out.contains( obj ) ) return;
-    out.insert( obj );
-    if( SClipWindow *w = SClipWindow::of( obj ) ) out.insert( &w->windowContent() );
-    for( SLink *lk : obj->childLinks() )
-        if( lk ) collectFrom( &lk->getSObject(), out );
 }
 
 // Is `rel` (a path below the media folder, '/'-separated) hidden, or inside a
@@ -74,8 +60,7 @@ QSet<QString> referencedFiles( SProject *project )
     // cannot disagree about what "placed" means -- and what an asset holds.
     QSet<const SObject *> placed;
     srecfiles::collectPlacedContent( project, placed );
-    for( const QString &name : project->assetNames() )
-        collectFrom( project->asset( name ), placed );
+    srecfiles::collectAssetContent( project, placed );
 
     const QHash<QString, SExternFile *> &xf = project->externFiles();
     for( auto it = xf.cbegin(); it != xf.cend(); ++it ) {
@@ -93,9 +78,17 @@ QSet<QString> referencedFiles( SProject *project )
             out.insert( keyOf( e.contentFile ) );
 
     // The slices' own references (a sampler layer's file).
+    for( const QString &path : providedFiles( project, placed ) ) out.insert( keyOf( path ) );
+    return out;
+}
+
+QStringList providedFiles( SProject *project, const QSet<const SObject *> &placed )
+{
+    QStringList out;
+    if( !project ) return out;
     for( ReferenceProvider p : providers() )
         for( const QString &path : p( *project, placed ) )
-            if( !path.isEmpty() ) out.insert( keyOf( path ) );
+            if( !path.isEmpty() ) out << path;
     return out;
 }
 

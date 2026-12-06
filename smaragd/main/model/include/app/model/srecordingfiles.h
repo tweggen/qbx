@@ -65,21 +65,31 @@ struct Orphan {
  * timing, so the list may not be asked of them. Two sources:
  *
  *  - the DISK: a file that passes isCaptureName(), exists, and shares its name
- *    with no extern file a clip places or an asset registers. Candidates are
+ *    with no file in use (see IN USE below). Candidates are
  *    the project's own directory (a saved project) and the files this
  *    document's recorder wrote (SProject::captureFiles -- the only way to find
  *    an UNTITLED project's captures without sweeping a shared directory such
  *    as Documents, which holds other projects' recordings). A press whose take
  *    was undone, refused by every armed lane, or a project saved without it;
- *  - the MODEL: an `SExternFile` the project still holds with NO PLACEMENTS,
- *    which is not a registered asset, and which the disk half did not already
- *    list. That catches what the disk cannot see: a user's own sample whose
+ *  - the MODEL: an `SExternFile` the project still holds that is not in use,
+ *    and which the disk half did not already list. That catches what the disk cannot see: a user's own sample whose
  *    clips are all gone, or a recording whose file was moved away. A capture
  *    is never listed twice, so its entry reads the same either way.
  *
- * A PLACED RECORDING IS NEVER LISTED: being placed is the one question asked
- * of the objects, and a placed file's objects are alive because a clip holds
- * them.
+ * IN USE, the one question asked of the objects (a file in use is held by
+ * objects alive BECAUSE it is in use):
+ *  - what a root PLACES (collectPlacedContent);
+ *  - what a registered asset's BODY reaches (collectAssetContent) -- the body,
+ *    its links, each window's content. A FILE-BACKED asset (`create-file-
+ *    asset`, so every recording made in the sampler) is an SCut OVER the
+ *    extern file; asking `assetNameOf()` of the extern file itself, as this
+ *    did until QBX-375, never matched and `cleanup-takes files="1"` binned
+ *    the file the asset plays;
+ *  - what a slice reports through sunusedfiles::providedFiles() for the set
+ *    above (a sampler layer's `file:` source on a placed lane), compared by
+ *    sunusedfiles::keyOf() and, for the disk half, by name.
+ * These are the Unused files scan's references (sunusedfiles::
+ * referencedFiles) minus a LOADED ORPHAN's file, so the two scans agree.
  *
  * READ-ONLY. It removes nothing and touches nothing -- which is what lets the
  * dock and the clean-up share it, and what makes the COUNT gateable while the
@@ -94,6 +104,13 @@ QList<Orphan> scanUnused( SProject *project );
  * Unused files scan asks the SAME question rather than a copy of it.
  */
 void collectPlacedContent( SProject *project, QSet<const SObject *> &out );
+
+/**
+ * EVERY OBJECT A REGISTERED ASSET HOLDS: each asset body, each object its
+ * links reach and each clip window's content, added to `out` (QBX-375). The
+ * walk both scans ask "does an asset hold this?" of, so they cannot disagree.
+ */
+void collectAssetContent( SProject *project, QSet<const SObject *> &out );
 
 } // namespace srecfiles
 

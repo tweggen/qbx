@@ -814,6 +814,10 @@ changed for it.
       shell's lane-programs hook), so a kit's copies in `media/` are listed
       only while nothing plays them. Never every program alive: one on a
       track an undo removed is pinned by the inverse and references nothing.
+      The RECORDING scan asks the same provider (QBX-375,
+      `sunusedfiles::providedFiles()`), so a recording made in the sampler
+      is never offered to `cleanup-takes files="1"` while a layer plays it,
+      even after its asset was removed.
     - **A `<vaultref>` stays while the text names its hash**: an overlay
       verb's `src.was` or a library base that names a `vault:` item keeps its
       reference element after a pass that replaced what PLAYS. That is

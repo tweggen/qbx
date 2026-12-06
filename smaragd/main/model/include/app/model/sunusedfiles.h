@@ -33,9 +33,11 @@ class SProject;
  *
  * TWO GROUPS, ONE LIST:
  *
- *  - RECORDINGS: `srecfiles::scanUnused`, exactly as it was. It is also what
- *    `cleanup-takes files="1"` acts on, so it is not widened: a media copy
- *    must never become something the takes sweep offers to bin.
+ *  - RECORDINGS: `srecfiles::scanUnused`. It is also what `cleanup-takes
+ *    files="1"` acts on, so it is not widened: a media copy must never become
+ *    something the takes sweep offers to bin. Since QBX-375 it strikes off
+ *    what this scan does (an asset body's file, a provider's file), so the
+ *    sweep never bins a file this scan calls used.
  *  - MEDIA FOLDER: scanMedia() -- every regular, non-hidden file below
  *    `<project>/media/` that nothing in the project REFERENCES.
  *
@@ -73,6 +75,10 @@ QString mediaDirOf( const SProject *project );
 typedef QStringList ( *ReferenceProvider )( const SProject &project,
                                              const QSet<const SObject *> &placed );
 void registerReferenceProvider( ReferenceProvider provider );
+
+/// What every registered provider reports for `placed`, absolute paths, as
+/// given. referencedFiles() and srecfiles::scanUnused() both ask it (QBX-375).
+QStringList providedFiles( SProject *project, const QSet<const SObject *> &placed );
 
 /// Every file the project references now (see the namespace note), each as
 /// keyOf() spells it.

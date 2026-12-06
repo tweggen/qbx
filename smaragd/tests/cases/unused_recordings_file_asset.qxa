@@ -1,0 +1,160 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<SActionScript version="1" name="unused_recordings_file_asset">
+
+  <!-- QBX-375 (shell CONTRACT inv. 90, model CONTRACT "The recorder's
+       capture-file NAME CONVENTION, and the unused-recordings scan").
+
+       A FILE A REGISTERED ASSET PLAYS IS IN USE, and `cleanup-takes
+       files="1"` must never move it to the trash.
+
+       A FILE-BACKED asset (`create-file-asset`, QBX-272; what
+       `place-sampler-recording` emits for every recording made in the
+       sampler) registers an SCut OVER the file's extern-file object as the
+       asset BODY. Until this the recording scan asked `assetNameOf()` of the
+       EXTERN FILE ITSELF, which is never the body, so it listed the file:
+       the model half as "no clip places it", and the disk half, for a
+       capture-named file in the project folder, as "a recording no clip
+       uses". `cleanup-takes files="1"` bins what that scan returns. The scan
+       now walks each asset body as a root is walked (the body, its links,
+       each window's content), the walk the Unused files media scan already
+       made, and asks that scan's ReferenceProviders too (a sampler layer's
+       `file:` source), so the two agree about what is in use.
+
+       Still from DISK against REFERENCES, never from object lifetime
+       (convention unused-recordings-independent-of-lifetime): removing the
+       asset lists the file again, and a capture stays listed after what the
+       removal released is collected.
+
+       Gated, on a SAVED project (the disk half reads the project folder):
+         A  a user's own file: placed, removed (nothing to list: the extern
+            file leaves with its clip), an asset over it holds it (count 0),
+            remove-asset lists it again (model half), undo holds it again;
+         B  a capture-named file in the project folder, nothing over it:
+            listed (the control, so a 0 below means the asset struck it
+            off); an asset over it holds it (count 0, the dock's
+            Recordings group 0 too); remove-asset lists it, before and after
+            a collecting drain; undo holds it again;
+         D  a recording landed in the sampler (place-sampler-recording: a
+            layer playing the capture AND a file-backed asset over it): not
+            listed; the asset removed, still not listed, because the sampler
+            plays it (its ReferenceProvider, the Unused files scan's own);
+            both undone, listed; redone, not;
+         C  `cleanup-takes files="1"` with all of that in place: nothing
+            binned and nothing failed to move, ALL THREE files still on disk.
+
+       THE TRASH. Under the defect, C moves the files to the OS trash.
+       Under CTest this case's XDG_DATA_HOME is its own output folder, so on
+       Linux that trash is below build/test-output and never the user's.
+       With the fix nothing is moved anywhere. -->
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+
+    <!-- The case's own trash (XDG_DATA_HOME, see the header): moveToTrash
+         does not create its parent, so it must exist for a defective sweep
+         to MOVE files rather than fail to. -->
+    <write-test-sample clear="xdg-data" path="xdg-data/keep.txt" kind="text"/>
+    <write-test-sample clear="proj" path="proj/kick.wav" kind="kick"/>
+    <write-test-sample path="proj/20261206_120000_000_track0.wav" kind="tone" ms="500"/>
+    <save-project path="../../build/test-output/unused_recordings_file_asset/proj/song.qxp"/>
+
+    <!-- ======================================== A: a user's own file -->
+    <add-sample trackIndex="0" filePath="../../build/test-output/unused_recordings_file_asset/proj/kick.wav"
+                timePos="0"/>
+    <assert-unused-recordings absent="kick.wav"/>
+    <remove-sample trackPath="0" clipIndex="0" timePos="0"/>
+    <assert-clip-window clip="0,0" expectReject="true"/>
+    <assert-unused-recordings absent="kick.wav"/>
+
+    <create-file-asset filePath="../../build/test-output/unused_recordings_file_asset/proj/kick.wav"
+                       assetName="Kick"/>
+    <!-- THE DEFECT, model half: main lists "kick.wav (no clip places it)". -->
+    <assert-unused-recordings absent="kick.wav"/>
+
+    <!-- The asset removed: nothing holds the file. Its extern file is still
+         in the project, alive and placed by nothing (measured, QBX-374), so
+         the model half lists it. -->
+    <remove-asset assetName="Kick"/>
+    <assert-unused-recordings contains="kick.wav (no clip places it)"/>
+    <undo/>
+    <assert-unused-recordings absent="kick.wav"/>
+
+    <!-- ============================ B: a capture in the project folder -->
+    <!-- The control: nothing references it, the disk half lists it. -->
+    <assert-unused-recordings count="1"
+                              contains="20261206_120000_000_track0.wav (a recording no clip uses)"/>
+
+    <create-file-asset filePath="../../build/test-output/unused_recordings_file_asset/proj/20261206_120000_000_track0.wav"
+                       assetName="Take"/>
+    <!-- THE DEFECT, disk half: main lists the capture, which is the shape of
+         every recording made in the sampler. -->
+    <assert-unused-recordings count="0"/>
+    <assert-unused-files recordings="0" media="0"/>
+
+    <remove-asset assetName="Take"/>
+    <assert-unused-recordings count="1" contains="20261206_120000_000_track0.wav"/>
+    <drain-pending-deletes collect="1"/>
+    <assert-unused-recordings count="1"
+                              contains="20261206_120000_000_track0.wav (a recording no clip uses)"/>
+    <undo/>
+    <assert-unused-recordings count="0"/>
+
+    <!-- ================= D: a recording made in the sampler, and kept -->
+    <!-- place-sampler-recording is what the recorder submits at stop for a
+         sampler with a record input: a layer playing `file:<capture>` AND a
+         file-backed asset over it. The file is written here rather than
+         recorded, so the case asserts no wall clock. -->
+    <add-track index="-1"/>
+    <insert-plugin trackPath="1" slotIndex="0"
+                   format="tw" uid="tw.native.nassaudigital"
+                   name="NassauDigital" vendor="Nassau"
+                   path="" nIn="0" nOut="2"/>
+    <write-test-sample path="proj/20261206_120001_000_track0.wav" kind="tone" ms="500"/>
+    <assert-unused-recordings count="1" contains="20261206_120001_000_track0.wav (a recording no clip uses)"/>
+    <place-sampler-recording trackPath="1" slotIndex="0"
+        filePath="../../build/test-output/unused_recordings_file_asset/proj/20261206_120001_000_track0.wav"/>
+    <assert-log contains="place-sampler-recording: track 1 slot 0: key view, empty program" minCount="1"/>
+    <assert-sampler-program trackPath="1" slotIndex="0" zones="1"/>
+    <!-- THE DEFECT, as a user meets it: main lists every sampler recording. -->
+    <assert-unused-recordings count="0"/>
+    <assert-unused-files recordings="0" media="0"/>
+    <!-- The asset removed, the sampler still PLAYS the file: in use (the
+         sampler's ReferenceProvider, the Unused files scan's own), before
+         and after what the removal released is collected. -->
+    <remove-asset assetName="Recording 1"/>
+    <assert-unused-recordings count="0"/>
+    <assert-unused-files recordings="0" media="0"/>
+    <drain-pending-deletes collect="1"/>
+    <assert-unused-recordings count="0"/>
+    <!-- Nothing plays it and nothing holds it: listed again (the layer and
+         the asset undone; the undo of remove-asset, then the landing's). -->
+    <undo count="2"/>
+    <assert-sampler-program trackPath="1" slotIndex="0" zones="0"/>
+    <assert-unused-recordings count="1" contains="20261206_120001_000_track0.wav (a recording no clip uses)"/>
+    <redo count="2"/>
+    <assert-sampler-program trackPath="1" slotIndex="0" zones="1"/>
+    <assert-unused-recordings count="0"/>
+
+    <!-- ============================ C: the sweep bins nothing in use -->
+    <!-- Kick and Take are assets, the sampler plays the third file with no
+         asset over it. The log line is pinned WHOLE: a listed file is either
+         binned or "could not be moved" (a trash on another filesystem), and
+         either changes it, so the gate does not rest on where the trash is. -->
+    <cleanup-takes files="1"/>
+    <assert-log contains="cleanup-takes: binned 0 orphan recording(s), 0 could not be moved"/>
+    <assert-file-contains path="../../build/test-output/unused_recordings_file_asset/proj/kick.wav"
+                          text="RIFF"/>
+    <assert-file-contains path="../../build/test-output/unused_recordings_file_asset/proj/20261206_120000_000_track0.wav"
+                          text="RIFF"/>
+    <assert-file-contains path="../../build/test-output/unused_recordings_file_asset/proj/20261206_120001_000_track0.wav"
+                          text="RIFF"/>
+    <assert-unused-recordings count="0"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="2"/>
+  </assertions>
+
+</SActionScript>

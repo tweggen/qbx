@@ -1390,9 +1390,33 @@ the scan reported nothing at all. "Placed" is answered by WALKING the
 arrangement and collecting every object a link points at plus every window's
 content — which also finds a take three levels inside a wrapped column.
 
-A registered ASSET is exempt whatever the walk finds: an asset body is
-something the user named and can place later, so "nothing places it right now"
-is not a reason to offer to bin it.
+WHAT A REGISTERED ASSET HOLDS is exempt whatever the walk finds: an asset
+body is something the user named and can place later, so "nothing places it
+right now" is not a reason to offer to bin it. **The BODY is walked as a root
+is** (`srecfiles::collectAssetContent()`: the body, each object its links
+reach, each clip window's content), never asked by `assetNameOf()` of the
+extern file (QBX-375). A FILE-BACKED asset (`create-file-asset`, and so every
+recording made in the sampler, `place-sampler-recording`) registers an `SCut`
+OVER the extern file, so that question never matched: the scan listed the
+file -- the model half as "no clip places it", the disk half, for a capture
+in the project folder, as "a recording no clip uses" -- and
+`cleanup-takes files="1"` moved to the trash the WAV the asset and the
+sampler play. Measured on main: a sampler recording landed by
+`place-sampler-recording` was listed from the moment it landed.
+
+**AND WHAT A SLICE PLAYS FROM A FILE** is in use (QBX-375): the scan asks
+`sunusedfiles::providedFiles()` for the placed-and-asset set, the Unused files
+scan's own ReferenceProviders (objects/sampler reports the local file of each
+layer that plays on a placed lane, sampler CONTRACT inv. 39), and strikes a
+reported file off both halves -- the model half by `keyOf()`, the disk half by
+name as for an extern file. A sampler keeps playing its recording after the
+user removes the asset over it, and nothing else would hold the file then.
+The recording scan's references are therefore the Unused files scan's
+(`referencedFiles()`) minus a LOADED ORPHAN's file, which the recording scan
+still lists as "no clip places it" (not changed here). Gate:
+`unused_recordings_file_asset.qxa`, which also runs `cleanup-takes files="1"`
+(nothing binned, nothing failed to move, every file still on disk) in a trash
+of its own.
 
 **READ-ONLY, and that is what lets it be shared.** The Unused recordings dock
 renders it, `cleanup-takes files="1"` acts on it, and
@@ -1413,7 +1437,8 @@ unused-recordings-independent-of-lifetime). References, compared by
 `keyOf()` (canonical path when the file exists):
 - an extern file `srecfiles::collectPlacedContent()` reaches -- the recording
   scan's own walk, exposed so the two cannot disagree about "placed" -- or an
-  asset body holds;
+  asset body holds (`srecfiles::collectAssetContent()`, the walk both scans
+  share since QBX-375);
 - a LOADED ORPHAN's file (`sunusedclips::list()`): the project pinned the
   clip at load and saves it, so the file is still named by the project file;
 - what a slice reports through `sunusedfiles::registerReferenceProvider()`,
@@ -1422,6 +1447,9 @@ unused-recordings-independent-of-lifetime). References, compared by
 
 **THE RECORDING SCAN IS NOT WIDENED**: `cleanup-takes files="1"` acts on it,
 and a media copy may never become something the takes sweep offers to bin.
+It is NARROWED to agree with this one (QBX-375): an asset body's file and a
+provider's file are in use for both, through the same
+`srecfiles::collectAssetContent()` and `sunusedfiles::providedFiles()`.
 `scan()` returns both groups and drops from the recordings group an entry
 the media group lists (the recording scan's MODEL half lists a still-alive
 extern file nothing places, which may be a media copy whose clip was
