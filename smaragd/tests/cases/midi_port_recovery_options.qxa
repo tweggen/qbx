@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-386. THE OPTIONS MIDI PAGE FOLLOWS A PORT THAT COMES AND GOES WHILE THE
+  DIALOG IS OPEN (shell inv. 95, row 5).
+
+  A fresh dialog has always listed what the backend lists at that moment;
+  what was missing is an OPEN page following a hot-plug. The hub's poll raises
+  SApplication::midiInputPortsChanged() and the dialog rebuilds its two port
+  lists from it, keeping what the user selected.
+
+  `assert-midi-options` builds the real dialog off screen; `whileOpenPort` /
+  `whileOpenState` apply `midi-in-port-state` while that dialog exists, pump
+  events for `waitMs`, and only then describe the page.
+
+  A headless run lists two inputs (the computer keyboard and the capture
+  port), so the capture port going away leaves one.
+-->
+<SActionScript version="1" name="midi_port_recovery_options">
+
+  <setup project="new"/>
+
+  <actions>
+    <assert-midi-options inputPorts="2" contains="id=capture"/>
+    <!-- The dialog was built with the port present; it leaves while open. -->
+    <assert-midi-options whileOpenPort="capture" whileOpenState="gone" waitMs="1500"
+                         inputPorts="1" absent="id=capture"/>
+    <!-- ...and comes back while a second dialog is open. -->
+    <assert-midi-options whileOpenPort="capture" whileOpenState="back" waitMs="1500"
+                         inputPorts="2" contains="id=capture"/>
+  </actions>
+
+  <assertions>
+  </assertions>
+
+</SActionScript>

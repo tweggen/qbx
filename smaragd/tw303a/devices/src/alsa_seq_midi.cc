@@ -252,6 +252,7 @@ int AlsaSeqMidiOutput::send(const std::uint8_t *bytes, std::size_t size,
 AlsaSeqMidiInput::~AlsaSeqMidiInput()
 {
     close();
+    if (enumSeq_) { snd_seq_close(enumSeq_); enumSeq_ = nullptr; }
 }
 
 bool AlsaSeqMidiInput::ensureSeq(const std::string &clientName)
@@ -279,6 +280,7 @@ int AlsaSeqMidiInput::open(const std::string &portId)
 {
     if (!ensureSeq(kMidiClientName)) return -1;
 
+    srcClient_ = srcPort_ = -1;
     if (!(portId.empty() || portId == "default")) {
         int client = -1, port = -1;
         if (!parseAddr(portId, client, port)) return -1;
@@ -286,6 +288,8 @@ int AlsaSeqMidiInput::open(const std::string &portId)
             syslog(LOG_WARNING, "midi: snd_seq_connect_from(%d:%d) failed", client, port);
             return -1;
         }
+        srcClient_ = client;
+        srcPort_   = port;
     }
 
     if (!running_.load(std::memory_order_acquire)) {
@@ -302,17 +306,40 @@ int AlsaSeqMidiInput::close()
     if (parser_) { snd_midi_event_free(parser_); parser_ = nullptr; }
     if (seq_)    { snd_seq_close(seq_); seq_ = nullptr; }
     port_ = -1;
+    srcClient_ = srcPort_ = -1;
     return 0;
+}
+
+bool AlsaSeqMidiInput::isConnected() const
+{
+    if (!seq_) return false;
+    if (srcClient_ < 0) return true;     // "default": nothing to lose
+    // The subscription dies with its SENDER: a device unplugged and plugged
+    // back in - even at the same client:port, before the hub's list poll
+    // looked - has no subscription to us any more (QBX-386). A plain ioctl on
+    // our handle; it does not touch the input buffer the poll thread reads.
+    snd_seq_port_subscribe_t *sub = nullptr;
+    snd_seq_port_subscribe_alloca(&sub);
+    snd_seq_addr_t sender;
+    sender.client = (unsigned char) srcClient_;
+    sender.port   = (unsigned char) srcPort_;
+    snd_seq_addr_t dest;
+    dest.client = (unsigned char) snd_seq_client_id(seq_);
+    dest.port   = (unsigned char) port_;
+    snd_seq_port_subscribe_set_sender(sub, &sender);
+    snd_seq_port_subscribe_set_dest(sub, &dest);
+    return snd_seq_get_port_subscription(seq_, sub) >= 0;
 }
 
 std::vector<MidiPortInfo> AlsaSeqMidiInput::listPorts() const
 {
     if (!seq_) {
-        snd_seq_t *tmp = nullptr;
-        if (snd_seq_open(&tmp, "default", SND_SEQ_OPEN_DUPLEX, 0) < 0) return {};
-        auto ports = enumerate(tmp, kSrcCaps, snd_seq_client_id(tmp));
-        snd_seq_close(tmp);
-        return ports;
+        // ONE enumeration client, kept (QBX-386): see enumSeq_.
+        if (!enumSeq_ && snd_seq_open(&enumSeq_, "default", SND_SEQ_OPEN_DUPLEX, 0) < 0) {
+            enumSeq_ = nullptr;
+            return {};
+        }
+        return enumerate(enumSeq_, kSrcCaps, snd_seq_client_id(enumSeq_));
     }
     return enumerate(seq_, kSrcCaps, snd_seq_client_id(seq_));
 }

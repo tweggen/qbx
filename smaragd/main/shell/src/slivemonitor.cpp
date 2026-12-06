@@ -529,6 +529,20 @@ void SLiveMonitor::attachLiveEvents( const SLiveClosure &closure )
             // would mean panicking and re-opening a port under a held key,
             // which is a worse failure than the one it fixes.
             if( it->source ) it->source->setSampleRate( rate );
+            // ITS DEVICE WENT AWAY (QBX-386, shell inv. 95). The entry stays:
+            // its sink is on the port's fan-out, which the hub keeps and feeds
+            // again when the device is back - no re-arm. Meanwhile the head
+            // says why, and the held notes are RELEASED: the device that would
+            // have sent their note-offs is gone, so a key down at the unplug
+            // would otherwise sound until the next disarm. Asking again on a
+            // later refresh while it is still gone is harmless - nothing can
+            // have been played since.
+            if( !hub->isOpen( feed.port ) ) {
+                if( it->source ) it->source->requestAllNotesOff();
+                attachSkips_.push_back( { feed.armed, QStringLiteral(
+                    "its MIDI input '%1' went away; it plays again when the "
+                    "device is back" ).arg( feed.port ) } );
+            }
             continue;
         }
 

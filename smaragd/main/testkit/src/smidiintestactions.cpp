@@ -483,6 +483,57 @@ bool SMidiInReplayAction::readXml( const QDomElement &elem, int )
     return true;
 }
 
+// ----------------------------------------------------------- midi-in-port-state
+
+bool smidiin::setCapturePortState( const QString &port, const QString &state,
+                                   QString &why )
+{
+    if( midiBackendName() != QStringLiteral( "capture" ) ) {
+        why = QString( "the MIDI backend is '%1', not 'capture' - there is no "
+                       "simulated device to change" ).arg( midiBackendName() );
+        return false;
+    }
+    audio::CaptureMidiInput::PortState s;
+    if( state == QLatin1String( "fail" ) )      s = audio::CaptureMidiInput::PortState::Failing;
+    else if( state == QLatin1String( "gone" ) ) s = audio::CaptureMidiInput::PortState::Gone;
+    else if( state == QLatin1String( "back" ) ) s = audio::CaptureMidiInput::PortState::Present;
+    else {
+        why = QString( "state '%1' is not fail, gone or back" ).arg( state );
+        return false;
+    }
+    audio::CaptureMidiInput::setPortState( port.toStdString(), s );
+    return true;
+}
+
+QStringList SMidiInPortStateAction::knownAttributes() const
+{
+    return { QStringLiteral( "port" ), QStringLiteral( "state" ) };
+}
+
+SApplyResult SMidiInPortStateAction::apply( SProject * )
+{
+    QString why;
+    if( !smidiin::setCapturePortState( port_, state_, why ) ) {
+        qWarning().noquote() << "midi-in-port-state: REJECTED -" << why;
+        return { false, nullptr };
+    }
+    qDebug().noquote() << "midi-in-port-state:" << port_ << "is now" << state_;
+    return { true, nullptr };
+}
+
+void SMidiInPortStateAction::writeXml( QDomElement &elem ) const
+{
+    elem.setAttribute( "port", port_ );
+    elem.setAttribute( "state", state_ );
+}
+
+bool SMidiInPortStateAction::readXml( const QDomElement &elem, int )
+{
+    port_  = elem.attribute( "port", "capture" );
+    state_ = elem.attribute( "state", "back" );
+    return true;
+}
+
 static const bool s_reg_midi_in_verbs = (
     SActionRegistry::instance().registerType(
         QStringLiteral( "midi-in-event" ),
@@ -490,4 +541,7 @@ static const bool s_reg_midi_in_verbs = (
     SActionRegistry::instance().registerType(
         QStringLiteral( "midi-in-replay" ),
         []{ return new SMidiInReplayAction; } ),
+    SActionRegistry::instance().registerType(
+        QStringLiteral( "midi-in-port-state" ),
+        []{ return new SMidiInPortStateAction; } ),
     true );

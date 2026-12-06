@@ -1085,7 +1085,10 @@ foreach(_liveinst live_instrument_play live_instrument_merge live_arm_loaded_ins
                   asset_capture_armed_holds asset_capture_armed_race
                   live_arrangement_arm live_arrangement_with_master
                   live_arrangement_no_feed live_arrangement_master_plays
-                  live_arrangement_placed)
+                  live_arrangement_placed
+                  # QBX-386: a port that failed to open / went away and came
+                  # back is heard with no re-arm (live_instrument_play's bound).
+                  midi_port_recovery_arm midi_port_recovery_replug)
     if(TEST qxa.${_liveinst})
         set_tests_properties(qxa.${_liveinst} PROPERTIES
             RUN_SERIAL TRUE
@@ -1156,7 +1159,9 @@ endforeach()
 # set-option and puts both back; it OWNS those two keys, and no other case
 # reads them.
 foreach(_mrec midi_record_placement midi_record_modes midi_record_loop_takes
-              midi_record_stays_armed midi_record_cycle_offset)
+              midi_record_stays_armed midi_record_cycle_offset
+              # QBX-386: the recorder records after its port comes back.
+              midi_port_recovery_record)
     if(TEST qxa.${_mrec})
         set_tests_properties(qxa.${_mrec} PROPERTIES
             RUN_SERIAL TRUE

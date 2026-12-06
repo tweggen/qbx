@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-386, gate 3. THE MIDI RECORDER RECORDS AFTER ITS PORT COMES BACK, with no
+  re-arm (shell inv. 95).
+
+  The recorder shares the live lane's hub: it asks SMidiInputHub::recorderSink()
+  for each armed track's port at every record start, and keeps that sink on
+  the port's fan-out for the process. Before QBX-386 a port that failed to
+  open once was refused for the whole process, and a port whose device went
+  away and came back was never re-opened - the recorder's sink sat on a dead
+  device. Now both recover through the hub alone.
+
+  Two halves, the same track armed throughout (monitor OFF, as in the other
+  midi_record_* cases: this is about what is RECORDED):
+    1. armed while the port FAILS to open; the port comes back; a take
+       records the four-note performance;
+    2. the port goes AWAY and comes BACK; the next take records it again.
+-->
+<SActionScript version="1" name="midi_port_recovery_record">
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+    <set-monitor-mode trackPath="0" mode="off"/>
+    <set-track-input trackPath="0" input="midi:capture:any"/>
+
+    <!-- ......................................... 1. failing, then back -->
+    <midi-in-port-state port="capture" state="fail"/>
+    <arm-track trackPath="0" armed="1"/>
+    <!-- A take while the port fails: the recorder asks the hub for the port,
+         is refused, and has nothing to record - the press is REFUSED, and
+         says why. Before QBX-386 this ask put the port on the hub's
+         refused-for-the-process list. -->
+    <record-start expectReject="true"/>
+    <assert-log contains="[MREC] no MIDI input port 'capture' for an armed track"
+                level="warn"/>
+    <midi-in-port-state port="capture" state="back"/>
+    <wait-ms ms="1500"/>
+
+    <set-locator position="24000"/>
+    <record-start/>
+    <midi-in-replay filePath="../midi_perf4.txt" startFrame="48000"/>
+    <wait-ms ms="500"/>
+    <record-stop/>
+    <assert-midi-recorded trackPath="0" clips="1" takes="1" passes="1" notes="4"/>
+
+    <!-- ....................................... 2. gone, then back -->
+    <midi-in-port-state port="capture" state="gone"/>
+    <wait-ms ms="1500"/>
+    <assert-log contains="MIDI input port 'capture'" level="warn"/>
+    <midi-in-port-state port="capture" state="back"/>
+    <wait-ms ms="1500"/>
+
+    <set-locator position="24000"/>
+    <record-start/>
+    <midi-in-replay filePath="../midi_perf4.txt" startFrame="48000"/>
+    <wait-ms ms="500"/>
+    <record-stop/>
+    <assert-midi-recorded trackPath="0" clips="1" takes="2" passes="1" notes="4"/>
+
+    <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="1"/>
+  </assertions>
+
+</SActionScript>
