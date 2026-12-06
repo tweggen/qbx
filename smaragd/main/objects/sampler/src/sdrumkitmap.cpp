@@ -47,6 +47,9 @@ const QHash<QString, Word> &roleWords()
         { "rim", { Role::SideStick, false } },    { "rimshot", { Role::SideStick, false } },
         { "rimclick", { Role::SideStick, false } }, { "sidestick", { Role::SideStick, false } },
         { "xstick", { Role::SideStick, false } },
+        // QBX-389: the side stick's short forms ("ss" alone is too short to
+        // be safe beside other words, so it is not one).
+        { "sst", { Role::SideStick, true } },     { "sstk", { Role::SideStick, true } },
 
         { "snare", { Role::Snare, false } },      { "snaredrum", { Role::Snare, false } },
         { "snr", { Role::Snare, true } },         { "sd", { Role::Snare, true } },
@@ -187,35 +190,198 @@ QString singular( const QString &w )
     return w;
 }
 
-// Is `w` a word this planner understands (the abbreviation rule ignores those)?
-bool isVocabulary( const QString &w )
+// The partners of the compounds, and drum words that name no role.
+const QSet<QString> &partnerWords()
 {
-    // The partners of the compounds, and drum words that name no role.
-    static const QSet<QString> partners = { "bass", "drum", "side", "cross", "stick", "cow",
-                                            "wood", "block", "hand", "shot", "choke", "kit" };
-    const QString s = singular( w );
-    return roleWords().contains( s ) || hatWords().contains( s ) || isTomWord( s ) ||
-           isCymbalWord( s ) || isBellWord( s ) || modifiers().contains( w ) ||
-           velocityWords().contains( w ) || isVelocityMarker( w ) || isRoundRobinMarker( w ) ||
-           isLoopWord( w ) || partners.contains( w );
+    static const QSet<QString> t = { "bass", "drum", "side", "cross", "stick", "cow",
+                                     "wood", "block", "hand", "shot", "choke", "kit" };
+    return t;
 }
 
-// Split a path into its segments' words, the compounds joined.
-QStringList wordsOf( const QString &segment )
+// Is `w` itself a word of the vocabulary, as written (no plural, no suffix)?
+bool isExactVocabulary( const QString &w )
+{
+    return roleWords().contains( w ) || hatWords().contains( w ) || isTomWord( w ) ||
+           isCymbalWord( w ) || isBellWord( w ) || modifiers().contains( w ) ||
+           velocityWords().contains( w ) || isVelocityMarker( w ) || isRoundRobinMarker( w ) ||
+           isLoopWord( w ) || partnerWords().contains( w );
+}
+
+// ===================================================== QBX-389: glued words
+//
+// THE VARIANT SUFFIX: a token that is a STEM, at least three letters long,
+// followed by a run of ONE variant letter, one to three times, is that stem
+// plus a variant ("timbalell", "bongoh", "ohhl", "bassdrumh"). The stem must be
+// a word that names a role on its own (a role word or abbreviation, `tom`, a
+// hat word), and the remainder must be nothing but the variant letters, so
+// ordinary words are never split ("hall", "shell", "dull": no stem).
+//   - the hats and cymbals: `s` short, `l` long (variant -n / +n); `s` only
+//     after an ABBREVIATION ("ohhs"), since after a full word it is a plural
+//     ("hats", "rides");
+//   - every other role (the pitched ones): `l` lower, `h` higher (-n / +n),
+//     so lll < ll < l < plain < h < hh < hhh.
+bool isMetal( Role r )
+{
+    switch( r ) {
+    case Role::ClosedHat: case Role::OpenHat: case Role::PedalHat: case Role::Crash:
+    case Role::Ride: case Role::RideBell: case Role::China: case Role::Splash:
+        return true;
+    default:
+        return false;
+    }
+}
+
+bool splitVariant( const QString &t, QString *stem, int *variant )
+{
+    const int kMinStem = 3, kMaxRun = 3;
+    if( t.size() < kMinStem + 1 ) return false;
+    const QChar c = t.back();
+    if( c != QLatin1Char( 'h' ) && c != QLatin1Char( 'l' ) && c != QLatin1Char( 's' ) ) return false;
+    int run = 0;
+    while( run < t.size() && t[t.size() - 1 - run] == c ) ++run;
+    for( int n = std::min( run, kMaxRun ); n >= 1; --n ) {
+        const QString s = t.left( t.size() - n );
+        if( s.size() < kMinStem ) continue;
+        bool metal = false, abbrev = false;
+        if( roleWords().contains( s ) ) {
+            metal  = isMetal( roleWords().value( s ).role );
+            abbrev = roleWords().value( s ).abbrev;
+        } else if( hatWords().contains( s ) ) {
+            metal  = true;
+            abbrev = abbrevHatWords().contains( s );
+        } else if( !isTomWord( s ) ) {
+            continue;
+        }
+        int v = 0;
+        if( metal ) {
+            if( c == QLatin1Char( 's' ) && abbrev ) v = -n;
+            else if( c == QLatin1Char( 'l' ) ) v = n;
+        } else {
+            if( c == QLatin1Char( 'l' ) ) v = -n;
+            else if( c == QLatin1Char( 'h' ) ) v = n;
+        }
+        if( v == 0 ) continue;
+        *stem    = s;
+        *variant = v;
+        return true;
+    }
+    return false;
+}
+
+// THE SHORT FORM: a token of at least four letters that is the start of
+// vocabulary words which all name ONE role (or one of the hat, tom or cymbal
+// words) is that word, the shortest of them ("cowbe" cowbell, "shak" shaker,
+// "snar" snare). A start shared with a modifier or with another role is no
+// short form ("clos": closed hat and the modifier "closed").
+QString shortFormOf( const QString &t )
+{
+    if( t.size() < 4 ) return QString();
+    for( QChar c : t )
+        if( !c.isLetter() ) return QString();
+    static const QStringList all = [] {
+        QStringList l;
+        l << roleWords().keys() << QStringList( hatWords().values() ) << QStringLiteral( "tom" )
+          << QStringLiteral( "cymbal" ) << QStringLiteral( "cym" ) << QStringLiteral( "bell" )
+          << modifiers().keys() << velocityWords().keys() << QStringList( partnerWords().values() )
+          << QStringLiteral( "v" ) << QStringLiteral( "vel" ) << QStringLiteral( "velo" )
+          << QStringLiteral( "velocity" ) << QStringLiteral( "rr" ) << QStringLiteral( "alt" )
+          << QStringLiteral( "var" ) << QStringLiteral( "loop" ) << QStringLiteral( "loops" );
+        l.sort();
+        return l;
+    }();
+    QString best;
+    QString kind;   // what the matches name: one role, "hat", "tom", "cymbal" or "bell"
+    for( const QString &w : all ) {
+        if( w.size() <= t.size() || !w.startsWith( t ) ) continue;
+        QString k;
+        if( roleWords().contains( w ) ) k = roleName( roleWords().value( w ).role );
+        else if( hatWords().contains( w ) ) k = QStringLiteral( "hat" );
+        else if( isTomWord( w ) ) k = QStringLiteral( "tom" );
+        else if( isCymbalWord( w ) ) k = QStringLiteral( "cymbal" );
+        else if( isBellWord( w ) ) k = QStringLiteral( "bell" );
+        else return QString();   // a modifier, a partner, a marker: no short form
+        if( !kind.isEmpty() && k != kind ) return QString();
+        kind = k;
+        if( best.isEmpty() || w.size() < best.size() ) best = w;
+    }
+    return best;
+}
+
+// One word of a name as the planner reads it.
+struct Lexed {
+    QString word;              // the word read: the token, its stem or its full word
+    QString spelling;          // the token as written
+    int     variant   = 0;     // QBX-389: the glued suffix, -3..3 (0: none)
+    bool    shortForm = false; // QBX-389: a short form, read as an abbreviation
+};
+
+Lexed lexOf( const QString &t )
+{
+    Lexed lx{ t, t };
+    if( t.isEmpty() || isNumber( t ) || isExactVocabulary( t ) ) return lx;
+    QString stem;
+    int     v = 0;
+    if( splitVariant( t, &stem, &v ) ) {
+        lx.word    = stem;
+        lx.variant = v;
+        return lx;
+    }
+    if( isExactVocabulary( singular( t ) ) ) return lx;   // a plural, read as such
+    const QString full = shortFormOf( t );
+    if( !full.isEmpty() ) {
+        lx.word      = full;
+        lx.shortForm = true;
+    }
+    return lx;
+}
+
+// Is `w` a word this planner understands (the abbreviation rule ignores
+// those)? A glued variant or a short form of one is understood too
+// (QBX-389): "ohhl" beside "ohh" is the abbreviation's own variant, never a
+// word it could stand for.
+bool isVocabulary( const QString &w )
+{
+    if( isExactVocabulary( w ) || isExactVocabulary( singular( w ) ) ) return true;
+    const Lexed lx = lexOf( w );
+    return lx.variant != 0 || lx.shortForm;
+}
+
+// Split a path into its segments' words, the compounds joined (a variant
+// glued to a compound's second word stays glued to the compound: "bass
+// drumh" is "bassdrumh"), each word read by lexOf.
+QList<Lexed> wordsOf( const QString &segment )
 {
     const QStringList raw = tokens( segment );
-    QStringList out;
+    QStringList joined;
     for( int i = 0; i < raw.size(); ++i ) {
         if( i + 1 < raw.size() ) {
             const QString c = compoundOf( raw[i], raw[i + 1] );
             if( !c.isEmpty() ) {
-                out << c;
+                joined << c;
+                ++i;
+                continue;
+            }
+            // The second word with a glued variant: the compound plus that
+            // variant, when the vocabulary reads it so.
+            const QString &b = raw[i + 1];
+            const QChar    e = b.isEmpty() ? QChar() : b.back();
+            int run = 0;
+            while( run < b.size() && b[b.size() - 1 - run] == e ) ++run;
+            QString glued;
+            for( int n = std::min( run, 3 ); n >= 1 && glued.isEmpty(); --n ) {
+                const QString cc = compoundOf( raw[i], b.left( b.size() - n ) );
+                if( !cc.isEmpty() && lexOf( cc + b.right( n ) ).variant != 0 ) glued = cc + b.right( n );
+            }
+            if( !glued.isEmpty() ) {
+                joined << glued;
                 ++i;
                 continue;
             }
         }
-        out << raw[i];
+        joined << raw[i];
     }
+    QList<Lexed> out;
+    for( const QString &w : joined ) out << lexOf( w );
     return out;
 }
 
@@ -239,39 +405,53 @@ struct Reading {
     bool        any() const { return ambiguous || !roles.isEmpty(); }
 };
 
-void addRole( Reading &r, Role role, const QString &word, bool abbrev )
+// `key`: what the abbreviation rule looks for in the folder (the word as
+// written, but a glued variant's stem: "ohh" of "ohhl", QBX-389).
+void addRole( Reading &r, Role role, const QString &word, bool abbrev, const QString &key = QString() )
 {
     if( !r.roles.contains( role ) ) r.roles << role;
     if( !r.by.contains( word ) ) r.by << word;
     if( !abbrev ) r.abbrevOnly = false;
-    else if( r.abbrev.isEmpty() ) r.abbrev = word;
+    else if( r.abbrev.isEmpty() ) r.abbrev = key.isEmpty() ? word : key;
 }
 
-Reading read( const QStringList &words, const std::set<Mod> &extraMods )
+Reading read( const QList<Lexed> &words, const std::set<Mod> &extraMods )
 {
     Reading r;
     std::set<Mod> mods = extraMods;
-    bool hatWord = false, tomWord = false, cymbal = false, bell = false;
-    QString hatSpelling, tomSpelling;
-    QList<QPair<Word, QString>> hits;
-    for( const QString &w0 : words ) {
-        const QString w = singular( w0 );
+    bool hatWord = false, tomWord = false, cymbal = false, bell = false, hatAbbrev = false;
+    QString hatSpelling, tomSpelling, hatKey;
+    struct Hit {
+        Word    word;
+        QString spelling;   // for `by`
+        QString key;        // for the abbreviation rule: the stem of a variant
+    };
+    QList<Hit> hits;
+    for( const Lexed &lx : words ) {
+        const QString &w0 = lx.word;
+        const QString  w  = singular( w0 );
         if( modifiers().contains( w0 ) ) {
             mods.insert( modifiers().value( w0 ) );
             continue;
         }
         if( roleWords().contains( w ) ) {
-            hits.append( { roleWords().value( w ), w0 } );
+            Word wd = roleWords().value( w );
+            // A short form is an abbreviation, whatever word it is short for;
+            // a variant's key is its stem ("ohh" of "ohhl").
+            wd.abbrev = wd.abbrev || lx.shortForm;
+            hits.append( { wd, lx.spelling, lx.shortForm ? lx.spelling : w0 } );
             continue;
         }
         if( hatWords().contains( w ) ) {
             hatWord     = true;
-            hatSpelling = w0;
+            hatSpelling = lx.spelling;
+            hatKey      = lx.shortForm ? lx.spelling : w0;
+            hatAbbrev   = abbrevHatWords().contains( w ) || lx.shortForm;
             continue;
         }
         if( isTomWord( w ) ) {
             tomWord     = true;
-            tomSpelling = w0;
+            tomSpelling = lx.spelling;
             continue;
         }
         if( isCymbalWord( w ) ) cymbal = true;
@@ -280,10 +460,10 @@ Reading read( const QStringList &words, const std::set<Mod> &extraMods )
 
     // Hats: an abbreviation names its own; a hat word takes its modifier.
     QList<Role> hats;
-    for( const auto &h : hits )
-        if( ( h.first.role == Role::ClosedHat || h.first.role == Role::OpenHat ||
-              h.first.role == Role::PedalHat ) && !hats.contains( h.first.role ) )
-            hats << h.first.role;
+    for( const Hit &h : hits )
+        if( ( h.word.role == Role::ClosedHat || h.word.role == Role::OpenHat ||
+              h.word.role == Role::PedalHat ) && !hats.contains( h.word.role ) )
+            hats << h.word.role;
     if( hatWord ) {
         if( mods.count( Mod::Open ) && !hats.contains( Role::OpenHat ) ) hats << Role::OpenHat;
         if( mods.count( Mod::Pedal ) && !hats.contains( Role::PedalHat ) ) hats << Role::PedalHat;
@@ -300,9 +480,9 @@ Reading read( const QStringList &words, const std::set<Mod> &extraMods )
         return r;
     }
 
-    for( const auto &h : hits ) addRole( r, h.first.role, h.second, h.first.abbrev );
+    for( const Hit &h : hits ) addRole( r, h.word.role, h.spelling, h.word.abbrev, h.key );
     if( hatWord && !hats.isEmpty() && !r.roles.contains( hats.first() ) )
-        addRole( r, hats.first(), hatSpelling, abbrevHatWords().contains( singular( hatSpelling ) ) );
+        addRole( r, hats.first(), hatSpelling, hatAbbrev, hatKey );
 
     // Toms: the word takes its modifier.
     if( tomWord ) {
@@ -369,21 +549,39 @@ Reading read( const QStringList &words, const std::set<Mod> &extraMods )
     return r;
 }
 
-std::set<Mod> modsOf( const QStringList &words )
+std::set<Mod> modsOf( const QList<Lexed> &words )
 {
     std::set<Mod> m;
-    for( const QString &w : words )
-        if( modifiers().contains( w ) ) m.insert( modifiers().value( w ) );
+    for( const Lexed &w : words )
+        if( modifiers().contains( w.word ) ) m.insert( modifiers().value( w.word ) );
     return m;
+}
+
+// The pair instruments whose OTHER key is the low one (roleKeys' `second`).
+bool isLowPair( Role r )
+{
+    return r == Role::Bongo || r == Role::Conga || r == Role::Timbale || r == Role::Agogo ||
+           r == Role::Woodblock;
 }
 
 // The longer non-vocabulary word in the folder that `abbrev` may stand for.
 QString collidingWord( const QString &abbrev, const FolderContext &ctx )
 {
+    // QBX-389: the abbreviation followed by nothing but one variant letter
+    // ("chl" beside "ch") is its own variant, not a word it could stand for.
+    auto ownVariant = [&]( const QString &t ) {
+        const QString rest = t.mid( abbrev.size() );
+        if( rest.isEmpty() || rest.size() > 3 ) return false;
+        if( rest[0] != QLatin1Char( 'h' ) && rest[0] != QLatin1Char( 'l' ) && rest[0] != QLatin1Char( 's' ) )
+            return false;
+        for( QChar ch : rest )
+            if( ch != rest[0] ) return false;
+        return true;
+    };
     QStringList hits;
     for( const QString &t : ctx.tokens )
         if( t.size() > abbrev.size() && t.startsWith( abbrev ) && !isNumber( t ) &&
-            !isVocabulary( t ) )
+            !isVocabulary( t ) && !ownVariant( t ) )
             hits << t;
     hits.sort();
     return hits.isEmpty() ? QString() : hits.first();
@@ -545,16 +743,17 @@ Classification classify( const QString &relPath, const FolderContext &ctx )
     QStringList segs = relPath.split( QLatin1Char( '/' ), Qt::SkipEmptyParts );
     if( segs.isEmpty() ) return c;
     const QString     file  = stripExtension( segs.takeLast() );
-    const QStringList words = wordsOf( file );
+    const QList<Lexed> words = wordsOf( file );
 
-    // Numbers and velocity tags: the file name's alone.
+    // Numbers, velocity tags and glued variants: the file name's alone.
     QStringList stemWords;
     for( int i = 0; i < words.size(); ++i ) {
-        const QString &w = words[i];
+        const QString &w = words[i].word;
+        if( words[i].variant != 0 && c.variant == 0 ) c.variant = words[i].variant;
         if( isLoopWord( w ) ) c.loop = true;
         if( ( isVelocityMarker( w ) || isRoundRobinMarker( w ) ) && i + 1 < words.size() &&
-            isNumber( words[i + 1] ) ) {
-            const int n = words[i + 1].toInt();
+            isNumber( words[i + 1].word ) ) {
+            const int n = words[i + 1].word.toInt();
             if( isVelocityMarker( w ) ) c.velRank = n;
             else c.number = n;
             ++i;
@@ -577,8 +776,12 @@ Classification classify( const QString &relPath, const FolderContext &ctx )
     for( const QString &s : segs )
         for( const QString &t : tokens( s ) )
             if( isLoopWord( t ) ) c.loop = true;
+    // The base is the name without its variant (QBX-389: "Rack Tomh" and "Rack Tom"
+    // share it), the stem tells the variants apart: each is its own sound.
     c.base = segs.join( QLatin1Char( '/' ) ) + QLatin1Char( '/' ) + stemWords.join( QLatin1Char( ' ' ) );
-    c.stem = c.plain >= 0 ? c.base + QStringLiteral( " #" ) + QString::number( c.plain ) : c.base;
+    c.stem = c.base;
+    if( c.variant != 0 ) c.stem += QStringLiteral( " ~" ) + QString::number( c.variant );
+    if( c.plain >= 0 ) c.stem += QStringLiteral( " #" ) + QString::number( c.plain );
 
     // The file name first; then each folder, nearest first, with the file
     // name's modifiers still applying.
@@ -613,6 +816,9 @@ Classification classify( const QString &relPath, const FolderContext &ctx )
 
     c.role       = r.roles.first();
     c.second     = r.second;
+    // QBX-389: a LOWER variant of a pair instrument is its low one ("Bongol"
+    // is a low conga), unless the name says high.
+    if( c.variant < 0 && isLowPair( c.role ) && !modsOf( words ).count( Mod::High ) ) c.second = true;
     c.by         = r.by.join( QLatin1Char( '+' ) );
     c.confidence = ( r.genericHat ? 0.7 : r.abbrevOnly ? 0.8 : 1.0 ) * scale;
     c.hatOnly    = r.genericHat;
@@ -666,12 +872,20 @@ struct Group {
     QList<Item>  items;
 };
 
-// The order of several sounds of one role: the name without its plain number,
-// then the number's VALUE (none first), then the path.
+// The order of a role's glued variants after the plain one (QBX-389): the
+// nearest to it first, the lower of two equally near (plain, l, h, ll, hh,
+// ...; on a hat or cymbal plain, s, l, ...), so the plain one is the primary
+// and the variants next to it in sound come next in keys.
+int variantOrder( int v ) { return v == 0 ? 0 : 2 * std::abs( v ) - ( v < 0 ? 1 : 0 ); }
+
+// The order of several sounds of one role: the name without its plain number
+// and its variant, then the variant (variantOrder), then the number's VALUE
+// (none first), then the path.
 bool soundBefore( const Item &a, const Item &b )
 {
     const int c = QString::compare( a.c.base, b.c.base, Qt::CaseInsensitive );
     if( c != 0 ) return c < 0;
+    if( a.c.variant != b.c.variant ) return variantOrder( a.c.variant ) < variantOrder( b.c.variant );
     if( a.c.plain != b.c.plain ) return a.c.plain < b.c.plain;
     return pathCompare( a.in.relPath, b.in.relPath ) < 0;
 }
@@ -689,6 +903,9 @@ bool tomBefore( const Group &ga, const Group &gb )
     if( a.byAudio && a.in.pitch != b.in.pitch ) return a.in.pitch < b.in.pitch;
     const int c = QString::compare( a.c.base, b.c.base, Qt::CaseInsensitive );
     if( c != 0 ) return c < 0;
+    // QBX-389: a tom's glued variants in pitch order, lowest first
+    // ("Rack Tomll" < "Rack Toml" < "Rack Tom" < ... < "Rack Tomhh").
+    if( a.c.variant != b.c.variant ) return a.c.variant < b.c.variant;
     if( a.c.plain != b.c.plain ) {
         if( a.c.plain < 0 ) return true;
         if( b.c.plain < 0 ) return false;
@@ -746,6 +963,7 @@ Plan plan( const QVector<Input> &inputsIn, const Options &options, int skipped )
             it.c.velRank = 0;
             it.c.number  = -1;
             it.c.plain   = -1;
+            it.c.variant = 0;
             it.c.stem    = QString( QChar( 1 ) ) + in.relPath;   // a group of its own: no name has a U+0001
             it.c.base    = stripExtension( in.relPath );
             ++p.byAudio;
