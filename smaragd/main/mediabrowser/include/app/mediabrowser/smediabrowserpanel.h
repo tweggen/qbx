@@ -163,10 +163,22 @@ public:
     QString currentSourceId() const { return sourceId_; }
 
     /// The MIME a drag out of `row` (depth-first index, matching describe())
-    /// or of the first row named `name` would carry. NULL for a directory row,
-    /// an out-of-range row or an unknown name — a directory is not draggable
-    /// (§B.5). Ownership passes to the caller.
+    /// or of the first row named `name` would carry. NULL for an out-of-range
+    /// row, an unknown name, a browse-only row, and a FOLDER row of a source
+    /// that needs a fetch. A folder row carries folderMime() only (item 15,
+    /// QBX-388). Ownership passes to the caller.
     QMimeData *createDragMime( int row, const QString &name ) const;
+
+    /// THE FOLDER DRAG (QBX-388, CONTRACT item 15). A folder row's drag
+    /// carries ONLY this MIME type, never `application/x-smaragd-resource`
+    /// and never URLs, so no target that places FILES (the arranger, the
+    /// asset store, the tree's own drop) accepts it: only a target that
+    /// asks for folders does (the sampler editor builds a drum kit from it).
+    /// Its data is the payload a FILE row of the same source would carry --
+    /// the source's own (the vault's `vaultitem:<vault-relative folder>`), else
+    /// `file:<absolute path>` -- read back by the shell
+    /// (sarchivedrop::foldersOf), which knows the vault.
+    static QString folderMime();
 
     /// TAG the first FILE row named `name` (plan 59 V5, QBX-362): the
     /// source's setTags(), which for the vault writes that item's sidecar and

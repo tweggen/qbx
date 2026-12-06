@@ -18,6 +18,7 @@ class SProject;
 class QAction;
 class QActionGroup;
 class QLabel;
+class QMimeData;
 class QToolBar;
 class SRecordingProgressDialog;
 class SGridToolbar;
@@ -848,6 +849,11 @@ public:
                            bool belowLastTrack = false,
                            Qt::KeyboardModifiers modifiers = Qt::NoModifier );
     QString mediaBrowserTag( const QString &name, const QStringList &tags );
+    //   mediaBrowserDragMime   — the REAL QMimeData a drag out of the row
+    //                            carries (QBX-388), for a target other than
+    //                            the arranger; null as createDragMime(). The
+    //                            caller owns it.
+    QMimeData *mediaBrowserDragMime( int row, const QString &name ) const;
     //   mediaBrowserMenuItems  — the row context menu's labels (QBX-370).
     //   mediaBrowserMenuTrigger— trigger one of them, `answer` standing in for
     //                            the user at a confirmation and `text` for

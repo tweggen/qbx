@@ -4093,7 +4093,14 @@ TO (2026-12-05). Two drop targets take a zip:
    instance through "Build drum kit from zip …"'s one flow, the key it lands
    on ignored (objects/sampler CONTRACT inv. 43; it reads a drop with
    `sarchivedrop::zipsOf()`, this invariant's reading). The plugin chain
-   strips take plugins, not media.
+   strips take plugins, not media. *Since QBX-388* the editor reads a
+   dropped FOLDER the same way, with `sarchivedrop::foldersOf()` (an OS
+   drop's local directories; a media-browser folder row's own MIME,
+   mediabrowser item 15, a vault row's `vaultitem:` folder resolved by
+   `sdrumkitui::vaultFolder`) and `filesOf()` (the files a folder drop
+   refuses beside it): objects/sampler CONTRACT inv. 47. The asset store
+   and the arranger never accept the folder MIME type (what they do with an
+   OS directory dropped from outside is unchanged and not gated here).
 
 Gate: `media_browser_archives.qxa` (the asset store: refused on an untitled
 project; extracted byte for byte with nothing unsaved; again with every file

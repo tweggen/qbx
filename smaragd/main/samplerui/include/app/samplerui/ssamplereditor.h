@@ -229,6 +229,10 @@ public:
     // body, beside the views). The real DragEnter, DragMove and Drop. ""
     // when the drop was taken, else why not (QBX-376).
     QString dropFiles( const QStringList &paths, const QString &at );
+    // The same three events for any MIME data (QBX-388: a media-browser
+    // row's own drag, SMediaBrowserPanel::createDragMime). "" when taken,
+    // else why not.
+    QString dropMime( const QMimeData &mime, const QString &at );
     // Drain the hand-selection tap now (what the poll does). Returns how many
     // messages it took.
     int  pollTap();
@@ -296,7 +300,19 @@ public:
     // more than one zip, refused (not accepted) with the reason. `built` and
     // `why` say the outcome.
     static bool carriesZip( const QMimeData *mime );
-    bool zipDrop( QDropEvent *e, bool *built, QString *why );
+    // A FOLDER DROPPED ON THE EDITOR (QBX-388, objects/sampler CONTRACT 47;
+    // samplerui item 21): does the drag carry a folder (sarchivedrop::
+    // foldersOf: an OS drop's local folder, a media-browser folder row --
+    // local or the VAULT's)? A folder or a zip is a KIT drop (carriesKit).
+    static bool carriesFolder( const QMimeData *mime );
+    static bool carriesKit( const QMimeData *mime );
+    // THE KIT DROP: false when the drag carries neither a folder nor a zip
+    // (the caller's own rule applies); otherwise true, and either a drum kit
+    // built from the ONE folder or the ONE zip through buildDrumKitFrom(),
+    // the key it landed on ignored, or the drop REFUSED (not accepted) with
+    // the reason: several folders, a folder with files or a zip, several
+    // zips, a zip with audio files. `built` and `why` say the outcome.
+    bool kitDrop( QDropEvent *e, bool *built, QString *why );
 
     // AUDIO FILES DROPPED FROM OUTSIDE (QBX-378, objects/sampler CONTRACT 44;
     // samplerui item 19): the local audio files (smedia::kAudio) an OS drop
@@ -380,7 +396,7 @@ private:
     QPushButton      *zoneDelete_ = nullptr;
     QPushButton      *drumKit_ = nullptr;      // "Build drum kit from folder…"
     bool              lastDrumKitOk_ = false;
-    QString           lastBodyDropWhy_;   // the body's last zip drop (dropFiles)
+    QString           lastBodyDropWhy_;   // the body's last kit drop (dropFiles)
     QAction          *deleteKey_ = nullptr;
     bool              lastZoneEditOk_ = false;   // what the last button/key edit did
     // THE ZONE MENU (Z2): built by buildZoneMenu, open from the build until

@@ -6,7 +6,10 @@
 #include "app/model/sappcontext.h"
 #include "app/model/sfilepathref.h"
 #include "app/model/sproject.h"
+#include "app/mediabrowser/smediabrowserpanel.h"
 #include "app/shell/sapplication.h"
+#include "app/shell/sdrumkitui.h"
+#include "app/shell/svaultmediasource.h"
 
 #include <QDebug>
 #include <QDir>
@@ -120,6 +123,46 @@ QStringList zipsOf( const QMimeData *mime )
     if( mime->hasFormat( kResource ) ) {
         const QString payload = QString::fromUtf8( mime->data( kResource ) );
         if( payload.startsWith( QLatin1String( "file:" ) ) ) add( payload.mid( 5 ) );
+    }
+    return out;
+}
+
+QStringList foldersOf( const QMimeData *mime )
+{
+    QStringList out;
+    if( !mime ) return out;
+    auto add = [&out]( const QString &abs ) {
+        if( abs.isEmpty() ) return;
+        const QString clean = QDir::cleanPath( QFileInfo( abs ).absoluteFilePath() );
+        if( QFileInfo( clean ).isDir() && !out.contains( clean ) ) out << clean;
+    };
+    for( const QUrl &u : mime->urls() )
+        if( u.isLocalFile() ) add( u.toLocalFile() );
+    const QString kFolder = SMediaBrowserPanel::folderMime();
+    if( mime->hasFormat( kFolder ) ) {
+        const QString payload = QString::fromUtf8( mime->data( kFolder ) );
+        const QString vault   = SVaultMediaSource::payloadPrefix();
+        if( payload.startsWith( QLatin1String( "file:" ) ) ) {
+            add( payload.mid( 5 ) );
+        } else if( payload.startsWith( vault ) ) {
+            QString why;
+            const QString abs = sdrumkitui::vaultFolder( payload.mid( vault.size() ), &why );
+            if( abs.isEmpty() )
+                qWarning().noquote() << "drop: the vault folder" << payload << "is not one:" << why;
+            add( abs );
+        }
+    }
+    return out;
+}
+
+QStringList filesOf( const QMimeData *mime )
+{
+    QStringList out;
+    if( !mime ) return out;
+    for( const QUrl &u : mime->urls() ) {
+        if( !u.isLocalFile() ) continue;
+        const QString abs = QDir::cleanPath( QFileInfo( u.toLocalFile() ).absoluteFilePath() );
+        if( !QFileInfo( abs ).isDir() && !out.contains( abs ) ) out << abs;
     }
     return out;
 }
