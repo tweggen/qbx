@@ -10,6 +10,7 @@
 #include "app/objects/track/spluginslot.h"
 #include "app/objects/track/strack.h"
 #include "app/pluginui/spluginappeditors.h"
+#include "app/samplerui/ssampleredges.h"
 #include "app/samplerui/ssamplerviews.h"
 #include "app/samplerui/ssamplerxmlpane.h"
 #include "app/samplerui/ssamplerzones.h"
@@ -1100,6 +1101,10 @@ QString SSamplerEditor::describe() const
                                  .arg( a->isEnabled() ? 1 : 0 )
                                  .arg( a->text() );
 
+    SSamplerViewBase *shown = shownView_();
+    const QString dragDesc = shown ? shown->describeDrag() : QString();
+    const QString dragText = dragDesc.isEmpty() ? QString() : viewName( page ) + QLatin1Char( ':' ) + dragDesc;
+
     const ZoneRange newRange = newZoneRange( -1 );
     QString delWhy;
     const QVector<std::uint32_t> delIds = zonesToDelete( &delWhy );
@@ -1152,7 +1157,11 @@ QString SSamplerEditor::describe() const
         // QBX-351 stage 3, appended: the drum-kit button's own state.
         + QStringLiteral( "|drumKit=%1:%2" )
               .arg( drumKit_->isEnabled() ? 1 : 0 )
-              .arg( drumKit_->toolTip() );
+              .arg( drumKit_->toolTip() )
+        // QBX-379, appended: the zone edge drag in progress on the view shown
+        // and the pointer shape that view shows.
+        + QStringLiteral( "|drag=" ) + dragText
+        + QStringLiteral( "|cursor=" ) + ( shown ? shown->cursorName() : QStringLiteral( "arrow" ) );
 }
 
 // ---------------------------------------------------------------- a drum kit
@@ -1296,6 +1305,7 @@ bool SSamplerEditor::pressKey( const QString &key, const QString &focus )
     int qtKey = 0;
     if( key == QLatin1String( "Delete" ) ) qtKey = Qt::Key_Delete;
     else if( key == QLatin1String( "Backspace" ) ) qtKey = Qt::Key_Backspace;
+    else if( key == QLatin1String( "Escape" ) ) qtKey = Qt::Key_Escape;   // cancels a zone edge drag
     else return false;
     QWidget *target = nullptr;
     if( focus == QLatin1String( "view" ) ) target = stack_->currentWidget();
@@ -1355,6 +1365,91 @@ bool SSamplerEditor::rightClick( const QString &viewText, int key, int vel, int 
     QCoreApplication::sendEvent( w, &ev );
     suppressPopup_ = false;
     return menuOpen_;
+}
+
+// ------------------------------------------- the zone edge drag (QBX-379)
+
+SSamplerViewBase *SSamplerEditor::shownView_() const
+{
+    return qobject_cast<SSamplerViewBase *>( stack_->currentWidget() );
+}
+
+bool SSamplerEditor::sendMouse_( SSamplerViewBase *view, QEvent::Type type, const QPoint &pos,
+                                 Qt::MouseButtons buttons )
+{
+    if( !view ) return false;
+    const Qt::MouseButton button = ( type == QEvent::MouseMove ) ? Qt::NoButton : Qt::LeftButton;
+    QMouseEvent ev( type, QPointF( pos ), view->mapToGlobal( QPointF( pos ) ), button, buttons,
+                    Qt::NoModifier );
+    QCoreApplication::sendEvent( view, &ev );
+    return true;
+}
+
+bool SSamplerEditor::dragPress( const QString &viewText, std::uint32_t zone, const QString &edgeText )
+{
+    View v = View::Key;
+    ssampleredges::Edge edge = ssampleredges::Edge::None;
+    if( !SSamplerProgram::viewFromText( viewText, v ) || !ssampleredges::edgeFromText( edgeText, &edge ) )
+        return false;
+    SSamplerViewBase *view = shownView_();
+    ssampleredges::Surface surface = ssampleredges::Surface::Key;
+    if( !view || view != pageFor_( v ) || !view->edgeSurface( &surface ) ) return false;
+    SSamplerProgram *p = program();
+    if( !p ) return false;
+    QPoint pos;
+    if( !ssampleredges::grabPoint( surface, ssamplerzones::zones( p->model() ), zone, edge, &pos ) )
+        return false;
+    sendMouse_( view, QEvent::MouseButtonPress, pos, Qt::LeftButton );
+    return view->edgeDrag().active;
+}
+
+bool SSamplerEditor::dragMove( int to )
+{
+    SSamplerViewBase *view = shownView_();
+    ssampleredges::Surface surface = ssampleredges::Surface::Key;
+    if( !view || !view->edgeDrag().active || !view->edgeSurface( &surface ) ) return false;
+    const SSamplerViewBase::EdgeDrag &d = view->edgeDrag();
+    const QPoint pos = d.press + ssampleredges::stepPixels( surface, d.edge ) * ( to - d.from );
+    return sendMouse_( view, QEvent::MouseMove, pos, Qt::LeftButton );
+}
+
+bool SSamplerEditor::dragMoveBy( int dx, int dy )
+{
+    SSamplerViewBase *view = shownView_();
+    if( !view || !view->edgeDrag().active ) return false;
+    return sendMouse_( view, QEvent::MouseMove, view->edgeDrag().press + QPoint( dx, dy ), Qt::LeftButton );
+}
+
+bool SSamplerEditor::dragRelease()
+{
+    SSamplerViewBase *view = shownView_();
+    if( !view || !view->edgeDrag().active ) return false;
+    return sendMouse_( view, QEvent::MouseButtonRelease, view->edgeDrag().last, Qt::NoButton );
+}
+
+bool SSamplerEditor::hover( const QString &viewText, std::uint32_t zone, const QString &edgeText,
+                            int key, int vel )
+{
+    View v = View::Key;
+    if( !SSamplerProgram::viewFromText( viewText, v ) ) return false;
+    SSamplerViewBase *view = shownView_();
+    ssampleredges::Surface surface = ssampleredges::Surface::Key;
+    if( !view || view != pageFor_( v ) || !view->edgeSurface( &surface ) ) return false;
+    QPoint pos;
+    if( zone != 0 ) {
+        ssampleredges::Edge edge = ssampleredges::Edge::None;
+        SSamplerProgram *p = program();
+        if( !p || !ssampleredges::edgeFromText( edgeText, &edge ) ||
+            !ssampleredges::grabPoint( surface, ssamplerzones::zones( p->model() ), zone, edge, &pos ) )
+            return false;
+    } else if( v == View::Key && key >= 0 && key <= 127 ) {
+        pos = SSamplerKeyView::keyCentre( key );
+    } else if( v == View::Map && key >= 0 && key <= 127 && vel >= 0 && vel <= 127 ) {
+        pos = SSamplerMapView::pointFor( key, vel );
+    } else {
+        return false;
+    }
+    return sendMouse_( view, QEvent::MouseMove, pos, Qt::NoButton );
 }
 
 bool SSamplerEditor::triggerMenuItem( const QString &item )

@@ -49,13 +49,19 @@
 // views (not Pad): ONE builder, buildZoneMenu(), shown with popup(). Its New
 // zone item asks newZoneRange( the clicked key ), so its label and its result
 // cannot disagree; a right-click on a zone that is not selected selects it
-// first (select-zones, as a click). This and the top bar are the only places
-// Key and Map write (samplerui CONTRACT invariant 7).
+// first (select-zones, as a click). This, the top bar and the zone edge drag
+// below are the only places Key and Map write (samplerui CONTRACT invariant 7).
+//
+// THE ZONE EDGE DRAG (QBX-379, absorbing QBX-280; samplerui CONTRACT item 20):
+// the Key view's zone edges and root marker and the Map view's key and
+// velocity edges drag; each drag is ONE set-zone on release, previewed
+// locally, Escape cancels. See ssampleredges.h for the rules.
 //
 // Every seam below exists so a headless case can drive the REAL widget and
 // read back what it shows (the arranger-menu precedent): nothing here is ever
 // asserted through geometry or a grab.
 
+#include <QEvent>
 #include <QPointer>
 #include <QSet>
 #include <QString>
@@ -183,7 +189,10 @@ public:
     //   buttons=zone-new:<0|1>:<tooltip>;zone-delete:<0|1>:<tooltip>|
     //   deleteKey=<0|1>|
     //   menu=<item:0|1:label;…, empty while no zone menu is open> (Z2)|
-    //   drumKit=<0|1 enabled>:<tooltip> (QBX-351 stage 3)
+    //   drumKit=<0|1 enabled>:<tooltip> (QBX-351 stage 3)|
+    //   drag=<view>:<zone>:<edge>:<from>><to>:<armed|dragging|refused>, empty
+    //   with no drag in progress|cursor=<arrow|hsize|vsize|other>, the pointer
+    //   shape of the view shown (QBX-379)
     QString describe() const;
 
     // Click a view button: "key" | "pad" | "map" | "zone".
@@ -227,7 +236,7 @@ public:
     // which does nothing on a greyed button). True when the click submitted.
     bool clickZoneNew();
     bool clickZoneDelete();
-    // Press `key` ("Delete" | "Backspace") with the focus on `focus` ("view":
+    // Press `key` ("Delete" | "Backspace" | "Escape", QBX-379) with the focus on `focus` ("view":
     // the view shown | "xml": the XML pane's text). AS QT DOES: a
     // ShortcutOverride to the focus widget first (it travels up to the
     // window); only when nobody accepted it does a matching enabled window
@@ -240,6 +249,27 @@ public:
     // own hit test and handler run; only popup() is skipped. True when a zone
     // menu opened (false: a view not shown, the Pad view, a bad target).
     bool rightClick( const QString &view, int key, int vel, int pad );
+    // THE ZONE EDGE DRAG (QBX-379; samplerui CONTRACT item 20), REAL mouse
+    // events on the view SHOWN, so its own hit test and handlers run:
+    //   dragPress    a left press at the point ssampleredges::grabPoint names
+    //                for `edge` ("low" | "high" | "root" | "vlo" | "vhi") of
+    //                `zone` on `view` ("key" | "map"); the button stays down.
+    //                True when the press armed a drag (on WHICH zone and edge
+    //                the view's hit test decides: describe()'s drag=);
+    //   dragMove     a move, the button held, to where the armed edge reads
+    //                `to` (the press point plus (to - from) steps), or by
+    //                (`dx`, `dy`) pixels from the press point;
+    //   dragRelease  the left release at the last point;
+    //   hover        a move with no button at `edge` of `zone` (zone != 0) or
+    //                over `key` (and `vel`, Map); describe()'s cursor= reads
+    //                the shape it left.
+    // Each is false on a view not shown, and the moves and the release with
+    // no drag in progress.
+    bool dragPress( const QString &view, std::uint32_t zone, const QString &edge );
+    bool dragMove( int to );
+    bool dragMoveBy( int dx, int dy );
+    bool dragRelease();
+    bool hover( const QString &view, std::uint32_t zone, const QString &edge, int key, int vel );
     // Trigger the open zone menu's item whose label starts with `item`. A
     // GREYED item is refused here, as a menu refuses it (QAction::trigger
     // would not). True when an item was triggered; the menu then closes.
@@ -308,6 +338,9 @@ private:
     void updateZoneMenu_();
     void runZoneEdit_( bool create );
     bool dropTarget_( const QString &target, SSamplerViewBase **view, QPoint *pos ) const;
+    SSamplerViewBase *shownView_() const;
+    bool sendMouse_( SSamplerViewBase *view, QEvent::Type type, const QPoint &pos,
+                     Qt::MouseButtons buttons );
 
     QPointer<STrack>          track_;
     QPointer<SPluginSlot>     slot_;

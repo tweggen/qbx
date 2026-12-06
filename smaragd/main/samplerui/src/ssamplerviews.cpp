@@ -6,6 +6,7 @@
 
 #include "tw/sampler/twsamplerprogrammodel.h"
 
+#include <QApplication>
 #include <QButtonGroup>
 #include <QContextMenuEvent>
 #include <QDial>
@@ -14,6 +15,7 @@
 #include <QDropEvent>
 #include <QGridLayout>
 #include <QHBoxLayout>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QMimeData>
 #include <QMouseEvent>
@@ -165,12 +167,217 @@ void SSamplerViewBase::contextMenuEvent( QContextMenuEvent *e )
     editor_->openZoneMenu( view, key, vel, pointed, e->globalPos() );
 }
 
+// THE ZONE EDGE DRAG (QBX-379, absorbing QBX-280; samplerui CONTRACT item 20;
+// the author, 2026-12-06). The hit test, the grab rules, the value and the
+// refusal are ssampleredges'; this is the gesture:
+//   press on an edge   the drag is ARMED; nothing is selected or submitted;
+//   move               once the pointer is Qt's start-drag distance from the
+//                      press the drag has STARTED, and the edge follows it in
+//                      whole steps -- a LOCAL preview, nothing submitted;
+//   release            not started: a CLICK, which selects what a plain click
+//                      at the press point selects; started and moved: ONE
+//                      set-zone of that one zone, so one undo step (refused,
+//                      with the reason, when it would invert the range);
+//                      started and back where it began: nothing;
+//   Escape             cancels; the release that follows does nothing.
+
+namespace {
+
+Qt::CursorShape cursorFor( ssampleredges::Edge e )
+{
+    return ssampleredges::isVelocity( e ) ? Qt::SizeVerCursor : Qt::SizeHorCursor;
+}
+
+const ssamplerzones::ZoneInfo *zoneIn( const QVector<ssamplerzones::ZoneInfo> &zones,
+                                       std::uint32_t id )
+{
+    for( const ssamplerzones::ZoneInfo &z : zones )
+        if( z.id == id ) return &z;
+    return nullptr;
+}
+
+}  // namespace
+
+bool SSamplerViewBase::beginEdgeDrag( const QPoint &pos )
+{
+    ssampleredges::Surface surface = ssampleredges::Surface::Key;
+    if( !edgeSurface( &surface ) ) return false;
+    const QVector<ssamplerzones::ZoneInfo> zones = zonesOf( editor_ );
+    const ssampleredges::Hit hit =
+        ssampleredges::edgeAt( surface, zones, editor_->selectedZones(), pos );
+    if( !hit.ok() ) return false;
+    drag_        = EdgeDrag();
+    drag_.active = true;
+    drag_.zone   = hit.zone;
+    drag_.edge   = hit.edge;
+    drag_.from   = ssampleredges::valueOf( zones[hit.index], hit.edge );
+    drag_.to     = drag_.from;
+    drag_.press  = pos;
+    drag_.last   = pos;
+    setCursor( cursorFor( hit.edge ) );
+    update();
+    return true;
+}
+
+void SSamplerViewBase::mouseMoveEvent( QMouseEvent *e )
+{
+    const QPoint pos = e->position().toPoint();
+    if( !drag_.active ) {
+        if( e->buttons() == Qt::NoButton ) hoverCursor_( pos );
+        return;
+    }
+    if( !( e->buttons() & Qt::LeftButton ) ) return;
+    drag_.last = pos;
+    if( !drag_.started &&
+        ( pos - drag_.press ).manhattanLength() >= QApplication::startDragDistance() )
+        drag_.started = true;
+    if( drag_.started ) {
+        ssampleredges::Surface surface = ssampleredges::Surface::Key;
+        edgeSurface( &surface );
+        drag_.to = ssampleredges::dragValue( surface, drag_.edge, drag_.from, pos - drag_.press );
+        const QVector<ssamplerzones::ZoneInfo> zones = zonesOf( editor_ );
+        const ssamplerzones::ZoneInfo *z = zoneIn( zones, drag_.zone );
+        drag_.why = z ? ssampleredges::refusal( *z, drag_.edge, drag_.to )
+                      : tr( "Zone %1 no longer exists." ).arg( drag_.zone );
+        showDragWhy_( drag_.why );
+    }
+    update();
+}
+
+void SSamplerViewBase::mouseReleaseEvent( QMouseEvent *e )
+{
+    if( !drag_.active || e->button() != Qt::LeftButton ) return;
+    const EdgeDrag d = drag_;
+    drag_ = EdgeDrag();
+    update();
+    hoverCursor_( e->position().toPoint() );
+    if( !d.started ) {
+        // A CLICK on an edge: what a plain click at the press point does.
+        showDragWhy_( QString() );
+        clickAt( d.press );
+        return;
+    }
+    if( d.to == d.from ) {   // back where it began: nothing to do
+        showDragWhy_( QString() );
+        return;
+    }
+    if( !d.why.isEmpty() ) {   // refused: the reason stays on the status line
+        shownWhy_.clear();
+        editor_->setStatus( d.why );
+        return;
+    }
+    showDragWhy_( QString() );
+    // ONE set-zone of the one zone grabbed, absolute (`=`), no gesture: one
+    // undo step. On a library instance the verb records it in the overlay.
+    QString why;
+    const QString xml = QStringLiteral( "<set-zone zone=\"%1\" %2=\"=%3\"/>" )
+                            .arg( d.zone )
+                            .arg( ssampleredges::attrOf( d.edge ) )
+                            .arg( d.to );
+    if( !editor_->submitVerbXml( xml, 0, &why ) ) editor_->setStatus( why );
+}
+
+void SSamplerViewBase::keyPressEvent( QKeyEvent *e )
+{
+    if( drag_.active && e->key() == Qt::Key_Escape ) {
+        cancelEdgeDrag_();
+        e->accept();
+        return;
+    }
+    QWidget::keyPressEvent( e );
+}
+
+bool SSamplerViewBase::event( QEvent *e )
+{
+    // While a drag is in progress Escape is the drag's: claim it before any
+    // shortcut of the window could take it.
+    if( e->type() == QEvent::ShortcutOverride && drag_.active &&
+        static_cast<QKeyEvent *>( e )->key() == Qt::Key_Escape ) {
+        e->accept();
+        return true;
+    }
+    return QWidget::event( e );
+}
+
+void SSamplerViewBase::cancelEdgeDrag_()
+{
+    const QPoint last = drag_.last;
+    drag_ = EdgeDrag();
+    showDragWhy_( QString() );
+    hoverCursor_( last );
+    update();
+}
+
+void SSamplerViewBase::hoverCursor_( const QPoint &pos )
+{
+    ssampleredges::Surface surface = ssampleredges::Surface::Key;
+    if( !edgeSurface( &surface ) ) return;
+    const ssampleredges::Hit hit =
+        ssampleredges::edgeAt( surface, zonesOf( editor_ ), editor_->selectedZones(), pos );
+    if( hit.ok() )
+        setCursor( cursorFor( hit.edge ) );
+    else
+        unsetCursor();
+}
+
+// The drag's refusal on the status line while it lasts; cleared again only
+// when the status still shows it (another message is left alone).
+void SSamplerViewBase::showDragWhy_( const QString &why )
+{
+    if( why == shownWhy_ ) return;
+    if( !why.isEmpty() )
+        editor_->setStatus( why );
+    else if( editor_->statusText() == shownWhy_ )
+        editor_->setStatus( QString() );
+    shownWhy_ = why;
+}
+
+QString SSamplerViewBase::describeDrag() const
+{
+    if( !drag_.active ) return QString();
+    const QString state = !drag_.started          ? QStringLiteral( "armed" )
+                          : !drag_.why.isEmpty() ? QStringLiteral( "refused" )
+                                                 : QStringLiteral( "dragging" );
+    return QStringLiteral( "%1:%2:%3>%4:%5" )
+        .arg( drag_.zone )
+        .arg( ssampleredges::edgeName( drag_.edge ) )
+        .arg( drag_.from )
+        .arg( drag_.to )
+        .arg( state );
+}
+
+QString SSamplerViewBase::cursorName() const
+{
+    if( !testAttribute( Qt::WA_SetCursor ) ) return QStringLiteral( "arrow" );
+    switch( cursor().shape() ) {
+    case Qt::ArrowCursor:   return QStringLiteral( "arrow" );
+    case Qt::SizeHorCursor: return QStringLiteral( "hsize" );
+    case Qt::SizeVerCursor: return QStringLiteral( "vsize" );
+    default:                return QStringLiteral( "other" );
+    }
+}
+
+ssamplerzones::ZoneInfo SSamplerViewBase::previewOf( const ssamplerzones::ZoneInfo &z ) const
+{
+    // The preview shows only a drag that would be applied: a refused one
+    // leaves the zone where it is (the status line says why).
+    if( !drag_.active || !drag_.started || !drag_.why.isEmpty() || z.id != drag_.zone ) return z;
+    return ssampleredges::withValue( z, drag_.edge, drag_.to );
+}
+
 // =============================================================== key =====
 
 SSamplerKeyView::SSamplerKeyView( SSamplerEditor *editor, QWidget *parent )
     : SSamplerViewBase( editor, parent )
 {
     setFixedSize( SSamplerEditor::keyViewSize() );
+    setMouseTracking( true );   // the resize cursor over an edge (QBX-379)
+}
+
+bool SSamplerKeyView::edgeSurface( ssampleredges::Surface *s ) const
+{
+    *s = ssampleredges::Surface::Key;
+    return true;
 }
 
 QPoint SSamplerKeyView::keyCentre( int key )
@@ -203,16 +410,18 @@ void SSamplerKeyView::paintEvent( QPaintEvent * )
     const QVector<ssamplerzones::ZoneInfo> zones = zonesOf( editor_ );
     const QVector<std::uint32_t> sel = editor_->selectedZones();
     for( int i = 0; i < zones.size(); ++i ) {
-        const ssamplerzones::ZoneInfo &z = zones[i];
+        const ssamplerzones::ZoneInfo z = previewOf( zones[i] );   // a drag's local preview
         const int row = i % kZoneRows;
         const QRect r( z.keyLo * kKeyWidth, kZoneTop + row * kZoneRow,
                        ( z.keyHi - z.keyLo + 1 ) * kKeyWidth - 1, kZoneRow - 2 );
         const bool selected = sel.contains( z.id );
         p.fillRect( r, selected ? pal.color( QPalette::Highlight ) : pal.color( QPalette::Mid ) );
-        // The root key, a tick.
-        p.setPen( selected ? pal.color( QPalette::HighlightedText ) : pal.color( QPalette::Text ) );
+        // The root key, a tick: drawn wherever it is, outside the bar too
+        // (the core ties rootKey to no range; QBX-379), so it can be grabbed.
+        const bool inside = z.rootKey >= z.keyLo && z.rootKey <= z.keyHi;
+        p.setPen( selected && inside ? pal.color( QPalette::HighlightedText ) : pal.color( QPalette::Text ) );
         const int rx = z.rootKey * kKeyWidth + kKeyWidth / 2;
-        if( z.rootKey >= z.keyLo && z.rootKey <= z.keyHi ) p.drawLine( rx, r.top(), rx, r.bottom() );
+        p.drawLine( rx, r.top(), rx, r.bottom() );
     }
 
     // The keyboard.
@@ -232,8 +441,17 @@ void SSamplerKeyView::paintEvent( QPaintEvent * )
 
 void SSamplerKeyView::mousePressEvent( QMouseEvent *e )
 {
-    const int key = keyAt( e->position().toPoint() );
-    if( key < 0 || e->button() != Qt::LeftButton ) return;
+    if( e->button() != Qt::LeftButton ) return;
+    const QPoint pos = e->position().toPoint();
+    // A press on a bar's edge or root marker starts a drag, not a selection.
+    if( beginEdgeDrag( pos ) ) return;
+    clickAt( pos );
+}
+
+void SSamplerKeyView::clickAt( const QPoint &pos )
+{
+    const int key = keyAt( pos );
+    if( key < 0 ) return;
     selectZones( editor_, zonesOnKey( editor_, key ) );
 }
 
@@ -393,6 +611,13 @@ SSamplerMapView::SSamplerMapView( SSamplerEditor *editor, QWidget *parent )
     : SSamplerViewBase( editor, parent )
 {
     setFixedSize( SSamplerEditor::mapViewSize() );
+    setMouseTracking( true );   // the resize cursor over an edge (QBX-280, QBX-379)
+}
+
+bool SSamplerMapView::edgeSurface( ssampleredges::Surface *s ) const
+{
+    *s = ssampleredges::Surface::Map;
+    return true;
 }
 
 QPoint SSamplerMapView::pointFor( int key, int vel )
@@ -439,7 +664,8 @@ void SSamplerMapView::paintEvent( QPaintEvent * )
 
     const QVector<ssamplerzones::ZoneInfo> zones = zonesOf( editor_ );
     const QVector<std::uint32_t> sel = editor_->selectedZones();
-    for( const ssamplerzones::ZoneInfo &z : zones ) {
+    for( const ssamplerzones::ZoneInfo &drawn : zones ) {
+        const ssamplerzones::ZoneInfo z = previewOf( drawn );   // a drag's local preview
         const QRect r( kLeft + z.keyLo * kKeyW, kTop + ( 127 - z.velHi ) * kVelH,
                        ( z.keyHi - z.keyLo + 1 ) * kKeyW, ( z.velHi - z.velLo + 1 ) * kVelH );
         const bool selected = sel.contains( z.id );
@@ -465,8 +691,17 @@ void SSamplerMapView::paintEvent( QPaintEvent * )
 void SSamplerMapView::mousePressEvent( QMouseEvent *e )
 {
     if( e->button() != Qt::LeftButton ) return;
+    const QPoint pos = e->position().toPoint();
+    // A press on a rectangle's key or velocity edge starts a drag, not a
+    // selection.
+    if( beginEdgeDrag( pos ) ) return;
+    clickAt( pos );
+}
+
+void SSamplerMapView::clickAt( const QPoint &pos )
+{
     int key = 0, vel = 0;
-    if( !cellAt( e->position().toPoint(), &key, &vel ) ) return;
+    if( !cellAt( pos, &key, &vel ) ) return;
     selectZones( editor_, zonesOnCell( editor_, key, vel ) );
 }
 
