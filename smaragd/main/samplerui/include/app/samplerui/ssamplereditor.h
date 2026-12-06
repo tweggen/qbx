@@ -268,6 +268,22 @@ public:
     static bool carriesZip( const QMimeData *mime );
     bool zipDrop( QDropEvent *e, bool *built, QString *why );
 
+    // AUDIO FILES DROPPED FROM OUTSIDE (QBX-378, objects/sampler CONTRACT 44;
+    // samplerui item 19): the local audio files (smedia::kAudio) an OS drop
+    // carries, in its order; never a resource drag's. A view takes the drag
+    // when it carries one and no zip (a zip is the body's, CONTRACT 43).
+    static QStringList outsideAudioOf( const QMimeData *mime );
+    static bool        carriesOutsideAudio( const QMimeData *mime );
+    // The drop on a target the view resolved: exactly ONE audio file, else
+    // refused with the reason; then the drop rule (dropOn) with the file
+    // COPIED into the project (plan 38's copy rules) once the target is
+    // known to take it.
+    bool outsideAudioDrop( const QMimeData *mime, int key, std::uint32_t zoneId, QString *why );
+    // THE NEW-ZONE RANGE OF A DROP on a key no zone covers (QBX-378): the run
+    // of FREE keys around `key` inside its octave (C..B, key/12), stopping
+    // before any key a zone covers; rootKey is `key`.
+    ZoneRange dropZoneRange( int key ) const;
+
     // --- for the views --------------------------------------------------------
     QSet<int>     heldKeys() const { return held_; }
     QVector<std::uint32_t> selectedZones() const;
@@ -275,8 +291,10 @@ public:
     void          setStatus( const QString &text );
     // The drop rule (dropResource), as the views call it with a resolved
     // target: `key` >= 0 for a key or a pad's key, else `zoneId` != 0.
+    // `copyIn` (an OS drop, QBX-378): a `file:` source is copied into the
+    // project after the target is resolved, so a refused drop copies nothing.
     bool          dropOn( const QString &payload, int key, std::uint32_t zoneId,
-                          QString *why );
+                          QString *why, bool copyIn = false );
 
     // The window's views' fixed sizes (DESIGN §7: "fixed-size views").
     static QSize keyViewSize();

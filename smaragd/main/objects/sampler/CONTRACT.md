@@ -1031,10 +1031,10 @@ changed for it.
     - **One zip per drop**: a drop carrying two or more zips is REFUSED,
       nothing asked, with the reason on the status line ("Drop one zip: a
       drum kit is built from one archive, …"); the drop is not accepted.
-      Other files beside the one zip are left alone (the kit is the zip's).
-    - **Not decided here**: whether the editor should also take dropped
-      outside AUDIO files; an OS drop with no zip is still not taken
-      (samplerui item 14), and a `vaultitem:` row is still refused as before.
+      Other NON-AUDIO files beside the one zip are left alone (the kit is the
+      zip's); a zip WITH AUDIO files is refused (invariant 44, QBX-378).
+    - **Decided since** (QBX-378, invariant 44): the editor takes dropped
+      outside AUDIO files too. A `vaultitem:` row is still refused as before.
     - **Gate**: `zip_drops` (untitled refused; on a key with an empty program
       nothing asked, the files byte for byte, no layer names the zip, undo;
       on a pad with no key NO keeps the program; on the Map view YES replaces
@@ -1044,6 +1044,65 @@ changed for it.
     - **Not gated**: a drag from a real file manager (the seam sends the same
       three events with `QMimeData::setUrls`); the XML pane, a text edit that
       takes a dropped zip as text, as before.
+
+### QBX-378: audio dropped from outside in the sampler editor
+
+44. **AN AUDIO FILE DROPPED FROM OUTSIDE GOES WHERE IT LANDS, COPIED INTO THE
+    PROJECT; A DROP'S NEW ZONE SPANS THE FREE KEYS OF ITS OCTAVE** (the
+    author's decisions of 2026-12-06).
+    - **What counts**: an OS drop's local files with an audio suffix
+      (`smedia::kAudio`; `SSamplerEditor::outsideAudioOf`), never a product
+      resource drag's payload. With a zip in the same drop it is not an audio
+      drop: the zip path refuses the pair (below).
+    - **Where it lands** (samplerui items 14 and 19): the view's own hit test,
+      then the editor's ONE drop rule, as a media-browser row: on a PAD the
+      pad's key (the pad-recording rule: the one covering zone's layer 1;
+      no covering zone, a new zone; two or more, refused with the zones
+      named); on a KEY or empty Map grid the key, by the same rule; on a ZONE
+      (a Map rectangle, the Zone view) that zone's layer 1 (`set-layer src`),
+      a layerless zone gets one (`add-layer`). One undo step each.
+    - **THE NEW-ZONE RANGE**, for outside files and browser rows alike
+      (`SSamplerEditor::dropZoneRange`): a drop on a key no zone covers makes
+      `add-zone keyLo..keyHi rootKey=<the key>` over the run of FREE keys
+      around that key inside its octave (C..B, MIDI octave = key / 12; the top
+      octave ends at 127), stopping before any key another zone covers (at any
+      velocity), so it may be one key and is never wider than the octave.
+      Velocity is `add-zone`'s default, 1..127. This replaced the one-key
+      zone. On a library instance the program read is the effective one, so a
+      base zone stops the run as an overlay zone does.
+    - **The copy** (plan 38's rules, "a file dropped from disk is copied into
+      the project"): `smediadrop::materialiseIntoDir` into
+      `<project>/media/` -- "name (2).ext" on a clash, never an overwrite,
+      the same bytes reused -- AFTER the target is resolved, so a refused
+      drop (a key two zones cover, a pad with no key) copies nothing; the
+      layer's src is `file:` + the copy relative to the project file
+      (`SFilePathRef::toStored`). Undo leaves the copy (plan 38, as invariant
+      41's); Unused files lists it (shell inv. 90). A copy that fails refuses
+      the drop with the reason.
+    - **An untitled project**: plan 38's fallback (`materialiseIntoProject`
+      references the source when there is no project folder), so the layer
+      names the file where it lies, absolute, and the status line says it was
+      not copied and to save and drop again. Not refused (unlike invariant
+      41's kit, which needs a folder to copy a whole kit into).
+    - **One audio file per drop**: several are REFUSED with the files named
+      ("Drop one audio file: one drop lands on one key, pad or zone, …"),
+      nothing changed (QBX-378's choice: taking the first would drop the rest
+      silently). A ZIP WITH AUDIO FILES is refused by the zip path with all
+      their names ("A zip and audio files in one drop (…)"), nothing asked
+      (invariant 43). A drop with no audio file and no zip is not taken.
+    - **The arranger is unchanged**: an outside audio file dropped on a lane
+      becomes a clip (`SAddSampleAction` over the file as it lies), asserted
+      in `sampler_audio_drops`.
+    - **Gate**: `sampler_audio_drops` (every branch above, with undo/redo and
+      the copy byte for byte); `sampler_q7_drop` and `sampler_library_drop`
+      (the range for browser rows, on a program of its own and on a library
+      instance, where base zone 6 stops the run); `zip_drops` (a zip and a
+      wav refused).
+    - **Not gated**: a drag from a real file manager and the cursor over a
+      view (the seam sends the same three events with
+      `QMimeData::setUrls`); a copy that fails; a file already inside the
+      project folder dropped from outside is copied into `media/` too (no
+      in-place rule here, unlike invariant 41).
 
 ## Value syntax (the front end's, DESIGN §2.1)
 
