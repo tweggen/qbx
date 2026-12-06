@@ -206,6 +206,89 @@ static const bool s_reg_assert_unused_files = (
         QStringLiteral( "assert-unused-files" ),
         []{ return new SAssertUnusedFilesAction; } ), true );
 
+// --- assert-file-list (QBX-377) ------------------------------------------
+
+namespace {
+// The `scans=` the previous assert-file-list read, for scansSinceLast.
+int s_lastFileListScans = -1;
+}
+
+SApplyResult SAssertFileListAction::apply( SProject * )
+{
+    SMainWindow *win = unusedFilesWindow();
+    if( !win ) {
+        qWarning() << "assert-file-list FAILED: no main window";
+        return { false, nullptr };
+    }
+    const QString desc = win->describeExternFileList();
+    const int scans = unusedField( desc, QStringLiteral( "scans" ) );
+    const int last = s_lastFileListScans;
+    s_lastFileListScans = scans;
+
+    bool ok = true;
+    auto check = [&]( int want, const char *key ) {
+        if( want < 0 ) return;
+        const int got = unusedField( desc, QLatin1String( key ) );
+        if( got != want ) {
+            qWarning().noquote() << "assert-file-list FAILED:" << key << "is" << got
+                                 << "expected" << want << "—" << desc;
+            ok = false;
+        }
+    };
+    check( files_,  "files" );
+    check( assets_, "assets" );
+    check( media_,  "media" );
+    check( unused_, "unused" );
+    if( scansSinceLast_ >= 0 ) {
+        if( last < 0 || scans - last != scansSinceLast_ ) {
+            qWarning().noquote() << "assert-file-list FAILED: scans since the last"
+                                 << "assert-file-list is" << ( last < 0 ? -1 : scans - last )
+                                 << "expected" << scansSinceLast_ << "—" << desc;
+            ok = false;
+        }
+    }
+    if( !contains_.isEmpty() && !desc.contains( contains_ ) ) {
+        qWarning().noquote() << "assert-file-list FAILED: expected" << contains_
+                             << "in" << desc;
+        ok = false;
+    }
+    if( !absent_.isEmpty() && desc.contains( absent_ ) ) {
+        qWarning().noquote() << "assert-file-list FAILED: did not expect" << absent_
+                             << "in" << desc;
+        ok = false;
+    }
+    if( ok ) qDebug().noquote() << "assert-file-list: OK —" << desc;
+    return { ok, nullptr };   // assertions are not undoable
+}
+
+void SAssertFileListAction::writeXml( QDomElement &elem ) const
+{
+    if( files_ >= 0 )  elem.setAttribute( "files", files_ );
+    if( assets_ >= 0 ) elem.setAttribute( "assets", assets_ );
+    if( media_ >= 0 )  elem.setAttribute( "media", media_ );
+    if( unused_ >= 0 ) elem.setAttribute( "unused", unused_ );
+    if( scansSinceLast_ >= 0 ) elem.setAttribute( "scansSinceLast", scansSinceLast_ );
+    if( !contains_.isEmpty() ) elem.setAttribute( "contains", contains_ );
+    if( !absent_.isEmpty() )   elem.setAttribute( "absent", absent_ );
+}
+
+bool SAssertFileListAction::readXml( const QDomElement &elem, int )
+{
+    files_    = elem.attribute( "files", "-1" ).toInt();
+    assets_   = elem.attribute( "assets", "-1" ).toInt();
+    media_    = elem.attribute( "media", "-1" ).toInt();
+    unused_   = elem.attribute( "unused", "-1" ).toInt();
+    scansSinceLast_ = elem.attribute( "scansSinceLast", "-1" ).toInt();
+    contains_ = elem.attribute( "contains", "" );
+    absent_   = elem.attribute( "absent", "" );
+    return true;
+}
+
+static const bool s_reg_assert_file_list = (
+    SActionRegistry::instance().registerType(
+        QStringLiteral( "assert-file-list" ),
+        []{ return new SAssertFileListAction; } ), true );
+
 void SAssertExternFilesAction::writeXml( QDomElement &elem ) const
 {
     if( count_    >= 0 ) elem.setAttribute( "count",    count_ );

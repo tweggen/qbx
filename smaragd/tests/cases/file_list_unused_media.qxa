@@ -1,0 +1,141 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<SActionScript version="1" name="file_list_unused_media">
+
+  <!-- QBX-377 (shell CONTRACT inv. 91; the author's decision of 2026-12-06:
+       the project's file list (the asset store, SExternFileList) shows
+       project media that nothing uses yet, such as files unpacked from a zip
+       or copies kept after undo, as well as the files clips use; Unused
+       files is not the only place they appear).
+
+       The list reads every file below <project>/media/ through
+       sunusedfiles::mediaFiles(), the ONE walk the Unused files dock's media
+       group is read from (QBX-374), and marks the rows nothing references.
+       assert-file-list reads the LIVE list (SMainWindow::describeExternFileList):
+       its first call binds it to the run's project (a scripted run never
+       adopts one into the window); every later call reads what the list's
+       own triggers left, re-reading the folder only when one of them marked
+       it stale (flushMediaRefresh), so a list that missed a trigger shows it.
+
+       Gated:
+         untitled   no media folder, no media rows;
+         drop       a zip dropped on the list (the real three events) is
+                    extracted into media/My Kit/ and its three files are
+                    rows marked unused (AC1);
+         mapped     map-drum-folder over that folder (used in place): the two
+                    samples are rows shown as USED, the notes.txt still
+                    unused (AC2); no extern-file row appeared for them;
+         undo/redo  undo marks them unused again, redo used;
+         one row    a media file a clip uses is its extern-file row, never a
+                    second media row; the clip undone, that row is marked
+                    unused while the extern file lives, and a media row
+                    marked unused once it is collected;
+         coalesced  a burst of actions reads the folder ONCE, at the next
+                    read, never per action (scans=);
+         the dock   the Unused files dock lists the same unused files. -->
+
+  <setup project="new"/>
+
+  <actions>
+    <set-vault-path path=""/>
+    <add-track index="-1"/>
+    <insert-plugin trackPath="0" slotIndex="0"
+                   format="tw" uid="tw.native.nassaudigital"
+                   name="NassauDigital" vendor="Nassau"
+                   path="" nIn="0" nOut="2"/>
+    <add-track index="-1"/>
+
+    <!-- ===================================================== the fixture -->
+    <write-test-sample path="kit/Kick 01.wav" kind="kick" ms="300" clear="kit"/>
+    <write-test-sample path="kit/Snares/Snare 01.wav" kind="snare" ms="200" seed="11"/>
+    <write-test-sample path="kit/notes.txt" kind="text"/>
+    <write-test-sample clear="in" path="in/readme.txt" kind="text"/>
+    <write-test-zip path="in/My Kit.zip" from="kit"/>
+    <write-test-sample clear="proj" path="proj/readme.txt" kind="text"/>
+
+    <!-- ===================================== untitled: no media folder -->
+    <!-- the first call binds the live list to the run's project -->
+    <assert-file-list files="0" media="0" unused="0"/>
+
+    <save-project path="../../build/test-output/file_list_unused_media/proj/song.qxp"/>
+    <assert-file-list files="0" media="0" unused="0"/>
+
+    <!-- ============================== AC1: a zip dropped on the file list -->
+    <drop-files target="assets"
+                paths="../../build/test-output/file_list_unused_media/in/My Kit.zip"/>
+    <assert-log level="info"
+                contains="import-into-project: files=3 refused=0 skipped=0 reused=0 into=media/My Kit"/>
+    <assert-file-list files="0" media="3" unused="3"
+                      contains="|row0=media/My Kit/Kick 01.wav — Unused — 0 — unused|row1=media/My Kit/Snares/Snare 01.wav — Unused — 0 — unused|row2=media/My Kit/notes.txt — Unused — 0 — unused"/>
+    <!-- the Unused files dock lists the same three, from the same walk -->
+    <assert-unused-files media="3"
+                         contains="m0=media/My Kit/Kick 01.wav — nothing in the project uses it"/>
+
+    <!-- ============ AC2: map-drum-folder over that folder: shown as USED -->
+    <map-drum-folder trackPath="0" slotIndex="0" audio="0"
+                     path="../../build/test-output/file_list_unused_media/proj/media/My Kit"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" zones="2"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" xmlContains="file:media/My Kit/Kick 01.wav"/>
+    <assert-file-list files="0" media="3" unused="1"
+                      contains="|row0=media/My Kit/Kick 01.wav — Media — |row1=media/My Kit/Snares/Snare 01.wav — Media — |row2=media/My Kit/notes.txt — Unused — 0 — unused"/>
+    <assert-file-list absent="Kick 01.wav — Media —  — unused"/>
+    <assert-file-list absent="Snare 01.wav — Media —  — unused"/>
+    <assert-unused-files media="1" contains="m0=media/My Kit/notes.txt"/>
+
+    <!-- ============================================ undo: unused again -->
+    <undo/>
+    <assert-sampler-program trackPath="0" slotIndex="0" zones="0"/>
+    <assert-file-list files="0" media="3" unused="3"
+                      contains="|row0=media/My Kit/Kick 01.wav — Unused — 0 — unused|row1=media/My Kit/Snares/Snare 01.wav — Unused — 0 — unused"/>
+    <drain-pending-deletes collect="1"/>
+    <assert-file-list media="3" unused="3"/>
+
+    <!-- ============================================ redo: used again -->
+    <redo/>
+    <assert-file-list files="0" media="3" unused="1"
+                      contains="|row0=media/My Kit/Kick 01.wav — Media — |row1=media/My Kit/Snares/Snare 01.wav — Media — "/>
+
+    <!-- =========================================== one file, one row -->
+    <!-- a file of the user's in media/: a media row, unused -->
+    <write-test-sample path="proj/media/Loose.wav" kind="tone" ms="100"/>
+    <assert-file-list files="0" media="4" unused="2"
+                      contains="|row0=media/Loose.wav — Unused — 0 — unused|row1=media/My Kit/Kick 01.wav — Media — "/>
+    <!-- a clip places it: it is the clip's extern-file row now, and no
+         media row shows it twice -->
+    <add-sample trackIndex="1"
+                filePath="../../build/test-output/file_list_unused_media/proj/media/Loose.wav"
+                timePos="0"/>
+    <assert-extern-files count="1"/>
+    <!-- the clip's row first, the media rows after it in path order -->
+    <assert-file-list files="1" media="3" unused="1"
+                      contains="/proj/media/Loose.wav — SPlainWave — 1|row1=media/My Kit/Kick 01.wav — Media — |row2=media/My Kit/Snares/Snare 01.wav — Media — |row3=media/My Kit/notes.txt — Unused — 0 — unused"
+                      absent="Loose.wav — Media"/>
+    <!-- the clip undone: its extern file stays in the project, held by
+         nothing, until it is collected; its CLIP row stays and is marked
+         unused (the walk says nothing uses the file), still no media row -->
+    <undo/>
+    <assert-file-list files="1" media="3" unused="2"
+                      contains="/proj/media/Loose.wav — SPlainWave — 0 — unused|row1=media/My Kit/Kick 01.wav — Media — "
+                      absent="media/Loose.wav — Unused"/>
+    <!-- (asserted at once: the released extern file is collected as the
+         event loop runs, so a later assertion may already see the state
+         below.) Collected: the extern file leaves, a media row takes over, unused -->
+    <drain-pending-deletes collect="1"/>
+    <assert-file-list files="0" media="4" unused="2"
+                      contains="|row0=media/Loose.wav — Unused — 0 — unused|row1=media/My Kit/Kick 01.wav"/>
+
+    <!-- ===================================== a burst reads the folder once -->
+    <!-- every assert-file-list flushes what the actions before it marked
+         stale; four volume steps (four actions, four arrangementChanged) make
+         the next one read the folder ONCE more, never four times -->
+    <assert-file-list media="4"/>
+    <set-track-volume trackPath="1" volume="-3"/>
+    <set-track-volume trackPath="1" volume="-4"/>
+    <set-track-volume trackPath="1" volume="-5"/>
+    <set-track-volume trackPath="1" volume="-6"/>
+    <assert-file-list media="4" scansSinceLast="1"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="2"/>
+  </assertions>
+</SActionScript>

@@ -1431,6 +1431,14 @@ file-backed asset over it the extern file stays, placed by nothing, until it
 is collected -- the overlap `unused_files_drop_copy` reaches. `describe()`
 (`recordings=N|media=M|r<i>=…|m<i>=…`) is what `assert-unused-files` reads.
 
+**ONE WALK, TWO VIEWS (QBX-377).** `mediaFiles()` is the walk: every
+regular, non-hidden file below `<project>/media/`, sorted by path, each with
+`used` (a reference above strikes it). `scanMedia()` is its unused entries
+and nothing else, so the Unused files dock and the project's file list
+(`SExternFileList`, shell CONTRACT inv. 91) cannot disagree about which file
+is unused: the list shows the whole walk, the unused rows marked. A second
+reading of the folder anywhere is the defect this rules out.
+
 ## `SProject::removeProp`: a key can be taken away again (QBX-326)
 
 `removeProp(key)` removes a property and emits `propertyChanged(key,
