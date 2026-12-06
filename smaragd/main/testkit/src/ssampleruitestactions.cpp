@@ -77,7 +77,10 @@ QStringList SSamplerEditorAction::knownAttributes() const
              QStringLiteral( "values" ),    QStringLiteral( "press" ),     QStringLiteral( "text" ),
              QStringLiteral( "cursor" ),    QStringLiteral( "choice" ),    QStringLiteral( "payload" ),
              QStringLiteral( "target" ),    QStringLiteral( "expect" ),    QStringLiteral( "focus" ),
-             QStringLiteral( "item" ) };
+             QStringLiteral( "item" ),
+             // QBX-379: the zone edge drag.
+             QStringLiteral( "zone" ), QStringLiteral( "edge" ), QStringLiteral( "to" ),
+             QStringLiteral( "dx" ),   QStringLiteral( "dy" ) };
 }
 
 SApplyResult SSamplerEditorAction::apply( SProject *project )
@@ -141,8 +144,8 @@ SApplyResult SSamplerEditorAction::apply( SProject *project )
             ok = ed->clickZoneDelete();
         } else if( action_ == QLatin1String( "keypress" ) ) {
             if( !ed->pressKey( keyText_, focus_ ) ) {
-                qWarning().noquote() << "sampler-editor: keypress needs key = Delete|Backspace and "
-                                        "focus = view|xml, not"
+                qWarning().noquote() << "sampler-editor: keypress needs key = Delete|Backspace|Escape "
+                                        "and focus = view|xml, not"
                                      << keyText_ << focus_;
                 return { false, nullptr };
             }
@@ -153,6 +156,35 @@ SApplyResult SSamplerEditorAction::apply( SProject *project )
             ok = ed->rightClick( view_, key_, vel_, pad_ );
         } else if( action_ == QLatin1String( "menu-trigger" ) ) {
             ok = ed->triggerMenuItem( item_ );
+        } else if( action_ == QLatin1String( "drag-press" ) || action_ == QLatin1String( "drag-move" ) ||
+                   action_ == QLatin1String( "drag-release" ) || action_ == QLatin1String( "drag-edge" ) ) {
+            // QBX-379: the zone edge drag, real mouse events on the view shown.
+            // drag-edge is press, a move to each value of `to`, release.
+            QList<int> tos;
+            for( const QString &t : to_.split( QLatin1Char( ';' ), Qt::SkipEmptyParts ) ) {
+                bool good = false;
+                tos << t.trimmed().toInt( &good );
+                if( !good ) {
+                    qWarning().noquote() << "sampler-editor: to" << to_ << "is not a list of integers";
+                    return { false, nullptr };
+                }
+            }
+            const bool press   = action_ == QLatin1String( "drag-press" ) || action_ == QLatin1String( "drag-edge" );
+            const bool move    = action_ == QLatin1String( "drag-move" ) || action_ == QLatin1String( "drag-edge" );
+            const bool release = action_ == QLatin1String( "drag-release" ) || action_ == QLatin1String( "drag-edge" );
+            ok = true;
+            if( press ) ok = ed->dragPress( view_, zone_, edge_ );
+            if( move && ok ) {
+                if( tos.isEmpty() && dx_ == 0 && dy_ == 0 ) {
+                    qWarning().noquote() << "sampler-editor:" << action_ << "needs to= or dx=/dy=";
+                    return { false, nullptr };
+                }
+                for( int t : tos ) ok = ed->dragMove( t ) && ok;
+                if( dx_ != 0 || dy_ != 0 ) ok = ed->dragMoveBy( dx_, dy_ ) && ok;
+            }
+            if( release && ok ) ok = ed->dragRelease();
+        } else if( action_ == QLatin1String( "hover" ) ) {
+            ok = ed->hover( view_, zone_, edge_, key_, vel_ );
         } else if( action_ == QLatin1String( "drum-kit" ) ) {
             // QBX-351 stage 3: the button, with the chooser's and the
             // question's answers queued by drum-kit-queue.
@@ -191,6 +223,11 @@ void SSamplerEditorAction::writeXml( QDomElement &elem ) const
     if( !target_.isEmpty() ) elem.setAttribute( "target", target_ );
     if( !focus_.isEmpty() ) elem.setAttribute( "focus", focus_ );
     if( !item_.isEmpty() ) elem.setAttribute( "item", item_ );
+    if( zone_ != 0 ) elem.setAttribute( "zone", QString::number( zone_ ) );
+    if( !edge_.isEmpty() ) elem.setAttribute( "edge", edge_ );
+    if( !to_.isEmpty() ) elem.setAttribute( "to", to_ );
+    if( dx_ != 0 ) elem.setAttribute( "dx", QString::number( dx_ ) );
+    if( dy_ != 0 ) elem.setAttribute( "dy", QString::number( dy_ ) );
     elem.setAttribute( "expect", QString::number( expect_ ) );
 }
 
@@ -220,6 +257,11 @@ bool SSamplerEditorAction::readXml( const QDomElement &elem, int )
     target_    = elem.attribute( "target" );
     focus_     = elem.attribute( "focus" );
     item_      = elem.attribute( "item" );
+    zone_      = elem.attribute( "zone", "0" ).toUInt();
+    edge_      = elem.attribute( "edge" );
+    to_        = elem.attribute( "to" );
+    dx_        = elem.attribute( "dx", "0" ).toInt();
+    dy_        = elem.attribute( "dy", "0" ).toInt();
     expect_    = elem.attribute( "expect", "1" ).toInt();
     return true;
 }

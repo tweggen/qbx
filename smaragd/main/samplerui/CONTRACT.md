@@ -82,19 +82,24 @@ Files: `ssamplereditor.h` (the window, its registry, the tap, the seams),
    (`ssamplerwiring::newInstanceView`, `SOpt::SamplerDefaultView`, default
    `key`); the resolver gives a program object it CREATES the same view.
 
-7. **KEY, PAD AND MAP DISPLAY AND SELECT; THE ZONE MENU IS THE ONE
-   EXCEPTION** (the author, 2026-11-03; amended by proposal 57 Z2, QBX-338,
-   the author's answers of 2026-11-29 and 2026-11-30). A press on the Key view
+7. **KEY, PAD AND MAP DISPLAY AND SELECT; THE ZONE MENU AND THE EDGE DRAG
+   ARE THE EXCEPTIONS** (the author, 2026-11-03; amended by proposal 57 Z2,
+   QBX-338, the author's answers of 2026-11-29 and 2026-11-30, and by the
+   author's decision of 2026-12-06, QBX-379). A press on the Key view
    selects the zones covering the key, on the Map view the zones whose
    rectangle holds (key, velocity): one `select-zones mode="replace"` each,
    undoable (the scripted verb's rule). A pad press is `set-sampler-view
    padBank pad`; a bank button the same, keeping the pad when it exists in the
    new bank and falling back to pad 0 when it does not (bank F's pads 12..15
-   have no key without a `<Pads>` row). Dragging zone edges in the Map view is
-   QBX-280.
-   **The exception: a right-click on the Key, Map or Zone view opens the zone
-   menu**, which adds and deletes zones; nothing else in Key, Pad or Map
-   writes. The Pad view has no menu (the author, 2026-11-30, plan 57 §7 q3).
+   have no key without a `<Pads>` row).
+   **The exceptions: a right-click on the Key, Map or Zone view opens the zone
+   menu**, which adds and deletes zones, **and a left press on a zone's EDGE
+   in the Key or Map view drags it** (item 20; QBX-280 is absorbed there): the
+   Key view's low and high edges and root-key marker, the Map view's key and
+   velocity edges, ONE `set-zone` per drag. A press on an edge starts the
+   drag INSTEAD of the selection; a press anywhere else selects as above.
+   Nothing else in Key, Pad or Map writes. The Pad view has no menu (the
+   author, 2026-11-30, plan 57 §7 q3).
    * The view resolves the click with its OWN hit test (`menuTargetAt`): the
      clicked key (Key, Map; none on the Zone view or outside the Map grid) and
      the zones under it, the same answer a left click there selects.
@@ -300,6 +305,58 @@ Files: `ssamplereditor.h` (the window, its registry, the tap, the seams),
     * The editor's BODY takes no audio (it has no key to land on); the XML
       pane, a text edit, takes a dropped file as text, as before.
 
+20. **A ZONE EDGE DRAG IS ONE `set-zone`, PREVIEWED LOCALLY** (the author,
+    2026-12-06; QBX-379, absorbing QBX-280; objects/sampler CONTRACT 45). The
+    rules are `ssampleredges` (pure functions over what the views draw, so
+    the hit test, the seam's grab point and the value are one set of rules);
+    the gesture is `SSamplerViewBase`'s.
+    * **What drags.** Key view: a zone bar's LOW and HIGH edges and its
+      ROOT-KEY marker, in the bar's own row. Map view: a rectangle's key
+      edges (LOW, HIGH) and velocity edges (VLO at the bottom, VHI at the
+      top). An edge is a band 2 px either side of its border; the root marker
+      the centre 3 px of the root key's column. Within one zone the bands
+      never overlap (a one-key zone included); a Map corner is the key edge's.
+    * **Which zone.** Several zones' edges under the pointer (a shared
+      border, overlapping zones): a SELECTED zone first, then the one drawn on
+      top, the later in program order.
+    * **Click or drag.** The press ARMS a drag and submits nothing (no
+      selection). The drag STARTS once the pointer is
+      `QApplication::startDragDistance()` (Manhattan, 10 px offscreen) from
+      the press, and stays started if it comes back. Released before it
+      started, the press was a CLICK: it selects what a plain click at the
+      press point selects (one `select-zones`). So a click near an edge
+      still selects, and a hand's jitter never edits.
+    * **The value** is the grabbed value plus the pointer's movement in whole
+      steps (Key view 7 px a key, Map view 6 px a key and 3 px a velocity,
+      rounded), clamped to 0..127, velocities to 1..127 (no editor writes a
+      velocity 0). Edges snap to whole keys.
+    * **Nothing is submitted during the drag.** The views paint the dragged
+      zone from the local preview (`previewOf`); `describe()` reports the
+      program, unchanged, and the preview in `drag=`.
+    * **The release** of a started drag submits ONE `<set-zone zone="<id>"
+      <attr>="=<value>"/>` (keyLo, keyHi, rootKey, velLo or velHi of the one
+      zone grabbed, absolute, no gesture), so ONE undo step; on a library
+      instance the verb records it as an overlay `set-zone` with `.was`, as
+      the Zone view's knobs do. A drag back to where it began submits
+      nothing.
+    * **Overlap is allowed**: an edge may be dragged over a neighbour.
+    * **An inverting drag is REFUSED, not clamped** (QBX-280's criterion): a
+      low edge past its high edge, a high past its low, velocities alike.
+      While the pointer is past, `drag=` says `refused`, the zone is drawn
+      unmoved and the status line says why; a release there submits nothing
+      and leaves the reason. Moving back inside clears it.
+    * **The root key may leave the range**: the core's `rootKey` is an Int
+      0..127 tied to no range (nassau-digital `nd_program.cpp`'s table), so a
+      root drag is never refused, and an edge drag past the root does not
+      move it. The Key view draws the marker wherever it is, outside the bar
+      too, so it can always be grabbed again.
+    * **Escape cancels**: the view accepts Escape's `ShortcutOverride` while a
+      drag is in progress (no window shortcut can take it), drops the drag,
+      submits nothing; the release that follows does nothing.
+    * **The cursor**: the Key and Map views track the mouse; over a key edge
+      or the root marker `Qt::SizeHorCursor`, over a velocity edge
+      `Qt::SizeVerCursor`, elsewhere none set.
+
 ## Seams (off screen, the arranger-menu precedent)
 
 No headless case can look at a widget, so the window has a DESCRIBE seam and
@@ -317,7 +374,9 @@ geometry or a grab (sizes are asserted as constraints, minimum == maximum).
   (proposal 57 Z2) is the open zone menu's actions as a user sees them
   (`zone-new`, `zone-delete`), empty while none is open.
   `drumKit=<0|1>:<tooltip>` (QBX-351 stage 3) is the drum-kit button's own
-  state.
+  state. `drag=<view>:<zone>:<edge>:<from>><to>:<armed|dragging|refused>`
+  (QBX-379) is the zone edge drag in progress on the view shown (empty with
+  none) and `cursor=<arrow|hsize|vsize|other>` that view's pointer shape.
 * `clickView` / `clickBank` (a real `QPushButton::click`), `clickPad` /
   `clickKey` / `clickMap` (a real mouse press at the target's position in the
   view SHOWN — a hidden view refuses, as a user cannot click it),
@@ -340,7 +399,13 @@ geometry or a grab (sizes are asserted as constraints, minimum == maximum).
   since `QAction::trigger()` would not; the menu closes as an item is chosen);
   since QBX-351 stage 3 `clickDrumKit` (a real `QPushButton::click` on
   "Build drum kit from folder…", whose chooser and question take the answers
-  `drum-kit-queue` queued; objects/sampler invariant 40).
+  `drum-kit-queue` queued; objects/sampler invariant 40); since QBX-379
+  `dragPress` (a real left press, the button kept down, at
+  `ssampleredges::grabPoint` of a zone's edge on the view shown, so the
+  view's own hit test decides what it grabs), `dragMove` / `dragMoveBy` (real
+  moves with the button held, to a value or by pixels from the press),
+  `dragRelease` (the real release) and `hover` (a real move with no button);
+  `pressKey` takes `Escape` too.
 * The testkit verbs: `sampler-editor` (trigger), `assert-sampler-editor`
   (describe, the registry, the flag), `sampler-hold-keys` (injects into the
   capture MIDI input, then `pollTap`).
@@ -366,6 +431,7 @@ geometry or a grab (sizes are asserted as constraints, minimum == maximum).
 | `sampler_q7_drop` | a file on an empty key, on a covered key, on a key two zones cover (refused, unchanged), on a Map rectangle and on empty Map grid, an asset as one composite (one undo), on a pad, on the Zone view's zone with and without a layer; media and unknown payloads and a hidden view refused |
 | `sampler_audio_drops` | QBX-378 (item 19, objects/sampler inv. 44): untitled, the file used where it lies and said so; an empty octave gives the whole octave rooted on the drop key; between two zones only the free run; at the octave's top it stops at B; a covered key replaces layer 1; copied into `media/` byte for byte, the same bytes reused, a same-named file "(2)", undo keeps the copy, a key two zones cover refused and nothing copied; a pad (uncovered, covered, two zones), a Map rectangle and empty grid, the Zone view; each one undo step, redo the same zone; several audio files and a text file refused; an outside wav on the arranger still a clip |
 | `sampler_drops_copy` | QBX-380 (item 19, objects/sampler inv. 46, shell inv. 92): a browser row and an OS drop each: untitled used where it lies (absolute) and said; copied into `media/` byte for byte, the src `file:media/<name>`, nothing outside; undo lists the copy in Unused files and the file list, redo takes it off; a file inside the project folder used in place (`file:loops/Loop.wav`), nothing copied |
+| `sampler_zone_edge_drag` | QBX-379 (absorbing QBX-280), item 20: Key-view low and high edge drags, each one `set-zone` and one undo step, undo/redo; nothing submitted mid-drag (zones, `undoIndex` unchanged, `drag=` the preview); a high edge over the neighbour overlaps; the root marker inside and OUT of the range, grabbed again outside; inverting drags refused (`refused` live, the reason on the status line, nothing submitted, the reason leaving when the pointer comes back); a 3 px press-move-release is a click (selects as a plain click, one step), one key (7 px) not yet a drag, two keys start it, back to one stays one; a drag back to its start submits nothing; Escape cancels and the release after it does nothing; Map key and velocity edges, velocity clamped at 1, an inverting velocity drag refused; two zones on one border (on top first, then the selected); the cursor over edges, the root marker and elsewhere; a library instance's Key and Map drags as overlay `set-zone`s with `.was`, one undo each |
 | `zip_drops` | QBX-376 (objects/sampler inv. 43): a zip from outside or a browser zip row, dropped on a key, a pad with no key, a Map point, the Zone view or the editor's body, builds a drum kit through the one flow (untitled refused; nothing asked on an empty program; NO keeps a program that plays a zone, YES replaces it, one undo restores it); no layer names the zip; two zips refused with the reason; a zip and a wav refused with the reason (QBX-378), on a key and on the body |
 
 ### Sabotages (QBX-279)
@@ -377,6 +443,22 @@ id the composite's `set-layer` names, so the id only pins what already holds.
 Two needed the cases sharpened first: the implied address (the instance moved
 to track 1, see above) and completion inside a quoted value (a value holding a
 blank). The full list is in proposal 56 §11 "Q7 as built".
+
+### Sabotages (QBX-379)
+
+19 arms on `sampler_zone_edge_drag`, each watched (the harness restores every
+file from its own saved bytes and touches it); 18 bite, each at the
+assertion it names: a submit on every move (mid-drag zones and
+`undoIndex`), no inversion refusal, no live refusal (only at release), the
+Key and the Map press selecting instead of dragging, an edge click that does
+not select, no start threshold, a threshold that reverts once crossed, Escape
+ignored, no selected-first and earliest-on-top tie rules, a root marker that
+cannot be grabbed, a root refused outside the range, velocities clamped at
+0, the velocity edges swapped, the hover setting no cursor, a drag that also
+selects, a drag back to its start that submits. The one that cannot: the view
+NOT claiming Escape's `ShortcutOverride` -- the window has no Escape shortcut
+today, so the key reaches the view either way; the claim is a guard for a
+later one.
 
 ## Not gated / known limits
 
@@ -411,3 +493,13 @@ blank). The full list is in proposal 56 §11 "Q7 as built".
 - Clicking a zone in the Key or Map view is an undo step (`select-zones`)
   while a held key is not; that split follows the author's answer for held
   keys and Q1's verb for the rest.
+- QBX-379, the zone edge drag: the PREVIEW is painted and nothing paints in a
+  gate, so that the dragged bar or rectangle moves on screen, that a refused
+  drag leaves it unmoved and that the root marker is drawn outside the bar
+  are the author's hand check (`drag=` gates what the paint is handed). The
+  cursor is gated as the widget's own shape, not as what a screen shows. A
+  real mouse and a real Escape key (the seams send the real events; no
+  window is active in a test-case run). The start-drag distance is the
+  platform theme's (10 px offscreen and on the default theme; Windows and
+  macOS desktops may answer their system setting), so the case pins the
+  offscreen value.
