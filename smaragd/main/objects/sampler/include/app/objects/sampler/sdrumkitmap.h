@@ -70,13 +70,18 @@
 // PRIMARY (on the role's first key); the others follow nearest to it first,
 // the lower of two equally near (plain, l, h, ll, hh, ...). The toms take
 // their variants in pitch order, lowest first, when they are packed (KEYS).
-// A lower variant of a low-pair instrument (bongo, conga, timbale, agogo,
-// woodblock) is its LOW one, on the pair's low key ("Bongol" on 61).
+// A lower variant of a low-pair instrument is NOT its low one (QBX-391
+// retired QBX-389's rule): only a word ("Bongo Low") makes the low one.
 //
 // KEYS (QBX-381): TWO PASSES.
 //   Pass 1 gives every sound its role's standard key: each role's first
 //   sound its first key, then the role's other standard keys (a second kick
-//   on 35, a second snare on 40) to the next. The TOMS are PACKED on the
+//   on 35, a second snare on 40) to the next. IN PITCH ORDER (QBX-391): such
+//   a key goes to a glued variant only when it lies on the variant's side of
+//   the role's first key (above it to h, hh, ...; a hat's or cymbal's l;
+//   below it to l, ll, ...; s), the nearest to plain first; the other key of
+//   a low/high pair is one of them ("Bongoh" on the low bongo's 61, "Congal"
+//   on the mute conga's 62, never "Snarel" on 40). The TOMS are PACKED on the
 //   white keys 41 43 45 47 48, lowest on 41, sorted floor < high floor < low
 //   < tom < mid < high; toms of one word sort by their plain number the
 //   drummer's way, Tom 1 the HIGHEST (Tom 1..5 on 48 47 45 43 41), and by
@@ -88,8 +93,11 @@
 //   34, 33, ...), toms only UPWARD from 48. A glued variant goes its own way
 //   from its role's first key (QBX-390): marked above the plain sound (h, hh;
 //   a hat's or cymbal's l) upward first, marked below (l, ll; a hat's or
-//   cymbal's s) downward first, within kNearby, then the other way; so a
-//   one-key role's series lll..hh lands in ascending keys. A kick's variant
+//   cymbal's s) downward first, within kNearby, then the other way; from
+//   beyond its series' variant next nearer to plain on its side (QBX-391:
+//   "Snarehh" goes up from "Snareh" on 40, to 41). So a series lll..hh lands
+//   in ascending keys ("Snarelll".."Snarehh" on 35 36 37 38 40 41,
+//   "Congalll".."Congahh" on 60..65). A kick's variant
 //   too; a plain-numbered kick still goes only down. Nothing free nearby: "on top",
 //   the free keys 82..127 upward, then 34..0 downward. What is not
 //   classified, and what is ambiguous, takes the next of those free keys

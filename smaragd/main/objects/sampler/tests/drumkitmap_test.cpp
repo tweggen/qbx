@@ -11,7 +11,9 @@
 // the toms packed on 41 43 45 47 48, and the leftovers placed in a second
 // pass near their role's keys or on top. Its sections are marked. QBX-390
 // gave that second pass a direction for a glued variant (higher upward, lower
-// downward), so a series lands in ascending keys.
+// downward), so a series lands in ascending keys. QBX-391 put pass 1 in
+// pitch order too: a role's other standard keys go only to a variant marked
+// on that key's side, so snare, conga and bongo series ascend as well.
 //
 // WHY A UNIT TEST BESIDE THE .qxa: the case (sampler_drum_map) maps ONE
 // generated folder, and one folder cannot hold every GM role the vocabulary
@@ -464,7 +466,7 @@ int main()
     variantOf( "My Kit/Rimh.wav", Role::SideStick, 1 );
     variantOf( "My Kit/Claphhh.wav", Role::Clap, 3 );
     variantOf( "Perc/Bongoh.wav", Role::Bongo, 1 );
-    variantOf( "Perc/Bongolll.wav", Role::Bongo, -3, true );      // a lower bongo is the LOW one
+    variantOf( "Perc/Bongolll.wav", Role::Bongo, -3 );            // a lower bongo is NOT the low one (QBX-391)
     variantOf( "Perc/Bongo Hi l.wav", Role::Bongo, 0 );           // "l" alone is no glued suffix
     variantOf( "Perc/Bongo High.wav", Role::Bongo, 0 );
     variantOf( "Perc/Timbalehh.wav", Role::Timbale, 2 );
@@ -532,10 +534,10 @@ int main()
         check( zoneOn( p, 38 ) && zoneOn( p, 38 )->layers[0].relPath == QLatin1String( "My Kit/Snare.wav" ) &&
                    !zoneOn( p, 38 )->overflow,
                "the plain snare is the primary, on 38" );
-        check( zoneOn( p, 40 ) && zoneOn( p, 40 )->layers[0].relPath == QLatin1String( "My Kit/Snarel.wav" ) &&
-                   zoneOn( p, 39 ) && zoneOn( p, 39 )->layers[0].relPath == QLatin1String( "My Kit/Snareh.wav" ),
-               "...the lower one on 40, the higher one near 38 and above it (39; QBX-390)" );
-        check( p.report.contains( "key=40|role=snare|file=My Kit/Snarel.wav|layer=1/1|vel=1-127|rr=0|choke=0|"
+        check( zoneOn( p, 40 ) && zoneOn( p, 40 )->layers[0].relPath == QLatin1String( "My Kit/Snareh.wav" ) &&
+                   zoneOn( p, 37 ) && zoneOn( p, 37 )->layers[0].relPath == QLatin1String( "My Kit/Snarel.wav" ),
+               "...the higher one on the snare's other key 40, above it, the lower one near and below, 37 (QBX-391)" );
+        check( p.report.contains( "key=37|role=snare|file=My Kit/Snarel.wav|layer=1/1|vel=1-127|rr=0|choke=0|"
                                   "by=snarel|overflow" ),
                "the report names the glued word: " + p.report.join( " / " ) );
     }
@@ -549,12 +551,12 @@ int main()
     {
         const Plan p = planOf( { "Perc/Bongoh.wav", "Perc/Bongo.wav", "Perc/Bongol.wav" } );
         check( zoneOn( p, 60 ) && zoneOn( p, 60 )->layers[0].relPath == QLatin1String( "Perc/Bongo.wav" ) &&
-                   zoneOn( p, 61 ) && zoneOn( p, 61 )->layers[0].relPath == QLatin1String( "Perc/Bongol.wav" ) &&
-                   !zoneOn( p, 61 )->overflow,
-               "the plain bongo on the high key 60, the lower one on the low key 61" );
-        check( zoneOn( p, 62 ) && zoneOn( p, 62 )->layers[0].relPath == QLatin1String( "Perc/Bongoh.wav" ) &&
-                   zoneOn( p, 62 )->overflow,
-               "...the higher one near and upward, on 62 (QBX-390)" );
+                   zoneOn( p, 61 ) && zoneOn( p, 61 )->layers[0].relPath == QLatin1String( "Perc/Bongoh.wav" ) &&
+                   zoneOn( p, 61 )->overflow,
+               "the plain bongo on the high key 60, the higher one on the pair's other key 61, above it (QBX-391)" );
+        check( zoneOn( p, 59 ) && zoneOn( p, 59 )->layers[0].relPath == QLatin1String( "Perc/Bongol.wav" ) &&
+                   zoneOn( p, 59 )->overflow,
+               "...the lower one near and downward, on 59 (QBX-391)" );
     }
     {
         const Plan p = planOf( { "Hats/Ohhl.wav", "Hats/Ohh.wav", "Hats/Ohhs.wav", "Kick.wav" } );
@@ -636,6 +638,110 @@ int main()
                QStringLiteral( "kicks ll, l, plain, h on 34 35 36 37 (got %1 %2 %3 %4)" )
                    .arg( keyOf( p, "My Kit/Kickll.wav" ) ).arg( keyOf( p, "My Kit/Kickl.wav" ) )
                    .arg( keyOf( p, "My Kit/Kick.wav" ) ).arg( keyOf( p, "My Kit/Kickh.wav" ) ) );
+    }
+
+    // ============================== QBX-391: pass 1 is in pitch order too
+    std::printf( "=== a role's other standard keys go only to a variant on that side (QBX-391) ===\n" );
+    // The author's decision of 2026-12-07 ("only in pitch order"): a role's
+    // further standard key goes in pass 1 only to a variant marked on that
+    // key's side of the role's first key (the plain sound's), nearest to the
+    // plain one first; a key above to h, hh, ..., below to l, ll, .... The
+    // other key of a low/high pair is such a further key (bongo 61, conga 64
+    // and 62), so a lower variant is no longer the pair's low instrument. In
+    // pass 2 a variant searches outward from the series' nearest variant on
+    // its side, so hh lands above h. Every series below must land in
+    // STRICTLY ascending keys, lll < ll < l < plain < h < hh.
+    auto inOrder = [&]( const QStringList &ser, const QStringList &extra, const QList<int> &want,
+                        const QString &what ) {
+        QStringList in = ser;
+        std::reverse( in.begin(), in.end() );
+        in << extra;
+        const Plan p = planOf( in );
+        QList<int> got;
+        bool up = true;
+        for( int i = 0; i < ser.size(); ++i ) {
+            got << keyOf( p, ser[i] );
+            if( i > 0 ) up = up && got[i] > got[i - 1];
+        }
+        QStringList g;
+        for( int k : got ) g << QString::number( k );
+        check( up && !got.contains( -1 ), what + QStringLiteral( ": ascending with the marks (got %1)" ).arg( g.join( ' ' ) ) );
+        check( got == want, what + QStringLiteral( ": the keys are %1" ).arg( g.join( ' ' ) ) );
+        for( const QString &e : extra )
+            check( keyOf( p, e ) >= 0, what + QStringLiteral( ": %1 still mapped" ).arg( e ) );
+        return p;
+    };
+    auto seriesOf = []( const char *dir, const char *word ) {
+        QStringList s;
+        for( const char *m : { "lll", "ll", "l", "", "h", "hh" } )
+            s << QStringLiteral( "%1/%2%3.wav" ).arg( QString::fromUtf8( dir ), QString::fromUtf8( word ),
+                                                       QString::fromUtf8( m ) );
+        return s;
+    };
+    const QStringList snares = seriesOf( "My Kit", "Snare" );
+    const QStringList congas = seriesOf( "Perc", "Conga" );
+    const QStringList bongos = seriesOf( "Perc", "Bongo" );
+    {
+        const Plan p = inOrder( snares, {}, { 35, 36, 37, 38, 40, 41 }, "a snare series, an empty kit" );
+        check( zoneOn( p, 40 ) && zoneOn( p, 40 )->layers[0].relPath == QLatin1String( "My Kit/Snareh.wav" ),
+               "...the snare's other key, 40, goes to the higher one, never to Snarel" );
+        check( !zoneOn( p, 39 ), "...and hh does not drop into 39, below h" );
+    }
+    // The side stick on 37 and the clap on 39, around the plain snare.
+    inOrder( snares, { "My Kit/Rim.wav", "My Kit/Clap.wav" }, { 34, 35, 36, 38, 40, 41 },
+             "a snare series, a partly filled kit" );
+    {
+        const Plan p = inOrder( congas, {}, { 60, 61, 62, 63, 64, 65 }, "a conga series, an empty kit" );
+        check( zoneOn( p, 64 ) && zoneOn( p, 64 )->layers[0].relPath == QLatin1String( "Perc/Congah.wav" ) &&
+                   zoneOn( p, 62 ) && zoneOn( p, 62 )->layers[0].relPath == QLatin1String( "Perc/Congal.wav" ),
+               "...the low conga's 64 to the higher one, the mute's 62 to the lower one" );
+    }
+    // A bongo on 60 and a timbale on 65, either side of the series.
+    inOrder( congas, { "Perc/Bongo.wav", "Perc/Timbale.wav" }, { 59, 61, 62, 63, 64, 66 },
+             "a conga series, a partly filled kit" );
+    {
+        const Plan p = inOrder( bongos, {}, { 57, 58, 59, 60, 61, 62 }, "a bongo series, an empty kit" );
+        check( zoneOn( p, 61 ) && zoneOn( p, 61 )->layers[0].relPath == QLatin1String( "Perc/Bongoh.wav" ),
+               "...the low bongo's 61 to the higher one" );
+    }
+    // The vibraslap on 58 below, a conga on 63 above.
+    inOrder( bongos, { "Perc/Vibraslap.wav", "Perc/Conga.wav" }, { 56, 57, 59, 60, 61, 62 },
+             "a bongo series, a partly filled kit" );
+    {
+        // A NAMED low bongo is still the pair's low one and keeps 61 (on main
+        // before QBX-391, Bongol took it from him).
+        const Plan p = inOrder( bongos, { "Perc/Bongo Low.wav" }, { 57, 58, 59, 60, 62, 63 },
+                                "a bongo series beside a named low bongo" );
+        check( zoneOn( p, 61 ) && zoneOn( p, 61 )->layers[0].relPath == QLatin1String( "Perc/Bongo Low.wav" ) &&
+                   !zoneOn( p, 61 )->overflow,
+               "...the named low bongo on 61, its own first key" );
+    }
+    {
+        // No plain sound: the role's first key is still the reference, held
+        // by the variant nearest to plain (Snarel).
+        inOrder( { "My Kit/Snarell.wav", "My Kit/Snarel.wav", "My Kit/Snareh.wav", "My Kit/Snarehh.wav" }, {},
+                 { 37, 38, 40, 41 }, "a snare series without a plain one" );
+        inOrder( { "My Kit/Snarell.wav", "My Kit/Snarel.wav" }, {}, { 37, 38 },
+                 "two lower snares without a plain one" );
+    }
+    {
+        // The kick's other key, 35, lies below 36: a higher kick never takes it.
+        inOrder( { "My Kit/Kick.wav", "My Kit/Kickh.wav", "My Kit/Kickhh.wav" }, {}, { 36, 37, 38 },
+                 "a kick with higher variants" );
+    }
+    {
+        // A cymbal's marks are s (short, below) and l (long, above), the
+        // parser's sign: the crash's other key, 57, goes to the long one.
+        // (An s counts only after an abbreviation: "Crashs" is a plural.)
+        inOrder( { "Cymbals/Crshs.wav", "Cymbals/Crsh.wav", "Cymbals/Crshl.wav" }, {}, { 48, 49, 57 },
+                 "a crash with a short and a long variant" );
+    }
+    {
+        // An unmarked second sound keeps today's rule: Snare 2 takes 40.
+        const Plan p = planOf( { "My Kit/Snare.wav", "My Kit/Snare 2.wav", "My Kit/Snarel.wav" } );
+        check( keyOf( p, "My Kit/Snare 2.wav" ) == 40 && keyOf( p, "My Kit/Snarel.wav" ) == 37,
+               QStringLiteral( "a numbered snare still takes 40, the lower one goes below (got %1 %2)" )
+                   .arg( keyOf( p, "My Kit/Snare 2.wav" ) ).arg( keyOf( p, "My Kit/Snarel.wav" ) ) );
     }
 
     std::printf( "=== a crowded kit: near home, else on top (QBX-381) ===\n" );

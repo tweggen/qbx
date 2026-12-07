@@ -557,13 +557,6 @@ std::set<Mod> modsOf( const QList<Lexed> &words )
     return m;
 }
 
-// The pair instruments whose OTHER key is the low one (roleKeys' `second`).
-bool isLowPair( Role r )
-{
-    return r == Role::Bongo || r == Role::Conga || r == Role::Timbale || r == Role::Agogo ||
-           r == Role::Woodblock;
-}
-
 // The longer non-vocabulary word in the folder that `abbrev` may stand for.
 QString collidingWord( const QString &abbrev, const FolderContext &ctx )
 {
@@ -815,10 +808,13 @@ Classification classify( const QString &relPath, const FolderContext &ctx )
     }
 
     c.role       = r.roles.first();
+    // Only a WORD makes a pair instrument's low one ("Bongo Low"). QBX-389
+    // made a lower glued variant ("Bongol") the low one too, on the pair's
+    // low key; QBX-391 (the author's decision of 2026-12-07, "only in pitch
+    // order") retired that: the low key lies ABOVE the high one (bongo 61
+    // over 60), so it is the pair's other standard key, and pass 1 gives it
+    // only to a variant marked higher.
     c.second     = r.second;
-    // QBX-389: a LOWER variant of a pair instrument is its low one ("Bongol"
-    // is a low conga), unless the name says high.
-    if( c.variant < 0 && isLowPair( c.role ) && !modsOf( words ).count( Mod::High ) ) c.second = true;
     c.by         = r.by.join( QLatin1Char( '+' ) );
     c.confidence = ( r.genericHat ? 0.7 : r.abbrevOnly ? 0.8 : 1.0 ) * scale;
     c.hatOnly    = r.genericHat;
@@ -1031,6 +1027,7 @@ Plan plan( const QVector<Input> &inputsIn, const Options &options, int skipped )
         bool     second = false;
         int      chunk  = 0;      // 0: the group's first zone
         int      variant = 0;     // the group's glued variant (QBX-390's direction)
+        QString  base;            // the group's name without its variant: its SERIES (QBX-391)
         bool     placed = false;
     };
     QList<Pending> zones;
@@ -1076,7 +1073,7 @@ Plan plan( const QVector<Input> &inputsIn, const Options &options, int skipped )
                     z.layers << l;
                 }
             }
-            zones << Pending{ z, g.second, at / 4, g.items.first().c.variant };
+            zones << Pending{ z, g.second, at / 4, g.items.first().c.variant, g.items.first().c.base };
         }
     }
     auto place = [&]( Pending &z, int key, bool overflow ) {
@@ -1092,7 +1089,7 @@ Plan plan( const QVector<Input> &inputsIn, const Options &options, int skipped )
     // 36, toms only upward from 48; -1 when none is free that near.
     //   QBX-390 (the author's decision of 2026-12-06): a leftover with a
     // glued VARIANT goes its own way from its role's first key (the plain
-    // sound's; for a low-pair instrument's lower variants, the low key). One
+    // sound's). One
     // marked above the plain one (variant > 0: h, hh, ...; on a hat or cymbal
     // l, long) looks upward first, one marked below (variant < 0: l, ll, ...;
     // on a hat or cymbal s, short) downward first, the nearest free key that
@@ -1101,17 +1098,32 @@ Plan plan( const QVector<Input> &inputsIn, const Options &options, int skipped )
     // each going outward, so a series lll .. hh lands in ascending keys. A
     // kick's variant follows it too (a plain-numbered kick keeps going down);
     // the toms keep their packing and go upward.
-    auto nearFree = [&]( Role role, bool second, int variant ) -> int {
+    //   QBX-391: its own way starts BEYOND the key of its series' variants
+    // nearer to plain on its side (same role, same name without the variant),
+    // still within kNearby of the role's first key. Pass 1 may have put h on
+    // a further standard key (the snare's 40) and left a gap (39) that hh,
+    // going up from 38, would fill below h.
+    auto nearFree = [&]( const Pending &z ) -> int {
+        const Role role = z.zone.role;
+        const bool second = z.second;
+        const int  variant = z.variant;
         if( variant != 0 && !isTom( role ) ) {
             const int anchor = roleKeys( role, second ).value( 0, -1 );
             if( anchor < 0 ) return -1;
             const int way = variant > 0 ? 1 : -1;
-            for( const int dir : { way, -way } )
-                for( int d = 1; d <= kNearby; ++d ) {
-                    const int k = anchor + dir * d;
-                    if( k < 0 || k > 127 ) break;
-                    if( !taken.contains( k ) ) return k;
-                }
+            int from = anchor;
+            for( const Pending &o : zones )
+                if( o.placed && o.zone.role == role && o.second == second && o.base == z.base &&
+                    o.variant * way > 0 && std::abs( o.variant ) < std::abs( variant ) &&
+                    ( o.zone.key - from ) * way > 0 )
+                    from = o.zone.key;
+            for( int k = from + way; std::abs( k - anchor ) <= kNearby && k >= 0 && k <= 127; k += way )
+                if( !taken.contains( k ) ) return k;
+            for( int d = 1; d <= kNearby; ++d ) {
+                const int k = anchor - way * d;
+                if( k < 0 || k > 127 ) break;
+                if( !taken.contains( k ) ) return k;
+            }
             return -1;
         }
         if( role == Role::Kick ) {
@@ -1152,12 +1164,24 @@ Plan plan( const QVector<Input> &inputsIn, const Options &options, int skipped )
     }
     //   ... then its next sounds on its other standard keys (a second kick
     //   on 35, a second snare on 40), first zones before further ones.
+    //   IN PITCH ORDER (QBX-391, the author's decision of 2026-12-07): a
+    //   sound with a glued variant takes another standard key only when its
+    //   mark lies on that key's side of the role's first key, the plain
+    //   sound's (the reference even when no plain sound holds it): a key
+    //   above to h, hh, ... (a hat's or cymbal's l, long), a key below to
+    //   l, ll, ... (s, short). Zones come nearest-to-plain first, so the
+    //   nearest eligible variant takes it; a key no eligible variant takes
+    //   stays free for the next sounds and for pass 2. The other key of a
+    //   low/high pair is such a key (the low bongo's 61 lies above 60, so
+    //   Bongoh takes it, never Bongol). An unmarked sound (a plain number, a
+    //   name without a variant) takes the next free one, as before.
     for( int further = 0; further < 2; ++further )
         for( Pending &z : zones ) {
             if( z.placed || isTom( z.zone.role ) || ( z.chunk > 0 ) != ( further == 1 ) ) continue;
             const QVector<int> keys = roleKeys( z.zone.role, z.second );
             for( int i = 0; i < keys.size(); ++i )
                 if( !taken.contains( keys[i] ) ) {
+                    if( i > 0 && z.variant != 0 && ( keys[i] - keys[0] ) * z.variant < 0 ) continue;
                     place( z, keys[i], i > 0 );
                     break;
                 }
@@ -1169,7 +1193,7 @@ Plan plan( const QVector<Input> &inputsIn, const Options &options, int skipped )
     for( int i = 0; i < zones.size(); ++i ) {
         Pending &z = zones[i];
         if( z.placed ) continue;
-        const int k = nearFree( z.zone.role, z.second, z.variant );
+        const int k = nearFree( z );
         if( k >= 0 ) place( z, k, true );
         else onTop << i;
     }
