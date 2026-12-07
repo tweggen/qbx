@@ -42,6 +42,18 @@ What the scripts handle automatically (logic lives in `_env.sh`, which
   derives `<QtRoot>` from `QT_PATH` and prepends `Tools/mingw*/bin`,
   `Tools/Ninja`, and `Tools/CMake*/bin` to `PATH`, so CMake/Ninja find
   `gcc`/`g++`/`ninja` without you naming the compiler.
+- **The generator, named:** every configure prints `Generator:   ...`. Ninja
+  when it is on PATH; on Linux/macOS without it, Unix Makefiles. **On Windows
+  a missing ninja stops the script before configuring** (QBX-150): CMake's own
+  default there is Visual Studio, which cannot drive the MinGW toolchain, so
+  falling back to it only moved the failure somewhere unrelated. A missing
+  `<QtRoot>/Tools` with no MinGW `g++` on PATH stops it the same way. Install
+  MinGW and Ninja with the Qt Maintenance Tool (they land in `<QtRoot>/Tools`).
+- **A build tree keeps its generator:** an incremental build names the tree's
+  generator, a Windows tree that is not Ninja is refused, and a reconfigure
+  that would change a tree's generator (a Qt upgrade with ninja gone from
+  PATH, say) is refused too. `./ci/build.sh --clean` is the explicit way to
+  switch, and it says that it does.
 - **vcpkg wiring (Windows):** auto-detects a vcpkg install (`$VCPKG_ROOT`,
   a `vcpkg` beside the qbx checkout, `~/vcpkg`, `/c/vcpkg`, …) and passes `-DCMAKE_TOOLCHAIN_FILE` +
   `-DVCPKG_TARGET_TRIPLET=x64-mingw-dynamic` so the render deps
@@ -143,7 +155,7 @@ hand-measured baseline of `docs/MACOS_GATE.md`.)
 |---|---|
 | `build-essential` | g++ and the C++17 toolchain. |
 | `cmake` (>= 3.16) | The build system. |
-| `ninja-build` | The generator the scripts prefer. **Not strictly required** — without it they fall back to CMake's default generator and say so. |
+| `ninja-build` | The generator the scripts prefer. **Not strictly required on Linux/macOS** — without it they configure with `-G "Unix Makefiles"` and print `Generator:   Unix Makefiles`. Neither ninja nor make stops the script before configuring. (On Windows ninja *is* required; see below.) |
 | `pkg-config` | How `tw303a/CMakeLists.txt` finds sndfile/ogg/vorbis on Linux (`pkg_check_modules(... REQUIRED ...)`). Configure fails without it even when the libraries are installed. |
 | `git` | Fetches the CLAP/VST3 submodules under `smaragd/third_party/`. Without them the build succeeds but **silently drops plugin hosting**, which disables the `plugin_*` qxa cases. It also fetches the **nassau-digital** core (proposal 56), which is NOT a submodule: `smaragd/cmake/NassauDigital.cmake` takes `-DNASSAU_DIGITAL_DIR=<checkout>`, else a sibling `../nassau-digital` beside this checkout, else a FetchContent of the commit pinned in `smaragd/tw303a/CMakeLists.txt` (needs github.com once; the repo is public). Unlike CLAP it is REQUIRED: finding none of the three (`-DNASSAU_DIGITAL_ALLOW_FETCH=OFF` and no checkout) stops the configure with the `git clone` command. The configure log says which route and commit it used (`nassau-digital: ...`). A worktree under `.claude/worktrees/` has no sibling at that depth and fetches. |
 | `qt6-base-dev` | Qt 6 `Core` `Gui` `Widgets` `Xml` `Network` `Concurrent`. It also depends on the `qmake6` package, which puts `qmake6`/`qtpaths6` on PATH — that is how the scripts locate Qt with no `QT_PATH` argument (see below). |

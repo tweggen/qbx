@@ -5,7 +5,10 @@
 #   PLATFORM   macos | linux | windows
 #   QT_PATH    Qt prefix to pass as CMAKE_PREFIX_PATH
 #   BIN_PATH   path to the built binary (for the success message)
-#   CMAKE_GENERATOR_ARGS  bash array: -G Ninja, or empty when ninja is absent
+#   CMAKE_GENERATOR_ARGS  bash array: -G Ninja, or -G "Unix Makefiles" on
+#                         macOS/Linux when ninja is absent. On Windows a missing
+#                         ninja is FATAL (pick_generator, QBX-150).
+#   CMAKE_GENERATOR_NAME  the generator those args name ("Ninja", ...)
 #
 # Qt is found in this order: an explicit argument, the Qt installer's layout
 # (~/Qt/6.x/<kit>, C:/Qt/..., Homebrew's keg), then qmake6/qtpaths6/qmake on
@@ -190,7 +193,7 @@ resolve_qt_path() {
         local exe
         case "$PLATFORM" in
             macos)
-                [ -d "$HOME/Qt" ] && QT_PATH=$(ls -d "$HOME/Qt"/6.*/macos 2>/dev/null | sort -V | tail -1)
+                [ -d "$HOME/Qt" ] && QT_PATH=$(ls -d "$HOME/Qt"/6.*/macos 2>/dev/null | sort -V | tail -1 || true)
                 # Homebrew's qt keg (not symlinked into /usr/local by default).
                 if [ -z "$QT_PATH" ]; then
                     for exe in /opt/homebrew/opt/qt /usr/local/opt/qt \
@@ -200,13 +203,13 @@ resolve_qt_path() {
                 fi
                 ;;
             linux)
-                [ -d "$HOME/Qt" ] && QT_PATH=$(ls -d "$HOME/Qt"/6.*/gcc_64 2>/dev/null | sort -V | tail -1)
+                [ -d "$HOME/Qt" ] && QT_PATH=$(ls -d "$HOME/Qt"/6.*/gcc_64 2>/dev/null | sort -V | tail -1 || true)
                 ;;
             windows)
                 local root
                 for root in /c/Qt C:/Qt "$HOME/Qt"; do
                     [ -d "$root" ] || continue
-                    QT_PATH=$(ls -d "$root"/6.*/mingw_64 2>/dev/null | sort -V | tail -1)
+                    QT_PATH=$(ls -d "$root"/6.*/mingw_64 2>/dev/null | sort -V | tail -1 || true)
                     [ -n "$QT_PATH" ] && break
                 done
                 ;;
@@ -269,7 +272,7 @@ resolve_qt_path() {
             linux)   kit_name="gcc_64" ;;
             windows) kit_name="mingw_64" ;;
         esac
-        kit=$(ls -d "$QT_PATH/$kit_name" 2>/dev/null | tail -1)
+        kit=$(ls -d "$QT_PATH/$kit_name" 2>/dev/null | tail -1 || true)
         if [ -n "$kit" ]; then
             echo "Note: '$QT_PATH' looks like a version dir; using kit '$kit'."
             QT_PATH="$kit"
@@ -354,20 +357,89 @@ check_linux_prereqs() {
     return 0
 }
 
-# Populate CMAKE_GENERATOR_ARGS. Ninja is the project's generator everywhere and
-# is bundled with the Qt installer on Windows, but on a distro it is a separate
-# package (ninja-build) that a Qt install does NOT pull in. Falling back to the
-# default generator keeps a box with qt6-base-dev but no ninja-build building,
-# instead of failing configure with "CMAKE_MAKE_PROGRAM is not set".
+# Populate CMAKE_GENERATOR_ARGS and CMAKE_GENERATOR_NAME, and SAY which
+# generator was chosen. Ninja is the project's generator everywhere and is
+# bundled with the Qt installer on Windows, but on a distro it is a separate
+# package (ninja-build) that a Qt install does NOT pull in.
+#
+# macOS/Linux: without ninja, fall back to Unix Makefiles -- NAMED, not left to
+# CMake's default (which a CMAKE_GENERATOR in the environment could change) --
+# so a box with qt6-base-dev but no ninja-build still builds. Without make as
+# well there is nothing to fall back to, and that is fatal here rather than a
+# "CMAKE_MAKE_PROGRAM is not set" from deep inside the configure.
+#
+# WINDOWS: A MISSING NINJA IS FATAL (QBX-150). This used to print a note and let
+# CMake pick its default, which on Windows is the Visual Studio generator
+# whenever VS is installed (NMake otherwise). Neither can build this tree: the
+# toolchain is Qt's MinGW kit plus vcpkg's x64-mingw-dynamic triplet, which
+# setup_toolchain puts on PATH. The configure or the build then failed far from
+# the cause -- or configured something nobody intended, which an incremental
+# build kept using afterwards (ci/build.sh refuses such a tree now).
+#
+# Exits rather than returns, like resolve_qt_path's "could not detect Qt": the
+# callers run under `set -e` and this is a stop, not a condition to test.
 pick_generator() {
     CMAKE_GENERATOR_ARGS=()
-    if command -v ninja &>/dev/null; then
+    CMAKE_GENERATOR_NAME=""
+    local ninja
+    ninja=$(command -v ninja 2>/dev/null || true)
+    if [ -n "$ninja" ]; then
+        CMAKE_GENERATOR_NAME="Ninja"
         CMAKE_GENERATOR_ARGS=( -G Ninja )
-    else
-        echo "Note: 'ninja' not found; using CMake's default generator."
-        [ "$PLATFORM" = "linux" ] && echo "      For faster builds: sudo apt install ninja-build"
+        echo "Generator:   Ninja ($ninja)"
+        return 0
     fi
+
+    if [ "$PLATFORM" = "windows" ]; then
+        {
+            echo ""
+            echo "Error: 'ninja' not found -- on Windows this tree builds with Ninja and nothing else."
+            if [ -n "${QT_TOOLS_ROOT:-}" ]; then
+                echo "       Looked on PATH and in $QT_TOOLS_ROOT/Tools/Ninja (the Qt installer's copy)."
+            else
+                echo "       Looked on PATH; no Qt 'Tools' dir was found above QT_PATH='${QT_PATH:-}'."
+            fi
+            echo "       CMake's default generator here would be Visual Studio (or NMake), which"
+            echo "       cannot drive the MinGW toolchain and vcpkg triplet this build uses, so"
+            echo "       ci/build.sh stops before configuring instead of falling back to it."
+            echo "       Fix: install Ninja with the Qt Maintenance Tool (it ships under"
+            echo "       <QtRoot>/Tools/Ninja), or put a ninja.exe on PATH, and run again."
+        } >&2
+        exit 1
+    fi
+
+    if ! command -v make &>/dev/null; then
+        {
+            echo ""
+            echo "Error: neither 'ninja' nor 'make' found on PATH; CMake has no build tool to drive."
+            case "$PLATFORM" in
+                macos) echo "       Fix: brew install ninja   (or: xcode-select --install, for make)" ;;
+                *)     echo "       Fix: sudo apt install ninja-build   (Fedora/openSUSE: ninja-build / ninja)" ;;
+            esac
+        } >&2
+        exit 1
+    fi
+
+    CMAKE_GENERATOR_NAME="Unix Makefiles"
+    CMAKE_GENERATOR_ARGS=( -G "Unix Makefiles" )
+    echo "Generator:   Unix Makefiles -- 'ninja' not found on PATH, falling back."
+    case "$PLATFORM" in
+        macos) echo "             Ninja builds faster: brew install ninja" ;;
+        *)     echo "             Ninja builds faster: sudo apt install ninja-build" ;;
+    esac
     return 0
+}
+
+# The generator an existing build tree ($PROJECT_DIR/build) was configured with,
+# read from its CMakeCache.txt. Prints nothing and returns 1 when there is no
+# configured tree. ci/build.sh compares it with pick_generator's choice so that a
+# tree is never switched to another generator without saying so (QBX-150).
+build_tree_generator() {
+    local cache="$PROJECT_DIR/build/CMakeCache.txt" g
+    [ -f "$cache" ] || return 1
+    g=$(sed -n 's/^CMAKE_GENERATOR:INTERNAL=//p' "$cache" | head -1)
+    [ -n "$g" ] || return 1
+    printf '%s\n' "$g"
 }
 
 # Prepend the bundled MinGW/Ninja/CMake toolchain to PATH on Windows.
@@ -384,17 +456,46 @@ setup_toolchain() {
             if [ -d "$d/Tools" ]; then qt_root="$d"; break; fi
             d=$(dirname "$d")
         done
+        # Kept for pick_generator, so a missing ninja can name where it looked.
+        QT_TOOLS_ROOT="$qt_root"
 
+        # No Tools dir: FATAL unless a MinGW g++ is already on PATH (QBX-150).
+        # This was a warning, and the build went on to fail -- or to configure
+        # with CMake's default generator -- several steps later, naming
+        # something else. A g++ already on PATH (an MSYS2 MinGW, say) is a
+        # setup that can build, so it is let through; pick_generator then
+        # decides about ninja on its own.
         if [ -z "$qt_root" ]; then
-            echo "Warning: could not locate a Qt 'Tools' dir above $QT_PATH."
-            echo "         CMake will likely fail to find a C/C++ compiler."
+            if command -v g++ &>/dev/null; then
+                echo "Warning: could not locate a Qt 'Tools' dir above $QT_PATH;"
+                echo "         using the g++ already on PATH: $(command -v g++)"
+            else
+                {
+                    echo ""
+                    echo "Error: could not locate a Qt 'Tools' dir above QT_PATH='$QT_PATH',"
+                    echo "       and no MinGW 'g++' is on PATH either$(command -v ninja &>/dev/null || echo ", nor 'ninja'")."
+                    echo "       On Windows the compiler and Ninja come from <QtRoot>/Tools (Tools/mingw*/bin,"
+                    echo "       Tools/Ninja), which is NOT inside the Qt prefix; without them nothing"
+                    echo "       can build, so ci/build.sh stops before configuring."
+                    echo "       Fix: pass the kit of a Qt online-installer tree, e.g."
+                    echo "            ./ci/build.sh /c/Qt/6.11.1/mingw_64"
+                    echo "       and install MinGW and Ninja with the Qt Maintenance Tool if"
+                    echo "       <QtRoot>/Tools lacks them; or put a MinGW g++ and ninja on PATH."
+                } >&2
+                exit 1
+            fi
             command -v ninja &>/dev/null || echo "Warning: 'ninja' not found on PATH."
-            return
+            return 0
         fi
 
-        mingw_bin=$(ls -d "$qt_root"/Tools/mingw*/bin 2>/dev/null | sort -V | tail -1)
-        ninja_dir=$(ls -d "$qt_root"/Tools/Ninja     2>/dev/null | tail -1)
-        cmake_bin=$(ls -d "$qt_root"/Tools/CMake*/bin 2>/dev/null | sort -V | tail -1)
+        # `|| true` on every `$(ls ... | tail)` in this file (QBX-150): the
+        # callers run under `set -eo pipefail`, so an ls that matches nothing
+        # failed the assignment and killed the script with exit 2 and NO
+        # message -- e.g. a Qt Tools dir without Tools/Ninja, the very case
+        # pick_generator exists to report.
+        mingw_bin=$(ls -d "$qt_root"/Tools/mingw*/bin 2>/dev/null | sort -V | tail -1 || true)
+        ninja_dir=$(ls -d "$qt_root"/Tools/Ninja     2>/dev/null | tail -1 || true)
+        cmake_bin=$(ls -d "$qt_root"/Tools/CMake*/bin 2>/dev/null | sort -V | tail -1 || true)
 
         [ -n "$cmake_bin" ] && PATH="$cmake_bin:$PATH"
         [ -n "$ninja_dir" ] && PATH="$ninja_dir:$PATH"
