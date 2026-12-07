@@ -1,0 +1,196 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-385, shell CONTRACT inv. 94. WHERE AN ARMED TRACK LISTENS, AND WHERE IT
+  SENDS THRU, FOLLOW THE MODEL WITH NO RE-ARM.
+
+  set-track-input already raised liveLanesChanged() on main, and the refresh
+  ran - but the live attachment was keyed by the consumer TRACK, and its
+  "already live" branch never asked whether the port or the channel had moved;
+  the thru route was resolved once, at the arm, as a stated limitation. The
+  author's rule (no ordinary edit may leave an armed track needing a re-arm)
+  overrides that limitation. Measured on main 36c2a2c4 by the QBX-383 audit:
+
+    A  t02  thru cleared while armed: notes still sent thru
+    B  t01  thru set while armed: nothing sent
+    C  p11  MIDI input any -> channel 1: channel 0 still plays
+    D  p12  channel 1 -> any: channel 0 still silent
+    E  p13  port capture -> keyboard: still listens on capture
+
+  and two that pass on main and must stay green (the input taken away and
+  given back by hand, and by undo):
+
+    F  p14  input none, then midi:capture:any again
+    G  p15  input none, then undo
+
+  A runs FIRST: `assert-midi-out` counts what the capture MIDI port was sent
+  over the whole run, and no section before it sends anything thru. B plays
+  key 62, so A's key 60 (sent thru on main) cannot answer for it.
+  Each section ends with close-project (a fresh device session per section,
+  so `anchorOnset` finds that section's note). The sine closed form is
+  live_instrument_play's: (100/127)/sqrt(2) = 0.556769 rms, +-4 %.
+-->
+<SActionScript version="1" name="live_rederive_feed">
+
+  <setup project="new"/>
+
+  <actions>
+    <!-- ............................. A. t02: thru CLEARED while armed -->
+    <add-track index="-1"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <set-track-midi-output trackPath="0" port="capture" channel="-1" offsetMs="0"/>
+    <set-track-input trackPath="0" input="midi:capture:any"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-ms ms="500"/>
+    <assert-input-meter trackPath="0" contains="thru=on"/>
+    <set-track-midi-output trackPath="0" port="" channel="-1" offsetMs="0"/>
+    <wait-ms ms="300"/>
+    <assert-input-meter trackPath="0" contains="thru=off proc=ok]"/>
+    <midi-in-event kind="noteon" key="60" velocity="100" channel="0"/>
+    <wait-ms ms="400"/>
+    <assert-midi-out port="capture" kind="noteon" key="60" channel="0" count="0"/>
+    <midi-in-event kind="noteoff" key="60" channel="0"/>
+    <close-project/>
+
+    <!-- ............................. B. t01: thru SET while armed -->
+    <add-track index="-1"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <set-track-input trackPath="0" input="midi:capture:any"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-ms ms="500"/>
+    <set-track-midi-output trackPath="0" port="capture" channel="-1" offsetMs="0"/>
+    <wait-ms ms="300"/>
+    <assert-input-meter trackPath="0" contains="thru=on proc=ok]"/>
+    <midi-in-event kind="noteon" key="62" velocity="100" channel="0"/>
+    <wait-ms ms="400"/>
+    <assert-midi-out port="capture" kind="noteon" key="62" channel="0" minCount="1"/>
+    <midi-in-event kind="noteoff" key="62" channel="0"/>
+    <close-project/>
+
+    <!-- ............................. C. p11: any -> channel 1. Channel 0 is
+         silent (over the whole capture, not anchored: there must be no
+         onset at all), and channel 1 plays. -->
+    <add-track index="-1"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <set-track-input trackPath="0" input="midi:capture:any"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-ms ms="500"/>
+    <set-track-input trackPath="0" input="midi:capture:1"/>
+    <wait-ms ms="300"/>
+    <assert-input-meter trackPath="0" contains="&lt;-capture:1 "/>
+    <assert-input-meter trackPath="0" contains="proc=ok]"/>
+    <midi-in-event kind="noteon" key="60" velocity="100" channel="0"/>
+    <wait-ms ms="800"/>
+    <dump-playback-capture filename="rederive_feed_c0.wav"/>
+    <assert-audio-energy filename="rederive_feed_c0.wav" channel="0"
+                         minRms="0" maxRms="0.0005"/>
+    <midi-in-event kind="noteoff" key="60" channel="0"/>
+    <midi-in-event kind="noteon" key="60" velocity="100" channel="1"/>
+    <wait-ms ms="1000"/>
+    <dump-playback-capture filename="rederive_feed_c1.wav"/>
+    <assert-audio-onset filename="rederive_feed_c1.wav" afterMidiIn="1" channel="0"
+                        threshold="0.05" maxFrame="12288"/>
+    <assert-audio-energy filename="rederive_feed_c1.wav" channel="0" anchorOnset="1"
+                         startFrame="8000" frameCount="16000"
+                         minRms="0.53450" maxRms="0.57904"/>
+    <midi-in-event kind="noteoff" key="60" channel="1"/>
+    <close-project/>
+
+    <!-- ............................. D. p12: channel 1 -> any -->
+    <add-track index="-1"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <set-track-input trackPath="0" input="midi:capture:1"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-ms ms="500"/>
+    <set-track-input trackPath="0" input="midi:capture:any"/>
+    <wait-ms ms="300"/>
+    <assert-input-meter trackPath="0" contains="&lt;-capture:any "/>
+    <assert-input-meter trackPath="0" contains="proc=ok]"/>
+    <midi-in-event kind="noteon" key="60" velocity="100" channel="0"/>
+    <wait-ms ms="1000"/>
+    <dump-playback-capture filename="rederive_feed_d.wav"/>
+    <assert-audio-onset filename="rederive_feed_d.wav" afterMidiIn="1" channel="0"
+                        threshold="0.05" maxFrame="12288"/>
+    <assert-audio-energy filename="rederive_feed_d.wav" channel="0" anchorOnset="1"
+                         startFrame="8000" frameCount="16000"
+                         minRms="0.53450" maxRms="0.57904"/>
+    <midi-in-event kind="noteoff" key="60" channel="0"/>
+    <close-project/>
+
+    <!-- ............................. E. p13: port capture -> keyboard. A
+         note on the capture port is no longer heard. -->
+    <add-track index="-1"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <set-track-input trackPath="0" input="midi:capture:any"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-ms ms="500"/>
+    <set-track-input trackPath="0" input="midi:keyboard:any"/>
+    <wait-ms ms="300"/>
+    <assert-input-meter trackPath="0" contains="&lt;-keyboard:any "/>
+    <assert-input-meter trackPath="0" contains="proc=ok]"/>
+    <midi-in-event kind="noteon" key="60" velocity="100" channel="0"/>
+    <wait-ms ms="800"/>
+    <dump-playback-capture filename="rederive_feed_e.wav"/>
+    <assert-audio-energy filename="rederive_feed_e.wav" channel="0"
+                         minRms="0" maxRms="0.0005"/>
+    <midi-in-event kind="noteoff" key="60" channel="0"/>
+    <close-project/>
+
+    <!-- ............................. F. p14 (regression): input none, back -->
+    <add-track index="-1"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <set-track-input trackPath="0" input="midi:capture:any"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-ms ms="500"/>
+    <set-track-input trackPath="0" input="none"/>
+    <wait-ms ms="300"/>
+    <set-track-input trackPath="0" input="midi:capture:any"/>
+    <wait-ms ms="300"/>
+    <midi-in-event kind="noteon" key="60" velocity="100" channel="0"/>
+    <wait-ms ms="1000"/>
+    <dump-playback-capture filename="rederive_feed_f.wav"/>
+    <assert-audio-onset filename="rederive_feed_f.wav" afterMidiIn="1" channel="0"
+                        threshold="0.05" maxFrame="12288"/>
+    <assert-audio-energy filename="rederive_feed_f.wav" channel="0" anchorOnset="1"
+                         startFrame="8000" frameCount="16000"
+                         minRms="0.53450" maxRms="0.57904"/>
+    <midi-in-event kind="noteoff" key="60" channel="0"/>
+    <close-project/>
+
+    <!-- ............................. G. p15 (regression): input none, undo -->
+    <add-track index="-1"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <set-track-input trackPath="0" input="midi:capture:any"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-ms ms="500"/>
+    <set-track-input trackPath="0" input="none"/>
+    <wait-ms ms="300"/>
+    <undo/>
+    <wait-ms ms="300"/>
+    <midi-in-event kind="noteon" key="60" velocity="100" channel="0"/>
+    <wait-ms ms="1000"/>
+    <dump-playback-capture filename="rederive_feed_g.wav"/>
+    <assert-audio-onset filename="rederive_feed_g.wav" afterMidiIn="1" channel="0"
+                        threshold="0.05" maxFrame="12288"/>
+    <assert-audio-energy filename="rederive_feed_g.wav" channel="0" anchorOnset="1"
+                         startFrame="8000" frameCount="16000"
+                         minRms="0.53450" maxRms="0.57904"/>
+    <midi-in-event kind="noteoff" key="60" channel="0"/>
+    <arm-track trackPath="0" armed="0"/>
+    <wait-ms ms="300"/>
+    <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"/>
+  </actions>
+</SActionScript>

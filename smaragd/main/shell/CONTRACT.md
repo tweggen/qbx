@@ -312,7 +312,9 @@ Phase 6 splits it into narrow context interfaces.
     the input device, and both must happen on the main thread while the log
     sink is alive and before the speaker goes). A verb never does this work: it
     raises `SAppContext::liveLanesChanged()` and the sequence happens here,
-    once, with the pump and the speaker in reach.
+    once, with the pump and the speaker in reach. Every OTHER edit is followed
+    without a call of its own: the action chokepoint's `arrangementChanged()`
+    makes the monitor re-derive and compare (inv. 94).
 
     ARM: `retireComponentNodes(closure)` → `setLiveOwned(true)` → wire the
     exclusion + invalidate PER MEMBER → read the ROOT REWIRE's
@@ -4385,6 +4387,145 @@ with the row's payload); the status bar's text on screen; a copy that fails
 (a full or read-only volume); a project folder behind a symbolic link
 (resolved by `canonicalFilePath`, measured nowhere); the file-list row drag of
 an outside clip (row 6, same code path as a browser row, no case drives it).
+
+## inv. 94 — the live path RE-DERIVES FROM THE MODEL after every edit: an armed track whose instrument, chain, MIDI input, thru route, parent, root or existence an edit changes is heard as the model now says - or is not live and says why - with no re-arm (QBX-384, QBX-385)
+
+The author's rule (main/shell, 2026-12-06): no ordinary edit may leave an
+armed track needing a re-arm; the live path follows the edit by itself. The
+QBX-383 audit measured two causes on main 36c2a2c4, one per ticket:
+
+- **(A, QBX-384) NO TRIGGER.** `refresh()`, the only place the live set is
+  recomputed, was reached only through `liveLanesChanged()`, which the arm,
+  input, monitor, solo/mute and metronome paths raise and the STRUCTURAL verbs
+  did not: insert/remove/move/copy-plugin, set-track-midi-routing,
+  reparent-track, remove-track, extract-arrangement, and the undo/redo of
+  each. `pumpEdits()` republishes only the CURRENT closure's plan, and only
+  while it is non-empty, so an armed track that was skipped was never looked
+  at again, and one that moved, left or lost its instrument kept its old plan.
+- **(B, QBX-385) KEYED BY TRACK.** A live MIDI entry was found by its consumer
+  TRACK and then never asked whether the processor holding its source, the
+  port, the channel or the thru route had moved (the thru route was a stated
+  limitation, which this rule overrides). Ownership was granted to ARRIVING
+  tracks and released for LEAVING ones by walking each one's chain as it
+  stood, so a processor that joined a live chain was never owned and one that
+  left it (move-plugin) was never released.
+
+1. **ONE NOTIFICATION, ASKED RATHER THAN WIRED.** `SLiveMonitor::onModelChanged()`
+   is connected (in `projectChanged()`, pointer-to-member, `UniqueConnection`)
+   to the current project's `SProject::arrangementChanged()`, which the action
+   chokepoint (`SActionHistory::drain_()` / `reapply()`) already raises after
+   EVERY applied action - each verb, its undo, its redo - and a load raises once
+   (`enableInvalidation()`), AFTER its post-load passes, so a loaded audio arm
+   is already cleared when it is read (11b). No verb knows about the live lane.
+   It computes the DERIVATION - the closure's members, sources, top level,
+   roots and feeds, each feed with its consumer's slot-0 processor and thru
+   route, and the owned set below - and compares it with the one the last
+   `refresh()` acted on (`appliedDerivation_`, read at the end of every
+   refresh, so a refused one is not asked again until something moves). Both
+   are computed for the TRANSPORT STATE that refresh used, never the flags as
+   they stand at the edit: only the model is compared, and a transport edge
+   stays the transport triggers' business. (A take's own placement is an
+   action that `SAudioRecorder::stop()` submits after the capture went
+   inactive and before the transport stops; read against the live flags it
+   looked like "monitor Auto, playing, not recording" - a disarm, the input
+   closed under the recorder's hold, and an arm again at the stop.)
+   - the live SET or its SHAPE moved (`sameLiveShape()`: members, sources,
+     feeds, top level, which root holds them), or nothing is live, or a tail is
+     in flight: `liveLanesChanged()`, the whole arm/disarm protocol, and every
+     reader of `liveLanesMayHaveChanged()` hears it as it hears an arm verb;
+   - only a CHAIN moved (a plugin added to, removed from or swapped in a live
+     member): the owned set and the sources follow and the plan is republished
+     with NO epoch gate, as `pumpEdits()` republishes a fader - nothing joined
+     or left the frozen sum, and gating on the epoch the edit bumped would cut
+     the monitored signal mid-take while the root re-freezes;
+   - only a SKIP REASON moved: it is re-reported, no plan rebuild (item 11).
+   `refresh()`'s own `sameSet` now compares the shape too: an extracted track
+   keeps its pointer in `ordered` and needs an `arrangement` node.
+2. **WHY NOT THE 40 ms TICK** (the other design the ticket offered). The
+   notification runs SYNCHRONOUSLY inside the chokepoint, while the inverse the
+   edit just produced still pins a removed track, so the disarm path reaches a
+   live object; a tick could meet it freed by a queued delete. And a model walk
+   25 times a second with nothing edited costs on every idle armed session.
+   The tick keeps one job: `pumpEdits()` still compares `planSignature()` while
+   a lane is live, and now re-attaches and re-syncs ownership before it
+   republishes, so a processor that changes with no action behind it (a plugin
+   rebuilding its instance) is followed too.
+3. **THE ATTACHMENT IS KEYED BY WHAT IT IS ATTACHED TO.** A `MidiLive` entry
+   carries the processor its source is ON (weak), the port, the channel and the
+   thru route asked for. `attachLiveEvents()` compares each with the model:
+   - a different PORT or CHANNEL is a different sink: the entry is released and
+     attached afresh with its chase, and the processor's voices are reset
+     (`forgetContinuity()`, the pump's next block repositions) - the new sink
+     never saw the old note-ons, so a key held under the old feed must not hang;
+   - a different PROCESSOR gets the SAME source moved onto it with a chase: its
+     ring and held-note table survive, so a key held across the swap sounds on
+     the new instrument;
+   - a different THRU route panics the old port and routes the fan-out to the
+     new one;
+   - nothing moved keeps everything - the source is never rebuilt under a
+     finger (gate: a held note across an effect insert, regressions N).
+   Two armed children feeding one consumer share one source, attached where
+   the FIRST of them listens (an SPSC ring has one reader), as before.
+   `releaseLiveEntry()` detaches from the processor the source is on, not from
+   whatever the consumer's slot 0 holds now.
+4. **OWNERSHIP IS A SET OF PROCESSORS, DERIVED AND DIFFED.** `owned_` is every
+   processor this monitor made live-owned. The set the model asks for is
+   every processor in every member's chain plus each live arrangement's master
+   lane (`wantOwned_()`; the MASTER root's lane keeps its own route,
+   `setMasterLaneOwned()` under a Closure plan). An arm takes what it lacks -
+   retiring the holders' queued nodes and asking the asset captures first, the
+   arm order of item 12; a release gives back EVERY owned processor the
+   members that stay do not hold, keyed by the processors owned and never by a
+   leaving member's chain as it stands now. `syncOwned_()` is both halves, run
+   before every attach. A processor is identified by its weak handle as well as
+   its address, so a dead one whose address was reused is not taken for owned.
+5. **THE SEAM.** `describe()` gives each MIDI entry a `proc=ok|stale|none`
+   (the source is on the processor slot 0 holds now, live-owned and carrying
+   it | it is not | the consumer has no running instrument) and APPENDS
+   `owned=N`, every live-owned processor in the project counted off the
+   processors in every root and on every master lane - so a processor left
+   owned under a track nobody renders shows as one too many, with no wall
+   clock.
+
+Gates (each section watched FAILING on main 5d8eda70 and passing here; the
+regression sections pass on both): `live_rederive_instrument` (A p02 sine
+swapped, B p36 sampler -> sine, C q02 303 remove/undo, D q03
+remove/undo/redo/undo, E p35 sampler remove/undo, F p07 instrument inserted
+under an armed track that had none, G p33 a sampler so, H p23 move-plugin in,
+I p24 copy-plugin in), `live_rederive_feed` (A t02 thru cleared, B t01 thru
+set, C p11 any -> ch 1, D p12 ch 1 -> any, E p13 capture -> keyboard;
+regressions F p14, G p15), `live_rederive_structure` (A p16 routing none ->
+parent, B p17 parent -> none, C p03 instrument removed, D p22 moved out, E p18
+reparented into a folder, F p19 out of it, G p37 extract-arrangement, H
+p21/p21b track removed and undone; regressions I p20, J p38),
+`live_rederive_moved_out` (p22b/p22c: the moved instrument's new track renders
+its clips, `liveOwnedRefusals=0`, `owned=0`), `live_rederive_audio` (A a06 the
+folder's fader heard on the live input, B a05 a removed audio track silent and
+an undo live again; regressions C-F a02, a03, a07, a08) and
+`live_rederive_regressions` (p04, p05, p09, p10, p25-p28, p30, p32, p34, q01,
+q06, and N: a held note survives an edit that moves nothing it keys).
+Measured: the closed forms hold to the 5th digit (sine 0.556767 against
+0.556769; the folder at -20 dB 0.0230958 against 0.023094; the saw undone
+0.230956 against 0.230940). SABOTAGE, each arm built and all six cases run:
+**A** (`onModelChanged()` returns at once) fails instrument F-I, feed A-B,
+structure A-H and audio A-B - and NOT instrument A-E or the moved-out case,
+which `pumpEdits()` catches on its own because a live member's chain moved
+(item 2's tick); **B1** (main's keying: an entry kept whatever its port and
+channel, the processor and thru never compared) fails feed A-E; **B2**
+(main's release: the leaving members' chains as they stand, no release on a
+sync) fails structure D (`owned=0`) and both moved-out sections (silent
+render, `liveOwnedRefusals`); **R**, the rejected design (every entry
+re-attached on every re-derivation), fails regressions N, the held note.
+**NOT GATED:** item 3's processor branch - the SAME source moved onto a new
+processor with its held notes - is reached by no case, since every verb that
+swaps an instrument passes through a member leaving or arriving (B1 left
+every instrument section green); it is what a processor changing under a live
+member with no action behind it (a plugin rebuilding its instance, which no
+verb or headless plugin does) takes, through `pumpEdits()`; the use-after-free the synchronous
+notification avoids (a passing run cannot show a race on freed memory); two
+armed children of one folder whose first moves its port (attached where the
+first listens, item 3 - unchanged behaviour); a real USB keyboard (see the PR's
+hand checks).
 
 ## inv. 95 — a MIDI input port FOLLOWS ITS DEVICE: a port that failed to open, or whose device was unplugged, re-opens by itself when the device is (back) there, and every armed track, the recorder and the Options page follow with no re-arm (QBX-386)
 

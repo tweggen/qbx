@@ -1,0 +1,360 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-384 / QBX-385, shell CONTRACT inv. 94: THE REGRESSION HALF. Every edit
+  here already left an armed track playing on main 36c2a2c4 (the QBX-383
+  audit's p04, p05, p09, p10, p25-p28, p30, p32, p34, q01, q06), and the
+  re-derivation after every edit must not change that: each section arms a
+  track (stopped, monitor Auto), makes its edit, and a note played after it is
+  heard. These PASS ON MAIN, on purpose.
+
+  Section N is the one this PR adds a reason for: a key HELD across an edit
+  that moves nothing the live attachment keys (an effect at unity gain added
+  to the chain) keeps sounding. The attachment keeps the source - its ring
+  and its held-note table - when its processor, port, channel and thru route
+  did not move; the rejected design that re-attaches every entry on every
+  re-derivation drops the note here (watched: inv. 94's sabotage arm).
+
+  Each section ends with close-project, a fresh device session per section,
+  so `anchorOnset` finds that section's note. Sine closed form at velocity
+  100: (100/127)/sqrt(2) = 0.556769 rms, +-4 % (live_instrument_play's band);
+  the 303 and the sampler are measured by their onset alone, at the audit's
+  thresholds. RUN_SERIAL, SMARAGD_CAPTURE_SPEED=1 (smaragd/CMakeLists.txt).
+-->
+<SActionScript version="1" name="live_rederive_regressions">
+
+  <setup project="new"/>
+
+  <actions>
+    <!-- ............................. A. p04: an effect added to the live chain -->
+    <add-track index="-1"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <set-track-input trackPath="0" input="midi:capture:any"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-ms ms="400"/>
+    <insert-plugin trackPath="0" slotIndex="1" format="clap" uid="tw.test.clap.gain"
+                   name="Smaragd Test Gain" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="2" nOut="2"/>
+    <wait-ms ms="300"/>
+    <midi-in-event kind="noteon" key="60" velocity="100" channel="0"/>
+    <wait-ms ms="1000"/>
+    <dump-playback-capture filename="rederive_reg_a.wav"/>
+    <assert-audio-onset filename="rederive_reg_a.wav" afterMidiIn="1" channel="0"
+                        threshold="0.05" maxFrame="12288"/>
+    <assert-audio-energy filename="rederive_reg_a.wav" channel="0" anchorOnset="1"
+                         startFrame="8000" frameCount="16000"
+                         minRms="0.53450" maxRms="0.57904"/>
+    <midi-in-event kind="noteoff" key="60" channel="0"/>
+    <close-project/>
+
+    <!-- ............................. B. p05: an effect removed from it -->
+    <add-track index="-1"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <insert-plugin trackPath="0" slotIndex="1" format="clap" uid="tw.test.clap.gain"
+                   name="Smaragd Test Gain" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="2" nOut="2"/>
+    <set-track-input trackPath="0" input="midi:capture:any"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-ms ms="400"/>
+    <remove-plugin trackPath="0" slotIndex="1"/>
+    <wait-ms ms="300"/>
+    <midi-in-event kind="noteon" key="60" velocity="100" channel="0"/>
+    <wait-ms ms="1000"/>
+    <dump-playback-capture filename="rederive_reg_b.wav"/>
+    <assert-audio-onset filename="rederive_reg_b.wav" afterMidiIn="1" channel="0"
+                        threshold="0.05" maxFrame="12288"/>
+    <assert-audio-energy filename="rederive_reg_b.wav" channel="0" anchorOnset="1"
+                         startFrame="8000" frameCount="16000"
+                         minRms="0.53450" maxRms="0.57904"/>
+    <midi-in-event kind="noteoff" key="60" channel="0"/>
+    <close-project/>
+
+    <!-- ............................. C. p09: an effect added, then undone -->
+    <add-track index="-1"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <set-track-input trackPath="0" input="midi:capture:any"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-ms ms="400"/>
+    <insert-plugin trackPath="0" slotIndex="1" format="clap" uid="tw.test.clap.gain"
+                   name="Smaragd Test Gain" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="2" nOut="2"/>
+    <undo/>
+    <wait-ms ms="300"/>
+    <midi-in-event kind="noteon" key="60" velocity="100" channel="0"/>
+    <wait-ms ms="1000"/>
+    <dump-playback-capture filename="rederive_reg_c.wav"/>
+    <assert-audio-onset filename="rederive_reg_c.wav" afterMidiIn="1" channel="0"
+                        threshold="0.05" maxFrame="12288"/>
+    <assert-audio-energy filename="rederive_reg_c.wav" channel="0" anchorOnset="1"
+                         startFrame="8000" frameCount="16000"
+                         minRms="0.53450" maxRms="0.57904"/>
+    <midi-in-event kind="noteoff" key="60" channel="0"/>
+    <close-project/>
+
+    <!-- ............................. D. p10: two effects reordered -->
+    <add-track index="-1"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <insert-plugin trackPath="0" slotIndex="1" format="clap" uid="tw.test.clap.gain"
+                   name="Smaragd Test Gain" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="2" nOut="2"/>
+    <insert-plugin trackPath="0" slotIndex="2" format="clap" uid="tw.test.clap.gain"
+                   name="Smaragd Test Gain" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="2" nOut="2"/>
+    <set-track-input trackPath="0" input="midi:capture:any"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-ms ms="400"/>
+    <reorder-plugin trackPath="0" fromIndex="2" toIndex="1"/>
+    <wait-ms ms="300"/>
+    <midi-in-event kind="noteon" key="60" velocity="100" channel="0"/>
+    <wait-ms ms="1000"/>
+    <dump-playback-capture filename="rederive_reg_d.wav"/>
+    <assert-audio-onset filename="rederive_reg_d.wav" afterMidiIn="1" channel="0"
+                        threshold="0.05" maxFrame="12288"/>
+    <assert-audio-energy filename="rederive_reg_d.wav" channel="0" anchorOnset="1"
+                         startFrame="8000" frameCount="16000"
+                         minRms="0.53450" maxRms="0.57904"/>
+    <midi-in-event kind="noteoff" key="60" channel="0"/>
+    <close-project/>
+
+    <!-- ............................. E. p25: the instrument bypassed and back -->
+    <add-track index="-1"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <set-track-input trackPath="0" input="midi:capture:any"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-ms ms="400"/>
+    <set-plugin-bypass trackPath="0" slotIndex="0" bypassed="1"/>
+    <set-plugin-bypass trackPath="0" slotIndex="0" bypassed="0"/>
+    <wait-ms ms="300"/>
+    <midi-in-event kind="noteon" key="60" velocity="100" channel="0"/>
+    <wait-ms ms="1000"/>
+    <dump-playback-capture filename="rederive_reg_e.wav"/>
+    <assert-audio-onset filename="rederive_reg_e.wav" afterMidiIn="1" channel="0"
+                        threshold="0.05" maxFrame="12288"/>
+    <assert-audio-energy filename="rederive_reg_e.wav" channel="0" anchorOnset="1"
+                         startFrame="8000" frameCount="16000"
+                         minRms="0.53450" maxRms="0.57904"/>
+    <midi-in-event kind="noteoff" key="60" channel="0"/>
+    <close-project/>
+
+    <!-- ............................. F. p26: muted and unmuted -->
+    <add-track index="-1"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <set-track-input trackPath="0" input="midi:capture:any"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-ms ms="400"/>
+    <set-track-mute trackPath="0" muted="1"/>
+    <set-track-mute trackPath="0" muted="0"/>
+    <wait-ms ms="300"/>
+    <midi-in-event kind="noteon" key="60" velocity="100" channel="0"/>
+    <wait-ms ms="1000"/>
+    <dump-playback-capture filename="rederive_reg_f.wav"/>
+    <assert-audio-onset filename="rederive_reg_f.wav" afterMidiIn="1" channel="0"
+                        threshold="0.05" maxFrame="12288"/>
+    <assert-audio-energy filename="rederive_reg_f.wav" channel="0" anchorOnset="1"
+                         startFrame="8000" frameCount="16000"
+                         minRms="0.53450" maxRms="0.57904"/>
+    <midi-in-event kind="noteoff" key="60" channel="0"/>
+    <close-project/>
+
+    <!-- ............................. G. p27: another track soloed and unsoloed -->
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <set-track-input trackPath="0" input="midi:capture:any"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-ms ms="400"/>
+    <set-track-solo trackPath="1" solo="1"/>
+    <set-track-solo trackPath="1" solo="0"/>
+    <wait-ms ms="300"/>
+    <midi-in-event kind="noteon" key="60" velocity="100" channel="0"/>
+    <wait-ms ms="1000"/>
+    <dump-playback-capture filename="rederive_reg_g.wav"/>
+    <assert-audio-onset filename="rederive_reg_g.wav" afterMidiIn="1" channel="0"
+                        threshold="0.05" maxFrame="12288"/>
+    <assert-audio-energy filename="rederive_reg_g.wav" channel="0" anchorOnset="1"
+                         startFrame="8000" frameCount="16000"
+                         minRms="0.53450" maxRms="0.57904"/>
+    <midi-in-event kind="noteoff" key="60" channel="0"/>
+    <close-project/>
+
+    <!-- ............................. H. p28: play, then stop -->
+    <add-track index="-1"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <set-track-input trackPath="0" input="midi:capture:any"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-ms ms="400"/>
+    <press-play/>
+    <wait-ms ms="600"/>
+    <press-stop/>
+    <wait-ms ms="600"/>
+    <midi-in-event kind="noteon" key="60" velocity="100" channel="0"/>
+    <wait-ms ms="1000"/>
+    <dump-playback-capture filename="rederive_reg_h.wav"/>
+    <assert-audio-onset filename="rederive_reg_h.wav" afterMidiIn="1" channel="0"
+                        threshold="0.05" maxFrame="12288"/>
+    <assert-audio-energy filename="rederive_reg_h.wav" channel="0" anchorOnset="1"
+                         startFrame="8000" frameCount="16000"
+                         minRms="0.53450" maxRms="0.57904"/>
+    <midi-in-event kind="noteoff" key="60" channel="0"/>
+    <close-project/>
+
+    <!-- ............................. I. p30: the project's channels 2 -> 1 -> 2 -->
+    <add-track index="-1"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <set-track-input trackPath="0" input="midi:capture:any"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-ms ms="400"/>
+    <set-project-channels channels="1"/>
+    <wait-ms ms="300"/>
+    <set-project-channels channels="2"/>
+    <wait-ms ms="300"/>
+    <midi-in-event kind="noteon" key="60" velocity="100" channel="0"/>
+    <wait-ms ms="1000"/>
+    <dump-playback-capture filename="rederive_reg_i.wav"/>
+    <assert-audio-onset filename="rederive_reg_i.wav" afterMidiIn="1" channel="0"
+                        threshold="0.05" maxFrame="12288"/>
+    <assert-audio-energy filename="rederive_reg_i.wav" channel="0" anchorOnset="1"
+                         startFrame="8000" frameCount="16000"
+                         minRms="0.53450" maxRms="0.57904"/>
+    <midi-in-event kind="noteoff" key="60" channel="0"/>
+    <close-project/>
+
+    <!-- ............................. J. p32: the plugin re-attached after a scan -->
+    <add-track index="-1"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <set-track-input trackPath="0" input="midi:capture:any"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-ms ms="400"/>
+    <simulate-plugin-scan origin="rescan">
+      <plugin format="clap" uid="tw.test.clap.sine" name="Smaragd Test Sine" vendor="Smaragd"
+              path="twtestclap.clap" nIn="0" nOut="2" isInstrument="true"/>
+    </simulate-plugin-scan>
+    <wait-ms ms="300"/>
+    <midi-in-event kind="noteon" key="60" velocity="100" channel="0"/>
+    <wait-ms ms="1000"/>
+    <dump-playback-capture filename="rederive_reg_j.wav"/>
+    <assert-audio-onset filename="rederive_reg_j.wav" afterMidiIn="1" channel="0"
+                        threshold="0.05" maxFrame="12288"/>
+    <assert-audio-energy filename="rederive_reg_j.wav" channel="0" anchorOnset="1"
+                         startFrame="8000" frameCount="16000"
+                         minRms="0.53450" maxRms="0.57904"/>
+    <midi-in-event kind="noteoff" key="60" channel="0"/>
+    <close-project/>
+
+    <!-- ............................. K. p34: the instrument swapped, then disarmed and armed again -->
+    <add-track index="-1"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <set-track-input trackPath="0" input="midi:capture:any"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-ms ms="400"/>
+    <remove-plugin trackPath="0" slotIndex="0"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <wait-ms ms="300"/>
+    <arm-track trackPath="0" armed="0"/>
+    <wait-ms ms="300"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-ms ms="400"/>
+    <midi-in-event kind="noteon" key="60" velocity="100" channel="0"/>
+    <wait-ms ms="1000"/>
+    <dump-playback-capture filename="rederive_reg_k.wav"/>
+    <assert-audio-onset filename="rederive_reg_k.wav" afterMidiIn="1" channel="0"
+                        threshold="0.05" maxFrame="12288"/>
+    <assert-audio-energy filename="rederive_reg_k.wav" channel="0" anchorOnset="1"
+                         startFrame="8000" frameCount="16000"
+                         minRms="0.53450" maxRms="0.57904"/>
+    <midi-in-event kind="noteoff" key="60" channel="0"/>
+    <close-project/>
+
+    <!-- ............................. L. q01: the 303, armed, no edit -->
+    <add-track index="-1"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="tw" uid="tw.native.303"
+                   name="Smaragd 303" vendor="Smaragd" path="" nIn="0" nOut="1"/>
+    <set-track-input trackPath="0" input="midi:capture:any"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-ms ms="400"/>
+    <midi-in-event kind="noteon" key="48" velocity="100" channel="0"/>
+    <wait-ms ms="1000"/>
+    <dump-playback-capture filename="rederive_reg_l.wav"/>
+    <assert-audio-onset filename="rederive_reg_l.wav" afterMidiIn="1" channel="0"
+                        threshold="0.01" maxFrame="12288"/>
+    <midi-in-event kind="noteoff" key="48" channel="0"/>
+    <close-project/>
+
+    <!-- ............................. M. q06: the sampler removed, undone, then disarmed and armed again -->
+    <add-track index="-1"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="tw" uid="tw.native.nassaudigital"
+                   name="NassauDigital" vendor="Nassau" path="" nIn="0" nOut="2"/>
+    <add-zone trackPath="0" slotIndex="0" keyLo="0" keyHi="127" rootKey="60" mode="oneshot">
+      <layer src="file:../test_stereo.wav"/>
+    </add-zone>
+    <wait-sampler-generations trackPath="0" slotIndex="0" timeoutMs="15000"/>
+    <set-track-input trackPath="0" input="midi:capture:any"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-ms ms="400"/>
+    <remove-plugin trackPath="0" slotIndex="0"/>
+    <wait-ms ms="200"/>
+    <undo/>
+    <wait-sampler-generations trackPath="0" slotIndex="0" timeoutMs="15000"/>
+    <assert-instrument-slot trackPath="0" present="1" hasFeed="1"/>
+    <arm-track trackPath="0" armed="0"/>
+    <wait-ms ms="300"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-ms ms="400"/>
+    <midi-in-event kind="noteon" key="60" velocity="100" channel="0"/>
+    <wait-ms ms="1000"/>
+    <dump-playback-capture filename="rederive_reg_m.wav"/>
+    <assert-audio-onset filename="rederive_reg_m.wav" afterMidiIn="1" channel="0"
+                        threshold="0.02" maxFrame="12288"/>
+    <midi-in-event kind="noteoff" key="60" channel="0"/>
+    <close-project/>
+
+    <!-- ............................. N. A HELD NOTE SURVIVES AN EDIT THAT MOVES NOTHING IT KEYS: an effect at
+         unity gain inserted under a held key. The note sounds on, at its closed
+         form, after the insert (the rejected re-attach-everything design cuts it) -->
+    <add-track index="-1"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <set-track-input trackPath="0" input="midi:capture:any"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-ms ms="400"/>
+    <midi-in-event kind="noteon" key="60" velocity="100" channel="0"/>
+    <wait-ms ms="500"/>
+    <insert-plugin trackPath="0" slotIndex="1" format="clap" uid="tw.test.clap.gain"
+                   name="Smaragd Test Gain" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="2" nOut="2"/>
+    <wait-ms ms="1100"/>
+    <dump-playback-capture filename="rederive_reg_n.wav"/>
+    <assert-audio-onset filename="rederive_reg_n.wav" afterMidiIn="1" channel="0"
+                        threshold="0.05" maxFrame="12288"/>
+    <assert-audio-energy filename="rederive_reg_n.wav" channel="0" anchorOnset="1"
+                         startFrame="38400" frameCount="19200"
+                         minRms="0.53450" maxRms="0.57904"/>
+    <midi-in-event kind="noteoff" key="60" channel="0"/>
+    <wait-ms ms="300"/>
+    <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"/>
+  </actions>
+</SActionScript>

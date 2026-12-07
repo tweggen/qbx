@@ -1,0 +1,277 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-384 / QBX-385, shell CONTRACT inv. 94. AN INSTRUMENT EDITED UNDER AN
+  ARMED TRACK IS PLAYED WITH NO RE-ARM.
+
+  The author's rule (main/shell): no ordinary edit may leave an armed track
+  needing a re-arm; the live path re-derives from the model after any edit.
+  Each section arms a track (stopped, monitor Auto), makes ONE kind of edit to
+  what sounds it, and only THEN plays a note: the note must be heard, and the
+  live seam must say the source is on the processor that slot 0 holds now
+  (`proc=ok`) with exactly that many processors live-owned (`owned=`).
+
+  Measured on main 36c2a2c4 by the QBX-383 audit, every section here was
+  SILENT and describe() still said `live=on midi=1`: the live attachment was
+  keyed by the consumer TRACK (QBX-385), so a swapped instrument kept the
+  source on the old processor, and the structural verbs never reached the
+  only re-derivation there was (QBX-384), so an instrument arriving under an
+  armed track that had none was never looked at again.
+
+    A  p02  the sine removed and another inserted
+    B  p36  the sampler replaced by the sine
+    C  q02  tw.native.303 removed, then undo
+    D  q03  ...removed, undo, redo, undo
+    E  p35  the sampler removed, then undo
+    F  p07  a sine inserted into an armed track that had no instrument
+    G  p33  a sampler inserted into an armed track that had none
+    H  p23  move-plugin of an instrument INTO the armed track
+    I  p24  copy-plugin of an instrument into it
+
+  No remove->undo uses the path-loaded test CLAP: it comes back as an effect
+  (QBX-383's side finding), so C-E use tw.native.303 and the sampler.
+
+  Each section ends with close-project, which tears the live lane down and
+  closes the device; the next arm opens it again, so each capture starts at
+  that section's arm and `anchorOnset` finds that section's note.
+
+  THE CLOSED FORM (sine sections): one held note at velocity 100 is
+  (100/127)/sqrt(2) = 0.556769 rms; the +-4 % band is live_instrument_play's.
+  The 303 and the sampler are measured by their onset alone (their levels
+  are a function of their own envelopes), at the audit's thresholds.
+
+  RUN_SERIAL, SMARAGD_CAPTURE_SPEED=1 (smaragd/CMakeLists.txt): the onset
+  bound is a wall-clock latency bound, like live_instrument_play's.
+-->
+<SActionScript version="1" name="live_rederive_instrument">
+
+  <setup project="new"/>
+
+  <actions>
+    <!-- ............................. A. p02: sine removed, another inserted -->
+    <add-track index="-1"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <set-track-input trackPath="0" input="midi:capture:any"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-ms ms="500"/>
+    <remove-plugin trackPath="0" slotIndex="0"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <wait-ms ms="300"/>
+    <assert-input-meter trackPath="0" contains="live=on"/>
+    <assert-input-meter trackPath="0" contains="proc=ok]"/>
+    <assert-input-meter trackPath="0" contains=" owned=1"/>
+    <assert-track-head trackPath="0" absent="NOT MONITORED"/>
+    <midi-in-event kind="noteon" key="60" velocity="100" channel="0"/>
+    <wait-ms ms="1000"/>
+    <dump-playback-capture filename="rederive_a.wav"/>
+    <assert-audio-onset filename="rederive_a.wav" afterMidiIn="1" channel="0"
+                        threshold="0.05" maxFrame="12288"/>
+    <assert-audio-energy filename="rederive_a.wav" channel="0" anchorOnset="1"
+                         startFrame="8000" frameCount="16000"
+                         minRms="0.53450" maxRms="0.57904"/>
+    <midi-in-event kind="noteoff" key="60" channel="0"/>
+    <close-project/>
+
+    <!-- ............................. B. p36: the sampler replaced by the sine -->
+    <add-track index="-1"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="tw" uid="tw.native.nassaudigital"
+                   name="NassauDigital" vendor="Nassau" path="" nIn="0" nOut="2"/>
+    <add-zone trackPath="0" slotIndex="0" keyLo="0" keyHi="127" rootKey="60" mode="oneshot">
+      <layer src="file:../test_stereo.wav"/>
+    </add-zone>
+    <wait-sampler-generations trackPath="0" slotIndex="0" timeoutMs="15000"/>
+    <set-track-input trackPath="0" input="midi:capture:any"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-ms ms="500"/>
+    <remove-plugin trackPath="0" slotIndex="0"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <wait-ms ms="300"/>
+    <assert-input-meter trackPath="0" contains="proc=ok]"/>
+    <assert-input-meter trackPath="0" contains=" owned=1"/>
+    <midi-in-event kind="noteon" key="60" velocity="100" channel="0"/>
+    <wait-ms ms="1000"/>
+    <dump-playback-capture filename="rederive_b.wav"/>
+    <assert-audio-onset filename="rederive_b.wav" afterMidiIn="1" channel="0"
+                        threshold="0.05" maxFrame="12288"/>
+    <assert-audio-energy filename="rederive_b.wav" channel="0" anchorOnset="1"
+                         startFrame="8000" frameCount="16000"
+                         minRms="0.53450" maxRms="0.57904"/>
+    <midi-in-event kind="noteoff" key="60" channel="0"/>
+    <close-project/>
+
+    <!-- ............................. C. q02: the 303 removed, then undo -->
+    <add-track index="-1"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="tw" uid="tw.native.303"
+                   name="Smaragd 303" vendor="Smaragd" path="" nIn="0" nOut="1"/>
+    <set-track-input trackPath="0" input="midi:capture:any"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-ms ms="500"/>
+    <remove-plugin trackPath="0" slotIndex="0"/>
+    <wait-ms ms="200"/>
+    <undo/>
+    <wait-ms ms="300"/>
+    <assert-instrument-slot trackPath="0" present="1" hasFeed="1"/>
+    <assert-input-meter trackPath="0" contains="proc=ok]"/>
+    <assert-input-meter trackPath="0" contains=" owned=1"/>
+    <midi-in-event kind="noteon" key="48" velocity="100" channel="0"/>
+    <wait-ms ms="1000"/>
+    <dump-playback-capture filename="rederive_c.wav"/>
+    <assert-audio-onset filename="rederive_c.wav" afterMidiIn="1" channel="0"
+                        threshold="0.01" maxFrame="12288"/>
+    <midi-in-event kind="noteoff" key="48" channel="0"/>
+    <close-project/>
+
+    <!-- ............................. D. q03: removed, undo, redo, undo -->
+    <add-track index="-1"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="tw" uid="tw.native.303"
+                   name="Smaragd 303" vendor="Smaragd" path="" nIn="0" nOut="1"/>
+    <set-track-input trackPath="0" input="midi:capture:any"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-ms ms="500"/>
+    <remove-plugin trackPath="0" slotIndex="0"/>
+    <undo/>
+    <redo/>
+    <undo/>
+    <wait-ms ms="300"/>
+    <assert-instrument-slot trackPath="0" present="1" hasFeed="1"/>
+    <assert-input-meter trackPath="0" contains="proc=ok]"/>
+    <assert-input-meter trackPath="0" contains=" owned=1"/>
+    <midi-in-event kind="noteon" key="48" velocity="100" channel="0"/>
+    <wait-ms ms="1000"/>
+    <dump-playback-capture filename="rederive_d.wav"/>
+    <assert-audio-onset filename="rederive_d.wav" afterMidiIn="1" channel="0"
+                        threshold="0.01" maxFrame="12288"/>
+    <midi-in-event kind="noteoff" key="48" channel="0"/>
+    <close-project/>
+
+    <!-- ............................. E. p35: the sampler removed, then undo -->
+    <add-track index="-1"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="tw" uid="tw.native.nassaudigital"
+                   name="NassauDigital" vendor="Nassau" path="" nIn="0" nOut="2"/>
+    <add-zone trackPath="0" slotIndex="0" keyLo="0" keyHi="127" rootKey="60" mode="oneshot">
+      <layer src="file:../test_stereo.wav"/>
+    </add-zone>
+    <wait-sampler-generations trackPath="0" slotIndex="0" timeoutMs="15000"/>
+    <set-track-input trackPath="0" input="midi:capture:any"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-ms ms="500"/>
+    <remove-plugin trackPath="0" slotIndex="0"/>
+    <wait-ms ms="200"/>
+    <undo/>
+    <wait-sampler-generations trackPath="0" slotIndex="0" timeoutMs="15000"/>
+    <wait-ms ms="300"/>
+    <assert-input-meter trackPath="0" contains="proc=ok]"/>
+    <assert-input-meter trackPath="0" contains=" owned=1"/>
+    <midi-in-event kind="noteon" key="60" velocity="100" channel="0"/>
+    <wait-ms ms="1000"/>
+    <dump-playback-capture filename="rederive_e.wav"/>
+    <assert-audio-onset filename="rederive_e.wav" afterMidiIn="1" channel="0"
+                        threshold="0.02" maxFrame="12288"/>
+    <midi-in-event kind="noteoff" key="60" channel="0"/>
+    <close-project/>
+
+    <!-- ............................. F. p07: an instrument arrives under an
+         armed track that had none. Before it, the track is armed and NOT
+         live, and its head says why. -->
+    <add-track index="-1"/>
+    <set-track-input trackPath="0" input="midi:capture:any"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-ms ms="300"/>
+    <assert-track-head trackPath="0" contains="NOT MONITORED: no instrument would play its notes"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <wait-ms ms="300"/>
+    <assert-input-meter trackPath="0" contains="live=on"/>
+    <assert-input-meter trackPath="0" contains="proc=ok]"/>
+    <assert-track-head trackPath="0" absent="NOT MONITORED"/>
+    <midi-in-event kind="noteon" key="60" velocity="100" channel="0"/>
+    <wait-ms ms="1000"/>
+    <dump-playback-capture filename="rederive_f.wav"/>
+    <assert-audio-onset filename="rederive_f.wav" afterMidiIn="1" channel="0"
+                        threshold="0.05" maxFrame="12288"/>
+    <assert-audio-energy filename="rederive_f.wav" channel="0" anchorOnset="1"
+                         startFrame="8000" frameCount="16000"
+                         minRms="0.53450" maxRms="0.57904"/>
+    <midi-in-event kind="noteoff" key="60" channel="0"/>
+    <close-project/>
+
+    <!-- ............................. G. p33: a sampler arrives under it -->
+    <add-track index="-1"/>
+    <set-track-input trackPath="0" input="midi:capture:any"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-ms ms="300"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="tw" uid="tw.native.nassaudigital"
+                   name="NassauDigital" vendor="Nassau" path="" nIn="0" nOut="2"/>
+    <add-zone trackPath="0" slotIndex="0" keyLo="0" keyHi="127" rootKey="60" mode="oneshot">
+      <layer src="file:../test_stereo.wav"/>
+    </add-zone>
+    <wait-sampler-generations trackPath="0" slotIndex="0" timeoutMs="15000"/>
+    <wait-ms ms="300"/>
+    <assert-input-meter trackPath="0" contains="proc=ok]"/>
+    <assert-track-head trackPath="0" absent="NOT MONITORED"/>
+    <midi-in-event kind="noteon" key="60" velocity="100" channel="0"/>
+    <wait-ms ms="1000"/>
+    <dump-playback-capture filename="rederive_g.wav"/>
+    <assert-audio-onset filename="rederive_g.wav" afterMidiIn="1" channel="0"
+                        threshold="0.02" maxFrame="12288"/>
+    <midi-in-event kind="noteoff" key="60" channel="0"/>
+    <close-project/>
+
+    <!-- ............................. H. p23: an instrument MOVED in -->
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <insert-plugin trackPath="1" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <set-track-input trackPath="0" input="midi:capture:any"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-ms ms="300"/>
+    <move-plugin trackPath="1" slotIndex="0" destTrack="0" destIndex="0"/>
+    <wait-ms ms="300"/>
+    <assert-input-meter trackPath="0" contains="proc=ok]"/>
+    <assert-input-meter trackPath="0" contains=" owned=1"/>
+    <midi-in-event kind="noteon" key="60" velocity="100" channel="0"/>
+    <wait-ms ms="1000"/>
+    <dump-playback-capture filename="rederive_h.wav"/>
+    <assert-audio-onset filename="rederive_h.wav" afterMidiIn="1" channel="0"
+                        threshold="0.05" maxFrame="12288"/>
+    <assert-audio-energy filename="rederive_h.wav" channel="0" anchorOnset="1"
+                         startFrame="8000" frameCount="16000"
+                         minRms="0.53450" maxRms="0.57904"/>
+    <midi-in-event kind="noteoff" key="60" channel="0"/>
+    <close-project/>
+
+    <!-- ............................. I. p24: an instrument COPIED in. The
+         original stays where it was, not live-owned: owned=1, not 2. -->
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <insert-plugin trackPath="1" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <set-track-input trackPath="0" input="midi:capture:any"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-ms ms="300"/>
+    <copy-plugin trackPath="1" slotIndex="0" destTrack="0" destIndex="0"/>
+    <wait-ms ms="300"/>
+    <assert-input-meter trackPath="0" contains="proc=ok]"/>
+    <assert-input-meter trackPath="0" contains=" owned=1"/>
+    <midi-in-event kind="noteon" key="60" velocity="100" channel="0"/>
+    <wait-ms ms="1000"/>
+    <dump-playback-capture filename="rederive_i.wav"/>
+    <assert-audio-onset filename="rederive_i.wav" afterMidiIn="1" channel="0"
+                        threshold="0.05" maxFrame="12288"/>
+    <assert-audio-energy filename="rederive_i.wav" channel="0" anchorOnset="1"
+                         startFrame="8000" frameCount="16000"
+                         minRms="0.53450" maxRms="0.57904"/>
+    <midi-in-event kind="noteoff" key="60" channel="0"/>
+    <arm-track trackPath="0" armed="0"/>
+    <wait-ms ms="300"/>
+    <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"/>
+  </actions>
+</SActionScript>

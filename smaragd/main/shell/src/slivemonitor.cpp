@@ -307,35 +307,141 @@ void SLiveMonitor::setMasterLaneOwned( SStdMixer *mixer, bool owned )
     }
 }
 
-void SLiveMonitor::setClosureOwned( const SLiveClosure &closure, bool owned )
+// --- the owned set (QBX-385, shell inv. 94) ---------------------------------
+
+std::vector<SLiveMonitor::WantedProc>
+SLiveMonitor::wantOwned_( const std::vector<STrack *> &members,
+                          const std::vector<SLiveClosure::Arrangement> &arrs ) const
 {
-    // QBX-283: an ARM asks every asset capture BEFORE the processors flip, so
-    // a capture that hears these tracks is held before any build could freeze
-    // them; a build already past its before-check is the after-check's.
-    if( owned && !closure.ordered.empty() ) {
-        std::vector<SObject *> arriving( closure.ordered.begin(), closure.ordered.end() );
-        SCut::recheckLiveHoldEverywhere( arriving );
-    }
-    for( STrack *t : closure.ordered ) {
-        SPluginChain *chain = t->getPluginChain();
-        if( !chain ) continue;
+    std::vector<WantedProc> out;
+    auto addChain = [&out]( STrack *t, STrack *holder, SStdMixer *lane ) {
+        SPluginChain *chain = t ? t->getPluginChain() : nullptr;
+        if( !chain ) return;
         const int n = chain->getSlotCount();
         for( int i = 0; i < n; ++i ) {
             SPluginSlot *slot = chain->getSlotAt( i );
             if( !slot ) continue;
             const std::shared_ptr<audio::twPluginSlotProcessor> &proc = slot->getProcessor();
             if( !proc ) continue;
-            if( !owned ) proc->forgetContinuity();
-            proc->setLiveOwned( owned );
+            out.push_back( { proc, holder, lane } );
         }
-    }
+    };
+    for( STrack *t : members ) addChain( t, t, nullptr );
     // An arrangement's MASTER LANE is its node in the plan (QBX-286), so its
     // processors are the pump's exactly as long as one of its tracks is.
-    for( const SLiveClosure::Arrangement &a : closure.arrangements )
-        setMasterLaneOwned( a.mixer, owned );
+    for( const SLiveClosure::Arrangement &a : arrs )
+        if( a.mixer ) addChain( a.mixer->masterLane(), nullptr, a.mixer );
+    return out;
+}
+
+bool SLiveMonitor::isOwned_( const audio::twPluginSlotProcessor *p ) const
+{
+    // The ADDRESS alone is not the processor: one that died and whose
+    // address a new one took is not owned. The weak handle says which.
+    for( const OwnedProc &o : owned_ )
+        if( o.key == p && !o.proc.expired() ) return true;
+    return false;
+}
+
+bool SLiveMonitor::releaseOwnedExcept_( const std::vector<WantedProc> &keep )
+{
+    bool any = false;
+    for( auto it = owned_.begin(); it != owned_.end(); ) {
+        const bool kept = !it->proc.expired()
+                          && std::find_if( keep.begin(), keep.end(),
+                                           [&]( const WantedProc &w ) {
+                                               return w.proc.get() == it->key;
+                                           } ) != keep.end();
+        if( kept ) { ++it; continue; }
+        // A processor that died has nothing left to hand back.
+        if( const std::shared_ptr<audio::twPluginSlotProcessor> p = it->proc.lock() ) {
+            p->forgetContinuity();
+            p->setLiveOwned( false );
+        }
+        it = owned_.erase( it );
+        any = true;
+    }
+    return any;
+}
+
+void SLiveMonitor::acquireOwned_( const std::vector<WantedProc> &want )
+{
+    SLiveClosure retire;           // the members whose chains gained one
+    std::vector<SStdMixer *> lanes;
+    std::vector<const WantedProc *> fresh;
+    for( const WantedProc &w : want ) {
+        if( isOwned_( w.proc.get() ) ) continue;
+        if( std::find_if( fresh.begin(), fresh.end(), [&]( const WantedProc *f ) {
+                return f->proc == w.proc; } ) != fresh.end() )
+            continue;
+        fresh.push_back( &w );
+        if( w.holder && !retire.contains( w.holder ) ) retire.ordered.push_back( w.holder );
+        if( w.lane && std::find( lanes.begin(), lanes.end(), w.lane ) == lanes.end() )
+            lanes.push_back( w.lane );
+    }
+    if( fresh.empty() ) return;
+    // THE ARM ORDER (design D3), for exactly the processors that are new:
+    // their queued scheduler nodes are retired first, so no worker is on its
+    // way to a processor about to be the pump's...
+    retireClosureNodes( retire );
+    for( SStdMixer *m : lanes ) retireMasterLaneNodes( m );
+    // ...and (QBX-283) every asset capture is asked BEFORE the processors
+    // flip, so a capture that hears these tracks is held before any build
+    // could freeze them; a build already past its before-check is the
+    // after-check's.
+    if( !retire.ordered.empty() ) {
+        std::vector<SObject *> arriving( retire.ordered.begin(), retire.ordered.end() );
+        SCut::recheckLiveHoldEverywhere( arriving );
+    }
+    for( const WantedProc *w : fresh ) {
+        w->proc->setLiveOwned( true );
+        owned_.push_back( { w->proc, w->proc.get() } );
+    }
+}
+
+void SLiveMonitor::setClosureOwned( const SLiveClosure &closure, bool owned )
+{
+    if( owned ) {
+        // QBX-283: an ARM asks every asset capture about the arriving TRACKS
+        // before anything flips - all of them, including one with no
+        // processor at all (an audio input's track is live-owned as a LANE,
+        // and a capture that hears it must hold). acquireOwned_() asks again
+        // for the holders of the processors it takes, which here is a subset.
+        if( !closure.ordered.empty() ) {
+            std::vector<SObject *> arriving( closure.ordered.begin(), closure.ordered.end() );
+            SCut::recheckLiveHoldEverywhere( arriving );
+        }
+        acquireOwned_( wantOwned_( closure.ordered, closure.arrangements ) );
+        return;
+    }
+    // A RELEASE gives back everything the members that STAY do not hold:
+    // `closure` is what leaves, `current_` what was live. Keyed by the
+    // processors owned, never by the leaving members' chains as they stand
+    // now - a plugin MOVED out of a member is in another chain by the time
+    // the member leaves, and a release that walked the member's chain left it
+    // live-owned under a track the pump never renders (measured: its clips
+    // rendered silent, `liveOwnedRefusals` counting).
+    std::vector<STrack *> stay;
+    for( STrack *t : current_.ordered )
+        if( !closure.contains( t ) ) stay.push_back( t );
+    std::vector<SLiveClosure::Arrangement> stayArr;
+    for( const SLiveClosure::Arrangement &a : current_.arrangements ) {
+        bool leaving = false;
+        for( const SLiveClosure::Arrangement &b : closure.arrangements )
+            if( b.mixer == a.mixer ) leaving = true;
+        if( !leaving ) stayArr.push_back( a );
+    }
+    const bool any = releaseOwnedExcept_( wantOwned_( stay, stayArr ) );
     // ...and a RELEASE (a disarm, a render's suspension, monitor Auto on
     // Play) asks them AFTER the flip: the freed recapture what is there now.
-    if( !owned && !closure.ordered.empty() ) SCut::recheckLiveHoldEverywhere();
+    if( any || !closure.ordered.empty() ) SCut::recheckLiveHoldEverywhere();
+}
+
+void SLiveMonitor::syncOwned_( const SLiveClosure &closure )
+{
+    const std::vector<WantedProc> want = wantOwned_( closure.ordered, closure.arrangements );
+    if( releaseOwnedExcept_( want ) ) SCut::recheckLiveHoldEverywhere();
+    acquireOwned_( want );
 }
 
 bool SLiveMonitor::ensureInput( STrack *track )
@@ -515,21 +621,46 @@ void SLiveMonitor::attachLiveEvents( const SLiveClosure &closure )
         eventClock_->setPlaying( playing );
     }
 
+    // THE FEED EACH CONSUMER IS ATTACHED FOR: the first one naming it. Two
+    // armed children bubbling into one folder share ONE source (an SPSC ring
+    // has one reader), and it listens where the first of them does.
+    auto primaryFeed = [&closure]( const STrack *consumer ) -> const SLiveMidiFeed * {
+        for( const SLiveMidiFeed &f : closure.midiFeeds )
+            if( f.consumer == consumer ) return &f;
+        return nullptr;
+    };
+
     // PRUNE FIRST. A consumer can stay in the closure (an audio input of its
     // own, or a second armed child) while the feed that put it there is gone;
     // keeping its source alive would keep draining a ring nobody asked for.
+    //
+    // ...AND AN ENTRY WHOSE SINK LISTENS IN THE WRONG PLACE GOES TOO (QBX-385,
+    // shell inv. 94): a port or channel that moved is a different sink on a
+    // different fan-out (or with a different mask), so the entry is released
+    // here and attached afresh below, with its chase. Its held notes cannot
+    // follow - the new sink never saw their note-ons - so the processor's
+    // voices are RESET (forgetContinuity makes the pump's next block a
+    // reposition): a key down under the old feed must not hang.
     for( auto it = midiLive_.begin(); it != midiLive_.end(); ) {
-        const bool wanted =
-            std::find_if( closure.midiFeeds.begin(), closure.midiFeeds.end(),
-                          [&]( const SLiveMidiFeed &f ) {
-                              return f.consumer == it->feed.consumer;
-                          } ) != closure.midiFeeds.end();
-        if( wanted ) { ++it; continue; }
+        const SLiveMidiFeed *f = primaryFeed( it->feed.consumer );
+        if( f && f->port == it->feed.port && f->channel == it->feed.channel ) {
+            ++it;
+            continue;
+        }
+        if( f )
+            TW_LOGI( "shell", "[LIVE] instrument '%s': its MIDI input moved "
+                              "(%s:%d -> %s:%d), re-attached",
+                     f->consumer->getSName().toStdString().c_str(),
+                     it->feed.port.toStdString().c_str(), it->feed.channel,
+                     f->port.toStdString().c_str(), f->channel );
+        const std::shared_ptr<audio::twPluginSlotProcessor> was = it->proc.lock();
         releaseLiveEntry( *it );
+        if( f && was ) was->forgetContinuity();
         it = midiLive_.erase( it );
     }
 
     for( const SLiveMidiFeed &feed : closure.midiFeeds ) {
+        if( primaryFeed( feed.consumer ) != &feed ) continue;
         auto it = std::find_if( midiLive_.begin(), midiLive_.end(),
                                 [&]( const MidiLive &m ) {
                                     return m.feed.consumer == feed.consumer;
@@ -538,14 +669,61 @@ void SLiveMonitor::attachLiveEvents( const SLiveClosure &closure )
             // Already live. A source is deliberately NOT rebuilt on a
             // republish: it holds the ring cursor and the HELD-NOTE TABLE, and
             // rebuilding it under a finger would drop the note being played.
-            //
-            // The THRU ROUTE IS NOT RE-EVALUATED EITHER, and that is a stated
-            // limitation rather than an oversight: it is resolved once, at the
-            // arm, so moving a track's `midiOutPort` while it is armed keeps
-            // sending to the old port until the next arm. Re-routing it here
-            // would mean panicking and re-opening a port under a held key,
-            // which is a worse failure than the one it fixes.
             if( it->source ) it->source->setSampleRate( rate );
+            it->feed = feed;   // the armed track may differ; nothing it keys
+
+            // THE PROCESSOR IT IS ON (QBX-385, shell inv. 94). The entry was
+            // keyed by the consumer TRACK, so an instrument swapped under a
+            // live consumer kept the source on the old processor - silent,
+            // while describe() said live. The SAME source moves to the new
+            // one, with a chase: its ring and its held-note table survive, so
+            // a key held across the swap sounds on the new instrument. The new
+            // processor is live-owned already - syncOwned_() ran first, and a
+            // live source on a processor the freeze path owns would be
+            // collected by a freeze worker (design D4).
+            SPluginSlot *slot = feed.consumer ? feed.consumer->instrumentSlot() : nullptr;
+            const std::shared_ptr<audio::twPluginSlotProcessor> now =
+                slot ? slot->getProcessor() : nullptr;
+            const std::shared_ptr<audio::twPluginSlotProcessor> was = it->proc.lock();
+            if( now != was ) {
+                if( was ) was->setLiveEventSource( nullptr );
+                it->proc.reset();
+                if( now && it->source ) {
+                    now->setLiveEventSource( it->source );
+                    it->source->requestChase();
+                    it->proc = now;
+                    TW_LOGI( "shell", "[LIVE] instrument '%s': its instrument "
+                                      "changed, the live input moved onto it",
+                             feed.consumer->getSName().toStdString().c_str() );
+                }
+            }
+            if( !now )
+                attachSkips_.push_back( { feed.armed, QStringLiteral(
+                    "its instrument is not running (slot 0 has no active processor)" ) } );
+
+            // THE THRU ROUTE FOLLOWS THE MODEL TOO (QBX-385; it was resolved
+            // once, at the arm, as a stated limitation). Moving it panics the
+            // OLD port - a key held there must not stick on the hardware - and
+            // routes the fan-out to the new one.
+            QString thruPort;
+            int     thruChannel = -1;
+            thruRouteFor_( feed, thruPort, thruChannel );
+            if( thruPort != it->thruPort || thruChannel != it->thruChannel ) {
+                if( it->fanout ) it->fanout->clearThru();
+                if( it->thru )   it->thru->panic();
+                it->thru = nullptr;
+                if( !thruPort.isEmpty() && app_->midiOutPump() && it->fanout ) {
+                    if( audio::MidiOutScheduler *sched =
+                            app_->midiOutPump()->thruSchedulerFor( thruPort ) ) {
+                        if( it->fanout->setThru( sched, thruChannel ) ) it->thru = sched;
+                    }
+                }
+                it->thruPort    = thruPort;
+                it->thruChannel = thruChannel;
+                TW_LOGI( "shell", "[LIVE] instrument '%s': thru now %s",
+                         feed.consumer->getSName().toStdString().c_str(),
+                         it->thru ? thruPort.toStdString().c_str() : "off" );
+            }
             // ITS DEVICE WENT AWAY (QBX-386, shell inv. 95). The entry stays:
             // its sink is on the port's fan-out, which the hub keeps and feeds
             // again when the device is back - no re-arm. Meanwhile the head
@@ -610,15 +788,14 @@ void SLiveMonitor::attachLiveEvents( const SLiveClosure &closure )
 
         // THE SECOND SOURCE (design D2). Never setEventSource.
         proc->setLiveEventSource( live.source );
+        live.proc = proc;
 
-        // MIDI-THRU (design D8). The ARMED track's port first - it is the one
-        // being played - and the consumer's as the fallback, which is the
-        // folder-drum-machine shape where the child has no port of its own.
-        const bool ownPort = !feed.armed->getMidiOutPort().isEmpty();
-        const QString thruPort = ownPort ? feed.armed->getMidiOutPort()
-                                         : feed.consumer->getMidiOutPort();
-        const int thruChannel = ownPort ? feed.armed->getMidiOutChannel()
-                                        : feed.consumer->getMidiOutChannel();
+        // MIDI-THRU (design D8): thruRouteFor_() says where.
+        QString thruPort;
+        int     thruChannel = -1;
+        thruRouteFor_( feed, thruPort, thruChannel );
+        live.thruPort    = thruPort;
+        live.thruChannel = thruChannel;
         if( !thruPort.isEmpty() && app_->midiOutPump() ) {
             if( audio::MidiOutScheduler *sched =
                     app_->midiOutPump()->thruSchedulerFor( thruPort ) ) {
@@ -647,14 +824,14 @@ void SLiveMonitor::releaseLiveEntry( MidiLive &m )
     //    survive the disarm whatever the pump did or did not get to do.
     if( m.source ) m.source->requestAllNotesOff();
 
-    // 2. Detach the SECOND SOURCE, before ownership goes (design D4).
-    if( m.feed.consumer ) {
-        if( SPluginSlot *slot = m.feed.consumer->instrumentSlot() ) {
-            if( const std::shared_ptr<audio::twPluginSlotProcessor> proc =
-                    slot->getProcessor() )
-                proc->setLiveEventSource( nullptr );
-        }
-    }
+    // 2. Detach the SECOND SOURCE, before ownership goes (design D4) - from
+    //    the processor it is ON, which is not necessarily the one the
+    //    consumer's slot 0 holds now (QBX-385): an instrument moved out of
+    //    the consumer took the source with it, and the consumer may hold
+    //    another processor, or none.
+    if( const std::shared_ptr<audio::twPluginSlotProcessor> proc = m.proc.lock() )
+        proc->setLiveEventSource( nullptr );
+    m.proc.reset();
 
     // 3. THRU stops, and the port PANICS: a key held when the user disarmed
     //    would otherwise be a stuck note on their hardware synth, which is the
@@ -675,6 +852,19 @@ void SLiveMonitor::detachLiveEvents( const SLiveClosure &leaving )
         releaseLiveEntry( *it );
         it = midiLive_.erase( it );
     }
+}
+
+void SLiveMonitor::thruRouteFor_( const SLiveMidiFeed &feed, QString &port, int &channel )
+{
+    // MIDI-THRU (design D8). The ARMED track's port first - it is the one
+    // being played - and the consumer's as the fallback, which is the
+    // folder-drum-machine shape where the child has no port of its own.
+    port.clear();
+    channel = -1;
+    if( !feed.armed || !feed.consumer ) return;
+    const bool ownPort = !feed.armed->getMidiOutPort().isEmpty();
+    port    = ownPort ? feed.armed->getMidiOutPort() : feed.consumer->getMidiOutPort();
+    channel = ownPort ? feed.armed->getMidiOutChannel() : feed.consumer->getMidiOutChannel();
 }
 
 void SLiveMonitor::requestLiveChase()
@@ -982,6 +1172,158 @@ void SLiveMonitor::refresh()
     planSkips_.clear();
     attachSkips_.clear();
     if( refreshPlan_() ) reportSkips_();
+    // What this refresh acted on, for onModelChanged() to compare with. Read
+    // AFTER the rebuild and from the model, so a refresh that refused (a
+    // master shape, a device rate) is not asked again until something moves.
+    //
+    // THE TRANSPORT STATE IT WAS COMPUTED FOR IS KEPT WITH IT, and the
+    // comparison is made for that state, never for the flags as they stand
+    // at the edit. A transport edge is the transport triggers' business: a
+    // take's own placement is an action, submitted by SAudioRecorder::stop()
+    // after the capture went inactive and BEFORE the transport stops, and
+    // compared against the live flags it read as "monitor Auto, playing, not
+    // recording" - a disarm, the input closed under the recorder's hold, and
+    // an arm again a moment later at the stop.
+    if( app_ ) {
+        appliedPlaying_   = ( pendingPlaying_ >= 0 ) ? ( pendingPlaying_ != 0 )
+                                                     : app_->isPlaying();
+        appliedRecording_ = app_->isRecordingActive();
+    }
+    appliedDerivation_ = derivationNow_();
+}
+
+// --- re-deriving after an edit (QBX-384/385, shell inv. 94) -----------------
+
+bool SLiveMonitor::sameLiveShape( const SLiveClosure &a, const SLiveClosure &b )
+{
+    // THE SHAPE, not only the membership (QBX-384): a member that changed
+    // ROOT (extract-arrangement takes the same STrack into a new arrangement)
+    // or became top-level keeps every pointer in `ordered` and still needs a
+    // different plan - an `arrangement` node, a different exclusion.
+    if( a.ordered != b.ordered || a.sources != b.sources || a.midiFeeds != b.midiFeeds
+        || a.topLevel != b.topLevel || a.outsideMaster != b.outsideMaster
+        || a.arrangements.size() != b.arrangements.size() )
+        return false;
+    for( std::size_t i = 0; i < a.arrangements.size(); ++i )
+        if( a.arrangements[i].mixer != b.arrangements[i].mixer
+            || a.arrangements[i].topLevel != b.arrangements[i].topLevel )
+            return false;
+    return true;
+}
+
+std::vector<std::uintptr_t> SLiveMonitor::derivationOf_( const SLiveClosure &c ) const
+{
+    std::vector<std::uintptr_t> sig;
+    auto put = [&sig]( std::uintptr_t v ) { sig.push_back( v ); };
+    auto str = [&put]( const QString &s ) { put( (std::uintptr_t) qHash( s ) ); };
+    put( 0xA1 ); for( STrack *t : c.ordered )       put( (std::uintptr_t) t );
+    put( 0xA2 ); for( STrack *t : c.sources )       put( (std::uintptr_t) t );
+    put( 0xA3 ); for( STrack *t : c.topLevel )      put( (std::uintptr_t) t );
+    put( 0xA4 ); for( STrack *t : c.outsideMaster ) put( (std::uintptr_t) t );
+    put( 0xA5 );
+    for( const SLiveClosure::Arrangement &a : c.arrangements ) {
+        put( (std::uintptr_t) a.mixer );
+        for( STrack *t : a.topLevel ) put( (std::uintptr_t) t );
+        put( 0xA6 );
+    }
+    // Each feed with WHAT IT ATTACHES TO: the consumer's slot-0 processor and
+    // the thru route - the key attachLiveEvents() compares (QBX-385).
+    put( 0xA7 );
+    for( const SLiveMidiFeed &f : c.midiFeeds ) {
+        put( (std::uintptr_t) f.armed );
+        put( (std::uintptr_t) f.consumer );
+        str( f.port );
+        put( (std::uintptr_t)( f.channel + 1 ) );
+        SPluginSlot *slot = f.consumer ? f.consumer->instrumentSlot() : nullptr;
+        put( (std::uintptr_t) ( slot ? slot->getProcessor().get() : nullptr ) );
+        QString thruPort;
+        int     thruChannel = -1;
+        thruRouteFor_( f, thruPort, thruChannel );
+        str( thruPort );
+        put( (std::uintptr_t)( thruChannel + 1 ) );
+    }
+    // NOT the skip reasons: a reason is diagnostics and never republishes a
+    // plan (item 11). onModelChanged() re-reports them on its own.
+    // The owned set, so a plugin added to, removed from or moved out of a
+    // live member is noticed though nothing above moved.
+    put( 0xA9 );
+    for( const WantedProc &w : wantOwned_( c.ordered, c.arrangements ) )
+        put( (std::uintptr_t) w.proc.get() );
+    return sig;
+}
+
+SLiveClosure SLiveMonitor::closureNow_() const
+{
+    // For the transport state the last refresh() acted on (see refresh()):
+    // only the MODEL is compared here.
+    if( !app_ || !rootMixer() ) return SLiveClosure();
+    return computeLiveClosure( appliedPlaying_, appliedRecording_ );
+}
+
+std::vector<std::uintptr_t> SLiveMonitor::derivationNow_() const
+{
+    if( !app_ || !rootMixer() ) return {};
+    return derivationOf_( closureNow_() );
+}
+
+void SLiveMonitor::onModelChanged()
+{
+    // A render's suspension comes back as a fresh arm (resumeAfterRender), and
+    // a signal from any project but the current one says nothing about it.
+    if( !app_ || suspendedForRender_ ) return;
+    SProject *p = app_->getCurrentProject();
+    if( !p || sender() != p ) return;
+    // SYNCHRONOUS, from inside the action chokepoint, and that is the point:
+    // a removed track is still pinned by the inverse the edit just produced,
+    // so the disarm path below reaches a live object. A tick 40 ms later
+    // could find it freed by a queued delete (the rejected design: see the
+    // contract, inv. 94).
+    if( !rootMixer() ) return;
+    const SLiveClosure c = closureNow_();
+    const std::vector<std::uintptr_t> now = derivationOf_( c );
+    if( now != appliedDerivation_ ) {
+        if( !sameLiveShape( c, current_ ) || current_.empty() || !departing_.empty() ) {
+            // THE LIVE SET OR ITS SHAPE MOVED: the whole arm/disarm protocol,
+            // THROUGH liveLanesChanged(), the one arm trigger, so every reader
+            // of liveLanesMayHaveChanged() (the arm buttons, the sampler key
+            // taps) hears the same re-derivation an arm verb would raise.
+            TW_LOGD( "shell", "[LIVE] the model moved under the live path: re-deriving" );
+            app_->liveLanesChanged();
+            return;
+        }
+        // NO MEMBER MOVED; A CHAIN DID (a plugin added to, removed from or
+        // swapped in a live member). The owned set and the sources follow,
+        // and the plan is republished the way pumpEdits() republishes a fader
+        // move: with NO epoch gate. Nothing joined or left the frozen sum, so
+        // there is no root page to wait for, and gating on the epoch this
+        // edit bumped would cut the monitored signal while the root re-freezes
+        // - mid-take, with monitoring on.
+        TW_LOGD( "shell", "[LIVE] a live chain moved: re-attaching" );
+        if( masterShapeRefusesMonitoring() ) {
+            tearDownLiveForRefusal();
+        } else {
+            attachSkips_.clear();
+            syncOwned_( current_ );
+            attachLiveEvents( current_ );
+            publishPlan( current_, 0, 0 );
+            planSkips_ = c.skipped;
+            reportSkips_();
+        }
+        appliedDerivation_ = now;
+        return;
+    }
+    // ONLY A REASON MAY HAVE MOVED (an armed track that is not live, whose
+    // reason an edit changed). Re-reported, never a plan rebuild (item 11).
+    auto sameSkips = []( const std::vector<SLiveSkip> &a, const std::vector<SLiveSkip> &b ) {
+        if( a.size() != b.size() ) return false;
+        for( std::size_t i = 0; i < a.size(); ++i )
+            if( a[i].track != b[i].track || a[i].reason != b[i].reason ) return false;
+        return true;
+    };
+    if( !sameSkips( c.skipped, planSkips_ ) ) {
+        planSkips_ = c.skipped;
+        reportSkips_();
+    }
 }
 
 // The plan half of refresh(). False when no plan was computed (no app, a
@@ -1016,9 +1358,7 @@ bool SLiveMonitor::refreshPlan_()
         metronomeEnabled(), playing, app_->isRecordingActive(), countInActive_,
         clickWhileRecording );
 
-    const bool sameSet = ( want.ordered == current_.ordered )
-                         && ( want.sources == current_.sources )
-                         && ( want.midiFeeds == current_.midiFeeds )
+    const bool sameSet = sameLiveShape( want, current_ )
                          && ( want.metronome == current_.metronome );
     if( sameSet ) {
         // Nothing structural moved: only the transport, the fader or an insert
@@ -1044,6 +1384,11 @@ bool SLiveMonitor::refreshPlan_()
                 tearDownLiveForRefusal();
                 return true;
             }
+            // NO MEMBER MOVED, BUT THEIR CHAINS MAY HAVE (QBX-385): a plugin
+            // added to a live member is the pump's from now on, one removed
+            // or moved out of it is handed back - before the attach, which
+            // may move a live source onto a new processor.
+            syncOwned_( current_ );
             attachLiveEvents( current_ );
             publishPlan( current_, rootEpoch(), 0 );
         }
@@ -1192,6 +1537,9 @@ bool SLiveMonitor::refreshPlan_()
     // by a freeze worker, which is the one reader it may not have. Outside the
     // `arriving` guard on purpose - a feed can change (a different port, a
     // different channel, a new armed child) while the closure does not.
+    // The owned set first (QBX-385): a member that STAYED may have gained a
+    // processor (it is taken) or lost one (it is handed back).
+    syncOwned_( want );
     attachLiveEvents( want );
     const std::uint64_t flipEpoch = rootEpoch();
 
@@ -1471,11 +1819,19 @@ void SLiveMonitor::forgetLiveState()
     // project, so they are released properly; the processor holding the
     // source dies with its track.
     for( MidiLive &m : midiLive_ ) {
+        // The processor is reached through the entry's weak handle, never the
+        // track: a processor still alive is safe to detach from.
+        if( const std::shared_ptr<audio::twPluginSlotProcessor> p = m.proc.lock() )
+            p->setLiveEventSource( nullptr );
         if( m.fanout ) m.fanout->clearThru();
         if( m.thru )   m.thru->panic();
         if( m.fanout && m.sink ) m.fanout->release( m.sink );
     }
     midiLive_.clear();
+    // ...and the owned set the same way (QBX-385): whatever processor is
+    // still alive is handed back, whoever holds it now.
+    releaseOwnedExcept_( {} );
+    appliedDerivation_.clear();
 
     current_   = SLiveClosure();
     departing_ = SLiveClosure();
@@ -1557,9 +1913,18 @@ void SLiveMonitor::projectChanged()
     // post-load pass in objects/track/sliveinputactions.cpp), so a loaded
     // project still opens no microphone, and its R button shows off rather
     // than lit over a silent track.
-    if( SProject *p = app_ ? app_->getCurrentProject() : nullptr )
+    if( SProject *p = app_ ? app_->getCurrentProject() : nullptr ) {
         connect( p, &SProject::arrangementUnregistered, this,
                  &SLiveMonitor::onArrangementUnregistered, Qt::UniqueConnection );
+        // EVERY EDIT RE-DERIVES THE LIVE PATH (QBX-384, shell inv. 94).
+        // arrangementChanged() is raised by the action chokepoint after every
+        // applied action, undo and redo included, and once by a load after
+        // its post-load passes (so a loaded audio arm is already cleared when
+        // it is read, QBX-382). Pointer-to-member, so UniqueConnection holds
+        // across the second setCurrentProject() of a File -> Open.
+        connect( p, &SProject::arrangementChanged, this,
+                 &SLiveMonitor::onModelChanged, Qt::UniqueConnection );
+    }
     refresh();
 }
 
@@ -1568,12 +1933,14 @@ void SLiveMonitor::onArrangementUnregistered( const QString & )
     // The root is out of the dictionary already and still alive (its
     // removeRef() comes after this signal, and a delete is deferred), so the
     // recompute sees its members leave and the disarm path can still reach
-    // them. A REGISTRATION is deliberately not followed: a load registers
+    // them. A REGISTRATION is deliberately not followed HERE: a load registers
     // arrangements mid-load, before its post-load passes have disarmed the
     // audio-input arms that came out of the file (QBX-382), and a refresh then
     // would open their input. The rebuild comes once the load is done:
     // projectChanged() on a switch, SApplication::onProjectLoadedForLive after
-    // a load into the current project.
+    // a load into the current project. An arrangement made by an EDIT
+    // (extract-arrangement, its undo) is followed by onModelChanged(), which
+    // the action chokepoint raises after the verb (QBX-384).
     if( !current_.arrangements.empty() || !departing_.arrangements.empty() ) refresh();
 }
 
@@ -1628,7 +1995,16 @@ void SLiveMonitor::pumpEdits()
     // master_insert_while_monitoring bites is the OTHER half, the signature
     // below.
     if( masterShapeRefusesMonitoring() ) { tearDownLiveForRefusal(); return; }
+    // A PROCESSOR THAT CHANGED UNDER A LIVE MEMBER with no edit behind it (a
+    // plugin restart rebuilding its instance) moves no action through the
+    // chokepoint onModelChanged() listens to, but it does move this
+    // signature. The owned set and the live sources follow it here, before
+    // the plan that renders them (QBX-385).
+    attachSkips_.clear();
+    syncOwned_( current_ );
+    attachLiveEvents( current_ );
     publishPlan( current_, 0, 0 );
+    reportSkips_();
 }
 
 void SLiveMonitor::tearDownLiveForRefusal()
@@ -1816,7 +2192,19 @@ QString SLiveMonitor::describe() const
     if( !midiLive_.empty() ) {
         s += QStringLiteral( " midi=%1" ).arg( midiLive_.size() );
         for( const MidiLive &m : midiLive_ ) {
-            s += QStringLiteral( " [%1<-%2:%3 held=%4 late=%5 thru=%6]" )
+            // proc= (QBX-385): is the source on the processor the consumer's
+            // slot 0 holds NOW, live-owned and carrying it? `stale` is the
+            // entry that says live over a silent track; `none` a consumer
+            // with no running instrument.
+            SPluginSlot *slot = m.feed.consumer ? m.feed.consumer->instrumentSlot()
+                                                : nullptr;
+            const std::shared_ptr<audio::twPluginSlotProcessor> now =
+                slot ? slot->getProcessor() : nullptr;
+            const std::shared_ptr<audio::twPluginSlotProcessor> on = m.proc.lock();
+            const char *proc = !now ? "none"
+                             : ( now == on && now->liveOwned() && now->hasLiveEventSource() )
+                                   ? "ok" : "stale";
+            s += QStringLiteral( " [%1<-%2:%3 held=%4 late=%5 thru=%6 proc=%7]" )
                      .arg( m.feed.consumer ? m.feed.consumer->getSName()
                                            : QStringLiteral( "?" ) )
                      .arg( m.feed.port )
@@ -1824,7 +2212,8 @@ QString SLiveMonitor::describe() const
                                               : QString::number( m.feed.channel ) )
                      .arg( m.source ? (qulonglong) m.source->heldNotes() : 0ull )
                      .arg( m.source ? (qulonglong) m.source->lateClamped() : 0ull )
-                     .arg( m.thru ? QStringLiteral( "on" ) : QStringLiteral( "off" ) );
+                     .arg( m.thru ? QStringLiteral( "on" ) : QStringLiteral( "off" ) )
+                     .arg( QLatin1String( proc ) );
         }
     }
     if( current_.metronome )
@@ -1837,7 +2226,50 @@ QString SLiveMonitor::describe() const
                  .arg( (qlonglong) countInRemainingFrames() )
                  .arg( (qlonglong) countInTotal_ );
     if( !lastRefusal_.isEmpty() ) s += QStringLiteral( " refused='%1'" ).arg( lastRefusal_ );
+    // APPENDED (QBX-385): every live-owned processor in the project, counted
+    // off the processors. A plugin moved out of a live track and left owned
+    // shows here as one too many, with no wall clock involved.
+    s += QStringLiteral( " owned=%1" ).arg( liveOwnedProcessorCount() );
     return s;
+}
+
+namespace {
+void countOwnedIn( STrack *t, int &n )
+{
+    SPluginChain *chain = t ? t->getPluginChain() : nullptr;
+    if( !chain ) return;
+    for( int i = 0; i < chain->getSlotCount(); ++i ) {
+        SPluginSlot *slot = chain->getSlotAt( i );
+        const std::shared_ptr<audio::twPluginSlotProcessor> p =
+            slot ? slot->getProcessor() : nullptr;
+        if( p && p->liveOwned() ) ++n;
+    }
+}
+void countOwnedBelow( SObject *node, int &n )
+{
+    if( !node ) return;
+    for( SLink *lk : node->childLinks() ) {
+        if( !lk ) continue;
+        STrack *t = dynamic_cast<STrack *>( &lk->getSObject() );
+        if( !t ) continue;
+        countOwnedIn( t, n );
+        countOwnedBelow( t, n );
+    }
+}
+}  // namespace
+
+int SLiveMonitor::liveOwnedProcessorCount() const
+{
+    int n = 0;
+    if( SStdMixer *m = rootMixer() ) {
+        countOwnedIn( m->masterLane(), n );
+        countOwnedBelow( m, n );
+    }
+    for( const auto &a : arrangementMixers() ) {
+        countOwnedIn( a.second->masterLane(), n );
+        countOwnedBelow( a.second, n );
+    }
+    return n;
 }
 
 namespace {

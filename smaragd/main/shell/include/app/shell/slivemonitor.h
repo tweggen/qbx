@@ -30,6 +30,7 @@ class LiveGraphPump;
 namespace audio {
 class AudioInput;
 class CaptureBridge;
+class twPluginSlotProcessor;
 }
 
 class SLiveAudioInputSource;
@@ -298,6 +299,19 @@ private slots:
     // members with it. Emitted before the root's removeRef(), so they are
     // still alive for the disarm.
     void onArrangementUnregistered( const QString &name );
+    /**
+     * THE MODEL MOVED (QBX-384, shell inv. 94). Connected to the current
+     * project's `arrangementChanged()`, which the action chokepoint raises
+     * after EVERY applied action - each verb, its undo and its redo - and a
+     * load raises once its post-load passes ran. The live path is re-derived
+     * from the model: the derivation (closure, feeds, thru routes, slot-0
+     * processors and the owned set) is computed and compared with the one
+     * the last refresh() acted on, and only a difference costs a
+     * `liveLanesChanged()`; a skip reason that alone moved is re-reported
+     * without a plan rebuild. No verb has to know about the live lane, and
+     * no edit leaves an armed track needing a re-arm.
+     */
+    void onModelChanged();
 
 private:
     // One live event source per CONSUMING track (proposal 21 L2). Keyed by the
@@ -305,12 +319,29 @@ private:
     // processor hangs off: two armed children bubbling into one folder
     // instrument share ONE source and therefore one ring, which is also the
     // only shape an SPSC ring allows.
+    //
+    // THE ENTRY IS KEYED BY WHAT IT IS ATTACHED TO, not by the track alone
+    // (QBX-385, shell inv. 94): the consumer, the processor the source is
+    // installed on, the port and channel its sink listens to, and the thru
+    // route. attachLiveEvents() compares each with what the model asks for
+    // now: a different port or channel is a new sink (the old one is
+    // released and its voices reset), a different processor gets the SAME
+    // source moved onto it with a chase (the held keys survive), a different
+    // thru route is re-routed. Nothing moved keeps everything.
     struct MidiLive {
         SLiveMidiFeed                              feed;
         audio::MidiInFanout                       *fanout = nullptr;
         audio::MidiInFanout::Sink                 *sink   = nullptr;
         std::shared_ptr<audio::twLiveEventSource>  source;
         audio::MidiOutScheduler                   *thru   = nullptr;
+        // The processor the source is installed on. Weak: the slot owns it,
+        // and a processor that died has nothing to detach from.
+        std::weak_ptr<audio::twPluginSlotProcessor> proc;
+        // The thru route the model asked for at the last attach ("" = none),
+        // compared rather than the scheduler, so a port with no scheduler
+        // is not re-asked on every refresh.
+        QString                                    thruPort;
+        int                                        thruChannel = -1;
     };
 
     SStdMixer *rootMixer() const;
@@ -325,7 +356,56 @@ private:
                       std::uint64_t flipEpochPrime );
     std::uint64_t rootEpoch() const;
     void retireClosureNodes( const SLiveClosure &closure );
+    /**
+     * OWNERSHIP IS A SET OF PROCESSORS, DERIVED AND DIFFED (QBX-385, shell
+     * inv. 94). `owned_` is every processor this monitor made live-owned. The
+     * set the model asks for is "every processor in every member's chain,
+     * plus each live arrangement's master lane" (wantOwned_). An ARM takes the
+     * ones it lacks (`owned` true: the closure's members); a RELEASE gives
+     * back every owned processor the members that STAY do not hold - so a
+     * plugin moved or removed out of a member is released with its old
+     * holder, not left owned under a track the pump never renders.
+     * syncOwned_() is both halves against `current_`, for an edit that moved
+     * no member (an insert added to or removed from a live chain).
+     */
     void setClosureOwned( const SLiveClosure &closure, bool owned );
+    struct OwnedProc {
+        std::weak_ptr<audio::twPluginSlotProcessor> proc;
+        const audio::twPluginSlotProcessor         *key = nullptr;
+    };
+    struct WantedProc {
+        std::shared_ptr<audio::twPluginSlotProcessor> proc;
+        STrack    *holder = nullptr;      // the member whose chain holds it
+        SStdMixer *lane   = nullptr;      // ...or the arrangement whose lane
+    };
+    std::vector<WantedProc> wantOwned_( const std::vector<STrack *> &members,
+                                        const std::vector<SLiveClosure::Arrangement> &arrs ) const;
+    bool isOwned_( const audio::twPluginSlotProcessor *p ) const;
+    /// Release every owned processor not in `keep`. True when any was.
+    bool releaseOwnedExcept_( const std::vector<WantedProc> &keep );
+    /// Retire, then take, every processor of `want` not owned yet.
+    void acquireOwned_( const std::vector<WantedProc> &want );
+    void syncOwned_( const SLiveClosure &closure );
+    /// What the model asks of the live path, as a comparable value: the
+    /// closure, the feeds with their slot-0 processor and thru route, and the
+    /// owned set (QBX-384) - not the skip reasons, which are diagnostics.
+    /// onModelChanged() compares it with the one refresh() last acted on.
+    std::vector<std::uintptr_t> derivationOf_( const SLiveClosure &closure ) const;
+    std::vector<std::uintptr_t> derivationNow_() const;
+    /// Do two closures render the same plan SHAPE: members, sources, feeds,
+    /// top level, roots (the metronome aside)? refresh()'s `sameSet` and
+    /// onModelChanged()'s light path both ask it (QBX-384).
+    static bool sameLiveShape( const SLiveClosure &a, const SLiveClosure &b );
+    /// computeLiveClosure() for the transport state the last refresh() acted
+    /// on, so onModelChanged() compares the MODEL alone.
+    SLiveClosure closureNow_() const;
+    /// The thru route `feed` asks for: the armed track's MIDI out, else its
+    /// consumer's (design D8). "" when neither has one.
+    static void thruRouteFor_( const SLiveMidiFeed &feed, QString &port, int &channel );
+    /// Every live-owned processor in the project, in every root and on every
+    /// master lane - describe()'s `owned=` (QBX-385). Counted off the
+    /// processors themselves, so a stale owner shows.
+    int liveOwnedProcessorCount() const;
     bool ensureInput( STrack *track );
     void closeInputIfUnused();
     /// QBX-387: re-open the live lane on the speaker's CURRENT output device
@@ -520,6 +600,12 @@ private:
     bool liveOpened_ = false;
     QString lastRefusal_;
     std::vector<std::uintptr_t> publishedSignature_;
+    // QBX-384/385: the processors this monitor made live-owned, and the
+    // derivation the last refresh() acted on.
+    std::vector<OwnedProc>      owned_;
+    std::vector<std::uintptr_t> appliedDerivation_;
+    bool                        appliedPlaying_   = false;
+    bool                        appliedRecording_ = false;
 };
 
 #endif // _SLIVEMONITOR_H_
