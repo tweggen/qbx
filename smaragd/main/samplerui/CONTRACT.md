@@ -91,13 +91,18 @@ Files: `ssamplereditor.h` (the window, its registry, the tap, the seams),
    undoable (the scripted verb's rule). A pad press is `set-sampler-view
    padBank pad`; a bank button the same, keeping the pad when it exists in the
    new bank and falling back to pad 0 when it does not (bank F's pads 12..15
-   have no key without a `<Pads>` row).
+   have no key without a `<Pads>` row). *Since QBX-393 (item 22) a press on
+   a Key-view key or a pad that a zone covers ARMS a sound drag, so that
+   click's selection comes on RELEASE; a drag submits one
+   `exchange-zone-keys` instead, the third exception below.*
    **The exceptions: a right-click on the Key, Map or Zone view opens the zone
    menu**, which adds and deletes zones, **and a left press on a zone's EDGE
    in the Key or Map view drags it** (item 20; QBX-280 is absorbed there): the
    Key view's low and high edges and root-key marker, the Map view's key and
    velocity edges, ONE `set-zone` per drag. A press on an edge starts the
    drag INSTEAD of the selection; a press anywhere else selects as above.
+   **And a key or pad dragged onto another exchanges the two sounds** (item
+   22, QBX-393; objects/sampler 48): ONE `exchange-zone-keys` per drag.
    Nothing else in Key, Pad or Map writes. The Pad view has no menu (the
    author, 2026-11-30, plan 57 §7 q3).
    * The view resolves the click with its OWN hit test (`menuTargetAt`): the
@@ -398,6 +403,51 @@ Files: `ssamplereditor.h` (the window, its registry, the tap, the seams),
       file manager, the chooser's menu and the vault dialog themselves (hand
       checks).
 
+22. **THE SOUND DRAG: A PAD ONTO A PAD, A KEY ONTO A KEY, IS ONE
+    `exchange-zone-keys`** (the author, 2026-12-07; QBX-393; objects/sampler
+    CONTRACT 48). The gesture is `SSamplerViewBase`'s, beside the edge drag
+    (item 20), with the same shape.
+    * **What drags.** Pad view: a pad whose key a zone covers. Key view: a
+      key a zone covers, pressed anywhere in its column that is not a zone
+      edge or root marker (those are item 20's, and win). A press on a pad
+      or key with no sound is a plain click AT ONCE, as before (a pad with
+      no key still takes no click).
+    * **Click or drag.** The press ARMS a sound drag and submits nothing (no
+      `select-zones`, no `set-sampler-view`). The drag STARTS at
+      `QApplication::startDragDistance()` (Manhattan) from the press;
+      released before that, the press was a CLICK and does what a plain click
+      at the press point does -- the Key view selects the covering zones, the
+      Pad view selects the pad -- now on RELEASE instead of on press. So a
+      press that becomes a drag leaves no selection step behind.
+    * **The target** is the key under the pointer (Key view, inside the
+      view) or the pad's key (Pad view, the bank shown); none outside the
+      view or off the pads. While it lasts, `ssamplerexchange::plan` (the
+      verb's own rule) says whether the release would be refused; if so
+      `soundDrag=` says `refused` and the reason is on the status line. A pad
+      with no key is refused the same way.
+    * **The release** of a started drag over a different key submits ONE
+      `<exchange-zone-keys fromKey toKey/>`, so ONE undo step; on a library
+      instance the verb records overlay `set-zone`s. Over its own key or no
+      target it submits nothing; a refused one submits nothing and leaves the
+      reason. **Escape cancels** (the view claims Escape's
+      `ShortcutOverride` while a sound drag is in progress, as for item 20).
+    * **It is a gesture inside the view, never a `QDrag`**: it carries no
+      MIME data, so it can never be taken for a file drop and a file drop
+      (items 14, 19, 21) never reaches it; the drop rule is untouched. (The
+      ticket proposed "its own mime type" to keep the two apart; inside one
+      fixed view there is no other drop target, so no MIME data is needed.)
+    * **Painted**: the key it came from and the target key outlined (Key);
+      the target pad outlined (Pad); the closed-hand cursor while it is
+      started.
+    * **Seams**: `soundPress( view, at )` (a real left press at key `at`'s
+      keyboard centre or pad cell `at`'s centre on the view shown),
+      `soundMove( at )`, `soundMoveBy( dx, dy )`, `soundRelease()`;
+      testkit `sampler-editor action="sound-press|sound-move|sound-release|
+      sound-drag"`; `describe()`'s appended `soundDrag=<key|pad>:<from>><to>:
+      <armed|dragging|refused>`.
+    * **Gate**: `sampler_exchange_sounds`, `sampler_exchange_render`,
+      `sampler_exchange_drop_regression`.
+
 ## Seams (off screen, the arranger-menu precedent)
 
 No headless case can look at a widget, so the window has a DESCRIBE seam and
@@ -474,6 +524,9 @@ geometry or a grab (sizes are asserted as constraints, minimum == maximum).
 | `sampler_drops_copy` | QBX-380 (item 19, objects/sampler inv. 46, shell inv. 92): a browser row and an OS drop each: untitled used where it lies (absolute) and said; copied into `media/` byte for byte, the src `file:media/<name>`, nothing outside; undo lists the copy in Unused files and the file list, redo takes it off; a file inside the project folder used in place (`file:loops/Loop.wav`), nothing copied |
 | `sampler_zone_edge_drag` | QBX-379 (absorbing QBX-280), item 20: Key-view low and high edge drags, each one `set-zone` and one undo step, undo/redo; nothing submitted mid-drag (zones, `undoIndex` unchanged, `drag=` the preview); a high edge over the neighbour overlaps; the root marker inside and OUT of the range, grabbed again outside; inverting drags refused (`refused` live, the reason on the status line, nothing submitted, the reason leaving when the pointer comes back); a 3 px press-move-release is a click (selects as a plain click, one step), one key (7 px) not yet a drag, two keys start it, back to one stays one; a drag back to its start submits nothing; Escape cancels and the release after it does nothing; Map key and velocity edges, velocity clamped at 1, an inverting velocity drag refused; two zones on one border (on top first, then the selected); the cursor over edges, the root marker and elsewhere; a library instance's Key and Map drags as overlay `set-zone`s with `.was`, one undo each |
 | `sampler_drum_kit_folders` | QBX-388 (item 21, objects/sampler inv. 47): an OS folder on a key (nothing asked, copies, one undo) and on the body (NO keeps, YES replaces, one undo restores); two folders, a folder and a wav, a folder and a zip refused with the reason; a local folder row's and a vault folder row's real drag build the kit (the vault's as `vault:` references only); the chooser's "From the vault…" builds the same kit and refuses a pick outside the vault, the vault itself and a hidden folder; with no vault it asks (first use) and a headless run declines |
+| `sampler_exchange_sounds` | QBX-393 (item 22, objects/sampler inv. 48): the Pad view's clap pad onto the snare pad exchanges both clap zones (one sound) with the snare zone, roots with them, pads not re-pointed, one step, no selection step, undo exact, redo; a 3 px press is a click (the pad selected), a plain pad click still selects, Escape cancels, a pad with no sound clicks at once, back to its own pad nothing; onto an empty pad the sound moves; the Key view's exchange, the selection kept by id, a key click selecting on release, a move to an empty key, two 12-key sounds swapping ranges, a move by a sound's own key (inside its range too); a refused drag live and on release; every verb refusal; a library instance's overlay `set-zone`s with `.was`, the base untouched, undo exact |
+| `sampler_exchange_render` | QBX-393: rendered, after the Pad view's drag a note on each key plays the other sound, undo puts them back (two-sided bands, silence between) |
+| `sampler_exchange_drop_regression` | QBX-393: a browser row and an OS file on a covered and an empty pad and key land exactly as before the sound drag; passes on main |
 | `zip_drops` | QBX-376 (objects/sampler inv. 43): a zip from outside or a browser zip row, dropped on a key, a pad with no key, a Map point, the Zone view or the editor's body, builds a drum kit through the one flow (untitled refused; nothing asked on an empty program; NO keeps a program that plays a zone, YES replaces it, one undo restores it); no layer names the zip; two zips refused with the reason; a zip and a wav refused with the reason (QBX-378), on a key and on the body |
 
 ### Sabotages (QBX-279)

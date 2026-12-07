@@ -1,0 +1,104 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<SActionScript version="1" name="sampler_exchange_render">
+
+  <!-- QBX-393: AFTER AN EXCHANGE, A NOTE ON EACH KEY PLAYS THE OTHER SOUND
+       (objects/sampler CONTRACT 48), heard in an app render. The exchange is
+       made by the editor's Pad view: the pad on key 36 dragged onto the pad
+       on key 38 (sampler-editor sound-drag, real mouse events), which submits
+       exchange-zone-keys.
+
+       The kit (generated sounds only):
+         zone 1 (layer 2): key 36, level 0,   ../test_autosaw.wav
+                           (a steady sawtooth, RMS 0.231)      sound S
+         zone 3 (layer 4): key 38, level -12, ../test_clipsaw.wav
+                           (a steady sawtooth, RMS 0.5485)     sound Q
+       The second is quieter on purpose, so the two are far apart in level.
+
+       Notes (120 BPM, 960 PPQ, 48 kHz: one tick is 25 frames): key 36 at
+       tick 480 for 960 ticks = frames 12000..36000, key 38 at tick 3840 for
+       960 = frames 96000..120000.
+
+       Windows, each inside its note and 2000 frames past its note-on:
+         first   [14000, 34000)   key 36
+         second  [98000, 118000)  key 38
+         between [60000, 80000)   no note: silence (maxRms 1e-4), paired
+                                  with the two-sided bands in the same
+                                  render, so a dead render cannot pass
+       Bands two-sided, +-2 % around the values measured on this case's own
+       renders (Linux, 2026-12-07): S 0.230373 (the file's 0.231 through the
+       interpolator and the default lp24 at 20 kHz, as sampler_choke_render
+       measured it), Q 0.137083 (0.5485 x 10^(-12/20)); 40 % apart. Every
+       render measured the same two numbers, swapped after the exchange.
+
+       Renders:
+         1. as built                  key 36 plays S, key 38 plays Q
+         2. the pad drag (exchange)   key 36 plays Q, key 38 plays S
+         3. undo                      as 1 again
+
+       Sabotage (PR): the view not submitting, so render 2 equals render 1
+       and its two bands fail. -->
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+    <set-track-name trackPath="0" name="Kit"/>
+    <insert-plugin trackPath="0" slotIndex="0"
+                   format="tw" uid="tw.native.nassaudigital"
+                   name="NassauDigital" vendor="Nassau"
+                   path="" nIn="0" nOut="2"/>
+    <insert-midi-clip trackPath="0" timePos="0" duration="9600" name="Kit"/>
+    <add-note clip="0,0" tick="480"  dur="960" key="36" velocity="127" channel="0"/>
+    <add-note clip="0,0" tick="3840" dur="960" key="38" velocity="127" channel="0"/>
+
+    <add-zone trackPath="0" slotIndex="0" keyLo="36" keyHi="36" rootKey="36">
+      <layer src="file:../test_autosaw.wav"/>
+    </add-zone>
+    <add-zone trackPath="0" slotIndex="0" keyLo="38" keyHi="38" rootKey="38" level="-12">
+      <layer src="file:../test_clipsaw.wav"/>
+    </add-zone>
+    <assert-sampler-program trackPath="0" slotIndex="0" zoneIds="1;3"/>
+    <wait-sampler-generations trackPath="0" slotIndex="0" timeoutMs="15000"/>
+
+    <!-- ======================================== 1. as built: S on 36, Q on 38 -->
+    <render filename="sxchg_before.wav" format="wav" quality="10" durationSec="3.0"/>
+    <assert-audio-energy filename="sxchg_before.wav" startFrame="14000" frameCount="20000"
+                         channel="0" minRms="0.22577" maxRms="0.23498"/>
+    <assert-audio-energy filename="sxchg_before.wav" startFrame="98000" frameCount="20000"
+                         channel="0" minRms="0.13434" maxRms="0.13982"/>
+    <assert-audio-energy filename="sxchg_before.wav" startFrame="60000" frameCount="20000"
+                         channel="0" minRms="0" maxRms="0.0001"/>
+
+    <!-- ============ 2. the Pad view drags pad 0 (key 36) onto pad 2 (key 38) -->
+    <plugin-row-command trackPath="0" slotIndex="0" command="edit" gesture="menu" compact="0"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="view" view="pad"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="sound-drag" view="pad" pad="0" to="2"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="1" attr="keyLo" value="38"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="3" attr="keyLo" value="36"/>
+    <wait-sampler-generations trackPath="0" slotIndex="0" timeoutMs="15000"/>
+    <render filename="sxchg_after.wav" format="wav" quality="10" durationSec="3.0"/>
+    <assert-audio-energy filename="sxchg_after.wav" startFrame="14000" frameCount="20000"
+                         channel="0" minRms="0.13434" maxRms="0.13982"/>
+    <assert-audio-energy filename="sxchg_after.wav" startFrame="98000" frameCount="20000"
+                         channel="0" minRms="0.22577" maxRms="0.23498"/>
+    <assert-audio-energy filename="sxchg_after.wav" startFrame="60000" frameCount="20000"
+                         channel="0" minRms="0" maxRms="0.0001"/>
+
+    <!-- ===================================================== 3. undo: as 1 -->
+    <undo/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="1" attr="keyLo" value="36"/>
+    <wait-sampler-generations trackPath="0" slotIndex="0" timeoutMs="15000"/>
+    <render filename="sxchg_undone.wav" format="wav" quality="10" durationSec="3.0"/>
+    <assert-audio-energy filename="sxchg_undone.wav" startFrame="14000" frameCount="20000"
+                         channel="0" minRms="0.22577" maxRms="0.23498"/>
+    <assert-audio-energy filename="sxchg_undone.wav" startFrame="98000" frameCount="20000"
+                         channel="0" minRms="0.13434" maxRms="0.13982"/>
+    <assert-audio-energy filename="sxchg_undone.wav" startFrame="60000" frameCount="20000"
+                         channel="0" minRms="0" maxRms="0.0001"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="1"/>
+  </assertions>
+
+</SActionScript>

@@ -183,6 +183,35 @@ SApplyResult SSamplerEditorAction::apply( SProject *project )
                 if( dx_ != 0 || dy_ != 0 ) ok = ed->dragMoveBy( dx_, dy_ ) && ok;
             }
             if( release && ok ) ok = ed->dragRelease();
+        } else if( action_ == QLatin1String( "sound-press" ) || action_ == QLatin1String( "sound-move" ) ||
+                   action_ == QLatin1String( "sound-release" ) || action_ == QLatin1String( "sound-drag" ) ) {
+            // QBX-393: the sound drag, real mouse events on the view shown.
+            // sound-press on `key` (Key view) or `pad` (Pad view, the bank
+            // shown); sound-move to each key / pad cell of `to`, then by
+            // (dx, dy) from the press; sound-drag is press, moves, release.
+            QList<int> tos;
+            for( const QString &t : to_.split( QLatin1Char( ';' ), Qt::SkipEmptyParts ) ) {
+                bool good = false;
+                tos << t.trimmed().toInt( &good );
+                if( !good ) {
+                    qWarning().noquote() << "sampler-editor: to" << to_ << "is not a list of integers";
+                    return { false, nullptr };
+                }
+            }
+            const bool press   = action_ == QLatin1String( "sound-press" ) || action_ == QLatin1String( "sound-drag" );
+            const bool move    = action_ == QLatin1String( "sound-move" ) || action_ == QLatin1String( "sound-drag" );
+            const bool release = action_ == QLatin1String( "sound-release" ) || action_ == QLatin1String( "sound-drag" );
+            ok = true;
+            if( press ) ok = ed->soundPress( view_, view_ == QLatin1String( "pad" ) ? pad_ : key_ );
+            if( move && ok ) {
+                if( tos.isEmpty() && dx_ == 0 && dy_ == 0 ) {
+                    qWarning().noquote() << "sampler-editor:" << action_ << "needs to= or dx=/dy=";
+                    return { false, nullptr };
+                }
+                for( int t : tos ) ok = ed->soundMove( t ) && ok;
+                if( dx_ != 0 || dy_ != 0 ) ok = ed->soundMoveBy( dx_, dy_ ) && ok;
+            }
+            if( release && ok ) ok = ed->soundRelease();
         } else if( action_ == QLatin1String( "hover" ) ) {
             ok = ed->hover( view_, zone_, edge_, key_, vel_ );
         } else if( action_ == QLatin1String( "drum-kit" ) ) {

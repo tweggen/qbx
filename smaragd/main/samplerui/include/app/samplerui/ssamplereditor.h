@@ -192,7 +192,10 @@ public:
     //   drumKit=<0|1 enabled>:<tooltip> (QBX-351 stage 3)|
     //   drag=<view>:<zone>:<edge>:<from>><to>:<armed|dragging|refused>, empty
     //   with no drag in progress|cursor=<arrow|hsize|vsize|other>, the pointer
-    //   shape of the view shown (QBX-379)
+    //   shape of the view shown (QBX-379)|
+    //   soundDrag=<key|pad>:<fromKey>><toKey>:<armed|dragging|refused>, the
+    //   sound drag in progress on the view shown, empty with none; toKey -1
+    //   with no target under the pointer (QBX-393)
     QString describe() const;
 
     // Click a view button: "key" | "pad" | "map" | "zone".
@@ -274,6 +277,23 @@ public:
     bool dragMoveBy( int dx, int dy );
     bool dragRelease();
     bool hover( const QString &view, std::uint32_t zone, const QString &edge, int key, int vel );
+    // THE SOUND DRAG (QBX-393; objects/sampler CONTRACT 48), REAL mouse
+    // events on the view SHOWN, so its own hit test and handlers run:
+    //   soundPress    a left press, the button kept down, on `at` of `view`:
+    //                 the centre of key `at` on the Key view's keyboard, or
+    //                 of pad cell `at` (0..15, the bank shown) on the Pad
+    //                 view. True when it armed a sound drag (a key or pad a
+    //                 zone covers): describe()'s soundDrag=;
+    //   soundMove     a move, the button held, to the centre of key / pad
+    //                 cell `at` of the view the drag is on;
+    //   soundMoveBy   a move by (`dx`, `dy`) pixels from the press point;
+    //   soundRelease  the left release at the last point.
+    // False on a view not shown, and the moves and the release with no sound
+    // drag in progress.
+    bool soundPress( const QString &view, int at );
+    bool soundMove( int at );
+    bool soundMoveBy( int dx, int dy );
+    bool soundRelease();
     // Trigger the open zone menu's item whose label starts with `item`. A
     // GREYED item is refused here, as a menu refuses it (QAction::trigger
     // would not). True when an item was triggered; the menu then closes.

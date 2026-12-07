@@ -1,6 +1,7 @@
 #include "app/samplerui/ssamplerviews.h"
 
 #include "app/actions/saction.h"
+#include "app/objects/sampler/ssamplerexchange.h"
 #include "app/samplerui/ssamplereditor.h"
 #include "app/samplerui/ssamplerzones.h"
 
@@ -245,6 +246,10 @@ bool SSamplerViewBase::beginEdgeDrag( const QPoint &pos )
 void SSamplerViewBase::mouseMoveEvent( QMouseEvent *e )
 {
     const QPoint pos = e->position().toPoint();
+    if( sound_.active ) {
+        if( e->buttons() & Qt::LeftButton ) moveSoundDrag_( pos );
+        return;
+    }
     if( !drag_.active ) {
         if( e->buttons() == Qt::NoButton ) hoverCursor_( pos );
         return;
@@ -269,6 +274,10 @@ void SSamplerViewBase::mouseMoveEvent( QMouseEvent *e )
 
 void SSamplerViewBase::mouseReleaseEvent( QMouseEvent *e )
 {
+    if( sound_.active && e->button() == Qt::LeftButton ) {
+        releaseSoundDrag_( e->position().toPoint() );
+        return;
+    }
     if( !drag_.active || e->button() != Qt::LeftButton ) return;
     const EdgeDrag d = drag_;
     drag_ = EdgeDrag();
@@ -302,6 +311,11 @@ void SSamplerViewBase::mouseReleaseEvent( QMouseEvent *e )
 
 void SSamplerViewBase::keyPressEvent( QKeyEvent *e )
 {
+    if( sound_.active && e->key() == Qt::Key_Escape ) {
+        cancelSoundDrag_();
+        e->accept();
+        return;
+    }
     if( drag_.active && e->key() == Qt::Key_Escape ) {
         cancelEdgeDrag_();
         e->accept();
@@ -314,7 +328,7 @@ bool SSamplerViewBase::event( QEvent *e )
 {
     // While a drag is in progress Escape is the drag's: claim it before any
     // shortcut of the window could take it.
-    if( e->type() == QEvent::ShortcutOverride && drag_.active &&
+    if( e->type() == QEvent::ShortcutOverride && ( drag_.active || sound_.active ) &&
         static_cast<QKeyEvent *>( e )->key() == Qt::Key_Escape ) {
         e->accept();
         return true;
@@ -378,6 +392,110 @@ QString SSamplerViewBase::cursorName() const
     case Qt::SizeVerCursor: return QStringLiteral( "vsize" );
     default:                return QStringLiteral( "other" );
     }
+}
+
+// THE SOUND DRAG (QBX-393; objects/sampler CONTRACT 48; the author,
+// 2026-12-07): a pad onto a pad, a key onto a key, EXCHANGES the two sounds;
+// onto an empty key it MOVES the sound. The gesture has the edge drag's
+// shape -- press arms, Qt's start-drag distance starts it, release submits,
+// Escape cancels, a release before the start is a click -- and submits ONE
+// exchange-zone-keys. Whether that would be refused is
+// ssamplerexchange::plan, the function the verb applies.
+
+bool SSamplerViewBase::beginSoundDrag( const QPoint &pos )
+{
+    QString why;
+    const int key = soundKeyAt( pos, &why );
+    if( key < 0 ) return false;
+    SSamplerProgram *prog = editor_->program();
+    if( !prog || prog->model().zonesCoveringKey( key ).empty() ) return false;   // no sound to drag
+    sound_         = SoundDrag();
+    sound_.active  = true;
+    sound_.fromKey = key;
+    sound_.toKey   = key;
+    sound_.press   = pos;
+    sound_.last    = pos;
+    return true;
+}
+
+void SSamplerViewBase::moveSoundDrag_( const QPoint &pos )
+{
+    sound_.last = pos;
+    if( !sound_.started &&
+        ( pos - sound_.press ).manhattanLength() >= QApplication::startDragDistance() ) {
+        sound_.started = true;
+        setCursor( Qt::ClosedHandCursor );
+    }
+    if( !sound_.started ) return;
+    QString why;
+    sound_.toKey = soundKeyAt( pos, &why );
+    if( why.isEmpty() && sound_.toKey >= 0 && sound_.toKey != sound_.fromKey ) {
+        SSamplerProgram *prog = editor_->program();
+        if( !prog ) {
+            why = tr( "The instrument has no program." );
+        } else {
+            const ssamplerexchange::Plan p =
+                ssamplerexchange::plan( prog->model(), sound_.fromKey, sound_.toKey );
+            if( !p.ok ) {
+                why = p.why;
+                if( !why.isEmpty() ) why[0] = why[0].toUpper();
+                why += tr( "; nothing changed." );
+            }
+        }
+    }
+    sound_.why = why;
+    showDragWhy_( why );
+    update();
+}
+
+void SSamplerViewBase::releaseSoundDrag_( const QPoint &pos )
+{
+    const SoundDrag d = sound_;
+    sound_ = SoundDrag();
+    unsetCursor();
+    hoverCursor_( pos );
+    update();
+    if( !d.started ) {
+        // A CLICK on a sound: what a plain click there does.
+        showDragWhy_( QString() );
+        clickAt( d.press );
+        return;
+    }
+    if( !d.why.isEmpty() ) {   // refused: the reason stays on the status line
+        shownWhy_.clear();
+        editor_->setStatus( d.why );
+        return;
+    }
+    showDragWhy_( QString() );
+    if( d.toKey < 0 || d.toKey == d.fromKey ) return;   // nowhere, or back where it began
+    QString why;
+    const QString xml = QStringLiteral( "<exchange-zone-keys fromKey=\"%1\" toKey=\"%2\"/>" )
+                            .arg( d.fromKey )
+                            .arg( d.toKey );
+    if( !editor_->submitVerbXml( xml, 0, &why ) ) editor_->setStatus( why );
+}
+
+void SSamplerViewBase::cancelSoundDrag_()
+{
+    const QPoint last = sound_.last;
+    sound_ = SoundDrag();
+    showDragWhy_( QString() );
+    unsetCursor();
+    hoverCursor_( last );
+    update();
+}
+
+QString SSamplerViewBase::describeSoundDrag() const
+{
+    if( !sound_.active ) return QString();
+    const QString state = !sound_.started          ? QStringLiteral( "armed" )
+                          : !sound_.why.isEmpty() ? QStringLiteral( "refused" )
+                                                  : QStringLiteral( "dragging" );
+    return QStringLiteral( "%1:%2>%3:%4" )
+        .arg( soundViewName() )
+        .arg( sound_.fromKey )
+        .arg( sound_.toKey )
+        .arg( state );
 }
 
 ssamplerzones::ZoneInfo SSamplerViewBase::previewOf( const ssamplerzones::ZoneInfo &z ) const
@@ -460,6 +578,20 @@ void SSamplerKeyView::paintEvent( QPaintEvent * )
             p.drawLine( r.left(), kKeysTop, r.left(), height() );
         }
     }
+
+    // A sound drag in progress (QBX-393): the key it came from and the key it
+    // would land on, outlined.
+    const SoundDrag &sd = soundDrag();
+    if( sd.active && sd.started ) {
+        QPen pen( pal.color( QPalette::Highlight ) );
+        pen.setWidth( 2 );
+        p.setPen( pen );
+        p.setBrush( Qt::NoBrush );
+        p.drawRect( QRect( sd.fromKey * kKeyWidth, kKeysTop, kKeyWidth - 1, keysH - 1 ) );
+        if( sd.toKey >= 0 && sd.why.isEmpty() )
+            p.fillRect( QRect( sd.toKey * kKeyWidth, kKeysTop, kKeyWidth - 1, keysH - 1 ),
+                        pal.color( QPalette::Highlight ) );
+    }
 }
 
 void SSamplerKeyView::mousePressEvent( QMouseEvent *e )
@@ -468,7 +600,15 @@ void SSamplerKeyView::mousePressEvent( QMouseEvent *e )
     const QPoint pos = e->position().toPoint();
     // A press on a bar's edge or root marker starts a drag, not a selection.
     if( beginEdgeDrag( pos ) ) return;
+    // A press on a key a zone covers arms a SOUND drag (QBX-393): the click
+    // that selects comes on release, unless it became a drag.
+    if( beginSoundDrag( pos ) ) return;
     clickAt( pos );
+}
+
+int SSamplerKeyView::soundKeyAt( const QPoint &pos, QString * ) const
+{
+    return rect().contains( pos ) ? keyAt( pos ) : -1;
 }
 
 void SSamplerKeyView::clickAt( const QPoint &pos )
@@ -598,12 +738,50 @@ void SSamplerPadView::paintEvent( QPaintEvent * )
             p.drawRect( r.adjusted( 1, 1, -2, -2 ) );
         }
     }
+    // A sound drag in progress (QBX-393): the pad it would land on, outlined.
+    const SoundDrag &sd = soundDrag();
+    if( sd.active && sd.started && sd.why.isEmpty() ) {
+        const int to = padAt( sd.last );
+        if( to >= 0 ) {
+            QPen pen( pal.color( QPalette::Text ) );
+            pen.setWidth( 3 );
+            pen.setStyle( Qt::DashLine );
+            p.setPen( pen );
+            p.setBrush( Qt::NoBrush );
+            p.drawRect( cellRect( to ).adjusted( 1, 1, -2, -2 ) );
+        }
+    }
 }
 
 void SSamplerPadView::mousePressEvent( QMouseEvent *e )
 {
     if( e->button() != Qt::LeftButton ) return;
-    const int pad = padAt( e->position().toPoint() );
+    const QPoint pos = e->position().toPoint();
+    if( padAt( pos ) < 0 ) return;
+    // A press on a pad whose key a zone covers arms a SOUND drag (QBX-393):
+    // the click that selects the pad comes on release, unless it became a
+    // drag.
+    if( beginSoundDrag( pos ) ) return;
+    clickAt( pos );
+}
+
+int SSamplerPadView::soundKeyAt( const QPoint &pos, QString *why ) const
+{
+    const int pad = padAt( pos );
+    if( pad < 0 ) return -1;
+    SSamplerProgram *prog = editor_->program();
+    const int bank = prog ? prog->padBank() : 0;
+    const int key = prog ? prog->model().padKey( SSamplerProgram::padNumberOf( bank, pad ) ) : -1;
+    if( key < 0 && why )
+        *why = tr( "Pad %1%2 has no key, so it holds no sound; nothing changed." )
+                   .arg( QChar( 'A' + bank ) )
+                   .arg( pad + 1, 2, 10, QLatin1Char( '0' ) );
+    return key;
+}
+
+void SSamplerPadView::clickAt( const QPoint &pos )
+{
+    const int pad = padAt( pos );
     if( pad < 0 ) return;
     SSamplerProgram *prog = editor_->program();
     const int bank = prog ? prog->padBank() : 0;

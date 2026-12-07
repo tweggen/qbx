@@ -1,0 +1,350 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-393: EXCHANGING THE SOUNDS ON TWO KEYS (the author's decision of
+  2026-12-07; objects/sampler CONTRACT 48, samplerui item 22).
+
+  A pad dragged onto a pad (Pad view), or a key onto a key (Key view),
+  EXCHANGES the two sounds: the zones covering the two keys swap their keys,
+  so the pads, the keyboard and incoming notes all follow; the pads are not
+  re-pointed. Onto a key no zone covers, the sound MOVES there. One undo step
+  each. The verb is exchange-zone-keys; the views submit it.
+
+  Driven through REAL mouse events on the view shown (sampler-editor
+  sound-press / sound-move / sound-release / sound-drag), read back through
+  describe()'s zones=, selected=, undoIndex=, status= and soundDrag=
+  (<view>:<fromKey>><toKey>:<armed|dragging|refused>).
+
+  Track 0, a program of its own (ids from nextId):
+    zone 1   key 36       root 36   kick
+    zone 3   key 38       root 38   snare
+    zone 5   key 39 vel 1..63    root 39   clap, soft   } ONE sound on key 39
+    zone 7   key 39 vel 64..127  root 39   clap, hard   }
+    zone 9   keys 60..71  root 64   a melodic sound (12 keys)
+    zone 11  keys 72..83  root 76   another (12 keys)
+    zone 13  keys 84..86  root 85   three keys
+    zone 15  keys 44..47  root 44   } zone 17 overlaps zone 15 on key 45:
+    zone 17  key 45       root 45   } keys 45 and 46 share zone 15
+  Pads 0..15 of bank A play keys 36..51 (no <Pads> row): pad 0 = 36,
+  pad 2 = 38, pad 3 = 39.
+
+  Track 1, a LIBRARY instance of ../sampler_library_keys_v1.xml: zones 1
+  (36..47 root 40), 3 (48..59 root 52), 6 (60..72 root 64).
+-->
+<SActionScript version="1" name="sampler_exchange_sounds">
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+    <insert-plugin trackPath="0" slotIndex="0"
+                   format="tw" uid="tw.native.nassaudigital"
+                   name="NassauDigital" vendor="Nassau"
+                   path="" nIn="0" nOut="2"/>
+    <add-zone trackPath="0" slotIndex="0" keyLo="36" keyHi="36" rootKey="36"><layer src="test:kick"/></add-zone>
+    <add-zone trackPath="0" slotIndex="0" keyLo="38" keyHi="38" rootKey="38"><layer src="test:snare"/></add-zone>
+    <add-zone trackPath="0" slotIndex="0" keyLo="39" keyHi="39" velLo="1" velHi="63" rootKey="39"><layer src="test:clap1"/></add-zone>
+    <add-zone trackPath="0" slotIndex="0" keyLo="39" keyHi="39" velLo="64" velHi="127" rootKey="39"><layer src="test:clap2"/></add-zone>
+    <add-zone trackPath="0" slotIndex="0" keyLo="60" keyHi="71" rootKey="64"><layer src="test:m1"/></add-zone>
+    <add-zone trackPath="0" slotIndex="0" keyLo="72" keyHi="83" rootKey="76"><layer src="test:m2"/></add-zone>
+    <add-zone trackPath="0" slotIndex="0" keyLo="84" keyHi="86" rootKey="85"><layer src="test:m3"/></add-zone>
+    <add-zone trackPath="0" slotIndex="0" keyLo="44" keyHi="47" rootKey="44"><layer src="test:w"/></add-zone>
+    <add-zone trackPath="0" slotIndex="0" keyLo="45" keyHi="45" rootKey="45"><layer src="test:x"/></add-zone>
+    <assert-sampler-program trackPath="0" slotIndex="0" zoneIds="1;3;5;7;9;11;13;15;17" pads=""/>
+    <plugin-row-command trackPath="0" slotIndex="0" command="edit" gesture="menu" compact="0"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="view" view="pad"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|page=pad|"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|selected=|"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|undoIndex=12|"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|soundDrag=" />
+    <assert-sampler-program trackPath="0" slotIndex="0" capture="start"/>
+
+    <!-- ......................... PAD VIEW: the clap pad onto the snare pad -->
+    <!-- The press ARMS a drag and submits nothing: no set-sampler-view step. -->
+    <sampler-editor trackPath="0" slotIndex="0" action="sound-press" view="pad" pad="3"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|soundDrag=pad:39>39:armed"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|undoIndex=12|"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" pad="0"/>
+    <!-- Over the snare pad: dragging, still nothing submitted. -->
+    <sampler-editor trackPath="0" slotIndex="0" action="sound-move" to="2"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|soundDrag=pad:39>38:dragging"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|undoIndex=12|"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="3" attr="keyLo" value="38"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="sound-release"/>
+    <!-- EXCHANGED: both clap zones (one sound) on 38, the snare on 39, each
+         root with it; ONE step; no selection step and the pad unchanged; the
+         pads not re-pointed. -->
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="5" attr="keyLo" value="38"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="5" attr="keyHi" value="38"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="5" attr="rootKey" value="38"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="7" attr="keyLo" value="38"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="7" attr="keyHi" value="38"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="7" attr="rootKey" value="38"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="3" attr="keyLo" value="39"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="3" attr="keyHi" value="39"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="3" attr="rootKey" value="39"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="5" attr="velHi" value="63"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="7" attr="velLo" value="64"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" pads="" pad="0"
+                            padsOnKey="2" onKey="38"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0"
+                           contains="|zones=1:36-36/1-127;3:39-39/1-127;5:38-38/1-63;7:38-38/64-127;"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|undoIndex=13|"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|selected=|"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|soundDrag=" />
+    <assert-sampler-editor trackPath="0" slotIndex="0" absent="|soundDrag=pad"/>
+    <!-- One undo takes it back exactly; redo puts it again. -->
+    <undo/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="start"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|undoIndex=12|"/>
+    <redo/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="3" attr="keyLo" value="39"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="7" attr="rootKey" value="38"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|undoIndex=13|"/>
+    <undo/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="start"/>
+
+    <!-- ........................ PAD VIEW: CLICK vs DRAG, and Escape -->
+    <!-- A press on a sound moved 3 px is a CLICK: it selects the pad (one
+         set-sampler-view step) and moves nothing. -->
+    <sampler-editor trackPath="0" slotIndex="0" action="sound-press" view="pad" pad="2"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="sound-move" dx="3"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|soundDrag=pad:38>38:armed"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="sound-release"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" pad="2" equalsCaptured="start"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|undoIndex=13|"/>
+    <undo/>
+    <assert-sampler-program trackPath="0" slotIndex="0" pad="0"/>
+    <!-- A plain pad click (press and release in one place) still selects. -->
+    <sampler-editor trackPath="0" slotIndex="0" action="pad" pad="3"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" pad="3"/>
+    <undo/>
+    <!-- Escape cancels: nothing submitted, the release after it does nothing. -->
+    <sampler-editor trackPath="0" slotIndex="0" action="sound-press" view="pad" pad="3"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="sound-move" to="2"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|soundDrag=pad:39>38:dragging"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="keypress" key="Escape" focus="view"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" absent="|soundDrag=pad"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="sound-release" expect="0"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="start" pad="0"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|undoIndex=12|"/>
+    <!-- A pad whose key no zone covers holds no sound: its press is a plain
+         click at once (pad 1 = key 37), as before. -->
+    <sampler-editor trackPath="0" slotIndex="0" action="sound-press" view="pad" pad="1" expect="0"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" pad="1"/>
+    <undo/>
+    <!-- Dragged back to its own pad: nothing. -->
+    <sampler-editor trackPath="0" slotIndex="0" action="sound-drag" view="pad" pad="3" to="2;3"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="start" pad="0"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|undoIndex=12|"/>
+
+    <!-- ............ PAD VIEW: onto an EMPTY pad, the sound MOVES there -->
+    <!-- The kick (pad 0, key 36) onto pad 1 (key 37, no zone). -->
+    <sampler-editor trackPath="0" slotIndex="0" action="sound-drag" view="pad" pad="0" to="1"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="1" attr="keyLo" value="37"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="1" attr="keyHi" value="37"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="1" attr="rootKey" value="37"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|undoIndex=13|"/>
+    <undo/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="start"/>
+
+    <!-- ......... A PAD IS A KEY: a <Pads> row, and a pad past the defaults -->
+    <!-- Pad 4 pointed at key 39 (the clap) by a row: dragged onto pad 0 (the
+         kick, key 36) it exchanges the sounds on KEYS 39 and 36; the row is
+         not touched. -->
+    <set-pad-key trackPath="0" slotIndex="0" n="4" key="39"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="sound-drag" view="pad" pad="4" to="0"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" pads="4:39"
+                            scope="zone" id="1" attr="keyLo" value="39"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="5" attr="keyLo" value="36"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="7" attr="keyHi" value="36"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|undoIndex=14|"/>
+    <undo count="2"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="start" pads=""/>
+    <!-- Pad 92 (bank F, pad 13), which exists only with a row, on key 38 (the
+         snare), dragged onto bank F's pad 1 (n 80, key 116, no zone): the
+         snare MOVES to key 116. -->
+    <set-pad-key trackPath="0" slotIndex="0" n="92" key="38"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="bank" bank="5"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" padBank="5"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="sound-drag" view="pad" pad="12" to="0"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" pads="92:38"
+                            scope="zone" id="3" attr="keyLo" value="116"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="3" attr="rootKey" value="116"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|undoIndex=15|"/>
+    <!-- A drag onto a pad with no key (bank F's pad 14, n 93) is refused
+         live and submits nothing. -->
+    <sampler-editor trackPath="0" slotIndex="0" action="sound-press" view="pad" pad="0"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="sound-move" to="13"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|soundDrag=pad:116>-1:refused"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0"
+                           contains="|status=Pad F14 has no key, so it holds no sound; nothing changed.|"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="sound-release"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|undoIndex=15|"/>
+    <undo count="3"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="start" pads="" padBank="0"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|undoIndex=12|"/>
+
+    <!-- ............................ KEY VIEW: a key onto a key, exchange -->
+    <sampler-editor trackPath="0" slotIndex="0" action="view" view="key"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|page=key|"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|undoIndex=13|"/>
+    <!-- The kick (36) onto the snare (38): the press arms (no select-zones). -->
+    <sampler-editor trackPath="0" slotIndex="0" action="sound-press" view="key" key="36"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|soundDrag=key:36>36:armed"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|selected=|"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="sound-move" to="38"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|soundDrag=key:36>38:dragging"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|undoIndex=13|"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="sound-release"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="1" attr="keyLo" value="38"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="1" attr="rootKey" value="38"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="3" attr="keyHi" value="36"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="3" attr="rootKey" value="36"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|undoIndex=14|"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|selected=|"/>
+    <undo/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="start"/>
+    <redo/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="1" attr="keyLo" value="38"/>
+    <undo/>
+
+    <!-- SELECTION FOLLOWS THE SOUND: it holds zone ids, which the exchange
+         keeps. Click the clap key (selects 5;7, one step), then drag it. -->
+    <sampler-editor trackPath="0" slotIndex="0" action="key" key="39"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|selected=5;7|"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|undoIndex=14|"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="sound-drag" view="key" key="39" to="36"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|selected=5;7|"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0"
+                           contains="|zones=1:39-39/1-127;3:38-38/1-127;5:36-36/1-63;7:36-36/64-127;"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|undoIndex=15|"/>
+    <undo count="2"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="start"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|selected=|"/>
+
+    <!-- A key CLICK still selects (on release), as before. -->
+    <sampler-editor trackPath="0" slotIndex="0" action="sound-press" view="key" key="38"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="sound-release"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|selected=3|"/>
+    <undo/>
+
+    <!-- ..................... KEY VIEW: onto an empty key, the sound MOVES -->
+    <sampler-editor trackPath="0" slotIndex="0" action="sound-drag" view="key" key="38" to="41"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="3" attr="keyLo" value="41"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="3" attr="keyHi" value="41"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="3" attr="rootKey" value="41"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|undoIndex=14|"/>
+    <undo/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="start"/>
+
+    <!-- ...... KEY VIEW: two melodic sounds of 12 keys swap their ranges -->
+    <!-- Key 62 (zone 9, 60..71 root 64) onto key 74 (zone 11, 72..83 root 76):
+         each range and root moves by 12. -->
+    <sampler-editor trackPath="0" slotIndex="0" action="sound-drag" view="key" key="62" to="74"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains=";9:72-83/1-127;11:60-71/1-127;"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="9" attr="rootKey" value="76"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="11" attr="rootKey" value="64"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|undoIndex=14|"/>
+    <undo/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="start"/>
+    <!-- A sound dragged by one of its own keys onto empty keys moves by the
+         drag's offset: zone 13 (84..86, root 85) from 85 to 100 -> 99..101,
+         root 100. -->
+    <sampler-editor trackPath="0" slotIndex="0" action="sound-drag" view="key" key="85" to="100"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains=";13:99-101/1-127;"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="13" attr="rootKey" value="100"/>
+    <undo/>
+    <!-- ...and inside its own range too (86 -> 87: by one key, 85..87). -->
+    <sampler-editor trackPath="0" slotIndex="0" action="sound-press" view="key" key="85"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="sound-move" to="87"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="sound-move" to="86"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|soundDrag=key:85>86:dragging"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="sound-release"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains=";13:85-87/1-127;"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" scope="zone" id="13" attr="rootKey" value="86"/>
+    <undo/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="start"/>
+
+    <!-- ................... A REFUSED DRAG: live, then nothing submitted -->
+    <!-- Key 85 (three keys) onto key 62 (twelve): refused while it lasts, the
+         reason on the status line, the release submits nothing. -->
+    <sampler-editor trackPath="0" slotIndex="0" action="sound-press" view="key" key="85"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="sound-move" to="62"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|soundDrag=key:85>62:refused"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0"
+                           contains="|status=The sound on key 85 spans 3 key(s) (84..86) and the sound on key 62 spans 12 (60..71): an exchange needs the same number of keys; nothing changed.|"/>
+    <sampler-editor trackPath="0" slotIndex="0" action="sound-release"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="start"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|undoIndex=13|"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="an exchange needs the same number of keys"/>
+
+    <!-- ............................... THE VERB'S REFUSALS, one by one -->
+    <exchange-zone-keys trackPath="0" slotIndex="0" fromKey="36" expectReject="true"/>
+    <assert-log contains="exchange-zone-keys needs fromKey= and toKey="/>
+    <exchange-zone-keys trackPath="0" slotIndex="0" fromKey="36" toKey="128" expectReject="true"/>
+    <assert-log contains="key 128 is not a MIDI key (0..127)"/>
+    <exchange-zone-keys trackPath="0" slotIndex="0" fromKey="38" toKey="38" expectReject="true"/>
+    <assert-log contains="fromKey and toKey are the same key (38): nothing moves"/>
+    <exchange-zone-keys trackPath="0" slotIndex="0" fromKey="50" toKey="38" expectReject="true"/>
+    <assert-log contains="no zone covers key 50: there is no sound to move"/>
+    <exchange-zone-keys trackPath="0" slotIndex="0" fromKey="45" toKey="46" expectReject="true"/>
+    <assert-log contains="key 45 (zones 15;17) and key 46 (zones 15) share zone(s) 15 but not every zone: which sound moves is ambiguous"/>
+    <exchange-zone-keys trackPath="0" slotIndex="0" fromKey="85" toKey="62" expectReject="true"/>
+    <assert-log contains="an exchange needs the same number of keys"/>
+    <exchange-zone-keys trackPath="0" slotIndex="0" fromKey="85" toKey="127" expectReject="true"/>
+    <assert-log contains="zone 13 would move to keys 126..128 (root 127), outside 0..127"/>
+    <!-- Zone 11 (72..83) dragged by its own key 72 to 73 moves by one key
+         onto key 84, which zone 13 covers. -->
+    <exchange-zone-keys trackPath="0" slotIndex="0" fromKey="72" toKey="73" expectReject="true"/>
+    <assert-log contains="zone 11 on keys 73..84 would overlap zone 13 (keys 84..86)"/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="start"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0" contains="|undoIndex=13|"/>
+    <!-- The scripted verb itself: one step, the same edit as the drag. -->
+    <exchange-zone-keys trackPath="0" slotIndex="0" fromKey="39" toKey="38"/>
+    <assert-sampler-editor trackPath="0" slotIndex="0"
+                           contains="|zones=1:36-36/1-127;3:39-39/1-127;5:38-38/1-63;7:38-38/64-127;"/>
+    <undo/>
+    <assert-sampler-program trackPath="0" slotIndex="0" equalsCaptured="start"/>
+
+    <!-- ......................... A LIBRARY INSTANCE: the overlay, not the base -->
+    <add-track index="-1"/>
+    <insert-plugin trackPath="1" slotIndex="0"
+                   format="tw" uid="tw.native.nassaudigital"
+                   name="NassauDigital" vendor="Nassau"
+                   path="" nIn="0" nOut="2"/>
+    <set-sampler-library trackPath="1" slotIndex="0" path="../sampler_library_keys_v1.xml"/>
+    <assert-sampler-program trackPath="1" slotIndex="0" library="1" zoneIds="1;3;6" overlayEdits="0"
+                            capture="lib" captureLibrary="lib"/>
+    <plugin-row-command trackPath="1" slotIndex="0" command="edit" gesture="menu" compact="0"/>
+    <sampler-editor trackPath="1" slotIndex="0" action="view" view="key"/>
+    <!-- Key 40 (zone 1, 36..47 root 40) onto key 50 (zone 3, 48..59 root 52):
+         two overlay set-zones with .was; the base keeps its zones. -->
+    <sampler-editor trackPath="1" slotIndex="0" action="sound-drag" view="key" key="40" to="50"/>
+    <assert-sampler-program trackPath="1" slotIndex="0" overlayEdits="2"
+                            scope="zone" id="1" attr="keyLo" value="48"/>
+    <assert-sampler-program trackPath="1" slotIndex="0" scope="zone" id="1" attr="rootKey" value="52"/>
+    <assert-sampler-program trackPath="1" slotIndex="0" scope="zone" id="3" attr="keyHi" value="47"/>
+    <assert-sampler-program trackPath="1" slotIndex="0" scope="zone" id="3" attr="rootKey" value="40"/>
+    <assert-sampler-program trackPath="1" slotIndex="0" overlayContains="keyLo.was=&quot;36&quot;"/>
+    <assert-sampler-program trackPath="1" slotIndex="0" overlayContains="rootKey.was=&quot;52&quot;"/>
+    <assert-sampler-program trackPath="1" slotIndex="0"
+                            libraryBaseContains="&lt;zone id=&quot;1&quot; keyLo=&quot;36&quot; keyHi=&quot;47&quot;"/>
+    <assert-sampler-program trackPath="1" slotIndex="0"
+                            libraryBaseContains="&lt;zone id=&quot;3&quot; keyLo=&quot;48&quot; keyHi=&quot;59&quot;"/>
+    <undo/>
+    <assert-sampler-program trackPath="1" slotIndex="0" equalsCaptured="lib" libraryEqualsCaptured="lib"
+                            overlayEdits="0"/>
+    <redo/>
+    <assert-sampler-program trackPath="1" slotIndex="0" overlayEdits="2" scope="zone" id="1" attr="keyLo" value="48"/>
+    <undo/>
+    <!-- Refused there too: zone 6 spans 13 keys, zone 1 12. -->
+    <exchange-zone-keys trackPath="1" slotIndex="0" fromKey="65" toKey="40" expectReject="true"/>
+    <assert-log contains="an exchange needs the same number of keys"/>
+    <assert-sampler-program trackPath="1" slotIndex="0" libraryEqualsCaptured="lib" overlayEdits="0"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="2"/>
+  </assertions>
+
+</SActionScript>

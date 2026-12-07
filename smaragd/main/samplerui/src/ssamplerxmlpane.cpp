@@ -68,7 +68,9 @@ QStringList SSamplerXmlPane::verbs()
              QStringLiteral( "set-sampler-program" ), QStringLiteral( "select-zones" ),
              QStringLiteral( "set-sampler-view" ),  QStringLiteral( "set-pad-key" ),
              QStringLiteral( "set-sampler-record-input" ),
-             QStringLiteral( "place-sampler-recording" ) };
+             QStringLiteral( "place-sampler-recording" ),
+             // QBX-393: the Pad and Key views' sound drag, by hand.
+             QStringLiteral( "exchange-zone-keys" ) };
 }
 
 QStringList SSamplerXmlPane::completionsAt( const QString &text, int cursor, QString *prefix )
