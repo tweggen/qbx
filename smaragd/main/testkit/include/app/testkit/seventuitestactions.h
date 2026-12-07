@@ -379,4 +379,34 @@ private:
     int     grabHeight_ = 0;
 };
 
+// QBX-354: every state button's LETTER against its FACE, read through the
+// head's `ink=` field (SSMVMixerControl::describeHead -> SStateButton::
+// describe, i.e. the button's own style sheet, never the colour table). Each
+// listed button must report an explicit face and letter for its resting state
+// and, where its sheet has a `:checked` rule, for its engaged state too, at a
+// WCAG contrast of at least `min`. `contains`/`absent` match the ink string.
+class SAssertButtonContrastAction : public SAction
+{
+public:
+    SAssertButtonContrastAction() = default;
+
+    QString name() const override
+    { return QStringLiteral( "assert-button-contrast" ); }
+    QStringList knownAttributes() const override
+    { return { QStringLiteral( "trackPath" ), QStringLiteral( "headHeight" ),
+               QStringLiteral( "buttons" ), QStringLiteral( "min" ),
+               QStringLiteral( "contains" ), QStringLiteral( "absent" ) }; }
+    SApplyResult apply( SProject *project ) override;
+    void writeXml( QDomElement &elem ) const override;
+    bool readXml( const QDomElement &elem, int version ) override;
+
+private:
+    QString trackPath_ = QStringLiteral( "0" );
+    int     headHeight_ = 160;
+    QString buttons_ = QStringLiteral( "M,S,R,T,G,I,A" );
+    double  min_ = 4.5;
+    QString contains_;
+    QString absent_;
+};
+
 #endif // _SEVENTUITESTACTIONS_H_

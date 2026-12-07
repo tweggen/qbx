@@ -685,6 +685,9 @@ const Fixture kFixtures[] = {
       "<assert-track-head trackPath='1,0' headHeight='132'"
       " contains='density=Full' absent='I=1' grabPng='head.png'"
       " grabWidth='160' grabHeight='160'/>" },
+    { "assert-button-contrast",
+      "<assert-button-contrast trackPath='1,0' headHeight='132'"
+      " buttons='M,S,R' min='7' contains='M.rest:' absent='native'/>" },
 
     // --- the mixer-pane verbs (proposal 48 M1) ------------------------------
     { "assert-mixer-pane",
@@ -1546,6 +1549,7 @@ const LaneRow kLaneRows[] = {
     { "assert-ui-fonts",           Accept, "read-only" },
     { "assert-track-detail-sections", Accept, "read-only" },
     { "assert-track-head",         Accept, "read-only" },
+    { "assert-button-contrast",    Accept, "read-only" },
     { "assert-track-name",         Accept, "read-only" },
     { "assert-track-volume",       Accept, "read-only" },
     // QBX-341's writer-level seam. It changes no project state; a system

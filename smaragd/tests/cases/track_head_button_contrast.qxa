@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-354: THE TRACK HEAD'S BUTTON LETTERS READ. Every state button on the
+  arranger's track head - M, S, R, T, G, I and A - has a letter at least
+  4.5:1 (WCAG AA) against the face it sits on, at rest and engaged.
+
+  WHAT WAS WRONG. The released buttons carried a lone `color:#303030`, chosen
+  on 2026-08-19 for the light native button face; two days later the dark
+  theme shipped and painted that face #3C3634, so the letters sat at 1.1:1 -
+  invisible. Two engaged faces (Takes #4080c0, Group #40a060) and two
+  automation modes (Off #909090 on #3a3a3a, Touch on #b08030) were under 4.5:1
+  as well. The colours now live in ONE table, app/timeline/sstatebutton.h:
+  a light grey on a dark face while released (the author's direction), the
+  identity colours while engaged.
+
+  THE SEAM. `assert-button-contrast` reads describeHead()'s `ink=` field: each
+  button's face and letter READ BACK OFF THE STYLE SHEET THE BUTTON CARRIES,
+  which is the text Qt paints it from - never asked of the colour table. A
+  face only counts when its rule also declares a border: without one the
+  widget style keeps its own native face and the declared background never
+  reaches the screen, so such a face reads `native` and fails here. No pixels
+  are grabbed: a test-case run never shows a window.
+
+  The head is built fresh for each assertion at 160 px (Full density), as
+  assert-track-head does. Hidden buttons (I without an instrument, A on a short
+  lane) are reported and judged too: their colours do not stop existing.
+-->
+<SActionScript version="1" name="track_head_button_contrast">
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+
+    <!-- =========== every button, at rest and engaged, >= 4.5:1 =========== -->
+    <assert-button-contrast trackPath="0" buttons="M,S,R,T,G,I,A" min="4.5"/>
+
+    <!-- The author's direction, pinned: one light grey on one dark face for
+         EVERY released button, so "off" reads the same everywhere. -->
+    <assert-button-contrast trackPath="0" buttons="M,S,R,T,G,A" min="4.5"
+        contains="M.rest:#3a3a3a/#d0d0d0,M.on:#d04040/#ffffff,S.rest:#3a3a3a/#d0d0d0,S.on:#e0c020/#000000,R.rest:#3a3a3a/#d0d0d0,R.on:#c04040/#ffffff,T.rest:#3a3a3a/#d0d0d0,T.on:#3070b0/#ffffff,G.rest:#3a3a3a/#d0d0d0,G.on:#2e8048/#ffffff,I.rest:#6050a0/#ffffff,A.rest:#3a3a3a/#d0d0d0"
+        absent="native"/>
+
+    <!-- ============ the automation button, mode by mode ================ -->
+    <!-- A's face follows the TRACK's automation mode, so each mode is its
+         own colour pair. The face is pinned per mode: a seam that answered
+         from a fixed table instead of the button's own sheet could not
+         follow the mode, and fails here. -->
+    <add-automation-lane owner="1" target="self:Volume" mode="trim">
+      <p t="0" v="0" c="linear"/>
+    </add-automation-lane>
+    <assert-track-head trackPath="1" headHeight="160" contains="Amode=trim"/>
+    <assert-button-contrast trackPath="1" buttons="A" min="4.5"
+                            contains="A.rest:#4a5a6a/#ffffff"/>
+
+    <set-automation-mode owner="1" target="self:Volume" mode="read"/>
+    <assert-button-contrast trackPath="1" buttons="A" min="4.5"
+                            contains="A.rest:#3070b0/#ffffff"/>
+
+    <set-automation-mode owner="1" target="self:Volume" mode="touch"/>
+    <assert-button-contrast trackPath="1" buttons="A" min="4.5"
+                            contains="A.rest:#946a20/#ffffff"/>
+
+    <set-automation-mode owner="1" target="self:Volume" mode="latch"/>
+    <assert-button-contrast trackPath="1" buttons="A" min="4.5"
+                            contains="A.rest:#a05010/#ffffff"/>
+
+    <set-automation-mode owner="1" target="self:Volume" mode="write"/>
+    <assert-button-contrast trackPath="1" buttons="A" min="4.5"
+                            contains="A.rest:#c02020/#ffffff"/>
+
+    <!-- Off is the released look of every other button. -->
+    <set-automation-mode owner="1" target="self:Volume" mode="off"/>
+    <assert-button-contrast trackPath="1" buttons="A" min="4.5"
+                            contains="A.rest:#3a3a3a/#d0d0d0"/>
+
+    <!-- The verb is not vacuous: a bar it cannot clear fails it. The
+         lowest pair in the table is Mute's white on #d04040, 4.68:1. -->
+    <assert-button-contrast trackPath="1" buttons="M" min="5" expectReject="true"/>
+
+    <!-- A nested lane gets the same head. -->
+    <select-track trackPath="0"/>
+    <select-track trackPath="1" modifiers="ctrl"/>
+    <group-track trackPath="0"/>
+    <assert-button-contrast trackPath="0,0" min="4.5" absent="native"/>
+  </actions>
+</SActionScript>
