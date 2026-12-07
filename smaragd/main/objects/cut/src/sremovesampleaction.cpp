@@ -200,7 +200,9 @@ SApplyResult SRemoveSampleAction::apply(SProject *project)
                  strackpath::qualifiedToString( pathRoot_, trackPath_ )
                      .toUtf8().constData(),
                  content ? content->metaObject()->className() : "unknown" );
-        return {false, nullptr};
+        return SApplyResult::refused(
+            QStringLiteral( "Can't delete a clip while it is still being "
+                            "recorded." ) );
     }
 
     // PIN BEFORE DELETING, so the refcount never reaches zero: then

@@ -14,6 +14,25 @@ class SAction;
 struct SApplyResult {
     bool      applied;   // was the precondition met and mutation successful?
     SAction  *inverse;   // ownership transferred to caller; null = not undoable
+
+    // WHY IT WAS REFUSED, in words the USER reads (QBX-176): one plain
+    // sentence, e.g. "Can't arm the master lane." -- never a verb name, a
+    // path or a plan reference; those belong in the action's own log line.
+    // SActionHistory announces it on the status bar (the shell's surface)
+    // and logs it, with the verb's name(), at warn level. Empty is allowed
+    // and means "no reason given": the user then reads the generic
+    // SActionHistory::genericRefusalMessage(). Ignored when `applied`.
+    //
+    // A default member initializer, so every `{false, nullptr}` written
+    // before this still compiles and simply supplies no reason.
+    QString   reason = QString();
+
+    // The refusal spelling:
+    //   return SApplyResult::refused( QStringLiteral( "Can't …." ) );
+    static SApplyResult refused( const QString &why )
+    {
+        return { false, nullptr, why };
+    }
 };
 
 // Base class for all actions. Immutable after construction; forward parameters only.
@@ -31,6 +50,8 @@ public:
     // Engine thread: mutate the project AND construct the inverse from the
     // pre-mutation state observed here.
     // applied=false → precondition failed (target gone, validation error, etc.).
+    // A refusal the user could have caused says WHY in SApplyResult::reason
+    // (QBX-176), in a plain sentence; the history announces it.
     // Inverse may be null even on applied=true for non-undoable actions.
     virtual SApplyResult apply(SProject *project) = 0;
 

@@ -84,7 +84,10 @@ SApplyResult SAddTakeAction::apply( SProject *project )
                      "instrument. Use add-midi-take for an event column. "
                      "QBX-162.",
                      targetKind == SContentKind::Event ? "EVENT" : "other" );
-            return {false, nullptr};
+            return SApplyResult::refused(
+                targetKind == SContentKind::Event
+                    ? QStringLiteral( "Can't add an audio take to a MIDI clip." )
+                    : QStringLiteral( "Can't add an audio take to this clip." ) );
         }
     }
 

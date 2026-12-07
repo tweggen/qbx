@@ -63,9 +63,10 @@ SApplyResult SReparentTrackAction::apply(SProject *project)
     // does not answer: D3 gives the master lane child tracks, so a
     // destination check would be a design decision, not a policy refusal.
     // Named in the PR rather than decided here.
-    if( splacements::refuseSystemLane(
-            resolveByPath( root, sourcePath_ ), "reparent-track" ) ) {
-        return {false, nullptr};
+    if( SObject *source = resolveByPath( root, sourcePath_ );
+        splacements::refuseSystemLane( source, "reparent-track" ) ) {
+        return SApplyResult::refused(
+            splacements::systemLaneRefusal( source, "move" ) );
     }
 
     // Resolve the source: its parent container, its index in that parent, and

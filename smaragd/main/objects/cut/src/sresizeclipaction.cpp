@@ -118,7 +118,10 @@ SApplyResult SResizeClipAction::apply( SProject *project )
                           (long long) newDur, i,
                           (long long) column->takeExtentStart( i ),
                           (long long) column->takeExtentEnd( i ) );
-                return {false, nullptr};
+                return SApplyResult::refused(
+                    QStringLiteral( "Can't shorten the clip that far: a take "
+                                    "would be left with nothing to play. Trim "
+                                    "or remove that take first." ) );
             }
         }
         int t = ( take_ >= 0 ) ? take_ : column->activeTakeIndex();

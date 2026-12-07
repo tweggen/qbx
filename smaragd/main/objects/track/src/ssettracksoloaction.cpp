@@ -29,7 +29,8 @@ SApplyResult SSetTrackSoloAction::apply( SProject *project )
     // twGainStage's audio mute, it is downstream of everything, and it is
     // heard.
     if( splacements::refuseSystemLane( lane, "set-track-solo" ) ) {
-        return {false, nullptr};
+        return SApplyResult::refused(
+            splacements::systemLaneRefusal( lane, "solo" ) );
     }
     const bool old = lane->isSolo();
     // Everything audible is downstream of this one write: setSolo() emits

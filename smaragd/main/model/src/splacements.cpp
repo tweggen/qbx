@@ -76,6 +76,14 @@ bool refuseSystemLane( SObject *obj, const char *verb )
     return true;
 }
 
+QString systemLaneRefusal( const SObject *obj, const char *doing )
+{
+    return QStringLiteral( "Can't %1 the %2 lane." )
+        .arg( QString::fromUtf8( doing ),
+              QString::fromUtf8( obj ? systemRoleToString( obj->systemRole() )
+                                     : "system" ) );
+}
+
 
 SObject *laneBySpec( SProject *project, const QString &spec, QString &rootInOut,
                      SObject **rootOut )

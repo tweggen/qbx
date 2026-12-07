@@ -1,8 +1,8 @@
 # app/actions — CONTRACT
 
 Purpose: the command framework — SAction (apply → SApplyResult{applied,
-inverse}), the string-keyed registry, submission queue, undo history
-(rejectedCount included), QUndoStack bridge — plus generic verbs
+inverse, reason}), the string-keyed registry, submission queue, undo history
+(rejectedCount and the refusal record and announcement, QBX-176), QUndoStack bridge — plus generic verbs
 (set-property, set-project-channels, grid/cycle/metronome/snap toggles,
 toggle-playback, load-project, render).
 
@@ -21,6 +21,44 @@ Invariants:
    library or these TUs vanish at link (see main/CMakeLists.txt).
 3. Rejected apply() increments SActionHistory::rejectedCount(); the test
    runner turns that into failures (testkit CONTRACT).
+
+   **A REFUSAL REACHES THE USER** (QBX-176; the author's shape, 2026-12-07).
+   `SActionHistory::onRejected_()` is the ONE place every refusal passes,
+   and it does three things there, for every refused action:
+   (a) LOGS it at warn level as `refused '<name()>': <reason>` (`(the action
+   gave no reason)` when there is none) -- the verb name lives here and
+   nowhere the user reads; (b) RECORDS it as `lastRefusal()` (verb, reason,
+   serial == `rejectedCount()` after it, announced); (c) ANNOUNCES it through
+   `refusalAnnounced( verb, reason, serial )`, which the main window turns
+   into a TRANSIENT, NON-BLOCKING status-bar message carrying the REASON
+   ALONE (`refusalMessage()`: the reason, or `genericRefusalMessage()`,
+   "That edit isn't possible here.", when the action gave none), replaced by
+   the next message and gone after 8 s. Never a dialog: a refused edit is a
+   routine event, and a modal reachable from a `--test-case` run is a hang.
+
+   The reason is the action's: `SApplyResult::reason`, one plain sentence
+   (`return SApplyResult::refused( QStringLiteral( "Can't arm the master
+   lane." ) );`). A technical why -- a plan rule, a frame position, a class
+   name -- stays in the action's own log line; the user gets the plain half
+   (`place-recording`'s planner is the example). `SCompositeAction` returns
+   its first refusing child's reason. A refusal with no reason is still
+   logged, recorded and announced, with the generic text.
+
+   A SUBMITTER WITH A REPORT OF ITS OWN says so: it opens
+   `SActionHistory::CallerReports` around its submit, and inside that scope
+   (b) and (a) happen but (c) does not, so the user is told ONCE. The audio
+   recorder (its skipped-lane notice), the sampler editor (its own status
+   line, which now quotes `lastRefusal().reason`) and the drum-kit builder
+   (its report) do. Anything else that submits is announced by the history.
+
+   `rejectedCount()` stays: the test runner, those three submitters and the
+   MIDI recorder sample it around a submit, and a Refusal's `serial` is it.
+   Gates: `refusal_status_bar` (the surface, the generic text, a composite's
+   reason, transience, never blocking) and one `assert-last-refusal` each in
+   `live_recording_delete_refused`, `take_extents_resize`,
+   `record_lane_skipped_reported` and `sampler_q7_xml_pane` (told once).
+   NOT covered: a refusal during undo or redo (`reapply()` and
+   `submit(…, true)` do not pass `onRejected_`), which stays silent.
 4. Positions/durations in XML are FRAMES; paths are comma-separated indices.
 5. Submission is synchronous today (drain on the GUI thread); do not assume
    that in action code — it may move to the engine thread (Phase 2 of

@@ -82,6 +82,10 @@
     <resize-clip clip="0,0" startTime="0" duration="24000" srcStart="0"
                  expectReject="true"/>
     <assert-log contains="resize-clip: REFUSED" minCount="1"/>
+    <!-- ...and the USER is told, in words (QBX-176). -->
+    <assert-last-refusal verb="resize-clip"
+                         reason="Can't shorten the clip that far: a take would be left with nothing to play. Trim or remove that take first."
+                         announced="1" shown="1"/>
     <!-- Nothing moved. -->
     <assert-take-column clip="0,0" duration="192000"
                         extents="0-192000;48000-96000"/>

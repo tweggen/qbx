@@ -93,6 +93,10 @@
     <sampler-editor trackPath="0" slotIndex="0" action="xml-apply" expect="0" nestedRejects="1"/>
     <assert-sampler-editor trackPath="0" slotIndex="0"
                            contains="|xmlStatus=&lt;set-zone&gt; was refused (the log says why)|undoIndex=5|"/>
+    <!-- TOLD ONCE (QBX-176): the editor's own status line says it, so the
+         history records the refusal but the main window does not announce
+         it a second time. -->
+    <assert-last-refusal verb="set-zone" announced="0" shown="0"/>
 
     <!-- COMPLETION: verbs after the bracket. -->
     <sampler-editor trackPath="0" slotIndex="0" action="xml-type" text="&lt;set-"/>

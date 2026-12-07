@@ -4,6 +4,7 @@
 #include "app/actions/saction.h"
 #include "app/model/sproject.h"
 #include "app/model/sappcontext.h"
+#include "tw/core/twlog.h"
 
 #include <QUndoStack>
 
@@ -80,7 +81,7 @@ void SActionHistory::drain_()
             // onRejected_ already deletes the action (it owns the in-flight
             // entry, mirroring onApplied_). Deleting it here too was a
             // double-free that corrupted the heap on every rejected action.
-            onRejected_(id, "Apply failed");
+            onRejected_(id, result.reason);
         }
     }
 }
@@ -120,19 +121,49 @@ void SActionHistory::onApplied_(quint64 id, SAction *inverse)
     }
 }
 
+QString SActionHistory::genericRefusalMessage()
+{
+    return QStringLiteral( "That edit isn't possible here." );
+}
+
+QString SActionHistory::refusalMessage( const QString &reason )
+{
+    return reason.isEmpty() ? genericRefusalMessage() : reason;
+}
+
 void SActionHistory::onRejected_(quint64 id, const QString &reason)
 {
     rejectedCount_++;
 
-    // Remove from in-flight and log.
     for (int i = 0; i < inFlight_.count(); ++i) {
         if (inFlight_[i].id == id) {
             SAction *forward = inFlight_[i].forward;
             inFlight_.removeAt(i);
 
-            // TODO: Log error and notify UI.
-            // For Phase 1, just clean up.
+            // A REFUSAL REACHES THE USER (QBX-176). Until this it incremented
+            // the counter and was deleted, so from the user's side a refused
+            // edit was indistinguishable from one that never happened.
+            //
+            // The name is read BEFORE the delete. The LOG carries the verb
+            // and the reason; the USER is told the reason alone (the shell's
+            // status bar, via refusalAnnounced) -- the author's split.
+            const QString verb = forward ? forward->name() : QString();
+            TW_LOGW( "actions", "refused '%s': %s",
+                     verb.toUtf8().constData(),
+                     reason.isEmpty()
+                         ? "(the action gave no reason)"
+                         : reason.toUtf8().constData() );
+
+            lastRefusal_.verb      = verb;
+            lastRefusal_.reason    = reason;
+            lastRefusal_.serial    = rejectedCount_;
+            lastRefusal_.announced = ( callerReports_ == 0 );
+
             delete forward;
+
+            // LAST, after every member is consistent: a slot may submit.
+            if( lastRefusal_.announced )
+                emit refusalAnnounced( verb, reason, rejectedCount_ );
             return;
         }
     }

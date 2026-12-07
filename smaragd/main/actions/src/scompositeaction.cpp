@@ -65,7 +65,10 @@ SApplyResult SCompositeAction::apply( SProject *project )
             }
             qDeleteAll( redos );
             qDeleteAll( inverses );
-            return {false, nullptr};
+            // THE CHILD'S REASON IS THE COMPOSITE'S (QBX-176): a gesture
+            // that fans out to many children is refused for the reason its
+            // first refusing child gave, and the user is told that.
+            return SApplyResult::refused( r.reason );
         }
         inverses.append( r.inverse );   // may be null (non-undoable child)
     }
