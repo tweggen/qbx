@@ -87,6 +87,10 @@
 //   drummer's way, Tom 1 the HIGHEST (Tom 1..5 on 48 47 45 43 41), and by
 //   their glued variant lowest first ("Rack Tomll" .. "Rack Tomhh" on 41 .. 48); toms placed
 //   by their sound sort by their measured pitch. A sixth tom is a leftover.
+//   THE TOM KEYS ARE THE TOMS' (QBX-392, the author's decision of
+//   2026-12-07): no other sound takes 41 43 45 47 48 in either pass, even
+//   one the kit leaves empty. No other role has one as a standard key, so
+//   pass 1 never offers one; every pass-2 search steps over them.
 //   Pass 2 places the leftovers on a key the kit leaves empty NEAR their
 //   role's standard keys: at most kNearby (6) semitones away, the nearest
 //   first, the lower of two equally near; kicks only DOWNWARD from 36 (35,
@@ -95,8 +99,11 @@
 //   a hat's or cymbal's l) upward first, marked below (l, ll; a hat's or
 //   cymbal's s) downward first, within kNearby, then the other way; from
 //   beyond its series' variant next nearer to plain on its side (QBX-391:
-//   "Snarehh" goes up from "Snareh" on 40, to 41). So a series lll..hh lands
-//   in ascending keys ("Snarelll".."Snarehh" on 35 36 37 38 40 41,
+//   "Snarehh" goes up from "Snareh" on 40, over the tom key 41 to 42). A
+//   search that reaches a tom key goes on past it the same way, still within
+//   kNearby (QBX-392: "Ohhs Ohh Ohhl" on 44 46 49, "Crshs Crsh Crshl" on 46
+//   49 57). So a series lll..hh lands
+//   in ascending keys ("Snarelll".."Snarehh" on 35 36 37 38 40 42,
 //   "Congalll".."Congahh" on 60..65). A kick's variant
 //   too; a plain-numbered kick still goes only down. Nothing free nearby: "on top",
 //   the free keys 82..127 upward, then 34..0 downward. What is not
