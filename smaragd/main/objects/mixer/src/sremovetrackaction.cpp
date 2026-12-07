@@ -39,9 +39,10 @@ SApplyResult SRemoveTrackAction::apply(SProject *project)
     // explicitly, of the resolved object, is what makes the refusal a POLICY
     // rather than a coincidence -- and it is what announces it (D6: "a bound
     // is ANNOUNCED, never silent").
-    if( splacements::refuseSystemLane(
-            strackpath::resolveByPath( root, trackPath_ ), "remove-track" ) ) {
-        return {false, nullptr};
+    if( SObject *target = strackpath::resolveByPath( root, trackPath_ );
+        splacements::refuseSystemLane( target, "remove-track" ) ) {
+        return SApplyResult::refused(
+            splacements::systemLaneRefusal( target, "delete" ) );
     }
 
     // Split the path into "the container" and "our index inside it". The

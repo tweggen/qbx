@@ -53,6 +53,11 @@
     <!-- ...announced, and naming the real reason, so the message cannot drift
          into something that no longer says why. -->
     <assert-log contains="belongs to the recorder until stop" minCount="1"/>
+    <!-- ...and the USER is told, on the status bar, in plain words
+         (QBX-176): the log line above is for the developer. -->
+    <assert-last-refusal verb="remove-sample"
+                         reason="Can't delete a clip while it is still being recorded."
+                         announced="1" shown="1"/>
 
     <record-stop/>
     <toggle-playback play="0"/>

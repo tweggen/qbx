@@ -143,7 +143,14 @@ SApplyResult SPlaceRecordingAction::apply( SProject *project )
         qWarning( "place-recording: lane refused the pass in mode '%s': %s",
                   srecplan::modeToString( ctx.mode ).toStdString().c_str(),
                   why.toStdString().c_str() );
-        return {false, nullptr};
+        // The planner's `why` is for the log (it names plan rules and frame
+        // positions); the USER is told the plain half (QBX-176). The mode is
+        // named because it is the actionable part: under `takes` the same
+        // lane would have taken the pass.
+        return SApplyResult::refused(
+            QStringLiteral( "This track can't take the recording in the "
+                            "\u201c%1\u201d record mode." )
+                .arg( srecplan::modeToString( ctx.mode ) ) );
     }
     // AN EMPTY PLAN APPLIES AS SUCCESS, which is right here and was a bug in
     // the old planner: there, emptiness meant the take had been thrown away.

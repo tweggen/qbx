@@ -648,6 +648,12 @@ const Fixture kFixtures[] = {
     { "assert-status-bar",
       "<assert-status-bar contains='soloRoots=Drums' absent='soloShown=0'/>" },
     { "click-solo-indicator", "<click-solo-indicator/>" },
+    // QBX-176. Every attribute is written only when given (`reason` by
+    // PRESENCE: an empty one asserts "no reason given"), so the fixture gives
+    // all five, `shown` at its non-default 0.
+    { "assert-last-refusal",
+      "<assert-last-refusal none='1' verb='arm-track' reason='x' shown='0'"
+      " announced='1'/>" },
     { "event-editor-key",
       "<event-editor-key clip='1,0' key='right' repeat='3'/>" },
     // `tick` and `key` are non-default (0 and 60) for the same reason.

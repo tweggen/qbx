@@ -758,6 +758,15 @@ public:
     //   clickArmIndicator     — the same, for the record-arm indicator and
     //                           the Disarm-all command it carries.
     QString describeStatusBar();
+    //   refusalShownSerial    — the Refusal serial (SActionHistory) of the
+    //                           last refusal THIS WINDOW put on its status
+    //                           bar, 0 for none (QBX-176). Written by the
+    //                           slot that calls showMessage(), so it says what
+    //                           the surface did, not what the history meant.
+    //   statusMessage         — the status bar's transient message as Qt
+    //                           holds it (QStatusBar::currentMessage()).
+    int refusalShownSerial() const { return refusalShownSerial_; }
+    QString statusMessage() const;
     bool clickSoloIndicator();
     bool clickArmIndicator();
     bool dragRange( offset_t from, offset_t to, int phase );
@@ -1123,6 +1132,11 @@ protected slots:
     void onRecordingLanesSkipped( int count, const QString &firstWhy );
     void onTakesLanded( int takeCount, int trackCount, bool expanded );
     void onRecordedIntoArrangements( const QString &message );
+    // QBX-176: a refused edit, said on the status bar -- transient, replaced
+    // by the next message, never a dialog. The REASON only; the verb name is
+    // in the history's warn line.
+    void onActionRefused( const QString &verb, const QString &reason,
+                          int serial );
     // QBX-257: the status bar's solo indicator, and the command it carries.
     void refreshSoloIndicator();
     void clearAllSolos();
@@ -1486,6 +1500,7 @@ private:
     // still describe the right badge, and the gate for "the indicator FOLLOWS
     // a solo" would be gating nothing.
     bool statusIndicatorsAttached_ = false;
+    int  refusalShownSerial_ = 0;   // see refusalShownSerial()
 
     // --- window-layout persistence (proposal 46 M1/M2) --------------------
     //

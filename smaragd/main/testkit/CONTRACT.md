@@ -19,7 +19,10 @@ Invariants:
 1. A rejected action FAILS the test unless its element has
    expectReject="true"; an expectReject action that APPLIES also fails.
    (Rejection detection samples SActionHistory::rejectedCount() around each
-   submit — the drain is synchronous today.)
+   submit — the drain is synchronous today.) WHICH verb was refused last,
+   and why, is `SActionHistory::lastRefusal()`, asserted with
+   `assert-last-refusal` (QBX-176); that verb reads the main window's REAL
+   status bar for `shown`/`announced` and fails whenever a modal is up.
 2. setup project="load" is NOT implemented — load real projects with the
    load-project ACTION.
 3. Run from tests/cases/ so ../test_sawtooth.wav fixture paths resolve.

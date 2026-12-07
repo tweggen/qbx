@@ -29,7 +29,8 @@ SApplyResult SSetTrackRecordModeAction::apply( SProject *project )
     // verb with no row in kLaneRows silently accepts a system lane. This verb
     // declares Refuse there and record_mode_master_refused.qxa gates it.
     if( splacements::refuseSystemLane( lane, "set-track-record-mode" ) ) {
-        return { false, nullptr };
+        return SApplyResult::refused(
+            splacements::systemLaneRefusal( lane, "set the record mode of" ) );
     }
     STrack *track = dynamic_cast<STrack *>( lane );
     if( !track ) {

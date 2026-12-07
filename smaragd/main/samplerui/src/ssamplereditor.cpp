@@ -494,13 +494,25 @@ bool submitCounted( SAction *act, const QString &verb, QString *why )
     SApplication &app = SApplication::app();
     SActionHistory *h = app.actionHistory();
     const int before = h ? h->rejectedCount() : 0;
-    app.submitAction( act );
+    {
+        // THE EDITOR SAYS IT, on its own status line (QBX-176): the history
+        // logs and records the refusal but does not also put it on the main
+        // window's status bar, which may be behind this window.
+        SActionHistory::CallerReports ownReport( h );
+        app.submitAction( act );
+    }
     const int after = h ? h->rejectedCount() : 0;
     if( after != before ) {
+        // The action's own plain reason when it gave one (QBX-176).
+        const QString reason = h ? h->lastRefusal().reason : QString();
         if( why )
-            *why = QCoreApplication::translate( "SSamplerEditor",
-                                                "<%1> was refused (the log says why)" )
-                       .arg( verb );
+            *why = reason.isEmpty()
+                ? QCoreApplication::translate( "SSamplerEditor",
+                                               "<%1> was refused (the log says why)" )
+                      .arg( verb )
+                : QCoreApplication::translate( "SSamplerEditor",
+                                               "<%1> was refused: %2" )
+                      .arg( verb, reason );
         return false;
     }
     return true;

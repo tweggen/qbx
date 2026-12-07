@@ -133,6 +133,13 @@ SObject *placementLaneAt( SObject *root, const QList<int> &path,
 // The question is about the addressed object alone.
 bool refuseSystemLane( SObject *obj, const char *verb );
 
+// ...and what the USER is told about it (QBX-176): "Can't <doing> the
+// <role> lane.", e.g. systemLaneRefusal( master, "arm" ) is "Can't arm the
+// master lane." The verb's caller returns it as SApplyResult::reason, and
+// the action history puts it on the status bar. `obj` must be the system
+// lane refuseSystemLane() just refused.
+QString systemLaneRefusal( const SObject *obj, const char *doing );
+
 // Resolve `path` from `root` to a generic path CONTAINER (proposal 41 M2b):
 // anything the index-path search may descend into, which since D3 is a
 // STRICTLY WIDER set than isLane() -- a lane fragment answers isPathContainer()

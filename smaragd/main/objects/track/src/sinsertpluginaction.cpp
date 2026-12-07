@@ -168,7 +168,8 @@ SApplyResult SInsertPluginAction::apply(SProject *project)
     // master insert chain, so the one slot a user actually wants there moves.
     if( desc.isInstrument
         && splacements::refuseSystemLane( track, "insert-plugin (instrument)" ) ) {
-        return {false, nullptr};
+        return SApplyResult::refused(
+            splacements::systemLaneRefusal( track, "put an instrument on" ) );
     }
 
     // ONE INSTRUMENT PER TRACK, ALWAYS SLOT 0 (D3). A second is REFUSED rather

@@ -53,9 +53,10 @@ SApplyResult SMoveTrackAction::apply(SProject *project)
     // explicitly, of the resolved object, is what makes the refusal a POLICY
     // rather than a coincidence -- and it is what announces it (D6: "a bound
     // is ANNOUNCED, never silent").
-    if( splacements::refuseSystemLane(
-            resolveByPath( root, sourcePath_ ), "move-track" ) ) {
-        return {false, nullptr};
+    if( SObject *source = resolveByPath( root, sourcePath_ );
+        splacements::refuseSystemLane( source, "move-track" ) ) {
+        return SApplyResult::refused(
+            splacements::systemLaneRefusal( source, "move" ) );
     }
 
     // Resolve the parent container and the track's current index within it.

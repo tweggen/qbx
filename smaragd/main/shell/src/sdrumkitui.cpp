@@ -114,10 +114,16 @@ bool submit( SAction *act, QString *why )
     SActionHistory *h = app.actionHistory();
     const int before = h ? h->rejectedCount() : 0;
     SMapDrumFolderAction::clearLastRefusal();
-    app.submitAction( act );
+    {
+        // THE KIT REPORT SAYS IT (QBX-176): the history logs and records the
+        // refusal but does not also announce it on the status bar.
+        SActionHistory::CallerReports ownReport( h );
+        app.submitAction( act );
+    }
     const int after = h ? h->rejectedCount() : 0;
     if( after == before ) return true;
-    const QString r = SMapDrumFolderAction::lastRefusal();
+    QString r = SMapDrumFolderAction::lastRefusal();
+    if( r.isEmpty() && h ) r = h->lastRefusal().reason;
     if( why )
         *why = r.isEmpty() ? QCoreApplication::translate( "sdrumkitui",
                                                           "it was refused (the log says why)" )
