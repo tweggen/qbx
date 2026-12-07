@@ -195,6 +195,9 @@ const Fixture kFixtures[] = {
       "<rebase-sampler-library trackPath='Drums:0' slotIndex='1'/>" },
     { "hide-pad",
       "<hide-pad trackPath='Drums:0' slotIndex='1' n='93'/>" },
+    // QBX-393: the sounds on two keys exchanged (or one moved).
+    { "exchange-zone-keys",
+      "<exchange-zone-keys trackPath='Drums:0' slotIndex='1' fromKey='39' toKey='38'/>" },
     { "flatten-sampler-library",
       "<flatten-sampler-library trackPath='Drums:0' slotIndex='1'/>" },
     { "restore-sampler-state",
@@ -1497,6 +1500,7 @@ const LaneRow kLaneRows[] = {
     { "set-sampler-library",      Accept, "as add-zone; the instance's program becomes a library's" },
     { "rebase-sampler-library",   Accept, "as add-zone; accepts the library's base" },
     { "hide-pad",                 Accept, "as add-zone; hides a library's pad row in the overlay" },
+    { "exchange-zone-keys",       Accept, "as add-zone; moves zones' keys in a NassauDigital program" },
     { "flatten-sampler-library",  Accept, "as add-zone; the library instance becomes a program of its own" },
     { "restore-sampler-state",    Accept, "as add-zone (the library verbs' inverse)" },
     { "map-drum-folder",          Accept, "as add-zone; replaces a NassauDigital program, which a system lane cannot hold" },

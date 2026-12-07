@@ -1230,7 +1230,9 @@ QString SSamplerEditor::describe() const
         // QBX-379, appended: the zone edge drag in progress on the view shown
         // and the pointer shape that view shows.
         + QStringLiteral( "|drag=" ) + dragText
-        + QStringLiteral( "|cursor=" ) + ( shown ? shown->cursorName() : QStringLiteral( "arrow" ) );
+        + QStringLiteral( "|cursor=" ) + ( shown ? shown->cursorName() : QStringLiteral( "arrow" ) )
+        // QBX-393, appended: the sound drag in progress on the view shown.
+        + QStringLiteral( "|soundDrag=" ) + ( shown ? shown->describeSoundDrag() : QString() );
 }
 
 // ---------------------------------------------------------------- a drum kit
@@ -1626,6 +1628,63 @@ bool SSamplerEditor::hover( const QString &viewText, std::uint32_t zone, const Q
         return false;
     }
     return sendMouse_( view, QEvent::MouseMove, pos, Qt::NoButton );
+}
+
+// ------------------------------------------------ the sound drag (QBX-393)
+
+namespace {
+
+// Where `at` is on `view`: a key's centre on the Key view's keyboard, a pad
+// cell's centre on the Pad view. False for anything else.
+bool soundPoint( SSamplerViewBase *view, SSamplerViewBase *keyView, SSamplerViewBase *padView, int at,
+                 QPoint *pos )
+{
+    if( view == keyView && at >= 0 && at <= 127 ) {
+        *pos = SSamplerKeyView::keyCentre( at );
+        return true;
+    }
+    if( view == padView && at >= 0 && at < SSamplerProgram::kPadsPerBank ) {
+        *pos = SSamplerPadView::cellRect( at ).center();
+        return true;
+    }
+    return false;
+}
+
+}  // namespace
+
+bool SSamplerEditor::soundPress( const QString &viewText, int at )
+{
+    View v = View::Key;
+    if( !SSamplerProgram::viewFromText( viewText, v ) ) return false;
+    SSamplerViewBase *view = shownView_();
+    if( !view || view != pageFor_( v ) ) return false;   // a user presses what is shown
+    QPoint pos;
+    if( !soundPoint( view, keyView_, padView_, at, &pos ) ) return false;
+    sendMouse_( view, QEvent::MouseButtonPress, pos, Qt::LeftButton );
+    return view->soundDrag().active;
+}
+
+bool SSamplerEditor::soundMove( int at )
+{
+    SSamplerViewBase *view = shownView_();
+    QPoint pos;
+    if( !view || !view->soundDrag().active || !soundPoint( view, keyView_, padView_, at, &pos ) )
+        return false;
+    return sendMouse_( view, QEvent::MouseMove, pos, Qt::LeftButton );
+}
+
+bool SSamplerEditor::soundMoveBy( int dx, int dy )
+{
+    SSamplerViewBase *view = shownView_();
+    if( !view || !view->soundDrag().active ) return false;
+    return sendMouse_( view, QEvent::MouseMove, view->soundDrag().press + QPoint( dx, dy ), Qt::LeftButton );
+}
+
+bool SSamplerEditor::soundRelease()
+{
+    SSamplerViewBase *view = shownView_();
+    if( !view || !view->soundDrag().active ) return false;
+    return sendMouse_( view, QEvent::MouseButtonRelease, view->soundDrag().last, Qt::NoButton );
 }
 
 bool SSamplerEditor::triggerMenuItem( const QString &item )

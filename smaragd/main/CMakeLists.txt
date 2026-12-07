@@ -269,6 +269,7 @@ set(APP_OBJECTS_FILES
     objects/sampler/include/app/objects/sampler/ssampleractions.h
     objects/sampler/include/app/objects/sampler/ssamplerrecordactions.h
     objects/sampler/include/app/objects/sampler/ssamplerlibraryactions.h
+    objects/sampler/include/app/objects/sampler/ssamplerexchange.h
     objects/sampler/include/app/objects/sampler/sdrumkitmap.h
     objects/sampler/include/app/objects/sampler/sdrumaudio.h
     objects/sampler/include/app/objects/sampler/smapdrumfolderaction.h
@@ -277,6 +278,7 @@ set(APP_OBJECTS_FILES
     objects/sampler/src/ssampleractions.cpp
     objects/sampler/src/ssamplerrecordactions.cpp
     objects/sampler/src/ssamplerlibraryactions.cpp
+    objects/sampler/src/ssamplerexchange.cpp
     objects/sampler/src/sdrumkitmap.cpp
     objects/sampler/src/sdrumaudio.cpp
     objects/sampler/src/smapdrumfolderaction.cpp
