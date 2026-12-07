@@ -1260,7 +1260,11 @@ void STrack::bumpRenderChainEpochRange( offset_t start, offset_t end )
 // later-inserted, later-starting one: the old code handed back the
 // ENCLOSING clip, even though the later one paints on top of it. A single
 // pass keeps the best (startTime, childIndex) seen so far rather than
-// returning on the first containing match.
+// returning on the first containing match. "Best" is `paintsBefore`'s
+// maximum -- the comparator the paint loop sorts by, not a copy of it.
+// QBX-394: this is therefore THE answer to "which clip paints last at this
+// time", and the arranger's press uses it to decide whether a tag chip is
+// covered.
 SLink *STrack::getTopMostSLinkAt( offset_t queryTime ) const
 {
     SLink *best = NULL;
@@ -1283,8 +1287,7 @@ SLink *STrack::getTopMostSLinkAt( offset_t queryTime ) const
             contains = true;
         }
         if( !contains ) continue;
-        if( !best || startTime>bestStart
-            || ( startTime==bestStart && myIndex>bestIndex ) ) {
+        if( !best || paintsBefore( bestStart, bestIndex, startTime, myIndex ) ) {
             best = lk; bestStart = startTime; bestIndex = myIndex;
         }
     }

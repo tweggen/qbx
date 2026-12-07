@@ -359,6 +359,21 @@ reason for the handle.
 Small rule, large failure mode; it belongs in `main/timeline/CONTRACT.md` beside
 the z-order rule rather than being rediscovered as a bug.
 
+**Correction 2026-12-07, from the build (QBX-394).** Tags-first has ONE
+exception: a fade handle that is DRAWN over a covered chip wins the press.
+On a short lane a later clip's fade-in handle (top of the lane, 8 px in from
+its start) lies on the earlier clip's chip (bottom-left, running underneath
+the later clip); the hover said "Fade in" and the press took the earlier clip
+— 90 lane pixels lost at trackHeight 24, the whole handle at 18 (found by
+QBX-147/148's `assert-fade-handles`). The author's decision
+(`visible-fade-handle-beats-hidden-tag-chip`): what is drawn is what is
+grabbed. "Covered" is decided by the paint order itself
+(`STrack::getTopMostSLinkAt` at the pointer's time, the maximum of the
+comparator the paint loop sorts by), so a chip that is itself visible keeps
+this section's priority, and a covered chip remains a handle everywhere no
+handle is drawn over it — the reason for this section still holds. See
+`main/timeline/CONTRACT.md` inv. 32 and 69.
+
 ---
 
 ## Non-goals
