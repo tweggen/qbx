@@ -2360,9 +2360,13 @@ the clip's start scrolled off, the fade-in handle was drawn 8 px inside the
 view's left edge (and the fade-out handle inside its right edge when the end
 was off), while `fadeHandleAt` placed them against the true edge, off screen.
 A handle the user could see and could neither hover nor grab (QBX-148), at a
-place that said nothing about the clip (QBX-147). Even fully on screen the two
-disagreed by a pixel: the painter's rect starts at the track renderer's
-`(int)startX + 1`, the hit test's at `getXPosOfOffset(start)`.
+place that said nothing about the clip (QBX-147). Worse, the hit test read the
+fade-in's NEGATIVE x as `scutFadeHandleX`'s `-1` "no room" sentinel and
+returned before testing the fade-out, so a clip whose start was scrolled off
+had NO grabbable handle at all — its correctly drawn fade-out included. The
+sentinel is now `SCUT_FADE_NO_ROOM` (`INT_MIN`). And even fully on screen the
+two disagreed by a pixel for a parked handle: the painter's rect starts at the
+track renderer's `(int)startX + 1`, the hit test's at `getXPosOfOffset(start)`.
 
 **The rule.** `scutFadeHandleBoxes` is THE position function. It takes the
 clip's content rect UNCLIPPED (`SRenderContext::clipRect`, set by the lane
@@ -2385,3 +2389,14 @@ real hover and the real press hit test, reporting where each handle is drawn,
 hovered and pressed, where the drawn box sits against the clip's true edges,
 and the pixels on which the three disagree. Cases: `fade_handles_scrolled_start`,
 `fade_handles_scrolled_end`, `fade_handles_agree`.
+
+**Open (QBX-148, needs a decision).** Two overlapping clips on a SHORT lane:
+the later clip's fade-in handle is drawn over the earlier clip's tag chip and
+hovers as "Fade in", but D15's tag-first PRESS lands on the earlier clip
+(measured at trackHeight 24: 90 lane pixels where hover and press disagree;
+at 18 the press never reaches the handle). Ranking a visible fade handle above
+an occluded chip is a change to D15, so it is not made here.
+
+**NOT gated:** the outline inside the box (the probe reads the FILLED box, not
+the stroke), the warp-marker strip a press tests first, and take lanes (a
+take column's `drawTake` draws no fade handles).
