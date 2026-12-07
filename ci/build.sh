@@ -110,11 +110,60 @@ if [ -z "$NEED_CONFIGURE" ]; then
     fi
 fi
 
+# --- which generator? ----------------------------------------------------------
+# NEVER SWITCH A BUILD TREE'S GENERATOR WITHOUT SAYING SO (QBX-150). On Windows
+# a missing ninja used to let CMake pick its default, Visual Studio, which
+# cannot drive the MinGW toolchain -- and every incremental build after that
+# kept using whatever that configure produced. pick_generator now stops on
+# Windows without ninja; what is left to guard is a tree that already exists:
+#
+#   - incremental, Windows: a tree that is not Ninja is refused, with --clean
+#     named as the way out. It can only have come from the old fallback.
+#   - configure over an existing tree WITHOUT --clean (today: the Qt-changed
+#     path above): a different generator than the tree's is refused, rather
+#     than wiping a Ninja tree and quietly rebuilding it with make because
+#     ninja happened to be off PATH. --clean is the explicit choice, and then
+#     the switch is announced.
+TREE_GENERATOR=$(build_tree_generator || true)
+
+if [ -z "$NEED_CONFIGURE" ] && [ -n "$TREE_GENERATOR" ]; then
+    if [ "$PLATFORM" = "windows" ] && [ "$TREE_GENERATOR" != "Ninja" ]; then
+        {
+            echo ""
+            echo "Error: $PROJECT_DIR/build was configured with the '$TREE_GENERATOR'"
+            echo "       generator, and on Windows this tree builds with Ninja only (the MinGW"
+            echo "       toolchain and vcpkg's x64-mingw-dynamic triplet). A tree like that is"
+            echo "       what CMake's default generator produced when ninja was missing."
+            echo "       Fix: ./ci/build.sh --clean   (reconfigures it with Ninja)"
+        } >&2
+        exit 1
+    fi
+    echo "Generator:   $TREE_GENERATOR (the existing build tree's)"
+fi
+
 if [ -n "$NEED_CONFIGURE" ]; then
     resolve_qt_path "$QT_PATH_ARG"
     setup_toolchain
     check_linux_prereqs
     pick_generator
+    if [ -n "$TREE_GENERATOR" ] && [ "$TREE_GENERATOR" != "$CMAKE_GENERATOR_NAME" ]; then
+        if [ -z "$CLEAN" ]; then
+            {
+                echo ""
+                echo "Error: $PROJECT_DIR/build was configured with the '$TREE_GENERATOR'"
+                echo "       generator, and this configure ($WHY) would"
+                echo "       use '$CMAKE_GENERATOR_NAME'. Not switching a build tree's generator silently."
+                if [ "$TREE_GENERATOR" = "Ninja" ]; then
+                    echo "       Fix: put ninja back on PATH, or run ./ci/build.sh --clean to rebuild"
+                    echo "            the tree with '$CMAKE_GENERATOR_NAME'."
+                else
+                    echo "       Fix: ./ci/build.sh --clean   (rebuilds the tree with '$CMAKE_GENERATOR_NAME')"
+                fi
+            } >&2
+            exit 1
+        fi
+        echo "Note: --clean switches the build tree from '$TREE_GENERATOR' to '$CMAKE_GENERATOR_NAME'."
+    fi
     ensure_render_deps
     setup_extra_cmake_args
 

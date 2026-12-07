@@ -64,8 +64,8 @@ or headless tests hang until they time out.
 
 `./ci/gates.sh` runs all of it in one command, and CI runs that same script, so
 the checklist below and what gets enforced cannot drift apart.
-`./ci/gates.sh --static` is just the eight checkers (seconds, needs only
-python3). The commands below are what the script does, kept here because
+`./ci/gates.sh --static` is just the nine checkers (seconds, needs only
+python3 and bash). The commands below are what the script does, kept here because
 knowing them matters when one of them fails.
 
 ```bash
@@ -78,6 +78,7 @@ python3 tools/check_product_name.py
 python3 tools/check_pathroot.py
 python3 tools/check_root_resolution.py
 python3 tools/check_pref_groups.py
+python3 tools/check_build_generator.py      # runs ci/build.sh in a fake checkout
 ctest --test-dir smaragd/build -j4 --output-on-failure   # scale -j to the machine
 ```
 
@@ -112,6 +113,12 @@ test: each settings key the product spells must match a row of
 user vault, or a machine fact, which stays in the INI), and the table in the
 shell CONTRACT's inv. 81 must equal that one. A new key is classified in both
 in the commit that adds it.
+
+`check_build_generator` (QBX-150) is not a static checker: it runs
+`ci/build.sh` in a throwaway fake checkout with stub `cmake`/`uname`/`ninja`,
+so the rule that Windows without ninja stops before configuring (never CMake's
+default, Visual Studio) is gated on Linux. A change to `_env.sh`'s toolchain or
+generator logic adds a scenario there.
 
 To pin a flake, run `smaragd/tests/repeat_test.sh <bin> <case.qxa> [N] [workers]`
 from `smaragd/tests/cases/`. For record and live cases, loop `ctest -R` instead.
