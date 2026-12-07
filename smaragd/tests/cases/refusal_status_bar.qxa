@@ -1,0 +1,117 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-176: A REFUSED EDIT REACHES THE USER.
+
+  Until this, SActionHistory::onRejected_ incremented a counter and deleted the
+  action ("TODO: Log error and notify UI"), so from the user's side a refused
+  edit was indistinguishable from one that never happened.
+
+  The author's shape (2026-12-07): a refusal is a TRANSIENT, NON-BLOCKING
+  status-bar message, replaced by the next one, never a dialog. It carries the
+  PLAIN HUMAN REASON only; the verb's name goes into the warn-level log line
+  beside the reason. A refusal with no reason shows the generic "That edit
+  isn't possible here." and the log still names the verb.
+
+  assert-last-refusal reads the history's record (verb, reason) AND the
+  window's REAL status bar: `announced` is the serial the window's own slot
+  wrote where it called showMessage(), `shown` is QStatusBar::currentMessage()
+  compared with what the user should read. Every use also fails if a modal
+  widget is up. A passing assertion consumes the record, so each one below
+  needs a refusal of its own.
+
+  THE FIXTURE. takestack_wrap_wrapperpan.qxp: track 0 holds a WRAPPED take
+  column over [0, 96000), which mode `replace` refuses (plan 53 G11); track 1
+  is empty.
+
+  ON main THIS FAILS at the first assert-last-refusal: there is no such verb,
+  and nothing is logged or shown for a refusal.
+-->
+<SActionScript version="1" name="refusal_status_bar">
+
+  <setup project="new"/>
+
+  <actions>
+    <load-project path="../takestack_wrap_wrapperpan.qxp"/>
+    <snap-to-grid-disable/>
+    <assert-take-column clip="0,0" shape="wrapped" takes="2"/>
+
+    <!-- Nothing has been refused yet. -->
+    <assert-last-refusal none="1"/>
+
+    <!-- 1. arm-track ON A SYSTEM LANE (proposal 45 AC5.2). -->
+    <arm-track trackPath="$master" armed="1" expectReject="true"/>
+    <!-- The warn line names the verb, beside the reason. (assert-log reads
+         the PREVIOUS action's records, so it comes straight after.) -->
+    <assert-log level="warn" minCount="1"
+                contains="refused 'arm-track': Can't arm the master lane."/>
+    <assert-last-refusal verb="arm-track" reason="Can't arm the master lane."
+                         announced="1" shown="1"/>
+    <!-- The real status bar, read by the older verb too: the verb name is
+         NOT in what the user reads. -->
+    <assert-status-bar contains="|message=Can't arm the master lane."
+                       absent="arm-track"/>
+
+    <!-- 2. add-take's CONTENT-KIND GUARD (QBX-162): an audio take on a MIDI
+         clip. The next refusal REPLACES the previous message. -->
+    <insert-midi-clip trackPath="1" timePos="0"/>
+    <add-take clip="1,0" filePath="../test_sawtooth.wav" startOffset="0"
+              expectReject="true"/>
+    <assert-log level="warn" minCount="1"
+                contains="refused 'add-take': Can't add an audio take to a MIDI clip."/>
+    <assert-last-refusal verb="add-take"
+                         reason="Can't add an audio take to a MIDI clip."
+                         announced="1" shown="1"/>
+    <assert-status-bar absent="Can't arm the master lane."/>
+
+    <!-- 3. place-recording's PLANNER REFUSAL (QBX-172): mode `replace` over a
+         wrapped column. The planner's technical `why` stays in its own log
+         line; the user reads the plain half. -->
+    <place-recording trackPath="0" filePath="../test_sawtooth.wav" timePos="0"
+                     mode="replace" expectReject="true"/>
+    <assert-log level="warn" minCount="1"
+                contains="place-recording: lane refused the pass in mode 'replace'"/>
+    <assert-last-refusal verb="place-recording"
+                         reason="This track can't take the recording in the “replace” record mode."
+                         announced="1" shown="1"/>
+    <assert-take-column clip="0,0" shape="wrapped" takes="2"/>
+
+    <!-- 4. A COMPOSITE CARRIES ITS CHILD'S REASON: a system-lane refusal
+         inside a fan-out composite reaches the user as the child's words.
+         set-track-solo on the master, through the testkit's composite. -->
+    <apply-composite expectReject="true">
+      <set-track-solo trackPath="1" solo="1"/>
+      <set-track-solo trackPath="$master" solo="1"/>
+    </apply-composite>
+    <!-- The log and the record name the verb that was SUBMITTED. -->
+    <assert-last-refusal verb="apply-composite"
+                         reason="Can't solo the master lane." announced="1"
+                         shown="1"/>
+
+    <!-- 5. A REFUSAL WITH NO REASON: the generic message, and the log still
+         names the verb. remove-sample on a clip that is not there gives none
+         (one of the refusals this change leaves unworded). -->
+    <remove-sample trackIndex="1" clipIndex="99" timePos="0"
+                   expectReject="true"/>
+    <assert-log level="warn" minCount="1"
+                contains="refused 'remove-sample': (the action gave no reason)"/>
+    <assert-last-refusal verb="remove-sample" reason="" announced="1"
+                         shown="1"/>
+    <assert-status-bar contains="|message=That edit isn't possible here."/>
+
+    <!-- A consumed record satisfies nothing: no new refusal, none to read. -->
+    <assert-last-refusal none="1"/>
+
+    <!-- 6. TRANSIENT: the message goes by itself (8 s), with nothing else
+         posted. The refusal stays in the record and in the log. -->
+    <remove-sample trackIndex="1" clipIndex="99" timePos="0"
+                   expectReject="true"/>
+    <wait-ms ms="9000"/>
+    <assert-last-refusal verb="remove-sample" announced="1" shown="0"/>
+    <assert-status-bar absent="That edit isn't possible here."/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="2"/>
+  </assertions>
+
+</SActionScript>

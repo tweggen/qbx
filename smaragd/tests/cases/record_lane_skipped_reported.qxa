@@ -107,6 +107,12 @@
     <!-- THE REFUSAL IS ANNOUNCED, by the planner and then by the recorder. -->
     <assert-log contains="[REC] lane refused the pass" minCount="1"/>
     <assert-log contains="did not take the recorded pass" minCount="1"/>
+    <!-- TOLD ONCE (QBX-176): the recorder's skipped-lane notice is the report,
+         so the history records the planner's refusal, with its plain reason,
+         but the main window does not announce it a second time. -->
+    <assert-last-refusal verb="place-recording"
+                         reason="This track can't take the recording in the “replace” record mode."
+                         announced="0"/>
 
     <!-- THE OTHER LANE STILL GOT ITS TAKE, and the recorder reports exactly
          one skipped lane and one unused capture file. `contains=` reads

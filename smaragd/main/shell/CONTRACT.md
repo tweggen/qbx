@@ -2178,7 +2178,26 @@ planner's announcement and the app's.
 NOT gated: the status-bar line itself. No verb reads the transient status
 message, and adding one for a single string is a worse trade than saying
 plainly that the surface is hand-verified while the CONTENT it shows — the
-count and the reason — is gated. `placeGrowingClips_`'s guard has no reachable
+count and the reason — is gated.
+
+*Amended, QBX-176:* the general answer now exists (actions CONTRACT inv. 3):
+every refused action is logged, recorded and, by `SMainWindow::
+onActionRefused`, put on the same transient message area as its plain reason
+for 8 s -- never a dialog, never the verb name, which stays in the warn line.
+The recorder's notice is KEPT and stays the one the user reads for a pass:
+its submits of `place-recording` and `place-sampler-recording` run inside
+`SActionHistory::CallerReports`, so the history records the planner's
+refusal (with its plain reason, "This track can't take the recording in the
+“replace” record mode.") but does not announce it a second time. The
+un-armed edit-group members' submits are NOT in that scope: their refusal had
+no report at all, so the history's announcement is now theirs.
+`record_lane_skipped_reported` asserts the refusal was recorded and NOT
+announced (`assert-last-refusal … announced="0"`). The sampler editor's
+`submitCounted()` and the drum-kit builder's `submit()` hold the same scope
+for their own reports, and both now quote `lastRefusal().reason` when the
+action gave one instead of "the log says why". The editor's drag preview
+(QBX-393) refuses BEFORE anything is submitted, so it never reaches the
+history at all: it and the history cannot both speak about one gesture. `placeGrowingClips_`'s guard has no reachable
 case either: `arm-track` already refuses a system lane
 (`splacements::refuseSystemLane`, proposal 45 AC5.2), so `armed_` cannot hold
 one, and `acceptsClips()` is true for every other lane. It is correctness

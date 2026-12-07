@@ -35,7 +35,8 @@ SApplyResult SSetTrackMidiOutputAction::apply( SProject *project )
     // opened, chased and panicked by SMidiOutPump for a feed that is empty by
     // construction.
     if( splacements::refuseSystemLane( track, "set-track-midi-output" ) ) {
-        return { false, nullptr };
+        return SApplyResult::refused(
+            splacements::systemLaneRefusal( track, "set the MIDI output of" ) );
     }
     if( channel_ < -1 || channel_ > 15 ) {
         qWarning() << "set-track-midi-output: channel must be 0..15 (0-based)"

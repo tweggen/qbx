@@ -1097,6 +1097,9 @@ void SAudioRecorder::commitPlacement_()
         if( a.sampler ) {
             SActionHistory *hist = app_->actionHistory();
             const int rejectedBefore = hist ? hist->rejectedCount() : 0;
+            // THE RECORDER SAYS IT (QBX-176): its skipped-lane notice is the
+            // report, so the history logs and records but does not announce.
+            SActionHistory::CallerReports ownReport( hist );
             app_->submitAction( new SPlaceSamplerRecordingAction(
                 splacements::specOf( project, a.track ), a.samplerSlot, a.file,
                 (qint64) trimmed_, (qint64) placeable ) );
@@ -1171,6 +1174,11 @@ void SAudioRecorder::commitPlacement_()
         // not wait for it.
         SActionHistory *hist = app_->actionHistory();
         const int rejectedBefore = hist ? hist->rejectedCount() : 0;
+        // ONE REPORT, THE RECORDER'S (QBX-176). The skipped-lane notice
+        // below is what the user reads for this lane, so the history logs
+        // and records the refusal but does not put a second message on the
+        // status bar.
+        SActionHistory::CallerReports ownReport( hist );
         for( const Seg &s : segsFor( a ) ) {
             SAction *act = new SPlaceRecordingAction(
                 a.path, a.file, s.at, s.srcOffset, s.len, mode, s.extent,

@@ -56,8 +56,64 @@ public:
 
     // Total actions whose apply() returned failure since construction. The test
     // runner samples this around each submit to detect rejected actions (e.g. a
-    // failed assert-audio-energy), which previously vanished silently.
+    // failed assert-audio-energy), which previously vanished silently; so do
+    // the submitters that report a refusal on a surface of their own (the
+    // recorder, the sampler editor, the drum-kit builder). Each refusal also
+    // numbers its Refusal record (`serial` == this count just after it).
     int rejectedCount() const { return rejectedCount_; }
+
+    // --- A REFUSAL REACHES THE USER (QBX-176) ----------------------------
+    //
+    // Every action whose apply() refuses is, here and nowhere else:
+    //
+    //   1. LOGGED at warn level, naming the verb (`name()`) and the reason;
+    //   2. RECORDED as lastRefusal(), which the testkit's assert-last-refusal
+    //      reads and which a submitter with its own report may read for the
+    //      words;
+    //   3. ANNOUNCED through refusalAnnounced(), unless a CallerReports scope
+    //      is open -- the shell shows it as a TRANSIENT, NON-BLOCKING status
+    //      bar message, replaced by the next one, never a dialog.
+    //
+    // The user reads the REASON alone (the action's SApplyResult::reason, or
+    // genericRefusalMessage() when it gave none); the verb name is for the
+    // log. That split is the author's decision of 2026-12-07.
+    struct Refusal {
+        QString verb;            // the refused action's name()
+        QString reason;          // as the action gave it; may be empty
+        int     serial = 0;      // rejectedCount() just after it; 0 = none
+        bool    announced = false;   // false inside a CallerReports scope
+    };
+    const Refusal &lastRefusal() const { return lastRefusal_; }
+    // Forget the record (the testkit consumes one per assertion, so a stale
+    // refusal can never satisfy the next one).
+    void clearLastRefusal() { lastRefusal_ = Refusal(); }
+
+    // What the user reads for a refusal that gave `reason`.
+    static QString refusalMessage( const QString &reason );
+    // ...and for one that gave none.
+    static QString genericRefusalMessage();
+
+    // A SUBMITTER THAT REPORTS REFUSALS ON A SURFACE OF ITS OWN opens one of
+    // these around its submits, so the user is told ONCE: the refusal is
+    // still logged and recorded, but refusalAnnounced() is not emitted. The
+    // recorder (its skipped-lane notice), the sampler editor (its own status
+    // line) and the drum-kit builder (its report) do. Nests; scoped.
+    class CallerReports {
+    public:
+        explicit CallerReports( SActionHistory *h ) : h_( h )
+        { if( h_ ) ++h_->callerReports_; }
+        ~CallerReports() { if( h_ ) --h_->callerReports_; }
+        CallerReports( const CallerReports & ) = delete;
+        CallerReports &operator=( const CallerReports & ) = delete;
+    private:
+        SActionHistory *h_;
+    };
+
+signals:
+    // A refusal for the USER (see above): `reason` may be empty; show
+    // refusalMessage( reason ). `serial` is the Refusal record's.
+    void refusalAnnounced( const QString &verb, const QString &reason,
+                           int serial );
 
 private:
     // Internal: drain the queue synchronously, apply each action, populate undo stack.
@@ -67,7 +123,8 @@ private:
     // Removes from in-flight, pushes to QUndoStack.
     void onApplied_(quint64 id, SAction *inverse);
 
-    // Called when an action fails to apply.
+    // Called when an action fails to apply: logs, records and announces the
+    // refusal (QBX-176), then deletes the action.
     void onRejected_(quint64 id, const QString &reason);
 
     struct InFlight {
@@ -79,6 +136,8 @@ private:
     SActionQueue   *queue_;
     QUndoStack     *undoStack_;
     int             rejectedCount_ = 0;
+    Refusal         lastRefusal_;
+    int             callerReports_ = 0;   // open CallerReports scopes
 };
 
 #endif // SACTIONHISTORY_H

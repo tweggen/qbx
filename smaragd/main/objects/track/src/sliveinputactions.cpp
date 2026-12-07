@@ -18,7 +18,8 @@ using namespace strackpath;
 namespace {
 
 STrack *resolveTrack( SProject *project, const QString &pathRoot_,
-                      const QList<int> &path, const char *verb )
+                      const QList<int> &path, const char *verb,
+                      const char *doing, QString *why )
 {
     if( !project ) return nullptr;
     SObject *mixer = splacements::rootNamed( project, pathRoot_ );
@@ -47,7 +48,11 @@ STrack *resolveTrack( SProject *project, const QString &pathRoot_,
     // there is nothing to express by setting Auto or Off on a lane that can
     // never monitor, and accepting two of three modes would put a value in the
     // model that no reader may act on -- the SStdMixer::volume_ defect again.
-    if( splacements::refuseSystemLane( track, verb ) ) return nullptr;
+    if( splacements::refuseSystemLane( track, verb ) ) {
+        // What the user reads (QBX-176); the log line above names the verb.
+        if( why ) *why = splacements::systemLaneRefusal( track, doing );
+        return nullptr;
+    }
     return track;
 }
 
@@ -62,8 +67,10 @@ SArmTrackAction::SArmTrackAction( const QList<int> &trackPath, bool armed )
 
 SApplyResult SArmTrackAction::apply( SProject *project )
 {
-    STrack *track = resolveTrack( project, pathRoot_, trackPath_, "arm-track" );
-    if( !track ) return { false, nullptr };
+    QString why;
+    STrack *track = resolveTrack( project, pathRoot_, trackPath_, "arm-track",
+                                  "arm", &why );
+    if( !track ) return SApplyResult::refused( why );
 
     SAction *inverse = new SArmTrackAction( trackPath_, track->isArmedForRecording() );
     track->setArmedForRecording( armed_ );
@@ -99,8 +106,10 @@ SSetTrackInputAction::SSetTrackInputAction( const QList<int> &trackPath,
 
 SApplyResult SSetTrackInputAction::apply( SProject *project )
 {
-    STrack *track = resolveTrack( project, pathRoot_, trackPath_, "set-track-input" );
-    if( !track ) return { false, nullptr };
+    QString why;
+    STrack *track = resolveTrack( project, pathRoot_, trackPath_,
+                                  "set-track-input", "set the input of", &why );
+    if( !track ) return SApplyResult::refused( why );
 
     // The spelling is validated but never NORMALISED: an unknown scheme is
     // refused here rather than stored and silently ignored later, because a
@@ -146,8 +155,11 @@ SSetMonitorModeAction::SSetMonitorModeAction( const QList<int> &trackPath,
 
 SApplyResult SSetMonitorModeAction::apply( SProject *project )
 {
-    STrack *track = resolveTrack( project, pathRoot_, trackPath_, "set-monitor-mode" );
-    if( !track ) return { false, nullptr };
+    QString why;
+    STrack *track = resolveTrack( project, pathRoot_, trackPath_,
+                                  "set-monitor-mode", "change the monitoring of",
+                                  &why );
+    if( !track ) return SApplyResult::refused( why );
 
     SAction *inverse = new SSetMonitorModeAction( trackPath_, track->getMonitorMode() );
     track->setMonitorMode( mode_ );

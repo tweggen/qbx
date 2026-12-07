@@ -53,6 +53,36 @@
 //
 // None of them is undoable itself; the clear's and the disarm's undo is the
 // macro's, on the real undo stack (so `undo` / `verify-undo` reach it).
+//
+// THE LAST REFUSED EDIT (QBX-176).
+//
+//   <assert-last-refusal verb="arm-track" reason="Can't arm the master lane."
+//                        shown="1" announced="1"/>
+//   <assert-last-refusal none="1"/>
+//
+//       Reads SActionHistory::lastRefusal() -- the refused action's name()
+//       and the reason it gave -- and the main window's REAL status bar:
+//
+//         verb=       the refused verb, exactly.
+//         reason=     the reason the action gave, exactly; `reason=""`
+//                     asserts it gave NONE (the user then reads the generic
+//                     message).
+//         announced=  1: the window's own refusal slot put THIS refusal on
+//                     the status bar (SMainWindow::refusalShownSerial(),
+//                     written where showMessage() is called); 0: it did not
+//                     -- a submitter with its own report held the history's
+//                     CallerReports scope.
+//         shown=      1: QStatusBar::currentMessage() is, right now, the
+//                     message the user reads for it (the reason, or the
+//                     generic text); 0: it is not (replaced, timed out, or
+//                     never shown).
+//         none="1"    no refusal since the last assert-last-refusal.
+//
+//       ALWAYS, and with no attribute to switch it off: no modal widget is
+//       active. A refusal must never block, least of all a --test-case run.
+//
+//       A passing assertion CONSUMES the record, so the next one needs a NEW
+//       refusal and a stale one can never satisfy it. Not undoable.
 
 class SAssertStatusBarAction : public SAction {
 public:
@@ -65,6 +95,24 @@ public:
 private:
     QString contains_;
     QString absent_;
+};
+
+class SAssertLastRefusalAction : public SAction {
+public:
+    QString name() const override { return QStringLiteral("assert-last-refusal"); }
+    QStringList knownAttributes() const override;
+    SApplyResult apply(SProject *project) override;
+    void writeXml(QDomElement &elem) const override;
+    bool readXml(const QDomElement &elem, int version) override;
+
+private:
+    bool    none_ = false;
+    bool    hasVerb_ = false;
+    QString verb_;
+    bool    hasReason_ = false;
+    QString reason_;
+    int     shown_ = -1;       // -1: not asserted
+    int     announced_ = -1;   // -1: not asserted
 };
 
 class SClickSoloIndicatorAction : public SAction {

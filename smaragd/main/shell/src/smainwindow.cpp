@@ -2824,6 +2824,13 @@ SMainWindow::SMainWindow()
 
     // QBX-302: a plugin re-scan that re-attached inserts says so (the startup
     // scan re-attaches silently and never emits this).
+    // QBX-176: A REFUSED EDIT IS SAID, on the transient status line. The
+    // history is the app's and outlives this window; the connection dies with
+    // the window (context object `this`).
+    if( SActionHistory *hist = SApplication::app().actionHistory() )
+        QObject::connect( hist, &SActionHistory::refusalAnnounced,
+                          this, &SMainWindow::onActionRefused );
+
     QObject::connect( &SApplication::app(), &SApplication::latePluginsReattached,
                       this, [ this ]( const QString &notice ) {
                           statusBar()->showMessage( notice, 10000 );
@@ -3260,6 +3267,29 @@ void SMainWindow::onRecordedIntoArrangements( const QString &message )
     QString m = message;
     if( !m.isEmpty() ) m[0] = m[0].toUpper();
     statusBar()->showMessage( m + QLatin1Char( '.' ), 15000 );
+}
+
+// How long a refusal stays on the status line unless the next message
+// replaces it first. Long enough to read a sentence; short enough that it is
+// gone before it reads as the state of something.
+static constexpr int kRefusalMessageMs = 8000;
+
+void SMainWindow::onActionRefused( const QString & /*verb*/,
+                                   const QString &reason, int serial )
+{
+    // THE REASON ALONE (the author's decision, 2026-12-07): the user reads
+    // "Can't arm the master lane.", never "arm-track"; the verb is in the
+    // history's warn line. TRANSIENT and NON-BLOCKING: the next message
+    // replaces it, and nothing here can stop a --test-case run. A dialog per
+    // refusal would be unusable -- a refused edit is a routine event.
+    statusBar()->showMessage( SActionHistory::refusalMessage( reason ),
+                              kRefusalMessageMs );
+    refusalShownSerial_ = serial;
+}
+
+QString SMainWindow::statusMessage() const
+{
+    return statusBar()->currentMessage();
 }
 
 void SMainWindow::onRecordingLanesSkipped( int count, const QString &firstWhy )
