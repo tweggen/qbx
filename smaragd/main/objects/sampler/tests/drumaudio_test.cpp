@@ -206,8 +206,9 @@ static void planner()
         lands( p, "My Kit/SD 3.wav", 38, Role::Snare, false );
         lands( p, "My Kit/Hat Thin.wav", 42, Role::ClosedHat, false );
         lands( p, "My Kit/Claps/Whatever.wav", 39, Role::Clap, false );
-        // a second closed hat: near 42, the lower of two equally near (QBX-381)
-        lands( p, "My Kit/Hats/Thing.wav", 41, Role::ClosedHat, false );
+        // a second closed hat: near 42, the lower of two equally near (QBX-381),
+        // off the tom keys 41 and 43 (QBX-392): 40
+        lands( p, "My Kit/Hats/Thing.wav", 40, Role::ClosedHat, false );
         check( p.byAudio == 0, QStringLiteral( "no file by audio (got %1)" ).arg( p.byAudio ) );
         check( !p.report.join( QLatin1Char( '\n' ) ).contains( QLatin1String( "|by-audio|" ) ),
                QStringLiteral( "no report line says by-audio" ) );
@@ -361,7 +362,7 @@ static void hatSplit()
                                hatHeard( "Kit/Hat 02.wav", Role::ClosedHat ) },
                              Options{} );
         lands( q, "Kit/Hat 01.wav", 42, Role::ClosedHat, false );
-        lands( q, "Kit/Hat 02.wav", 41, Role::ClosedHat, false );
+        lands( q, "Kit/Hat 02.wav", 40, Role::ClosedHat, false );   // 41 is a tom key (QBX-392)
     }
     // A name that says open, closed or pedal wins over the sound.
     {

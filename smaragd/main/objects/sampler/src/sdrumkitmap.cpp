@@ -847,6 +847,17 @@ bool isTom( Role r )
            r == Role::TomHigh;
 }
 
+// THE TOM KEYS ARE THE TOMS' (QBX-392, the author's decision of 2026-12-07):
+// no other sound takes 41 43 45 47 48, even one the kit leaves empty. No
+// other role has one as a standard key (roleKeys), so pass 1 never offers
+// one; pass 2's search steps over them.
+bool isTomKey( int k )
+{
+    for( int t : kTomKeys )
+        if( t == k ) return true;
+    return false;
+}
+
 // A tom's place in the packing, low to high: floor < high floor < low < tom <
 // mid < high.
 int tomRank( Role r, bool second )
@@ -1103,6 +1114,9 @@ Plan plan( const QVector<Input> &inputsIn, const Options &options, int skipped )
     // still within kNearby of the role's first key. Pass 1 may have put h on
     // a further standard key (the snare's 40) and left a gap (39) that hh,
     // going up from 38, would fill below h.
+    //   QBX-392: a non-tom leftover never takes a tom key (isTomKey), empty
+    // or not. Every search below steps over one and goes on the same way,
+    // still within kNearby; the other way and the top follow as before.
     auto nearFree = [&]( const Pending &z ) -> int {
         const Role role = z.zone.role;
         const bool second = z.second;
@@ -1118,11 +1132,11 @@ Plan plan( const QVector<Input> &inputsIn, const Options &options, int skipped )
                     ( o.zone.key - from ) * way > 0 )
                     from = o.zone.key;
             for( int k = from + way; std::abs( k - anchor ) <= kNearby && k >= 0 && k <= 127; k += way )
-                if( !taken.contains( k ) ) return k;
+                if( !taken.contains( k ) && !isTomKey( k ) ) return k;
             for( int d = 1; d <= kNearby; ++d ) {
                 const int k = anchor - way * d;
                 if( k < 0 || k > 127 ) break;
-                if( !taken.contains( k ) ) return k;
+                if( !taken.contains( k ) && !isTomKey( k ) ) return k;
             }
             return -1;
         }
@@ -1142,7 +1156,7 @@ Plan plan( const QVector<Input> &inputsIn, const Options &options, int skipped )
         const auto [lo, hi] = std::minmax_element( homes.begin(), homes.end() );
         for( int d = 1; d <= kNearby; ++d )
             for( int k = std::max( 0, *lo - d ); k <= std::min( 127, *hi + d ); ++k ) {
-                if( taken.contains( k ) ) continue;
+                if( taken.contains( k ) || isTomKey( k ) ) continue;
                 int dist = 128;
                 for( int h : homes ) dist = std::min( dist, std::abs( k - h ) );
                 if( dist == d ) return k;

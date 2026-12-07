@@ -14,6 +14,8 @@
 // downward), so a series lands in ascending keys. QBX-391 put pass 1 in
 // pitch order too: a role's other standard keys go only to a variant marked
 // on that key's side, so snare, conga and bongo series ascend as well.
+// QBX-392 reserved the tom keys 41 43 45 47 48 for the toms: no other sound
+// takes one, even an empty one, so a few leftovers moved off them (marked).
 //
 // WHY A UNIT TEST BESIDE THE .qxa: the case (sampler_drum_map) maps ONE
 // generated folder, and one folder cannot hold every GM role the vocabulary
@@ -308,10 +310,10 @@ int main()
     }
     {
         const Plan p = planOf( { "My Kit/Hat 1.wav", "My Kit/Hat 2.wav", "My Kit/Kick.wav" } );
-        check( zoneOn( p, 42 ) && zoneOn( p, 42 )->layers.size() == 1 && zoneOn( p, 41 ) &&
-                   zoneOn( p, 41 )->role == Role::ClosedHat && zoneOn( p, 41 )->overflow &&
-                   zoneOn( p, 41 )->choke == 1,
-               "Hat 2 is a second closed hat, near 42 (41), choke group 1, overflow" );
+        check( zoneOn( p, 42 ) && zoneOn( p, 42 )->layers.size() == 1 && zoneOn( p, 40 ) &&
+                   zoneOn( p, 40 )->role == Role::ClosedHat && zoneOn( p, 40 )->overflow &&
+                   zoneOn( p, 40 )->choke == 1 && !zoneOn( p, 41 ) && !zoneOn( p, 43 ),
+               "Hat 2 is a second closed hat, near 42 but off the tom keys (40, QBX-392), choke group 1, overflow" );
     }
 
     std::printf( "=== kicks: 36, then downward (QBX-381) ===\n" );
@@ -355,9 +357,10 @@ int main()
         check( zoneOn( p, 37 ) && zoneOn( p, 37 )->role == Role::SideStick && zoneOn( p, 39 ) &&
                    zoneOn( p, 39 )->role == Role::Clap,
                "a leftover snare never takes the side stick's or the clap's key" );
-        check( zoneOn( p, 41 ) && zoneOn( p, 41 )->layers[0].relPath == QLatin1String( "My Kit/Snare 3.wav" ) &&
-                   zoneOn( p, 36 ) && zoneOn( p, 36 )->layers[0].relPath == QLatin1String( "My Kit/Snare 4.wav" ),
-               "...Snare 3 on 41 (one from 40), Snare 4 on 36 (two from 38, the lower of 36 and 42)" );
+        check( zoneOn( p, 36 ) && zoneOn( p, 36 )->layers[0].relPath == QLatin1String( "My Kit/Snare 3.wav" ) &&
+                   zoneOn( p, 42 ) && zoneOn( p, 42 )->layers[0].relPath == QLatin1String( "My Kit/Snare 4.wav" ) &&
+                   !zoneOn( p, 41 ),
+               "...Snare 3 on 36, Snare 4 on 42 (two from 38 and 40; 41, one from 40, is a tom key: QBX-392)" );
     }
     {
         const Plan p = planOf( { "My Kit/Bongo Hi 1.wav", "My Kit/Bongo Hi 2.wav", "My Kit/Bongo Low.wav" } );
@@ -561,10 +564,11 @@ int main()
     {
         const Plan p = planOf( { "Hats/Ohhl.wav", "Hats/Ohh.wav", "Hats/Ohhs.wav", "Kick.wav" } );
         check( zoneOn( p, 46 ) && zoneOn( p, 46 )->layers[0].relPath == QLatin1String( "Hats/Ohh.wav" ) &&
-                   zoneOn( p, 45 ) && zoneOn( p, 45 )->layers[0].relPath == QLatin1String( "Hats/Ohhs.wav" ) &&
-                   zoneOn( p, 47 ) && zoneOn( p, 47 )->layers[0].relPath == QLatin1String( "Hats/Ohhl.wav" ) &&
-                   zoneOn( p, 45 )->choke == 1 && zoneOn( p, 47 )->choke == 1 && p.ambiguous == 0,
-               "the plain open hat on 46, the short one on 45, the long one on 47, all choke 1" );
+                   zoneOn( p, 44 ) && zoneOn( p, 44 )->layers[0].relPath == QLatin1String( "Hats/Ohhs.wav" ) &&
+                   zoneOn( p, 49 ) && zoneOn( p, 49 )->layers[0].relPath == QLatin1String( "Hats/Ohhl.wav" ) &&
+                   zoneOn( p, 44 )->choke == 1 && zoneOn( p, 49 )->choke == 1 && p.ambiguous == 0,
+               "the plain open hat on 46, the short one on 44, the long one on 49 (past the tom keys 45 and "
+               "47 48, QBX-392), all choke 1" );
     }
 
     // ===================================== QBX-390: pass 2 has a direction
@@ -682,13 +686,14 @@ int main()
     const QStringList congas = seriesOf( "Perc", "Conga" );
     const QStringList bongos = seriesOf( "Perc", "Bongo" );
     {
-        const Plan p = inOrder( snares, {}, { 35, 36, 37, 38, 40, 41 }, "a snare series, an empty kit" );
+        // hh: 41, above h's 40, is a tom key, so 42 (QBX-392).
+        const Plan p = inOrder( snares, {}, { 35, 36, 37, 38, 40, 42 }, "a snare series, an empty kit" );
         check( zoneOn( p, 40 ) && zoneOn( p, 40 )->layers[0].relPath == QLatin1String( "My Kit/Snareh.wav" ),
                "...the snare's other key, 40, goes to the higher one, never to Snarel" );
         check( !zoneOn( p, 39 ), "...and hh does not drop into 39, below h" );
     }
     // The side stick on 37 and the clap on 39, around the plain snare.
-    inOrder( snares, { "My Kit/Rim.wav", "My Kit/Clap.wav" }, { 34, 35, 36, 38, 40, 41 },
+    inOrder( snares, { "My Kit/Rim.wav", "My Kit/Clap.wav" }, { 34, 35, 36, 38, 40, 42 },
              "a snare series, a partly filled kit" );
     {
         const Plan p = inOrder( congas, {}, { 60, 61, 62, 63, 64, 65 }, "a conga series, an empty kit" );
@@ -720,7 +725,7 @@ int main()
         // No plain sound: the role's first key is still the reference, held
         // by the variant nearest to plain (Snarel).
         inOrder( { "My Kit/Snarell.wav", "My Kit/Snarel.wav", "My Kit/Snareh.wav", "My Kit/Snarehh.wav" }, {},
-                 { 37, 38, 40, 41 }, "a snare series without a plain one" );
+                 { 37, 38, 40, 42 }, "a snare series without a plain one" );
         inOrder( { "My Kit/Snarell.wav", "My Kit/Snarel.wav" }, {}, { 37, 38 },
                  "two lower snares without a plain one" );
     }
@@ -733,7 +738,8 @@ int main()
         // A cymbal's marks are s (short, below) and l (long, above), the
         // parser's sign: the crash's other key, 57, goes to the long one.
         // (An s counts only after an abbreviation: "Crashs" is a plural.)
-        inOrder( { "Cymbals/Crshs.wav", "Cymbals/Crsh.wav", "Cymbals/Crshl.wav" }, {}, { 48, 49, 57 },
+        // The short one steps over the tom keys 48 and 47 to 46 (QBX-392).
+        inOrder( { "Cymbals/Crshs.wav", "Cymbals/Crsh.wav", "Cymbals/Crshl.wav" }, {}, { 46, 49, 57 },
                  "a crash with a short and a long variant" );
     }
     {
@@ -742,6 +748,153 @@ int main()
         check( keyOf( p, "My Kit/Snare 2.wav" ) == 40 && keyOf( p, "My Kit/Snarel.wav" ) == 37,
                QStringLiteral( "a numbered snare still takes 40, the lower one goes below (got %1 %2)" )
                    .arg( keyOf( p, "My Kit/Snare 2.wav" ) ).arg( keyOf( p, "My Kit/Snarel.wav" ) ) );
+    }
+
+    // ==================================== QBX-392: the tom keys are the toms'
+    std::printf( "=== the tom keys 41 43 45 47 48 are reserved for the toms (QBX-392) ===\n" );
+    // The author's decision of 2026-12-07: no sound but a tom takes a tom
+    // key, in either pass, even one the kit leaves empty. A leftover whose
+    // search reaches one steps over it and goes on the same way (within
+    // kNearby), then the other way, then the top. Hat and cymbal variants
+    // keep "short below the plain sound, long above"; every series below
+    // stays in ascending keys with its marks, whatever the number of toms.
+    const QList<int> tomKeys = { 41, 43, 45, 47, 48 };
+    auto isTomRole = []( Role r ) {
+        return r == Role::TomFloor || r == Role::TomLow || r == Role::Tom || r == Role::TomMid ||
+               r == Role::TomHigh;
+    };
+    auto offTomKeys = [&]( const Plan &p, const QString &what ) {
+        QStringList bad;
+        for( const PlanZone &z : p.zones )
+            if( tomKeys.contains( z.key ) && !isTomRole( z.role ) )
+                bad << QStringLiteral( "%1 on %2" ).arg( z.layers.value( 0 ).relPath ).arg( z.key );
+        check( bad.isEmpty(), what + QStringLiteral( ": no other sound on a tom key (got %1)" )
+                                         .arg( bad.isEmpty() ? QStringLiteral( "none" ) : bad.join( ", " ) ) );
+    };
+    auto keysIn = [&]( const Plan &p, const QStringList &ser, const QList<int> &want, const QString &what ) {
+        QList<int> got;
+        bool up = true;
+        for( int i = 0; i < ser.size(); ++i ) {
+            got << keyOf( p, ser[i] );
+            if( i > 0 ) up = up && got[i] > got[i - 1];
+        }
+        QStringList g;
+        for( int k : got ) g << QString::number( k );
+        check( up && !got.contains( -1 ), what + QStringLiteral( ": ascending with the marks (got %1)" ).arg( g.join( ' ' ) ) );
+        check( got == want, what + QStringLiteral( ": the keys are %1" ).arg( g.join( ' ' ) ) );
+    };
+    {
+        // Pass 1 cannot offer one: no other role has a tom key as a standard key.
+        QStringList bad;
+        for( int r = (int)Role::Kick; r <= (int)Role::Triangle; ++r )
+            for( bool second : { false, true } )
+                for( int k : roleKeys( (Role)r, second ) )
+                    if( !isTomRole( (Role)r ) && tomKeys.contains( k ) )
+                        bad << QStringLiteral( "%1 on %2" ).arg( roleName( (Role)r ) ).arg( k );
+        check( bad.isEmpty(), QStringLiteral( "no role but a tom has a tom key among its standard keys (got %1)" )
+                                  .arg( bad.isEmpty() ? QStringLiteral( "none" ) : bad.join( ", " ) ) );
+    }
+    const QStringList someToms = { "Toms/Floor Tom.wav", "Toms/Low Tom.wav", "Toms/Mid Tom.wav" };
+    const QStringList closedHats = { "Hats/Chhs.wav", "Hats/Chh.wav", "Hats/Chhl.wav" };
+    const QStringList pedalHats  = { "Hats/Phhs.wav", "Hats/Phh.wav", "Hats/Phhl.wav" };
+    const QStringList openHats   = { "Hats/Ohhs.wav", "Hats/Ohh.wav", "Hats/Ohhl.wav" };
+    const QStringList crashes    = { "Cymbals/Crshs.wav", "Cymbals/Crsh.wav", "Cymbals/Crshl.wav" };
+    for( int toms : { 0, 2, 3 } ) {
+        const QString kit = QStringLiteral( "%1 toms" ).arg( toms );
+        auto withToms = [&]( const Plan &p ) {
+            bool ok = true;
+            for( int i = 0; i < toms; ++i ) {
+                const PlanZone *z = zoneOn( p, tomKeys[i] );
+                ok = ok && z && isTomRole( z->role ) && !z->overflow && z->layers[0].relPath == someToms[i];
+            }
+            for( int i = toms; i < tomKeys.size(); ++i ) ok = ok && !zoneOn( p, tomKeys[i] );
+            check( ok, kit + QStringLiteral( ": the toms packed from 41, the other tom keys left empty" ) );
+        };
+        {
+            // A closed hat series and a crash series. On main the short
+            // crash took the empty 48 (and, with fewer than two toms, the
+            // short and long closed hats 41 and 43).
+            QStringList in = someToms.mid( 0, toms );
+            in << "My Kit/Kick.wav" << "My Kit/Snare.wav" << closedHats << crashes;
+            std::reverse( in.begin(), in.end() );
+            const Plan p = planOf( in );
+            const QString what = kit + QStringLiteral( ", a closed hat series and a crash series" );
+            offTomKeys( p, what );
+            withToms( p );
+            keysIn( p, closedHats, { 40, 42, 44 }, what + QStringLiteral( ", the closed hats" ) );
+            keysIn( p, crashes, { 46, 49, 57 }, what + QStringLiteral( ", the crashes" ) );
+        }
+        {
+            // An open hat series: short down over 45 to 44, long up over 47
+            // and 48 to 49 (on main 45 and 47 while they were empty).
+            QStringList in = someToms.mid( 0, toms );
+            in << "My Kit/Kick.wav" << openHats;
+            const Plan p = planOf( in );
+            const QString what = kit + QStringLiteral( ", an open hat series" );
+            offTomKeys( p, what );
+            withToms( p );
+            keysIn( p, openHats, { 44, 46, 49 }, what );
+        }
+        {
+            // A pedal hat series: short down over 43 to 42, long up over 45
+            // to 46.
+            QStringList in = someToms.mid( 0, toms );
+            in << "My Kit/Kick.wav" << pedalHats;
+            const Plan p = planOf( in );
+            const QString what = kit + QStringLiteral( ", a pedal hat series" );
+            offTomKeys( p, what );
+            withToms( p );
+            keysIn( p, pedalHats, { 42, 44, 46 }, what );
+        }
+        {
+            // Unmarked leftovers (plain numbers) search both ways, nearest
+            // first, and step over the tom keys too: a second closed hat
+            // goes to 40 (41 and 43 are tom keys), a second open hat to 44
+            // (45, 47), a third crash to 50 (48). On main: 41, 45 and 48
+            // while they were empty.
+            QStringList in = someToms.mid( 0, toms );
+            in << "My Kit/Kick.wav" << "Hats/Closed Hat 1.wav" << "Hats/Closed Hat 2.wav" << "Hats/Open Hat 1.wav"
+               << "Hats/Open Hat 2.wav" << "Cymbals/Crash 1.wav" << "Cymbals/Crash 2.wav" << "Cymbals/Crash 3.wav";
+            const Plan p = planOf( in );
+            const QString what = kit + QStringLiteral( ", numbered hats and crashes" );
+            offTomKeys( p, what );
+            withToms( p );
+            const int ch2 = keyOf( p, "Hats/Closed Hat 2.wav" ), oh2 = keyOf( p, "Hats/Open Hat 2.wav" ),
+                      cr3 = keyOf( p, "Cymbals/Crash 3.wav" );
+            check( ch2 == 40 && oh2 == 44 && cr3 == 50 && keyOf( p, "Cymbals/Crash 2.wav" ) == 57,
+                   what + QStringLiteral( ": the second closed hat on 40, the second open hat on 44, the third "
+                                          "crash on 50 (got %1 %2 %3)" ).arg( ch2 ).arg( oh2 ).arg( cr3 ) );
+        }
+    }
+    {
+        // The ticket's example: two toms (41, 43), the closed hat on 42, the
+        // pedal hat on 44. The long closed hat goes up over 43, 44 and the
+        // empty 45 to 46 (on main it took 45); the short one goes down over 41
+        // to 40.
+        const Plan p = planOf( { "Toms/Floor Tom.wav", "Toms/Low Tom.wav", "Hats/Chh.wav", "Hats/Phh.wav",
+                                 "Hats/Chhl.wav", "Hats/Chhs.wav" } );
+        offTomKeys( p, "two toms, a closed hat series beside a pedal hat" );
+        keysIn( p, closedHats, { 40, 42, 46 }, "two toms, a closed hat series beside a pedal hat" );
+        check( zoneOn( p, 44 ) && zoneOn( p, 44 )->role == Role::PedalHat && !zoneOn( p, 45 ),
+               "...the pedal hat keeps 44, and 45 stays empty" );
+    }
+    {
+        // A crowded kit: every hat series and a crash series, no toms. The
+        // non-tom keys near the hats run out, so some variants fall back to
+        // the other way or the top, as QBX-390's fallback says; pitch order
+        // cannot hold for all of them, but the tom keys still stay empty.
+        QStringList in = { "My Kit/Kick.wav", "My Kit/Snare.wav" };
+        in << closedHats << pedalHats << openHats << crashes;
+        const Plan p = planOf( in );
+        offTomKeys( p, "a crowded kit with every hat series" );
+        bool all = true;
+        QStringList got;
+        for( const QString &f : in ) {
+            all = all && keyOf( p, f ) >= 0;
+            got << QStringLiteral( "%1 %2" ).arg( f.section( '/', -1 ).section( '.', 0, 0 ) ).arg( keyOf( p, f ) );
+        }
+        check( all && p.noKey == 0, QStringLiteral( "...every file of it is mapped (%1)" ).arg( got.join( ", " ) ) );
+        for( int k : tomKeys ) check( !zoneOn( p, k ), QStringLiteral( "...and %1 stays empty" ).arg( k ) );
     }
 
     std::printf( "=== a crowded kit: near home, else on top (QBX-381) ===\n" );
@@ -774,9 +927,9 @@ int main()
         check( zoneOn( p, 42 ) && zoneOn( p, 42 )->choke == 1, "a closed hat is choke group 1" );
         check( zoneOn( p, 44 ) && zoneOn( p, 44 )->choke == 1, "a pedal hat is choke group 1" );
         check( zoneOn( p, 46 ) && zoneOn( p, 46 )->choke == 1, "an open hat is choke group 1" );
-        check( zoneOn( p, 41 ) && zoneOn( p, 41 )->role == Role::ClosedHat && zoneOn( p, 41 )->choke == 1 &&
-                   zoneOn( p, 41 )->overflow,
-               "a second closed hat near its key (41) keeps the choke group" );
+        check( zoneOn( p, 40 ) && zoneOn( p, 40 )->role == Role::ClosedHat && zoneOn( p, 40 )->choke == 1 &&
+                   zoneOn( p, 40 )->overflow && !zoneOn( p, 41 ),
+               "a second closed hat near its key, off the tom keys (40, QBX-392), keeps the choke group" );
         check( zoneOn( p, 36 ) && zoneOn( p, 36 )->choke == 0, "a kick chokes nothing" );
     }
 

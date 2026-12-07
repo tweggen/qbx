@@ -724,7 +724,11 @@ changed for it.
       `tom`) come after the named plain toms, by measured pitch. So a lone tom
       of any word plays on 41, floor/low/mid/high on 41/43/45/47, and a fifth
       named one puts the high tom on 48. `roleKeys()` gives a tom its place in
-      a full five-tom kit; the packing decides.
+      a full five-tom kit; the packing decides. **The tom keys are the
+      toms'** (QBX-392, the author's decision of 2026-12-07): no other sound
+      takes 41 43 45 47 48 in either pass, even one the kit leaves empty. No
+      other role has one among its standard keys (`roleKeys()`, gated), so
+      pass 1 never offers one, and every search of pass 2 steps over them.
       **Pass 2** places the LEFTOVERS (a role's sounds beyond its standard
       keys, a sixth tom, a group's further zones) on a key the kit leaves
       empty after pass 1, NEAR the role's standard keys: **at most 6
@@ -741,11 +745,19 @@ changed for it.
       the key of its series' variants nearer to plain on that side (the same
       role and name without the variant), still within 6 of the first key:
       pass 1 may give `Snareh` 40 and leave 39 free, and `Snarehh` going up
-      from 38 would land below it; it lands on 41. Leftovers are taken nearest-to-plain
+      from 38 would land below it; it lands on 42 (41 is a tom key).
+      **QBX-392**: a search that reaches a tom key skips it and goes on the
+      same way, still within 6 of the first key, then the other way, then
+      the top; a hat's or cymbal's `s` stays below and `l` above where the
+      kit leaves room (`Ohhs Ohh Ohhl` on 44 46 49, `Phhs Phh Phhl` on 42
+      44 46, `Crshs Crsh Crshl` on 46 49 57, a numbered second closed hat
+      on 40), whatever the number of toms. Where the non-tom keys on a
+      variant's side run out (a kit with every hat series), it takes the
+      other way or the top, and that series is out of order. Leftovers are taken nearest-to-plain
       first, each going outward, so a series `lll` .. `hh` of a one-key role
       lands in ascending keys (`Shakerlll` .. `Shakerhh` on 67..72), and with
       QBX-391's pass 1 so does a series of a role with more standard keys
-      (`Snarelll` .. `Snarehh` on 35 36 37 38 40 41, `Congalll` ..
+      (`Snarelll` .. `Snarehh` on 35 36 37 38 40 42, `Congalll` ..
       `Congahh` on 60..65, `Bongolll` .. `Bongohh` on 57..62). This
       holds for a kick's variant too (`Kickh` on 37); a plain-numbered kick
       still goes only down, and a sound with no mark (a plain number, a name
