@@ -690,16 +690,32 @@ changed for it.
       equally near (plain, l, h, ll, hh, …; on a hat plain, s, l), through
       the two passes below. **The toms are packed by it**, lowest first
       (`Rack Tomll` .. `Rack Tomhh` on 41 43 45 47 48), after their word and name and
-      before their plain number. **A lower variant of a low-pair
-      instrument** (bongo, conga, timbale, agogo, woodblock) is its LOW one,
-      on the pair's low key (`Bongol` on 61), unless the name says high.
+      before their plain number. ~~A lower variant of a low-pair instrument
+      is its LOW one, on the pair's low key (`Bongol` on 61).~~ **Retired by
+      QBX-391** (2026-12-07): the pair's low key lies ABOVE its high one
+      (bongo 61 over 60, conga 64 over 63), so that rule put `Bongol` above
+      the plain bongo. A lower variant is now a variant of the instrument
+      like any other; only a WORD (`Bongo Low`) makes the low one.
     - **The keys: TWO PASSES** (QBX-381, the author's decisions of
       2026-12-06).
       **Pass 1** gives every sound its role's standard key: each role's
       first sound its first key, then the role's other standard keys to the
       next sounds (a second kick on 35, a second snare on 40, a low bongo on
       61 before a second high one may take it), a group's first zone before
-      its further ones (more than four layers). **The toms are PACKED** on
+      its further ones (more than four layers). **In pitch order** (QBX-391,
+      the author's decision of 2026-12-07, "only in pitch order"): such a
+      further key goes to a sound with a glued variant only when the key
+      lies on the variant's side of the role's first key: above it to `h`,
+      `hh`, … (a hat's or cymbal's `l`, long), below it to `l`, `ll`, … (`s`,
+      short), the nearest to plain first. A key no such variant takes stays
+      free for the next sounds and for pass 2. The other key of a low/high
+      pair is such a key: `Snareh` takes 40, `Bongoh` the low bongo's 61,
+      `Congah` the low conga's 64 and `Congal` the mute's 62, while `Snarel`
+      and `Kickh` take none (40 lies above 38, 35 below 36). The reference is
+      the role's first key whether or not a plain sound holds it; with none,
+      the variant nearest to plain takes that key (`Snarel` on 38, `Snarell`
+      below it on 37). A sound with no mark (a plain number, a name without a
+      variant) still takes the next free other key (`Snare 2` on 40). **The toms are PACKED** on
       the white keys F..C, 41 43 45 47 48, lowest on 41, in the order floor
       < high floor < low < tom < mid < high; toms of one word follow their
       plain number the drummer's way, **Tom 1 the HIGHEST** (`Tom 1..5` on 48
@@ -717,20 +733,24 @@ changed for it.
       35 34 33, at most down to 30), **toms only upward** from 48 (the
       leftovers are the highest toms: 49, or 50 beside a crash). **A glued
       variant goes its own way** (QBX-390, the author's decision of
-      2026-12-06): from its role's first key (the plain sound's; a low-pair
-      instrument's lower variants: the low key), one marked ABOVE the plain
+      2026-12-06): from its role's first key (the plain sound's), one marked ABOVE the plain
       sound (variant > 0: `h`, `hh`, …; on a hat or cymbal `l`, long) takes
       the nearest free key UPWARD, one marked BELOW (`l`, `ll`, …; on a hat
       or cymbal `s`, short) DOWNWARD, within the same 6; only when its own
-      way has none, the other way. Leftovers are taken nearest-to-plain
+      way has none, the other way. **QBX-391**: its own way starts BEYOND
+      the key of its series' variants nearer to plain on that side (the same
+      role and name without the variant), still within 6 of the first key:
+      pass 1 may give `Snareh` 40 and leave 39 free, and `Snarehh` going up
+      from 38 would land below it; it lands on 41. Leftovers are taken nearest-to-plain
       first, each going outward, so a series `lll` .. `hh` of a one-key role
-      lands in ascending keys (`Shakerlll` .. `Shakerhh` on 67..72). This
+      lands in ascending keys (`Shakerlll` .. `Shakerhh` on 67..72), and with
+      QBX-391's pass 1 so does a series of a role with more standard keys
+      (`Snarelll` .. `Snarehh` on 35 36 37 38 40 41, `Congalll` ..
+      `Congahh` on 60..65, `Bongolll` .. `Bongohh` on 57..62). This
       holds for a kick's variant too (`Kickh` on 37); a plain-numbered kick
       still goes only down, and a sound with no mark (a plain number, a name
       without a variant, a file placed by its sound) keeps the nearest key
-      either way. Pass 1 is unchanged, so a role's OTHER standard keys still
-      go to its next sounds in variant order (`Snarel` on 40, `Bongol` on
-      the low bongo's 61). Nothing free
+      either way. Nothing free
       that near: **on top**, the free keys 82..127, then 34..0. "Nearby" is a
       bounded distance rather than "anywhere in the GM range 27..81" so a
       leftover snare never lands an octave away among the percussion.
