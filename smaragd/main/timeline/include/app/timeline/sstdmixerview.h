@@ -23,6 +23,7 @@
 
 #include "app/objects/mixer/slaneorder.h"
 
+struct SCutFadeHandleBoxes;   // app/objects/cut/scutrndrinline.h
 class SStdMixer;
 class QGridLayout;
 class QPaintEvent;
@@ -490,6 +491,11 @@ private:
     // Loop-marker grab handles. loopMarkerAt() hit-tests the small boxes the cut
     int fadeHandleAt( const QPoint &, int rowIdx, SLink * ) const;
 public:
+    // QBX-147/148: where clip `clip` on row `rowIdx` has its fade handles,
+    // from scutFadeHandleBoxes over the rect STrackRendererInline::
+    // clipContentRect gives this lane -- the SAME two functions the renderer
+    // draws them with. Null boxes = no handle there (off screen, no room).
+    SCutFadeHandleBoxes fadeHandleBoxes( int rowIdx, SLink *clip ) const;
     // QBX-147/148 TEST SEAM (assert-fade-handles): paint the canvas once with
     // the fade-handle paint probe armed, then sweep EVERY pixel of the clip's
     // lane through the REAL hover (a MouseMove into mouseMoveEvent) and the

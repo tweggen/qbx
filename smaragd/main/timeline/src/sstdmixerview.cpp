@@ -2567,24 +2567,37 @@ int SMVActualView::fadeHandleAt( const QPoint &pos, int rowIdx,
     const length_t dur = cut->getDuration();
     if( dur <= 0 ) return 0;
 
-    const offset_t start = clip->getStartTime();
-    const int x0 = getXPosOfOffset( start );
-    const int x1 = getXPosOfOffset( start + (offset_t) dur );
-    // The clip's paint rect, the same one loopMarkerAt reconstructs.
-    QRect clipRect( x0, laneTop( rowIdx )+2, x1-x0, laneHeight( rowIdx )-4 );
-    if( clipRect.width() < 2 ) return 0;
-
-    const twClipFade fade = cut->getFade();
-    const int inTrue  = getXPosOfOffset( start + (offset_t) fade.inLen );
-    const int outTrue = getXPosOfOffset( start + (offset_t)( dur - fade.outLen ) );
-    for( int which = 1; which <= 2; ++which ) {
-        const int hx = scutFadeHandleX( clipRect, which == 1 ? inTrue : outTrue,
-                                        which == 2, SCUT_FADE_EDGE_BAND_PX );
-        if( hx < 0 ) return 0;
-        QRect box = scutFadeHandleRect( clipRect, hx );
-        if( !box.isNull() && box.contains( pos ) ) return which;
-    }
+    // QBX-148: the boxes the renderer DRAWS, from the same two functions --
+    // never a second derivation of the clip's x from getXPosOfOffset, which
+    // put the hit box a pixel off the drawn one and, with the clip's start
+    // scrolled off, nowhere near the handle the renderer had drawn at the
+    // view's edge.
+    const SCutFadeHandleBoxes b = fadeHandleBoxes( rowIdx, clip );
+    if( !b.in.isNull()  && b.in.contains( pos ) )  return 1;
+    if( !b.out.isNull() && b.out.contains( pos ) ) return 2;
     return 0;
+}
+
+SCutFadeHandleBoxes SMVActualView::fadeHandleBoxes( int rowIdx,
+                                                    SLink *clip ) const
+{
+    if( !clip || !clip->hasStartTime() || rowIdx < 0 ) return {};
+    SCut *cut = dynamic_cast<SCut*>( &clip->getSObject() );
+    if( !cut ) return {};
+    const length_t dur = cut->getDuration();
+    if( dur <= 0 ) return {};
+    // The lane rect paintEvent hands the track renderer, and the times at
+    // its two ends exactly as that renderer reads them off its context.
+    const QRect lane( 0, laneTop( rowIdx ) + 1, width(), laneHeight( rowIdx ) - 2 );
+    QRect full, vis;
+    if( !STrackRendererInline::clipContentRect(
+            clip->getStartTime(), dur, lane, getTimeOf( lane.x() ),
+            getTimeOf( lane.x() + lane.width() ), full, vis )
+        || vis.width() < 1 )
+        return {};
+    return scutFadeHandleBoxes( full, vis, cut->getFade(), dur,
+                                clip->getStartTime(),
+                                [this]( int x ) { return getTimeOf( x ); } );
 }
 
 // QBX-147/148: THE FADE-HANDLE SEAM. Three measurements, none of them a copy
@@ -6170,18 +6183,12 @@ bool SStdMixerView::grabPointFor( int rowIdx, int clipIdx, int grabWhere,
         // SAME geometry the renderer draws it with and `fadeHandleAt` grabs
         // it by -- one function, so a synthesized gesture cannot start testing
         // a box the user's hand would miss.
-        SCut *cut = dynamic_cast<SCut*>( &clip->getSObject() );
-        if( !cut ) return false;
-        const twClipFade fade = cut->getFade();
-        QRect clipRect( sx, qContent_->laneTop( rowIdx )+2, ex-sx, th-4 );
-        const bool isOut = ( grabWhere == GrabFadeOut );
-        const int trueX = isOut
-            ? qContent_->getXPosOfOffset( start + (offset_t)( dur - fade.outLen ) )
-            : qContent_->getXPosOfOffset( start + (offset_t) fade.inLen );
-        const int hx = scutFadeHandleX( clipRect, trueX, isOut,
-                                        SCUT_FADE_EDGE_BAND_PX );
-        if( hx < 0 ) return false;
-        const QRect box = scutFadeHandleRect( clipRect, hx );
+        // QBX-147/148: the box from fadeHandleBoxes, i.e. the one the
+        // renderer drew -- and none when the handle is off screen, where a
+        // hand cannot reach it either. Aim at the part that is on screen.
+        const SCutFadeHandleBoxes b = qContent_->fadeHandleBoxes( rowIdx, clip );
+        const QRect box = ( grabWhere == GrabFadeOut ? b.out : b.in )
+                              .intersected( qContent_->rect() );
         if( box.isEmpty() ) return false;
         x0 = box.center().x();
         y  = box.center().y();

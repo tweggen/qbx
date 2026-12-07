@@ -5,8 +5,10 @@
 #include <qobject.h>
 #include <QRect>
 #include <functional>
+#include <climits>
 #include "app/model/sclipwindowgeometry.h"
 #include "app/model/sobjectrenderer.h"
+#include "tw/events/twfade.h"
 
 class SCut;
 class SObject;
@@ -66,11 +68,37 @@ QRect scutFadeHandleRect( const QRect &clipRect, int x );
  * a gesture that was there first. So it PARKS just clear of that band, and the
  * ramp keeps telling the truth about the fade's real length.
  *
- * Returns -1 when the clip is too narrow to carry the handle at all, which is
- * also what stops the two handles from overlapping on a short clip.
+ * Returns SCUT_FADE_NO_ROOM when the clip is too narrow to carry the handle at
+ * all, which is also what stops the two handles from overlapping on a short
+ * clip. Any other value is an x, and may be negative (a clip whose start is
+ * scrolled off).
  */
+#define SCUT_FADE_NO_ROOM INT_MIN
 int scutFadeHandleX( const QRect &clipRect, int trueEndX, bool isFadeOut,
                      int edgeBandPx );
+
+/**
+ * WHERE A CLIP'S TWO FADE HANDLES ARE (QBX-147/148) -- THE one function the
+ * renderer draws them with AND `SMVActualView::fadeHandleAt` hit-tests them
+ * with; the arranger's synthesized grab (`grabPointFor`) aims at it too.
+ *
+ * `clipRect` is the clip's content rect UNCLIPPED (its TRUE edges, which may
+ * be off screen; `SRenderContext::clipRect`), `visibRect` the part on screen.
+ * Each handle is placed against the TRUE rect -- the fade's end found by
+ * walking `timeOf` (pixel -> project time, the context's own map; never a
+ * second time -> x), then parked clear of the edge bands by `scutFadeHandleX`
+ * -- and EXISTS only if its box reaches the visible rect. A handle whose
+ * position is off screen is not drawn and not hit: it is never pinned to the
+ * view's edge, where it used to be drawn (QBX-147) and where no hit test
+ * looked (QBX-148).
+ *
+ * Null boxes when the clip is too narrow or the lane too short for a grip.
+ */
+struct SCutFadeHandleBoxes { QRect in, out; };
+SCutFadeHandleBoxes scutFadeHandleBoxes(
+    const QRect &clipRect, const QRect &visibRect, const twClipFade &fade,
+    length_t dur, offset_t clipStart,
+    const std::function<offset_t( int )> &timeOf );
 
 /**
  * THE FADE-HANDLE PAINT PROBE (QBX-147/148). A test seam, OFF unless armed: while

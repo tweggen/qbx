@@ -452,16 +452,13 @@ void STrackRendererInline::draw( SLink &, SRenderContext &ctx )
         bool isSelected = SAppContext::get().isSLinkSelected( lk );
         const offset_t startTime = entry.startTime;
         const length_t length = lk->getSObject().getDuration();
-        double relStart = (double)startTime-(double)leftTime;
-        double relEnd = (double)(startTime+length)-(double)leftTime;
-        double startX = ((double)visibRect.x())
-            +( relStart*((double)(visibRect.width()))
-               / ((double)(rightTime-leftTime)) );
-        if( startX-visibRect.x()>visibRect.width() ) continue;
-        double endX = ((double)visibRect.x())
-            +( relEnd*((double)(visibRect.width()))
-               / ((double)(rightTime-leftTime)) );
-        if( endX<visibRect.x() ) continue;
+        // ONE MAPPING for where this clip's content sits (QBX-147): the
+        // arranger's fade-handle hit test calls the same function, so a
+        // control placed against `vrFull` is found where it is drawn.
+        QRect vrFull, vr;
+        if( !clipContentRect( startTime, length, visibRect, leftTime,
+                              rightTime, vrFull, vr ) )
+            continue;
 
         // D10 (proposal 41): paint the MATERIAL, not the window. The clip
         // body used to be one opaque fillRect spanning the whole window, so a
@@ -480,8 +477,9 @@ void STrackRendererInline::draw( SLink &, SRenderContext &ctx )
         // every clip in every project.
         const QColor bodyColor =
             sclipcolors::body( colorIndex, isSelected, laneMuted );
-        const QRect bodyRect( (int) startX, visibRect.y(),
-                              (int)( endX - startX ), visibRect.height() );
+        // The body is the content rect grown back by the one-pixel inset.
+        const QRect bodyRect( vrFull.left() - 1, visibRect.y(),
+                              vrFull.width() + 2, visibRect.height() );
         SObjectRenderer *rndr = lk->getSObject().getInlineRenderer();
         const bool paintedByMaterial = rndr
             && fillBodyByMaterial( p, bodyRect, bodyColor, ctx,
@@ -500,13 +498,9 @@ void STrackRendererInline::draw( SLink &, SRenderContext &ctx )
         // border on the clip.
         // Now draw the inner of the object.
         InlineRenderContext myctx( ctx, p );
-        QRect vr( (int)startX+1, visibRect.y()+1, 
-                  (int)(endX-startX)-2, visibRect.height()-2 );
-        if( vr.topLeft().x()<visibRect.x() ) vr.setLeft( visibRect.x() );
-        if( vr.bottomRight().x()>visibRect.bottomRight().x() ) 
-            vr.setRight( visibRect.bottomRight().x() );
         if( vr.width()<1 ) continue;
         myctx.setVisibRect( vr );
+        myctx.setClipRect( vrFull );
         // The waveform / note colour the CONTENT will draw itself in: same hue,
         // near-grey and much lighter, so it reads on any anchor. The child
         // renderers never see a track (they may not include app/objects/track),
@@ -587,6 +581,30 @@ void STrackRendererInline::draw( SLink &, SRenderContext &ctx )
     // drawFeelFlowBand()'s doc for why it cannot share the folder-sum
     // overlay's earlier slot.
     drawFeelFlowBand( p, visibRect, ctx, getTrack() );
+}
+
+bool STrackRendererInline::clipContentRect( offset_t start, length_t len,
+                                            const QRect &laneRect,
+                                            offset_t leftTime, offset_t rightTime,
+                                            QRect &full, QRect &visible )
+{
+    // Exactly the arithmetic draw() has always placed a clip with, moved
+    // here unchanged so a hit test can call it too.
+    const double relStart = (double) start - (double) leftTime;
+    const double relEnd   = (double)( start + len ) - (double) leftTime;
+    const double span     = (double)( rightTime - leftTime );
+    const double startX = (double) laneRect.x()
+        + ( relStart * (double) laneRect.width() ) / span;
+    if( startX - laneRect.x() > laneRect.width() ) return false;
+    const double endX = (double) laneRect.x()
+        + ( relEnd * (double) laneRect.width() ) / span;
+    if( endX < laneRect.x() ) return false;
+    full = QRect( (int) startX + 1, laneRect.y() + 1,
+                  (int)( endX - startX ) - 2, laneRect.height() - 2 );
+    visible = full;
+    if( visible.left() < laneRect.x() ) visible.setLeft( laneRect.x() );
+    if( visible.right() > laneRect.right() ) visible.setRight( laneRect.right() );
+    return true;
 }
 
 /**

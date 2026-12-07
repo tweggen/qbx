@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-147 / QBX-148: A FADE-OUT HANDLE SITS AT THE CLIP'S TRUE END, OR NOWHERE.
+
+  The clip is zoomed so its end is far right of the view. On main the
+  fade-out handle was drawn just inside the view's right edge (x 374..382 in
+  the 390 px headless canvas, 417 px before the true end of a 0..800 clip)
+  and the hover and the press found it nowhere (out.mismatch=252).
+
+  The clip here is 8000 px long, so the assertions hold for any canvas width a
+  platform's headless run gives the arranger.
+-->
+<SActionScript version="1" name="fade_handles_scrolled_end">
+  <setup project="new"/>
+  <actions>
+    <snap-to-grid-disable/>
+    <add-track index="-1"/>
+    <add-sample trackIndex="0" filePath="../test_gapsaw.wav" timePos="0"/>
+    <set-lane-view secondWidth="2000" scrollX="0"/>
+
+    <!-- No fade: no fade-out handle anywhere on screen; the fade-in handle,
+         at the true start, is drawn 8 px in and agrees with hover and press. -->
+    <assert-fade-handles track="0" clip="0" grabWidth="900" grabHeight="600"
+        contains="out.drawn=none|;out.hover=none|;out.press=none|;out.mismatch=0|;in.fromStart=8|;in.mismatch=0|"/>
+
+    <!-- A fade-out whose start (3.5 s, x 7000) is off screen: still none. -->
+    <set-clip-fade clip="0,0" fadeIn="0" fadeOut="24000" shape="linear"/>
+    <assert-fade-handles track="0" clip="0" grabWidth="900" grabHeight="600"
+        contains="out.drawn=none|;out.hover=none|;out.press=none|;out.mismatch=0|;in.mismatch=0|"/>
+
+    <!-- A fade-out whose start is on screen (4 s - 3.95 s = 0.05 s in: x 100):
+         drawn there, and found exactly there. -->
+    <set-clip-fade clip="0,0" fadeIn="0" fadeOut="189600" shape="linear"/>
+    <assert-fade-handles track="0" clip="0" grabWidth="900" grabHeight="600"
+        contains="out.drawn=96..104|;out.hover=96..104|;out.press=96..104|;out.mismatch=0|;in.mismatch=0|"/>
+  </actions>
+</SActionScript>

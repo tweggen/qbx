@@ -154,6 +154,25 @@ public:
     static QRect tagChipRect( SObject &clipObject, const QRect &vr,
                               QString *outDrawnText = nullptr );
 
+    /**
+     * THE CLIP'S CONTENT RECT ON A LANE (QBX-147) -- the one mapping draw()
+     * places a clip's content with, factored out so the arranger's hit tests
+     * ask the identical question instead of re-deriving the clip's x from
+     * `getXPosOfOffset` (which truncates differently and lands a pixel off).
+     * `laneRect` is the rect the lane is painted into; `leftTime`/`rightTime`
+     * are the times at its left edge and at `laneRect.x() + width()`.
+     *
+     * `full` is the clip's inset content rect UNCLIPPED -- its true edges,
+     * possibly off screen -- and `visible` is `full` clamped to the lane.
+     * Returns false when the clip lies wholly outside the lane (draw()'s own
+     * skip). `visible` may still be narrower than one pixel; the caller
+     * decides what that means, as draw() does after filling the body.
+     */
+    static bool clipContentRect( offset_t start, length_t len,
+                                 const QRect &laneRect,
+                                 offset_t leftTime, offset_t rightTime,
+                                 QRect &full, QRect &visible );
+
 private:
     class InlineRenderContext
         : public SRenderContext {
