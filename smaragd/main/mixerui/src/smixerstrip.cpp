@@ -11,6 +11,7 @@
 #include <QSignalBlocker>
 #include <QMenu>
 #include <QSlider>
+#include <QStringList>
 #include <QUndoStack>
 #include <QWheelEvent>
 #include <QVBoxLayout>
@@ -40,6 +41,7 @@
 #include "app/timeline/spanscale.h"
 #include "app/timeline/slevelmeter.h"
 #include "app/timeline/ssendstrip.h"
+#include "app/timeline/sstatebutton.h"
 #include "app/timeline/strackgestures.h"
 #include "tw/core/twlog.h"
 
@@ -269,17 +271,26 @@ void SMixerStrip::buildUi_()
     msrLayout_ = msr;
     msr->setContentsMargins( 0, 0, 0, 0 );
     msr->setSpacing( 2 );
-    auto mkBtn = [&]( const QString &glyph, const QString &tip ) {
+    // THE COLOURS ARE THE TRACK HEAD'S (QBX-395, inv. 63): each button
+    // carries the SAME sheet `SSMVMixerControl` gives its M/S/R, built by
+    // app/timeline/sstatebutton.h -- red / yellow / red lit, the one dark
+    // face and light-grey letter released, every letter at least 4.5:1. A
+    // sheet of this module's own would be the second copy this pane exists
+    // not to hold; describe()'s `ink=` reads back what the button carries.
+    auto mkBtn = [&]( const QString &glyph, const QString &tip,
+                      SStateButton::Kind kind ) {
         QPushButton *b = new QPushButton( glyph, fixedBlock_ );
         b->setCheckable( true );
         b->setFixedSize( BTN, BTN );
         b->setToolTip( tip );
+        b->setStyleSheet( SStateButton::styleSheet( kind ) );
         msr->addWidget( b );
         return b;
     };
-    muteBtn_ = mkBtn( QStringLiteral( "M" ), tr( "Mute" ) );
-    soloBtn_ = mkBtn( QStringLiteral( "S" ), tr( "Solo" ) );
-    armBtn_  = mkBtn( QStringLiteral( "R" ), tr( "Arm for recording" ) );
+    muteBtn_ = mkBtn( QStringLiteral( "M" ), tr( "Mute" ), SStateButton::Kind::Mute );
+    soloBtn_ = mkBtn( QStringLiteral( "S" ), tr( "Solo" ), SStateButton::Kind::Solo );
+    armBtn_  = mkBtn( QStringLiteral( "R" ), tr( "Arm for recording" ),
+                      SStateButton::Kind::Arm );
     // QBX-116: the narrow/wide toggle, directly below M/S/R and above the
     // stretch so it sits under the buttons rather than floating at the bottom
     // of a tall strip. Same 16 px square as the narrow M/S/R buttons, so the
@@ -1044,7 +1055,7 @@ QString SMixerStrip::describe() const
                // proposal 48 M4 appended `color` and `meter`.
                "name=%1|narrow=%2|mute=%3|solo=%4|arm=%5|db=%6|role=%7"
                "|faderDb=%8|inserts=%9|sends=%10|compact=%11|live=%12"
-               "|color=%13|meter=%14|pan=%15|panOn=%16|volOn=%17" )
+               "|color=%13|meter=%14|pan=%15|panOn=%16|volOn=%17|ink=%18" )
         .arg( t ? t->getSName() : QStringLiteral( "?" ) )
         .arg( narrow_ ? 1 : 0 )
         .arg( t && t->isMuted() ? 1 : 0 )
@@ -1085,7 +1096,22 @@ QString SMixerStrip::describe() const
         .arg( pan_ && pan_->isEnabled() ? 1 : 0 )
         // QBX-114: the FADER's enabled state, appended last for the same AC4.1
         // reason `pan` was. 0 on the conductor, which carries no audio.
-        .arg( fader_ && fader_->isEnabled() ? 1 : 0 );
+        .arg( fader_ && fader_->isEnabled() ? 1 : 0 )
+        // QBX-395: M/S/R's face and letter READ BACK OFF EACH BUTTON'S OWN
+        // STYLE SHEET, in the head's `ink=` spelling (SStateButton::describe),
+        // so `assert-button-contrast mixerTrack=` judges what is painted and
+        // can hold it against the head's. Appended last, as `pan` was.
+        .arg( mixerInk_() );
+}
+
+QString SMixerStrip::mixerInk_() const
+{
+    QStringList ink;
+    const struct { QPushButton *b; const char *tag; } rows[] = {
+        { muteBtn_, "M" }, { soloBtn_, "S" }, { armBtn_, "R" } };
+    for( const auto &r : rows )
+        if( r.b ) ink << SStateButton::describe( QLatin1String( r.tag ), r.b );
+    return ink.join( QLatin1Char( ',' ) );
 }
 
 // QBX-100. The arrangement is read from GEOMETRY, never from the layout tree:

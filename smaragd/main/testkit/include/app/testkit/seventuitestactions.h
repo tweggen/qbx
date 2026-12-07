@@ -385,6 +385,10 @@ private:
 // listed button must report an explicit face and letter for its resting state
 // and, where its sheet has a `:checked` rule, for its engaged state too, at a
 // WCAG contrast of at least `min`. `contains`/`absent` match the ink string.
+// QBX-395: `mixerTrack` (a strip by NAME, `arrangement` as assert-mixer-pane)
+// judges that mixer strip's M/S/R instead, read off ITS `ink=` field; with
+// `sameAsHead="1"` each listed button's rest and on pair must also equal the
+// head's for the lane at `trackPath`.
 class SAssertButtonContrastAction : public SAction
 {
 public:
@@ -395,7 +399,9 @@ public:
     QStringList knownAttributes() const override
     { return { QStringLiteral( "trackPath" ), QStringLiteral( "headHeight" ),
                QStringLiteral( "buttons" ), QStringLiteral( "min" ),
-               QStringLiteral( "contains" ), QStringLiteral( "absent" ) }; }
+               QStringLiteral( "contains" ), QStringLiteral( "absent" ),
+               QStringLiteral( "mixerTrack" ), QStringLiteral( "arrangement" ),
+               QStringLiteral( "sameAsHead" ) }; }
     SApplyResult apply( SProject *project ) override;
     void writeXml( QDomElement &elem ) const override;
     bool readXml( const QDomElement &elem, int version ) override;
@@ -407,6 +413,9 @@ private:
     double  min_ = 4.5;
     QString contains_;
     QString absent_;
+    QString mixerTrack_;     // QBX-395: non-empty = judge this mixer strip
+    QString arrangement_;
+    bool    sameAsHead_ = false;
 };
 
 #endif // _SEVENTUITESTACTIONS_H_

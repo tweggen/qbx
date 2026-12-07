@@ -80,7 +80,9 @@ public:
     /// `name=|narrow=|mute=|solo=|arm=|db=|role=|faderDb=|inserts=|sends=
     /// |compact=|live=|color=|meter=` — where `db` is the MODEL's volume and
     /// `faderDb` the WIDGET's position (a Read-family lane moves one without
-    /// the other), and `color` is AC4.3's resolved header colour.
+    /// the other), and `color` is AC4.3's resolved header colour. Since
+    /// QBX-395 it ENDS with `|ink=M.rest:<face>/<letter>,M.on:…,S…,R…`, the
+    /// track head's `ink=` spelling read off M/S/R's own style sheets.
     QString describe() const;
 
     /// The ARRANGEMENT of the pinned block, read from widget geometry
@@ -182,6 +184,8 @@ private:
     void pumpReadPan_( offset_t pos );
     int  syncMeterLanes_();
     void applyHeaderColor_();
+    /// describe()'s `ink=` value (QBX-395): SStateButton::describe of M, S, R.
+    QString mixerInk_() const;
 
     QPointer<SStdMixer> mixer_;
     QString             rootName_;
