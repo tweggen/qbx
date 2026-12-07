@@ -34,6 +34,7 @@
 #include "app/timeline/slevelmeter.h"
 #include "app/timeline/sfadercurve.h"
 #include "app/timeline/spanscale.h"
+#include "app/timeline/sstatebutton.h"
 #include "app/objects/track/strack.h"
 #include "app/objects/track/srecordmode.h"
 #include "app/objects/track/sliveinputactions.h"
@@ -803,31 +804,26 @@ SSMVMixerControl::SSMVMixerControl(
     QFont btnFont = QApplication::font();
     btnFont.setPointSize( 8 );
     btnFont.setBold( true );
-    // The DESELECTED state of these buttons sets no background of its own
-    // (it keeps the plain native button face), so it used to leave the
-    // glyph's colour to whatever the platform/theme default happened to be —
-    // low contrast against that face in practice. A `QPushButton { color:… }`
-    // base rule fixes only the glyph; a `:checked` rule is more specific in
-    // Qt's stylesheet cascade and still wins whenever the button IS engaged,
-    // so the active-state background/colour pairs below are unchanged
-    // (fix/track-list-polish n).
-    static const QString INACTIVE_GLYPH = QStringLiteral(
-        "QPushButton { color:#303030; }" );
-
+    // EVERY COLOUR ON THESE BUTTONS COMES FROM app/timeline/sstatebutton.h
+    // (QBX-354): one light-grey letter on one dark face while released, the
+    // identity colours while engaged, every letter at least 4.5:1 on its face.
+    // The old released rule was a lone `color:#303030`, chosen for the light
+    // native face before the dark theme shipped, and under that theme it sat
+    // on #3C3634 at 1.1:1. Each sheet is complete -- face, letter AND border
+    // -- so the widget style cannot substitute its own face for the one the
+    // letter was chosen against; see the header.
     qMute_ = new QPushButton( "M", this );
     qMute_->setCheckable( true );
     qMute_->setFixedSize( 20, 20 );
     qMute_->setFont( btnFont );
     qMute_->setToolTip( "Mute" );
-    qMute_->setStyleSheet( INACTIVE_GLYPH +
-        "QPushButton:checked { background:#d04040; color:white; }" );
+    qMute_->setStyleSheet( SStateButton::styleSheet( SStateButton::Kind::Mute ) );
     qSolo_ = new QPushButton( "S", this );
     qSolo_->setCheckable( true );
     qSolo_->setFixedSize( 20, 20 );
     qSolo_->setFont( btnFont );
     qSolo_->setToolTip( "Solo" );
-    qSolo_->setStyleSheet( INACTIVE_GLYPH +
-        "QPushButton:checked { background:#e0c020; color:black; }" );
+    qSolo_->setStyleSheet( SStateButton::styleSheet( SStateButton::Kind::Solo ) );
 
     qArm_ = new QPushButton( "R", this );
     qArm_->setCheckable( true );
@@ -835,8 +831,7 @@ SSMVMixerControl::SSMVMixerControl(
     qArm_->setFont( btnFont );
     qArm_->setToolTip( "Arm for Recording / Monitoring\n"
                        "(Right-click for input, channels and monitor mode)" );
-    qArm_->setStyleSheet( INACTIVE_GLYPH +
-        "QPushButton:checked { background:#c04040; color:white; }" );
+    qArm_->setStyleSheet( SStateButton::styleSheet( SStateButton::Kind::Arm ) );
     qArm_->setContextMenuPolicy( Qt::CustomContextMenu );
     // The record-mode mark (QBX-170): a dot in R's top-right corner, placed by
     // applyDensity() for the button's size and shown by refreshRecordModeMark_.
@@ -850,16 +845,14 @@ SSMVMixerControl::SSMVMixerControl(
     qTakes_->setFixedSize( 20, 20 );
     qTakes_->setFont( btnFont );
     qTakes_->setToolTip( "Show take lanes (takes stack up when you record over a clip)" );
-    qTakes_->setStyleSheet( INACTIVE_GLYPH +
-        "QPushButton:checked { background:#4080c0; color:white; }" );
+    qTakes_->setStyleSheet( SStateButton::styleSheet( SStateButton::Kind::Takes ) );
 
     qGroup_ = new QPushButton( "G", this );
     qGroup_->setCheckable( true );
     qGroup_->setFixedSize( 20, 20 );
     qGroup_->setFont( btnFont );
     qGroup_->setToolTip( "Edit group: lock this track (and its subtree) together" );
-    qGroup_->setStyleSheet( INACTIVE_GLYPH +
-        "QPushButton:checked { background:#40a060; color:white; }" );
+    qGroup_->setStyleSheet( SStateButton::styleSheet( SStateButton::Kind::Group ) );
 
     // Proposal 37 6.1 - the second pair. Both are FULL-DENSITY ONLY and both
     // additionally require the button column to still fit vertically: five
@@ -869,7 +862,7 @@ SSMVMixerControl::SSMVMixerControl(
     qInstr_->setFixedSize( 20, 20 );
     qInstr_->setFont( btnFont );
     qInstr_->setToolTip( "Instrument: open its parameter editor" );
-    qInstr_->setStyleSheet( "QPushButton { background:#6050a0; color:white; }" );
+    qInstr_->setStyleSheet( SStateButton::styleSheet( SStateButton::Kind::Instrument ) );
     qInstr_->hide();      // no instrument until slot 0 says so
 
     qAuto_ = new QPushButton( "A", this );
@@ -1350,16 +1343,19 @@ void SSMVMixerControl::refreshRecordModeMark_()
         const bool differs = ( rm.resolved != rm.project );
         if( differs ) {
             // Coloured for the RESOLVED mode; the tooltip names it. Takes
-            // borrows the T button's blue, Overdub the G button's green.
-            const char *c = "#4080c0";                               // takes
-            if( rm.resolved == QLatin1String( "takes-split" ) ) c = "#8060c0";
-            else if( rm.resolved == QLatin1String( "overdub" ) ) c = "#40a060";
-            else if( rm.resolved == QLatin1String( "replace" ) ) c = "#d08020";
+            // borrows the T button's blue, Overdub the G button's green --
+            // asked of the table those buttons are painted from, so the borrow
+            // cannot drift from them (QBX-354 darkened both).
+            QColor c = SStateButton::engaged( SStateButton::Kind::Takes ).face;
+            if( rm.resolved == QLatin1String( "takes-split" ) ) c = QColor( "#8060c0" );
+            else if( rm.resolved == QLatin1String( "overdub" ) )
+                c = SStateButton::engaged( SStateButton::Kind::Group ).face;
+            else if( rm.resolved == QLatin1String( "replace" ) ) c = QColor( "#d08020" );
             // arrangementChanged fires on EVERY applied action, so restyle
             // only when the colour actually moves.
             const QString css =
                 QStringLiteral( "QLabel { background:%1; border:1px solid #202020;"
-                                " border-radius:2px; }" ).arg( QLatin1String( c ) );
+                                " border-radius:2px; }" ).arg( c.name() );
             if( qRecModeMark_->styleSheet() != css )
                 qRecModeMark_->setStyleSheet( css );
         }
@@ -1692,6 +1688,9 @@ QString SSMVMixerControl::describeHead()
     int nVisible = 0;
     for( const Row &r : rows )
         if( r.b && !r.b->isHidden() ) { visible << QLatin1String( r.tag ); ++nVisible; }
+    QStringList ink;   // QBX-354's `ink=`, hidden buttons included
+    for( const Row &r : rows )
+        if( r.b ) ink << SStateButton::describe( QLatin1String( r.tag ), r.b );
 
     const int btn = ( density_ == Density::Full ) ? 20 : 16;
     const QMargins m = qLayout_->contentsMargins();
@@ -1755,7 +1754,15 @@ QString SSMVMixerControl::describeHead()
         // gate can hold it against the live monitor's own answer and see the
         // two agree: lit and live, or off and not live.
         + QStringLiteral( "|armLit=" )
-        + ( qArm_ && qArm_->isChecked() ? QStringLiteral( "1" ) : QStringLiteral( "0" ) );
+        + ( qArm_ && qArm_->isChecked() ? QStringLiteral( "1" ) : QStringLiteral( "0" ) )
+        // QBX-354, APPENDED LAST: every state button's face and letter, at
+        // rest and (where its sheet has one) engaged, read back off the sheet
+        // each button CARRIES -- the text QStyleSheetStyle paints from -- and
+        // never asked of the colour table, so a button styled past the table
+        // reports what it really paints. Hidden buttons are reported too: a
+        // button hides on a short lane, its colours do not stop existing.
+        // `assert-button-contrast` holds each pair to WCAG AA.
+        + QStringLiteral( "|ink=" ) + ink.join( QLatin1Char( ',' ) );
 }
 
 QString SSMVMixerControl::describeMeter()
@@ -2078,18 +2085,9 @@ void SSMVMixerControl::refreshAutomationButton()
     // 20 px square is not the place to introduce that ambiguity. The MODE is
     // carried by colour and by the tooltip, and it is `Amode=` in
     // describeHead(), which is what a test reads.
-    static const struct { SAutomationMode m; const char *css; } kPaint[] = {
-        { SAutomationMode::Off,   "background:#3a3a3a; color:#909090;" },
-        { SAutomationMode::Trim,  "background:#4a5a6a; color:white;" },
-        { SAutomationMode::Read,  "background:#3070b0; color:white;" },
-        { SAutomationMode::Touch, "background:#b08030; color:white;" },
-        { SAutomationMode::Latch, "background:#a05010; color:white;" },
-        { SAutomationMode::Write, "background:#c02020; color:white;" },
-    };
-    const char *css = kPaint[0].css;
-    for( const auto &k : kPaint ) if( k.m == m ) { css = k.css; break; }
-    qAuto_->setStyleSheet( QStringLiteral( "QPushButton { %1 }" )
-                               .arg( QLatin1String( css ) ) );
+    // The face follows the mode; the colours are app/timeline/sstatebutton.h's
+    // (QBX-354), where Off is the released look of every other button.
+    qAuto_->setStyleSheet( SStateButton::automationStyleSheet( m ) );
     qAuto_->setToolTip( tr( "Automation mode: %1\n"
                             "Click to cycle, right-click to pick.\n"
                             "Applies to every automation lane on this track." )

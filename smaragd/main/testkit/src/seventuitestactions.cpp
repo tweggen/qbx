@@ -4,7 +4,12 @@
 #include <QDebug>
 #include <QDir>
 #include <QDomElement>
+#include <QMap>
+#include <QPair>
 #include <QThread>
+
+#include <cmath>
+#include <utility>
 
 #include "app/actions/sactionregistry.h"
 #include "app/shell/sapplication.h"
@@ -641,6 +646,130 @@ bool SAssertTrackHeadAction::readXml( const QDomElement &elem, int )
     return true;
 }
 
+// --------------------------------------------------- assert-button-contrast
+
+namespace {
+
+// WCAG 2.x relative luminance and contrast ratio. The ORACLE lives here, in
+// the test kit, and not beside the colours it judges.
+double wcagChannel( int c )
+{
+    const double s = c / 255.0;
+    return s <= 0.04045 ? s / 12.92 : std::pow( ( s + 0.055 ) / 1.055, 2.4 );
+}
+
+double wcagContrast( const QColor &a, const QColor &b )
+{
+    auto lum = []( const QColor &c ) {
+        return 0.2126 * wcagChannel( c.red() ) + 0.7152 * wcagChannel( c.green() )
+             + 0.0722 * wcagChannel( c.blue() );
+    };
+    double x = lum( a ), y = lum( b );
+    if( x < y ) std::swap( x, y );
+    return ( x + 0.05 ) / ( y + 0.05 );
+}
+
+} // namespace
+
+SApplyResult SAssertButtonContrastAction::apply( SProject * )
+{
+    SMainWindow *win = mainWindow();
+    if( !win ) {
+        qWarning() << "assert-button-contrast: no main window";
+        return { false, nullptr };
+    }
+    const QString desc = win->describeTrackHead( trackPath_, headHeight_, false );
+    const int at = desc.indexOf( QStringLiteral( "|ink=" ) );
+    if( at < 0 ) {
+        qWarning().noquote() << "assert-button-contrast FAILED: the head for track"
+                             << trackPath_ << "reports no ink= field:" << desc;
+        return { false, nullptr };
+    }
+    // ink= is the LAST field; stop at a later one should a field ever follow.
+    QString ink = desc.mid( at + 5 );
+    if( const int bar = ink.indexOf( QLatin1Char( '|' ) ); bar >= 0 ) ink.truncate( bar );
+
+    // "M.rest:#3a3a3a/#d0d0d0" -> key "M.rest", face, letter.
+    QMap<QString, QPair<QString, QString>> entries;
+    for( const QString &e : ink.split( QLatin1Char( ',' ), Qt::SkipEmptyParts ) ) {
+        const int colon = e.indexOf( QLatin1Char( ':' ) );
+        const int slash = e.indexOf( QLatin1Char( '/' ), colon );
+        if( colon < 0 || slash < 0 ) continue;
+        entries.insert( e.left( colon ),
+                        { e.mid( colon + 1, slash - colon - 1 ), e.mid( slash + 1 ) } );
+    }
+
+    QStringList bad, report;
+    for( const QString &raw : buttons_.split( QLatin1Char( ',' ), Qt::SkipEmptyParts ) ) {
+        const QString tag = raw.trimmed();
+        if( !entries.contains( tag + QStringLiteral( ".rest" ) ) ) {
+            bad << tag + QStringLiteral( ": not reported" );
+            continue;
+        }
+        for( const char *state : { "rest", "on" } ) {
+            const QString key = tag + QLatin1Char( '.' ) + QLatin1String( state );
+            if( !entries.contains( key ) ) continue;    // no :checked rule
+            const QColor face( entries[key].first ), letter( entries[key].second );
+            if( !face.isValid() || !letter.isValid() ) {
+                bad << QStringLiteral( "%1: %2/%3 is not an explicit face and letter" )
+                           .arg( key, entries[key].first, entries[key].second );
+                continue;
+            }
+            const double cr = wcagContrast( face, letter );
+            report << QStringLiteral( "%1=%2" ).arg( key ).arg( cr, 0, 'f', 2 );
+            if( cr < min_ )
+                bad << QStringLiteral( "%1: %2 on %3 is %4:1, below %5:1" )
+                           .arg( key, letter.name(), face.name() )
+                           .arg( cr, 0, 'f', 2 ).arg( min_ );
+        }
+    }
+    qInfo().noquote() << "assert-button-contrast: track" << trackPath_
+                      << report.join( QLatin1Char( ' ' ) );
+    if( !bad.isEmpty() ) {
+        qWarning().noquote() << "assert-button-contrast FAILED:" << bad.join( QStringLiteral( "; " ) )
+                             << "(ink=" + ink + ")";
+        return { false, nullptr };
+    }
+    if( !contains_.isEmpty() && !ink.contains( contains_ ) ) {
+        qWarning().noquote() << "assert-button-contrast FAILED: ink=" + ink
+                             << "lacks" << contains_;
+        return { false, nullptr };
+    }
+    if( !absent_.isEmpty() && ink.contains( absent_ ) ) {
+        qWarning().noquote() << "assert-button-contrast FAILED: ink=" + ink
+                             << "unexpectedly contains" << absent_;
+        return { false, nullptr };
+    }
+    return { true, nullptr };
+}
+
+void SAssertButtonContrastAction::writeXml( QDomElement &elem ) const
+{
+    elem.setAttribute( "trackPath", trackPath_ );
+    elem.setAttribute( "headHeight", headHeight_ );
+    elem.setAttribute( "buttons", buttons_ );
+    elem.setAttribute( "min", QString::number( min_ ) );
+    elem.setAttribute( "contains", contains_ );
+    elem.setAttribute( "absent", absent_ );
+}
+
+bool SAssertButtonContrastAction::readXml( const QDomElement &elem, int )
+{
+    trackPath_  = elem.attribute( "trackPath", "0" );
+    headHeight_ = elem.attribute( "headHeight", "160" ).toInt();
+    buttons_    = elem.attribute( "buttons", "M,S,R,T,G,I,A" );
+    bool ok = false;
+    min_ = elem.attribute( "min", "4.5" ).toDouble( &ok );   // C locale
+    if( !ok || min_ < 1.0 ) {
+        qWarning() << "assert-button-contrast: min must be a ratio >= 1, got"
+                   << elem.attribute( "min" );
+        return false;
+    }
+    contains_   = elem.attribute( "contains" );
+    absent_     = elem.attribute( "absent" );
+    return true;
+}
+
 // --------------------------------------------------------------- registry
 
 static const bool s_reg_virtualkey =
@@ -701,4 +830,10 @@ static const bool s_reg_asserttrackhead =
     ( SActionRegistry::instance().registerType(
           QStringLiteral( "assert-track-head" ),
           [] { return new SAssertTrackHeadAction; } ),
+      true );
+
+static const bool s_reg_assertbuttoncontrast =
+    ( SActionRegistry::instance().registerType(
+          QStringLiteral( "assert-button-contrast" ),
+          [] { return new SAssertButtonContrastAction; } ),
       true );
