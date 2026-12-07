@@ -489,6 +489,15 @@ private:
 
     // Loop-marker grab handles. loopMarkerAt() hit-tests the small boxes the cut
     int fadeHandleAt( const QPoint &, int rowIdx, SLink * ) const;
+public:
+    // QBX-147/148 TEST SEAM (assert-fade-handles): paint the canvas once with
+    // the fade-handle paint probe armed, then sweep EVERY pixel of the clip's
+    // lane through the REAL hover (a MouseMove into mouseMoveEvent) and the
+    // REAL press hit test (updateLastClickVars, the drag state restored after),
+    // and report, per handle, where it was DRAWN and where hover and press
+    // FIND it. Nothing here recomputes a handle position.
+    QString tkDescribeFadeHandles( int rowIdx, SLink *clip );
+private:
     // renderer draws at the top of each loop boundary (scutLoopHandleRect() is
     // shared with the drawing side) and returns the boundary index under `pos`,
     // or 0 for none. Grabbing boundary k and dragging re-tiles the clip so that
@@ -749,6 +758,9 @@ public:
                        QPoint &outGrab, QPoint &outDrop );
     bool hoverClipEdge( int rowIdx, int clipIdx, int grabWhere,
                         Qt::KeyboardModifiers mods = Qt::NoModifier );
+    // QBX-147/148: SMVActualView::tkDescribeFadeHandles for the clipIdx-th
+    // clip of row `rowIdx` (the same clip numbering as dragClipEdge).
+    QString describeFadeHandles( int rowIdx, int clipIdx );
     bool dragClipEdge( int rowIdx, int clipIdx, int grabWhere, offset_t dropTime,
                        bool upperHalf, Qt::KeyboardModifiers mods = Qt::NoModifier );
 

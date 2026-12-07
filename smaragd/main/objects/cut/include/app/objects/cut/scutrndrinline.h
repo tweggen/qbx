@@ -72,6 +72,18 @@ QRect scutFadeHandleRect( const QRect &clipRect, int x );
 int scutFadeHandleX( const QRect &clipRect, int trueEndX, bool isFadeOut,
                      int edgeBandPx );
 
+/**
+ * THE FADE-HANDLE PAINT PROBE (QBX-147/148). A test seam, OFF unless armed: while
+ * armed, `drawFadeHandles` records the box it actually FILLED for each handle
+ * of each clip it paints (a null rect when that handle was not drawn), keyed
+ * by the clip's link. It reports what the painter DID, never a recomputation
+ * of what it would do, so `assert-fade-handles` can set it beside what the
+ * hover and the press of the real mouse handlers find at every pixel.
+ * Arming clears every earlier record.
+ */
+void scutFadeProbeArm( bool on );
+bool scutFadeProbeRead( const SLink *lk, QRect &in, QRect &out );
+
 class SCutRendererInline
     : public SObjectRenderer 
 {

@@ -5,6 +5,7 @@
 #include <qobject.h>
 #include <QFontMetrics>
 #include <QGuiApplication>
+#include <QHash>
 
 #include "app/model/slink.h"
 #include "app/model/sautomationlane.h"
@@ -253,6 +254,31 @@ void drawLoopHandle( QPainter &p, const QRect &clipRect, int x )
 }
 
 namespace {
+struct FadeProbeRec { QRect in, out; };
+bool s_fadeProbeArmed = false;
+QHash<const SLink *, FadeProbeRec> &fadeProbe()
+{
+    static QHash<const SLink *, FadeProbeRec> h;
+    return h;
+}
+}
+
+void scutFadeProbeArm( bool on )
+{
+    s_fadeProbeArmed = on;
+    fadeProbe().clear();
+}
+
+bool scutFadeProbeRead( const SLink *lk, QRect &in, QRect &out )
+{
+    auto it = fadeProbe().constFind( lk );
+    if( it == fadeProbe().constEnd() ) { in = out = QRect(); return false; }
+    in = it->in;
+    out = it->out;
+    return true;
+}
+
+namespace {
 // THE FADE RAMPS AND THEIR GRAB HANDLES (proposal 43 N5 UI).
 //
 // Per-PIXEL, asking the context for each pixel's time, exactly as
@@ -306,6 +332,10 @@ void drawFadeHandles( QPainter &p, const QRect &visibRect, SRenderContext &ctx,
         if( hx < 0 ) return;                    // clip too narrow for handles
         QRect box = scutFadeHandleRect( visibRect, hx );
         if( box.isNull() ) return;              // lane too short for a grip
+        if( s_fadeProbeArmed ) {
+            FadeProbeRec &r = fadeProbe()[ &lk ];
+            ( h.out ? r.out : r.in ) = box;
+        }
         p.fillRect( box, h.len > 0 ? QColor( 250, 240, 170 )
                                    : QColor( 200, 200, 190, 150 ) );
         p.setPen( QColor( 40, 40, 40 ) );
