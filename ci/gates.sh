@@ -3,8 +3,8 @@
 # ci/gates.sh — the gate from CLAUDE.md's "Gates before every PR", in one
 # command, so that the checklist cannot drift from what CI runs.
 #
-#     ./ci/gates.sh --static   # the four static checkers only (seconds, no deps)
-#     ./ci/gates.sh            # build + the four checkers + ctest
+#     ./ci/gates.sh --static   # the static checkers only (seconds, no deps)
+#     ./ci/gates.sh            # build + the checkers + ctest
 #
 # The logic lives here and not in a workflow file (plan 50, D6): a move off
 # GitHub should rewrite the YAML that CALLS this, not re-implement the gate.
@@ -12,7 +12,7 @@
 # "it passed in CI" mean the same thing — which is the whole point, given that
 # until now this checklist was something a human had to remember.
 #
-# --static needs nothing but python3: no Qt, no compiler, no submodules. That
+# --static needs nothing but python3 and bash: no Qt, no compiler, no submodules. That
 # makes it the cheap job that can be required on every push, while the full
 # gate costs a Qt build.
 set -euo pipefail
@@ -56,6 +56,12 @@ trap 'rm -rf "$LOG_DIR"' EXIT
 # files, every one of them introduced ON OR AFTER the commit that was supposed
 # to have gated them, the most recent twelve days old.
 #
+# check_build_generator is the one entry that is not a static checker: it RUNS
+# ci/build.sh and _env.sh in a throwaway fake checkout under a hand-built PATH
+# (stub cmake/uname/ninja/make/g++), so the Windows "no ninja -> stop before
+# configuring" rule is gated on Linux too (QBX-150). It needs bash and coreutils
+# but no Qt or compiler, so it belongs with the cheap checkers.
+#
 # A checker in tools/ is not a gate until this loop names it. When you add one,
 # add it here IN THE SAME COMMIT and run ci/gates.sh to see it in the output.
 #
@@ -71,7 +77,7 @@ run_static() {
     local t rc
     for t in check_layering check_logging check_includes check_tempo_authority \
              check_product_name check_pathroot check_root_resolution \
-             check_pref_groups; do
+             check_pref_groups check_build_generator; do
         printf '  %-24s' "$t"
         rc=0
         python3 "tools/$t.py" >"$LOG_DIR/$t.log" 2>&1 || rc=$?

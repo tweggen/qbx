@@ -105,6 +105,11 @@ public:
     // MouseMove at the same grab point, so a script can assert what the app
     // reports is under the pointer.
     bool hoverClipEdge( int rowIdx, int clipIdx, int grabWhere );
+    // QBX-147/148 (assert-fade-handles): where a clip's fade handles are
+    // DRAWN and where hover and press FIND them, pixel by pixel. `w`/`h` > 0
+    // size the canvas first (the overlay verbs' sizing), so a case controls
+    // what is visible.
+    QString describeFadeHandles( int rowIdx, int clipIdx, int w, int h );
     bool dragClipEdge( int rowIdx, int clipIdx, int grabWhere, offset_t dropTime,
                        bool upperHalf, Qt::KeyboardModifiers mods = Qt::NoModifier );
 

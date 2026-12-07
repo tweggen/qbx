@@ -39,6 +39,23 @@ public:
     void setClipColors( const SClipColors &c ) { clipColors_ = c; }
 
     /**
+     * THE CLIP'S WHOLE CONTENT RECT, UNCLIPPED (QBX-147). `getVisibRect()` is
+     * the part of the clip that is on screen; this is where the clip's TRUE
+     * edges are, even when they lie off screen (a negative x, or past the
+     * view's right edge). The lane renderer sets both, from ONE mapping
+     * (`STrackRendererInline::clipContentRect`). A null rect means "not
+     * known" and a reader falls back to the visible rect; a nested context
+     * does not inherit it, because a nested context is a different rect.
+     *
+     * It exists because a clip CONTROL that belongs at the clip's edge — a
+     * fade handle — was placed against the VISIBLE rect, so with the clip's
+     * start scrolled off it was drawn at the view's edge instead, where the
+     * hit test (which used the true edge) never looked.
+     */
+    const QRect &clipRect() const { return clipRect_; }
+    void setClipRect( const QRect &r ) { clipRect_ = r; }
+
+    /**
      * Return the absolute time position of the given visible x coordinate.
      * This of course implies, that x is the time dimension.
      */
@@ -48,6 +65,7 @@ protected:
 private:
     QPainter &painter_;
     QRect visibRect_;
+    QRect clipRect_;
     SClipColors clipColors_;
 };
 

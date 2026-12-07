@@ -4539,6 +4539,16 @@ bool SMainWindow::hoverClipEdge( int rowIdx, int clipIdx, int grabWhere )
     return v->hoverClipEdge( rowIdx, clipIdx, grabWhere );
 }
 
+QString SMainWindow::describeFadeHandles( int rowIdx, int clipIdx, int w, int h )
+{
+    SStdMixerView *v = ensureArranger_();
+    if( !v || !v->contentView() ) return QString();
+    if( w > 0 && h > 0 )
+        sResizeAndSettle( this, v, w + v->getTrackControlWidth() + 48, h + 160 );
+    QCoreApplication::processEvents( QEventLoop::ExcludeUserInputEvents );
+    return v->describeFadeHandles( rowIdx, clipIdx );
+}
+
 bool SMainWindow::dragClipEdge( int rowIdx, int clipIdx, int grabWhere,
                                 offset_t dropTime, bool upperHalf,
                                 Qt::KeyboardModifiers mods )

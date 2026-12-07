@@ -37,4 +37,40 @@ private:
     QString mode_;
 };
 
+/**
+ * `assert-fade-handles` — WHERE A CLIP'S FADE HANDLES ARE, THREE WAYS (QBX-147/148).
+ *
+ * Paints the arranger once with the fade-handle paint probe armed (what
+ * `drawFadeHandles` actually FILLED), then sweeps every pixel of the clip's
+ * lane through the real hover (a `MouseMove`) and the real press hit test
+ * (`updateLastClickVars`), and reports per handle:
+ * `in.drawn=`/`in.hover=`/`in.press=` x ranges (or `none`), `in.fromStart=`
+ * (drawn box left minus the clip's TRUE start pixel), `out.fromEnd=`, and
+ * `in.mismatch=`/`out.mismatch=` — the pixels on which drawn, hover and press
+ * disagree. Nothing in it recomputes a handle's position.
+ *
+ * `contains` and `absent` are `;`-separated lists of substrings of that
+ * report; every `contains` entry must be present and no `absent` entry may
+ * be. `grabWidth`/`grabHeight` size the canvas first.
+ */
+class SAssertFadeHandlesAction : public SAction
+{
+public:
+    SAssertFadeHandlesAction() {}
+    SApplyResult apply( SProject *project ) override;
+    QString name() const override
+    { return QStringLiteral( "assert-fade-handles" ); }
+    void writeXml( QDomElement &elem ) const override;
+    bool readXml( const QDomElement &elem, int version ) override;
+    QStringList knownAttributes() const override;
+
+private:
+    int track_ = 0;
+    int clip_ = 0;
+    int grabWidth_ = 0;
+    int grabHeight_ = 0;
+    QString contains_;
+    QString absent_;
+};
+
 #endif // _SASSERTHOVERMODEACTION_H_

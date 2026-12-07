@@ -26,6 +26,7 @@
 #include <QToolTip>
 #include <QPointer>
 #include <QTimer>
+#include <QImage>
 
 #include "tw/sources/twwavinput.h"
 #include "tw/playback/twspeaker.h"
@@ -2588,24 +2589,153 @@ int SMVActualView::fadeHandleAt( const QPoint &pos, int rowIdx,
     const length_t dur = cut->getDuration();
     if( dur <= 0 ) return 0;
 
+    // QBX-148: the boxes the renderer DRAWS, from the same two functions --
+    // never a second derivation of the clip's x from getXPosOfOffset, which
+    // put the hit box a pixel off the drawn one and, with the clip's start
+    // scrolled off, nowhere near the handle the renderer had drawn at the
+    // view's edge.
+    const SCutFadeHandleBoxes b = fadeHandleBoxes( rowIdx, clip );
+    if( !b.in.isNull()  && b.in.contains( pos ) )  return 1;
+    if( !b.out.isNull() && b.out.contains( pos ) ) return 2;
+    return 0;
+}
+
+SCutFadeHandleBoxes SMVActualView::fadeHandleBoxes( int rowIdx,
+                                                    SLink *clip ) const
+{
+    if( !clip || !clip->hasStartTime() || rowIdx < 0 ) return {};
+    SCut *cut = dynamic_cast<SCut*>( &clip->getSObject() );
+    if( !cut ) return {};
+    const length_t dur = cut->getDuration();
+    if( dur <= 0 ) return {};
+    // The lane rect paintEvent hands the track renderer, and the times at
+    // its two ends exactly as that renderer reads them off its context.
+    const QRect lane( 0, laneTop( rowIdx ) + 1, width(), laneHeight( rowIdx ) - 2 );
+    QRect full, vis;
+    if( !STrackRendererInline::clipContentRect(
+            clip->getStartTime(), dur, lane, getTimeOf( lane.x() ),
+            getTimeOf( lane.x() + lane.width() ), full, vis )
+        || vis.width() < 1 )
+        return {};
+    return scutFadeHandleBoxes( full, vis, cut->getFade(), dur,
+                                clip->getStartTime(),
+                                [this]( int x ) { return getTimeOf( x ); } );
+}
+
+// QBX-147/148: THE FADE-HANDLE SEAM. Three measurements, none of them a copy
+// of the geometry: what the painter FILLED (scutFadeProbe, recorded inside
+// drawFadeHandles), what a hover FINDS (a real MouseMove per pixel, read back
+// as the mode string updateHoverCursor publishes), and what a press ARMS
+// (updateLastClickVars, the press hit test itself, per pixel). Per handle it
+// reports the drawn box's x range, the hover and press hit ranges, where the
+// drawn box sits relative to the clip's TRUE edges, and how many pixels the
+// three disagree on.
+QString SMVActualView::tkDescribeFadeHandles( int rowIdx, SLink *clip )
+{
+    if( !clip || !clip->hasStartTime() || rowIdx < 0 ) return QString();
+    const int top = laneTop( rowIdx );
+    const int lh  = laneHeight( rowIdx );
+
+    // 1. PAINT, with the probe armed. render() runs paintEvent on a widget a
+    //    headless run never shows.
+    QImage img( size(), QImage::Format_ARGB32 );
+    img.fill( Qt::transparent );
+    scutFadeProbeArm( true );
+    render( &img );
+    QRect drawn[2];
+    const bool painted = scutFadeProbeRead( clip, drawn[0], drawn[1] );
+    scutFadeProbeArm( false );
+
+    // 2. SWEEP the lane. The press hit test writes the last-click state, so
+    //    that is saved and put back: the seam must not move what a later verb
+    //    reads as "the last click".
+    const int savedIdx = lastClickTrackIdx_;
+    STrack *savedTrack = lastClickTrack_;
+    SLink *savedLink = lastClickSLink_;
+    const offset_t savedOff = lastClickOffset_;
+    const QPoint savedPos = lastClickPos_;
+    const bool sS = lastClickedStart_, sE = lastClickedEnd_;
+    const bool sEU = lastClickedEndUpper_, sSU = lastClickedStartUpper_;
+    const length_t savedDur = lastClickDuration_;
+    const int savedLoop = lastClickLoopMarker_, savedFade = lastClickFadeHandle_;
+    const QString savedMode = SApplication::app().getStatusMode();
+
+    const QRect lane( 0, qMax( top, SMV_TIME_RULER_HEIGHT ), width(),
+                      top + lh - qMax( top, SMV_TIME_RULER_HEIGHT ) );
+    QRect hov[2], prs[2];
+    int nMis[2] = { 0, 0 };
+    for( int y = lane.top(); y <= lane.bottom(); ++y ) {
+        for( int x = lane.left(); x <= lane.right(); ++x ) {
+            const QPoint pt( x, y );
+            QMouseEvent ev( QEvent::MouseMove, QPointF( pt ),
+                            mapToGlobal( QPointF( pt ) ),
+                            Qt::NoButton, Qt::NoButton, Qt::NoModifier );
+            QApplication::sendEvent( this, &ev );
+            const QString m = SApplication::app().getStatusMode();
+            const int hv = ( m == QLatin1String( "Fade in" ) )  ? 1
+                         : ( m == QLatin1String( "Fade out" ) ) ? 2 : 0;
+            updateLastClickVars( pt );
+            const int pr = ( lastClickSLink_ == clip ) ? lastClickFadeHandle_ : 0;
+            // The hover asks about the topmost clip at the pointer's TIME
+            // (updateHoverCursor's own lookup), so its answer is about THIS
+            // clip only where that lookup lands on it.
+            const STrackRow *hr = smv_.rowAt( rowAtViewY( y ) );
+            const bool hoverIsThis = hr && hr->track
+                && hr->track->getTopMostSLinkAt( getTimeOf( x ) ) == clip;
+            for( int k = 0; k < 2; ++k ) {
+                const bool d = !drawn[k].isNull() && drawn[k].contains( pt );
+                const bool h = ( hv == k + 1 ) && hoverIsThis;
+                const bool p = ( pr == k + 1 );
+                if( h ) hov[k] = hov[k].isNull() ? QRect( pt, pt )
+                                                 : hov[k].united( QRect( pt, pt ) );
+                if( p ) prs[k] = prs[k].isNull() ? QRect( pt, pt )
+                                                 : prs[k].united( QRect( pt, pt ) );
+                if( d != h ) ++nMis[k];
+                if( d != p ) ++nMis[k];
+            }
+        }
+    }
+
+    lastClickTrackIdx_ = savedIdx;
+    lastClickTrack_ = savedTrack;
+    lastClickSLink_ = savedLink;
+    lastClickOffset_ = savedOff;
+    lastClickPos_ = savedPos;
+    lastClickedStart_ = sS; lastClickedEnd_ = sE;
+    lastClickedEndUpper_ = sEU; lastClickedStartUpper_ = sSU;
+    lastClickDuration_ = savedDur;
+    lastClickLoopMarker_ = savedLoop; lastClickFadeHandle_ = savedFade;
+    SApplication::app().setStatusMode( savedMode );
+
+    // 3. REPORT. x ranges are view pixels; `fromStart`/`fromEnd` place the
+    //    DRAWN box against the clip's TRUE edges (getXPosOfOffset), which is
+    //    the author's claim in QBX-147: a handle belongs at the clip's
+    //    beginning and end, not at the edge of whatever is visible.
     const offset_t start = clip->getStartTime();
+    const length_t dur = clip->getSObject().hasDuration()
+                       ? clip->getSObject().getDuration() : 0;
     const int x0 = getXPosOfOffset( start );
     const int x1 = getXPosOfOffset( start + (offset_t) dur );
-    // The clip's paint rect, the same one loopMarkerAt reconstructs.
-    QRect clipRect( x0, laneTop( rowIdx )+2, x1-x0, laneHeight( rowIdx )-4 );
-    if( clipRect.width() < 2 ) return 0;
-
-    const twClipFade fade = cut->getFade();
-    const int inTrue  = getXPosOfOffset( start + (offset_t) fade.inLen );
-    const int outTrue = getXPosOfOffset( start + (offset_t)( dur - fade.outLen ) );
-    for( int which = 1; which <= 2; ++which ) {
-        const int hx = scutFadeHandleX( clipRect, which == 1 ? inTrue : outTrue,
-                                        which == 2, SCUT_FADE_EDGE_BAND_PX );
-        if( hx < 0 ) return 0;
-        QRect box = scutFadeHandleRect( clipRect, hx );
-        if( !box.isNull() && box.contains( pos ) ) return which;
+    auto rng = []( const QRect &r ) -> QString {
+        return r.isNull() ? QStringLiteral( "none" )
+                          : QStringLiteral( "%1..%2" ).arg( r.left() ).arg( r.right() );
+    };
+    QStringList parts;
+    parts << QStringLiteral( "view=%1x%2" ).arg( width() ).arg( height() )
+          << QStringLiteral( "clip=%1..%2" ).arg( x0 ).arg( x1 )
+          << QStringLiteral( "painted=%1" ).arg( painted ? 1 : 0 );
+    const char *nm[2] = { "in", "out" };
+    for( int k = 0; k < 2; ++k ) {
+        parts << QStringLiteral( "%1.drawn=%2" ).arg( nm[k], rng( drawn[k] ) )
+              << QStringLiteral( "%1.hover=%2" ).arg( nm[k], rng( hov[k] ) )
+              << QStringLiteral( "%1.press=%2" ).arg( nm[k], rng( prs[k] ) );
+        if( !drawn[k].isNull() )
+            parts << ( k == 0
+                ? QStringLiteral( "in.fromStart=%1" ).arg( drawn[k].left() - x0 )
+                : QStringLiteral( "out.fromEnd=%1" ).arg( x1 - 1 - drawn[k].right() ) );
+        parts << QStringLiteral( "%1.mismatch=%2" ).arg( nm[k] ).arg( nMis[k] );
     }
-    return 0;
+    return parts.join( '|' ) + '|';
 }
 
 // proposal 41 D15/M7: THE TAG-FIRST HIT TEST. "Test all tags first, across
@@ -6075,18 +6205,12 @@ bool SStdMixerView::grabPointFor( int rowIdx, int clipIdx, int grabWhere,
         // SAME geometry the renderer draws it with and `fadeHandleAt` grabs
         // it by -- one function, so a synthesized gesture cannot start testing
         // a box the user's hand would miss.
-        SCut *cut = dynamic_cast<SCut*>( &clip->getSObject() );
-        if( !cut ) return false;
-        const twClipFade fade = cut->getFade();
-        QRect clipRect( sx, qContent_->laneTop( rowIdx )+2, ex-sx, th-4 );
-        const bool isOut = ( grabWhere == GrabFadeOut );
-        const int trueX = isOut
-            ? qContent_->getXPosOfOffset( start + (offset_t)( dur - fade.outLen ) )
-            : qContent_->getXPosOfOffset( start + (offset_t) fade.inLen );
-        const int hx = scutFadeHandleX( clipRect, trueX, isOut,
-                                        SCUT_FADE_EDGE_BAND_PX );
-        if( hx < 0 ) return false;
-        const QRect box = scutFadeHandleRect( clipRect, hx );
+        // QBX-147/148: the box from fadeHandleBoxes, i.e. the one the
+        // renderer drew -- and none when the handle is off screen, where a
+        // hand cannot reach it either. Aim at the part that is on screen.
+        const SCutFadeHandleBoxes b = qContent_->fadeHandleBoxes( rowIdx, clip );
+        const QRect box = ( grabWhere == GrabFadeOut ? b.out : b.in )
+                              .intersected( qContent_->rect() );
         if( box.isEmpty() ) return false;
         x0 = box.center().x();
         y  = box.center().y();
@@ -6156,6 +6280,20 @@ bool SStdMixerView::dragClipEdge( int rowIdx, int clipIdx, int grabWhere,
 // ONE synthesized MOUSE-MOVE at a clip's grab point, so a script can assert
 // what the app tells the user is under the pointer (proposal 43 N5 UI). It is
 // a HOVER: no button is down, so nothing arms and nothing is edited.
+QString SStdMixerView::describeFadeHandles( int rowIdx, int clipIdx )
+{
+    const STrackRow *row = rowAt( rowIdx );
+    if( !row || !row->track || !qContent_ ) return QString();
+    SLink *clip = NULL;
+    int n = 0;
+    for( SLink *lk : row->track->childLinks() ) {
+        if( dynamic_cast<STrack*>( &lk->getSObject() ) ) continue;
+        if( n++ == clipIdx ) { clip = lk; break; }
+    }
+    if( !clip ) return QString();
+    return qContent_->tkDescribeFadeHandles( rowIdx, clip );
+}
+
 bool SStdMixerView::hoverClipEdge( int rowIdx, int clipIdx, int grabWhere,
                                    Qt::KeyboardModifiers mods )
 {
