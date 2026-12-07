@@ -170,6 +170,12 @@ public:
 signals:
     /// The set of armed-but-not-live tracks, or a reason, changed.
     void skipsChanged();
+    /// The set of tracks whose input is MONITORED (isInputMonitored) changed
+    /// (QBX-143). Raised once, at the end of the public step that moved it --
+    /// an arm or mode verb's refresh, a transport edge, a project switch, a
+    /// render's suspension, the disarm tail -- and only when it moved. The
+    /// track heads' monitor speakers listen; they read isInputMonitored().
+    void monitoredInputsChanged();
 
 public:
 
@@ -232,6 +238,18 @@ public:
     bool active() const;
     /// Is this track being rendered by the pump right now?
     bool isLive( const STrack *track ) const;
+    /**
+     * IS THIS TRACK'S INPUT AUDIBLE RIGHT NOW (QBX-143)? The pump is running
+     * and the published closure monitors the track's input
+     * (SLiveClosure::monitorsInput): its audio input is attached, or it is the
+     * armed end of a MIDI feed. Unlike isLive(), a folder that is a member
+     * only because a source sits below it answers false, and a MIDI child
+     * whose notes bubble into a folder instrument answers true.
+     *
+     * THE ONE ANSWER the track head's monitor speaker is lit by. Listen to
+     * monitoredInputsChanged() for when to ask again.
+     */
+    bool isInputMonitored( const STrack *track ) const;
     /// The tracks whose processors the live lane OWNS (the closure). QBX-274:
     /// a NassauDigital asset bounce over any of them waits for the disarm.
     /// NOT the ones a running render's suspension holds: their ownership is
@@ -314,6 +332,23 @@ private slots:
     void onModelChanged();
 
 private:
+    // QBX-143: the tracks whose input was monitored at the last check, and
+    // the check. Every public step that can move the set opens a HeardScope;
+    // its destructor compares and emits monitoredInputsChanged(). Nested
+    // scopes are harmless: the comparison makes the second one a no-op.
+    std::vector<const STrack *> heard_;
+    std::vector<const STrack *> heardNow_() const;
+    void noteHeard_();
+    class HeardScope {
+    public:
+        explicit HeardScope( SLiveMonitor *m ) : m_( m ) {}
+        ~HeardScope() { m_->noteHeard_(); }
+        HeardScope( const HeardScope & ) = delete;
+        HeardScope &operator=( const HeardScope & ) = delete;
+    private:
+        SLiveMonitor *m_;
+    };
+
     // One live event source per CONSUMING track (proposal 21 L2). Keyed by the
     // consumer rather than by the armed track because that is what the
     // processor hangs off: two armed children bubbling into one folder

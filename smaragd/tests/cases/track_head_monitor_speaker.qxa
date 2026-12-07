@@ -1,0 +1,168 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-143: THE TRACK HEAD SHOWS ITS MONITOR MODE ON A SMALL SPEAKER after the
+  track-name field (REAPER style), and the speaker is a control.
+
+  The author's decisions (2026-12-07, main/timeline):
+    * it shows the MODE - Auto, On, Off, each its own glyph - and it is LIT
+      while the input is audible right now (track_head_monitor_lit gates that
+      half; it needs a real-time live lane);
+    * a LEFT click cycles Auto -> On -> Off -> Auto as ONE undoable
+      `set-monitor-mode`; a RIGHT click opens the very Monitor menu the arm
+      button's right-click menu has - one builder, never a copy;
+    * no speaker on a system lane (master, sends, conductor), where
+      set-monitor-mode is refused for every mode.
+
+  THE SEAMS. describeHead() gained three fields, APPENDED after `ink=` (and the
+  speaker's colours appended at the END of `ink=` as `Mon.rest`/`Mon.on`), so
+  every committed `contains=` still matches:
+    |monitor=auto|on|off|none   the GLYPH the speaker paints, read off the
+                                widget (`none`: this head has no speaker)
+    |monLit=0|1                 the speaker's lit (checked) state, off the widget
+    |monShown=0|1               whether it is on screen at this lane height
+  `live="1"` reads the ARRANGER's own head, so a value seen there arrived
+  through the head's signal wiring rather than a fresh constructor.
+  `click-monitor-speaker` presses the real button (left) or triggers an item of
+  the menu the button's right-click opens (right); `assert-monitor-menu`
+  describes the Monitor menu of the speaker or of the arm button.
+
+  Sections:
+    A. the three modes, each shown - fresh head and arranger head - and at
+       every density (the mode does not stop existing on a short lane)
+    B. the click cycle: one undo step per click, undo walks it back
+    C. the right-click menu: the arm button's own Monitor menu, item for item
+       (the private-copy sabotage drifts and fails here), and a pick is one
+       undo step
+    D. a click on a selected head acts on the selection, as one undo step
+       (the arm menu's Monitor items always did)
+    E. no speaker on the master, a send or the conductor
+    F. contrast: the glyph colour on both faces >= 4.5:1, from the one table
+-->
+<SActionScript version="1" name="track_head_monitor_speaker">
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <assert-unsaved-changes expect="1" undoEntries="2"/>
+
+    <!-- ======================================= A. the three modes -->
+    <!-- Auto is the default. Nothing is armed, so nothing is lit. -->
+    <assert-track-head trackPath="0" headHeight="160"
+                       contains="|monitor=auto|monLit=0|monShown=1"/>
+    <assert-track-head trackPath="0" live="1" contains="|monitor=auto|monLit=0|monShown=1"/>
+
+    <set-monitor-mode trackPath="0" mode="on"/>
+    <assert-track-head trackPath="0" headHeight="160" contains="|monitor=on|"/>
+    <assert-track-head trackPath="0" live="1" contains="|monitor=on|"/>
+
+    <set-monitor-mode trackPath="0" mode="off"/>
+    <assert-track-head trackPath="0" headHeight="160" contains="|monitor=off|"/>
+    <assert-track-head trackPath="0" live="1" contains="|monitor=off|"/>
+    <!-- The other lane kept its own. -->
+    <assert-track-head trackPath="1" live="1" contains="|monitor=auto|"/>
+
+    <!-- Every density reports the mode; the speaker rides with the name and
+         hides with it, never clips. -->
+    <assert-track-head trackPath="0" headHeight="100" contains="|monitor=off|monLit=0|monShown=1"/>
+    <assert-track-head trackPath="0" headHeight="46"  contains="|monitor=off|monLit=0|monShown=1"/>
+    <assert-track-head trackPath="0" headHeight="30"  contains="|monitor=off|monLit=0|monShown=1"/>
+    <assert-track-head trackPath="0" headHeight="14"  contains="|monitor=off|monLit=0|monShown=0"/>
+
+    <set-monitor-mode trackPath="0" mode="auto"/>
+    <assert-unsaved-changes expect="1" undoEntries="5"/>
+
+    <!-- ===================================== B. the click cycle -->
+    <click-monitor-speaker trackPath="0"/>
+    <assert-track-head trackPath="0" live="1" contains="|monitor=on|"/>
+    <assert-unsaved-changes expect="1" undoEntries="6"/>
+    <click-monitor-speaker trackPath="0"/>
+    <assert-track-head trackPath="0" live="1" contains="|monitor=off|"/>
+    <assert-unsaved-changes expect="1" undoEntries="7"/>
+    <click-monitor-speaker trackPath="0"/>
+    <assert-track-head trackPath="0" live="1" contains="|monitor=auto|"/>
+    <assert-unsaved-changes expect="1" undoEntries="8"/>
+    <!-- A click never lights the speaker by itself: nothing is armed. -->
+    <assert-track-head trackPath="0" live="1" contains="|monLit=0|"/>
+
+    <!-- Undo walks the cycle back one click at a time. -->
+    <undo/>
+    <assert-track-head trackPath="0" live="1" contains="|monitor=off|"/>
+    <undo/>
+    <assert-track-head trackPath="0" live="1" contains="|monitor=on|"/>
+    <undo/>
+    <assert-track-head trackPath="0" live="1" contains="|monitor=auto|"/>
+    <!-- undoEntries is QUndoStack::count(), which keeps the three undone
+         clicks for redo. -->
+    <assert-unsaved-changes expect="1" undoEntries="8"/>
+    <redo/>
+    <assert-track-head trackPath="0" live="1" contains="|monitor=on|"/>
+    <undo/>
+
+    <!-- ============================ C. the right-click Monitor menu -->
+    <!-- One builder: the speaker's menu IS the arm menu's Monitor submenu. -->
+    <assert-monitor-menu trackPath="0" menu="arm"
+        contains="Monitor[Auto (tape machine)=1{Input while stopped or recording; the track's own material on Play}|On=0{Always monitor the input}|Off=0{Never monitor the input}]"/>
+    <assert-monitor-menu trackPath="0" menu="speaker"
+        contains="Monitor[Auto (tape machine)=1{Input while stopped or recording; the track's own material on Play}|On=0{Always monitor the input}|Off=0{Never monitor the input}]"/>
+    <assert-monitor-menu trackPath="0" menu="speaker" sameAs="arm"/>
+
+    <click-monitor-speaker trackPath="0" button="right" item="Off"/>
+    <assert-track-head trackPath="0" live="1" contains="|monitor=off|"/>
+    <assert-unsaved-changes expect="1" undoEntries="6"/>
+    <!-- The check mark follows the mode, in both menus alike. -->
+    <assert-monitor-menu trackPath="0" menu="speaker" contains="|Off=1{"/>
+    <assert-monitor-menu trackPath="0" menu="speaker" sameAs="arm"/>
+    <undo/>
+    <assert-track-head trackPath="0" live="1" contains="|monitor=auto|"/>
+    <!-- Picking the mode the lane already has changes nothing and costs no
+         undo step. -->
+    <click-monitor-speaker trackPath="0" button="right" item="Auto (tape machine)"/>
+    <assert-unsaved-changes expect="1" undoEntries="6"/>
+    <redo/>
+    <assert-track-head trackPath="0" live="1" contains="|monitor=off|"/>
+    <undo/>
+    <!-- An item the menu does not have is refused. -->
+    <click-monitor-speaker trackPath="0" button="right" item="Loud" expectReject="true"/>
+
+    <!-- ================================ D. over the selection -->
+    <select-track trackPath="0"/>
+    <select-track trackPath="1" modifiers="ctrl"/>
+    <click-monitor-speaker trackPath="0"/>
+    <assert-track-head trackPath="0" live="1" contains="|monitor=on|"/>
+    <assert-track-head trackPath="1" live="1" contains="|monitor=on|"/>
+    <assert-unsaved-changes expect="1" undoEntries="6"/>
+    <undo/>
+    <assert-track-head trackPath="0" live="1" contains="|monitor=auto|"/>
+    <assert-track-head trackPath="1" live="1" contains="|monitor=auto|"/>
+    <select-track trackPath="0"/>
+
+    <!-- ============================= E. no speaker on a system lane -->
+    <add-send-lane sendName="FX"/>
+    <assert-track-head trackPath="$master" headHeight="160"
+                       contains="|monitor=none|monLit=0|monShown=0"/>
+    <assert-track-head trackPath="$master,0" headHeight="160"
+                       contains="|monitor=none|monLit=0|monShown=0"/>
+    <assert-track-head trackPath="$send0" headHeight="160"
+                       contains="|monitor=none|monLit=0|monShown=0"/>
+    <!-- ...and no Mon entry in its ink: there is no button to colour. -->
+    <assert-track-head trackPath="$master" headHeight="160" absent="Mon.rest"/>
+    <!-- A user lane at the same height still has one. -->
+    <assert-track-head trackPath="0" headHeight="160" contains="|monitor=auto|monLit=0|monShown=1"/>
+
+    <!-- ==================================== F. contrast, one table -->
+    <!-- Released: the head's one light grey on its one dark face. Lit: the
+         Monitor identity face, white glyph. Both >= 4.5:1. -->
+    <assert-button-contrast trackPath="0" buttons="Mon" min="4.5"
+        contains="Mon.rest:#3a3a3a/#d0d0d0,Mon.on:#1f7a80/#ffffff"
+        absent="native"/>
+    <!-- Every other button is unchanged by the newcomer. -->
+    <assert-button-contrast trackPath="0" buttons="M,S,R,T,G,I,A,Mon" min="4.5"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="2"/>
+  </assertions>
+
+</SActionScript>

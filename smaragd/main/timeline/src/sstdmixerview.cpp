@@ -2419,6 +2419,28 @@ QString SStdMixerView::tkDescribeTrackHead( STrack *t )
     return QString();  // no head: the lane is hidden, or in a collapsed folder
 }
 
+bool SStdMixerView::tkClickMonitorSpeaker( STrack *t, const QString &button,
+                                           const QString &item )
+{
+    if( !t ) return false;
+    for( SSMVMixerControl *mc : *controlArray_ ) {
+        if( mc && &mc->getTrack() == t )
+            return button == QLatin1String( "right" )
+                ? mc->tkPickMonitorMenu( QStringLiteral( "speaker" ), item )
+                : mc->tkClickMonitor();
+    }
+    return false;      // no head: the lane is hidden, or in a collapsed folder
+}
+
+QString SStdMixerView::tkDescribeMonitorMenu( STrack *t, const QString &which )
+{
+    if( !t ) return QString();
+    for( SSMVMixerControl *mc : *controlArray_ ) {
+        if( mc && &mc->getTrack() == t ) return mc->tkDescribeMonitorMenu( which );
+    }
+    return QString();
+}
+
 bool SStdMixerView::tkSendFaderKey( STrack *t, const QString &key )
 {
     if( !t ) return false;

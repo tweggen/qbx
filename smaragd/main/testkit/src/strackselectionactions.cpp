@@ -117,6 +117,107 @@ bool STrackHeadToggleAction::readXml( const QDomElement &elem, int /*version*/ )
     return true;
 }
 
+// --- click-monitor-speaker / assert-monitor-menu (QBX-143) --------------------
+
+SApplyResult SClickMonitorSpeakerAction::apply( SProject * )
+{
+    SMainWindow *win = mainWindow();
+    if( !win ) {
+        qWarning() << "click-monitor-speaker: no main window";
+        return { false, nullptr };
+    }
+    if( !win->clickMonitorSpeaker( trackPath_, button_, item_ ) ) {
+        qWarning() << "click-monitor-speaker: no speaker on a head for" << trackPath_
+                   << "or no menu item" << item_;
+        return { false, nullptr };
+    }
+    // The button pushed its own set-monitor-mode; undoing THAT reverses it.
+    return { true, nullptr };
+}
+
+void SClickMonitorSpeakerAction::writeXml( QDomElement &elem ) const
+{
+    elem.setAttribute( "trackPath", trackPath_ );
+    elem.setAttribute( "button", button_ );
+    if( !item_.isEmpty() ) elem.setAttribute( "item", item_ );
+}
+
+bool SClickMonitorSpeakerAction::readXml( const QDomElement &elem, int /*version*/ )
+{
+    trackPath_ = elem.attribute( "trackPath", "0" );
+    button_    = elem.attribute( "button", "left" ).trimmed().toLower();
+    item_      = elem.attribute( "item" );
+    if( button_ != QLatin1String( "left" ) && button_ != QLatin1String( "right" ) ) {
+        qWarning() << "click-monitor-speaker: unknown button:" << button_;
+        return false;
+    }
+    if( button_ == QLatin1String( "right" ) && item_.isEmpty() ) {
+        qWarning() << "click-monitor-speaker: button=\"right\" needs an item";
+        return false;
+    }
+    return true;
+}
+
+SApplyResult SAssertMonitorMenuAction::apply( SProject * )
+{
+    SMainWindow *win = mainWindow();
+    if( !win ) {
+        qWarning() << "assert-monitor-menu: no main window";
+        return { false, nullptr };
+    }
+    const QString desc = win->describeMonitorMenu( trackPath_, menu_ );
+    qInfo().noquote() << "assert-monitor-menu:" << menu_ << "of" << trackPath_ << desc;
+    if( desc.isEmpty() ) {
+        qWarning().noquote() << "assert-monitor-menu FAILED: no" << menu_
+                             << "Monitor menu on a head for" << trackPath_;
+        return { false, nullptr };
+    }
+    if( !contains_.isEmpty() && !desc.contains( contains_ ) ) {
+        qWarning().noquote() << "assert-monitor-menu FAILED:" << desc << "lacks" << contains_;
+        return { false, nullptr };
+    }
+    if( !absent_.isEmpty() && desc.contains( absent_ ) ) {
+        qWarning().noquote() << "assert-monitor-menu FAILED:" << desc
+                             << "unexpectedly contains" << absent_;
+        return { false, nullptr };
+    }
+    if( !sameAs_.isEmpty() ) {
+        const QString other = win->describeMonitorMenu( trackPath_, sameAs_ );
+        if( other != desc ) {
+            qWarning().noquote() << "assert-monitor-menu FAILED: the" << menu_ << "menu"
+                                 << desc << "differs from the" << sameAs_ << "menu" << other;
+            return { false, nullptr };
+        }
+    }
+    return { true, nullptr };
+}
+
+void SAssertMonitorMenuAction::writeXml( QDomElement &elem ) const
+{
+    elem.setAttribute( "trackPath", trackPath_ );
+    elem.setAttribute( "menu", menu_ );
+    if( !contains_.isEmpty() ) elem.setAttribute( "contains", contains_ );
+    if( !absent_.isEmpty() )   elem.setAttribute( "absent", absent_ );
+    if( !sameAs_.isEmpty() )   elem.setAttribute( "sameAs", sameAs_ );
+}
+
+bool SAssertMonitorMenuAction::readXml( const QDomElement &elem, int /*version*/ )
+{
+    trackPath_ = elem.attribute( "trackPath", "0" );
+    menu_      = elem.attribute( "menu", "speaker" ).trimmed().toLower();
+    contains_  = elem.attribute( "contains" );
+    absent_    = elem.attribute( "absent" );
+    sameAs_    = elem.attribute( "sameAs" ).trimmed().toLower();
+    auto known = []( const QString &m ) {
+        return m == QLatin1String( "speaker" ) || m == QLatin1String( "arm" );
+    };
+    if( !known( menu_ ) || ( !sameAs_.isEmpty() && !known( sameAs_ ) ) ) {
+        qWarning() << "assert-monitor-menu: menu/sameAs must be speaker or arm";
+        return false;
+    }
+    return true;
+}
+
 // --- drag-track -------------------------------------------------------------
 
 SApplyResult SDragTrackAction::apply( SProject * /*project*/ )
@@ -549,6 +650,18 @@ static const bool s_reg_trackheadtoggle =
     ( SActionRegistry::instance().registerType(
           QStringLiteral( "track-head-toggle" ),
           [] { return new STrackHeadToggleAction; } ),
+      true );
+
+static const bool s_reg_clickmonitorspeaker =
+    ( SActionRegistry::instance().registerType(
+          QStringLiteral( "click-monitor-speaker" ),
+          [] { return new SClickMonitorSpeakerAction; } ),
+      true );
+
+static const bool s_reg_assertmonitormenu =
+    ( SActionRegistry::instance().registerType(
+          QStringLiteral( "assert-monitor-menu" ),
+          [] { return new SAssertMonitorMenuAction; } ),
       true );
 
 static const bool s_reg_dragtrack =

@@ -421,6 +421,11 @@ const Fixture kFixtures[] = {
       "<select-track trackPath='1,0' modifiers='ctrl+shift'/>" },
     { "track-head-toggle",
       "<track-head-toggle trackPath='1,0' control='solo' on='0'/>" },
+    { "click-monitor-speaker",
+      "<click-monitor-speaker trackPath='1,0' button='right' item='Auto (tape machine)'/>" },
+    { "assert-monitor-menu",
+      "<assert-monitor-menu trackPath='1,0' menu='arm' contains='On=0' absent='Loud'"
+      " sameAs='speaker'/>" },
     { "drag-track",
       "<drag-track trackPath='1,0' targetRow='2' mode='before'/>" },
     { "assert-track-selection",
@@ -1696,6 +1701,10 @@ const LaneRow kLaneRows[] = {
     { "track-head-toggle",  NotApplicable,
       "drives whichever head buttons exist; each underlying verb carries its own "
       "row above, so the refusals apply through it rather than to it" },
+    { "click-monitor-speaker", NotApplicable,
+      "drives the head's monitor speaker, which a system lane's head does not "
+      "have; the verb it submits, set-monitor-mode, is Refused above" },
+    { "assert-monitor-menu", Accept, "read-only" },
     { "drag-track",     NotApplicable,
       "the UI gesture for move-track / reparent-track, both of which are Refused "
       "above; the master lane's head additionally draws no drag grip (D5)" },

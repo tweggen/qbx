@@ -373,4 +373,64 @@ private:
     QString differsFrom_;
 };
 
+// click-monitor-speaker -- the track head's MONITOR SPEAKER (QBX-143).
+//
+//   trackPath = "0"       index-path; the lane must have a HEAD
+//   button    = "left"    left = click the REAL button (its clicked() signal):
+//                         the next mode, Auto -> On -> Off -> Auto
+//                         right = build the menu its right-click opens and
+//                         trigger the item labelled `item`
+//   item      = ""        (right only) e.g. "On", "Off", "Auto (tape machine)"
+//
+// Not undoable itself: the button pushes its own set-monitor-mode (one per
+// selected lane, in one macro), which `<undo/>` reverses. REFUSED when the
+// lane has no head, the head has no speaker (a system lane), or the menu has
+// no such item.
+class SClickMonitorSpeakerAction : public SAction {
+public:
+    QString name() const override { return QStringLiteral( "click-monitor-speaker" ); }
+    QStringList knownAttributes() const override
+    { return { QStringLiteral( "trackPath" ), QStringLiteral( "button" ),
+               QStringLiteral( "item" ) }; }
+    SApplyResult apply( SProject *project ) override;
+    void writeXml( QDomElement &elem ) const override;
+    bool readXml( const QDomElement &elem, int version ) override;
+
+private:
+    QString trackPath_ = QStringLiteral( "0" );
+    QString button_    = QStringLiteral( "left" );
+    QString item_;
+};
+
+// assert-monitor-menu -- the Monitor menu of a lane's LIVE head (QBX-143).
+//
+//   trackPath = "0"
+//   menu      = "speaker" the speaker's right-click menu, or "arm" -- the
+//                         "Monitor" submenu of the arm button's right-click menu
+//   contains / absent     substring checks against
+//                         Monitor[<label>=<0|1>{<tooltip>}|...]
+//   sameAs    = ""        "speaker" | "arm": the OTHER menu's spelling must be
+//                         identical -- the two are one builder, and a copy that
+//                         drifted by one label, tooltip or check fails here
+//
+// Read-only. Fails when the menu does not exist.
+class SAssertMonitorMenuAction : public SAction {
+public:
+    QString name() const override { return QStringLiteral( "assert-monitor-menu" ); }
+    QStringList knownAttributes() const override
+    { return { QStringLiteral( "trackPath" ), QStringLiteral( "menu" ),
+               QStringLiteral( "contains" ), QStringLiteral( "absent" ),
+               QStringLiteral( "sameAs" ) }; }
+    SApplyResult apply( SProject *project ) override;
+    void writeXml( QDomElement &elem ) const override;
+    bool readXml( const QDomElement &elem, int version ) override;
+
+private:
+    QString trackPath_ = QStringLiteral( "0" );
+    QString menu_      = QStringLiteral( "speaker" );
+    QString contains_;
+    QString absent_;
+    QString sameAs_;
+};
+
 #endif  // STRACKSELECTIONACTIONS_H

@@ -182,6 +182,12 @@ public:
     // include app/timeline (testkit CONTRACT inv. 5).
     bool selectTrackGesture( const QString &trackPath, Qt::KeyboardModifiers mods );
     bool toggleTrackHead( const QString &trackPath, const QString &which, bool on );
+    // ...and the head's MONITOR SPEAKER (QBX-143): a left click on the real
+    // button, or (button "right") the item `item` of the menu its right-click
+    // opens; and that head's Monitor menu described ("speaker" | "arm").
+    bool clickMonitorSpeaker( const QString &trackPath, const QString &button,
+                              const QString &item );
+    QString describeMonitorMenu( const QString &trackPath, const QString &which );
     // ...and a grip-drag of a head onto a lane row (nest) or onto its top
     // boundary (reorder / pop out), which is the only route to the multi-track
     // move arithmetic in endTrackDrag.

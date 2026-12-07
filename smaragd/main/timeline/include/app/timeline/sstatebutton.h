@@ -8,8 +8,9 @@
 
 class QPushButton;
 
-// THE TRACK HEAD'S STATE BUTTONS -- M, S, R, T, G, I and A -- and the ONE place
-// their colours are named (QBX-354).
+// THE TRACK HEAD'S STATE BUTTONS -- M, S, R, T, G, I and A, and the monitor
+// speaker after the name (QBX-143) -- and the ONE place their colours are named
+// (QBX-354).
 //
 // Each button carries its own style sheet, so the widget style never reaches
 // it (theme CONTRACT, "Two things this style does NOT do"): whatever this file
@@ -35,7 +36,10 @@ class QPushButton;
 // QStyleSheetStyle draws the whole box itself.
 namespace SStateButton {
 
-enum class Kind { Mute, Solo, Arm, Takes, Group, Instrument };
+// Monitor is the speaker after the track name (QBX-143). Its ENGAGED state
+// is "lit": the track's input is audible right now (SLiveMonitor::
+// isInputMonitored); its mode is the glyph, not a colour.
+enum class Kind { Mute, Solo, Arm, Takes, Group, Instrument, Monitor };
 
 // A face and the letter painted on it.
 struct Ink {

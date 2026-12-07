@@ -439,6 +439,7 @@ set(APP_UI_FILES
     timeline/include/app/timeline/sfadercurve.h
     timeline/include/app/timeline/spanscale.h
     timeline/include/app/timeline/sstatebutton.h
+    timeline/include/app/timeline/smonitorspeaker.h
     timeline/include/app/timeline/sfollowplayhead.h
     timeline/include/app/timeline/slevelmeter.h
     timeline/include/app/timeline/strackheaderresizer.h
@@ -452,6 +453,7 @@ set(APP_UI_FILES
     timeline/src/sgridtoolbar.cpp
     timeline/src/sobjecttreeview.cpp
     timeline/src/ssmvmixercontrol.cpp
+    timeline/src/smonitorspeaker.cpp
     timeline/src/sstatebutton.cpp
     timeline/src/ssubmit.cpp
     timeline/src/strackgestures.cpp

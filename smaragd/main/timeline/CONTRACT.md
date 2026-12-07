@@ -2343,3 +2343,65 @@ an arrangement tab, with the master's selection unchanged. NOT gated: the
 drawn rectangle (paint only), the edge pan under a held band (the seam grows
 the canvas so the move never reaches the edge), and a band whose vertical span
 crosses a collapsed folder (the rule above, stated rather than witnessed).
+
+### inv. 70 — THE MONITOR SPEAKER SHOWS THE MODE AND IS LIT BY THE LIVE LANE'S OWN ANSWER (QBX-143)
+
+**What it is.** A small speaker after the track-name field of every arranger
+track head (`SMonitorSpeaker`, REAPER style), in ONE box with the name
+(`qNameBox_`), so wherever `placeLabel()` puts the name the speaker rides with
+it and hides with it, never clipped (`monShown=`). It shows two things and
+keeps them apart:
+
+- the **MODE** is the glyph: a speaker with an "A" (Auto), with sound waves
+  (On), struck through (Off) — every mode visible at rest;
+- **LIT** is the face: the `Kind::Monitor` engaged colour of the head's ONE
+  colour table (`sstatebutton.h`, QBX-354) while the track's input is
+  audible right now, the released face otherwise. It is the button's CHECKED
+  state, so `ink=` and `assert-button-contrast` read it like any head button;
+  the glyph is painted in the letter colour read back off the button's own
+  sheet (`SStateButton::painted`), so it is held to the same 4.5:1.
+
+**LIT IS ASKED, NEVER WORKED OUT.** The head reads
+`SLiveMonitor::isInputMonitored()` — the pump is running and the PUBLISHED
+closure monitors the track's input (`SLiveClosure::monitorsInput`: its audio
+input is one the plan attaches, the very test `SLivePlanBuilder::build` makes,
+or it is the armed end of a MIDI feed). That closure is where
+`{armed && monitorEffective}`, the `mixer/monitorArming` option and every skip
+(no input, no instrument) were already applied; a head that re-derived the
+rule from `isArmedForRecording()` and `monitorEffective()` would light an
+armed lane with no input, and stay dark on an unarmed On lane under `any`.
+The head re-reads on `SLiveMonitor::monitoredInputsChanged()`, which the
+monitor raises at the END of any public step that moved the set (a
+`HeardScope` at each entry point: refresh, the transport edges, a project
+switch, a render's suspension, the disarm tail, the demand tick) and only when
+it moved. That sender outlives the project, so the connection is an outliving
+one, cut with the track (QBX-300). The glyph follows `trackInputChanged`,
+which `setMonitorMode` emits, undo included.
+
+**The gestures.** A LEFT click asks for the NEXT mode, Auto → On → Off → Auto,
+through `setMonitorMode_` — `set-monitor-mode` over the head's toggle targets
+(the selection when the lane is in it), one undo step. A click never flips
+LIT (`nextCheckState()` is a no-op): whether the new mode makes the input
+audible is the live lane's to say. A RIGHT click opens the Monitor menu, built
+by `fillMonitorMenu_` — the ONE builder the arm button's right-click menu uses
+for its "Monitor" submenu. Never a second copy of the rows: a label, tooltip or
+check that drifted between the two would show the user two different menus for
+one setting.
+
+**No speaker on a system lane** (master, sends, conductor): `set-monitor-mode`
+is refused there for every mode (proposal 45 D6), so the lane has no mode to
+show. `qMon_` is null; `monitor=none`. (The R button is still drawn on a
+system lane and its press refused with a status line; that asymmetry predates
+this and is not this invariant's business.)
+
+Gates: `track_head_monitor_speaker.qxa` (the three modes at every density, the
+click cycle one undo step per click, the right-click menu `sameAs` the arm
+menu's, a pick as one undo step, the selection broadcast, no speaker on the
+master, conductor and a send, contrast) and `track_head_monitor_lit.qxa`
+(Auto/On/Off armed and unarmed across stop, play and record, an armed lane
+with no input, an unarmed On lane under `mixer/monitorArming=any` — each read
+off the ARRANGER's own head, `live="1"`, and held against `assert-input-meter`
+`live=`); `statebutton_ink_test` covers the Monitor colours. NOT gated: the
+glyph's pixels (hand check; `assert-track-head grabPng=` paints it), and a
+private menu copy that is VERBATIM — it is behaviourally identical and only
+review can see it; `sameAs` catches it from the first drift.

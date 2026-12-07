@@ -20,6 +20,21 @@ bool SLiveClosure::contains( const STrack *t ) const
     return std::find( ordered.begin(), ordered.end(), t ) != ordered.end();
 }
 
+bool SLiveClosure::hearsAudioInputOf( const STrack *t ) const
+{
+    return sliveplan::isAudioInput( t )
+        && std::find( sources.begin(), sources.end(), t ) != sources.end();
+}
+
+bool SLiveClosure::monitorsInput( const STrack *t ) const
+{
+    if( !t ) return false;
+    if( hearsAudioInputOf( t ) ) return true;
+    for( const SLiveMidiFeed &f : midiFeeds )
+        if( f.armed == t ) return true;
+    return false;
+}
+
 bool SLiveClosure::isOutsideMaster( const STrack *t ) const
 {
     return std::find( outsideMaster.begin(), outsideMaster.end(), t )
@@ -368,9 +383,7 @@ SLivePlanBuilder::build( const SLiveClosure &closure, const Params &params,
         // from MIDI is design section 3 case (ii): slot 0 is a generator and
         // the slot's audio input is silence, so asking for one here would open
         // the machine's microphone for a track that never wanted it.
-        if( sliveplan::isAudioInput( t )
-            && std::find( closure.sources.begin(), closure.sources.end(), t )
-                   != closure.sources.end() )
+        if( closure.hearsAudioInputOf( t ) )
             tp.input = sourceFor ? sourceFor( t ) : nullptr;
 
         // The children. A child track in the closure is a LIVE child (already

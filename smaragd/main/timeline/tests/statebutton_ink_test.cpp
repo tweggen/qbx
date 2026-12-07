@@ -73,7 +73,7 @@ int main( int argc, char **argv )
     using K = SStateButton::Kind;
     const std::pair<K, const char *> kinds[] = {
         { K::Mute, "M" }, { K::Solo, "S" }, { K::Arm, "R" }, { K::Takes, "T" },
-        { K::Group, "G" }, { K::Instrument, "I" } };
+        { K::Group, "G" }, { K::Instrument, "I" }, { K::Monitor, "Mon" } };
 
     checkInk( QStringLiteral( "released" ), SStateButton::released() );
     checkInk( QStringLiteral( "released:hover" ), SStateButton::releasedHover() );
