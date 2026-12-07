@@ -5,6 +5,7 @@
 #include <qobject.h>
 #include <QFontMetrics>
 #include <QGuiApplication>
+#include <QHash>
 
 #include "app/model/slink.h"
 #include "app/model/sautomationlane.h"
@@ -225,7 +226,11 @@ int scutFadeHandleX( const QRect &clipRect, int trueEndX, bool isFadeOut,
     const int halfW = SCUT_LOOP_HANDLE_W / 2;
     const int lo = clipRect.left()  + edgeBandPx + halfW;
     const int hi = clipRect.right() - edgeBandPx - halfW;
-    if( hi - lo < SCUT_LOOP_HANDLE_W ) return -1;   // no room for a handle
+    // INT_MIN, not -1: since QBX-147 the clip rect may reach off screen, so a
+    // handle's x can be legitimately negative. A -1 sentinel read every such
+    // handle as "no room" and dropped BOTH handles of a clip whose start was
+    // scrolled off -- the fade-out with it.
+    if( hi - lo < SCUT_LOOP_HANDLE_W ) return SCUT_FADE_NO_ROOM;
     int x = trueEndX;
     if( x < lo ) x = lo;
     if( x > hi ) x = hi;
@@ -234,6 +239,57 @@ int scutFadeHandleX( const QRect &clipRect, int trueEndX, bool isFadeOut,
     // state and the user is more likely to be building it from the left.
     (void) isFadeOut;
     return x;
+}
+
+SCutFadeHandleBoxes scutFadeHandleBoxes(
+    const QRect &clipRect, const QRect &visibRect, const twClipFade &fade,
+    length_t dur, offset_t clipStart,
+    const std::function<offset_t( int )> &timeOf )
+{
+    SCutFadeHandleBoxes r;
+    if( dur <= 0 || clipRect.width() < 2 ) return r;
+    const int L = clipRect.left(), R = clipRect.right();
+    // Clip-relative time at pixel x, clamped at the clip's start exactly as
+    // the ramp's own per-pixel walk clamps it.
+    auto relOf = [&]( int x ) -> int64_t {
+        int64_t rel = (int64_t) timeOf( x ) - (int64_t) clipStart;
+        return rel < 0 ? 0 : rel;
+    };
+    // The fade-in's end: the FIRST pixel whose time has reached it. The
+    // fade-out's start: the LAST pixel whose time has not passed it. Both are
+    // monotone in x, so a binary search over the WHOLE clip -- not only the
+    // visible part, which is the QBX-147 defect -- costs a few dozen calls
+    // however far the clip reaches off screen.
+    int inX = L;
+    if( fade.inLen > 0 ) {
+        int lo = L, hi = R + 1;
+        while( lo < hi ) {
+            const int mid = lo + ( hi - lo ) / 2;
+            if( relOf( mid ) >= (int64_t) fade.inLen ) hi = mid; else lo = mid + 1;
+        }
+        inX = ( lo <= R ) ? lo : L;     // never reached: the main-era fallback
+    }
+    int outX = R;
+    if( fade.outLen > 0 ) {
+        const int64_t outStart = (int64_t) dur - (int64_t) fade.outLen;
+        int lo = L - 1, hi = R;         // last x in [L,R] with rel <= outStart
+        while( lo < hi ) {
+            const int mid = lo + ( hi - lo + 1 ) / 2;
+            if( relOf( mid ) <= outStart ) lo = mid; else hi = mid - 1;
+        }
+        outX = ( lo >= L ) ? lo : R;    // never reached: the main-era fallback
+    }
+    const int xs[2] = { inX, outX };
+    QRect *boxes[2] = { &r.in, &r.out };
+    for( int k = 0; k < 2; ++k ) {
+        const int hx = scutFadeHandleX( clipRect, xs[k], k == 1,
+                                        SCUT_FADE_EDGE_BAND_PX );
+        if( hx == SCUT_FADE_NO_ROOM ) return SCutFadeHandleBoxes(); // too narrow
+        const QRect box = scutFadeHandleRect( clipRect, hx );
+        if( box.isNull() ) return SCutFadeHandleBoxes(); // lane too short
+        if( box.intersects( visibRect ) ) *boxes[k] = box;
+    }
+    return r;
 }
 
 namespace {
@@ -253,6 +309,31 @@ void drawLoopHandle( QPainter &p, const QRect &clipRect, int x )
 }
 
 namespace {
+struct FadeProbeRec { QRect in, out; };
+bool s_fadeProbeArmed = false;
+QHash<const SLink *, FadeProbeRec> &fadeProbe()
+{
+    static QHash<const SLink *, FadeProbeRec> h;
+    return h;
+}
+}
+
+void scutFadeProbeArm( bool on )
+{
+    s_fadeProbeArmed = on;
+    fadeProbe().clear();
+}
+
+bool scutFadeProbeRead( const SLink *lk, QRect &in, QRect &out )
+{
+    auto it = fadeProbe().constFind( lk );
+    if( it == fadeProbe().constEnd() ) { in = out = QRect(); return false; }
+    in = it->in;
+    out = it->out;
+    return true;
+}
+
+namespace {
 // THE FADE RAMPS AND THEIR GRAB HANDLES (proposal 43 N5 UI).
 //
 // Per-PIXEL, asking the context for each pixel's time, exactly as
@@ -269,16 +350,17 @@ void drawFadeHandles( QPainter &p, const QRect &visibRect, SRenderContext &ctx,
 {
     const twClipFade fade = cut.getFade();
     const length_t dur = cut.getDuration();
-    if( dur <= 0 || visibRect.width() < 2 ) return;
+    if( dur <= 0 ) return;
 
     const offset_t base = lk.getStartTime();
     const int span = visibRect.height() - 1;
-    if( span < 2 ) return;
 
-    // The ramp, and the two pixels the handles want, in ONE pass.
-    int inEndX = -1, outStartX = -1;
+    // The RAMP, per visible pixel. The HANDLES are placed by
+    // scutFadeHandleBoxes below, against the clip's TRUE rect (QBX-147) --
+    // and are NOT subject to the ramp's own minimum width: a handle whose box
+    // reaches a sliver of visible clip is hit there, so it is drawn there.
     QVector<QPoint> poly;
-    if( !fade.none() ) {
+    if( !fade.none() && visibRect.width() >= 2 && span >= 2 ) {
         poly.reserve( visibRect.width() + 1 );
         for( int x = visibRect.left(); x <= visibRect.right(); ++x ) {
             offset_t rel = ctx.getTimeOf( x ) - base;
@@ -286,30 +368,35 @@ void drawFadeHandles( QPainter &p, const QRect &visibRect, SRenderContext &ctx,
             const double g = fade.gainAt( (int64_t) rel, (int64_t) dur );
             poly.append( QPoint( x, visibRect.bottom()
                                      - (int) ( g * span + 0.5 ) ) );
-            if( inEndX < 0 && fade.inLen > 0 && rel >= fade.inLen ) inEndX = x;
-            if( fade.outLen > 0 && rel <= dur - fade.outLen ) outStartX = x;
         }
         if( poly.size() >= 2 ) {
             p.setPen( QPen( QColor( 250, 250, 200, 210 ), 2 ) );
             p.drawPolyline( poly.constData(), poly.size() );
         }
     }
-    if( inEndX < 0 )    inEndX    = visibRect.left();
-    if( outStartX < 0 ) outStartX = visibRect.right();
+    // THE ONE POSITION FUNCTION (QBX-147/148), shared with the hit test.
+    const QRect full = ctx.clipRect().isNull() ? visibRect : ctx.clipRect();
+    const SCutFadeHandleBoxes boxes = scutFadeHandleBoxes(
+        full, visibRect, fade, dur, base,
+        [&ctx]( int x ) { return ctx.getTimeOf( x ); } );
 
-    struct H { int trueX; bool out; length_t len; };
-    const H hs[2] = { { inEndX, false, fade.inLen },
-                      { outStartX, true, fade.outLen } };
+    struct H { QRect box; bool out; length_t len; };
+    const H hs[2] = { { boxes.in, false, fade.inLen },
+                      { boxes.out, true, fade.outLen } };
     for( const H &h : hs ) {
-        const int hx = scutFadeHandleX( visibRect, h.trueX, h.out,
-                                        SCUT_FADE_EDGE_BAND_PX );
-        if( hx < 0 ) return;                    // clip too narrow for handles
-        QRect box = scutFadeHandleRect( visibRect, hx );
-        if( box.isNull() ) return;              // lane too short for a grip
+        const QRect &box = h.box;
+        if( box.isNull() ) continue;            // off screen, or no room
+        if( s_fadeProbeArmed ) {
+            FadeProbeRec &r = fadeProbe()[ &lk ];
+            ( h.out ? r.out : r.in ) = box;
+        }
         p.fillRect( box, h.len > 0 ? QColor( 250, 240, 170 )
                                    : QColor( 200, 200, 190, 150 ) );
+        // The outline INSIDE the box: QPainter strokes a QRect one pixel past
+        // its right and bottom edges, which drew a column and a row that the
+        // hit test (box.contains) never answers for.
         p.setPen( QColor( 40, 40, 40 ) );
-        p.drawRect( box );
+        p.drawRect( box.adjusted( 0, 0, -1, -1 ) );
         // A DIAGONAL grip, so a fade handle never reads as a loop handle --
         // which carries two vertical bars and sits in the same family of box.
         p.setPen( QColor( 90, 90, 90 ) );

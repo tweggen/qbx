@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-147 / QBX-148: A FADE-IN HANDLE SITS AT THE CLIP'S TRUE START, OR NOWHERE.
+
+  The clip is scrolled so its first second is left of the view. On main the
+  fade-in handle was placed against the clip's VISIBLE rect, so it was drawn
+  just inside the view's left edge (measured at 100 px/s panned 1 s: x 7..15,
+  107 px from the true start) for a
+  zero fade and for a fade whose end is also off screen — and neither the
+  hover nor the press found it at any pixel (in.hover=none, in.mismatch=252),
+  because the hit test placed it against the true edge, off screen.
+
+  `assert-fade-handles` reads what the painter actually FILLED (a paint
+  probe), and sweeps every pixel of the lane through the real hover and the
+  real press: `mismatch=0` says the three agree on every pixel.
+-->
+<SActionScript version="1" name="fade_handles_scrolled_start">
+  <setup project="new"/>
+  <actions>
+    <snap-to-grid-disable/>
+    <add-track index="-1"/>
+    <add-sample trackIndex="0" filePath="../test_gapsaw.wav" timePos="0"/>
+    <!-- 50 px/s, panned 0.5 s: the 4 s clip spans x -25..175. -->
+    <set-lane-view secondWidth="50" scrollX="24000"/>
+
+    <!-- No fade: the fade-in handle's place (8 px inside the true start) is
+         off screen, so there is NO fade-in handle — not one pinned to the
+         view's edge. The fade-out handle is on screen and agrees. -->
+    <assert-fade-handles track="0" clip="0" grabWidth="900" grabHeight="600"
+        contains="in.drawn=none|;in.hover=none|;in.press=none|;in.mismatch=0|;out.fromEnd=8|;out.mismatch=0|"/>
+
+    <!-- A fade-in whose end (-12 px) is off screen: still no handle. -->
+    <set-clip-fade clip="0,0" fadeIn="12000" fadeOut="0" shape="linear"/>
+    <assert-fade-handles track="0" clip="0" grabWidth="900" grabHeight="600"
+        contains="in.drawn=none|;in.hover=none|;in.press=none|;in.mismatch=0|;out.mismatch=0|"/>
+
+    <!-- A fade-in whose end (2 s, x 75) is on screen: the handle is there,
+         100 px from the true start minus half its width, and hover and press
+         find exactly the box that was drawn. -->
+    <set-clip-fade clip="0,0" fadeIn="96000" fadeOut="0" shape="linear"/>
+    <assert-fade-handles track="0" clip="0" grabWidth="900" grabHeight="600"
+        contains="in.drawn=71..79|;in.hover=71..79|;in.press=71..79|;in.fromStart=96|;in.mismatch=0|;out.mismatch=0|"/>
+  </actions>
+</SActionScript>

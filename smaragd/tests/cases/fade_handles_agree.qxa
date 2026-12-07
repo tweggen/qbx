@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-148: EVERY DRAWN FADE HANDLE IS HOVERABLE AND GRABBABLE, PIXEL FOR PIXEL.
+
+  On main, with the clip wholly on screen, a PARKED handle (a zero fade, or one
+  shorter than the edge band) was hit one pixel off where it was drawn: the
+  painter placed it against the track renderer's `(int)startX + 1` rect, the
+  hit test against `getXPosOfOffset(start)`. Measured at 50 px/s (clip
+  0..200): fade-in drawn 8..16, hit 7..15;
+  fade-out drawn 183..191, hit 184..192 — a drawn column nothing answered
+  for, and a hit column where nothing was drawn (mismatch=56 each).
+-->
+<SActionScript version="1" name="fade_handles_agree">
+  <setup project="new"/>
+  <actions>
+    <snap-to-grid-disable/>
+    <add-track index="-1"/>
+    <add-sample trackIndex="0" filePath="../test_gapsaw.wav" timePos="0"/>
+
+    <!-- 40 px/s: the 4 s clip spans x 0..160, both edges on screen. -->
+    <set-lane-view secondWidth="40" scrollX="0"/>
+    <assert-fade-handles track="0" clip="0" grabWidth="900" grabHeight="600"
+        contains="in.drawn=8..16|;in.hover=8..16|;in.press=8..16|;in.mismatch=0|;out.drawn=143..151|;out.hover=143..151|;out.press=143..151|;out.fromEnd=8|;out.mismatch=0|"/>
+
+    <!-- Fades long enough to leave the band: the handles follow them. -->
+    <set-clip-fade clip="0,0" fadeIn="48000" fadeOut="48000" shape="linear"/>
+    <assert-fade-handles track="0" clip="0" grabWidth="900" grabHeight="600"
+        contains="in.mismatch=0|;out.mismatch=0|"
+        absent="in.drawn=none|;out.drawn=none|"/>
+
+    <!-- An odd zoom, where the two old derivations of the clip's x rounded
+         apart: a parked fade-in and an unparked fade-out. -->
+    <set-clip-fade clip="0,0" fadeIn="2000" fadeOut="30000" shape="linear"/>
+    <set-lane-view secondWidth="37" scrollX="0"/>
+    <assert-fade-handles track="0" clip="0" grabWidth="900" grabHeight="600"
+        contains="in.mismatch=0|;out.mismatch=0|"
+        absent="in.drawn=none|;out.drawn=none|"/>
+
+    <!-- Only the clip's last 20 px on screen: the fade-out handle's true
+         place is visible, so it is drawn and found there; the fade-in's is
+         not. On main nothing was drawn here at all. -->
+    <set-clip-fade clip="0,0" fadeIn="0" fadeOut="0" shape="linear"/>
+    <set-lane-view secondWidth="100" scrollX="182400"/>
+    <assert-fade-handles track="0" clip="0" grabWidth="900" grabHeight="600"
+        contains="in.drawn=none|;in.mismatch=0|;out.fromEnd=8|;out.mismatch=0|"/>
+
+    <!-- The synthesized grab aims at the same box: a drag from the fade-in
+         handle still lands the fade exactly (inv. 40's measurement). -->
+    <set-lane-view secondWidth="40" scrollX="0"/>
+    <drag-clip-edge track="0" clip="0" edge="fadein" toTime="48000"/>
+    <assert-hover-mode track="0" clip="0" edge="fadein" mode="Fade in"/>
+    <assert-hover-mode track="0" clip="0" edge="fadeout" mode="Fade out"/>
+  </actions>
+</SActionScript>

@@ -1376,7 +1376,10 @@ is why the gate asserts the exact number.
 
 **ONE GEOMETRY FUNCTION** — `scutFadeHandleX` / `scutFadeHandleRect` — serves
 the renderer, `SMVActualView::fadeHandleAt` AND `dragClipEdge`'s
-`edge="fadein"/"fadeout"` driver. That is inv. 32's rule (proposal 41 M7),
+`edge="fadein"/"fadeout"` driver. (Since QBX-147/148 all three reach them
+through `scutFadeHandleBoxes`, placed against the clip's TRUE rect — inv. 69;
+before that the renderer used the VISIBLE rect and the claim was false
+whenever a clip edge was off screen.) That is inv. 32's rule (proposal 41 M7),
 which this codebase arrived at only after paint and hit-test drifted apart for
 two milestones and shipped green: a handle you can see and cannot grab is worse
 than no handle, and a synthesized gesture aiming at an approximation of the box
@@ -2343,3 +2346,57 @@ an arrangement tab, with the master's selection unchanged. NOT gated: the
 drawn rectangle (paint only), the edge pan under a held band (the seam grows
 the canvas so the move never reaches the edge), and a band whose vertical span
 crosses a collapsed folder (the rule above, stated rather than witnessed).
+
+### inv. 69 — A FADE HANDLE SITS AT THE CLIP'S TRUE EDGE, AND ONE FUNCTION PLACES IT FOR PAINT AND HIT TEST (QBX-147/148)
+
+A clip's fade-in handle belongs at the clip's TRUE start and its fade-out
+handle at its TRUE end (each parked clear of the edge band by
+`scutFadeHandleX`, inv. 40). When that position is off screen there is NO
+handle: it is never pinned to the edge of the view.
+
+**What main did.** `drawFadeHandles` placed both handles against the clip's
+VISIBLE rect — the part the track renderer had clamped to the lane — so with
+the clip's start scrolled off, the fade-in handle was drawn 8 px inside the
+view's left edge (and the fade-out handle inside its right edge when the end
+was off), while `fadeHandleAt` placed them against the true edge, off screen.
+A handle the user could see and could neither hover nor grab (QBX-148), at a
+place that said nothing about the clip (QBX-147). Worse, the hit test read the
+fade-in's NEGATIVE x as `scutFadeHandleX`'s `-1` "no room" sentinel and
+returned before testing the fade-out, so a clip whose start was scrolled off
+had NO grabbable handle at all — its correctly drawn fade-out included. The
+sentinel is now `SCUT_FADE_NO_ROOM` (`INT_MIN`). And even fully on screen the
+two disagreed by a pixel for a parked handle: the painter's rect starts at the
+track renderer's `(int)startX + 1`, the hit test's at `getXPosOfOffset(start)`.
+
+**The rule.** `scutFadeHandleBoxes` is THE position function. It takes the
+clip's content rect UNCLIPPED (`SRenderContext::clipRect`, set by the lane
+renderer) and the visible rect, finds each fade's end by walking the context's
+own pixel→time map over the WHOLE clip (a binary search, so a clip reaching
+far off screen costs a few dozen calls), parks it, and keeps a box only if it
+reaches the visible rect. The unclipped rect itself comes from ONE mapping,
+`STrackRendererInline::clipContentRect`, which `draw()` places every clip with
+and `SMVActualView::fadeHandleBoxes` calls for the hit test, `fadeHandleAt`,
+the hover cursor and `grabPointFor`'s `fadein`/`fadeout` grab. Nothing in the
+arranger derives a fade handle's x from `getXPosOfOffset`.
+
+The outline is stroked INSIDE the box (`drawRect(box.adjusted(0,0,-1,-1))`):
+QPainter strokes a QRect one pixel past its right and bottom edges, a column
+and row `box.contains()` never answered for.
+
+**Gate.** `assert-fade-handles` paints with the paint probe armed (the boxes
+`drawFadeHandles` actually FILLED) and sweeps every lane pixel through the
+real hover and the real press hit test, reporting where each handle is drawn,
+hovered and pressed, where the drawn box sits against the clip's true edges,
+and the pixels on which the three disagree. Cases: `fade_handles_scrolled_start`,
+`fade_handles_scrolled_end`, `fade_handles_agree`.
+
+**Open (QBX-148, needs a decision).** Two overlapping clips on a SHORT lane:
+the later clip's fade-in handle is drawn over the earlier clip's tag chip and
+hovers as "Fade in", but D15's tag-first PRESS lands on the earlier clip
+(measured at trackHeight 24: 90 lane pixels where hover and press disagree;
+at 18 the press never reaches the handle). Ranking a visible fade handle above
+an occluded chip is a change to D15, so it is not made here.
+
+**NOT gated:** the outline inside the box (the probe reads the FILLED box, not
+the stroke), the warp-marker strip a press tests first, and take lanes (a
+take column's `drawTake` draws no fade handles).
