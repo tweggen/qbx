@@ -85,7 +85,12 @@
 //   Pass 2 places the leftovers on a key the kit leaves empty NEAR their
 //   role's standard keys: at most kNearby (6) semitones away, the nearest
 //   first, the lower of two equally near; kicks only DOWNWARD from 36 (35,
-//   34, 33, ...), toms only UPWARD from 48. Nothing free nearby: "on top",
+//   34, 33, ...), toms only UPWARD from 48. A glued variant goes its own way
+//   from its role's first key (QBX-390): marked above the plain sound (h, hh;
+//   a hat's or cymbal's l) upward first, marked below (l, ll; a hat's or
+//   cymbal's s) downward first, within kNearby, then the other way; so a
+//   one-key role's series lll..hh lands in ascending keys. A kick's variant
+//   too; a plain-numbered kick still goes only down. Nothing free nearby: "on top",
 //   the free keys 82..127 upward, then 34..0 downward. What is not
 //   classified, and what is ambiguous, takes the next of those free keys
 //   after every leftover, in path order. A file that finds no key at all is
