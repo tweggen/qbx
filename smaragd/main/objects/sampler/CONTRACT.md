@@ -46,6 +46,10 @@ replaces the program with them in one undo step (invariant 36). Since stage 2
 a file whose name settles no role takes the role its SOUND says
 (`sdrumaudio.h`, a pure analysis over samples; invariant 37).
 
+Since QBX-393 the editor's Pad and Key views EXCHANGE two sounds' keys, or
+move a sound to an empty key, through `exchange-zone-keys`
+(`ssamplerexchange.h`; invariant 48).
+
 Public headers: app/objects/sampler/*.h
 
 Depends on (engine): tw/core, tw/graph, **tw/sampler** (the editable program
@@ -1359,6 +1363,65 @@ changed for it.
       three events with `QMimeData::setUrls`); the chooser's menu and the
       vault folder dialog (the seam answers after them); the greyed entry
       under `SMARAGD_VAULT_DIR=off` (read at startup; no cross-process case).
+
+### QBX-393: exchanging the sounds on two keys
+
+48. **A PAD DRAGGED ONTO A PAD, OR A KEY ONTO A KEY, EXCHANGES THE SOUNDS; ONTO
+    AN EMPTY KEY IT MOVES THE SOUND** (the author's decision of 2026-12-07).
+    The verb is `exchange-zone-keys fromKey toKey` (`ssamplerexchange.h`);
+    the editor's Pad and Key views submit it (samplerui item 22).
+    - **A sound is the zones covering a key** (the core's `zonesCoveringKey`,
+      at any velocity), so stacked velocity zones move together, keeping
+      their layout. Only `keyLo`, `keyHi` and `rootKey` change; the zones
+      keep their ids, layers and every other value, so the pads (which name
+      KEYS), the keyboard and incoming notes all follow. No pad is
+      re-pointed: `set-pad-key` stays the pad-only edit, and a pad past the
+      defaults or with a `<Pads>` row acts through its key like any other.
+    - **The rule is ONE function**, `ssamplerexchange::plan(model, from, to)`,
+      which the verb applies and the drag previews (live refusal on the
+      status line), so the two never disagree. With A the zones on `from`
+      and B those on `to`: B empty, or B the same set as A (a sound dragged
+      by one of its own keys), is a MOVE of A by `to - from`; A and B
+      disjoint is an EXCHANGE of their key SPANS (lowest keyLo .. highest
+      keyHi): A moves by `spanB.lo - spanA.lo`, B by the opposite, only when
+      the spans hold the same number of keys (one-key drum zones always do;
+      two 12-key melodic zones swap ranges).
+    - **`rootKey` moves with its range, by the same offset, always** -- a
+      root outside the range too. So every key of the sound keeps its
+      distance to the root and the sound plays on its new keys exactly as on
+      its old ones: the pitch (the core's `key - rootKey` when `keyTrack` is
+      on and the zone is not in tempo mode) and the filter key tracking
+      (`filterKeyTrack * (key - rootKey)`) alike. A stretched (tempo-mode)
+      zone or one with `keyTrack` off has no key pitch to keep; its root
+      moves anyway, which keeps its filter key tracking unchanged.
+    - **Refused, nothing changed**: a key outside 0..127; `from == to`; no
+      zone on `from` (no sound to move); A and B sharing some zones but not
+      all (which sound moves is ambiguous); an exchange of spans of
+      different widths; a moved `keyLo`, `keyHi` or `rootKey` outside
+      0..127; a moved zone overlapping, at any velocity, a zone that does
+      not move (the drop rule's reading of "a key a zone covers").
+    - **One undo step, exact.** A program of its own: one core `set-zone`
+      per moved zone on `edit()`'s copy, the inverse `restore-sampler-values`
+      with every replaced value (invariant 5's table). A LIBRARY instance
+      (invariant 35): one overlay `set-zone` per moved zone with
+      `keyLo.was`, `keyHi.was`, `rootKey.was`, the base untouched, the
+      inverse `restore-sampler-state`. The redo re-applies the forward from
+      the restored state, so it recomputes the same plan.
+    - **The selection follows the sounds**: it holds zone ids, and no id
+      changes; the verb does not touch it. The drag that submits it makes no
+      selection step (samplerui item 22).
+    - **Gates**: `sampler_exchange_sounds` (the Pad and Key views' drags,
+      exchange, move, the multi-key swap, a move by a sound's own key, undo
+      and redo, click vs drag, Escape, a live refusal, every verb refusal,
+      the selection kept, a library instance's overlay with `.was` and its
+      undo), `sampler_exchange_render` (rendered: after the Pad view's drag
+      a note on each key plays the other sound; undo puts them back; two-sided
+      bands), `sampler_exchange_drop_regression` (a file dropped on a pad or
+      a key lands exactly as before; it passes on main).
+    - **Not gated**: a real mouse (the seams send the real events to the
+      view); the painted target outline and the closed-hand cursor (nothing
+      paints in a gate); the root-out-of-range refusal for a root outside the
+      range (gated only through a range leaving 0..127).
 
 ## Value syntax (the front end's, DESIGN §2.1)
 

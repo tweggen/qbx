@@ -80,6 +80,31 @@ public:
     // `z` as the drag in progress previews it (unchanged for any other zone).
     ssamplerzones::ZoneInfo previewOf( const ssamplerzones::ZoneInfo &z ) const;
 
+    // --- THE SOUND DRAG (QBX-393; objects/sampler CONTRACT 48) -------------
+    // A press on a key (Key view) or a pad (Pad view) that a zone covers ARMS
+    // a drag of that SOUND; nothing is submitted. Once the pointer has moved
+    // Qt's start-drag distance it has STARTED, and the key under it is the
+    // target; released there, ONE `exchange-zone-keys fromKey toKey`, so one
+    // undo step (ssamplerexchange::plan decides exchange, move or refusal --
+    // the same function the drag previews, so the two never disagree).
+    // Released before it started, the press was a CLICK and does what a plain
+    // click does (Key: select-zones; Pad: set-sampler-view). Escape cancels.
+    // It is a gesture INSIDE the view, never a QDrag: it carries no MIME data
+    // and so can never be read as a file drop, and a file drop never reaches
+    // it.
+    struct SoundDrag {
+        bool    active  = false;
+        bool    started = false;
+        int     fromKey = -1;
+        int     toKey   = -1;   // -1: no target under the pointer
+        QPoint  press;
+        QPoint  last;
+        QString why;            // the refusal a release would give
+    };
+    const SoundDrag &soundDrag() const { return sound_; }
+    // "<view>:<from>><to>:<armed|dragging|refused>", "" with no sound drag.
+    QString describeSoundDrag() const;
+
 protected:
     void mouseMoveEvent( QMouseEvent *e ) override;
     void mouseReleaseEvent( QMouseEvent *e ) override;
@@ -87,8 +112,17 @@ protected:
     bool event( QEvent *e ) override;
     // A press at `pos` on an edge: start a drag (true). False: no edge there.
     bool beginEdgeDrag( const QPoint &pos );
-    // What a plain left click at `pos` does (Key, Map: select-zones).
+    // What a plain left click at `pos` does (Key, Map: select-zones; Pad:
+    // set-sampler-view).
     virtual void clickAt( const QPoint & ) {}
+    // A press at `pos` on a sound (a key a zone covers): arm a sound drag
+    // (true). False: no sound there (the caller clicks at once, as before).
+    bool beginSoundDrag( const QPoint &pos );
+    // The key a sound drag at `pos` is over (Key: the key; Pad: the pad's
+    // key), -1 for none; `why` is set when the target exists but takes no
+    // sound (a pad with no key). Default: this view has no sound drag.
+    virtual int soundKeyAt( const QPoint &, QString * ) const { return -1; }
+    virtual QString soundViewName() const { return QString(); }
     void dragEnterEvent( QDragEnterEvent *e ) override;
     void dragMoveEvent( QDragMoveEvent *e ) override;
     void dropEvent( QDropEvent *e ) override;
@@ -108,16 +142,21 @@ protected:
 
 private:
     void cancelEdgeDrag_();
+    void cancelSoundDrag_();
+    void moveSoundDrag_( const QPoint &pos );
+    void releaseSoundDrag_( const QPoint &pos );
     void hoverCursor_( const QPoint &pos );
     void showDragWhy_( const QString &why );
-    EdgeDrag drag_;
+    EdgeDrag  drag_;
+    SoundDrag sound_;
     QString  shownWhy_;   // the refusal this drag put on the status line
 };
 
 // KEY: the keyboard, 128 keys, the zones drawn as bars above it (selected
-// ones in the highlight colour), the held keys marked. A press selects the
+// ones in the highlight colour), the held keys marked. A click selects the
 // zones covering the key (select-zones); a press on a bar's edge or its root
-// marker drags it (QBX-379).
+// marker drags it (QBX-379); a press elsewhere on a key a zone covers drags
+// the SOUND onto another key (QBX-393).
 class SSamplerKeyView : public SSamplerViewBase {
     Q_OBJECT
 public:
@@ -136,6 +175,8 @@ protected:
     void paintEvent( QPaintEvent *e ) override;
     void mousePressEvent( QMouseEvent *e ) override;
     void clickAt( const QPoint &pos ) override;
+    int  soundKeyAt( const QPoint &pos, QString *why ) const override;
+    QString soundViewName() const override { return QStringLiteral( "key" ); }
     bool dropTargetAt( const QPoint &pos, int *key, std::uint32_t *zone ) const override;
     bool menuTargetAt( const QPoint &pos, SSamplerProgram::View *view, int *key, int *vel,
                        QVector<std::uint32_t> *pointed ) const override;
@@ -144,7 +185,8 @@ protected:
 // PAD: a 4×4 grid (pad 1 bottom left, as on an MPC) and the bank switcher
 // A..F. A pad cell shows its name, its key and how many zones cover the key;
 // a pad with no key is drawn empty and takes no click. A click selects the pad
-// (set-sampler-view padBank pad); a bank button switches bank.
+// (set-sampler-view padBank pad); a bank button switches bank. A press on a
+// pad whose key a zone covers drags the SOUND onto another pad (QBX-393).
 class SSamplerPadView : public SSamplerViewBase {
     Q_OBJECT
 public:
@@ -160,6 +202,9 @@ public:
 protected:
     void paintEvent( QPaintEvent *e ) override;
     void mousePressEvent( QMouseEvent *e ) override;
+    void clickAt( const QPoint &pos ) override;
+    int  soundKeyAt( const QPoint &pos, QString *why ) const override;
+    QString soundViewName() const override { return QStringLiteral( "pad" ); }
     bool dropTargetAt( const QPoint &pos, int *key, std::uint32_t *zone ) const override;
 
 private:

@@ -269,6 +269,7 @@ set(APP_OBJECTS_FILES
     objects/sampler/include/app/objects/sampler/ssampleractions.h
     objects/sampler/include/app/objects/sampler/ssamplerrecordactions.h
     objects/sampler/include/app/objects/sampler/ssamplerlibraryactions.h
+    objects/sampler/include/app/objects/sampler/ssamplerexchange.h
     objects/sampler/include/app/objects/sampler/sdrumkitmap.h
     objects/sampler/include/app/objects/sampler/sdrumaudio.h
     objects/sampler/include/app/objects/sampler/smapdrumfolderaction.h
@@ -277,6 +278,7 @@ set(APP_OBJECTS_FILES
     objects/sampler/src/ssampleractions.cpp
     objects/sampler/src/ssamplerrecordactions.cpp
     objects/sampler/src/ssamplerlibraryactions.cpp
+    objects/sampler/src/ssamplerexchange.cpp
     objects/sampler/src/sdrumkitmap.cpp
     objects/sampler/src/sdrumaudio.cpp
     objects/sampler/src/smapdrumfolderaction.cpp
@@ -436,6 +438,7 @@ set(APP_UI_FILES
     timeline/include/app/timeline/sfeelflowpuppet.h
     timeline/include/app/timeline/sfadercurve.h
     timeline/include/app/timeline/spanscale.h
+    timeline/include/app/timeline/sstatebutton.h
     timeline/include/app/timeline/sfollowplayhead.h
     timeline/include/app/timeline/slevelmeter.h
     timeline/include/app/timeline/strackheaderresizer.h
@@ -449,6 +452,7 @@ set(APP_UI_FILES
     timeline/src/sgridtoolbar.cpp
     timeline/src/sobjecttreeview.cpp
     timeline/src/ssmvmixercontrol.cpp
+    timeline/src/sstatebutton.cpp
     timeline/src/ssubmit.cpp
     timeline/src/strackgestures.cpp
     timeline/src/sstdmixerview.cpp
@@ -1302,6 +1306,19 @@ target_link_libraries(panscale_test
 )
 add_test(NAME panscale_test COMMAND panscale_test)
 set_tests_properties(panscale_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# QBX-354: the track head's state-button colours, app/timeline/sstatebutton.h
+# -- every letter >= 4.5:1 on its face in every state (hover, pressed and all
+# six automation modes included), and the sheet a button carries reads back
+# (SStateButton::painted, the head's `ink=` seam) as exactly that table.
+add_executable(statebutton_ink_test timeline/tests/statebutton_ink_test.cpp)
+target_link_libraries(statebutton_ink_test
+    PRIVATE
+        app_ui app_objects app_core app_model
+)
+add_test(NAME statebutton_ink_test COMMAND statebutton_ink_test)
+set_tests_properties(statebutton_ink_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 # QBX-237: follow-the-playhead's ONE decision, app/timeline/sfollowplayhead.h.

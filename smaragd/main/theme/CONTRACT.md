@@ -96,7 +96,10 @@ every `subElementRect`.
 - **It does not reach a widget that carries its own `setStyleSheet()`.** Qt
   routes such a widget through `QStyleSheetStyle` instead. The call sites today
   are `timeline/src/ssmvmixercontrol.cpp` (the M/S/arm/takes/group/instrument
-  glyph buttons), `timeline/src/sstdmixerview.cpp` (the drop indicator),
+  glyph buttons, whose colours since QBX-354 all come from ONE table,
+  `timeline/src/sstatebutton.cpp`, and whose sheets declare face, letter AND
+  border, so this style's native face can never stand in for the face their
+  letters were chosen against), `timeline/src/sstdmixerview.cpp` (the drop indicator),
   `timeline/src/strackdetailpanel.cpp` and `pluginui/src/splugineffectstrip.cpp`.
   Migrating those to these tokens is the obvious next step and is NOT done.
 
