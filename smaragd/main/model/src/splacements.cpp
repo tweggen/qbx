@@ -64,9 +64,14 @@ SObject *rootHolding( SProject *project, SObject *obj )
     return rootWalk( project, obj, path, name );
 }
 
+bool refusesSystemLaneVerbs( const SObject *obj )
+{
+    return obj && obj->isSystemLane();
+}
+
 bool refuseSystemLane( SObject *obj, const char *verb )
 {
-    if( !obj || !obj->isSystemLane() ) return false;
+    if( !refusesSystemLaneVerbs( obj ) ) return false;
     TW_LOGW( "model",
              "%s: refused on the %s lane '%s' (a system lane is not a user "
              "track: proposal 45 D6)",

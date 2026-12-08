@@ -758,8 +758,10 @@ SSMVMixerControl::SSMVMixerControl(
         nameRow->setSpacing( 2 );
         nameRow->addWidget( qTrkLabel_, 1 );
         // No speaker on a SYSTEM lane: set-monitor-mode refuses it for every
-        // mode (proposal 45 D6), so the lane has no mode to show.
-        if( !tk_.isSystemLane() ) {
+        // mode (proposal 45 D6), so the lane has no mode to show. Asked of
+        // the verbs' own predicate, as R is below (QBX-396).
+        liveInputRefused_ = splacements::refusesSystemLaneVerbs( &tk_ );
+        if( !liveInputRefused_ ) {
             qMon_ = new SMonitorSpeaker( qNameBox_ );
             qMon_->setFixedSize( MON_W, MON_W );
             nameRow->addWidget( qMon_, 0, Qt::AlignVCenter );
@@ -1705,7 +1707,8 @@ bool SSMVMixerControl::tkClickToggle( const QString &which, bool on )
     QPushButton *b = nullptr;
     if(      which == QStringLiteral( "mute" ) )  b = qMute_;
     else if( which == QStringLiteral( "solo" ) )  b = qSolo_;
-    else if( which == QStringLiteral( "arm" ) )   b = qArm_;
+    // A system lane has no R to press (QBX-396), so there is nothing to click.
+    else if( which == QStringLiteral( "arm" ) )   b = liveInputRefused_ ? nullptr : qArm_;
     else if( which == QStringLiteral( "takes" ) ) b = qTakes_;
     else if( which == QStringLiteral( "group" ) ) b = qGroup_;
     if( !b ) return false;
@@ -1975,6 +1978,15 @@ void SSMVMixerControl::applyDensity( Density d )
         qRecModeMark_->move( btn - dot - 1, 1 );
     }
 
+    // NO R ON A SYSTEM LANE (QBX-396, the author's convention
+    // `no-refuse-only-controls-on-system-lanes`): arm-track is refused there,
+    // so the button could only ever announce "Can't arm the master lane.".
+    // The two densities that show R below show it only where the lane takes
+    // the verb. The column-fit counts in this function still COUNT R, on
+    // purpose: a system lane then changes density, name spot and second pair
+    // at exactly the heights an ordinary lane does, and hiding R only closes
+    // its slot (T and G move up one) -- nothing else in the head moves.
+    //
     // The second button pair (proposal 37 6.1): Full density only, and only
     // while the COLUMN still fits. "I" additionally needs slot 0 to actually be
     // an instrument - a button that opens nothing is worse than no button.
@@ -1991,7 +2003,7 @@ void SSMVMixerControl::applyDensity( Density d )
         qStripRow_->setDirection( QBoxLayout::LeftToRight );
         qFaderRow_->setDirection( QBoxLayout::LeftToRight );
         qMute_->show(); qSolo_->show();
-        qArm_->show(); qTakes_->show(); qGroup_->show();
+        qArm_->setVisible( !liveInputRefused_ ); qTakes_->show(); qGroup_->show();
         qVolume_->show();
         qVolLabel_->show();
         // THE PAN CONTROL IS FULL-DENSITY ONLY (D4). It is the least urgent
@@ -2008,7 +2020,7 @@ void SSMVMixerControl::applyDensity( Density d )
         // while there is room for another row.
         qFaderRow_->setDirection( QBoxLayout::TopToBottom );
         qMute_->show(); qSolo_->show();
-        qArm_->show(); qTakes_->show(); qGroup_->show();
+        qArm_->setVisible( !liveInputRefused_ ); qTakes_->show(); qGroup_->show();
         qVolume_->show();
         qVolLabel_->setVisible( height() >= 84 );
         qPan_->hide();

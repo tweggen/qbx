@@ -133,6 +133,16 @@ SObject *placementLaneAt( SObject *root, const QList<int> &path,
 // The question is about the addressed object alone.
 bool refuseSystemLane( SObject *obj, const char *verb );
 
+// ...and the same question ASKED, without announcing anything (QBX-396):
+// true exactly when refuseSystemLane() would refuse `obj`, because it is the
+// one test refuseSystemLane() itself makes. A VIEW deciding whether to draw a
+// control those verbs would refuse -- the arranger head's R and monitor
+// speaker, the mixer strip's R -- asks THIS, never a list of lane kinds of its
+// own: the author's convention `no-refuse-only-controls-on-system-lanes`
+// (main/timeline CONTRACT inv. 70). A private list agrees today and drifts
+// the day a system role is added.
+bool refusesSystemLaneVerbs( const SObject *obj );
+
 // ...and what the USER is told about it (QBX-176): "Can't <doing> the
 // <role> lane.", e.g. systemLaneRefusal( master, "arm" ) is "Can't arm the
 // master lane." The verb's caller returns it as SApplyResult::reason, and

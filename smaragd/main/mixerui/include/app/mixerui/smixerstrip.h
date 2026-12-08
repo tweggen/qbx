@@ -186,6 +186,10 @@ private:
     void applyHeaderColor_();
     /// describe()'s `ink=` value (QBX-395): SStateButton::describe of M, S, R.
     QString mixerInk_() const;
+    // QBX-396: R when the strip SHOWS it, else null -- a system strip has
+    // none (arm-track refuses the lane). describe()'s `armShown=` and the
+    // `arm` gesture both read this, so neither can press or report a hidden R.
+    QPushButton *armShownBtn_() const;
 
     QPointer<SStdMixer> mixer_;
     QString             rootName_;

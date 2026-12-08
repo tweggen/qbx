@@ -1,0 +1,126 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-396: NO R (ARM) BUTTON ON A SYSTEM LANE - the master, the conductor and
+  a send - in the arranger's track head OR the mixer's strip, as the monitor
+  speaker already is not (QBX-143).
+
+  The author's convention `no-refuse-only-controls-on-system-lanes`
+  (main/timeline, 2026-12-08): the head draws no control that can only be
+  refused. arm-track is refused on every system lane (proposal 45 D6, through
+  splacements::refuseSystemLane), so an R there could only ever put "Can't arm
+  the master lane." on the status bar (QBX-176).
+
+  ONE PREDICATE. Whether a lane may carry R or the speaker is
+  splacements::refusesLiveInput() - the very test refuseSystemLane() makes for
+  arm-track - asked by the head for BOTH controls and by the mixer strip for
+  its R. A private list of lane kinds beside it would agree today and drift
+  the day a kind is added; the sabotage is exactly such a list missing one
+  kind, and one of the three system lanes below then fails.
+
+  THE SEAMS. The head's `btns=` already lists the VISIBLE buttons, so R's
+  absence needs no new field. The strip's describe() gained `armShown=`,
+  APPENDED after `ink=` (whose reader stops at the next '|'). The strip's
+  `ink=` and the head's still report R's colours on a system lane, because the
+  button still exists, hidden - as every hidden button's colours are reported.
+  `track-head-toggle` / `mixer-strip-toggle control="arm"` are refused on a
+  system lane: there is no button to press.
+
+  THE LAYOUT. Hiding R closes its slot: T and G move up one in the head's
+  column, nothing else moves - the density thresholds still count R, so a
+  system lane changes density, name spot and the second pair (A, I) at exactly
+  the heights an ordinary lane does. The mixer's arrangement seam reads the
+  column over the buttons the strip SHOWS, so `assert-mixer-layout` still holds
+  M/S(/R) to a column beside the fader, compact button under it, on the master
+  and send strips too.
+
+  SABOTAGED, each arm failing this case: the head's predicate as a role list
+  missing Send (track_head_monitor_speaker fails too); the strip's missing
+  Conductor; either toggle seam pressing the hidden R (the assert-log after
+  it); the strip's arrangement seam requiring R (mixer_pane_layout fails too).
+
+  Sections:
+    A. fresh heads at Full and Compact: R on an audio and an instrument track,
+       none on the master, the conductor, a send
+    B. the arranger's own heads: the same, and a press refused on the master
+    C. the mixer strips: R on a user strip, none on the master, conductor and
+       send; a press refused; the layout seam still a column
+-->
+<SActionScript version="1" name="track_head_arm_system_lanes">
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <set-track-name trackPath="0" name="Audio"/>
+    <set-track-name trackPath="1" name="Synth"/>
+    <insert-plugin trackPath="1" slotIndex="0"
+                   format="tw" uid="tw.native.303"
+                   name="Smaragd 303" vendor="Smaragd"
+                   path="" nIn="0" nOut="1" isInstrument="true"/>
+    <add-send-lane sendName="FX"/>
+
+    <!-- ============================== A. fresh heads, two densities -->
+    <!-- Full (160 px): the column, with the A of the second pair. -->
+    <assert-track-head trackPath="0" headHeight="160" contains="|btns=M,S,R,T,G,A|"/>
+    <assert-track-head trackPath="1" headHeight="160" contains="|btns=M,S,R,T,G,I,A|"/>
+    <assert-track-head trackPath="$master"   headHeight="160" contains="|btns=M,S,T,G,A|"/>
+    <assert-track-head trackPath="$master,0" headHeight="160" contains="|btns=M,S,T,G,A|"/>
+    <assert-track-head trackPath="$send0"    headHeight="160" contains="|btns=M,S,T,G,A|"/>
+    <!-- Compact (100 px): the small buttons, same rule. -->
+    <assert-track-head trackPath="0" headHeight="100" contains="density=Compact|w=120|h=100|btns=M,S,R,T,G|"/>
+    <assert-track-head trackPath="$master"   headHeight="100" contains="density=Compact|w=120|h=100|btns=M,S,T,G|"/>
+    <assert-track-head trackPath="$master,0" headHeight="100" contains="density=Compact|w=120|h=100|btns=M,S,T,G|"/>
+    <assert-track-head trackPath="$send0"    headHeight="100" contains="density=Compact|w=120|h=100|btns=M,S,T,G|"/>
+    <!-- No record-mode mark either: it rides on R. -->
+    <assert-track-head trackPath="$master" headHeight="160" contains="|recModeMark=0|"/>
+
+    <!-- ===================================== B. the arranger's heads -->
+    <set-lane-hidden trackPath="$master" hidden="0"/>
+    <set-lane-hidden trackPath="$master,0" hidden="0"/>
+    <assert-track-head trackPath="$master"   live="1" absent=",R,"/>
+    <assert-track-head trackPath="$master,0" live="1" absent=",R,"/>
+    <assert-track-head trackPath="$send0"    live="1" absent=",R,"/>
+    <assert-track-head trackPath="0" live="1" contains=",R,"/>
+    <!-- A press on the master's R is refused: there is none. And nothing
+         reached arm-track: a hidden R that could still be pressed would be
+         refused by the VERB, which logs it - so the seam's own refusal is
+         told apart from the model's by that line's absence. -->
+    <track-head-toggle trackPath="$master" control="arm" on="1" expectReject="true"/>
+    <assert-log contains="arm-track: refused" minCount="0" maxCount="0"/>
+    <!-- ...while an ordinary lane's R still arms, one undo step. -->
+    <track-head-toggle trackPath="0" control="arm" on="1"/>
+    <assert-track-head trackPath="0" live="1" contains="|armLit=1"/>
+    <undo/>
+    <assert-track-head trackPath="0" live="1" contains="|armLit=0"/>
+
+    <!-- ========================================= C. the mixer strips -->
+    <assert-mixer-pane track="Audio" contains="|armShown=1"/>
+    <assert-mixer-pane track="Synth" contains="|armShown=1"/>
+    <assert-mixer-pane track="Master" contains="role=master"/>
+    <assert-mixer-pane track="Master" contains="|armShown=0"/>
+    <assert-mixer-pane track="Conductor" contains="role=conductor"/>
+    <assert-mixer-pane track="Conductor" contains="|armShown=0"/>
+    <assert-mixer-pane track="FX" contains="role=send"/>
+    <assert-mixer-pane track="FX" contains="|armShown=0"/>
+    <mixer-strip-toggle track="Master" control="arm" on="true" expectReject="true"/>
+    <assert-log contains="arm-track: refused" minCount="0" maxCount="0"/>
+    <mixer-strip-toggle track="Audio" control="arm" on="true"/>
+    <assert-mixer-pane track="Audio" contains="arm=1"/>
+    <undo/>
+    <!-- The column is read over the buttons a strip shows, so the master's
+         and the send's M/S are still a column beside the fader with the
+         compact button under it - wide and narrow. -->
+    <assert-mixer-layout paneWidth="900" paneHeight="260" stripWidth="96"
+                         maxCrushed="0" maxOverlap="0"
+                         contains="msrColumn=1|msrBesideFader=1|panAbove=1|narrowUnderMsr=1"/>
+    <assert-mixer-layout paneWidth="900" paneHeight="260" stripWidth="60"
+                         maxCrushed="0" maxOverlap="0"
+                         contains="msrColumn=1|msrBesideFader=1|panAbove=1|narrowUnderMsr=1"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="2"/>
+  </assertions>
+
+</SActionScript>
