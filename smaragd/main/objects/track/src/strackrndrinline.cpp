@@ -433,7 +433,6 @@ void STrackRendererInline::draw( SLink &, SRenderContext &ctx )
     }
     std::sort( entries.begin(), entries.end(),
         []( const ClipPaintEntry &a, const ClipPaintEntry &b ) {
-            if( a.startTime != b.startTime ) return a.startTime < b.startTime;
             // childIndex is a POSITION in the lane's child list, so it is
             // unique across these entries and (startTime, childIndex) is
             // already a TOTAL order — there is no third key and there must
@@ -444,7 +443,11 @@ void STrackRendererInline::draw( SLink &, SRenderContext &ctx )
             // contractual (it is the only case that can hide the bottom-left
             // corner M6 pins a drag handle to), so it may not rest on
             // anything the allocator chooses.
-            return a.childIndex < b.childIndex;
+            // ONE comparator (QBX-394): STrack::getTopMostSLinkAt keeps
+            // the maximum of this same order, so the press's "is this tag
+            // chip covered?" asks the paint order itself.
+            return STrack::paintsBefore( a.startTime, a.childIndex,
+                                         b.startTime, b.childIndex );
         } );
 
     for( const ClipPaintEntry &entry : entries ) {

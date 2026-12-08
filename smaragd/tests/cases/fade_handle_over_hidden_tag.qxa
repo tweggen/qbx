@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-394: WHAT IS DRAWN IS WHAT IS GRABBED - a visible fade handle wins a
+  press over a tag chip a later clip has covered (amends proposal 41 D15;
+  author's decision 2026-12-07, `visible-fade-handle-beats-hidden-tag-chip`).
+
+  On a SHORT lane a clip's fade-in handle (top of the lane, parked 8 px in
+  from its start) and the tag chip of an EARLIER clip (bottom-left of that
+  clip, running underneath the later one) share pixels. The later clip paints
+  on top, the hover says "Fade in" - and on main D15's tag-first press landed
+  on the EARLIER clip. Measured on main at 40 px/s, the later clip at x 20:
+  trackHeight 24 -> in.press=28..36 but in.mismatch=90 (the rows the chip
+  shares); trackHeight 18 -> in.press=none, in.mismatch=108 (never reached).
+
+  A chip that is itself VISIBLE keeps D15's priority, and so does a covered
+  chip wherever the clip over it shows no fade handle: the sections after the
+  first gate both.
+
+  Lanes (40 px/s, every 4 s clip spans 160 px):
+    track 0: clips at x 0 and 20               - the reported geometry
+    track 1: clips at x 0, 10 and 20, in that insertion order - the clip
+             over the chip is the TOPMOST one, not the first later-starting
+             one in child order
+    track 2: clips at x 0 and 140              - the LATER clip's visible
+             chip lies over the earlier clip's (covered) fade-out handle
+-->
+<SActionScript version="1" name="fade_handle_over_hidden_tag">
+  <setup project="new"/>
+  <actions>
+    <snap-to-grid-disable/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-sample trackIndex="0" filePath="../test_gapsaw.wav" timePos="0"/>
+    <add-sample trackIndex="0" filePath="../test_gapsaw.wav" timePos="24000"/>
+    <add-sample trackIndex="1" filePath="../test_gapsaw.wav" timePos="0"/>
+    <add-sample trackIndex="1" filePath="../test_gapsaw.wav" timePos="12000"/>
+    <add-sample trackIndex="1" filePath="../test_gapsaw.wav" timePos="24000"/>
+    <add-sample trackIndex="2" filePath="../test_gapsaw.wav" timePos="0"/>
+    <add-sample trackIndex="2" filePath="../test_gapsaw.wav" timePos="168000"/>
+
+    <!-- ===== trackHeight 24: the handle shares its lower rows with the
+         earlier clip's chip. Hover and press now agree on every pixel. ===== -->
+    <set-lane-view secondWidth="40" scrollX="0" trackHeight="24"/>
+    <assert-fade-handles track="0" clip="1" grabWidth="900" grabHeight="600"
+        contains="in.drawn=28..36|;in.hover=28..36|;in.press=28..36|;in.mismatch=0|;out.mismatch=0|"/>
+    <assert-fade-handles track="1" clip="2" grabWidth="900" grabHeight="600"
+        contains="in.drawn=28..36|;in.press=28..36|;in.mismatch=0|;out.mismatch=0|"/>
+    <!-- D15 kept, VISIBLE chip: the later clip's chip and body lie over the
+         earlier clip's fade-out handle, so neither the hover nor the press
+         reaches that handle - the press lands on the clip that is drawn. -->
+    <assert-fade-handles track="2" clip="0" grabWidth="900" grabHeight="600"
+        contains="out.drawn=143..151|;out.hover=none|;out.press=none|"/>
+
+    <!-- ===== trackHeight 18: the chip covers the whole handle; on main the
+         press never reached it. ===== -->
+    <set-lane-view secondWidth="40" scrollX="0" trackHeight="18"/>
+    <assert-fade-handles track="0" clip="1" grabWidth="900" grabHeight="600"
+        contains="in.drawn=28..36|;in.hover=28..36|;in.press=28..36|;in.mismatch=0|;out.mismatch=0|"/>
+    <assert-fade-handles track="1" clip="2" grabWidth="900" grabHeight="600"
+        contains="in.drawn=28..36|;in.press=28..36|;in.mismatch=0|;out.mismatch=0|"/>
+    <assert-fade-handles track="2" clip="0" grabWidth="900" grabHeight="600"
+        contains="out.drawn=143..151|;out.hover=none|;out.press=none|"/>
+
+    <!-- ===== D15 kept, through the real drag. A VISIBLE chip over nothing
+         (track 2's first clip: its chip ends long before x 140) moves its
+         clip. ===== -->
+    <set-lane-view secondWidth="40" scrollX="0" trackHeight="24"/>
+    <drag-clip-edge track="2" clip="0" edge="tag" toTime="480000"/>
+    <assert-selection paths="2,0"/>
+    <assert-clip-window clip="2,1" startTime="168000" duration="192000"/>
+
+    <!-- A COVERED chip AWAY from the handle is still a handle (D15's own
+         asymmetry): track 0's first clip, grabbed at its chip's right end,
+         under the later clip's body but clear of its fade-in handle. -->
+    <drag-clip-edge track="0" clip="0" edge="tag" toTime="480000"/>
+    <assert-selection paths="0,0"/>
+    <assert-clip-window clip="0,1" startTime="24000" duration="192000"/>
+  </actions>
+</SActionScript>
