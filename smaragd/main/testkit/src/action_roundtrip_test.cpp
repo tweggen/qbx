@@ -701,7 +701,8 @@ const Fixture kFixtures[] = {
       " grabWidth='160' grabHeight='160'/>" },
     { "assert-button-contrast",
       "<assert-button-contrast trackPath='1,0' headHeight='132'"
-      " buttons='M,S,R' min='7' contains='M.rest:' absent='native'/>" },
+      " buttons='M,S,R' min='7' contains='M.rest:' absent='native'"
+      " mixerTrack='Drums' arrangement='Riff' sameAsHead='1'/>" },
 
     // --- the mixer-pane verbs (proposal 48 M1) ------------------------------
     { "assert-mixer-pane",

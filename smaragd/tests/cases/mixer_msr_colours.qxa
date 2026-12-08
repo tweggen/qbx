@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-395: THE MIXER STRIP'S M/S/R LOOK LIKE THE TRACK HEAD'S. Mute lights
+  red, Solo yellow, Record red, with the same legible letter, and released they
+  wear the head's one dark face and light-grey letter - because both mounts
+  carry the SAME style sheet, built by app/timeline/sstatebutton.h (QBX-354's
+  one table), and never a copy of it (mixerui CONTRACT inv. 63, the author's
+  convention `mixer-msr-colours-follow-track-head`).
+
+  WHAT WAS WRONG. The strip's buttons carried no sheet at all, so the widget
+  style painted them: under the shipped dark theme an engaged button was the
+  style's brown accent whatever it meant, and under `system` a pale grey. A
+  muted, soloed and armed strip looked the same three times over, and none of
+  it was the head's red / yellow / red.
+
+  THE SEAM. The strip's describe() ENDS with `|ink=`, the head's spelling,
+  read back off each button's OWN style sheet (SStateButton::describe) - the
+  text Qt paints from, never the colour table. `assert-button-contrast
+  mixerTrack=` judges it exactly as it judges the head, and `sameAsHead="1"`
+  holds every listed pair against the head built for the SAME lane. Neither
+  side asks the table, so a mount that kept its own copy of the colours
+  matches today and fails the moment the table moves on.
+
+  No pixels are grabbed: a test-case run never shows a window.
+-->
+<SActionScript version="1" name="mixer_msr_colours">
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <set-track-name trackPath="0" name="Lead"/>
+    <set-track-name trackPath="1" name="Other"/>
+
+    <!-- ================= released: the head's look, AA ================== -->
+    <assert-mixer-pane track="Lead" contains="mute=0|solo=0|arm=0"/>
+    <assert-button-contrast mixerTrack="Lead" trackPath="0" buttons="M,S,R"
+        min="4.5" sameAsHead="1" absent="native"/>
+
+    <!-- =========== the same track state, lit in both mounts ============= -->
+    <!-- Mute and solo through the strip's own buttons (the gesture), arm
+         through the verb; the head built for the lane then reads the same
+         model state, and the strip's `on` pairs are what it paints now. -->
+    <mixer-strip-toggle track="Lead" control="mute" on="true"/>
+    <mixer-strip-toggle track="Lead" control="solo" on="true"/>
+    <arm-track trackPath="0" armed="1"/>
+    <assert-mixer-pane track="Lead" contains="mute=1|solo=1|arm=1"/>
+    <assert-track-head trackPath="0" contains="armLit=1"/>
+
+    <assert-button-contrast mixerTrack="Lead" trackPath="0" buttons="M,S,R"
+        min="4.5" sameAsHead="1" absent="native"/>
+
+    <!-- The author's red / yellow / red, pinned on the STRIP: the head's own
+         case pins the same pairs on the head. -->
+    <assert-button-contrast mixerTrack="Lead" trackPath="0" buttons="M,S,R"
+        min="4.5"
+        contains="M.rest:#3a3a3a/#d0d0d0,M.on:#d04040/#ffffff,S.rest:#3a3a3a/#d0d0d0,S.on:#e0c020/#000000,R.rest:#3a3a3a/#d0d0d0,R.on:#c04040/#ffffff"/>
+
+    <!-- The comparison is not vacuous: held against ANOTHER lane's head it
+         still matches (every head carries the same sheets), but a bar no pair
+         clears fails the mixer exactly as it fails the head. -->
+    <assert-button-contrast mixerTrack="Lead" trackPath="1" buttons="M,S,R"
+        sameAsHead="1"/>
+    <assert-button-contrast mixerTrack="Lead" buttons="M" min="5"
+        expectReject="true"/>
+
+    <!-- A strip that does not exist is refused, not passed. -->
+    <assert-button-contrast mixerTrack="Nobody" expectReject="true"/>
+
+    <!-- ===================== narrow keeps the look ======================= -->
+    <mixer-strip-toggle track="Other" control="narrow" on="true"/>
+    <assert-mixer-pane track="Other" contains="narrow=1"/>
+    <assert-button-contrast mixerTrack="Other" trackPath="1" buttons="M,S,R"
+        min="4.5" sameAsHead="1" absent="native"/>
+  </actions>
+</SActionScript>

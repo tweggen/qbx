@@ -671,25 +671,23 @@ double wcagContrast( const QColor &a, const QColor &b )
 
 } // namespace
 
-SApplyResult SAssertButtonContrastAction::apply( SProject * )
+namespace {
+
+// The `ink=` field of a describe() string -- the head's or, since QBX-395,
+// a mixer strip's. Empty when there is none. ink= is the LAST field; stop at a
+// later one should a field ever follow.
+QString inkField( const QString &desc )
 {
-    SMainWindow *win = mainWindow();
-    if( !win ) {
-        qWarning() << "assert-button-contrast: no main window";
-        return { false, nullptr };
-    }
-    const QString desc = win->describeTrackHead( trackPath_, headHeight_, false );
     const int at = desc.indexOf( QStringLiteral( "|ink=" ) );
-    if( at < 0 ) {
-        qWarning().noquote() << "assert-button-contrast FAILED: the head for track"
-                             << trackPath_ << "reports no ink= field:" << desc;
-        return { false, nullptr };
-    }
-    // ink= is the LAST field; stop at a later one should a field ever follow.
+    if( at < 0 ) return QString();
     QString ink = desc.mid( at + 5 );
     if( const int bar = ink.indexOf( QLatin1Char( '|' ) ); bar >= 0 ) ink.truncate( bar );
+    return ink;
+}
 
-    // "M.rest:#3a3a3a/#d0d0d0" -> key "M.rest", face, letter.
+// "M.rest:#3a3a3a/#d0d0d0" -> key "M.rest", face, letter.
+QMap<QString, QPair<QString, QString>> inkEntries( const QString &ink )
+{
     QMap<QString, QPair<QString, QString>> entries;
     for( const QString &e : ink.split( QLatin1Char( ',' ), Qt::SkipEmptyParts ) ) {
         const int colon = e.indexOf( QLatin1Char( ':' ) );
@@ -698,6 +696,34 @@ SApplyResult SAssertButtonContrastAction::apply( SProject * )
         entries.insert( e.left( colon ),
                         { e.mid( colon + 1, slash - colon - 1 ), e.mid( slash + 1 ) } );
     }
+    return entries;
+}
+
+} // namespace
+
+SApplyResult SAssertButtonContrastAction::apply( SProject * )
+{
+    SMainWindow *win = mainWindow();
+    if( !win ) {
+        qWarning() << "assert-button-contrast: no main window";
+        return { false, nullptr };
+    }
+    // QBX-395: `mixerTrack` judges that mixer strip's M/S/R instead of the
+    // head -- the strip's own describe(), whose ink= is read off its buttons'
+    // sheets exactly as the head's is.
+    const bool mixer = !mixerTrack_.isEmpty();
+    const QString what = mixer ? QStringLiteral( "mixer strip " ) + mixerTrack_
+                               : QStringLiteral( "the head for track " ) + trackPath_;
+    const QString headDesc = win->describeTrackHead( trackPath_, headHeight_, false );
+    const QString desc = mixer ? win->describeMixerStrip( mixerTrack_, arrangement_ )
+                               : headDesc;
+    const QString ink = inkField( desc );
+    if( ink.isEmpty() ) {
+        qWarning().noquote() << "assert-button-contrast FAILED:" << what
+                             << "reports no ink= field:" << desc;
+        return { false, nullptr };
+    }
+    const QMap<QString, QPair<QString, QString>> entries = inkEntries( ink );
 
     QStringList bad, report;
     for( const QString &raw : buttons_.split( QLatin1Char( ',' ), Qt::SkipEmptyParts ) ) {
@@ -723,7 +749,32 @@ SApplyResult SAssertButtonContrastAction::apply( SProject * )
                            .arg( cr, 0, 'f', 2 ).arg( min_ );
         }
     }
-    qInfo().noquote() << "assert-button-contrast: track" << trackPath_
+    // QBX-395: `sameAsHead` -- every listed button's rest AND on pair must be
+    // the head's for the lane at `trackPath`, entry for entry, both read back
+    // off the buttons' own sheets. Neither side is asked of the colour table,
+    // so a mount holding its own copy of the colours fails here the moment the
+    // table moves on.
+    if( mixer && sameAsHead_ ) {
+        const QString headInk = inkField( headDesc );
+        const QMap<QString, QPair<QString, QString>> head = inkEntries( headInk );
+        if( headInk.isEmpty() )
+            bad << QStringLiteral( "the head for track %1 reports no ink= field" )
+                       .arg( trackPath_ );
+        for( const QString &raw : buttons_.split( QLatin1Char( ',' ), Qt::SkipEmptyParts ) ) {
+            const QString tag = raw.trimmed();
+            for( const char *state : { "rest", "on" } ) {
+                const QString key = tag + QLatin1Char( '.' ) + QLatin1String( state );
+                if( entries.value( key ) != head.value( key ) )
+                    bad << QStringLiteral( "%1: mixer %2/%3, head %4/%5" )
+                               .arg( key,
+                                     entries.contains( key ) ? entries[key].first : QStringLiteral( "-" ),
+                                     entries.contains( key ) ? entries[key].second : QStringLiteral( "-" ),
+                                     head.contains( key ) ? head[key].first : QStringLiteral( "-" ),
+                                     head.contains( key ) ? head[key].second : QStringLiteral( "-" ) );
+            }
+        }
+    }
+    qInfo().noquote() << "assert-button-contrast:" << what
                       << report.join( QLatin1Char( ' ' ) );
     if( !bad.isEmpty() ) {
         qWarning().noquote() << "assert-button-contrast FAILED:" << bad.join( QStringLiteral( "; " ) )
@@ -751,13 +802,26 @@ void SAssertButtonContrastAction::writeXml( QDomElement &elem ) const
     elem.setAttribute( "min", QString::number( min_ ) );
     elem.setAttribute( "contains", contains_ );
     elem.setAttribute( "absent", absent_ );
+    elem.setAttribute( "mixerTrack", mixerTrack_ );
+    elem.setAttribute( "arrangement", arrangement_ );
+    elem.setAttribute( "sameAsHead", sameAsHead_ ? "1" : "0" );
 }
 
 bool SAssertButtonContrastAction::readXml( const QDomElement &elem, int )
 {
     trackPath_  = elem.attribute( "trackPath", "0" );
     headHeight_ = elem.attribute( "headHeight", "160" ).toInt();
-    buttons_    = elem.attribute( "buttons", "M,S,R,T,G,I,A" );
+    mixerTrack_  = elem.attribute( "mixerTrack" );
+    arrangement_ = elem.attribute( "arrangement" );
+    sameAsHead_  = elem.attribute( "sameAsHead", "0" ) == QLatin1String( "1" );
+    if( sameAsHead_ && mixerTrack_.isEmpty() ) {
+        qWarning() << "assert-button-contrast: sameAsHead needs mixerTrack";
+        return false;
+    }
+    // A mixer strip carries M, S and R only.
+    buttons_    = elem.attribute( "buttons", mixerTrack_.isEmpty()
+                                                 ? QStringLiteral( "M,S,R,T,G,I,A" )
+                                                 : QStringLiteral( "M,S,R" ) );
     bool ok = false;
     min_ = elem.attribute( "min", "4.5" ).toDouble( &ok );   // C locale
     if( !ok || min_ < 1.0 ) {

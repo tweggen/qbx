@@ -99,7 +99,9 @@ every `subElementRect`.
   glyph buttons, whose colours since QBX-354 all come from ONE table,
   `timeline/src/sstatebutton.cpp`, and whose sheets declare face, letter AND
   border, so this style's native face can never stand in for the face their
-  letters were chosen against), `timeline/src/sstdmixerview.cpp` (the drop indicator),
+  letters were chosen against), `mixerui/src/smixerstrip.cpp` (the strip's
+  M/S/R, which since QBX-395 carry those SAME sheets, from that same table),
+  `timeline/src/sstdmixerview.cpp` (the drop indicator),
   `timeline/src/strackdetailpanel.cpp` and `pluginui/src/splugineffectstrip.cpp`.
   Migrating those to these tokens is the obvious next step and is NOT done.
 
