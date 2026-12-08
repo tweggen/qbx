@@ -83,6 +83,10 @@ Painted painted( const QPushButton *b );
 // `native`. `tag` is the button's letter as the head names it.
 QString describe( const QString &tag, const QPushButton *b );
 
+// A SECOND MOUNT: the mixer strip's M/S/R (QBX-395, mixerui CONTRACT inv. 63)
+// carry `styleSheet( Kind::Mute | Solo | Arm )` too, and report them through
+// `describe()` in their own `ink=`. They read this table, never a copy of it.
+
 } // namespace SStateButton
 
 #endif // SSTATEBUTTON_H

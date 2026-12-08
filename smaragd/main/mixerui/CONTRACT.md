@@ -28,6 +28,7 @@ Concretely, and each of these is an invariant rather than a preference:
 | `ssolo::isLaneAudible()` | re-derive a local mute/solo chain |
 | `sfadercurve.h` | invent a second dB↔tick mapping |
 | `sclipcolors.h` | hardcode a colour |
+| `sstatebutton.h` (QBX-354's state-button table, inv. 63) | style its M/S/R itself |
 | `SLevelMeter`, `SPluginEffectStrip`, `SSendStrip` | re-implement a meter, an insert list or a sends list |
 
 ## Invariants
@@ -199,6 +200,28 @@ RANGE and "insert sample" a click POSITION. A pane has none of those. See
 and reparent on the master; refusing to OFFER is that rule read forwards, and
 `mixer-strip-menu expect="false"` gates it — an accidental refusal is not
 gated by hoping.
+
+**inv. 63 — THE STRIP'S M/S/R WEAR THE TRACK HEAD'S STYLE SHEETS, FROM THE ONE
+STATE-BUTTON TABLE** (QBX-395; the author's convention
+`mixer-msr-colours-follow-track-head`). Mute, Solo and Record each carry
+`SStateButton::styleSheet( Kind::Mute | Solo | Arm )` from
+`app/timeline/sstatebutton.h` — the very sheet `SSMVMixerControl` gives its
+M/S/R — so lit they are red / yellow / red, released they are the head's one
+dark face and light-grey letter, and every letter is at least 4.5:1 (QBX-354's
+rule). The table stays in timeline: this module already depends on it
+(`tools/check_layering.py`), so nothing moved. Before this the buttons carried
+no sheet and the widget style painted them — an engaged button was the dark
+theme's brown accent, or a pale grey under `system`, whether it meant mute,
+solo or record.
+
+**A sheet spelled here would be the second copy this pane exists not to hold**,
+and it would match the head on the day it was written. So the seam compares
+the two MOUNTS, not either one with the table: `describe()` ends with `ink=`
+read back off each button's own sheet (`SStateButton::describe`, the head's
+spelling), and `assert-button-contrast mixerTrack=… sameAsHead="1"` requires
+every M/S/R pair to equal the head's for the same lane. Gate:
+`mixer_msr_colours`; sabotaged with a copy of the colours here and a changed
+table, it fails.
 
 ## Five layout floors, measured
 
