@@ -33,6 +33,11 @@
   M/S(/R) to a column beside the fader, compact button under it, on the master
   and send strips too.
 
+  SABOTAGED, each arm failing this case: the head's predicate as a role list
+  missing Send (track_head_monitor_speaker fails too); the strip's missing
+  Conductor; either toggle seam pressing the hidden R (the assert-log after
+  it); the strip's arrangement seam requiring R (mixer_pane_layout fails too).
+
   Sections:
     A. fresh heads at Full and Compact: R on an audio and an instrument track,
        none on the master, the conductor, a send
@@ -77,8 +82,12 @@
     <assert-track-head trackPath="$master,0" live="1" absent=",R,"/>
     <assert-track-head trackPath="$send0"    live="1" absent=",R,"/>
     <assert-track-head trackPath="0" live="1" contains=",R,"/>
-    <!-- A press on the master's R is refused: there is none. -->
+    <!-- A press on the master's R is refused: there is none. And nothing
+         reached arm-track: a hidden R that could still be pressed would be
+         refused by the VERB, which logs it - so the seam's own refusal is
+         told apart from the model's by that line's absence. -->
     <track-head-toggle trackPath="$master" control="arm" on="1" expectReject="true"/>
+    <assert-log contains="arm-track: refused" minCount="0" maxCount="0"/>
     <!-- ...while an ordinary lane's R still arms, one undo step. -->
     <track-head-toggle trackPath="0" control="arm" on="1"/>
     <assert-track-head trackPath="0" live="1" contains="|armLit=1"/>
@@ -95,6 +104,7 @@
     <assert-mixer-pane track="FX" contains="role=send"/>
     <assert-mixer-pane track="FX" contains="|armShown=0"/>
     <mixer-strip-toggle track="Master" control="arm" on="true" expectReject="true"/>
+    <assert-log contains="arm-track: refused" minCount="0" maxCount="0"/>
     <mixer-strip-toggle track="Audio" control="arm" on="true"/>
     <assert-mixer-pane track="Audio" contains="arm=1"/>
     <undo/>
