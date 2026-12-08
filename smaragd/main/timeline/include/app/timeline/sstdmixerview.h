@@ -525,13 +525,18 @@ private:
     twClipFade clipFade0_;   // boundary index under the last press (0=none)
 
     // proposal 41 D15/M7: THE TAG-FIRST HIT TEST. Used ONLY by
-    // updateLastClickVars() (i.e. a PRESS) -- the cursor-feedback and
+    // pressClipAt() (i.e. a PRESS) -- the cursor-feedback and
     // tooltip lookups elsewhere in this class deliberately keep using plain
     // STrack::getTopMostSLinkAt(), per the note beside the tooltip handler:
     // tag priority governs which clip a PRESS lands on, nothing else. See
     // the .cpp for the full contract (which clip wins when more than one
     // tag rect contains `pos`, and why).
     SLink *tagHitTestAt( int rowIdx, const QPoint &pos ) const;
+    // QBX-394: the clip a PRESS at `pos` (project time `time`) lands on --
+    // tagHitTestAt, unless the matched chip is covered there by a later clip
+    // whose drawn fade handle is under the pointer; then that clip. Falls
+    // back to the topmost body. See the .cpp.
+    SLink *pressClipAt( int rowIdx, const QPoint &pos, offset_t time ) const;
 
     // Clip MOVE drag snapshot: captured at press so the move lands as one
     // undoable SMoveClipAction on release (the drag itself mutates live).

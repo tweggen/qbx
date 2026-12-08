@@ -1105,6 +1105,13 @@ clip's inset content rect) the identical way `draw()` does — `getXPosOfOffset(
 in the hit test, `ctx.getTimeOf()`/`visibRect` in the paint path, the same
 affine map at `visibRect.x()==0`, which every lane row paints at.
 
+**Correction 2026-12-07 (QBX-394).** One exception to tags-first: where the
+matched chip is covered by a later clip (`STrack::getTopMostSLinkAt` at the
+pointer's time is another clip) AND that clip's drawn fade handle is under the
+pointer, the press goes to that clip's handle (`SMVActualView::pressClipAt`;
+inv. 69 has the rule and the measurement). Everywhere else this invariant
+stands as written. Gate: `fade_handle_over_hidden_tag`.
+
 Gate: the qxa case `fragment_tag_drag`, driving the REAL mouse handlers
 (`click-lane`/`drag-clip-edge`'s new `edge="tag"` grab kind, computed from
 the targeted clip's REAL `tagChipRect()` rather than approximated in the
@@ -2396,6 +2403,24 @@ hovers as "Fade in", but D15's tag-first PRESS lands on the earlier clip
 (measured at trackHeight 24: 90 lane pixels where hover and press disagree;
 at 18 the press never reaches the handle). Ranking a visible fade handle above
 an occluded chip is a change to D15, so it is not made here.
+
+**Correction 2026-12-07 (QBX-394): decided and closed.** The author's
+decision (convention `visible-fade-handle-beats-hidden-tag-chip`): what is
+drawn is what is grabbed. `SMVActualView::pressClipAt` — the one place a
+press picks its clip — still asks `tagHitTestAt` first, but when the chip it
+matched is COVERED at that pixel and the clip covering it shows a fade handle
+there (`fadeHandleAt`, i.e. these same `fadeHandleBoxes`), the press goes to
+that clip and arms its handle. "Covered" is the paint order's own answer, not
+a new rule: the clip that paints last at the pointer's time is
+`STrack::getTopMostSLinkAt`, the maximum of `STrack::paintsBefore` — the one
+comparator the paint loop now sorts by, factored out of it for this (the
+painter has no per-pixel "who is on top" function; this is its draw order
+asked at the pointer's time). It is also the clip the hover asks, which is why
+hover and press now agree. A chip that is itself visible keeps D15's priority,
+and a covered chip still grabs wherever the clip above it shows no handle.
+Measured after: `in.mismatch=0` at trackHeight 24 and 18, with the handle's
+`in.press=28..36` at both. Gate: `fade_handle_over_hidden_tag` (inv. 32 has
+the D15 side).
 
 **NOT gated:** the outline inside the box (the probe reads the FILLED box, not
 the stroke), the warp-marker strip a press tests first, and take lanes (a

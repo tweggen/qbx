@@ -104,6 +104,18 @@ public:
     virtual QWidget *getInlineEditWidget( QWidget *parent ) override;
     virtual SObjectRenderer *getInlineRenderer() override;
     
+    // THE LANE'S PAINT ORDER (proposal 41 D11), as ONE comparator: true when a
+    // clip starting at `aStart` with child index `aIndex` paints BEFORE --
+    // i.e. underneath -- one at (`bStart`, `bIndex`). Start time ascending,
+    // child index as the tiebreak. STrackRendererInline::draw() sorts its
+    // clips by it and getTopMostSLinkAt() keeps its maximum, so "which clip
+    // paints last at this time" and the paint loop cannot drift apart. The
+    // arranger's press asks getTopMostSLinkAt() whether a tag chip is COVERED
+    // (QBX-394), so this is also what decides that.
+    static bool paintsBefore( offset_t aStart, int aIndex,
+                              offset_t bStart, int bIndex )
+    { return aStart != bStart ? aStart < bStart : aIndex < bIndex; }
+
     virtual SLink *getTopMostSLinkAt( offset_t ) const;
 
     // How many CHANNELS this track's components are wide (proposal 36 B4).

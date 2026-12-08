@@ -2751,7 +2751,9 @@ QString SMVActualView::tkDescribeFadeHandles( int rowIdx, SLink *clip )
 // the next clip starts). Paint order and hit order deliberately differ here
 // -- that asymmetry is the whole point of D15: without it, an occluded
 // clip's handle would be reachable only through a sliver a few pixels wide,
-// which defeats having a generous drag handle at all.
+// which defeats having a generous drag handle at all. ONE exception, taken
+// by the caller (pressClipAt, QBX-394): where a later clip's DRAWN fade
+// handle lies over the covered part of the chip, the handle wins.
 //
 // RESOLUTION when more than one clip's tag rect contains `pos` (only
 // possible when a later clip starts close enough to reach backward into an
@@ -2816,6 +2818,47 @@ SLink *SMVActualView::tagHitTestAt( int rowIdx, const QPoint &pos ) const
     return best;
 }
 
+// WHICH CLIP A PRESS LANDS ON (proposal 41 D15, amended by QBX-394).
+//
+// D15: tags first, across every clip on the lane (tagHitTestAt), then the
+// topmost body. A tag chip a later clip has painted over stays a handle --
+// that asymmetry is D15's whole point.
+//
+// QBX-394 (author's decision 2026-12-07, `visible-fade-handle-beats-hidden-
+// tag-chip`): WHAT IS DRAWN IS WHAT IS GRABBED. Where the chip that matched is
+// COVERED at this pixel and the clip covering it shows a FADE HANDLE here, the
+// press goes to that clip, whose handle updateLastClickVars then arms. On a
+// short lane the later clip's fade-in handle sits right on top of the earlier
+// clip's chip; the hover already said "Fade in" there and the press took the
+// earlier clip instead (measured: 90 lane pixels at trackHeight 24, the whole
+// handle at 18).
+//
+// "Covered" is the paint order's own answer, not a new rule: the clip that
+// paints LAST at the pointer's time is STrack::getTopMostSLinkAt (the maximum
+// of STrack::paintsBefore, the comparator the paint loop sorts by -- the
+// painter has no per-pixel "who is on top" function, so this is that order
+// asked at the pointer's time). The matched chip's clip lies under the
+// pointer, so when the topmost clip is a different one it paints after the
+// chip and over it. The handle is fadeHandleAt -- the boxes the painter fills
+// and the hover finds (scutFadeHandleBoxes via fadeHandleBoxes) -- asked of
+// that SAME topmost clip, which is exactly the clip the hover asks.
+//
+// A chip that is itself VISIBLE here (its clip is the topmost) keeps D15's
+// priority, and a covered chip still wins everywhere the clip above it shows
+// no fade handle.
+SLink *SMVActualView::pressClipAt( int rowIdx, const QPoint &pos,
+                                   offset_t time ) const
+{
+    const STrackRow *row = smv_.rowAt( rowIdx );
+    STrack *track = row ? row->track : nullptr;
+    if( !track ) return nullptr;
+    SLink *top = track->getTopMostSLinkAt( time );
+    SLink *tag = tagHitTestAt( rowIdx, pos );
+    if( tag && top && tag != top && fadeHandleAt( pos, rowIdx, top ) )
+        return top;                 // the chip is covered by a drawn handle
+    return tag ? tag : top;
+}
+
 void SMVActualView::updateLastClickVars( const QPoint &pos )
 {
     lastClickedStart_ = lastClickedEnd_ = false;
@@ -2839,10 +2882,10 @@ void SMVActualView::updateLastClickVars( const QPoint &pos )
         // D15/M7 (AC7.1/AC7.2): tags are tested FIRST, across every clip on
         // the lane; only when nothing's tag matches does this fall back to
         // the body test, which is topmost-by-z-order (AC7.3) via
-        // STrack::getTopMostSLinkAt.
-        lastClickSLink_ = tagHitTestAt( lastClickTrackIdx_, pos );
-        if( !lastClickSLink_ )
-            lastClickSLink_ = lastClickTrack_->getTopMostSLinkAt( lastClickOffset_ );
+        // STrack::getTopMostSLinkAt -- EXCEPT where a covered chip lies under
+        // a visible fade handle (QBX-394, pressClipAt).
+        lastClickSLink_ = pressClipAt( lastClickTrackIdx_, pos,
+                                       lastClickOffset_ );
         if( lastClickSLink_ ) {
             //qWarning( "Clicked on a %s.\n", lastClickSLink_->getSObject().className() );
             if( lastClickSLink_->hasStartTime() ) {
