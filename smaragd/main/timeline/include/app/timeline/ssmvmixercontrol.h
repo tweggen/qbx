@@ -368,6 +368,11 @@ private:
     // and read for BOTH controls it removes: no speaker and no R. One member,
     // so the two cannot be decided by two different rules.
     bool liveInputRefused_ = false;
+    // QBX-398: does this lane refuse set-track-solo? splacements::refusesSolo(),
+    // the solo verb's own test -- NARROWER than liveInputRefused_: true on the
+    // master and the conductor, false on a send, which keeps its S. Asked
+    // once, read for S at every density and by the `solo` toggle seam.
+    bool soloRefused_ = false;
     // Is the speaker room for this lane height? It needs its 16 px plus the
     // head's top and bottom margins; below that it hides with nothing clipped.
     bool monitorSpeakerFits() const;

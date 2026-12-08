@@ -69,6 +69,20 @@ bool refusesSystemLaneVerbs( const SObject *obj )
     return obj && obj->isSystemLane();
 }
 
+bool refusesSolo( const SObject *obj )
+{
+    if( !obj ) return false;
+    switch( obj->systemRole() ) {
+        case SSystemRole::Master:
+        case SSystemRole::Conductor:
+            return true;
+        case SSystemRole::Send:
+        case SSystemRole::None:
+            break;
+    }
+    return false;
+}
+
 bool refuseSystemLane( SObject *obj, const char *verb )
 {
     if( !refusesSystemLaneVerbs( obj ) ) return false;

@@ -297,6 +297,12 @@ void SMixerStrip::buildUi_()
     // never of a list of roles here. Hidden rather than never built, so
     // `ink=` keeps its three entries, as the head's does.
     armBtn_->setVisible( !splacements::refusesSystemLaneVerbs( t ) );
+    // ...and NO S WHERE SOLO HAS NO MEANING (QBX-398): set-track-solo refuses
+    // the master and the conductor, so their S could only be refused. A SEND
+    // strip keeps its S (the author's convention
+    // `solo-on-sends-hidden-on-master-conductor`). The solo verb's own test,
+    // narrower than R's, and again never a list of roles here.
+    soloBtn_->setVisible( !splacements::refusesSolo( t ) );
     // QBX-116: the narrow/wide toggle, directly below M/S/R and above the
     // stretch so it sits under the buttons rather than floating at the bottom
     // of a tall strip. Same 16 px square as the narrow M/S/R buttons, so the
@@ -829,6 +835,15 @@ void SMixerStrip::setSectionsVisible( bool inserts, bool sends,
     const int btn = narrow_ ? BTN_NARROW : BTN;
     for( QPushButton *b : { muteBtn_, soloBtn_, armBtn_ } )
         if( b ) b->setFixedSize( btn, btn );
+    // THE FADER'S FLOOR IS THE FULL M/S/R COLUMN, WHATEVER THE STRIP SHOWS
+    // (QBX-398). The fader row's minimum used to be set by the button column
+    // beside it, so hiding R (QBX-396) and then S (QBX-398) on a system strip
+    // lowered that strip's fader in a short dock: measured, the master's fader
+    // fell to 23 % of its strip at 180 px (mixer_pane_layout's floor is 30).
+    // A lane that takes fewer verbs is not a lane with a shorter fader, so the
+    // floor is what a user strip's column needs -- M, S, R and the 16 px
+    // compact button, 2 px apart -- and every strip's fader keeps it.
+    if( fader_ ) fader_->setMinimumHeight( 3 * btn + 16 + 3 * 2 );
     // The dB READOUT goes with the width: "+0.0 dB" needs about as much room
     // as the three buttons do, and the fader's own position still shows the
     // level. The number comes back the moment the strip is widened.
@@ -900,7 +915,7 @@ bool SMixerStrip::driveControl( const QString &control, bool on )
 {
     if( control == QLatin1String( "narrow" ) ) { setNarrow( on ); return true; }
     QPushButton *b = control == QLatin1String( "mute" ) ? muteBtn_
-                   : control == QLatin1String( "solo" ) ? soloBtn_
+                   : control == QLatin1String( "solo" ) ? soloShownBtn_()
                    : control == QLatin1String( "arm" )  ? armShownBtn_()
                                                         : nullptr;
     if( !b ) return false;
@@ -1112,7 +1127,16 @@ QString SMixerStrip::describe() const
         // whether R is in the strip at all -- 0 on a system strip, which
         // takes no arm-track. Read off the button, never recomputed.
         + QStringLiteral( "|armShown=" )
-        + ( armShownBtn_() ? QStringLiteral( "1" ) : QStringLiteral( "0" ) );
+        + ( armShownBtn_() ? QStringLiteral( "1" ) : QStringLiteral( "0" ) )
+        // QBX-398, APPENDED after armShown=: whether S is in the strip -- 0
+        // on the master and the conductor, 1 on a send. Read off the button.
+        + QStringLiteral( "|soloShown=" )
+        + ( soloShownBtn_() ? QStringLiteral( "1" ) : QStringLiteral( "0" ) );
+}
+
+QPushButton *SMixerStrip::soloShownBtn_() const
+{
+    return ( soloBtn_ && !soloBtn_->isHidden() ) ? soloBtn_ : nullptr;
 }
 
 QPushButton *SMixerStrip::armShownBtn_() const
@@ -1148,9 +1172,13 @@ QString SMixerStrip::describeArrangement() const
     // list, so a system strip is held to the same column, the same place
     // beside the fader and the same compact button under it -- not excused
     // from them with a -1 because R is (rightly) absent.
+    // QBX-398: S likewise, only where the lane takes set-track-solo, so the
+    // master's and the conductor's column is M alone -- still held to the
+    // same place beside the fader with the compact button under it.
     QList<QRect> col;
-    if( shown( muteBtn_ ) && shown( soloBtn_ ) ) {
-        col << rectOf( muteBtn_ ) << rectOf( soloBtn_ );
+    if( shown( muteBtn_ ) ) {
+        col << rectOf( muteBtn_ );
+        if( shown( soloBtn_ ) ) col << rectOf( soloBtn_ );
         if( shown( armBtn_ ) ) col << rectOf( armBtn_ );
     }
     int column = -1, beside = -1, above = -1;

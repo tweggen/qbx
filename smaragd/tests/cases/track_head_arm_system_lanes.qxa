@@ -64,13 +64,14 @@
     <!-- Full (160 px): the column, with the A of the second pair. -->
     <assert-track-head trackPath="0" headHeight="160" contains="|btns=M,S,R,T,G,A|"/>
     <assert-track-head trackPath="1" headHeight="160" contains="|btns=M,S,R,T,G,I,A|"/>
-    <assert-track-head trackPath="$master"   headHeight="160" contains="|btns=M,S,T,G,A|"/>
-    <assert-track-head trackPath="$master,0" headHeight="160" contains="|btns=M,S,T,G,A|"/>
+    <!-- QBX-398: no S on the master or the conductor either (track_head_solo_system_lanes). -->
+    <assert-track-head trackPath="$master"   headHeight="160" contains="|btns=M,T,G,A|"/>
+    <assert-track-head trackPath="$master,0" headHeight="160" contains="|btns=M,T,G,A|"/>
     <assert-track-head trackPath="$send0"    headHeight="160" contains="|btns=M,S,T,G,A|"/>
     <!-- Compact (100 px): the small buttons, same rule. -->
     <assert-track-head trackPath="0" headHeight="100" contains="density=Compact|w=120|h=100|btns=M,S,R,T,G|"/>
-    <assert-track-head trackPath="$master"   headHeight="100" contains="density=Compact|w=120|h=100|btns=M,S,T,G|"/>
-    <assert-track-head trackPath="$master,0" headHeight="100" contains="density=Compact|w=120|h=100|btns=M,S,T,G|"/>
+    <assert-track-head trackPath="$master"   headHeight="100" contains="density=Compact|w=120|h=100|btns=M,T,G|"/>
+    <assert-track-head trackPath="$master,0" headHeight="100" contains="density=Compact|w=120|h=100|btns=M,T,G|"/>
     <assert-track-head trackPath="$send0"    headHeight="100" contains="density=Compact|w=120|h=100|btns=M,S,T,G|"/>
     <!-- No record-mode mark either: it rides on R. -->
     <assert-track-head trackPath="$master" headHeight="160" contains="|recModeMark=0|"/>

@@ -2492,6 +2492,22 @@ changes density, name spot and the I/A pair at exactly the heights an
 ordinary lane does. `track-head-toggle control="arm"` is refused on a system
 lane — there is no button to press.
 
+**No S on the master or the conductor — and S STAYS on a send** (QBX-398,
+amending this invariant; the author's convention
+`solo-on-sends-hidden-on-master-conductor`). Solo has no meaning on the master
+(the sum every solo is heard through) or the conductor (no audio), and
+`set-track-solo` refuses both; soloing an FX return is a normal mixing move,
+so a send keeps S. S therefore asks a NARROWER predicate than R:
+`splacements::refusesSolo()`, the solo verb's own test, asked once into
+`soloRefused_` and read at every density (Full, Compact and Tiny) and by
+`track-head-toggle control="solo"`, which is refused where S is hidden. Never
+`refusesSystemLaneVerbs()` — that is true on a send — and never a list of
+roles. As with R, S is built but hidden, so `ink=` keeps it, and the
+column-fit counts still count it, so nothing else in the head moves. Gate:
+`track_head_solo_system_lanes.qxa` (S on an audio track and a send, none on
+the master and the conductor, at three densities, fresh and in the arranger;
+the press refused without reaching the verb; the same in the mixer strips).
+
 Gates: `track_head_monitor_speaker.qxa` (the three modes at every density, the
 click cycle one undo step per click, the right-click menu `sameAs` the arm
 menu's, a pick as one undo step, the selection broadcast, no speaker on the

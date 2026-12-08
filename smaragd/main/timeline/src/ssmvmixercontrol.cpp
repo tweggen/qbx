@@ -840,6 +840,13 @@ SSMVMixerControl::SSMVMixerControl(
     qMute_->setToolTip( "Mute" );
     qMute_->setStyleSheet( SStateButton::styleSheet( SStateButton::Kind::Mute ) );
     qSolo_ = new QPushButton( "S", this );
+    // NO S WHERE SOLO HAS NO MEANING (QBX-398, the author's convention
+    // `solo-on-sends-hidden-on-master-conductor`): the master is the sum every
+    // solo is heard through and the conductor carries no audio, so set-track-
+    // solo refuses both. A SEND keeps its S -- soloing an FX return is a normal
+    // mixing move. Asked of the verb's own test, once (a role is immutable),
+    // never of a list of lane kinds here; applyDensity() reads the member.
+    soloRefused_ = splacements::refusesSolo( &tk_ );
     qSolo_->setCheckable( true );
     qSolo_->setFixedSize( 20, 20 );
     qSolo_->setFont( btnFont );
@@ -1706,7 +1713,8 @@ bool SSMVMixerControl::tkClickToggle( const QString &which, bool on )
 {
     QPushButton *b = nullptr;
     if(      which == QStringLiteral( "mute" ) )  b = qMute_;
-    else if( which == QStringLiteral( "solo" ) )  b = qSolo_;
+    // ...nor an S on the master or the conductor (QBX-398).
+    else if( which == QStringLiteral( "solo" ) )  b = soloRefused_ ? nullptr : qSolo_;
     // A system lane has no R to press (QBX-396), so there is nothing to click.
     else if( which == QStringLiteral( "arm" ) )   b = liveInputRefused_ ? nullptr : qArm_;
     else if( which == QStringLiteral( "takes" ) ) b = qTakes_;
@@ -2002,7 +2010,7 @@ void SSMVMixerControl::applyDensity( Density d )
         qBtnCol_->setDirection( QBoxLayout::TopToBottom );
         qStripRow_->setDirection( QBoxLayout::LeftToRight );
         qFaderRow_->setDirection( QBoxLayout::LeftToRight );
-        qMute_->show(); qSolo_->show();
+        qMute_->show(); qSolo_->setVisible( !soloRefused_ );
         qArm_->setVisible( !liveInputRefused_ ); qTakes_->show(); qGroup_->show();
         qVolume_->show();
         qVolLabel_->show();
@@ -2019,7 +2027,7 @@ void SSMVMixerControl::applyDensity( Density d )
         // Small buttons beside a horizontal fader; the dB readout only survives
         // while there is room for another row.
         qFaderRow_->setDirection( QBoxLayout::TopToBottom );
-        qMute_->show(); qSolo_->show();
+        qMute_->show(); qSolo_->setVisible( !soloRefused_ );
         qArm_->setVisible( !liveInputRefused_ ); qTakes_->show(); qGroup_->show();
         qVolume_->show();
         qVolLabel_->setVisible( height() >= 84 );
@@ -2054,7 +2062,7 @@ void SSMVMixerControl::applyDensity( Density d )
         qFaderRow_->setDirection( QBoxLayout::TopToBottom );
         qArm_->hide(); qTakes_->hide(); qGroup_->hide();
         qMute_->setVisible( height() >= 38 );
-        qSolo_->setVisible( height() >= 38 );
+        qSolo_->setVisible( height() >= 38 && !soloRefused_ );
         qVolume_->hide();
         qVolLabel_->hide();
         qPan_->hide();
