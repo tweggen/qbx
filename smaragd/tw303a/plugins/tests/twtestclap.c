@@ -562,6 +562,14 @@ typedef struct {
     * flush() or process(). 0 = nothing queued. */
    int      guiPendingEdit;
    double   guiPendingValue;
+
+   /* QBX-369 phase 1 (LOCAL MEASUREMENT PATCH): when TW_TESTCLAP_LATENCY=N
+    * is set in the environment, tw.test.clap.gain REPORTS N frames of latency
+    * through clap.latency AND delays its output by exactly N frames (a pure
+    * delay line after the gain). Unset or 0: byte-identical to before. */
+   uint32_t latency;
+   uint32_t latPos;
+   float   *latBuf[2];
 } tw_testclap_t;
 
 /* ---------------------------------------------------------------- params */
@@ -1052,8 +1060,28 @@ static const clap_plugin_state_t s_state = {
 
 static uint32_t tc_latency_get( const clap_plugin_t *p )
 {
-   (void)p;
-   return 0;
+   const tw_testclap_t *self = (const tw_testclap_t *)p->plugin_data;
+   return self->latency;
+}
+
+/* QBX-369 phase 1: an N-frame delay line on the main out, in place. */
+static void tc_latency_apply( tw_testclap_t *self, clap_audio_buffer_t *ob,
+                              uint32_t frames )
+{
+   const uint32_t n = self->latency;
+   if( !n || !ob || !ob->data32 )
+      return;
+   for( uint32_t i = 0; i < frames; ++i ) {
+      for( uint32_t c = 0; c < ob->channel_count && c < 2; ++c ) {
+         float *o = ob->data32[c];
+         if( !o || !self->latBuf[c] )
+            continue;
+         const float d = self->latBuf[c][self->latPos];
+         self->latBuf[c][self->latPos] = o[i];
+         o[i] = d;
+      }
+      self->latPos = ( self->latPos + 1u ) % n;
+   }
 }
 
 static const clap_plugin_latency_t s_latency = { .get = tc_latency_get };
@@ -1143,6 +1171,9 @@ static bool tc_init( const clap_plugin_t *p )
 
 static void tc_destroy( const clap_plugin_t *p )
 {
+   tw_testclap_t *self = (tw_testclap_t *)p->plugin_data;
+   free( self->latBuf[0] );
+   free( self->latBuf[1] );
    free( p->plugin_data );
 }
 
@@ -1200,6 +1231,10 @@ static void tc_reset( const clap_plugin_t *p )
    self->duckSince     = TW_DUCK_HOLD + 1u;   /* the gate starts open */
    self->tailEnv[0]    = 0.0f;
    self->tailEnv[1]    = 0.0f;
+   self->latPos        = 0;
+   for( int c = 0; c < 2; ++c )
+      if( self->latBuf[c] )
+         memset( self->latBuf[c], 0, (size_t)self->latency * sizeof( float ) );
    tc_request_restart_if_asked( self );
 }
 
@@ -1639,7 +1674,12 @@ static clap_process_status tc_process( const clap_plugin_t *p, const clap_proces
       }
       return st;
    }
-   return tc_process_effect( self, proc );
+   {
+      const clap_process_status st = tc_process_effect( self, proc );
+      if( st != CLAP_PROCESS_ERROR && self->latency && proc->audio_outputs_count > 0 )
+         tc_latency_apply( self, &proc->audio_outputs[0], proc->frames_count );
+      return st;
+   }
 }
 
 /* ------------------------------------------------------------------- gui */
@@ -1977,6 +2017,21 @@ static const clap_plugin_t *tc_factory_create( const clap_plugin_factory_t *f,
    self->duckThreshold = 0.01;
    self->duckGain      = 0.25;
    self->duckSince     = TW_DUCK_HOLD + 1u;
+
+   /* QBX-369 phase 1: tw.test.clap.gain only, and only when asked. */
+   if( !strcmp( id, TW_TESTCLAP_ID ) ) {
+      const char *lat = getenv( "TW_TESTCLAP_LATENCY" );
+      const long  n   = lat ? strtol( lat, NULL, 10 ) : 0;
+      if( n > 0 && n < 1000000 ) {
+         self->latency   = (uint32_t)n;
+         self->latBuf[0] = (float *)calloc( (size_t)n, sizeof( float ) );
+         self->latBuf[1] = (float *)calloc( (size_t)n, sizeof( float ) );
+         if( !self->latBuf[0] || !self->latBuf[1] ) {
+            free( self->latBuf[0] ); free( self->latBuf[1] ); free( self );
+            return NULL;
+         }
+      }
+   }
 
    self->base.desc            = desc;
    self->base.plugin_data     = self;
