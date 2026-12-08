@@ -121,6 +121,26 @@ struct SLiveClosure {
     /// needs no microphone, and opening one would be a surprise.
     bool needsInput() const { return !sources.empty(); }
     bool contains( const STrack *t ) const;
+
+    /**
+     * IS `t`'S OWN AUDIO INPUT ATTACHED BY THIS PLAN? An `audio:` track that
+     * is one of the `sources`. The plan builder asks exactly this before it
+     * gives a plan track its input (SLivePlanBuilder::build), so a track
+     * answered `true` here is one whose microphone the pump sums.
+     */
+    bool hearsAudioInputOf( const STrack *t ) const;
+    /**
+     * IS `t`'S INPUT BEING MONITORED BY THIS PLAN (QBX-143)? Its audio input
+     * is attached (above), or it is the ARMED end of a MIDI feed, whose notes
+     * reach its consumer's instrument. Not membership: a folder above a
+     * source is a member without an input of its own, and a MIDI child that
+     * bubbles into a folder instrument is monitored without being one.
+     *
+     * The track head's monitor speaker is lit by this, through
+     * SLiveMonitor::isInputMonitored -- the closure computeClosure() built,
+     * never the rule worked out a second time.
+     */
+    bool monitorsInput( const STrack *t ) const;
 };
 
 namespace sliveplan {

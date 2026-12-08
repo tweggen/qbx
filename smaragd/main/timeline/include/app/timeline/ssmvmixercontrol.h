@@ -21,6 +21,8 @@ class QPushButton;
 class QSlider;
 class QLabel;
 class QLineEdit;
+class QMenu;
+class SMonitorSpeaker;
 
 class SSMVMixerControl
     : public QWidget
@@ -121,6 +123,20 @@ protected slots:
     // discipline and its tooltip refresh.
     void setTrackInputSpec_( const QString &spec );
     void setMonitorMode_( STrack::MonitorMode mode );
+    // THE MONITOR SPEAKER (QBX-143). fillMonitorMenu_ is the ONE builder of
+    // the Monitor menu: the arm button's right-click menu adds it as its
+    // "Monitor" submenu (buildChannelMenu_), the speaker's right-click opens it
+    // as the whole menu (buildSpeakerMenu_). A left click on the speaker asks
+    // for the next mode (monitorSpeakerClicked_); refreshMonitorSpeaker_ paints
+    // the mode as the glyph and SLiveMonitor::isInputMonitored as the face.
+    void fillMonitorMenu_( QMenu *mon );
+    void buildSpeakerMenu_( QMenu &menu );
+    void showSpeakerMenu_();
+    void monitorSpeakerClicked_();
+    void refreshMonitorSpeaker_();
+    // The arm button's whole right-click menu, built and not shown; false when
+    // there is no project or no audio input backend. showChannelMenu execs it.
+    bool buildChannelMenu_( QMenu &menu );
     void refreshArmTooltip_();
     QString armTooltipText_() const;
 
@@ -250,6 +266,21 @@ public:
     bool tkDragFaderDb( double db, int steps );
     bool tkSendFaderKey( const QString &key );
 
+    // TEST ENTRY POINTS for the monitor speaker (QBX-143). tkClickMonitor()
+    // clicks the REAL button (its clicked() signal, the wire a user's click
+    // takes); false when this head has no speaker (a system lane).
+    // tkDescribeMonitorMenu() builds the Monitor menu of `which` -- "speaker"
+    // (its right-click menu) or "arm" (the "Monitor" submenu of the arm
+    // button's right-click menu) -- through the same builder the gesture uses,
+    // and spells it
+    //   Monitor[Auto (tape machine)=1{<tooltip>}|On=0{<tooltip>}|Off=0{<tooltip>}]
+    // (=1 is the check mark); empty when there is no such menu.
+    // tkPickMonitorMenu() builds the same menu and TRIGGERS the item labelled
+    // `label`; false when there is none.
+    bool tkClickMonitor();
+    QString tkDescribeMonitorMenu( const QString &which );
+    bool tkPickMonitorMenu( const QString &which, const QString &label );
+
 private slots:
     // Proposal 34: one metering tick. Reads this track's frozen page at the
     // (already latency-compensated) position and feeds the meter, or decays it.
@@ -324,6 +355,16 @@ private:
     QSlider *qPan_;
     QLabel *qPanLabel_;
     QLineEdit *qTrkLabel_;
+    // QBX-143: the name and, after it, the monitor speaker, in ONE box, so
+    // wherever the density rules put the name (placeLabel) the speaker rides
+    // with it. qMon_ is null on a SYSTEM lane: set-monitor-mode is refused
+    // there for every mode, so there is no mode to show and nothing to click.
+    QWidget *qNameBox_ = nullptr;
+    SMonitorSpeaker *qMon_ = nullptr;
+    static constexpr int MON_W = 16;
+    // Is the speaker room for this lane height? It needs its 16 px plus the
+    // head's top and bottom margins; below that it hides with nothing clipped.
+    bool monitorSpeakerFits() const;
     QPushButton *qMute_;
     QPushButton *qSolo_;
     QPushButton *qArm_;

@@ -870,6 +870,14 @@ public:
     /// arrived through the head's own signal wiring. Empty when the lane has
     /// no head (hidden, or inside a collapsed folder).
     QString tkDescribeTrackHead( STrack *t );
+    /// QBX-143: the LIVE head's monitor speaker. `button` "left" clicks the
+    /// real button; "right" triggers the item labelled `item` of the menu its
+    /// right-click opens. False when the lane has no head or no speaker, or
+    /// the menu has no such item.
+    bool tkClickMonitorSpeaker( STrack *t, const QString &button, const QString &item );
+    /// ...and that head's Monitor menu (`which` = "speaker" | "arm"), spelled
+    /// as SSMVMixerControl::tkDescribeMonitorMenu does. Empty when none.
+    QString tkDescribeMonitorMenu( STrack *t, const QString &which );
     /// QBX-207: the arranger context menu's three seams, forwarded to the
     /// content view that owns the menu and the click state.
     void    tkAimMenu( STrack *track, offset_t at, SLink *clip,

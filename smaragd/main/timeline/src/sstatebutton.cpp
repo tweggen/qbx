@@ -24,6 +24,9 @@ const char *const kReleasedBorder  = "#1e1e1e";
 //   Takes #4080c0 / white  4.1:1  -> #3070b0, 5.2:1 (the Read mode's blue)
 //   Group #40a060 / white  3.3:1  -> #2e8048, 4.9:1
 //   Instr #6050a0 / white  6.7:1  unchanged
+// and the one added since:
+//   Monitor (lit) #1f7a80 / white 5.1:1  (QBX-143: a teal, apart from Group's
+//                                         green and Takes' blue beside it)
 Ink ink( const char *face, const char *letter )
 {
     return { QColor( QLatin1String( face ) ), QColor( QLatin1String( letter ) ) };
@@ -95,6 +98,7 @@ Ink engaged( Kind k )
         case Kind::Takes:      return ink( "#3070b0", "#ffffff" );
         case Kind::Group:      return ink( "#2e8048", "#ffffff" );
         case Kind::Instrument: return ink( "#6050a0", "#ffffff" );
+        case Kind::Monitor:    return ink( "#1f7a80", "#ffffff" );
     }
     return released();
 }

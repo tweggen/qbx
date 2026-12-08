@@ -1,0 +1,156 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-143: THE MONITOR SPEAKER IS LIT WHILE THE TRACK'S INPUT IS AUDIBLE RIGHT
+  NOW, and dark otherwise - the author's decision of 2026-12-07: Auto on an
+  armed track lights while the transport is stopped or recording and goes dark
+  on plain Play.
+
+  THE ONE ANSWER. The speaker does not work the rule out. It reads
+  SLiveMonitor::isInputMonitored(), the live lane's own answer: the pump is
+  running and the PUBLISHED closure hears this track's input
+  (SLiveClosure::monitorsInput - an audio source whose input the plan
+  attaches, or the armed end of a MIDI feed), the closure computeClosure()
+  built from `{armed && monitorEffective}`, plus `{monitor == on}` under
+  `mixer/monitorArming=any`, less every track it leaves out. The head listens
+  to SLiveMonitor::monitoredInputsChanged(), which the monitor raises after
+  any public step that moved that set (an arm, a mode, the transport, an
+  option). Every reading below is the ARRANGER's own head (`live="1"`), so a
+  value seen arrived through that wiring.
+
+  Two sections exist only to tell the live answer from a RECOMPUTATION of the
+  rule (the sabotage arm that lights the speaker from
+  `armed && monitorEffective(playing, recording)`):
+    F. an armed lane with NO input: the rule says Auto-stopped monitors, the
+       live lane leaves it out ("it has no input selected") - dark;
+    G. `mixer/monitorArming=any`: an UNARMED lane on monitor On is live -
+       lit, though nothing is armed.
+  Each lit reading is held against `assert-input-meter`'s `live=`, the live
+  monitor's describe(), so the two can only agree.
+
+  Real time (it plays and records a live instrument), so RUN_SERIAL with
+  SMARAGD_CAPTURE_SPEED=1 and no audio input backend: a MIDI-armed instrument
+  track has no audio source at all. KEY WRITTEN: `mixer/monitorArming`, put
+  back to `armed-only` at the end of G.
+
+  Sections:
+    A. unarmed, every mode: dark
+    B. Auto, armed: lit stopped, dark on Play, lit again on Stop
+    C. Auto, armed, recording: lit
+    D. On, armed: lit stopped AND playing
+    E. Off, armed: dark stopped AND playing
+    F. armed with no input: dark
+    G. monitorArming=any: unarmed On lit, unarmed Auto dark
+-->
+<SActionScript version="1" name="track_head_monitor_lit">
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>                 <!-- 0: a live instrument -->
+    <add-track index="-1"/>                 <!-- 1: no input at all -->
+    <insert-plugin trackPath="0" slotIndex="0"
+                   format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="0" nOut="2"
+                   isInstrument="true"/>
+    <set-track-input trackPath="0" input="midi:capture:any"/>
+    <set-locator position="0"/>
+
+    <!-- ====================================== A. unarmed: dark -->
+    <assert-track-head trackPath="0" live="1" contains="|monitor=auto|monLit=0"/>
+    <set-monitor-mode trackPath="0" mode="on"/>
+    <assert-track-head trackPath="0" live="1" contains="|monitor=on|monLit=0"/>
+    <set-monitor-mode trackPath="0" mode="off"/>
+    <assert-track-head trackPath="0" live="1" contains="|monitor=off|monLit=0"/>
+    <set-monitor-mode trackPath="0" mode="auto"/>
+    <assert-input-meter trackPath="0" contains="live=off"/>
+
+    <!-- ============================ B. Auto, armed: the tape machine -->
+    <arm-track trackPath="0" armed="1"/>
+    <assert-input-meter trackPath="0" contains="live=on"/>
+    <assert-track-head trackPath="0" live="1" contains="|monitor=auto|monLit=1"/>
+    <!-- The R button and the speaker answer different questions: armed
+         stays lit on Play, the input does not. -->
+    <toggle-playback play="1"/>
+    <wait-playhead minAdvance="4096" timeoutMs="30000"/>
+    <assert-input-meter trackPath="0" contains="live=off"/>
+    <assert-track-head trackPath="0" live="1" contains="|monitor=auto|monLit=0"/>
+    <assert-track-head trackPath="0" live="1" contains="|armLit=1"/>
+    <toggle-playback play="0"/>
+    <wait-ms ms="200"/>
+    <assert-input-meter trackPath="0" contains="live=on"/>
+    <assert-track-head trackPath="0" live="1" contains="|monitor=auto|monLit=1"/>
+
+    <!-- =================================== C. Auto, armed, recording -->
+    <record-start/>
+    <!-- The transport ROLLS: on plain Play Auto would be dark (B), so only
+         the record pass keeps it lit here. -->
+    <wait-playhead minAdvance="4096" timeoutMs="30000"/>
+    <assert-input-meter trackPath="0" contains="live=on"/>
+    <assert-track-head trackPath="0" live="1" contains="|monitor=auto|monLit=1"/>
+    <record-stop/>
+    <toggle-playback play="0"/>
+    <wait-ms ms="200"/>
+    <assert-track-head trackPath="0" live="1" contains="|monitor=auto|monLit=1"/>
+
+    <!-- ================================= D. On, armed: always lit -->
+    <set-monitor-mode trackPath="0" mode="on"/>
+    <assert-track-head trackPath="0" live="1" contains="|monitor=on|monLit=1"/>
+    <toggle-playback play="1"/>
+    <wait-playhead minAdvance="4096" timeoutMs="30000"/>
+    <assert-input-meter trackPath="0" contains="live=on"/>
+    <assert-track-head trackPath="0" live="1" contains="|monitor=on|monLit=1"/>
+    <toggle-playback play="0"/>
+    <wait-ms ms="200"/>
+    <assert-track-head trackPath="0" live="1" contains="|monitor=on|monLit=1"/>
+
+    <!-- ================================ E. Off, armed: never lit -->
+    <set-monitor-mode trackPath="0" mode="off"/>
+    <assert-input-meter trackPath="0" contains="live=off"/>
+    <assert-track-head trackPath="0" live="1" contains="|monitor=off|monLit=0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead minAdvance="4096" timeoutMs="30000"/>
+    <assert-track-head trackPath="0" live="1" contains="|monitor=off|monLit=0"/>
+    <toggle-playback play="0"/>
+    <wait-ms ms="200"/>
+    <assert-track-head trackPath="0" live="1" contains="|monitor=off|monLit=0"/>
+    <arm-track trackPath="0" armed="0"/>
+    <set-monitor-mode trackPath="0" mode="auto"/>
+    <assert-track-head trackPath="0" live="1" contains="|monitor=auto|monLit=0"/>
+
+    <!-- ============================== F. armed, no input: dark -->
+    <!-- Auto, armed, stopped: `armed && monitorEffective` is TRUE here, and
+         the live lane still leaves the track out. The speaker follows the
+         live lane. -->
+    <arm-track trackPath="1" armed="1"/>
+    <assert-track-head trackPath="1" live="1" contains="NOT MONITORED: it has no input selected"/>
+    <assert-track-head trackPath="1" live="1" contains="|monitor=auto|monLit=0"/>
+    <assert-track-head trackPath="1" live="1" contains="|armLit=1"/>
+    <arm-track trackPath="1" armed="0"/>
+
+    <!-- =================== G. monitorArming=any: unarmed On is live -->
+    <set-option key="mixer/monitorArming" value="any"/>
+    <assert-mixing-options monitorArming="any"/>
+    <set-monitor-mode trackPath="0" mode="on"/>
+    <assert-input-meter trackPath="0" contains="live=on"/>
+    <assert-track-head trackPath="0" live="1" contains="|monitor=on|monLit=1"/>
+    <assert-track-head trackPath="0" live="1" contains="|armLit=0"/>
+    <set-monitor-mode trackPath="0" mode="auto"/>
+    <assert-track-head trackPath="0" live="1" contains="|monitor=auto|monLit=0"/>
+    <!-- The option alone moves it: back to the default with the lane on On
+         and unarmed, the speaker goes dark. -->
+    <set-monitor-mode trackPath="0" mode="on"/>
+    <assert-track-head trackPath="0" live="1" contains="|monitor=on|monLit=1"/>
+    <set-option key="mixer/monitorArming" value="armed-only"/>
+    <assert-mixing-options monitorArming="armed-only"/>
+    <assert-input-meter trackPath="0" contains="live=off"/>
+    <assert-track-head trackPath="0" live="1" contains="|monitor=on|monLit=0"/>
+
+    <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="2"/>
+  </assertions>
+
+</SActionScript>

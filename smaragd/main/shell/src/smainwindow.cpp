@@ -4885,6 +4885,25 @@ bool SMainWindow::toggleTrackHead( const QString &trackPath,
     return v->tkToggleTrackHead( track, which, on );
 }
 
+bool SMainWindow::clickMonitorSpeaker( const QString &trackPath,
+                                       const QString &button, const QString &item )
+{
+    SStdMixerView *v = ensureArranger_();
+    if( !v ) return false;
+    STrack *track = trackAtPath_( trackPath );
+    if( !track ) return false;
+    return v->tkClickMonitorSpeaker( track, button, item );
+}
+
+QString SMainWindow::describeMonitorMenu( const QString &trackPath, const QString &which )
+{
+    SStdMixerView *v = ensureArranger_();
+    if( !v ) return QString();
+    STrack *track = trackAtPath_( trackPath );
+    if( !track ) return QString();
+    return v->tkDescribeMonitorMenu( track, which );
+}
+
 bool SMainWindow::dragTrackHead( const QString &trackPath, int targetRow,
                                  bool nestOnto )
 {
