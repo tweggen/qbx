@@ -90,6 +90,34 @@ what a reader gets wrong:
    that unwanted invalidation back, which is why there are two. A reader that
    has to follow BOTH the set and the rule applied to it connects to both,
    and the names say which is which.
+5. **A SOLOED SEND IS HEARD WET, and a soloed track keeps its sends**
+   (QBX-398; the author's conventions `solo-send-is-wet-only` and
+   `track-solo-keeps-its-sends`). A send lane is outside `childLinks()`, so
+   until QBX-398 its solo flag was invisible to every walk (measured: a send
+   loaded with `solo='true'` rendered the unsoloed answer, both scopes). Now
+   `anySoloInTree` and `soloedLanesInProject` count a root's send lanes
+   (through the `systemLaneAt( -2 - k )` virtual, so this layer still never
+   names a mixer), and the rule gives a soloed send its meaning: the send is
+   heard, its SOURCES keep feeding it, and their own outputs follow the rule
+   as if nothing of theirs were soloed. `wetSendsOf()` names the sends on that
+   wet path — soloed, or feeding one, transitively — and `wetSourcesOf()` the
+   lanes that feed them; the FEED and the send PLUG are the mixer's to apply
+   (objects/mixer inv. 17). Three consequences live here:
+   - **Contents, not the source.** A wet source's contents keep rendering —
+     a folder's children; in `Global` the lanes of an arrangement a master
+     lane carries — so "feeds a soloed send" counts like "inside a soloed
+     ancestor" for everything strictly BELOW the source, and
+     `ownMaterialSoloed()` counts it too, or the `Global` leak guard would
+     mute the source's own clips. The source's own plug stays dark.
+   - **A send soloed in another root** keeps the lanes carrying that root
+     wired in `Global` scope: `reachesSoloedLane` descends into a root's send
+     lanes as it does into its tree.
+   - **Mute is not consulted** in the wet sets: a muted source feeds nothing
+     (proposal 47 D5, applied at the feed), so its contents' audibility under
+     a dark plug changes nothing anyone hears. A tap the mixer's cycle break
+     drops still counts here, with the same harmless effect.
+   Gates: `solo_send_wet` (both scopes, mute, a send → send chain, the badge
+   and Clear-all-solos), `solo_send_wet_folder`, `solo_send_wet_arrangements`.
 
 **`containerAt()` and the M2b widening of `placementAt()`.** `splacements.h`
 also has `containerAt()` — `isPathContainer()`, the strictly WIDER predicate

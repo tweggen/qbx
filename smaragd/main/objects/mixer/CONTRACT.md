@@ -326,9 +326,23 @@ views) — the renderer/editor factory extraction is the Phase 6 fix.
 
     MUTE is deliberately NOT applied here, unlike a track's: a system lane's
     mute is `twGainStage`'s AUDIO mute (inv. 18), so nulling the plug too would
-    be the same silence twice and would make the ramp unreachable. SOLO cannot
-    be applied at all — `ssolo::anySoloInTree` walks `childLinks()`, which a
-    send lane is deliberately not in.
+    be the same silence twice and would make the ramp unreachable.
+
+    **SOLO REACHES A SEND THROUGH ITS FEEDS, AND ITS PLUG ONLY ON A WET PATH**
+    (QBX-398, `solo-send-is-wet-only` / `track-solo-keeps-its-sends`; the rule
+    is model inv. "solo's scope", item 5). Under any solo a send stays wired
+    and carries what its feeds carry: a feed contributes when its source is
+    audible (`ssolo::isLaneAudible`, so a soloed track keeps its sends) OR when
+    the send is on a WET PATH (`ssolo::wetSendsOf`: soloed, or feeding a
+    soloed send) and the source is not muted (47 D5). The one send plug this
+    pass nulls is a send that is on a wet path only because it FEEDS a soloed
+    send and that no audible source keeps: its output is the soloed send's
+    material, and wired it would play dry. A send soloed itself is always
+    wired. The solo flag of a send reaches `trackSoloChanged()` (connected in
+    `adoptSendLane`, cut in `detachSendLane`, which re-runs it when a soloed
+    send leaves), and `sendRoutingChanged()` runs the full `applyAudibility()`
+    pass — plus the `Global` fan-out while a send is soloed — because a tap
+    added or removed changes which lanes feed it.
 
     **No audio assertion can see a clobbered send**, because in M7 nothing can
     feed one and a correctly wired lane is silent too. `assert-master-inputs`
@@ -336,8 +350,9 @@ views) — the renderer/editor factory extraction is the Phase 6 fix.
     that bites; measured, with the send wiring removed, `send_lane_shape` PASSES
     and only `send_lane_survives_rewire` fails.
 
-18. **A SYSTEM LANE'S MUTE IS THE GAIN STAGE'S AUDIO MUTE; ITS SOLO IS REFUSED**
-    (proposal 45 M5 / AC5.4 / D6). Both follow from one fact — a system lane has
+18. **A SYSTEM LANE'S MUTE IS THE GAIN STAGE'S AUDIO MUTE; ITS SOLO IS REFUSED
+    ON THE MASTER AND THE CONDUCTOR** (proposal 45 M5 / AC5.4 / D6; narrowed by
+    QBX-398: a SEND's solo is accepted and heard wet, inv. 17). Both follow from one fact — a system lane has
     no summing parent. A user track's mute and solo are applied BY ITS PARENT
     (this mixer nulls its input plug; a folder `STrack` mutes its clip entry),
     and neither reacts for a lane that is in nobody's `childLinks()`.
@@ -345,10 +360,12 @@ views) — the renderer/editor factory extraction is the Phase 6 fix.
     So `set-track-mute` on one drives `twGainStage::setMuted()` — the ramped
     audio mute proposal 37 P3a built and left unwired for everything but a
     `self:Muted` lane — through `STrack::onTrackMuteChanged`, and it is HEARD.
-    `set-track-solo` is REFUSED, because `ssolorules::anySoloInTree` walks
-    exactly the child links a system lane is not among: the flag would be state
-    no audibility rule can ever consult, which is the `SStdMixer::volume_`
-    defect in a new field.
+    `set-track-solo` is REFUSED on the master and the conductor
+    (`splacements::refusesSolo()`): solo has no meaning on the sum every solo
+    is heard through, nor on a lane with no audio, and a flag there would be
+    state no audibility rule consults — the `SStdMixer::volume_` defect in a
+    new field. Until QBX-398 a SEND was refused for that reason too; the solo
+    rule now reads a send's flag, so a send is accepted.
 
     **The invalidation is `invalidateRenderPath()`, never a bare
     `bumpRenderChainEpoch()`** — measured: with the epoch bump alone the muted

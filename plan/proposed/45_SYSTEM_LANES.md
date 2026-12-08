@@ -1563,6 +1563,9 @@ rather than half-honours.
   `remove-track`, `reparent-track`, `move-track`, `set-track-solo` and
   `set-track-midi-output` are refused on a system lane, each with its own message
   (D6, T10).
+  *Correction (2026-12-08, QBX-398):* `set-track-solo` is now refused on the
+  MASTER and the CONDUCTOR only (`splacements::refusesSolo()`); a SEND accepts
+  it and is soloed wet (the author's convention `solo-send-is-wet-only`).
 - **AC5.3** An instrument in slot 0 of a system lane's chain is refused; an
   ordinary effect is accepted.
 - **AC5.4** Mute IS accepted on the master and is audible, including as a
@@ -1809,7 +1812,11 @@ across a send. D10 sizes that at "at least the size of this proposal".
 **NOT gated, additionally:** SOLO's interaction with a send lane —
 `ssolo::anySoloInTree` walks `childLinks()`, which a send is deliberately not
 in, so a send is invisible to solo; moot while nothing can feed one, and it
-belongs to the routing milestone. Removing a send from the MIDDLE is
+belongs to the routing milestone. *(Correction, 2026-12-08, QBX-398: solo on
+a send is now ACCEPTED and gated — the solo rule counts a root's send lanes,
+a soloed send is heard WET with its sources still feeding it, and
+`solo_send_wet`, `solo_send_wet_folder` and `solo_send_wet_arrangements` pin
+it in both scopes. See main/model CONTRACT, "solo's scope", item 5.)* Removing a send from the MIDDLE is
 refused outright (the sentinel is the address). And nothing pixel-level: a send
 lane's row is `SSMVMixerControl` unchanged.
 

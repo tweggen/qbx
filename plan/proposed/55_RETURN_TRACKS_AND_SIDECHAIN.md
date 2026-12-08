@@ -183,6 +183,8 @@ So there is today exactly one place a slot's output can live: the insert's
 - A system lane cannot be soloed: `ssolo::anySoloInTree` walks `childLinks()`,
   which a system lane is not in (`sstdmixer.cpp:319-321`;
   `main/model/include/app/model/ssolorules.h:56`, `:108`).
+  *Correction (2026-12-08, QBX-398): a SEND lane can now be soloed, and is
+  heard wet; the master and the conductor still cannot.*
 - A live-owned slot answers every non-pump render with silence and counts it
   (`twpluginslotproc.cc:1032-1044`). 47 D9 decided a live lane does not feed a
   send, for that reason.

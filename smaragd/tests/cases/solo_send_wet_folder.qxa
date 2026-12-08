@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-398: A FOLDER THAT FEEDS A SOLOED SEND KEEPS RENDERING ITS CONTENTS.
+
+  `solo-send-is-wet-only`: soloing a send darkens its sources' own outputs
+  but keeps them feeding it. When the source is a FOLDER, what it feeds is
+  the sum of its children - and under solo a child is audible only if it
+  holds the solo or sits inside a soloed ancestor. Without a third reason
+  the children's clip entries are muted in the folder's mix and the folder
+  feeds the send SILENCE. So "feeds a soloed send" counts like "inside a
+  soloed ancestor" for everything below the source (ssolorules.h), and only
+  below it: the folder's own plug stays dark.
+
+  Fixture (a = 0.23095, one test_autosaw.wav at 0 dB, levels add linearly):
+    F (0)     a folder holding c (0,0) at 0 dB; F's post-fader send at -6 dB
+              to Reverb                                F 1, Reverb 0.50119
+    X (1)     a bystander at -12 dB                    X 0.25119
+
+      nothing soloed ............ 1.75238 a   0.40471
+      Reverb soloed ............. 0.50119 a   0.11575   (both scopes)
+
+  The global stage solos Reverb BEFORE F taps it (silence, then the tap):
+  the tap alone must make F's children audible, so sendRoutingChanged() runs
+  the full audibility pass.
+
+  Rejected: with the folder term gone the folder's mix is muted and the
+  solo reads SILENCE; in Global scope the leak guard must also count the
+  child's own material as soloed (ownMaterialSoloed), or its clip is muted
+  and it reads silence again; "I" (sources implicitly soloed) reads
+  1.50119 a = 0.34671.
+-->
+<SActionScript version="1" name="solo_send_wet_folder">
+
+  <setup project="new"/>
+
+  <actions>
+    <set-option key="mixer/soloScope" value="global"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <set-track-name trackPath="0" name="F"/>
+    <set-track-name trackPath="1" name="c"/>
+    <set-track-name trackPath="2" name="X"/>
+    <add-sample trackPath="1" filePath="../test_autosaw.wav" timePos="0"/>
+    <add-sample trackPath="2" filePath="../test_autosaw.wav" timePos="0"/>
+    <set-track-volume trackPath="2" volume="-12"/>
+    <reparent-track source="1" destParent="0" destIndex="-1"/>
+    <assert-track-count count="2"/>
+    <add-send-lane sendName="Reverb"/>
+
+    <!-- Global. The send is soloed BEFORE F taps it, so it is the TAP that
+         makes F a feeding source: sendRoutingChanged() must run the whole
+         audibility pass, not only the rewire, or c stays muted in F's mix. -->
+    <set-track-solo trackPath="$send0" solo="1"/>
+    <render filename="sswf_g_unfed.wav" format="wav" quality="10" durationSec="2.0"/>
+    <assert-audio-energy filename="sswf_g_unfed.wav" startFrame="24000" frameCount="48000"
+                         channel="0" minRms="0.0" maxRms="0.0005"/>
+    <add-send track="0" dest="Reverb" level="-6" pre="false"/>
+    <render filename="sswf_g.wav" format="wav" quality="10" durationSec="2.0"/>
+    <assert-audio-energy filename="sswf_g.wav" startFrame="24000" frameCount="48000"
+                         channel="0" minRms="0.1134" maxRms="0.1181"/>
+    <set-track-solo trackPath="$send0" solo="0"/>
+    <render filename="sswf_none.wav" format="wav" quality="10" durationSec="2.0"/>
+    <assert-audio-energy filename="sswf_none.wav" startFrame="24000" frameCount="48000"
+                         channel="0" minRms="0.3966" maxRms="0.4128"/>
+
+    <!-- Arrangement. -->
+    <set-option key="mixer/soloScope" value="arrangement"/>
+    <set-track-solo trackPath="$send0" solo="1"/>
+    <render filename="sswf_a.wav" format="wav" quality="10" durationSec="2.0"/>
+    <assert-audio-energy filename="sswf_a.wav" startFrame="24000" frameCount="48000"
+                         channel="0" minRms="0.1134" maxRms="0.1181"/>
+    <set-track-solo trackPath="$send0" solo="0"/>
+    <render filename="sswf_back.wav" format="wav" quality="10" durationSec="2.0"/>
+    <assert-audio-energy filename="sswf_back.wav" startFrame="24000" frameCount="48000"
+                         channel="0" minRms="0.3966" maxRms="0.4128"/>
+    <set-option key="mixer/soloScope" value="global"/>
+  </actions>
+
+</SActionScript>
