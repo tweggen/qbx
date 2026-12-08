@@ -1746,6 +1746,16 @@ frame 0 is the DEVICE START, not the locator position playback began from.**
   ONE BLOCK OF SILENCE. It leaves **no trace in the log** — the FOUND and
   UNDERRUN messages share one rate-limited counter (`% 500` and `% 50`) — so
   the only evidence is the recording's length, one block longer than usual.
+  CORRECTED 2026-12-08 (QBX-397): the mechanism in this bullet was a
+  hypothesis, and measuring refuted it. `stopOutput` now logs a `[START]` line
+  per transport start, and a real slip read "start page READY ... 1 block(s)
+  zero-filled before it played (first saw state=2 engine=2); first pull
+  1024/1024 frames, lookup=found, exit=full" - the page was frozen and found;
+  the silent block came from the device calling back before the speaker had
+  published PLAYING. That is fixed (playback CONTRACT inv. 3) and gated by
+  `transport_start_first_block`, which asserts a capture's FIRST block at full
+  level. The bullets below still stand as a budget: the RT's start-page lookup
+  is a try-lock and could in principle still miss.
 - **So bound the start with `assert-audio-onset` and begin the measurement
   window one device block in.** 1024 frames is the house tolerance, the same
   one `assert-metronome-clicks` uses and for the same reason; that verb's

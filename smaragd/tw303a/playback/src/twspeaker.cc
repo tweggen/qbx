@@ -349,7 +349,14 @@ void twSpeaker::stopOutput()
         using audio::AudioEngine;
         const auto &p = startProbe_;
         const long long fr = startDiagFrames_.load(std::memory_order_relaxed);
-        TWSPK_LOG( "[START] frozen lane let go at pos=%llu: start page %llu %s "
+        const int zeroBlocks = startDiagZeroBlocks_.load(std::memory_order_relaxed);
+        const bool slipped = zeroBlocks > 0 ||
+            (fr >= 0 && fr < startDiagBlock_.load(std::memory_order_relaxed));
+        // INFO on a clean start (one line per transport start, so a case can
+        // assert-log it at the default level), WARN when the start slipped.
+        const ::tw::LogLevel lvl = slipped ? ::tw::LogLevel::Warn : ::tw::LogLevel::Info;
+        ::tw::TwLog::instance().logf( lvl, "playback", __FILE__, __LINE__,
+                   "twSpeaker::stopOutput: [START] frozen lane let go at pos=%llu: start page %llu %s "
                    "(present=%d valid=%d epochCurrent=%d), frontier=%llu; "
                    "%d block(s) zero-filled before it played (first saw state=%d "
                    "engine=%d); first pull %lld/%lld frames, lookup=%s, exit=%s",
@@ -357,7 +364,7 @@ void twSpeaker::stopOutput()
                    p.usable() ? "READY" : "NOT-READY",
                    (int) p.present, (int) p.valid, (int) p.epochCurrent,
                    (unsigned long long) p.frontier,
-                   startDiagZeroBlocks_.load(std::memory_order_relaxed),
+                   zeroBlocks,
                    startDiagFirstState_.load(std::memory_order_relaxed),
                    startDiagFirstEngine_.load(std::memory_order_relaxed),
                    fr, startDiagBlock_.load(std::memory_order_relaxed),
@@ -669,10 +676,25 @@ void twSpeaker::monitorReadaheadBuffer()
                 startDiagExit_.store(0, std::memory_order_relaxed);
                 startDiagFrames_.store(-1, std::memory_order_relaxed);
                 startDiagArmed_.store(true, std::memory_order_release);
+                // THE FROZEN LANE IS PUBLISHED BEFORE THE DEVICE STARTS
+                // (QBX-397, CONTRACT inv. 3). The callback pulls the frozen
+                // lane only once it reads PLAYING here, and a device calls back
+                // the moment it is started -- CaptureBackend's pump on its
+                // first iteration, a real driver on its first period. This
+                // store used to come AFTER backend_->startOutput(), so a
+                // buffering task descheduled between the two let the first
+                // callback(s) zero-fill a block without moving the playhead:
+                // the music started one block late on a start page that was
+                // frozen, valid and found (measured, the [START] line: "1
+                // block(s) zero-filled before it played (first saw state=2
+                // engine=2)", start page READY, first pull found/full). Under
+                // mutex(), so no start/stop sees PLAYING without the device
+                // outcome below; only the lock-free callback reads it early,
+                // and that is the point.
+                outputState_.store(OutputState::PLAYING, std::memory_order_seq_cst);
                 if (alreadyRunning) {
                     TWSPK_LOG( "monitorReadaheadBuffer: device already running "
                                "(live lane) — frozen lane -> PLAYING" );
-                    outputState_.store(OutputState::PLAYING, std::memory_order_relaxed);
                 } else if (backend_->startOutput() == 0) {
                     TWSPK_LOG( "monitorReadaheadBuffer: backend->startOutput() succeeded" );
                     deviceRunning_.store(true, std::memory_order_release);
@@ -681,7 +703,16 @@ void twSpeaker::monitorReadaheadBuffer()
                     // priming gap from a sustained clock error. Without this
                     // split the two are indistinguishable in one ratio.
                     outputDeviceStartWall_ = std::chrono::steady_clock::now();
-                    outputState_.store(OutputState::PLAYING, std::memory_order_relaxed);
+                    // QBX-397 seam: THE BUFFERING TASK DESCHEDULED right after
+                    // the device started, made certain instead of rare. The
+                    // device runs on meanwhile; nothing it plays may depend
+                    // on what this task does next.
+                    if (const int holdMs = deviceStartHoldMsForTest_.load(std::memory_order_relaxed)) {
+                        TW_LOGI( "playback", "twSpeaker::monitorReadaheadBuffer: TEST SEAM "
+                                 "holding the buffering task %d ms after the device "
+                                 "start (QBX-397)", holdMs );
+                        std::this_thread::sleep_for(std::chrono::milliseconds(holdMs));
+                    }
                 } else {
                     TWSPK_LOG( "monitorReadaheadBuffer: backend->startOutput() FAILED" );
                     // Hold BUFFERING until the device is released below: a startOutput()

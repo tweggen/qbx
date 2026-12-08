@@ -418,6 +418,18 @@ public:
         attachHoldMsForTest_.store(ms, std::memory_order_relaxed);
     }
 
+    /// TEST SEAM (QBX-397): hold the buffering task for `ms` right after
+    /// `backend_->startOutput()` returned, with the device already calling
+    /// back -- the buffering task descheduled at the worst moment, made
+    /// certain. A start whose frozen lane depended on anything the task does
+    /// after the device start (it used to publish OutputState::PLAYING there)
+    /// zero-fills a block per device period of the hold; a correct one plays
+    /// from the first callback. The hold logs a line a case can assert-log.
+    /// 0 (the default) costs one relaxed load per device start.
+    void setDeviceStartHoldMsForTest(int ms) {
+        deviceStartHoldMsForTest_.store(ms < 0 ? 0 : ms, std::memory_order_relaxed);
+    }
+
     // --- the frozen lane's CLOCK (QBX-320) ----------------------------------
     //
     // The frozen lane is the transport clock as well as half the audio
@@ -635,6 +647,7 @@ private:
     std::atomic<DeviceState>   deviceState_{ DeviceState::CLOSED };
     std::atomic<bool>          liveMasterClosure_{ false };  // proposal 45 M3
     std::atomic<int>           attachHoldMsForTest_{ 0 };   // QBX-275 seam
+    std::atomic<int>           deviceStartHoldMsForTest_{ 0 }; // QBX-397 seam
     std::atomic<int>           forcedMisses_{ 0 };          // QBX-320 seam
     std::atomic<bool>          staleRerootForTest_{ false };// QBX-320 seam
     std::atomic<int>           rerootCacheHoldMs_{ 0 };     // QBX-325 seam

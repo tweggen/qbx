@@ -28,6 +28,10 @@
 // twAudioEngine's page lookup takes its graceful-degradation branch and emits
 // ONE BLOCK OF SILENCE -- and leaves no trace in the log, because the FOUND and
 // UNDERRUN messages share one rate-limited counter (% 500 and % 50).
+// CORRECTED 2026-12-08 (QBX-397): measured, the slipped block came from the
+// device calling back before twSpeaker published OutputState::PLAYING, on a
+// start page that was frozen and found; fixed in monitorReadaheadBuffer, see
+// the playback CONTRACT inv. 3. The [START] line stopOutput logs names it.
 //
 // So the number of leading silent frames is a WALL-CLOCK QUANTITY OF THE
 // MACHINE. assert-metronome-clicks already says so for its grid ("anchored on
