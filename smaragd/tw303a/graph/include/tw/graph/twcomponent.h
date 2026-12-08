@@ -380,6 +380,10 @@ public:
     // Returns existing page if found, nullptr if not. Never allocates.
     // Safe for real-time threads because it uses only atomic reads.
     std::shared_ptr<twOutputPage> getPageIfExists(offset_t startPos);
+    // The same lookup, also saying WHY it answered nullptr: `lockBusy` is set
+    // when the try-lock failed (another thread held the cache), cleared when
+    // the cache was read. RT-safe exactly as the one above (QBX-397).
+    std::shared_ptr<twOutputPage> getPageIfExists(offset_t startPos, bool &lockBusy);
 
     // ...and that try-lock is exactly why getPageIfExists is the WRONG reader
     // off the audio thread: it answers "not right now" whenever another thread

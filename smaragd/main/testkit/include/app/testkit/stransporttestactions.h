@@ -130,6 +130,27 @@ private:
     int holdMs_ = 0;
 };
 
+/**
+ * set-speaker-device-start-hold - QBX-397 test seam: hold the buffering task
+ * for `holdMs` right after it started the device, with the device already
+ * calling back (twSpeaker::setDeviceStartHoldMsForTest). 0 turns it off.
+ */
+class SSetSpeakerDeviceStartHoldAction : public SAction {
+public:
+    SSetSpeakerDeviceStartHoldAction() = default;
+
+    QString name() const override { return QStringLiteral("set-speaker-device-start-hold"); }
+    QStringList knownAttributes() const override {
+        return {QStringLiteral("holdMs")};
+    }
+    SApplyResult apply(SProject *project) override;
+    void writeXml(QDomElement &elem) const override;
+    bool readXml(const QDomElement &elem, int version) override;
+
+private:
+    int holdMs_ = 0;
+};
+
 class SAssertPrimingAction : public SAction {
 public:
     SAssertPrimingAction() = default;

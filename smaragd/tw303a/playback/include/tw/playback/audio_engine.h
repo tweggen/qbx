@@ -229,6 +229,56 @@ public:
     { return servedEpoch_.load( std::memory_order_relaxed ); }
 
     /**
+     * THE START DIAGNOSTIC (QBX-397). What the RT's page lookup did last time,
+     * and why the last pull came up short -- published by the pull thread as
+     * plain codes (a relaxed store, nothing more), so the device callback can
+     * copy them for the FIRST block of a transport start and the speaker can
+     * log that one block off the RT. The rate-limited FOUND/UNDERRUN logs in
+     * updateFrozenPage() cannot answer "what did the first block find": they
+     * share one counter.
+     */
+    enum class PageLookup : std::uint8_t {
+        None = 0,       // no lookup yet
+        Held,           // the held page still covered the position
+        Handed,         // taken from a re-root handoff (QBX-325)
+        Found,          // looked up: current, valid, right width and start
+        StaleHeld,      // proposal-16 fallback: the held, stale page
+        StaleFallback,  // proposal-16 fallback: a stale page from the cache
+        MissBusy,       // the cache's try-lock was held by another thread
+        MissAbsent,     // the cache had no page at that position
+        MissNotCurrent, // a page was there but not valid/current/usable
+    };
+    enum class PullExit : std::uint8_t {
+        None = 0,       // no pull yet
+        Full,           // the pull served every frame it was asked for
+        NoPage,         // short: updateFrozenPage() left no usable page
+        Frontier,       // short: readahead frontier not past the position
+        Other,          // short for another reason (root gone, batch 0)
+    };
+    PageLookup lastPageLookup() const
+    { return (PageLookup) lastPageLookup_.load( std::memory_order_relaxed ); }
+    PullExit lastPullExit() const
+    { return (PullExit) lastPullExit_.load( std::memory_order_relaxed ); }
+    static const char *pageLookupName( PageLookup l );
+    static const char *pullExitName( PullExit e );
+
+    /// What the page at the playhead looks like to a BLOCKING reader
+    /// (getPagesInRange, not the RT's try-lock) -- the state the device start
+    /// was gated on. Off the RT only.
+    struct StartPageProbe {
+        bool          haveRoot      = false;
+        bool          present       = false;
+        bool          valid         = false;   // validAspects != 0
+        bool          epochCurrent  = false;
+        bool          startMatches  = false;
+        std::uint64_t pos           = 0;
+        std::uint64_t pageStart     = 0;
+        std::uint64_t frontier      = 0;
+        bool usable() const { return present && valid && epochCurrent && startMatches; }
+    };
+    StartPageProbe probeStartPage() const;
+
+    /**
      * RE-ROOT THE FROZEN LANE BELOW THE MASTER CHAIN (proposal 45 M3, AC3.1's
      * engine half; design D4b option 1).
      *
@@ -441,6 +491,11 @@ private:
     void updateFrozenPage(uint64_t desiredPos, twComponent *root);
     // The content epoch of the page updateFrozenPage() ended up holding, or 0.
     std::atomic<uint64_t> servedEpoch_{0};
+    // QBX-397: lastPageLookup()/lastPullExit(), as their enum values.
+    std::atomic<std::uint8_t> lastPageLookup_{0};
+    std::atomic<std::uint8_t> lastPullExit_{0};
+    void notePageLookup(PageLookup l)
+    { lastPageLookup_.store((std::uint8_t) l, std::memory_order_relaxed); }
     // Read-ahead thread: pre-computes pages to keep ahead of playhead
     std::thread readaheadThread_;
     std::atomic<bool> readaheadRunning_{false};

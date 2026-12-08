@@ -121,6 +121,39 @@ static const bool s_reg_set_speaker_attach_hold = (
     ), true
 );
 
+// ---------------------------------------------- set-speaker-device-start-hold
+
+SApplyResult SSetSpeakerDeviceStartHoldAction::apply(SProject *)
+{
+    std::shared_ptr<twSpeaker> spk = SApplication::app().getSpeaker();
+    if (!spk) {
+        qWarning() << "set-speaker-device-start-hold: no speaker";
+        return {false, nullptr};
+    }
+    spk->setDeviceStartHoldMsForTest(holdMs_);
+    qInfo() << "set-speaker-device-start-hold:" << holdMs_ << "ms";
+    return {true, nullptr};
+}
+
+void SSetSpeakerDeviceStartHoldAction::writeXml(QDomElement &elem) const
+{
+    elem.setAttribute("holdMs", QString::number(holdMs_));
+}
+
+bool SSetSpeakerDeviceStartHoldAction::readXml(const QDomElement &elem, int /*version*/)
+{
+    bool ok = false;
+    holdMs_ = elem.attribute("holdMs", "0").toInt(&ok);
+    return ok && holdMs_ >= 0;
+}
+
+static const bool s_reg_set_speaker_device_start_hold = (
+    SActionRegistry::instance().registerType(
+        QStringLiteral("set-speaker-device-start-hold"),
+        []{ return new SSetSpeakerDeviceStartHoldAction; }
+    ), true
+);
+
 // ------------------------------------------------------------- assert-priming
 
 SApplyResult SAssertPrimingAction::apply(SProject *)

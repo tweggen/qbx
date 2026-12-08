@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<SActionScript version="1" name="transport_start_first_block">
+  <!-- QBX-397: THE FIRST DEVICE BLOCK OF A TRANSPORT START IS MUSIC.
+
+       A transport start used to slip ONE BLOCK now and then: the capture
+       recorded a block of digital silence in front of the music and the
+       playhead did not move for it. QBX-222 named the symptom, QBX-168 counted
+       it (7 of 482 CI jobs reddened instrument_locate_continuity (d) with it)
+       and the ticket suspected the readiness check - "the device starts before
+       the start page is frozen and valid".
+
+       MEASURED, that was not it. twSpeaker logs one [START] line per transport
+       start (stopOutput): the start page as a BLOCKING reader sees it when the
+       frozen lane is let go, how many device blocks were zero-filled while the
+       start was armed and the state the first of them saw, and what the first
+       frozen-lane pull found. A real slip, caught locally under 24 spinners in
+       450 starts, read:
+           start page 65536 READY (present=1 valid=1 epochCurrent=1),
+           frontier=262144; 1 block(s) zero-filled before it played (first saw
+           state=2 engine=2); first pull 1024/1024 frames, lookup=found,
+           exit=full
+       The page was there and the first pull found it. The block before that
+       pull never pulled at all: the callback saw twSpeaker's OutputState still
+       BUFFERING (2) while the engine already said PLAYING (2), because
+       monitorReadaheadBuffer started the device and only THEN published
+       PLAYING. CaptureBackend calls back the moment it is started (a real
+       driver on its first period), so a buffering task descheduled between the
+       two lost a block. The fix publishes PLAYING first (playback CONTRACT
+       inv. 3, amended).
+
+       THE GATE FORCES THE DESCHEDULING. set-speaker-device-start-hold holds
+       the buffering task right after the device started, with the device
+       calling back meanwhile - the rare preemption made certain. 80 ms is
+       three to four device periods (1024 frames at 48 kHz = 21.3 ms). On the
+       old ordering every one of them zero-fills (measured with a probe of the
+       same shape, 30 ms: "2 block(s) zero-filled ... first saw state=2",
+       onset 1985); on the fixed one the first callback already plays.
+
+       What is asserted, and why each:
+         * the hold RAN (its own log line) - without it the rest is vacuous;
+         * the [START] line says 0 blocks were zero-filled and the first pull
+           was full - the mechanism, by name;
+         * no [START] line at WARN - the speaker's own verdict on the start;
+         * the RAW recording's onset is 0 and its FIRST device block is the
+           note at full level - the audible claim, with no tolerance block
+           (compare instrument_locate_continuity, which still budgets one);
+         * dump-playback-capture's strip count is 0 - QBX-397 AC3's metric,
+           the line QBX-168 added so a slip would be counted.
+       The fixture is instrument_locate_continuity (a)'s: tw.test.clap.sine
+       holds key 60 from 0 to 4 s, envelope-less with amp = velocity, so a held
+       note reads (100/127)/sqrt(2) = 0.556769 (+/-3 % for 16 bit); locate to
+       96000 while stopped, play. -->
+  <setup project="new"/>
+  <actions>
+    <add-track index="-1"/>
+    <insert-plugin trackPath="0" slotIndex="0"
+                   format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="0" nOut="2"
+                   isInstrument="true"/>
+    <assert-instrument-slot trackPath="0" present="1" format="clap"
+                            uid="tw.test.clap.sine" mode="DirectGen"
+                            state="Active" hasFeed="1"/>
+    <insert-midi-clip trackPath="0" timePos="0" duration="7680" name="Pad"/>
+    <add-note clip="0,0" tick="0" dur="7680" key="60" velocity="100" channel="0"/>
+
+    <set-speaker-device-start-hold holdMs="80"/>
+    <set-locator position="96000"/>
+    <toggle-playback play="1"/>
+    <wait-playhead position="144000" minAdvance="4096" timeoutMs="30000"/>
+    <!-- The hold is logged by the buffering task, after toggle-playback has
+         returned, so the window starts at the toggle. -->
+    <assert-log contains="TEST SEAM holding the buffering task 80 ms after the device start"
+                since="toggle-playback"/>
+    <toggle-playback play="0"/>
+    <!-- stopOutput logs the [START] line: this window. -->
+    <assert-log contains="0 block(s) zero-filled before it played"/>
+    <assert-log contains="first pull 1024/1024 frames, lookup=found, exit=full"/>
+    <assert-log contains="[START]" level="warn" minCount="0" maxCount="0"/>
+    <set-speaker-device-start-hold holdMs="0"/>
+
+    <dump-playback-capture filename="held_raw.wav" minFrames="32768"/>
+    <assert-audio-onset filename="held_raw.wav" channel="0"
+                        minFrame="0" maxFrame="0"/>
+    <assert-audio-energy filename="held_raw.wav" startFrame="0" frameCount="1024"
+                         channel="0" minRms="0.54007" maxRms="0.57347"/>
+    <dump-playback-capture filename="held_stripped.wav" minFrames="32768"
+                           stripLeadZeroBlocks="1"/>
+    <assert-log contains="dump-playback-capture: stripped 0 leading all-zero block(s)"/>
+  </actions>
+</SActionScript>

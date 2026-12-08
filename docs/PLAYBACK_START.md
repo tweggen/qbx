@@ -51,8 +51,8 @@ twSpeaker::startOutput() [NON-BLOCKING]
             └─ monitorReadaheadBuffer() [background thread]
                 ├─ Poll audioEngine_->startPlayback() every 50ms
                 ├─ Wait until playback state = PLAYING (3+ sec buffered)
-                ├─ Lock outputMutex_, call backend_->startOutput()
-                ├─ Transition state: BUFFERING → PLAYING
+                ├─ Lock mutex(), transition state: BUFFERING → PLAYING
+                ├─ ...then call backend_->startOutput()   (QBX-397: in this order)
                 └─ Return (background thread exits)
                         ↓
             AudioEngine::readaheadLoop() [background thread, parallel]
@@ -202,8 +202,11 @@ void twSpeaker::monitorReadaheadBuffer() {
             // Lock and start backend callback
             std::lock_guard<std::mutex> lock(outputMutex_);
             if (outputState_ == OutputState::BUFFERING) {
-                backend_->startOutput();
+                // QBX-397: PLAYING first -- the device calls back as soon as
+                // it starts, and a callback that still reads BUFFERING
+                // zero-fills a block without moving the playhead.
                 outputState_.store(OutputState::PLAYING);
+                backend_->startOutput();
             }
             return;
         }

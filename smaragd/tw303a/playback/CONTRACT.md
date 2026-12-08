@@ -30,6 +30,32 @@ Invariants:
    (locatorHeldElsewhere).
 3. OutputState machine: STOPPED→OPENING→BUFFERING→PLAYING→STOPPING; backend
    output starts only after the readahead reports ready (monitor thread).
+
+   AMENDED 2026-12-08 (QBX-397) - PLAYING IS PUBLISHED BEFORE THE DEVICE
+   STARTS. The callback pulls the frozen lane only once it reads
+   `OutputState::PLAYING`, and a device calls back as soon as it is started
+   (CaptureBackend on its pump's first iteration, a driver on its first
+   period). `monitorReadaheadBuffer` used to store PLAYING after
+   `backend_->startOutput()` returned, so a buffering task descheduled between
+   the two let the first callback(s) zero-fill a block each WITHOUT moving the
+   playhead: the start slipped a block on a start page that was frozen, valid
+   and found. Measured by the `[START]` line `stopOutput` logs for every start
+   (INFO, WARN when it slipped): "1 block(s) zero-filled before it played
+   (first saw state=2 engine=2)", start page READY, first pull found/full -
+   1 of 450 starts under 24 spinners locally; the ticket's own hypothesis (the
+   readiness check lets the device start before the start page is frozen) was
+   refuted by the same line. Both stores happen under `mutex()`, so no
+   start/stop/arm observes PLAYING without the device outcome; only the
+   lock-free callback sees it early, which is the point. A failed
+   `startOutput()` still moves to STOPPING. Gate: `qxa.transport_start_first_block`
+   (`set-speaker-device-start-hold` holds the buffering task 80 ms right after
+   the device start; on the old ordering that is 3-4 zero blocks).
+   NOT closed by this: the RT's start-page lookup is still the cache's
+   try-lock (`getPageIfExists`), so a start whose first callback meets a
+   worker holding the root's cache lock would miss and zero-fill too. No slip
+   of that kind has been observed (the `[START]` line names it:
+   `lookup=MISS-lock-busy`); a re-root's warm pages already bypass the lookup
+   (property 8 of "The frozen lane RE-ROOTS").
 4. engineMutex_ is a LEAF lock (THREADING.md rule 3): non-RT callers snapshot
    the engine handle as a shared_ptr copy; ~AudioEngine (joins readahead) runs
    with no lock held. The render callback never takes it (invariant 12).

@@ -466,6 +466,14 @@ twComponent::twComponent( tw303aEnvironment &env0 )
 
 std::shared_ptr<twOutputPage> twComponent::getPageIfExists(offset_t startPos)
 {
+    bool busy = false;
+    return getPageIfExists(startPos, busy);
+}
+
+std::shared_ptr<twOutputPage> twComponent::getPageIfExists(offset_t startPos,
+                                                           bool &lockBusy)
+{
+    lockBusy = false;
     // Truly lock-free lookup for audio thread (real-time constraint).
     // Attempts non-blocking lock; returns nullptr if can't acquire immediately.
     // This prevents the audio thread from ever blocking on the page cache.
@@ -473,6 +481,7 @@ std::shared_ptr<twOutputPage> twComponent::getPageIfExists(offset_t startPos)
     // Try to acquire lock without blocking
     std::unique_lock<std::mutex> lock(mutex(), std::try_to_lock);
     if (!lock.owns_lock()) {
+        lockBusy = true;
         // Couldn't acquire lock; another thread (likely read-ahead) is modifying the cache.
         // Return nullptr to indicate "not available right now".
         // Audio thread will output silence this frame and try again next frame.

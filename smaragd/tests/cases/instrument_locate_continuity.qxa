@@ -102,6 +102,18 @@
        and it reddened 7 of 482 CI jobs after QBX-224 (the ONLY failures of
        this case in that period). It now strips the recording's leading
        all-zero blocks before injecting; see the correction under (d).
+       CORRECTION, 2026-12-08 (QBX-397): the MECHANISM above ("weaker than
+       the page at the start position is frozen and valid", "the page
+       lookup's graceful-degradation branch") was never measured, and the
+       [START] line twSpeaker now logs per transport start refuted it: a real
+       slip had its start page READY and its first pull found/full; the block
+       before it never pulled, because the device called back before the
+       speaker published PLAYING. That is fixed (playback CONTRACT inv. 3) and
+       gated deterministically by transport_start_first_block. The one-block
+       budgets here stay: they cost nothing, and the RT's lookup is still a
+       try-lock. The slip also struck passes (a) and (b), not only the third
+       (seen locally in pass 2): (d) was merely the one section with no
+       budget for it.
 
        WHAT WAS CONSIDERED AND REJECTED: pinning the recording's FRAME COUNT.
        The stop is a wait-playhead, so the length is "however many blocks were
