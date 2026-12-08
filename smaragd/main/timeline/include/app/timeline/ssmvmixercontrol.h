@@ -362,6 +362,12 @@ private:
     QWidget *qNameBox_ = nullptr;
     SMonitorSpeaker *qMon_ = nullptr;
     static constexpr int MON_W = 16;
+    // QBX-396: does this lane refuse the live-input verbs (arm-track,
+    // set-monitor-mode, ...)? splacements::refusesSystemLaneVerbs(), the very
+    // test those verbs make, asked ONCE (a lane's system role is immutable)
+    // and read for BOTH controls it removes: no speaker and no R. One member,
+    // so the two cannot be decided by two different rules.
+    bool liveInputRefused_ = false;
     // Is the speaker room for this lane height? It needs its 16 px plus the
     // head's top and bottom margins; below that it hides with nothing clipped.
     bool monitorSpeakerFits() const;

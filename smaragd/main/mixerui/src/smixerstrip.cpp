@@ -291,6 +291,12 @@ void SMixerStrip::buildUi_()
     soloBtn_ = mkBtn( QStringLiteral( "S" ), tr( "Solo" ), SStateButton::Kind::Solo );
     armBtn_  = mkBtn( QStringLiteral( "R" ), tr( "Arm for recording" ),
                       SStateButton::Kind::Arm );
+    // NO R ON A SYSTEM STRIP (QBX-396), as there is none in the arranger
+    // head: arm-track refuses the master, the conductor and a send, so the
+    // button could only ever be refused. Asked of the verb's own predicate,
+    // never of a list of roles here. Hidden rather than never built, so
+    // `ink=` keeps its three entries, as the head's does.
+    armBtn_->setVisible( !splacements::refusesSystemLaneVerbs( t ) );
     // QBX-116: the narrow/wide toggle, directly below M/S/R and above the
     // stretch so it sits under the buttons rather than floating at the bottom
     // of a tall strip. Same 16 px square as the narrow M/S/R buttons, so the
@@ -895,7 +901,7 @@ bool SMixerStrip::driveControl( const QString &control, bool on )
     if( control == QLatin1String( "narrow" ) ) { setNarrow( on ); return true; }
     QPushButton *b = control == QLatin1String( "mute" ) ? muteBtn_
                    : control == QLatin1String( "solo" ) ? soloBtn_
-                   : control == QLatin1String( "arm" )  ? armBtn_
+                   : control == QLatin1String( "arm" )  ? armShownBtn_()
                                                         : nullptr;
     if( !b ) return false;
     if( b->isChecked() == on ) return true;   // already there; nothing to click
@@ -1101,7 +1107,17 @@ QString SMixerStrip::describe() const
         // STYLE SHEET, in the head's `ink=` spelling (SStateButton::describe),
         // so `assert-button-contrast mixerTrack=` judges what is painted and
         // can hold it against the head's. Appended last, as `pan` was.
-        .arg( mixerInk_() );
+        .arg( mixerInk_() )
+        // QBX-396, APPENDED after ink= (whose reader stops at the next '|'):
+        // whether R is in the strip at all -- 0 on a system strip, which
+        // takes no arm-track. Read off the button, never recomputed.
+        + QStringLiteral( "|armShown=" )
+        + ( armShownBtn_() ? QStringLiteral( "1" ) : QStringLiteral( "0" ) );
+}
+
+QPushButton *SMixerStrip::armShownBtn_() const
+{
+    return ( armBtn_ && !armBtn_->isHidden() ) ? armBtn_ : nullptr;
 }
 
 QString SMixerStrip::mixerInk_() const
@@ -1126,16 +1142,31 @@ QString SMixerStrip::describeArrangement() const
     };
     const auto shown = []( const QWidget *w ) { return w && !w->isHidden(); };
 
+    // QBX-396: THE COLUMN IS THE BUTTONS THE STRIP SHOWS. M and S always;
+    // R only where the lane takes arm-track, so a system strip's column is
+    // M/S and its last button is S. Each relation below is asked of that
+    // list, so a system strip is held to the same column, the same place
+    // beside the fader and the same compact button under it -- not excused
+    // from them with a -1 because R is (rightly) absent.
+    QList<QRect> col;
+    if( shown( muteBtn_ ) && shown( soloBtn_ ) ) {
+        col << rectOf( muteBtn_ ) << rectOf( soloBtn_ );
+        if( shown( armBtn_ ) ) col << rectOf( armBtn_ );
+    }
     int column = -1, beside = -1, above = -1;
-    if( shown( muteBtn_ ) && shown( soloBtn_ ) && shown( armBtn_ ) ) {
-        const QRect m = rectOf( muteBtn_ ), s = rectOf( soloBtn_ ),
-                    r = rectOf( armBtn_ );
-        column = ( m.left() == s.left() && s.left() == r.left()
-                   && m.bottom() < s.top() && s.bottom() < r.top() ) ? 1 : 0;
+    if( !col.isEmpty() ) {
+        const QRect &m = col.first();
+        int bandL = m.left(), bandR = m.right();
+        column = 1;
+        for( int i = 1; i < col.size(); ++i ) {
+            if( col[i].left() != m.left() || col[i - 1].bottom() >= col[i].top() )
+                column = 0;
+            bandL = qMin( bandL, col[i].left() );
+            bandR = qMax( bandR, col[i].right() );
+        }
         if( shown( fader_ ) ) {
             const QRect f = rectOf( fader_ );
-            const int colRight = qMax( m.right(), qMax( s.right(), r.right() ) );
-            beside = ( colRight < f.left()
+            beside = ( bandR < f.left()
                        && m.top() >= f.top() && m.top() <= f.bottom() ) ? 1 : 0;
             if( shown( pan_ ) ) {
                 const QRect p = rectOf( pan_ );
@@ -1144,17 +1175,18 @@ QString SMixerStrip::describeArrangement() const
         }
     }
     // QBX-116: the compact ("narrow") button is IN the M/S/R column, under
-    // the arm button, not in the header row beside the name. Geometry again:
-    // below arm's bottom, and horizontally inside the column's band. -1 when
-    // a widget the relation needs is not shown, exactly like the three above.
+    // its last button, not in the header row beside the name. Geometry again:
+    // below that button's bottom, and horizontally inside the column's band.
+    // -1 when a widget the relation needs is not shown, like the three above.
     int narrowUnderMsr = -1;
-    if( shown( narrowBtn_ ) && shown( muteBtn_ ) && shown( soloBtn_ )
-        && shown( armBtn_ ) ) {
-        const QRect n = rectOf( narrowBtn_ ), m = rectOf( muteBtn_ ),
-                    s = rectOf( soloBtn_ ), r = rectOf( armBtn_ );
-        const int bandL = qMin( m.left(), qMin( s.left(), r.left() ) );
-        const int bandR = qMax( m.right(), qMax( s.right(), r.right() ) );
-        narrowUnderMsr = ( n.top() > r.bottom() && n.center().x() >= bandL
+    if( shown( narrowBtn_ ) && !col.isEmpty() ) {
+        const QRect n = rectOf( narrowBtn_ );
+        int bandL = col.first().left(), bandR = col.first().right();
+        for( const QRect &r : col ) {
+            bandL = qMin( bandL, r.left() );
+            bandR = qMax( bandR, r.right() );
+        }
+        narrowUnderMsr = ( n.top() > col.last().bottom() && n.center().x() >= bandL
                            && n.center().x() <= bandR ) ? 1 : 0;
     }
 

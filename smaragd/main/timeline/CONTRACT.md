@@ -2470,16 +2470,36 @@ for its "Monitor" submenu. Never a second copy of the rows: a label, tooltip or
 check that drifted between the two would show the user two different menus for
 one setting.
 
-**No speaker on a system lane** (master, sends, conductor): `set-monitor-mode`
-is refused there for every mode (proposal 45 D6), so the lane has no mode to
-show. `qMon_` is null; `monitor=none`. (The R button is still drawn on a
-system lane and its press refused with a status line; that asymmetry predates
-this and is not this invariant's business.)
+**No speaker and no R on a system lane** (master, sends, conductor) —
+amended by QBX-396, the author's convention
+`no-refuse-only-controls-on-system-lanes`: the head draws no control that can
+only be refused. `set-monitor-mode` is refused there for every mode and
+`arm-track` likewise (proposal 45 D6), so the lane has no mode to show and
+nothing to arm. `qMon_` is null (`monitor=none`), and R is built but hidden at
+every density, so `btns=` never lists it — its colours stay in `ink=`, as
+every hidden button's do. Before QBX-396 R was drawn there and its press put
+"Can't arm the master lane." on the status bar (QBX-176).
+
+**ONE PREDICATE decides both, and it is the verbs' own.** The head asks
+`splacements::refusesSystemLaneVerbs()` — the very test
+`refuseSystemLane()` makes before refusing `arm-track` and
+`set-monitor-mode` — once, into `liveInputRefused_`, and reads that one member
+for the speaker AND for R; never a list of lane kinds of its own, which would
+agree today and drift the day a system role is added. The mixer strip asks
+the same function for its R (mixerui inv. 63). Hiding R only closes its slot:
+the column-fit counts in `applyDensity()` still count it, so a system lane
+changes density, name spot and the I/A pair at exactly the heights an
+ordinary lane does. `track-head-toggle control="arm"` is refused on a system
+lane — there is no button to press.
 
 Gates: `track_head_monitor_speaker.qxa` (the three modes at every density, the
 click cycle one undo step per click, the right-click menu `sameAs` the arm
 menu's, a pick as one undo step, the selection broadcast, no speaker on the
-master, conductor and a send, contrast) and `track_head_monitor_lit.qxa`
+master, conductor and a send, contrast), `track_head_arm_system_lanes.qxa`
+(QBX-396: no R on the master, conductor and a send at Full and Compact, fresh
+and in the arranger, R on an audio and an instrument track, the press refused;
+the same in the mixer strips; sabotaged with a private role list that misses
+one kind, it fails) and `track_head_monitor_lit.qxa`
 (Auto/On/Off armed and unarmed across stop, play and record, an armed lane
 with no input, an unarmed On lane under `mixer/monitorArming=any` — each read
 off the ARRANGER's own head, `live="1"`, and held against `assert-input-meter`

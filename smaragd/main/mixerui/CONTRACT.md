@@ -223,6 +223,19 @@ every M/S/R pair to equal the head's for the same lane. Gate:
 `mixer_msr_colours`; sabotaged with a copy of the colours here and a changed
 table, it fails.
 
+**No R on a system strip** (QBX-396, amending this invariant; the author's
+convention `no-refuse-only-controls-on-system-lanes`, timeline inv. 70). The
+master, conductor and send strips carry M and S only: `arm-track` refuses
+those lanes, so an R there could only be refused. The strip asks
+`splacements::refusesSystemLaneVerbs()` — the verb's own test, the one the
+arranger head asks — never a list of roles of its own. R is built but hidden,
+so `ink=` keeps its three entries; `describe()` appends `|armShown=` after
+`ink=`, and `mixer-strip-toggle control="arm"` is refused on a system strip.
+`describeArrangement()` reads the column over the buttons the strip SHOWS
+(M/S/R, or M/S), so a system strip is held to the same column, place beside
+the fader and compact button under it instead of reporting -1. Gate:
+`track_head_arm_system_lanes`.
+
 ## Five layout floors, measured
 
 Every one of these was found by measuring, not by reading, and each would
