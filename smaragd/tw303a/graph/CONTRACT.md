@@ -209,5 +209,5 @@ size during startup; a minimal fixture (fragment_test, proposal 41 M1) does
 not, which is how it surfaced as a ~1-in-30 crash.
 
 Known debt: calcOutputTo default impl allocates per block; deprecated
-raw-pointer calcOutputTo overload awaits removal; tw303a.cc (dead standalone
-demo) parked in ../src/.
+raw-pointer calcOutputTo overload awaits removal. *(tw303a.cc, the dead
+standalone demo parked in ../src/, was deleted 2026-12-08 with twWav, QBX-151.)*

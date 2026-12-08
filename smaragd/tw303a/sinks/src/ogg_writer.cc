@@ -1,5 +1,5 @@
 #include "ogg_writer.h"
-#include "utf8_path.h"
+#include "tw/core/twutf8path.h"
 
 #include <cstdio>
 #include <cstring>
@@ -26,15 +26,8 @@ bool OGGWriter::open(const std::string &path, const AudioFileConfig &config) {
 
     // The path is UTF-8 (tw/sinks has no Qt; the app hands over
     // QString::toStdString). std::fopen on Windows reads it in the ANSI code
-    // page and creates a mojibake name for anything outside it, so widen it.
-#ifdef _WIN32
-    {
-        const std::wstring wide = utf8ToWide(path);
-        outFile = wide.empty() ? nullptr : _wfopen(wide.c_str(), L"wb");
-    }
-#else
-    outFile = std::fopen(path.c_str(), "wb");
-#endif
+    // page and creates a mojibake name for anything outside it.
+    outFile = twFopenUtf8(path, "wb");
     if (!outFile) {
         lastError = "Failed to open file: " + path;
         return false;

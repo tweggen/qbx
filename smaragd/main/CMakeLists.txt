@@ -1578,6 +1578,16 @@ add_test(NAME render_dialog_mp3_test COMMAND render_dialog_mp3_test)
 set_tests_properties(render_dialog_mp3_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+# QBX-151: a WAV written through SndfileWriter into a non-ASCII directory
+# ("ä_ñ_日本") is read back by every file-opening entry point of tw/analysis --
+# the readers behind the .qxa audio assertions, which opened their UTF-8 path
+# with a bare sf_open and so, on Windows, the ANSI code page. In testkit
+# because testkit is the one place that may include both tw/sinks and
+# tw/analysis; it links only those two (no app layer, no display).
+add_executable(utf8_audio_path_test testkit/src/utf8_audio_path_test.cpp)
+target_link_libraries(utf8_audio_path_test PRIVATE tw_sinks tw_analysis)
+add_test(NAME utf8_audio_path_test COMMAND utf8_audio_path_test)
+
 # The clean-up confirmation (plan 53 §6.3, QBX-195). A unit test and not a
 # .qxa because the dialog is MODAL: a --test-case run never opens one (it would
 # hang), so a scripted run can reach the GESTURE but never the widget. Same

@@ -14,7 +14,8 @@ PlaybackSink).
 
 Public headers: audio_file_writer.h, audio_sink.h, file_sink.h,
 playback_sink.h. wav/ogg/mp3_writer.h are PRIVATE (src/). *(2026-10-10,
-QBX-145: now sndfile_writer.h, ogg_writer.h and utf8_path.h.)*
+QBX-145: now sndfile_writer.h, ogg_writer.h and utf8_path.h; 2026-12-08,
+QBX-151: utf8_path.h became tw/core/twutf8path.h.)*
 
 Depends on: tw/core. libsndfile/ogg/vorbis are PRIVATE link deps. Forbidden:
 tw/playback (nothing here knows the engine).
@@ -58,9 +59,13 @@ Invariants:
    fails the render with that message after `flush()`. No Qt, no new thread:
    the flag lives under FileSink's existing buffer mutex.
 7. PATHS ARE UTF-8 (QBX-145). The app hands `QString::toStdString()`. On
-   Windows the writers widen it (`utf8_path.h`) and open with `_wfopen` (OGG)
-   or `sf_wchar_open` (WAV, MP3): this build's libsndfile `sf_open` reads a
+   Windows the writers widen it and open with `_wfopen` (OGG) or
+   `sf_wchar_open` (WAV, MP3): this build's libsndfile `sf_open` reads a
    narrow path in the ANSI code page, measured, as std::fopen does.
+   *(2026-12-08, QBX-151: the widening and both opens are
+   `tw/core/twutf8path.h` -- `twFopenUtf8`, `twSfOpenUtf8` -- shared with
+   tw/analysis, which had the same defect. A new open of a UTF-8 path goes
+   through it.)*
 
 How to test: every render qxa case goes through WAVWriter + FileSink;
 format coverage beyond WAV is manual (File -> Render...).

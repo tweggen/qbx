@@ -41,6 +41,7 @@ tw_module(core
         core/include/tw/core/twwarpmap.h
         core/include/tw/core/position_code.h
         core/include/tw/core/twqtfree.h
+        core/include/tw/core/twutf8path.h
         core/src/twqtfree.cc
         core/src/twcontenthash.cc
         core/src/twwarpmap.cc
@@ -103,7 +104,6 @@ tw_module(sources
         sources/include/tw/sources/twgrainparams.h
         sources/include/tw/sources/twpagedvocoder.h
         sources/include/tw/sources/twwavinput.h
-        sources/include/tw/sources/twwav.h
         sources/src/twsamplesource.cc
         sources/src/twsamplereader.cc
         sources/src/twresampledsource.cc
@@ -114,7 +114,6 @@ tw_module(sources
         sources/src/twgrainsource.cc
         sources/src/twpagedvocoder.cc
         sources/src/twwavinput.cc
-        sources/src/twwav.cc
     DEPS tw_core tw_pages tw_graph tw_sidecar
 )
 
@@ -596,7 +595,6 @@ tw_module(sinks
         sinks/src/sndfile_writer.h
         sinks/src/ogg_writer.cc
         sinks/src/ogg_writer.h
-        sinks/src/utf8_path.h
     DEPS tw_core
 )
 
