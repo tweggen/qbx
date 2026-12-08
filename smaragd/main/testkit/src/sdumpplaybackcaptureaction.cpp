@@ -10,6 +10,8 @@
 #include <QDomElement>
 #include <QDebug>
 
+#include <QString>
+
 #include <vector>
 
 QStringList SDumpPlaybackCaptureAction::knownAttributes() const
@@ -18,6 +20,7 @@ QStringList SDumpPlaybackCaptureAction::knownAttributes() const
         QStringLiteral("filename"),
         QStringLiteral("minFrames"),
         QStringLiteral("leadSilenceFrames"),
+        QStringLiteral("stripLeadZeroBlocks"),
     };
 }
 
@@ -65,6 +68,11 @@ SApplyResult SDumpPlaybackCaptureAction::apply(SProject * /*project*/)
     }
 
     const audio::CaptureBackend::CaptureBuffer buf = capture->capturedAudio();
+    // The block boundaries, as the pump delivered them. Only stripLeadZeroBlocks
+    // reads them; fetched here, next to the samples, so the two describe the
+    // same recording (playback has stopped by the time a case dumps).
+    const std::vector<audio::CaptureBackend::BlockStamp> blockLog =
+        capture->capturedBlockLog();
     const qint64 frames = (qint64) buf.frames();
 
     if (buf.droppedFrames > 0) {
@@ -84,19 +92,68 @@ SApplyResult SDumpPlaybackCaptureAction::apply(SProject * /*project*/)
         return {false, nullptr};
     }
 
-    // TEST-ONLY FAULT INJECTION (QBX-222). Everything above has judged the REAL
-    // recording; from here on the file may deliberately differ from it, so the
-    // injection is announced at WARNING level and the frame count written out is
-    // reported separately from the frames captured.
-    const float *samples = buf.samples.data();
-    qint64       outFrames = frames;
+    // TEST-ONLY HEAD NORMALISATION (QBX-168). Everything above has judged the
+    // REAL recording; from here on the file may deliberately differ from it.
+    //
+    // stripLeadZeroBlocks drops the recording's LEADING ALL-ZERO BLOCKS, so a
+    // `leadSilenceFrames` injection after it yields a file whose lead is exactly
+    // what was injected, whether or not the box slipped. A BLOCK is one entry of
+    // the capture's own block log (one pump callback: 1024 frames headless).
+    // ALL-ZERO means every sample of every channel of that block compares equal
+    // to 0.0f - so +0.0 and -0.0 count, and nothing else does: not a denormal,
+    // not a NaN, not a dither bit. The strip walks from capture frame 0 and stops
+    // at the first block holding any other value, so it can only ever remove the
+    // engine's graceful-degradation silence (an exact zero-fill) and never
+    // material, however quiet. A recording that is all-zero blocks is REFUSED:
+    // stripping it would leave nothing, and a silent capture is a broken
+    // transport, not a slip. The count is logged at WARNING, always, including
+    // 0, so a case can assert the strip ran and how much it took.
+    const std::size_t ch = (std::size_t) buf.channels;
+    qint64 strippedBlocks = 0;
+    qint64 strippedFrames = 0;
+    if (stripLeadZeroBlocks_) {
+        for (std::size_t i = 0; i < blockLog.size(); ++i) {
+            const qint64 b0 = (qint64) blockLog[i].firstFrame;
+            if (b0 != strippedFrames) break;  // a gap in the log: stop, never guess
+            qint64 b1 = (i + 1 < blockLog.size())
+                            ? (qint64) blockLog[i + 1].firstFrame : frames;
+            if (b1 > frames) b1 = frames;
+            if (b1 <= b0) break;
+            bool allZero = true;
+            for (std::size_t s = (std::size_t) b0 * ch;
+                 s < (std::size_t) b1 * ch; ++s) {
+                if (!(buf.samples[s] == 0.0f)) { allZero = false; break; }
+            }
+            if (!allZero) break;
+            ++strippedBlocks;
+            strippedFrames = b1;
+        }
+        if (strippedFrames >= frames) {
+            qWarning() << "dump-playback-capture: stripLeadZeroBlocks found"
+                       << "nothing but all-zero blocks in" << frames
+                       << "captured frames - a silent capture, not a slip";
+            return {false, nullptr};
+        }
+        qWarning().noquote()
+            << QString("dump-playback-capture: stripped %1 leading all-zero "
+                       "block(s), %2 frames, from %3 (stripLeadZeroBlocks, "
+                       "QBX-168)")
+                   .arg(strippedBlocks).arg(strippedFrames).arg(filename_);
+    }
+
+    // TEST-ONLY FAULT INJECTION (QBX-222). Announced at WARNING level, and the
+    // frame count written out is reported separately from the frames captured.
+    const float *samples = buf.samples.data() + (std::size_t) strippedFrames * ch;
+    qint64       outFrames = frames - strippedFrames;
     std::vector<float> doctored;
     if (leadSilenceFrames_ > 0) {
         const qint64 lead = leadSilenceFrames_;
         doctored.assign((std::size_t) (lead * (qint64) buf.channels), 0.0f);
-        doctored.insert(doctored.end(), buf.samples.begin(), buf.samples.end());
+        doctored.insert(doctored.end(),
+                        buf.samples.begin() + (std::ptrdiff_t) (strippedFrames * (qint64) ch),
+                        buf.samples.end());
         samples   = doctored.data();
-        outFrames = frames + lead;
+        outFrames = (frames - strippedFrames) + lead;
         qWarning() << "dump-playback-capture: INJECTING" << lead
                    << "frames of leading silence into" << filename_
                    << "- this file is DELIBERATELY not what was captured"
@@ -153,6 +210,9 @@ void SDumpPlaybackCaptureAction::writeXml(QDomElement &elem) const
     if (leadSilenceFrames_ > 0) {
         elem.setAttribute("leadSilenceFrames", QString::number(leadSilenceFrames_));
     }
+    if (stripLeadZeroBlocks_) {
+        elem.setAttribute("stripLeadZeroBlocks", "1");
+    }
 }
 
 bool SDumpPlaybackCaptureAction::readXml(const QDomElement &elem, int /*version*/)
@@ -162,6 +222,8 @@ bool SDumpPlaybackCaptureAction::readXml(const QDomElement &elem, int /*version*
     filename_  = elem.attribute("filename", "");
     minFrames_ = elem.attribute("minFrames", "0").toLongLong();
     leadSilenceFrames_ = elem.attribute("leadSilenceFrames", "0").toLongLong();
+    const QString strip = elem.attribute("stripLeadZeroBlocks", "0");
+    stripLeadZeroBlocks_ = (strip == "1" || strip == "true");
     return true;
 }
 
