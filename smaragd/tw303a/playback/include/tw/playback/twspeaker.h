@@ -244,6 +244,24 @@ private:
     // completely different fixes.
     std::chrono::steady_clock::time_point outputDeviceStartWall_{};
 
+    // THE START DIAGNOSTIC (QBX-397), permanent like the rate check above and
+    // for the same reason: a transport start that slips one block leaves the
+    // recording one block longer and nothing else in the log. Armed by the
+    // buffering task right before the frozen lane is let go; the callback
+    // records the blocks it zero-filled while still armed and what the FIRST
+    // frozen-lane pull found (relaxed stores, no lock, no log on the RT);
+    // stopOutput logs it once, after the buffering task is joined.
+    audio::AudioEngine::StartPageProbe startProbe_{};   // buffering task only
+    bool                       startProbeTaken_ = false; // buffering task only
+    std::atomic<bool>          startDiagArmed_{ false };
+    std::atomic<int>           startDiagZeroBlocks_{ 0 };
+    std::atomic<int>           startDiagFirstState_{ -1 };   // OutputState seen
+    std::atomic<int>           startDiagFirstEngine_{ -1 };  // PlaybackState seen
+    std::atomic<std::uint8_t>  startDiagLookup_{ 0 };
+    std::atomic<std::uint8_t>  startDiagExit_{ 0 };
+    std::atomic<long long>     startDiagFrames_{ -1 };
+    std::atomic<long long>     startDiagBlock_{ 0 };
+
     // Helper: Background task that waits for readahead buffer, then starts backend output
     void monitorReadaheadBuffer();
 

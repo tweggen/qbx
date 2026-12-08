@@ -96,6 +96,9 @@ AudioEngine::~AudioEngine() {
 length_t AudioEngine::pullBlock(float* const* outChannels, std::size_t nChannels,
                                 length_t nFrames) {
     if (!outChannels || nChannels == 0) return 0;
+    // QBX-397: the short-exit sites below overwrite this; a pull that serves
+    // every frame ends on Full.
+    lastPullExit_.store((std::uint8_t) PullExit::Other, std::memory_order_relaxed);
 
     // THE ROOT, ONCE PER BLOCK (QBX-287). pullSeq_ goes odd BEFORE the read and
     // even again after the block's last use of it; setFrozenDemandRoot() waits
@@ -200,6 +203,7 @@ length_t AudioEngine::pullBlock(float* const* outChannels, std::size_t nChannels
 
             // If page not available, stop pulling
             if (!currentFrozenPage_ || currentFrozenPage_->validAspects == 0) {
+                lastPullExit_.store((std::uint8_t) PullExit::NoPage, std::memory_order_relaxed);
                 readaheadCv_.notify_one();
                 break;
             }
@@ -228,6 +232,7 @@ length_t AudioEngine::pullBlock(float* const* outChannels, std::size_t nChannels
                 // page-not-available branch above and the passthrough path
                 // below), so recovery here waited for the readahead's next
                 // unconditional 20 ms tick instead of being woken at once.
+                lastPullExit_.store((std::uint8_t) PullExit::Frontier, std::memory_order_relaxed);
                 readaheadCv_.notify_one();
                 break;  // Underrun
             }
@@ -309,6 +314,8 @@ length_t AudioEngine::pullBlock(float* const* outChannels, std::size_t nChannels
             }
         }
         outProduced = nFrames;
+        if (inProduced >= inFramesNeeded)
+            lastPullExit_.store((std::uint8_t) PullExit::Full, std::memory_order_relaxed);
 
         // currentPos_ was already advanced by exactly the input frames consumed
         // (Step 5 stores per batch). It must NOT be rewritten from outProduced:
@@ -373,6 +380,7 @@ length_t AudioEngine::pullBlock(float* const* outChannels, std::size_t nChannels
 
         // If page not available, output silence and stop
         if (!currentFrozenPage_ || currentFrozenPage_->validAspects == 0) {
+            lastPullExit_.store((std::uint8_t) PullExit::NoPage, std::memory_order_relaxed);
             zeroChannels(outChannels, nChannels, (std::size_t) outOffset,
                          (std::size_t) (nFrames - produced));
             readaheadCv_.notify_one();  // Wake readahead to fetch page
@@ -402,6 +410,7 @@ length_t AudioEngine::pullBlock(float* const* outChannels, std::size_t nChannels
             // this exit was missing the notify every other miss/underrun path
             // already has, so recovery waited for the readahead's next
             // unconditional 20 ms tick instead of being woken immediately.
+            lastPullExit_.store((std::uint8_t) PullExit::Frontier, std::memory_order_relaxed);
             zeroChannels(outChannels, nChannels, (std::size_t) outOffset,
                          (std::size_t) (nFrames - produced));
             readaheadCv_.notify_one();
@@ -443,6 +452,7 @@ length_t AudioEngine::pullBlock(float* const* outChannels, std::size_t nChannels
         }
     }
 
+    lastPullExit_.store((std::uint8_t) PullExit::Full, std::memory_order_relaxed);
     return produced;
 }
 
@@ -542,7 +552,8 @@ void AudioEngine::updateFrozenPage(uint64_t desiredPos, twComponent *root) {
             rerootHandoffsAdopted_.fetch_add(1, std::memory_order_relaxed);
             return true;
         }();
-        if (!handed) page = root->getPageIfExists(pageStartPos);
+        bool lockBusy = false;
+        if (!handed) page = root->getPageIfExists(pageStartPos, lockBusy);
         if (page && page->validAspects != 0 &&
             page->contentEpoch.load() >= epochNow &&
             twPageWidthUsable(page.get(), widthNow) &&
@@ -552,6 +563,7 @@ void AudioEngine::updateFrozenPage(uint64_t desiredPos, twComponent *root) {
             // Page is ready; switch to it
             prevFrozenPage_ = currentFrozenPage_;
             currentFrozenPage_ = page;
+            notePageLookup(handed ? PageLookup::Handed : PageLookup::Found);
 
             // DEBUG: Page found
             if (gapLogCounter++ % 500 == 0) {
@@ -565,6 +577,7 @@ void AudioEngine::updateFrozenPage(uint64_t desiredPos, twComponent *root) {
             // No current-epoch page yet, but the (stale) held page still covers
             // this position: keep playing pre-edit audio rather than going silent
             // while the readahead re-freezes the page (proposal 16).
+            notePageLookup(PageLookup::StaleHeld);
             readaheadCv_.notify_one();
             if (gapLogCounter++ % 500 == 0) {
                 TW_LOGW( "playback", "[AUDIO] Serving STALE page at %llu as fallback (epoch %llu < %llu), awaiting re-freeze",
@@ -590,6 +603,7 @@ void AudioEngine::updateFrozenPage(uint64_t desiredPos, twComponent *root) {
             // every batch.
             prevFrozenPage_ = currentFrozenPage_;
             currentFrozenPage_ = fallbackPage;
+            notePageLookup(PageLookup::StaleFallback);
             readaheadCv_.notify_one();
             if (gapLogCounter++ % 500 == 0) {
                 TW_LOGW( "playback", "[AUDIO] Adopted STALE fallback page at %llu, awaiting re-freeze",
@@ -614,10 +628,15 @@ void AudioEngine::updateFrozenPage(uint64_t desiredPos, twComponent *root) {
                 }
             }
 
+            notePageLookup(lockBusy ? PageLookup::MissBusy
+                           : page   ? PageLookup::MissNotCurrent
+                                    : PageLookup::MissAbsent);
             currentFrozenPage_ = nullptr;
             pageFrameOffset_ = 0;
             readaheadCv_.notify_one();
         }
+    } else {
+        notePageLookup(PageLookup::Held);
     }
 
     // ONE tail, reached by every branch: the cursor is DERIVED from the page we
@@ -930,6 +949,56 @@ PlaybackState AudioEngine::startPlayback() {
 
 PlaybackState AudioEngine::getPlaybackState() const {
     return playbackState_.load(std::memory_order_acquire);
+}
+
+const char *AudioEngine::pageLookupName(PageLookup l) {
+    switch (l) {
+    case PageLookup::None:           return "none";
+    case PageLookup::Held:           return "held";
+    case PageLookup::Handed:         return "handed";
+    case PageLookup::Found:          return "found";
+    case PageLookup::StaleHeld:      return "stale-held";
+    case PageLookup::StaleFallback:  return "stale-fallback";
+    case PageLookup::MissBusy:       return "MISS-lock-busy";
+    case PageLookup::MissAbsent:     return "MISS-absent";
+    case PageLookup::MissNotCurrent: return "MISS-not-current";
+    }
+    return "?";
+}
+
+const char *AudioEngine::pullExitName(PullExit e) {
+    switch (e) {
+    case PullExit::None:     return "none";
+    case PullExit::Full:     return "full";
+    case PullExit::NoPage:   return "SHORT-no-page";
+    case PullExit::Frontier: return "SHORT-frontier";
+    case PullExit::Other:    return "SHORT-other";
+    }
+    return "?";
+}
+
+AudioEngine::StartPageProbe AudioEngine::probeStartPage() const {
+    StartPageProbe p;
+    p.pos      = currentPos_.load(std::memory_order_relaxed);
+    p.frontier = readaheadComputedUpTo_.load(std::memory_order_acquire);
+    const std::shared_ptr<twComponent> root = frozenRoot();
+    if (!root) return p;
+    p.haveRoot = true;
+    const uint64_t pageSize = twOutputPage::FRAME_CAPACITY;
+    p.pageStart = (uint64_t) twFloorAlign((offset_t) p.pos, (offset_t) pageSize);
+    // THE BLOCKING READER, never the RT's try-lock: this answers "is it
+    // there", not "could I get the lock this instant" (QBX-223).
+    const auto run = root->getPagesInRange((offset_t) p.pageStart,
+                                           (offset_t) (p.pageStart + pageSize));
+    for (const auto &pg : run) {
+        if (!pg || (uint64_t) pg->startPosition != p.pageStart) continue;
+        p.present      = true;
+        p.valid        = pg->validAspects != 0;
+        p.epochCurrent = pg->contentEpoch.load() >= root->contentEpochNow();
+        p.startMatches = true;
+        break;
+    }
+    return p;
 }
 
 void AudioEngine::startReadahead() {
