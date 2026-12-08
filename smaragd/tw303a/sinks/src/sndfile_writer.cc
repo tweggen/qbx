@@ -1,11 +1,7 @@
 #include "sndfile_writer.h"
 
-#include "utf8_path.h"   // first: on Windows it brings <windows.h>, which
-                         // sndfile.h needs for sf_wchar_open's prototype
-
-#ifdef _WIN32
-#define ENABLE_SNDFILE_WINDOWS_PROTOTYPES 1
-#endif
+#include "tw/core/twutf8path.h"   // first: on Windows it brings what
+                                  // sndfile.h needs for sf_wchar_open
 #include <sndfile.h>
 
 #include <algorithm>
@@ -24,21 +20,6 @@ const std::uint32_t kMpegRates[] = { 8000, 11025, 12000, 16000, 22050,
                                      24000, 32000, 44100, 48000 };
 
 const int kDefaultMp3Kbps = 192;
-
-// sf_open with a UTF-8 path, on every platform. On Windows this build's
-// libsndfile reads a narrow path in the ANSI code page (measured: an e-acute
-// and a CJK ideograph came out as cp1252 mojibake on disk), so widen it and use
-// sf_wchar_open. Nothing else differs: the handle, and so every byte written,
-// is the same.
-SNDFILE *openUtf8(const std::string &path, int mode, SF_INFO *info) {
-#ifdef _WIN32
-    const std::wstring wide = utf8ToWide(path);
-    if (wide.empty()) return nullptr;
-    return sf_wchar_open(wide.c_str(), mode, info);
-#else
-    return sf_open(path.c_str(), mode, info);
-#endif
-}
 
 }  // namespace
 
@@ -101,7 +82,7 @@ bool SndfileWriter::open(const std::string &path, const AudioFileConfig &config)
     sfInfo.channels = static_cast<int>(config.channels);
     sfInfo.format = SF_FORMAT_WAV | SF_FORMAT_PCM_16;
 
-    sndFile = openUtf8(path, SFM_WRITE, &sfInfo);
+    sndFile = twSfOpenUtf8(path, SFM_WRITE, &sfInfo);
     if (!sndFile) {
         lastError = std::string("Failed to open file for writing: ") + path + " (" +
                     sf_strerror(nullptr) + ")";
@@ -128,7 +109,7 @@ bool SndfileWriter::openMp3(const std::string &path, const AudioFileConfig &conf
     sfInfo.channels = static_cast<int>(config.channels);
     sfInfo.format = SF_FORMAT_MPEG | SF_FORMAT_MPEG_LAYER_III;
 
-    SNDFILE *sf = openUtf8(path, SFM_WRITE, &sfInfo);
+    SNDFILE *sf = twSfOpenUtf8(path, SFM_WRITE, &sfInfo);
     if (!sf) {
         lastError = std::string("Failed to open MP3 file for writing: ") + path + " (" +
                     sf_strerror(nullptr) + ")";

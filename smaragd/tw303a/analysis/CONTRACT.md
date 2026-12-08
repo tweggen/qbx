@@ -7,6 +7,15 @@ Public headers: audio_analysis.h.
 
 Depends on: tw/core; libsndfile PRIVATE. Forbidden: everything else.
 
+Paths are UTF-8 (the testkit hands `QString::toStdString()`). Every open goes
+through `twSfOpenUtf8` (tw/core/twutf8path.h), never a bare `sf_open`: on
+Windows a narrow path is read in the ANSI code page, so a `.qxa` whose output
+directory has a non-ASCII name (a profile like `C:\Users\Jörg`) failed its
+audio assertions on a file that was there (QBX-151). The open is the same
+library call as before, so the ID3v2 hazard of a bare libsndfile open
+(tw/sources CONTRACT invariant 14) is neither widened nor removed: these
+readers are for the test kit's WAV renders, not for imported MP3s.
+
 Invariants:
 1. analyzeWavFileRegion(start, count, channel): frames are per-channel;
    channel -1 = all channels pooled; count < 0 = to the end of the file.

@@ -7,7 +7,10 @@ rate views, loop windows, grain time-stretch.
 Public headers: twrandomsource.h (THE data contract), twsamplesource.h,
 twsamplereader.h, twresampledsource.h, twresampler.h, twcapturingsource.h,
 twgrowingcapturesource.h, twloopreader.h, twgrainsource.h, twgrainparams.h,
-twwavinput.h, twwav.h.
+twwavinput.h. *(2026-12-08, QBX-151: twwav.h, the legacy 16-bit WAV
+writer component, is deleted. Nothing had constructed it since the dead
+standalone demo tw303a.cc left the build; it opened its UTF-8 path with a
+bare fopen. File output is tw/sinks.)*
 
 Depends on: tw/core, tw/pages, tw/graph. Forbidden: mix/playback/render
 (sources do not know who consumes them).

@@ -14,6 +14,14 @@ twqtfree.h (QBX-305: twQtFreeScope, the Qt-free claim a raw std::thread makes
 for its work, and twQtFreeWatch, the test seam that counts QObjects constructed
 inside an open scope through Qt's qtHookData table; adoption's own
 QAdoptedThread is one of them, so the count sees adoption by any route).
+twutf8path.h (QBX-151: twFopenUtf8 / twSfOpenUtf8, opening a UTF-8 path on
+every platform -- on Windows by widening it and calling _wfopen / sf_wchar_open,
+because a narrow path is read in the ANSI code page there. Header-only, and
+twSfOpenUtf8 is a template so tw/core never names libsndfile: it resolves
+sf_open / sf_wchar_open where a module that links libsndfile instantiates it.
+That is a carve-out from "nothing here knows about files", made because
+tw/sinks and tw/analysis both need it and tw/core is the only module both may
+include.)
 
 Depends on: QtCore only. Forbidden: every other tw/ module, anything app/.
 

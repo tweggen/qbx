@@ -1,5 +1,8 @@
 #include "tw/analysis/audio_analysis.h"
 #include "tw/core/position_code.h"
+#include "tw/core/twutf8path.h"   // before <sndfile.h>: the paths here are UTF-8
+                                  // (QBX-151), and on Windows it brings what
+                                  // sf_wchar_open's prototype needs
 #include <sndfile.h>
 #include <cmath>
 #include <algorithm>
@@ -15,7 +18,7 @@ bool readAudioFileInfo(const std::string &filename, AudioFileInfo &info,
     SF_INFO sfInfo;
     std::memset(&sfInfo, 0, sizeof(sfInfo));
 
-    SNDFILE *infile = sf_open(filename.c_str(), SFM_READ, &sfInfo);
+    SNDFILE *infile = twSfOpenUtf8(filename, SFM_READ, &sfInfo);
     if (!infile) {
         error = std::string("Failed to open audio file: ") + sf_strerror(nullptr);
         return false;
@@ -69,7 +72,7 @@ AcousticMetrics analyzeWavFileRegion(const std::string &filename,
     SF_INFO sfInfo;
     std::memset(&sfInfo, 0, sizeof(sfInfo));
 
-    SNDFILE *infile = sf_open(filename.c_str(), SFM_READ, &sfInfo);
+    SNDFILE *infile = twSfOpenUtf8(filename, SFM_READ, &sfInfo);
     if (!infile) {
         error = std::string("Failed to open WAV file: ") + sf_strerror(nullptr);
         return AcousticMetrics{0, 0, 0, 0, 0, 0, 0};
@@ -175,7 +178,7 @@ bool compareWavChannels(const std::string &filename,
     SF_INFO sfInfo;
     std::memset(&sfInfo, 0, sizeof(sfInfo));
 
-    SNDFILE *infile = sf_open(filename.c_str(), SFM_READ, &sfInfo);
+    SNDFILE *infile = twSfOpenUtf8(filename, SFM_READ, &sfInfo);
     if (!infile) {
         error = std::string("Failed to open WAV file: ") + sf_strerror(nullptr);
         return false;
@@ -264,7 +267,7 @@ double estimateFundamental(const std::string &filename,
     SF_INFO sfInfo;
     std::memset(&sfInfo, 0, sizeof(sfInfo));
 
-    SNDFILE *infile = sf_open(filename.c_str(), SFM_READ, &sfInfo);
+    SNDFILE *infile = twSfOpenUtf8(filename, SFM_READ, &sfInfo);
     if (!infile) {
         error = std::string("Failed to open WAV file: ") + sf_strerror(nullptr);
         return 0.0;
@@ -406,7 +409,7 @@ PositionDecode decodePositionAt(const std::string &filename,
 
     SF_INFO sfInfo;
     std::memset(&sfInfo, 0, sizeof(sfInfo));
-    SNDFILE *infile = sf_open(filename.c_str(), SFM_READ, &sfInfo);
+    SNDFILE *infile = twSfOpenUtf8(filename, SFM_READ, &sfInfo);
     if (!infile) {
         error = std::string("Failed to open WAV file: ") + sf_strerror(nullptr);
         return out;
@@ -487,7 +490,7 @@ bool readAudioRegion(const std::string &filename, int64_t startFrame,
 
     SF_INFO sfInfo;
     std::memset(&sfInfo, 0, sizeof(sfInfo));
-    SNDFILE *infile = sf_open(filename.c_str(), SFM_READ, &sfInfo);
+    SNDFILE *infile = twSfOpenUtf8(filename, SFM_READ, &sfInfo);
     if (!infile) {
         error = std::string("Failed to open audio file: ") + sf_strerror(nullptr);
         return false;
