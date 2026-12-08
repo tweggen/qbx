@@ -1091,6 +1091,10 @@ if(TEST qxa.midi_count_in_catch)
 endif()
 
 foreach(_liveinst live_instrument_play live_instrument_merge live_arm_loaded_instrument live_skip_reasons
+                  # QBX-143: the monitor speaker's LIT state across stop, play
+                  # and record. It plays and records a live instrument, and it
+                  # writes mixer/monitorArming (put back by the case itself).
+                  track_head_monitor_lit
                   live_instrument_disarm_playback live_instrument_ownership
                   live_instrument_thru live_instrument_keyboard
                   sampler_q5_live_play sampler_q5_live_playing

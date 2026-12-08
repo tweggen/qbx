@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include "app/model/suifonts.h"
 #include <cmath>
+#include <functional>
 
 #include <qwidget.h>
 #include <qevent.h>
@@ -35,6 +36,7 @@
 #include "app/timeline/sfadercurve.h"
 #include "app/timeline/spanscale.h"
 #include "app/timeline/sstatebutton.h"
+#include "app/timeline/smonitorspeaker.h"
 #include "app/objects/track/strack.h"
 #include "app/objects/track/srecordmode.h"
 #include "app/objects/track/sliveinputactions.h"
@@ -747,6 +749,23 @@ SSMVMixerControl::SSMVMixerControl(
             qTrkLabel_->setText( n );
     } );
 
+    // THE NAME BOX (QBX-143): the name, and the monitor speaker right after
+    // it, REAPER style. One widget, so placeLabel() moves both together.
+    qNameBox_ = new QWidget( this );
+    {
+        QHBoxLayout *nameRow = new QHBoxLayout( qNameBox_ );
+        nameRow->setContentsMargins( 0, 0, 0, 0 );
+        nameRow->setSpacing( 2 );
+        nameRow->addWidget( qTrkLabel_, 1 );
+        // No speaker on a SYSTEM lane: set-monitor-mode refuses it for every
+        // mode (proposal 45 D6), so the lane has no mode to show.
+        if( !tk_.isSystemLane() ) {
+            qMon_ = new SMonitorSpeaker( qNameBox_ );
+            qMon_->setFixedSize( MON_W, MON_W );
+            nameRow->addWidget( qMon_, 0, Qt::AlignVCenter );
+        }
+    }
+
     // Vertical fader, like a channel strip on a console. Works in tenths of a
     // dB; loud at the top (Qt vertical sliders put the maximum at the top).
     qVolume_ = new QSlider( Qt::Vertical, this );
@@ -922,7 +941,7 @@ SSMVMixerControl::SSMVMixerControl(
     qRightCol_ = new QBoxLayout( QBoxLayout::TopToBottom );
     qRightCol_->setContentsMargins( 0, 0, 0, 0 );
     qRightCol_->setSpacing( 2 );
-    qRightCol_->addWidget( qTrkLabel_, 0 );
+    qRightCol_->addWidget( qNameBox_, 0 );
     qRightCol_->addLayout( qFaderRow_, 1 );
 
     // Mute/Solo column, then the name + fader/meter column.
@@ -981,6 +1000,26 @@ SSMVMixerControl::SSMVMixerControl(
     // destroyed() is emitted, ~STrack has already run.
     QObject::connect( &tk_, &QObject::destroyed,
                       this, &SSMVMixerControl::onTrackDestroyed_ );
+
+    // THE MONITOR SPEAKER (QBX-143). A click asks for the next mode, a
+    // right-click opens the Monitor menu. The glyph follows the track's mode
+    // (trackInputChanged, which setMonitorMode emits, undo included); the
+    // face follows the LIVE LANE, which says when the set of monitored inputs
+    // moved -- a sender that outlives the project, so its connection is cut
+    // with the track's life (QBX-300).
+    if( qMon_ ) {
+        QObject::connect( qMon_, &QPushButton::clicked,
+                          this, [this]() { monitorSpeakerClicked_(); } );
+        QObject::connect( qMon_, &QWidget::customContextMenuRequested,
+                          this, [this]( const QPoint & ) { showSpeakerMenu_(); } );
+        QObject::connect( &tk_, &STrack::trackInputChanged,
+                          this, [this]() { refreshMonitorSpeaker_(); } );
+        if( SLiveMonitor *mon = SApplication::app().liveMonitor() )
+            outlivingConnections_ << QObject::connect(
+                mon, &SLiveMonitor::monitoredInputsChanged,
+                this, [this]() { refreshMonitorSpeaker_(); } );
+        refreshMonitorSpeaker_();
+    }
 
     QObject::connect( qVolume_, SIGNAL( valueChanged( int ) ),
                       this, SLOT( sliderValueChanged( int ) ) );
@@ -1078,10 +1117,90 @@ SSMVMixerControl::SSMVMixerControl(
 // its own verb because it is the thing a performer changes most often.
 void SSMVMixerControl::showChannelMenu()
 {
+    QMenu menu( "Input Channels" );
+    if( !buildChannelMenu_( menu ) ) return;
+    // Show menu at cursor position
+    menu.exec( QCursor::pos() );
+}
+
+// THE MONITOR MENU, ONE BUILDER (QBX-143). The arm button's right-click menu
+// has it as its "Monitor" submenu and the monitor speaker's right-click opens
+// it as the whole menu; both call this, so the two can never disagree about an
+// item, a label, a tooltip or which one is checked. Each item submits through
+// setMonitorMode_, over the selection, as one undo step.
+void SSMVMixerControl::fillMonitorMenu_( QMenu *mon )
+{
+    struct Row { const char *label; STrack::MonitorMode mode; const char *tip; };
+    static const Row rows[] = {
+        { "Auto (tape machine)", STrack::MonitorMode::Auto,
+          "Input while stopped or recording; the track's own material on Play" },
+        { "On",  STrack::MonitorMode::On,  "Always monitor the input" },
+        { "Off", STrack::MonitorMode::Off, "Never monitor the input" },
+    };
+    for( const Row &r : rows ) {
+        QAction *a = mon->addAction( QString::fromUtf8( r.label ) );
+        a->setCheckable( true );
+        a->setChecked( tk_.getMonitorMode() == r.mode );
+        a->setToolTip( QString::fromUtf8( r.tip ) );
+        const STrack::MonitorMode m = r.mode;
+        connect( a, &QAction::triggered, this, [this, m]() { setMonitorMode_( m ); } );
+    }
+}
+
+// The speaker's right-click: the Monitor menu itself, titled as the arm
+// menu's submenu is.
+void SSMVMixerControl::buildSpeakerMenu_( QMenu &menu )
+{
+    menu.setTitle( QStringLiteral( "Monitor" ) );
+    fillMonitorMenu_( &menu );
+}
+
+void SSMVMixerControl::showSpeakerMenu_()
+{
+    QMenu menu;
+    buildSpeakerMenu_( menu );
+    menu.exec( QCursor::pos() );
+}
+
+// The speaker's left click: the NEXT mode, Auto -> On -> Off -> Auto, as one
+// `set-monitor-mode` (one per selected lane, in one macro, like every head
+// toggle). The speaker's lit state is not touched here: it follows the live
+// lane, which the verb's own liveLanesChanged() re-derives.
+void SSMVMixerControl::monitorSpeakerClicked_()
+{
+    setMonitorMode_( SMonitorSpeaker::nextMode( tk_.getMonitorMode() ) );
+}
+
+// Mode -> glyph and live lane -> face. The face is ASKED of the live monitor
+// (isInputMonitored), the answer its published closure gives; this head never
+// works the rule out for itself.
+void SSMVMixerControl::refreshMonitorSpeaker_()
+{
+    if( !qMon_ ) return;
+    qMon_->setMode( tk_.getMonitorMode() );
+    const SLiveMonitor *mon = SApplication::app().liveMonitor();
+    const bool lit = mon && mon->isInputMonitored( &tk_ );
+    qMon_->setLit( lit );
+    QString tip = QStringLiteral( "Monitor: %1" );
+    switch( tk_.getMonitorMode() ) {
+        case STrack::MonitorMode::Auto:
+            tip = tip.arg( QStringLiteral( "Auto (input while stopped or recording)" ) );
+            break;
+        case STrack::MonitorMode::On:  tip = tip.arg( QStringLiteral( "On" ) );  break;
+        case STrack::MonitorMode::Off: tip = tip.arg( QStringLiteral( "Off" ) ); break;
+    }
+    tip += lit ? QStringLiteral( "\nThe input is audible now" )
+               : QStringLiteral( "\nThe input is not audible now" );
+    tip += QStringLiteral( "\n(Click: Auto, On, Off. Right-click: choose)" );
+    if( qMon_->toolTip() != tip ) qMon_->setToolTip( tip );
+}
+
+bool SSMVMixerControl::buildChannelMenu_( QMenu &menu )
+{
     SProject *project = SApplication::app().getCurrentProject();
     if( !project ) {
         qWarning( "No project available" );
-        return;
+        return false;
     }
 
     // Enumerating devices needs no OPEN device — `listDevices()` is documented
@@ -1091,31 +1210,14 @@ void SSMVMixerControl::showChannelMenu()
     std::unique_ptr<audio::AudioInput> input = audio::createAudioInput();
     if( !input ) {
         qWarning( "No audio input backend available" );
-        return;
+        return false;
     }
 
-    QMenu menu( "Input Channels" );
     uint32_t currentSelection = tk_.getRecordingChannels();
 
-    // --- MONITOR MODE, first: it is the switch a performer reaches for.
-    {
-        QMenu *mon = menu.addMenu( QStringLiteral( "Monitor" ) );
-        struct Row { const char *label; STrack::MonitorMode mode; const char *tip; };
-        static const Row rows[] = {
-            { "Auto (tape machine)", STrack::MonitorMode::Auto,
-              "Input while stopped or recording; the track's own material on Play" },
-            { "On",  STrack::MonitorMode::On,  "Always monitor the input" },
-            { "Off", STrack::MonitorMode::Off, "Never monitor the input" },
-        };
-        for( const Row &r : rows ) {
-            QAction *a = mon->addAction( QString::fromUtf8( r.label ) );
-            a->setCheckable( true );
-            a->setChecked( tk_.getMonitorMode() == r.mode );
-            a->setToolTip( QString::fromUtf8( r.tip ) );
-            const STrack::MonitorMode m = r.mode;
-            connect( a, &QAction::triggered, this, [this, m]() { setMonitorMode_( m ); } );
-        }
-    }
+    // --- MONITOR MODE, first: it is the switch a performer reaches for. The
+    //     same menu the monitor speaker opens (fillMonitorMenu_, QBX-143).
+    fillMonitorMenu_( menu.addMenu( QStringLiteral( "Monitor" ) ) );
 
     // Picking a device AND its channel(s) in one click is two verbs under the
     // hood — `setTrackInput_` (the device+mask spec) and `setRecordingChannels`
@@ -1257,8 +1359,7 @@ void SSMVMixerControl::showChannelMenu()
         }
     }
 
-    // Show menu at cursor position
-    menu.exec( QCursor::pos() );
+    return true;
 }
 
 // The two live-input verbs, over the SELECTION like every other head toggle.
@@ -1546,6 +1647,59 @@ int SSMVMixerControl::tkPushMeterLevel( const twLevelSampleSet &s, qint64 nowMs 
     return shown;
 }
 
+bool SSMVMixerControl::tkClickMonitor()
+{
+    if( !qMon_ ) return false;
+    qMon_->click();     // clicked() -> monitorSpeakerClicked_, as a user's click
+    return true;
+}
+
+namespace {
+// The Monitor menu of `which`, built by the head's own builders into `holder`
+// and returned; nullptr when there is none.
+QMenu *monitorMenuOf( QMenu &holder, const QString &which,
+                      const std::function<void( QMenu & )> &speaker,
+                      const std::function<bool( QMenu & )> &arm )
+{
+    if( which == QLatin1String( "speaker" ) ) { speaker( holder ); return &holder; }
+    if( which != QLatin1String( "arm" ) || !arm( holder ) ) return nullptr;
+    for( QAction *a : holder.actions() )
+        if( a->menu() && a->menu()->title() == QLatin1String( "Monitor" ) )
+            return a->menu();
+    return nullptr;
+}
+}
+
+QString SSMVMixerControl::tkDescribeMonitorMenu( const QString &which )
+{
+    if( !qMon_ && which == QLatin1String( "speaker" ) ) return QString();
+    QMenu holder;
+    QMenu *m = monitorMenuOf( holder, which,
+                              [this]( QMenu &x ) { buildSpeakerMenu_( x ); },
+                              [this]( QMenu &x ) { return buildChannelMenu_( x ); } );
+    if( !m ) return QString();
+    QStringList items;
+    for( QAction *a : m->actions() ) {
+        if( a->isSeparator() ) continue;
+        items << QStringLiteral( "%1=%2{%3}" )
+                     .arg( a->text() ).arg( a->isChecked() ? 1 : 0 ).arg( a->toolTip() );
+    }
+    return QStringLiteral( "%1[%2]" ).arg( m->title(), items.join( QLatin1Char( '|' ) ) );
+}
+
+bool SSMVMixerControl::tkPickMonitorMenu( const QString &which, const QString &label )
+{
+    if( !qMon_ && which == QLatin1String( "speaker" ) ) return false;
+    QMenu holder;
+    QMenu *m = monitorMenuOf( holder, which,
+                              [this]( QMenu &x ) { buildSpeakerMenu_( x ); },
+                              [this]( QMenu &x ) { return buildChannelMenu_( x ); } );
+    if( !m ) return false;
+    for( QAction *a : m->actions() )
+        if( a->text() == label ) { a->trigger(); return true; }
+    return false;
+}
+
 bool SSMVMixerControl::tkClickToggle( const QString &which, bool on )
 {
     QPushButton *b = nullptr;
@@ -1691,6 +1845,10 @@ QString SSMVMixerControl::describeHead()
     QStringList ink;   // QBX-354's `ink=`, hidden buttons included
     for( const Row &r : rows )
         if( r.b ) ink << SStateButton::describe( QLatin1String( r.tag ), r.b );
+    // QBX-143, APPENDED at the end of ink=: the monitor speaker, read back off
+    // its own sheet like every other button. Absent on a system lane, which
+    // has no speaker.
+    if( qMon_ ) ink << SStateButton::describe( QStringLiteral( "Mon" ), qMon_ );
 
     const int btn = ( density_ == Density::Full ) ? 20 : 16;
     const QMargins m = qLayout_->contentsMargins();
@@ -1762,7 +1920,22 @@ QString SSMVMixerControl::describeHead()
         // reports what it really paints. Hidden buttons are reported too: a
         // button hides on a short lane, its colours do not stop existing.
         // `assert-button-contrast` holds each pair to WCAG AA.
-        + QStringLiteral( "|ink=" ) + ink.join( QLatin1Char( ',' ) );
+        + QStringLiteral( "|ink=" ) + ink.join( QLatin1Char( ',' ) )
+        // QBX-143, APPENDED LAST: the monitor speaker. `monitor=` is the mode
+        // its GLYPH shows and `monLit=` whether it is LIT, both read off the
+        // widget (its mode and its checked state), never recomputed: the lit
+        // state is SLiveMonitor::isInputMonitored's answer as the head last
+        // heard it, so a head that missed monitoredInputsChanged reads stale
+        // here. `monShown=` is whether it is on screen at this height (it
+        // rides with the name). On a system lane there is no speaker:
+        // `monitor=none|monLit=0|monShown=0`.
+        + QStringLiteral( "|monitor=" )
+        + ( qMon_ ? SMonitorSpeaker::modeText( qMon_->mode() ) : QStringLiteral( "none" ) )
+        + QStringLiteral( "|monLit=" )
+        + ( qMon_ && qMon_->isLit() ? QStringLiteral( "1" ) : QStringLiteral( "0" ) )
+        + QStringLiteral( "|monShown=" )
+        + ( qMon_ && !qMon_->isHidden() && qNameBox_ && !qNameBox_->isHidden()
+                ? QStringLiteral( "1" ) : QStringLiteral( "0" ) );
 }
 
 QString SSMVMixerControl::describeMeter()
@@ -1893,7 +2066,9 @@ void SSMVMixerControl::applyDensity( Density d )
     qMeter_->setOrientation( horizontalFader ? Qt::Horizontal : Qt::Vertical );
 
     // In Tiny the name is the whole strip; keep it off the grip and readable.
-    qTrkLabel_->setVisible( height() >= 14 );
+    qNameBox_->setVisible( height() >= 14 );
+    // ...and the monitor speaker after it, while its 16 px still fit.
+    if( qMon_ ) qMon_->setVisible( monitorSpeakerFits() );
 }
 
 // Move the name to the spot the current shape of the strip calls for. A no-op
@@ -1903,21 +2078,21 @@ void SSMVMixerControl::placeLabel( LabelSpot spot )
 {
     if( labelSpot_ == spot ) return;
     // removeWidget() is a no-op on the layouts that do not hold it.
-    qRightCol_->removeWidget( qTrkLabel_ );
-    qStripRow_->removeWidget( qTrkLabel_ );
-    qBtnCol_->removeWidget( qTrkLabel_ );
+    qRightCol_->removeWidget( qNameBox_ );
+    qStripRow_->removeWidget( qNameBox_ );
+    qBtnCol_->removeWidget( qNameBox_ );
 
     switch( spot ) {
     case LabelSpot::BesideButtons:
-        qRightCol_->insertWidget( 0, qTrkLabel_, 0 );
+        qRightCol_->insertWidget( 0, qNameBox_, 0 );
         break;
     case LabelSpot::InButtonRow:
         // Just before the trailing stretch, centred against the small buttons.
-        qBtnCol_->insertWidget( qBtnCol_->count()-1, qTrkLabel_, 1,
+        qBtnCol_->insertWidget( qBtnCol_->count()-1, qNameBox_, 1,
                                 Qt::AlignVCenter );
         break;
     case LabelSpot::OwnLine:
-        qStripRow_->insertWidget( 0, qTrkLabel_, 0 );
+        qStripRow_->insertWidget( 0, qNameBox_, 0 );
         break;
     }
     // The name takes the row's slack when it is in it; otherwise the trailing
@@ -1948,7 +2123,17 @@ bool SSMVMixerControl::nameFitsInButtonRow( int btn ) const
     const QMargins m = qLayout_->contentsMargins();
     int content = width() - m.left() - m.right();
     int row = nBtns*btn + (nBtns-1)*2;  // qBtnCol_ spacing is 2
-    return content - row - 2 >= NAME_MIN_W;
+    // The monitor speaker rides with the name (QBX-143), so the name keeps its
+    // readable width BESIDE it: the speaker's room is counted, never taken
+    // out of the name.
+    const int speaker = ( qMon_ && monitorSpeakerFits() ) ? MON_W + 2 : 0;
+    return content - row - 2 - speaker >= NAME_MIN_W;
+}
+
+bool SSMVMixerControl::monitorSpeakerFits() const
+{
+    const QMargins m = qLayout_->contentsMargins();
+    return height() - m.top() - m.bottom() >= MON_W;
 }
 
 void SSMVMixerControl::updateLayout()

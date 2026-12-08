@@ -945,6 +945,7 @@ offset_t SLiveMonitor::barFrames() const
 
 void SLiveMonitor::beginCountIn( offset_t frames )
 {
+    const HeardScope heard( this );   // QBX-143: monitoredInputsChanged
     if( frames <= 0 || !app_ ) return;
     countInTotal_  = frames;
     countInAnchor_ = app_->getGlobalLocatorPos();
@@ -961,6 +962,7 @@ void SLiveMonitor::beginCountIn( offset_t frames )
 
 void SLiveMonitor::muteCountIn()
 {
+    const HeardScope heard( this );   // QBX-143: monitoredInputsChanged
     if( !countInActive_ || countInTotal_ == 0 ) return;
     countInTotal_ = 0;          // an EMPTY click range; see the header
     refresh();
@@ -968,6 +970,7 @@ void SLiveMonitor::muteCountIn()
 
 void SLiveMonitor::endCountIn()
 {
+    const HeardScope heard( this );   // QBX-143: monitoredInputsChanged
     if( !countInActive_ ) return;
     countInActive_ = false;
     countInTotal_  = 0;
@@ -1169,6 +1172,7 @@ bool SLiveMonitor::masterShapeRefusesMonitoring()
 
 void SLiveMonitor::refresh()
 {
+    const HeardScope heard( this );   // QBX-143: monitoredInputsChanged
     planSkips_.clear();
     attachSkips_.clear();
     if( refreshPlan_() ) reportSkips_();
@@ -1268,6 +1272,7 @@ std::vector<std::uintptr_t> SLiveMonitor::derivationNow_() const
 
 void SLiveMonitor::onModelChanged()
 {
+    const HeardScope heard( this );   // QBX-143: monitoredInputsChanged
     // A render's suspension comes back as a fresh arm (resumeAfterRender), and
     // a signal from any project but the current one says nothing about it.
     if( !app_ || suspendedForRender_ ) return;
@@ -1595,6 +1600,7 @@ bool SLiveMonitor::openLiveOrRefuse_()
 
 void SLiveMonitor::outputDeviceChanged()
 {
+    const HeardScope heard( this );   // QBX-143: monitoredInputsChanged
     // No lane up: nothing holds a device for the live path. refresh() is the
     // one arm trigger, and with nothing armed it costs a closure walk; with a
     // track armed that is NOT live because its last openLive() was refused,
@@ -1661,6 +1667,7 @@ void SLiveMonitor::reconcileOutputDevice_( bool fromApply )
 
 void SLiveMonitor::finishDisarm()
 {
+    const HeardScope heard( this );   // QBX-143: monitoredInputsChanged
     if( departing_.empty() ) return;
     SLiveClosure gone;
     for( STrack *t : departing_.ordered )
@@ -1694,12 +1701,14 @@ void SLiveMonitor::finishDisarm()
 
 void SLiveMonitor::transportAboutToChange( bool playing )
 {
+    const HeardScope heard( this );   // QBX-143: monitoredInputsChanged
     pendingPlaying_ = playing ? 1 : 0;
     refresh();
 }
 
 void SLiveMonitor::transportChanged()
 {
+    const HeardScope heard( this );   // QBX-143: monitoredInputsChanged
     pendingPlaying_ = -1;
     refresh();
     if( pump_ ) pump_->requestReposition();
@@ -1711,6 +1720,7 @@ void SLiveMonitor::transportChanged()
 
 void SLiveMonitor::seeked()
 {
+    const HeardScope heard( this );   // QBX-143: monitoredInputsChanged
     if( !pump_ ) return;
     // A seek changes the position the pump must render at, and while STOPPED it
     // also changes the anchor and the automation hold -- both live in the plan.
@@ -1721,6 +1731,7 @@ void SLiveMonitor::seeked()
 
 void SLiveMonitor::suspendForRender()
 {
+    const HeardScope heard( this );   // QBX-143: monitoredInputsChanged
     if( suspendedForRender_ || ( current_.empty() && departing_.empty() ) ) {
         suspendedForRender_ = true;
         return;
@@ -1756,6 +1767,7 @@ void SLiveMonitor::suspendForRender()
 
 void SLiveMonitor::resumeAfterRender()
 {
+    const HeardScope heard( this );   // QBX-143: monitoredInputsChanged
     if( !suspendedForRender_ ) return;
     suspendedForRender_ = false;
     suspended_ = SLiveClosure();
@@ -1766,6 +1778,7 @@ void SLiveMonitor::resumeAfterRender()
 
 void SLiveMonitor::projectAboutToChange()
 {
+    const HeardScope heard( this );   // QBX-143: monitoredInputsChanged
     // THE SAME TEARDOWN AS suspendForRender(), IN THE SAME ORDER, and it has
     // to happen NOW: this is the last moment the closure's tracks are alive
     // and rootMixer() still answers for the project they belong to. Every
@@ -1905,6 +1918,7 @@ void SLiveMonitor::reportSkips_()
 
 void SLiveMonitor::projectChanged()
 {
+    const HeardScope heard( this );   // QBX-143: monitoredInputsChanged
     // A LOADED ARM IS AN ARM (QBX-382, the author's decision of 2026-12-06,
     // replacing design D9's "a loaded arm is inert until armed again"). An
     // instrument track saved armed is live as soon as the project is: this
@@ -1930,6 +1944,7 @@ void SLiveMonitor::projectChanged()
 
 void SLiveMonitor::onArrangementUnregistered( const QString & )
 {
+    const HeardScope heard( this );   // QBX-143: monitoredInputsChanged
     // The root is out of the dictionary already and still alive (its
     // removeRef() comes after this signal, and a delete is deferred), so the
     // recompute sees its members leave and the disarm path can still reach
@@ -1948,6 +1963,7 @@ void SLiveMonitor::onArrangementUnregistered( const QString & )
 
 void SLiveMonitor::pumpDemands()
 {
+    const HeardScope heard( this );   // QBX-143: monitoredInputsChanged
     if( !pump_ || current_.empty() ) return;
     SProject *p = app_ ? app_->getCurrentProject() : nullptr;
     CaptureRevalidator *sched = p ? p->getRevalidator() : nullptr;
@@ -2033,6 +2049,38 @@ std::vector<STrack *> SLiveMonitor::liveOwnedTracks() const
 bool SLiveMonitor::isLive( const STrack *track ) const
 {
     return track && current_.contains( track ) && pump_ && pump_->running();
+}
+
+// QBX-143. The monitor speaker's lit state. ONE answer, read off the
+// PUBLISHED closure: the pump is running, and the plan hears this track's
+// input (SLiveClosure::monitorsInput). Never the monitor rule worked out again
+// -- the closure is where `{armed && monitorEffective}`, the monitorArming
+// option and every skip (no input, no instrument) were already applied.
+bool SLiveMonitor::isInputMonitored( const STrack *track ) const
+{
+    return track && pump_ && pump_->running() && current_.monitorsInput( track );
+}
+
+std::vector<const STrack *> SLiveMonitor::heardNow_() const
+{
+    std::vector<const STrack *> out;
+    if( !pump_ || !pump_->running() ) return out;
+    for( const STrack *t : current_.sources )
+        if( current_.monitorsInput( t ) ) out.push_back( t );
+    for( const SLiveMidiFeed &f : current_.midiFeeds )
+        if( std::find( out.begin(), out.end(), f.armed ) == out.end() )
+            out.push_back( f.armed );
+    return out;
+}
+
+// Compared by POINTER VALUE only, never dereferenced: a track in heard_ may
+// have died since (QBX-300's lesson), and nothing here may touch it.
+void SLiveMonitor::noteHeard_()
+{
+    std::vector<const STrack *> now = heardNow_();
+    if( now == heard_ ) return;
+    heard_.swap( now );
+    emit monitoredInputsChanged();
 }
 
 double SLiveMonitor::inputPeak( const STrack *track ) const
