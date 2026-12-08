@@ -1771,7 +1771,9 @@ frame 0 is the DEVICE START, not the locator position playback began from.**
   block is `automation_write_pass`, where the window is 48000 frames so one
   block costs 1 % of the RMS against a band spanning a factor of 5.9 — annotated
   in place as knowingly exposed.
-- **`leadSilenceFrames` is the fault injector, and a case should use it.** It
+- **`leadSilenceFrames` is the fault injector, and a case should use it** (but
+  read the QBX-168 correction under "Dump ONE capture TWICE" before relying on
+  an injected file being deterministic). It
   prepends N frames of silence to the dump and logs a WARNING naming the
   injection, so a doctored recording cannot be read as a real one. It turns
   "we hope the anchor works" into a gate:
@@ -1799,6 +1801,26 @@ frame 0 is the DEVICE START, not the locator position playback began from.**
   still pass when reverted (onset 961 is under 1024 as well as 2048, and the
   old window moves 0.8 % against a 10 % band), so (c) states the rule and (d)
   is the gate.
+
+  CORRECTION, 2026-12-08 (QBX-168): "on every run and on any box" was false,
+  and (d) became the case's flake. Every dump of one pass carries that pass's
+  REAL slip, so a file injected onto the raw recording has `injected + real`
+  lead, not `injected`. Measured over every CI Linux job log since QBX-224:
+  7 failures in 482 jobs, all in (d) and all with one signature — the third
+  pass slipped one block, (c)'s file came to onset 1985 and PASSED, (d)'s came
+  to onset 3009 against (c)'s 2048 and to 0.272503 in (c)'s window. (d) had
+  rebuilt QBX-224's stack one level up. **What makes the stacked file
+  deterministic is `stripLeadZeroBlocks`**: before injecting, the dump drops
+  the recording's leading blocks (entries of the capture's block log, 1024
+  frames headless) whose every sample on every channel compares equal to
+  `0.0f`, stopping at the first that does not, and logs how many at WARNING
+  (`stripped N leading all-zero block(s)`, N may be 0). Then the lead IS the
+  injection. It cannot strip material: a block holding any other value — a
+  denormal, a dither bit — ends the strip, and the case proves it from the
+  other side by asserting a stripped dump BYTE-IDENTICAL to an offline render
+  of the same span (`assert-file-identical` over 4096 frames from timeline
+  96000), which a strip that took one block of material would shift. Inject
+  onto the raw recording only when the section budgets the real slip on top.
 - **Never assert the recording's FRAME COUNT.** A case that stops on
   `wait-playhead` gets "however many blocks were pumped before the stop took
   effect" — 47 blocks locally and 48 on the CI runner for one case. It is a

@@ -96,6 +96,13 @@
        device block, and that is the bound used here. Section (c) injects the
        slip and proves all of it.
 
+       CORRECTION, 2026-12-08 (QBX-168): section (d), added by QBX-224 as "the
+       deterministic version" of (c)'s question, was not deterministic - it
+       injected onto the raw recording, which carries the pass's real slip -
+       and it reddened 7 of 482 CI jobs after QBX-224 (the ONLY failures of
+       this case in that period). It now strips the recording's leading
+       all-zero blocks before injecting; see the correction under (d).
+
        WHAT WAS CONSIDERED AND REJECTED: pinning the recording's FRAME COUNT.
        The stop is a wait-playhead, so the length is "however many blocks were
        pumped before the stop took effect" - 47 blocks here, 48 on the CI run
@@ -266,15 +273,34 @@
     <toggle-playback play="1"/>
     <wait-playhead position="144000" minAdvance="4096" timeoutMs="30000"/>
     <toggle-playback play="0"/>
-    <!-- ONE capture, dumped TWICE with different injections. capturedAudio()
-         is a read, so the two files differ in exactly one thing: how much
-         silence was pasted in front. That is what lets the pair separate "the
-         bound tolerates the injection" from "the bound is DERIVED from the
-         injection", which is the whole of QBX-224. -->
+    <!-- ONE capture, dumped THREE times. capturedAudio() is a read, so the
+         files differ only in what the dump did to the head: (c)'s file is the
+         RAW recording with one block pasted in front, so it carries this
+         pass's real slip as well (which (c)'s bounds budget); (d)'s file and
+         the head check below STRIP the recording's leading all-zero blocks
+         first, so their lead is exactly what was injected on every box (see
+         the QBX-168 correction under (d)). -->
     <dump-playback-capture filename="n303_slipped.wav" minFrames="32768"
                            leadSilenceFrames="1024"/>
     <dump-playback-capture filename="n303_slipped2.wav" minFrames="32768"
-                           leadSilenceFrames="2048"/>
+                           leadSilenceFrames="2048" stripLeadZeroBlocks="1"/>
+    <!-- The strip ran. Its COUNT is a wall-clock quantity (0 on an aligned
+         pass, 1 on the CI passes that failed (d)), so it is asserted present,
+         not pinned; the verb prints the number either way. -->
+    <assert-log contains="dump-playback-capture: stripped " level="warn"/>
+
+    <!-- AND IT STRIPPED NOTHING BUT THE SLIP. The same pass, stripped and put
+         back at its timeline position (lead 96000 = the locator), is BYTE FOR
+         BYTE the offline render of that span - measured, over every frame of
+         the window this case reads. A strip that took one block of MATERIAL
+         would shift the capture 1024 frames against the render and fail here;
+         one that left a block of slip in would do the same. (d)'s own bounds
+         can see neither: a file stripped of one block of material and padded
+         to 2048 still has onset 1985 and a window inside the band. -->
+    <dump-playback-capture filename="n303_head.wav" minFrames="32768"
+                           leadSilenceFrames="96000" stripLeadZeroBlocks="1"/>
+    <assert-file-identical actual="n303_head.wav" expected="n303_full.wav"
+                           startFrame="96000" frameCount="4096"/>
 
     <!-- 1. The onset is one injected block in, PLUS whatever the real capture
          slipped by. The bound is a RANGE, and the upper end is `injected +
@@ -324,6 +350,25 @@
          reddened CI about one run in six and reproduces on no dev box at all.
          The two assertions below are (c)'s, copied verbatim, and each one
          fails if (c)'s bound is put back where QBX-222 left it.
+
+         CORRECTION, 2026-12-08 (QBX-168): "deterministic, on every run and on
+         any box" was FALSE as written, and (d) became this case's flake. The
+         file was the RAW recording plus 2048, and the raw recording carries
+         the pass's real slip - so on a slipped pass (d)'s lead was 3072, not
+         2048, and (c)'s bounds, copied verbatim, had no room for it: the very
+         stack QBX-224 removed from (c), rebuilt one level up. Measured over
+         every CI Linux job log since QBX-224: 7 failures in 482 jobs, every
+         one of them here, every one with the same numbers - (a) and (b)
+         aligned at onset 0, this third pass slipped one block, (c)'s file at
+         onset 1985 PASSING, (d)'s at onset 3009 > 2048 and 0.272503 in the
+         window below. What (d) rests on NOW is stripLeadZeroBlocks: the dump
+         drops the recording's leading all-zero blocks (every sample of every
+         channel == 0.0f, whole entries of the capture's block log) before it
+         injects, so the 2048 is the whole lead whatever the box did, and the
+         head check above proves the strip took the slip and nothing else.
+         Measured with a simulated real slip (one zero block prepended to every
+         recording, by hand, not committed): WITH the strip the case passes,
+         WITHOUT it this section fails exactly as CI did.
 
          WHICH MEANS (c) ITSELF IS NOT THE GATE, and that is worth knowing
          before deleting (d) as a duplicate. On an aligned capture both of

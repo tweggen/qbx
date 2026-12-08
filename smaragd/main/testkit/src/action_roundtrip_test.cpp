@@ -312,11 +312,12 @@ const Fixture kFixtures[] = {
     { "assert-log",
       "<assert-log contains='SFutureThing' minCount='2' maxCount='4'"
       " level='warn'/>" },
-    // minFrames and leadSilenceFrames are only written when non-zero, so a
-    // fixture must give both one (QBX-222 added the second).
+    // minFrames, leadSilenceFrames and stripLeadZeroBlocks are only written
+    // when set, so a fixture must give all three one (QBX-222 added the second,
+    // QBX-168 the third).
     { "dump-playback-capture",
       "<dump-playback-capture filename='playback.wav' minFrames='315392'"
-      " leadSilenceFrames='1024'/>" },
+      " leadSilenceFrames='1024' stripLeadZeroBlocks='1'/>" },
     { "assert-sidecar",
       "<assert-sidecar aspect='onsets' minRecords='1' maxRecords='4'"
       " expectExists='true'/>" },

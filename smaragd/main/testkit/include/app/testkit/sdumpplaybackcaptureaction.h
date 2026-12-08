@@ -75,6 +75,18 @@ private:
     // naming the injection, so a doctored recording can never be read as a
     // real one.
     qint64  leadSilenceFrames_ = 0;
+    // TEST-ONLY HEAD NORMALISATION (QBX-168). Before any injection, drop the
+    // recording's LEADING ALL-ZERO BLOCKS: whole entries of the capture's block
+    // log (one pump callback, 1024 frames headless) in which every sample of
+    // every channel compares equal to 0.0f (+0.0 and -0.0; a denormal, a NaN or
+    // a dither bit is NOT zero). It stops at the first block that is not
+    // all-zero, logs "stripped N leading all-zero block(s), F frames" at WARNING
+    // every time (N may be 0) so a case can assert it, and refuses a recording
+    // that is nothing but all-zero blocks. With it, `leadSilenceFrames` gives a
+    // file whose lead is EXACTLY the injection on every box - which an injection
+    // onto the raw recording is not, because the real slip adds to it (the
+    // defect QBX-168 measured in instrument_locate_continuity section (d)).
+    bool    stripLeadZeroBlocks_ = false;
 };
 
 #endif
