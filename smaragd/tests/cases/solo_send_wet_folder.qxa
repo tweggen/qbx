@@ -19,9 +19,7 @@
       nothing soloed ............ 1.75238 a   0.40471
       Reverb soloed ............. 0.50119 a   0.11575   (both scopes)
 
-  The global stage solos Reverb BEFORE F taps it (silence, then the tap):
-  the tap alone must make F's children audible, so sendRoutingChanged() runs
-  the full audibility pass.
+  The global stage solos Reverb BEFORE F taps it (silence, then the tap).
 
   Rejected: with the folder term gone the folder's mix is muted and the
   solo reads SILENCE; in Global scope the leak guard must also count the
@@ -49,8 +47,10 @@
     <add-send-lane sendName="Reverb"/>
 
     <!-- Global. The send is soloed BEFORE F taps it, so it is the TAP that
-         makes F a feeding source: sendRoutingChanged() must run the whole
-         audibility pass, not only the rewire, or c stays muted in F's mix. -->
+         makes F a feeding source. (Whether the tap re-runs the audibility
+         pass itself is NOT seen here - measured: with sendRoutingChanged()
+         left at the bare rewire, both this render and a Reverb strip meter
+         tick still read the fed send, so neither can tell.) -->
     <set-track-solo trackPath="$send0" solo="1"/>
     <render filename="sswf_g_unfed.wav" format="wav" quality="10" durationSec="2.0"/>
     <assert-audio-energy filename="sswf_g_unfed.wav" startFrame="24000" frameCount="48000"
