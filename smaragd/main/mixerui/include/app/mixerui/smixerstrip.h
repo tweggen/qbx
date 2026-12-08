@@ -190,6 +190,10 @@ private:
     // none (arm-track refuses the lane). describe()'s `armShown=` and the
     // `arm` gesture both read this, so neither can press or report a hidden R.
     QPushButton *armShownBtn_() const;
+    // QBX-398: S when the strip SHOWS it, else null -- the master and the
+    // conductor have none (set-track-solo refuses them; a send keeps its S).
+    // describe()'s `soloShown=` and the `solo` gesture both read this.
+    QPushButton *soloShownBtn_() const;
 
     QPointer<SStdMixer> mixer_;
     QString             rootName_;

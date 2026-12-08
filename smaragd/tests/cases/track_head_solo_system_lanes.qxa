@@ -1,0 +1,117 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-398: NO S (SOLO) BUTTON ON THE MASTER OR THE CONDUCTOR, in the arranger's
+  track head OR the mixer's strip - and S STAYS on a send lane.
+
+  The author's convention `solo-on-sends-hidden-on-master-conductor`
+  (2026-12-08): soloing an FX return is a normal mixing move, so a send keeps
+  its S; S is hidden only where solo has no meaning - the master (the sum
+  every solo is heard through) and the conductor (it carries no audio).
+
+  ONE PREDICATE, AND IT IS NARROWER THAN R'S. Whether a lane may carry S is
+  splacements::refusesSolo() - the solo verb's own test - asked by the head
+  and by the strip. R and the speaker ask refusesSystemLaneVerbs(), which is
+  true on a send too (QBX-396); S must NOT follow it there. A private list of
+  lane kinds beside the predicate would agree today and drift the day a kind
+  is added; the sabotage arms are such lists, and each fails this case:
+    - the head's S read off refusesSystemLaneVerbs() (no S on the send);
+    - the head's S as a role list missing Conductor;
+    - the strip's S as a role list missing Master;
+    - either toggle seam pressing the hidden S (the assert-log after it).
+
+  THE SEAMS. The head's `btns=` lists the VISIBLE buttons. The strip's
+  describe() gained `soloShown=`, APPENDED after `armShown=`. `ink=` still
+  reports S's colours on the master, because the button exists, hidden.
+  `track-head-toggle` / `mixer-strip-toggle control="solo"` are refused on the
+  master and the conductor: there is no button to press. The column-fit
+  counts still count S, as they still count R, so nothing else in a head
+  moves.
+
+  Sections:
+    A. fresh heads at Full, Compact and Tiny: S on an audio track and on a
+       send, none on the master or the conductor
+    B. the arranger's own heads: the same, a press on the master refused
+       without reaching set-track-solo
+    C. the mixer strips: soloShown on a user strip and a send, not on the
+       master and conductor; a press refused; the layout seam still a column
+-->
+<SActionScript version="1" name="track_head_solo_system_lanes">
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+    <set-track-name trackPath="0" name="Audio"/>
+    <add-send-lane sendName="FX"/>
+
+    <!-- ============================ A. fresh heads, three densities -->
+    <!-- Full (160 px). -->
+    <assert-track-head trackPath="0"         headHeight="160" contains="|btns=M,S,R,T,G,A|"/>
+    <assert-track-head trackPath="$send0"    headHeight="160" contains="|btns=M,S,T,G,A|"/>
+    <assert-track-head trackPath="$master"   headHeight="160" contains="|btns=M,T,G,A|"/>
+    <assert-track-head trackPath="$master,0" headHeight="160" contains="|btns=M,T,G,A|"/>
+    <!-- Compact (100 px). -->
+    <assert-track-head trackPath="0"         headHeight="100" contains="density=Compact|w=120|h=100|btns=M,S,R,T,G|"/>
+    <assert-track-head trackPath="$send0"    headHeight="100" contains="density=Compact|w=120|h=100|btns=M,S,T,G|"/>
+    <assert-track-head trackPath="$master"   headHeight="100" contains="density=Compact|w=120|h=100|btns=M,T,G|"/>
+    <assert-track-head trackPath="$master,0" headHeight="100" contains="density=Compact|w=120|h=100|btns=M,T,G|"/>
+    <!-- Tiny (40 px): only M and S there at all, so the master keeps M. -->
+    <assert-track-head trackPath="0"         headHeight="40" contains="density=Tiny|w=120|h=40|btns=M,S|"/>
+    <assert-track-head trackPath="$send0"    headHeight="40" contains="density=Tiny|w=120|h=40|btns=M,S|"/>
+    <assert-track-head trackPath="$master"   headHeight="40" contains="density=Tiny|w=120|h=40|btns=M|"/>
+    <assert-track-head trackPath="$master,0" headHeight="40" contains="density=Tiny|w=120|h=40|btns=M|"/>
+
+    <!-- ===================================== B. the arranger's heads -->
+    <set-lane-hidden trackPath="$master" hidden="0"/>
+    <set-lane-hidden trackPath="$master,0" hidden="0"/>
+    <assert-track-head trackPath="$master"   live="1" absent=",S,"/>
+    <assert-track-head trackPath="$master,0" live="1" absent=",S,"/>
+    <assert-track-head trackPath="$send0"    live="1" contains="btns=M,S,"/>
+    <assert-track-head trackPath="0"         live="1" contains="btns=M,S,"/>
+    <!-- A press on the master's S is refused by the SEAM: there is no S.
+         Nothing reached set-track-solo, whose refusal would log - so the
+         seam's own refusal is told apart from the verb's by that line's
+         absence. -->
+    <track-head-toggle trackPath="$master" control="solo" on="1" expectReject="true"/>
+    <assert-log contains="set-track-solo: refused" minCount="0" maxCount="0"/>
+    <track-head-toggle trackPath="$master,0" control="solo" on="1" expectReject="true"/>
+    <assert-log contains="set-track-solo: refused" minCount="0" maxCount="0"/>
+    <!-- ...while an ordinary lane's S still solos, one undo step. -->
+    <track-head-toggle trackPath="0" control="solo" on="1"/>
+    <assert-mixer-pane track="Audio" contains="|solo=1|"/>
+    <undo/>
+    <assert-mixer-pane track="Audio" contains="|solo=0|"/>
+
+    <!-- ========================================= C. the mixer strips -->
+    <assert-mixer-pane track="Audio" contains="|soloShown=1"/>
+    <assert-mixer-pane track="FX" contains="role=send"/>
+    <assert-mixer-pane track="FX" contains="|soloShown=1"/>
+    <assert-mixer-pane track="Master" contains="role=master"/>
+    <assert-mixer-pane track="Master" contains="|soloShown=0"/>
+    <assert-mixer-pane track="Conductor" contains="role=conductor"/>
+    <assert-mixer-pane track="Conductor" contains="|soloShown=0"/>
+    <!-- The hidden S keeps its colours in ink=, as a hidden R does. -->
+    <assert-mixer-pane track="Master" contains=",S.rest:"/>
+    <mixer-strip-toggle track="Master" control="solo" on="true" expectReject="true"/>
+    <assert-log contains="set-track-solo: refused" minCount="0" maxCount="0"/>
+    <mixer-strip-toggle track="Conductor" control="solo" on="true" expectReject="true"/>
+    <assert-log contains="set-track-solo: refused" minCount="0" maxCount="0"/>
+    <mixer-strip-toggle track="Audio" control="solo" on="true"/>
+    <assert-mixer-pane track="Audio" contains="|solo=1|"/>
+    <undo/>
+    <!-- The column is read over the buttons a strip shows, so the master's M
+         alone is still a column beside the fader with the compact button
+         under it - wide and narrow. -->
+    <assert-mixer-layout paneWidth="900" paneHeight="260" stripWidth="96"
+                         maxCrushed="0" maxOverlap="0"
+                         contains="msrColumn=1|msrBesideFader=1|panAbove=1|narrowUnderMsr=1"/>
+    <assert-mixer-layout paneWidth="900" paneHeight="260" stripWidth="60"
+                         maxCrushed="0" maxOverlap="0"
+                         contains="msrColumn=1|msrBesideFader=1|panAbove=1|narrowUnderMsr=1"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="1"/>
+  </assertions>
+
+</SActionScript>

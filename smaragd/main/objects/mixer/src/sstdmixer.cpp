@@ -312,6 +312,36 @@ void SStdMixer::reconnectTracksToMixer()
     // idempotent under repetition, which is what "survives a rewire" means.
     const QList<STrack *> sends = sendLanes_;
 
+    // A SOLOED SEND IS HEARD WET (QBX-398, `solo-send-is-wet-only`). A send
+    // that is on the wet path only because it FEEDS a soloed send carries
+    // material meant for that send, not for the master: its own plug goes
+    // dark -- unless an AUDIBLE source keeps it (`track-solo-keeps-its-sends`:
+    // a soloed track's sends stay heard, as they always were). Every other
+    // send stays wired whatever the solo state, exactly as before; what it
+    // carries is decided by its feeds (rewireSendBuses).
+    QSet<const SObject *> darkSends;
+    if( solo ) {
+        const QSet<const SObject *> wet = ssolo::wetSendsOf( this );
+        if( !wet.isEmpty() ) {
+            const sroute::Graph accepted = acceptedRoutingGraph_( nullptr );
+            for( STrack *send : sends ) {
+                if( !send || send->isSolo() || !wet.contains( send ) ) continue;
+                bool kept = false;
+                for( const sroute::Edge &e : accepted.edges() ) {
+                    if( e.kind != sroute::EdgeKind::Send ) continue;
+                    if( e.to != nodeOf( send ) ) continue;
+                    STrack *src = dynamic_cast<STrack *>( objOf( e.from ) );
+                    if( src && !src->isLiveOwnedLane()
+                        && ssolo::isLaneAudible( this, src, solo ) ) {
+                        kept = true;
+                        break;
+                    }
+                }
+                if( !kept ) darkSends.insert( send );
+            }
+        }
+    }
+
     QString q258Nulled, q258Wired;   // [Q258-DIAG]
 
     // For all busses.
@@ -368,7 +398,7 @@ void SStdMixer::reconnectTracksToMixer()
         for( int k = 0; k < sends.size(); ++k ) {
             const int channel = nTracks + k;
             STrack *send = sends[k];
-            if( !send ) {
+            if( !send || darkSends.contains( send ) ) {
                 mix->setInput( channel, NULL );
                 mix->setInputLevel( channel, 0 );
                 continue;
@@ -389,10 +419,8 @@ void SStdMixer::reconnectTracksToMixer()
             // SYSTEM lane's mute to its twGainStage instead, because a system
             // lane has no summing parent to do it. Nulling the plug too would
             // be the same silence twice and would make the ramp unreachable.
-            // SOLO is not applied either, and cannot be: ssolo::anySoloInTree
-            // walks childLinks(), which a send lane is deliberately not in. It
-            // is moot while nothing can feed a send (D10) and it belongs to
-            // the routing milestone, not to this one.
+            // SOLO is applied only through `darkSends` above (QBX-398): a send
+            // stays wired under any solo unless it merely feeds a soloed send.
         }
     }
 
@@ -964,6 +992,10 @@ void SStdMixer::rewireSendBuses()
     // local copies of the direct-children-only rule are how the meter and the
     // ear came to disagree about a nested lane (timeline/CONTRACT inv. 10).
     const bool solo = ssolo::anySoloInForce( this );
+    // The sends on a WET PATH (QBX-398): soloed, or feeding one. A source
+    // feeds such a send whether or not its own output is audible.
+    const QSet<const SObject *> wet =
+        solo ? ssolo::wetSendsOf( this ) : QSet<const SObject *>();
 
     // THE CYCLE BREAK, AND IT LIVES HERE RATHER THAN ONLY IN THE VERB
     // (proposal 47 M3). `add-send` refuses a cycle, but the LOADER does not go
@@ -1039,7 +1071,13 @@ void SStdMixer::rewireSendBuses()
             // send too -- not derivable from the tap point, and therefore a
             // decision: every reference DAW silences sends on mute.
             if( contributes )
-                contributes = ssolo::isLaneAudible( this, feeds[i].src, solo );
+                contributes = ssolo::isLaneAudible( this, feeds[i].src, solo )
+                // A SOLOED SEND IS HEARD WET (QBX-398): its sources -- and the
+                // sources of every send feeding it -- keep feeding it while
+                // their own outputs go dark under the solo. MUTE still blocks
+                // the feed (D5), so it is asked here, where isLaneAudible's
+                // own mute term is bypassed.
+                    || ( wet.contains( lane ) && !feeds[i].src->isMuted() );
 
             // D9, DECIDED: A LIVE LANE DOES NOT FEED A SEND. A live-owned
             // track is excluded from the frozen sum and rendered by the pump
@@ -1323,7 +1361,23 @@ void SStdMixer::notifyTreeChanged()
 
 void SStdMixer::sendRoutingChanged()
 {
-    reconnectTracksToMixer();
+    // The FULL audibility pass, not only the rewire (QBX-398): with a send
+    // soloed, a tap added or removed changes which lanes FEED it, and a
+    // feeding folder's children are audible only while it feeds. Idempotent
+    // when nothing moved, as every audibility pass is.
+    applyAudibility();
+    // ...and in Global scope a feeding lane may carry another ARRANGEMENT,
+    // whose own pass decides whether its lanes render: tell every root, as a
+    // solo change does. Only when a send is soloed -- otherwise no root's
+    // answer can have moved.
+    if( SProject *project = getProjectSafe() ) {
+        if( project->soloScope() == SProject::SoloScope::Global ) {
+            bool sendSoloed = false;
+            for( SObject *l : ssolo::soloedLanesInProject( project ) )
+                if( l && l->systemRole() == SSystemRole::Send ) { sendSoloed = true; break; }
+            if( sendSoloed ) project->notifySoloTopologyChanged();
+        }
+    }
 
     // ...AND INVALIDATE, which is proposal 47 M2 and is not optional. Without
     // this line the gate fails: a `set-send` level change is wired correctly
@@ -1522,7 +1576,12 @@ int SStdMixer::detachSendLane( STrack *lane )
     // dropping the bus first leaves that plug dangling and the next setInput()
     // dereferences a destroyed twMixer to detach it. SEGFAULT, found by
     // qxa.send_lane_remove_undo on the UNDO -- remove, restore, crash.
-    if( lane ) lane->unwireSendLane();
+    if( lane ) {
+        lane->unwireSendLane();
+        QObject::disconnect( (QObject *) lane, SIGNAL( soloChanged( bool ) ),
+                             this, SLOT( trackSoloChanged() ) );
+    }
+    const bool wasSoloed = lane && lane->isSolo();
     sendLanes_.removeAt( k );
     // ...and drop ITS bus, at the SAME index. rewireSendBuses() trims only the
     // TAIL, which is right for a shrink and silently wrong for a removal from
@@ -1539,6 +1598,9 @@ int SStdMixer::detachSendLane( STrack *lane )
     // so removing from the middle silently re-points every path that named a
     // later lane. The restriction lives in the verb, where it can be announced.
     reconnectTracksToMixer();
+    // A SOLOED send leaving takes its solo with it (QBX-398): the whole solo
+    // answer may change, here and -- in Global scope -- everywhere.
+    if( wasSoloed ) trackSoloChanged();
     return k;
 }
 
@@ -1550,6 +1612,11 @@ void SStdMixer::adoptSendLane( STrack *lane )
     // reason: the lane hangs off no child link.
     sendLaneRefs_.append( new SLink( *lane, nullptr ) );
     lane->setRenderPathOwner( this );   // D11
+    // A SEND'S SOLO IS A SOLO (QBX-398): the same slot a child track's solo
+    // reaches, so our pass, the project's solo-set signal and the Global
+    // fan-out all follow a solo pressed on a send exactly as on a track.
+    QObject::connect( (QObject *) lane, SIGNAL( soloChanged( bool ) ),
+                      this, SLOT( trackSoloChanged() ) );
 
     // ...and it reaches the master SUM through the ordinary rewire pass, which
     // is also what stops the next pass clobbering it (T3). Nothing here wires

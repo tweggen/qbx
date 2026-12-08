@@ -1368,8 +1368,9 @@ enum LanePolicy {
     // taken away, or a scope. The policy question does not arise; the reason
     // is spelled out per row so "not applicable" can never be a shrug.
     NotApplicable,
-    // Part of the verb is refused and part accepted. insert-plugin is the only
-    // one: an INSTRUMENT is refused, an effect accepted (AC5.3).
+    // Part of the verb is refused and part accepted -- e.g. insert-plugin (an
+    // INSTRUMENT is refused, an effect accepted, AC5.3) and set-track-solo
+    // (the master and conductor refused, a send accepted, QBX-398).
     Conditional,
 };
 
@@ -1412,13 +1413,18 @@ const LaneRow kLaneRows[] = {
       "system lane; gate record_mode_master_refused" },
     { "set-monitor-mode",      Refuse, "AC5.2, every mode, not only 'on'" },
     { "set-track-input",       Refuse, "AC5.2 no live input on a system lane" },
-    { "set-track-solo",        Refuse, "AC5.2 unreadable: not in childLinks()" },
     { "set-track-midi-output", Refuse, "AC5.2 the event feed is empty" },
     { "remove-track",          Refuse, "AC5.2 not the user's object" },
     { "move-track",            Refuse, "AC5.2 not the user's object" },
     { "reparent-track",        Refuse, "AC5.2 not the user's object (SOURCE)" },
 
     // ================== CONDITIONAL (AC5.3: instrument) ==================
+    // QBX-398: refused where solo has no meaning (the master, the conductor:
+    // splacements::refusesSolo), ACCEPTED on a send, where it is heard wet.
+    { "set-track-solo",        Conditional,
+      "QBX-398: the master and the conductor are refused; a send is accepted "
+      "and soloed wet (solo-send-is-wet-only). Gates: "
+      "master_refuses_arm_and_structure, solo_send_wet" },
     { "insert-plugin",         Conditional,
       "AC5.3: an INSTRUMENT is refused (empty event feed, and it would sit in "
       "front of the master chain); an ordinary EFFECT is accepted and is what "

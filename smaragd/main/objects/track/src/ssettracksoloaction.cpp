@@ -3,6 +3,7 @@
 #include "app/model/splacements.h"
 #include "app/model/sproject.h"
 #include "app/actions/sactionregistry.h"
+#include "tw/core/twlog.h"
 #include <QDomElement>
 
 using namespace strackpath;
@@ -19,16 +20,21 @@ SApplyResult SSetTrackSoloAction::apply( SProject *project )
     if( !lane ) {
         return {false, nullptr};
     }
-    // AC5.2 / D6: SOLO ON A SYSTEM LANE IS NOT MERELY USELESS, IT IS UNREADABLE.
-    // A master lane is deliberately not a childLinks() member (D2), so
-    // ssolorules::anySoloInTree -- which walks exactly those children -- cannot
-    // see a solo flag set here. Accepting the write would store state that no
-    // audibility rule ever consults, which is the SStdMixer::volume_ defect in
-    // a new field: a control that appears to work and changes nothing.
-    // MUTE is the opposite case and is deliberately ACCEPTED (AC5.4): it is
-    // twGainStage's audio mute, it is downstream of everything, and it is
-    // heard.
-    if( splacements::refuseSystemLane( lane, "set-track-solo" ) ) {
+    // SOLO IS REFUSED WHERE IT HAS NO MEANING, and only there (QBX-398,
+    // narrowing proposal 45 AC5.2 / D6): the MASTER is the sum every solo is
+    // heard through, and the CONDUCTOR carries no audio. A SEND is accepted --
+    // soloing an FX return is a normal mixing move, and ssolorules.h gives it
+    // its meaning (`solo-send-is-wet-only`: the send is heard, fed by its
+    // sources, whose own outputs go dark). splacements::refusesSolo() is the
+    // one test; the arranger head and the mixer strip draw S exactly where it
+    // is false. MUTE stays accepted everywhere (AC5.4): it is twGainStage's
+    // audio mute, downstream of everything, and it is heard.
+    if( splacements::refusesSolo( lane ) ) {
+        TW_LOGW( "model",
+                 "set-track-solo: refused on the %s lane '%s' (solo has no "
+                 "meaning there: QBX-398)",
+                 systemRoleToString( lane->systemRole() ),
+                 lane->getSName().toUtf8().constData() );
         return SApplyResult::refused(
             splacements::systemLaneRefusal( lane, "solo" ) );
     }

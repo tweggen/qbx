@@ -236,6 +236,22 @@ so `ink=` keeps its three entries; `describe()` appends `|armShown=` after
 the fader and compact button under it instead of reporting -1. Gate:
 `track_head_arm_system_lanes`.
 
+**No S on the master or conductor strip; S stays on a send strip** (QBX-398,
+amending this invariant again; the author's convention
+`solo-on-sends-hidden-on-master-conductor`, timeline inv. 70). The strip asks
+`splacements::refusesSolo()` — the solo verb's own test, narrower than R's:
+true on the master and the conductor, false on a send. S is built but hidden,
+so `ink=` keeps its three entries; `describe()` appends `|soloShown=` after
+`|armShown=`, and `mixer-strip-toggle control="solo"` is refused where S is
+hidden. The arrangement seam's column is M, then S and R where shown, so the
+master's lone M is still held to the column relations. **The fader's floor is
+the full M/S/R column whatever the strip shows**: the fader row's minimum used
+to come from the button column beside it, so hiding buttons lowered a system
+strip's fader in a short dock (measured: the master's fell to 23 % at 180 px
+against `mixer_pane_layout`'s 30 % floor); `setSectionsVisible()` now gives
+every fader that column's height as its minimum. Gates:
+`track_head_solo_system_lanes`, `mixer_pane_layout`.
+
 ## Five layout floors, measured
 
 Every one of these was found by measuring, not by reading, and each would

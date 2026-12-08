@@ -143,6 +143,18 @@ bool refuseSystemLane( SObject *obj, const char *verb );
 // the day a system role is added.
 bool refusesSystemLaneVerbs( const SObject *obj );
 
+// THE SOLO-REFUSAL TEST (QBX-398), NARROWER than refusesSystemLaneVerbs():
+// true for the lanes where solo has no meaning -- the MASTER (it is the sum
+// every solo is heard through, not a source in it) and the CONDUCTOR (it
+// carries no audio). False for a SEND lane: soloing an FX return is a normal
+// mixing move (the author's convention
+// `solo-on-sends-hidden-on-master-conductor`), and false for every user
+// track. set-track-solo refuses exactly where this is true, and the arranger
+// head's S and the mixer strip's S are drawn exactly where it is false --
+// asked of THIS, never of a list of lane kinds of their own (timeline
+// inv. 70's rule, one control over).
+bool refusesSolo( const SObject *obj );
+
 // ...and what the USER is told about it (QBX-176): "Can't <doing> the
 // <role> lane.", e.g. systemLaneRefusal( master, "arm" ) is "Can't arm the
 // master lane." The verb's caller returns it as SApplyResult::reason, and

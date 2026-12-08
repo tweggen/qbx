@@ -1,0 +1,158 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-398: SOLOING A SEND IS HEARD WET, in both solo scopes.
+
+  The author's conventions (main/model, 2026-12-08):
+    `solo-send-is-wet-only`     - a soloed send is heard, still FED by its
+                                  sources, whose own outputs go dark;
+    `track-solo-keeps-its-sends` - a soloed TRACK keeps the sends it feeds
+                                  audible, as it always has.
+
+  Before QBX-398 set-track-solo refused a send, and a send loaded with
+  solo='true' changed nothing at all (measured: byte-for-byte the unsoloed
+  render, both scopes), because every walk in ssolorules.h followed
+  childLinks() and a send lane is not among them.
+
+  THE FIXTURE. test_autosaw.wav is a 480 Hz saw of exactly 100-frame period,
+  so every window of whole periods has a closed-form RMS; a = 0.23095 is one
+  copy at 0 dB, and everything is in phase, so levels add linearly.
+    A  (0)  0 dB dry, post-fader send at -6 dB to Reverb    A 1, Reverb 0.50119
+    B  (1) -12 dB dry, post-fader send at -6 dB to Delay    B 0.25119, Delay 0.12589
+
+      nothing soloed ......................... 1.87827 a   0.43378
+      A soloed (Reverb kept, Delay unfed) .... 1.50119 a   0.34671
+      Reverb soloed (W: Reverb alone) ........ 0.50119 a   0.11575
+      Reverb soloed, A muted ................. silence
+      chain: Reverb -> Delay at 0 dB, Delay
+        soloed (B and Reverb feed it, Reverb's
+        own plug dark) ....................... 0.62708 a   0.14482
+
+  WHAT EACH STAGE REJECTS. "I" (the sources implicitly soloed, dry + wet)
+  reads 0.34671 for the Reverb solo; "L" (the send joins the solo set, its
+  sources stay dark and feed nothing) reads SILENCE; a feed that ignores
+  mute reads 0.11575 where silence is due; a chain not followed upstream
+  reads 0.12589 a (0.02907); a chain send whose own plug stays wired leaks
+  Reverb dry, 1.12827 a (0.26057). Main refuses the first set-track-solo on
+  the send, so the case fails there at once.
+
+  Also gated: S on the send's head and strip presses through (accepted), the
+  status-bar badge lists the soloed send, and Clear-all-solos releases it as
+  one undo step.
+
+  Sections: A. global, B. arrangement, C. mute, D. send -> send chain,
+  E. the gestures and the badge.
+-->
+<SActionScript version="1" name="solo_send_wet">
+
+  <setup project="new"/>
+
+  <actions>
+    <set-option key="mixer/soloScope" value="global"/>
+    <!-- The FIRST read attaches the badge; it must precede the gestures. -->
+    <assert-status-bar contains="soloShown=0"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <set-track-name trackPath="0" name="A"/>
+    <set-track-name trackPath="1" name="B"/>
+    <add-sample trackPath="0" filePath="../test_autosaw.wav" timePos="0"/>
+    <add-sample trackPath="1" filePath="../test_autosaw.wav" timePos="0"/>
+    <set-track-volume trackPath="1" volume="-12"/>
+    <add-send-lane sendName="Reverb"/>
+    <add-send-lane sendName="Delay"/>
+    <add-send track="0" dest="Reverb" level="-6" pre="false"/>
+    <add-send track="1" dest="Delay" level="-6" pre="false"/>
+
+    <render filename="ssw_none.wav" format="wav" quality="10" durationSec="2.0"/>
+    <assert-audio-energy filename="ssw_none.wav" startFrame="24000" frameCount="48000"
+                         channel="0" minRms="0.4251" maxRms="0.4425"/>
+
+    <!-- ================================================ A. global -->
+    <!-- A soloed: A and the Reverb it feeds, unchanged by QBX-398. -->
+    <set-track-solo trackPath="0" solo="1"/>
+    <render filename="ssw_soloA_g.wav" format="wav" quality="10" durationSec="2.0"/>
+    <assert-audio-energy filename="ssw_soloA_g.wav" startFrame="24000" frameCount="48000"
+                         channel="0" minRms="0.3398" maxRms="0.3537"/>
+    <set-track-solo trackPath="0" solo="0"/>
+
+    <!-- Reverb soloed: the return alone, fed by A, whose dry is dark. -->
+    <set-track-solo trackPath="$send0" solo="1"/>
+    <assert-system-lane trackPath="$send0" role="send" name="Reverb" solo="1"/>
+    <render filename="ssw_soloRev_g.wav" format="wav" quality="10" durationSec="2.0"/>
+    <assert-audio-energy filename="ssw_soloRev_g.wav" startFrame="24000" frameCount="48000"
+                         channel="0" minRms="0.1134" maxRms="0.1181"/>
+    <set-track-solo trackPath="$send0" solo="0"/>
+    <render filename="ssw_back_g.wav" format="wav" quality="10" durationSec="2.0"/>
+    <assert-audio-energy filename="ssw_back_g.wav" startFrame="24000" frameCount="48000"
+                         channel="0" minRms="0.4251" maxRms="0.4425"/>
+
+    <!-- =========================================== B. arrangement -->
+    <set-option key="mixer/soloScope" value="arrangement"/>
+    <set-track-solo trackPath="0" solo="1"/>
+    <render filename="ssw_soloA_a.wav" format="wav" quality="10" durationSec="2.0"/>
+    <assert-audio-energy filename="ssw_soloA_a.wav" startFrame="24000" frameCount="48000"
+                         channel="0" minRms="0.3398" maxRms="0.3537"/>
+    <set-track-solo trackPath="0" solo="0"/>
+    <set-track-solo trackPath="$send0" solo="1"/>
+    <render filename="ssw_soloRev_a.wav" format="wav" quality="10" durationSec="2.0"/>
+    <assert-audio-energy filename="ssw_soloRev_a.wav" startFrame="24000" frameCount="48000"
+                         channel="0" minRms="0.1134" maxRms="0.1181"/>
+
+    <!-- ================================================== C. mute -->
+    <!-- A muted source feeds nothing, soloed send or not (proposal 47 D5). -->
+    <set-track-mute trackPath="0" muted="true"/>
+    <render filename="ssw_muted.wav" format="wav" quality="10" durationSec="2.0"/>
+    <assert-audio-energy filename="ssw_muted.wav" startFrame="24000" frameCount="48000"
+                         channel="0" minRms="0.0" maxRms="0.0005"/>
+    <set-track-mute trackPath="0" muted="false"/>
+    <render filename="ssw_unmuted.wav" format="wav" quality="10" durationSec="2.0"/>
+    <assert-audio-energy filename="ssw_unmuted.wav" startFrame="24000" frameCount="48000"
+                         channel="0" minRms="0.1134" maxRms="0.1181"/>
+    <set-track-solo trackPath="$send0" solo="0"/>
+
+    <!-- ============================================ D. send -> send -->
+    <!-- Reverb now also feeds Delay at 0 dB. Soloing Delay keeps BOTH its
+         feeds - B directly, A through Reverb - and darkens Reverb's own
+         plug, which carries only what Delay was soloed to hear. -->
+    <set-option key="mixer/soloScope" value="global"/>
+    <add-send track="$send0" dest="Delay" level="0" pre="false"/>
+    <set-track-solo trackPath="$send1" solo="1"/>
+    <render filename="ssw_chain.wav" format="wav" quality="10" durationSec="2.0"/>
+    <assert-audio-energy filename="ssw_chain.wav" startFrame="24000" frameCount="48000"
+                         channel="0" minRms="0.1419" maxRms="0.1477"/>
+    <set-track-solo trackPath="$send1" solo="0"/>
+    <!-- ...and A soloed with the chain in place: still A + Reverb. -->
+    <set-track-solo trackPath="0" solo="1"/>
+    <render filename="ssw_chain_soloA.wav" format="wav" quality="10" durationSec="2.0"/>
+    <assert-audio-energy filename="ssw_chain_soloA.wav" startFrame="24000" frameCount="48000"
+                         channel="0" minRms="0.3398" maxRms="0.3537"/>
+    <set-track-solo trackPath="0" solo="0"/>
+    <remove-send track="$send0" dest="Delay"/>
+
+    <!-- ============================= E. the gestures and the badge -->
+    <!-- S on the send's HEAD presses through: the verb accepts it. -->
+    <track-head-toggle trackPath="$send0" control="solo" on="1"/>
+    <assert-system-lane trackPath="$send0" role="send" solo="1"/>
+    <assert-status-bar contains="soloShown=1"/>
+    <assert-status-bar contains="soloLanes=1"/>
+    <assert-status-bar contains="soloList=$send0"/>
+    <!-- Clear-all-solos releases it, one undo step. -->
+    <click-solo-indicator/>
+    <assert-system-lane trackPath="$send0" role="send" solo="0"/>
+    <assert-status-bar contains="soloShown=0"/>
+    <undo/>
+    <assert-system-lane trackPath="$send0" role="send" solo="1"/>
+    <undo/>
+    <assert-system-lane trackPath="$send0" role="send" solo="0"/>
+    <!-- ...and the strip's S likewise. -->
+    <mixer-strip-toggle track="Reverb" control="solo" on="true"/>
+    <assert-system-lane trackPath="$send0" role="send" solo="1"/>
+    <assert-mixer-pane track="Reverb" contains="|solo=1|"/>
+    <undo/>
+    <assert-system-lane trackPath="$send0" role="send" solo="0"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="2"/>
+  </assertions>
+
+</SActionScript>

@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-398: A SOLOED SEND ACROSS ARRANGEMENTS, in both solo scopes.
+
+  Two claims of `solo-send-is-wet-only` that only a second ROOT can show:
+
+  1. A send soloed INSIDE an arrangement is a solo like any other (QBX-256):
+     in Global scope the master lane CARRYING that arrangement stays wired,
+     because ssolo::reachesSoloedLane now descends into a root's send lanes,
+     and the rest of the project goes quiet. Without the descent the carrier
+     goes dark and the solo reads SILENCE. In Arrangement scope it changes
+     what that arrangement's placement plays and nothing else.
+  2. A master lane that carries an arrangement and FEEDS a soloed master send
+     keeps its arrangement rendering (Global scope: the arrangement's lanes
+     are "below a lane that feeds a soloed send"), while its own plug is dark.
+     QBX-256 measured that a cause OUTSIDE an arrangement cannot be gated on
+     rendered audio (the asset capture), so the rule is read where stage H of
+     solo_scope_project_wide reads it: the Track Detail dock's `audible=`,
+     which calls the same meterAudible() the meter does.
+
+  Fixture (a = 0.23095, test_autosaw.wav at 0 dB, levels add linearly):
+    Drums:0  -6 dB, post-fader send at -6 dB to Drums' send Room
+    Drums:1  -12 dB
+      the Drums mix: 0.50119 + 0.25119 + 0.25119 (Room) = 1.00357
+    C (0)    carries the Drums asset; post-fader send at -6 dB to Reverb
+    X (1)    a bystander at -12 dB
+
+      nothing soloed ................................. 1.75828 a   0.40608
+      Room soloed, Global: C carries Room alone, and
+        Reverb is fed by C, which is audible ......... 0.37709 a   0.08709
+      Room soloed, Arrangement: + X .................. 0.62828 a   0.14510
+      Reverb soloed (either scope): Reverb alone,
+        fed by C with the WHOLE Drums mix ............ 0.50298 a   0.11616
+-->
+<SActionScript version="1" name="solo_send_wet_arrangements">
+
+  <setup project="new"/>
+
+  <actions>
+    <set-option key="mixer/soloScope" value="global"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <set-track-name trackPath="0" name="C"/>
+    <set-track-name trackPath="1" name="X"/>
+    <add-sample trackPath="1" filePath="../test_autosaw.wav" timePos="0"/>
+    <set-track-volume trackPath="1" volume="-12"/>
+    <create-arrangement name="Drums"/>
+    <add-track arrangement="Drums" index="-1"/>
+    <add-track arrangement="Drums" index="-1"/>
+    <add-sample trackPath="Drums:0" filePath="../test_autosaw.wav" timePos="0"/>
+    <add-sample trackPath="Drums:1" filePath="../test_autosaw.wav" timePos="0"/>
+    <set-track-volume trackPath="Drums:0" volume="-6"/>
+    <set-track-volume trackPath="Drums:1" volume="-12"/>
+    <add-send-lane arrangement="Drums" sendName="Room"/>
+    <add-send arrangement="Drums" track="0" dest="Room" level="-6" pre="false"/>
+    <create-asset container="Drums:" startOffset="0" duration="192000"
+                  assetName="DrumsAsset"/>
+    <place-asset assetName="DrumsAsset" trackPath="0" timePos="0"/>
+    <add-send-lane sendName="Reverb"/>
+    <add-send track="0" dest="Reverb" level="-6" pre="false"/>
+
+    <render filename="sswa_none.wav" format="wav" quality="10" durationSec="2.0"/>
+    <assert-audio-energy filename="sswa_none.wav" startFrame="24000" frameCount="48000"
+                         channel="0" minRms="0.3980" maxRms="0.4142"/>
+
+    <!-- 1. Room soloed, Global: the carrier stays wired. -->
+    <set-track-solo trackPath="Drums:$send0" solo="1"/>
+    <assert-system-lane trackPath="Drums:$send0" role="send" name="Room" solo="1"/>
+    <render filename="sswa_room_g.wav" format="wav" quality="10" durationSec="2.0"/>
+    <assert-audio-energy filename="sswa_room_g.wav" startFrame="24000" frameCount="48000"
+                         channel="0" minRms="0.0853" maxRms="0.0889"/>
+    <!-- ...Arrangement: only what Drums plays changes. -->
+    <set-option key="mixer/soloScope" value="arrangement"/>
+    <render filename="sswa_room_a.wav" format="wav" quality="10" durationSec="2.0"/>
+    <assert-audio-energy filename="sswa_room_a.wav" startFrame="24000" frameCount="48000"
+                         channel="0" minRms="0.1422" maxRms="0.1480"/>
+    <set-track-solo trackPath="Drums:$send0" solo="0"/>
+
+    <!-- 2. Reverb soloed: C feeds it the whole Drums mix. -->
+    <set-track-solo trackPath="$send0" solo="1"/>
+    <render filename="sswa_rev_a.wav" format="wav" quality="10" durationSec="2.0"/>
+    <assert-audio-energy filename="sswa_rev_a.wav" startFrame="24000" frameCount="48000"
+                         channel="0" minRms="0.1138" maxRms="0.1185"/>
+    <set-option key="mixer/soloScope" value="global"/>
+    <render filename="sswa_rev_g.wav" format="wav" quality="10" durationSec="2.0"/>
+    <assert-audio-energy filename="sswa_rev_g.wav" startFrame="24000" frameCount="48000"
+                         channel="0" minRms="0.1138" maxRms="0.1185"/>
+    <set-track-solo trackPath="$send0" solo="0"/>
+
+    <!-- 2, on the RULE (see the header). Last, because the tab switch
+         changes what a view gesture like select-track means. Drums:0 is
+         audible under the master Reverb's solo (it is below C, which feeds
+         Reverb) and dark under Room's (it FEEDS Room: its own output is not
+         what Room was soloed to hear). -->
+    <open-arrangement-tab name="Drums"/>
+    <activate-tab name="Drums"/>
+    <set-track-solo trackPath="$send0" solo="1"/>
+    <select-track trackPath="0"/>
+    <assert-track-detail-dock contains="|path=Drums:0"/>
+    <assert-track-detail-dock contains="|audible=1"/>
+    <set-track-solo trackPath="$send0" solo="0"/>
+    <set-track-solo trackPath="Drums:$send0" solo="1"/>
+    <assert-track-detail-dock contains="|audible=0"/>
+    <set-track-solo trackPath="Drums:$send0" solo="0"/>
+    <assert-track-detail-dock contains="|audible=1"/>
+  </actions>
+
+</SActionScript>

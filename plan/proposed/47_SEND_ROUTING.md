@@ -139,6 +139,13 @@ meter call sites' LOCAL COPIES of the direct-children-only rule are how the
 meter and the ear came to disagree about a nested lane; a third copy here would
 make the send disagree with both.
 
+*Amended 2026-12-08 (QBX-398): a source ALSO contributes, whatever its own
+audibility, when the send it feeds is SOLOED or feeds a soloed send (the
+author's convention `solo-send-is-wet-only`: a soloed send is heard wet, fed
+by its sources, whose own outputs go dark). Mute still blocks the feed, as
+below. Until QBX-398 a send's solo was refused and nothing here considered
+it.*
+
 **Mute kills a PRE-fader send too**, which is not derivable from the tap point
 and is therefore a decision: Cubase, Logic and REAPER all silence sends on mute,
 and "muted but still feeding the reverb" is a bug report waiting to happen.

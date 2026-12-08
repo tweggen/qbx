@@ -3122,15 +3122,14 @@ void SMainWindow::refreshArmIndicator()
  * comes out of splacements::specOf(), which answers for whichever root
  * reaches the object.
  *
- * SYSTEM LANES ARE SKIPPED HERE, not left to the verb's own refusal.
- * SSetTrackSoloAction refuses them (AC5.2 / D6) and SCompositeAction rolls the
- * WHOLE macro back on the first child that fails, so one such lane in the
- * list would turn "clear every solo" into "clear none of them". Today none can
- * appear -- ssolo::collectSoloedLanes walks childLinks() only, and a system
- * lane is deliberately not a member (SStdMixer::masterLane() says why) -- so
- * this is the pre-flight that keeps that true rather than assumed. The test is
- * the LAST step: a user track nested under the master lane reads {-1,0} and is
- * an ordinary track, which the verb accepts.
+ * A SEND'S SOLO IS CLEARED TOO (QBX-398): ssolo::soloedLanesInProject()
+ * lists soloed send lanes, and set-track-solo accepts them. The lanes it
+ * refuses -- the master and the conductor, splacements::refusesSolo() -- are
+ * skipped here rather than left to the verb, because SCompositeAction rolls
+ * the WHOLE macro back on the first child that fails, so one such lane would
+ * turn "clear every solo" into "clear none of them". None can appear today
+ * (no walk lists them, and the verb never sets one); this is the pre-flight
+ * that keeps that true rather than assumed.
  */
 void SMainWindow::clearAllSolos()
 {
@@ -3144,7 +3143,7 @@ void SMainWindow::clearAllSolos()
         if( spec.isEmpty() ) continue;          // left the project
         const strackpath::QualifiedPath q = strackpath::parseQualified( spec );
         if( q.idx.isEmpty() ) continue;         // the root itself carries none
-        if( strackpath::spathIsSystemStep( q.idx.last() ) ) continue;
+        if( splacements::refusesSolo( lane ) ) continue;
         SSetTrackSoloAction *a = new SSetTrackSoloAction( q.idx, false );
         a->setPathRoot( q.root );
         macro->append( a );
