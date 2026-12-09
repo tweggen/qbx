@@ -32,9 +32,15 @@
   to the left; the expected magnitudes below (1000, 480, 1000) become 0,
   and the right channel's absolute onset in (A) becomes the left's, 54618.
 
-  Watched failing (sabotage, QBX-406): with the fixture's delay line reading
-  the ring at the write position, (A), (B) and (C) measure 0; with the
-  latency fixed at 1000 regardless of the parameter, (B) measures 1000.
+  Watched failing (sabotage, QBX-406, each arm alone, rebuilt): the CLAP
+  ring read at its write position (no delay) fails (A) and (B); the CLAP
+  report and delay ignoring the parameter fails (B); the VST3 twin's ring not
+  delaying fails (C); the insert's own latency returning 0 fails the own
+  assertions; the verb accepting path, or never comparing own, fails the two
+  expectReject lines. The re-report on reset is invisible here by design
+  (qbx's backends swallow it): latency_fixture_test gates it with a raw host.
+  The chain's series sum is gated by plugins_test, not here: every track in
+  this case has one insert.
 -->
 <SActionScript version="1" name="latency_fixture_render">
   <setup project="new"/>
