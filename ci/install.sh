@@ -25,6 +25,16 @@
 # real `ci/package.sh` installer put in the system location alone. nassau-suite's
 # README documents the same two domains for the shipped .pkg.
 #
+# THE PLUGIN PROBE GOES WITH THE APP, on every platform (QBX-404, convention
+# ship-plugin-probe-on-every-platform). The app looks for smaragd_pluginprobe
+# beside its own executable -- applicationDirPath(), which is Contents/MacOS in
+# the .app, lib/smaragd/ on Linux and the install directory on Windows -- and
+# without it scans plugins IN-PROCESS, where one plugin that crashes while
+# being probed takes the app down. So a build without the probe is refused
+# rather than installed, and each install is checked for it afterwards.
+# Uninstall needs nothing extra: it removes the .app, lib/smaragd/ or the
+# Windows directory whole, and the probe lives inside each of them.
+#
 # THIS IS NOT A PACKAGE. It installs the build tree's output as-is: unsigned,
 # unnotarized, and on macOS carrying whatever Qt the build deployed into the
 # bundle. ci/package.sh in nassau-suite is what makes something shippable.
@@ -158,6 +168,35 @@ if [ ! -d "$BIN_DIR" ]; then
     exit 1
 fi
 
+# The probe, by the name the app looks for on this platform (sapplication.cpp,
+# SApplication::initPluginRegistry). Checked BEFORE anything is written: an
+# install that would scan in-process is a packaging defect, not a warning.
+case "$PLATFORM" in
+    windows) PROBE_NAME="smaragd_pluginprobe.exe" ;;
+    *)       PROBE_NAME="smaragd_pluginprobe" ;;
+esac
+require_probe() {
+    if [ ! -f "$1" ]; then
+        echo "  FAIL: no $PROBE_NAME at $1" >&2
+        echo "  The app scans plugins out of process with it and IN-PROCESS without" >&2
+        echo "  it, so an install without it is refused (QBX-404). It is built by" >&2
+        echo "  the default target whenever a CLAP, VST3 or AU backend is enabled;" >&2
+        echo "  run ./ci/build.sh and check its configure output." >&2
+        exit 1
+    fi
+}
+# ...and AFTER: the copy must have put it where the INSTALLED app will look.
+# Skipped on a dry run, where nothing was copied.
+verify_installed_probe() {
+    [ -n "$DRY" ] && return 0
+    if [ ! -x "$1" ]; then
+        echo "  FAIL: the install has no executable $PROBE_NAME at $1" >&2
+        echo "  The installed app would scan plugins IN-PROCESS (QBX-404)." >&2
+        exit 1
+    fi
+    note "plugin probe: $1"
+}
+
 if [ "$METHOD" = "link" ] && [ "$PLATFORM" = "windows" ]; then
     # Said rather than attempted: a symlink on Windows needs Developer Mode or
     # elevation, and the failure is a permission error that names neither.
@@ -179,6 +218,9 @@ macos)
         exit 1
     fi
     TARGET="$DEST/$(basename "$APP")"
+    # smaragd/main/CMakeLists.txt copies the probe INTO the bundle as a
+    # post-build step, so on macOS it travels with the .app; this only checks.
+    require_probe "$APP/Contents/MacOS/$PROBE_NAME"
 
     # MEASURED, not assumed: a bundle built with AUTO_DEPLOY_QT=OFF carries no Qt
     # and will not launch from the Finder, where nothing puts Qt on the dynamic
@@ -200,6 +242,7 @@ macos)
         # -R, and cp rather than rsync: rsync is not on a stock macOS 26 box.
         run cp -R "$APP" "$TARGET"
     fi
+    verify_installed_probe "$TARGET/Contents/MacOS/$PROBE_NAME"
     INSTALLED="$TARGET"
     ;;
 
@@ -213,9 +256,11 @@ windows)
     # Qt runtime BESIDE the exe, so it is the exe plus its DLLs plus platforms/
     # and styles/. Staging this wrong is what left nassau-suite's stage with no
     # DAW in it at all (QBX-135), and the same shape applies to installing it.
+    require_probe "$BIN_DIR/$PROBE_NAME"
     need_sudo_for "$DEST" && SUDO="sudo" || SUDO=""
     run mkdir -p "$DEST"
     run cp "$EXE" "$DEST/"
+    run cp "$BIN_DIR/$PROBE_NAME" "$DEST/"
     for dll in "$BIN_DIR"/*.dll; do
         [ -f "$dll" ] && run cp "$dll" "$DEST/"
     done
@@ -227,6 +272,7 @@ windows)
             warn "$BIN_DIR/$d is missing; the app cannot start without platforms/."
         fi
     done
+    verify_installed_probe "$DEST/$PROBE_NAME"
     INSTALLED="$DEST/smaragd.exe"
     ;;
 
@@ -236,6 +282,7 @@ linux)
         echo "  FAIL: no smaragd binary in $BIN_DIR — build first." >&2
         exit 1
     fi
+    require_probe "$BIN_DIR/$PROBE_NAME"
 
     # There is no macdeployqt/windeployqt equivalent in this build on Linux, so
     # the binary keeps depending on the Qt it was LINKED against. Read that prefix
@@ -253,11 +300,17 @@ linux)
 
     need_sudo_for "$DEST" && SUDO="sudo" || SUDO=""
     run mkdir -p "$DEST/lib/smaragd" "$DEST/bin"
-    run rm -rf -- "$DEST/lib/smaragd/smaragd"
+    run rm -rf -- "$DEST/lib/smaragd/smaragd" "$DEST/lib/smaragd/$PROBE_NAME"
+    # The probe goes BESIDE the binary, in lib/smaragd/, because that is the
+    # app's applicationDirPath(): the launcher in bin/ execs the binary there.
+    # Linked with --link as well, for symmetry; Qt resolves a symlinked binary
+    # to its target, so a linked app would find build/bin's probe anyway.
     if [ "$METHOD" = "link" ]; then
         run ln -s "$EXE" "$DEST/lib/smaragd/smaragd"
+        run ln -s "$BIN_DIR/$PROBE_NAME" "$DEST/lib/smaragd/$PROBE_NAME"
     else
         run cp "$EXE" "$DEST/lib/smaragd/smaragd"
+        run cp "$BIN_DIR/$PROBE_NAME" "$DEST/lib/smaragd/$PROBE_NAME"
     fi
 
     # A launcher, always, so that $DEST/bin/smaragd means the same thing whether
@@ -279,6 +332,7 @@ linux)
     chmod 0755 "$LAUNCHER"
     run cp "$LAUNCHER" "$DEST/bin/smaragd"
     rm -f "$LAUNCHER"
+    verify_installed_probe "$DEST/lib/smaragd/$PROBE_NAME"
     INSTALLED="$DEST/bin/smaragd"
 
     case "$QT_PREFIX" in

@@ -92,6 +92,10 @@ struct twPluginScanStats {
     int  modulesSkipped = 0;   // remembered failed/timeout, not re-probed
     int  modulesFailed  = 0;   // probed this run and failed/timed out
     int  pluginsFound   = 0;   // descriptors now in the registry (incl. built-ins)
+    // Of modulesProbed, how many the out-of-process probe judged and how many
+    // fell back to probing IN-PROCESS, without crash isolation (QBX-404).
+    int  modulesOutOfProcess = 0;
+    int  modulesInProcess    = 0;
     bool running        = false;
     std::string currentPath;   // module being probed (empty when idle)
 };
@@ -153,6 +157,7 @@ public:
     // fine for a corrupt file (the loader refuses it) but offers no isolation
     // against a plugin that crashes while being instantiated.
     void setProbeExecutable( std::string path );
+    std::string probeExecutable() const;
     void setProbeTimeoutMs( int ms );
 
     void setScanProgress( twPluginScanProgressFn fn );

@@ -345,6 +345,32 @@ set_tests_properties(qxa.vault_bundle_xproc PROPERTIES
     TIMEOUT 600
 )
 
+# --- the INSTALLED app scans out of process (QBX-404) ------------------------
+#
+# Convention ship-plugin-probe-on-every-platform. Every case above runs the
+# build tree's binary, which always had the probe beside it; this one runs
+# ci/install.sh into a scratch HOME and then the INSTALLED app, and reads its
+# console log for the installed probe's path and an out-of-process scan verdict
+# (tests/run_install_probe.cmake). Linux only: HOME decides the destination
+# there, and that is where CI runs. Registered only for the build tree
+# ci/install.sh reads (smaragd/build), or it would install some other build's
+# binary and gate nothing about this one.
+get_filename_component(_install_bin "${CMAKE_CURRENT_SOURCE_DIR}/build" REALPATH)
+get_filename_component(_this_bin "${CMAKE_BINARY_DIR}" REALPATH)
+if(UNIX AND NOT APPLE AND TARGET smaragd_pluginprobe
+   AND _install_bin STREQUAL _this_bin)
+    add_test(NAME install.ships_plugin_probe
+        COMMAND ${CMAKE_COMMAND}
+                -DREPO=${CMAKE_CURRENT_SOURCE_DIR}/..
+                -DBINDIR=${CMAKE_RUNTIME_OUTPUT_DIRECTORY}
+                -DCASE=${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/install_probe/wait_startup_scan.qxa
+                -DOUTDIR=${CMAKE_BINARY_DIR}/test-output/install_ships_plugin_probe
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_install_probe.cmake
+        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases
+    )
+    set_tests_properties(install.ships_plugin_probe PROPERTIES TIMEOUT 300)
+endif()
+
 # mc_legacy_pull_wide is proposal 36 AC B4.6: the LEGACY PULL path, exercised
 # wide. SMARAGD_REVAL_WORKERS=0 disables the revalidator entirely, so there is no
 # scheduler, no plan and no bound input pages -- every page is materialised by
