@@ -186,6 +186,20 @@ Invariants:
    cannot be STARTED (as opposed to failing on a plugin), the scan falls back
    in-process and logs a warning: still correct for a corrupt file, but with no
    protection against a plugin that crashes while being instantiated.
+   The probe reads its module path as UTF-8 on every platform (QBX-403). On
+   Windows the narrow argv of main() is the ANSI code page, so a module under
+   C:\Users\Jörg\ or a CJK folder failed its probe -- and, since a failed record
+   is sticky, never appeared in a scan -- although the in-process loaders open
+   it. `plugin_probe.cc` therefore takes its arguments from twUtf8Args()
+   (tw/core/twutf8args.h: GetCommandLineW + CommandLineToArgvW, each argument
+   converted to UTF-8), never from argv, and echoes the path with
+   QString::fromUtf8, never fromLocal8Bit. The registry side needs nothing:
+   QProcess hands its QString arguments to CreateProcessW as UTF-16. Gated by
+   `plugins_scan_test` "the probe under a non-ASCII directory": a CLAP and a
+   flat VST3 under qbx403_ä_日本 through the registry's out-of-process scan, and
+   the probe run directly, echoing its path. A real check of the Windows branch
+   only where it runs on Windows; on Linux and macOS it holds the rest of the
+   channel.
 11. twClapModule::open() must not destroy a failed module under the intern
    mutex. ~twClapModule takes that same non-recursive mutex to un-intern
    itself, so releasing the half-built module inside the critical section

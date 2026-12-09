@@ -3,6 +3,9 @@
 //
 //   smaragd_pluginprobe <module-path>
 //
+// The module path is read as UTF-8 on every platform: from the wide command
+// line on Windows (twUtf8Args, QBX-403), from argv elsewhere.
+//
 // Loads ONE module with the production loader, enumerates what its factory
 // offers, and writes the descriptors to stdout as JSON:
 //
@@ -32,6 +35,7 @@
 #include "twpluginscancache.h"
 
 #include "tw/core/twlog.h"
+#include "tw/core/twutf8args.h"
 
 #include <QByteArray>
 #include <QJsonArray>
@@ -70,14 +74,26 @@ int main( int argc, char **argv )
 {
     silenceOsFaultDialogs();
 
-    if( argc != 2 ) {
+    // The module path is UTF-8 everywhere below (the loaders widen it on
+    // Windows), so it is read from the WIDE command line there, never from the
+    // narrow argv, which Windows fills in the ANSI code page (QBX-403): a module
+    // under C:\Users\Jörg\ or a CJK folder otherwise fails its probe and never
+    // appears in a scan, although the in-process loaders would open it.
+    const std::vector<std::string> args = twUtf8Args( argc, argv );
+    if( args.size() != 2 ) {
         std::fprintf( stderr, "usage: %s <module-path>\n",
                       argc > 0 ? argv[0] : "smaragd_pluginprobe" );
         return 2;
     }
 
-    const std::string path = argv[1];
-    const QString     qpath = QString::fromLocal8Bit( path.c_str() );
+    const std::string path = args[1];
+    if( path.empty() ) {
+        // twUtf8Args() gives an empty string for an argument that is not valid
+        // UTF-16 (a lone surrogate): no loader could open it by that name.
+        TW_LOGE( "plugins", "[probe] the module path is empty or not valid Unicode" );
+        return 1;
+    }
+    const QString qpath = QString::fromUtf8( path.data(), (qsizetype) path.size() );
 
     std::vector<audio::twPluginDescriptor> descs;
     bool                                   known = false;

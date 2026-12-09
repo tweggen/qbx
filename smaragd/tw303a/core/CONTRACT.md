@@ -25,6 +25,12 @@ include. QBX-399 added twRemoveUtf8 / twRenameUtf8 (_wremove / _wrename on
 Windows) and routed TwLog's file sink through all three: smaragd.log is opened
 AND rotated by its UTF-8 path, since a sink that opened its file but missed
 its renames would append past fileMaxBytes for ever.)
+twutf8args.h (QBX-403: twUtf8Args, a program's command-line arguments as
+UTF-8 -- on Windows from the wide command line, GetCommandLineW +
+CommandLineToArgvW, because the narrow argv of main() is the ANSI code page
+there; elsewhere argv as it is. Plus twWideToUtf8, the inverse of twUtf8ToWide.
+Header-only; a Windows caller links shell32. A shipped program that takes a
+path on its command line reads it through here, as smaragd_pluginprobe does.)
 
 Depends on: QtCore only. Forbidden: every other tw/ module, anything app/.
 
