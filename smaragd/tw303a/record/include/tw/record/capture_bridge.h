@@ -102,6 +102,11 @@ struct CaptureBridgeStats {
     std::uint64_t pageDrops      = 0;  // frames the growing source refused
     std::uint64_t bridgeWakeups  = 0;
     std::uint64_t wavWakeups     = 0;
+    // APPENDED (QBX-401): frames discardLive() dropped off the live ring,
+    // whoever asked. The pump's resync counters say what it PAID; this says
+    // what the device LOST, and the two agree only while the resync reaches
+    // the ring once per device rather than once per armed track.
+    std::uint64_t liveDiscarded  = 0;
 };
 
 /**
@@ -137,6 +142,10 @@ struct CaptureBridgeStats {
  *     blocks deep, so a wake that late cannot overrun it;
  *   - the WAV THREAD (owned here) is a by-position reader of the pages;
  *   - pullLive() is called by ONE consumer (the pump) and pops the live ring.
+ *     ONE CONSUMER MEANS ONE CALL PER BLOCK, not one thread: a second caller
+ *     on the pump thread is not a race but it SPLITS THE STREAM, each frame
+ *     going to whichever call popped it. Several armed tracks on one device
+ *     therefore read one pull through the app's fan-out (QBX-401).
  *   - Nothing here touches Qt (THREADING.md rule 1).
  *
  * Allocation. Steady state on the bridge thread is allocation-free — the pop
@@ -332,6 +341,7 @@ private:
     std::atomic<std::uint64_t> wavLate_{ 0 };
     std::atomic<std::uint64_t> wavFinalized_{ 0 };
     std::atomic<std::uint64_t> liveOverruns_{ 0 };
+    std::atomic<std::uint64_t> liveDiscarded_{ 0 };   // QBX-401
     // Latched in stats(), which is const — the device is gone by the time a
     // test asks, and "no overruns" is a claim about a run, not about a pointer.
     mutable std::atomic<std::uint64_t> ringOverruns_{ 0 };

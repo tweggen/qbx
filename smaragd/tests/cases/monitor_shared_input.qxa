@@ -1,0 +1,105 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-401: TWO TRACKS ARMED ON ONE INPUT DEVICE BOTH HEAR THE WHOLE INPUT, AND
+  BOTH RECORD IT.
+
+  The bridge's live ring is a POP (`CaptureBridge::pullLive`): each frame goes
+  to exactly one call. Every armed track's source used to call it, so two
+  tracks on one device split the stream between them. Measured on main
+  43c8365d with this fixture, window [48000,+24000):
+
+    A  both tracks audio:file:3, stopped        L 0.21556  R 0.08290
+                                                (17 of 23 R blocks silent)
+       (audio:file:1 / audio:file:2, stopped:   L 0.22608  R 0.04720)
+    B  audio:file:1 / audio:file:2, monitored
+       WHILE RECORDING (window [24000,+48000))  L 0.21571  R 0.06740
+
+  The channel mask does not help: it picks channels out of frames one pop has
+  already taken. RECORDING was not split (the takes read the bridge's pages
+  through each file's own channel mask, never pullLive): both takes read
+  0.23096 on main as well, so the render at the end is a regression guard,
+  not a witness. Now ONE `SLiveInputFanout` per plan pops each block and
+  every source of the device reads it (shell CONTRACT inv. 25).
+
+  The input is the paced file ../test_autosaw.wav, RMS 0.230940 (monitor_pan_live
+  measured it), two identical channels. The tracks are panned hard left and
+  hard right, so capture channel 0 is track 0 alone and channel 1 track 1
+  alone; each must carry the full input, +-3 %. A track that lost even one
+  block in ten falls outside the band (sqrt(0.9) = 0.949).
+
+  The window starts one second in: a live lane's first blocks may be short
+  (the pump starts before the input has a block; the one-track control reads
+  5 shortfalls), and the claim is the steady state.
+
+  NOT GATED: a real multi-channel interface (the file backend opens two
+  identical channels), tracks on two DIFFERENT input devices (the monitor
+  opens one bridge at a time), and the resync's single discard
+  (monitor_shared_input_resync).
+  RUN_SERIAL, SMARAGD_CAPTURE_SPEED=1, like every live case.
+-->
+<SActionScript version="1" name="monitor_shared_input">
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <set-track-pan trackPath="0" pan="-1"/>
+    <set-track-pan trackPath="1" pan="1"/>
+
+    <!-- A: the SAME channels, monitored, transport stopped (monitor Auto). -->
+    <set-track-input trackPath="0" input="audio:file:3"/>
+    <set-track-input trackPath="1" input="audio:file:3"/>
+    <arm-track trackPath="0" armed="1"/>
+    <arm-track trackPath="1" armed="1"/>
+    <wait-ms ms="2100"/>
+    <assert-input-meter trackPath="0" contains="live=on tracks=2 sources=2"/>
+    <dump-playback-capture filename="msi_same.wav" minFrames="72000"/>
+    <assert-audio-energy filename="msi_same.wav" startFrame="48000" frameCount="24000"
+                         channel="0" minRms="0.22401" maxRms="0.23787"/>
+    <assert-audio-energy filename="msi_same.wav" startFrame="48000" frameCount="24000"
+                         channel="1" minRms="0.22401" maxRms="0.23787"/>
+    <arm-track trackPath="0" armed="0"/>
+    <arm-track trackPath="1" armed="0"/>
+
+    <!-- B: DIFFERENT channels of the device, monitored WHILE RECORDING.
+         The record start starts the transport, which clears the capture, so
+         this dump holds the take's live lane alone. -->
+    <set-track-input trackPath="0" input="audio:file:1"/>
+    <set-track-input trackPath="1" input="audio:file:2"/>
+    <set-monitor-mode trackPath="0" mode="on"/>
+    <set-monitor-mode trackPath="1" mode="on"/>
+    <arm-track trackPath="0" armed="1"/>
+    <arm-track trackPath="1" armed="1"/>
+    <wait-ms ms="600"/>
+    <set-locator position="0"/>
+    <record-start/>
+    <wait-ms ms="2500"/>
+    <record-stop/>
+    <dump-playback-capture filename="msi_rec_live.wav" minFrames="96000"/>
+    <assert-audio-energy filename="msi_rec_live.wav" startFrame="48000" frameCount="24000"
+                         channel="0" minRms="0.22401" maxRms="0.23787"/>
+    <assert-audio-energy filename="msi_rec_live.wav" startFrame="48000" frameCount="24000"
+                         channel="1" minRms="0.22401" maxRms="0.23787"/>
+    <arm-track trackPath="0" armed="0"/>
+    <arm-track trackPath="1" armed="0"/>
+
+    <!-- ...and each take holds the whole input: rendered, the two panned
+         takes are the two channels. -->
+    <assert-recorded-clip trackPath="0" clips="1" passes="1" minDurationFrames="72000"/>
+    <assert-recorded-clip trackPath="1" clips="1" passes="1" minDurationFrames="72000"/>
+    <set-locator position="0"/>
+    <render filename="msi_takes.wav" format="wav" quality="10" durationSec="3.0"/>
+    <assert-audio-energy filename="msi_takes.wav" startFrame="24000" frameCount="48000"
+                         channel="0" minRms="0.22401" maxRms="0.23787"/>
+    <assert-audio-energy filename="msi_takes.wav" startFrame="24000" frameCount="48000"
+                         channel="1" minRms="0.22401" maxRms="0.23787"/>
+
+    <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="2"/>
+  </assertions>
+
+</SActionScript>
