@@ -2,6 +2,7 @@
 
 #include "tw/core/twlog.h"
 #include "tw/core/twsyslog.h"
+#include "tw/core/twutf8path.h"
 #include "tw/devices/midi_out_scheduler.h"
 
 #if defined(__APPLE__)
@@ -48,7 +49,8 @@ std::uint16_t rdU16(const unsigned char *p)
 
 bool readWav(const std::string &path, WavData &out, std::string &err)
 {
-    std::FILE *f = std::fopen(path.c_str(), "rb");
+    // UTF-8 path (the `file:<wav>` selector): widened on Windows (QBX-399).
+    std::FILE *f = twFopenUtf8(path, "rb");
     if (!f) { err = "cannot open '" + path + "'"; return false; }
 
     std::fseek(f, 0, SEEK_END);

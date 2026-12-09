@@ -233,7 +233,15 @@ Invariants:
    plan was deliberately incomplete (each tap planned its own bus and the
    OTHER buses were gathered inside the render, recorded as plan misses that
    fell back to the legacy pull -- correct, just not pre-scheduled). An insert
-   must still not override planPage(). Reads go through the §4.4 seams --
+   overrides planPage() for ONE thing only (QBX-400): a LATENT effect's
+   pre-roll (inv. 40) reads its upstream's [P - K, P), so the insert plans
+   those upstream pages too, ascending and AHEAD of the page's own dep, with
+   K from twPluginSlotProcessor::effectPreRollLength() -- the formula the
+   render uses, so plan and render cannot disagree. They are planned on every
+   page, not only on the discontinuous ones, because the plan cannot know
+   which those will be; a zero-latency slot plans exactly the base plan. Left
+   out, every pre-roll is a plan miss (`qxa.effect_latency_preroll` asserts
+   `maxMissPages="0"`). Reads go through the §4.4 seams --
    fetchInputPage() in the render, requestPage() where a whole page is wanted
    -- never raw freezePage(), so two drivers demanding the same producer page
    still collapse to one render (proposal 19 Phase 2a).
@@ -668,9 +676,30 @@ Invariants:
    through a lossy scale.
 
 40. A GENERATOR PAGE THAT IS NOT CONTIGUOUS IS A REPOSITION: reset + chase +
-   PRE-ROLL, NOT A BARE RESET (proposal 37 P3b, design D4). An effect resets and
-   carries on; an instrument cannot, because the note that is sounding at P had
-   its note-on pages ago. So a page whose startPos is not lastEnd_ runs:
+   PRE-ROLL, NOT A BARE RESET (proposal 37 P3b, design D4). A zero-latency
+   effect resets and carries on; an instrument cannot, because the note that is
+   sounding at P had its note-on pages ago. NOR CAN A LATENT EFFECT (QBX-400):
+   a reset empties its delay line, so it played `latency` frames of exact
+   silence at every page frozen out of order (measured for QBX-369 with a
+   1000-frame fixture: a 1000-frame hole). So on a page that does not continue
+   the last one -- including a page with no continuity at all, a fresh slot
+   or a forgotten run, whose line is just as empty -- a latent effect is
+   reset and run over its UPSTREAM's [P - K, P) with the output discarded:
+
+       K = min( latency, 4 s, P )     (convention effect-preroll-equals-latency-max-4s)
+
+   Not max(latency, tail): a reverb's tail from before P - K is lost at a
+   reposition, as a zero-latency effect's state always was; the ruling is
+   about the hole. The latency is CACHED where the instances are prepared
+   (effectLatencyFrames()), never queried on a render. The insert gathers the
+   input (twPluginInsert::renderCore_, before the page's own read) and plans it
+   (inv. 14); the processor decides again under its lock and ignores an input
+   of the wrong length, so a racing render can only cost the pre-roll, never
+   misplace it. The pre-roll runs with a SILENT key and no side page, as a
+   generator's does. The live pump hands no input and so never pre-rolls an
+   effect; a zero-latency effect gets K = 0 and takes exactly the old path.
+   Gates: plugins_test "QBX-400" (exact frames, the cap, zero latency) and
+   `qxa.effect_latency_preroll` (playback, TW_TESTCLAP_LATENCY=1000). So a page whose startPos is not lastEnd_ runs:
    reset() (all notes off) -> chase stateAt(P-K) as events at offset 0 (held
    notes with their velocities, plus every controller value that got them there)
    -> K frames rendered with the events at their real offsets and the OUTPUT
@@ -943,7 +972,8 @@ Known debt:
 - The processor keeps no rendered-page cache of its own (the kCacheEntries
   cache went with proposal 36 B4's one-insert-per-slot shape): pages are cached
   by the insert component. Two demands for DIFFERENT pages alternating through
-  one slot still reset the plugin on every position discontinuity (inv. 40).
+  one slot still reset the plugin on every position discontinuity (inv. 40),
+  and a latent one pre-rolls up to 4 s of its upstream each time.
   Correct, just slow. The dataflow scheduler orders an insert's pages through
   its predecessor edges, and renders each page once.
 - twPluginChain::calcOutputTo() holds pluginsMutex_ across the whole pull. Safe
@@ -964,7 +994,9 @@ Known debt:
   from whichever thread renders next.
 - Plugin output events (the plugin reporting a moved parameter, gestures) are
   accepted and dropped; no host extensions are offered (get_extension returns
-  nullptr for everything). Insert latency is reported, never compensated.
+  nullptr for everything). Insert latency is reported, never compensated. (The
+  effect pre-roll of inv. 40 is not compensation: it fills a latent effect's
+  delay line at an out-of-order page; the output is still `latency` late.)
 - A GENERATOR PRE-ROLLS ON EVERY REPOSITION, and the scheduler currently renders
   each instrument page twice under a render (once per demand path), so a page at
   P with a note held since 0 pays 2 x P frames of discarded DSP. Correct and

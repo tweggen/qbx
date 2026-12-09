@@ -293,6 +293,11 @@ public:
     std::uint64_t pumpCatchUps() const;
     /// QBX-323: LiveGraphPump::forcedLateCatchUpFrames() - the seam's witness.
     std::uint64_t pumpForcedLateCatchUpFrames() const;
+    /// QBX-401: frames the open bridge's live ring LOST to resync discards
+    /// (CaptureBridgeStats::liveDiscarded), whoever asked; 0 with no bridge.
+    /// Equals pumpResyncFrames() + pumpCatchUpResyncFrames() exactly while
+    /// the resync reaches the device once, not once per armed track.
+    std::uint64_t inputDiscardedFrames() const;
     /// TEST SEAM (QBX-323): LiveGraphPump::forceLateForTest(). False without
     /// a pump.
     bool forcePumpLateForTest( qint64 frames );
@@ -506,7 +511,8 @@ public:
      * `SLiveMonitor` OWNS the `CaptureBridge` because it already owned the
      * input device: monitoring and recording must read ONE device, and the
      * bridge is the object that drains its ring. Monitoring pops the bridge's
-     * live ring (`SLiveAudioInputSource` -> `pullLive`); recording opens a
+     * live ring (ONE `SLiveInputFanout` per plan -> `pullLive`, read by every
+     * armed track's `SLiveAudioInputSource`, QBX-401); recording opens a
      * capture SEGMENT on the same bridge (`beginCapture`), which is why a
      * record start while monitoring does not gap the monitored signal.
      *

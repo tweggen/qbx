@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-401: THE RESYNC DROPS A SHARED INPUT'S BACKLOG ONCE, however many armed
+  tracks read it.
+
+  After a catch-up (QBX-323) or a clock stall (QBX-320) the pump asks EVERY
+  streaming source to discard the frames it owes. Two tracks armed on one
+  input device read ONE device ring, so that is one backlog: dropped once per
+  source it would be dropped twice, and both tracks would come out that much
+  EARLIER than before the fault, for the rest of the arm. The fan-out
+  (shell CONTRACT inv. 25) gates `discard()` exactly as it gates `pull()`.
+
+  pump_catchup_resync's fault and measurement, with two armed tracks panned
+  hard left and right instead of one: `inject-pump-late` forces a one-block
+  catch-up mid-play, and the DRIFT of the monitored lag between a window
+  before it (48000) and one after it (168000) must be 0 on BOTH channels,
+  +-64 frames. `forcedLateCatchUpFrames` is the witness only the injection
+  produces. The drift alone does NOT see a double drop (measured: with the
+  discard forwarded once per track the case still passed it, and the capture
+  showed one extra 1024-frame gap on both channels after the injection and
+  after the start's own catch-up), so `inputDiscardExcessFrames` - frames the
+  bridge's live ring lost minus frames the pump paid - must be 0. On main the case fails before the drift: the two sources split
+  the input between them and the capture does not correlate with it at all
+  (best 0.29 at the window, needed 0.5).
+
+  THE FIXTURE is the sawtooth: the lag is a cross-correlation, and the
+  autosaw's 100-frame period would make it ambiguous.
+-->
+<SActionScript version="1" name="monitor_shared_input_resync">
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <set-track-input trackPath="0" input="audio:file:3"/>
+    <set-track-input trackPath="1" input="audio:file:3"/>
+    <set-monitor-mode trackPath="0" mode="on"/>
+    <set-monitor-mode trackPath="1" mode="on"/>
+    <set-track-pan trackPath="0" pan="-1"/>
+    <set-track-pan trackPath="1" pan="1"/>
+
+    <arm-track trackPath="0" armed="1"/>
+    <arm-track trackPath="1" armed="1"/>
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead minAdvance="4096" timeoutMs="30000"/>
+    <wait-ms ms="2600"/>
+
+    <!-- THE FAULT: the pump falls one block behind the clock. -->
+    <inject-pump-late frames="1024"/>
+
+    <wait-ms ms="2600"/>
+    <toggle-playback play="0"/>
+
+    <dump-playback-capture filename="msir.wav" minFrames="216000"/>
+    <assert-monitor-latency filename="msir.wav"
+                            inputFile="../test_sawtooth.wav" channel="0"
+                            startFrame="168000" frameCount="24000"
+                            refStartFrame="48000" maxDriftFrames="64"
+                            maxFrames="24000" searchFrames="24000"/>
+    <assert-monitor-latency filename="msir.wav"
+                            inputFile="../test_sawtooth.wav" channel="1"
+                            startFrame="168000" frameCount="24000"
+                            refStartFrame="48000" maxDriftFrames="64"
+                            maxFrames="24000" searchFrames="24000"/>
+    <!-- THE ONE DROP: what the device ring lost to resync discards equals
+         what the pump paid, exactly. Dropped once per armed track, the
+         shared backlog shows here as a positive excess (and, audibly, as one
+         extra block of silence per resync on BOTH tracks, which the drift
+         above cannot see: a stream ring emptied too far refills at the device
+         rate, so the lag comes back and only the gap remains). -->
+    <assert-frozen-lane minForcedLateCatchUpFrames="1024" minCatchUps="1"
+                        minCatchUpResyncFrames="1024"
+                        maxInputDiscardExcessFrames="0"/>
+
+    <arm-track trackPath="0" armed="0"/>
+    <arm-track trackPath="1" armed="0"/>
+    <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="2"/>
+  </assertions>
+
+</SActionScript>

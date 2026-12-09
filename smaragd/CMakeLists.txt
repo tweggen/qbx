@@ -778,7 +778,11 @@ foreach(_live monitor_through_chain monitor_folder_closure arm_during_playback
               # with the flag cleared and not live. Needs a real input so the
               # track is provably live BEFORE the save -- without one "not
               # live after the load" would hold whatever the load did.
-              live_arm_loaded_audio)
+              live_arm_loaded_audio
+              # QBX-401: two tracks armed on one input each hear (and record)
+              # the WHOLE input. A real input is the whole point: the defect
+              # was two live sources popping one device ring.
+              monitor_shared_input)
     if(TEST qxa.${_live})
         set_tests_properties(qxa.${_live} PROPERTIES
             RUN_SERIAL TRUE
@@ -812,7 +816,10 @@ foreach(_mc master_closure_linear_ring master_closure_heard_ring
             reroot_master_edit_gap
             # QBX-336: reroot_warm_stale's fixture with the readahead parked
             # across the flip (set-readahead-hold).
-            reroot_readahead_old_root)
+            reroot_readahead_old_root
+            # QBX-401: pump_catchup_resync with TWO tracks armed on one
+            # input -- the shared backlog is dropped once, not per track.
+            monitor_shared_input_resync)
     if(TEST qxa.${_mc})
         set_tests_properties(qxa.${_mc} PROPERTIES
             RUN_SERIAL TRUE
@@ -961,6 +968,19 @@ if(TEST qxa.mixer_write_pass)
     set_tests_properties(qxa.mixer_write_pass PROPERTIES
         RUN_SERIAL TRUE
         ENVIRONMENT "SMARAGD_RENDER_TIMEOUT_MS=180000;SMARAGD_CAPTURE_SPEED=1")
+endif()
+
+# QBX-400: a LATENT effect is pre-rolled on an out-of-order page. The case
+# plays in real time and reads the capture backend, so it is a wall-clock case
+# in the sense above: RUN_SERIAL with SMARAGD_CAPTURE_SPEED=1 spelled out.
+# TW_TESTCLAP_LATENCY=1000 makes tw.test.clap.gain report and apply a
+# 1000-frame latency; the fixture reads it when an instance is CREATED, so it
+# is set here rather than in the .qxa. Unset, the fixture reports 0 and is
+# byte-identical (test_plugin_insert.cc asserts that 0).
+if(TEST qxa.effect_latency_preroll)
+    set_tests_properties(qxa.effect_latency_preroll PROPERTIES
+        RUN_SERIAL TRUE
+        ENVIRONMENT "SMARAGD_RENDER_TIMEOUT_MS=180000;SMARAGD_CAPTURE_SPEED=1;TW_TESTCLAP_LATENCY=1000")
 endif()
 
 # proposal 49 M4 AC4.4: the same shape for the PAN knob -- a Touch pass over a

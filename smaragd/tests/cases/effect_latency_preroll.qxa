@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-400: A LATENT EFFECT IS PRE-ROLLED ON AN OUT-OF-ORDER PAGE, so it never
+  plays a hole of silence at a page start (plugins CONTRACT inv. 40).
+
+  Env, set on the CTest entry: TW_TESTCLAP_LATENCY=1000 (tw.test.clap.gain
+  then REPORTS 1000 frames through clap.latency and delays its main out by
+  exactly 1000 frames, a pure delay line cleared on reset), and
+  SMARAGD_CAPTURE_SPEED=1 with RUN_SERIAL, as every case that plays in real
+  time and reads the capture backend.
+
+  THE DEFECT. twPluginSlotProcessor reset an effect on a page that did not
+  continue the last one, and never pre-rolled it: only instruments were. The
+  delay line was therefore EMPTY at the page start, and the latent channel
+  played exactly 1000 frames of digital silence there - measured for QBX-369
+  in 2 of 2 runs, with no silent frame in the control.
+
+  THE FIX, as the author ruled (convention effect-preroll-equals-latency-
+  max-4s): on such a page the effect is reset and run over its UPSTREAM's
+  [P - K, P), output discarded, with K = min( latency, 4 s, P ). The insert
+  plans those upstream pages, so the scheduler binds them (no plan miss).
+
+  Two tracks play the same 4 s sawtooth from 1.0 s: track 0 hard LEFT dry,
+  track 1 hard RIGHT through the latent gain. The material is non-silent over
+  [48000, 240000), so any silence on the right inside it is the defect.
+
+  (A) Playing from 131072 = 2 x 65536, A PAGE START. Unfixed, the right
+      channel starts 1000 frames after the left: the page froze out of order
+      and its first 1000 frames are the empty delay line. Fixed, both start
+      together (the delay line holds [130072, 131072) of the material).
+      Measured as the onset DIFFERENCE between the two channels of one file,
+      which carries none of the capture's start jitter.
+  (B) Playing on from 96000, MID-PAGE, across the 131072 boundary. Page 2 is
+      the one (A) froze out of order and is served from the cache. Unfixed:
+      a 1000-frame hole of exact silence on the right at capture frame 35072
+      (timeline 131072) while the left plays on. The left channel over the
+      same window is the control: it proves the capture itself was continuous.
+
+  NOTE: on this case's path page 2 is a FRESH page for the slot in (A) (nothing
+  rendered it before), not a reset one - the empty line there is the slot's
+  initial state. That is why inv. 40 pre-rolls a latent effect on a page with
+  no continuity too; pre-rolling only where the old reset fired leaves (A)
+  and (B) exactly as on main (measured).
+
+  Measured on main 43c8365d with the fixture cherry-picked (2026-12-09):
+  (A) onset difference 950 frames (the 64-frame RMS window puts the 1000-frame
+  hole's end at 950); (B) right channel "longest silent run 1000 frames at
+  35072", left channel longest gap 1; missPages 0. Fixed: (A) 0 frames, (B)
+  longest gap 1 on both channels, missPages 0. With the insert's planPage()
+  override removed, the audio passes and missPages is 4.
+-->
+<SActionScript version="1" name="effect_latency_preroll">
+  <setup project="new"/>
+  <actions>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-sample trackPath="0" filePath="../test_sawtooth.wav" timePos="48000"/>
+    <add-sample trackPath="1" filePath="../test_sawtooth.wav" timePos="48000"/>
+    <set-track-pan trackPath="0" pan="-1"/>
+    <set-track-pan trackPath="1" pan="1"/>
+    <insert-plugin trackPath="1" slotIndex="0" format="clap"
+                   uid="tw.test.clap.gain" name="Smaragd Test Gain" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <assert-plugin-strip trackPath="1" slotIndex="0" contains="state=Active"/>
+    <!-- The precondition: the fixture really reports the latency (the env var
+         reached it). Without this every check below could pass on a 0. -->
+    <assert-plugin-strip trackPath="1" slotIndex="0" contains="|latency=1000|"/>
+
+    <!-- (A) from a page start -->
+    <set-locator position="131072"/>
+    <toggle-playback play="1"/>
+    <wait-playhead minAdvance="4096" timeoutMs="30000"/>
+    <wait-ms ms="2000"/>
+    <toggle-playback play="0"/>
+    <dump-playback-capture filename="pb.wav" minFrames="48000"/>
+    <assert-audio-onset filename="pb.wav" channel="1" refChannel="0"
+                        minFrame="0" maxFrame="16"/>
+
+    <!-- (B) from mid-page, across the page boundary (A) froze out of order -->
+    <set-locator position="96000"/>
+    <toggle-playback play="1"/>
+    <wait-playhead minAdvance="4096" timeoutMs="30000"/>
+    <wait-ms ms="3000"/>
+    <toggle-playback play="0"/>
+    <dump-playback-capture filename="pc.wav" minFrames="96000"/>
+    <!-- The control: the left (dry) channel has no hole over the window. -->
+    <assert-audio-continuity filename="pc.wav" channel="0" startFrame="4096"
+                             frameCount="90000" maxGapFrames="64"/>
+    <!-- The gate: neither has the right, which holds 131072 at frame 35072. -->
+    <assert-audio-continuity filename="pc.wav" channel="1" startFrame="4096"
+                             frameCount="90000" maxGapFrames="64"/>
+
+    <!-- The pre-roll reads upstream pages BEFORE the page; the insert's plan
+         declares them, so no render read a page its plan did not name. -->
+    <assert-render-policy maxMissPages="0"/>
+  </actions>
+  <assertions>
+    <assert-track-count equals="2"/>
+  </assertions>
+</SActionScript>

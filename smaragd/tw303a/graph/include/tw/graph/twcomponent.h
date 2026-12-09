@@ -705,7 +705,8 @@ public:
     // Base implementation: one grid-aligned dep per streaming input plug
     // (mixer/rewire/plugin-chain shape — copyData reads the producer at the
     // consumer's own timeline positions). Sources with no inputs plan empty.
-    // twTrackMix overrides with its clip enumeration.
+    // twTrackMix overrides with its clip enumeration; twPluginInsert adds a
+    // latent effect's pre-roll pages before P (QBX-400, plugins inv. 14).
     virtual twPagePlan planPage( offset_t pageStart );
 
     // Proposal 19 Phase 1 — single-cursor serialization policy.
