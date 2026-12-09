@@ -26,6 +26,12 @@
 //       --test-case run defaults to so a headless suite never opens the
 //       developer's microphone.
 //
+//   (e) A `file:<wav>` whose path is UTF-8 with characters outside every ANSI
+//       code page opens (QBX-399). On Linux and macOS a narrow path is UTF-8
+//       already, so (e) passes with a bare fopen too; the failure it pins is a
+//       Windows one, where FileAudioInput used to read the path in the ANSI
+//       code page.
+//
 // Like devices_midi_test this measures WALL-CLOCK behaviour, so it is
 // RUN_SERIAL and it measures the MACHINE as much as the code: confirm the box
 // is idle before reading a timing failure as a regression.
@@ -35,6 +41,7 @@
 #include "tw/devices/capture_midi.h"
 #include "tw/devices/midi_out_scheduler.h"
 #include "tw/core/position_code.h"
+#include "tw/core/twutf8path.h"
 
 #include "file_input.h"          // PRIVATE to the module (src/), see CMakeLists
 #include "tw/devices/precise_waiter.h"
@@ -42,7 +49,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <string>
+#include <system_error>
 #include <vector>
 #include <thread>
 #include <chrono>
@@ -99,7 +108,9 @@ bool writePositionWav(const std::string &path, int rate, int blocks)
     const std::uint16_t bits = 16;      std::memcpy(h + 34, &bits, 2);
     std::memcpy(h + 36, "data", 4);     std::memcpy(h + 40, &dataBytes, 4);
 
-    std::FILE *f = std::fopen(path.c_str(), "wb");
+    // UTF-8 path, so (e) can write its fixture into a non-ASCII directory on
+    // Windows too.
+    std::FILE *f = twFopenUtf8(path, "wb");
     if (!f) return false;
     const bool ok = std::fwrite(h, 1, 44, f) == 44 &&
                     std::fwrite(pcm.data(), 2, pcm.size(), f) == pcm.size();
@@ -465,6 +476,63 @@ int main()
               "the live capture input is reachable statically (the testkit's "
               "only handle on it)");
         midi.close();
+    }
+
+    // ---- (e) a `file:` input under a non-ASCII directory (QBX-399) ---------
+    //
+    // The directory is created and removed through std::filesystem, whose
+    // u8path() is the wide API on Windows: it names what the user would see.
+    // The bytes are spelled out so the source encoding the compiler assumes
+    // cannot change what is tested: "qbx399_ä_日本" and "in_é.wav". 日本 is
+    // outside every ANSI code page, so no lucky round trip through cp1252 can
+    // pass it.
+    {
+        namespace fs = std::filesystem;
+        const fs::path dir = fs::current_path() /
+            fs::u8path("qbx399_\xC3\xA4_\xE6\x97\xA5\xE6\x9C\xAC");
+        std::error_code ec;
+        fs::remove_all(dir, ec);
+        fs::create_directories(dir, ec);
+        CHECK(!ec && fs::is_directory(dir), "(e) created the non-ASCII directory");
+
+        // What the engine is handed: UTF-8, as QString::toStdString() gives it.
+        const std::string path = (dir / fs::u8path("in_\xC3\xA9.wav")).u8string();
+        const int eRate = 48000, eBlocks = 4;
+        CHECK(writePositionWav(path, eRate, eBlocks),
+              "(e) wrote a position-coded fixture under the UTF-8 name");
+        CHECK(fs::is_regular_file(dir / fs::u8path("in_\xC3\xA9.wav"), ec),
+              "(e) the fixture exists under exactly that name");
+
+        setEnv("SMARAGD_AUDIO_INPUT_LOOP", "0");
+        auto owned = audio::createAudioInput("file:" + path);
+        setEnv("SMARAGD_AUDIO_INPUT_LOOP", "");
+        auto *in = dynamic_cast<audio::FileAudioInput *>(owned.get());
+        CHECK(in != nullptr, "(e) file:<UTF-8 path> selects FileAudioInput");
+        if (in) {
+            CHECK(in->openDevice("default", (std::uint32_t)eRate) == 0,
+                  "(e) the file input OPENS the WAV in the non-ASCII directory");
+            CHECK(in->fileFrames() == (std::size_t)(eBlocks * poscode::kBlockFrames) &&
+                      in->getConfig().channels == 1 &&
+                      in->getConfig().sampleRate == (std::uint32_t)eRate,
+                  "(e) it read every frame of it: 4 blocks, mono, 48 kHz");
+
+            // The frames are the file's own, not merely the right count.
+            bool decoded = in->fileSamples().size() ==
+                           (std::size_t)(eBlocks * poscode::kBlockFrames);
+            std::vector<double> w((std::size_t)poscode::kBlockFrames);
+            for (int k = 0; decoded && k < eBlocks; ++k) {
+                for (std::int64_t t = 0; t < poscode::kBlockFrames; ++t)
+                    w[(std::size_t)t] =
+                        in->fileSamples()[(std::size_t)(k * poscode::kBlockFrames + t)];
+                const poscode::Decode d =
+                    poscode::decodeBuffer(w.data(), poscode::kBlockFrames, eBlocks);
+                if (d.silent || d.blockIndex != k) decoded = false;
+            }
+            CHECK(decoded, "(e) every block decodes to its own position");
+            in->closeDevice();
+        }
+        owned.reset();
+        fs::remove_all(dir, ec);
     }
 
     std::printf("%s (%d failure(s))\n", failures ? "FAILED" : "PASSED", failures);

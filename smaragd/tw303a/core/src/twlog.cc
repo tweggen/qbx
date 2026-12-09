@@ -1,4 +1,5 @@
 #include "tw/core/twlog.h"
+#include "tw/core/twutf8path.h"
 
 #include <atomic>
 #include <chrono>
@@ -559,8 +560,11 @@ std::string TwLog::Impl::formatLineLocked( const LogRecord &rec ) const
 void TwLog::Impl::openFile()
 {
     if( fp ) return;
+    // fileDir is UTF-8 (the app's QString::toStdString() of the config
+    // directory). A bare fopen reads it in the ANSI code page on Windows, so
+    // under a profile like C:\Users\Jörg the log was never written (QBX-399).
     const std::string path = fileDir + "/smaragd.log";
-    fp = std::fopen( path.c_str(), "ab" );
+    fp = twFopenUtf8( path, "ab" );
     if( !fp ) return;
     std::fseek( fp, 0, SEEK_END );
     const long pos = std::ftell( fp );
@@ -578,14 +582,16 @@ void TwLog::Impl::rotateFile()
     closeFile();
     const std::string base = fileDir + "/smaragd.log";
     if( fileKeep > 0 ) {
-        std::remove( ( base + "." + std::to_string( fileKeep ) ).c_str() );
+        // UTF-8 like the open: a narrow rename that missed would leave the
+        // reopen appending to a file already past fileMaxBytes (QBX-399).
+        twRemoveUtf8( base + "." + std::to_string( fileKeep ) );
         for( int i = fileKeep - 1; i >= 1; --i ) {
-            std::rename( ( base + "." + std::to_string( i ) ).c_str(),
-                         ( base + "." + std::to_string( i + 1 ) ).c_str() );
+            twRenameUtf8( base + "." + std::to_string( i ),
+                          base + "." + std::to_string( i + 1 ) );
         }
-        std::rename( base.c_str(), ( base + ".1" ).c_str() );
+        twRenameUtf8( base, base + ".1" );
     } else {
-        std::remove( base.c_str() );
+        twRemoveUtf8( base );
     }
     openFile();
 }
