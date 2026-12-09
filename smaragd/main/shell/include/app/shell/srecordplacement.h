@@ -58,7 +58,9 @@
  * (proposal 60 M9, QBX-408; gate `record_rate_44k_on_48k_device`, 1024 device
  * frames at 48 k -> 941 at 44.1 k). Never restate that scaling here or in the
  * recorder: a second copy is where the backing delay D would be missed (60 T5).
- * The INPUT term is scaled by the recorder from the capture bridge's own rate.
+ * The INPUT term is likewise `SApplication::inputLatencyFramesProject()`, the
+ * one input-latency conversion the latency readout shows (QBX-417; gate
+ * `record_rate_input_readout`, 1001 device frames at 48 k -> 920 at 44.1 k).
  */
 struct SRecordPlacement
 {

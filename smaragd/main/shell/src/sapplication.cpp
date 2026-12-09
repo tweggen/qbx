@@ -753,15 +753,31 @@ offset_t SApplication::outputBufferFramesProject() const
                         / (double) devRate + 0.5 );
 }
 
+// THE ONE INPUT-LATENCY CONVERSION (QBX-417, the input-side twin of proposal
+// 60 M9). The bridge DELIVERS at the target rate (the project's), but the
+// latency it REPORTS is the input device's own number, in DEVICE frames at
+// inputRate() -- CaptureBridge::start() stores input_->getLatencyFrames()
+// as it comes. So it is scaled by projectRate / inputRate, like the output
+// side. The audio recorder's placement (SAudioRecorder::start, shell inv. 22)
+// reads THIS function, so the readout (latencyReport(), the status bar) and
+// the input term a take is placed with cannot disagree. Until QBX-417 the
+// readout returned the device number unscaled (4800 shown where 5224 was
+// placed, for a 44.1 kHz input in a 48 kHz project) while the recorder scaled
+// its own copy.
+//
+// The fallbacks are the recorder's, kept exactly: an unknown project rate
+// reads 48000 (SAudioRecorder::projectRate_()), and so does an unknown input
+// rate, so moving the recorder onto this function changed no placement.
 offset_t SApplication::inputLatencyFramesProject() const
 {
     if( !liveMonitor_ ) return 0;
     audio::CaptureBridge *br = liveMonitor_->bridge();
     if( !br ) return 0;
-    // The bridge already delivers at the TARGET rate (the project's), so its
-    // reported latency is in project frames and needs no scaling - unlike the
-    // output side, where the device rate is the device's own.
-    return (offset_t) br->inputLatencyFrames();
+    const int    r        = t3Env_ ? t3Env_->getSRate() : 0;
+    const double projRate = r > 0 ? (double) r : 48000.0;
+    const std::uint32_t inRate = br->inputRate() ? br->inputRate() : 48000u;
+    return (offset_t) ( (double) br->inputLatencyFrames() * projRate
+                        / (double) inRate + 0.5 );
 }
 
 QString SApplication::latencyReport() const
