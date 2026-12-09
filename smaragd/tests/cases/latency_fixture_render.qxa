@@ -1,0 +1,107 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  PROPOSAL 60 M1 (QBX-406): A RENDER THROUGH THE LATENCY FIXTURE IS SHIFTED BY
+  EXACTLY ITS LATENCY. TODAY'S TRUTH: NOTHING COMPENSATES.
+
+  tw.test.clap.latency is the gain arithmetic followed by a real delay line of
+  Latency frames (parameter id 1, default 1000), reported through clap.latency;
+  "TW Test VST3 Latency" is its VST3 twin (twtestvst3.cpp). Both re-report on
+  every reset, as iPlug2 plugins do.
+
+  The shape is the one QBX-369 measured (proposal 60 section 1.2): two tracks
+  play the same 4 s sawtooth from 1.0 s, track 0 hard LEFT and dry, track 1
+  hard RIGHT through the fixture. The onset DIFFERENCE between the two
+  channels of one rendered file carries no timing jitter at all, so it is
+  asserted EXACTLY.
+
+  (A) CLAP at its default Latency: the right channel starts exactly 1000
+      frames after the left.
+  (B) Latency set to 480 at runtime (set-plugin-param): exactly 480. The DSP
+      follows the parameter at once; the slot's CACHED latency does not
+      until M3, which is why own is asserted only where it was cached at
+      prepare, (A) and (C).
+  (C) The VST3 twin at its default: exactly 1000 again.
+
+  assert-path-latency is the describe seam of the graph's latency vocabulary;
+  M1 answers own only: the track's chain (the series sum of its inserts) and
+  one slot's insert, read from twComponent::ownLatencyFrames(), the function
+  M4 will align with.
+
+  M4 FLIPS THIS CASE. When the graph aligns paths at every sum (proposal 60
+  D1, D2, D11), the same renders must show lag 0 and the right channel equal
+  to the left; the expected magnitudes below (1000, 480, 1000) become 0,
+  and the right channel's absolute onset in (A) becomes the left's, 54618.
+
+  Watched failing (sabotage, QBX-406, each arm alone, rebuilt): the CLAP
+  ring read at its write position (no delay) fails (A) and (B); the CLAP
+  report and delay ignoring the parameter fails (B); the VST3 twin's ring not
+  delaying fails (C); the insert's own latency returning 0 fails the own
+  assertions; the verb accepting path, or never comparing own, fails the two
+  expectReject lines. The re-report on reset is invisible here by design
+  (qbx's backends swallow it): latency_fixture_test gates it with a raw host.
+  The chain's series sum is gated by plugins_test, not here: every track in
+  this case has one insert.
+-->
+<SActionScript version="1" name="latency_fixture_render">
+  <setup project="new"/>
+  <actions>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-sample trackPath="0" filePath="../test_sawtooth.wav" timePos="48000"/>
+    <add-sample trackPath="1" filePath="../test_sawtooth.wav" timePos="48000"/>
+    <set-track-pan trackPath="0" pan="-1"/>
+    <set-track-pan trackPath="1" pan="1"/>
+
+    <!-- ===== (A) CLAP, default Latency 1000 ============================== -->
+    <insert-plugin trackPath="1" slotIndex="0" format="clap"
+                   uid="tw.test.clap.latency" name="Smaragd Test Latency" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <assert-plugin-strip trackPath="1" slotIndex="0" contains="state=Active"/>
+    <!-- The precondition: the fixture really reports it. -->
+    <assert-plugin-strip trackPath="1" slotIndex="0" contains="|latency=1000|"/>
+    <assert-path-latency trackPath="1" own="1000"/>
+    <assert-path-latency trackPath="1" slot="0" own="1000"/>
+    <assert-path-latency trackPath="0" own="0"/>
+    <!-- The seam can fail: a wrong own is refused. -->
+    <assert-path-latency trackPath="1" own="999" expectReject="true"/>
+    <!-- M1 answers own ONLY: path and align are refused, so no case passes
+         on an attribute nothing read. M4 turns this line into a real
+         path assertion. -->
+    <assert-path-latency trackPath="1" own="1000" path="1000" expectReject="true"/>
+    <assert-log contains="path/align are not answered before proposal 60 M4"/>
+
+    <render filename="lat_clap.wav" format="wav" quality="10" durationSec="4.0"/>
+    <assert-audio-onset filename="lat_clap.wav" channel="1" refChannel="0"
+                        minFrame="1000" maxFrame="1000"/>
+    <!-- The direction: the dry LEFT starts first, the latent RIGHT later. An
+         offline render is deterministic, so the onsets are exact (measured
+         54618 and 55618 at the default threshold and window). -->
+    <assert-audio-onset filename="lat_clap.wav" channel="0" minFrame="54618" maxFrame="54618"/>
+    <assert-audio-onset filename="lat_clap.wav" channel="1" minFrame="55618" maxFrame="55618"/>
+
+    <!-- ===== (B) the same instance, Latency 480 at runtime =============== -->
+    <set-plugin-param trackPath="1" slotIndex="0" paramId="1" value="480"/>
+    <render filename="lat_clap480.wav" format="wav" quality="10" durationSec="4.0"/>
+    <!-- A CLAP parameter value reaches the plugin inside its next process(),
+         so the report moves with the render, not with the verb. -->
+    <assert-plugin-strip trackPath="1" slotIndex="0" contains="|latency=480|"/>
+    <assert-audio-onset filename="lat_clap480.wav" channel="1" refChannel="0"
+                        minFrame="480" maxFrame="480"/>
+
+    <!-- ===== (C) the VST3 twin, default Latency 1000 ===================== -->
+    <remove-plugin trackPath="1" slotIndex="0"/>
+    <insert-plugin trackPath="1" slotIndex="0" format="vst3"
+                   uid="455457545453535654334C4154000000"
+                   name="TW Test VST3 Latency" vendor="Smaragd"
+                   path="twtestvst3.vst3" nIn="2" nOut="2"/>
+    <assert-plugin-strip trackPath="1" slotIndex="0" contains="state=Active"/>
+    <assert-plugin-strip trackPath="1" slotIndex="0" contains="|latency=1000|"/>
+    <assert-path-latency trackPath="1" own="1000"/>
+    <render filename="lat_vst3.wav" format="wav" quality="10" durationSec="4.0"/>
+    <assert-audio-onset filename="lat_vst3.wav" channel="1" refChannel="0"
+                        minFrame="1000" maxFrame="1000"/>
+  </actions>
+  <assertions>
+    <assert-track-count equals="2"/>
+  </assertions>
+</SActionScript>

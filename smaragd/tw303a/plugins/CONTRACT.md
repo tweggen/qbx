@@ -1029,6 +1029,15 @@ Known debt:
   nullptr for everything). Insert latency is reported, never compensated. (The
   effect pre-roll of inv. 40 is not compensation: it fills a latent effect's
   delay line at an out-of-order page; the output is still `latency` late.)
+  Since proposal 60 M1 (QBX-406) the graph NAMES it, and still acts on nothing:
+  twPluginInsert::ownLatencyFrames() is the slot's cached effectLatencyFrames(),
+  twPluginChain's the sum over its inserts, read by `assert-path-latency`. The
+  fixture for every PDC gate is `tw.test.clap.latency` (runtime `Latency`,
+  param id 1, default 1000, a real delay line, a restart request on EVERY
+  reset and every Latency value) and its VST3 twin `TestLatency`
+  (restartComponent(kLatencyChanged) on every activation and value);
+  `latency_fixture_test` gates both through a raw host, and
+  `qxa.latency_fixture_render` measures today's uncompensated lag exactly.
 - A GENERATOR PRE-ROLLS ON EVERY REPOSITION, and the scheduler currently renders
   each instrument page twice under a render (once per demand path), so a page at
   P with a note held since 0 pays 2 x P frames of discarded DSP. Correct and

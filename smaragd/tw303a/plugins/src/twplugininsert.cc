@@ -495,6 +495,11 @@ std::shared_ptr<twOutputPage> twPluginInsert::freezePage(
                                     inputLength, sampleRate, previousPage );
 }
 
+std::uint32_t twPluginInsert::ownLatencyFrames() const
+{
+    return proc_ ? proc_->effectLatencyFrames() : 0u;
+}
+
 void twPluginInsert::teardown()
 {
     state_.store( ComponentState::ZOMBIE, std::memory_order_release );

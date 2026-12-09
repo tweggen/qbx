@@ -709,6 +709,7 @@ set(APP_UI_FILES
     testkit/include/app/testkit/sreapplyprobeactions.h
     testkit/include/app/testkit/slifetimeprobeactions.h
     testkit/include/app/testkit/sassertpluginsidechainaction.h
+    testkit/include/app/testkit/sassertpathlatencyaction.h
     testkit/include/app/testkit/ssendstripactions.h
     testkit/include/app/testkit/svaulttestactions.h
     testkit/include/app/testkit/svaultindextestactions.h
@@ -806,6 +807,7 @@ set(APP_UI_FILES
     testkit/src/sreapplyprobeactions.cpp
     testkit/src/slifetimeprobeactions.cpp
     testkit/src/sassertpluginsidechainaction.cpp
+    testkit/src/sassertpathlatencyaction.cpp
     testkit/src/ssendstripactions.cpp
     # proposal 38 gate 4: the WebDAV stub server. Deliberately NOT under
     # include/app/testkit/ -- it is not part of testkit's public action-verb

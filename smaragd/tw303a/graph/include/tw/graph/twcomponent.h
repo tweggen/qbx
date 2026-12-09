@@ -10,6 +10,7 @@
 #include <condition_variable>
 #include <map>
 #include <atomic>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -302,6 +303,19 @@ public:
     // A component that returns > 1 MUST override renderPageWide(); the base
     // implementation refuses (see below).
     virtual idx_t getOutputChannels() const { return 1; }
+
+    // --- Latency (proposal 60 §3.1, D1) ----------------------------------
+    // own(c): the frames between an input sample and the output sample it
+    // becomes, in PROJECT frames. 0 for every component but those that
+    // override it (a plugin insert: its slot's CACHED reported latency; a
+    // plugin chain: the sum over its inserts, which are wired in series).
+    //
+    // M1 (QBX-406) is the vocabulary and its describe seam only
+    // (assert-path-latency answers `own`): NOTHING reads this to align or
+    // compensate yet. path() and align() arrive with M4. Main thread only by
+    // contract (it is read where the wiring is known); the overrides read
+    // values cached elsewhere and never call into a plugin.
+    virtual std::uint32_t ownLatencyFrames() const { return 0; }
 
     // --- Format negotiation (proposal 04 §3) -----------------------------
     // Seed capability domains for one port. Default: mono Float32 at any rate.
