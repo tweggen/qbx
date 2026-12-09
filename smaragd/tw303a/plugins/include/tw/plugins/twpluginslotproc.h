@@ -397,10 +397,53 @@ public:
     // mapping was decided for: a key gathered under another width (a rewire
     // racing the render) is fed as silence, never mis-mapped. Null -- the
     // default -- feeds a keyed plugin a silent key.
+    //
+    // `preIn` / `preLen` (QBX-400): the EFFECT PRE-ROLL's input, channelCount()
+    // planar buffers holding the upstream's frames [startPos - preLen,
+    // startPos). Used only when this page is a discontinuity for a LATENT
+    // effect and preLen is exactly effectPreRollFrames() as decided under the
+    // lock here; anything else (null, a length decided before a racing render
+    // moved lastEnd_) is ignored and the page renders as it always did. Null --
+    // the default, the live pump and every zero-latency slot -- makes exactly
+    // the calls render() always made.
     void render( const sample_t *const *in, sample_t **out, length_t len,
                  offset_t startPos, bool positional, int sampleRate,
                  std::shared_ptr<twOutputPage> *auxOut = nullptr,
-                 const sample_t *const *key = nullptr, idx_t keyCh = 0 );
+                 const sample_t *const *key = nullptr, idx_t keyCh = 0,
+                 const sample_t *const *preIn = nullptr, length_t preLen = 0 );
+
+    // --- the effect pre-roll (QBX-400, plugins inv. 40) ---------------------
+    //
+    // A LATENT EFFECT is pre-rolled on a page that does not continue the last
+    // one: reset, then run over its upstream's [P - K, P) with the output
+    // discarded, so its delay line holds real material at P instead of the
+    // silence a bare reset leaves there. The author's ruling (convention
+    // effect-preroll-equals-latency-max-4s):
+    //
+    //     K = min( latency, kMaxPreRollSeconds * rate, P )
+    //
+    // A zero-latency effect gets K = 0 and behaves exactly as before; an
+    // instrument has its own pre-roll (design D4) and always gets 0 here.
+    //
+    // The ONE formula, shared by the insert's plan (which declares the upstream
+    // pages the pre-roll reads) and the render (which decides whether to run
+    // it), so plan and render cannot disagree about K.
+    static length_t effectPreRollLength( std::uint32_t latency, offset_t pos,
+                                         int sampleRate );
+
+    // The effect latency the pre-roll uses: the max reportedLatency() over the
+    // instances, CACHED wherever the instances are (re-)prepared, so no render
+    // or plan ever queries a plugin from a worker (CLAP's latency.get is
+    // [main-thread]). 0 for an instrument, a transparent slot or none at all.
+    std::uint32_t effectLatencyFrames() const
+    { return effectLatency_.load( std::memory_order_acquire ); }
+
+    // K for a render of the page at startPos NOW: 0 unless the slot is a
+    // latent effect, not bypassed, not live-owned, and the page would be a
+    // discontinuity. The insert asks this BEFORE it gathers the pre-roll's
+    // input; render() decides again under its lock and ignores an input whose
+    // length no longer matches.
+    length_t effectPreRollFrames( offset_t startPos, int sampleRate ) const;
 
     // The pre-roll floor and ceiling of design D4's
     //     K = min( max(4096, tailFrames(), P - start(earliest held note)), 4 s )
@@ -467,6 +510,16 @@ private:
     // reset() + chase(P-K) + K discarded frames (D4). No-op when K works out
     // to zero (a page at position 0 has nothing behind it to rebuild).
     void  preRoll_nolock( offset_t pos, int sampleRate );
+    // QBX-400: K for a positional effect page at startPos, under mutex_ (see
+    // effectPreRollFrames()). `liveCatchUp` is the caller's own verdict.
+    length_t effectPreRoll_nolock( offset_t startPos, int sampleRate,
+                                   bool liveCatchUp ) const;
+    // Run the effect over `k` frames of `preIn` starting at timeline `p0`, the
+    // output DISCARDED. The caller has already reset().
+    void  preRollEffect_nolock( const sample_t *const *preIn, length_t k,
+                                offset_t p0 );
+    // Re-read effectLatency_ from the instances. Called after every prepare().
+    void  cacheEffectLatency_nolock();
     // The chase set, as the events that put a plugin into that state: every
     // controller first, then the note-ons, all at offset 0.
     void  chaseToEvents_nolock( const twEventState &chase,
@@ -509,6 +562,13 @@ private:
     // start exactly where the last one ended is a discontinuity and resets it.
     offset_t lastEnd_        = 0;
     bool     haveLastEnd_    = false;
+
+    // QBX-400: see effectLatencyFrames(). Written under mutex_, read without.
+    std::atomic<std::uint32_t> effectLatency_{ 0 };
+    // The pre-roll's discarded output and its pointer arrays, one chunk wide.
+    std::vector<std::vector<sample_t>> preDiscard_;
+    std::vector<const sample_t *>      preInPtrs_;
+    std::vector<sample_t *>            preOutPtrs_;
 
     // "Unsupported" is logged once per slot, not once per page.
     bool     loggedUnsupported_ = false;

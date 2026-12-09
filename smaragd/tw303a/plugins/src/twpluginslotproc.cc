@@ -138,6 +138,7 @@ void twPluginSlotProcessor::setRoutedOutBuses( std::uint32_t busMask )
             for( const std::unique_ptr<twPlugin> &p : instances_ )
                 if( p ) p->prepare( (std::uint32_t)preparedRate_,
                                     (std::uint32_t)kChunkFrames );
+            cacheEffectLatency_nolock();
         }
         resetInstances_nolock();
         haveLastEnd_ = false;
@@ -269,6 +270,7 @@ void twPluginSlotProcessor::setKeyChannels( idx_t keyChannels )
             for( const std::unique_ptr<twPlugin> &p : instances_ )
                 if( p ) p->prepare( (std::uint32_t)preparedRate_,
                                     (std::uint32_t)kChunkFrames );
+            cacheEffectLatency_nolock();
         }
         resetInstances_nolock();
         haveLastEnd_ = false;
@@ -722,6 +724,7 @@ void twPluginSlotProcessor::rebuild_nolock()
     state_        = twPluginSlotState::Active;
     haveLastEnd_  = false;
     isGenerator_  = false;
+    effectLatency_.store( 0, std::memory_order_release );
     bumpParamEpoch_nolock();
 
     if( nChannels_ <= 0 ) return;
@@ -863,6 +866,22 @@ void twPluginSlotProcessor::rebuild_nolock()
             p->prepare( (std::uint32_t)rate, (std::uint32_t)kChunkFrames );
         preparedRate_ = rate;
     }
+    cacheEffectLatency_nolock();
+}
+
+// QBX-400. Read where the instances were just (re-)prepared, which is the UI
+// thread for every caller but the project rate change in render() (the debt
+// recorded there for prepare() itself). Never on a render: CLAP's latency.get
+// is [main-thread] and wants an activated plugin, which prepare() just made.
+// An instrument's latency is not the effect pre-roll's business (design D4
+// sizes its own), so it caches 0.
+void twPluginSlotProcessor::cacheEffectLatency_nolock()
+{
+    std::uint32_t lat = 0;
+    if( !isGenerator_ && mode_ != twPluginSlotMode::Transparent )
+        for( const std::unique_ptr<twPlugin> &p : instances_ )
+            if( p ) lat = std::max( lat, p->reportedLatency() );
+    effectLatency_.store( lat, std::memory_order_release );
 }
 
 // ----------------------------------------------------------------- scratch
@@ -1417,13 +1436,80 @@ void twPluginSlotProcessor::runGenerator_nolock( const sample_t *const *in,
     }
 }
 
+// ----------------------------------------------------- the effect pre-roll
+
+// QBX-400. The author's ruling (convention effect-preroll-equals-latency-
+// max-4s): an effect is pre-rolled by its REPORTED LATENCY, capped at the
+// instruments' kMaxPreRollSeconds, and never before frame 0. Not max(latency,
+// tail): a reverb's tail from before P - K is lost at a reposition, exactly as
+// a zero-latency effect's state always was. The ruling is about the hole, not
+// the tail.
+length_t twPluginSlotProcessor::effectPreRollLength( std::uint32_t latency,
+                                                     offset_t pos, int sampleRate )
+{
+    if( latency == 0 || pos <= 0 ) return 0;
+    std::int64_t k = (std::int64_t)latency;
+    if( sampleRate > 0 )
+        k = std::min<std::int64_t>( k, (std::int64_t)sampleRate * kMaxPreRollSeconds );
+    k = std::min<std::int64_t>( k, (std::int64_t)pos );
+    return k > 0 ? (length_t)k : 0;
+}
+
+length_t twPluginSlotProcessor::effectPreRoll_nolock( offset_t startPos, int sampleRate,
+                                                      bool liveCatchUp ) const
+{
+    if( isGenerator_ || liveOwned_ || instances_.empty() ||
+        mode_ == twPluginSlotMode::Transparent ||
+        bypass_.load( std::memory_order_acquire ) )
+        return 0;
+    const bool discontinuous = !haveLastEnd_ || ( startPos != lastEnd_ && !liveCatchUp );
+    if( !discontinuous ) return 0;
+    return effectPreRollLength( effectLatency_.load( std::memory_order_acquire ),
+                                startPos, sampleRate > 0 ? sampleRate : preparedRate_ );
+}
+
+length_t twPluginSlotProcessor::effectPreRollFrames( offset_t startPos, int sampleRate ) const
+{
+    std::lock_guard<std::mutex> lock( mutex_ );
+    // The insert's renders are never live catch-ups: only the pump's are, and
+    // the pump hands no pre-roll input.
+    return effectPreRoll_nolock( startPos, sampleRate, false );
+}
+
+// One chunk at a time through the ordinary effect core, so the pre-roll is the
+// same process() calls, automation and chunking a page render makes - only the
+// output goes nowhere. Runs before keyIn_ and auxBase_ are set for the page,
+// so a keyed plugin pre-rolls with a SILENT key and a routed aux bus is not
+// written, exactly as a generator's pre-roll runs (inv. 40).
+void twPluginSlotProcessor::preRollEffect_nolock( const sample_t *const *preIn,
+                                                  length_t k, offset_t p0 )
+{
+    if( preDiscard_.size() < (std::size_t)nChannels_ )
+        preDiscard_.resize( (std::size_t)nChannels_ );
+    for( std::vector<sample_t> &b : preDiscard_ )
+        if( b.size() < (std::size_t)kChunkFrames ) b.resize( (std::size_t)kChunkFrames );
+    preInPtrs_.resize( (std::size_t)nChannels_ );
+    preOutPtrs_.resize( (std::size_t)nChannels_ );
+
+    for( length_t off = 0; off < k; off += kChunkFrames ) {
+        const length_t n = std::min<length_t>( kChunkFrames, k - off );
+        for( idx_t c = 0; c < nChannels_; ++c ) {
+            preInPtrs_[(std::size_t)c]  = preIn[c] + off;   // every channel, inv. 40
+            preOutPtrs_[(std::size_t)c] = preDiscard_[(std::size_t)c].data();
+        }
+        runChunked_nolock( preInPtrs_.data(), preOutPtrs_.data(), n,
+                           p0 + (offset_t)off, true );
+    }
+}
+
 // ---------------------------------------------------------------- the render
 
 void twPluginSlotProcessor::render( const sample_t *const *in, sample_t **out,
                                     length_t len, offset_t startPos,
                                     bool positional, int sampleRate,
                                     std::shared_ptr<twOutputPage> *auxOut,
-                                    const sample_t *const *key, idx_t keyCh )
+                                    const sample_t *const *key, idx_t keyCh,
+                                    const sample_t *const *preIn, length_t preLen )
 {
     if( auxOut ) auxOut->reset();
     if( len <= 0 ) return;
@@ -1487,6 +1573,7 @@ void twPluginSlotProcessor::render( const sample_t *const *in, sample_t **out,
             p->prepare( (std::uint32_t)sampleRate, (std::uint32_t)kChunkFrames );
         preparedRate_ = sampleRate;
         haveLastEnd_  = false;
+        cacheEffectLatency_nolock();
     }
 
     // ---------------------------------------------------------- instruments
@@ -1616,11 +1703,32 @@ void twPluginSlotProcessor::render( const sample_t *const *in, sample_t **out,
         // was never produced (an instrument ahead of it discards its own).
         const bool liveCatchUp = liveOwned_ && haveLastEnd_ && startPos > lastEnd_ &&
                                  startPos - lastEnd_ <= (offset_t)kLiveCatchUpMaxFrames;
+        // A LATENT EFFECT IS PRE-ROLLED, NOT ONLY RESET (QBX-400, inv. 40). A
+        // reset empties its delay line, so its first `latency` frames on this
+        // page would be silence: a hole at every out-of-order page start. It
+        // is run over its upstream's [P - K, P) first, the output discarded.
+        // This also covers a page with no continuity at all (a fresh slot, a
+        // forgotten run): the line is just as empty there. K is 0 for a
+        // zero-latency effect, which therefore takes exactly the old path.
+        const length_t k = effectPreRoll_nolock( startPos, sampleRate, liveCatchUp );
+        const bool preRoll = k > 0 && preIn && preLen == k;
+        if( k > 0 && !preRoll ) {
+            TW_LOGD( "plugins", "[slot] latent effect at %lld has no pre-roll input "
+                     "(%lld frames wanted, %lld handed); rendering without",
+                     (long long)startPos, (long long)k, (long long)preLen );
+        }
         if( haveLastEnd_ && startPos != lastEnd_ && !liveCatchUp ) {
             TW_LOGD( "plugins", "[slot] non-sequential page at %lld (expected %lld); "
                      "resetting plugin state",
                      (long long)startPos, (long long)lastEnd_ );
             resetInstances_nolock();
+        } else if( preRoll ) {
+            resetInstances_nolock();   // a fresh page: the pre-roll starts clean
+        }
+        if( preRoll ) {
+            TW_LOGD( "plugins", "[slot] latent effect pre-roll of %lld frames to %lld",
+                     (long long)k, (long long)startPos );
+            preRollEffect_nolock( preIn, k, startPos - (offset_t)k );
         }
         lastEnd_     = startPos + (offset_t)len;
         haveLastEnd_ = true;

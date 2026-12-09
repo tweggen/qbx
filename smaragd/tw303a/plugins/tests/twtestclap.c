@@ -563,7 +563,7 @@ typedef struct {
    int      guiPendingEdit;
    double   guiPendingValue;
 
-   /* QBX-369 phase 1 (LOCAL MEASUREMENT PATCH): when TW_TESTCLAP_LATENCY=N
+   /* QBX-369 phase 1, gating QBX-400 (qxa.effect_latency_preroll): when TW_TESTCLAP_LATENCY=N
     * is set in the environment, tw.test.clap.gain REPORTS N frames of latency
     * through clap.latency AND delays its output by exactly N frames (a pure
     * delay line after the gain). Unset or 0: byte-identical to before. */
@@ -1064,7 +1064,7 @@ static uint32_t tc_latency_get( const clap_plugin_t *p )
    return self->latency;
 }
 
-/* QBX-369 phase 1: an N-frame delay line on the main out, in place. */
+/* QBX-369 / QBX-400: an N-frame delay line on the main out, in place. */
 static void tc_latency_apply( tw_testclap_t *self, clap_audio_buffer_t *ob,
                               uint32_t frames )
 {
@@ -2018,7 +2018,7 @@ static const clap_plugin_t *tc_factory_create( const clap_plugin_factory_t *f,
    self->duckGain      = 0.25;
    self->duckSince     = TW_DUCK_HOLD + 1u;
 
-   /* QBX-369 phase 1: tw.test.clap.gain only, and only when asked. */
+   /* QBX-369 / QBX-400: tw.test.clap.gain only, and only when asked. */
    if( !strcmp( id, TW_TESTCLAP_ID ) ) {
       const char *lat = getenv( "TW_TESTCLAP_LATENCY" );
       const long  n   = lat ? strtol( lat, NULL, 10 ) : 0;

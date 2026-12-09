@@ -963,6 +963,19 @@ if(TEST qxa.mixer_write_pass)
         ENVIRONMENT "SMARAGD_RENDER_TIMEOUT_MS=180000;SMARAGD_CAPTURE_SPEED=1")
 endif()
 
+# QBX-400: a LATENT effect is pre-rolled on an out-of-order page. The case
+# plays in real time and reads the capture backend, so it is a wall-clock case
+# in the sense above: RUN_SERIAL with SMARAGD_CAPTURE_SPEED=1 spelled out.
+# TW_TESTCLAP_LATENCY=1000 makes tw.test.clap.gain report and apply a
+# 1000-frame latency; the fixture reads it when an instance is CREATED, so it
+# is set here rather than in the .qxa. Unset, the fixture reports 0 and is
+# byte-identical (test_plugin_insert.cc asserts that 0).
+if(TEST qxa.effect_latency_preroll)
+    set_tests_properties(qxa.effect_latency_preroll PROPERTIES
+        RUN_SERIAL TRUE
+        ENVIRONMENT "SMARAGD_RENDER_TIMEOUT_MS=180000;SMARAGD_CAPTURE_SPEED=1;TW_TESTCLAP_LATENCY=1000")
+endif()
+
 # proposal 49 M4 AC4.4: the same shape for the PAN knob -- a Touch pass over a
 # real transport, waiting on the playhead between ticks. Same reasons, same
 # settings; it needs no input backend either, the knob being the source.

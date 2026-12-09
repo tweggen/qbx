@@ -145,6 +145,17 @@ public:
     // may continue.
     virtual void reset() override;
 
+    // THE PLAN NAMES THE EFFECT PRE-ROLL'S INPUT (QBX-400, plugins inv. 14).
+    // The base plan -- one dep per input plug at pageStart -- and, for a
+    // LATENT effect, the upstream pages covering [P - K, P) in ascending order
+    // and AHEAD of the page's own, K from twPluginSlotProcessor::
+    // effectPreRollLength(), the formula the render uses. Declared on every
+    // page, not only on the ones that will turn out to be discontinuities: the
+    // plan cannot know which will, and a contiguous page's predecessor input
+    // is a page the previous node already demanded. A zero-latency slot plans
+    // exactly the base plan.
+    twPagePlan planPage( offset_t pageStart ) override;
+
     virtual void teardown() override;
 
 private:
@@ -180,6 +191,10 @@ private:
     std::vector<sample_t>         keyGather_;
     std::size_t                   keyGatherStride_ = 0;
     std::vector<const sample_t *> keyPtrs_;
+    // The effect pre-roll's input (QBX-400): K frames of every channel of the
+    // upstream BEFORE the page, gathered only when the processor asks for it.
+    std::vector<sample_t>         preGather_;
+    std::vector<const sample_t *> prePtrs_;
 };
 
 }  // namespace audio
