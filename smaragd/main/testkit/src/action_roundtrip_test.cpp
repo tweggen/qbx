@@ -1151,6 +1151,10 @@ const Fixture kFixtures[] = {
       " copy='1' compact='1' expect='0'/>" },
     { "clear-plugin-sidechain",
       "<clear-plugin-sidechain trackPath='0' slot='1'/>" },
+    // proposal 60 M1 (QBX-406): a NON-default slot and own, so a readXml that
+    // dropped either would not round-trip.
+    { "assert-path-latency",
+      "<assert-path-latency trackPath='1' slot='0' own='1000'/>" },
     { "assert-plugin-sidechain",
       "<assert-plugin-sidechain trackPath='0' slot='1' keyed='1' source='2' tap='pre'"
       " wired='1' mapping='mapping=copy'/>" },
@@ -1650,6 +1654,7 @@ const LaneRow kLaneRows[] = {
     { "clear-plugin-sidechain",  Accept,
       "55/D5: clears what set-plugin-sidechain may set, on any lane" },
     { "assert-plugin-sidechain", Accept, "read-only" },
+    { "assert-path-latency",     Accept, "read-only" },
     // Addresses a send lane by NAME (`lane=`), so isLaneAddressed() does not
     // flag it and nothing would fail without a row -- the same technicality
     // add-send-lane escapes on. Present because the table records the DECISION

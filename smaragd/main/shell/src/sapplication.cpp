@@ -712,6 +712,12 @@ offset_t SApplication::meterLatencyFrames() const
 // READOUT has to show a number while the transport is stopped - it describes
 // the device, not the playhead - while a COMPENSATION applied at a standstill
 // would shift a position nobody is playing.
+//
+// THE ONE OUTPUT-LATENCY CONVERSION (proposal 60 M9, QBX-408). The meters, the
+// MIDI clock (through meterLatencyFrames()) and the audio recorder's placement
+// (SAudioRecorder::tryAnchor_, shell inv. 22) all read this function; nothing
+// else scales the device's output latency. Plugin delay compensation adds its
+// backing delay HERE, once, for all of them.
 offset_t SApplication::outputLatencyFramesProject() const
 {
     if( !t3Speaker_ ) return 0;
@@ -1027,6 +1033,24 @@ void SApplication::onPluginScanFinished_()
     // outlives the scan it describes.
     const bool startup = pluginScanIsStartup_;
     pluginScanIsStartup_ = false;
+
+    // Which path judged the modules, and with which probe (QBX-404, convention
+    // ship-plugin-probe-on-every-platform). Logged HERE, on the main thread
+    // after the scan, rather than where initPluginRegistry() picks the probe:
+    // that runs inside SApplication's constructor, before main() sizes the log
+    // ring (which clears it) and turns the console on, so a line logged there
+    // reaches neither the console nor the log file. This one reaches both, and
+    // is what tests/run_install_probe.cmake reads from the INSTALLED app.
+    {
+        const audio::twPluginRegistry  &reg = audio::pluginRegistry();
+        const audio::twPluginScanStats  st  = reg.scanStats();
+        const std::string               pe  = reg.probeExecutable();
+        TW_LOGI( "plugins", "[app] plugin scan finished: %d module(s) probed out "
+                 "of process, %d in process; probe '%s'",
+                 st.modulesOutOfProcess, st.modulesInProcess,
+                 pe.empty() ? "(none)" : pe.c_str() );
+    }
+
     reattachLatePlugins( /*announce*/ !startup );
 }
 

@@ -367,6 +367,32 @@ add_test(NAME qxa.early_log
 )
 set_tests_properties(qxa.early_log PROPERTIES TIMEOUT 300)
 
+# --- the INSTALLED app scans out of process (QBX-404) ------------------------
+#
+# Convention ship-plugin-probe-on-every-platform. Every case above runs the
+# build tree's binary, which always had the probe beside it; this one runs
+# ci/install.sh into a scratch HOME and then the INSTALLED app, and reads its
+# console log for the installed probe's path and an out-of-process scan verdict
+# (tests/run_install_probe.cmake). Linux only: HOME decides the destination
+# there, and that is where CI runs. Registered only for the build tree
+# ci/install.sh reads (smaragd/build), or it would install some other build's
+# binary and gate nothing about this one.
+get_filename_component(_install_bin "${CMAKE_CURRENT_SOURCE_DIR}/build" REALPATH)
+get_filename_component(_this_bin "${CMAKE_BINARY_DIR}" REALPATH)
+if(UNIX AND NOT APPLE AND TARGET smaragd_pluginprobe
+   AND _install_bin STREQUAL _this_bin)
+    add_test(NAME install.ships_plugin_probe
+        COMMAND ${CMAKE_COMMAND}
+                -DREPO=${CMAKE_CURRENT_SOURCE_DIR}/..
+                -DBINDIR=${CMAKE_RUNTIME_OUTPUT_DIRECTORY}
+                -DCASE=${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/install_probe/wait_startup_scan.qxa
+                -DOUTDIR=${CMAKE_BINARY_DIR}/test-output/install_ships_plugin_probe
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_install_probe.cmake
+        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases
+    )
+    set_tests_properties(install.ships_plugin_probe PROPERTIES TIMEOUT 300)
+endif()
+
 # mc_legacy_pull_wide is proposal 36 AC B4.6: the LEGACY PULL path, exercised
 # wide. SMARAGD_REVAL_WORKERS=0 disables the revalidator entirely, so there is no
 # scheduler, no plan and no bound input pages -- every page is materialised by
@@ -941,7 +967,13 @@ foreach(_rec record_offset_zero record_loop_takes record_loop_late_start record_
               # An input device changed DURING a take is re-applied when the
               # take lets go (QBX-387, shell inv. 96): a real press, and two
               # input ids the file backend tells apart (`file`, `fileB`).
-              live_input_device_after_take)
+              live_input_device_after_take
+              # A 44.1 kHz project on a 48 kHz device (QBX-408, proposal 60
+              # M9): the take is placed through the ONE output-latency
+              # conversion, SApplication::outputLatencyFramesProject(), and
+              # the device's 1024 frames scale to 941. It owns
+              # audio/recordingOffsetMs/qxa-record-44k.
+              record_rate_44k_on_48k_device)
     if(TEST qxa.${_rec})
         set_tests_properties(qxa.${_rec} PROPERTIES
             RUN_SERIAL TRUE

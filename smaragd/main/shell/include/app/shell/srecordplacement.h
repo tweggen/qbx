@@ -50,10 +50,15 @@
  * `SAudioRecorder`); a Cubase-style catch range is not implemented.
  *
  * DEVICE FRAMES vs PROJECT FRAMES. The two latencies come from the driver in
- * DEVICE frames at the DEVICE rate. They are scaled here by exactly the same
- * `projectRate / deviceRate` ratio `SApplication::meterLatencyFrames()` uses
- * (proposal 34); skipping it is a ~9 % error for a 44.1 k project on a 48 k
- * device.
+ * DEVICE frames at the DEVICE rate and are scaled by `projectRate /
+ * deviceRate`; skipping it is a ~9 % error for a 44.1 k project on a 48 k
+ * device. The OUTPUT term is not scaled by the recorder at all: it IS
+ * `SApplication::outputLatencyFramesProject()`, the one conversion the meters
+ * (`meterLatencyFrames()`) and the MIDI clock (`SPlayheadClock`) read as well
+ * (proposal 60 M9, QBX-408; gate `record_rate_44k_on_48k_device`, 1024 device
+ * frames at 48 k -> 941 at 44.1 k). Never restate that scaling here or in the
+ * recorder: a second copy is where the backing delay D would be missed (60 T5).
+ * The INPUT term is scaled by the recorder from the capture bridge's own rate.
  */
 struct SRecordPlacement
 {

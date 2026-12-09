@@ -1240,6 +1240,30 @@ if(TARGET twtestvst3)
     target_compile_definitions(plugins_test PRIVATE
         TW_TESTVST3_PATH="$<TARGET_FILE:twtestvst3>")
 endif()
+# Proposal 60 M1 (QBX-406): the PDC fixture (tw.test.clap.latency and its VST3
+# twin) driven by a RAW host that counts what the plugin asks for -- the
+# reported value follows the Latency parameter, and every reset re-requests a
+# restart. qbx's own backends would hide the count (twClapPlugin keeps a flag
+# only an editor drains; twVst3ComponentHandler drops a restart raised inside a
+# host call), so the test loads the modules itself through the backends'
+# private module loaders. The VST3 half needs the SDK's private include path,
+# as vst3_host_test does, and compiles only where both exist.
+if(TARGET twtestclap)
+    tw_module_test(latency_fixture_test plugins/tests/latency_fixture_test.cc tw_plugins)
+    add_dependencies(latency_fixture_test twtestclap)
+    target_include_directories(latency_fixture_test PRIVATE
+        ${TW_CLAP_DIR}/include
+        ${CMAKE_CURRENT_SOURCE_DIR}/plugins/src)
+    target_compile_definitions(latency_fixture_test PRIVATE
+        TW_TESTCLAP_PATH="$<TARGET_FILE:twtestclap>")
+    set_target_properties(latency_fixture_test PROPERTIES AUTOMOC OFF)
+    if(TARGET twtestvst3 AND TARGET vst3_probe)
+        add_dependencies(latency_fixture_test twtestvst3)
+        target_include_directories(latency_fixture_test PRIVATE ${TW_VST3_INC})
+        target_compile_definitions(latency_fixture_test PRIVATE
+            TW_TESTVST3_PATH="$<TARGET_FILE:twtestvst3>")
+    endif()
+endif()
 # QBX-313: the VST3 host objects, driven directly - IComponentHandler2::setDirty
 # is offered, reported, and filtered inside a host-initiated call. Needs the
 # backend's private header and the SDK's (private) include path, as vst3_probe

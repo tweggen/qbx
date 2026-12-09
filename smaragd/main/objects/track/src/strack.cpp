@@ -1212,6 +1212,21 @@ QString STrack::describePluginSlotKey( int slotIndex ) const
     return slot ? slot->describeKey() : QString();
 }
 
+QString STrack::describePathLatency( int slotIndex ) const
+{
+    const twComponent *c = nullptr;
+    std::shared_ptr<audio::twPluginInsert> ins;   // keeps a slot's insert alive
+    if( slotIndex < 0 ) {
+        c = cpDspChain_.get();
+    } else {
+        SPluginSlot *slot = cpPluginChain_ ? cpPluginChain_->getSlotAt( slotIndex ) : nullptr;
+        ins = slot ? slot->peekInsert() : nullptr;
+        c   = ins.get();
+    }
+    if( !c ) return QString();
+    return QStringLiteral( "own=%1" ).arg( c->ownLatencyFrames() );
+}
+
 void STrack::bumpRenderChainEpoch()
 {
     // Every model change that reaches this track passes through here on the

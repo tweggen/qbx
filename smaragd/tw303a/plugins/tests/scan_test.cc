@@ -383,6 +383,13 @@ int main( int argc, char **argv )
                                   duck.inBusChannels[0] == 2 && duck.inBusChannels[1] == 2,
                               "...with its stereo main AND stereo sidechain input bus" );
             }
+            // Proposal 60 M1: the PDC fixture is one more id in the module.
+            twPluginDescriptor latency;
+            if( audio::check( reg.findByUid( "clap", "tw.test.clap.latency", latency ),
+                              "the probe also reports the latency fixture" ) )
+                audio::check( latency.io.audioInputs == 2 && latency.io.audioOutputs == 2 &&
+                                  !latency.isInstrument,
+                              "...as a 2-in / 2-out effect" );
 
             twPluginDescriptor arp;
             if( audio::check( reg.findByUid( "clap", "tw.test.clap.arp", arp ),
@@ -551,6 +558,7 @@ int main( int argc, char **argv )
             const twPluginDescriptor *sine = nullptr;
             const twPluginDescriptor *split = nullptr;
             const twPluginDescriptor *duck  = nullptr;
+            const twPluginDescriptor *latency = nullptr;
             int nVst3 = 0;
             for( const twPluginDescriptor &d : all ) {
                 if( d.format != "vst3" ) continue;
@@ -559,9 +567,15 @@ int main( int argc, char **argv )
                 if( d.name == "TW Test VST3 Sine" ) sine = &d;
                 if( d.name == "TW Test VST3 Split" ) split = &d;
                 if( d.name == "TW Test VST3 Duck" )  duck  = &d;
+                if( d.name == "TW Test VST3 Latency" ) latency = &d;
             }
-            // FOUR since proposal 55 M3 (TestDuck).
-            audio::check( nVst3 == 4, "all four audio-effect classes reached the registry" );
+            if( audio::check( latency != nullptr, "TestLatency was scanned" ) )
+                audio::check( latency->io.audioInputs == 2 && latency->io.audioOutputs == 2 &&
+                                  !latency->isInstrument,
+                              "...as a 2-in / 2-out effect" );
+            // FOUR since proposal 55 M3 (TestDuck). FIVE since proposal 60
+            // M1 (TestLatency, the PDC fixture's twin).
+            audio::check( nVst3 == 5, "all five audio-effect classes reached the registry" );
             if( audio::check( duck != nullptr, "TestDuck was scanned" ) )
                 audio::check( duck->nInBuses == 2 && duck->inBusChannels.size() == 2 &&
                                   duck->inBusChannels[0] == 2 && duck->inBusChannels[1] == 2,

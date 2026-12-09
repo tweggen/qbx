@@ -180,12 +180,25 @@ Invariants:
 10. Crash isolation is the probe EXECUTABLE, and the app supplies its path.
    setProbeExecutable() is what turns "load foreign code in our address space"
    into "load it in a child process we can bury". The registry does not go
-   looking for it — the app knows where it is (next to the exe on Windows,
-   inside Contents/MacOS on macOS), and a registry that cannot find its own
-   probe would be untestable headlessly. When no probe is configured, or it
-   cannot be STARTED (as opposed to failing on a plugin), the scan falls back
-   in-process and logs a warning: still correct for a corrupt file, but with no
-   protection against a plugin that crashes while being instantiated.
+   looking for it — the app knows where it is, and a registry that cannot find
+   its own probe would be untestable headlessly. When no probe is configured,
+   or it cannot be STARTED (as opposed to failing on a plugin), the scan falls
+   back in-process and logs a warning: still correct for a corrupt file, but
+   with no protection against a plugin that crashes while being instantiated.
+   (The app's own "no plugin probe executable" warning is logged inside
+   SApplication's constructor; since QBX-405 it reaches the console and the
+   log file like any other line, see tw/core CONTRACT.)
+   The app looks for it beside its own executable (applicationDirPath()) on
+   every platform, and every INSTALLED build ships it there (QBX-404, convention
+   ship-plugin-probe-on-every-platform): inside the .app, in lib/smaragd/ beside
+   the binary for qbx's Linux ci/install.sh, beside smaragd.exe for the Windows
+   install and nassau-suite's installer. Which path judged each module is
+   reported, not inferred: the per-module `[scan] '<path>': N plugin(s)
+   (out-of-process|in-process)` line, and twPluginScanStats::modulesOutOfProcess
+   / modulesInProcess (they sum to modulesProbed), which the app logs with
+   probeExecutable() once a scan is over (`[app] plugin scan finished: ...`).
+   ctest `install.ships_plugin_probe` (Linux) reads that summary line from an
+   app installed by ci/install.sh.
    The probe reads its module path as UTF-8 on every platform (QBX-403). On
    Windows the narrow argv of main() is the ANSI code page, so a module under
    C:\Users\Jörg\ or a CJK folder failed its probe -- and, since a failed record
@@ -1017,6 +1030,15 @@ Known debt:
   nullptr for everything). Insert latency is reported, never compensated. (The
   effect pre-roll of inv. 40 is not compensation: it fills a latent effect's
   delay line at an out-of-order page; the output is still `latency` late.)
+  Since proposal 60 M1 (QBX-406) the graph NAMES it, and still acts on nothing:
+  twPluginInsert::ownLatencyFrames() is the slot's cached effectLatencyFrames(),
+  twPluginChain's the sum over its inserts, read by `assert-path-latency`. The
+  fixture for every PDC gate is `tw.test.clap.latency` (runtime `Latency`,
+  param id 1, default 1000, a real delay line, a restart request on EVERY
+  reset and every Latency value) and its VST3 twin `TestLatency`
+  (restartComponent(kLatencyChanged) on every activation and value);
+  `latency_fixture_test` gates both through a raw host, and
+  `qxa.latency_fixture_render` measures today's uncompensated lag exactly.
 - A GENERATOR PRE-ROLLS ON EVERY REPOSITION, and the scheduler currently renders
   each instrument page twice under a render (once per demand path), so a page at
   P with a note held since 0 pays 2 x P frames of discarded DSP. Correct and
