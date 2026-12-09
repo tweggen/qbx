@@ -712,6 +712,12 @@ offset_t SApplication::meterLatencyFrames() const
 // READOUT has to show a number while the transport is stopped - it describes
 // the device, not the playhead - while a COMPENSATION applied at a standstill
 // would shift a position nobody is playing.
+//
+// THE ONE OUTPUT-LATENCY CONVERSION (proposal 60 M9, QBX-408). The meters, the
+// MIDI clock (through meterLatencyFrames()) and the audio recorder's placement
+// (SAudioRecorder::tryAnchor_, shell inv. 22) all read this function; nothing
+// else scales the device's output latency. Plugin delay compensation adds its
+// backing delay HERE, once, for all of them.
 offset_t SApplication::outputLatencyFramesProject() const
 {
     if( !t3Speaker_ ) return 0;
