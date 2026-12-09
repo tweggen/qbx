@@ -505,6 +505,42 @@ start and a record stop MEAN in the app.
     from under a take when the last monitored lane disarms mid-recording. A
     record start while monitoring therefore does NOT gap the monitored signal.
 
+    **EVERY ARMED TRACK OF A DEVICE SEES EVERY BLOCK: ONE PULL PER DEVICE PER
+    BLOCK, FANNED OUT** (QBX-401). `pullLive()` is a POP, so it has one caller
+    per block or the stream is SPLIT: until QBX-401 each armed track's
+    `SLiveAudioInputSource` popped it, and two tracks armed on one device each
+    heard part of the input (measured on main 43c8365d, test_autosaw.wav, RMS
+    0.23096: same channels L 0.21556 / R 0.08290, different channels
+    0.22608 / 0.04720, the second track silent in 17 and 21 of 23 blocks; the
+    same while recording). `publishPlan()` now builds ONE `SLiveInputFanout`
+    per bridge with the plan, and every source of that device reads it: the
+    first source the pump renders in a block pops the block into the fan-out's
+    planar scratch, the others read the same frames, each through its own
+    channel mask. "First in a block" is a per-source SERIAL, not render order
+    and not the block's position, so it survives a reordered plan and a
+    repeated position. The resync's `discard()` (QBX-320/323) goes through
+    the same gate: the pump asks every stream source to drop `owed`, and the
+    device's one backlog is dropped once. All of it is pump-thread state built
+    on the main thread with the plan, so the pump still allocates nothing and
+    takes no lock (THREADING.md); the bridge and its contract are unchanged,
+    and recording never went through `pullLive()` (the takes read the pages
+    through each file's channel mask, and measured whole on main). Rejected:
+    one read cursor per consumer inside the bridge, which would make the
+    bridge thread track a consumer set that changes with every plan. Gates:
+    `monitor_shared_input` (same and different channels, monitored stopped
+    and while recording, and both takes; fails on main on the four monitored
+    windows) and `monitor_shared_input_resync` (a forced catch-up with two
+    tracks: the drift on both channels, and `assert-frozen-lane
+    maxInputDiscardExcessFrames="0"` - what the bridge's ring lost to
+    discards, `CaptureBridgeStats::liveDiscarded`, minus what the pump paid).
+    The drift alone does not see a double drop: a stream ring emptied too far
+    refills at the device rate, so the lag comes back and only an extra
+    block of silence per resync remains. SABOTAGES, both biting: one fan-out
+    per source (one pop per consumer, the old shape) fails both cases; the
+    fan-out shared for `pull()` but `discard()` forwarded to the bridge per
+    source fails only the resync case, on the excess (2048 = two catch-ups,
+    each dropped twice).
+
 26. **THE GROWING CLIPS ARE NOT ACTIONS; THE PLACEMENT IS ONE.** The clip that
     appears at record start is a direct model mutation, like auto-disarm: it is
     transient UI state that the one undoable step at stop replaces. At stop the
