@@ -187,6 +187,49 @@ length_t twPluginInsert::renderCore_( sample_t **outCh, idx_t nCh,
     }
     if( (idx_t)inPtrs_.size() < nCh ) inPtrs_.resize( (std::size_t)nCh );
 
+    // THE EFFECT PRE-ROLL'S INPUT (QBX-400, plugins inv. 40): a LATENT effect
+    // on a page that does not continue its last one is run over the upstream's
+    // [P - K, P) before the page, or its delay line is empty at P and the page
+    // starts with `latency` frames of silence. The processor says whether and
+    // how much; it decides again under its lock and ignores a stale length.
+    // Gathered BEFORE the page's own read and in ascending order, so this
+    // reader's hint ends P - 1 -> P and a producer the legacy pull renders
+    // still chains across the boundary. The pages are in the plan (planPage()
+    // below), so under the scheduler they are bound, not plan misses. A page
+    // that cannot be had is silence, as for the page's own input.
+    const sample_t *const *preIn = nullptr;
+    length_t preLen = positional ? proc_->effectPreRollFrames( startPos, env.getSRate() ) : 0;
+    if( preLen > 0 ) {
+        const std::size_t preStride = (std::size_t)preLen;
+        if( preGather_.size() < (std::size_t)nCh * preStride )
+            preGather_.resize( (std::size_t)nCh * preStride );
+        if( (idx_t)prePtrs_.size() < nCh ) prePtrs_.resize( (std::size_t)nCh );
+        for( idx_t c = 0; c < nCh; ++c )
+            prePtrs_[c] = preGather_.data() + (std::size_t)c * preStride;
+
+        const offset_t cap = (offset_t)twOutputPage::FRAME_CAPACITY;
+        const offset_t p0  = startPos - (offset_t)preLen;
+        for( offset_t ps = twFloorAlign( p0, cap ); ps < startPos; ps += cap ) {
+            const offset_t a = std::max<offset_t>( ps, p0 );
+            const offset_t b = std::min<offset_t>( ps + cap, startPos );
+            std::shared_ptr<twOutputPage> pg = fetchInputPage( 0, ps );
+            const bool ok = pg && pg->validAspects != 0 && pg->startPosition == ps;
+            const offset_t v = ok ? std::min<offset_t>( b, ps + (offset_t)pg->validFrames ) : a;
+            for( idx_t c = 0; c < nCh; ++c ) {
+                sample_t *dst = preGather_.data() + (std::size_t)c * preStride
+                              + (std::size_t)( a - p0 );
+                if( v > a ) {
+                    const sample_t *s = pg->channelPtr( twPageClampChannel( *pg, c ) )
+                                      + (std::size_t)( a - ps );
+                    std::copy( s, s + ( v - a ), dst );
+                }
+                if( b > std::max( v, a ) )
+                    std::fill( dst + ( std::max( v, a ) - a ), dst + ( b - a ), 0.0f );
+            }
+        }
+        preIn = prePtrs_.data();
+    }
+
     std::shared_ptr<twOutputPage> up = fetchInputPage( 0, startPos );
     const bool haveUp = up && up->validAspects != 0 && up->startPosition == startPos;
     const length_t m = haveUp
@@ -234,8 +277,36 @@ length_t twPluginInsert::renderCore_( sample_t **outCh, idx_t nCh,
     }
 
     proc_->render( inPtrs_.data(), outCh, frames, startPos, positional,
-                   env.getSRate(), aux, key, keyCh );
+                   env.getSRate(), aux, key, keyCh, preIn, preLen );
     return frames;
+}
+
+twPagePlan twPluginInsert::planPage( offset_t pageStart )
+{
+    twPagePlan plan = twComponent::planPage( pageStart );   // stamps the epoch first
+    if( !proc_ ) return plan;
+
+    const length_t k = twPluginSlotProcessor::effectPreRollLength(
+        proc_->effectLatencyFrames(), pageStart, env.getSRate() );
+    if( k <= 0 ) return plan;
+
+    std::shared_ptr<twLatchOutput> plug;
+    {
+        std::lock_guard<std::mutex> lock( mutex() );
+        if( !pInputPlugs_.empty() ) plug = pInputPlugs_[0];
+    }
+    std::shared_ptr<twComponent> producer = twProducerOf( plug.get() );
+    if( !producer ) return plan;
+
+    // Ascending and AHEAD of the page's own dep: the scheduler expands deps in
+    // order, so the producer's P - 1 node exists when its P node looks for a
+    // predecessor, and the producer renders the two in order.
+    const offset_t cap = (offset_t)twOutputPage::FRAME_CAPACITY;
+    std::vector<twPageDep> pre;
+    for( offset_t ps = twFloorAlign( pageStart - (offset_t)k, cap ); ps < pageStart; ps += cap )
+        pre.push_back( twPageDep{ producer, ps } );
+    plan.deps.insert( plan.deps.begin(), pre.begin(), pre.end() );
+    return plan;
 }
 
 length_t twPluginInsert::renderPageWide( twOutputPage &page, length_t frames,

@@ -9,6 +9,7 @@
 #include "tw/pages/io_vector.h"
 #include "tw/plugins/twplugindescriptor.h"
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -3589,6 +3590,219 @@ bool sameMain( const twOutputPage &a, const twOutputPage &b )
 
 }  // namespace
 
+// ---------------------------------------------------------------------------
+// QBX-400: A LATENT EFFECT IS PRE-ROLLED ON AN OUT-OF-ORDER PAGE (inv. 40).
+//
+// A pure N-frame delay line that REPORTS N, the shape of a linear-phase EQ or a
+// lookahead limiter with everything but the latency taken out. Before QBX-400
+// a page that did not continue the last one reset it and rendered at once, so
+// the line was empty and the page started with N frames of silence. The
+// author's ruling: pre-roll by the latency, capped at the instruments' 4 s.
+class DelayMock : public twPlugin {
+public:
+    explicit DelayMock( std::uint32_t latency ) : lat_( latency )
+    {
+        io_.audioInputs  = 2;
+        io_.audioOutputs = 2;
+        for( auto &b : buf_ ) b.assign( latency, 0.0f );
+    }
+    const twPluginIoLayout &ioLayout() const override { return io_; }
+    void prepare( std::uint32_t, std::uint32_t ) override {}
+    void process( const float *const *in, float *const *out,
+                  std::uint32_t nframes ) override
+    {
+        for( std::uint32_t i = 0; i < nframes; ++i ) {
+            for( int c = 0; c < 2; ++c ) {
+                if( lat_ == 0 ) { out[c][i] = in[c][i]; continue; }
+                const float d = buf_[c][pos_];
+                buf_[c][pos_] = in[c][i];
+                out[c][i] = d;
+            }
+            if( lat_ ) pos_ = ( pos_ + 1 ) % lat_;
+        }
+        sinceReset_ += nframes;
+    }
+    void reset() override
+    {
+        for( auto &b : buf_ ) std::fill( b.begin(), b.end(), 0.0f );
+        pos_ = 0;
+        sinceReset_ = 0;
+        ++resets_;
+    }
+    std::uint32_t reportedLatency() const override { return lat_; }
+    std::size_t       paramCount() const override { return 0; }
+    twPluginParamInfo paramInfo( std::size_t ) const override { return {}; }
+    double getParam( std::uint32_t ) const override { return 0.0; }
+    void   setParam( std::uint32_t, double ) override {}
+    std::vector<std::uint8_t> saveState() const override { return {}; }
+    bool loadState( const std::vector<std::uint8_t> & ) override { return true; }
+
+    std::uint64_t sinceReset_ = 0;   // frames processed since the last reset()
+    int           resets_     = 0;
+
+private:
+    twPluginIoLayout                 io_{};
+    std::uint32_t                    lat_;
+    std::uint32_t                    pos_ = 0;
+    std::array<std::vector<float>, 2> buf_;
+};
+
+struct DelayRig {
+    Rig        rig;
+    DelayMock *mock = nullptr;
+};
+
+static DelayRig buildDelayRig( tw303aEnvironment &env, std::uint32_t latency )
+{
+    DelayRig d;
+    auto mockOut = std::make_shared<DelayMock *>( nullptr );
+    d.rig.proc = std::make_shared<twPluginSlotProcessor>(
+        env,
+        [latency, mockOut]() -> std::unique_ptr<twPlugin> {
+            auto p = std::make_unique<DelayMock>( latency );
+            *mockOut = p.get();
+            return p;
+        },
+        twPluginIoLayout{ 2, 2 } );
+    d.rig.proc->setChannelCount( 2 );
+    d.mock = *mockOut;
+    d.rig.source = std::make_shared<TestSource>( env, 2 );
+    d.rig.source->init();
+    d.rig.insert = std::make_shared<twPluginInsert>( env, d.rig.proc );
+    d.rig.insert->init();
+    d.rig.insert->setInput( 0, d.rig.source->linkOutput( 0 ) );
+    return d;
+}
+
+// Every frame of `page` is the source `latency` frames earlier; a frame whose
+// source position is before `silentBefore` must be silence (nothing was there
+// for the line to hold). Returns the first mismatching frame, or -1.
+static long long firstDelayMismatch( const std::shared_ptr<twOutputPage> &page,
+                              const TestSource &src, offset_t pos,
+                              std::uint32_t latency, offset_t silentBefore )
+{
+    if( !page || page->channels() != 2 ) return 0;
+    const std::size_t N = twOutputPage::FRAME_CAPACITY;
+    for( idx_t c = 0; c < 2; ++c ) {
+        const sample_t *x = page->channelPtr( c );
+        for( std::size_t i = 0; i < N; ++i ) {
+            const offset_t from = pos + (offset_t)i - (offset_t)latency;
+            const float want = ( from < silentBefore ) ? 0.0f : src.value( c, from );
+            if( x[i] != want ) return (long long)i;
+        }
+    }
+    return -1;
+}
+
+static int testEffectPreRoll()
+{
+    std::cout << "=== QBX-400: a latent effect is pre-rolled on an out-of-order page ==="
+              << std::endl;
+    tw303aEnvironment env;
+    env.setSRate( 48000 );
+    const int rate = env.getSRate();
+    const offset_t N = (offset_t)twOutputPage::FRAME_CAPACITY;
+
+    // ---- latency 1000: the QBX-369 measurement, at unit scale ----------------
+    {
+        DelayRig d = buildDelayRig( env, 1000 );
+        check( d.mock && d.rig.proc->effectLatencyFrames() == 1000,
+               "the slot caches the effect's reported latency (1000)" );
+
+        // The plan names the pre-roll's input, ahead of the page's own.
+        twPagePlan plan = d.rig.insert->planPage( 2 * N );
+        check( plan.deps.size() == 2 && plan.deps[0].pageStart == N &&
+               plan.deps[1].pageStart == 2 * N &&
+               plan.deps[0].producer.get() == d.rig.source.get(),
+               "a latent insert plans the upstream page BEFORE P, then P" );
+        check( d.rig.insert->planPage( 0 ).deps.size() == 1,
+               "...but not before frame 0 (nothing there to pre-roll)" );
+
+        // A FRESH page at a page start (QBX-369: 'playing from 131072').
+        auto p2 = freezeInsert( d.rig.insert, 2 * N, rate );
+        long long bad = firstDelayMismatch( p2, *d.rig.source, 2 * N, 1000, 0 );
+        if( bad >= 0 ) std::cerr << "    first mismatch at frame " << bad << std::endl;
+        check( bad < 0, "a fresh page at 131072 plays the source 1000 frames late, "
+                        "with NO silent head" );
+        check( d.mock->sinceReset_ == 1000u + (std::uint64_t)N,
+               "...pre-rolled by EXACTLY the latency (1000 frames), not a fixed length" );
+
+        // The next page continues: no reset, no pre-roll.
+        const int resetsBefore = d.mock->resets_;
+        auto p3 = freezeInsert( d.rig.insert, 3 * N, rate );
+        check( firstDelayMismatch( p3, *d.rig.source, 3 * N, 1000, 0 ) < 0 &&
+               d.mock->resets_ == resetsBefore &&
+               d.mock->sinceReset_ == 1000u + 2u * (std::uint64_t)N,
+               "a contiguous page carries on: no reset, no pre-roll" );
+
+        // A REPOSITION (QBX-369: the hole at 131072 when played on from 96000).
+        auto p1 = freezeInsert( d.rig.insert, N, rate );
+        bad = firstDelayMismatch( p1, *d.rig.source, N, 1000, 0 );
+        if( bad >= 0 ) std::cerr << "    first mismatch at frame " << bad << std::endl;
+        check( bad < 0 && d.mock->resets_ == resetsBefore + 1 &&
+               d.mock->sinceReset_ == 1000u + (std::uint64_t)N,
+               "a reposition to 65536 resets, pre-rolls 1000 and has NO hole" );
+
+        // Page 0: K is clamped to P, so the head IS silent - by content.
+        auto p0 = freezeInsert( d.rig.insert, 0, rate );
+        check( firstDelayMismatch( p0, *d.rig.source, 0, 1000, 0 ) < 0 &&
+               d.mock->sinceReset_ == (std::uint64_t)N,
+               "page 0 is not pre-rolled; its first 1000 frames are the empty line" );
+
+        // A length decided before a racing render moved lastEnd_ is ignored:
+        // the page renders as it always did (reset, no pre-roll).
+        std::vector<float> a( (std::size_t)N ), b( (std::size_t)N ), pre( 999, 0.5f );
+        std::vector<float> o0( (std::size_t)N ), o1( (std::size_t)N );
+        const sample_t *in[2]  = { a.data(), b.data() };
+        sample_t       *out[2] = { o0.data(), o1.data() };
+        const sample_t *preIn[2] = { pre.data(), pre.data() };
+        d.rig.proc->render( in, out, (length_t)N, 5 * N, true, rate, nullptr,
+                            nullptr, 0, preIn, 999 );
+        check( d.mock->sinceReset_ == (std::uint64_t)N,
+               "a pre-roll input of the WRONG length is not used" );
+    }
+
+    // ---- latency 0: nothing changes -------------------------------------------
+    {
+        DelayRig d = buildDelayRig( env, 0 );
+        check( d.rig.proc->effectLatencyFrames() == 0 &&
+               d.rig.insert->planPage( 2 * N ).deps.size() == 1,
+               "a zero-latency effect plans exactly the base plan" );
+        freezeInsert( d.rig.insert, 2 * N, rate );
+        check( d.mock->resets_ == 0 && d.mock->sinceReset_ == (std::uint64_t)N,
+               "a zero-latency effect's fresh page: no reset, no pre-roll (as before)" );
+        freezeInsert( d.rig.insert, N, rate );
+        check( d.mock->resets_ == 1 && d.mock->sinceReset_ == (std::uint64_t)N,
+               "...and a reposition is a bare reset (as before)" );
+    }
+
+    // ---- latency 5 s: THE CAP ---------------------------------------------------
+    {
+        const std::uint32_t lat = 5u * (std::uint32_t)rate;      // 240000
+        const offset_t      cap = (offset_t)twPluginSlotProcessor::kMaxPreRollSeconds * rate;
+        DelayRig d = buildDelayRig( env, lat );
+        const offset_t P = 6 * N;                                 // 393216
+        twPagePlan plan = d.rig.insert->planPage( P );
+        check( plan.deps.size() == 4 && plan.deps[0].pageStart == 3 * N &&
+               plan.deps[3].pageStart == P,
+               "a 5 s latency plans only the 4 s the cap reads (3 pages + P)" );
+        auto p = freezeInsert( d.rig.insert, P, rate );
+        check( d.mock->sinceReset_ == (std::uint64_t)cap + (std::uint64_t)N,
+               "the pre-roll is CAPPED at 4 s (192000 frames), not the 240000 latency" );
+        long long bad = firstDelayMismatch( p, *d.rig.source, P, lat, P - cap );
+        if( bad >= 0 ) std::cerr << "    first mismatch at frame " << bad << std::endl;
+        check( bad < 0, "...so the head past the cap is silent (48000 frames) and the "
+                        "rest is the source 5 s late" );
+
+        // Near the start the cap is P itself.
+        DelayRig e = buildDelayRig( env, lat );
+        freezeInsert( e.rig.insert, 2 * N, rate );
+        check( e.mock->sinceReset_ == 2u * (std::uint64_t)N + (std::uint64_t)N,
+               "...and never reaches before frame 0 (K = P = 131072)" );
+    }
+    return gFailures;
+}
+
 static int testRoutedOutReset()
 {
     std::cout << "=== QBX-264: a routed-output change resets the plugin ===" << std::endl;
@@ -3697,6 +3911,7 @@ int testPluginInsert()
     testClapBackend();
     testClapEditor();
     testRoutedOutReset();
+    testEffectPreRoll();
 #else
     std::cout << "=== CLAP backend: SKIPPED (built without TW_HAVE_CLAP) ===" << std::endl;
 #endif
