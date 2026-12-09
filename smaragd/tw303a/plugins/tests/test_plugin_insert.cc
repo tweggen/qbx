@@ -1180,9 +1180,9 @@ static int testVst3Backend()
     // FOUR audio-effect classes since proposal 55 M3 (the gain effect, the
     // sine instrument, TestSplit and TestDuck); the instrument's separate CONTROLLER
     // class carries kVstComponentControllerClass and must NOT be enumerated as
-    // a plugin.
+    // a plugin. FIVE since proposal 60 M1: TestLatency.
     const std::vector<twPluginDescriptor> found = vst3ModuleDescriptors( TW_TESTVST3_PATH );
-    check( found.size() == 4, "the module reports exactly four audio-effect classes" );
+    check( found.size() == 5, "the module reports exactly five audio-effect classes" );
     const twPluginDescriptor *gainDesc = nullptr;
     const twPluginDescriptor *sineDesc = nullptr;
     for( const twPluginDescriptor &d : found ) {
@@ -3893,6 +3893,63 @@ static int testRoutedOutReset()
     }
     return 0;
 }
+
+// ---------------------------------------------------------------------------
+// Proposal 60 M1 (QBX-406): own(c), the graph's latency vocabulary.
+//
+// twComponent::ownLatencyFrames() is 0 for every component but a plugin insert
+// (its slot's CACHED latency, read where the instances were prepared) and a
+// plugin chain (the series sum of its inserts). Nothing aligns on it yet; this
+// gates the value assert-path-latency reports, at the engine.
+static int testOwnLatency()
+{
+    std::cout << "=== proposal 60 M1: own latency of an insert and a chain ===" << std::endl;
+    tw303aEnvironment env;
+    env.setSRate( 48000 );
+
+    DelayRig a = buildDelayRig( env, 1000 );
+    DelayRig b = buildDelayRig( env, 300 );
+    DelayRig z = buildDelayRig( env, 0 );
+    check( a.rig.insert->ownLatencyFrames() == 1000,
+           "an insert's own latency is its slot's cached latency (1000)" );
+    check( z.rig.insert->ownLatencyFrames() == 0, "...0 for a zero-latency effect" );
+    check( a.rig.source->ownLatencyFrames() == 0, "a source's own latency is 0" );
+
+    auto chain = std::make_shared<twPluginChain>( env, 2 );
+    chain->init();
+    check( chain->ownLatencyFrames() == 0, "an empty chain's own latency is 0" );
+    chain->setInput( 0, a.rig.source->linkOutput( 0 ) );
+    chain->addPlugin( a.rig.insert );
+    chain->addPlugin( z.rig.insert );
+    chain->addPlugin( b.rig.insert );
+    check( chain->ownLatencyFrames() == 1300,
+           "a chain's own latency is the SERIES sum of its inserts' (1000 + 0 + 300)" );
+    chain->removePlugin( b.rig.insert );
+    check( chain->ownLatencyFrames() == 1000, "...and follows a removal" );
+
+    // The real fixture through the real backend: the slot caches what
+    // clap.latency reported at prepare, and the insert answers it.
+    {
+        twPluginDescriptor desc;
+        desc.format = "clap";
+        desc.uid    = "tw.test.clap.latency";
+        desc.path   = TW_TESTCLAP_PATH;
+        desc.name   = "Smaragd Test Latency";
+        auto proc = std::make_shared<twPluginSlotProcessor>(
+            env, [desc]() { return pluginRegistry().instantiate( desc ); },
+            twPluginIoLayout{ 2, 2 } );
+        proc->setChannelCount( 2 );
+        auto ins = std::make_shared<twPluginInsert>( env, proc );
+        ins->init();
+        twPlugin *p = proc->plugin();
+        if( check( p != nullptr, "tw.test.clap.latency instantiates through the registry" ) ) {
+            check( p->reportedLatency() == 1000, "...and reports its default Latency, 1000" );
+            check( proc->effectLatencyFrames() == 1000 && ins->ownLatencyFrames() == 1000,
+                   "...which the slot caches and the insert's own latency answers" );
+        }
+    }
+    return gFailures;
+}
 #endif
 
 int testPluginInsert()
@@ -3912,6 +3969,7 @@ int testPluginInsert()
     testClapEditor();
     testRoutedOutReset();
     testEffectPreRoll();
+    testOwnLatency();
 #else
     std::cout << "=== CLAP backend: SKIPPED (built without TW_HAVE_CLAP) ===" << std::endl;
 #endif

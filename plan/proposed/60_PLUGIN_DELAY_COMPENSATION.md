@@ -553,7 +553,7 @@ fix (M2) has already landed as QBX-400. Every other row is one ticket.
 
 | M | What | Gate (watched failing without the change) | Depends on |
 |---|---|---|---|
-| **M1** | **The latency fixture**, `tw.test.clap.latency` and its VST3 twin (§5): a runtime `Latency` parameter and an unconditional re-report on every reset. Plus `assert-path-latency`'s scaffolding, answering `own` only. | Unit: the reported value follows the parameter; a reset re-requests a restart. A render through it is shifted by exactly `Latency` (§1.2's shape, committed; M4 changes the case's expected lag from `Latency` to 0). | — |
+| **M1** | **EXECUTED, QBX-406.** **The latency fixture**, `tw.test.clap.latency` and its VST3 twin (§5): a runtime `Latency` parameter and an unconditional re-report on every reset. Plus `assert-path-latency`'s scaffolding, answering `own` only. | Unit: the reported value follows the parameter; a reset re-requests a restart. A render through it is shifted by exactly `Latency` (§1.2's shape, committed; M4 changes the case's expected lag from `Latency` to 0). | — |
 | **M2** | **QBX-400: effect pre-roll = latency, capped at 4 s** (D9, §3.7). **EXECUTED, #510**, before this plan merged. | `qxa.effect_latency_preroll` (playback, `TW_TESTCLAP_LATENCY=1000`, `maxMissPages="0"`) and `plugins_test` "QBX-400". | — |
 | **M3** | **Latency cache and change detection** (D7, §3.6): the cached atomic on the processor; the guard moved into `SPluginSlot`; the editor-less poll; CLAP `clap.latency` host extension; VST3 `kLatencyChanged`. No alignment yet: a change only updates the cache and the badge. | Changing `Latency` at runtime updates the cache once. Fifty resets re-reporting the same value rebuild nothing (the D7 counter is 0); `plugin_restart_no_livelock` stays green. | M1 |
 | **M4** | **Graph latency and alignment at every sum** (D1, D2, §3.1, §3.3, §3.8 for plugins): `own`/`path`/`align`; offset reads at `twMixer` and the clip sum; `planPage` declaring both pages; the render session reading the root at `P + path(root)` (D11); plugin automation at `P - Lin`; the bypass copy delayed by the cached latency (D13). | The dry-L / latent-R render: lag 0, `R == L` byte for byte (it is the M1 case's verdict reversed). The same with the latent insert BYPASSED: still lag 0 against the dry track, and `assert-path-latency` unchanged across the toggle. A latent insert on a FOLDER child against a dry sibling. An automation step on a plugin after a latent insert lands on the material's frame. `assert-path-latency` reports `path` and `align`. Every golden unchanged (inv. 7). | M2, M3 |
@@ -567,6 +567,29 @@ fix (M2) has already landed as QBX-400. Every other row is one ticket.
 | **M12** | **The sweep**: every remaining §7 item, the passing-mention plans (§7.3), and a re-read of `twliveclock.h:51`. | `git grep -i "not compensated\|delay compensation is"` lists only sentences that are still true. | M5, M7, M11 |
 
 ---
+
+**Correction from the build, M1 (QBX-406, 2026-12-09).** What the plan left
+open, as built:
+
+- `Latency` DEFAULTS TO 1000 (both formats), not 0. The slot's cached latency
+  is read only at `prepare()`, and `SPluginSlot::ensureChannels()` prepares
+  BEFORE it replays a saved state, so until M3 a case can get a correct
+  non-zero `own` only from a plugin that is latent by default. A runtime
+  `set-plugin-param` moves the fixture's report and its delay at once, and the
+  cache not at all: M3's gate.
+- `own` of a TRACK is its plugin chain component's own latency, the series sum
+  of its inserts' (`twPluginChain::ownLatencyFrames()`); `slot=` asks one
+  insert. `twComponent::ownLatencyFrames()` (default 0) is the vocabulary M4
+  builds `path` and `align` on; nothing reads it to align yet.
+- `activate()` calls `clap_host_latency::changed()` when vended and requests no
+  restart; `reset()` and every `Latency` value (event, flush, state load)
+  request one, unconditionally. The VST3 twin raises
+  `restartComponent(kLatencyChanged)` on every `setActive(true)` and every
+  `Latency` value.
+- Gates: `latency_fixture_test` (a RAW host for both formats, because qbx's own
+  backends hide the restart count) and `qxa.latency_fixture_render` (lag
+  exactly 1000, 480 after a runtime change, 1000 through the VST3 twin; M4
+  flips all three to 0).
 
 ## 9. Questions raised by the first draft, and the author's answers (2026-12-09)
 

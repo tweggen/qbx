@@ -101,6 +101,11 @@ public:
     // Scoped invalidation (proposal 15): a chain has no page cache of its own,
     // but its inserts' pages bake in upstream audio — forward the bump to them.
     void bumpContentEpoch() override;
+
+    // Proposal 60 §3.1 (M1, QBX-406): the inserts are wired in SERIES, so the
+    // chain's own latency is the sum of theirs (path through a series chain).
+    // 0 with no inserts: the chain then forwards its producer's page.
+    std::uint32_t ownLatencyFrames() const override;
     void invalidatePagesInRange(offset_t start, offset_t end) override;
 
     virtual void reset() override;

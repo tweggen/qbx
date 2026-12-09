@@ -11,7 +11,7 @@
  * It is written in C on purpose: a C DLL has no libstdc++/libgcc import, so it
  * loads regardless of where the test binary runs from or what is on PATH.
  *
- * TWELVE entry points:
+ * FOURTEEN entry points:
  *
  *   tw.test.clap.gain         2 in / 2 out effect     (M1)
  *   tw.test.clap.stereoskew   2 in / 2 out effect     (M3)
@@ -25,6 +25,39 @@
  *   tw.test.clap.duck         stereo in + stereo SIDECHAIN in / stereo out (55 M3)
  *   tw.test.clap.splittail    split whose main out is a DECAYING ENVELOPE  (QBX-264)
  *   tw.test.clap.dirty        gui whose show() calls clap_host_state::mark_dirty (QBX-313)
+ *   tw.test.clap.sine.midi    the sine with a MIDI-1.0-only note input       (QBX-341)
+ *   tw.test.clap.latency      gain + a RUNTIME latency, re-reported on every reset
+ *                                                       (proposal 60 M1, QBX-406)
+ *
+ * --- tw.test.clap.latency (proposal 60 §5, M1) ---------------------------------
+ *
+ * THE PDC FIXTURE. The gain arithmetic followed by a real delay line of
+ * Latency frames, on a stereo main in/out:
+ *
+ *   id 0  "Gain"     0 .. 4, default 1          y = x * gain
+ *   id 1  "Latency"  0 .. 96000, default 1000,  out[t] = y[t - Latency]
+ *                    stepped, automatable       (reported through clap.latency)
+ *
+ * The delay line is a ring of 96001 frames per channel allocated when the
+ * instance is created, so a Latency change never allocates: it moves the read
+ * position, exactly as a real delay does, and the value applies from its
+ * event's frame. reset() clears the ring, so the first Latency frames after a
+ * reset are silence. The default is 1000 (the QBX-369 measurement's N), so an
+ * instance with no state is latent out of the box and a case that only
+ * inserts it caches the right number at prepare.
+ *
+ * IT RE-REPORTS THE WAY iPlug2 DOES (D7, trap T1). latency.get answers the
+ * CURRENT Latency at once, and request_restart() is called UNCONDITIONALLY on
+ * every reset() and on every Latency value that reaches it (a parameter event
+ * in process() or flush(), or a state load), whether or not the number moved.
+ * When the host vends clap.latency, activate() calls its changed(), which is
+ * where CLAP allows it. A host that answers every re-report by invalidating
+ * pages livelocks on this fixture; that is what it is for.
+ *
+ * clap.state is 16 bytes: Gain and Latency as little-endian doubles. It is a
+ * NEW id, so tw.test.clap.gain's blob and every case that loads it are
+ * byte-identical, and tw.test.clap.gain's own TW_TESTCLAP_LATENCY switch
+ * (QBX-400, qxa.effect_latency_preroll) is untouched.
  *
  * --- tw.test.clap.duck (proposal 55 §5, M3) ------------------------------------
  *
@@ -200,12 +233,20 @@
 #define TW_TESTCLAP_MONOSPLIT_ID "tw.test.clap.monosplit"
 #define TW_TESTCLAP_DUCK_ID    "tw.test.clap.duck"
 #define TW_TESTCLAP_SPLITTAIL_ID "tw.test.clap.splittail"
+#define TW_TESTCLAP_LATENCY_ID "tw.test.clap.latency"
 
 /* Which behaviour this instance has. tw.test.clap.gui and
  * tw.test.clap.restart share GAIN's, and are told apart by hasGui /
  * restartsOnReset rather than by a kind of their own. */
 enum tw_kind { TW_KIND_GAIN = 0, TW_KIND_SKEW = 1, TW_KIND_SINE = 2, TW_KIND_ARP = 3,
-               TW_KIND_SPLIT = 4, TW_KIND_DUCK = 5 };
+               TW_KIND_SPLIT = 4, TW_KIND_DUCK = 5, TW_KIND_LATENCY = 6 };
+
+/* tw.test.clap.latency: the Latency range, its default, and the ring that
+ * holds it (one frame more than the maximum, so a read at w - Latency never
+ * meets the write at w). */
+#define TW_LAT_MAX     96000u
+#define TW_LAT_DEFAULT 1000u
+#define TW_LAT_RING    ( TW_LAT_MAX + 1u )
 
 /* tw.test.clap.duck: frames the key stays on after its last hit. */
 #define TW_DUCK_HOLD 2048u
@@ -253,6 +294,19 @@ static const clap_plugin_descriptor_t s_desc = {
    .support_url  = "",
    .version      = "1.0.0",
    .description  = "Test fixture: stereo gain with a block-size reporter and a clipper",
+   .features     = s_features,
+};
+
+static const clap_plugin_descriptor_t s_desc_latency = {
+   .clap_version = CLAP_VERSION_INIT,
+   .id           = TW_TESTCLAP_LATENCY_ID,
+   .name         = "Smaragd Test Latency",
+   .vendor       = "Smaragd",
+   .url          = "https://github.com/tweggen/qbx",
+   .manual_url   = "",
+   .support_url  = "",
+   .version      = "1.0.0",
+   .description  = "Test fixture: gain plus a delay line of a runtime Latency, re-reported on every reset",
    .features     = s_features,
 };
 
@@ -570,6 +624,12 @@ typedef struct {
    uint32_t latency;
    uint32_t latPos;
    float   *latBuf[2];
+
+   /* tw.test.clap.latency (proposal 60 M1): the delay line is a ring of
+    * TW_LAT_RING frames, written at ringPos and read Latency frames behind
+    * it. `latency` above is the Latency parameter for this kind. */
+   float   *ring[2];
+   uint32_t ringPos;
 } tw_testclap_t;
 
 /* ---------------------------------------------------------------- params */
@@ -585,6 +645,8 @@ static uint32_t tc_params_count( const clap_plugin_t *p )
       return 1;   /* Main Level */
    if( self->kind == TW_KIND_DUCK )
       return 2;   /* Threshold, Duck Gain */
+   if( self->kind == TW_KIND_LATENCY )
+      return 2;   /* Gain, Latency */
    return 3;      /* Gain, Report Block Size, Clip Threshold */
 }
 
@@ -616,6 +678,17 @@ static bool tc_params_get_info( const clap_plugin_t *p, uint32_t index,
    }
    if( self->kind == TW_KIND_SPLIT )
       return false;
+   if( self->kind == TW_KIND_LATENCY ) {
+      if( index != 1 )
+         return false;
+      info->id            = 1;
+      info->flags         = CLAP_PARAM_IS_STEPPED | CLAP_PARAM_IS_AUTOMATABLE;
+      info->min_value     = 0.0;
+      info->max_value     = (double)TW_LAT_MAX;
+      info->default_value = (double)TW_LAT_DEFAULT;
+      strncpy( info->name, "Latency", CLAP_NAME_SIZE - 1 );
+      return true;
+   }
    if( self->kind == TW_KIND_SINE && index == 1 ) {
       /* STEREO SKEW (proposal 37 stereo gates, 2026-08-17). OFF by default, so
        * every render made before this parameter existed is byte-identical: the
@@ -666,6 +739,10 @@ static bool tc_params_get_value( const clap_plugin_t *p, clap_id id, double *out
    }
    if( id == 0 ) { *out = self->gain;   return true; }
    if( self->kind == TW_KIND_SPLIT ) return false;
+   if( self->kind == TW_KIND_LATENCY ) {
+      if( id == 1 ) { *out = (double)self->latency; return true; }
+      return false;
+   }
    if( self->kind == TW_KIND_SINE && id == 3 ) { *out = self->skew; return true; }
    if( self->kind == TW_KIND_SINE || self->kind == TW_KIND_ARP )
       return false;
@@ -702,8 +779,32 @@ static bool tc_params_text_to_value( const clap_plugin_t *p, clap_id id,
    return false;
 }
 
+/* iPlug2's SetLatency(), with the one habit that matters to a host: it asks
+ * for a restart EVERY time, never comparing the new number with the old. See
+ * the tw.test.clap.latency header. Callable from any thread the host calls
+ * the plugin on (request_restart is [thread-safe]). */
+static void tc_latency_request_restart( tw_testclap_t *self )
+{
+   if( self->host && self->host->request_restart )
+      self->host->request_restart( self->host );
+}
+
+static void tc_set_latency( tw_testclap_t *self, double value )
+{
+   double v = value < 0.0 ? 0.0 : value;
+   if( v > (double)TW_LAT_MAX )
+      v = (double)TW_LAT_MAX;
+   self->latency = (uint32_t)( v + 0.5 );   /* stepped: the nearest frame */
+   tc_latency_request_restart( self );
+}
+
 static void tc_apply_param( tw_testclap_t *self, clap_id id, double value )
 {
+   if( self->kind == TW_KIND_LATENCY ) {
+      if( id == 0 ) self->gain = value;
+      if( id == 1 ) tc_set_latency( self, value );
+      return;
+   }
    if( self->kind == TW_KIND_DUCK ) {
       if( id == 0 ) self->duckThreshold = value;
       if( id == 1 ) self->duckGain      = value;
@@ -956,6 +1057,13 @@ static bool tc_state_save( const clap_plugin_t *p, const clap_ostream_t *os )
       return tc_write_all( os, two, sizeof( two ) );
    }
 
+   if( self->kind == TW_KIND_LATENCY ) {
+      uint8_t two[16];
+      tc_put_double( two,     self->gain );
+      tc_put_double( two + 8, (double)self->latency );
+      return tc_write_all( os, two, sizeof( two ) );
+   }
+
    if( self->kind == TW_KIND_SINE ) {
       /* The skew is appended ONLY when it is on, exactly as the gain fixture's
        * clip threshold is: a default instrument's blob stays the 8 bytes every
@@ -997,6 +1105,21 @@ static bool tc_state_load( const clap_plugin_t *p, const clap_istream_t *is )
       }
       memcpy( &self->duckThreshold, two,     sizeof( double ) );
       memcpy( &self->duckGain,      two + 8, sizeof( double ) );
+      return true;
+   }
+
+   if( self->kind == TW_KIND_LATENCY ) {
+      uint8_t  two[16];
+      uint64_t got = 0;
+      while( got < sizeof( two ) ) {
+         int64_t k = is->read( is, two + got, sizeof( two ) - got );
+         if( k <= 0 ) return false;
+         got += (uint64_t)k;
+      }
+      double lat = 0.0;
+      memcpy( &self->gain, two,     sizeof( double ) );
+      memcpy( &lat,        two + 8, sizeof( double ) );
+      tc_set_latency( self, lat );   /* a re-report, as iPlug2's state load */
       return true;
    }
 
@@ -1082,6 +1205,29 @@ static void tc_latency_apply( tw_testclap_t *self, clap_audio_buffer_t *ob,
       }
       self->latPos = ( self->latPos + 1u ) % n;
    }
+}
+
+/* tw.test.clap.latency: [from, to) of the main out through the ring, in
+ * place, at the CURRENT Latency (a parameter event splits the block, so a new
+ * value applies from its own frame). Latency 0 hands back the sample just
+ * written: an identity. */
+static void tc_latency_ring( tw_testclap_t *self, clap_audio_buffer_t *ob,
+                             uint32_t from, uint32_t to )
+{
+   const uint32_t L = self->latency;
+   uint32_t       w = self->ringPos;
+   for( uint32_t i = from; i < to; ++i ) {
+      const uint32_t r = ( w + TW_LAT_RING - L ) % TW_LAT_RING;
+      for( uint32_t c = 0; c < ob->channel_count && c < 2; ++c ) {
+         float *o = ob->data32[c];
+         if( !o || !self->ring[c] )
+            continue;
+         self->ring[c][w] = o[i];
+         o[i]             = self->ring[c][r];
+      }
+      w = ( w + 1u ) % TW_LAT_RING;
+   }
+   self->ringPos = w;
 }
 
 static const clap_plugin_latency_t s_latency = { .get = tc_latency_get };
@@ -1174,6 +1320,8 @@ static void tc_destroy( const clap_plugin_t *p )
    tw_testclap_t *self = (tw_testclap_t *)p->plugin_data;
    free( self->latBuf[0] );
    free( self->latBuf[1] );
+   free( self->ring[0] );
+   free( self->ring[1] );
    free( p->plugin_data );
 }
 
@@ -1197,6 +1345,16 @@ static bool tc_activate( const clap_plugin_t *p, double sample_rate,
    self->sampleRate = sample_rate > 0.0 ? sample_rate : 48000.0;
    self->active     = 1;
    tc_request_restart_if_asked( self );
+
+   /* tw.test.clap.latency: activation is where CLAP lets a plugin say its
+    * latency changed, so it says so on every one, like iPlug2's OnReset(). A
+    * host that does not vend clap.latency is not told (and not crashed). */
+   if( self->kind == TW_KIND_LATENCY && self->host && self->host->get_extension ) {
+      const clap_host_latency_t *hl = (const clap_host_latency_t *)
+         self->host->get_extension( self->host, CLAP_EXT_LATENCY );
+      if( hl && hl->changed )
+         hl->changed( self->host );
+   }
    return true;
 }
 
@@ -1236,6 +1394,16 @@ static void tc_reset( const clap_plugin_t *p )
       if( self->latBuf[c] )
          memset( self->latBuf[c], 0, (size_t)self->latency * sizeof( float ) );
    tc_request_restart_if_asked( self );
+
+   /* tw.test.clap.latency: an empty line, and the re-report every reset makes
+    * (the restart livelock's trigger, trap T1). */
+   if( self->kind == TW_KIND_LATENCY ) {
+      self->ringPos = 0;
+      for( int c = 0; c < 2; ++c )
+         if( self->ring[c] )
+            memset( self->ring[c], 0, (size_t)TW_LAT_RING * sizeof( float ) );
+      tc_latency_request_restart( self );
+   }
 }
 
 /* --- the effects: render [from, to) with the current parameters ----------- */
@@ -1262,7 +1430,8 @@ static void tc_render_effect( tw_testclap_t *self, const clap_audio_buffer_t *ib
          memset( o + from, 0, (size_t)( to - from ) * sizeof( float ) );
          continue;
       }
-      if( !self->kind || self->kind == TW_KIND_GAIN || self->kind == TW_KIND_SPLIT ) {
+      if( !self->kind || self->kind == TW_KIND_GAIN || self->kind == TW_KIND_SPLIT ||
+          self->kind == TW_KIND_LATENCY ) {
          for( uint32_t i = from; i < to; ++i )
             o[i] = in[i] * g;
       } else if( c == 0 && ib->channel_count > 1 && ib->data32[1] ) {
@@ -1317,13 +1486,18 @@ static clap_process_status tc_process_effect( tw_testclap_t *self,
       uint32_t t = h->time < n ? h->time : n;
       if( t > pos ) {
          tc_render_effect( self, ib, ob, pos, t, n );
+         if( self->kind == TW_KIND_LATENCY )
+            tc_latency_ring( self, ob, pos, t );
          pos = t;
       }
       const clap_event_param_value_t *e = (const clap_event_param_value_t *)h;
       tc_apply_param( self, e->param_id, e->value );
    }
-   if( pos < n )
+   if( pos < n ) {
       tc_render_effect( self, ib, ob, pos, n, n );
+      if( self->kind == TW_KIND_LATENCY )
+         tc_latency_ring( self, ob, pos, n );
+   }
 
    return CLAP_PROCESS_CONTINUE;
 }
@@ -1676,7 +1850,10 @@ static clap_process_status tc_process( const clap_plugin_t *p, const clap_proces
    }
    {
       const clap_process_status st = tc_process_effect( self, proc );
-      if( st != CLAP_PROCESS_ERROR && self->latency && proc->audio_outputs_count > 0 )
+      /* tw.test.clap.gain's env-var line (QBX-400). The latency fixture ran
+       * its own ring inside tc_process_effect, segment by segment. */
+      if( st != CLAP_PROCESS_ERROR && self->kind != TW_KIND_LATENCY && self->latency &&
+          proc->audio_outputs_count > 0 )
          tc_latency_apply( self, &proc->audio_outputs[0], proc->frames_count );
       return st;
    }
@@ -1931,7 +2108,7 @@ static void tc_on_main_thread( const clap_plugin_t *p )
 static uint32_t tc_factory_count( const clap_plugin_factory_t *f )
 {
    (void)f;
-   return 13;
+   return 14;
 }
 
 static const clap_plugin_descriptor_t *
@@ -1951,6 +2128,7 @@ tc_factory_descriptor( const clap_plugin_factory_t *f, uint32_t index )
    if( index == 10 ) return &s_desc_splittail;
    if( index == 11 ) return &s_desc_dirty;
    if( index == 12 ) return &s_desc_sine_midi;
+   if( index == 13 ) return &s_desc_latency;
    return NULL;
 }
 
@@ -1977,6 +2155,8 @@ static const clap_plugin_t *tc_factory_create( const clap_plugin_factory_t *f,
    else if( !strcmp( id, TW_TESTCLAP_DUCK_ID ) )  { kind = TW_KIND_DUCK; desc = &s_desc_duck; }
    else if( !strcmp( id, TW_TESTCLAP_SPLITTAIL_ID ) )
                                                  { kind = TW_KIND_SPLIT; desc = &s_desc_splittail; }
+   else if( !strcmp( id, TW_TESTCLAP_LATENCY_ID ) )
+                                                 { kind = TW_KIND_LATENCY; desc = &s_desc_latency; }
    /* GUI behaves as GAIN in every respect that is not the gui extension - same
     * params, same ports, same DSP - so it reuses the kind rather than adding a
     * fifth branch to every switch in the file. hasGui is the only difference. */
@@ -2030,6 +2210,18 @@ static const clap_plugin_t *tc_factory_create( const clap_plugin_factory_t *f,
             free( self->latBuf[0] ); free( self->latBuf[1] ); free( self );
             return NULL;
          }
+      }
+   }
+
+   /* proposal 60 M1: the latency fixture's ring, allocated once here so a
+    * Latency change in process() never allocates. */
+   if( kind == TW_KIND_LATENCY ) {
+      self->latency = TW_LAT_DEFAULT;
+      self->ring[0] = (float *)calloc( (size_t)TW_LAT_RING, sizeof( float ) );
+      self->ring[1] = (float *)calloc( (size_t)TW_LAT_RING, sizeof( float ) );
+      if( !self->ring[0] || !self->ring[1] ) {
+         free( self->ring[0] ); free( self->ring[1] ); free( self );
+         return NULL;
       }
    }
 

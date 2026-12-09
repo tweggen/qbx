@@ -190,6 +190,16 @@ Both markers are POD thread_locals (a thread_local with a non-trivial
 destructor corrupts the heap under MinGW at 3+ threads), the counters are plain
 process-wide atomics, and marking one thread never changes another's policy.
 
+Latency vocabulary (proposal 60 §3.1, D1; M1 = QBX-406). A component reports
+its OWN latency through twComponent::ownLatencyFrames(): the frames between an
+input sample and the output sample it becomes, in project frames, 0 unless
+overridden. Today only plugins/ overrides it (an insert: its slot's cached
+latency; a chain: the series sum). M1 is the vocabulary and its describe seam
+(`assert-path-latency own=`) and NOTHING ELSE: no component reads it to align,
+delay or offset a read until M4 adds path() and align(), so every page is what
+it was. Read on the main thread; an override reads a cached value and never
+calls into a plugin.
+
 How to test: the full qxa suite exercises every sub-contract;
 render_split_slip_offset.qxa is the MapPosFn regression; `ctest -R graph_test`
 pins invariants 8-9 (links only tw_graph) and, since proposal 21 L0, the render

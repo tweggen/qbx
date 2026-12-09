@@ -299,6 +299,15 @@ public:
     /// "keyChannels=C|busChannels=S|mapping=<name>", or "".
     QString  describePluginSlotKey( int slotIndex ) const;
 
+    /// PROPOSAL 60's DESCRIBE SEAM (M1, QBX-406; assert-path-latency).
+    /// `slotIndex` < 0 answers for the TRACK: its plugin chain component's
+    /// twComponent::ownLatencyFrames() (the series sum of its inserts');
+    /// >= 0 answers for that slot's insert component alone. Both read the
+    /// graph's own function, never the plugin. "own=N", or "" when there is
+    /// no such slot or no chain. Fields are APPENDED as M4 adds path and
+    /// align, never inserted.
+    QString  describePathLatency( int slotIndex = -1 ) const;
+
     // --- events (proposal 37 3.2 / 3.2.1) ---------------------------------
     //
     // A track holds no KIND (D3): it takes whatever clips it is given, and it

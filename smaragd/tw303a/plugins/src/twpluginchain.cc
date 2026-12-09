@@ -363,6 +363,14 @@ void twPluginChain::bumpContentEpoch()
     }
 }
 
+std::uint32_t twPluginChain::ownLatencyFrames() const
+{
+    std::uint32_t sum = 0;
+    for( const std::shared_ptr<twComponent> &plugin : snapshotPlugins() )
+        if( plugin ) sum += plugin->ownLatencyFrames();
+    return sum;
+}
+
 void twPluginChain::invalidatePagesInRange(offset_t start, offset_t end)
 {
     twComponent::invalidatePagesInRange(start, end);
