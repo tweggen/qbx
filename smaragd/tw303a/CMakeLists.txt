@@ -42,6 +42,7 @@ tw_module(core
         core/include/tw/core/position_code.h
         core/include/tw/core/twqtfree.h
         core/include/tw/core/twutf8path.h
+        core/include/tw/core/twutf8args.h
         core/src/twqtfree.cc
         core/src/twcontenthash.cc
         core/src/twwarpmap.cc
@@ -531,6 +532,12 @@ if(_tw_have_clap OR _tw_have_vst3 OR _tw_have_au)
     endif()
     if(_tw_have_au)
         target_compile_definitions(smaragd_pluginprobe PRIVATE TW_HAVE_AU=1)
+    endif()
+    # QBX-403: the probe reads its module path from the WIDE command line
+    # (tw/core/twutf8args.h: CommandLineToArgvW). Both toolchains link shell32
+    # by default; named here so the probe does not depend on that.
+    if(WIN32)
+        target_link_libraries(smaragd_pluginprobe PRIVATE shell32)
     endif()
 endif()
 

@@ -30,7 +30,9 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
+#include <QJsonArray>
 #include <QJsonObject>
+#include <QProcess>
 #include <QString>
 
 #include <iostream>
@@ -403,6 +405,97 @@ int main( int argc, char **argv )
 #else
     std::cout << "  note no probe executable in this build; the out-of-process "
                  "half is skipped" << std::endl;
+#endif
+
+    // ---- 7b: the probe under a non-ASCII directory (QBX-403) ----------------
+    //
+    // The probe takes the module path on its command line. On Windows the
+    // narrow argv is the ANSI code page, so a module under C:\Users\Jörg\ or a
+    // CJK folder used to fail its probe and never appear in a scan, although the
+    // in-process loaders open it. The probe now reads the wide command line
+    // (tw/core/twutf8args.h). This section runs the APP's scan path -- the
+    // registry spawning the probe through QProcess -- on a CLAP (and a VST3,
+    // where the build has the fixture) under a directory named with a Latin-1
+    // letter AND two characters outside every ANSI code page, then runs the
+    // probe directly and checks the path it echoes.
+    //
+    // On Linux and macOS argv already is UTF-8, so this passes with or without
+    // the Windows branch; what it holds there is the whole channel (QProcess
+    // argument -> probe -> loader -> JSON) for a non-ASCII path. It is a real
+    // check of the fix only where it runs on Windows.
+#if defined( TW_PLUGINPROBE_PATH ) && defined( TW_TESTCLAP_PATH )
+    std::cout << "=== the probe under a non-ASCII directory (QBX-403) ===" << std::endl;
+    {
+        // qbx403_ä_日本, spelled as UTF-8 bytes so the source encoding the
+        // compiler assumes cannot change it.
+        const QString uniDir = QDir( root ).filePath(
+            QString::fromUtf8( "qbx403_\xC3\xA4_\xE6\x97\xA5\xE6\x9C\xAC" ) );
+        const QString uniCache = QDir( root ).filePath( "plugincache_qbx403.json" );
+        const QString uniClap  = QDir( uniDir ).filePath( "testgain.clap" );
+        bool copied = QDir().mkpath( uniDir )
+                      && QFile::copy( QString( TW_TESTCLAP_PATH ), uniClap );
+        int  nMods  = 1;
+#ifdef TW_TESTVST3_PATH
+        const QString uniVst3 = QDir( uniDir ).filePath( "testgain.vst3" );
+        copied = copied && QFile::copy( QString( TW_TESTVST3_PATH ), uniVst3 );
+        nMods  = 2;
+#endif
+        if( audio::check( copied, "copied the fixtures under the non-ASCII directory" ) ) {
+            twPluginRegistry reg;
+            reg.setSearchPaths( { uniDir.toStdString() } );
+            reg.setCachePath( uniCache.toStdString() );
+            reg.setProbeExecutable( QString( TW_PLUGINPROBE_PATH ).toStdString() );
+            reg.setProbeTimeoutMs( 30000 );
+            reg.rescan( true );
+            const twPluginScanStats s = reg.scanStats();
+            std::cout << "       non-ASCII: " << audio::statsLine( s ) << std::endl;
+            audio::check( s.modulesFound == nMods && s.modulesProbed == nMods,
+                          "every module under the non-ASCII directory went to the probe" );
+            audio::check( s.modulesFailed == 0,
+                          "...and the probe failed none of them" );
+
+            twPluginDescriptor gain;
+            if( audio::check( reg.findByUid( "clap", audio::kGainUid, gain ),
+                              "the CLAP under the non-ASCII directory is listed" ) )
+                audio::check( gain.path == uniClap.toStdString(),
+                              "...at its UTF-8 path" );
+#ifdef TW_TESTVST3_PATH
+            bool vst3Listed = false;
+            for( const twPluginDescriptor &d : reg.plugins() )
+                if( d.format == "vst3" && d.path == uniVst3.toStdString() )
+                    vst3Listed = true;
+            audio::check( vst3Listed, "the VST3 under the non-ASCII directory is listed" );
+#endif
+        }
+
+        // The probe by itself: it must open the module by the path it was given
+        // and echo that same path in its JSON. The registry ignores the echoed
+        // path (it knows where it probed), so only this check sees the probe
+        // decode its argument in a different encoding than the one it was sent.
+        if( copied ) {
+            QProcess p;
+            p.setProgram( QString( TW_PLUGINPROBE_PATH ) );
+            p.setArguments( QStringList() << uniClap );
+            p.setProcessChannelMode( QProcess::SeparateChannels );
+            p.start();
+            const bool done = p.waitForFinished( 30000 );
+            audio::check( done && p.exitStatus() == QProcess::NormalExit
+                              && p.exitCode() == 0,
+                          "the probe run directly on the non-ASCII path exits 0" );
+            const QByteArray raw = p.readAllStandardOutput();
+            const int b = raw.indexOf( TW_PROBE_JSON_BEGIN );
+            const int e = raw.indexOf( TW_PROBE_JSON_END );
+            QJsonObject obj;
+            if( b >= 0 && e > b ) {
+                const int from = b + (int) sizeof( TW_PROBE_JSON_BEGIN ) - 1;
+                obj = QJsonDocument::fromJson( raw.mid( from, e - from ) ).object();
+            }
+            audio::check( obj.value( "path" ).toString() == uniClap,
+                          "...and echoes the path it was given, unmangled" );
+            audio::check( !obj.value( "plugins" ).toArray().isEmpty(),
+                          "...with the descriptors of the module it opened" );
+        }
+    }
 #endif
 
     // ---- 8: the scan really does run off the calling thread -----------------
