@@ -422,6 +422,13 @@ A latency-reporting insert on the source's path before the aux, or on the key's
 path, makes the return or the key late by exactly that amount. No delay line is
 added (47 D8, 37 P9). Every surface that shows a latency already says so.
 
+*(Correction, QBX-369, 2026-12-09: **REVERSED.** proposal 60 (`60_PLUGIN_DELAY_COMPENSATION.md`), D5:
+returns and sidechain keys are compensated. A return is a path into a sum like
+any other, and a keyed insert aligns its key with its main input, both by the
+graph's delay lines (60 D1). Until that milestone lands, the paragraph above
+is still what the user hears. Q1 (a), an armed source's returns going silent,
+is unaffected.)*
+
 ---
 
 ## 3. Design
@@ -603,7 +610,8 @@ bus handling is gated; the `.qxa` cases use CLAP.
 
 ## 7. Out of scope
 
-- **PDC** across an aux or a key (D10).
+- **PDC** across an aux or a key (D10). *(Correction, QBX-369, 2026-12-09: D10 is
+  reversed; it is proposal 60 (`60_PLUGIN_DELAY_COMPENSATION.md`), D5.)*
 - **AU** aux outputs and sidechain inputs: AU renders one element today and the
   backend is unverified as a whole (plugins inv. 35). Filed as a follow-up when
   M1 lands; until then an AU plugin's aux buses stay unroutable and the menu

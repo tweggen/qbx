@@ -17,6 +17,9 @@
 > send. **PDC stays out of scope** — plugin delay compensation is unimplemented
 > project-wide (37 P9) and a send is not the place to introduce it. The other
 > two are here.
+>
+> *(Correction, QBX-369, 2026-12-09: PDC is in scope now, as proposal 60 (`60_PLUGIN_DELAY_COMPENSATION.md`),
+> and its D5 compensates sends too. D8 below is reversed; see the note there.)*
 
 ## Reading list, before any milestone
 
@@ -212,6 +215,14 @@ send bus is a different `twMixer` that it never inspects. The master's own
 inputs — the tracks and the send lanes — stay at unity exactly as they are now.
 
 ### D8. PDC across a send is OUT OF SCOPE, and every surface that shows a latency says so
+
+*(Correction, QBX-369, 2026-12-09: **REVERSED.** The author put PDC in scope on
+2026-12-05 and ruled on 2026-12-09 that sends, aux/returns and sidechain keys
+are all compensated (proposal 60 (`60_PLUGIN_DELAY_COMPENSATION.md`), D5). A send bus is a sum like any
+other, and the graph aligns its inputs with delay lines (60 D1). Until 60's
+milestone for sends lands, what D8 describes is still what the user hears,
+and the surfaces that say so stay as they are; they flip with that milestone
+(60 §7). D9 below is unaffected: a live lane still does not feed a send.)*
 
 Unchanged from 37 P9 and 45. A latency-reporting insert on a send lane makes the
 wet path late by exactly its reported amount. This proposal adds no delay line
@@ -591,7 +602,8 @@ would erase the fact that the plan changed.
 
 ## What this proposal will NOT gate
 
-- **PDC across a send** (D8) — not implemented.
+- **PDC across a send** (D8) — not implemented. *(Correction, QBX-369, 2026-12-09:
+  D8 is reversed; it is proposal 60 (`60_PLUGIN_DELAY_COMPENSATION.md`), D5.)*
 - **Real device latency** under a send-heavy project. Every measurement here is
   against the capture backend, as everywhere else in this repo.
 - **The monitored-send dropout** until M4 pins it (D9). M1-M3 implement option

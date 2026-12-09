@@ -1,0 +1,601 @@
+# Proposal 60 — Plugin delay compensation
+
+**Ticket:** QBX-369. **Status:** PROPOSED (2026-12-09), not built. The decisions
+in §2 are the author's: PDC was put in scope on 2026-12-05 (*"Please file
+ticket about PDC. We will need to put it in scope now."*). The rulings D1-D10
+were given on 2026-12-09. D11-D15 answer the questions the first draft of this
+plan raised, and were given the same day. Each is logged in thinktank as a
+stated convention on QBX-369. Written against `origin/main` `1c2e8e70`; every `file:line` below
+was re-read there.
+
+**Why.** A plugin that reports latency delays its own output by that much, and
+nothing in qbx removes it: not the offline render, not playback, not the live
+lane (§1.2, measured). Until now that was the standing decision (37 P9), restated
+in six plans, four CONTRACTs, `docs/PROJECT_OVERVIEW.md` and `docs/ACTIONS.md`,
+and every surface that shows a latency says it is not compensated. This plan
+reverses 37 P9, 45's exclusion of sends, 47 D8 and 55 D10. It also lists every
+sentence that has to flip when the behaviour lands (§7), because those
+sentences describe what the user hears.
+
+---
+
+## 0. Prerequisite reading
+
+1. `plan/proposed/37_MIDI_INSTRUMENTS_AUTOMATION.md` D4 (instrument
+   continuity: reset, chase, pre-roll K, capped at 4 s) and P9.
+2. `plan/proposed/21_REALTIME_DATAFLOW_INTEGRATION.md` and
+   `smaragd/main/shell/CONTRACT.md` "The live lane" (inv. 11-18): the live
+   plan, the pump, the ring, LinearSplit versus Closure.
+3. `smaragd/main/shell/include/app/shell/srecordplacement.h` (the placement
+   conversion and its sign derivation) and shell inv. 6, 19-22, 25 (meters,
+   placement, `SPlayheadClock`).
+4. `plan/proposed/47_SEND_ROUTING.md` D8/D9 and
+   `plan/proposed/55_RETURN_TRACKS_AND_SIDECHAIN.md` D10, T9, Q1: the send
+   bus, the aux tap and the key, and why a live lane feeds none of them.
+5. `docs/contracts/FREEZE_PROTOCOL.md` and `twcomponent.h` (`freezePage`,
+   `planPage`, `fetchInputPage`): the page graph is random access and strictly
+   page-aligned today.
+6. `smaragd/tw303a/plugins/CONTRACT.md` around line 1251 and
+   `spluginnativeeditor.cpp:850-899`: the restart livelock and the guard that
+   closed it.
+
+---
+
+## 1. What is true today
+
+### 1.1 Reported everywhere, acted on nowhere
+
+- `twPlugin::reportedLatency()` is at the ABI (`twplugin.h:71`) for all three
+  formats (`twclapplugin.cc:1163`, `twvst3plugin.cc:1005`,
+  `twauplugin.cc:95`). `SPluginSlot::reportedLatencyFrames()`
+  (`spluginslot.cpp:857-862`) surfaces instance 0's value. The FX strip's badge
+  and chain total (`splugineffectstrip.cpp:428, 579, 639, 667-680`), the native
+  editor (`spluginnativeeditor.cpp:875`) and the transport readout's tooltip
+  (`smainwindow.cpp:835-841`) display it.
+- **`twComponent` has no latency concept.** It lives in
+  `smaragd/tw303a/graph/include/tw/graph/twcomponent.h`; the ticket's
+  `tw303a/components/**` does not exist. The graph is strictly page-aligned:
+  `twPluginInsert::renderCore_` fetches its upstream at its own position
+  (`twplugininsert.cc:233-234`), and `planPage`'s base implementation is "one
+  grid-aligned dep per streaming input plug" (`twcomponent.h:710`).
+- The live plan renders the same slot processors block by block
+  (`twliveplan.h:93`). It sums frozen inputs at the block's own position
+  (`twlivepump.cc:554-600`), and the RT adds the ring to the root page at
+  `blockStart` (`twspeaker.cc:1196-1228`).
+- **Device latency compensation is complete** and is the model:
+  `SRecordPlacement` states one conversion with its sign derivation
+  (`srecordplacement.h:9-56`), scaled from device to project frames by the
+  ratio `SApplication::meterLatencyFrames()` uses (`sapplication.cpp:702-720`).
+  `SPlayheadClock` (shell inv. 25) serves MIDI record and MIDI out through
+  that same function. **One copy is private.** The audio recorder scales the
+  device output latency itself (`saudiorecorder.cpp:425-435`), beside
+  `SApplication::outputLatencyFramesProject()`.
+
+### 1.2 The measurement (decision 2), 2026-12-08
+
+**Every path carries an insert's latency, exactly and bit for bit; nothing
+compensates.** The fixture was `tw.test.clap.gain`, patched locally so that
+`TW_TESTCLAP_LATENCY=N` makes it report N through `clap.latency` and delay its
+main out by exactly N frames. N = 1000, 48 kHz.
+
+| path | harness | result, N = 1000 | control (unset) |
+|---|---|---|---|
+| offline `render` | dry track hard L, latent track hard R, the same stereo sawtooth at frame 48000 on both | `R[t] == L[t-1000]` across the whole file, max difference 0. Onsets 49526 and 50526 | lag 0, max difference 0 |
+| playback from 0 | `toggle-playback`, `dump-playback-capture` | lag exactly 1000, max difference 0 over 195584 frames | lag 0 |
+| playback from 96000 (inside page 1) | the same | lag 1000, max difference 0 | lag 0 |
+| live lane | ONE armed track monitoring the paced `test_gapsaw.wav` through the insert, compared across runs (capture frame 0 is the device start, reproducible) | every onset and end +1000. The N = 1000 capture equals the unset capture shifted by 1000, max difference 0 over 431128 frames, 2 runs each | onsets identical run to run |
+
+The strip saw what the fixture reported (`assert-plugin-strip`:
+`latency=1000`, and `latency=0` unset). **Consequence:** the render needs PDC
+exactly as much as the live lane (D2). No committed golden moves today,
+because both in-repo fixtures report 0 by default (`twtestclap.c:1061`,
+`twtestvst3.cpp:330, 1024`; `test_plugin_insert.cc:910, 1077` assert it).
+
+**Two defects the measurement exposed, filed separately, and both FIXED on
+main since:**
+
+- **QBX-400 (#510).** An effect had no pre-roll. `twPluginSlotProcessor::render`
+  reset it on a non-contiguous page and, unlike the generator half
+  (`preRoll_nolock`), did not rebuild its state. A latent effect therefore
+  played N frames of exact silence at the start of every page frozen out of
+  order. Measured 2 of 2 runs, control 0:
+  - Playing from 131072, a page start, the first 1000 frames were silent.
+  - A later play from 96000 had a 1000-frame hole mid-playback at timeline
+    131072.
+  - The fix is D9, now plugins inv. 40: `K = min(latency, 4 s, P)` from
+    `effectPreRollLength()` (`twpluginslotproc.cc:1447`), with the latency
+    cached at preparation (`effectLatencyFrames()`, `twpluginslotproc.h:438`).
+    It is gated by `qxa.effect_latency_preroll` and `plugins_test` "QBX-400".
+    M2 is therefore done.
+- **QBX-401 (#511).** Two armed audio tracks on one input device split the live
+  stream between them, because each `SLiveAudioInputSource` popped the
+  bridge's single-consumer live ring. Fixed by a shared fan-out
+  (`qxa.monitor_shared_input`, `qxa.monitor_shared_input_resync`), so the live
+  gates in §8 may arm two audio tracks.
+
+The harness (cases, runner, analysis scripts) is recorded on QBX-369. Its
+fixture patch landed on main with QBX-400 (`3c24184a`):
+`TW_TESTCLAP_LATENCY=N` makes `tw.test.clap.gain` report N and delay its main
+out by N. M1 turns that environment variable into a runtime parameter (D7).
+
+---
+
+## 2. The author's decisions (2026-12-09)
+
+| # | Decision |
+|---|---|
+| D1 | **Latency lives in the RENDER GRAPH.** A `twComponent` reports its own latency. The graph aligns paths with delay lines at EVERY sum, whether qbx's own mixer sums or not. |
+| D2 | **The offline render and playback need PDC.** This is a measured fact (§1.2), not a presumption. |
+| D3 | **The live lane is compensated by DELAYING THE BACKING** by the live chain's latency. A **constrain** switch, while on, stops delaying the backing. It does NOT bypass plugins. Constrain is a per-user, vault-roaming work-style preference, **default OFF**. It gets a row in `sprefgroups.cpp` and in shell inv. 81's table, and a transport toggle reads the same value. |
+| D4 | **The take lands where it was heard.** The backing delay D is subtracted inside `SRecordPlacement`'s one formula, with the derivation in its header. First, the recorder's private output-latency scaling (`saudiorecorder.cpp:425-435`) is merged with `SApplication::outputLatencyFramesProject()`. |
+| D5 | **Sends, aux/returns and sidechain keys are compensated**, as tracks are. This reverses 47 D8, 55 D10 and 45's exclusion. |
+| D6 | **The drawn playhead follows what is HEARD**: device output latency + D. Meters, MIDI out and MIDI record use the same single conversion. Shell inv. 6 changes when that milestone lands. |
+| D7 | **Follow real latency changes, and only real ones.** Cache latency per slot and rebuild only on a real change; `SPluginNativeEditor::handleRestart()`'s guard moves into `SPluginSlot`. Watch slots with no open editor. Add CLAP's host latency extension and VST3 `kLatencyChanged` handling. The test fixture takes latency as a runtime parameter and re-reports it on every reset. |
+| D8 | **Captures store aligned pages.** A freeze, an arrangement capture or a sampler bounce compensates its contents when it renders, stores aligned pages, and reports latency 0 to the graph outside. Latency is never carried as metadata and never compensated twice. Gate: a latent insert inside a placed arrangement. |
+| D9 | **An effect is pre-rolled by its reported latency, capped at the instruments' 4 s**, on an out-of-order page. A latent effect never outputs silence at a page start. This is QBX-400's fix. |
+| D10 | **Automation and the note feed follow the material.** A plugin's automation, and an instrument's note feed, are evaluated at the timeline position of the audio the plugin is processing, not at the block's engine position. |
+| D11 | **The root is read ahead by its path latency.** The render, the playback readahead and RT, and every capture read a root at `P + path(root)`. Playback starts on time, and the only latency heard beyond the device is D (§3.3). |
+| D12 | **A delay change while the transport runs jumps at once**, under the existing flip crossfade. This covers a change of D (arming or disarming a latent chain) and of `path(root)` (a plugin's latency changing). The backing repeats or skips the difference once. |
+| D13 | **A bypassed plugin keeps its latency.** The bypass path delays its copy of the input by the cached latency, so a bypass toggle re-aligns nothing. |
+| D14 | **Under constrain, live paths stay aligned with each other.** The shorter live path is delayed in the pump. Only the BACKING delay is dropped. |
+| D15 | **The constrain key roams in the RECORDING group** (`Group::Recording` in `sprefgroups.cpp`, and the same row in shell inv. 81's table). |
+
+### 2.1 Alternatives considered and rejected
+
+- **Advance the latent insert instead of delaying the others (rejected by
+  D1).** qbx's frozen domain is a random-access, pull-based page graph. A
+  page at P may ask its producer for any position, so a latent insert could
+  have been read at P+L: the plugin's output, re-aligned to the timeline at
+  its own output.
+  - What it would have bought: zero added latency for everything frozen; no
+    delay lines at any sum; sends, returns, keys and captures aligned by
+    construction; no playhead or placement term outside the live lane.
+    (Ardour does the disk-side equivalent: its disk readers read ahead by a
+    route's playback latency.)
+  - It was the phase-1 recommendation, and it is recorded here as a
+    considered alternative.
+  - The author chose the graph model instead. Latency is a property of every
+    component and is aligned where paths meet, which is the model every
+    real-time DAW uses (Cubase, Pro Tools, REAPER, Bitwig, Logic in "All"
+    mode). One vocabulary then covers the frozen graph and the live plan,
+    where the same delays are real, stateful delay lines.
+- **Compensate only at qbx's own summing points** (`SStdMixer` and the live
+  plan builder), leaving `twComponent` ignorant. Rejected by D1. Every sum the
+  app does not own (the send bus, the return's aux tap, the key port) would
+  need its own special case, and the engine could not answer "what is this
+  path's latency" for a gate.
+- **Leave the live path uncompensated** (monitoring late by its chain, backing
+  untouched). Rejected by D3: the backing is delayed, and constrain is the
+  escape. Cubase's "Constrain Delay Compensation", Logic's "Low Latency Mode"
+  and Ableton's "Reduced Latency When Monitoring" are the same escape. qbx's
+  version, unlike those, never bypasses a plugin.
+- **Carry a capture's leftover latency as metadata** for the placing root to
+  compensate. Rejected by D8: a capture stores aligned pages.
+
+---
+
+## 3. Design
+
+### 3.1 The vocabulary: own latency, path latency, alignment delay
+
+Three numbers, all in PROJECT frames:
+
+- **`own(c)`**, a component's own latency: the frames between an input sample
+  and the output sample it becomes. It is 0 for every component except:
+  - `twPluginInsert`, whose own latency is its slot's CACHED reported latency
+    (§3.6). It is 0 while the slot is Missing or Unsupported. For a DualMono
+    slot it is the max over its instances. **A bypassed slot keeps it (D13).**
+    The bypass copy (`twPluginSlotMode::Transparent`'s input-to-output copy)
+    is delayed by the same cached latency, so a bypass toggle changes no
+    `path` and re-aligns nothing.
+  - delay lines (below), whose own latency is their delay.
+- **`path(c)`**, the latency of the material at c's output relative to the
+  timeline: `path(c) = own(c) + max over c's inputs i of path(i)`. A source (a
+  clip reader, an instrument's slot 0 with no audio input) has `path = own`.
+- **`align(s, i)`**, the delay a sum s adds on its input i:
+  `align(s, i) = max_j path(j) - path(i)`. After alignment every input of s
+  carries the same latency, so the sum is coherent.
+
+`path` is computed on the main thread whenever the wiring changes, or when
+an `own` changes (§3.6). It is published to the components as plain values.
+No render thread walks the graph to compute it.
+
+**What counts as a sum.** Every component with more than one STREAMING input,
+plus the keyed insert's two ports:
+
+- `twMixer`: the master sum, a folder sum, a send bus (47's bus is a
+  `twMixer`).
+- `twTrackMix`'s clip sum. Its inputs are sources with `path = 0`, so it never
+  delays today. It is listed so that a latent source added later is not
+  missed.
+- `twPluginInsert`'s main input against its key port (55 M3). The key and the
+  main input are aligned to each other before the plugin sees them, so a
+  ducker ducks the beat it is keyed by (D5).
+- A return is not a sum. `twPluginAuxTap` reads its insert's side page and has
+  `path = path(insert)`, because the aux bus left the same `process()` call.
+  The return's material meets the rest at the master sum and is aligned there.
+
+**The delay line, in the page graph, is an offset read.** A delay of d on
+input i makes the sum read i's producer at `[P-d, P-d+N)`. That range spans
+two producer pages, so `planPage` declares both (`twcomponent.h:710`) and the
+read goes through `fetchInputPage` twice (`twcomponent.h:225`). It holds no
+state, so unlike a ring buffer it survives out-of-order pages and needs no
+pre-roll. Positions before 0 read silence.
+
+**In the live plan the delay lines are real.** The pump renders block by block
+and cannot read ahead, so a live sum's alignment delay is a stateful delay
+line in the plan's scratch, allocated by `twLivePlan::finalize()` (no
+allocation on the pump).
+
+### 3.2 Where latency is read from (D7)
+
+`twPluginSlotProcessor` holds the cached latency as an atomic. QBX-400 started
+it: `effectLatency_`, read through `effectLatencyFrames()`
+(`twpluginslotproc.h:438, 566`), is cached where the instances are prepared.
+This plan makes it THE latency of the slot, for instruments as well as
+effects, and writes it on the main thread only:
+
+- at `prepare()`/activation (as today);
+- on a real change detected by `SPluginSlot` (§3.6).
+
+The engine never calls `reportedLatency()` on a worker:
+
+- CLAP's `latency.get` is main-thread and needs an activated plugin.
+- VST3's `getLatencySamples()` is read today with no host lock
+  (`twvst3plugin.cc:1005-1008`).
+
+### 3.3 Where the graph's own latency leaves: the outputs read the root ahead
+
+D1 makes every sum coherent, so the ROOT's output is the timeline delayed by
+`path(root)`. Three rulings fix what happens to that delay:
+
+- D2: a render must be aligned to the timeline.
+- D8: a capture "compensates its contents when it renders … and reports
+  latency 0 outside".
+- D3: the backing is delayed "by the live chain's latency". With no live
+  chain, it is not delayed at all.
+
+Read together, the frozen graph's own latency is removed where the root's
+output is CONSUMED. **Every consumer of a root reads it at `P + path(root)`:**
+
+- the render session (`render_session.cc:309`): the file starts aligned at 0;
+- the playback readahead and the RT's root reads (`audio_engine.cc:556,
+  1231-1402`);
+- a capture of an arrangement root and a sampler bounce: the capture page at P
+  holds the inner root at `P + path(inner root)`, and reports 0 (D8).
+
+This is the one place the graph's material is read ahead. It is a single
+offset at each consumer, not per insert, so it does not reintroduce the
+rejected alternative of §2.1. The author confirmed this reading as D11:
+playback starts on time, and the only latency heard beyond the device is D.
+
+### 3.4 The live lane: the backing delay D (D3)
+
+The live closure renders through the pump (armed tracks, their folders, the
+master in Closure, the metronome). Its members have live path latencies
+computed with the same `path` arithmetic over the live plan.
+
+**D** is the largest live path latency at the point where live and frozen
+material meet:
+
+- the ring in the RT, in LinearSplit;
+- the pump's folder and master sums, in Closure.
+
+With constrain on, or with no live lane, **D = 0**.
+
+The backing is delayed by D at every point where frozen material enters the
+live mix:
+
+- **LinearSplit:** the RT reads the root at `P + path(root) - D`
+  (`twspeaker.cc:1205`, the gate's `wantPos`), and the ring at P.
+- **Closure, and a live folder:** the pump reads each frozen input at
+  `pos + path(input) - D` (`twlivepump.cc:554`, `sumFrozenInput`), and its
+  own live members are aligned with real delay lines (§3.1).
+- **The metronome** is positional and is rendered at `pos - D`, so the click
+  stays with the backing it counts.
+
+**Constrain** (`SOpt`, default off) sets D to 0. It roams in the RECORDING
+group (D15): a `Group::Recording` row in `sprefgroups.cpp` and the same row in
+shell inv. 81's table, in the commit that adds the key. The live path then
+plays late by its chain latency, as it does today, and the backing is not
+delayed. It never bypasses a plugin. **The live paths stay aligned with each
+other (D14):** the pump's live delay lines are kept, and the shorter live path
+is still delayed to the longest. A transport toggle and the Options page read
+and write the same key.
+
+**A change of D while the transport runs jumps at once (D12).** Arming or
+disarming a latent chain, toggling constrain, or a live member's latency
+changing publishes a plan with the new D. The RT and the pump move their
+backing reads to the new offset under the existing flip crossfade (`liveFade_`,
+`flipEpoch`; T4), so the backing repeats or skips the difference once.
+
+Sends, returns and keys add nothing here. A live lane feeds no send (47 D9),
+and a live-owned source's returns are silent and its key path absent (55 T9,
+Q1). Those remain as they are.
+
+### 3.5 Placement, playhead, meters and MIDI: one "heard" conversion (D4, D6)
+
+What the performer hears at host time t is the frame published at t, minus:
+
+- the device output latency;
+- D, because the backing is delayed by D.
+
+There is one function for it, `heardLatencyFramesProject() = out + D`. It
+replaces `outputLatencyFramesProject()` as the single conversion:
+
+- **Placement (D4).** `placementFrame(k) = P0 + k - in - (out + D) + user`.
+  The derivation in `srecordplacement.h` gains D's line: the performer plays
+  to the backing they HEAR, which is D later than the device position. The
+  recorder's private scaling (`saudiorecorder.cpp:425-435`) is merged into the
+  shared function FIRST (M9), so there is one place to add D. D is read with
+  the anchor (shell inv. 22's rule for the output latency) and is constant for
+  the take.
+- **MIDI record and MIDI out** go through `SPlayheadClock`, which already
+  calls the shared function (shell inv. 25), so they follow with no code of
+  their own.
+- **Meters** (shell inv. 6) and the **drawn playhead** read the heard
+  position. Inv. 6's "meters trail the DRAWN playhead by the device latency,
+  because the playhead itself is uncompensated" stops being true. That
+  milestone (M11) rewrites inv. 6.
+
+### 3.6 Runtime latency changes (D7)
+
+- **The guard moves down.** `SPluginNativeEditor::handleRestart()`
+  (`spluginnativeeditor.cpp:873-899`) compares latency and parameter count
+  before acting. The comparison moves into `SPluginSlot`, against the slot's
+  cached latency. A re-report of the same value changes nothing: no
+  invalidation and no rebuild. That is what keeps the iPlug2 restart storm
+  (every reset re-reports, `plugins/CONTRACT.md` ~1251) from becoming a
+  livelock once acting on latency means rebuilding alignment.
+- **Slots with no open editor are watched.** Restarts are drained only by an
+  open editor today (`twclapplugin.cc:1306-1320`, `twvst3editor.cc:280`). A
+  low-rate main-thread poll in `SPluginSlot` drains them for every slot, so a
+  latency change made by a preset load or by automation is seen.
+- **CLAP:** the host vends `clap.latency` (`hostGetExtension`,
+  `twclapplugin.cc:434-458`, does not today). `changed()` records a pending
+  change, and the spec's restart (deactivate, re-activate, re-query) is
+  performed on the main thread.
+- **VST3:** `kLatencyChanged` is recorded separately from the other restart
+  flags (`twvst3host.h:344-347` already separates them) and handled the same
+  way.
+- **A real change** re-reads the latency on the main thread, recomputes
+  `path`, and invalidates the pages whose alignment moved, through the
+  existing render-path invalidation. In the live lane it republishes the plan.
+- **While the transport runs** (D12), a changed `path(root)` moves the root
+  read-ahead of §3.3 at once, under the same flip crossfade as a change of D.
+  The backing repeats or skips the difference once. There is no deferral to
+  the next transport start.
+
+### 3.7 Effect pre-roll (D9): built by QBX-400
+
+**Executed on main (#510, plugins inv. 40).** On a page that does not continue
+the last one, a latent effect is reset and run over its upstream's
+`[P-K, P)` with the output discarded, where `K = min(latency, 4 s, P)`
+(`effectPreRollLength()`, `twpluginslotproc.cc:1447`; the 4 s is the
+instruments' `kMaxPreRollSeconds`, `twpluginslotproc.h:453`). The insert plans
+those upstream pages too (`twPluginInsert::planPage`), so a pre-roll is not a
+scheduler miss. The live pump hands no input and never pre-rolls an effect.
+
+What this plan adds: once M3 makes the cached latency follow real changes
+(D7), `K` follows it with no change of its own, and the alignment delay lines
+of §3.1 need no pre-roll (an offset read holds no state).
+
+### 3.8 Automation and the note feed follow the material (D10)
+
+A component whose input path latency is `Lin = max path(i)` (before its own
+latency) processes, at block position P, material that belongs to timeline
+position `P - Lin`. Its automation is therefore evaluated at `P - Lin`. This
+covers:
+
+- a plugin's parameter lanes (`buildAutomationForChunk_nolock`);
+- `twGainStage`'s fader and pan curves;
+- a send's level.
+
+The same goes for an instrument's sequenced note feed (`events_->collect`): it
+is evaluated at the timeline position of the material the instrument is
+producing. For slot 0 of an ordinary track `Lin` is 0 and nothing moves. In
+the live lane the same rule uses the live path latency.
+
+---
+
+## 4. Invariants (new)
+
+1. **One latency vocabulary.** `own`, `path` and `align` (§3.1) are the only
+   latency quantities in the graph and the live plan. They are computed on the
+   main thread and published as values. A render thread never calls
+   `reportedLatency()`.
+2. **Every sum is coherent.** After alignment, every input of a sum carries
+   the same `path`. That includes the master, folders, send buses, the clip
+   sum, and the main/key pair of a keyed insert.
+3. **The root's latency is removed once, where the root is consumed** (§3.3).
+   A capture stores aligned pages and reports 0. Nothing is compensated twice
+   (D8).
+4. **D is the only latency term the user hears beyond the device** (D11). It enters
+   the heard conversion, placement, meters, MIDI and the playhead through ONE
+   function (D4, D6). With constrain on, D is 0.
+5. **A re-report of an unchanged latency changes nothing** (D7). The cached
+   value is compared before anything is invalidated.
+6. **A latent effect never outputs silence at a page start** (D9). Pre-roll is
+   `min(latency, 4 s)`.
+7. **With every latency 0, every page is byte-identical to today.** No delay
+   is inserted, no read is offset, D is 0. This is what keeps the golden
+   corpus still until a case adds a latent plugin.
+8. **Bypass never moves alignment** (D13). A bypassed slot reports its cached
+   latency and its bypass copy is delayed by it.
+9. **A delay change is applied at once, crossfaded, never deferred** (D12).
+   One flip per change; the backing repeats or skips the difference exactly
+   once.
+
+---
+
+## 5. Fixture and gate tooling
+
+- **The fixture (M1).**
+  - A new CLAP entry `tw.test.clap.latency`: the gain arithmetic followed by a
+    delay line of `Latency` frames. `Latency` is a parameter (id 1, 0..96000,
+    stepped), changeable at runtime and automatable.
+  - It reports `Latency` through `clap.latency`. On every `reset()` and every
+    `Latency` change it calls `request_restart()` UNCONDITIONALLY, as iPlug2's
+    `SetLatency()` does. When the host vends `clap.latency`, it calls
+    `changed()` inside activation.
+  - A VST3 twin in `twtestvst3.cpp` does `restartComponent(kLatencyChanged)`.
+  - It is a NEW id, so `tw.test.clap.gain`'s state blob and every case that
+    loads it stay byte-identical. The scan and browser assertions that list
+    the fixture's ids grow by one.
+  - Starting point: main's `TW_TESTCLAP_LATENCY` patch of `tw.test.clap.gain`
+    (`3c24184a`, QBX-400). Its environment variable stays for
+    `qxa.effect_latency_preroll`, or that case moves to the new id.
+- **The measurement seam.** `assert-audio-onset` with `refChannel` (QBX-271)
+  already measures one channel's onset against another in the same file. Two
+  tracks panned hard L/R, one dry and one latent, give the lag in one capture
+  with no scheduling jitter. §1.2's harness is this shape.
+- **A describe seam for the graph:** `assert-path-latency trackPath=…
+  own=… path=… align=…`. It reports the same function the product calls, not a
+  recomputation, and every field is appended, never inserted.
+- **A counter for D7:** latency re-reads, real changes, and rebuilds caused by
+  them, asserted with `assert-log` or a describe field, so "a re-report of the
+  same value rebuilt nothing" is a number.
+
+---
+
+## 6. Traps
+
+| # | Trap |
+|---|---|
+| T1 | **The restart livelock, re-armed.** Acting on latency means invalidating pages, which re-freezes them out of order, which resets the plugin, which re-reports its latency. The compare against the cached value must come before any invalidation, and the fixture must re-report on every reset so the gate exercises exactly this. |
+| T2 | **A two-page offset read under the scheduler.** An aligned input spans two producer pages. `planPage` must declare both, or the dataflow scheduler records a miss and falls back to the recursive pull on every page. |
+| T3 | **The ring is a stream (`twspeaker.cc:1190-1195`).** D shifts the ROOT read, never the ring's cursor. |
+| T4 | **The flip epoch.** Arming changes D. The RT's `flipEpoch` gate (`twliveplan.h:150-155`) must cover a D change as it covers an exclusion change, or the RT sums a root read at the old offset onto a ring built for the new one. |
+| T5 | **Two copies of the output latency.** Adding D to `outputLatencyFramesProject()` and not to the recorder's private scaling would place every take D frames off while every other surface agreed. M9 removes the second copy before D exists. |
+| T6 | **Goldens.** Invariant 7 must hold. A case that wants a latent plugin uses the new id, never a default change to `tw.test.clap.gain`. |
+| T7 | **Two armed tracks on one input** split the stream until QBX-401 (#511). A live gate that arms two audio tracks is valid only on a tree that has it, which `1c2e8e70` does. |
+| T8 | **`--` inside a `.qxa` comment** fails the whole parse. Every new case keeps comments free of it. |
+
+---
+
+## 7. The prose that flips (the checklist)
+
+The rule today is that every surface showing a latency also says it is not
+compensated. Each line below flips **in the same commit as the behaviour it
+describes**, in the milestone named. None is edited by this proposal: the
+CONTRACT invariants and user-facing strings describe what the user hears
+today, and stay true until then. Line numbers are on `1c2e8e70`.
+
+### 7.1 CONTRACTs (move with their milestone)
+
+| site | today | flips in |
+|---|---|---|
+| `smaragd/main/shell/CONTRACT.md:1121-1123` (inv. 36) | "PLUGIN DELAY COMPENSATION IS OUT OF SCOPE … the live lane has no delay line" | M10 |
+| `smaragd/main/shell/CONTRACT.md:37-48` (inv. 6) | meters trail the drawn playhead, which is uncompensated | M11 |
+| `smaragd/main/shell/CONTRACT.md:3399` (inv. 81) | the roaming groups table: gains the constrain row | M10 |
+| `smaragd/main/objects/track/CONTRACT.md:419-424` (inv. 21) | reported, never compensated; every mount must say so | M4 (tracks); the mounts' wording finishes in M10 |
+| `smaragd/main/pluginui/CONTRACT.md:544-563` | the badge section: "REPORTED, never compensated … the LIVE lane has no delay line" | M4 and M10 |
+| `smaragd/tw303a/plugins/CONTRACT.md:997-999` | "Insert latency is reported, never compensated." plus QBX-400's note that the effect pre-roll "is not compensation … the output is still `latency` late" | M4 |
+
+### 7.2 User-facing strings (move with their milestone)
+
+| site | today | flips in |
+|---|---|---|
+| `smaragd/main/shell/src/smainwindow.cpp:838-841` | transport readout tooltip: "The live monitoring lane is NOT plugin-delay-compensated." (a `QStringLiteral`, not `tr()`) | M10 |
+| `smaragd/main/pluginui/src/splugineffectstrip.cpp:437-440` | the badge tooltip: "NOT compensated: the live monitoring lane has no delay line …" | M10 (M4 for the frozen half) |
+| `splugineffectstrip.cpp:582-583` | the chain footer tooltip: "Reported by the plugins, NOT compensated. Plugin delay compensation is not implemented." | M4 |
+| `splugineffectstrip.cpp:579` | "Chain latency: %1": stays, but now means what monitoring through the chain costs while not constrained | M10 |
+| `docs/ACTIONS.md:150` | "There is no PDC across a send (D8)" | M5 |
+| `docs/ACTIONS.md:216` | "No PDC across an aux bus (D10)" | M5 |
+| `docs/ACTIONS.md:359` | "No PDC across a key (D10)" | M5 |
+| `docs/PROJECT_OVERVIEW.md:166-171` | §5 of the standing limitations, "No plugin delay compensation" | M10 (the last behaviour milestone) |
+
+### 7.3 Plans (dated corrections, done by THIS proposal's commit)
+
+`37_MIDI_INSTRUMENTS_AUTOMATION.md` (:63, :739-740, P9 :996, :1083),
+`08_PLUGIN_HOSTING.md` (:72-73, :348-349), `33_NATIVE_PLUGIN_EDITORS.md`
+(:111-112), `45_SYSTEM_LANES.md` (:11, :520, :606, :1806-1807, :1944-1945),
+`47_SEND_ROUTING.md` (:16-18, D8 :214, :594), `48_MIXER_PANE.md` (:1367,
+:1372-1373) and `55_RETURN_TRACKS_AND_SIDECHAIN.md` (D10 :417-421, :604)
+each carry a correction dated 2026-12-09 pointing here. (Line numbers are
+those before the corrections were inserted.)
+
+Plans that mention PDC in passing and are corrected when their own area is
+next touched, or at M12:
+
+- `49_PAN.md:708`
+- `56_NASSAU_DIGITAL_SAMPLER.md:964`
+- `21_REALTIME_DATAFLOW_INTEGRATION.md:6`
+- `21_ORCHESTRATION.md:426`
+- `plan/todo/08_PLUGIN_HOSTING_EXECUTION.md:624-625`
+- `plan/STATE.md:13714` (a historical record: a dated correction at most)
+
+### 7.4 Code and test comments (move with the code they sit in)
+
+- `spluginslot.h:120-124` ("NOTHING COMPENSATES; every mount must say so") and
+  `spluginslot.cpp:856`: M3/M4.
+- `splugineffectstrip.cpp:424-427, 661-666` and `splugineffectstrip.h:234-235`:
+  M4/M10.
+- `smainwindow.cpp:835-837`: M10.
+- `sstdmixer.h:156-161`: says there is no send tap and that latency
+  compensation across a send is unimplemented. The first half is already stale
+  (47 built the tap). M5.
+- `tests/cases/plugin_ui_strip_and_editor.qxa:64-69` ("Nothing compensates …
+  PDC is out of scope"): M4.
+- `tests/cases/send_lane_shape.qxa:12-14` (pre-47 wording): M5.
+
+**Not this feature, but the same words:** `twliveclock.h:51` ("deliberately NOT
+latency-compensated") is about the device clock the pump follows. It stays
+true; M11 re-reads it.
+
+---
+
+## 8. Milestones
+
+Ordered so that the fixture and the gate come before any behaviour, and the
+pre-roll fix comes before anything that adds latency to a path. The pre-roll
+fix (M2) has already landed as QBX-400. Every other row is one ticket.
+
+| M | What | Gate (watched failing without the change) | Depends on |
+|---|---|---|---|
+| **M1** | **The latency fixture**, `tw.test.clap.latency` and its VST3 twin (§5): a runtime `Latency` parameter and an unconditional re-report on every reset. Plus `assert-path-latency`'s scaffolding, answering `own` only. | Unit: the reported value follows the parameter; a reset re-requests a restart. A render through it is shifted by exactly `Latency` (§1.2's shape, committed; M4 changes the case's expected lag from `Latency` to 0). | — |
+| **M2** | **QBX-400: effect pre-roll = latency, capped at 4 s** (D9, §3.7). **EXECUTED, #510**, before this plan merged. | `qxa.effect_latency_preroll` (playback, `TW_TESTCLAP_LATENCY=1000`, `maxMissPages="0"`) and `plugins_test` "QBX-400". | — |
+| **M3** | **Latency cache and change detection** (D7, §3.6): the cached atomic on the processor; the guard moved into `SPluginSlot`; the editor-less poll; CLAP `clap.latency` host extension; VST3 `kLatencyChanged`. No alignment yet: a change only updates the cache and the badge. | Changing `Latency` at runtime updates the cache once. Fifty resets re-reporting the same value rebuild nothing (the D7 counter is 0); `plugin_restart_no_livelock` stays green. | M1 |
+| **M4** | **Graph latency and alignment at every sum** (D1, D2, §3.1, §3.3, §3.8 for plugins): `own`/`path`/`align`; offset reads at `twMixer` and the clip sum; `planPage` declaring both pages; the render session reading the root at `P + path(root)` (D11); plugin automation at `P - Lin`; the bypass copy delayed by the cached latency (D13). | The dry-L / latent-R render: lag 0, `R == L` byte for byte (it is the M1 case's verdict reversed). The same with the latent insert BYPASSED: still lag 0 against the dry track, and `assert-path-latency` unchanged across the toggle. A latent insert on a FOLDER child against a dry sibling. An automation step on a plugin after a latent insert lands on the material's frame. `assert-path-latency` reports `path` and `align`. Every golden unchanged (inv. 7). | M2, M3 |
+| **M5** | **Sends, returns and keys** (D5): the send bus as a sum, the return through the master sum, the key aligned with the main input; send levels and gain-stage curves at `P - Lin`. | A latent insert on a send lane against the dry track (render lag 0); a latent insert before a split's aux, return against dry; a latent key into `tw.test.clap.duck`: the duck lands on the beat. | M4 |
+| **M6** | **Playback** (D2, D11): the readahead and the RT read the root at `P + path(root)`; locate and page warming at the offset position. | The dry-L / latent-R playback capture from 0 and from a locate: lag 0, max difference 0; the first material frame lands where it does with no latent insert (playback starts on time). | M4 |
+| **M7** | **Captures and bounces store aligned pages** (D8): an arrangement capture and a sampler bounce read their inner root ahead and report 0. | **The author's gate:** a latent insert inside an arrangement placed as an asset, rendered against a dry reference in the outer root: lag 0, and the inner latency is NOT added again (a second latent insert outside proves single compensation). A sampler bounce of latent content plays aligned. | M4, M6 |
+| **M8** | **Runtime changes rebuild alignment** (D7, D1, D12): a real change recomputes `path` and invalidates exactly the moved pages; a running transport jumps the root read-ahead at once under the flip crossfade; the live plan republishes. | Changing `Latency` mid-project re-aligns the next render; changing it during playback moves the capture by exactly the difference after one crossfade, and never stalls; a same-value re-report under playback does not stall playback (the livelock shape with alignment armed). | M3, M6 |
+| **M9** | **One output-latency conversion** (D4 prerequisite): merge `saudiorecorder.cpp:425-435` into `SApplication::outputLatencyFramesProject()`. No behaviour change. | Every `record_*` case unchanged; a 44.1 k project on a 48 k capture device places identically before and after; sabotage the shared function and watch the recorder's case fail too. | — |
+| **M10** | **The live lane delays the backing; constrain** (D3, §3.4): live path latencies over the plan; D; the RT and pump offsets; real delay lines at live sums, kept under constrain (D14); the metronome at `pos - D`; a D change applied at once under the flip crossfade (D12); `SOpt` constrain (default off) with its `Group::Recording` row in `sprefgroups.cpp` and the same row in shell inv. 81's table, in the same commit (D15); the Options control and the transport toggle reading the same key. Flips shell inv. 36, the transport tooltip, the badge tooltips and `PROJECT_OVERVIEW` §5. | An armed track monitored through a latent chain plus a backing clip: monitored input and backing aligned through `CaptureBackend`'s host-time log; with constrain on, the backing not delayed and the monitored input late by exactly the latency; arming the latent track during playback moves the backing by D once, crossfaded; two armed tracks on one input (valid since QBX-401, T7) with different chain latencies, panned apart, stay aligned with each other with constrain on and off (`assert-audio-onset refChannel`; the same with two instrument tracks played by one live note, the `sampler_q5_live_play` shape); `check_pref_groups` classifies the new key in the recording group. | M6, M8 |
+| **M11** | **The heard conversion** (D4, D6, §3.5): `heardLatencyFramesProject() = out + D`; `SRecordPlacement` subtracts D with its header derivation; `SPlayheadClock`, meters and the drawn playhead on it. Shell inv. 6 rewritten. | A take recorded while monitoring through a latent chain lands where the backing was heard: placement moves by exactly D, and by 0 with constrain on. A MIDI take the same. Meters and playhead agree (the inv. 6 seam). | M9, M10 |
+| **M12** | **The sweep**: every remaining §7 item, the passing-mention plans (§7.3), and a re-read of `twliveclock.h:51`. | `git grep -i "not compensated\|delay compensation is"` lists only sentences that are still true. | M5, M7, M11 |
+
+---
+
+## 9. Questions raised by the first draft, and the author's answers (2026-12-09)
+
+The first draft of this plan left five questions open. The author answered all
+five the same day, and the answers are decisions in §2:
+
+1. **Is the root's own latency removed where the root is read, or heard?**
+   Removed: the render, the playback readahead and RT, and captures read the
+   root ahead by its path latency. Playback starts on time and only D is heard
+   (**D11**, §3.3).
+2. **What is heard when D or `path(root)` changes while the transport runs?**
+   It jumps at once under the existing flip crossfade; the backing repeats or
+   skips the difference once (**D12**, §3.4, §3.6).
+3. **Does a bypassed plugin keep its latency?** Yes. The bypass path delays by
+   it, so toggling re-aligns nothing (**D13**, §3.1).
+4. **Under constrain, are two live paths still aligned with each other?** Yes.
+   The shorter one is delayed in the pump; only the backing delay is dropped
+   (**D14**, §3.4).
+5. **Which roaming group holds the constrain key?** RECORDING, not
+   mixer/sampler (**D15**, §3.4, M10).
+
+## 10. Relation to other work
+
+- **QBX-400** (#510) is M2, executed, and its fix is D9.
+- **QBX-401** (#511) made two-audio-track live gates valid (T7).
+- **37 P9, 45, 47 D8, 55 D10** are reversed by D1 and D5. Their corrections
+  point here (§7.3).
+- **Plan 59 V6** (roaming preferences): the constrain key is a new roaming
+  key, classified in `sprefgroups.cpp` and shell inv. 81 in the commit that
+  adds it.
+- **Presets (59 D11)** are not touched. A preset that changes a plugin's
+  latency is just a real change (D7).

@@ -61,6 +61,9 @@ built in P9), MIDI-FX event routing between slots (arp → instrument in-app; P9
 score / tab / tracker *editors* (the data model carries their events from P1; the
 views are P9), MIDI clock / MTC, MPE editing UI, external-instrument audio return,
 plugin-delay compensation.
+*(Correction, QBX-369, 2026-12-09: PDC is IN scope now, by the author's decision of
+2026-12-05. It has its own plan, proposal 60 (`60_PLUGIN_DELAY_COMPENSATION.md`), which reverses P9's
+deferral below.)*
 
 ---
 
@@ -738,6 +741,9 @@ shape every invalidation walk assumes).
   short-circuit, or un-bypass resurrects stale voices). `tailFrames()` sizes
   pre-roll and the project end. `reportedLatency()` stays reported-not-compensated
   (surfaced in the UI for instruments; PDC is a separate proposal).
+  *(Correction, QBX-369, 2026-12-09: that separate proposal is proposal 60 (`60_PLUGIN_DELAY_COMPENSATION.md`). It
+  compensates instruments as well; its D10 evaluates an instrument's note feed
+  at the timeline position of the material it produces.)*
 - Instruments are **freeze-path only**: `calcOutputTo` on an instrument tap
   returns silence and logs once (the legacy pull is positionless and on proposal
   20's retirement list) — so `SMARAGD_REVAL_WORKERS=0` (legacy pull everywhere)
@@ -995,6 +1001,12 @@ corpus** unless an AC licenses a re-freeze with a written justification.
 | **P8** Live MIDI input + recording *(outline; gated on proposal 21 P1)* | `MidiInput` backends, event ring → processor merge point, computer keyboard as input, record to clip with takes | 21-P1, P3b, P7 | to be written when 21-P1 lands |
 | **P9** Follow-ups *(outline)* | multi-out → return tracks; tempo segments (37); MIDI-FX routing (arp → instrument in-app); score/tab/tracker views; `split-notes-at`; generic `widget-gesture`; PDC | P3/P5 | own proposals |
 
+*(Correction, QBX-369, 2026-12-09: **PDC is no longer a deferred follow-up.** The author
+put it in scope on 2026-12-05 ("We will need to put it in scope now"). Its
+proposal is proposal 60 (`60_PLUGIN_DELAY_COMPENSATION.md`), with the author's rulings of 2026-12-09 as its
+decisions D1-D10. Every "PDC is out of scope (37 P9)" elsewhere in the tree
+points here and is listed in 60 §7 as prose that flips with the behaviour.)*
+
 Parallelism: P0a ∥ P0b at the start; P1 (after P0a+P0b) ∥ P2 (after P0b); P3a
 after 36-B4 + P2; P3b after P1+P2+P3a; P3c after P3b; P4 ∥ P5 after P3b; P6 after
 P5; P7 after P1. Critical path: P0 → P1/P2 → (36-B4) → P3a → P3b → P3c → P5 → P6.
@@ -1080,7 +1092,8 @@ param editor into the native editor.
 ## 12. Deliberately not done here
 Tempo segments/ramps (37); return tracks / multi-out UI (P9); MIDI-FX chains
 between slots (P9); score/tab/tracker views (P9); MPE editing; MIDI clock/MTC;
-external-instrument audio return; PDC; placement-scope envelopes (32); pan
+external-instrument audio return; PDC *(correction, QBX-369, 2026-12-09: now
+proposal 60 (`60_PLUGIN_DELAY_COMPENSATION.md`))*; placement-scope envelopes (32); pan
 automation (36-B5 removed the reason it could not be HEARD; the pan itself is
 still unbuilt, and the stereo gates of 2026-08-17 do not change that); live
 input/monitoring/recording (21 + P8); metronome engine;
