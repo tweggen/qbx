@@ -24,10 +24,12 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <map>
 #include <random>
 #include <string>
+#include <system_error>
 #include <vector>
 
 static int failures = 0;
@@ -925,6 +927,85 @@ static void testMidi1VelocityFloor()
           "velocity floor: 0 / 0.3 / 0.49 come back at velocity 1, 90 at 90");
 }
 
+// QBX-402: MIDI file import and export hand twSmf a UTF-8 path
+// (QString::toStdString()), and readFile/writeFile opened it with a narrow
+// std::ifstream/ofstream, which on Windows reads it in the ANSI code page. A
+// .mid under C:\Users\Jörg\ or a CJK folder then failed with "cannot open".
+// They now open through twFopenUtf8.
+//
+// So this writes a file through writeFile into "qbx402_ä_日本/song_é.mid" (日本
+// is outside every ANSI code page, so no lucky round trip through cp1252 can
+// pass it), checks it exists under exactly that name and nothing else was
+// created beside it, and reads it back through readFile. On Linux and macOS a
+// narrow path is UTF-8 already, so this passes with or without the fix there;
+// the failure it pins is a Windows one. The directory is made, listed and
+// removed through std::filesystem::u8path, the wide API on Windows: it names
+// what the user would see.
+static void testSmfUtf8Path()
+{
+    namespace fs = std::filesystem;
+    // UTF-8 spelled as bytes, so the source encoding the compiler assumes
+    // cannot change what is tested: "qbx402_ä_日本" and "song_é.mid".
+    const char *const kDirUtf8  = "qbx402_\xC3\xA4_\xE6\x97\xA5\xE6\x9C\xAC";
+    const char *const kFileUtf8 = "song_\xC3\xA9.mid";
+
+    const fs::path dir = fs::current_path() / fs::u8path(kDirUtf8);
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir, ec);
+    CHECK(!ec && fs::is_directory(dir), "utf8 path: create the non-ASCII directory");
+
+    const std::string path = (dir / fs::u8path(kFileUtf8)).u8string();
+
+    twEventSeqBuilder b;
+    b.add(note(0, 0, 60, 100, 480));
+    b.add(cc(240, 0, 7, 99));
+    b.add(note(480, 0, 64, 90, 480));
+    twSmfFile f;
+    f.format = 0; f.ppq = 480;
+    twSmfTrack t;
+    t.events = b.build();
+    t.endTick = 960;
+    f.tracks.push_back(t);
+
+    std::string err;
+    const bool wrote = twSmf::writeFile(path, f, &err);
+    CHECK(wrote, "utf8 path: writeFile writes into the non-ASCII directory");
+    if (!wrote) printf("     (%s)\n", err.c_str());
+
+    int entries = 0;
+    bool onlyThatName = true;
+    for (const fs::directory_entry &de : fs::directory_iterator(dir, ec)) {
+        ++entries;
+        if (de.path().filename().u8string() != kFileUtf8) onlyThatName = false;
+    }
+    CHECK(entries == 1 && onlyThatName,
+          "utf8 path: the file exists under exactly its UTF-8 name, nothing beside it");
+
+    std::vector<uint8_t> expect;
+    twSmf::write(f, expect, &err);
+    CHECK(fs::file_size(fs::u8path(path), ec) == expect.size() && !ec,
+          "utf8 path: the file on disk holds every byte write() produces");
+
+    twSmfFile back;
+    err.clear();
+    const bool read = twSmf::readFile(path, back, &err);
+    CHECK(read, "utf8 path: readFile reads it back");
+    if (!read) printf("     (%s)\n", err.c_str());
+    CHECK(read && eventCount(f) == 3 && tablesEqual(f, back),
+          "utf8 path: the round trip is an EQUAL event table (3 events)");
+
+    // A missing file under the same directory still REPORTS: the wide open is
+    // not an open that succeeds on anything.
+    twSmfFile none;
+    err.clear();
+    const std::string missing = (dir / fs::u8path("fehlt_\xE6\x97\xA5.mid")).u8string();
+    CHECK(!twSmf::readFile(missing, none, &err) && err.rfind("cannot open", 0) == 0,
+          "utf8 path: a missing file is 'cannot open', not an empty success");
+
+    fs::remove_all(dir, ec);
+}
+
 int main(int argc, char **argv)
 {
     if (argc >= 3 && std::string(argv[1]) == "--author-fixtures")
@@ -944,6 +1025,8 @@ int main(int argc, char **argv)
     testMerge();
     printf("-- (g) MIDI 1.0 velocity floor (QBX-341)\n");
     testMidi1VelocityFloor();
+    printf("-- (h) SMF file I/O under a non-ASCII path (QBX-402)\n");
+    testSmfUtf8Path();
 
     printf(failures ? "\n%d FAILURE(S)\n" : "\nall events tests passed\n", failures);
     return failures ? 1 : 0;

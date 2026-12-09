@@ -517,6 +517,12 @@ Invariants:
    twVst3Module also inherits invariants 11 and 12 verbatim: release a failed
    module OUTSIDE the intern mutex, and wrap LoadLibraryExW in a per-THREAD
    SetThreadErrorMode.
+   The path is UTF-8, so on Windows every lookup in resolveBinary() is the W
+   call on twUtf8ToWide() (GetFileAttributesW, FindFirstFileW), never the A
+   one, which reads the ANSI code page; a name FindFirstFileW returns is
+   converted back to UTF-8 before it is compared (QBX-402). Gated by
+   `vst3_bundle_path_test` (both bundle shapes under a non-ASCII directory; a
+   real check only on Windows, not built on macOS).
 26. VST3 PARAMETERS ARE EXPOSED IN THE NORMALIZED [0,1] DOMAIN (M6).
    twPluginParamInfo carries min 0, max 1, default = defaultNormalizedValue,
    isStepped = stepCount > 0. That IS the VST3 interface domain; converting to

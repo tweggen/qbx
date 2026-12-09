@@ -1,10 +1,11 @@
 #include "tw/events/twsmf.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
-#include <fstream>
 
 #include "tw/core/twlog.h"
+#include "tw/core/twutf8path.h"
 
 namespace {
 
@@ -426,12 +427,25 @@ bool read(const uint8_t *data, size_t size, twSmfFile &out, std::string *err)
     return true;
 }
 
+// The file opens go through twFopenUtf8 (QBX-402): `path` is UTF-8 (the app's
+// QString::toStdString()), and a narrow std::ifstream/ofstream reads it in the
+// ANSI code page on Windows, so a .mid under C:\Users\Jörg\ or a CJK folder
+// failed with "cannot open". A FILE* rather than a wide fstream because the
+// Windows build is MinGW libstdc++, whose fstream takes a wchar_t* only as a
+// libstdc++ extension: twFopenUtf8 is _wfopen there and on MSVC alike, and the
+// one place the engine widens a path.
 bool readFile(const std::string &path, twSmfFile &out, std::string *err)
 {
-    std::ifstream f(path.c_str(), std::ios::binary);
+    std::FILE *f = twFopenUtf8(path, "rb");
     if (!f) { if (err) *err = "cannot open " + path; return false; }
-    std::vector<uint8_t> buf((std::istreambuf_iterator<char>(f)),
-                             std::istreambuf_iterator<char>());
+    std::vector<uint8_t> buf;
+    uint8_t chunk[65536];
+    size_t got;
+    while ((got = std::fread(chunk, 1, sizeof(chunk), f)) > 0)
+        buf.insert(buf.end(), chunk, chunk + got);
+    const bool failed = std::ferror(f) != 0;
+    std::fclose(f);
+    if (failed) { if (err) *err = "cannot read " + path; return false; }
     return read(buf.data(), buf.size(), out, err);
 }
 
@@ -512,10 +526,12 @@ bool writeFile(const std::string &path, const twSmfFile &in, std::string *err)
 {
     std::vector<uint8_t> buf;
     if (!write(in, buf, err)) return false;
-    std::ofstream f(path.c_str(), std::ios::binary | std::ios::trunc);
+    std::FILE *f = twFopenUtf8(path, "wb");
     if (!f) { if (err) *err = "cannot write " + path; return false; }
-    f.write((const char *)buf.data(), (std::streamsize)buf.size());
-    return f.good();
+    const bool wrote = std::fwrite(buf.data(), 1, buf.size(), f) == buf.size();
+    const bool closed = std::fclose(f) == 0;   // the flush can fail too
+    if (!wrote || !closed) { if (err) *err = "cannot write " + path; return false; }
+    return true;
 }
 
 twSmfFile rescalePpq(const twSmfFile &in, int32_t newPpq)
