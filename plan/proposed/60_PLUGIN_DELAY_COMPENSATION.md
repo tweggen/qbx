@@ -5,7 +5,7 @@ in §2 are the author's: PDC was put in scope on 2026-12-05 (*"Please file
 ticket about PDC. We will need to put it in scope now."*). The rulings D1-D10
 were given on 2026-12-09. D11-D15 answer the questions the first draft of this
 plan raised, and were given the same day. Each is logged in thinktank as a
-stated convention on QBX-369. Written against `origin/main` `43c8365d`; every `file:line` below
+stated convention on QBX-369. Written against `origin/main` `1c2e8e70`; every `file:line` below
 was re-read there.
 
 **Why.** A plugin that reports latency delays its own output by that much, and
@@ -35,7 +35,7 @@ sentences describe what the user hears.
 5. `docs/contracts/FREEZE_PROTOCOL.md` and `twcomponent.h` (`freezePage`,
    `planPage`, `fetchInputPage`): the page graph is random access and strictly
    page-aligned today.
-6. `smaragd/tw303a/plugins/CONTRACT.md` around line 1219 and
+6. `smaragd/tw303a/plugins/CONTRACT.md` around line 1251 and
    `spluginnativeeditor.cpp:850-899`: the restart livelock and the guard that
    closed it.
 
@@ -56,8 +56,8 @@ sentences describe what the user hears.
   `smaragd/tw303a/graph/include/tw/graph/twcomponent.h`; the ticket's
   `tw303a/components/**` does not exist. The graph is strictly page-aligned:
   `twPluginInsert::renderCore_` fetches its upstream at its own position
-  (`twplugininsert.cc:190-191`), and `planPage`'s base implementation is "one
-  grid-aligned dep per streaming input plug" (`twcomponent.h:705`).
+  (`twplugininsert.cc:233-234`), and `planPage`'s base implementation is "one
+  grid-aligned dep per streaming input plug" (`twcomponent.h:710`).
 - The live plan renders the same slot processors block by block
   (`twliveplan.h:93`). It sums frozen inputs at the block's own position
   (`twlivepump.cc:554-600`), and the RT adds the ring to the root page at
@@ -88,31 +88,35 @@ main out by exactly N frames. N = 1000, 48 kHz.
 The strip saw what the fixture reported (`assert-plugin-strip`:
 `latency=1000`, and `latency=0` unset). **Consequence:** the render needs PDC
 exactly as much as the live lane (D2). No committed golden moves today,
-because both in-repo fixtures report 0 (`twtestclap.c:1053`,
-`twtestvst3.cpp:330, 1024`; `test_plugin_insert.cc:909, 1076` assert it).
+because both in-repo fixtures report 0 by default (`twtestclap.c:1061`,
+`twtestvst3.cpp:330, 1024`; `test_plugin_insert.cc:910, 1077` assert it).
 
-**Two defects the measurement exposed, filed separately:**
+**Two defects the measurement exposed, filed separately, and both FIXED on
+main since:**
 
-- **QBX-400.** An effect has no pre-roll. `twPluginSlotProcessor::render`
-  resets it on a non-contiguous page (`twpluginslotproc.cc:1617-1624`).
-  Unlike the generator half (`:1544-1557`, `preRoll_nolock`), it does not
-  rebuild state. A latent effect therefore plays N frames of exact silence at
-  the start of every page frozen out of order. Measured 2 of 2 runs, control
-  0:
-  - Playing from 131072, a page start, the first 1000 frames are silent.
-  - A later play from 96000 has a 1000-frame hole mid-playback at timeline
+- **QBX-400 (#510).** An effect had no pre-roll. `twPluginSlotProcessor::render`
+  reset it on a non-contiguous page and, unlike the generator half
+  (`preRoll_nolock`), did not rebuild its state. A latent effect therefore
+  played N frames of exact silence at the start of every page frozen out of
+  order. Measured 2 of 2 runs, control 0:
+  - Playing from 131072, a page start, the first 1000 frames were silent.
+  - A later play from 96000 had a 1000-frame hole mid-playback at timeline
     131072.
-  - D9 is its fix (§8, M2).
-- **QBX-401.** Two armed audio tracks on one input device split the live
-  stream between them. Each `SLiveAudioInputSource` pops the bridge's
-  single-consumer live ring (`slivemonitor.cpp:1034-1043`,
-  `sliveinputsource.cpp:53`, `capture_bridge.h:139`). Not a PDC defect, but
-  every live gate in §8 uses ONE armed track until it is fixed (M10).
+  - The fix is D9, now plugins inv. 40: `K = min(latency, 4 s, P)` from
+    `effectPreRollLength()` (`twpluginslotproc.cc:1447`), with the latency
+    cached at preparation (`effectLatencyFrames()`, `twpluginslotproc.h:438`).
+    It is gated by `qxa.effect_latency_preroll` and `plugins_test` "QBX-400".
+    M2 is therefore done.
+- **QBX-401 (#511).** Two armed audio tracks on one input device split the live
+  stream between them, because each `SLiveAudioInputSource` popped the
+  bridge's single-consumer live ring. Fixed by a shared fan-out
+  (`qxa.monitor_shared_input`, `qxa.monitor_shared_input_resync`), so the live
+  gates in §8 may arm two audio tracks.
 
-The harness (cases, runner, analysis scripts) is recorded on QBX-369. The
-fixture patch is the local branch `local/QBX-369-latency-fixture` (`6a4c99b9`),
-not pushed. It is the starting point of M1, which replaces the environment
-variable with a runtime parameter (D7).
+The harness (cases, runner, analysis scripts) is recorded on QBX-369. Its
+fixture patch landed on main with QBX-400 (`3c24184a`):
+`TW_TESTCLAP_LATENCY=N` makes `tw.test.clap.gain` report N and delay its main
+out by N. M1 turns that environment variable into a runtime parameter (D7).
 
 ---
 
@@ -213,7 +217,7 @@ plus the keyed insert's two ports:
 
 **The delay line, in the page graph, is an offset read.** A delay of d on
 input i makes the sum read i's producer at `[P-d, P-d+N)`. That range spans
-two producer pages, so `planPage` declares both (`twcomponent.h:705`) and the
+two producer pages, so `planPage` declares both (`twcomponent.h:710`) and the
 read goes through `fetchInputPage` twice (`twcomponent.h:225`). It holds no
 state, so unlike a ring buffer it survives out-of-order pages and needs no
 pre-roll. Positions before 0 read silence.
@@ -225,10 +229,13 @@ allocation on the pump).
 
 ### 3.2 Where latency is read from (D7)
 
-`twPluginSlotProcessor` holds the cached latency as an atomic. It is written on
-the main thread only:
+`twPluginSlotProcessor` holds the cached latency as an atomic. QBX-400 started
+it: `effectLatency_`, read through `effectLatencyFrames()`
+(`twpluginslotproc.h:438, 566`), is cached where the instances are prepared.
+This plan makes it THE latency of the slot, for instruments as well as
+effects, and writes it on the main thread only:
 
-- at `prepare()`/activation;
+- at `prepare()`/activation (as today);
 - on a real change detected by `SPluginSlot` (§3.6).
 
 The engine never calls `reportedLatency()` on a worker:
@@ -338,7 +345,7 @@ replaces `outputLatencyFramesProject()` as the single conversion:
   before acting. The comparison moves into `SPluginSlot`, against the slot's
   cached latency. A re-report of the same value changes nothing: no
   invalidation and no rebuild. That is what keeps the iPlug2 restart storm
-  (every reset re-reports, `plugins/CONTRACT.md` ~1219) from becoming a
+  (every reset re-reports, `plugins/CONTRACT.md` ~1251) from becoming a
   livelock once acting on latency means rebuilding alignment.
 - **Slots with no open editor are watched.** Restarts are drained only by an
   open editor today (`twclapplugin.cc:1306-1320`, `twvst3editor.cc:280`). A
@@ -359,15 +366,19 @@ replaces `outputLatencyFramesProject()` as the single conversion:
   The backing repeats or skips the difference once. There is no deferral to
   the next transport start.
 
-### 3.7 Effect pre-roll (D9, QBX-400)
+### 3.7 Effect pre-roll (D9): built by QBX-400
 
-On a non-contiguous page an effect is reset (`twpluginslotproc.cc:1617-1624`),
-then pre-rolled by `K = min(own latency, 4 s)`. It is fed its input from
-`[P-K, P)` with the output discarded, so its delay line holds the material a
-continuous run would have. This is the effect-side twin of the instruments'
-`preRoll_nolock` (`:1186`, design D4 of 37) and uses the same 4 s ceiling
-(`kMaxPreRollSeconds`). A live-owned effect's catch-up path (QBX-214) is
-unchanged.
+**Executed on main (#510, plugins inv. 40).** On a page that does not continue
+the last one, a latent effect is reset and run over its upstream's
+`[P-K, P)` with the output discarded, where `K = min(latency, 4 s, P)`
+(`effectPreRollLength()`, `twpluginslotproc.cc:1447`; the 4 s is the
+instruments' `kMaxPreRollSeconds`, `twpluginslotproc.h:453`). The insert plans
+those upstream pages too (`twPluginInsert::planPage`), so a pre-roll is not a
+scheduler miss. The live pump hands no input and never pre-rolls an effect.
+
+What this plan adds: once M3 makes the cached latency follow real changes
+(D7), `K` follows it with no change of its own, and the alignment delay lines
+of §3.1 need no pre-roll (an offset read holds no state).
 
 ### 3.8 Automation and the note feed follow the material (D10)
 
@@ -431,7 +442,9 @@ the live lane the same rule uses the live path latency.
   - It is a NEW id, so `tw.test.clap.gain`'s state blob and every case that
     loads it stay byte-identical. The scan and browser assertions that list
     the fixture's ids grow by one.
-  - Starting point: the local branch `local/QBX-369-latency-fixture`.
+  - Starting point: main's `TW_TESTCLAP_LATENCY` patch of `tw.test.clap.gain`
+    (`3c24184a`, QBX-400). Its environment variable stays for
+    `qxa.effect_latency_preroll`, or that case moves to the new id.
 - **The measurement seam.** `assert-audio-onset` with `refChannel` (QBX-271)
   already measures one channel's onset against another in the same file. Two
   tracks panned hard L/R, one dry and one latent, give the lag in one capture
@@ -455,7 +468,7 @@ the live lane the same rule uses the live path latency.
 | T4 | **The flip epoch.** Arming changes D. The RT's `flipEpoch` gate (`twliveplan.h:150-155`) must cover a D change as it covers an exclusion change, or the RT sums a root read at the old offset onto a ring built for the new one. |
 | T5 | **Two copies of the output latency.** Adding D to `outputLatencyFramesProject()` and not to the recorder's private scaling would place every take D frames off while every other surface agreed. M9 removes the second copy before D exists. |
 | T6 | **Goldens.** Invariant 7 must hold. A case that wants a latent plugin uses the new id, never a default change to `tw.test.clap.gain`. |
-| T7 | **QBX-401.** Two armed tracks on one input split the stream. A live gate that arms two audio tracks measures that defect, not PDC. |
+| T7 | **Two armed tracks on one input** split the stream until QBX-401 (#511). A live gate that arms two audio tracks is valid only on a tree that has it, which `1c2e8e70` does. |
 | T8 | **`--` inside a `.qxa` comment** fails the whole parse. Every new case keeps comments free of it. |
 
 ---
@@ -466,18 +479,18 @@ The rule today is that every surface showing a latency also says it is not
 compensated. Each line below flips **in the same commit as the behaviour it
 describes**, in the milestone named. None is edited by this proposal: the
 CONTRACT invariants and user-facing strings describe what the user hears
-today, and stay true until then. Line numbers are on `43c8365d`.
+today, and stay true until then. Line numbers are on `1c2e8e70`.
 
 ### 7.1 CONTRACTs (move with their milestone)
 
 | site | today | flips in |
 |---|---|---|
-| `smaragd/main/shell/CONTRACT.md:1085-1087` (inv. 36) | "PLUGIN DELAY COMPENSATION IS OUT OF SCOPE … the live lane has no delay line" | M10 |
+| `smaragd/main/shell/CONTRACT.md:1121-1123` (inv. 36) | "PLUGIN DELAY COMPENSATION IS OUT OF SCOPE … the live lane has no delay line" | M10 |
 | `smaragd/main/shell/CONTRACT.md:37-48` (inv. 6) | meters trail the drawn playhead, which is uncompensated | M11 |
-| `smaragd/main/shell/CONTRACT.md:3363` (inv. 81) | the roaming groups table: gains the constrain row | M10 |
+| `smaragd/main/shell/CONTRACT.md:3399` (inv. 81) | the roaming groups table: gains the constrain row | M10 |
 | `smaragd/main/objects/track/CONTRACT.md:419-424` (inv. 21) | reported, never compensated; every mount must say so | M4 (tracks); the mounts' wording finishes in M10 |
 | `smaragd/main/pluginui/CONTRACT.md:544-563` | the badge section: "REPORTED, never compensated … the LIVE lane has no delay line" | M4 and M10 |
-| `smaragd/tw303a/plugins/CONTRACT.md:967` | "Insert latency is reported, never compensated." | M4 |
+| `smaragd/tw303a/plugins/CONTRACT.md:997-999` | "Insert latency is reported, never compensated." plus QBX-400's note that the effect pre-roll "is not compensation … the output is still `latency` late" | M4 |
 
 ### 7.2 User-facing strings (move with their milestone)
 
@@ -535,13 +548,13 @@ true; M11 re-reads it.
 ## 8. Milestones
 
 Ordered so that the fixture and the gate come before any behaviour, and the
-pre-roll fix (a defect today) comes before anything that adds latency to a
-path. Every row is one ticket.
+pre-roll fix comes before anything that adds latency to a path. The pre-roll
+fix (M2) has already landed as QBX-400. Every other row is one ticket.
 
 | M | What | Gate (watched failing without the change) | Depends on |
 |---|---|---|---|
 | **M1** | **The latency fixture**, `tw.test.clap.latency` and its VST3 twin (§5): a runtime `Latency` parameter and an unconditional re-report on every reset. Plus `assert-path-latency`'s scaffolding, answering `own` only. | Unit: the reported value follows the parameter; a reset re-requests a restart. A render through it is shifted by exactly `Latency` (§1.2's shape, committed; M4 changes the case's expected lag from `Latency` to 0). | — |
-| **M2** | **QBX-400: effect pre-roll = latency, capped at 4 s** (D9, §3.7). | §1.2's page-edge harness: play from a page start, then from inside the previous page after it. Zero silent runs on the latent channel; the instruments' pre-roll cases unchanged. | M1 |
+| **M2** | **QBX-400: effect pre-roll = latency, capped at 4 s** (D9, §3.7). **EXECUTED, #510**, before this plan merged. | `qxa.effect_latency_preroll` (playback, `TW_TESTCLAP_LATENCY=1000`, `maxMissPages="0"`) and `plugins_test` "QBX-400". | — |
 | **M3** | **Latency cache and change detection** (D7, §3.6): the cached atomic on the processor; the guard moved into `SPluginSlot`; the editor-less poll; CLAP `clap.latency` host extension; VST3 `kLatencyChanged`. No alignment yet: a change only updates the cache and the badge. | Changing `Latency` at runtime updates the cache once. Fifty resets re-reporting the same value rebuild nothing (the D7 counter is 0); `plugin_restart_no_livelock` stays green. | M1 |
 | **M4** | **Graph latency and alignment at every sum** (D1, D2, §3.1, §3.3, §3.8 for plugins): `own`/`path`/`align`; offset reads at `twMixer` and the clip sum; `planPage` declaring both pages; the render session reading the root at `P + path(root)` (D11); plugin automation at `P - Lin`; the bypass copy delayed by the cached latency (D13). | The dry-L / latent-R render: lag 0, `R == L` byte for byte (it is the M1 case's verdict reversed). The same with the latent insert BYPASSED: still lag 0 against the dry track, and `assert-path-latency` unchanged across the toggle. A latent insert on a FOLDER child against a dry sibling. An automation step on a plugin after a latent insert lands on the material's frame. `assert-path-latency` reports `path` and `align`. Every golden unchanged (inv. 7). | M2, M3 |
 | **M5** | **Sends, returns and keys** (D5): the send bus as a sum, the return through the master sum, the key aligned with the main input; send levels and gain-stage curves at `P - Lin`. | A latent insert on a send lane against the dry track (render lag 0); a latent insert before a split's aux, return against dry; a latent key into `tw.test.clap.duck`: the duck lands on the beat. | M4 |
@@ -549,7 +562,7 @@ path. Every row is one ticket.
 | **M7** | **Captures and bounces store aligned pages** (D8): an arrangement capture and a sampler bounce read their inner root ahead and report 0. | **The author's gate:** a latent insert inside an arrangement placed as an asset, rendered against a dry reference in the outer root: lag 0, and the inner latency is NOT added again (a second latent insert outside proves single compensation). A sampler bounce of latent content plays aligned. | M4, M6 |
 | **M8** | **Runtime changes rebuild alignment** (D7, D1, D12): a real change recomputes `path` and invalidates exactly the moved pages; a running transport jumps the root read-ahead at once under the flip crossfade; the live plan republishes. | Changing `Latency` mid-project re-aligns the next render; changing it during playback moves the capture by exactly the difference after one crossfade, and never stalls; a same-value re-report under playback does not stall playback (the livelock shape with alignment armed). | M3, M6 |
 | **M9** | **One output-latency conversion** (D4 prerequisite): merge `saudiorecorder.cpp:425-435` into `SApplication::outputLatencyFramesProject()`. No behaviour change. | Every `record_*` case unchanged; a 44.1 k project on a 48 k capture device places identically before and after; sabotage the shared function and watch the recorder's case fail too. | — |
-| **M10** | **The live lane delays the backing; constrain** (D3, §3.4): live path latencies over the plan; D; the RT and pump offsets; real delay lines at live sums, kept under constrain (D14); the metronome at `pos - D`; a D change applied at once under the flip crossfade (D12); `SOpt` constrain (default off) with its `Group::Recording` row in `sprefgroups.cpp` and the same row in shell inv. 81's table, in the same commit (D15); the Options control and the transport toggle reading the same key. Flips shell inv. 36, the transport tooltip, the badge tooltips and `PROJECT_OVERVIEW` §5. | ONE armed track (T7) monitored through a latent chain plus a backing clip: monitored input and backing aligned through `CaptureBackend`'s host-time log; with constrain on, the backing not delayed and the monitored input late by exactly the latency; arming the latent track during playback moves the backing by D once, crossfaded; two armed INSTRUMENT tracks (no audio input, so not QBX-401) with different chain latencies, played by one live note and panned apart, stay aligned with each other with constrain on and off (`assert-audio-onset refChannel`, the `sampler_q5_live_play` shape); `check_pref_groups` classifies the new key in the recording group. | M6, M8 (QBX-401 before any two-track live gate) |
+| **M10** | **The live lane delays the backing; constrain** (D3, §3.4): live path latencies over the plan; D; the RT and pump offsets; real delay lines at live sums, kept under constrain (D14); the metronome at `pos - D`; a D change applied at once under the flip crossfade (D12); `SOpt` constrain (default off) with its `Group::Recording` row in `sprefgroups.cpp` and the same row in shell inv. 81's table, in the same commit (D15); the Options control and the transport toggle reading the same key. Flips shell inv. 36, the transport tooltip, the badge tooltips and `PROJECT_OVERVIEW` §5. | An armed track monitored through a latent chain plus a backing clip: monitored input and backing aligned through `CaptureBackend`'s host-time log; with constrain on, the backing not delayed and the monitored input late by exactly the latency; arming the latent track during playback moves the backing by D once, crossfaded; two armed tracks on one input (valid since QBX-401, T7) with different chain latencies, panned apart, stay aligned with each other with constrain on and off (`assert-audio-onset refChannel`; the same with two instrument tracks played by one live note, the `sampler_q5_live_play` shape); `check_pref_groups` classifies the new key in the recording group. | M6, M8 |
 | **M11** | **The heard conversion** (D4, D6, §3.5): `heardLatencyFramesProject() = out + D`; `SRecordPlacement` subtracts D with its header derivation; `SPlayheadClock`, meters and the drawn playhead on it. Shell inv. 6 rewritten. | A take recorded while monitoring through a latent chain lands where the backing was heard: placement moves by exactly D, and by 0 with constrain on. A MIDI take the same. Meters and playhead agree (the inv. 6 seam). | M9, M10 |
 | **M12** | **The sweep**: every remaining §7 item, the passing-mention plans (§7.3), and a re-read of `twliveclock.h:51`. | `git grep -i "not compensated\|delay compensation is"` lists only sentences that are still true. | M5, M7, M11 |
 
@@ -577,8 +590,8 @@ five the same day, and the answers are decisions in §2:
 
 ## 10. Relation to other work
 
-- **QBX-400** is M2, and its fix is D9.
-- **QBX-401** blocks only live gates that arm two audio tracks (T7, M10).
+- **QBX-400** (#510) is M2, executed, and its fix is D9.
+- **QBX-401** (#511) made two-audio-track live gates valid (T7).
 - **37 P9, 45, 47 D8, 55 D10** are reversed by D1 and D5. Their corrections
   point here (§7.3).
 - **Plan 59 V6** (roaming preferences): the constrain key is a new roaming
