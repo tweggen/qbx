@@ -170,50 +170,142 @@ static void testRingWraparound(TestRunner& runner)
     log.setMinLevel(LogLevel::Trace);
     log.setCapacity(64);
 
-    runner.assertEqualU("empty ring: nextSeq == 0", log.nextSeq(), 0);
-    runner.assertEqualU("empty ring: firstSeq == 0", log.firstSeq(), 0);
+    // Seqs are relative to `b`: setCapacity keeps what the tests above logged
+    // (QBX-405), so the ring does not start empty and nextSeq does not start
+    // at 0. b + 64 records first, so every record resident below is this
+    // test's own.
+    const uint64_t b = log.nextSeq() + 64;
+    for (int i = 0; i < 64; ++i) log.logf(LogLevel::Info, "test", __FILE__, __LINE__, "prefill %d", i);
+    runner.assertEqualU("prefilled: nextSeq", log.nextSeq(), b);
+    runner.assertEqualU("prefilled: firstSeq", log.firstSeq(), b - 64);
 
     for (int i = 0; i < 40; ++i) log.logf(LogLevel::Info, "test", __FILE__, __LINE__, "record %d", i);
 
-    runner.assertEqualU("under capacity: nextSeq", log.nextSeq(), 40);
-    runner.assertEqualU("under capacity: firstSeq still 0", log.firstSeq(), 0);
+    runner.assertEqualU("under capacity: nextSeq", log.nextSeq(), b + 40);
+    runner.assertEqualU("under capacity: firstSeq", log.firstSeq(), b + 40 - 64);
 
     // Push past capacity: the oldest 40 must fall out.
     for (int i = 40; i < 104; ++i) log.logf(LogLevel::Info, "test", __FILE__, __LINE__, "record %d", i);
 
-    runner.assertEqualU("over capacity: nextSeq", log.nextSeq(), 104);
-    runner.assertEqualU("over capacity: firstSeq advanced", log.firstSeq(), 104 - 64);
+    runner.assertEqualU("over capacity: nextSeq", log.nextSeq(), b + 104);
+    runner.assertEqualU("over capacity: firstSeq advanced", log.firstSeq(), b + 104 - 64);
 
     // snapshot() must clamp to what is still resident, not invent records.
     std::vector<LogRecord> out;
     size_t n = log.snapshot(0, log.nextSeq(), out);
     runner.assertEqualU("snapshot(0,next) clamps to capacity", n, 64);
     runner.assertTrue("snapshot starts at firstSeq",
-                      !out.empty() && out.front().seq == 104 - 64);
+                      !out.empty() && out.front().seq == b + 104 - 64);
     runner.assertTrue("snapshot ends at nextSeq-1",
-                      !out.empty() && out.back().seq == 103);
+                      !out.empty() && out.back().seq == b + 103);
 
     // Contents must match the seq, i.e. we read the slot we think we do.
     bool contentsOk = true;
     for (const LogRecord& r : out) {
         char expect[64];
-        std::snprintf(expect, sizeof expect, "record %d", (int)r.seq);
+        std::snprintf(expect, sizeof expect, "record %d", (int)(r.seq - b));
         if (r.text != expect) { contentsOk = false; break; }
     }
     runner.assertTrue("snapshot contents match their seq", contentsOk);
 
     // A sub-range in the middle.
-    n = log.snapshot(50, 60, out);
+    n = log.snapshot(b + 50, b + 60, out);
     runner.assertEqualU("sub-range count", n, 10);
-    runner.assertTrue("sub-range start", !out.empty() && out.front().seq == 50);
+    runner.assertTrue("sub-range start", !out.empty() && out.front().seq == b + 50);
 
     // A fully-evicted range yields nothing rather than garbage.
-    n = log.snapshot(0, 10, out);
+    n = log.snapshot(b, b + 10, out);
     runner.assertEqualU("fully evicted range is empty", n, 0);
 
     // An entirely-future range likewise.
-    n = log.snapshot(500, 600, out);
+    n = log.snapshot(b + 500, b + 600, out);
     runner.assertEqualU("future range is empty", n, 0);
+}
+
+// ============================================================================
+// A resize KEEPS what is resident, and a sink attached after it gets it
+// (QBX-405)
+// ============================================================================
+//
+// main() can size the ring only once SApplication's constructor has logged
+// into it: the user's log options live in SSettings, which needs the
+// application. setCapacity() used to clear the ring and restart nextSeq at 0,
+// so every record of the constructor -- "no plugin probe executable" among
+// them, the one line that would have shown QBX-404 -- was gone before
+// setFileSink() replayed "from the oldest resident record".
+static void testResizeKeepsResident(TestRunner& runner)
+{
+    std::cout << "\n-- a resize keeps the resident records (QBX-405) --" << std::endl;
+
+    TwLog& log = TwLog::instance();
+    log.setConsole(false);
+    log.setMinLevel(LogLevel::Trace);
+
+    // `out` is exactly "keep <firstIdx>" .. at seq firstSeq ..., 16 of them.
+    auto textsAre = [](const std::vector<LogRecord>& out, uint64_t firstSeq,
+                       int firstIdx) {
+        if (out.size() != 16) return false;
+        for (size_t i = 0; i < out.size(); ++i) {
+            char expect[32];
+            std::snprintf(expect, sizeof expect, "keep %d", firstIdx + (int)i);
+            if (out[i].seq != firstSeq + i || out[i].text != expect) return false;
+        }
+        return true;
+    };
+
+    // 16 slots, 40 records: [b+24, b+40) resident, the first 24 lapped.
+    log.setCapacity(16);
+    const uint64_t b = log.nextSeq();
+    for (int i = 0; i < 40; ++i)
+        log.logf(LogLevel::Info, "resize", __FILE__, __LINE__, "keep %d", i);
+
+    // GROW. Nothing moves, and the 24 lapped records do NOT come back as the
+    // empty slots of a bigger ring.
+    log.setCapacity(1000);
+    runner.assertEqualU("grow: nextSeq unchanged", log.nextSeq(), b + 40);
+    runner.assertEqualU("grow: firstSeq is the oldest that was resident",
+                        log.firstSeq(), b + 24);
+    std::vector<LogRecord> out;
+    log.snapshot(0, log.nextSeq(), out);
+    runner.assertTrue("grow: the 16 resident records survive, at their own seq",
+                      textsAre(out, b + 24, 24));
+
+    // SHRINK below what is resident: the NEWEST that fit stay.
+    for (int i = 40; i < 70; ++i)
+        log.logf(LogLevel::Info, "resize", __FILE__, __LINE__, "keep %d", i);
+    log.setCapacity(16);
+    runner.assertEqualU("shrink: nextSeq unchanged", log.nextSeq(), b + 70);
+    runner.assertEqualU("shrink: firstSeq keeps the newest 16", log.firstSeq(), b + 54);
+    log.snapshot(0, log.nextSeq(), out);
+    runner.assertTrue("shrink: the newest 16 survive, at their own seq",
+                      textsAre(out, b + 54, 54));
+
+    // ... and the resized ring laps at its new size.
+    log.logf(LogLevel::Info, "resize", __FILE__, __LINE__, "keep %d", 70);
+    runner.assertEqualU("after the shrink one more record laps the oldest",
+                        log.firstSeq(), b + 55);
+    log.snapshot(0, log.nextSeq(), out);
+    runner.assertTrue("after the shrink the ring holds keep 55..70",
+                      textsAre(out, b + 55, 55));
+
+    // MAIN()'S ORDER: a record logged before the resize reaches a file sink
+    // attached after it.
+    log.setCapacity(4096);
+    TW_LOGW("resize", "qbx405-logged-before-the-resize");
+    log.setCapacity(100000);
+    const fs::path dir = fs::current_path() / "qbx405_sink";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir, ec);
+    log.setFileSink(dir.u8string(), 8u * 1024u * 1024u, 1);
+    TW_LOGI("resize", "qbx405-logged-after-the-sink");
+    log.shutdown();   // drains every record to the file and closes it
+    const std::string file = slurp(dir / "smaragd.log");
+    runner.assertTrue("a record logged before setCapacity reaches a file sink attached after it",
+                      file.find("qbx405-logged-before-the-resize") != std::string::npos);
+    runner.assertTrue("...and the sink writes what comes after it too",
+                      file.find("qbx405-logged-after-the-sink") != std::string::npos);
+    fs::remove_all(dir, ec);
 }
 
 // ============================================================================
@@ -225,20 +317,21 @@ static void testLineSplitting(TestRunner& runner)
     TwLog& log = TwLog::instance();
     log.setCapacity(64);
 
+    const uint64_t b = log.nextSeq();
     log.logf(LogLevel::Info, "test", __FILE__, __LINE__, "alpha\nbeta\ngamma");
-    runner.assertEqualU("embedded newlines split into records", log.nextSeq(), 3);
+    runner.assertEqualU("embedded newlines split into records", log.nextSeq() - b, 3);
 
     std::vector<LogRecord> out;
-    log.snapshot(0, 3, out);
+    log.snapshot(b, b + 3, out);
     runner.assertTrue("line 1", out.size() == 3 && out[0].text == "alpha");
     runner.assertTrue("line 2", out.size() == 3 && out[1].text == "beta");
     runner.assertTrue("line 3", out.size() == 3 && out[2].text == "gamma");
 
-    log.setCapacity(64);
+    const uint64_t b2 = log.nextSeq();
     log.logf(LogLevel::Info, "test", __FILE__, __LINE__, "trailing newline\n");
-    log.snapshot(0, 1, out);
+    log.snapshot(b2, b2 + 1, out);
     runner.assertTrue("trailing newline stripped, not turned into a blank record",
-                      log.nextSeq() == 1 && out.size() == 1 &&
+                      log.nextSeq() == b2 + 1 && out.size() == 1 &&
                       out[0].text == "trailing newline");
 }
 
@@ -251,13 +344,14 @@ static void testLevelGate(TestRunner& runner)
     TwLog& log = TwLog::instance();
     log.setCapacity(64);
     log.setMinLevel(LogLevel::Warn);
+    const uint64_t b = log.nextSeq();
 
     log.logf(LogLevel::Error, "test", __FILE__, __LINE__, "error passes");
     log.logf(LogLevel::Warn,  "test", __FILE__, __LINE__, "warn passes");
     log.logf(LogLevel::Info,  "test", __FILE__, __LINE__, "info is dropped");
     log.logf(LogLevel::Debug, "test", __FILE__, __LINE__, "debug is dropped");
 
-    runner.assertEqualU("minLevel gates at the call site", log.nextSeq(), 2);
+    runner.assertEqualU("minLevel gates at the call site", log.nextSeq() - b, 2);
     log.setMinLevel(LogLevel::Trace);
 }
 
@@ -270,12 +364,13 @@ static void testInterning(TestRunner& runner)
     TwLog& log = TwLog::instance();
     log.setCapacity(64);
 
+    const uint64_t b = log.nextSeq();
     log.logf(LogLevel::Info, "devices",  __FILE__, __LINE__, "a");
     log.logf(LogLevel::Info, "schedule", __FILE__, __LINE__, "b");
     log.logf(LogLevel::Info, "devices",  __FILE__, __LINE__, "c");
 
     std::vector<LogRecord> out;
-    log.snapshot(0, 3, out);
+    log.snapshot(b, b + 3, out);
     runner.assertTrue("same category interns to the same id",
                       out.size() == 3 && out[0].catId == out[2].catId);
     runner.assertTrue("distinct categories get distinct ids",
@@ -291,7 +386,7 @@ static void testInterning(TestRunner& runner)
     std::string dyn = "devi";
     dyn += "ces";
     log.logf(LogLevel::Info, dyn.c_str(), __FILE__, __LINE__, "d");
-    log.snapshot(3, 4, out);
+    log.snapshot(b + 3, b + 4, out);
     runner.assertTrue("category interned by text, not just pointer",
                       out.size() == 1 && out[0].catId == devicesId);
 
@@ -302,7 +397,7 @@ static void testInterning(TestRunner& runner)
     {
         std::string tmp = "ephemeral-category";
         log.logf(LogLevel::Info, tmp.c_str(), __FILE__, __LINE__, "e");
-        log.snapshot(4, 5, out);
+        log.snapshot(b + 4, b + 5, out);
         recycledId = out.empty() ? 0xFFFF : out[0].catId;
     }
     for (int i = 0; i < 32; ++i) {          // churn the allocator
@@ -334,6 +429,7 @@ static void testConcurrentProducers(TestRunner& runner)
     // Ring larger than the total, so nothing is evicted and we can check the
     // full set rather than a window.
     log.setCapacity(kTotal + 1024);
+    const uint64_t b = log.nextSeq();   // what the ring kept is not this test's
 
     std::vector<std::thread> threads;
     for (int t = 0; t < kThreads; ++t) {
@@ -347,16 +443,16 @@ static void testConcurrentProducers(TestRunner& runner)
     }
     for (std::thread& th : threads) th.join();
 
-    runner.assertEqualU("every record landed", log.nextSeq(), (uint64_t)kTotal);
+    runner.assertEqualU("every record landed", log.nextSeq() - b, (uint64_t)kTotal);
 
     std::vector<LogRecord> out;
-    log.snapshot(0, log.nextSeq(), out);
+    log.snapshot(b, log.nextSeq(), out);
     runner.assertEqualU("snapshot returns them all", out.size(), (size_t)kTotal);
 
     // Each seq appears exactly once and in order; no torn text.
     bool seqOk = true, textOk = true;
     for (size_t i = 0; i < out.size(); ++i) {
-        if (out[i].seq != i) { seqOk = false; break; }
+        if (out[i].seq != b + i) { seqOk = false; break; }
         const std::string& s = out[i].text;
         if (s.size() < 4 || s[0] != 't' || s.find(" i") == std::string::npos)
             { textOk = false; break; }
@@ -672,6 +768,7 @@ int main()
     std::cout << "=== TwLog ===" << std::endl;
     testFileSinkNonAsciiDir(runner);   // first: see its comment
     testRingWraparound(runner);
+    testResizeKeepsResident(runner);
     testLineSplitting(runner);
     testLevelGate(runner);
     testInterning(runner);

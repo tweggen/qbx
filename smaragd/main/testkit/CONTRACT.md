@@ -211,8 +211,9 @@ Invariants:
   dir and race over it under `ctest -j`), so the verb reads the in-process TwLog
   ring, which every channel funnels into. Two rules make it dependable: a
   `--test-case` run RAISES the ring capacity (a long render must not be able to
-  evict the line under test before the assertion reads it — and the capacity is
-  set exactly once, because setCapacity discards what is buffered), and the
+  evict the line under test before the assertion reads it; since QBX-405
+  setCapacity keeps the newest resident records, so what SApplication's
+  constructor logged survives it), and the
   window is the records logged since the PREVIOUS action started
   (SActionRunner marks each boundary; an assert-log does not move the window, so
   two in a row examine the same action). Counting the whole run instead would

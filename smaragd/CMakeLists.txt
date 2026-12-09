@@ -345,6 +345,28 @@ set_tests_properties(qxa.vault_bundle_xproc PROPERTIES
     TIMEOUT 600
 )
 
+# --- what SApplication's CONSTRUCTOR logs is not lost (QBX-405) -------------
+#
+# main() can apply the user's log options only once SApplication exists, and it
+# used to size the ring with a setCapacity() that CLEARED it: no line the
+# constructor logged ever reached the console or the file. The driver runs
+# tests/cases/early_log/startup.qxa with --log-console and reads stderr for
+# SVault::init()'s line, once at info and never at warn, then (Linux) starts
+# the app as a GUI run would and reads smaragd.log for it
+# (tests/run_early_log.cmake). The case sits outside the glob, as the
+# vault_xproc passes do, because alone it has no SMARAGD_VAULT_DIR=off.
+add_test(NAME qxa.early_log
+    COMMAND ${CMAKE_COMMAND}
+            -DRUNNER=$<TARGET_FILE:smaragd>
+            -DCASE=${CMAKE_CURRENT_SOURCE_DIR}/tests/cases/early_log/startup.qxa
+            -DOUTDIR=${CMAKE_BINARY_DIR}/test-output/early_log
+            -DWORKDIR=${CMAKE_CURRENT_SOURCE_DIR}/tests/cases
+            -DCONSOLE_DEFAULT=${SMARAGD_LOG_CONSOLE_DEFAULT}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_early_log.cmake
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/tests/cases
+)
+set_tests_properties(qxa.early_log PROPERTIES TIMEOUT 300)
+
 # mc_legacy_pull_wide is proposal 36 AC B4.6: the LEGACY PULL path, exercised
 # wide. SMARAGD_REVAL_WORKERS=0 disables the revalidator entirely, so there is no
 # scheduler, no plan and no bound input pages -- every page is materialised by

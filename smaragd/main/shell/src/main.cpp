@@ -346,23 +346,30 @@ int main( int argc, char *argv[] )
         const int cap = settings.value( SOpt::LogCapacity,
                                         SOpt::def( SOpt::LogCapacity ) ).toInt();
         size_t wantCapacity = cap > 0 ? (size_t)cap : 200000;
-        // A --test-case run gets a bigger ring, and gets it in ONE call
-        // (setCapacity discards whatever is already buffered). assert-log
-        // reads this ring, and a case that renders for a minute can emit far
-        // more records afterwards than the line it is asserting about — an
-        // eviction would turn a real assertion into a silent false failure.
-        // Nothing is pre-reserved per slot (twlog.cc), so the cost is
-        // proportional to what actually gets logged.
+        // A --test-case run gets a bigger ring. assert-log reads this ring,
+        // and a case that renders for a minute can emit far more records
+        // afterwards than the line it is asserting about — an eviction would
+        // turn a real assertion into a silent false failure. Nothing is
+        // pre-reserved per slot (twlog.cc), so the cost is proportional to
+        // what actually gets logged.
         if( parser.isSet( "test-case" ) && wantCapacity < 1000000 ) {
             wantCapacity = 1000000;
         }
+        // The ring has been collecting since before QApplication, and the
+        // SApplication constructor above has logged into it: the vault, the
+        // plugin registry's "no plugin probe executable". The user's log
+        // options live in SSettings, so they can only be applied now, and
+        // each of the three steps below keeps those records
+        // (QBX-405): setCapacity keeps the newest that fit instead of
+        // clearing, the level is set BEFORE the console so the replay honours
+        // it, and a console turned on here first replays what it missed.
         log.setCapacity( wantCapacity );
-        log.setConsole( wantConsole );
         log.setMinLevel( level );
+        log.setConsole( wantConsole, /*replayResident*/ true );
 
-        // Phase two of init: the ring has been collecting since before
-        // QApplication; setFileSink starts from the oldest resident record, so
-        // everything logged before this point still reaches the file.
+        // Phase two of init: setFileSink starts from the oldest resident
+        // record, so everything logged before this point still reaches the
+        // file.
         //
         // Headless test runs deliberately get NO file sink. The suite is 38
         // cases that would all append to the one smaragd.log in the user's

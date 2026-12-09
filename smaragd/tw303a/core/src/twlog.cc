@@ -52,6 +52,16 @@ struct TwLog::Impl
     // The ring. slot = seq % ring.size(); nextSeq is one past the newest.
     std::vector<LogRecord>  ring;
     uint64_t                nextSeq = 0;
+    // Oldest seq a resize kept (QBX-405). Without it, growing a ring that had
+    // already evicted would report the evicted seqs, whose slots are empty, as
+    // resident. firstLocked() is the one place the resident range is computed.
+    uint64_t                keptFrom = 0;
+
+    uint64_t firstLocked() const
+    {
+        const uint64_t lapped = ( nextSeq > ring.size() ) ? nextSeq - ring.size() : 0;
+        return lapped > keptFrom ? lapped : keptFrom;
+    }
 
     std::atomic<int>        minLevel{ static_cast<int>( LogLevel::Debug ) };
     std::atomic<bool>       console{ false };
@@ -171,9 +181,21 @@ void TwLog::setCapacity( size_t records )
 {
     if( records < 16 ) records = 16;
     std::lock_guard<std::mutex> lk( d_->mtx );
-    d_->ring.clear();
-    d_->ring.resize( records );
-    d_->nextSeq = 0;
+
+    // KEEP the newest resident records that fit, at their own seq (QBX-405).
+    // This used to clear the ring and restart nextSeq at 0, and main() calls
+    // it after SApplication's constructor: every record of the constructor was
+    // gone before the file sink attached to replay the ring, and a reader's
+    // cursor (the log dock, the file writer) pointed past the new nextSeq.
+    const uint64_t end = d_->nextSeq;
+    uint64_t       from = d_->firstLocked();
+    if( end - from > records ) from = end - records;
+
+    std::vector<LogRecord> next( records );
+    for( uint64_t s = from; s < end; ++s )
+        next[ s % records ] = std::move( d_->ring[ s % d_->ring.size() ] );
+    d_->ring.swap( next );
+    d_->keptFrom = from;
 
     // Note: slots are NOT pre-reserved. Reserving TW_LOG_RT_MAX per slot would
     // cost a 200k-record ring ~64 MB the moment it is configured, whether or not
@@ -189,7 +211,29 @@ size_t TwLog::capacity() const
     return d_->ring.size();
 }
 
-void TwLog::setConsole( bool on )   { d_->console.store( on, std::memory_order_relaxed ); }
+void TwLog::setConsole( bool on, bool replayResident )
+{
+    if( !on || !replayResident ) {
+        d_->console.store( on, std::memory_order_relaxed );
+        return;
+    }
+    // Under the ring's lock: appendLocked tees under it too, so a record is
+    // either resident now (and replayed here) or appended after the store
+    // below (and teed there) -- never both, never neither.
+    std::lock_guard<std::mutex> lk( d_->mtx );
+    if( d_->console.load( std::memory_order_relaxed ) ) return;   // printed live
+    const int maxLevel = d_->minLevel.load( std::memory_order_relaxed );
+    for( uint64_t s = d_->firstLocked(); s < d_->nextSeq; ++s ) {
+        const LogRecord &r = d_->ring[ s % d_->ring.size() ];
+        if( static_cast<int>( r.level ) > maxLevel ) continue;
+        const std::string line = d_->formatLineLocked( r );
+        std::fwrite( line.data(), 1, line.size(), stderr );
+        std::fputc( '\n', stderr );
+    }
+    std::fflush( stderr );
+    d_->console.store( true, std::memory_order_relaxed );
+}
+
 bool TwLog::console() const         { return d_->console.load( std::memory_order_relaxed ); }
 
 void TwLog::setMinLevel( LogLevel lvl )
@@ -213,8 +257,7 @@ void TwLog::setFileSink( const std::string &dir, size_t maxBytes, int keep )
         d_->fileKeep     = keep < 0 ? 0 : keep;
         // Start from the oldest record still resident, so everything logged
         // before the config directory was known still reaches the file.
-        d_->fileCursor   = ( d_->nextSeq > d_->ring.size() )
-                             ? d_->nextSeq - d_->ring.size() : 0;
+        d_->fileCursor   = d_->firstLocked();
     }
 
     {
@@ -440,7 +483,7 @@ void TwLog::logStr( LogLevel lvl, const char *cat, const char *file, int line,
 uint64_t TwLog::firstSeq() const
 {
     std::lock_guard<std::mutex> lk( d_->mtx );
-    return ( d_->nextSeq > d_->ring.size() ) ? d_->nextSeq - d_->ring.size() : 0;
+    return d_->firstLocked();
 }
 
 uint64_t TwLog::nextSeq() const
@@ -455,8 +498,7 @@ size_t TwLog::snapshot( uint64_t from, uint64_t to, std::vector<LogRecord> &out 
     std::lock_guard<std::mutex> lk( d_->mtx );
     if( d_->ring.empty() ) return 0;
 
-    const uint64_t first = ( d_->nextSeq > d_->ring.size() )
-                             ? d_->nextSeq - d_->ring.size() : 0;
+    const uint64_t first = d_->firstLocked();
     if( from < first )       from = first;
     if( to   > d_->nextSeq ) to   = d_->nextSeq;
     if( from >= to ) return 0;
@@ -618,7 +660,7 @@ void TwLog::Impl::writerLoop()
                 to = nextSeq;
                 // A gap means the ring lapped us; say so rather than losing it
                 // silently.
-                const uint64_t first = ( nextSeq > ring.size() ) ? nextSeq - ring.size() : 0;
+                const uint64_t first = firstLocked();
                 if( fileCursor < first ) {
                     if( fp ) {
                         char note[96];
