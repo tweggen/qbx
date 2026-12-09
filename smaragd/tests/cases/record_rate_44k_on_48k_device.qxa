@@ -1,0 +1,116 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-408 (proposal 60 M9). A 44.1 kHz PROJECT RECORDED ON A 48 kHz DEVICE:
+  the take is placed by the one output-latency conversion,
+  SApplication::outputLatencyFramesProject(), which the meters and the MIDI
+  clock read too. Before M9 the recorder carried a private copy of that
+  scaling; this case pins the placement it produced, frame for frame, so
+  the merge is gated as changing nothing.
+
+  Env, set on the CTest entry like record_offset_zero's (smaragd/CMakeLists.txt):
+    SMARAGD_AUDIO_INPUT_BACKEND=file:../test_position.wav   48 kHz mono
+    SMARAGD_AUDIO_INPUT_LATENCY_FRAMES=4800                 the driver's CLAIM
+    SMARAGD_CAPTURE_SPEED=1                                 RUN_SERIAL
+
+  THE RATES. The fixture project is 44100 Hz with deviceAtProjectRate off
+  (the author's per-project switch, QBX-296), so Play asks the capture
+  backend for NO rate and it keeps its own 48000 Hz; playback resamples.
+  The input file is 48000 Hz too, and the capture bridge resamples it to
+  the project's 44100. Every term below is therefore a DEVICE number scaled
+  by 44100/48000, rounded to the nearest frame:
+
+      inputLatency   4800 x 44100 / 48000 = 4410        (exact)
+      outputLatency  1024 x 44100 / 48000 =  940.8 ->  941
+      userOffset     +20 ms at 44100      =  882 frames EARLIER
+
+      offset 0    ->  compensation = -4410 - 941       = -5351
+      offset +20  ->  compensation = -5351 - 882       = -6233
+
+  The 941 is the number this case exists for. At equal rates the output
+  term is the backend's 1024 unscaled (record_offset_zero), so only a
+  mismatched pair can tell a scaled conversion from an unscaled one, or a
+  conversion that rounds from one that truncates (940).
+
+  assert-recorded-clip also checks the IDENTITY on every call: the clip's
+  actual link start must equal placementFrame(trimmed), so stored terms the
+  recorder did not apply fail even where every expectation above passes.
+
+  NOT ASSERTED: sourceAtStartFrame. The position fixture encodes 4096-frame
+  blocks at 48 kHz, and the bridge's resampler turns them into 3763.2-frame
+  blocks in the project, so the decoded block index is a claim about the
+  resampler, not about the placement.
+
+  The transport is PLAYING before each take, so an anchor exists at once and
+  nothing is trimmed (record_offset_zero's shape). The tracks name their
+  input device for the reason that case gives, and the name is this case's
+  own, qxa-record-44k: it OWNS audio/recordingOffsetMs/qxa-record-44k, as
+  record_offset_zero owns qxa-record-input's, and puts it back at the end.
+-->
+<SActionScript version="1" name="record_rate_44k_on_48k_device">
+
+  <setup project="new"/>
+
+  <actions>
+    <open-project path="../record_rate_44k_fixture.qxp"/>
+    <assert-property key="deviceAtProjectRate" equals="false"/>
+
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <set-monitor-mode trackPath="0" mode="off"/>
+    <set-monitor-mode trackPath="1" mode="off"/>
+    <set-track-input trackPath="0" input="audio:qxa-record-44k:1"/>
+    <set-track-input trackPath="1" input="audio:qxa-record-44k:1"/>
+
+    <!-- TAKE 1: offset 0. -->
+    <set-option key="audio/recordingOffsetMs/qxa-record-44k" value="0"/>
+    <arm-track trackPath="0" armed="1"/>
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead minAdvance="4096" timeoutMs="30000"/>
+    <wait-ms ms="500"/>
+    <record-start/>
+    <wait-ms ms="1500"/>
+    <record-stop/>
+
+    <!-- The device was asked for no rate, so it stayed at its own 48 kHz. -->
+    <assert-output-device requestedRate="0"/>
+
+    <assert-recorded-clip trackPath="0" clips="1" passes="1"
+                          inputDevice="qxa-record-44k"
+                          inputLatencyFrames="4410"
+                          outputLatencyFrames="941"
+                          userOffsetFrames="0"
+                          compensationFrames="-5351"
+                          trimmedFrames="0"
+                          minDurationFrames="22050"/>
+
+    <!-- TAKE 2: offset +20 ms == 882 frames EARLIER at 44.1 kHz. -->
+    <set-option key="audio/recordingOffsetMs/qxa-record-44k" value="20"/>
+    <arm-track trackPath="1" armed="1"/>
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead minAdvance="4096" timeoutMs="30000"/>
+    <wait-ms ms="500"/>
+    <record-start/>
+    <wait-ms ms="1500"/>
+    <record-stop/>
+
+    <assert-recorded-clip trackPath="1" clips="1" passes="1"
+                          inputDevice="qxa-record-44k"
+                          inputLatencyFrames="4410"
+                          outputLatencyFrames="941"
+                          userOffsetFrames="-882"
+                          compensationFrames="-6233"
+                          trimmedFrames="0"
+                          minDurationFrames="22050"/>
+
+    <set-option key="audio/recordingOffsetMs/qxa-record-44k" value="0"/>
+
+    <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="2"/>
+  </assertions>
+
+</SActionScript>

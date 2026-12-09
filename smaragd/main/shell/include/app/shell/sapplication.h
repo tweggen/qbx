@@ -399,6 +399,8 @@ public:
     /// The device's output latency in PROJECT frames, WITHOUT the "only while
     /// playing" gate `meterLatencyFrames()` applies. The readout has to show a
     /// number while the transport is stopped; a compensation must not.
+    /// The ONE output-latency conversion: the audio recorder's placement reads
+    /// it too (proposal 60 M9, shell inv. 22).
     offset_t outputLatencyFramesProject() const;
     /// The open input device's reported latency in PROJECT frames, or 0.
     offset_t inputLatencyFramesProject() const;

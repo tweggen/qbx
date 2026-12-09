@@ -477,8 +477,16 @@ start and a record stop MEAN in the app.
     from a stopped transport OPENS the device as part of starting, so at
     `start()` there is no backend to ask and the term would silently be 0.
     By the time the clock has published, the device is open by construction.
-    The scaling is `meterLatencyFrames()`'s (proposal 34), restated rather than
-    called because that accessor answers 0 unless `isPlaying_`.
+    The term IS `SApplication::outputLatencyFramesProject()`, the ungated form
+    of `meterLatencyFrames()` (which answers 0 unless `isPlaying_`), so the
+    recorder, the meters and the MIDI clock share ONE output-latency
+    conversion. Until proposal 60 M9 (QBX-408) the recorder restated the
+    scaling; the two copies were measured equal in every rate pairing (project
+    48 k / 44.1 k x device 48 k / 44.1 k x input 48 k / 44.1 k, with a user
+    offset) before the merge. Do not restate it again: plugin delay
+    compensation adds the backing delay to the one function, and a second copy
+    would place every take that far off (proposal 60 T5). Gate:
+    `record_rate_44k_on_48k_device` (1024 device frames at 48 k -> 941).
 
 23. **THE TRIM FLOOR IS THE TRANSPORT START, NOT THE RECORD START.** Design D6
     trims "frames captured before the transport start". That is the record

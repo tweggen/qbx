@@ -1,0 +1,4 @@
+<SProject fileName='' rootId='root1' bpmTempo='120' sampleRate='44100' posFactor='1/44100' candidateRates='44100,48000,88200,96000' properties='{"deviceAtProjectRate":false}'>
+<SStdMixer id='root1' nRefs='1' hasDuration='1' durationSec='0' muted='false' solo='false' armedForRecording='false' volume='0' pan='0' delay='0'>
+</SStdMixer>
+</SProject>

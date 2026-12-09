@@ -919,7 +919,13 @@ foreach(_rec record_offset_zero record_loop_takes record_loop_late_start record_
               # An input device changed DURING a take is re-applied when the
               # take lets go (QBX-387, shell inv. 96): a real press, and two
               # input ids the file backend tells apart (`file`, `fileB`).
-              live_input_device_after_take)
+              live_input_device_after_take
+              # A 44.1 kHz project on a 48 kHz device (QBX-408, proposal 60
+              # M9): the take is placed through the ONE output-latency
+              # conversion, SApplication::outputLatencyFramesProject(), and
+              # the device's 1024 frames scale to 941. It owns
+              # audio/recordingOffsetMs/qxa-record-44k.
+              record_rate_44k_on_48k_device)
     if(TEST qxa.${_rec})
         set_tests_properties(qxa.${_rec} PROPERTIES
             RUN_SERIAL TRUE

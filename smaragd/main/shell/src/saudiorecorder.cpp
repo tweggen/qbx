@@ -420,19 +420,19 @@ void SAudioRecorder::tryAnchor_()
     // THE OUTPUT LATENCY, read HERE and not at start(): a take begun from a
     // STOPPED transport opens the device as part of starting, so at start()
     // there is no backend to ask and the term would silently be 0. By the time
-    // the clock has published, the device is open by construction. The scaling
-    // is exactly meterLatencyFrames()'s (proposal 34) -- restated rather than
-    // called, because that accessor answers 0 unless isPlaying_ and reads the
-    // number for a different purpose.
-    if( audio::AudioBackend *b = spk->getBackend() ) {
-        const std::uint32_t devLat  = b->getLatencyFrames();
-        const std::uint32_t devRate = b->getConfig().sampleRate;
-        placement_.outputLatencyProj =
-            ( devRate > 0 )
-                ? (std::int64_t)( (double) devLat * projectRate_()
-                                  / (double) devRate + 0.5 )
-                : (std::int64_t) devLat;
-    }
+    // the clock has published, the device is open by construction.
+    //
+    // It is THE one output-latency conversion, the same function the meters
+    // (meterLatencyFrames()) and the MIDI clock (SPlayheadClock) read --
+    // device frames at the device rate scaled into project frames. Its
+    // ungated form: meterLatencyFrames() answers 0 unless isPlaying_. The
+    // recorder used to restate the scaling here; proposal 60 M9 (QBX-408)
+    // merged it, measured equal in every rate pairing first, so that the
+    // backing delay D (M11) is added in one place and a take cannot land D
+    // frames away from where every other surface says it was heard (trap T5).
+    // Gate: record_rate_44k_on_48k_device (1024 device frames -> 941).
+    placement_.outputLatencyProj =
+        (std::int64_t) app_->outputLatencyFramesProject();
 
     placement_.p0 = srecord::projectFrameAtHostNs( anchor, h0, projectRate_() );
     placement_.anchored = true;
