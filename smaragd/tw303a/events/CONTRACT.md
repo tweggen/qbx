@@ -168,8 +168,12 @@ running status and velocity-0 note-offs, a type 1 with tempo/timesig/keysig/
 lyric/marker meta and a sysex and an unmodelled meta — plus four authored by
 this writer, including a 30 000-event file), `stateAt` against a brute-force
 scan, the tempo map's exactness and denominator bound, the curve's closed forms,
-the clip set's chase/clamp/loop/slip/synthesised-off behaviour, and the merge's
-id namespacing.
+the clip set's chase/clamp/loop/slip/synthesised-off behaviour, the merge's
+id namespacing, and (QBX-402) `twSmf::writeFile`/`readFile` round-tripping a
+file under a non-ASCII directory. Those two open their UTF-8 path through
+`twFopenUtf8` (tw/core/twutf8path.h), never a narrow `std::fstream`, which on
+Windows reads the path in the ANSI code page; that check is a real one only on
+Windows.
 
 `events_test --author-fixtures <dir>` rewrites the authored half of the corpus.
 That is how those fixtures were produced; it is not a gate, and it lives in the

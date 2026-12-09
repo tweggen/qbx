@@ -1244,6 +1244,20 @@ if(TARGET vst3_probe)
         ${CMAKE_CURRENT_SOURCE_DIR}/plugins/src)
     set_target_properties(vst3_host_test PROPERTIES AUTOMOC OFF)
 endif()
+# QBX-402: a .vst3 BUNDLE under a non-ASCII directory resolves to its binary
+# and loads -- the conventional inner name and the sole-file fallback. The
+# bundle is laid out from the flat twtestvst3 fixture at run time. Not on macOS,
+# where a bundle is opened as a CFBundle (twtestvst3bundle gates that path).
+if(TARGET vst3_probe AND TARGET twtestvst3 AND NOT APPLE)
+    tw_module_test(vst3_bundle_path_test plugins/tests/vst3_bundle_path_test.cc tw_plugins)
+    target_include_directories(vst3_bundle_path_test PRIVATE
+        ${TW_VST3_INC}
+        ${CMAKE_CURRENT_SOURCE_DIR}/plugins/src)
+    set_target_properties(vst3_bundle_path_test PROPERTIES AUTOMOC OFF)
+    add_dependencies(vst3_bundle_path_test twtestvst3)
+    target_compile_definitions(vst3_bundle_path_test PRIVATE
+        TW_TESTVST3_PATH="$<TARGET_FILE:twtestvst3>")
+endif()
 # The scanner/cache gate (proposal 08 M2): cache hit / miss / invalidate-on-mtime,
 # the stickiness of a failed record, and the out-of-process probe. It needs
 # plugins/src on its include path for the cache's private header, and both the

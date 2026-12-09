@@ -14,6 +14,7 @@
 #include "twvst3module.h"
 
 #include "tw/core/twlog.h"
+#include "tw/core/twutf8path.h"
 
 #include "pluginterfaces/vst/ivstaudioprocessor.h"
 #include "pluginterfaces/vst/ivstcomponent.h"
@@ -21,6 +22,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <cwchar>
 #include <map>
 #include <mutex>
 
@@ -56,21 +58,32 @@ std::map<std::string, std::weak_ptr<twVst3Module>> &moduleTable()
 }
 
 #if defined( _WIN32 )
-std::wstring widen( const std::string &s )
+// Every path in here is UTF-8 (the scanner's QString::toStdString(), a saved
+// project's attribute). Windows reads a NARROW path in the ANSI code page, so
+// each file-system call below is the W variant on twUtf8ToWide(path)
+// (QBX-402): a bundle under C:\Users\Jörg\... or a CJK folder otherwise never
+// resolves to its binary, although the LoadLibraryExW after it was always wide.
+// An invalid UTF-8 path widens to an empty string, which no W call accepts, so
+// it reports "not there" rather than looking somewhere else.
+
+// UTF-16 to UTF-8, for a name FindFirstFileW hands back. tw/core/twutf8path.h
+// carries only the opposite direction, and this file is its one reader.
+std::string narrowUtf8( const wchar_t *w )
 {
-    if( s.empty() ) return std::wstring();
-    const int n = MultiByteToWideChar( CP_UTF8, 0, s.c_str(), (int)s.size(), nullptr, 0 );
-    if( n <= 0 ) return std::wstring();
-    std::wstring w( (std::size_t)n, L'\0' );
-    MultiByteToWideChar( CP_UTF8, 0, s.c_str(), (int)s.size(), &w[0], n );
-    return w;
+    const int len = (int)std::wcslen( w );
+    if( len == 0 ) return std::string();
+    const int n = WideCharToMultiByte( CP_UTF8, 0, w, len, nullptr, 0, nullptr, nullptr );
+    if( n <= 0 ) return std::string();
+    std::string s( (std::size_t)n, '\0' );
+    WideCharToMultiByte( CP_UTF8, 0, w, len, &s[0], n, nullptr, nullptr );
+    return s;
 }
 #endif
 
 bool isRegularFile( const std::string &p )
 {
 #if defined( _WIN32 )
-    const DWORD a = GetFileAttributesA( p.c_str() );
+    const DWORD a = GetFileAttributesW( twUtf8ToWide( p ).c_str() );
     return a != INVALID_FILE_ATTRIBUTES && !( a & FILE_ATTRIBUTE_DIRECTORY );
 #else
     struct stat st;
@@ -81,7 +94,7 @@ bool isRegularFile( const std::string &p )
 bool isDir( const std::string &p )
 {
 #if defined( _WIN32 )
-    const DWORD a = GetFileAttributesA( p.c_str() );
+    const DWORD a = GetFileAttributesW( twUtf8ToWide( p ).c_str() );
     return a != INVALID_FILE_ATTRIBUTES && ( a & FILE_ATTRIBUTE_DIRECTORY );
 #else
     struct stat st;
@@ -96,14 +109,17 @@ std::string soleFileIn( const std::string &dir )
 {
     std::string best;
 #if defined( _WIN32 )
-    WIN32_FIND_DATAA fd;
-    const HANDLE h = FindFirstFileA( ( dir + "\\*" ).c_str(), &fd );
+    WIN32_FIND_DATAW fd;
+    const HANDLE h = FindFirstFileW( twUtf8ToWide( dir + "\\*" ).c_str(), &fd );
     if( h == INVALID_HANDLE_VALUE ) return best;
     do {
         if( fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY ) continue;
-        const std::string name = fd.cFileName;
+        // Compared as UTF-8 bytes, as the non-Windows branch compares d_name:
+        // one "first" on every platform.
+        const std::string name = narrowUtf8( fd.cFileName );
+        if( name.empty() ) continue;
         if( best.empty() || name < best ) best = name;
-    } while( FindNextFileA( h, &fd ) );
+    } while( FindNextFileW( h, &fd ) );
     FindClose( h );
 #else
     if( DIR *d = ::opendir( dir.c_str() ) ) {
@@ -340,7 +356,7 @@ bool twVst3Module::load( const std::string &path )
     const char *initName = nullptr;
 
 #if defined( _WIN32 )
-    const std::wstring wide = widen( binary );
+    const std::wstring wide = twUtf8ToWide( binary );
     if( wide.empty() ) {
         TW_LOGE( "plugins", "[vst3] cannot widen module path '%s'", binary.c_str() );
         return false;
