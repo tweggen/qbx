@@ -21,7 +21,10 @@ twSfOpenUtf8 is a template so tw/core never names libsndfile: it resolves
 sf_open / sf_wchar_open where a module that links libsndfile instantiates it.
 That is a carve-out from "nothing here knows about files", made because
 tw/sinks and tw/analysis both need it and tw/core is the only module both may
-include.)
+include. QBX-399 added twRemoveUtf8 / twRenameUtf8 (_wremove / _wrename on
+Windows) and routed TwLog's file sink through all three: smaragd.log is opened
+AND rotated by its UTF-8 path, since a sink that opened its file but missed
+its renames would append past fileMaxBytes for ever.)
 
 Depends on: QtCore only. Forbidden: every other tw/ module, anything app/.
 

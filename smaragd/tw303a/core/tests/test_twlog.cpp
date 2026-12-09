@@ -10,11 +10,15 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <future>
+#include <sstream>
 #include <iostream>
 #include <mutex>
 #include <set>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <vector>
 
@@ -57,6 +61,103 @@ public:
                   << std::endl;
     }
 };
+
+// ============================================================================
+// The file sink under a non-ASCII directory (QBX-399)
+// ============================================================================
+//
+// The app hands setFileSink() the config directory as UTF-8 (QString::
+// toStdString()). The sink opened smaragd.log with a bare fopen and rotated it
+// with a bare rename/remove, all of which read a narrow path in the ANSI code
+// page on Windows: under a profile like C:\Users\Jörg the log was never
+// written. This writes through the sink into "qbx399_ä_日本" (日本 is outside
+// every ANSI code page) and checks, through std::filesystem -- the wide API on
+// Windows, so it names what the user would see -- that
+//   - smaragd.log is there under exactly that name, holding the last record;
+//   - rotation with keep=1 RENAMED it to smaragd.log.1 (a missed rename leaves
+//     the reopen appending to a file past its cap: no .1, and an oversize log);
+//   - rotation with keep=0 REMOVED it (a missed remove has the same symptom
+//     without the .1) -- the only way to see the remove on Linux, where a
+//     rename onto an existing name replaces it and so hides a missed remove;
+//   - nothing else was created in the directory.
+// On Linux and macOS a narrow path is UTF-8 already, so this passes with the
+// bare calls too; the failure it pins is a Windows one.
+//
+// Run FIRST: setFileSink() starts from the oldest resident record, and the
+// later tests fill the ring with hundreds of thousands. It leaves the sink shut
+// down, so testShutdownIsSafe still takes the no-writer path.
+
+namespace fs = std::filesystem;
+
+static std::string slurp(const fs::path& p)
+{
+    std::ifstream f(p, std::ios::binary);   // fs::path: the wide open on Windows
+    std::ostringstream ss;
+    ss << f.rdbuf();
+    return ss.str();
+}
+
+static int countEntries(const fs::path& dir)
+{
+    std::error_code ec;
+    int n = 0;
+    for (const auto& e : fs::directory_iterator(dir, ec)) { (void)e; ++n; }
+    return n;
+}
+
+static void testFileSinkNonAsciiDir(TestRunner& runner)
+{
+    std::cout << "\n-- file sink under a non-ASCII directory (QBX-399) --" << std::endl;
+
+    TwLog& log = TwLog::instance();
+    const size_t kCap = 4096;   // ~45 records of the size below per file
+    // UTF-8 spelled as bytes, so the source encoding the compiler assumes
+    // cannot change what is tested: "qbx399_ä_日本".
+    const fs::path root = fs::current_path()
+        / fs::u8path("qbx399_\xC3\xA4_\xE6\x97\xA5\xE6\x9C\xAC");
+    std::error_code ec;
+    fs::remove_all(root, ec);
+
+    for (const int keep : {1, 0}) {
+        const std::string tag = "keep=" + std::to_string(keep) + ": ";
+        const fs::path dir = root / ("k" + std::to_string(keep));
+        fs::create_directories(dir, ec);
+        runner.assertTrue(tag + "created the non-ASCII directory",
+                          !ec && fs::is_directory(dir));
+
+        log.setFileSink(dir.u8string(), kCap, keep);
+        // ~16 caps' worth, so the sink rotates many times, and keep=1's second
+        // rotation removes a .1 that is really there.
+        for (int i = 0; i < 700; ++i)
+            TW_LOGI("qbx399", "filler record %04d, padding it out to about ninety bytes", i);
+        TW_LOGI("qbx399", "qbx399-last-record keep=%d", keep);
+        log.shutdown();   // drains every record to the file and closes it
+
+        const fs::path cur = dir / "smaragd.log";
+        const fs::path old = dir / "smaragd.log.1";
+        const bool curThere = fs::is_regular_file(cur, ec);
+        runner.assertTrue(tag + "smaragd.log exists under the UTF-8 directory", curThere);
+        const uintmax_t curSize = curThere ? fs::file_size(cur, ec) : 0;
+        runner.assertTrue(tag + "smaragd.log holds the last record",
+                          curThere && slurp(cur).find("qbx399-last-record keep="
+                                                      + std::to_string(keep)) != std::string::npos);
+        runner.assertTrue(tag + "rotation kept smaragd.log under its cap ("
+                              + std::to_string(curSize) + " < " + std::to_string(kCap) + " bytes)",
+                          curThere && curSize < kCap);
+        if (keep == 1) {
+            const bool oldThere = fs::is_regular_file(old, ec);
+            runner.assertTrue(tag + "rotation renamed it to smaragd.log.1", oldThere);
+            runner.assertTrue(tag + "smaragd.log.1 is one full file (>= cap - one record)",
+                              oldThere && fs::file_size(old, ec) + 200 >= kCap);
+        }
+        const int entries = countEntries(dir);
+        runner.assertTrue(tag + "nothing else was created in the directory ("
+                              + std::to_string(entries) + " entries)",
+                          entries == (keep == 1 ? 2 : 1));
+    }
+
+    fs::remove_all(root, ec);
+}
 
 // ============================================================================
 // Ring wraparound accounting
@@ -530,7 +631,8 @@ static void testShutdownIsSafe(TestRunner& runner)
 
     TwLog& log = TwLog::instance();
 
-    // No file sink was ever started here, so this is the no-op path.
+    // testFileSinkNonAsciiDir shut its file sink down again, so no writer
+    // runs here and this is the no-op path.
     log.shutdown();
     log.shutdown();   // idempotent
 
@@ -568,6 +670,7 @@ int main()
     TestRunner runner;
 
     std::cout << "=== TwLog ===" << std::endl;
+    testFileSinkNonAsciiDir(runner);   // first: see its comment
     testRingWraparound(runner);
     testLineSplitting(runner);
     testLevelGate(runner);

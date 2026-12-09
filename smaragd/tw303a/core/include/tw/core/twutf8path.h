@@ -75,6 +75,29 @@ inline std::FILE *twFopenUtf8( const std::string &path, const char *mode )
 #endif
 }
 
+// std::remove and std::rename on UTF-8 paths (QBX-399: the log sink's
+// rotation). Same return convention as the std:: calls: 0 on success. Without
+// them a sink that opens its file through twFopenUtf8 could never rotate it on
+// Windows: every rename would miss, the reopen would append to the same file,
+// and it would grow without bound.
+inline int twRemoveUtf8( const std::string &path )
+{
+#ifdef _WIN32
+    return _wremove( twUtf8ToWide( path ).c_str() );
+#else
+    return std::remove( path.c_str() );
+#endif
+}
+
+inline int twRenameUtf8( const std::string &from, const std::string &to )
+{
+#ifdef _WIN32
+    return _wrename( twUtf8ToWide( from ).c_str(), twUtf8ToWide( to ).c_str() );
+#else
+    return std::rename( from.c_str(), to.c_str() );
+#endif
+}
+
 // sf_open on a UTF-8 path: twSfOpenUtf8( path, SFM_READ, &sfInfo ).
 template <class SfInfo>
 inline auto twSfOpenUtf8( const std::string &path, int mode, SfInfo *info )

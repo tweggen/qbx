@@ -210,6 +210,9 @@ Invariants:
     --test-case run defaults it to `null` (main.cpp, unless already set): a
     headless suite must not open the developer's microphone, and what a real
     input delivers is whatever is in the room and therefore not assertable.
+    The <wav> of `file:<wav>` is a UTF-8 path, opened through tw/core's
+    twFopenUtf8 (QBX-399): a bare fopen reads it in the ANSI code page on
+    Windows.
 23. FileAudioInput is a REAL device, paced in REAL TIME, at MMCSS priority.
     Blocks of 1024
     frames, due at t0 + (i+1) * period on MidiOutScheduler::hostNowNs() — the
@@ -388,8 +391,10 @@ position-coded WAV it generates itself — every frame exactly once, in order,
 sample-exact against the file, every block DELIVERED within 2 ms of its paced
 due time (MEASURED 0.68-0.91 ms max over six runs on this repo's idle box) and
 observed by a polling consumer within 15 ms (measured 1.1-1.9 ms) — the capture
-MIDI input's injection order and stamps, and the backend selection including
-`null`.
+MIDI input's injection order and stamps, the backend selection including
+`null`, and (QBX-399) a `file:` input whose WAV sits under a non-ASCII
+directory ("qbx399_ä_日本/in_é.wav") opening and decoding block by block --
+which on Linux passes with a bare fopen too; its failing arm is Windows-only.
 The two numbers are separate ON PURPOSE. The device's own schedule is what this
 module promises and is held to 2 ms; what a polling reader SEES additionally
 contains the ring hop and the reader thread's own scheduling, and a desktop
