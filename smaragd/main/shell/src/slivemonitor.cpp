@@ -1031,13 +1031,21 @@ void SLiveMonitor::publishPlan( const SLiveClosure &closure,
     // One source object per source track, rebuilt with the plan: the scratch
     // and the channel map are sized HERE, on the main thread, so the pump's
     // pull() allocates nothing.
+    //
+    // ...and ONE FAN-OUT PER BRIDGE for all of them (QBX-401): the bridge's
+    // live ring is a pop, so every armed track of a device must read the one
+    // block the fan-out took, never pop the ring itself -- two tracks on one
+    // input used to split the stream between them. Keyed by the bridge, so a
+    // build that reopened the device mid-way starts a fresh one.
     sources_.clear();
+    std::shared_ptr<SLiveInputFanout> fanout;
     SLivePlanBuilder::SourceFn fn =
-        [this, &closure, &p]( STrack *t ) -> std::shared_ptr<twLiveInputSource> {
+        [this, &closure, &p, &fanout]( STrack *t ) -> std::shared_ptr<twLiveInputSource> {
             if( !ensureInput( t ) ) return nullptr;
+            if( !fanout || fanout->bridge() != bridge_.get() )
+                fanout = std::make_shared<SLiveInputFanout>( bridge_.get(), p.blockFrames );
             auto src = std::make_shared<SLiveAudioInputSource>(
-                bridge_.get(), t->trackInputChannelMask(),
-                (idx_t) t->getChannels(), p.blockFrames );
+                fanout, t->trackInputChannelMask(), (idx_t) t->getChannels() );
             sources_.push_back( src );
             return src;
         };
@@ -2213,6 +2221,11 @@ std::uint64_t SLiveMonitor::pumpCatchUps() const
 std::uint64_t SLiveMonitor::pumpForcedLateCatchUpFrames() const
 {
     return pump_ ? pump_->forcedLateCatchUpFrames() : 0;
+}
+
+std::uint64_t SLiveMonitor::inputDiscardedFrames() const
+{
+    return bridge_ ? bridge_->stats().liveDiscarded : 0;
 }
 
 bool SLiveMonitor::forcePumpLateForTest( qint64 frames )

@@ -103,6 +103,7 @@ private:
     qint64 minForcedLate_ = -1;
     qint64 minHandoffs_ = -1;   // QBX-325
     qint64 minSuperseded_ = -1; // QBX-336
+    qint64 maxInputDiscardExcess_ = -1; // QBX-401
 };
 
 /**

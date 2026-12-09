@@ -34,6 +34,15 @@ Invariants:
 1. **The bridge thread is the input ring's ONLY consumer**, and the device's
    capture thread its only producer. `pullLive()` has exactly one consumer too
    (the pump). Two consumers on either ring is a data race, not a slow path.
+   ONE CONSUMER of `pullLive()` is one CALL PER BLOCK, not merely one thread
+   (QBX-401): the pop hands each frame to exactly one call, so two callers on
+   the pump thread race nothing and still SPLIT THE STREAM between them. Until
+   QBX-401 every armed track's source called it, and two tracks armed on one
+   device each heard part of the input (measured: the first-rendered track
+   lost about one block in nine, the second sounded in about one in nine,
+   same channels or different). The app's `SLiveInputFanout` (shell CONTRACT
+   inv. 25) is now the one caller and serves every armed track from it; the
+   same holds for `discardLive()`, which drops one backlog once per resync.
 
 2. **The WAV sink can never stall the ring.** It does not run on the bridge
    thread at all. A writer that falls behind costs a BACKLOG — `wavLate`, a

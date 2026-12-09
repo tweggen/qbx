@@ -778,7 +778,11 @@ foreach(_live monitor_through_chain monitor_folder_closure arm_during_playback
               # with the flag cleared and not live. Needs a real input so the
               # track is provably live BEFORE the save -- without one "not
               # live after the load" would hold whatever the load did.
-              live_arm_loaded_audio)
+              live_arm_loaded_audio
+              # QBX-401: two tracks armed on one input each hear (and record)
+              # the WHOLE input. A real input is the whole point: the defect
+              # was two live sources popping one device ring.
+              monitor_shared_input)
     if(TEST qxa.${_live})
         set_tests_properties(qxa.${_live} PROPERTIES
             RUN_SERIAL TRUE
@@ -812,7 +816,10 @@ foreach(_mc master_closure_linear_ring master_closure_heard_ring
             reroot_master_edit_gap
             # QBX-336: reroot_warm_stale's fixture with the readahead parked
             # across the flip (set-readahead-hold).
-            reroot_readahead_old_root)
+            reroot_readahead_old_root
+            # QBX-401: pump_catchup_resync with TWO tracks armed on one
+            # input -- the shared backlog is dropped once, not per track.
+            monitor_shared_input_resync)
     if(TEST qxa.${_mc})
         set_tests_properties(qxa.${_mc} PROPERTIES
             RUN_SERIAL TRUE

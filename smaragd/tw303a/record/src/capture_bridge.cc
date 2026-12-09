@@ -166,7 +166,7 @@ bool CaptureBridge::start( const CaptureBridgeParams &params )
     // --- go --------------------------------------------------------------
     wavCursor_ = 0;
     framesIn_ = framesToPages_ = framesToLive_ = framesToWav_ = 0;
-    wavLate_ = wavFinalized_ = liveOverruns_ = 0;
+    wavLate_ = wavFinalized_ = liveOverruns_ = liveDiscarded_ = 0;
     ringOverruns_ = ringUnderruns_ = 0;
     bridgeWakeups_ = wavWakeups_ = 0;
     bridgeStop_   = false;
@@ -587,6 +587,7 @@ std::size_t CaptureBridge::discardLive( std::size_t frames )
         dropped += got;
         if( got < want ) break;   // the ring is empty: the rest is not here yet
     }
+    liveDiscarded_.fetch_add( dropped, std::memory_order_relaxed );
     return dropped;
 }
 
@@ -605,6 +606,7 @@ CaptureBridgeStats CaptureBridge::stats() const
     s.wavLate       = wavLate_.load( std::memory_order_relaxed );
     s.wavFinalized  = wavFinalized_.load( std::memory_order_relaxed );
     s.liveOverruns  = liveOverruns_.load( std::memory_order_relaxed );
+    s.liveDiscarded = liveDiscarded_.load( std::memory_order_relaxed );
     s.bridgeWakeups = bridgeWakeups_.load( std::memory_order_relaxed );
     s.wavWakeups    = wavWakeups_.load( std::memory_order_relaxed );
     {

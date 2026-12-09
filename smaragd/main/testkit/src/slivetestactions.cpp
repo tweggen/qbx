@@ -229,7 +229,8 @@ QStringList SAssertFrozenLaneAction::knownAttributes() const
              QStringLiteral( "maxCatchUpResyncFrames" ),
              QStringLiteral( "minForcedLateCatchUpFrames" ),
              QStringLiteral( "minRerootHandoffs" ),
-             QStringLiteral( "minSupersededRootDemands" ) };
+             QStringLiteral( "minSupersededRootDemands" ),
+             QStringLiteral( "maxInputDiscardExcessFrames" ) };
 }
 
 SApplyResult SAssertFrozenLaneAction::apply( SProject * )
@@ -251,6 +252,11 @@ SApplyResult SAssertFrozenLaneAction::apply( SProject * )
     const qint64 forced = lm ? (qint64) lm->pumpForcedLateCatchUpFrames() : 0;
     const qint64 hand   = (qint64) audio::AudioEngine::rerootHandoffsAdopted();
     const qint64 supd   = (qint64) audio::AudioEngine::supersededRootDemands();
+    // QBX-401: what the DEVICE lost to resync discards, against what the pump
+    // says it paid. A resync that reaches a shared input once per armed track
+    // shows as a positive excess.
+    const qint64 inDisc = lm ? (qint64) lm->inputDiscardedFrames() : 0;
+    const qint64 excess = inDisc - ( resync + cuRes );
     // Fields APPENDED (QBX-323, QBX-325, QBX-336), never inserted: assertions
     // match substrings.
     const QString desc = QStringLiteral( "stallFrames=%1 discardedMissFrames=%2 "
@@ -259,7 +265,9 @@ SApplyResult SAssertFrozenLaneAction::apply( SProject * )
                                          "forcedLateCatchUpFrames=%8 rerootHandoffs=%9" )
                              .arg( stall ).arg( disc ).arg( warm ).arg( cold ).arg( resync )
                              .arg( cups ).arg( cuRes ).arg( forced ).arg( hand )
-                         + QStringLiteral( " supersededRootDemands=%1" ).arg( supd );
+                         + QStringLiteral( " supersededRootDemands=%1" ).arg( supd )
+                         + QStringLiteral( " inputDiscardFrames=%1 inputDiscardExcessFrames=%2" )
+                               .arg( inDisc ).arg( excess );
     bool ok = true;
     auto check = [&]( const char *what, qint64 v, qint64 lo, qint64 hi ) {
         if( lo >= 0 && v < lo ) {
@@ -281,6 +289,7 @@ SApplyResult SAssertFrozenLaneAction::apply( SProject * )
     check( "forcedLateCatchUpFrames", forced, minForcedLate_, -1 );
     check( "rerootHandoffs", hand, minHandoffs_, -1 );
     check( "supersededRootDemands", supd, minSuperseded_, -1 );
+    check( "inputDiscardExcessFrames", excess, -1, maxInputDiscardExcess_ );
     if( !ok ) return { false, nullptr };
     qDebug() << "assert-frozen-lane: OK -" << desc;
     return { true, nullptr };
@@ -302,6 +311,7 @@ void SAssertFrozenLaneAction::writeXml( QDomElement &elem ) const
     put( "minForcedLateCatchUpFrames", minForcedLate_ );
     put( "minRerootHandoffs", minHandoffs_ );
     put( "minSupersededRootDemands", minSuperseded_ );
+    put( "maxInputDiscardExcessFrames", maxInputDiscardExcess_ );
 }
 
 bool SAssertFrozenLaneAction::readXml( const QDomElement &elem, int )
@@ -321,6 +331,7 @@ bool SAssertFrozenLaneAction::readXml( const QDomElement &elem, int )
     minForcedLate_    = get( "minForcedLateCatchUpFrames" );
     minHandoffs_      = get( "minRerootHandoffs" );
     minSuperseded_    = get( "minSupersededRootDemands" );
+    maxInputDiscardExcess_ = get( "maxInputDiscardExcessFrames" );
     return true;
 }
 
