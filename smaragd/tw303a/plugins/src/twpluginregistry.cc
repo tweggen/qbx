@@ -270,6 +270,12 @@ void twPluginRegistry::setProbeExecutable( std::string path )
     probeExe_ = std::move( path );
 }
 
+std::string twPluginRegistry::probeExecutable() const
+{
+    std::lock_guard<std::mutex> g( mutex_ );
+    return probeExe_;
+}
+
 void twPluginRegistry::setProbeTimeoutMs( int ms )
 {
     std::lock_guard<std::mutex> g( mutex_ );
@@ -659,6 +665,7 @@ void twPluginRegistry::rescan( bool force )
         rec.scannerVersion = kScannerVersion;
 
         ProbeOutcome po = ProbeOutcome::Unavailable;
+        bool outOfProcess = false;   // which path judged THIS module (QBX-404)
         if( probeUsable ) {
             po = probeOutOfProcess( m, probeExe, timeoutMs, stopRequested_, rec.plugins );
             // Abort point two: MID-PROBE. Nothing is recorded for this module —
@@ -671,6 +678,7 @@ void twPluginRegistry::rescan( bool force )
                 // module either; stop paying 5 s per module for it.
                 probeUsable = false;
             }
+            outOfProcess = ( po != ProbeOutcome::Unavailable );
         }
         if( po == ProbeOutcome::Unavailable ) {
             // Abort point three: BEFORE the in-process fallback. It loads
@@ -687,12 +695,17 @@ void twPluginRegistry::rescan( bool force )
         }
 
         ++st.modulesProbed;
+        ++( outOfProcess ? st.modulesOutOfProcess : st.modulesInProcess );
         switch( po ) {
         case ProbeOutcome::Ok:
             rec.status = twPluginModuleStatus::Ok;
             for( const twPluginDescriptor &d : rec.plugins ) found.push_back( d );
-            TW_LOGI( "plugins", "[scan] '%s': %u plugin(s)", m.path.c_str(),
-                     (unsigned) rec.plugins.size() );
+            // The suffix names the path that judged the module, so a scan's
+            // log shows whether an installed app really isolates plugins
+            // (QBX-404); appended, so a match on the old prefix still holds.
+            TW_LOGI( "plugins", "[scan] '%s': %u plugin(s) (%s)", m.path.c_str(),
+                     (unsigned) rec.plugins.size(),
+                     outOfProcess ? "out-of-process" : "in-process" );
             break;
         case ProbeOutcome::Timeout:
             rec.status = twPluginModuleStatus::Timeout;
@@ -746,9 +759,11 @@ void twPluginRegistry::rescan( bool force )
     }
 
     TW_LOGI( "plugins", "[scan] done: %d module(s) found, %d probed, %d cached, "
-             "%d skipped, %d failed -> %d plugin(s)",
+             "%d skipped, %d failed -> %d plugin(s); %d probed out of process, "
+             "%d in process",
              st.modulesFound, st.modulesProbed, st.modulesCached,
-             st.modulesSkipped, st.modulesFailed, st.pluginsFound );
+             st.modulesSkipped, st.modulesFailed, st.pluginsFound,
+             st.modulesOutOfProcess, st.modulesInProcess );
 
     if( progress ) progress( st );
 }

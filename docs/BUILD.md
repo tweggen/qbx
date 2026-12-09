@@ -19,6 +19,15 @@ Bash / MSYS). The scripts detect the platform and locate the toolchain for you:
 ./ci/uninstall.sh                 # remove it again
 ```
 
+`ci/install.sh` installs the out-of-process plugin probe, `smaragd_pluginprobe`,
+beside the app on every platform: inside the `.app` on macOS, in
+`lib/smaragd/` next to the binary on Linux, and next to `smaragd.exe` on
+Windows. The app looks for it in its own directory and scans plugins
+in-process without it, so the script refuses a build that has no probe and
+checks the installed copy afterwards (QBX-404). `ci/uninstall.sh` removes it
+with the rest. On Linux, ctest's `install.ships_plugin_probe` installs into a
+scratch `HOME` and checks that the installed app scans out of process.
+
 These replace the `./build.sh` and `./rebuild.sh` that used to sit at the repo
 root; `--clean` is what `rebuild.sh` was. Every repo in the Nassau suite now
 answers to the same verbs, which is the reason for the move. `_env.sh` stays at

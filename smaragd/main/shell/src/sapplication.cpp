@@ -1027,6 +1027,24 @@ void SApplication::onPluginScanFinished_()
     // outlives the scan it describes.
     const bool startup = pluginScanIsStartup_;
     pluginScanIsStartup_ = false;
+
+    // Which path judged the modules, and with which probe (QBX-404, convention
+    // ship-plugin-probe-on-every-platform). Logged HERE, on the main thread
+    // after the scan, rather than where initPluginRegistry() picks the probe:
+    // that runs inside SApplication's constructor, before main() sizes the log
+    // ring (which clears it) and turns the console on, so a line logged there
+    // reaches neither the console nor the log file. This one reaches both, and
+    // is what tests/run_install_probe.cmake reads from the INSTALLED app.
+    {
+        const audio::twPluginRegistry  &reg = audio::pluginRegistry();
+        const audio::twPluginScanStats  st  = reg.scanStats();
+        const std::string               pe  = reg.probeExecutable();
+        TW_LOGI( "plugins", "[app] plugin scan finished: %d module(s) probed out "
+                 "of process, %d in process; probe '%s'",
+                 st.modulesOutOfProcess, st.modulesInProcess,
+                 pe.empty() ? "(none)" : pe.c_str() );
+    }
+
     reattachLatePlugins( /*announce*/ !startup );
 }
 

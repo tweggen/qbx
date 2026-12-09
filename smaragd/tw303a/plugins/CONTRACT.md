@@ -180,12 +180,24 @@ Invariants:
 10. Crash isolation is the probe EXECUTABLE, and the app supplies its path.
    setProbeExecutable() is what turns "load foreign code in our address space"
    into "load it in a child process we can bury". The registry does not go
-   looking for it — the app knows where it is (next to the exe on Windows,
-   inside Contents/MacOS on macOS), and a registry that cannot find its own
-   probe would be untestable headlessly. When no probe is configured, or it
-   cannot be STARTED (as opposed to failing on a plugin), the scan falls back
-   in-process and logs a warning: still correct for a corrupt file, but with no
-   protection against a plugin that crashes while being instantiated.
+   looking for it — the app knows where it is, and a registry that cannot find
+   its own probe would be untestable headlessly. When no probe is configured,
+   or it cannot be STARTED (as opposed to failing on a plugin), the scan falls
+   back in-process and logs a warning: still correct for a corrupt file, but
+   with no protection against a plugin that crashes while being instantiated.
+   (The app's own "no plugin probe executable" warning is logged inside
+   SApplication's constructor and is lost today, QBX-405.)
+   The app looks for it beside its own executable (applicationDirPath()) on
+   every platform, and every INSTALLED build ships it there (QBX-404, convention
+   ship-plugin-probe-on-every-platform): inside the .app, in lib/smaragd/ beside
+   the binary for qbx's Linux ci/install.sh, beside smaragd.exe for the Windows
+   install and nassau-suite's installer. Which path judged each module is
+   reported, not inferred: the per-module `[scan] '<path>': N plugin(s)
+   (out-of-process|in-process)` line, and twPluginScanStats::modulesOutOfProcess
+   / modulesInProcess (they sum to modulesProbed), which the app logs with
+   probeExecutable() once a scan is over (`[app] plugin scan finished: ...`).
+   ctest `install.ships_plugin_probe` (Linux) reads that summary line from an
+   app installed by ci/install.sh.
    The probe reads its module path as UTF-8 on every platform (QBX-403). On
    Windows the narrow argv of main() is the ANSI code page, so a module under
    C:\Users\Jörg\ or a CJK folder failed its probe -- and, since a failed record

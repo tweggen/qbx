@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-404: the one pass of install.ships_plugin_probe. Run ONLY by
+  tests/run_install_probe.cmake, against the app that ci/install.sh put into
+  a scratch HOME, never against the build tree. Outside the qxa glob on
+  purpose: alone it proves nothing, because what it is for is the console log
+  the driver reads.
+
+  The driver points plugins/searchPaths at a directory holding one copy of the
+  twtestclap fixture and gives the run a cold scan cache, so the STARTUP scan
+  has exactly one module to judge. simulate-plugin-scan with no <plugin>
+  children publishes nothing: it joins the real scan in flight
+  (twPluginRegistry::waitForScan) and runs the finish poll, so the scan's
+  "[scan] '...twtestclap.clap': N plugin(s) (out-of-process)" line has been
+  logged before this case ends. Whether it says out-of-process is the
+  driver's question, not this case's: the line can be logged before the first
+  action starts, where no assert-log window reaches.
+-->
+<SActionScript version="1" name="install_probe_wait_startup_scan">
+
+  <setup project="new"/>
+
+  <actions>
+    <simulate-plugin-scan origin="startup"/>
+  </actions>
+
+</SActionScript>
