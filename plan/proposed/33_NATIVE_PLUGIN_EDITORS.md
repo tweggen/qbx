@@ -110,6 +110,11 @@ degrade to the generic slider editor whenever any of that is unavailable.
   isolated (`smaragd_pluginprobe`), running is not, and this changes neither.
 - **Plugin delay compensation.** Out of scope since proposal 37 P9 and still
   out of scope; every mount that shows a latency says so.
+  *(Correction, QBX-369, 2026-12-09: PDC is in scope now, as proposal 60 (`60_PLUGIN_DELAY_COMPENSATION.md`). The
+  "not compensated" wording on every latency mount stays true until 60's
+  behaviour lands, and flips in the same commits (60 §7). 60 D7 also moves
+  `SPluginNativeEditor::handleRestart()`'s compare-before-acting guard down
+  into `SPluginSlot`, so a latency change is seen with no editor open.)*
 - **Native Wayland.** `iwaylandframe.h` is vendored and unused; Linux is
   X11/XWayland, stated rather than discovered.
 - **A custom-drawn editor of our own** per plugin. The generic slider editor

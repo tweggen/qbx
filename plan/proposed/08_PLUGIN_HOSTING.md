@@ -71,6 +71,9 @@ yet exist (see §Non‑goals and §8).
   scope; recording/drawing automation lanes is not.
 - **Full plugin‑delay compensation (PDC).** We expose `reportedLatency()` and note
   the hook; tree‑wide compensation is deferred.
+  *(Correction, QBX-369, 2026-12-09: no longer deferred. Tree-wide compensation is
+  proposal 60 (`60_PLUGIN_DELAY_COMPENSATION.md`): latency is a property of the render graph, and every
+  sum aligns its inputs with delay lines.)*
 - **A new scripting surface.** Plugin actions slot into the proposal 03 action
   model; no new scripting work here.
 
@@ -347,6 +350,9 @@ slots maps to `SReorderPlugin`.
   boundary drawn so out‑of‑process playback can be added later if ever wanted.
 - **Latency / PDC.** Plugins report latency; tree‑wide compensation is a real
   feature. Expose `reportedLatency()` now; defer compensation.
+  *(Correction, QBX-369, 2026-12-09: the deferral ends with proposal 60 (`60_PLUGIN_DELAY_COMPENSATION.md`).
+  `reportedLatency()` is what its graph reads, through a per-slot cache that
+  rebuilds only on a real change (60 D7).)*
 - **Channel‑count mismatches.** Up/down‑mix policy when a plugin's I/O ≠ the
   track's bus count.
 

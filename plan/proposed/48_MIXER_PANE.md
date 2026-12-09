@@ -1364,13 +1364,18 @@ header is painted at all, only what colour it resolves to.
 
 - **Building any routing.** Revision 2 listed sends here; proposal 47 executed
   them, so the pane MOUNTS the sends UI (D7) and builds none of it. What stays
-  a non-goal is everything 47 itself left out: the send-path **latency / PDC**,
+  a non-goal is everything 47 itself left out: the send-path **latency / PDC**
+  *(correction, QBX-369, 2026-12-09: now proposal 60 (`60_PLUGIN_DELAY_COMPENSATION.md`), D5)*,
   a routing MATRIX, and creating a send lane from the mixer (`add-send-lane` is
   45's verb and the arranger owns that gesture).
 - **Pan.** D8. Needs an engine pan law, a stored per-track value and a
   `self:Pan` automation target.
 - **Pre-fader metering, gain reduction meters, PDC.** Each needs engine work
   (proposal 34's tap note; proposal 37 P9).
+  *(Correction, QBX-369, 2026-12-09: PDC's engine work is proposal 60 (`60_PLUGIN_DELAY_COMPENSATION.md`). Its
+  surfaces in this pane, the strip's latency badge and chain total, flip with
+  60's milestones (60 §7), and 60 D6 moves the meters to the same "heard"
+  conversion as the playhead.)*
 - **A separate mixer WINDOW or tab.** A dock is what was asked for, and the
   view-tab machinery (`SViewTabs`) is per-editor-ROOT, which a mixer is not.
 - **Channel-strip EQ, input gain, phase, record-path monitoring controls.**

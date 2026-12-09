@@ -11,6 +11,12 @@
 > prevention for A -> B -> A, and PDC across a send at "at least the size of
 > this proposal". M7 asserts the ABSENCE of routing rather than implying its
 > presence.
+>
+> *(Correction, QBX-369, 2026-12-09: PDC is in scope now, as proposal 60 (`60_PLUGIN_DELAY_COMPENSATION.md`).
+> Its D5 compensates sends, aux/returns and sidechain keys, which reverses
+> this proposal's exclusion of PDC across a send (here, D10, the non-goals and
+> the master note below). A latency-reporting MASTER insert is compensated too:
+> it is one more node on the graph's path (60 D1).)*
 
 > **Status: M0 and M1 EXECUTED (2026-09-01); M2 onward proposed.** The milestones below are
 > ordered so that the two genuinely dangerous changes (M2's shape check and M3's
@@ -518,6 +524,7 @@ by `$send:<name>`), and an output reaching the master sum.
 - **feedback prevention.** Send A → B → A is a graph cycle, and the scheduler's
   dependency counting will deadlock or spin on it rather than fail cleanly.
 - **latency compensation across a send** (PDC is unimplemented, proposal 37 P9).
+  *(Correction, QBX-369, 2026-12-09: now proposal 60 (`60_PLUGIN_DELAY_COMPENSATION.md`), D5.)*
 - **`reconnectTracksToMixer` must learn about system inputs.** It sets the
   mixer's input count from the track count and rewires **all** inputs on every
   audibility, solo or arm change (`sstdmixer.cpp:196-238`), so a send lane wired
@@ -603,7 +610,8 @@ lane is not at a path in the removed tree.
 
 - Sends themselves (D10). A send lane with nothing feeding it is the deliverable.
 - Tempo, time-signature and marker *content* (D7).
-- Plugin delay compensation (proposal 37 P9).
+- Plugin delay compensation (proposal 37 P9). *(Correction, QBX-369, 2026-12-09:
+  in scope now, as proposal 60 (`60_PLUGIN_DELAY_COMPENSATION.md`).)*
 - A master-lane **input**: not armable, not monitorable, not recordable (D6).
 - Changing `SStdMixer::isLane()`. It stays true; the master *lane* is a different
   object with a different job.
@@ -1808,6 +1816,8 @@ pre/post-fader choice — a new model object, verbs and an invalidation edge),
 feedback prevention for A → B → A (the scheduler's dependency counting will
 deadlock or spin on a cycle rather than fail cleanly), and latency compensation
 across a send. D10 sizes that at "at least the size of this proposal".
+*(Correction, QBX-369, 2026-12-09: the tap and the cycle refusal were built by
+proposal 47. PDC across a send is proposal 60 (`60_PLUGIN_DELAY_COMPENSATION.md`), D5.)*
 
 **NOT gated, additionally:** SOLO's interaction with a send lane —
 `ssolo::anySoloInTree` walks `childLinks()`, which a send is deliberately not
@@ -1950,6 +1960,10 @@ quotes were taken in M5-M7 and are cited there.
 - **Tempo, time-signature and marker content** (D7, AC6.2).
 - **Plugin delay compensation** on the master (proposal 37 P9). A
   latency-reporting master insert is heard late by exactly its reported amount.
+  *(Correction, QBX-369, 2026-12-09: in scope now, as proposal 60
+  (`60_PLUGIN_DELAY_COMPENSATION.md`). A master insert's latency is on every
+  path, so it is compensated where the root's output is read (60 §3.3), not
+  at a sum.)*
 - **Pixel aesthetics** of the master head and row — a geometry relation and a
   luminance relation, never a palette.
 - **The Show-system-lanes MENU ITEM.** There is no testkit verb for a context
