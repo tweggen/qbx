@@ -20,6 +20,8 @@
 #include <QFileInfo>
 #include <QRandomGenerator>
 #include <QTextStream>
+#include <QThread>
+#include <QTimer>
 
 namespace {
 
@@ -55,6 +57,18 @@ SPluginSlot::SPluginSlot( SProject *project, const audio::twPluginDescriptor &de
     // The processor and its insert are created on demand (setChannelCount / the
     // first getInsert), because the channel count is what decides the
     // channel-mismatch mapping and only STrack knows it.
+
+    // THE LATENCY POLL (proposal 60 D7, M3): every slot, editor or not. A
+    // QTimer must live on a thread with an event loop; a slot built anywhere
+    // else (none is today) simply has no poll, and an open editor's report
+    // still reaches the guard.
+    QCoreApplication *app = QCoreApplication::instance();
+    if( app && QThread::currentThread() == app->thread() ) {
+        latencyTimer_ = new QTimer( this );
+        latencyTimer_->setInterval( kLatencyPollMs );
+        connect( latencyTimer_, &QTimer::timeout, this, [this]() { pollLatency( false ); } );
+        latencyTimer_->start();
+    }
 }
 
 SPluginSlot::~SPluginSlot()
@@ -178,9 +192,14 @@ void SPluginSlot::ensureChannels( int nChannels ) const
         self->proc_->setChannelCount( (idx_t) nChannels );
         self->channels_ = nChannels;
         self->proc_->setBypass( self->bypass_ );
+        // The instances are new: their parameter count is the guard's baseline.
+        self->paramCountSeen_ = -1;
         if( !self->savedState_.empty() ) {
             for( audio::twPlugin *p : self->proc_->plugins() )
                 if( p ) p->loadState( self->savedState_ );
+            // setChannelCount() cached the latency at prepare, BEFORE the
+            // state that may set it (QBX-406): look again now (D7).
+            self->rereadLatencyAfterState( "saved state replayed" );
         }
     }
 
@@ -402,9 +421,11 @@ bool SPluginSlot::reloadPlugin()
     // state and survive it, but re-pushing costs nothing and makes the two
     // re-resolution paths (this and setChannelCount) say the same thing.
     pushParamCurves();
+    paramCountSeen_ = -1;   // new instances: a new baseline
     if( !savedState_.empty() ) {
         for( audio::twPlugin *p : proc_->plugins() )
             if( p ) p->loadState( savedState_ );
+        rereadLatencyAfterState( "reloaded, saved state replayed" );
     }
     // setFactory() already staled the processor cache and every tap's pages; the
     // path DOWNSTREAM of the slot is the app's to invalidate.
@@ -787,6 +808,7 @@ void SPluginSlot::notifyPluginEdited()
 // answer; the signal is what actually reaches the track today.
 void SPluginSlot::invalidateAbove()
 {
+    ++invalidations_;   // the D7 counter's witness: every rebuild, any cause
     invalidateRenderPath();
     emit audioInvalidated();
 }
@@ -844,6 +866,8 @@ void SPluginSlot::restoreState( const std::vector<std::uint8_t> &state )
     // A state chunk changes what process() produces, so the cached pages have to
     // go with it.
     proc_->bumpParamEpoch();
+    // ...and it may set the latency (an oversampling factor, a lookahead).
+    rereadLatencyAfterState( "state restored" );
     emit paramsChanged();
 }
 
@@ -853,12 +877,87 @@ void SPluginSlot::restoreState( const std::vector<std::uint8_t> &state )
 // declared range to label a lane and to scale it. It may not include
 // tw/plugins (tools/check_layering.py), and it should not have to: the slot
 // already owns the plugin, so the translation belongs here.
-// PROPOSAL 21 L5. Reported, never compensated - see the header.
+// PROPOSAL 21 L5. Reported, not yet compensated - see the header. Since
+// proposal 60 M3 the CACHE, which the graph reads too, never a fresh query: a
+// badge and a render that disagree about one slot's latency would be a bug a
+// user could see.
 std::uint32_t SPluginSlot::reportedLatencyFrames() const
 {
-    if( !proc_ ) return 0;
-    audio::twPlugin *plugin = proc_->plugin();
-    return plugin ? plugin->reportedLatency() : 0u;
+    return proc_ ? proc_->latencyFrames() : 0u;
+}
+
+// --- proposal 60 D7 (M3): the restart guard and the latency poll -------------
+//
+// Moved here from SPluginNativeEditor::handleRestart(), and widened: the editor
+// compared against what IT last saw, so it guarded only while a window was
+// open and acted on the first restart after every open. The slot compares
+// against its own CACHE, which exists from the first prepare, so there is no
+// first-time exception and no window is needed.
+
+void SPluginSlot::pollLatency( bool force )
+{
+    if( !proc_ ) return;
+    const audio::twPluginSlotProcessor::LatencyRead r =
+        proc_->pollLatency( force || latencyForce_ );
+    if( r.contended ) {
+        // A render holds the processor; the plugins' flags are still set, and
+        // an editor's report is kept here, for the next tick.
+        latencyForce_ = latencyForce_ || force;
+        return;
+    }
+    latencyForce_ = false;
+    if( !r.requested ) return;
+    applyLatencyRead( r, true, "restart requested" );
+}
+
+void SPluginSlot::rereadLatencyAfterState( const char *why )
+{
+    if( !proc_ ) return;
+    applyLatencyRead( proc_->rereadLatency(), false, why );
+}
+
+void SPluginSlot::applyLatencyRead( const audio::twPluginSlotProcessor::LatencyRead &r,
+                                    bool fromRequest, const char *why )
+{
+    if( fromRequest ) ++latRequests_;
+    ++latRereads_;
+
+    const long long params = (long long)r.paramCount;
+    const bool firstLook   = paramCountSeen_ < 0;
+    const bool paramsMoved = !firstLook && params != paramCountSeen_;
+    paramCountSeen_ = params;
+
+    if( r.changed ) {
+        ++latChanges_;
+        TW_LOGI( "plugins", "[slot] '%s': latency changed %u -> %u frames (%s); "
+                 "cache and badge updated, nothing invalidated (proposal 60 D7)",
+                 qPrintable( getSName() ), (unsigned)r.before, (unsigned)r.now, why );
+        emit latencyChanged( (quint32)r.now );
+    }
+    if( paramsMoved ) {
+        TW_LOGI( "plugins", "[slot] '%s': parameter count changed to %lld (%s); "
+                 "re-reading the plugin", qPrintable( getSName() ), params, why );
+        notifyPluginEdited();
+    }
+    if( fromRequest && !r.changed && !paramsMoved )
+        TW_LOGD( "plugins", "[slot] '%s': restart with no observable change "
+                 "(latency %u, %lld params); not invalidating",
+                 qPrintable( getSName() ), (unsigned)r.now, params );
+}
+
+QString SPluginSlot::describeLatency() const
+{
+    return QStringLiteral( "cached=%1|requests=%2|rereads=%3|changes=%4|invalidations=%5|" )
+        .arg( reportedLatencyFrames() )
+        .arg( latRequests_ )
+        .arg( latRereads_ )
+        .arg( latChanges_ )
+        .arg( invalidations_ );
+}
+
+void SPluginSlot::resetPluginInstances()
+{
+    if( proc_ ) proc_->resetInstances();
 }
 
 QVector<SPluginSlot::ParamRow> SPluginSlot::paramRows() const

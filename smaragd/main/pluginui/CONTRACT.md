@@ -565,10 +565,23 @@ Two invariants:
 
 ## A plugin restart is metadata, and only acted on when it changed something
 
-`SPluginNativeEditor::handleRestart()` calls `SPluginSlot::notifyPluginEdited()`
-only when the slot's `reportedLatencyFrames()` or its `paramRows()` count
-differs from the one the window last saw. Identical means the restart carried
-nothing, and it is logged at debug and dropped.
+**Since proposal 60 M3 (QBX-407, D7) the guard is `SPluginSlot`'s**
+(`objects/track/CONTRACT.md` inv. 21): `SPluginNativeEditor::handleRestart()`
+hands the report to `SPluginSlot::pollLatency( true )`, which compares the
+plugin's latency and parameter count with the slot's CACHE and baseline, and
+the slot's own timer does the same for every slot with no window open. What
+follows is the history of the editor's guard, and its reasoning holds for the
+slot's unchanged; two details moved: the comparison is against the cache, not
+against what the window last saw, so the "first restart after the window opens
+is always acted on" rule below is gone; and a latency change now moves the
+cache and the badge only, never `notifyPluginEdited()` (a parameter-count
+change still calls it).
+
+Until M3: `SPluginNativeEditor::handleRestart()` called
+`SPluginSlot::notifyPluginEdited()` only when the slot's
+`reportedLatencyFrames()` or its `paramRows()` count differed from the one the
+window last saw. Identical means the restart carried nothing, and it is logged
+at debug and dropped.
 
 **Without this, playback does not start.** `twPluginSlotProcessor` resets a
 plugin instance whenever a page arrives out of order; an iPlug2-built plugin
@@ -598,7 +611,11 @@ one is VST3-only by construction; this one is what catches CLAP, where iPlug2
 defers the request to the main thread and it arrives long after its cause.
 
 Gated by `qxa.plugin_restart_no_livelock` against the `tw.test.clap.restart`
-fixture, which is `tw.test.clap.gui` plus that one habit. The case asserts the
+fixture, which is `tw.test.clap.gui` plus that one habit (since M3 it asserts
+that the slot's guard acts on NONE of the restarts -- the fixture's latency and
+parameter count never move -- and that the slot's invalidation count across the
+window is the parameter edit's own; the editor-less route and a real change are
+`qxa.latency_cache_follows`). The case asserts the
 MECHANISM (at most one restart acted on per second of playback, and the guard
 seen declining the rest) and deliberately not the SYMPTOM: on a 4-second
 sawtooth through one arithmetic-only plugin the freeze outruns the loop and the

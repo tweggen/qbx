@@ -437,6 +437,8 @@ tresult PLUGIN_API twVst3ComponentHandler::restartComponent( int32 flags )
 
     restartFlags_.fetch_or( flags, std::memory_order_acq_rel );
     restart_.store( true, std::memory_order_release );
+    if( flags & Vst::kLatencyChanged )
+        latencyChanged_.store( true, std::memory_order_release );
     return kResultOk;
 }
 

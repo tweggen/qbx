@@ -56,9 +56,13 @@
        turns no knob (its GUI twin does; see twtestclap.c), so a parameter edit
        cannot stand in for the thing being measured.
 
-       This gates the FORMAT-NEUTRAL half of the fix, in SPluginNativeEditor:
-       a restart that changes neither the reported latency nor the parameter
-       count has nothing in it. The VST3 half (twvst3host.h: a restart raised
+       This gates the FORMAT-NEUTRAL half of the fix: a restart that changes
+       neither the reported latency nor the parameter count has nothing in it.
+       It was SPluginNativeEditor's until proposal 60 M3 (QBX-407); since then
+       the editor hands each report to SPluginSlot's latency guard, which
+       compares with the slot's CACHED latency and its parameter-count
+       baseline, and also watches every slot with no window open (that route,
+       and a real change, are qxa.latency_cache_follows). The VST3 half (twvst3host.h: a restart raised
        from inside a call the host itself made is never reported) is NOT gated
        here and has no fixture — twtestvst3.cpp's createView returns nullptr, so
        there is no headless route to a VST3 editor poll at all. -->
@@ -108,14 +112,24 @@
     <set-plugin-param trackPath="0" slotIndex="0" paramId="0" value="0.9"/>
     <wait-ms ms="1000"/>
 
-    <!-- Pre-fix this window held one of these per poll — about thirty per
-         second, each one staling the render path. -->
-    <assert-log contains="native editor: plugin requested a restart"
-                minCount="0" maxCount="1"/>
+    <!-- Pre-fix this window held one ACTED-ON restart per poll, about thirty
+         per second, each one staling the render path. Since M3 the guard is
+         the slot's and compares with its cache, which knew this plugin's
+         latency (0) and parameter count from the first prepare: NOTHING in
+         this window may be acted on. -->
+    <assert-log contains="latency changed" minCount="0" maxCount="0"/>
+    <assert-log contains="parameter count changed" minCount="0" maxCount="0"/>
 
     <!-- ...and this is the guard doing it, rather than the plugin having gone
          quiet. It is a DEBUG line; the ring keeps every level. -->
     <assert-log contains="restart with no observable change" minCount="1"/>
+
+    <!-- The witness that counts rebuilds at their SOURCE: every render-path
+         invalidation of the slot, whatever caused it. ONE: the parameter
+         edit above, which stales the slot on purpose. Every restart the
+         fixture raised in this case was looked at and changed nothing
+         (measured: two looks, the editor's and the slot poll's). -->
+    <assert-plugin-latency trackPath="0" slotIndex="0" contains="|changes=0|invalidations=1|"/>
 
     <toggle-playback play="0"/>
 

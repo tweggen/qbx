@@ -1,0 +1,106 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  PROPOSAL 60 M3 (QBX-407): THE SLOT'S LATENCY CACHE FOLLOWS REAL CHANGES,
+  AND ONLY REAL ONES (D7, section 3.6, trap T1).
+
+  The cache is twPluginSlotProcessor::latencyFrames(): what the graph's own
+  latency (assert-path-latency own=) and the FX strip's badge (the strip row's
+  latency=) both read. assert-plugin-latency reads the slot's D7 counters:
+  cached, requests (looks a plugin's request bought), rereads, changes (REAL
+  changes) and invalidations (every render-path invalidation of the slot,
+  whatever caused it). Until M3 the cache was read at prepare only, BEFORE a
+  saved state was replayed, and never again (QBX-406).
+
+  (1) A SAVED STATE sets it: the CLAP fixture inserted with a state holding
+      Latency 480 answers 480 at once, with no render and no wait: one real
+      change (the default 1000 at prepare, then 480 after the state).
+  (2) A RUNTIME CHANGE, through the EDITOR-LESS POLL: Latency 960 by
+      set-plugin-param reaches the plugin inside the next render's process(),
+      which asks to be looked at; no window is open, so only the slot's own
+      timer can see it, and wait-ms is what lets it run. Exactly ONE more real
+      change, however many re-reports that render's resets raised.
+  (3) FIFTY RESETS RE-REPORTING THE SAME VALUE rebuild nothing: the D7
+      counter is 0 changes and 0 invalidations, with all fifty re-reports
+      looked at (so the zero is not a plugin that went quiet).
+  (4) The VST3 twin: a runtime change through process() (its kLatencyChanged
+      from a render worker is recorded, separately from the editor's flags)
+      moves the cache once; its re-report on reset is raised inside the host's
+      own call and never reported at all (plugins inv. 53), so the storm looks
+      at nothing there.
+  (5) A PROJECT LOAD replays each slot's saved state after preparing it: both
+      formats come back at the latency they were saved with.
+
+  Proposal 60 M1 defaulted the fixture's Latency to 1000 because nothing but
+  a latent DEFAULT could reach the cache. (1) and (5) are the evidence that a
+  state now does; the default is kept, as the plan's gates do not need it
+  moved (QBX-407).
+-->
+<SActionScript version="1" name="latency_cache_follows">
+  <setup project="new"/>
+  <actions>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-sample trackPath="0" filePath="../test_sawtooth.wav" timePos="48000"/>
+    <add-sample trackPath="1" filePath="../test_sawtooth.wav" timePos="48000"/>
+
+    <!-- ===== (1) a saved state sets the cache ============================== -->
+    <!-- state = qbx's CLAP frame ("TWCP", version 1, reserved 0) around the
+         fixture's own 16 bytes: Gain 1.0, Latency 480.0, little-endian
+         doubles. -->
+    <insert-plugin trackPath="0" slotIndex="0" format="clap"
+                   uid="tw.test.clap.latency" name="Smaragd Test Latency" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"
+                   state="VFdDUAEAAAAAAAAAAADwPwAAAAAAAH5A"/>
+    <assert-plugin-strip trackPath="0" slotIndex="0" contains="state=Active"/>
+    <assert-path-latency trackPath="0" slot="0" own="480"/>
+    <assert-path-latency trackPath="0" own="480"/>
+    <assert-plugin-strip trackPath="0" slotIndex="0" contains="|latency=480|"/>
+    <assert-plugin-latency trackPath="0" slotIndex="0" contains="cached=480|"/>
+    <assert-plugin-latency trackPath="0" slotIndex="0" contains="|changes=1|"/>
+
+    <!-- ===== (2) a runtime change, seen by the editor-less poll ============ -->
+    <set-plugin-param trackPath="0" slotIndex="0" paramId="1" value="960"/>
+    <render filename="lcf_960.wav" format="wav" quality="10" durationSec="2.0"/>
+    <wait-ms ms="800"/>
+    <assert-path-latency trackPath="0" slot="0" own="960"/>
+    <assert-plugin-strip trackPath="0" slotIndex="0" contains="|latency=960|"/>
+    <assert-plugin-latency trackPath="0" slotIndex="0" contains="cached=960|"/>
+    <!-- ONE more real change: 1 (the state) + 1. -->
+    <assert-plugin-latency trackPath="0" slotIndex="0" contains="|changes=2|"/>
+
+    <!-- ===== (3) fifty resets, the same value, nothing rebuilt ============= -->
+    <plugin-reset-storm trackPath="0" slotIndex="0" count="50"/>
+    <assert-log contains="plugin-reset-storm: 50 resets, 50 re-reports looked at, 0 changes, 0 invalidations"/>
+    <assert-plugin-latency trackPath="0" slotIndex="0" contains="cached=960|"/>
+    <assert-plugin-latency trackPath="0" slotIndex="0" contains="|changes=2|"/>
+
+    <!-- ===== (4) the VST3 twin ============================================= -->
+    <insert-plugin trackPath="1" slotIndex="0" format="vst3"
+                   uid="455457545453535654334C4154000000"
+                   name="TW Test VST3 Latency" vendor="Smaragd"
+                   path="twtestvst3.vst3" nIn="2" nOut="2"/>
+    <assert-plugin-strip trackPath="1" slotIndex="0" contains="state=Active"/>
+    <assert-plugin-latency trackPath="1" slotIndex="0" contains="cached=1000|"/>
+    <assert-plugin-latency trackPath="1" slotIndex="0" contains="|changes=0|"/>
+    <!-- VST3 parameters are NORMALIZED (plugins inv. 26): 480 / 96000. -->
+    <set-plugin-param trackPath="1" slotIndex="0" paramId="1" value="0.005"/>
+    <render filename="lcf_vst3.wav" format="wav" quality="10" durationSec="2.0"/>
+    <wait-ms ms="800"/>
+    <assert-path-latency trackPath="1" slot="0" own="480"/>
+    <assert-plugin-strip trackPath="1" slotIndex="0" contains="|latency=480|"/>
+    <assert-plugin-latency trackPath="1" slotIndex="0" contains="|changes=1|"/>
+    <plugin-reset-storm trackPath="1" slotIndex="0" count="50"/>
+    <assert-log contains="plugin-reset-storm: 50 resets, 0 re-reports looked at, 0 changes, 0 invalidations"/>
+
+    <!-- ===== (5) a project load replays each saved state =================== -->
+    <save-project path="../../build/latency_cache_follows.qxp"/>
+    <load-project path="../../build/latency_cache_follows.qxp"/>
+    <assert-path-latency trackPath="0" slot="0" own="960"/>
+    <assert-path-latency trackPath="1" slot="0" own="480"/>
+    <assert-plugin-latency trackPath="0" slotIndex="0" contains="cached=960|"/>
+    <assert-plugin-latency trackPath="1" slotIndex="0" contains="cached=480|"/>
+  </actions>
+  <assertions>
+    <assert-track-count equals="2"/>
+  </assertions>
+</SActionScript>

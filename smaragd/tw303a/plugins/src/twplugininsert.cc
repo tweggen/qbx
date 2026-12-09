@@ -497,7 +497,7 @@ std::shared_ptr<twOutputPage> twPluginInsert::freezePage(
 
 std::uint32_t twPluginInsert::ownLatencyFrames() const
 {
-    return proc_ ? proc_->effectLatencyFrames() : 0u;
+    return proc_ ? proc_->latencyFrames() : 0u;
 }
 
 void twPluginInsert::teardown()

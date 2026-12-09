@@ -68,7 +68,31 @@ public:
     virtual std::vector<std::uint8_t> saveState() const = 0;
     virtual bool loadState( const std::vector<std::uint8_t> & ) = 0;
 
+    // MAIN THREAD (CLAP's latency.get is [main-thread & (being-activated |
+    // active)]). The engine never calls it from a render: the slot processor
+    // CACHES it (twPluginSlotProcessor::latencyFrames(), proposal 60 D7).
     virtual std::uint32_t reportedLatency() const { return 0; }
+
+    // --- runtime latency changes (proposal 60 D7, M3) ------------------------
+    //
+    // Whether the plugin has asked the host to re-read its latency since the
+    // previous call -- CLAP request_restart() or clap_host_latency::changed(),
+    // VST3 restartComponent(kLatencyChanged) -- CONSUMING the request. It is a
+    // request to LOOK, never news by itself: an iPlug2 plugin raises one on
+    // every reset whether or not the number moved, so the caller compares what
+    // it then reads against its cache before acting (the restart livelock,
+    // plugins inv. 53 and SPluginSlot's guard). Main thread. Recorded by its own flag, separate from
+    // what an open editor's poll() drains, so neither consumer steals the
+    // other's request. Default: never asks.
+    virtual bool takeRestartRequest() { return false; }
+
+    // The format's RESTART protocol: deactivate, then activate again at the
+    // rate and block size of the last prepare(), so a plugin that may change
+    // its latency only while inactive (CLAP's rule) applies it. A no-op for an
+    // instance that was never prepared, or a backend without one. Main thread,
+    // and only with no process() in flight: twPluginSlotProcessor calls it under
+    // its own lock, which every render holds.
+    virtual void restart() {}
 
     // Capabilities — keep the core narrow; query for the rest.
     //

@@ -431,12 +431,58 @@ public:
     static length_t effectPreRollLength( std::uint32_t latency, offset_t pos,
                                          int sampleRate );
 
-    // The effect latency the pre-roll uses: the max reportedLatency() over the
-    // instances, CACHED wherever the instances are (re-)prepared, so no render
-    // or plan ever queries a plugin from a worker (CLAP's latency.get is
-    // [main-thread]). 0 for an instrument, a transparent slot or none at all.
+    // THE SLOT'S LATENCY (proposal 60 §3.2, D7): the max reportedLatency()
+    // over the instances, CACHED on the main thread -- wherever the instances
+    // are (re-)prepared, and on a REAL change found by rereadLatency() /
+    // pollLatency() -- so no render or plan ever queries a plugin from a worker
+    // (CLAP's latency.get is [main-thread]). An instrument's counts (M3); 0 for
+    // a transparent slot (Missing, Unsupported, none). A bypass keeps it (D13).
+    std::uint32_t latencyFrames() const
+    { return latency_.load( std::memory_order_acquire ); }
+
+    // The latency the EFFECT pre-roll uses (QBX-400, plugins inv. 40): the
+    // cache above, or 0 for an instrument, which sizes its own pre-roll
+    // (design D4). Stored beside it so neither read takes the lock.
     std::uint32_t effectLatencyFrames() const
     { return effectLatency_.load( std::memory_order_acquire ); }
+
+    // --- runtime latency changes (proposal 60 D7, §3.6, M3) -----------------
+    //
+    // One look at the instances' latency, compared with the cache BEFORE
+    // anything moves -- a re-report of the same value changes nothing, which
+    // is what keeps iPlug2's re-report on every reset from becoming a livelock
+    // once a change is acted on (trap T1). On a REAL change the format's
+    // restart (twPlugin::restart(), deactivate + activate) runs under this
+    // processor's lock, the value is read again after it, and the cache takes
+    // that. Nothing is invalidated: no page, no epoch (M3 moves only the cache
+    // and the badge; M8 re-aligns). Continuity is forgotten, because a restart
+    // reset the plugin's DSP.
+    struct LatencyRead {
+        bool          contended = false;   // pollLatency only: a render held the lock
+        bool          requested = false;   // a plugin asked (or `force`)
+        std::uint32_t before    = 0;       // the cache when we looked
+        std::uint32_t now       = 0;       // the cache afterwards
+        bool          changed   = false;   // now != before: a real change
+        std::size_t   paramCount = 0;      // instance 0's, when we looked
+    };
+
+    // The SLOT'S POLL (main thread). Drains every instance's
+    // twPlugin::takeRestartRequest(); re-reads only when one asked or `force`.
+    // NEVER BLOCKS: it try-locks, and a render in flight answers
+    // `contended` with every request still undrained, for the next tick.
+    LatencyRead pollLatency( bool force );
+
+    // The same look, unconditional and BLOCKING, for a caller that has just
+    // changed what the plugin reports -- a state replayed into the instances
+    // (SPluginSlot::ensureChannels, restoreState, reloadPlugin). Main thread.
+    LatencyRead rereadLatency();
+
+    // Reset every instance under the lock and forget continuity -- exactly
+    // what a page that does not continue the last one does to the plugin (the
+    // reset half of inv. 5's continuity rule), without rendering a page. The
+    // D7 gate's seam: `plugin-reset-storm` provokes iPlug2's re-report on
+    // reset this way, fifty times, with no render to race. Main thread.
+    void resetInstances();
 
     // K for a render of the page at startPos NOW: 0 unless the slot is a
     // latent effect, not bypassed, not live-owned, and the page would be a
@@ -518,8 +564,14 @@ private:
     // output DISCARDED. The caller has already reset().
     void  preRollEffect_nolock( const sample_t *const *preIn, length_t k,
                                 offset_t p0 );
-    // Re-read effectLatency_ from the instances. Called after every prepare().
+    // Re-read latency_ (and effectLatency_) from the instances. Called after
+    // every prepare(), and by the D7 re-read on a real change.
     void  cacheEffectLatency_nolock();
+    // What the instances report now, under the cache's rules (0 for a
+    // transparent slot). Main thread, mutex_ held; stores nothing.
+    std::uint32_t queryLatency_nolock() const;
+    // The D7 look itself (see LatencyRead), mutex_ held.
+    void  rereadLatency_nolock( LatencyRead &r );
     // The chase set, as the events that put a plugin into that state: every
     // controller first, then the note-ons, all at offset 0.
     void  chaseToEvents_nolock( const twEventState &chase,
@@ -563,7 +615,10 @@ private:
     offset_t lastEnd_        = 0;
     bool     haveLastEnd_    = false;
 
-    // QBX-400: see effectLatencyFrames(). Written under mutex_, read without.
+    // QBX-400 / proposal 60 D7: see latencyFrames() and effectLatencyFrames().
+    // Written under mutex_ on the main thread (and by a worker's rate-change
+    // re-prepare, the debt recorded in render()), read without.
+    std::atomic<std::uint32_t> latency_{ 0 };
     std::atomic<std::uint32_t> effectLatency_{ 0 };
     // The pre-roll's discarded output and its pointer arrays, one chunk wide.
     std::vector<std::vector<sample_t>> preDiscard_;

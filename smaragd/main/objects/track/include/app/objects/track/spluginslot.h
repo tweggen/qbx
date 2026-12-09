@@ -22,6 +22,7 @@ class twPluginInsert;
 class twPluginSlotProcessor;
 }  // namespace audio
 
+class QTimer;
 class SApplication;
 class SProjectLoader;
 class SPluginChain;
@@ -113,17 +114,70 @@ public:
     QVector<ParamRow> paramRows() const;
 
     /**
-     * What the live plugin REPORTS as its processing latency, in frames
-     * (proposal 21 L5). 0 for a Missing / Unsupported slot, and 0 for the many
-     * plugins that report nothing.
+     * The plugin's processing latency in frames, as the slot has CACHED it
+     * (proposal 21 L5; proposal 60 D7, M3): twPluginSlotProcessor::
+     * latencyFrames(), the number the graph reads, never a fresh query of the
+     * plugin. It follows the plugin on the main thread -- at every prepare,
+     * after a saved state is replayed, and on a REAL change the latency poll
+     * finds -- and a re-report of the same value moves nothing. 0 for a
+     * Missing / Unsupported slot, and 0 for the many plugins that report
+     * nothing.
      *
      * It is here for the same reason `paramRows()` is: the FX strip
      * (app/pluginui) and the transport readout have to show it, and the number
-     * belongs to the plugin the slot owns. NOTHING COMPENSATES FOR IT - plugin
-     * delay compensation is out of scope (proposal 37 P9) - so every mount that
-     * shows it must also say that it is not compensated.
+     * belongs to the plugin the slot owns. NOTHING COMPENSATES FOR IT YET -
+     * proposal 60 M4 aligns the graph on it - so every mount that shows it must
+     * also say that it is not compensated.
      */
     std::uint32_t reportedLatencyFrames() const;
+
+    // --- runtime latency changes (proposal 60 D7, §3.6, M3) -----------------
+    //
+    // THE RESTART GUARD LIVES HERE (it was SPluginNativeEditor::handleRestart's
+    // until M3). A plugin's request to be looked at again -- CLAP
+    // request_restart / clap.latency changed(), VST3 kLatencyChanged, or an
+    // open editor's restart report -- buys ONE look at its latency and
+    // parameter count, compared with the slot's cache and baseline BEFORE
+    // anything happens. Identical means the request carried nothing: logged at
+    // debug ("restart with no observable change") and dropped, no
+    // invalidation, no rebuild. That is what keeps iPlug2's re-report on every
+    // reset from becoming the livelock of plugins inv. 53 / qxa
+    // plugin_restart_no_livelock.
+    //
+    // A REAL LATENCY CHANGE updates the processor's cache (through the format's
+    // restart) and emits latencyChanged() for the badge, and NOTHING ELSE: no
+    // page is staled (M8 re-aligns). A parameter-COUNT change is the one the
+    // editor always acted on and still does: notifyPluginEdited().
+    //
+    // pollLatency() is the slot's own drain, run by a low-rate main-thread
+    // timer for EVERY slot, so a slot with no editor open -- a preset load,
+    // automation, a parameter edit -- is seen too. It never blocks: a render
+    // holding the processor answers "contended" and the next tick retries.
+    // `force` looks even when no plugin asked (the editor's report, which
+    // drained its own flag). UI thread.
+    void pollLatency( bool force = false );
+    // The poll's period. Low-rate on purpose: a latency change is rare, and
+    // every tick try-locks each slot's processor.
+    static constexpr int kLatencyPollMs = 100;
+
+    // The D7 COUNTERS, cumulative for this slot, for `assert-plugin-latency`:
+    //   cached=   the cache now (reportedLatencyFrames())
+    //   requests= looks a plugin's request (or an editor's report) bought
+    //   rereads=  looks taken (requests plus the post-state re-reads)
+    //   changes=  real changes: the cache moved
+    //   invalidations= render-path invalidations of this slot, from ANY
+    //             cause (invalidateAbove()), so a rebuild added anywhere shows
+    // Every field ends in "|" and fields are appended, never inserted
+    // (assert-* verbs match substrings, so "|changes=1|" is exact).
+    QString describeLatency() const;
+    quint64 latencyRequests() const { return latRequests_; }
+    quint64 latencyChanges() const { return latChanges_; }
+    quint64 invalidationCount() const { return invalidations_; }
+
+    // Reset the plugin's instances as an out-of-order page does (the D7 gate's
+    // seam, `plugin-reset-storm`): twPluginSlotProcessor::resetInstances().
+    // No-op without a processor. UI thread.
+    void resetPluginInstances();
 
     // The descriptor actually used to instantiate: the registry's own record for
     // (format, uid) when the scan knows it, otherwise the stored one.
@@ -433,6 +487,10 @@ signals:
     // NO-OP and the slot must ask its track to do the walk.
     void audioInvalidatedRange( qint64 start, qint64 end );
 
+    // The cached latency moved (proposal 60 D7): a REAL change, never a
+    // re-report. The FX strip redraws its badge. Nothing else listens in M3.
+    void latencyChanged( quint32 frames );
+
 private:
     // Materialize the processor (once) and grow the tap vector to nBuses.
     void ensureChannels( int nChannels ) const;
@@ -446,6 +504,13 @@ private:
     audio::twPluginSlotProcessor::Factory makeFactory() const;
     // Collect every `param:` lane into the processor's curve map.
     void pushParamCurves();
+    // D7: the processor's blocking re-read after a saved state was replayed
+    // into the instances, so the cache follows the state (QBX-406's finding:
+    // ensureChannels() prepares BEFORE it loads). `why` names the path.
+    void rereadLatencyAfterState( const char *why );
+    // Account for one look (counters, logs, the signal, the param branch).
+    void applyLatencyRead( const audio::twPluginSlotProcessor::LatencyRead &r,
+                           bool fromRequest, const char *why );
     // Hand a newly attached model child to the child-adopted hook.
     void notifyChildAdopted_( SObject &child );
 
@@ -471,6 +536,18 @@ private:
     // out, so a later setInstanceInitializer() reaches the next rebuild.
     std::shared_ptr<InstanceInitializer> initHolder_ =
         std::make_shared<InstanceInitializer>();
+
+    // --- D7 (proposal 60 M3), see pollLatency() ----------------------------
+    QTimer      *latencyTimer_   = nullptr;
+    // An editor's report that met a busy processor: looked at next tick.
+    bool         latencyForce_   = false;
+    // The parameter count the guard compares with; -1 until the instances
+    // exist (the first look takes it as the baseline and acts on nothing).
+    long long    paramCountSeen_ = -1;
+    quint64      latRequests_    = 0;
+    quint64      latRereads_     = 0;
+    quint64      latChanges_     = 0;
+    quint64      invalidations_  = 0;
 };
 
 #endif

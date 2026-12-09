@@ -17,9 +17,10 @@
   (A) CLAP at its default Latency: the right channel starts exactly 1000
       frames after the left.
   (B) Latency set to 480 at runtime (set-plugin-param): exactly 480. The DSP
-      follows the parameter at once; the slot's CACHED latency does not
-      until M3, which is why own is asserted only where it was cached at
-      prepare, (A) and (C).
+      follows the parameter at once. Since M3 (QBX-407) the slot's CACHED
+      latency follows too: the render's process() makes the plugin ask to be
+      looked at, and the slot's latency poll (a main-thread timer, which
+      wait-ms lets run) moves own to 480. Before M3 it stayed at 1000.
   (C) The VST3 twin at its default: exactly 1000 again.
 
   assert-path-latency is the describe seam of the graph's latency vocabulary;
@@ -84,9 +85,14 @@
     <render filename="lat_clap480.wav" format="wav" quality="10" durationSec="4.0"/>
     <!-- A CLAP parameter value reaches the plugin inside its next process(),
          so the report moves with the render, not with the verb. -->
-    <assert-plugin-strip trackPath="1" slotIndex="0" contains="|latency=480|"/>
     <assert-audio-onset filename="lat_clap480.wav" channel="1" refChannel="0"
                         minFrame="480" maxFrame="480"/>
+    <!-- The cache, which the strip's latency= and the graph's own both read
+         since M3, follows once the slot's poll has looked. -->
+    <wait-ms ms="800"/>
+    <assert-plugin-strip trackPath="1" slotIndex="0" contains="|latency=480|"/>
+    <assert-path-latency trackPath="1" own="480"/>
+    <assert-path-latency trackPath="1" slot="0" own="480"/>
 
     <!-- ===== (C) the VST3 twin, default Latency 1000 ===================== -->
     <remove-plugin trackPath="1" slotIndex="0"/>

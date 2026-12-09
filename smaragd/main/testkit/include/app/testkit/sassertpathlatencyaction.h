@@ -21,8 +21,9 @@
  *
  * It reads the SAME function the product will align with, not a
  * recomputation: the value comes from the component, which reads the slot's
- * CACHED latency (twPluginSlotProcessor::effectLatencyFrames()), never the
- * plugin. Until M3 that cache moves only on a re-prepare.
+ * CACHED latency (twPluginSlotProcessor::latencyFrames()), never the plugin.
+ * Since M3 (QBX-407) that cache follows a saved state and every real change;
+ * its counters are `assert-plugin-latency`.
  */
 class SAssertPathLatencyAction : public SAction
 {

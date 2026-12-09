@@ -140,6 +140,9 @@ public:
     bool loadState( const std::vector<std::uint8_t> & ) override;
 
     std::uint32_t reportedLatency() const override;
+    bool takeRestartRequest() override
+    { return restartWatch_.exchange( false, std::memory_order_acq_rel ); }
+    void restart() override;
     bool supportsNativeEditor() const override { return hasGui_; }
     std::unique_ptr<twPluginEditor> createEditor() override;   // proposal 33 M6
 
@@ -198,6 +201,9 @@ private:
     // clap.host-state (QBX-313): "state you save for me changed, and no
     // parameter did". Recorded like the others; guiDrain() reports it.
     static void          hostStateMarkDirty( const clap_host_t * );
+    // clap.host-latency (proposal 60 D7, M3): "my latency changed", legal only
+    // while being activated. Recorded like the others; the slot's poll asks.
+    static void          hostLatencyChanged( const clap_host_t * );
 
     // clap.gui (proposal 33 M6). Every one of these is annotated [thread-safe]
     // in gui.h, which is exactly why they only touch ATOMICS: the plugin may
@@ -263,6 +269,7 @@ private:
     static const clap_host_tail_t       s_hostTail;
     static const clap_host_gui_t        s_hostGui;
     static const clap_host_state_t      s_hostState;
+    static const clap_host_latency_t    s_hostLatency;
 
     twPluginIoLayout io_{};
     std::string      uid_, path_;
@@ -353,6 +360,12 @@ private:
     // graph: the audio/worker side must never reach into component wiring, and
     // twComponent is not a QObject, so there is no signal to emit either.
     std::atomic<bool> restartRequested_{ false };
+    // THE SLOT'S OWN COPY of "look at me again" (proposal 60 D7, M3): raised
+    // with restartRequested_ by request_restart() and alone by
+    // clap_host_latency::changed(), taken by takeRestartRequest(). A separate
+    // flag so SPluginSlot's poll and an open editor's guiDrain() never consume
+    // each other's request.
+    std::atomic<bool> restartWatch_{ false };
     // Set by clap_host_state::mark_dirty(); taken by guiDrain(). A mark made
     // while no window is open stays set until one is: late, but not lost.
     std::atomic<bool> stateDirty_{ false };
@@ -423,6 +436,10 @@ const clap_host_state_t twClapPlugin::s_hostState = {
     &twClapPlugin::hostStateMarkDirty,
 };
 
+const clap_host_latency_t twClapPlugin::s_hostLatency = {
+    &twClapPlugin::hostLatencyChanged,
+};
+
 const clap_host_gui_t twClapPlugin::s_hostGui = {
     &twClapPlugin::hostGuiResizeHintsChanged,
     &twClapPlugin::hostGuiRequestResize,
@@ -447,6 +464,10 @@ const void *twClapPlugin::hostGetExtension( const clap_host_t *, const char *id 
         return &s_hostTail;
     if( std::strcmp( id, CLAP_EXT_STATE ) == 0 )
         return &s_hostState;
+    // clap.latency (proposal 60 D7, M3). Vended unconditionally for the reason
+    // clap.gui is below: a plugin caches the pointer at init().
+    if( std::strcmp( id, CLAP_EXT_LATENCY ) == 0 )
+        return &s_hostLatency;
     // clap.gui is vended UNCONDITIONALLY, not only while a window is open: a
     // plugin caches host extension pointers at init() (the spec allows it to,
     // and most do), so answering "no" now and "yes" later would leave it
@@ -577,6 +598,16 @@ void twClapPlugin::hostStateMarkDirty( const clap_host_t *h )
         ( (twClapPlugin *)h->host_data )->stateDirty_.store( true, std::memory_order_release );
 }
 
+void twClapPlugin::hostLatencyChanged( const clap_host_t *h )
+{
+    // [main-thread & being-activated]: the plugin tells us inside the
+    // activate() we are making. Only the atomic, as every callback here; the
+    // value is read by whoever drains it (SPluginSlot's poll), on the main
+    // thread, and compared with the slot's cache before anything moves.
+    if( h && h->host_data )
+        ( (twClapPlugin *)h->host_data )->restartWatch_.store( true, std::memory_order_release );
+}
+
 void twClapPlugin::hostTailChanged( const clap_host_t * )
 {
     // tailFrames() asks the plugin every time, so a changed tail needs no
@@ -585,8 +616,11 @@ void twClapPlugin::hostTailChanged( const clap_host_t * )
 
 void twClapPlugin::hostRequestRestart( const clap_host_t *h )
 {
-    if( h && h->host_data )
-        ( (twClapPlugin *)h->host_data )->restartRequested_.store( true, std::memory_order_release );
+    if( h && h->host_data ) {
+        twClapPlugin *self = (twClapPlugin *)h->host_data;
+        self->restartRequested_.store( true, std::memory_order_release );
+        self->restartWatch_.store( true, std::memory_order_release );
+    }
 }
 
 void twClapPlugin::hostRequestProcess( const clap_host_t *h )
@@ -1152,6 +1186,29 @@ void twClapPlugin::deactivate()
         plugin_->stop_processing( plugin_ );
     if( wasActive && plugin_->deactivate )
         plugin_->deactivate( plugin_ );
+}
+
+// THE SPEC'S RESTART (clap/ext/latency.h: "the latency is only allowed to
+// change if the plugin is deactivated"): deactivate, then activate again at
+// the prepared rate and block, inside which a plugin calls
+// clap_host_latency::changed(). prepare() is idempotent only while ACTIVE, so
+// after deactivate() it re-runs in full. twPluginSlotProcessor calls this
+// under its own lock, so no process() is in flight; both halves take
+// hostMutex_ themselves.
+void twClapPlugin::restart()
+{
+    if( !plugin_ )
+        return;
+    std::uint32_t rate = 0, maxBlock = 0;
+    {
+        std::lock_guard<std::mutex> lock( hostMutex_ );
+        if( !active_.load( std::memory_order_acquire ) )
+            return;
+        rate     = preparedRate_;
+        maxBlock = preparedMax_.load( std::memory_order_acquire );
+        deactivate();
+    }
+    prepare( rate, maxBlock );
 }
 
 void twClapPlugin::reset()
