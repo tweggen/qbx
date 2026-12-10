@@ -186,7 +186,8 @@ Invariants:
    back in-process and logs a warning: still correct for a corrupt file, but
    with no protection against a plugin that crashes while being instantiated.
    (The app's own "no plugin probe executable" warning is logged inside
-   SApplication's constructor and is lost today, QBX-405.)
+   SApplication's constructor; since QBX-405 it reaches the console and the
+   log file like any other line, see tw/core CONTRACT.)
    The app looks for it beside its own executable (applicationDirPath()) on
    every platform, and every INSTALLED build ships it there (QBX-404, convention
    ship-plugin-probe-on-every-platform): inside the .app, in lib/smaragd/ beside

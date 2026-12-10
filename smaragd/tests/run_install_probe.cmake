@@ -122,11 +122,12 @@ if(_scanned)
     message(STATUS "install_probe: ${_scanned}")
 endif()
 
-# No fallback may appear: a probe that would not start, or a module judged
-# in-process. (The app's own "no plugin probe executable" warning cannot be
-# read here: it is logged inside SApplication's constructor, before main()
-# clears the log ring and turns the console on.)
-foreach(_bad "falling back to in-process scanning" "plugin(s) (in-process)")
+# No fallback may appear: a probe that would not start, a module judged
+# in-process, or the app's own "no plugin probe executable" warning. That one
+# is logged inside SApplication's constructor and reaches the console only
+# since QBX-405, which stopped main() from clearing the log ring after it.
+foreach(_bad "falling back to in-process scanning" "plugin(s) (in-process)"
+             "no plugin probe executable")
     string(FIND "${_log}" "${_bad}" _at)
     if(NOT _at EQUAL -1)
         message(FATAL_ERROR

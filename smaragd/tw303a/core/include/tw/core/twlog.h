@@ -60,12 +60,21 @@ public:
 
     // ---- configuration: main() only, before threads start logging ----------
 
-    // Ring capacity in records. Re-sizing discards what is already buffered.
+    // Ring capacity in records. Re-sizing KEEPS the newest resident records
+    // that fit, and never moves nextSeq (QBX-405): main() sizes the ring only
+    // after SApplication's constructor has logged into it, and the file sink
+    // and the console replay below start from what is still resident. A seq is
+    // never reused, so a reader's cursor stays valid across a resize.
     void setCapacity( size_t records );
     size_t capacity() const;
 
-    // Tee every accepted record to stderr as it is emitted.
-    void setConsole( bool on );
+    // Tee every accepted record to stderr as it is emitted. With
+    // `replayResident`, turning the tee ON first writes every resident record
+    // at or below minLevel() -- everything logged while it was off -- under the
+    // same lock, so no record is lost or printed twice (QBX-405: main() can
+    // only resolve --log-console once SApplication exists). A tee that was on
+    // already replays nothing.
+    void setConsole( bool on, bool replayResident = false );
     bool console() const;
 
     // Records above this level are dropped at the call site, as cheaply as we

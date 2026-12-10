@@ -112,6 +112,19 @@ linked in. POD thread_locals (bool, integers, pointers, plain arrays) are fine
 and are what twlog.cc and tw_freeze_context.h use. This applies to the whole
 codebase, not just this module.
 
+**A resize keeps the ring; a seq is never reused (QBX-405).**
+`TwLog::setCapacity()` keeps the newest resident records that fit, at their own
+seq, and never moves nextSeq. It used to clear the ring and restart nextSeq at
+0, and main() calls it only after SApplication's constructor has logged
+(the user's log options live in SSettings, which needs the application): every
+constructor record -- the "no plugin probe executable" warning that would have
+shown QBX-404 among them -- was gone before setFileSink() replayed "from the
+oldest resident record". For the same reason `setConsole(true, /*replay*/true)`
+first writes the resident records at or below minLevel() that a tee which was
+off never printed, under the ring's lock, so none is lost or printed twice.
+Gated by twlog_test (testResizeKeepsResident) and, end to end through main(),
+by qxa.early_log.
+
 How to test: `ctest -R 'exact_arithmetic|serialization_roundtrip|twfraction|timemap|twlog'`
 (five executables under core/tests/, linking only tw_core). twlog_test covers
 ring wraparound accounting, 8-thread seq density, category interning against

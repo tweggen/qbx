@@ -1630,7 +1630,8 @@ void SOptionsDialog::applyLogPage()
     }
     if( edited( logCapacity_ ) ) {
         s.setValue( SOpt::LogCapacity, cap );
-        // Resizing the ring discards it, so only do it on an actual change.
+        // Resizing copies the ring (it keeps the newest records that fit,
+        // QBX-405), so only do it on an actual change.
         if( static_cast<int>( log.capacity() ) != cap ) log.setCapacity( cap );
     }
     if( edited( logToFile_ ) )

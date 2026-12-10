@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-405: the case qxa.early_log runs. Run ONLY by tests/run_early_log.cmake,
+  which reads the run's CONSOLE for a line SApplication's constructor logged
+  (SVault::init's "vault: DISABLED by SMARAGD_VAULT_DIR=off"). The case itself
+  only confirms the driver's SMARAGD_VAULT_DIR=off reached the constructor, so
+  a missing line means a lost record, not a vault that was never switched off.
+  Outside the qxa glob on purpose: alone it has no SMARAGD_VAULT_DIR.
+-->
+<SActionScript version="1" name="early_log_startup">
+
+  <setup project="new"/>
+
+  <actions>
+    <assert-vault state="disabled" source="env"/>
+  </actions>
+
+</SActionScript>
