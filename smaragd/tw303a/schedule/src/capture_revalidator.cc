@@ -659,17 +659,6 @@ void CaptureRevalidator::processGraphNode(const std::shared_ptr<PageNode> &node)
     }
     if (staleDep && node->attempts++ < 1) {
         statNodeRetries_.fetch_add(1, std::memory_order_relaxed);
-        twFrozenInputs fresh;
-        for (auto &d : node->deps) {
-            // A dep with no result was retired (or produced nothing): there is
-            // nothing to refresh, and re-requesting a retired component from a
-            // worker is exactly what retirement exists to prevent.
-            if (!d->result) continue;
-            auto p = d->component->requestPage(
-                d->pageStart, nullptr, 0,
-                (length_t)twOutputPage::FRAME_CAPACITY, 0, nullptr);
-            if (p) fresh.bind(d->component.get(), d->pageStart, p);
-        }
         // Drop what attempt 1 published FIRST, or the retry cannot do anything:
         // freezePageWithInputs() goes through twComponent::freezePage(), whose
         // cache lookup finds the page attempt 1 just wrote — frozen and stamped
@@ -699,9 +688,35 @@ void CaptureRevalidator::processGraphNode(const std::shared_ptr<PageNode> &node)
         // re-render, or the scheduler's own bump would read back as an edit:
         // the self-staleness test below would fire on every retrying node, and
         // since it re-stales the page, the readahead would re-demand it, retry
-        // again, and livelock. Only an edit landing DURING the re-render may
-        // move the counter past this point.
+        // again, and livelock.
+        //
+        // AND RE-OBSERVE BEFORE THE FRESH DEPS ARE FETCHED, NOT AFTER (QBX-418).
+        // The fetch below is a legacy recursive render of everything upstream,
+        // and it reads whatever the graph holds WHILE it runs. An edit landing
+        // during it leaves `fresh` holding PRE-edit content, and the edit's
+        // root walk bumps this component too (bottom-up, after the deps). Read
+        // after the fetch, the observation already contains that bump: the
+        // self-staleness test below compares equal and the page rendered from
+        // pre-edit deps is published AS CURRENT, which nothing re-stales again.
+        // Measured as qxa.rec_union_cycle_inside's silent master page 65536
+        // (schedule CONTRACT inv. 8): the bus mix's retry fetched the lane
+        // while the take placement had it mid-edit under the still-playing
+        // cycle readahead, published the result current, and the render served
+        // it. Read here, the only bump the observation can contain is our own
+        // invalidate, and every edit from now on — during the fetch or during
+        // the re-render — moves the counter past it.
         node->observedEpoch = node->component->contentEpochNow();
+        twFrozenInputs fresh;
+        for (auto &d : node->deps) {
+            // A dep with no result was retired (or produced nothing): there is
+            // nothing to refresh, and re-requesting a retired component from a
+            // worker is exactly what retirement exists to prevent.
+            if (!d->result) continue;
+            auto p = d->component->requestPage(
+                d->pageStart, nullptr, 0,
+                (length_t)twOutputPage::FRAME_CAPACITY, 0, nullptr);
+            if (p) fresh.bind(d->component.get(), d->pageStart, p);
+        }
         page = node->component->freezePageWithInputs(node->pageStart, fresh, prev);
     }
 

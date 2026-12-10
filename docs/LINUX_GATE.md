@@ -331,36 +331,84 @@ two, and the dedicated case catches it on every run. **No CI job has failed
 this case since the fix.** All 79 completed ctest jobs from 2026-11-08 to
 2026-11-27 were checked, re-run attempts included.
 
-## `qxa.rec_union_cycle_inside` — reported as a local suite flake, NOT reproduced (QBX-220)
+## `qxa.rec_union_cycle_inside` — MECHANISM ESTABLISHED and FIXED by QBX-418; not excluded (QBX-220)
 
-**It has never failed in CI.** It is recorded here anyway so the next person
-does not repeat the measurement, which is the expensive part.
+**Not excluded, and fixed.** It was first recorded here (QBX-220) as a local
+suite flake that did not reproduce; QBX-418 is its first CI sighting and the
+mechanism. The verify-at-publish retry in
+`CaptureRevalidator::processGraphNode` published a page built from a
+mid-edit input as CURRENT. Fixed by re-observing the node's epoch BEFORE the
+retry fetches its fresh deps (tw/schedule CONTRACT inv. 8), gated
+deterministically by `schedule_test`'s QBX-418 pair.
 
-Two failures were seen on a dev box, on two different feature branches, each
-followed by a green re-run on the identical tree:
+### The sightings
 
-| when | failing assertion | numbers |
-|---|---|---|
-| QBX-209's gate run | `assert-recorded-clip` | `minPasses="2"` not met |
-| QBX-213's gate run | `assert-audio-energy` | rms 0.111858 against [0.15, 0.21] |
-
-**It did not reproduce on `main` at `77f648d6` in any regime tried**, and the
-measured quantity did not move at all:
-
-| regime | runs | failures | window rms, every run |
+| when | where | failing assertion | numbers |
 |---|---|---|---|
-| isolated, serial, idle (QBX-220's own report) | 12 | 0 | not recorded |
-| isolated under 36 spinners on 12 cores, load 29 (same) | 12 | 0 | not recorded |
-| isolated, instrumented | 4 | 0 | `0.176362` |
-| full suite `-j4`, quiet box (load < 1.5) | 4 | 0 | `0.176362` |
-| full suite `-j4` under 12 spinners, load ~17 | 4 | 0 | `0.176362` |
+| QBX-209's gate run | dev box | `assert-recorded-clip` | `minPasses="2"` not met |
+| QBX-213's gate run | dev box | `assert-audio-energy` | rms `0.111858` against [0.15, 0.21] |
+| 2026-12-09, PR #516 | CI run `48300472972`, job `148291115532` | `assert-audio-energy` | rms `0.111858`; `[SCHED] graph stats: nodesExecuted=141 nodeRetries=13 missPages=5 selfStale=14` |
 
-`0.176362` is the value to six digits on all 12 instrumented runs, with the
-render 144000 frames and `passes=3` every time. The loaded suite runs were not
-inert — they broke `qxa.metronome_click_while_recording` 3 times in 4 and
-`devices_input_test` once — so the box was genuinely hostile and this case
-still did not move. **Whatever the two original failures were, they are not
-reachable on `main` today, and they are not CPU load.**
+A re-run of the CI job on the identical commit passed. The CI failure's
+uploaded artifact (`failed-cases-48300472972-1`) settled the decoding the
+section below asks for: `ru_ci.wav` is silent over exactly `[40740, 131072)`.
+`[40740, 96000)` is the deliberate silence of the last, short pass; the rest,
+`[96000, 131072)`, is the old clip's own second **missing for exactly the rest
+of render page 65536** and present again from page 131072. `0.111858` is the
+window with its first `35072 = 131072 - 96000` frames zeroed, to eight digits.
+The position-slip reading the old note allowed (`27602` frames early) is not
+page-aligned and was ruled out by the file.
+
+### The mechanism
+
+The take placement (`[REC] placed …`) runs while the speaker is still playing
+the cycle (`stopOutput` is logged after it), so the readahead keeps demanding
+pages 0 and 65536 of the master while the lane goes through its intermediate
+states: plain pass clip beside the column, both removed, merged column
+inserted. Each edit's root walk bumps every component on the path, bottom-up,
+and the scheduler's verify-at-publish catches a node whose dep went stale with
+ONE retry that re-fetches the deps through the legacy pull.
+
+That retry fetched first and re-observed the node's own epoch afterwards. The
+fetch is a recursive render of everything upstream; when the placement's edit
+landed DURING it, the fetched pages held the lane mid-edit (in the captured run
+they were stamped 14 and 15 while their components were already at 27 and 28),
+and the walk had bumped the retrying node too — so the late observation
+swallowed the bump, the self-stale half compared equal, and the page was
+published as current. Nothing re-stales a current page; downstream nodes
+cache-hit it, and the render that follows `record-stop` serves it. The cycle
+readahead never plays page 131072, which is why that page was always right.
+
+Measured with a per-page diagnostic (every freeze and node at pages 0 and
+65536: stamp, epoch now, and the RMS of the page's head and tail), in the run
+that failed at `0.111858`: the bus `twMixer@65536` node retried
+(`staleDep=1 attempts=1`), its fetch rendered the track gain stage and rewire
+with stale stamps and a silent tail, and it published stamp 28 at epoch 28;
+the master gain stage and rewire then built page 65536 from it, and
+`RenderSession` read that page at a current stamp.
+
+### Measured rates
+
+All loops ran the whole `-R rec_union` set (13 cases), the case under
+`RUN_SERIAL` as in CI, recording the asserted energies, not only pass/fail.
+
+| build | regime | loops | `rec_union_cycle_inside` failures | window rms (96000) | runs with `nodeRetries > 0` |
+|---|---|---|---|---|---|
+| main (QBX-220, `77f648d6`) | five regimes up to 36 spinners on 12 cores | 32 | 0 | `0.176362` every run | not recorded |
+| main + diagnostics | ctest pinned to ONE cpu (`taskset -c 0`) | 82 | **3** (3.7 %) | `0.176362` ×81, **`0.111858`** ×1 | 40 |
+| QBX-418 fix + diagnostics | ctest pinned to ONE cpu | 99 | **0** | `0.176362` every run | 46 |
+
+The other two failures under one CPU were the same mechanism on page 0 (the
+track `twRewire@0` retry), which zeroes the FIRST window instead
+(`got 0 over [4000, 44000)`). Spinners on twelve free cores do not reach the
+window: the placement and the readahead's retry have to be interleaved on a
+starved CPU, which is what a 4-vCPU runner in the middle of a suite is and
+what twelve cores with spinners are not.
+
+On the fixed build the same regime logged 49 edits landing inside a retry's
+fetch, in 21 of the 99 loops (`[Q418] RETRY-OVERLAP`, a diagnostic not merged): each
+one is a page the old order would have published as current, now re-staled by
+the self-stale half instead.
 
 ### How to triage it if it returns
 
@@ -369,32 +417,26 @@ reachable on `main` today, and they are not CPU load.**
 `[0.15, 0.21]` brackets second 1 exactly. So that assertion does not ask "is
 there energy", it asks **which source second am I reading**, and a failure
 value decodes to a position. Decode it before reading the failure as level
-drift.
+drift, and read the uploaded `ru_ci.wav` (`ci/collect_failed.py`) for its
+silent runs: a run that starts or ends on a multiple of 65536 is a PAGE, and a
+page that is wrong but served is a cache that thought it was current.
 
-The reported `0.111858` decodes two ways and **one number cannot choose**:
-69.7 % second 0 + 30.3 % second 1 (about 33500 frames reading a second early),
-or 28690 frames of silence inside the window. That is why the failing artifact
-matters: `ru_ci.wav`'s per-second profile settles it immediately. A healthy one
-reads `[0.3257, 0.0, 0.1764]` — the silent middle second is correct and
-deliberate, a documented plan 53 deviation in `srecordplanner.cpp` (a cycle
-pass that stopped mid-cycle answers for its whole extent, "silence included —
-which is what a tape machine does").
+A healthy `ru_ci.wav` reads `[0.3257, 0.0, 0.1764]` per second — the silent
+middle second is correct and deliberate, a documented plan 53 deviation in
+`srecordplanner.cpp` (a cycle pass that stopped mid-cycle answers for its whole
+extent, "silence included — which is what a tape machine does").
 
-Note that `assert-audio-energy` **cannot** detect a short render:
-`audio_analysis.cc` divides by the frames actually read, not the requested
-`frameCount`, so a truncated file reports its content at full level. A
-truncation hypothesis for this failure is therefore ruled out, not merely
-unlikely.
+`assert-audio-energy` **cannot** detect a short render: `audio_analysis.cc`
+divides by the frames actually read, not the requested `frameCount`, so a
+truncated file reports its content at full level.
 
-### What it is NOT
+It is not the QBX-222 capture-head slip: the window is 48000 frames, where one
+1024-frame device block costs 1.1 %; the failure is a 37 % shortfall. That
+family is real and has its own member, `qxa.metronome_click_while_recording`
+(QBX-227), which anchors its grid on a first click the capture start truncates.
 
-It is not the QBX-222 capture-head slip, which was the first thing checked. The
-window is 48000 frames, where one 1024-frame device block costs 1.1 %; the
-failure is a 37 % shortfall. **But that family is real and has a live member**:
-`qxa.metronome_click_while_recording` fails about 2 in 3 in isolation at
-loadavg >= 12, because it anchors its grid on a first click the capture start
-truncates. That one reproduces on demand and is filed as QBX-227.
-
+</content>
+</invoke>
 ## `qxa.master_insert_while_monitoring` — MECHANISM ESTABLISHED; B FIXED by QBX-320, C anchored away by QBX-321; NOT excluded (QBX-318)
 
 **Not excluded.** It went red on three unrelated PRs on 2026-11-24, and on two

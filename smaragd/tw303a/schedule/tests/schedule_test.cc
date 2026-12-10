@@ -15,6 +15,7 @@
 #include "tw/graph/tw303aenv.h"
 
 #include <atomic>
+#include <functional>
 #include <chrono>
 #include <thread>
 #include <vector>
@@ -160,6 +161,50 @@ public:
         return GraphSource::planPage(pageStart);
     }
 };
+
+// QBX-418: a source whose CONTENT is a level an edit can change, and whose
+// renders can be held one at a time BY ORDINAL. The level is read at the top of
+// renderFrames, before any hold, so a render that an edit lands in the middle
+// of produces the PRE-edit content -- which is what a real upstream render that
+// is already walking the old graph does. GraphSource's single gate cannot say
+// "let the first render through, hold the second".
+class LevelSource : public twComponent {
+public:
+    explicit LevelSource(tw303aEnvironment &e) : twComponent(e) {}
+    offset_t pos = 0;
+    std::atomic<float> level{0.25f};
+    std::atomic<int> rendersStarted{0};   // ordinal of the render in progress
+    std::atomic<int> allowedUpTo{1 << 30};   // renders past this ordinal wait
+
+    bool isSeekable() const override { return true; }
+    int seekTo(offset_t p) override { pos = p; return 0; }
+    void reset() override { pos = 0; }
+    length_t renderFrames(sample_t *out, length_t n, const sample_t *,
+                          length_t, idx_t) override {
+        const float lv = level.load();
+        const int k = ++rendersStarted;
+        for (int i = 0; i < 5000 && k > allowedUpTo.load(); ++i)
+            std::this_thread::sleep_for(1ms);
+        for (length_t i = 0; i < n; ++i) out[i] = lv;
+        pos += (offset_t)n;
+        return n;
+    }
+    void createOutputLatches() override {
+        pOutputLatches_[0] =
+            std::make_shared<twStreamingLatch>(shared_from_this(), 0, 0);
+    }
+    idx_t getNInputs() const override { return 0; }
+    idx_t getNOutputs() const override { return 1; }
+    const char *getInputName(idx_t) const override { return nullptr; }
+    const char *getOutputName(idx_t) const override { return "lvl"; }
+};
+
+static bool waitFor(const std::function<bool()> &cond, int ms = 5000)
+{
+    for (int i = 0; i < ms && !cond(); ++i)
+        std::this_thread::sleep_for(1ms);
+    return cond();
+}
 
 // Bounded wait for a demand, so a broken retirement fails the test instead of
 // hanging it (a hang is a failure too, but a named one is a better bug report).
@@ -455,6 +500,120 @@ int main()
               "and no retries or bound-set misses");
         CHECK(src->renders() == 3 && pass->renders.load() == 3,
               "each page rendered exactly once");
+    }
+
+    // ---- QBX-418: an edit DURING the retry's dep fetch must not publish ----
+    // the pre-edit page as current.
+    //
+    // Verify-at-publish retries a node whose dep went stale ONCE, with deps it
+    // re-fetches through the legacy pull. That fetch renders the upstream graph
+    // as it stands WHILE it runs; an edit landing in the middle of it leaves
+    // the fetched page holding PRE-edit content, and the edit's root walk bumps
+    // the consumer too. The retry used to re-observe the consumer's epoch AFTER
+    // the fetch, so the observation already contained the edit's bump, the
+    // self-staleness test compared equal, and the page built from the pre-edit
+    // input was published reading as CURRENT -- the shape of
+    // qxa.rec_union_cycle_inside's silent master page 65536 (CI run
+    // 48300472972). The rule this asserts: whatever the retry publishes, a page
+    // that reads current carries the post-edit content.
+    {
+        tw303aEnvironment env;
+        CapturePagePool pool(16);
+        CaptureRevalidator reval(&pool, 4);
+
+        auto src = std::make_shared<LevelSource>(env);
+        src->init();
+        auto pass = std::make_shared<GraphPass>(env);
+        pass->init();
+        pass->setInput(0, src->linkOutput(0));
+
+        // Hold the source's FIRST render (its own node), and make the dep
+        // stale under it: the consumer's node will see a stale dep and retry.
+        src->allowedUpTo.store(0);
+        auto d = reval.requestGraphPages(pass, 0, 1);
+        CHECK(waitFor([&]{ return src->rendersStarted.load() >= 1; }),
+              "QBX-418: the source's node is inside its render");
+        src->bumpContentEpoch();                 // edit #1: forces the retry
+
+        // Let render 1 finish, hold render 2: that is the retry's own fetch.
+        src->allowedUpTo.store(1);
+        CHECK(waitFor([&]{ return src->rendersStarted.load() >= 2; }),
+              "QBX-418: the consumer retried and is fetching a fresh dep");
+
+        // EDIT #2, inside the fetch: new content, and the root walk bumps the
+        // input first and the consumer after it, as SObject's walk does.
+        src->level.store(0.75f);
+        src->bumpContentEpoch();
+        pass->bumpContentEpoch();
+        src->allowedUpTo.store(1 << 30);
+        CHECK(waitDemand(d), "QBX-418: the demand completes");
+
+        std::shared_ptr<twOutputPage> p;
+        for (const auto &c : pass->getPagesInRange(0, (offset_t)twOutputPage::FRAME_CAPACITY))
+            if (c && c->startPosition == 0) p = c;
+        const bool readsCurrent = p && p->validAspects != 0 &&
+                                  p->contentEpoch.load() >= pass->contentEpochNow();
+        const float got = (p && p->validFrames > 0) ? p->channelPtr(0)[0] : -1.f;
+        if (readsCurrent)
+            printf("     page 0 reads CURRENT with level %.2f (post-edit is 0.75)\n", got);
+        CHECK(!readsCurrent || got == 0.75f,
+              "QBX-418: a page the retry built from a PRE-edit fetch does not "
+              "read as current");
+        CHECK(!readsCurrent,
+              "QBX-418: ...it reads STALE, so the next demand re-plans it");
+
+        auto st = reval.graphStats();
+        CHECK(st.nodeRetries == 1, "QBX-418: exactly one retry ran");
+        // Two self-stale publishes: the SOURCE's own node (edit #1 landed in
+        // its render) and the consumer's retry (edit #2 landed in its fetch).
+        // On the pre-fix order the second is missing: 1.
+        CHECK(st.selfStale == 2,
+              "QBX-418: and the retry was caught by the self-staleness test");
+
+        // ...and the consumer's next read is the post-edit content.
+        auto again = pass->requestPage(0, nullptr, 0,
+                                       (length_t)twOutputPage::FRAME_CAPACITY,
+                                       env.getSRate(), nullptr);
+        CHECK(again && again->validFrames > 0 && again->channelPtr(0)[0] == 0.75f,
+              "QBX-418: the re-render reads the edited source");
+    }
+
+    // ---- QBX-418 converse: a retry with NO edit during the fetch publishes
+    // current. The reorder must not make every retrying node self-stale (that
+    // is the livelock the re-observation exists to prevent).
+    {
+        tw303aEnvironment env;
+        CapturePagePool pool(16);
+        CaptureRevalidator reval(&pool, 4);
+
+        auto src = std::make_shared<LevelSource>(env);
+        src->init();
+        auto pass = std::make_shared<GraphPass>(env);
+        pass->init();
+        pass->setInput(0, src->linkOutput(0));
+
+        src->allowedUpTo.store(0);
+        auto d = reval.requestGraphPages(pass, 0, 1);
+        CHECK(waitFor([&]{ return src->rendersStarted.load() >= 1; }),
+              "QBX-418 converse: the source's node is inside its render");
+        src->level.store(0.5f);
+        src->bumpContentEpoch();                 // the only edit
+        src->allowedUpTo.store(1 << 30);
+        CHECK(waitDemand(d), "QBX-418 converse: the demand completes");
+
+        std::shared_ptr<twOutputPage> p;
+        for (const auto &c : pass->getPagesInRange(0, (offset_t)twOutputPage::FRAME_CAPACITY))
+            if (c && c->startPosition == 0) p = c;
+        CHECK(p && p->validAspects != 0 &&
+                  p->contentEpoch.load() >= pass->contentEpochNow() &&
+                  p->validFrames > 0 && p->channelPtr(0)[0] == 0.5f,
+              "QBX-418 converse: the retried page is current and holds the "
+              "edited content");
+        auto st = reval.graphStats();
+        // One self-stale publish, the SOURCE's own (the edit landed in its
+        // render); the consumer's retry must add none.
+        CHECK(st.nodeRetries == 1 && st.selfStale == 1,
+              "QBX-418 converse: one retry, and the retry is not self-stale");
     }
 
     // ---- Proposal 21 L0 / design §5: retireComponentNodes() ---------------
