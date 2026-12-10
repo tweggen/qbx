@@ -290,6 +290,24 @@ private:
     QString ms_;
 };
 
+// `assert-latency-report` (QBX-417): matches SApplication::latencyReport(),
+// the transport bar's latency readout and its tooltip ("in N fr (x ms) | out
+// N fr (x ms) | round trip N fr (x ms)"), read off the devices open NOW.
+// `contains` is a contiguous substring, `absent` must not occur; at least one
+// is required. Read-only, not undoable.
+class SAssertLatencyReportAction : public SAction {
+public:
+    QString name() const override { return QStringLiteral("assert-latency-report"); }
+    QStringList knownAttributes() const override;
+    SApplyResult apply(SProject *project) override;
+    void writeXml(QDomElement &elem) const override;
+    bool readXml(const QDomElement &elem, int version) override;
+
+private:
+    QString contains_;
+    QString absent_;
+};
+
 // The record BUTTON and its dialog (QBX-290). `press-record` triggers the
 // real record QAction (SMainWindow::onRecordTriggered: a press starts a take
 // and shows the dialog, a press during one stops it); `recording-dialog`

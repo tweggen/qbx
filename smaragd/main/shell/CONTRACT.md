@@ -487,6 +487,11 @@ start and a record stop MEAN in the app.
     compensation adds the backing delay to the one function, and a second copy
     would place every take that far off (proposal 60 T5). Gate:
     `record_rate_44k_on_48k_device` (1024 device frames at 48 k -> 941).
+    The INPUT term is read at `start()` (the take opens the input device
+    itself) and is likewise not the recorder's own arithmetic: it IS
+    `SApplication::inputLatencyFramesProject()`, the readout's conversion
+    (inv. 36, QBX-417), measured equal to the recorder's former copy in every
+    rate pairing before the merge.
 
 23. **THE TRIM FLOOR IS THE TRANSPORT START, NOT THE RECORD START.** Design D6
     trims "frames captured before the transport start". That is the record
@@ -1122,9 +1127,18 @@ than guessed at. The trim floor already distinguishes the two cases
     COMPENSATION — shifting a position nobody is playing is meaningless — and
     not to the READOUT, which has to show a number the moment a device opens,
     including when arming opens it with the transport stopped. `latencyReport()`
-    reads the input side off the open `CaptureBridge`, whose reported latency is
-    already in PROJECT frames (it delivers at the target rate), so only the
-    output term is rate-scaled.
+    reads the input side off the open `CaptureBridge` through
+    `SApplication::inputLatencyFramesProject()`. The bridge DELIVERS at the
+    target (project) rate, but the latency it REPORTS is the input device's
+    own, in DEVICE frames at `inputRate()`, so the input term is rate-scaled
+    (`projectRate / inputRate`) exactly as the output term is. That function is
+    the ONE input-latency conversion: the audio recorder's placement reads it
+    too, so the readout and the input term a take is placed with cannot
+    disagree. Until QBX-417 this sentence said the reported latency was already
+    in project frames; it was not, and with a 44.1 k input in a 48 k project
+    the readout showed 4800 while the take was placed with 5224. Gate:
+    `record_rate_input_readout` (1001 device frames at 48 k -> 920 at 44.1 k,
+    on the readout and on the placement).
 
     **PLUGIN DELAY COMPENSATION IS OUT OF SCOPE** (proposal 37 P9). Every mount
     that shows a plugin's reported latency says so, because the live lane has no

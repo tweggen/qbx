@@ -402,7 +402,10 @@ public:
     /// The ONE output-latency conversion: the audio recorder's placement reads
     /// it too (proposal 60 M9, shell inv. 22).
     offset_t outputLatencyFramesProject() const;
-    /// The open input device's reported latency in PROJECT frames, or 0.
+    /// The open input device's reported latency in PROJECT frames, or 0:
+    /// the device's own frames at the bridge's inputRate(), scaled. The ONE
+    /// input-latency conversion: the audio recorder's placement reads it too
+    /// (QBX-417, shell inv. 22 and 36).
     offset_t inputLatencyFramesProject() const;
     /**
      * "in 4800 fr (100.0 ms) | out 1024 fr (21.3 ms) | round trip 5824 fr

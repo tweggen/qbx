@@ -981,6 +981,18 @@ foreach(_rec record_offset_zero record_loop_takes record_loop_late_start record_
     endif()
 endforeach()
 
+# The input-side twin (QBX-417): the latency READOUT shows the input term the
+# take is placed with, through the ONE input-latency conversion,
+# SApplication::inputLatencyFramesProject(). The same shape as the list above,
+# but the driver claims 1001 frames rather than 4800: 4800 x 44100 / 48000 is
+# an exact 4410, which cannot tell a conversion that rounds (920) from one that
+# truncates (919). It owns audio/recordingOffsetMs/qxa-record-inrate.
+if(TEST qxa.record_rate_input_readout)
+    set_tests_properties(qxa.record_rate_input_readout PROPERTIES
+        RUN_SERIAL TRUE
+        ENVIRONMENT "SMARAGD_RENDER_TIMEOUT_MS=180000;SMARAGD_CAPTURE_SPEED=1;SMARAGD_AUDIO_INPUT_BACKEND=file:../test_position.wav;SMARAGD_AUDIO_INPUT_LATENCY_FRAMES=1001")
+endif()
+
 # THE PASS-WIDE SNAP (plan 53 §3.5, QBX-171). Same real-time shape as the
 # block above and the same reasons -- RUN_SERIAL, SMARAGD_CAPTURE_SPEED=1
 # spelled out -- but a DIFFERENT input fixture: test_sawtooth.wav is stereo,

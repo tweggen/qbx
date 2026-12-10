@@ -654,6 +654,8 @@ const Fixture kFixtures[] = {
     { "assert-transport-row",
       "<assert-transport-row contains='latency_readout=1' absent='=0|'/>" },
     { "show-latency-reading", "<show-latency-reading ms='9999.9'/>" },
+    { "assert-latency-report",
+      "<assert-latency-report contains='in 920 fr' absent='in 1001 fr'/>" },
     { "assert-status-bar",
       "<assert-status-bar contains='soloRoots=Drums' absent='soloShown=0'/>" },
     { "click-solo-indicator", "<click-solo-indicator/>" },

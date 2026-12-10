@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-417, the input-side twin of QBX-408 (proposal 60 M9, trap T5). THE
+  LATENCY READOUT SHOWS THE INPUT TERM THE TAKE IS PLACED WITH, when the input
+  runs at a different rate from the project.
+
+  SApplication::inputLatencyFramesProject() is the ONE input-latency
+  conversion: the transport bar's readout (latencyReport(), its label and
+  tooltip) reads it, and so does the audio recorder's placement. Before
+  QBX-417 the readout returned the capture bridge's reported latency
+  UNSCALED (device frames at inputRate()) while the recorder scaled its
+  own copy, so at mismatched rates the two disagreed.
+
+  Env, set on the CTest entry (smaragd/CMakeLists.txt):
+    SMARAGD_AUDIO_INPUT_BACKEND=file:../test_position.wav   48 kHz mono
+    SMARAGD_AUDIO_INPUT_LATENCY_FRAMES=1001                 the driver's CLAIM
+    SMARAGD_CAPTURE_SPEED=1                                 RUN_SERIAL
+
+  THE RATES. record_rate_44k_on_48k_device's fixture: a 44100 Hz project with
+  deviceAtProjectRate off, so the output device keeps its own 48000 Hz, and
+  the input file is 48000 Hz, resampled by the bridge to 44100. So:
+
+      inputLatency   1001 x 44100 / 48000 = 919.66 ->  920
+      outputLatency  1024 x 44100 / 48000 = 940.8  ->  941
+
+  1001, not record_rate_44k's 4800: 4800 scales to an exact 4410, so it could
+  not tell a conversion that rounds from one that truncates (919). The
+  readout's milliseconds are at the PROJECT rate: 920 / 44.1 = 20.9 ms,
+  941 / 44.1 = 21.3 ms, 1861 / 44.1 = 42.2 ms.
+
+  On main before the fix the readout said "in 1001 fr (22.7 ms)" while the
+  take was placed with 920.
+
+  WHEN IT IS READ: during the take. The tracks monitor off, so the input
+  device is open only while a take holds it, and a closed device reads 0.
+  The readout is asserted on the SAME numbers assert-recorded-clip then
+  checks the placement against.
+
+  The tracks name their input device qxa-record-inrate, this case's own, so
+  it OWNS audio/recordingOffsetMs/qxa-record-inrate and leaves it at 0.
+-->
+<SActionScript version="1" name="record_rate_input_readout">
+
+  <setup project="new"/>
+
+  <actions>
+    <open-project path="../record_rate_44k_fixture.qxp"/>
+    <assert-property key="deviceAtProjectRate" equals="false"/>
+
+    <add-track index="-1"/>
+    <set-monitor-mode trackPath="0" mode="off"/>
+    <set-track-input trackPath="0" input="audio:qxa-record-inrate:1"/>
+    <set-option key="audio/recordingOffsetMs/qxa-record-inrate" value="0"/>
+    <arm-track trackPath="0" armed="1"/>
+
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead minAdvance="4096" timeoutMs="30000"/>
+    <wait-ms ms="500"/>
+    <record-start/>
+    <wait-ms ms="750"/>
+
+    <!-- THE READOUT, while the take holds the input open. -->
+    <assert-latency-report contains="in 920 fr (20.9 ms) | out 941 fr (21.3 ms) | round trip 1861 fr (42.2 ms)"
+                           absent="in 1001 fr"/>
+
+    <wait-ms ms="750"/>
+    <record-stop/>
+
+    <assert-output-device requestedRate="0"/>
+
+    <!-- THE PLACEMENT, on the same two terms. -->
+    <assert-recorded-clip trackPath="0" clips="1" passes="1"
+                          inputDevice="qxa-record-inrate"
+                          inputLatencyFrames="920"
+                          outputLatencyFrames="941"
+                          userOffsetFrames="0"
+                          compensationFrames="-1861"
+                          trimmedFrames="0"
+                          minDurationFrames="22050"/>
+
+    <set-option key="audio/recordingOffsetMs/qxa-record-inrate" value="0"/>
+
+    <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="1"/>
+  </assertions>
+
+</SActionScript>

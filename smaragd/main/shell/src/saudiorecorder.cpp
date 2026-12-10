@@ -290,10 +290,17 @@ bool SAudioRecorder::start()
 
     // 3. THE PLACEMENT TERMS that are known now. P0 and the output latency
     //    both arrive with the anchor (see tryAnchor_).
-    placement_.inputLatencyProj = (std::int64_t)
-        ( (double) bridge_->inputLatencyFrames() * projectRate_()
-          / (double) ( bridge_->inputRate() ? bridge_->inputRate() : 48000u )
-          + 0.5 );
+    //
+    //    THE INPUT LATENCY is THE one input-latency conversion, the function
+    //    the latency readout (latencyReport(), the status bar) reads -- the
+    //    bridge's reported device frames at inputRate() scaled into project
+    //    frames. bridge_ IS the live monitor's bridge (acquireBridge() hands
+    //    out its own), so both read the same device. The recorder used to
+    //    scale its own copy here while the readout showed the device number
+    //    unscaled; QBX-417 merged them, measured equal in every rate pairing
+    //    first (shell inv. 22, 36). Gate: record_rate_input_readout.
+    placement_.inputLatencyProj =
+        (std::int64_t) app_->inputLatencyFramesProject();
     placement_.outputLatencyProj = 0;   // read with the anchor, see tryAnchor_
     placement_.setUserOffsetMs(
         SSettings::instance().recordingOffsetMs( deviceName_ ), projectRate_() );

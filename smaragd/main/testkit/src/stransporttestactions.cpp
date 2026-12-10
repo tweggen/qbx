@@ -574,6 +574,56 @@ static const bool s_reg_showlatencyreading = (
     ), true
 );
 
+// ------------------------------------------ assert-latency-report (QBX-417)
+
+QStringList SAssertLatencyReportAction::knownAttributes() const
+{
+    return { QStringLiteral("contains"), QStringLiteral("absent") };
+}
+
+SApplyResult SAssertLatencyReportAction::apply(SProject * /*project*/)
+{
+    // THE FUNCTION THE PRODUCT SHOWS: the meterTick refresh hands exactly
+    // this string to SMainWindow::showLatencyReading() (label and tooltip).
+    // Nothing is recomputed here, so a case reading it reads the readout.
+    const QString got = SApplication::app().latencyReport();
+    if (!contains_.isEmpty() && !got.contains(contains_)) {
+        qWarning().noquote() << "assert-latency-report FAILED: report is"
+                             << ("\"" + got + "\"") << "which lacks"
+                             << ("\"" + contains_ + "\"");
+        return {false, nullptr};
+    }
+    if (!absent_.isEmpty() && got.contains(absent_)) {
+        qWarning().noquote() << "assert-latency-report FAILED: report is"
+                             << ("\"" + got + "\"") << "which contains"
+                             << ("\"" + absent_ + "\"");
+        return {false, nullptr};
+    }
+    qDebug().noquote() << "assert-latency-report: OK -" << ("\"" + got + "\"");
+    return {true, nullptr};
+}
+
+void SAssertLatencyReportAction::writeXml(QDomElement &elem) const
+{
+    if (!contains_.isEmpty()) elem.setAttribute("contains", contains_);
+    if (!absent_.isEmpty())   elem.setAttribute("absent", absent_);
+}
+
+bool SAssertLatencyReportAction::readXml(const QDomElement &elem, int /*version*/)
+{
+    contains_ = elem.attribute("contains");
+    absent_   = elem.attribute("absent");
+    // Neither, and the verb asserts nothing.
+    return !contains_.isEmpty() || !absent_.isEmpty();
+}
+
+static const bool s_reg_assertlatencyreport = (
+    SActionRegistry::instance().registerType(
+        QStringLiteral("assert-latency-report"),
+        []{ return new SAssertLatencyReportAction; }
+    ), true
+);
+
 // ------------------------------------- press-record / recording-dialog (QBX-290)
 
 static SMainWindow *sMainWindow()
