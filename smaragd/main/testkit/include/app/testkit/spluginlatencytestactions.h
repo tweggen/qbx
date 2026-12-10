@@ -39,6 +39,10 @@
  *   trackPath = ""   REQUIRED
  *   slotIndex = "0"
  *   count     = "50"
+ *   idleMs    = "0"  then pump events this long (the slot's poll timer runs)
+ *                    and append "; idle T ms: Y restarts" -- restarts with
+ *                    nothing rendering, i.e. ECHOES of our own restarts
+ *                    answered; 0 unless that rule is broken
  */
 class SAssertPluginLatencyAction : public SAction
 {
@@ -69,12 +73,13 @@ public:
     bool readXml( const QDomElement &elem, int version ) override;
     QStringList knownAttributes() const override
     { return { QStringLiteral( "trackPath" ), QStringLiteral( "slotIndex" ),
-               QStringLiteral( "count" ) }; }
+               QStringLiteral( "count" ), QStringLiteral( "idleMs" ) }; }
 
 private:
     QString trackPath_;
     int     slotIndex_ = 0;
     int     count_     = 50;
+    int     idleMs_    = 0;
 };
 
 #endif

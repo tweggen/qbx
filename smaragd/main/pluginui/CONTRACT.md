@@ -575,7 +575,11 @@ slot's unchanged; two details moved: the comparison is against the cache, not
 against what the window last saw, so the "first restart after the window opens
 is always acted on" rule below is gone; and a latency change now moves the
 cache and the badge only, never `notifyPluginEdited()` (a parameter-count
-change still calls it).
+change still calls it). Since the author's ruling of 2026-12-10 an external CLAP
+`request_restart` is honoured with a restart before the comparison, and the
+requests raised during that restart are drained as echoes; the comparison
+still decides whether anything beyond the restart happens, and nothing it
+decides invalidates a page.
 
 Until M3: `SPluginNativeEditor::handleRestart()` called
 `SPluginSlot::notifyPluginEdited()` only when the slot's

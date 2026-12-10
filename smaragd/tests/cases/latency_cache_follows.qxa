@@ -75,8 +75,10 @@
     <assert-plugin-latency trackPath="0" slotIndex="0" contains="|changes=2|"/>
 
     <!-- ===== (3) fifty resets, the same value, nothing rebuilt ============= -->
-    <plugin-reset-storm trackPath="0" slotIndex="0" count="50"/>
-    <assert-log contains="plugin-reset-storm: 50 resets, 50 re-reports looked at, 0 changes, 0 invalidations, 50 restarts"/>
+    <!-- idleMs: then 600 ms with nothing rendering, the slot's poll timer
+         running. Any restart there answered an echo of one of ours. -->
+    <plugin-reset-storm trackPath="0" slotIndex="0" count="50" idleMs="600"/>
+    <assert-log contains="plugin-reset-storm: 50 resets, 50 re-reports looked at, 0 changes, 0 invalidations, 50 restarts; idle 600 ms: 0 restarts"/>
     <assert-plugin-latency trackPath="0" slotIndex="0" contains="cached=960|"/>
     <assert-plugin-latency trackPath="0" slotIndex="0" contains="|changes=2|"/>
 

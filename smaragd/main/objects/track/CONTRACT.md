@@ -440,8 +440,13 @@ action slice — a path-resolution service extraction is a Phase 6 candidate.
     -- CLAP `request_restart` / `clap_host_latency::changed()`, VST3
     `kLatencyChanged`, an open editor's restart report -- buys ONE look at its
     latency and parameter count, compared with the cache and the slot's
-    parameter-count baseline BEFORE anything happens. Identical: logged at
-    debug ("restart with no observable change") and dropped. A latency change:
+    parameter-count baseline. An EXTERNAL CLAP `request_restart` is honoured
+    FIRST -- the format's restart, then the look (the author's ruling,
+    convention `clap-request-restart-honoured-echoes-ignored`; requests raised
+    during that restart are echoes, drained unanswered; plugins CONTRACT, the
+    latency bullet); every other request compares BEFORE anything happens.
+    Identical: logged at debug ("restart with no observable change") and
+    nothing else moves. A latency change:
     the format's restart, the cache, `latencyChanged()` for the badge, and
     NOTHING ELSE -- no page is staled, no epoch moves (M8 re-aligns). A
     parameter-count change: `notifyPluginEdited()`, as the editor always did.

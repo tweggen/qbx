@@ -1161,7 +1161,7 @@ const Fixture kFixtures[] = {
       "<assert-plugin-latency trackPath='1' slotIndex='2' contains='cached=480|'"
       " absent='|changes=0|'/>" },
     { "plugin-reset-storm",
-      "<plugin-reset-storm trackPath='1' slotIndex='2' count='7'/>" },
+      "<plugin-reset-storm trackPath='1' slotIndex='2' count='7' idleMs='300'/>" },
     { "assert-plugin-sidechain",
       "<assert-plugin-sidechain trackPath='0' slot='1' keyed='1' source='2' tap='pre'"
       " wired='1' mapping='mapping=copy'/>" },

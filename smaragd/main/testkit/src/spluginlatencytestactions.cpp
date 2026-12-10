@@ -1,7 +1,10 @@
 #include "app/testkit/spluginlatencytestactions.h"
 
+#include <QCoreApplication>
 #include <QDebug>
 #include <QDomElement>
+#include <QElapsedTimer>
+#include <QThread>
 
 #include "app/actions/sactionregistry.h"
 #include "app/model/splacements.h"
@@ -100,11 +103,29 @@ SApplyResult SPluginResetStormAction::apply( SProject *project )
     const quint64 inv = slot->invalidationCount() - inv0;
     const quint64 rst = slot->latencyRestarts() - rst0;
 
+    // THE IDLE TAIL: with nothing rendering, no plugin has a reason to ask
+    // again, so every restart the slot's own timer performs here answers an
+    // ECHO of a restart of ours. It must be 0; an unanswered-echo rule that
+    // broke shows here as a restart per poll tick, for ever.
+    QString idle;
+    if( idleMs_ > 0 ) {
+        const quint64 rstIdle0 = slot->latencyRestarts();
+        QElapsedTimer timer;
+        timer.start();
+        while( timer.elapsed() < idleMs_ ) {
+            QCoreApplication::processEvents();
+            QThread::msleep( 2 );
+        }
+        idle = QStringLiteral( "; idle %1 ms: %2 restarts" )
+                   .arg( idleMs_ ).arg( slot->latencyRestarts() - rstIdle0 );
+    }
+
     // The line a case asserts. One qInfo, so assert-log sees it once.
     qInfo().noquote() << QStringLiteral( "plugin-reset-storm: %1 resets, %2 re-reports "
                                          "looked at, %3 changes, %4 invalidations, "
-                                         "%5 restarts" )
-                             .arg( count_ ).arg( req ).arg( chg ).arg( inv ).arg( rst );
+                                         "%5 restarts%6" )
+                             .arg( count_ ).arg( req ).arg( chg ).arg( inv ).arg( rst )
+                             .arg( idle );
     return { true, nullptr };
 }
 
@@ -113,6 +134,7 @@ void SPluginResetStormAction::writeXml( QDomElement &elem ) const
     elem.setAttribute( "trackPath", trackPath_ );
     elem.setAttribute( "slotIndex", slotIndex_ );
     elem.setAttribute( "count", count_ );
+    if( idleMs_ > 0 ) elem.setAttribute( "idleMs", idleMs_ );
 }
 
 bool SPluginResetStormAction::readXml( const QDomElement &elem, int )
@@ -120,6 +142,7 @@ bool SPluginResetStormAction::readXml( const QDomElement &elem, int )
     trackPath_ = elem.attribute( "trackPath" );
     slotIndex_ = elem.attribute( "slotIndex", "0" ).toInt();
     count_     = elem.attribute( "count", "50" ).toInt();
+    idleMs_    = elem.attribute( "idleMs", "0" ).toInt();
     return !trackPath_.isEmpty();
 }
 

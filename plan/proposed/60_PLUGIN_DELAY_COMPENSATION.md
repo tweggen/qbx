@@ -601,19 +601,26 @@ open, as built:
   so a badge and a render cannot disagree. It is written on the main thread
   only: at prepare, after a saved state is replayed (`ensureChannels`,
   `restoreState`, `reloadPlugin`), and on a real change.
-- **The guard compares FIRST, then restarts.** A request (CLAP
-  `request_restart` or `clap_host_latency::changed()`, VST3
-  `kLatencyChanged`, an open editor's report) buys one look; only a value
-  different from the cache runs the format's restart (`twPlugin::restart()`:
-  deactivate + activate at the prepared rate), a reset, forgotten continuity,
-  and a second read the cache takes. Requests raised by that restart are
-  drained as answering us. So the §3.6 "spec's restart" happens on a REAL
-  change only. Known limit: a strictly spec-following CLAP plugin that keeps
-  reporting its OLD latency until it is re-activated would never show a
-  difference and never be restarted. Restarting on every request instead
-  re-arms the livelock (an iPlug2 plugin re-reports from the activation
-  itself), so the compare stays first; neither in-repo fixture nor iPlug2
-  behaves that way.
+- **Two kinds of request, two answers** (the author's ruling on #520,
+  2026-12-10, convention `clap-request-restart-honoured-echoes-ignored`). A
+  LOOK (CLAP `clap_host_latency::changed()`, VST3 `kLatencyChanged`, an open
+  editor's report) is compared with the cache FIRST, and only a different value
+  runs the restart. An EXTERNAL CLAP `request_restart` is HONOURED every time:
+  the restart runs, THEN the read is compared, so a spec-following plugin that
+  changes its latency only across a restart is picked up. The restart is
+  `twPlugin::restart()` (deactivate + activate at the prepared rate), a
+  reset, forgotten continuity and a read the cache takes; every request the
+  plugin raises DURING it is an echo and is drained unanswered, so iPlug2's
+  re-report from its own activation cannot loop. Measured: fifty resets of
+  `tw.test.clap.latency` give exactly 50 restarts, 0 changes, 0
+  invalidations. The accepted cost has a second face: during PLAYBACK a
+  latent plugin with iPlug2's habit is restarted about once per rendered
+  page, because the restart breaks continuity, the next page is pre-rolled
+  (D9), and the pre-roll's reset asks again (3 restarts over about 3 s,
+  measured). Bounded by the page rate, nothing invalidated, the playhead
+  moves. VST3 stays compare-first: inv. 53 keeps its re-report on reset
+  inside the host call, and a spec-following VST3 plugin reports the new
+  value with `kLatencyChanged`, which the look reads.
 - **Nothing is invalidated by a latency change** (no page, no epoch); the
   badge redraws on `SPluginSlot::latencyChanged()`. A parameter-COUNT change
   still calls `notifyPluginEdited()`, as the editor's guard did.
@@ -634,12 +641,15 @@ open, as built:
 - **The fixture default stays 1000.** With M3 a state reaches the cache (a
   state holding Latency 480 answers `own=480` at insert, with no render), so
   a default of 0 would now work; no M3 gate needs it moved, so it is not.
-- **Gates:** `plugins_test` "proposal 60 M3" (a watch mock: fifty resets, 0
-  changes and 0 restarts; one real change, one restart; the try-lock; an
+- **Gates:** `plugins_test` "proposal 60 M3" (a watch mock: fifty resets,
+  exactly 50 restarts, no echo answered, 0 changes; a look at an unchanged
+  value restarts nothing; one real change, one restart; a SPEC-FOLLOWING mode
+  whose latency moves only across the restart it asked for; the try-lock; an
   instrument; and both real fixtures through their backends);
   `qxa.latency_cache_follows` (state, runtime change through the editor-less
-  poll, `plugin-reset-storm` fifty resets with 0 changes and 0
-  invalidations, the VST3 twin, a project load);
+  poll, `plugin-reset-storm` fifty resets with 0 changes, 0 invalidations and
+  50 restarts, playback after it moving and rebuilding nothing, the VST3 twin
+  with 0 restarts, a project load);
   `qxa.latency_fixture_render` (B) now asserts `own=480`;
   `qxa.plugin_restart_no_livelock` asserts no restart acted on and exactly
   one invalidation (its own parameter edit). New verbs:
