@@ -119,9 +119,18 @@ public:
     {
         if( kind_ == Kind::None ) {
             kind_ = Kind::Main;
+            mainKnown_.store( true, std::memory_order_release );
             ::tw::TwLog::nameThread( "main" );
         }
     }
+
+    // Has ANY thread been marked main? A model-thread check needs both halves:
+    // in a process that marked none (an engine-only unit test, which has no
+    // SApplication) "not on the main thread" is true of every thread and
+    // means nothing, so the caller treats the question as unanswerable rather
+    // than refusing everything (QBX-420, STakeStack::publishCompColumn).
+    static bool mainThreadKnown()
+    { return mainKnown_.load( std::memory_order_acquire ); }
 
     static twRenderPolicy policy() { return policy_; }
     static bool mayRender()        { return policy_ == twRenderPolicy::Any; }
@@ -134,6 +143,14 @@ public:
     // occurrence and LOGGED ONCE. Never an assert — this build compiles Q_ASSERT
     // out, and a plugin editor misuse must be diagnosable in a release build
     // rather than silently absent from it.
+    //
+    // Its first callers are the comp column, not an editor (QBX-420):
+    // `STakeStack::publishCompColumn` rebuilds a `twCompColumn` from model
+    // state and REFUSES off the main thread, and the column's own setters
+    // count any write from another thread whoever makes it. Every --test-case
+    // run requires this counter to be ZERO when it ends (`SActionRunner::run`),
+    // so a main-thread-only entry point reached from a worker fails the case
+    // that reached it, whichever case that is.
     static std::uint64_t mainThreadRefusals()
     { return mainRefusals_.load( std::memory_order_relaxed ); }
 
@@ -142,9 +159,10 @@ public:
         mainRefusals_.fetch_add( 1, std::memory_order_relaxed );
         if( !mainReported_.exchange( true ) ) {
             TW_LOGW( "graph",
-                     "%s called off the MAIN thread — every native plugin editor "
-                     "entry point is UI-thread-only (CLAP [main-thread], VST3 "
-                     "IPlugView, AU Cocoa). Counting; this is logged once.",
+                     "%s called off the MAIN thread — it is main-thread-only "
+                     "(a native plugin editor entry point: CLAP [main-thread], "
+                     "VST3 IPlugView, AU Cocoa; or a rebuild from the model). "
+                     "Counting; this is logged once.",
                      what ? what : "a main-thread-only entry point" );
         }
     }
@@ -196,6 +214,7 @@ private:
     inline static std::atomic<bool>          liveReported_{ false };
     inline static std::atomic<std::uint64_t> mainRefusals_{ 0 };
     inline static std::atomic<bool>          mainReported_{ false };
+    inline static std::atomic<bool>          mainKnown_{ false };
 };
 
 class FreezeContext {
