@@ -341,8 +341,9 @@ public:
      *
      * Called from every mutation of this column's own state, from
      * `bumpRenderChainEpoch` (an edit inside a take), from
-     * `projectRenderPropertiesChanged` (the auto-fade), from the post-load
-     * pass, and from every main-thread ask. Cheap enough for all of them: it
+     * `projectRenderPropertiesChanged` (the auto-fade), and from every
+     * main-thread ask. A load needs nothing more: `readPostChildrenAttributes`
+     * runs after the takes are read and is a mutation site like any other. Cheap enough for all of them: it
      * is what every ask used to do.
      */
     void publishCompColumn();

@@ -1926,8 +1926,16 @@ that makes the render re-read it:
 | this column's own state (take list, extent, length, map, active take, a take's window) | `compInputsChanged_()`, at the sites that already dropped the synthesised event sequence |
 | an edit INSIDE a take (volume, pan, fade, `cut:Gain`, slip) | the invalidation walk's `bumpRenderChainEpoch()` on this object, which runs before the containing track's (the walk is depth-first) |
 | the project's auto-fade | `SObject::projectRenderPropertiesChanged()`, from `sautofade::reapplyAll`, before the lanes are re-frozen |
-| a load (invalidation is suspended) | the post-load pass registered in `stakehelpers.cpp` |
+| a load (invalidation is suspended) | `readPostChildrenAttributes`, which runs after the takes are read and is one of the mutation sites above |
 | a main-thread ask (e.g. `twTrackMix::insertClip`) | `routesThroughComp_()` publishes first, so a main-thread reader sees the model it is looking at |
+
+Each row is MEASURED, by sabotage over the 79 take/comp/rec_union cases: no
+publish on a mutation fails 26 of them; none in `bumpRenderChainEpoch` fails
+`take_gain_per_region`, `take_gain_take_domain` and
+`take_column_delete_undo_restores`; no `projectRenderPropertiesChanged` hook
+fails `auto_fade_comp_boundary`. A post-load pass publishing every column was
+written too and REMOVED: with it gone all 79 still passed, because the load row
+above already covers it.
 
 **THE GATE IS SUITE-WIDE.** `twCompColumn`'s setters count any call from a
 thread other than the marked main thread, whoever makes it, and

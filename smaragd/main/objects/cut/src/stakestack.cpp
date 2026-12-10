@@ -607,14 +607,14 @@ std::shared_ptr<twComponent> STakeStack::ensureSilence()
 //
 //   - `compInputsChanged_()`, from every mutation of this column's own state
 //     (the take list, an extent, the length, the map, the active take, a
-//     take's window or events) -- the same call sites that already dropped
-//     the synthesised event sequence;
+//     take's window length) -- the call sites that already dropped the
+//     synthesised event sequence, except a take's EVENTS, which the audio
+//     column does not read;
 //   - `bumpRenderChainEpoch()`, which the invalidation walk calls on this
 //     object for every edit INSIDE it (a take's volume, pan, fade, envelope or
 //     slip), before the containing track stales its pages;
 //   - `projectRenderPropertiesChanged()`, for the project's auto-fade, which
 //     no walk through this object announces (`sautofade::reapplyAll`);
-//   - the post-load pass, because invalidation is suspended during a load;
 //   - and every MAIN-thread ask, so a main-thread reader sees exactly the
 //     model it is looking at, as before.
 //
@@ -674,7 +674,8 @@ void STakeStack::publishCompColumn()
     }
     // A stack that is not (yet, or any longer) in a project has no channel
     // count and no engine to build against. It publishes when it is linked:
-    // an insert, the post-load pass, or the first main-thread ask.
+    // an insert, its own `readPostChildrenAttributes`, or the first
+    // main-thread ask.
     if( !getProjectSafe() || !SAppContext::get().get303aEnvironment() ) return;
 
     std::shared_ptr<twCompColumn> col = std::atomic_load( &cpComp_ );
