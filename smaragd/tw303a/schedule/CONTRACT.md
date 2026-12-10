@@ -54,6 +54,22 @@ Invariants:
    same reason the self-stale invalidate is skipped unless a CURRENT cached
    page actually exists at that position (most per-track components cache
    nothing, and the epoch is shared by every page of the component).
+   **The retry re-observes BEFORE it fetches the fresh deps, never after**
+   (QBX-418). The fetch is a legacy recursive render of everything upstream
+   and reads the graph as it stands while it runs; an edit landing in it leaves
+   the fetched pages PRE-edit, and the edit's root walk bumps this node's
+   component too (bottom-up, after the deps). Observed after the fetch, that
+   bump is swallowed, the self-stale half compares equal, and a page built from
+   pre-edit input is published as CURRENT — nothing re-stales it again, and
+   every consumer cache-hits it. Measured: `qxa.rec_union_cycle_inside`'s
+   silent master page 65536 (0.111858 in CI run 48300472972, the identical
+   value QBX-213 saw locally), the bus `twMixer` retry fetching the lane while the take placement
+   had it mid-edit under a still-playing cycle readahead; 3 in 82 loops with
+   ctest pinned to one CPU before the reorder, 0 in 99 after (docs/LINUX_GATE.md
+   has the table). `schedule_test`'s QBX-418 pair
+   holds an edit inside the retry's fetch and asserts the page does not read
+   current (and, conversely, that a retry with no edit in its fetch is not
+   self-stale).
 
 9. **The RUN BARRIER IS NOT A SCHEDULER FEATURE** (proposal 37 P3c, design D4
    / 4.4). A render start and a play start invalidate the whole path from every
