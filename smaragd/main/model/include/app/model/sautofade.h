@@ -27,7 +27,7 @@ class SProject;
  * and they are in slices that may not see each other (tools/check_layering.py):
  * `objects/track` applies it at CLIP edges, in
  * `STrack::refreshClipGainCurves`, and `objects/cut` applies it at COMP
- * boundaries, in `STakeStack::ensureCompColumn`. `objects/track` has no edge
+ * boundaries, in `STakeStack::publishCompColumn`. `objects/track` has no edge
  * to `objects/cut` and never will — that is the rule that put `clipFade()` and
  * `contentKind()` on `SObject` as base-class seams in the first place. So the
  * ms-to-frames conversion, the per-edge policy and the seamless test are here,

@@ -1319,7 +1319,7 @@ change to the property audible. Nothing about it is in either consumer.
 
 **IT HAS TWO CONSUMERS AND THEY CANNOT SEE EACH OTHER.** `objects/track`
 applies it at CLIP edges, in `STrack::refreshClipGainCurves`; `objects/cut`
-applies it at COMP boundaries, in `STakeStack::ensureCompColumn`. There is no
+applies it at COMP boundaries, in `STakeStack::publishCompColumn`. There is no
 edge between those slices and there will not be — it is the same rule that put
 `clipFade()` and `contentKind()` on `SObject` as base-class seams. So the one
 place both can reach is here, which is also the lowest place that can hold it.

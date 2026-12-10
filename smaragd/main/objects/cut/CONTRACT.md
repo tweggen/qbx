@@ -370,7 +370,7 @@ picture — an envelope that stops at the extent inside a waveform that does not
   itself calls: `twCompColumn::xfadeSpanOf` is the body of the column's
   `xfadeSpan_nolock`, which `runAt_nolock` asks for `planPage` and
   `freezePage`. The model asks the same template through
-  `STakeStack::compXfadeAt( boundary )`, with the state `ensureCompColumn`
+  `STakeStack::compXfadeAt( boundary )`, with the state `publishCompColumn`
   pushes into the column — the map, the active take, `compExtentOf_` and
   `compAutoXfade_`, each read in one place for both — so the answer is the
   fade that is heard. It is a static over inputs rather than an instance query
@@ -1702,10 +1702,13 @@ model.
 ## `merge-columns`, `select-take` and the comp column's AUTO CROSSFADE (plan 53 §8 P5)
 
 `twCompColumn::setAutoXfade( frames )` is the length a boundary with
-`xfade == 0` gets. `STakeStack::ensureCompColumn` sets it from
-`sautofade::framesOf( project )` on every ask, beside the takes, the extents
-and the map — so a change to the project property is picked up by the next
-resolve and there is no stale copy of the length anywhere.
+`xfade == 0` gets. `STakeStack::publishCompColumn` sets it from
+`sautofade::framesOf( project )` on every publish, beside the takes, the
+extents and the map. A change to the project property reaches it through
+`SObject::projectRenderPropertiesChanged()`, which `sautofade::reapplyAll`
+calls on every object BEFORE it re-freezes the lanes (QBX-420: no walk passes
+through a column for a project property, and the render no longer re-reads the
+model on its own).
 
 It is applied in `xfadeSpanOf`, which is the ONE function both
 `planPage` and `freezePage` ask what a boundary's crossfade is. That placement
@@ -1870,10 +1873,11 @@ crossfade work rather than here. Cases that need a stored crossfade must state
 a map with a segment in front of it.
 ## Each take's own gain reaches the mix through the column (QBX-185)
 
-`ensureCompColumn()` pushes each take's volume, pan, fade and `cut:Gain`
+`publishCompColumn()` pushes each take's volume, pan, fade and `cut:Gain`
 envelope into `twCompColumn`, beside the extents and the auto-fade and on every
-ask for the same reason those are: a `set-clip-volume take=` edit is picked up
-by the next resolve rather than needing the column torn down.
+publish for the same reason those are: a `set-clip-volume take=` edit
+invalidates the take, the walk calls the column's `bumpRenderChainEpoch()` on
+the way up, and that republishes before the track stales its pages (QBX-420).
 
 It reads **the take's own window** — `takeAt( i )`, not
 `SClipWindow::parametersOf` and not the active take. One take, one set of
@@ -1892,6 +1896,64 @@ entry, which is what keeps it rendering byte for byte.
 auto-fade's in `refreshClipGainCurves`: a fade is audio-only (inv. 4) and an
 event take's edges are note-offs rather than steps in a waveform. Its volume,
 pan and envelope still travel.
+
+## The comp column is PUBLISHED on the main thread and only READ by the render (QBX-420)
+
+`STakeStack::publishCompColumn()` is the one place a `twCompColumn` is built
+from the model — the takes, their extents, each take's own gain, the project
+auto-fade, the map and the active take. It runs on the MAIN thread and nowhere
+else: off it, it is REFUSED before it reads anything, counted in
+`twRtThreadGuard::mainThreadRefusals()` and, in a debug build, asserted. The
+render's own asks — `resolveClip`, `getRootComponent`, `seekTo`,
+`mapTimelineToComponentPos` — read only what was published: the column through
+`std::atomic_load`, and whether to route through it from `compRouted_`, never
+from `compMap_` or `hasPartial_`, which the main thread reassigns.
+
+It used to be rebuilt from the model on EVERY ask, under a comment saying every
+ask came from the main thread. Measured on `main` (79 take/comp/rec_union
+cases, a backtrace probe in the rebuild): 614 of 842 rebuilds ran on
+`CaptureRevalidator` workers — `twTrackMix::planPage` and `twTrackMix::
+freezePage` resolve each clip once per page — and the 228 on the main thread
+were all `twTrackMix::insertClip`. So no EDIT ever rebuilt the column; the next
+page plan on a worker did, reading the model while the main thread could be
+writing it.
+
+It is published at the moments its inputs change, each before the invalidation
+that makes the render re-read it:
+
+| Input changed by | Reaches `publishCompColumn` through |
+|---|---|
+| this column's own state (take list, extent, length, map, active take, a take's window) | `compInputsChanged_()`, at the sites that already dropped the synthesised event sequence |
+| an edit INSIDE a take (volume, pan, fade, `cut:Gain`, slip) | the invalidation walk's `bumpRenderChainEpoch()` on this object, which runs before the containing track's (the walk is depth-first) |
+| the project's auto-fade | `SObject::projectRenderPropertiesChanged()`, from `sautofade::reapplyAll`, before the lanes are re-frozen |
+| a load (invalidation is suspended) | `readPostChildrenAttributes`, which runs after the takes are read and is one of the mutation sites above |
+| a main-thread ask (e.g. `twTrackMix::insertClip`) | `routesThroughComp_()` publishes first, so a main-thread reader sees the model it is looking at |
+
+Each row is MEASURED, by sabotage over the 79 take/comp/rec_union cases: no
+publish on a mutation fails 26 of them; none in `bumpRenderChainEpoch` fails
+`take_gain_per_region`, `take_gain_take_domain` and
+`take_column_delete_undo_restores`; no `projectRenderPropertiesChanged` hook
+fails `auto_fade_comp_boundary`. A post-load pass publishing every column was
+written too and REMOVED: with it gone all 79 still passed, because the load row
+above already covers it.
+
+**THE GATE IS SUITE-WIDE.** `twCompColumn`'s setters count any call from a
+thread other than the marked main thread, whoever makes it, and
+`SActionRunner::run` fails every `--test-case` run whose count is not zero at
+exit (after the teardown has joined the workers). On `main` that check failed
+36 of the 79 take/comp/rec_union cases; with the publish it fails none.
+
+**ONE BEHAVIOUR CHANGE, INTENDED.** A per-take `twView` — and the
+`previousPage` DSP state chain it carries — used to be rebuilt twice per page,
+because every ask rebuilt the take list. It now lives from one publish to the
+next, i.e. until something changes, which is what the column's "per-take DSP
+state chain" comment always described.
+
+**Not covered** (pre-existing, same class, left for their own tickets): the
+DEGENERATE path still reads `activeTake_` and the child list on a worker to
+find the active take; `resolveEventClip` still rebuilds the synthesised event
+sequence (`buildEventComp_`) from the model on whichever thread collects; and
+`ensureSilence()` is still created lazily on whichever thread asks first.
 
 ## N placements of ONE container share ONE capture-validity stamp (QBX-258)
 

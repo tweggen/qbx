@@ -5,10 +5,31 @@
 #include "tw/graph/twview.h"
 #include "tw/graph/twlatch.h"
 #include "tw/graph/tw303aenv.h"
+#include "tw/graph/tw_freeze_context.h"
 #include "tw/pages/tw_output_page.h"
 #include "tw/pages/io_vector.h"
 
 #include <algorithm>
+
+// THE COLUMN'S INPUTS ARE WRITTEN ON THE MAIN THREAD (QBX-420). Every setter
+// below is fed from MODEL state -- the takes, their extents and gains, the
+// map, the project's auto-fade -- and the model belongs to the main thread.
+// The column itself is safe to write from anywhere (each setter takes its
+// mutex); what is not is the read of the model that produced the value, which
+// happens in the caller and which this class cannot see. So a write from
+// another thread is COUNTED here, wherever it comes from, and every --test-case
+// run requires that count to be zero (SActionRunner::run). Not refused: the
+// engine does not know which caller is wrong, and the model's own publisher
+// (STakeStack::publishCompColumn) refuses before it reads.
+//
+// Only once a main thread has been marked (SApplication's constructor): an
+// engine-only unit test has none, and runs the column from whatever thread it
+// likes.
+static void noteWriterThread( const char *what )
+{
+    if( twRtThreadGuard::mainThreadKnown() && !twRtThreadGuard::onMainThread() )
+        twRtThreadGuard::noteMainThreadRefusal( what );
+}
 
 twCompColumn::twCompColumn( tw303aEnvironment &env, idx_t channels )
     : twComponent( env ), env_( env ), channels_( channels < 1 ? 1 : channels )
@@ -19,6 +40,7 @@ twCompColumn::~twCompColumn() = default;
 
 void twCompColumn::setTakes( std::vector<ResolveFn> takes )
 {
+    noteWriterThread( "twCompColumn::setTakes" );
     std::lock_guard<std::mutex> lock( mutex() );
     takes_.clear();
     takes_.reserve( takes.size() );
@@ -42,7 +64,7 @@ void twCompColumn::setTakes( std::vector<ResolveFn> takes )
         e.view->init();
         // UNBOUNDED by default, so a caller that sets no extent behaves
         // exactly as every caller did before plan 53 §4.1. The model sets
-        // them right after this call (STakeStack::ensureCompColumn).
+        // them right after this call (STakeStack::publishCompColumn).
         e.exStart = 0;
         e.exLen   = -1;
         // ...and NEUTRAL gain by the same logic (QBX-185): a freshly built
@@ -55,12 +77,14 @@ void twCompColumn::setTakes( std::vector<ResolveFn> takes )
 
 void twCompColumn::setAutoXfade( int64_t frames )
 {
+    noteWriterThread( "twCompColumn::setAutoXfade" );
     std::lock_guard<std::mutex> lock( mutex() );
     autoXfade_ = frames > 0 ? frames : 0;
 }
 
 void twCompColumn::setInputGain( int takeIndex, const TakeGain &gain )
 {
+    noteWriterThread( "twCompColumn::setInputGain" );
     std::lock_guard<std::mutex> lock( mutex() );
     if( takeIndex < 0 || (size_t) takeIndex >= takes_.size() ) return;
     takes_[ (size_t) takeIndex ].gain = gain;
@@ -95,6 +119,7 @@ double twCompColumn::takeGainAt_nolock( int t, offset_t pos, idx_t ch ) const
 
 void twCompColumn::setCompMap( const twCompMap &map, int activeTake )
 {
+    noteWriterThread( "twCompColumn::setCompMap" );
     std::lock_guard<std::mutex> lock( mutex() );
     map_ = map;
     activeTake_ = activeTake;
@@ -103,6 +128,7 @@ void twCompColumn::setCompMap( const twCompMap &map, int activeTake )
 void twCompColumn::setInputExtent( int takeIndex, offset_t tStart,
                                    length_t len )
 {
+    noteWriterThread( "twCompColumn::setInputExtent" );
     std::lock_guard<std::mutex> lock( mutex() );
     if( takeIndex < 0 || (size_t) takeIndex >= takes_.size() ) return;
     TakeEntry &e = takes_[ (size_t) takeIndex ];

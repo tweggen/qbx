@@ -8,12 +8,14 @@
 #include "app/model/sappcontext.h"
 #include "app/persistence/sprojectloader.h"
 #include "tw/graph/twcomponent.h"
+#include "tw/graph/tw_freeze_context.h"
 #include "tw/core/twfraction.h"
 #include "tw/events/tweventclipset.h"
 #include "tw/events/tweventseq.h"
 #include "tw/events/twtempomap.h"
 
 #include <QDomElement>
+#include <QtGlobal>
 #include <QPainter>
 #include <algorithm>
 #include <cmath>
@@ -125,7 +127,7 @@ SLink *STakeStack::insertTake( SClipWindow &window, int atIndex,
     QObject::connect( &obj, SIGNAL( eventsChanged( offset_t ) ),
                       this, SLOT( onTakeEventsChanged( offset_t ) ) );
     refreshPartial_();
-    invalidateEventComp_();
+    compInputsChanged_();
     return lk;
 }
 
@@ -163,7 +165,7 @@ void STakeStack::setTakeExtent( int index, offset_t tStart, length_t len )
     if( tStart + (offset_t) len > (offset_t) duration_ )
         duration_ = (length_t) ( tStart + (offset_t) len );
     refreshPartial_();
-    invalidateEventComp_();
+    compInputsChanged_();
 }
 
 offset_t STakeStack::nextCompEdgeAfter( offset_t columnPos ) const
@@ -220,7 +222,7 @@ twCompColumn::XfadeSpan STakeStack::compXfadeAt( offset_t columnPos ) const
 {
     // THE RENDER'S OWN RULE (QBX-196): `xfadeSpanOf` is the body of
     // `twCompColumn::xfadeSpan_nolock`, which `runAt_nolock` asks for every
-    // boundary of every page. Asked here with the state `ensureCompColumn`
+    // boundary of every page. Asked here with the state `publishCompColumn`
     // hands the column -- the map, the active take, `compExtentOf_` and
     // `compAutoXfade_` -- so a picture drawn from this answer is the fade that
     // is heard, clamps and auto-fade included, and never a reading of
@@ -255,7 +257,7 @@ void STakeStack::setColumnDuration( length_t duration )
     if( duration < 0 ) duration = 0;
     duration_ = duration;
     refreshPartial_();
-    invalidateEventComp_();
+    compInputsChanged_();
 }
 
 void STakeStack::refreshPartial_()
@@ -319,7 +321,7 @@ void STakeStack::removeTake( int index )
     // span whose only take just went away is a span that plays SILENCE — not
     // a reason to move the clip's right edge under the user.
     refreshPartial_();
-    invalidateEventComp_();
+    compInputsChanged_();
     // Track resync (updateClip resets the clip state chain; the render path
     // to the root is re-frozen, siblings keep their caches). Blocking read:
     // never the stale try-lock duration (proposal 19 Phase 2b).
@@ -331,7 +333,7 @@ void STakeStack::setActiveTake( int index )
     if( index < -1 || index >= childCount() ) return;
     if( index == activeTake_ ) return;
     activeTake_ = index;                       // the mutation …
-    invalidateEventComp_();
+    compInputsChanged_();
     emit activeTakeChanged( index );
     // … then the notification (proposal 15 ordering): the track's slot runs
     // updateClip (content-epoch bump + state-chain reset — our component
@@ -347,7 +349,7 @@ void STakeStack::setCompMap( const twCompMap &map )
     if( next == compMap_ ) return;
     compMap_ = next;                           // the mutation ...
     syncCompTicks_();
-    invalidateEventComp_();
+    compInputsChanged_();
     // ... then the notification, in the SAME order and by the SAME route
     // `setActiveTake` uses (proposal 15 ordering): the track's slot runs
     // updateClip -- a content-epoch bump and a state-chain reset, because our
@@ -398,7 +400,7 @@ bool STakeStack::rederiveMusicalPositions()
         if( derived > 0 && derived != duration_ ) {
             duration_ = derived;
             refreshPartial_();
-            invalidateEventComp_();
+            compInputsChanged_();
             moved = true;
         }
     }
@@ -491,7 +493,7 @@ void STakeStack::applyColumnLength_( length_t duration, bool wholeWindow,
     }
     forwardSuppressed_ = false;
     refreshPartial_();
-    invalidateEventComp_();
+    compInputsChanged_();
     // Emit the value we just set on the COLUMN — NOT getDuration(), which used
     // to read the active take via SCut::getSnapshot()'s try-lock and could
     // return the stale pre-edit duration when a background revalidation worker
@@ -573,7 +575,7 @@ void STakeStack::onTakeCutChanged( length_t )
     // A take's own duration IS its extent length, so this is also where a
     // column learns it has become (or stopped being) partial.
     refreshPartial_();
-    invalidateEventComp_();
+    compInputsChanged_();
     // Blocking read: never the stale try-lock duration (proposal 19 Phase 2b).
     emit durationChanged( getDurationBlocking() );
 }
@@ -590,18 +592,105 @@ std::shared_ptr<twComponent> STakeStack::ensureSilence()
     return cpSilence_;
 }
 
-std::shared_ptr<twCompColumn> STakeStack::ensureCompColumn()
+// --- THE COMP COLUMN: built on the MAIN thread, read anywhere (QBX-420) -----
+//
+// The column used to be rebuilt from the model on EVERY ask, and its comment
+// said every ask came from the main thread. Measured, they did not: the mix
+// resolves each clip once per PAGE (`twTrackMix::planPage` ->
+// `twView::resolve` -> `resolveClip`), and that runs on the scheduler's
+// workers, so the takes, the map, the extents, each take's volume, pan, fade
+// and gain envelope, and the project's auto-fade were all read off the main
+// thread while the main thread was free to be editing them.
+//
+// So the rebuild is now a PUBLISH, done on the main thread at the moments the
+// inputs change, and a worker only ever reads what was published:
+//
+//   - `compInputsChanged_()`, from every mutation of this column's own state
+//     (the take list, an extent, the length, the map, the active take, a
+//     take's window length) -- the call sites that already dropped the
+//     synthesised event sequence, except a take's EVENTS, which the audio
+//     column does not read;
+//   - `bumpRenderChainEpoch()`, which the invalidation walk calls on this
+//     object for every edit INSIDE it (a take's volume, pan, fade, envelope or
+//     slip), before the containing track stales its pages;
+//   - `projectRenderPropertiesChanged()`, for the project's auto-fade, which
+//     no walk through this object announces (`sautofade::reapplyAll`);
+//   - and every MAIN-thread ask, so a main-thread reader sees exactly the
+//     model it is looking at, as before.
+//
+// Publishing is the ONLY thing that reads the model for the column, and it
+// refuses off the main thread (counted, logged once, and a Q_ASSERT in a
+// debug build): `twRtThreadGuard::noteMainThreadRefusal`, gated at the end of
+// every --test-case run by `SActionRunner`.
+
+bool STakeStack::onModelThread_()
 {
-    if( !cpComp_ ) {
-        cpComp_ = std::make_shared<twCompColumn>(
+    // A process that never marked a main thread (an engine-only unit test)
+    // has no second thread to tell it apart from, and runs everything on one.
+    return !twRtThreadGuard::mainThreadKnown() || twRtThreadGuard::onMainThread();
+}
+
+void STakeStack::compInputsChanged_()
+{
+    invalidateEventComp_();
+    publishCompColumn();
+}
+
+void STakeStack::bumpRenderChainEpoch()
+{
+    // Not a page invalidation -- this object owns no page cache, and the
+    // containing track's own bump (which the walk reaches AFTER this one, the
+    // walk being depth-first) is what stales the pages. Publishing here is
+    // what makes the column those pages are re-frozen from the CURRENT one.
+    publishCompColumn();
+}
+
+void STakeStack::projectRenderPropertiesChanged()
+{
+    publishCompColumn();
+}
+
+void STakeStack::publishCompColumn()
+{
+    if( !onModelThread_() ) {
+        // THE REBUILD READS THE MODEL, and the model belongs to the main thread
+        // (THREADING.md). Refused rather than performed: a worker keeps
+        // reading the column as last published, which is a consistent one.
+        twRtThreadGuard::noteMainThreadRefusal( "STakeStack::publishCompColumn" );
+        Q_ASSERT_X( false, "STakeStack::publishCompColumn",
+                    "the comp column is rebuilt from the model on the main "
+                    "thread only (QBX-420)" );
+        return;
+    }
+
+    const bool routed = resolvesThroughComp();
+    // NO COLUMN FOR A DEGENERATE STACK, as before: with no map and every take
+    // full the active take's own component is handed out and nothing is
+    // built (proposal 43 N2). The flag still has to be published, so a worker
+    // stops routing through a column the model has just left.
+    if( !routed ) {
+        compRouted_.store( false, std::memory_order_release );
+        return;
+    }
+    // A stack that is not (yet, or any longer) in a project has no channel
+    // count and no engine to build against. It publishes when it is linked:
+    // an insert, its own `readPostChildrenAttributes`, or the first
+    // main-thread ask.
+    if( !getProjectSafe() || !SAppContext::get().get303aEnvironment() ) return;
+
+    std::shared_ptr<twCompColumn> col = std::atomic_load( &cpComp_ );
+    if( !col ) {
+        col = std::make_shared<twCompColumn>(
             *( SAppContext::get().get303aEnvironment() ),
             (idx_t) getProject().channels() );
-        cpComp_->init();
+        col->init();
     }
-    // Rebuilt from the CURRENT takes and the CURRENT map on every ask: the
-    // column is only reached through resolveClip/getRootComponent, both of
-    // which run on the main thread, and a take list that went stale would
-    // render a take that no longer exists.
+    // Rebuilt from the CURRENT takes and the CURRENT map on every publish: a
+    // take list that went stale would render a take that no longer exists.
+    // Each setter takes the column's own mutex, so a worker freezing a page
+    // sees the column either before this publish or after it, per setter --
+    // and the page that is wrong for a moment is a page the invalidation that
+    // follows this publish stales.
     std::vector<twCompColumn::ResolveFn> fns;
     fns.reserve( (size_t) nTakes() );
     for( int i = 0; i < nTakes(); ++i ) {
@@ -610,31 +699,32 @@ std::shared_ptr<twCompColumn> STakeStack::ensureCompColumn()
             return t ? t->resolveClip( p ) : twResolvedClip{};
         } );
     }
-    cpComp_->setTakes( std::move( fns ) );
+    col->setTakes( std::move( fns ) );
     // THE EXTENTS, after setTakes (which rebuilds the entry list) and before
     // the map: the column is the ONE object that honours them (invariant 1′),
     // and it needs them in place before anything asks it to plan a page.
     for( int i = 0; i < nTakes(); ++i ) {
         const twCompColumn::TakeExtent e = compExtentOf_( i );
-        cpComp_->setInputExtent( i, e.start, e.len );
+        col->setInputExtent( i, e.start, e.len );
     }
     // THE PROJECT'S AUTO-FADE (plan 53 P5, D3a): the length a boundary with no
     // crossfade of its own gets. Set before the map, with the extents, because
-    // the column clamps it against both — and set on EVERY ask, like the takes
-    // and the map, so a change to the project property is picked up by the next
-    // resolve rather than needing the column torn down.
+    // the column clamps it against both -- and set on EVERY publish, like the
+    // takes and the map, so a change to the project property reaches the
+    // column through `projectRenderPropertiesChanged` rather than needing it
+    // torn down.
     //
     // A column that resolves through this path always HAS boundaries: with no
     // map and every take full, `getRootComponent` hands out the active take's
     // own component and never builds a column at all (the degenerate case,
     // proposal 43 N2). So the auto-fade reaches exactly the joins that exist,
-    // and a project written before plan 53 — whose property reads 0 — renders
+    // and a project written before plan 53 -- whose property reads 0 -- renders
     // through here byte for byte as it did.
-    cpComp_->setAutoXfade( compAutoXfade_() );
+    col->setAutoXfade( compAutoXfade_() );
     // EACH TAKE'S OWN GAIN (QBX-185), after setTakes for the same reason the
-    // extents are and on every ask for the same reason the auto-fade is: a
-    // `set-clip-volume take=` edit is picked up by the next resolve rather
-    // than needing the column torn down.
+    // extents are and on every publish for the same reason the auto-fade is: a
+    // `set-clip-volume take=` edit reaches the column through the invalidation
+    // walk's `bumpRenderChainEpoch` rather than needing it torn down.
     //
     // WHY IT HAS TO BE HERE AT ALL. These four values used to reach the mix
     // only through `STrack::refreshClipGainCurves`, which composes ONE entry
@@ -670,10 +760,36 @@ std::shared_ptr<twCompColumn> STakeStack::ensureCompColumn()
                 g.fadeLen = o.getDurationBlocking();
             }
         }
-        cpComp_->setInputGain( i, g );
+        col->setInputGain( i, g );
     }
-    cpComp_->setCompMap( compMap_, activeTake_ );
-    return cpComp_;
+    col->setCompMap( compMap_, activeTake_ );
+    // The column first, then the flag: a worker that reads `routed` reads a
+    // column that exists and is filled.
+    std::atomic_store( &cpComp_, col );
+    compRouted_.store( true, std::memory_order_release );
+}
+
+bool STakeStack::routesThroughComp_()
+{
+    // ON THE MAIN THREAD the model is the truth and the column is brought up
+    // to it first, so a main-thread reader sees what it is looking at --
+    // exactly what the rebuild-on-every-ask gave it before. OFF IT, the
+    // published flag, which the same publish wrote: a worker never reads
+    // `compMap_` or `hasPartial_`, which the main thread reassigns.
+    if( onModelThread_() ) {
+        publishCompColumn();
+        return resolvesThroughComp();
+    }
+    return compRouted_.load( std::memory_order_acquire );
+}
+
+std::shared_ptr<twComponent> STakeStack::publishedCompColumn_()
+{
+    std::shared_ptr<twCompColumn> col = std::atomic_load( &cpComp_ );
+    if( col ) return col;
+    // Routed but nothing published: a stack not linked into a project when
+    // the map arrived. Silence, never a model read from here.
+    return ensureSilence();
 }
 
 std::shared_ptr<twComponent> STakeStack::getRootComponent()
@@ -681,7 +797,7 @@ std::shared_ptr<twComponent> STakeStack::getRootComponent()
     // THE RESOLUTION RULE (plan 53 §4.1): a map OR a partial take goes through
     // the comp column. No map and every take full is the DEGENERATE case and
     // takes the ORIGINAL path, byte for byte (proposal 43 N2).
-    if( resolvesThroughComp() ) return ensureCompColumn();
+    if( routesThroughComp_() ) return publishedCompColumn_();
     if( SObject *take = activeTakeObject() )
         return take->getRootComponent();
     return ensureSilence();
@@ -750,7 +866,7 @@ twEventClipResolved STakeStack::resolveEventClip( offset_t clipPos )
     // THE RESOLUTION RULE, the audio side's own (plan 53 §4.1): a map OR a
     // partial take goes through the comp; no map and every take full is the
     // DEGENERATE case and keeps the original path, byte for byte -- the same
-    // split `getRootComponent` makes between `ensureCompColumn` and the active
+    // split `getRootComponent` makes between the comp column and the active
     // take's component.
     if( resolvesThroughComp() ) {
         // QBX-189. ONE sequence, synthesised from every take along the map,
@@ -978,7 +1094,7 @@ offset_t STakeStack::mapTimelineToComponentPos( offset_t off )
     // component a comped-or-partial column resolves to is the column itself,
     // addressed in the column's own frame domain. Delegating to the active
     // take would hand back a position in a DIFFERENT component's domain.
-    if( resolvesThroughComp() ) return off;
+    if( routesThroughComp_() ) return off;
     if( SObject *take = activeTakeObject() )
         return take->mapTimelineToComponentPos( off );
     return off;
@@ -990,8 +1106,12 @@ twResolvedClip STakeStack::resolveClip( offset_t off )
     // map is read per REGION inside freezePage, which is the whole point --
     // the mix resolves once per PAGE and a page is 1.37 s, far coarser than a
     // comp boundary.
-    if( resolvesThroughComp() )
-        return twResolvedClip{ ensureCompColumn(), off };
+    //
+    // THE COLUMN AS PUBLISHED (QBX-420): this is the per-page ask, and it
+    // runs on the scheduler's workers, so it reads what the main thread last
+    // published and never the model.
+    if( routesThroughComp_() )
+        return twResolvedClip{ publishedCompColumn_(), off };
     // Read the active take ONCE and resolve the whole clip through it, so the
     // component and the mapping can't come from different takes (getRootComponent
     // and mapTimelineToComponentPos used to resolve the take separately) nor from
@@ -1007,7 +1127,7 @@ int STakeStack::seekTo( offset_t off )
     // which is what a column whose takes are each only audible somewhere
     // needs. Seeking the active take alone left every other contributing take
     // where the last seek had put it.
-    if( resolvesThroughComp() ) return ensureCompColumn()->seekTo( off );
+    if( routesThroughComp_() ) return publishedCompColumn_()->seekTo( off );
     if( SObject *take = activeTakeObject() )
         return take->seekTo( off );
     return 0;
@@ -1198,7 +1318,7 @@ int STakeStack::readPostChildrenAttributes( QDomElement &element )
     else
         duration_ = derivedDuration();
     refreshPartial_();
-    invalidateEventComp_();
+    compInputsChanged_();
     return 0;
 }
 

@@ -9,6 +9,7 @@
 #include "app/objects/track/strack.h"
 #include "app/model/slink.h"
 #include "app/model/splacements.h"
+#include "tw/graph/tw_freeze_context.h"
 #include <QCoreApplication>
 #include <QDomDocument>
 #include <QFile>
@@ -236,6 +237,24 @@ SActionRunner::Result SActionRunner::run(SActionScript &script, SApplication &ap
         app.rewireSpeaker();
         QCoreApplication::processEvents();
         delete project;
+    }
+
+    // Step 7: NOTHING MAIN-THREAD-ONLY RAN ON A WORKER (QBX-420). A process-
+    // wide invariant, so it is asked of EVERY case rather than of the few that
+    // were written about it: the comp column is rebuilt from the model on the
+    // main thread only (`STakeStack::publishCompColumn`), and a worker that
+    // reaches that rebuild, or writes the column by any other route, is
+    // counted -- which no assertion inside
+    // a case could see, because the render it happened in still sounds right
+    // almost every time. Asked AFTER the teardown above, which joins the
+    // workers, so a late page cannot slip past it.
+    const std::uint64_t offMain = twRtThreadGuard::mainThreadRefusals();
+    if (offMain > 0) {
+        result.passed = false;
+        result.failures.append(
+            QString("%1 main-thread-only call(s) ran off the main thread "
+                    "(twRtThreadGuard::mainThreadRefusals; the log names the "
+                    "first)").arg((qulonglong) offMain));
     }
 
     return result;

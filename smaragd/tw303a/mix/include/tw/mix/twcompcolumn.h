@@ -106,6 +106,12 @@ public:
      * Rebuild the take list. Called from the main thread when the column's
      * takes change; each entry gets its own `twView`, which is what makes a
      * take's lazy reader build and its position mapping ONE resolution.
+     *
+     * MAIN THREAD, and counted (QBX-420): this and every other setter below
+     * is fed from model state, so a call from any other thread is counted in
+     * `twRtThreadGuard::mainThreadRefusals()` once a main thread is marked,
+     * and a --test-case run with a non-zero count fails. The render threads
+     * only plan, freeze and seek the column.
      */
     void setTakes( std::vector<ResolveFn> takes );
 
@@ -127,7 +133,7 @@ public:
      * `len < 0` means UNBOUNDED — the default, and what every caller written
      * before extents gets: the take covers wherever the map sends it, which is
      * exactly the old behaviour. `setTakes` resets every entry to it, so the
-     * extents are set AFTER the take list (STakeStack::ensureCompColumn).
+     * extents are set AFTER the take list (STakeStack::publishCompColumn).
      *
      * A take index outside the current list is ignored rather than stored: the
      * list is authoritative and is rebuilt whenever the column's takes change.

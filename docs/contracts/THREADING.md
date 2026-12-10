@@ -141,6 +141,15 @@ State handoff UI→audio is snapshot/double-buffer based:
   diagnostics) and `startPlayback()` on the main thread (the priming gate). The
   readahead's own reads are `relaxed`. They were plain `uint64_t`, and a TSan
   build of `playback_test` named them on all three threads.
+- `STakeStack`'s comp column (QBX-420): `publishCompColumn()` rebuilds the
+  `twCompColumn` from the model on the MAIN thread, at the edits that change
+  it, and stores it with `std::atomic_store`; the scheduler's workers, which
+  resolve each clip once per page plan and page freeze, only `atomic_load` it
+  and read a published routing flag. Off the main thread the rebuild is
+  refused and counted (`twRtThreadGuard::mainThreadRefusals`), the column's
+  setters count any off-main writer, and every `--test-case` run fails on a
+  non-zero count at exit. `smaragd/main/objects/cut/CONTRACT.md`, "The comp
+  column is PUBLISHED on the main thread".
 - `twLivePlan`'s scratch (QBX-298): the plan is immutable once published, and
   its one mutable member — the pump's working buffers — is NOT copied with it.
   A copy (the usual way to derive the next plan) is unfinalized until its own
