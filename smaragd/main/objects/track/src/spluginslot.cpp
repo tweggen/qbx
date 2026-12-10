@@ -921,6 +921,7 @@ void SPluginSlot::applyLatencyRead( const audio::twPluginSlotProcessor::LatencyR
 {
     if( fromRequest ) ++latRequests_;
     ++latRereads_;
+    if( r.restarted ) ++latRestarts_;
 
     const long long params = (long long)r.paramCount;
     const bool firstLook   = paramCountSeen_ < 0;
@@ -941,18 +942,21 @@ void SPluginSlot::applyLatencyRead( const audio::twPluginSlotProcessor::LatencyR
     }
     if( fromRequest && !r.changed && !paramsMoved )
         TW_LOGD( "plugins", "[slot] '%s': restart with no observable change "
-                 "(latency %u, %lld params); not invalidating",
-                 qPrintable( getSName() ), (unsigned)r.now, params );
+                 "(latency %u, %lld params; %s); not invalidating",
+                 qPrintable( getSName() ), (unsigned)r.now, params,
+                 r.restarted ? "restart honoured" : "compared, not restarted" );
 }
 
 QString SPluginSlot::describeLatency() const
 {
-    return QStringLiteral( "cached=%1|requests=%2|rereads=%3|changes=%4|invalidations=%5|" )
+    return QStringLiteral( "cached=%1|requests=%2|rereads=%3|changes=%4|invalidations=%5|"
+                           "restarts=%6|" )
         .arg( reportedLatencyFrames() )
         .arg( latRequests_ )
         .arg( latRereads_ )
         .arg( latChanges_ )
-        .arg( invalidations_ );
+        .arg( invalidations_ )
+        .arg( latRestarts_ );
 }
 
 void SPluginSlot::resetPluginInstances()

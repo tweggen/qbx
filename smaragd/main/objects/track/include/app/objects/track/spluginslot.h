@@ -167,11 +167,15 @@ public:
     //   changes=  real changes: the cache moved
     //   invalidations= render-path invalidations of this slot, from ANY
     //             cause (invalidateAbove()), so a rebuild added anywhere shows
+    //   restarts= format restarts performed (an external CLAP restart request,
+    //             honoured; or a real change a look found); echoes raised during
+    //             one are never answered, so this is bounded by the requests
     // Every field ends in "|" and fields are appended, never inserted
     // (assert-* verbs match substrings, so "|changes=1|" is exact).
     QString describeLatency() const;
     quint64 latencyRequests() const { return latRequests_; }
     quint64 latencyChanges() const { return latChanges_; }
+    quint64 latencyRestarts() const { return latRestarts_; }
     quint64 invalidationCount() const { return invalidations_; }
 
     // Reset the plugin's instances as an out-of-order page does (the D7 gate's
@@ -547,6 +551,7 @@ private:
     quint64      latRequests_    = 0;
     quint64      latRereads_     = 0;
     quint64      latChanges_     = 0;
+    quint64      latRestarts_    = 0;
     quint64      invalidations_  = 0;
 };
 

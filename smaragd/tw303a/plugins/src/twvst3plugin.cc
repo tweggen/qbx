@@ -178,8 +178,14 @@ public:
     bool loadState( const std::vector<std::uint8_t> & ) override;
 
     std::uint32_t reportedLatency() const override;
-    bool takeRestartRequest() override
-    { return handler_ && handler_->takeLatencyChanged(); }
+    // kLatencyChanged is a LOOK (compare first), never an honoured restart:
+    // VST3's own restart request is the host's to perform on any flag, and
+    // inv. 53 already drops the re-reports a host call provokes.
+    std::uint32_t takeRestartRequest() override
+    {
+        return ( handler_ && handler_->takeLatencyChanged() ) ? kRestartRequestLook
+                                                              : kRestartRequestNone;
+    }
     void restart() override;
     bool supportsNativeEditor() const override { return hasGui_; }
     std::unique_ptr<twPluginEditor> createEditor() override;   // proposal 33 M3

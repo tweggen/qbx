@@ -75,16 +75,29 @@ public:
 
     // --- runtime latency changes (proposal 60 D7, M3) ------------------------
     //
-    // Whether the plugin has asked the host to re-read its latency since the
-    // previous call -- CLAP request_restart() or clap_host_latency::changed(),
-    // VST3 restartComponent(kLatencyChanged) -- CONSUMING the request. It is a
-    // request to LOOK, never news by itself: an iPlug2 plugin raises one on
-    // every reset whether or not the number moved, so the caller compares what
-    // it then reads against its cache before acting (the restart livelock,
-    // plugins inv. 53 and SPluginSlot's guard). Main thread. Recorded by its own flag, separate from
-    // what an open editor's poll() drains, so neither consumer steals the
-    // other's request. Default: never asks.
-    virtual bool takeRestartRequest() { return false; }
+    // What the plugin has asked of the host since the previous call, CONSUMING
+    // it; a bitmask of twRestartRequest. Two kinds, because the author ruled
+    // them apart (convention clap-request-restart-honoured-echoes-ignored):
+    //   - kRestartRequestLook: "re-read my latency" -- CLAP
+    //     clap_host_latency::changed() (legal only inside an activation, so it
+    //     always answers one), VST3 restartComponent(kLatencyChanged). The
+    //     caller COMPARES what it reads with its cache before acting: an
+    //     iPlug2 plugin raises one on every reset whether or not the number
+    //     moved (the restart livelock, plugins inv. 53).
+    //   - kRestartRequestRestart: CLAP request_restart() -- "deactivate and
+    //     reactivate me". HONOURED every time it arrives from outside the
+    //     host's own restart, because a spec-following plugin applies a new
+    //     latency only across one; requests raised DURING that restart are
+    //     echoes and are drained unanswered.
+    // Main thread. Recorded on flags of its own, separate from what an open
+    // editor's poll() drains, so neither consumer steals the other's request.
+    // Default: never asks.
+    enum twRestartRequest : std::uint32_t {
+        kRestartRequestNone    = 0,
+        kRestartRequestLook    = 1u << 0,
+        kRestartRequestRestart = 1u << 1
+    };
+    virtual std::uint32_t takeRestartRequest() { return kRestartRequestNone; }
 
     // The format's RESTART protocol: deactivate, then activate again at the
     // rate and block size of the last prepare(), so a plugin that may change

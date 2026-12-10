@@ -90,6 +90,7 @@ SApplyResult SPluginResetStormAction::apply( SProject *project )
     const quint64 req0 = slot->latencyRequests();
     const quint64 chg0 = slot->latencyChanges();
     const quint64 inv0 = slot->invalidationCount();
+    const quint64 rst0 = slot->latencyRestarts();
     for( int i = 0; i < count_; ++i ) {
         slot->resetPluginInstances();
         slot->pollLatency( false );
@@ -97,11 +98,13 @@ SApplyResult SPluginResetStormAction::apply( SProject *project )
     const quint64 req = slot->latencyRequests() - req0;
     const quint64 chg = slot->latencyChanges() - chg0;
     const quint64 inv = slot->invalidationCount() - inv0;
+    const quint64 rst = slot->latencyRestarts() - rst0;
 
     // The line a case asserts. One qInfo, so assert-log sees it once.
     qInfo().noquote() << QStringLiteral( "plugin-reset-storm: %1 resets, %2 re-reports "
-                                         "looked at, %3 changes, %4 invalidations" )
-                             .arg( count_ ).arg( req ).arg( chg ).arg( inv );
+                                         "looked at, %3 changes, %4 invalidations, "
+                                         "%5 restarts" )
+                             .arg( count_ ).arg( req ).arg( chg ).arg( inv ).arg( rst );
     return { true, nullptr };
 }
 

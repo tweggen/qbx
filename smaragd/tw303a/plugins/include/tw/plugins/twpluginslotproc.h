@@ -448,33 +448,46 @@ public:
 
     // --- runtime latency changes (proposal 60 D7, §3.6, M3) -----------------
     //
-    // One look at the instances' latency, compared with the cache BEFORE
-    // anything moves -- a re-report of the same value changes nothing, which
-    // is what keeps iPlug2's re-report on every reset from becoming a livelock
-    // once a change is acted on (trap T1). On a REAL change the format's
-    // restart (twPlugin::restart(), deactivate + activate) runs under this
-    // processor's lock, the value is read again after it, and the cache takes
-    // that. Nothing is invalidated: no page, no epoch (M3 moves only the cache
-    // and the badge; M8 re-aligns). Continuity is forgotten, because a restart
-    // reset the plugin's DSP.
+    // Two kinds of request (twPlugin::twRestartRequest), two answers -- the
+    // author's ruling, convention clap-request-restart-honoured-echoes-ignored:
+    //
+    //  * A LOOK (CLAP clap.latency changed(), VST3 kLatencyChanged, an editor's
+    //    report): the instances' latency is read and compared with the cache
+    //    BEFORE anything moves. The same value changes nothing (trap T1); a
+    //    different one runs the restart below.
+    //  * An external RESTART (CLAP request_restart()): honoured every time --
+    //    the format's restart runs, THEN the latency is read and compared. A
+    //    spec-following plugin applies a new latency only across a restart,
+    //    so comparing first would never see it.
+    //
+    // THE RESTART: twPlugin::restart() (deactivate + activate) on every
+    // instance, a reset, forgotten continuity (the DSP was reset), a read the
+    // cache takes -- all under this processor's lock -- and then every request
+    // the instances raised DURING it is drained unanswered: those are ECHOES
+    // of our own restart (an iPlug2 plugin re-reports from its activation), and
+    // answering them would loop. Nothing is invalidated: no page, no epoch (M3
+    // moves only the cache and the badge; M8 re-aligns).
     struct LatencyRead {
         bool          contended = false;   // pollLatency only: a render held the lock
         bool          requested = false;   // a plugin asked (or `force`)
+        bool          external  = false;   // ...and one asked for a RESTART
         std::uint32_t before    = 0;       // the cache when we looked
         std::uint32_t now       = 0;       // the cache afterwards
         bool          changed   = false;   // now != before: a real change
+        bool          restarted = false;   // the restart ran (once per read)
         std::size_t   paramCount = 0;      // instance 0's, when we looked
     };
 
     // The SLOT'S POLL (main thread). Drains every instance's
-    // twPlugin::takeRestartRequest(); re-reads only when one asked or `force`.
-    // NEVER BLOCKS: it try-locks, and a render in flight answers
+    // twPlugin::takeRestartRequest(); answers only when one asked or `force`
+    // (a look). NEVER BLOCKS: it try-locks, and a render in flight answers
     // `contended` with every request still undrained, for the next tick.
     LatencyRead pollLatency( bool force );
 
-    // The same look, unconditional and BLOCKING, for a caller that has just
-    // changed what the plugin reports -- a state replayed into the instances
-    // (SPluginSlot::ensureChannels, restoreState, reloadPlugin). Main thread.
+    // The same, unconditional and BLOCKING, for a caller that has just changed
+    // what the plugin reports -- a state replayed into the instances
+    // (SPluginSlot::ensureChannels, restoreState, reloadPlugin): a look, or the
+    // restart when the state load made an instance ask for one. Main thread.
     LatencyRead rereadLatency();
 
     // Reset every instance under the lock and forget continuity -- exactly
@@ -570,8 +583,11 @@ private:
     // What the instances report now, under the cache's rules (0 for a
     // transparent slot). Main thread, mutex_ held; stores nothing.
     std::uint32_t queryLatency_nolock() const;
-    // The D7 look itself (see LatencyRead), mutex_ held.
-    void  rereadLatency_nolock( LatencyRead &r );
+    // The D7 answer itself (see LatencyRead), mutex_ held. `restartFirst`:
+    // an external restart request, honoured before the read.
+    void  rereadLatency_nolock( LatencyRead &r, bool restartFirst );
+    // Drain every instance's requests; the OR of what they asked.
+    std::uint32_t takeRequests_nolock();
     // The chase set, as the events that put a plugin into that state: every
     // controller first, then the note-ons, all at offset 0.
     void  chaseToEvents_nolock( const twEventState &chase,

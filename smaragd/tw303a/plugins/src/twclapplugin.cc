@@ -140,8 +140,15 @@ public:
     bool loadState( const std::vector<std::uint8_t> & ) override;
 
     std::uint32_t reportedLatency() const override;
-    bool takeRestartRequest() override
-    { return restartWatch_.exchange( false, std::memory_order_acq_rel ); }
+    std::uint32_t takeRestartRequest() override
+    {
+        std::uint32_t r = kRestartRequestNone;
+        if( restartWatch_.exchange( false, std::memory_order_acq_rel ) )
+            r |= kRestartRequestRestart;
+        if( latencyLook_.exchange( false, std::memory_order_acq_rel ) )
+            r |= kRestartRequestLook;
+        return r;
+    }
     void restart() override;
     bool supportsNativeEditor() const override { return hasGui_; }
     std::unique_ptr<twPluginEditor> createEditor() override;   // proposal 33 M6
@@ -360,12 +367,14 @@ private:
     // graph: the audio/worker side must never reach into component wiring, and
     // twComponent is not a QObject, so there is no signal to emit either.
     std::atomic<bool> restartRequested_{ false };
-    // THE SLOT'S OWN COPY of "look at me again" (proposal 60 D7, M3): raised
-    // with restartRequested_ by request_restart() and alone by
-    // clap_host_latency::changed(), taken by takeRestartRequest(). A separate
-    // flag so SPluginSlot's poll and an open editor's guiDrain() never consume
-    // each other's request.
+    // THE SLOT'S OWN COPIES (proposal 60 D7, M3), taken by
+    // takeRestartRequest(): request_restart() raises restartWatch_ (with the
+    // editor's restartRequested_) -- a restart the host HONOURS -- and
+    // clap_host_latency::changed() raises latencyLook_ -- a re-read the host
+    // compares first. Separate from restartRequested_ so SPluginSlot's poll and
+    // an open editor's guiDrain() never consume each other's request.
     std::atomic<bool> restartWatch_{ false };
+    std::atomic<bool> latencyLook_{ false };
     // Set by clap_host_state::mark_dirty(); taken by guiDrain(). A mark made
     // while no window is open stays set until one is: late, but not lost.
     std::atomic<bool> stateDirty_{ false };
@@ -603,9 +612,10 @@ void twClapPlugin::hostLatencyChanged( const clap_host_t *h )
     // [main-thread & being-activated]: the plugin tells us inside the
     // activate() we are making. Only the atomic, as every callback here; the
     // value is read by whoever drains it (SPluginSlot's poll), on the main
-    // thread, and compared with the slot's cache before anything moves.
+    // thread, and compared with the slot's cache before anything moves. A
+    // LOOK, never a restart: it always answers an activation of ours.
     if( h && h->host_data )
-        ( (twClapPlugin *)h->host_data )->restartWatch_.store( true, std::memory_order_release );
+        ( (twClapPlugin *)h->host_data )->latencyLook_.store( true, std::memory_order_release );
 }
 
 void twClapPlugin::hostTailChanged( const clap_host_t * )

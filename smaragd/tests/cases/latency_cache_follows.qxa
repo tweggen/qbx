@@ -21,7 +21,13 @@
       change, however many re-reports that render's resets raised.
   (3) FIFTY RESETS RE-REPORTING THE SAME VALUE rebuild nothing: the D7
       counter is 0 changes and 0 invalidations, with all fifty re-reports
-      looked at (so the zero is not a plugin that went quiet).
+      looked at (so the zero is not a plugin that went quiet). Each is an
+      EXTERNAL CLAP restart request, which the author ruled is always
+      honoured (convention clap-request-restart-honoured-echoes-ignored):
+      exactly 50 restarts, one per request, and none for the echoes each
+      restart raises (changed() and request_restart() from the activation
+      and the reset inside it), so it cannot loop. Then playback runs and
+      the playhead must move.
   (4) The VST3 twin: a runtime change through process() (its kLatencyChanged
       from a render worker is recorded, separately from the editor's flags)
       moves the cache once; its re-report on reset is raised inside the host's
@@ -70,9 +76,27 @@
 
     <!-- ===== (3) fifty resets, the same value, nothing rebuilt ============= -->
     <plugin-reset-storm trackPath="0" slotIndex="0" count="50"/>
-    <assert-log contains="plugin-reset-storm: 50 resets, 50 re-reports looked at, 0 changes, 0 invalidations"/>
+    <assert-log contains="plugin-reset-storm: 50 resets, 50 re-reports looked at, 0 changes, 0 invalidations, 50 restarts"/>
     <assert-plugin-latency trackPath="0" slotIndex="0" contains="cached=960|"/>
     <assert-plugin-latency trackPath="0" slotIndex="0" contains="|changes=2|"/>
+
+    <!-- ===== (3b) and playback is not stalled ============================== -->
+    <!-- Every out-of-order page resets the fixture, which asks for a restart
+         again, and an external request is honoured; the restart breaks
+         continuity, so the next page is pre-rolled and resets it once more.
+         That is a restart per rendered page (measured: 3 over about 3 s of
+         playback, against 50 for the storm's 50 resets), not a loop: nothing
+         is invalidated, the readahead keeps every page it froze, and the
+         playhead has to move. -->
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead position="96000" minAdvance="4096" timeoutMs="30000"/>
+    <wait-ms ms="1000"/>
+    <!-- Playing changed nothing and rebuilt nothing: still the two real
+         changes, and still the one invalidation of (2)'s parameter edit. -->
+    <assert-plugin-latency trackPath="0" slotIndex="0" contains="cached=960|"/>
+    <assert-plugin-latency trackPath="0" slotIndex="0" contains="|changes=2|invalidations=1|"/>
+    <toggle-playback play="0"/>
 
     <!-- ===== (4) the VST3 twin ============================================= -->
     <insert-plugin trackPath="1" slotIndex="0" format="vst3"
@@ -90,7 +114,7 @@
     <assert-plugin-strip trackPath="1" slotIndex="0" contains="|latency=480|"/>
     <assert-plugin-latency trackPath="1" slotIndex="0" contains="|changes=1|"/>
     <plugin-reset-storm trackPath="1" slotIndex="0" count="50"/>
-    <assert-log contains="plugin-reset-storm: 50 resets, 0 re-reports looked at, 0 changes, 0 invalidations"/>
+    <assert-log contains="plugin-reset-storm: 50 resets, 0 re-reports looked at, 0 changes, 0 invalidations, 0 restarts"/>
 
     <!-- ===== (5) a project load replays each saved state =================== -->
     <save-project path="../../build/latency_cache_follows.qxp"/>

@@ -17,7 +17,7 @@
  *   absent    = ""   a substring it must NOT hold
  *
  * The description is
- *   cached=N|requests=N|rereads=N|changes=N|invalidations=N|
+ *   cached=N|requests=N|rereads=N|changes=N|invalidations=N|restarts=N|
  * (every field ends in "|", so "|invalidations=1|" cannot match 12; fields
  * are appended, never inserted). `cached` is the number the graph and the
  * badge read; `changes` counts REAL changes only; `invalidations` counts every
@@ -30,7 +30,7 @@
  * coalesced into one flag. Synchronous: no timer can run inside it. It logs
  *
  *   plugin-reset-storm: N resets, R re-reports looked at, C changes,
- *   I invalidations
+ *   I invalidations, X restarts
  *
  * as deltas over the storm, which is what a case asserts (`assert-log`). It
  * first runs one poll on its own so a request left over from before the storm

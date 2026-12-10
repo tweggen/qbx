@@ -896,32 +896,48 @@ std::uint32_t twPluginSlotProcessor::queryLatency_nolock() const
 
 // ------------------------------------------- runtime latency changes (D7, M3)
 //
-// THE COMPARE COMES FIRST (trap T1). An iPlug2 plugin asks to be looked at on
-// every reset whether or not its latency moved, and a page frozen out of order
-// resets it; anything done on the strength of the REQUEST alone re-arms the
-// livelock plugins inv. 53 describes. So the request only buys a look, and the
-// look changes nothing unless the number differs from the cache.
+// TWO REQUESTS, TWO ANSWERS (the author's ruling, 2026-12-10, convention
+// clap-request-restart-honoured-echoes-ignored; see LatencyRead in the header).
 //
-// On a real change: the format's restart (CLAP's "latency may change only while
-// deactivated", VST3's kLatencyChanged answer), a reset and forgotten
+// A LOOK compares FIRST (trap T1): an iPlug2 plugin asks to be looked at on
+// every reset whether or not its latency moved, and a page frozen out of order
+// resets it; anything done on the strength of such a request alone re-arms
+// the livelock plugins inv. 53 describes. So it buys a read, and the read
+// changes nothing unless the number differs from the cache.
+//
+// An external RESTART request is honoured BEFORE the read: CLAP's latency rule
+// lets a plugin change its latency only while deactivated, so a spec-following
+// plugin reports its new value only after the restart it asked for. The cost
+// the author accepted: one restart per reset-triggered re-report.
+//
+// Either way the restart is: the format's restart, a reset and forgotten
 // continuity -- the reconfiguration rule setRoutedOutBuses() follows -- and a
-// read AFTER the restart, which is what the cache takes. Requests raised by
-// that restart (CLAP changed() inside activate(), a reset's re-report) answer
-// us and are drained here, as inv. 53 drops VST3's. NO page is staled and no
-// epoch moves: M3 changes the cache and the badge only (proposal 60 §8).
-void twPluginSlotProcessor::rereadLatency_nolock( LatencyRead &r )
+// read the cache takes. Requests raised during it (CLAP changed() inside
+// activate(), a request_restart from the activation or the reset) are ECHOES
+// of our own restart and are drained unanswered, so they cannot loop. NO page
+// is staled and no epoch moves: M3 changes the cache and the badge only
+// (proposal 60 §8).
+std::uint32_t twPluginSlotProcessor::takeRequests_nolock()
+{
+    std::uint32_t asked = twPlugin::kRestartRequestNone;
+    for( const std::unique_ptr<twPlugin> &p : instances_ )   // drain EVERY instance
+        if( p ) asked |= p->takeRestartRequest();
+    return asked;
+}
+
+void twPluginSlotProcessor::rereadLatency_nolock( LatencyRead &r, bool restartFirst )
 {
     r.before     = latency_.load( std::memory_order_acquire );
     r.paramCount = ( !instances_.empty() && instances_[0] ) ? instances_[0]->paramCount() : 0;
-    const std::uint32_t seen = queryLatency_nolock();
-    if( seen != r.before ) {
+    const bool restart = restartFirst || queryLatency_nolock() != r.before;
+    if( restart ) {
         for( const std::unique_ptr<twPlugin> &p : instances_ )
             if( p ) p->restart();
         resetInstances_nolock();
         haveLastEnd_ = false;
         cacheEffectLatency_nolock();
-        for( const std::unique_ptr<twPlugin> &p : instances_ )
-            if( p ) (void)p->takeRestartRequest();
+        (void)takeRequests_nolock();   // the echoes of OUR restart
+        r.restarted = true;
     }
     r.now     = latency_.load( std::memory_order_acquire );
     r.changed = r.now != r.before;
@@ -938,15 +954,14 @@ twPluginSlotProcessor::LatencyRead twPluginSlotProcessor::pollLatency( bool forc
         r.contended = true;
         return r;
     }
-    bool asked = false;
-    for( const std::unique_ptr<twPlugin> &p : instances_ )
-        if( p && p->takeRestartRequest() ) asked = true;   // drain EVERY instance
-    r.requested = asked || force;
+    const std::uint32_t asked = takeRequests_nolock();
+    r.external  = ( asked & twPlugin::kRestartRequestRestart ) != 0;
+    r.requested = asked != twPlugin::kRestartRequestNone || force;
     if( !r.requested ) {
         r.before = r.now = latency_.load( std::memory_order_acquire );
         return r;
     }
-    rereadLatency_nolock( r );
+    rereadLatency_nolock( r, r.external );
     return r;
 }
 
@@ -954,12 +969,12 @@ twPluginSlotProcessor::LatencyRead twPluginSlotProcessor::rereadLatency()
 {
     LatencyRead r;
     std::lock_guard<std::mutex> lock( mutex_ );
-    // A request outstanding now is answered by this look: drain it, so the
-    // next poll does not look again for nothing.
-    for( const std::unique_ptr<twPlugin> &p : instances_ )
-        if( p ) (void)p->takeRestartRequest();
+    // A request outstanding now is answered by THIS read: a look is, and a
+    // restart the state load made an instance ask for is honoured here.
+    const std::uint32_t asked = takeRequests_nolock();
+    r.external  = ( asked & twPlugin::kRestartRequestRestart ) != 0;
     r.requested = true;
-    rereadLatency_nolock( r );
+    rereadLatency_nolock( r, r.external );
     return r;
 }
 
