@@ -6,6 +6,7 @@
 #include "app/model/sproject.h"
 #include "app/model/sprojectprops.h"
 
+#include <QSet>
 #include <algorithm>
 #include <cmath>
 
@@ -111,6 +112,19 @@ void collectLanes( SObject *obj, QList<SObject *> &out )
     }
 }
 
+// Every object under `obj`, once each. What `reapplyAll` tells about the
+// property change before it re-freezes anything (QBX-420).
+void collectObjects( SObject *obj, QList<SObject *> &out, QSet<SObject *> &seen )
+{
+    if( !obj || seen.contains( obj ) ) return;
+    seen.insert( obj );
+    out.append( obj );
+    for( SLink *lk : obj->childLinks() ) {
+        if( !lk ) continue;
+        collectObjects( &lk->getSObject(), out, seen );
+    }
+}
+
 } // namespace
 
 QHash<SLink *, Seams> laneSeams( SObject &lane )
@@ -170,6 +184,18 @@ void reapplyAll( SProject *project )
 
     QList<SObject *> lanes;
     for( SObject *root : roots ) collectLanes( root, lanes );
+
+    // FIRST, EVERY OBJECT THAT CACHES THE VALUE FOR A RENDER THREAD (QBX-420).
+    // A take column's comp boundaries fade by this length, and the column is
+    // published on the main thread rather than re-read from the model by the
+    // render; nothing below walks THROUGH a column (the bump and the
+    // invalidation reach the lanes and their ancestors), so without this the
+    // boundaries would keep the old length. Before the lanes, so the pages
+    // the loop below stales are re-frozen from the new one.
+    QList<SObject *> all;
+    QSet<SObject *> seen;
+    for( SObject *root : roots ) collectObjects( root, all, seen );
+    for( SObject *o : all ) o->projectRenderPropertiesChanged();
 
     for( SObject *lane : lanes ) {
         // ORDER MATTERS. The bump is what re-reads every clip's fade through

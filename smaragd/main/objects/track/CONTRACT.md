@@ -1091,7 +1091,7 @@ and hands the result to `twTrackMix::setClipFade` as part of the same value a
 hand-drawn fade travels in.
 
 The reason is that the SAME FEATURE is applied at comp boundaries in
-`objects/cut` (`STakeStack::ensureCompColumn`), and this slice may not see that
+`objects/cut` (`STakeStack::publishCompColumn`), and this slice may not see that
 one — the rule that put `clipFade()` and `contentKind()` on `SObject` as
 base-class seams. The Clip Properties panel is a third reader, of `laneSeams`,
 for the exempt-edge status line it shows the user.

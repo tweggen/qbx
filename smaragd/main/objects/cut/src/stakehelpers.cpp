@@ -5,6 +5,7 @@
 #include "app/model/sproject.h"
 #include "app/persistence/sprojectloader.h"
 #include "tw/core/twlog.h"
+#include <QSet>
 #include <QVector>
 #include <QString>
 #include <utility>
@@ -424,6 +425,34 @@ SLink *collapseSingleTakeStack( SObject *lane, SLink *stackLink )
 static const bool s_reg_take_normalise = (
     SProjectLoader::registerPostLoadPass(
         []( SProject &p ) { (void) stakes::normalizeColumns( p ); } ),
+    true );
+
+// THE COMP COLUMNS ARE PUBLISHED ONCE THE DOCUMENT IS WHOLE (QBX-420). A
+// column is published on the main thread when its inputs change, and the
+// render reads only what was published. During a load the invalidation walk
+// that would republish it is suspended, and a take's own window (its volume,
+// fade, envelope) may be read after its column's own attributes were; so the
+// load ends by publishing every column from the finished model, before
+// invalidation resumes and the first page is demanded.
+namespace {
+void publishColumnsUnder( SObject *obj, QSet<SObject *> &seen )
+{
+    if( !obj || seen.contains( obj ) ) return;
+    seen.insert( obj );
+    for( SLink *lk : obj->childLinks() )
+        if( lk ) publishColumnsUnder( &lk->getSObject(), seen );
+    if( STakeStack *column = dynamic_cast<STakeStack *>( obj ) )
+        column->publishCompColumn();
+}
+} // namespace
+
+static const bool s_reg_take_publish = (
+    SProjectLoader::registerPostLoadPass( []( SProject &p ) {
+        QSet<SObject *> seen;
+        // check_root_resolution: master -- enumerates EVERY root -- the master here, then p.arrangements() below
+        publishColumnsUnder( p.masterRoot(), seen );
+        for( SObject *arr : p.arrangements() ) publishColumnsUnder( arr, seen );
+    } ),
     true );
 
 static const bool s_reg_take_column = (

@@ -700,6 +700,13 @@ public:
     /// has always meant (it edits the wrapper).
     virtual bool appliesOwnWindowGain() const { return false; }
 
+    /// A project property that a render reads changed (today: the playback
+    /// auto-fade, from `sautofade::reapplyAll`). An object that PUBLISHES a
+    /// model-derived snapshot for the render threads republishes it here, on
+    /// the main thread, before the change's invalidation (QBX-420:
+    /// `STakeStack`'s comp column). Default: nothing cached, nothing to do.
+    virtual void projectRenderPropertiesChanged() {}
+
     /// Called AFTER a lane mutation, with the affected range in THIS object's
     /// own time domain. Owners override to push the new snapshot into their
     /// engine components and to stale exactly that range

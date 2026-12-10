@@ -272,7 +272,7 @@ public:
      * NOT `twCompSegment::xfade`, and that is the whole point. The answer is
      * `twCompColumn::xfadeSpanOf` — the function `twCompColumn::runAt_nolock`
      * calls for `planPage` and `freezePage` — asked with the SAME state
-     * `ensureCompColumn` pushes into the column (the map, the active take, the
+     * `publishCompColumn` pushes into the column (the map, the active take, the
      * extents through `compExtentOf_`, the auto-fade through
      * `compAutoXfade_`). So it folds in the project auto-fade where a
      * boundary declares none, and both clamps, and it reads the CURRENT model
@@ -327,6 +327,29 @@ public:
      */
     bool appliesOwnWindowGain() const override
     { return resolvesThroughComp(); }
+
+    /**
+     * PUBLISH THE COMP COLUMN (QBX-420): rebuild the `twCompColumn` from the
+     * CURRENT model -- the takes, their extents, each take's own gain, the
+     * project auto-fade, the map and the active take -- and publish it, with
+     * whether this column routes through it, for the threads that render.
+     *
+     * MAIN THREAD ONLY, and checked: off it the call is REFUSED, counted
+     * (`twRtThreadGuard::mainThreadRefusals`, which every --test-case run
+     * requires to be zero at exit) and, in a debug build, asserted. A worker
+     * never rebuilds; it reads the column as last published.
+     *
+     * Called from every mutation of this column's own state, from
+     * `bumpRenderChainEpoch` (an edit inside a take), from
+     * `projectRenderPropertiesChanged` (the auto-fade), from the post-load
+     * pass, and from every main-thread ask. Cheap enough for all of them: it
+     * is what every ask used to do.
+     */
+    void publishCompColumn();
+    /** An edit inside this column: republish before the track stales pages. */
+    void bumpRenderChainEpoch() override;
+    /** The project's auto-fade changed: republish (`sautofade::reapplyAll`). */
+    void projectRenderPropertiesChanged() override;
 
     /**
      * The column's length as its TAKES imply it: max_i( tStart_i + len_i ).
@@ -432,6 +455,12 @@ public:
     // `SCut::SLIP_INVALIDATE_MS`, 333 ms, one immediate shot per process which
     // `add-take startOffset=` had already spent. See
     // `take_extents_invalidate.qxa`'s header.)
+    //
+    // (QBX-420 adds `bumpRenderChainEpoch`, which the base's range variant
+    // calls, and it invalidates NOTHING: it republishes the column from the
+    // model, on the main thread, before the track's own bump stales the
+    // pages. The paragraph above is about pushing a RANGE into the column's
+    // page caches, and still holds.)
     // Position walk (proposal 09 §15): a column is a window whose content is
     // its ACTIVE take — so the step is into that take, which is itself a
     // window and continues the chain. The base's childLinks() fallback would
@@ -547,9 +576,30 @@ private:
     // compatibility theatre: an extra page copy is bit-exact, but routing a
     // stretched take's DSP state through a second component's chaining is not,
     // and no golden should have to prove that.
+    //
+    // PUBLISHED, NOT BUILT ON DEMAND (QBX-420). `publishCompColumn` fills it on
+    // the main thread and stores it with `std::atomic_store`; the render
+    // threads read it with `std::atomic_load` through `publishedCompColumn_`
+    // and read `compRouted_` instead of the model's own predicate. Neither is
+    // ever written off the main thread.
     std::shared_ptr<twCompColumn> cpComp_;
-    std::shared_ptr<twCompColumn> ensureCompColumn();
-    // The two inputs of the crossfade rule `ensureCompColumn` and
+    std::atomic<bool> compRouted_{ false };
+    /** The published column (silence if none has been published yet). */
+    std::shared_ptr<twComponent> publishedCompColumn_();
+    /**
+     * Does this column resolve through `twCompColumn`? On the main thread:
+     * publish, then the model's own `resolvesThroughComp()`. Elsewhere: the
+     * flag the last publish stored.
+     */
+    bool routesThroughComp_();
+    /** The thread the model belongs to (the main thread, once one is marked). */
+    static bool onModelThread_();
+    /**
+     * Every mutation of this column's own state: drop the synthesised event
+     * sequence AND republish the column. The one call the mutation sites make.
+     */
+    void compInputsChanged_();
+    // The two inputs of the crossfade rule `publishCompColumn` and
     // `compXfadeAt` must agree on, read in ONE place each (QBX-196): take
     // `i`'s extent as the column receives it, and the project auto-fade in
     // frames.

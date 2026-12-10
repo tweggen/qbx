@@ -405,7 +405,7 @@ inherits another's arithmetic, inheriting its rounding is part of the contract.
 ### NOT GATED, and why no case can gate it
 
 `fadeLen` is pushed as the take's own window length. For a BOUNDED take that is
-also its extent length (invariant 1'), and `STakeStack::ensureCompColumn` sets
+also its extent length (invariant 1'), and `STakeStack::publishCompColumn` sets
 an extent for **every** take — so the two candidate values are equal in every
 state the model can produce, and the choice is **unobservable** rather than
 merely untested. Substituting the extent length leaves the whole suite green;
