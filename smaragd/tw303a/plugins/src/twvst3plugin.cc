@@ -178,6 +178,15 @@ public:
     bool loadState( const std::vector<std::uint8_t> & ) override;
 
     std::uint32_t reportedLatency() const override;
+    // kLatencyChanged is a LOOK (compare first), never an honoured restart:
+    // VST3's own restart request is the host's to perform on any flag, and
+    // inv. 53 already drops the re-reports a host call provokes.
+    std::uint32_t takeRestartRequest() override
+    {
+        return ( handler_ && handler_->takeLatencyChanged() ) ? kRestartRequestLook
+                                                              : kRestartRequestNone;
+    }
+    void restart() override;
     bool supportsNativeEditor() const override { return hasGui_; }
     std::unique_ptr<twPluginEditor> createEditor() override;   // proposal 33 M3
 
@@ -1000,6 +1009,26 @@ void twVst3Plugin::reset()
     }
     if( processor_ ) processor_->setProcessing( true );
     processing_.store( true, std::memory_order_release );
+}
+
+// kLatencyChanged's answer (proposal 60 D7, M3): setActive(false), then the
+// full prepare() again, which is setActive(true) at the prepared rate and
+// block. Both halves hold a twVst3HostCallScope, so a plugin re-reporting its
+// latency from the re-activation (iPlug2's OnReset) is answering us and is not
+// recorded (inv. 53). twPluginSlotProcessor calls this under its own lock, so
+// no process() is in flight.
+void twVst3Plugin::restart()
+{
+    if( !component_ || !processor_ ) return;
+    std::uint32_t rate = 0, maxBlock = 0;
+    {
+        std::lock_guard<std::mutex> lock( hostMutex_ );
+        if( !active_.load( std::memory_order_acquire ) ) return;
+        rate     = preparedRate_;
+        maxBlock = preparedMax_.load( std::memory_order_acquire );
+        deactivate();
+    }
+    prepare( rate, maxBlock );
 }
 
 std::uint32_t twVst3Plugin::reportedLatency() const

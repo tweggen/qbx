@@ -1039,6 +1039,47 @@ Known debt:
   (restartComponent(kLatencyChanged) on every activation and value);
   `latency_fixture_test` gates both through a raw host, and
   `qxa.latency_fixture_render` measures today's uncompensated lag exactly.
+  Since M3 (QBX-407, D7) the cache FOLLOWS the plugin, on the main thread
+  and only on a real change: `twPluginSlotProcessor::latencyFrames()` is the
+  slot's latency (an instrument's included; `effectLatencyFrames()`, the
+  pre-roll's copy, stays 0 for one), answered by `pollLatency()` (try-lock,
+  never waits for a render) when an instance's `twPlugin::takeRestartRequest()`
+  says the plugin asked, and by `rereadLatency()` after a state load. The
+  request has TWO KINDS with two answers (the author's ruling of 2026-12-10,
+  convention `clap-request-restart-honoured-echoes-ignored`):
+  - a LOOK (`kRestartRequestLook`: CLAP `clap_host_latency::changed()`, VST3
+    `kLatencyChanged`, an editor's report) is compared with the cache FIRST,
+    and only a different value runs the restart;
+  - an EXTERNAL CLAP `request_restart()` (`kRestartRequestRestart`) is
+    HONOURED every time: the restart runs first, then the read is compared.
+    A spec-following plugin applies a new latency only across a restart, so
+    comparing first would never see it. The accepted cost is one restart per
+    reset-triggered re-report (an iPlug2 plugin asks on every reset).
+
+  The restart is `twPlugin::restart()` (deactivate + activate at the
+  prepared rate) on every instance, a reset, forgotten continuity, and a read
+  the cache takes, all under the processor's lock; then every request the
+  instances raised DURING it is drained unanswered. Those are ECHOES of our
+  own restart (`changed()` and an iPlug2 `request_restart()` from the
+  activation, another from the reset), and answering them would loop. During
+  playback a latent plugin of that habit is restarted about once per RENDERED
+  PAGE: the restart breaks continuity, the next page is pre-rolled (inv. 40),
+  the pre-roll's reset asks again, and that request is external. This is
+  bounded by the page rate, not a loop: nothing is invalidated, and the
+  playhead moves (measured: 3 restarts over about 3 s, `qxa.
+  latency_cache_follows`). NO page is staled and no epoch moves: M3 changes
+  the cache and the badge, M8 re-aligns. The host now vends `clap.latency`
+  (`changed()` records `latencyLook_`; `request_restart()` records
+  `restartWatch_` beside the editor's `restartRequested_`, so neither drain
+  steals the other's), and `twVst3ComponentHandler` records `kLatencyChanged`
+  on a flag of its own beside the editor's restart bits, under inv. 53's
+  host-call rule. VST3 stays compare-first: its re-report on reset never
+  leaves the host call (inv. 53), and a spec-following VST3 plugin already
+  reports its new latency with `kLatencyChanged`. AU answers neither (no fixture, no
+  notification): its latency is read at prepare and after a state only.
+  Gated by `plugins_test` "proposal 60 M3" (a mock with iPlug2's habit and a
+  spec-following mode, and both real fixtures) and `qxa.latency_cache_follows`
+  (fifty CLAP resets: exactly 50 restarts, 0 changes, 0 invalidations).
 - A GENERATOR PRE-ROLLS ON EVERY REPOSITION, and the scheduler currently renders
   each instrument page twice under a render (once per demand path), so a page at
   P with a note held since 0 pays 2 x P frames of discarded DSP. Correct and
@@ -1293,6 +1334,18 @@ different views of the same type.
     `qxa.plugin_restart_no_livelock` gates; this half has NO fixture, because
     `twtestvst3.cpp`'s `createView` returns nullptr and there is no headless
     route to a VST3 editor poll at all.
+
+    Since proposal 60 M3 (QBX-407) the format-neutral half is `SPluginSlot`'s
+    latency guard (`main/objects/track/CONTRACT.md` inv. 21), which compares
+    with the slot's CACHED latency before acting and watches every slot, with
+    or without a window. A `kLatencyChanged` reported from outside a host call
+    is ALSO recorded on its own flag (`takeLatencyChanged()`, drained by the
+    slot's poll through `twVst3Plugin::takeRestartRequest()`); the editor's
+    restart bits are untouched by it. The suppression here still matters: it
+    is why the `TestLatency` twin's re-report on every reset never reaches the
+    slot at all (`qxa.latency_cache_follows` counts 0 looks over fifty resets),
+    and why `twVst3Plugin::restart()`, which re-activates inside the same
+    window, is not answered by a request of its own making.
 
 54. **ON macOS A `.vst3` BUNDLE IS OPENED AS A BUNDLE, AND `bundleEntry` GETS A
     REAL `CFBundleRef`** (found 2026-08-25 from a user report, fix/mac-vst3-loading).

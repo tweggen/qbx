@@ -157,11 +157,11 @@ public:
     twPagePlan planPage( offset_t pageStart ) override;
 
     // Proposal 60 §3.1 (M1, QBX-406): own(insert) is the slot's CACHED
-    // reported latency -- twPluginSlotProcessor::effectLatencyFrames(), read
-    // where the instances were prepared, never from the plugin here. Until M3
-    // that cache is an EFFECT's only (an instrument and a transparent slot
-    // read 0) and it moves only on a re-prepare; M3 makes it the slot's
-    // latency and follows real changes, M4 keeps it across a bypass (D13).
+    // reported latency -- twPluginSlotProcessor::latencyFrames(), never the
+    // plugin. Since M3 (QBX-407) that cache is the SLOT's latency, an
+    // instrument's included (a transparent slot reads 0), and it follows real
+    // changes on the main thread (D7); a bypass already keeps it (D13), and M4
+    // delays the bypass copy by it.
     std::uint32_t ownLatencyFrames() const override;
 
     virtual void teardown() override;

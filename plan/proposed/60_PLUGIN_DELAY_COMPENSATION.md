@@ -555,7 +555,7 @@ fix (M2) has already landed as QBX-400. Every other row is one ticket.
 |---|---|---|---|
 | **M1** | **EXECUTED, QBX-406.** **The latency fixture**, `tw.test.clap.latency` and its VST3 twin (§5): a runtime `Latency` parameter and an unconditional re-report on every reset. Plus `assert-path-latency`'s scaffolding, answering `own` only. | Unit: the reported value follows the parameter; a reset re-requests a restart. A render through it is shifted by exactly `Latency` (§1.2's shape, committed; M4 changes the case's expected lag from `Latency` to 0). | — |
 | **M2** | **QBX-400: effect pre-roll = latency, capped at 4 s** (D9, §3.7). **EXECUTED, #510**, before this plan merged. | `qxa.effect_latency_preroll` (playback, `TW_TESTCLAP_LATENCY=1000`, `maxMissPages="0"`) and `plugins_test` "QBX-400". | — |
-| **M3** | **Latency cache and change detection** (D7, §3.6): the cached atomic on the processor; the guard moved into `SPluginSlot`; the editor-less poll; CLAP `clap.latency` host extension; VST3 `kLatencyChanged`. No alignment yet: a change only updates the cache and the badge. | Changing `Latency` at runtime updates the cache once. Fifty resets re-reporting the same value rebuild nothing (the D7 counter is 0); `plugin_restart_no_livelock` stays green. | M1 |
+| **M3** | **EXECUTED, QBX-407** (see the correction below). **Latency cache and change detection** (D7, §3.6): the cached atomic on the processor; the guard moved into `SPluginSlot`; the editor-less poll; CLAP `clap.latency` host extension; VST3 `kLatencyChanged`. No alignment yet: a change only updates the cache and the badge. | Changing `Latency` at runtime updates the cache once. Fifty resets re-reporting the same value rebuild nothing (the D7 counter is 0); `plugin_restart_no_livelock` stays green. | M1 |
 | **M4** | **Graph latency and alignment at every sum** (D1, D2, §3.1, §3.3, §3.8 for plugins): `own`/`path`/`align`; offset reads at `twMixer` and the clip sum; `planPage` declaring both pages; the render session reading the root at `P + path(root)` (D11); plugin automation at `P - Lin`; the bypass copy delayed by the cached latency (D13). | The dry-L / latent-R render: lag 0, `R == L` byte for byte (it is the M1 case's verdict reversed). The same with the latent insert BYPASSED: still lag 0 against the dry track, and `assert-path-latency` unchanged across the toggle. A latent insert on a FOLDER child against a dry sibling. An automation step on a plugin after a latent insert lands on the material's frame. `assert-path-latency` reports `path` and `align`. Every golden unchanged (inv. 7). | M2, M3 |
 | **M5** | **Sends, returns and keys** (D5): the send bus as a sum, the return through the master sum, the key aligned with the main input; send levels and gain-stage curves at `P - Lin`. | A latent insert on a send lane against the dry track (render lag 0); a latent insert before a split's aux, return against dry; a latent key into `tw.test.clap.duck`: the duck lands on the beat. | M4 |
 | **M6** | **Playback** (D2, D11): the readahead and the RT read the root at `P + path(root)`; locate and page warming at the offset position. | The dry-L / latent-R playback capture from 0 and from a locate: lag 0, max difference 0; the first material frame lands where it does with no latent insert (playback starts on time). | M4 |
@@ -590,6 +590,70 @@ open, as built:
   backends hide the restart count) and `qxa.latency_fixture_render` (lag
   exactly 1000, 480 after a runtime change, 1000 through the VST3 twin; M4
   flips all three to 0).
+
+**Correction from the build, M3 (QBX-407, 2026-12-09).** As built:
+
+- **The cache.** `twPluginSlotProcessor::latencyFrames()` is the slot's
+  latency, an instrument's included (QBX-400's `effectLatencyFrames()` stays
+  the effect pre-roll's copy, 0 for an instrument); `twPluginInsert::
+  ownLatencyFrames()` and `SPluginSlot::reportedLatencyFrames()` (the badge,
+  the strip's `latency=`, the chain total, the transport tooltip) BOTH read it,
+  so a badge and a render cannot disagree. It is written on the main thread
+  only: at prepare, after a saved state is replayed (`ensureChannels`,
+  `restoreState`, `reloadPlugin`), and on a real change.
+- **Two kinds of request, two answers** (the author's ruling on #520,
+  2026-12-10, convention `clap-request-restart-honoured-echoes-ignored`). A
+  LOOK (CLAP `clap_host_latency::changed()`, VST3 `kLatencyChanged`, an open
+  editor's report) is compared with the cache FIRST, and only a different value
+  runs the restart. An EXTERNAL CLAP `request_restart` is HONOURED every time:
+  the restart runs, THEN the read is compared, so a spec-following plugin that
+  changes its latency only across a restart is picked up. The restart is
+  `twPlugin::restart()` (deactivate + activate at the prepared rate), a
+  reset, forgotten continuity and a read the cache takes; every request the
+  plugin raises DURING it is an echo and is drained unanswered, so iPlug2's
+  re-report from its own activation cannot loop. Measured: fifty resets of
+  `tw.test.clap.latency` give exactly 50 restarts, 0 changes, 0
+  invalidations. The accepted cost has a second face: during PLAYBACK a
+  latent plugin with iPlug2's habit is restarted about once per rendered
+  page, because the restart breaks continuity, the next page is pre-rolled
+  (D9), and the pre-roll's reset asks again (3 restarts over about 3 s,
+  measured). Bounded by the page rate, nothing invalidated, the playhead
+  moves. VST3 stays compare-first: inv. 53 keeps its re-report on reset
+  inside the host call, and a spec-following VST3 plugin reports the new
+  value with `kLatencyChanged`, which the look reads.
+- **Nothing is invalidated by a latency change** (no page, no epoch); the
+  badge redraws on `SPluginSlot::latencyChanged()`. A parameter-COUNT change
+  still calls `notifyPluginEdited()`, as the editor's guard did.
+- **The poll** is a 100 ms `QTimer` on every `SPluginSlot`, try-locking the
+  processor (a render in flight leaves the request for the next tick). The
+  editor's 30 Hz report forwards to the same guard (`pollLatency(true)`).
+  Each format keeps the slot's request on a flag of its own
+  (`twClapPlugin::restartWatch_`, `twVst3ComponentHandler::latencyChanged_`),
+  so the editor's drain and the slot's never steal from each other.
+- **A parameter edit reaches the cache only after the plugin applies it**,
+  i.e. inside its next `process()` (or a flush): `set-plugin-param` with the
+  transport stopped leaves the cache where it was until something renders.
+  M8 should know this: "re-aligns the next render" means the render AFTER the
+  one in which the plugin first saw the value, unless a flush is added.
+- **VST3's re-report on reset never reaches the slot** (plugins inv. 53 drops
+  it at the source); only a `kLatencyChanged` raised outside a host call
+  (from `process()`, the plugin's own thread) is recorded. AU is not watched.
+- **The fixture default stays 1000.** With M3 a state reaches the cache (a
+  state holding Latency 480 answers `own=480` at insert, with no render), so
+  a default of 0 would now work; no M3 gate needs it moved, so it is not.
+- **Gates:** `plugins_test` "proposal 60 M3" (a watch mock: fifty resets,
+  exactly 50 restarts, no echo answered, 0 changes; a look at an unchanged
+  value restarts nothing; one real change, one restart; a SPEC-FOLLOWING mode
+  whose latency moves only across the restart it asked for; the try-lock; an
+  instrument; and both real fixtures through their backends);
+  `qxa.latency_cache_follows` (state, runtime change through the editor-less
+  poll, `plugin-reset-storm` fifty resets with 0 changes, 0 invalidations and
+  50 restarts, playback after it moving and rebuilding nothing, the VST3 twin
+  with 0 restarts, a project load);
+  `qxa.latency_fixture_render` (B) now asserts `own=480`;
+  `qxa.plugin_restart_no_livelock` asserts no restart acted on and exactly
+  one invalidation (its own parameter edit). New verbs:
+  `assert-plugin-latency`, `plugin-reset-storm`.
 
 ## 9. Questions raised by the first draft, and the author's answers (2026-12-09)
 

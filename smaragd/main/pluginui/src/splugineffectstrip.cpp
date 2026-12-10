@@ -556,6 +556,14 @@ void SPluginEffectStrip::rebuildUI()
             QTimer::singleShot(0, this, [this]() { rebuildUI(); });
         });
 
+        // A REAL latency change (proposal 60 D7): the badge, the row tooltip
+        // and the chain total all read the slot's cache, which just moved. A
+        // re-report of the same value never emits this. Deferred and
+        // container-scoped for the reasons above.
+        connect(slot, &SPluginSlot::latencyChanged, container, [this]() {
+            QTimer::singleShot(0, this, [this]() { rebuildUI(); });
+        });
+
         // An editor window already open on this slot must learn its NEW index:
         // reorder-plugin moves the slot without touching the dialog, and a stale
         // index would send the next parameter edit to a different plugin.

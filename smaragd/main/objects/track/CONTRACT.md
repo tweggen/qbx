@@ -424,6 +424,43 @@ action slice — a path-resolution service extraction is a Phase 6 candidate.
     that displays it must also say that it is not compensated. 0 for a Missing
     or Unsupported slot, and 0 for the many plugins that report nothing.
 
+    **Since proposal 60 M3 (QBX-407) it is the slot's CACHE**,
+    `twPluginSlotProcessor::latencyFrames()` -- the number the graph's
+    `ownLatencyFrames()` reads -- never a fresh query of the plugin, so the
+    badge and the render cannot disagree about a slot. An instrument's latency
+    counts (it was the effect pre-roll's 0 before). The cache is written on
+    the main thread only: at every prepare; after a saved state is replayed
+    into the instances (`ensureChannels`, `restoreState`, `reloadPlugin` --
+    `ensureChannels` prepares BEFORE it loads, so the prepare's value was the
+    plugin's default, QBX-406); and on a REAL change found by the slot's
+    latency guard.
+
+    **THE RESTART GUARD IS THE SLOT'S** (D7, moved from
+    `SPluginNativeEditor::handleRestart`). A plugin's request to be looked at
+    -- CLAP `request_restart` / `clap_host_latency::changed()`, VST3
+    `kLatencyChanged`, an open editor's restart report -- buys ONE look at its
+    latency and parameter count, compared with the cache and the slot's
+    parameter-count baseline. An EXTERNAL CLAP `request_restart` is honoured
+    FIRST -- the format's restart, then the look (the author's ruling,
+    convention `clap-request-restart-honoured-echoes-ignored`; requests raised
+    during that restart are echoes, drained unanswered; plugins CONTRACT, the
+    latency bullet); every other request compares BEFORE anything happens.
+    Identical: logged at debug ("restart with no observable change") and
+    nothing else moves. A latency change:
+    the format's restart, the cache, `latencyChanged()` for the badge, and
+    NOTHING ELSE -- no page is staled, no epoch moves (M8 re-aligns). A
+    parameter-count change: `notifyPluginEdited()`, as the editor always did.
+    The comparison is against the CACHE, not against what a window last saw,
+    so there is no "first restart after opening is acted on" exception and no
+    window is needed: a 100 ms main-thread timer (`SPluginSlot::
+    kLatencyPollMs`) polls EVERY slot, and the poll TRY-locks the processor --
+    a render in flight leaves the request for the next tick, so the main
+    thread never waits for a page. Gated by `qxa.latency_cache_follows` (a
+    state, a runtime change through the editor-less poll, fifty same-value
+    resets with 0 changes and 0 invalidations, the VST3 twin, a project load),
+    `qxa.plugin_restart_no_livelock` (the editor route) and `plugins_test`
+    "proposal 60 M3".
+
 22. **`hasChildTracks()` IS THE ONE DEFINITION OF "THIS IS A FOLDER"**
     (proposal 39 M3). Any child link whose object is an `STrack`. The arranger
     spelled it locally in `sstdmixerview.cpp` to decide whether a row gets a

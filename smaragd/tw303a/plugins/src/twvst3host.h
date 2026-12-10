@@ -347,6 +347,13 @@ public:
     Steinberg::int32 takeRestartFlags()
     { return restartFlags_.exchange( 0, std::memory_order_acq_rel ); }
 
+    // kLatencyChanged AGAIN, on a flag of its own (proposal 60 D7, M3): the
+    // slot's poll (twVst3Plugin::takeRestartRequest) consumes THIS one, an open
+    // editor's poll consumes the bits above, and neither steals the other's.
+    // Recorded under the same rule as the bits: never from inside a host call.
+    bool takeLatencyChanged()
+    { return latencyChanged_.exchange( false, std::memory_order_acq_rel ); }
+
     // --- restarts the HOST provoked (the freeze livelock) --------------------
     //
     // A restartComponent that arrives from INSIDE a call we just made carries no
@@ -390,6 +397,7 @@ private:
     std::mutex          editMutex_;
     std::vector<Edit>   edits_;
     std::atomic<Steinberg::int32> restartFlags_{ 0 };
+    std::atomic<bool>             latencyChanged_{ false };
 
     // A drag that outlives its reader — the host stopped draining, or a plugin
     // streams continuous values with no end in sight — must not grow without

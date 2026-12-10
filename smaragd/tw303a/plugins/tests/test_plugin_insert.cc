@@ -3950,6 +3950,296 @@ static int testOwnLatency()
     }
     return gFailures;
 }
+
+// ---------------------------------------------------------------------------
+// Proposal 60 M3 (QBX-407): the latency cache follows REAL changes, and only
+// real ones (D7, trap T1).
+//
+// WatchMock is iPlug2's habit reduced to what a host can observe: it asks for a
+// RESTART on EVERY reset whether or not its latency moved (CLAP
+// request_restart), answers every activation with a LOOK (clap.latency
+// changed()), and counts the format restarts the host performs on it.
+// `strict` is a SPEC-FOLLOWING CLAP plugin: a new latency (`pending`) is
+// reported only after the restart it asked for. `hold` makes process() wait,
+// so a render can be held inside the processor's lock while the main thread
+// polls.
+class WatchMock : public twPlugin {
+public:
+    WatchMock( std::uint32_t latency, bool generator ) : lat_( latency )
+    {
+        io_.audioInputs  = generator ? 0 : 2;
+        io_.audioOutputs = 2;
+    }
+    const twPluginIoLayout &ioLayout() const override { return io_; }
+    void prepare( std::uint32_t, std::uint32_t ) override {}
+    void process( const float *const *in, float *const *out,
+                  std::uint32_t nframes ) override
+    {
+        inProcess.store( true, std::memory_order_release );
+        while( hold.load( std::memory_order_acquire ) )
+            std::this_thread::yield();
+        for( int c = 0; c < 2; ++c )
+            for( std::uint32_t i = 0; i < nframes; ++i )
+                out[c][i] = io_.audioInputs ? in[c][i] : 0.0f;
+        inProcess.store( false, std::memory_order_release );
+    }
+    void reset() override { asked.store( true, std::memory_order_release ); }
+    std::uint32_t reportedLatency() const override
+    {
+        ++queries;
+        return lat_.load( std::memory_order_acquire );
+    }
+    std::uint32_t takeRestartRequest() override
+    {
+        std::uint32_t r = kRestartRequestNone;
+        if( asked.exchange( false, std::memory_order_acq_rel ) ) r |= kRestartRequestRestart;
+        if( looked.exchange( false, std::memory_order_acq_rel ) ) r |= kRestartRequestLook;
+        return r;
+    }
+    void restart() override
+    {
+        ++restarts;
+        if( strict ) lat_.store( pending.load() );
+        looked.store( true );   // changed() inside the activation: an echo
+        asked.store( true );    // ...and iPlug2's re-report from it: an echo too
+    }
+    std::size_t       paramCount() const override { return 3; }
+    twPluginParamInfo paramInfo( std::size_t ) const override { return {}; }
+    double getParam( std::uint32_t ) const override { return 0.0; }
+    void   setParam( std::uint32_t, double ) override {}
+    std::vector<std::uint8_t> saveState() const override { return {}; }
+    bool loadState( const std::vector<std::uint8_t> & ) override { return true; }
+
+    std::atomic<std::uint32_t> lat_;
+    std::atomic<bool>          asked{ false };    // request_restart
+    std::atomic<bool>          looked{ false };   // clap.latency changed()
+    bool                       strict = false;
+    std::atomic<std::uint32_t> pending{ 0 };
+    std::atomic<bool>          hold{ false };
+    std::atomic<bool>          inProcess{ false };
+    mutable int                queries  = 0;
+    int                        restarts = 0;
+
+private:
+    twPluginIoLayout io_{};
+};
+
+static int testLatencyCache()
+{
+    std::cout << "=== proposal 60 M3: the latency cache follows real changes only ==="
+              << std::endl;
+    tw303aEnvironment env;
+    env.setSRate( 48000 );
+    using LR = twPluginSlotProcessor::LatencyRead;
+
+    auto makeProc = [&env]( std::uint32_t lat, bool gen, WatchMock **out ) {
+        auto hold = std::make_shared<WatchMock *>( nullptr );
+        auto proc = std::make_shared<twPluginSlotProcessor>(
+            env,
+            [lat, gen, hold]() -> std::unique_ptr<twPlugin> {
+                auto p = std::make_unique<WatchMock>( lat, gen );
+                *hold = p.get();
+                return p;
+            },
+            twPluginIoLayout{ (std::uint16_t)( gen ? 0 : 2 ), 2 } );
+        proc->setChannelCount( 2 );
+        *out = *hold;
+        return proc;
+    };
+
+    // ---- an effect: re-reports change nothing, a real change moves it once ----
+    {
+        WatchMock *m = nullptr;
+        auto proc = makeProc( 1000, false, &m );
+        if( !check( m != nullptr, "the watch mock instantiates" ) ) return gFailures;
+        check( proc->latencyFrames() == 1000 && proc->effectLatencyFrames() == 1000,
+               "prepare caches the effect's latency (1000) in both reads" );
+
+        const int q0 = m->queries;
+        LR r = proc->pollLatency( false );
+        check( !r.requested && !r.contended && m->queries == q0,
+               "no request: the poll does not even ask the plugin" );
+
+        // FIFTY RESETS, each re-reporting the same value with an external
+        // restart request (iPlug2's habit, trap T1). The author's ruling
+        // (clap-request-restart-honoured-echoes-ignored): each is HONOURED --
+        // one restart apiece -- and the echoes each restart raises (a look and
+        // a request_restart from the activation, another from the reset) are
+        // drained unanswered, so the count is exactly fifty, not a runaway.
+        int looked = 0, changed = 0, restarted = 0, echoesAnswered = 0;
+        for( int i = 0; i < 50; ++i ) {
+            proc->resetInstances();
+            r = proc->pollLatency( false );
+            if( r.requested ) ++looked;
+            if( r.changed )   ++changed;
+            if( r.restarted ) ++restarted;
+            if( proc->pollLatency( false ).requested ) ++echoesAnswered;
+        }
+        check( looked == 50 && restarted == 50 && m->restarts == 50,
+               "fifty resets: fifty external restart requests, fifty restarts" );
+        check( echoesAnswered == 0,
+               "...and not one echo of those restarts was answered (no loop)" );
+        check( changed == 0 && proc->latencyFrames() == 1000,
+               "...and none changed the cache" );
+
+        // A LOOK at an unchanged value changes nothing and restarts nothing.
+        m->looked.store( true );
+        r = proc->pollLatency( false );
+        check( r.requested && !r.external && !r.changed && !r.restarted && m->restarts == 50,
+               "a look at an unchanged latency: compared, not restarted" );
+
+        // A REAL change found by a look: the plugin reports 480 and asks.
+        m->lat_.store( 480 );
+        m->looked.store( true );
+        r = proc->pollLatency( false );
+        check( r.requested && r.changed && r.before == 1000 && r.now == 480,
+               "a real change: the look reports 1000 -> 480" );
+        check( m->restarts == 51, "...the format's restart runs exactly once" );
+        check( proc->latencyFrames() == 480 && proc->effectLatencyFrames() == 480,
+               "...and the cache takes the value read after it" );
+        r = proc->pollLatency( false );
+        check( !r.requested,
+               "the requests raised by our own restart are echoes, drained unanswered" );
+
+        // A forced look with nothing changed (an editor's report).
+        r = proc->pollLatency( true );
+        check( r.requested && !r.changed && m->restarts == 51,
+               "a forced look at an unchanged plugin changes nothing" );
+
+        // The blocking re-read after a state load.
+        m->lat_.store( 96 );
+        m->looked.store( true );
+        r = proc->rereadLatency();
+        check( r.changed && r.now == 96 && m->restarts == 52 && proc->latencyFrames() == 96,
+               "rereadLatency(): a state that set the latency moves the cache" );
+        r = proc->pollLatency( false );
+        check( !r.requested, "...and answers the request outstanding when it looked" );
+    }
+
+    // ---- a SPEC-FOLLOWING CLAP plugin: the new latency only across a restart --
+    //
+    // It keeps reporting 1000 while active and asks for a restart; only the
+    // restart applies 2048. Comparing first (the M3 head before the ruling)
+    // reads 1000 == cache and never restarts: the change is never seen.
+    {
+        WatchMock *m = nullptr;
+        auto proc = makeProc( 1000, false, &m );
+        m->strict = true;
+        m->pending.store( 2048 );
+        m->asked.store( true );
+        LR r = proc->pollLatency( false );
+        check( r.external && r.restarted && m->restarts == 1,
+               "a spec-following plugin's restart request is honoured" );
+        check( r.changed && r.before == 1000 && r.now == 2048 && proc->latencyFrames() == 2048,
+               "...and the latency it applied across the restart reaches the cache" );
+        r = proc->pollLatency( false );
+        check( !r.requested && m->restarts == 1, "...its activation's echoes are not answered" );
+    }
+
+    // ---- the poll never waits for a render ----------------------------------
+    {
+        WatchMock *m = nullptr;
+        auto proc = makeProc( 1000, false, &m );
+        const offset_t N = (offset_t)twOutputPage::FRAME_CAPACITY;
+        std::vector<float> a( (std::size_t)N, 0.25f ), b( (std::size_t)N, 0.25f );
+        std::vector<float> o0( (std::size_t)N ), o1( (std::size_t)N );
+        m->hold.store( true );
+        m->lat_.store( 480 );
+        m->asked.store( true );
+        std::thread render( [&]() {
+            const sample_t *in[2]  = { a.data(), b.data() };
+            sample_t       *out[2] = { o0.data(), o1.data() };
+            proc->render( in, out, (length_t)N, 0, true, 48000 );
+        } );
+        while( !m->inProcess.load( std::memory_order_acquire ) )
+            std::this_thread::yield();
+        LR r = proc->pollLatency( false );
+        check( r.contended && !r.requested && m->asked.load(),
+               "a render holds the processor: the poll returns at once, request kept" );
+        m->hold.store( false );
+        render.join();
+        r = proc->pollLatency( false );
+        check( r.requested && r.changed && proc->latencyFrames() == 480,
+               "...and the next poll takes it" );
+    }
+
+    // ---- an instrument's latency is the slot's, not the effect pre-roll's ----
+    {
+        WatchMock *m = nullptr;
+        auto proc = makeProc( 500, true, &m );
+        check( proc->isGenerator() && proc->latencyFrames() == 500 &&
+               proc->effectLatencyFrames() == 0,
+               "an instrument: the slot's latency is 500, the effect pre-roll's 0" );
+        auto ins = std::make_shared<twPluginInsert>( env, proc );
+        ins->init();
+        check( ins->ownLatencyFrames() == 500, "...and the insert's own latency is 500" );
+    }
+
+    // ---- the real fixtures: each format asks, and the processor follows -----
+    const std::uint32_t n = 512;
+    std::vector<float>  inL( n, 0.5f ), inR( n, -0.25f ), outL( n ), outR( n );
+    const float *ins[2]  = { inL.data(), inR.data() };
+    float       *outs[2] = { outL.data(), outR.data() };
+#ifdef TW_TESTCLAP_PATH
+    {
+        twPluginDescriptor desc;
+        desc.format = "clap";
+        desc.uid    = "tw.test.clap.latency";
+        desc.path   = TW_TESTCLAP_PATH;
+        desc.name   = "Smaragd Test Latency";
+        std::unique_ptr<twPlugin> p = pluginRegistry().instantiate( desc );
+        if( check( p != nullptr, "CLAP: tw.test.clap.latency instantiates" ) ) {
+            check( !p->takeRestartRequest(), "CLAP: nothing asked before activation" );
+            p->prepare( 48000, twPluginInsert::kChunkFrames );
+            check( p->takeRestartRequest() == twPlugin::kRestartRequestLook,
+                   "CLAP: the host vends clap.latency, and changed() inside activate() "
+                   "is recorded as a LOOK" );
+            check( !p->takeRestartRequest(), "CLAP: ...once (the take consumes it)" );
+            p->reset();
+            check( p->takeRestartRequest() == twPlugin::kRestartRequestRestart,
+                   "CLAP: a reset re-reports (request_restart), recorded as a RESTART" );
+            p->setParam( 1, 480.0 );
+            p->process( ins, outs, n );
+            check( p->reportedLatency() == 480 &&
+                   p->takeRestartRequest() == twPlugin::kRestartRequestRestart,
+                   "CLAP: a Latency value reaching process() reports 480 and asks for a restart" );
+            p->restart();
+            check( p->takeRestartRequest() == twPlugin::kRestartRequestLook &&
+                   p->reportedLatency() == 480,
+                   "CLAP: restart() re-activates (changed() again), latency kept" );
+        }
+    }
+#endif
+#ifdef TW_TESTVST3_PATH
+    {
+        twPluginDescriptor desc;
+        desc.format = "vst3";
+        desc.uid    = "455457545453535654334C4154000000";
+        desc.path   = TW_TESTVST3_PATH;
+        desc.name   = "TW Test VST3 Latency";
+        std::unique_ptr<twPlugin> p = pluginRegistry().instantiate( desc );
+        if( check( p != nullptr, "VST3: TestLatency instantiates" ) ) {
+            p->prepare( 48000, twPluginInsert::kChunkFrames );
+            check( !p->takeRestartRequest(),
+                   "VST3: a kLatencyChanged raised inside our own setActive is not "
+                   "recorded (inv. 53)" );
+            p->reset();
+            check( !p->takeRestartRequest(), "VST3: ...nor one raised inside reset()" );
+            p->setParam( 1, 480.0 / 96000.0 );
+            p->process( ins, outs, n );
+            check( p->reportedLatency() == 480 &&
+                   p->takeRestartRequest() == twPlugin::kRestartRequestLook,
+                   "VST3: a Latency value reaching process() reports 480, and its "
+                   "kLatencyChanged is recorded for the slot" );
+            check( !p->takeRestartRequest(), "VST3: ...once" );
+            p->restart();
+            check( !p->takeRestartRequest() && p->reportedLatency() == 480,
+                   "VST3: restart() re-activates inside the host-call window, latency kept" );
+        }
+    }
+#endif
+    return gFailures;
+}
 #endif
 
 int testPluginInsert()
@@ -3970,6 +4260,7 @@ int testPluginInsert()
     testRoutedOutReset();
     testEffectPreRoll();
     testOwnLatency();
+    testLatencyCache();
 #else
     std::cout << "=== CLAP backend: SKIPPED (built without TW_HAVE_CLAP) ===" << std::endl;
 #endif

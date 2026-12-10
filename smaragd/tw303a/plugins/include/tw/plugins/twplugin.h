@@ -68,7 +68,44 @@ public:
     virtual std::vector<std::uint8_t> saveState() const = 0;
     virtual bool loadState( const std::vector<std::uint8_t> & ) = 0;
 
+    // MAIN THREAD (CLAP's latency.get is [main-thread & (being-activated |
+    // active)]). The engine never calls it from a render: the slot processor
+    // CACHES it (twPluginSlotProcessor::latencyFrames(), proposal 60 D7).
     virtual std::uint32_t reportedLatency() const { return 0; }
+
+    // --- runtime latency changes (proposal 60 D7, M3) ------------------------
+    //
+    // What the plugin has asked of the host since the previous call, CONSUMING
+    // it; a bitmask of twRestartRequest. Two kinds, because the author ruled
+    // them apart (convention clap-request-restart-honoured-echoes-ignored):
+    //   - kRestartRequestLook: "re-read my latency" -- CLAP
+    //     clap_host_latency::changed() (legal only inside an activation, so it
+    //     always answers one), VST3 restartComponent(kLatencyChanged). The
+    //     caller COMPARES what it reads with its cache before acting: an
+    //     iPlug2 plugin raises one on every reset whether or not the number
+    //     moved (the restart livelock, plugins inv. 53).
+    //   - kRestartRequestRestart: CLAP request_restart() -- "deactivate and
+    //     reactivate me". HONOURED every time it arrives from outside the
+    //     host's own restart, because a spec-following plugin applies a new
+    //     latency only across one; requests raised DURING that restart are
+    //     echoes and are drained unanswered.
+    // Main thread. Recorded on flags of its own, separate from what an open
+    // editor's poll() drains, so neither consumer steals the other's request.
+    // Default: never asks.
+    enum twRestartRequest : std::uint32_t {
+        kRestartRequestNone    = 0,
+        kRestartRequestLook    = 1u << 0,
+        kRestartRequestRestart = 1u << 1
+    };
+    virtual std::uint32_t takeRestartRequest() { return kRestartRequestNone; }
+
+    // The format's RESTART protocol: deactivate, then activate again at the
+    // rate and block size of the last prepare(), so a plugin that may change
+    // its latency only while inactive (CLAP's rule) applies it. A no-op for an
+    // instance that was never prepared, or a backend without one. Main thread,
+    // and only with no process() in flight: twPluginSlotProcessor calls it under
+    // its own lock, which every render holds.
+    virtual void restart() {}
 
     // Capabilities — keep the core narrow; query for the rest.
     //
