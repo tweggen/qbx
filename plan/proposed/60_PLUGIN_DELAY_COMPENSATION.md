@@ -775,8 +775,24 @@ M6 closes that. As built:
   6618 +- 16, lag 0 and R == L over the capture; from a locate and across a
   live locate, lag 0 and R == L; `maxMissPages="0"`) and
   `qxa.latency_record_over_latent_mix` (a regression guard: it passes on
-  #524's head too, and bites only on a sabotage that leaks the root-read
-  position across the API).
+  #524's head too), and `playback_test` "proposal 60 M6" (a position-naming
+  root: start, live locate and cycle wrap read the root at P + read-ahead,
+  `currentPosition()` stays timeline). Sabotaged arm by arm:
+  - `seekTo()` without the read-ahead: the playback case, the record case
+    and `playback_test` all fail.
+  - The RT's seek adoption without it: `playback_test` fails.
+  - `currentPosition()` leaking the root-read position: `playback_test`
+    fails. The record case did NOT bite here; the punch's placement comes
+    from the input stream, not from the published playhead.
+  - Loop bounds not offset: the record case and `playback_test` fail.
+  - twSpeaker not publishing: the playback case fails.
+  - The probe not shifted: the meter check fails. This took a fix to the
+    verb first: assert-meter now freezes every page the probe may read,
+    because a miss reads as silence.
+  - NOT gated: the re-root warm-up/probe naming the root-read page. It needs
+    a closure plus latency; every reroot case stayed green with it reverted.
+    Also not gated: the count-in warm-up's offset, and a locate republishing
+    after a latency change.
 
 ## 9. Questions raised by the first draft, and the author's answers (2026-12-09)
 
