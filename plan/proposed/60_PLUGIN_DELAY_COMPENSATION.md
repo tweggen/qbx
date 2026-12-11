@@ -879,6 +879,140 @@ M6 closes that. As built:
     Also not gated: the count-in warm-up's offset, and a locate republishing
     after a latency change.
 
+**Correction from the build, M8 (QBX-413, 2026-12-11).** As built:
+
+- **A real change re-aligns at once.** `SPluginSlot::applyLatencyRead()`, on
+  a change (never on a re-report of the cached value, trap T1), calls
+  `realignForLatency_()`: `SProject::publishLatency()` now, not at the next
+  render start or edit (M4's limit), and, queued to the next event-loop turn,
+  `SAppContext::pluginLatencyChanged()`, which `SLiveMonitor::
+  pluginLatencyChanged()` answers with `refresh()`: the live plan is
+  republished (counted as `latencyRepublishes=` in `describePlan()`). Until
+  M10 the plan holds no latency, so that republish carries nothing yet; it is
+  the trigger M10 builds on.
+- **"Exactly the pages that moved."** The latency walk now counts an
+  insert's OWN latency moving as a move of its output (`twPluginInsert::
+  walkedOwn_`, graph CONTRACT L1): the insert, everything after it on the
+  walk and every sum whose align moved are staled; a sibling whose output did
+  not move keeps its pages. Without it a project whose only path is the
+  latent one moves no align, the root's epoch does not move, and the running
+  flip below would take the OLD pages at the new offset.
+- **A host edit is settled before it renders** (M3's and M4's "first render
+  520 frames early", closed for CLAP). `SPluginSlot::notifyPluginEdited()`
+  first runs `twPluginSlotProcessor::settleAfterHostEdit()`: the instances
+  get their queued edits now (`twPlugin::flushParamEdits()`, QBX-332's flush)
+  and the request that raises is answered as the poll answers it -- the
+  processor try-locked, an in-flight render (one page) waited for only when
+  an instance actually asked (`twPlugin::restartRequestPending()`), so an
+  edit that moves no latency never blocks the main thread. Only then are the
+  param epoch bumped and the path above staled. So no page is frozen with the
+  new value under the old alignment, and `set-plugin-param` has moved the
+  cache and the alignment by the time it returns. VST3 has no flush: its
+  edit, and the `kLatencyChanged` it raises, still arrive inside the next
+  `process()`, so for VST3 the first render after a host edit made while
+  stopped is aligned for the OLD value (the M3/M4 limit stands there).
+- **A running transport follows every publication, at once, under the flip
+  crossfade (D12).** `SProject::publishLatency()` ends with
+  `SAppContext::pathLatencyPublished()`; `SApplication` calls
+  `twSpeaker::followPathLatency()`, which re-publishes the root the engine
+  plays and calls `AudioEngine::setReadAhead(path, flipEpoch)`, the epoch
+  being the root's content epoch right after the publication. So an inserted
+  latent plugin, an edit, or a real change all reach a running engine. The
+  RT, once per pull: HOLDS the old offset on old pages (it never adopts a
+  page of epoch >= flipEpoch there); FLIPS when every page the pull will
+  read at the new root-read position is of the new alignment and the
+  frontier is past it -- read-ahead and root-read position move together,
+  the timeline does not, nothing is a seek, nothing is dropped; and
+  CROSSFADES the first N frames (the live lane's 2.5 ms, in engine frames)
+  as `o + (d/N)(n - o)`. A shrink widens the readahead's window back to the
+  new position's page. M6's sites set their target with `kAdoptAtSeek`,
+  which a running flip never takes.
+- **What "moves the capture by exactly the difference" turned out to mean.**
+  The read-ahead moves by exactly the difference in one flip with one
+  crossfade (`assert-playback-readahead`: `readAhead=2400|...|flips=1|
+  fade=120|`). What is HEARD does not move at all: the old pages at the old
+  offset and the new pages at the new one carry the same material at the
+  same timeline frame, which is D11 ("playback starts on time, only D is
+  heard") holding across the change. D12's "the backing repeats or skips the
+  difference once" is true of a change of D (M10), where the backing is
+  meant to be heard later; for a change of path(root) it would be the
+  symptom of a flip taken without the re-aligned pages, which is exactly what
+  the epoch gate (T4's rule, applied to the root read) prevents. The blend is
+  written `o + t(n - o)` so that equal streams blend to exactly the stream,
+  and the playback gate is byte identity with a dry control. The shape of the
+  blend between DIFFERENT streams is gated per sample in `playback_test`.
+- **Gates:** `qxa.latency_fixture_render` (B) flipped: the first render
+  after `set-plugin-param` is at lag 0, R == L, `realigns=1`.
+  `qxa.latency_runtime_change_playback` (capture backend): a dry control;
+  4800 -> 2400 and 2400 -> 7200 while playing, each one flip of 120 frames,
+  the capture BYTE-IDENTICAL to the control over 96000 frames that span the
+  change (a stall, a jump or a misalignment each break it); fifty same-value
+  resets while playing, 0 changes, no realign, no flip, still identical (the
+  livelock shape with alignment armed); the latent track alone (the dry one
+  muted) 7200 -> 2400, identical to its own control.
+  `qxa.latency_change_republishes_live_plan`: one republish for a real
+  change, none for a same-value edit or fifty same-value resets.
+  `playback_test` "proposal 60 M8": every pulled sample is old@old, the
+  linear blend, or new@new, across a shrink of more than a page, a grow
+  inside one and a grow across one with slow pages; the timeline advances by
+  exactly the frames pulled; no short pull; a `kAdoptAtSeek` target is never
+  flipped to. `plugins_test` "proposal 60 M8": a real change stales the
+  latent insert and what follows it, not its source, and a re-publication
+  moves nothing. The playback case's (F) runs the VST3 twin, whose change is
+  found by the slot's POLL: the realign's publication is the only one, the
+  read-ahead flips, R == L from 1.25 s on. New verb: `assert-playback-readahead`; new fields:
+  `realigns=` (assert-plugin-latency), `latencyRepublishes=`
+  (assert-live-plan).
+- **Sabotaged arm by arm** (each alone, rebuilt, restored from the harness's
+  own bytes):
+  - All of M8 off at once (no settle, no realign publish, no engine follow,
+    no flip, no live republish -- main plus the seams): all four new gates
+    fail (`latency_fixture_render` (B) 520 frames early again;
+    `latency_runtime_change_playback` no flip, the capture differs;
+    `latency_change_republishes_live_plan`; `playback_test`, no flip in
+    any scenario).
+  - No settle after a host edit: `latency_fixture_render` (B) (520 early)
+    and the playback case (the flip and the identity).
+  - The realign does not publish: the playback case, through (F) only. On
+    the CLAP route the edit's own coalesced publication, one event-loop turn
+    later, re-aligns too; the realign's publication is the only one on the
+    POLL route (VST3, a plugin's own GUI or preset).
+  - The engine not told (`pathLatencyPublished` empty): the playback case
+    (no flip; the read-ahead stays, the material jumps by the difference).
+  - No epoch gate on the flip: `playback_test` (grow scenarios: old pages
+    played at the new offset). The qxa case does NOT bite: on its light
+    graph the re-aligned page is in before the RT's next pull.
+  - No hold: `playback_test` scenario (3), the slow pages (8312 samples of
+    the new alignment at the old offset).
+  - No readahead window back to a shrink's page: `playback_test` scenario
+    (1): no flip within 20 blocks AND a short pull -- without it the hold
+    left the old offset with no page, i.e. a stall.
+  - No crossfade (a hard cut): `playback_test`.
+  - The crossfade written `(1-t)o + t n`: the playback case (identity
+    broken by rounding) and `playback_test`.
+  - The walk not counting an insert's OWN latency: `plugins_test` "proposal
+    60 M8" only. No qxa bites (the edit's own invalidation follows within
+    microseconds, and on the light graph the pages re-freeze before the RT
+    looks).
+  - The live plan not republished: `latency_change_republishes_live_plan`.
+  - THE T1 SHAPE, the rejected design: every honoured restart invalidates
+    and re-aligns: `latency_cache_follows`, `plugin_restart_no_livelock`,
+    `latency_fixture_render`, `latency_change_republishes_live_plan` and the
+    playback case's (D), through the exact counters. The capture itself
+    stayed identical: the stale-page fallback serves the same audio while
+    the pages churn, so the livelock is a counter, not a sound.
+- **Not gated:** the cycle path of the readahead's widened window (a shrink
+  pending across a page while cycling); a flip whose old page ends inside
+  the fade (the fade is then shortened; no case lands there); the resample
+  path of the flip (device rate != project rate: the blend is applied at the
+  engine rate, before the resampler, but no case runs it); a change found by
+  the poll on the CLAP route (a plugin's own GUI or preset load; no headless
+  driver -- the VST3 route stands in for it); the live plan carrying
+  anything latency-related (M10); Windows and macOS. VST3's first render
+  after a host edit made while stopped is still aligned for the OLD value
+  (no flush in VST3), and a VST3 change while playing plays the new latency
+  under the old alignment until the poll (about 100 ms).
+
 ## 9. Questions raised by the first draft, and the author's answers (2026-12-09)
 
 The first draft of this plan left five questions open. The author answered all
