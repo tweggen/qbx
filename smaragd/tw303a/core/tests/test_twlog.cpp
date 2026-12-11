@@ -160,6 +160,79 @@ static void testFileSinkNonAsciiDir(TestRunner& runner)
 }
 
 // ============================================================================
+// The file sink creates its directory, or says once that it cannot (QBX-419)
+// ============================================================================
+//
+// main() hands setFileSink() the config directory, which on a first run (or
+// with a fresh SMARAGD_CONFIG_DIR) does not exist until the first settings
+// write. The sink opened smaragd.log in it without creating it, so such a run
+// wrote no log at all, and said nothing about it. Here:
+//   - a directory two levels below one that does not exist, under a non-ASCII
+//     name, ends up holding smaragd.log with the record;
+//   - a directory that CANNOT be made (its parent is a regular file) leaves
+//     exactly one warning in the ring, in category "log", naming it.
+// Runs second, right after the QBX-399 test and for the same reason.
+
+static void testFileSinkCreatesItsDir(TestRunner& runner)
+{
+    std::cout << "\n-- file sink creates its directory (QBX-419) --" << std::endl;
+
+    TwLog& log = TwLog::instance();
+    const fs::path root = fs::current_path()
+        / fs::u8path("qbx419_\xC3\xA4_\xE6\x97\xA5\xE6\x9C\xAC");
+    std::error_code ec;
+    fs::remove_all(root, ec);
+
+    // 1. A missing directory, missing parents included.
+    const fs::path dir = root / "config" / "Smaragd";
+    runner.assertTrue("the directory does not exist beforehand", !fs::exists(root, ec));
+    log.setFileSink(dir.u8string(), 8u * 1024u * 1024u, 1);
+    TW_LOGI("qbx419", "qbx419-record-in-a-fresh-dir");
+    log.shutdown();   // drains every record to the file and closes it
+    const fs::path file = dir / "smaragd.log";
+    runner.assertTrue("the sink created the directory and smaragd.log in it",
+                      fs::is_regular_file(file, ec));
+    runner.assertTrue("...holding the record",
+                      slurp(file).find("qbx419-record-in-a-fresh-dir") != std::string::npos);
+
+    // 2. A directory that cannot be made: its parent is a regular file. The
+    // root is made here, not left to part 1, so this part stands on its own.
+    fs::create_directories(root, ec);
+    const fs::path blocker = root / "blocker";
+    { std::ofstream(blocker) << "not a directory\n"; }
+    const fs::path bad = blocker / "Smaragd";
+    const uint64_t b = log.nextSeq();
+    log.setFileSink(bad.u8string(), 8u * 1024u * 1024u, 1);
+    for (int i = 0; i < 3; ++i)
+        TW_LOGI("qbx419", "qbx419-record-without-a-file %d", i);
+    log.shutdown();
+    std::vector<LogRecord> out;
+    log.snapshot(b, log.nextSeq(), out);
+    int reports = 0;
+    bool namesDir = false;
+    for (const LogRecord& r : out) {
+        if (std::string(TwLog::categoryName(r.catId)) == "log"
+            && r.text.rfind("log file: ", 0) == 0) {
+            ++reports;
+            namesDir = r.text.find(bad.u8string()) != std::string::npos;
+            std::cout << "  report: " << r.text << std::endl;
+        }
+    }
+    runner.assertEqualU("a directory that cannot be made is reported exactly once",
+                        (uint64_t)reports, 1);
+    runner.assertTrue("...naming the directory", namesDir);
+    runner.assertTrue("...at warn", [&] {
+        for (const LogRecord& r : out)
+            if (r.text.rfind("log file: ", 0) == 0) return r.level == LogLevel::Warn;
+        return false;
+    }());
+    runner.assertTrue("...and nothing was created under the blocker",
+                      !fs::exists(bad, ec) && fs::is_regular_file(blocker, ec));
+
+    fs::remove_all(root, ec);
+}
+
+// ============================================================================
 // Ring wraparound accounting
 // ============================================================================
 
@@ -767,6 +840,7 @@ int main()
 
     std::cout << "=== TwLog ===" << std::endl;
     testFileSinkNonAsciiDir(runner);   // first: see its comment
+    testFileSinkCreatesItsDir(runner);
     testRingWraparound(runner);
     testResizeKeepsResident(runner);
     testLineSplitting(runner);
