@@ -1997,7 +1997,31 @@ each kind once. It sits in the four places those reads go through:
 read it), `resolvesThroughComp` (the model's routing answer), `buildEventComp_`
 and the creating branch of `ensureSilence`. It counts and does not refuse: what
 is wrong is that the read was reached. On `main`'s STakeStack with only the
-checks added, it fails the cases listed in the PR (QBX-421), each path by name.
+checks added, 29 of the 124 cases fail: the take list in 29 (the degenerate
+path in 26 of them), `buildEventComp_` in 3 (`arr_record_midi_two_placements`,
+`midi_comp_audible_render`, `midi_comp_split_render`), the silence in 3
+(`record_loop_takes`, `take_column_verbs_both_shapes`, `takes_comping`), and
+the routing predicate in the 6 event cases that collect on a worker. With the
+publish, none. Which case reaches a path is a matter of which thread asks
+first, so a single run can miss one (`takes_group_record_unarmed` reached the
+degenerate path on a worker under the probe and not under the gate run).
+
+**SABOTAGED, per path** (each arm restores the worker-side read in the fixed
+code, rebuilt, over the same 124 cases):
+
+| Arm | Cases failing on the gate |
+|---|---|
+| degenerate `resolveClip` reads `activeTakeObject()` again | 23 |
+| degenerate `getRootComponent` reads `activeTakeObject()` again | 7 |
+| degenerate `resolveEventClip` reads `activeTake_` / `takeObjectAt` again | 3 |
+| the event sequence built lazily by the collect again (no publish-time build) | 3, plus `midi_comp_audible`'s counts |
+| the silence not made by the publish | 2 |
+
+Two publish POINTS are measured the same way: without the republish in
+`onTakeEventsChanged`, `midi_comp_audible_render` no longer hears a note added
+to a take (and `midi_comp_audible`'s counts move); without the one in
+`rederiveMusicalPositions`, `midi_take_extent` hears its take at the old
+tempo's position.
 
 **WHERE THE EVENT SEQUENCE IS BUILT.** At the publish, and so at the EDIT:
 `compInputsChanged_()` (every mutation of the column's own state, which moves
