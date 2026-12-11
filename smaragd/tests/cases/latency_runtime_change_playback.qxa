@@ -44,6 +44,10 @@
       does, and the walk must count that as a move of its output, or the
       root's epoch does not move, the flip takes the OLD pages at the new
       offset, and the material repeats the difference.
+  (F) The VST3 twin, 4800 -> 2400 while playing: a change found by the
+      slot's POLL, not by the edit (VST3 has no flush). The realign's
+      publication is the only one that sees it; the read-ahead flips and the
+      channels are equal from 1.25 s on.
   On main (before M8) (B) fails: the latency change reached the cache only
   through the slot's poll, nothing re-published the path, and the running
   engine kept the old read-ahead until the next start or locate (M6's
@@ -128,10 +132,14 @@
     <toggle-playback play="1"/>
     <wait-playhead minAdvance="4096" timeoutMs="30000"/>
     <wait-ms ms="300"/>
-    <assert-plugin-latency trackPath="1" slotIndex="0" contains="|changes=3|" absent="|realigns=4|"/>
+    <assert-plugin-latency trackPath="1" slotIndex="0" contains="|changes=3|invalidations=3|"/>
+    <assert-plugin-latency trackPath="1" slotIndex="0" contains="|realigns=3|"/>
     <plugin-reset-storm trackPath="1" slotIndex="0" count="50" idleMs="600"/>
+    <assert-log contains="plugin-reset-storm: 50 resets, 50 re-reports looked at, 0 changes, 0 invalidations, 50 restarts; idle 600 ms: 0 restarts"/>
     <wait-ms ms="1500"/>
-    <assert-plugin-latency trackPath="1" slotIndex="0" contains="|changes=3|" absent="|realigns=4|"/>
+    <!-- Exact counts: nothing invalidated, nothing re-aligned. -->
+    <assert-plugin-latency trackPath="1" slotIndex="0" contains="|changes=3|invalidations=3|"/>
+    <assert-plugin-latency trackPath="1" slotIndex="0" contains="|realigns=3|"/>
     <assert-playback-readahead contains="readAhead=7200|pending=7200|flips=0|"/>
     <toggle-playback play="0"/>
     <dump-playback-capture filename="rc_storm.wav" minFrames="96000" stripLeadZeroBlocks="1"/>
@@ -153,6 +161,39 @@
                            startFrame="0" frameCount="96000"/>
     <set-track-mute trackPath="0" muted="0"/>
     <assert-render-policy maxMissPages="0"/>
+    <!-- ===== (F) the VST3 twin: a change found by the POLL ================= -->
+    <!-- A VST3 host edit reaches the plugin only inside its next process(),
+         and its kLatencyChanged is found by the slot's poll, after the edit's
+         own coalesced publication has come and gone with nothing moved. So
+         here the realign's publication is the ONLY one, and the flip follows
+         it. The first ~100 ms after the edit play the new latency under the
+         old alignment (VST3 has no flush), so the capture is not compared
+         with the control; R == L is asserted from 1.25 s on. -->
+    <remove-plugin trackPath="1" slotIndex="0"/>
+    <insert-plugin trackPath="1" slotIndex="0" format="vst3"
+                   uid="455457545453535654334C4154000000"
+                   name="TW Test VST3 Latency" vendor="Smaragd"
+                   path="twtestvst3.vst3" nIn="2" nOut="2"/>
+    <assert-plugin-strip trackPath="1" slotIndex="0" contains="state=Active"/>
+    <!-- VST3 parameters are NORMALIZED (plugins inv. 26): 4800 / 96000. -->
+    <set-plugin-param trackPath="1" slotIndex="0" paramId="1" value="0.05"/>
+    <render filename="rc_vst3_settle.wav" format="wav" quality="10" durationSec="0.5"/>
+    <wait-ms ms="800"/>
+    <assert-plugin-latency trackPath="1" slotIndex="0" contains="cached=4800|"/>
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead minAdvance="4096" timeoutMs="30000"/>
+    <assert-playback-readahead contains="readAhead=4800|pending=4800|flips=0|"/>
+    <wait-ms ms="400"/>
+    <set-plugin-param trackPath="1" slotIndex="0" paramId="1" value="0.025"/>
+    <wait-ms ms="2000"/>
+    <assert-plugin-latency trackPath="1" slotIndex="0" contains="cached=2400|"/>
+    <assert-playback-readahead contains="readAhead=2400|pending=2400|flips=1|fade=120|"/>
+    <toggle-playback play="0"/>
+    <dump-playback-capture filename="rc_vst3.wav" minFrames="96000" stripLeadZeroBlocks="1"/>
+    <assert-channels-differ filename="rc_vst3.wav" channelA="0" channelB="1"
+                            startFrame="60000" frameCount="30000"
+                            minRmsDelta="0" minDiffRms="0.000000001" expectReject="true"/>
   </actions>
   <assertions>
     <assert-track-count equals="2"/>
