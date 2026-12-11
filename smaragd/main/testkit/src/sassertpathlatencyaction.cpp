@@ -68,6 +68,9 @@ SApplyResult SAssertPathLatencyAction::apply( SProject *project )
     check( QStringLiteral( "path" ), path_ );
     check( QStringLiteral( "align" ), align_ );
     check( QStringLiteral( "lin" ), lin_ );
+    check( QStringLiteral( "mainAlign" ), mainAlign_ );
+    check( QStringLiteral( "keyAlign" ), keyAlign_ );
+    check( QStringLiteral( "faderLin" ), faderLin_ );
 
     if( ok )
         qInfo().noquote() << "assert-path-latency OK [" << trackPath_ << "slot" << slot_
@@ -83,6 +86,9 @@ void SAssertPathLatencyAction::writeXml( QDomElement &elem ) const
     if( !path_.isEmpty() )   elem.setAttribute( "path", path_ );
     if( !align_.isEmpty() )  elem.setAttribute( "align", align_ );
     if( !lin_.isEmpty() )    elem.setAttribute( "lin", lin_ );
+    if( !mainAlign_.isEmpty() ) elem.setAttribute( "mainAlign", mainAlign_ );
+    if( !keyAlign_.isEmpty() )  elem.setAttribute( "keyAlign", keyAlign_ );
+    if( !faderLin_.isEmpty() )  elem.setAttribute( "faderLin", faderLin_ );
 }
 
 bool SAssertPathLatencyAction::readXml( const QDomElement &elem, int )
@@ -93,6 +99,9 @@ bool SAssertPathLatencyAction::readXml( const QDomElement &elem, int )
     path_      = elem.attribute( "path" );
     align_     = elem.attribute( "align" );
     lin_       = elem.attribute( "lin" );
+    mainAlign_ = elem.attribute( "mainAlign" );
+    keyAlign_  = elem.attribute( "keyAlign" );
+    faderLin_  = elem.attribute( "faderLin" );
     return !trackPath_.isEmpty();
 }
 

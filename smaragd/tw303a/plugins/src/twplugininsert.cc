@@ -197,6 +197,14 @@ length_t twPluginInsert::renderCore_( sample_t **outCh, idx_t nCh,
     // still chains across the boundary. The pages are in the plan (planPage()
     // below), so under the scheduler they are bound, not plan misses. A page
     // that cannot be had is silence, as for the page's own input.
+    // Proposal 60 M5: the main input is an OFFSET READ by mainAlign (the key
+    // is later than it), so everything this render reads of port 0 -- the
+    // pre-roll's window, the page itself, a bypass copy -- sits mainAlign
+    // frames earlier in the producer. 0 is M4's read.
+    const offset_t mainAlign =
+        positional ? (offset_t)mainAlign_.load( std::memory_order_acquire ) : 0;
+    const offset_t inPos = startPos - mainAlign;
+
     const sample_t *const *preIn = nullptr;
     length_t preLen = positional ? proc_->effectPreRollFrames( startPos, env.getSRate() ) : 0;
     if( preLen > 0 ) {
@@ -208,11 +216,12 @@ length_t twPluginInsert::renderCore_( sample_t **outCh, idx_t nCh,
             prePtrs_[c] = preGather_.data() + (std::size_t)c * preStride;
 
         const offset_t cap = (offset_t)twOutputPage::FRAME_CAPACITY;
-        const offset_t p0  = startPos - (offset_t)preLen;
-        for( offset_t ps = twFloorAlign( p0, cap ); ps < startPos; ps += cap ) {
+        const offset_t p0  = inPos - (offset_t)preLen;
+        for( offset_t ps = twFloorAlign( p0, cap ); ps < inPos; ps += cap ) {
             const offset_t a = std::max<offset_t>( ps, p0 );
-            const offset_t b = std::min<offset_t>( ps + cap, startPos );
-            std::shared_ptr<twOutputPage> pg = fetchInputPage( 0, ps );
+            const offset_t b = std::min<offset_t>( ps + cap, inPos );
+            // Before the timeline (an aligned read can reach it): silence.
+            std::shared_ptr<twOutputPage> pg = ps >= 0 ? fetchInputPage( 0, ps ) : nullptr;
             const bool ok = pg && pg->validAspects != 0 && pg->startPosition == ps;
             const offset_t v = ok ? std::min<offset_t>( b, ps + (offset_t)pg->validFrames ) : a;
             for( idx_t c = 0; c < nCh; ++c ) {
@@ -239,8 +248,9 @@ length_t twPluginInsert::renderCore_( sample_t **outCh, idx_t nCh,
     // and needs no pre-roll. 0 -- not bypassed, or no latency -- is the
     // pre-M4 gather below.
     const std::uint32_t bypassDelay = positional ? proc_->bypassDelayFrames() : 0u;
-    if( bypassDelay > 0 ) {
-        gatherDelayed_( startPos - (offset_t)bypassDelay, frames, nCh );
+    if( bypassDelay > 0 || mainAlign > 0 ) {
+        gatherDelayed_( 0, inPos - (offset_t)bypassDelay, frames, nCh,
+                        gather_.data(), stride );
         for( idx_t c = 0; c < nCh; ++c )
             inPtrs_[c] = gather_.data() + (std::size_t)c * stride;
     } else {
@@ -274,19 +284,31 @@ length_t twPluginInsert::renderCore_( sample_t **outCh, idx_t nCh,
             keyGatherStride_ = stride;
         }
         if( (idx_t)keyPtrs_.size() < keyCh ) keyPtrs_.resize( (std::size_t)keyCh );
-        std::shared_ptr<twOutputPage> kp = fetchInputPage( kKeyPort, startPos );
-        const bool haveKey = kp && kp->validAspects != 0 && kp->startPosition == startPos;
-        const length_t km = haveKey
-            ? std::min<length_t>( frames, (length_t)kp->validFrames )
-            : 0;
-        for( idx_t c = 0; c < keyCh; ++c ) {
-            sample_t *dst = keyGather_.data() + (std::size_t)c * stride;
-            if( km > 0 ) {
-                const sample_t *s = kp->channelPtr( twPageClampChannel( *kp, c ) );
-                std::copy( s, s + km, dst );
+        // Proposal 60 M5 (D5): the key ALIGNED with the main input -- an
+        // offset read by keyAlign when the main input is the later one. 0
+        // is the pre-M5 read at the page's own position.
+        const offset_t keyAlign =
+            positional ? (offset_t)keyAlign_.load( std::memory_order_acquire ) : 0;
+        if( keyAlign > 0 ) {
+            gatherDelayed_( kKeyPort, startPos - keyAlign, frames, keyCh,
+                            keyGather_.data(), stride );
+            for( idx_t c = 0; c < keyCh; ++c )
+                keyPtrs_[c] = keyGather_.data() + (std::size_t)c * stride;
+        } else {
+            std::shared_ptr<twOutputPage> kp = fetchInputPage( kKeyPort, startPos );
+            const bool haveKey = kp && kp->validAspects != 0 && kp->startPosition == startPos;
+            const length_t km = haveKey
+                ? std::min<length_t>( frames, (length_t)kp->validFrames )
+                : 0;
+            for( idx_t c = 0; c < keyCh; ++c ) {
+                sample_t *dst = keyGather_.data() + (std::size_t)c * stride;
+                if( km > 0 ) {
+                    const sample_t *s = kp->channelPtr( twPageClampChannel( *kp, c ) );
+                    std::copy( s, s + km, dst );
+                }
+                if( km < frames ) std::fill( dst + km, dst + frames, 0.0f );
+                keyPtrs_[c] = dst;
             }
-            if( km < frames ) std::fill( dst + km, dst + frames, 0.0f );
-            keyPtrs_[c] = dst;
         }
         key = keyPtrs_.data();
     }
@@ -299,18 +321,18 @@ length_t twPluginInsert::renderCore_( sample_t **outCh, idx_t nCh,
     return frames;
 }
 
-void twPluginInsert::gatherDelayed_( offset_t from, length_t frames, idx_t nCh )
+void twPluginInsert::gatherDelayed_( idx_t port, offset_t from, length_t frames, idx_t nCh,
+                                     sample_t *dst, std::size_t stride )
 {
-    const std::size_t stride = gatherStride_;
     for( idx_t c = 0; c < nCh; ++c ) {
-        sample_t *dst = gather_.data() + (std::size_t)c * stride;
-        std::fill( dst, dst + frames, 0.0f );
+        sample_t *d = dst + (std::size_t)c * stride;
+        std::fill( d, d + frames, 0.0f );
     }
     const offset_t cap = (offset_t)twOutputPage::FRAME_CAPACITY;
     const offset_t to  = from + (offset_t)frames;
     for( offset_t ps = twFloorAlign( from, cap ); ps < to; ps += cap ) {
         if( ps < 0 ) continue;              // before the timeline: silence
-        std::shared_ptr<twOutputPage> pg = fetchInputPage( 0, ps );
+        std::shared_ptr<twOutputPage> pg = fetchInputPage( port, ps );
         if( !pg || pg->validAspects == 0 || pg->startPosition != ps ) continue;
         const offset_t a = std::max<offset_t>( from, ps );
         const offset_t b = std::min<offset_t>( to, ps + (offset_t)pg->validFrames );
@@ -318,39 +340,67 @@ void twPluginInsert::gatherDelayed_( offset_t from, length_t frames, idx_t nCh )
         for( idx_t c = 0; c < nCh; ++c ) {
             const sample_t *s = pg->channelPtr( twPageClampChannel( *pg, c ) ) + ( a - ps );
             std::copy( s, s + ( b - a ),
-                       gather_.data() + (std::size_t)c * stride + (std::size_t)( a - from ) );
+                       dst + (std::size_t)c * stride + (std::size_t)( a - from ) );
         }
     }
 }
 
+// The key counts as a latency input only while it is wired AND the processor
+// reads it (setKeySource() sets both together; a bare setInput(kKeyPort) is
+// ignored by the render, so it is ignored here too).
 void twPluginInsert::latencyInputs( std::vector<std::shared_ptr<twComponent>> &out ) const
 {
+    const bool keyed = proc_ && proc_->keyChannels() > 0;
     std::lock_guard<std::mutex> lock( mutex() );
     if( !pInputPlugs_.empty() && pInputPlugs_[0] )
         if( std::shared_ptr<twComponent> p = twProducerOf( pInputPlugs_[0].get() ) )
             out.push_back( std::move( p ) );
+    if( keyed && (idx_t)pInputPlugs_.size() > kKeyPort && pInputPlugs_[kKeyPort] )
+        if( std::shared_ptr<twComponent> k = twProducerOf( pInputPlugs_[kKeyPort].get() ) )
+            out.push_back( std::move( k ) );
 }
 
 twComponent::LatencyVisit twPluginInsert::walkLatency( LatencyWalk &walk )
 {
-    std::vector<std::shared_ptr<twComponent>> ins;
-    latencyInputs( ins );
+    std::shared_ptr<twComponent> mainP, keyP;
+    {
+        const bool keyed = proc_ && proc_->keyChannels() > 0;
+        std::lock_guard<std::mutex> lock( mutex() );
+        if( !pInputPlugs_.empty() && pInputPlugs_[0] )
+            mainP = twProducerOf( pInputPlugs_[0].get() );
+        if( keyed && (idx_t)pInputPlugs_.size() > kKeyPort && pInputPlugs_[kKeyPort] )
+            keyP = twProducerOf( pInputPlugs_[kKeyPort].get() );
+    }
     LatencyVisit in;
-    for( const std::shared_ptr<twComponent> &c : ins ) {
-        const LatencyVisit v = walk.visit( c );
-        if( v.path > in.path ) in.path = v.path;
+    std::uint32_t pm = 0, pk = 0;
+    if( mainP ) {
+        const LatencyVisit v = walk.visit( mainP );
+        pm = v.path;
         in.moved = in.moved || v.moved;
     }
+    if( keyP ) {
+        const LatencyVisit v = walk.visit( keyP );
+        pk = v.path;
+        in.moved = in.moved || v.moved;
+    }
+    // D5 (M5): the two ports meet at the later one's path.
+    in.path = std::max( pm, keyP ? pk : 0u );
+    const std::uint32_t ma = in.path - pm;
+    const std::uint32_t ka = keyP ? in.path - pk : 0u;
+
     // Lin moves the automation (D10); the bypass delay moves a bypassed
-    // slot's output (D13). Either moving changes this insert's pages.
+    // slot's output (D13); an align moves what the plugin is fed (D5). Any
+    // of them moving changes this insert's pages.
     const bool linMoved = inputLatency_.exchange( in.path, std::memory_order_acq_rel ) != in.path;
     const std::uint32_t bd = proc_ ? proc_->bypassDelayFrames() : 0u;
     const bool bypassMoved = walkedBypassDelay_.exchange( bd, std::memory_order_acq_rel ) != bd;
+    const bool mainMoved = mainAlign_.exchange( ma, std::memory_order_acq_rel ) != ma;
+    const bool keyMoved  = keyAlign_.exchange( ka, std::memory_order_acq_rel ) != ka;
 
     LatencyVisit me;
     const std::uint64_t p = (std::uint64_t)ownLatencyFrames() + in.path;
     me.path  = p > UINT32_MAX ? UINT32_MAX : (std::uint32_t)p;
-    me.moved = in.moved || linMoved || bypassMoved;
+    me.moved = in.moved || linMoved || bypassMoved || mainMoved || keyMoved;
     pathLatency_.store( me.path, std::memory_order_release );
     if( me.moved ) bumpContentEpoch();
     return me;
@@ -360,6 +410,47 @@ twPagePlan twPluginInsert::planPage( offset_t pageStart )
 {
     twPagePlan plan = twComponent::planPage( pageStart );   // stamps the epoch first
     if( !proc_ ) return plan;
+
+    // Proposal 60 M5 (D5, T2): an ALIGNED port is an offset read, so its plan
+    // is the pages that read touches, not the page at P. The plan is rebuilt
+    // in the base's order (port 0's pages, then the key's), each port's pages
+    // ascending, the main input's pre-roll or bypass pages first as below.
+    // Both aligns 0 -- every unkeyed insert, and every insert of a project
+    // with no latent plugin -- leave the pre-M5 plan exactly as it was.
+    const offset_t mainAlign = (offset_t)mainAlign_.load( std::memory_order_acquire );
+    const offset_t keyAlign  = (offset_t)keyAlign_.load( std::memory_order_acquire );
+    if( mainAlign > 0 || keyAlign > 0 ) {
+        std::shared_ptr<twComponent> mainP, keyP;
+        {
+            std::lock_guard<std::mutex> lock( mutex() );
+            if( !pInputPlugs_.empty() && pInputPlugs_[0] )
+                mainP = twProducerOf( pInputPlugs_[0].get() );
+            if( (idx_t)pInputPlugs_.size() > kKeyPort && pInputPlugs_[kKeyPort] )
+                keyP = twProducerOf( pInputPlugs_[kKeyPort].get() );
+        }
+        const offset_t cap = (offset_t)twOutputPage::FRAME_CAPACITY;
+        auto span = [&]( std::vector<twPageDep> &deps, const std::shared_ptr<twComponent> &prod,
+                         offset_t from, offset_t to ) {
+            for( offset_t ps = twFloorAlign( from, cap ); ps < to; ps += cap )
+                if( ps >= 0 ) deps.push_back( twPageDep{ prod, ps } );
+        };
+        plan.deps.clear();
+        if( mainP ) {
+            const offset_t inPos = pageStart - mainAlign;
+            if( const std::uint32_t bd = proc_->bypassDelayFrames() ) {
+                span( plan.deps, mainP, inPos - (offset_t)bd, inPos - (offset_t)bd + cap );
+            } else {
+                const length_t k = twPluginSlotProcessor::effectPreRollLength(
+                    proc_->effectLatencyFrames(), pageStart, env.getSRate() );
+                // The pre-roll's window and the page's own, as one ascending
+                // run: [inPos - k, inPos + N).
+                span( plan.deps, mainP, inPos - (offset_t)( k > 0 ? k : 0 ), inPos + cap );
+            }
+        }
+        if( keyP )
+            span( plan.deps, keyP, pageStart - keyAlign, pageStart - keyAlign + cap );
+        return plan;
+    }
 
     // D13 (M4): a bypassed latent slot reads its upstream over
     // [P - latency, P - latency + N), up to two pages: both are declared, in

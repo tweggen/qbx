@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  PROPOSAL 60 M5 (QBX-410), D5: A RETURN IS COMPENSATED. A LATENT INSERT
+  BEFORE A SPLIT'S AUX, WITH THE RETURN RENDERED AGAINST THE DRY TRACK, IS
+  ALIGNED.
+
+  The shape of latency_fixture_render: the same 4 s sawtooth from 1.0 s on
+  "Dry", hard LEFT, and on "Src", whose chain is tw.test.clap.latency
+  (Latency 1000) in slot 0 and tw.test.clap.split in slot 1 at MainLevel 0,
+  so Src's own output is exactly 0.0 and its sound leaves only through the
+  split's aux bus 1, a byte copy of the split's input (55 M1). The return
+  "Src Aux 1" (track 2) is hard RIGHT. Equal means R == L byte for byte.
+
+  A return is NOT a sum (60 section 3.1): twPluginAuxTap reads its insert's
+  side page and has path = path(split) = 1000, because the aux bus left the
+  same process() call as the main out. The return's material meets the rest
+  at the MASTER sum, which delays Dry by 1000; the render reads the root
+  1000 frames ahead (D11).
+
+  (A) The return against Dry: lag 0, R == L.
+  (B) THE RETURN'S FADER LANE FOLLOWS THE MATERIAL (60 section 3.8, M5): a
+      self:Volume lane stepping from -1000 dB to 0 dB at frame 72000 on Dry
+      and on the return. The return's fader has input latency 1000 (its
+      chain's path), so its lane is evaluated at P - 1000 and the step lands
+      on the material's frame: R == L.
+-->
+<SActionScript version="1" name="latency_return_aux">
+  <setup project="new"/>
+  <actions>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <set-track-name trackPath="0" name="Dry"/>
+    <set-track-name trackPath="1" name="Src"/>
+    <add-sample trackPath="0" filePath="../test_sawtooth.wav" timePos="48000"/>
+    <add-sample trackPath="1" filePath="../test_sawtooth.wav" timePos="48000"/>
+    <set-track-pan trackPath="0" pan="-1"/>
+
+    <insert-plugin trackPath="1" slotIndex="0" format="clap"
+                   uid="tw.test.clap.latency" name="Smaragd Test Latency" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <insert-plugin trackPath="1" slotIndex="1" format="clap"
+                   uid="tw.test.clap.split" name="Smaragd Test Split" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <set-plugin-param trackPath="1" slotIndex="1" paramId="0" value="0"/>
+    <add-return-track trackPath="1" slot="1" bus="1"/>
+    <assert-return-track trackPath="2" isReturn="1" source="1" slot="1" bus="1" routed="1"/>
+    <set-track-pan trackPath="2" pan="1"/>
+    <assert-plugin-strip trackPath="1" slotIndex="0" contains="|latency=1000|"/>
+    <!-- The return's path is the split's; the master aligns Dry by it, and
+         the return's fader is fed material 1000 frames late. -->
+    <assert-path-latency trackPath="2" own="0" path="1000" align="0" faderLin="1000"/>
+    <assert-path-latency trackPath="0" own="0" path="0" align="1000" faderLin="0"/>
+
+    <!-- ===== (A) the return against Dry ================================== -->
+    <render filename="ret_lat.wav" format="wav" quality="10" durationSec="4.0"/>
+    <assert-audio-onset filename="ret_lat.wav" channel="1" refChannel="0"
+                        minFrame="0" maxFrame="0"/>
+    <assert-audio-onset filename="ret_lat.wav" channel="0" minFrame="54618" maxFrame="54618"/>
+    <assert-channels-differ filename="ret_lat.wav" channelA="0" channelB="1"
+                            minRmsDelta="0" minDiffRms="0.000000001" expectReject="true"/>
+    <assert-render-policy maxMissPages="0"/>
+
+    <!-- ===== (B) fader lanes on Dry and on the return ==================== -->
+    <add-automation-lane owner="0" target="self:Volume" mode="read" name="Vol"/>
+    <add-automation-point owner="0" target="self:Volume" time="0" value="-1000" curve="step"/>
+    <add-automation-point owner="0" target="self:Volume" time="72000" value="0" curve="step"/>
+    <add-automation-lane owner="2" target="self:Volume" mode="read" name="Vol"/>
+    <add-automation-point owner="2" target="self:Volume" time="0" value="-1000" curve="step"/>
+    <add-automation-point owner="2" target="self:Volume" time="72000" value="0" curve="step"/>
+
+    <render filename="ret_fader.wav" format="wav" quality="10" durationSec="4.0"/>
+    <assert-audio-onset filename="ret_fader.wav" channel="1" refChannel="0"
+                        minFrame="0" maxFrame="0"/>
+    <assert-audio-onset filename="ret_fader.wav" channel="0" minFrame="71939" maxFrame="71939"/>
+    <assert-audio-onset filename="ret_fader.wav" channel="1" minFrame="71939" maxFrame="71939"/>
+    <assert-channels-differ filename="ret_fader.wav" channelA="0" channelB="1"
+                            minRmsDelta="0" minDiffRms="0.000000001" expectReject="true"/>
+    <assert-render-policy maxMissPages="0"/>
+  </actions>
+  <assertions>
+    <assert-track-count equals="3"/>
+  </assertions>
+</SActionScript>

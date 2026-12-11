@@ -167,6 +167,27 @@ public:
     /// gains exactly one transparent copy and nothing else.
     virtual length_t calcOutputTo( IOVector& dest, idx_t idx ) override;
 
+    // --- latency (proposal 60 §3.8, D10; M5 = QBX-410) ----------------------
+    //
+    // THE CURVES FOLLOW THE MATERIAL. The fader's input is its chain's output,
+    // which carries the material of timeline position P - Lin at block
+    // position P, where Lin = path(the chain) is this component's INPUT
+    // latency. So every position-dependent term of the envelope -- the
+    // self:Volume, self:Muted and self:Pan lanes and the mute ramp's anchor --
+    // is evaluated at P - Lin, the same rule M4 applied to a plugin's
+    // parameter lanes. Lin is published by the latency walk (main thread) and
+    // read ONCE per page; 0 -- every gain stage of a project with no latent
+    // plugin -- is the pre-M5 evaluation, byte for byte (inv. 7). A change of
+    // Lin moves this component's output (a curve is evaluated elsewhere), so
+    // the walk reports it as moved and bumps the epoch.
+    //
+    // The live pump does not come through here: it applies the same Envelope
+    // to the block it rendered at the block's position (Lin 0 in the live
+    // lane, until M10 gives it live path latencies).
+    LatencyVisit walkLatency( LatencyWalk &walk ) override;
+    std::uint32_t inputLatencyFrames() const
+    { return inputLatency_.load( std::memory_order_acquire ); }
+
 protected:
     virtual void reset() override;
     virtual void teardown() override;
@@ -253,6 +274,9 @@ private:
     // cursorMutex_ — the same trick twPluginInsert uses, for the same reason:
     // renderFrames()/calcOutputTo() carry no position in their signature.
     std::atomic<offset_t> renderPos_{ 0 };
+
+    // Proposal 60 M5: Lin, published by the latency walk (see walkLatency()).
+    std::atomic<std::uint32_t> inputLatency_{ 0 };
 };
 
 #endif

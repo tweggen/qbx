@@ -205,12 +205,15 @@ L1. PATH AND ALIGN ARE PUBLISHED VALUES, COMPUTED ON THE MAIN THREAD (M4).
    inputs are the input plugs' producers by default; a twView forwards to its
    component, a twTrackMix's are its clips, a twPluginChain's is its last
    insert (its own is the inserts' sum, which the last insert's path already
-   carries), and an insert's is port 0 only (its key is M5's). Each SUM
-   (twMixer, twTrackMix) publishes align(s, i) = max_j path(j) - path(i) per
-   input, an insert publishes its input latency Lin, every component its path
+   carries), and an insert's are port 0 and, while it is keyed, its key
+   (M5, QBX-410). Each SUM (twMixer, twTrackMix, and a keyed insert's two
+   ports) publishes align(s, i) = max_j path(j) - path(i) per input, an
+   insert and a twGainStage publish their input latency Lin (M5: the fader's
+   lanes at P - Lin), every component its path
    (pathLatencyFrames()). Then every component whose OUTPUT a moved value
-   changes -- a sum whose align moved, an insert whose Lin or bypass delay
-   moved, and everything downstream of either on the walk -- has its content
+   changes -- a sum whose align moved, an insert whose Lin, bypass delay or
+   port align moved, a gain stage whose Lin moved, and everything downstream
+   of any of them on the walk -- has its content
    epoch bumped, AFTER the stores, so a page stamped with the new epoch was
    rendered with the new values. Nothing in a render walks the graph. Who
    publishes: RenderSession::start() over its root (D11), twSpeaker before

@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  PROPOSAL 60 M5 (QBX-410), section 3.8: THE FADER FOLLOWS THE MATERIAL AT
+  WIDTH 1 TOO. A one-channel project renders every fader through
+  twGainStage's narrow pull (calcOutputTo), not its page render, so the
+  stereo cases (latency_send_lane, latency_return_aux) cannot reach it.
+
+  "Src" plays the 4 s sawtooth from 1.0 s with its fader at -1000 dB
+  (exactly 0.0) and feeds the send lane "Fx" through a PRE-fader tap, so
+  the file holds the send lane alone. Fx has a self:Volume lane that STEPS
+  from -1000 dB to 0 dB at frame 72000. With no latency anywhere that render
+  is the REFERENCE. Then Fx gets tw.test.clap.latency (Latency 1000): its
+  fader's input latency is 1000, its lane is evaluated at P - 1000, the
+  master aligns Src's silent input by 1000 and the render reads the root
+  1000 frames ahead, so the file is the reference, byte for byte. Evaluated
+  at P, the step opened 1000 frames early in the material.
+-->
+<SActionScript version="1" name="latency_fader_mono">
+  <setup project="new"/>
+  <actions>
+    <set-project-channels channels="1"/>
+    <add-track index="-1"/>
+    <set-track-name trackPath="0" name="Src"/>
+    <add-sample trackPath="0" filePath="../test_sawtooth.wav" timePos="48000"/>
+    <set-track-volume trackPath="0" volume="-1000"/>
+    <add-send-lane sendName="Fx"/>
+    <add-send track="0" dest="Fx" level="0" pre="true"/>
+    <add-automation-lane owner="$send0" target="self:Volume" mode="read" name="Vol"/>
+    <add-automation-point owner="$send0" target="self:Volume" time="0" value="-1000" curve="step"/>
+    <add-automation-point owner="$send0" target="self:Volume" time="72000" value="0" curve="step"/>
+
+    <render filename="mono_ref.wav" format="wav" quality="10" durationSec="4.0"/>
+    <assert-audio-onset filename="mono_ref.wav" channel="0" minFrame="71939" maxFrame="71939"/>
+
+    <insert-plugin trackPath="$send0" slotIndex="0" format="clap"
+                   uid="tw.test.clap.latency" name="Smaragd Test Latency" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <assert-plugin-strip trackPath="$send0" slotIndex="0" contains="|latency=1000|"/>
+    <assert-path-latency trackPath="$send0" own="1000" path="1000" align="0" faderLin="1000"/>
+    <render filename="mono_lat.wav" format="wav" quality="10" durationSec="4.0"/>
+    <assert-audio-onset filename="mono_lat.wav" channel="0" minFrame="71939" maxFrame="71939"/>
+    <assert-file-identical actual="mono_lat.wav" expected="mono_ref.wav"/>
+    <assert-render-policy maxMissPages="0"/>
+  </actions>
+  <assertions>
+    <assert-track-count equals="1"/>
+  </assertions>
+</SActionScript>
