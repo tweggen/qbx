@@ -1739,6 +1739,22 @@ void SApplication::liveLanesChanged()
     emit liveLanesMayHaveChanged();
 }
 
+// PROPOSAL 60 M8 (D12). Every publication, whatever caused it, reaches the
+// running engine: a latent plugin inserted while playing moves path(root) as
+// surely as a plugin changing its latency. The speaker compares, so an
+// unchanged path costs one walk and nothing else. Stopped: no engine, nothing
+// to do; the next startOutput() reads the path.
+void SApplication::pathLatencyPublished()
+{
+    if( t3Speaker_ ) t3Speaker_->followPathLatency();
+}
+
+void SApplication::pluginLatencyChanged()
+{
+    if( liveMonitor_ ) liveMonitor_->pluginLatencyChanged();
+    emit liveLanesMayHaveChanged();
+}
+
 void SApplication::setPlaybackRunning( bool play )
 {
     // BEFORE the frozen lane moves (see SLiveMonitor::transportAboutToChange):

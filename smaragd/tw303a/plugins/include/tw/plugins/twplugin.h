@@ -98,6 +98,15 @@ public:
         kRestartRequestRestart = 1u << 1
     };
     virtual std::uint32_t takeRestartRequest() { return kRestartRequestNone; }
+    // The same question WITHOUT consuming the answer (proposal 60 M8): may the
+    // slot have to answer a request now? Main thread. Default: never.
+    virtual bool restartRequestPending() const { return false; }
+
+    // Hand the plugin every host parameter edit still QUEUED for its next
+    // process() now, outside one (proposal 60 M8). A format that delivers
+    // edits only inside process() (VST3) leaves this a no-op. Main thread;
+    // the backend supplies its own non-concurrency with process().
+    virtual void flushParamEdits() {}
 
     // The format's RESTART protocol: deactivate, then activate again at the
     // rate and block size of the last prepare(), so a plugin that may change

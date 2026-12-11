@@ -830,7 +830,10 @@ foreach(_live monitor_through_chain monitor_folder_closure arm_during_playback
               # QBX-401: two tracks armed on one input each hear (and record)
               # the WHOLE input. A real input is the whole point: the defect
               # was two live sources popping one device ring.
-              monitor_shared_input)
+              monitor_shared_input
+              # Proposal 60 M8 (QBX-413): a real latency change republishes
+              # the live plan. Needs a real input so a plan exists at all.
+              latency_change_republishes_live_plan)
     if(TEST qxa.${_live})
         set_tests_properties(qxa.${_live} PROPERTIES
             RUN_SERIAL TRUE
@@ -1052,6 +1055,14 @@ endif()
 # runtime parameter, tw.test.clap.latency), so no environment switch.
 if(TEST qxa.latency_playback_aligned)
     set_tests_properties(qxa.latency_playback_aligned PROPERTIES
+        RUN_SERIAL TRUE
+        ENVIRONMENT "SMARAGD_RENDER_TIMEOUT_MS=180000;SMARAGD_CAPTURE_SPEED=1")
+endif()
+
+# Proposal 60 M8 (QBX-413): a latency change WHILE PLAYING, read on the capture
+# backend -- a wall-clock case like latency_playback_aligned above.
+if(TEST qxa.latency_runtime_change_playback)
+    set_tests_properties(qxa.latency_runtime_change_playback PROPERTIES
         RUN_SERIAL TRUE
         ENVIRONMENT "SMARAGD_RENDER_TIMEOUT_MS=180000;SMARAGD_CAPTURE_SPEED=1")
 endif()

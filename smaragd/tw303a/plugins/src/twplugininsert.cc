@@ -346,11 +346,16 @@ twComponent::LatencyVisit twPluginInsert::walkLatency( LatencyWalk &walk )
     const bool linMoved = inputLatency_.exchange( in.path, std::memory_order_acq_rel ) != in.path;
     const std::uint32_t bd = proc_ ? proc_->bypassDelayFrames() : 0u;
     const bool bypassMoved = walkedBypassDelay_.exchange( bd, std::memory_order_acq_rel ) != bd;
+    // M8: the insert's OWN latency moving is a move of its output (D7's real
+    // change, published at once by SPluginSlot): stale it and, through
+    // `moved`, everything downstream on the walk -- and nothing beside it.
+    const std::uint32_t own = ownLatencyFrames();
+    const bool ownMoved = walkedOwn_.exchange( own, std::memory_order_acq_rel ) != own;
 
     LatencyVisit me;
-    const std::uint64_t p = (std::uint64_t)ownLatencyFrames() + in.path;
+    const std::uint64_t p = (std::uint64_t)own + in.path;
     me.path  = p > UINT32_MAX ? UINT32_MAX : (std::uint32_t)p;
-    me.moved = in.moved || linMoved || bypassMoved;
+    me.moved = in.moved || linMoved || bypassMoved || ownMoved;
     pathLatency_.store( me.path, std::memory_order_release );
     if( me.moved ) bumpContentEpoch();
     return me;

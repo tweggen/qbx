@@ -232,6 +232,41 @@ public:
     const char *getOutputName(idx_t) const override { return "ramp"; }
 };
 
+// Proposal 60 M8: a root whose ALIGNMENT can change. Every sample names the
+// material frame it carries: root(x) = sign * rampVal(x - lat), so a read at
+// timeline P + lat hears the material frame P. A change of `lat` (with a
+// content epoch bump) is a latency publication; `sign` makes the new
+// alignment's pages DIFFERENT audio, so the flip's crossfade is visible per
+// sample. Both are read ONCE per render, which is one whole page.
+class AlignRampComponent : public twComponent {
+public:
+    explicit AlignRampComponent(tw303aEnvironment &e) : twComponent(e) {}
+    offset_t pos = 0;
+    std::atomic<long long> lat{0};
+    std::atomic<int> sign{1};
+    std::atomic<int> renderDelayMs{0};   // widens the window between pages
+
+    bool isSeekable() const override { return true; }
+    int seekTo(offset_t p) override { pos = p; return 0; }
+    void reset() override { pos = 0; }
+    length_t renderFrames(sample_t *out, length_t n, const sample_t *,
+                          length_t, idx_t) override {
+        const long long l = lat.load();
+        const float s = (float) sign.load();
+        if (const int d = renderDelayMs.load())
+            std::this_thread::sleep_for(std::chrono::milliseconds(d));
+        for (length_t i = 0; i < n; ++i)
+            out[i] = s * rampVal((long long)(pos + i) - l);
+        pos += (offset_t)n;
+        return n;
+    }
+    void createOutputLatches() override {}
+    idx_t getNInputs() const override { return 0; }
+    idx_t getNOutputs() const override { return 1; }
+    const char *getInputName(idx_t) const override { return nullptr; }
+    const char *getOutputName(idx_t) const override { return "alignramp"; }
+};
+
 // A source whose OUTPUT NAMES ITS OWN POSITION: it renders the integer-cycle
 // tone staircase of tw/core/position_code.h as a function of the ABSOLUTE frame
 // index it is being asked for, exactly as the on-disk fixture encodes source
@@ -3902,6 +3937,124 @@ int main()
             else if (n < BLOCK) std::this_thread::sleep_for(std::chrono::milliseconds(5));
         }
         CHECK(sawWrap, "M6: a cycle wraps to the TIMELINE loop start, read ahead");
+        engine.stopReadahead();
+    }
+
+    // PROPOSAL 60 M8 (QBX-413, D12): A READ-AHEAD CHANGE WHILE PLAYING FLIPS AT
+    // ONCE, UNDER THE CROSSFADE, WITH THE PLAYHEAD UNMOVED. The root's
+    // alignment changes (`lat`), its content epoch is bumped, and the engine
+    // is handed the new read-ahead with that epoch -- what
+    // twSpeaker::followPathLatency() does after a publication. `sign` flips
+    // with every change, so the two alignments are DIFFERENT audio and every
+    // pulled sample can be checked against the one thing it may be:
+    //   * before the flip, the OLD alignment at the OLD offset: s0 * ramp(P);
+    //   * inside the crossfade (frame d of N), the linear blend
+    //     o + (d/N)(n - o) of that and the new stream;
+    //   * after it, the NEW alignment at the NEW offset: s1 * ramp(P).
+    // The new alignment read at the old offset (the HOLD broken) and the old
+    // alignment at the new offset (a flip that did not wait for the new
+    // pages) are both neither, and fail. The timeline advances by exactly
+    // BLOCK on every pull and no pull is short: a flip never stalls.
+    //   (1) SHRINK by more than a page (70000 -> 1000): the new position's
+    //       page is BEHIND the playhead's, and only the readahead's widened
+    //       window re-freezes it; without that the flip waits until the new
+    //       position walks into a page the window covers, some 60 blocks.
+    //   (2) GROW inside one page (1000 -> 1500).
+    //   (3) GROW across a page boundary (1500 -> 65500) with SLOW pages: the
+    //       old offset's page is re-frozen first and lands ~40 ms before the
+    //       new one; the hold must keep the old offset on the old page.
+    {
+        printf("\n=== proposal 60 M8: a running read-ahead change flips under the crossfade ===\n");
+        auto src = std::make_shared<AlignRampComponent>(env);
+        src->init();
+        src->lat.store(70000);
+        audio::AudioEngine engine(src, (uint32_t)env.getSRate());
+        constexpr length_t BLOCK = 1024;
+        constexpr uint32_t FADE = 120;
+        engine.setFlipCrossfadeFrames(FADE);
+        std::vector<float> L(BLOCK), R(BLOCK);
+
+        engine.setReadAhead(70000);
+        engine.seekTo(63576);
+        engine.startReadahead();
+        bool got = false;
+        for (int i = 0; i < 500 && !got; ++i) {
+            const uint64_t at = engine.currentPosition();
+            length_t n = pullLR(engine, L, R, BLOCK);
+            if (n == BLOCK) {
+                got = true;
+                CHECK(at == 63576, "M8: the first full block starts at the seek target");
+            } else {
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+        }
+        CHECK(got && L[0] == rampVal(63576), "M8: the old alignment plays the material on time");
+
+        auto change = [&](long long toLat, const char *what, int maxFlipBlock) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(150));  // readahead idle
+            const int fromSign = src->sign.load();
+            const int toSign = -fromSign;
+            src->lat.store(toLat);
+            src->sign.store(toSign);
+            src->bumpContentEpoch();
+            const uint64_t flips0 = engine.readAheadFlips();
+            engine.setReadAhead((uint64_t) toLat, src->contentEpochNow());
+            int flipBlock = -1, bad = 0, shortPulls = 0, timelineJumps = 0;
+            uint32_t d = 0;
+            bool fading = false, done = false;
+            for (int b = 0; b < 200 && !done; ++b) {
+                const uint64_t at = engine.currentPosition();
+                const uint64_t flipsBefore = engine.readAheadFlips();
+                const length_t n = pullLR(engine, L, R, BLOCK);
+                if (n != BLOCK) { ++shortPulls; break; }
+                if (engine.currentPosition() != at + BLOCK) ++timelineJumps;
+                if (engine.readAheadFlips() != flipsBefore) { fading = true; flipBlock = b; }
+                for (length_t i = 0; i < BLOCK; ++i) {
+                    const long long p = (long long) at + (long long) i;
+                    const float o = (float) fromSign * rampVal(p);
+                    const float nw = (float) toSign * rampVal(p);
+                    float want;
+                    if (!fading) want = o;
+                    else if (d < FADE) { const float t = (float) d / (float) FADE;
+                                         want = o + t * (nw - o); ++d; }
+                    else want = nw;
+                    if (L[i] != want) {
+                        if (bad < 4)
+                            printf("     %s: block %d frame %lld: got %.6f want %.6f (fading %d, d %u)\n",
+                                   what, b, p, L[i], want, (int) fading, d);
+                        ++bad;
+                    }
+                }
+                if (fading && d >= FADE && b > flipBlock + 2) done = true;
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+            printf("     %s: flip at block %d, %d bad sample(s), %d short pull(s), "
+                   "%d timeline jump(s), fade %u\n", what, flipBlock, bad, shortPulls,
+                   timelineJumps, engine.lastFlipFadeFrames());
+            CHECK(flipBlock >= 0, "M8: the running transport flips (no seek, no restart)");
+            CHECK(flipBlock <= maxFlipBlock, "M8: ...as soon as the new pages are in");
+            CHECK(engine.readAheadFlips() == flips0 + 1, "M8: exactly ONE flip per change");
+            CHECK(engine.readAhead() == (uint64_t) toLat,
+                  "M8: the read-ahead moved by exactly the difference");
+            CHECK(engine.lastFlipFadeFrames() == FADE, "M8: one full crossfade");
+            CHECK(bad == 0, "M8: every sample is old@old, the linear blend, or new@new");
+            CHECK(shortPulls == 0, "M8: no pull is short -- the flip never stalls");
+            CHECK(timelineJumps == 0, "M8: the timeline advances by exactly the frames pulled");
+        };
+        change(1000, "(1) shrink 70000 -> 1000, more than a page", 20);
+        change(1500, "(2) grow 1000 -> 1500 inside a page", 20);
+        src->renderDelayMs.store(40);
+        change(65500, "(3) grow 1500 -> 65500 across a page, slow pages", 40);
+        src->renderDelayMs.store(0);
+
+        // A target set for a SEEK (M6's kAdoptAtSeek) is never flipped to.
+        src->lat.store(700);
+        src->bumpContentEpoch();
+        const uint64_t f0 = engine.readAheadFlips();
+        engine.setReadAhead(700);
+        for (int i = 0; i < 10; ++i) pullLR(engine, L, R, BLOCK);
+        CHECK(engine.readAhead() == 65500 && engine.readAheadFlips() == f0,
+              "M8: a target set for a seek (M6) is NOT flipped to while playing");
         engine.stopReadahead();
     }
 

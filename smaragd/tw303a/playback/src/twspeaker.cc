@@ -233,6 +233,10 @@ bool twSpeaker::startOutput()
     // plays path(root) ahead of it, so playback starts on time (D11).
     syncReadAhead(*engine, liveFrozenRootUnderMaster_ ? liveFrozenRootUnderMaster_
                                                        : synthOutput);
+    // PROPOSAL 60 M8: a read-ahead change while playing flips under the live
+    // lane's crossfade length, in ENGINE (project) frames.
+    engine->setFlipCrossfadeFrames((std::uint32_t) (
+        liveCrossfadeMs_.load(std::memory_order_relaxed) * 0.001 * (double) env.getSRate()));
     engine->seekTo((offset_t) context_->locatorPosition());
     engine->startReadahead();
 
@@ -846,6 +850,47 @@ void twSpeaker::requestSeek(offset_t frame)
     }
 }
 
+// PROPOSAL 60 M8 (QBX-413, D12): A LATENCY PUBLICATION REACHES A RUNNING
+// TRANSPORT AT ONCE. Re-publish the root the engine plays (the root below the
+// master in a closure, as syncReadAhead() does) and hand the engine the new
+// target together with the epoch its alignment belongs to -- the root's
+// content epoch NOW, right after the publication bumped what moved. The RT
+// flips when a page of that epoch covers the new position (AudioEngine::
+// setReadAhead()). Not a seek: the playhead does not move. A no-op when not
+// playing (no engine): the next start's syncReadAhead() reads the path then.
+std::uint64_t twSpeaker::followPathLatency()
+{
+    auto engine = engineSnapshot();
+    if (!engine) return 0;
+    const std::shared_ptr<twComponent> root = engine->frozenRoot();
+    if (!root) return 0;
+    const std::uint64_t ra = (std::uint64_t) twComponent::publishPathLatency(root);
+    const std::uint64_t now = engine->readAhead();
+    if (ra != now || engine->pendingReadAhead() != ra) {
+        engine->setReadAhead(ra, root->contentEpochNow());
+        TWSPK_LOG( "path latency moved while playing: read-ahead %llu -> %llu, "
+                   "flipping when a page of epoch %llu is in (proposal 60 D12)",
+                   (unsigned long long) now, (unsigned long long) ra,
+                   (unsigned long long) root->contentEpochNow() );
+    }
+    return ra;
+}
+
+std::string twSpeaker::describeReadAhead() const
+{
+    auto engine = engineSnapshot();
+    if (!engine) return "engine=none";
+    char buf[192];
+    std::snprintf(buf, sizeof buf,
+                  "readAhead=%llu|pending=%llu|flips=%llu|fade=%u|timeline=%llu|",
+                  (unsigned long long) engine->readAhead(),
+                  (unsigned long long) engine->pendingReadAhead(),
+                  (unsigned long long) engine->readAheadFlips(),
+                  (unsigned) engine->lastFlipFadeFrames(),
+                  (unsigned long long) engine->currentPosition());
+    return buf;
+}
+
 void twSpeaker::setOutputDevice(const std::string &id)
 {
     outputDeviceId_ = id.empty() ? "default" : id;
@@ -952,6 +997,7 @@ void twSpeaker::closeDeviceNoLock()
 void twSpeaker::setLiveCrossfadeMs(double ms)
 {
     if (ms < 0.0) ms = 0.0;
+    liveCrossfadeMs_.store(ms, std::memory_order_relaxed);
     std::uint32_t rate = 48000;
     if (deviceState_.load(std::memory_order_acquire) == DeviceState::OPEN)
         rate = backend_->getConfig().sampleRate;

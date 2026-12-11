@@ -318,6 +318,19 @@ public:
     // from the UI thread at any time.
     void requestSeek( offset_t frame );
 
+    // PROPOSAL 60 M8 (D12): the graph's path latency was just re-published
+    // while the transport may be running. Re-reads the path of the root the
+    // engine plays and hands the engine the new read-ahead with the epoch its
+    // pages carry; the RT then flips under the crossfade, the playhead stays
+    // put. Main thread. A no-op while stopped. Returns the path read (0 when
+    // no engine).
+    std::uint64_t followPathLatency();
+    // The running engine's read-ahead, for `assert-playback-readahead`:
+    // "readAhead=<in force>|pending=<target>|flips=<running flips>|fade=<N of
+    // the last flip>|timeline=<currentPosition()>|", or "engine=none" while
+    // stopped. Fields are appended, never inserted.
+    std::string describeReadAhead() const;
+
     // Output device selection (for a device-picker UI). The id is a backend
     // device id from outputDevices(); "default" / empty means the system
     // default endpoint. It only STORES the id: the device is opened on it at
@@ -678,6 +691,9 @@ private:
     twEngineClock  engineClock_;
     std::atomic<std::uint64_t> bufferFramesProject_{ 0 };
     std::atomic<std::uint32_t> liveCrossfadeFrames_{ 0 };
+    // The same crossfade in milliseconds, for the engine's read-ahead flip
+    // (proposal 60 M8), which counts engine frames rather than device ones.
+    std::atomic<double> liveCrossfadeMs_{ 2.5 };
     std::atomic<std::uint64_t> liveRateRefusals_{ 0 };
 
     // The callback's planar scratch. Members since proposal 21 L1a: the ring

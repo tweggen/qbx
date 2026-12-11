@@ -95,6 +95,30 @@ private:
 };
 
 /**
+ * assert-playback-readahead - THE RUNNING ENGINE'S ROOT READ-AHEAD (proposal
+ * 60 M8, QBX-413). Reads twSpeaker::describeReadAhead():
+ * `readAhead=<in force>|pending=<target>|flips=<n>|fade=<N>|timeline=<pos>|`,
+ * or `engine=none` while stopped. `contains` / `absent` are substrings
+ * (empty = not checked; at least one). `flips` counts the running flips the
+ * RT made (a latency change while playing; never a start, locate or re-root,
+ * which adopt the target with their seek); `fade` is the last flip's
+ * crossfade length in engine frames.
+ */
+class SAssertPlaybackReadAheadAction : public SAction {
+public:
+    QString name() const override { return QStringLiteral("assert-playback-readahead"); }
+    QStringList knownAttributes() const override
+    { return {QStringLiteral("contains"), QStringLiteral("absent")}; }
+    SApplyResult apply(SProject *project) override;
+    void writeXml(QDomElement &elem) const override;
+    bool readXml(const QDomElement &elem, int version) override;
+
+private:
+    QString contains_;
+    QString absent_;
+};
+
+/**
  * assert-priming - HOW LONG THE FROZEN LANE WAS SILENT after the transport
  * started.
  *

@@ -202,6 +202,11 @@ private:
     // the walk last saw (see walkLatency()).
     std::atomic<std::uint32_t> inputLatency_{ 0 };
     std::atomic<std::uint32_t> walkedBypassDelay_{ 0 };
+    // Proposal 60 M8: the OWN latency the walk last saw. A real change moves
+    // this insert's output in time, so its pages and everything after it on
+    // the walk are stale -- even when no parameter edit staled them (a
+    // plugin's own restart, a preset).
+    std::atomic<std::uint32_t> walkedOwn_{ 0 };
 
     // The D13 bypass copy's input: `frames` frames of every channel of the
     // upstream from `from` on (two pages at most), zero where nothing is.

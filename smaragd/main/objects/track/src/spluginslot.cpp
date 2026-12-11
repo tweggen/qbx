@@ -795,6 +795,11 @@ void SPluginSlot::setBypass( bool bypass )
 
 void SPluginSlot::notifyPluginEdited()
 {
+    // Proposal 60 M8: FIRST let the plugin see the edit and answer a latency
+    // change it causes, so the re-alignment is published before the pages the
+    // edit stales are rendered again: none of them is ever frozen with the
+    // new value under the old alignment.
+    settleAfterHostEdit_();
     if( proc_ ) proc_->bumpParamEpoch();
     invalidateAbove();
     emit paramsChanged();
@@ -931,9 +936,10 @@ void SPluginSlot::applyLatencyRead( const audio::twPluginSlotProcessor::LatencyR
     if( r.changed ) {
         ++latChanges_;
         TW_LOGI( "plugins", "[slot] '%s': latency changed %u -> %u frames (%s); "
-                 "cache and badge updated, nothing invalidated (proposal 60 D7)",
+                 "re-aligning (proposal 60 D7, M8)",
                  qPrintable( getSName() ), (unsigned)r.before, (unsigned)r.now, why );
         emit latencyChanged( (quint32)r.now );
+        realignForLatency_();
     }
     if( paramsMoved ) {
         TW_LOGI( "plugins", "[slot] '%s': parameter count changed to %lld (%s); "
@@ -947,16 +953,55 @@ void SPluginSlot::applyLatencyRead( const audio::twPluginSlotProcessor::LatencyR
                  r.restarted ? "restart honoured" : "compared, not restarted" );
 }
 
+// PROPOSAL 60 M8 (D7, D1, D12): A REAL CHANGE RE-ALIGNS AT ONCE.
+//
+//  1. The project's path latency is re-published NOW, not at the next render
+//     or edit (M4's limit): the walk sees this insert's own latency move and
+//     stales exactly what moved -- this insert, everything after it on the
+//     walk, every sum whose align moved -- and nothing beside it.
+//  2. That publication tells the shell (SAppContext::pathLatencyPublished),
+//     and a RUNNING transport's engine flips its root read-ahead under the
+//     crossfade as soon as the re-aligned pages are in (D12).
+//  3. The live plan is republished (SAppContext::pluginLatencyChanged, queued
+//     to the next turn so a change found deep inside a state load or an edit
+//     does not re-enter the live monitor).
+// Only a REAL change gets here: a re-report of the cached value returns
+// earlier in applyLatencyRead(), which is what keeps trap T1's livelock shut
+// now that acting on latency stales pages.
+void SPluginSlot::realignForLatency_()
+{
+    SProject *project = getProjectSafe();
+    if( !project ) return;
+    ++latRealigns_;
+    project->publishLatency();
+    if( SAppContext::hasInstance() )
+        QTimer::singleShot( 0, this, []() {
+            if( SAppContext::hasInstance() ) SAppContext::get().pluginLatencyChanged();
+        } );
+}
+
+// See notifyPluginEdited(). Guarded: a look that finds a parameter-COUNT
+// change calls notifyPluginEdited() itself.
+void SPluginSlot::settleAfterHostEdit_()
+{
+    if( !proc_ || settling_ ) return;
+    settling_ = true;
+    const audio::twPluginSlotProcessor::LatencyRead r = proc_->settleAfterHostEdit();
+    if( r.requested ) applyLatencyRead( r, true, "host parameter edit" );
+    settling_ = false;
+}
+
 QString SPluginSlot::describeLatency() const
 {
     return QStringLiteral( "cached=%1|requests=%2|rereads=%3|changes=%4|invalidations=%5|"
-                           "restarts=%6|" )
+                           "restarts=%6|realigns=%7|" )
         .arg( reportedLatencyFrames() )
         .arg( latRequests_ )
         .arg( latRereads_ )
         .arg( latChanges_ )
         .arg( invalidations_ )
-        .arg( latRestarts_ );
+        .arg( latRestarts_ )
+        .arg( latRealigns_ );
 }
 
 void SPluginSlot::resetPluginInstances()

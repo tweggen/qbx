@@ -506,6 +506,19 @@ public:
     // restart when the state load made an instance ask for one. Main thread.
     LatencyRead rereadLatency();
 
+    // AFTER A HOST PARAMETER EDIT (proposal 60 M8). M3 left a host edit's
+    // latency change waiting for the plugin's next process() -- and with the
+    // transport stopped for the next RENDER, which was then aligned for the
+    // old value. So: hand the instances their queued edits now
+    // (twPlugin::flushParamEdits; QBX-332's flush, CLAP only), then answer any
+    // request that raised exactly as the poll does. With no render in flight
+    // (try-lock) all of it runs under the lock. With one in flight the flush
+    // relies on the backend's own non-concurrency with process(), and the
+    // answer WAITS for the render (at most one page) only when an instance
+    // actually asked: an edit that moves no latency never blocks the main
+    // thread. Main thread. `requested` false: nothing to answer.
+    LatencyRead settleAfterHostEdit();
+
     // Reset every instance under the lock and forget continuity -- exactly
     // what a page that does not continue the last one does to the plugin (the
     // reset half of inv. 5's continuity rule), without rendering a page. The

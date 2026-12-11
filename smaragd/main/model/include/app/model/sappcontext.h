@@ -111,6 +111,19 @@ public:
     // publish) lives in one place, where the pump and the speaker are.
     virtual void liveLanesChanged() {}
 
+    // THE GRAPH'S PATH LATENCY WAS JUST RE-PUBLISHED (proposal 60 M8, D12):
+    // SProject::publishLatency() ran, after an edit or a plugin's real latency
+    // change. The shell hands a RUNNING transport the new read-ahead at once
+    // (twSpeaker::followPathLatency); with the transport stopped there is
+    // nothing to do, the next start reads it. A notification, not pure.
+    virtual void pathLatencyPublished() {}
+
+    // A PLUGIN'S LATENCY REALLY CHANGED (proposal 60 M8, D7): raised by
+    // SPluginSlot, after it re-published the path, on the next turn of the
+    // event loop. The shell republishes the live plan. Never raised for a
+    // re-report of the same value.
+    virtual void pluginLatencyChanged() {}
+
     // Process-wide instance, set once by SApplication at startup.
     static void setInstance( SAppContext *ctx );
     static SAppContext &get();
