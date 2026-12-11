@@ -4,10 +4,12 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cerrno>
 #include <cstdio>
 #include <cstring>
 #include <ctime>
 #include <mutex>
+#include <system_error>
 #include <thread>
 
 namespace tw {
@@ -95,6 +97,10 @@ struct TwLog::Impl
     FILE                   *fp           = nullptr;
     size_t                  fpBytes      = 0;
     uint64_t                fileCursor   = 0;
+    // Set once the writer has said it cannot write the file (QBX-419), so a
+    // sink that keeps failing reports it once, not on every reopen. Touched
+    // only by the writer thread; setFileSink() clears it before starting one.
+    bool                    fileFailReported = false;
 
     void  appendLocked( LogLevel lvl, uint16_t catId, uint32_t threadId,
                         const char *text, size_t len );
@@ -107,6 +113,7 @@ struct TwLog::Impl
 
     void  writerLoop();
     void  openFile();
+    void  reportFileFailure( const std::string &what );
     void  rotateFile();
     void  closeFile();
 };
@@ -258,6 +265,7 @@ void TwLog::setFileSink( const std::string &dir, size_t maxBytes, int keep )
         // Start from the oldest record still resident, so everything logged
         // before the config directory was known still reaches the file.
         d_->fileCursor   = d_->firstLocked();
+        d_->fileFailReported = false;
     }
 
     {
@@ -605,12 +613,40 @@ void TwLog::Impl::openFile()
     // fileDir is UTF-8 (the app's QString::toStdString() of the config
     // directory). A bare fopen reads it in the ANSI code page on Windows, so
     // under a profile like C:\Users\Jörg the log was never written (QBX-399).
+    //
+    // The directory may not exist yet (QBX-419): on a first run, or with a
+    // fresh SMARAGD_CONFIG_DIR, nothing has made the config directory before
+    // the first settings write, so an open without this wrote no smaragd.log
+    // for the whole run -- the run most likely to need one.
+    if( const std::error_code ec = twMkpathUtf8( fileDir ) ) {
+        reportFileFailure( "cannot create the directory " + fileDir + " ("
+                           + ec.message() + ")" );
+        return;
+    }
     const std::string path = fileDir + "/smaragd.log";
     fp = twFopenUtf8( path, "ab" );
-    if( !fp ) return;
+    if( !fp ) {
+        const int err = errno;
+        reportFileFailure( "cannot open " + path + " ("
+                           + std::error_code( err, std::generic_category() ).message()
+                           + ")" );
+        return;
+    }
     std::fseek( fp, 0, SEEK_END );
     const long pos = std::ftell( fp );
     fpBytes = pos > 0 ? static_cast<size_t>( pos ) : 0;
+}
+
+// Without a file the writer still advances its cursor, so records are lost
+// to the file; say so ONCE, into the ring, where the console tee and the log
+// dock show it. Called from the writer thread, which holds no lock here.
+void TwLog::Impl::reportFileFailure( const std::string &what )
+{
+    if( fileFailReported ) return;
+    fileFailReported = true;
+    TwLog::instance().logStr( LogLevel::Warn, "log", __FILE__, __LINE__,
+                              "log file: " + what
+                              + "; this run's records are not written to a file" );
 }
 
 void TwLog::Impl::closeFile()

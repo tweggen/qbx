@@ -23,9 +23,10 @@
 #      build): a Debug build tees the line live, before --log-level is known.
 #   3. A GUI start (--list-actions, which builds SApplication, attaches the
 #      file sink and exits through the orderly shutdown that flushes it):
-#      smaragd.log in the run's own config directory holds the line. Linux
-#      only, where the offscreen platform needs no display; a non-test start
-#      on macOS would put the app in the Dock and take the foreground.
+#      smaragd.log in the run's own config directory holds the line. The
+#      directory does not exist when the run starts (QBX-419). Linux only,
+#      where the offscreen platform needs no display; a non-test start on
+#      macOS would put the app in the Dock and take the foreground.
 #
 # Invoked as:
 #   cmake -DRUNNER=<smaragd exe> -DCASE=<early_log/startup.qxa>
@@ -92,9 +93,8 @@ if(NOT _n EQUAL 1)
                         "time(s), expected exactly 1 (stderr in "
                         "${OUTDIR}/console_info.stderr.txt)")
 endif()
-# The config directory the run resolved, from main()'s "starting" line. Pass 3
-# needs it to exist beforehand: the file sink opens smaragd.log in it and does
-# not create it, and a fresh SMARAGD_CONFIG_DIR has no <organisation>/ yet.
+# The config directory the run resolved, from main()'s "starting" line: pass 3
+# reads smaragd.log there.
 if(NOT _err MATCHES "starting; log level=[^\n]* dir=([^\n]*)")
     message(FATAL_ERROR "early_log: no 'starting ... dir=' line on the console")
 endif()
@@ -116,7 +116,15 @@ endif()
 # --- 3. a GUI start's log file holds it -------------------------------------
 if(CMAKE_HOST_UNIX AND NOT CMAKE_HOST_APPLE)
     message(STATUS "early_log: GUI start (--list-actions), file sink")
-    file(MAKE_DIRECTORY "${CONFIG_DIR}")
+    # ... in a config directory that DOES NOT EXIST yet, as on a first run
+    # (QBX-419). The file sink creates it: it used to open smaragd.log in it
+    # without, so a first run wrote no log until the first settings write had
+    # made the directory, and this pass had to create it beforehand. The
+    # console passes above may have made it; take it away again.
+    file(REMOVE_RECURSE "${OUTDIR}/config")
+    if(EXISTS "${CONFIG_DIR}")
+        message(FATAL_ERROR "early_log: ${CONFIG_DIR} survived its removal")
+    endif()
     execute_process(
         COMMAND "${CMAKE_COMMAND}" -E env ${ENV_ARGS}
                 QT_QPA_PLATFORM=offscreen

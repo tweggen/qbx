@@ -24,7 +24,8 @@ tw/sinks and tw/analysis both need it and tw/core is the only module both may
 include. QBX-399 added twRemoveUtf8 / twRenameUtf8 (_wremove / _wrename on
 Windows) and routed TwLog's file sink through all three: smaragd.log is opened
 AND rotated by its UTF-8 path, since a sink that opened its file but missed
-its renames would append past fileMaxBytes for ever.)
+its renames would append past fileMaxBytes for ever. QBX-419 added
+twMkpathUtf8, with which the sink creates its directory.)
 twutf8args.h (QBX-403: twUtf8Args, a program's command-line arguments as
 UTF-8 -- on Windows from the wide command line, GetCommandLineW +
 CommandLineToArgvW, because the narrow argv of main() is the ANSI code page
@@ -124,6 +125,19 @@ first writes the resident records at or below minLevel() that a tee which was
 off never printed, under the ring's lock, so none is lost or printed twice.
 Gated by twlog_test (testResizeKeepsResident) and, end to end through main(),
 by qxa.early_log.
+
+**The file sink makes its directory, or says once that it cannot (QBX-419).**
+`setFileSink()` is handed the config directory, which on a first run (or with
+a fresh SMARAGD_CONFIG_DIR) does not exist until the first settings write. The
+writer opened smaragd.log in it without creating it, so such a run wrote no
+log at all and said nothing. Its open now creates the directory and every
+missing parent first (`twMkpathUtf8`, twutf8path.h: std::filesystem through
+u8path, so the name stays intact on Windows), and when the directory cannot
+be made or the file cannot be opened it logs ONE warning in category "log"
+(`log file: cannot ...`) per setFileSink(), into the ring where the console
+and the log dock show it, instead of dropping the records silently. Gated by
+twlog_test (testFileSinkCreatesItsDir) and, through a GUI start whose config
+directory does not exist, by qxa.early_log's file pass.
 
 How to test: `ctest -R 'exact_arithmetic|serialization_roundtrip|twfraction|timemap|twlog'`
 (five executables under core/tests/, linking only tw_core). twlog_test covers

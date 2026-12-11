@@ -82,10 +82,13 @@ public:
     void setMinLevel( LogLevel lvl );
     LogLevel minLevel() const;
 
-    // Start the rotating-file writer in `dir`. Rotates smaragd.log ->
+    // Start the rotating-file writer in `dir` (UTF-8). Rotates smaragd.log ->
     // smaragd.log.1 … .N once it passes maxBytes, keeping `keep` backups.
     // Called once the config directory is known; the ring and console are live
     // from the very first record, so nothing before this call is lost.
+    // The writer CREATES `dir`, parents included, when it does not exist
+    // (QBX-419), and if it cannot create the directory or open the file it
+    // logs one warning (category "log") instead of dropping records silently.
     void setFileSink( const std::string &dir, size_t maxBytes, int keep );
 
     // Flush and join the writer thread. Call from the app's ORDERLY TEARDOWN

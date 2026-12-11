@@ -35,7 +35,9 @@
 
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <string>
+#include <system_error>
 
 #ifdef _WIN32
 
@@ -96,6 +98,25 @@ inline int twRenameUtf8( const std::string &from, const std::string &to )
 #else
     return std::rename( from.c_str(), to.c_str() );
 #endif
+}
+
+// Create the directory a UTF-8 path names, with every missing parent (QBX-419:
+// the log sink's config directory, which on a first run does not exist yet).
+// An empty error_code when the directory exists afterwards -- whether this
+// call made it or it was there already -- the reason otherwise. u8path is
+// what keeps the name intact on Windows: it widens the UTF-8 bytes, where a
+// path built from a narrow std::string would read them in the ANSI code page.
+inline std::error_code twMkpathUtf8( const std::string &dir )
+{
+    std::error_code ec;
+    if( dir.empty() ) return std::make_error_code( std::errc::invalid_argument );
+    const std::filesystem::path p = std::filesystem::u8path( dir );
+    std::filesystem::create_directories( p, ec );
+    std::error_code statEc;
+    if( std::filesystem::is_directory( p, statEc ) ) return std::error_code();
+    if( ec ) return ec;
+    if( statEc ) return statEc;
+    return std::make_error_code( std::errc::not_a_directory );
 }
 
 // sf_open on a UTF-8 path: twSfOpenUtf8( path, SFM_READ, &sfInfo ).
