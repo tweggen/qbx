@@ -1,0 +1,128 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  PROPOSAL 60 M6 (QBX-411, folded into M4's PR): PLAYBACK READS THE ROOT AT
+  P + path(root) (D2, D11). A LATENT INSERT COSTS PLAYBACK NOTHING: THE LAG IS
+  0, THE CHANNELS ARE EQUAL, AND PLAYBACK STARTS ON TIME.
+
+  Two tracks play the same sawtooth from frame 0, track 0 hard LEFT and dry,
+  track 1 hard RIGHT through tw.test.clap.latency with Latency set to 4800
+  (0.1 s; set at runtime, rendered once so the plugin applies it, then the
+  slot's poll moves the cache). The master aligns the dry track by 4800 (M4),
+  and the playback engine reads the root 4800 frames ahead of the transport,
+  so every frame the device plays is the timeline's own.
+
+  Measured on the capture backend (dump-playback-capture). Capture frame 0 is
+  the device start; stripLeadZeroBlocks drops whole all-zero blocks the box
+  may insert before the first pulled block (QBX-397), and the material starts
+  at timeline frame 0, so the first kept block is the timeline's first. That
+  makes the absolute onset a measurement of WHERE PLAYBACK STARTS: the dry
+  control measured 6618 (the sawtooth's own onset at the default threshold),
+  and the band is 6618 +- 16, two-sided. A missing read-ahead plays the mix
+  4800 frames late; the strip then drops four whole zero blocks and leaves
+  704 frames, so it reads 7322 (measured on #524's M4 head 38c8648d), well
+  outside the band.
+
+  (A) The CONTROL, before any latency: the dry onset, the band every later
+      start must hit.
+  (B) From 0 with the latent insert: the left channel starts in the same
+      band as (A) (on time), the right channel starts on the same frame (lag
+      0), and the channels are EQUAL over the whole capture (max difference
+      0: assert-channels-differ rejected at minDiffRms 1e-9, below one 16-bit
+      step).
+  Between them, the latent track's METER at 195000, after its clip's end:
+  silent, because the probe reads the tap path(tap) ahead (it read the
+  track's own output there, still sounding, before M6).
+  (C) From a LOCATE to 96000: lag 0 and equal channels again.
+  (D) A LIVE locate while playing (the RT adopts the seek and the read-ahead
+      with it): the channels stay equal across the jump.
+  Before M6 (#524's M4 head) the whole aligned mix played 4800 frames late:
+  (B)'s onsets missed the band. Before M4 only the right channel was late.
+-->
+<SActionScript version="1" name="latency_playback_aligned">
+  <setup project="new"/>
+  <actions>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-sample trackPath="0" filePath="../test_sawtooth.wav" timePos="0"/>
+    <add-sample trackPath="1" filePath="../test_sawtooth.wav" timePos="0"/>
+    <set-track-pan trackPath="0" pan="-1"/>
+    <set-track-pan trackPath="1" pan="1"/>
+
+    <!-- ===== (A) the control: no latency ================================ -->
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead minAdvance="4096" timeoutMs="30000"/>
+    <wait-ms ms="1000"/>
+    <toggle-playback play="0"/>
+    <dump-playback-capture filename="pb_dry.wav" minFrames="24000" stripLeadZeroBlocks="1"/>
+    <assert-audio-onset filename="pb_dry.wav" channel="0" minFrame="6602" maxFrame="6634"/>
+    <assert-audio-onset filename="pb_dry.wav" channel="1" refChannel="0"
+                        minFrame="0" maxFrame="0"/>
+
+    <!-- ===== the latent insert, Latency 4800 ============================= -->
+    <insert-plugin trackPath="1" slotIndex="0" format="clap"
+                   uid="tw.test.clap.latency" name="Smaragd Test Latency" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <set-plugin-param trackPath="1" slotIndex="0" paramId="1" value="4800"/>
+    <!-- The plugin applies a value inside its next process(); the cache
+         follows on the slot's poll (M3). -->
+    <render filename="pb_settle.wav" format="wav" quality="10" durationSec="0.5"/>
+    <wait-ms ms="800"/>
+    <assert-plugin-strip trackPath="1" slotIndex="0" contains="|latency=4800|"/>
+    <assert-path-latency trackPath="1" own="4800" path="4800" align="0"/>
+    <assert-path-latency trackPath="0" own="0" path="0" align="4800"/>
+
+    <!-- THE METER FOLLOWS (twLevelProbe reads its tap at pos + path(tap)).
+         The clip ends at 192000. At 195000 nothing is HEARD from the latent
+         track any more, though its own output still carries material until
+         196800; at 100000 it is sounding. -->
+    <!-- Centred for the measurement: the probe's single lane is channel 0,
+         which a hard-right track leaves empty. -->
+    <set-track-pan trackPath="1" pan="0"/>
+    <assert-meter trackPath="1" position="195000" maxRms="0.001"/>
+    <assert-meter trackPath="1" position="100000" minRms="0.05"/>
+    <set-track-pan trackPath="1" pan="1"/>
+
+    <!-- ===== (B) from 0 ================================================== -->
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead minAdvance="4096" timeoutMs="30000"/>
+    <wait-ms ms="1000"/>
+    <toggle-playback play="0"/>
+    <dump-playback-capture filename="pb_lat0.wav" minFrames="24000" stripLeadZeroBlocks="1"/>
+    <assert-audio-onset filename="pb_lat0.wav" channel="0" minFrame="6602" maxFrame="6634"/>
+    <assert-audio-onset filename="pb_lat0.wav" channel="1" minFrame="6602" maxFrame="6634"/>
+    <assert-audio-onset filename="pb_lat0.wav" channel="1" refChannel="0"
+                        minFrame="0" maxFrame="0"/>
+    <assert-channels-differ filename="pb_lat0.wav" channelA="0" channelB="1"
+                            minRmsDelta="0" minDiffRms="0.000000001" expectReject="true"/>
+
+    <!-- ===== (C) from a locate =========================================== -->
+    <set-locator position="96000"/>
+    <toggle-playback play="1"/>
+    <wait-playhead minAdvance="4096" timeoutMs="30000"/>
+    <wait-ms ms="1000"/>
+    <toggle-playback play="0"/>
+    <dump-playback-capture filename="pb_lat96k.wav" minFrames="24000" stripLeadZeroBlocks="1"/>
+    <assert-audio-onset filename="pb_lat96k.wav" channel="1" refChannel="0"
+                        minFrame="0" maxFrame="0"/>
+    <assert-channels-differ filename="pb_lat96k.wav" channelA="0" channelB="1"
+                            minRmsDelta="0" minDiffRms="0.000000001" expectReject="true"/>
+
+    <!-- ===== (D) a LIVE locate, while playing (the RT adopts the seek) ===== -->
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead minAdvance="4096" timeoutMs="30000"/>
+    <wait-ms ms="500"/>
+    <set-locator position="144000"/>
+    <wait-ms ms="1000"/>
+    <toggle-playback play="0"/>
+    <dump-playback-capture filename="pb_live_locate.wav" minFrames="24000" stripLeadZeroBlocks="1"/>
+    <assert-channels-differ filename="pb_live_locate.wav" channelA="0" channelB="1"
+                            minRmsDelta="0" minDiffRms="0.000000001" expectReject="true"/>
+    <assert-render-policy maxMissPages="0"/>
+  </actions>
+  <assertions>
+    <assert-track-count equals="2"/>
+  </assertions>
+</SActionScript>

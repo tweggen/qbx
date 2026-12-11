@@ -1015,3 +1015,38 @@ it with the hazard fully present. They are owned under a Closure now, and the
 sabotage measurement is the pair: re-rooted it reads **0**; ownership on with
 the re-rooting REVERTED, `assert-render-policy` FAILS on both
 `master_closure_heard_ring` and `master_insert_while_monitoring`.
+
+## The root is read ahead by its path latency (proposal 60 D11, M6 = QBX-411)
+
+The frozen graph aligns every sum (M4), so the root's output carries the
+timeline's frame X - path(root) at X. Playback therefore reads it at the
+ROOT-READ position P + path(root) for timeline P, and the offset lives at ONE
+seam, the engine's API (docs/contracts/POSITION_DOMAINS.md):
+
+1. Inside `AudioEngine` every position is root-read: `currentPos_`, the held
+   page and its cursor, the readahead frontier and its jump/wrap detection,
+   `loopStart_`/`loopEnd_`, an adopted seek target. None of that code changed.
+2. Across the API every position is TIMELINE: `seekTo()`, `requestSeek()` and
+   `setLoopBoundaries()` take it, `currentPosition()` answers it (root-read
+   minus the read-ahead in force). So the published playhead, the live gate's
+   `wantPos`, the live clock stamps and the record anchor are timeline, as
+   before PDC. `rootReadPosition()` exposes the root-read position for the one
+   kind of caller that needs it: a warm-up or probe of root pages.
+3. The read-ahead is adopted ONLY together with a seek: `setReadAhead()`
+   records a target, and `seekTo()` or the RT's adoption of a `requestSeek()`
+   takes target and position in one step (loop bounds re-derived from their
+   timeline copies), so `currentPosition()` never mixes an old position with a
+   new offset.
+4. twSpeaker publishes `twComponent::publishPathLatency()` of the root the
+   engine will play, and sets the target, before every `startOutput()` seek,
+   every `requestSeek()`, and both directions of a re-root (the root below the
+   master lacks the master lane's inserts, so its path may differ). The
+   re-root warm-up and its warm/cold probe, and `warmFrozenLane()`, name pages
+   at the root-read position the next seek will read.
+5. With no latent plugin the read-ahead is 0 and the engine is the pre-M6 one.
+
+Not here: a latency change while playing is adopted at the next start, locate
+or re-root, not at once (M8, D12); the live pump's frozen inputs and the
+backing delay D (M10). Gates: `latency_playback_aligned`,
+`latency_record_over_latent_mix`.
+

@@ -560,7 +560,7 @@ fix (M2) has already landed as QBX-400. Every other row is one ticket.
 | **M3** | **EXECUTED, QBX-407** (see the correction below). **Latency cache and change detection** (D7, §3.6): the cached atomic on the processor; the guard moved into `SPluginSlot`; the editor-less poll; CLAP `clap.latency` host extension; VST3 `kLatencyChanged`. No alignment yet: a change only updates the cache and the badge. | Changing `Latency` at runtime updates the cache once. Fifty resets re-reporting the same value rebuild nothing (the D7 counter is 0); `plugin_restart_no_livelock` stays green. | M1 |
 | **M4** | **EXECUTED, QBX-409** (see the correction below). **Graph latency and alignment at every sum** (D1, D2, §3.1, §3.3, §3.8 for plugins): `own`/`path`/`align`; offset reads at `twMixer` and the clip sum; `planPage` declaring both pages; the render session reading the root at `P + path(root)` (D11); plugin automation at `P - Lin`; the bypass copy delayed by the cached latency (D13). | The dry-L / latent-R render: lag 0, `R == L` byte for byte (it is the M1 case's verdict reversed). The same with the latent insert BYPASSED: still lag 0 against the dry track, and `assert-path-latency` unchanged across the toggle. A latent insert on a FOLDER child against a dry sibling. An automation step on a plugin after a latent insert lands on the material's frame. `assert-path-latency` reports `path` and `align`. Every golden unchanged (inv. 7). | M2, M3 |
 | **M5** | **EXECUTED, QBX-410** (see the correction below). **Sends, returns and keys** (D5): the send bus as a sum, the return through the master sum, the key aligned with the main input; send levels and gain-stage curves at `P - Lin`. | A latent insert on a send lane against the dry track (render lag 0); a latent insert before a split's aux, return against dry; a latent key into `tw.test.clap.duck`: the duck lands on the beat. | M4 |
-| **M6** | **Playback** (D2, D11): the readahead and the RT read the root at `P + path(root)`; locate and page warming at the offset position. | The dry-L / latent-R playback capture from 0 and from a locate: lag 0, max difference 0; the first material frame lands where it does with no latent insert (playback starts on time). | M4 |
+| **M6** | **EXECUTED, QBX-411** (see the correction below). **Playback** (D2, D11): the readahead and the RT read the root at `P + path(root)`; locate and page warming at the offset position. | The dry-L / latent-R playback capture from 0 and from a locate: lag 0, max difference 0; the first material frame lands where it does with no latent insert (playback starts on time). | M4 |
 | **M7** | **Captures and bounces store aligned pages** (D8): an arrangement capture and a sampler bounce read their inner root ahead and report 0. | **The author's gate:** a latent insert inside an arrangement placed as an asset, rendered against a dry reference in the outer root: lag 0, and the inner latency is NOT added again (a second latent insert outside proves single compensation). A sampler bounce of latent content plays aligned. | M4, M6 |
 | **M8** | **Runtime changes rebuild alignment** (D7, D1, D12): a real change recomputes `path` and invalidates exactly the moved pages; a running transport jumps the root read-ahead at once under the flip crossfade; the live plan republishes. | Changing `Latency` mid-project re-aligns the next render; changing it during playback moves the capture by exactly the difference after one crossfade, and never stalls; a same-value re-report under playback does not stall playback (the livelock shape with alignment armed). | M3, M6 |
 | **M9** | **One output-latency conversion** (D4 prerequisite): merge `saudiorecorder.cpp:425-435` into `SApplication::outputLatencyFramesProject()`. No behaviour change. **EXECUTED, QBX-408 (2026-12-09).** Measured first: the two copies gave the same frames at every anchor over project 48 k / 44.1 k x device 48 k / 44.1 k x input 48 k / 44.1 k, each with a +20 ms user offset (e.g. 1024 device frames at 48 k -> 941 at 44.1 k in both). Gate: `record_rate_44k_on_48k_device`. Measured beside it, NOT changed (input side, readout only): `inputLatencyFramesProject()` does not scale the bridge's input latency, while the recorder's placement does, so on an input whose rate differs from the project's the latency readout and the placement disagree (4800 shown, 5224 placed, for a 44.1 k input in a 48 k project). **Input side EXECUTED, QBX-417 (2026-12-09):** `inputLatencyFramesProject()` scales by `projectRate / inputRate` and the recorder reads it, so each conversion exists once; measured equal to the recorder's former copy first. Gate: `record_rate_input_readout`. | Every `record_*` case unchanged; a 44.1 k project on a 48 k capture device places identically before and after; sabotage the shared function and watch the recorder's case fail too. | — |
@@ -703,8 +703,9 @@ open, as built:
 - **Range invalidation is widened by path**: a component's pages are staled
   over `[s, e + path(this))`, the edit's material reaching it up to path
   later. Conservative, exact at 0.
-- **What playback does meanwhile (until M6):** it reads the root at P, so it
-  hears the ALIGNED mix, late by path(root) -- coherent, every track late by
+- **What playback does meanwhile (until M6):** (M6 followed, QBX-411; #524
+  merged without it) it reads the root at P, so it hears the ALIGNED mix, late
+  by path(root) -- coherent, every track late by
   the same amount, where before M4 only the latent track was late. The live
   lane is untouched (M10): in LinearSplit the RT adds the ring at P to a root
   that is path(root) late; in Closure the pump's frozen inputs are unaligned
@@ -802,6 +803,75 @@ open, as built:
   | a bypassed slot drops its key from the walk | `latency_key_duck` (A''), by the seam only: an offline render cannot hear it, because the root read-ahead absorbs a whole track's shift |
   | the pre-roll window not moved by mainAlign | NOTHING: it needs a LATENT keyed effect, and no fixture is both |
   | `latencyInputs()` without the key | NOTHING: only the describe seam's `align` search reads it, and no case asks it about a key lane |
+
+**Correction from the build, M6 (QBX-411, 2026-12-11).** #524 merged M4
+without M6, so main briefly played the whole aligned mix `path(root)` late;
+M6 closes that. As built:
+
+- **One offset, at the engine's boundary.** `AudioEngine` keeps every
+  position it owns -- `currentPos_`, the page cursor, the readahead frontier,
+  the loop bounds, an adopted seek -- in the ROOT-READ domain (timeline +
+  `readAhead()`), and every position that crosses its API in TIMELINE:
+  `seekTo()`, `requestSeek()` and `setLoopBoundaries()` take timeline,
+  `currentPosition()` answers timeline. The RT read, the readahead, the loop
+  wrap and the re-root's own seek therefore needed no change at all; they
+  were already consistent among themselves. (`docs/contracts/
+  POSITION_DOMAINS.md` names the domain.)
+- **The read-ahead is adopted by a seek, never in the middle of one.**
+  `setReadAhead()` records a target; `seekTo()` (start) and the RT's adoption
+  of a `requestSeek()` (locate, re-root) take it together with the position,
+  so `currentPosition()` never mixes an old internal position with a new
+  offset. Loop bounds are kept in timeline and re-derived at adoption.
+- **twSpeaker publishes before it seeks**: `twComponent::publishPathLatency()`
+  of the root the engine is about to play (the root below the master in a
+  closure, which lacks the master lane's inserts) at `startOutput()`, at every
+  `requestSeek()`, and at both directions of a re-root. The re-root warm-up and
+  its warm/cold probe name the page the re-root's seek will READ (timeline +
+  the pending read-ahead), as does `warmFrozenLane()` for a count-in.
+- **Meters follow**: `twLevelProbe` measures its tap at `pos + path(tap)`, so
+  a track meter and the master meter show what is heard at the playhead (a
+  latent track's own output carries its material `path` later). Not a new
+  conversion: D6's heard-position term (device latency + D) is still M11's.
+- **What the positions mean now.** The transport position, the published and
+  drawn playhead, the locator, the loop bounds, the live lane's gate position
+  and the record anchor are all TIMELINE, as before PDC; the device plays the
+  timeline's own frame at that position (the drawn playhead still leads what
+  is heard by the device output latency, shell inv. 6 unchanged). A take
+  recorded over a latent mix is placed exactly as before #524
+  (`latency_record_over_latent_mix`: record_punch's numbers, and the same
+  input position code at the take's start).
+- **The live lane is untouched (M10).** In LinearSplit the RT adds the ring at
+  the TIMELINE block start to a root that is now read on time, so a performer
+  hears the backing on time and the monitored input late by its live chain's
+  latency, as before PDC (the constrain-off backing delay D is M10's). In
+  Closure the pump sums its frozen inputs unaligned at its own position, as
+  before.
+- **A latency change while playing** is picked up at the next start, locate
+  or re-root (each republishes); in between the mix stays coherent and is
+  heard early or late by the change. The immediate crossfaded jump is M8's.
+- **Gates:** `qxa.latency_playback_aligned` (dry-L / latent-R at Latency 4800
+  on the capture backend: from 0, the left onset in the dry control's band
+  6618 +- 16, lag 0 and R == L over the capture; from a locate and across a
+  live locate, lag 0 and R == L; `maxMissPages="0"`) and
+  `qxa.latency_record_over_latent_mix` (a regression guard: it passes on
+  #524's head too), and `playback_test` "proposal 60 M6" (a position-naming
+  root: start, live locate and cycle wrap read the root at P + read-ahead,
+  `currentPosition()` stays timeline). Sabotaged arm by arm:
+  - `seekTo()` without the read-ahead: the playback case, the record case
+    and `playback_test` all fail.
+  - The RT's seek adoption without it: `playback_test` fails.
+  - `currentPosition()` leaking the root-read position: `playback_test`
+    fails. The record case did NOT bite here; the punch's placement comes
+    from the input stream, not from the published playhead.
+  - Loop bounds not offset: the record case and `playback_test` fail.
+  - twSpeaker not publishing: the playback case fails.
+  - The probe not shifted: the meter check fails. This took a fix to the
+    verb first: assert-meter now freezes every page the probe may read,
+    because a miss reads as silence.
+  - NOT gated: the re-root warm-up/probe naming the root-read page. It needs
+    a closure plus latency; every reroot case stayed green with it reverted.
+    Also not gated: the count-in warm-up's offset, and a locate republishing
+    after a latency change.
 
 ## 9. Questions raised by the first draft, and the author's answers (2026-12-09)
 

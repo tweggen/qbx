@@ -3838,6 +3838,73 @@ int main()
               "QBX-320: cycling: a playhead AT loopEnd goes to loopStart first");
     }
 
+    // PROPOSAL 60 M6 (QBX-411): THE ROOT IS READ AHEAD. Every position across
+    // the engine's API is TIMELINE; inside, the root is read at timeline +
+    // readAhead(), and the read-ahead is adopted only TOGETHER with a seek.
+    // RampComponent names its own position in every sample, so the pulled
+    // value says which root frame the engine read.
+    {
+        printf("\n=== proposal 60 M6: the engine reads the root at P + readAhead ===\n");
+        auto src = std::make_shared<RampComponent>(env);
+        src->init();
+        audio::AudioEngine engine(src, (uint32_t)env.getSRate());
+        constexpr length_t BLOCK = 1024;
+        std::vector<float> L(BLOCK), R(BLOCK);
+
+        // A start: seekTo() adopts the target set before it.
+        engine.setReadAhead(1000);
+        CHECK(engine.readAhead() == 0, "M6: setReadAhead alone adopts nothing (no seek yet)");
+        engine.seekTo(5000);
+        CHECK(engine.readAhead() == 1000, "M6: seekTo adopts the pending read-ahead");
+        CHECK(engine.currentPosition() == 5000, "M6: currentPosition() is TIMELINE after a seek");
+        CHECK(engine.rootReadPosition() == 6000, "M6: the root is read at P + readAhead");
+        engine.startReadahead();
+        bool got = false;
+        uint64_t before = 0;
+        for (int i = 0; i < 500 && !got; ++i) {
+            before = engine.currentPosition();
+            length_t n = pullLR(engine, L, R, BLOCK);
+            if (n == BLOCK && L[0] != 0.0f) got = true;
+            else std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        CHECK(got, "M6: playback from a read-ahead start produces audio");
+        CHECK(got && L[0] == rampVal((long long)(before + 1000)),
+              "M6: the first pulled frame is the ROOT's frame P + 1000");
+        CHECK(engine.currentPosition() == before + BLOCK,
+              "M6: the timeline position advances by the frames pulled");
+
+        // A live locate: the RT adopts the seek and the new read-ahead at once.
+        engine.setReadAhead(2000);
+        engine.requestSeek(20000);
+        got = false;
+        for (int i = 0; i < 500 && !got; ++i) {
+            length_t n = pullLR(engine, L, R, BLOCK);
+            if (n == BLOCK && engine.readAhead() == 2000 && L[0] != 0.0f) got = true;
+            else std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        // The first full block after the adoption starts at 20000, or later
+        // if the readahead was still behind for a block or two; either way the
+        // pulled frame is the root's frame timeline + 2000.
+        const uint64_t after = engine.currentPosition();
+        CHECK(got && after >= 20000 + BLOCK && after < 20000 + 64 * BLOCK,
+              "M6: a live locate lands on the TIMELINE target");
+        CHECK(got && L[0] == rampVal((long long)(after - BLOCK + 2000)),
+              "M6: after a live locate the root is read at P + the NEW read-ahead");
+
+        // Loop bounds are TIMELINE: a wrap returns to loopStart's timeline
+        // frame, read at loopStart + readAhead.
+        engine.setLoopBoundaries(true, 0, 3ull * BLOCK);
+        engine.requestSeek(2ull * BLOCK);
+        bool sawWrap = false;
+        for (int i = 0; i < 2000 && !sawWrap; ++i) {
+            length_t n = pullLR(engine, L, R, BLOCK);
+            if (n == BLOCK && L[0] == rampVal(2000)) sawWrap = true;
+            else if (n < BLOCK) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        CHECK(sawWrap, "M6: a cycle wraps to the TIMELINE loop start, read ahead");
+        engine.stopReadahead();
+    }
+
     printf(failures ? "\n%d FAILURE(S)\n" : "\nall playback tests passed\n",
            failures);
     return failures ? 1 : 0;

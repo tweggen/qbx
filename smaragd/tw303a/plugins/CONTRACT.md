@@ -1031,11 +1031,11 @@ Known debt:
   M4 (QBX-409) COMPENSATED IN THE FROZEN GRAPH: every sum aligns its inputs
   and the render reads the root ahead by its path (graph CONTRACT L1-L3,
   render CONTRACT, D1/D2/D11), so a latent insert's output still leaves the
-  insert `latency` late and is lined up where it meets the rest. Not yet: the
-  playback read (M6, the root is read at P, so playback hears the aligned mix
-  path(root) late), captures and bounces (M7), runtime changes under a
-  running transport (M8), the live lane (M10). The send bus, the return and
-  the key are compensated since M5 (QBX-410), below.
+  insert `latency` late and is lined up where it meets the rest; since M6
+  (QBX-411) playback reads the root ahead too, so it starts on time. The send
+  bus, the return and the key are compensated since M5 (QBX-410), below. Not
+  yet: captures and bounces (M7), runtime changes under a running transport
+  (M8), the live lane (M10).
   (The effect pre-roll of inv. 40 is not compensation: it fills a latent
   effect's delay line at an out-of-order page.) What the INSERT does for M4:
   - its path is own + Lin, where Lin = max(path(port 0), path(key)) (the key

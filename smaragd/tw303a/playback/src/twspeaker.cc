@@ -15,6 +15,28 @@
 #include <cstdio>
 #include <thread>
 
+// PROPOSAL 60 M6 (D11): publish the path latency of the root the engine is
+// about to play -- the graph's own walk, main thread -- and have the engine
+// read it that far ahead from its next seek on. Every start, locate and
+// re-root calls this before it seeks, so the read-ahead always belongs to the
+// root being read. 0 for a graph with no latent plugin: the pre-M6 engine.
+static std::uint64_t syncReadAhead(audio::AudioEngine &engine,
+                                   const std::shared_ptr<twComponent> &root)
+{
+    const std::uint64_t ra = root ? (std::uint64_t) twComponent::publishPathLatency(root) : 0u;
+    engine.setReadAhead(ra);
+    return ra;
+}
+
+// The ROOT-READ position the engine's next seek will land on: the timeline
+// playhead plus the read-ahead that seek adopts. What a warm-up or a probe of
+// the root's pages must name (M6); never a transport position.
+static offset_t nextRootReadPosition(const audio::AudioEngine &engine)
+{
+    return (offset_t) (engine.currentPosition() + engine.pendingReadAhead());
+}
+
+
 // All diagnostic output in this file goes through the log sink under the
 // "playback" category, tagged with the function so each line is self-locating
 // and greppable. TwLog flushes the console tee immediately, so the last message
@@ -207,6 +229,10 @@ bool twSpeaker::startOutput()
     // before this demand existed.
     engine->setFrozenDemandRoot(liveFrozenRootUnderMaster_);
 
+    // PROPOSAL 60 M6: the locator is TIMELINE; the engine reads the root it
+    // plays path(root) ahead of it, so playback starts on time (D11).
+    syncReadAhead(*engine, liveFrozenRootUnderMaster_ ? liveFrozenRootUnderMaster_
+                                                       : synthOutput);
     engine->seekTo((offset_t) context_->locatorPosition());
     engine->startReadahead();
 
@@ -455,6 +481,11 @@ void twSpeaker::setLiveMasterClosure(
             // until SLiveMonitor publishes the linear one, and the root above
             // the master runs exactly those processors.)
             const std::shared_ptr<twComponent> &nr = liveFrozenRootUnderMaster_;
+            // Proposal 60 M6: the root below the master has its OWN path (it
+            // lacks the master lane's inserts); the re-root's seek adopts it,
+            // and the warm-up and the probe below name the page that seek
+            // will read.
+            if (nr) syncReadAhead(*e, nr);
             std::shared_ptr<twOutputPage> rerootPage, rerootNext;
             if (nr && e->readaheadActive()) {
                 if (staleRerootForTest_.exchange(false, std::memory_order_relaxed))
@@ -464,7 +495,7 @@ void twSpeaker::setLiveMasterClosure(
                 // Probed apart from the warm-up, so a gate sees a cold re-root
                 // whether or not the warm-up ran.
                 const offset_t cap = (offset_t) twOutputPage::FRAME_CAPACITY;
-                const offset_t ps  = twFloorAlign((offset_t) e->currentPosition(), cap);
+                const offset_t ps  = twFloorAlign(nextRootReadPosition(*e), cap);
                 auto pg = currentRootPageAt(*nr, ps);
                 const bool current = pg != nullptr;
                 (current ? warmReroots_ : coldReroots_).fetch_add(1, std::memory_order_relaxed);
@@ -502,8 +533,14 @@ void twSpeaker::setLiveMasterClosure(
     liveMasterClosure_.store(closure, std::memory_order_release);
     liveFrozenRootUnderMaster_ = closure ? frozenRootUnderMaster
                                          : std::shared_ptr<twComponent>();
-    if (auto e = engineSnapshot())
+    if (auto e = engineSnapshot()) {
+        // Proposal 60 M6: the read-ahead of the root the re-root lands on (the
+        // engine's own root when it leaves the closure), adopted by its seek.
+        syncReadAhead(*e, liveFrozenRootUnderMaster_ ? liveFrozenRootUnderMaster_
+                          : ( context_ ? context_->rootComponent()
+                                       : std::shared_ptr<twComponent>() ));
         e->setFrozenDemandRoot(liveFrozenRootUnderMaster_);
+    }
 }
 
 void twSpeaker::startRerootCacheHold(const std::shared_ptr<twComponent> &root,
@@ -548,7 +585,7 @@ void twSpeaker::warmRerootTarget(audio::AudioEngine &engine,
     // demand does not promise a current page (verify-at-publish may re-stale
     // it), so completion is followed by a re-check and, if needed, a re-demand.
     while (std::chrono::steady_clock::now() < deadline) {
-        const offset_t ps = twFloorAlign((offset_t) engine.currentPosition(), cap);
+        const offset_t ps = twFloorAlign(nextRootReadPosition(engine), cap);
         if (isCurrent(ps) && isCurrent(ps + cap)) { warm = true; break; }
         // Two pages: the playhead's, and the next, so a playhead close to a
         // page boundary does not cross into a cold page before the readahead,
@@ -586,6 +623,9 @@ void twSpeaker::warmFrozenLane(offset_t pos)
 
     const offset_t page  = (offset_t) twOutputPage::FRAME_CAPACITY;
     if (pos < 0) pos = 0;
+    // Proposal 60 M6: `pos` is TIMELINE; the root is read path(root) ahead of
+    // it, so that is where the priming pages are.
+    pos += (offset_t) twComponent::publishPathLatency(root);
     const offset_t start = twFloorAlign(pos, page);
     // Cover the SAME window startPlayback() will wait for, measured from the
     // playhead rather than from the page it sits in - one authority for the
@@ -799,6 +839,9 @@ void twSpeaker::requestSeek(offset_t frame)
     // post the seek; the engine adopts it on the RT thread. No engine == not
     // playing, so nothing to do (startOutput seeks from the locator itself).
     if (auto engine = engineSnapshot()) {
+        // Proposal 60 M6: a locate re-reads the root's path, so the seek lands
+        // on the root-read position of the graph as it is NOW.
+        syncReadAhead(*engine, engine->frozenRoot());
         engine->requestSeek((uint64_t) frame);
     }
 }

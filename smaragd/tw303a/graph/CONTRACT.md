@@ -216,7 +216,8 @@ L1. PATH AND ALIGN ARE PUBLISHED VALUES, COMPUTED ON THE MAIN THREAD (M4).
    of any of them on the walk -- has its content
    epoch bumped, AFTER the stores, so a page stamped with the new epoch was
    rendered with the new values. Nothing in a render walks the graph. Who
-   publishes: RenderSession::start() over its root (D11), SProject::
+   publishes: RenderSession::start() over its root (D11), twSpeaker before
+   every playback start, locate and re-root (M6), SProject::
    publishLatency() over every root (coalesced after every render-path
    invalidation, and run by assert-path-latency before it reads).
 L2. A SUM'S ALIGNMENT IS AN OFFSET READ. twMixer reads an aligned input's

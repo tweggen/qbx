@@ -82,6 +82,16 @@ bool twLevelProbe::advanceTo( offset_t pos, twLevelSampleSet &out, int wantLanes
 
     if( !tap_ ) { ++misses_; return false; }
 
+    // PROPOSAL 60 D11 (M6, QBX-411): THE TAP IS READ AHEAD BY ITS PATH
+    // LATENCY. `pos` is the TIMELINE position; what is heard at it left the
+    // tap path(tap) frames later in the tap's own output (a latent insert
+    // delays it there, and every sum above aligns everything else to it), so
+    // the tap's pages are measured at pos + path(tap): a meter shows what is
+    // heard at the playhead, as the playback engine reads the root at
+    // P + path(root). 0 -- every tap with no latent plugin upstream -- is the
+    // pre-M6 read. The path is the latency walk's published value.
+    pos += (offset_t) tap_->pathLatencyFrames();
+
     // --- the window that just elapsed, [winStart, pos)
     offset_t winStart;
     if( !havePos_ || pos <= lastPos_ ) {
