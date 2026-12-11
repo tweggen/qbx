@@ -500,9 +500,9 @@ today, and stay true until then. Line numbers are on `1c2e8e70`.
 | `smaragd/main/pluginui/src/splugineffectstrip.cpp:437-440` | the badge tooltip: "NOT compensated: the live monitoring lane has no delay line …" | M10 (M4 for the frozen half) |
 | `splugineffectstrip.cpp:582-583` | the chain footer tooltip: "Reported by the plugins, NOT compensated. Plugin delay compensation is not implemented." | M4 |
 | `splugineffectstrip.cpp:579` | "Chain latency: %1": stays, but now means what monitoring through the chain costs while not constrained | M10 |
-| `docs/ACTIONS.md:150` | "There is no PDC across a send (D8)" | M5 |
-| `docs/ACTIONS.md:216` | "No PDC across an aux bus (D10)" | M5 |
-| `docs/ACTIONS.md:359` | "No PDC across a key (D10)" | M5 |
+| `docs/ACTIONS.md:150` | "There is no PDC across a send (D8)" | M5: **flipped, QBX-410** ("A send is compensated") |
+| `docs/ACTIONS.md:216` | "No PDC across an aux bus (D10)" | M5: **flipped, QBX-410** ("An aux bus is compensated") |
+| `docs/ACTIONS.md:359` | "No PDC across a key (D10)" | M5: **flipped, QBX-410** ("A key is compensated") |
 | `docs/PROJECT_OVERVIEW.md:166-171` | §5 of the standing limitations, "No plugin delay compensation" | M10 (the last behaviour milestone) |
 
 ### 7.3 Plans (dated corrections, done by THIS proposal's commit)
@@ -534,10 +534,12 @@ next touched, or at M12:
 - `smainwindow.cpp:835-837`: M10.
 - `sstdmixer.h:156-161`: says there is no send tap and that latency
   compensation across a send is unimplemented. The first half is already stale
-  (47 built the tap). M5.
+  (47 built the tap). M5: **flipped, QBX-410** (both halves).
 - `tests/cases/plugin_ui_strip_and_editor.qxa:64-69` ("Nothing compensates …
   PDC is out of scope"): M4.
-- `tests/cases/send_lane_shape.qxa:12-14` (pre-47 wording): M5.
+- `tests/cases/send_lane_shape.qxa:12-14` (pre-47 wording): M5: **flipped,
+  QBX-410** (a dated note: the case's claim, a send lane with no tap changes
+  nothing audible, still holds).
 
 **Not this feature, but the same words:** `twliveclock.h:51` ("deliberately NOT
 latency-compensated") is about the device clock the pump follows. It stays
@@ -557,7 +559,7 @@ fix (M2) has already landed as QBX-400. Every other row is one ticket.
 | **M2** | **QBX-400: effect pre-roll = latency, capped at 4 s** (D9, §3.7). **EXECUTED, #510**, before this plan merged. | `qxa.effect_latency_preroll` (playback, `TW_TESTCLAP_LATENCY=1000`, `maxMissPages="0"`) and `plugins_test` "QBX-400". | — |
 | **M3** | **EXECUTED, QBX-407** (see the correction below). **Latency cache and change detection** (D7, §3.6): the cached atomic on the processor; the guard moved into `SPluginSlot`; the editor-less poll; CLAP `clap.latency` host extension; VST3 `kLatencyChanged`. No alignment yet: a change only updates the cache and the badge. | Changing `Latency` at runtime updates the cache once. Fifty resets re-reporting the same value rebuild nothing (the D7 counter is 0); `plugin_restart_no_livelock` stays green. | M1 |
 | **M4** | **EXECUTED, QBX-409** (see the correction below). **Graph latency and alignment at every sum** (D1, D2, §3.1, §3.3, §3.8 for plugins): `own`/`path`/`align`; offset reads at `twMixer` and the clip sum; `planPage` declaring both pages; the render session reading the root at `P + path(root)` (D11); plugin automation at `P - Lin`; the bypass copy delayed by the cached latency (D13). | The dry-L / latent-R render: lag 0, `R == L` byte for byte (it is the M1 case's verdict reversed). The same with the latent insert BYPASSED: still lag 0 against the dry track, and `assert-path-latency` unchanged across the toggle. A latent insert on a FOLDER child against a dry sibling. An automation step on a plugin after a latent insert lands on the material's frame. `assert-path-latency` reports `path` and `align`. Every golden unchanged (inv. 7). | M2, M3 |
-| **M5** | **Sends, returns and keys** (D5): the send bus as a sum, the return through the master sum, the key aligned with the main input; send levels and gain-stage curves at `P - Lin`. | A latent insert on a send lane against the dry track (render lag 0); a latent insert before a split's aux, return against dry; a latent key into `tw.test.clap.duck`: the duck lands on the beat. | M4 |
+| **M5** | **EXECUTED, QBX-410** (see the correction below). **Sends, returns and keys** (D5): the send bus as a sum, the return through the master sum, the key aligned with the main input; send levels and gain-stage curves at `P - Lin`. | A latent insert on a send lane against the dry track (render lag 0); a latent insert before a split's aux, return against dry; a latent key into `tw.test.clap.duck`: the duck lands on the beat. | M4 |
 | **M6** | **Playback** (D2, D11): the readahead and the RT read the root at `P + path(root)`; locate and page warming at the offset position. | The dry-L / latent-R playback capture from 0 and from a locate: lag 0, max difference 0; the first material frame lands where it does with no latent insert (playback starts on time). | M4 |
 | **M7** | **Captures and bounces store aligned pages** (D8): an arrangement capture and a sampler bounce read their inner root ahead and report 0. | **The author's gate:** a latent insert inside an arrangement placed as an asset, rendered against a dry reference in the outer root: lag 0, and the inner latency is NOT added again (a second latent insert outside proves single compensation). A sampler bounce of latent content plays aligned. | M4, M6 |
 | **M8** | **Runtime changes rebuild alignment** (D7, D1, D12): a real change recomputes `path` and invalidates exactly the moved pages; a running transport jumps the root read-ahead at once under the flip crossfade; the live plan republishes. | Changing `Latency` mid-project re-aligns the next render; changing it during playback moves the capture by exactly the difference after one crossfade, and never stalls; a same-value re-report under playback does not stall playback (the livelock shape with alignment armed). | M3, M6 |

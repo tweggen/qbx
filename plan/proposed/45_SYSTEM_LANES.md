@@ -17,6 +17,10 @@
 > this proposal's exclusion of PDC across a send (here, D10, the non-goals and
 > the master note below). A latency-reporting MASTER insert is compensated too:
 > it is one more node on the graph's path (60 D1).)*
+>
+> *(Correction, QBX-410, 2026-12-11: PDC across a send is BUILT, by 60 M5: a
+> latent send lane, the send bus as a sum, and the send lane's fader lanes,
+> gated by `latency_send_lane`. Playback hears it from 60 M6.)*
 
 > **Status: M0 and M1 EXECUTED (2026-09-01); M2 onward proposed.** The milestones below are
 > ordered so that the two genuinely dangerous changes (M2's shape check and M3's
@@ -524,7 +528,8 @@ by `$send:<name>`), and an output reaching the master sum.
 - **feedback prevention.** Send A → B → A is a graph cycle, and the scheduler's
   dependency counting will deadlock or spin on it rather than fail cleanly.
 - **latency compensation across a send** (PDC is unimplemented, proposal 37 P9).
-  *(Correction, QBX-369, 2026-12-09: now proposal 60 (`60_PLUGIN_DELAY_COMPENSATION.md`), D5.)*
+  *(Correction, QBX-369, 2026-12-09: now proposal 60 (`60_PLUGIN_DELAY_COMPENSATION.md`), D5.
+  Built by 60 M5, QBX-410, 2026-12-11.)*
 - **`reconnectTracksToMixer` must learn about system inputs.** It sets the
   mixer's input count from the track count and rewires **all** inputs on every
   audibility, solo or arm change (`sstdmixer.cpp:196-238`), so a send lane wired
@@ -1817,7 +1822,8 @@ feedback prevention for A → B → A (the scheduler's dependency counting will
 deadlock or spin on a cycle rather than fail cleanly), and latency compensation
 across a send. D10 sizes that at "at least the size of this proposal".
 *(Correction, QBX-369, 2026-12-09: the tap and the cycle refusal were built by
-proposal 47. PDC across a send is proposal 60 (`60_PLUGIN_DELAY_COMPENSATION.md`), D5.)*
+proposal 47. PDC across a send is proposal 60 (`60_PLUGIN_DELAY_COMPENSATION.md`), D5,
+built by its M5, QBX-410, 2026-12-11.)*
 
 **NOT gated, additionally:** SOLO's interaction with a send lane —
 `ssolo::anySoloInTree` walks `childLinks()`, which a send is deliberately not
@@ -1956,7 +1962,9 @@ quotes were taken in M5-M7 and are cited there.
   `monitor_latency`): confirm the box is idle before reading a timing failure as
   a regression.
 - **Sends** — nothing can feed a send lane (D10, AC7.3). Feedback cycles,
-  pre/post-fader taps and send-path latency are out of scope.
+  pre/post-fader taps and send-path latency are out of scope. *(Correction,
+  QBX-410, 2026-12-11: send-path latency is compensated since proposal 60
+  M5, gate `latency_send_lane`; the taps and the cycle refusal are 47's.)*
 - **Tempo, time-signature and marker content** (D7, AC6.2).
 - **Plugin delay compensation** on the master (proposal 37 P9). A
   latency-reporting master insert is heard late by exactly its reported amount.

@@ -21,9 +21,11 @@
   (A'') The duck BYPASSED with the key still latent (D13 with D5): a bypass
       keeps the alignment, so its copy is the main input read 1000 late and
       the file is the bypassed reference (the dry Bass).
-  (A') The key's Latency changes to 480 at runtime: once the cache has it,
-      the duck's main input is re-aligned to 480 and its pages aligned for
-      1000 are stale: the reference again.
+  (A') A second latency fixture on Bass, before the duck, at 200 and then
+      480 set at runtime: the key stays the later port, so Lin stays 1000
+      and only mainAlign moves (800, 520). Once the cache has each value the
+      duck's pages aligned for the old one are stale (the walk reports the
+      moved align), and the file is the reference again.
   (B) A LATENT MAIN INPUT. The latency fixture moves from Kick to Bass,
       before the duck. Now the main input's path is 1000 and the key's 0: the
       KEY is delayed by 1000. The file is the reference again. Unaligned, the
@@ -101,22 +103,38 @@
     <assert-render-policy maxMissPages="0"/>
     <set-plugin-bypass trackPath="0" slotIndex="0" bypassed="false"/>
 
-    <!-- ===== (A') the key's latency CHANGES at runtime =================== -->
-    <!-- 1000 -> 480. The plugin first sees 480 inside the next render, which
-         is aligned with the cache's 1000 (M3's limit, M8's to close) and is
-         not asserted. Once the slot's poll has looked, the next render's
-         start publishes mainAlign 480: the duck's pages aligned for 1000 are
-         STALE (the walk reports the moved align), and the file is the
+    <!-- ===== (A') the EARLIER port's latency changes at runtime ========== -->
+    <!-- A second latency fixture goes on Bass, BEFORE the duck (the duck
+         moves to slot 1, its key with it), and is set to 200, then to 480,
+         at runtime. The key stays the later port (1000), so Lin stays 1000
+         while mainAlign moves 800 -> 520: only the moved ALIGN says the
+         duck's pages are stale. A CLAP value reaches the cache only after
+         the plugin has processed it (M3), so each change is rendered once
+         unasserted, the poll is waited for, and the next render is the
          reference again. -->
-    <set-plugin-param trackPath="1" slotIndex="0" paramId="1" value="480"/>
-    <render filename="key_late480_first.wav" format="wav" quality="10" durationSec="3.0"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="clap"
+                   uid="tw.test.clap.latency" name="Smaragd Test Latency" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <assert-plugin-sidechain trackPath="0" slot="1" source="1" wired="1"/>
+    <set-plugin-param trackPath="0" slotIndex="0" paramId="1" value="200"/>
+    <render filename="key_main200_first.wav" format="wav" quality="10" durationSec="3.0"/>
     <wait-ms ms="800"/>
-    <assert-plugin-strip trackPath="1" slotIndex="0" contains="|latency=480|"/>
-    <assert-path-latency trackPath="0" slot="0" own="0" path="480" lin="480"
-                         mainAlign="480" keyAlign="0"/>
-    <render filename="key_late480.wav" format="wav" quality="10" durationSec="3.0"/>
-    <assert-file-identical actual="key_late480.wav" expected="key_ref.wav"/>
+    <assert-plugin-strip trackPath="0" slotIndex="0" contains="|latency=200|"/>
+    <assert-path-latency trackPath="0" slot="1" own="0" path="1000" lin="1000"
+                         mainAlign="800" keyAlign="0"/>
+    <render filename="key_main200.wav" format="wav" quality="10" durationSec="3.0"/>
+    <assert-file-identical actual="key_main200.wav" expected="key_ref.wav"/>
+    <set-plugin-param trackPath="0" slotIndex="0" paramId="1" value="480"/>
+    <render filename="key_main480_first.wav" format="wav" quality="10" durationSec="3.0"/>
+    <wait-ms ms="800"/>
+    <assert-plugin-strip trackPath="0" slotIndex="0" contains="|latency=480|"/>
+    <assert-path-latency trackPath="0" slot="1" own="0" path="1000" lin="1000"
+                         mainAlign="520" keyAlign="0"/>
+    <render filename="key_main480.wav" format="wav" quality="10" durationSec="3.0"/>
+    <assert-file-identical actual="key_main480.wav" expected="key_ref.wav"/>
     <assert-render-policy maxMissPages="0"/>
+    <remove-plugin trackPath="0" slotIndex="0"/>
+    <assert-plugin-sidechain trackPath="0" slot="0" source="1" wired="1"/>
 
     <!-- ===== (B) a latent main input ===================================== -->
     <remove-plugin trackPath="1" slotIndex="0"/>

@@ -429,6 +429,14 @@ graph's delay lines (60 D1). Until that milestone lands, the paragraph above
 is still what the user hears. Q1 (a), an armed source's returns going silent,
 is unaffected.)*
 
+*(Correction, QBX-410, 2026-12-11: **that milestone has landed** (60 M5). A
+latent insert before a split's aux makes the return carry the split's path,
+and the master sum aligns it; a keyed insert delays whichever of its main
+input and its key is earlier, so a ducker ducks the beat it is keyed by. The
+paragraph above no longer describes what a render hears; gates
+`latency_return_aux` and `latency_key_duck`. Playback hears it from 60 M6,
+the live lane from M10.)*
+
 ---
 
 ## 3. Design
@@ -611,7 +619,8 @@ bus handling is gated; the `.qxa` cases use CLAP.
 ## 7. Out of scope
 
 - **PDC** across an aux or a key (D10). *(Correction, QBX-369, 2026-12-09: D10 is
-  reversed; it is proposal 60 (`60_PLUGIN_DELAY_COMPENSATION.md`), D5.)*
+  reversed; it is proposal 60 (`60_PLUGIN_DELAY_COMPENSATION.md`), D5. Built
+  by 60 M5, QBX-410, 2026-12-11.)*
 - **AU** aux outputs and sidechain inputs: AU renders one element today and the
   backend is unverified as a whole (plugins inv. 35). Filed as a follow-up when
   M1 lands; until then an AU plugin's aux buses stay unroutable and the menu

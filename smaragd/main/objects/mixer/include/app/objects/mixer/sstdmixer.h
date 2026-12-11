@@ -152,13 +152,14 @@ public:
     // --- SEND LANES (proposal 45 M7 / D10) ---------------------------------
     //
     // A send lane is a system lane with a plugin chain, a gain stage, a NAME
-    // and an output that sums into the master. M7 builds THAT SHAPE AND
-    // NOTHING ELSE: there is no send TAP, so nothing can feed one. That is
-    // deliberate and it is said out loud rather than implied -- the tap is a
-    // per-track, per-destination auxiliary output with a level and a
-    // pre/post-fader choice, plus feedback prevention for A -> B -> A, plus
-    // latency compensation across the send (PDC is unimplemented, 37 P9).
-    // D10 sizes that at "at least the size of this proposal".
+    // and an output that sums into the master. 45 M7 built THAT SHAPE; the
+    // send TAP that feeds one (a per-track, per-destination auxiliary output
+    // with a level and a pre/post-fader choice) and the refusal of A -> B -> A
+    // cycles are proposal 47's (rewireSendBuses() below). Latency across a
+    // send is compensated since proposal 60 M5 (QBX-410): the send bus is a
+    // twMixer and aligns its taps like every sum, a latent send lane is
+    // aligned at the master sum, and the lane's fader lanes follow its
+    // material (tw/mix CONTRACT A1, A4, A5).
     //
     // They are NOT childLinks() members, for D2's reason, and are addressed by
     // the send sentinels `-2 - k` (`$send0`, `$send1`, ...) that M1 reserved.
