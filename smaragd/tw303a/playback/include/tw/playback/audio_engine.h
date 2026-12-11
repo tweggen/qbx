@@ -149,6 +149,38 @@ public:
      */
     void setLoopBoundaries(bool enabled, uint64_t start, uint64_t end);
 
+    // --- THE ROOT IS READ AHEAD (proposal 60 D11, M6 = QBX-411) -------------
+    //
+    // Every sum of the frozen graph is aligned (D1), so the ROOT's output is
+    // the timeline delayed by path(root). The engine therefore reads the root
+    // at P + path(root) for timeline position P, and that is the WHOLE of M6:
+    // inside the engine every position -- currentPos_, the page cursor, the
+    // readahead frontier, the loop bounds, the seek target once adopted -- is
+    // a ROOT-READ position (timeline + readAhead()), while every position that
+    // crosses the engine's API -- seekTo(), requestSeek(), setLoopBoundaries(),
+    // currentPosition() -- is TIMELINE. So the transport, the locator, the
+    // published playhead, the live lane's gate and the record anchor all keep
+    // speaking timeline, and none of them moved (docs/contracts/
+    // POSITION_DOMAINS.md, "the root-read position").
+    //
+    // setReadAhead() (main thread) only records the TARGET; it is ADOPTED by
+    // the next seek, together with the seek's position, by whoever applies
+    // the seek (seekTo() on its caller, a requestSeek() on the RT at the top
+    // of pullBlock()), so currentPosition() never mixes an old internal
+    // position with a new offset. Loop bounds are kept in timeline and
+    // re-derived at every adoption. twSpeaker publishes the path of the root
+    // it plays (twComponent::publishPathLatency) and sets it before every
+    // start, locate and re-root. 0 -- every project with no latent plugin --
+    // is the pre-M6 engine, byte for byte.
+    void setReadAhead(uint64_t frames);
+    uint64_t readAhead() const { return readAhead_.load(std::memory_order_acquire); }
+    // The read-ahead the NEXT seek adopts (what setReadAhead() last set).
+    uint64_t pendingReadAhead() const { return pendingReadAhead_.load(std::memory_order_acquire); }
+    // The engine's own position: where it reads the ROOT (timeline +
+    // readAhead()). For the page warm-ups and probes that must name the root
+    // page the next pull reads; never for a transport consumer.
+    uint64_t rootReadPosition() const { return currentPos_.load(std::memory_order_relaxed); }
+
     /**
      * Configure the resampler sample rate.
      * Called after device open or when sample rate changes.
@@ -474,6 +506,13 @@ private:
     std::atomic<bool> cycleEnabled_{false};
     std::atomic<uint64_t> loopStart_{0};
     std::atomic<uint64_t> loopEnd_{0};
+    // Proposal 60 M6: the read-ahead in force, the one the next seek adopts,
+    // and the loop bounds in TIMELINE (loopStart_/loopEnd_ are root-read).
+    std::atomic<uint64_t> readAhead_{0};
+    std::atomic<uint64_t> pendingReadAhead_{0};
+    std::atomic<uint64_t> loopStartTl_{0};
+    std::atomic<uint64_t> loopEndTl_{0};
+    void adoptReadAhead_();   // readAhead_ = pending; loop bounds re-derived
     std::atomic<uint64_t> currentPos_{0};
 
     // Live-seek request (requestSeek): posted by the UI thread, adopted by the

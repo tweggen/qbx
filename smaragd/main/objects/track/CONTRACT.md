@@ -422,8 +422,8 @@ action slice — a path-resolution service extraction is a Phase 6 candidate.
     readout have to show it, and the number belongs to the plugin the slot owns.
     **What compensates for it**: the render graph (every sum aligns its inputs
     by path, the render reads the root ahead by path(root); tw/graph CONTRACT
-    L1-L3), so a TRACK's latent insert costs a render nothing. Not yet: playback
-    (M6: it hears the aligned mix path(root) late), sends/returns/keys (M5),
+    L1-L3), so a TRACK's latent insert costs a render nothing, and since M6
+    (QBX-411) playback nothing either. Not yet: sends/returns/keys (M5),
     captures and bounces (M7), the live lane (M10). So every mount that
     displays it still says that live monitoring is not compensated (the mounts'
     wording finishes in M10). 0 for a Missing or Unsupported slot, and 0 for

@@ -112,6 +112,14 @@ meaning would pull metering into the demand/revalidation system — new demands,
 new page-validity semantics, and exposure to the render byte-`cmp` gate — for no
 benefit over reading pages that already exist.
 
+THE TAP IS READ AHEAD BY ITS PATH LATENCY (proposal 60 D11, M6 = QBX-411).
+`twLevelProbe::advanceTo(pos)` measures its tap at pos + `tap->pathLatency
+Frames()`: what is heard at timeline pos left the tap path(tap) frames later
+in the tap's own output (a latent insert delays it; the sums above align
+everything else to it), so a track meter and the master meter show what is
+heard at the playhead, as playback reads the root at P + path(root). The path
+is the latency walk's published value; 0 is the pre-M6 read.
+
 How to test: `ctest -R metering_test`. The probe half builds the real
 `twTrackMix → twRewire` shape (the actual per-track tap) over a scripted ramp
 source and asserts window arithmetic, the page-boundary clamp, the miss paths,

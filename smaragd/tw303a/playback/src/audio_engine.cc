@@ -138,7 +138,11 @@ length_t AudioEngine::pullBlock(float* const* outChannels, std::size_t nChannels
     // next tick and restarts its chain from the new position; until those pages
     // are frozen the pulls below simply underrun to silence for a moment.
     if (seekPending_.exchange(false, std::memory_order_acquire)) {
-        uint64_t sp = seekTarget_.load(std::memory_order_relaxed);
+        // The target is TIMELINE; the seek ADOPTS the pending read-ahead with
+        // it (proposal 60 M6), so the root is read at target + path(root).
+        adoptReadAhead_();
+        uint64_t sp = seekTarget_.load(std::memory_order_relaxed)
+                    + readAhead_.load(std::memory_order_relaxed);
         currentPos_.store(sp, std::memory_order_relaxed);
         currentFrozenPage_ = nullptr;
         prevFrozenPage_ = nullptr;
@@ -680,7 +684,10 @@ void AudioEngine::seekTo(uint64_t offsetSamples) {
     // (readaheadPrevPage_ is cleared just below), and freezePage_nolock answers
     // a discontinuity with reset() + seekTo(startPos) ITSELF — scoped to the
     // one freeze that needs it, under that component's cursorMutex_.
-    currentPos_.store(offsetSamples, std::memory_order_relaxed);
+    // Proposal 60 M6: a TIMELINE target, read at target + path(root).
+    adoptReadAhead_();
+    currentPos_.store(offsetSamples + readAhead_.load(std::memory_order_relaxed),
+                      std::memory_order_relaxed);
     currentFrozenPage_ = nullptr;  // Clear frozen page cache
     prevFrozenPage_ = nullptr;
     pageFrameOffset_ = 0;
@@ -701,13 +708,33 @@ void AudioEngine::requestSeek(uint64_t offsetSamples) {
 }
 
 uint64_t AudioEngine::currentPosition() const {
-    return currentPos_.load(std::memory_order_relaxed);
+    // TIMELINE: the root-read position minus the read-ahead in force (M6).
+    // Both are written together by the one thread that applies a seek.
+    const uint64_t pos = currentPos_.load(std::memory_order_relaxed);
+    const uint64_t ra  = readAhead_.load(std::memory_order_relaxed);
+    return pos > ra ? pos - ra : 0;
 }
 
 void AudioEngine::setLoopBoundaries(bool enabled, uint64_t start, uint64_t end) {
-    loopStart_.store(start, std::memory_order_relaxed);
-    loopEnd_.store(end, std::memory_order_relaxed);
+    // Kept in TIMELINE and served root-read (proposal 60 M6), so a loop wraps
+    // at the same timeline frames whatever the read-ahead.
+    loopStartTl_.store(start, std::memory_order_relaxed);
+    loopEndTl_.store(end, std::memory_order_relaxed);
+    const uint64_t ra = readAhead_.load(std::memory_order_relaxed);
+    loopStart_.store(start + ra, std::memory_order_relaxed);
+    loopEnd_.store(end + ra, std::memory_order_relaxed);
     cycleEnabled_.store(enabled, std::memory_order_relaxed);
+}
+
+void AudioEngine::setReadAhead(uint64_t frames) {
+    pendingReadAhead_.store(frames, std::memory_order_release);
+}
+
+void AudioEngine::adoptReadAhead_() {
+    const uint64_t ra = pendingReadAhead_.load(std::memory_order_acquire);
+    if (readAhead_.exchange(ra, std::memory_order_acq_rel) == ra) return;
+    loopStart_.store(loopStartTl_.load(std::memory_order_relaxed) + ra, std::memory_order_relaxed);
+    loopEnd_.store(loopEndTl_.load(std::memory_order_relaxed) + ra, std::memory_order_relaxed);
 }
 
 void AudioEngine::configureResampling(uint32_t inRate, uint32_t outRate) {
@@ -892,8 +919,9 @@ void AudioEngine::setFrozenDemandRoot( const std::shared_ptr<twComponent> &root,
     // arrangement, master chain included -- while the readahead filled the
     // MIXER's, which is the doubling this re-rooting exists to prevent, with
     // the two lanes disagreeing about what a page at a position even contains.
-    seekTarget_.store( currentPos_.load( std::memory_order_relaxed ),
-                       std::memory_order_relaxed );
+    // TIMELINE, as every seek target is (proposal 60 M6): the re-root's
+    // seek adopts the read-ahead of the NEW root (twSpeaker sets it first).
+    seekTarget_.store( currentPosition(), std::memory_order_relaxed );
     seekPending_.store( true, std::memory_order_release );
     readaheadCv_.notify_one();
 }

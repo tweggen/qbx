@@ -76,7 +76,11 @@ SApplyResult SAssertMeterAction::apply( SProject *project )
     // The probe measures the window ENDING at pos, MIN_WINDOW long after a reset,
     // so the page we must materialise is the one holding the window's START.
     const offset_t CAP = (offset_t) twOutputPage::FRAME_CAPACITY;
-    offset_t winStart = pos - twLevelProbe::MIN_WINDOW;
+    // Proposal 60 M6: the probe reads its tap at pos + path(tap) (what is
+    // heard at pos left the tap that much later), so that is the page to
+    // materialise. 0 with no latent plugin upstream.
+    offset_t winStart = pos + (offset_t) tap->pathLatencyFrames()
+                      - twLevelProbe::MIN_WINDOW;
     if( winStart < 0 ) winStart = 0;
     const offset_t pageStart = twFloorAlign( winStart, CAP );
 
