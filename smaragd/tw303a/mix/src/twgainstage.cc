@@ -412,6 +412,10 @@ length_t twGainStage::renderPageWide( twOutputPage &page, length_t frames,
 
     const idx_t nCh = (idx_t) page.channels();
     const Envelope e = envelope();
+    // Proposal 60 M5 (D10): the envelope is evaluated at the MATERIAL's
+    // position, P - Lin (see walkLatency()). Lin 0 is the pre-M5 position.
+    const offset_t curvePos =
+        page.startPosition - (offset_t) inputLatency_.load( std::memory_order_acquire );
 
     // 4.4 rule 2: take the producer's whole PAGE and pick channels ourselves.
     std::shared_ptr<twOutputPage> src = fetchInputPage( 0, page.startPosition );
@@ -430,7 +434,7 @@ length_t twGainStage::renderPageWide( twOutputPage &page, length_t frames,
         sample_t *dst = page.channelPtr( c );
         // Rule 1's clamp: a narrower producer plays on every channel.
         const sample_t *s = src->channelPtr( twPageClampChannel( *src, c ) );
-        applyGain( s, dst, m, page.startPosition, e, c, nCh );
+        applyGain( s, dst, m, curvePos, e, c, nCh );
         if( m < n ) std::fill( dst + m, dst + n, 0.0f );
     }
 
@@ -478,11 +482,40 @@ length_t twGainStage::calcOutputTo( IOVector& dest, idx_t idx )
     const Envelope e = envelope();
     // Output channel 0 of a page the component's own width: the plug seam is
     // mono by construction, and channel 0 is the one it carries.
+    // Proposal 60 M5: at the material's position, as the page render.
     applyGain( buffer.data(), buffer.data(), got,
-               renderPos_.load( std::memory_order_relaxed ), e,
+               renderPos_.load( std::memory_order_relaxed )
+                   - (offset_t) inputLatency_.load( std::memory_order_acquire ), e,
                0, getOutputChannels() );
 
     return dest.copyFrom( IOVector::CreateFromBuffer( buffer.data(), got ), 0, got );
+}
+
+// ------------------------------------------------------------------ latency
+
+// Proposal 60 M5 (QBX-410): the base step (path = own + max over the input,
+// own 0), plus Lin, published for the render. A moved Lin moves the curves'
+// evaluation and so this component's output: it is reported as moved, which
+// bumps this epoch and everything downstream on the walk.
+twComponent::LatencyVisit twGainStage::walkLatency( LatencyWalk &walk )
+{
+    std::vector<std::shared_ptr<twComponent>> ins;
+    latencyInputs( ins );
+    LatencyVisit me;
+    std::uint32_t lin = 0;
+    for( const std::shared_ptr<twComponent> &c : ins ) {
+        const LatencyVisit v = walk.visit( c );
+        if( v.path > lin ) lin = v.path;
+        me.moved = me.moved || v.moved;
+    }
+    const bool linMoved =
+        inputLatency_.exchange( lin, std::memory_order_acq_rel ) != lin;
+    const std::uint64_t p = (std::uint64_t) ownLatencyFrames() + lin;
+    me.path  = p > UINT32_MAX ? UINT32_MAX : (std::uint32_t) p;
+    me.moved = me.moved || linMoved;
+    pathLatency_.store( me.path, std::memory_order_release );
+    if( me.moved ) bumpContentEpoch();
+    return me;
 }
 
 // ------------------------------------------------------------------- teardown

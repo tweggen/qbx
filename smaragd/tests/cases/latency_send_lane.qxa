@@ -1,0 +1,156 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  PROPOSAL 60 M5 (QBX-410), D5: A SEND IS COMPENSATED. A LATENT INSERT ON A
+  SEND LANE, RENDERED AGAINST THE DRY TRACK, HAS LAG 0, AND THE SEND BUS IS A
+  SUM WHOSE INPUTS ARE ALIGNED.
+
+  Every section has the shape of latency_fixture_render: the same 4 s
+  sawtooth from 1.0 s, a DRY path hard LEFT and the path under test hard
+  RIGHT, so the two channels of one file are compared with no timing jitter
+  at all, and EQUAL means R == L byte for byte (assert-channels-differ,
+  rejected, minDiffRms 1e-9: below one 16-bit step over the file).
+
+  "Src" plays the saw with its fader at -1000 dB (exactly 0.0) and feeds the
+  send lane through a PRE-fader tap (post-FX, pre-fader, 47 D3), so the
+  send is all that is heard of it. Its own silent input to the master still
+  counts in the master's alignment, as every wired input does.
+
+  (A) THE SEND LANE IS LATENT. $send0 ("Fx", hard right) carries
+      tw.test.clap.latency (Latency 1000). The master sums Dry (path 0), Src
+      (path 0) and the send lane (path 1000), so it delays Dry by 1000 and
+      the render reads the root 1000 frames ahead (D11): lag 0, R == L.
+  (B) THE SEND LANE'S FADER LANE FOLLOWS THE MATERIAL (60 section 3.8, M5).
+      A self:Volume lane STEPS from -1000 dB to 0 dB at frame 72000 on Dry and
+      on the send lane. The send lane's fader processes, at P, material that
+      belongs to P - 1000 (its input latency, the send lane chain's path), so
+      its lane is evaluated at P - 1000 and the step opens on the material's
+      frame 72000 as on the dry track: R == L. Evaluated at P (before M5) it
+      opened 1000 frames early in the material.
+  (B') The send lane's Latency changes to 480 at runtime: once the cache has
+      it, the fader's lanes are evaluated at P - 480 and its pages evaluated
+      at P - 1000 are stale: R == L again.
+  (C) THE SEND BUS IS A SUM. A second send lane "Bus" (no insert, hard
+      right) is fed by TWO pre-fader taps: "Src" through the latent insert
+      (moved from the send lane onto Src) and "Src2", dry. The bus aligns
+      Src2 by 1000 against Src, so the bus carries 2 x saw where both
+      sources are coherent; Dry and a second dry track "Dry2", both hard
+      left, give 2 x saw on L. R == L. Unaligned, the bus would carry
+      saw(t) + saw(t - 1000).
+-->
+<SActionScript version="1" name="latency_send_lane">
+  <setup project="new"/>
+  <actions>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <set-track-name trackPath="0" name="Dry"/>
+    <set-track-name trackPath="1" name="Src"/>
+    <add-sample trackPath="0" filePath="../test_sawtooth.wav" timePos="48000"/>
+    <add-sample trackPath="1" filePath="../test_sawtooth.wav" timePos="48000"/>
+    <set-track-pan trackPath="0" pan="-1"/>
+    <set-track-volume trackPath="1" volume="-1000"/>
+
+    <add-send-lane sendName="Fx"/>
+    <set-track-pan trackPath="$send0" pan="1"/>
+    <add-send track="1" dest="Fx" level="0" pre="true"/>
+
+    <!-- ===== (A) a latent insert on the send lane ======================== -->
+    <insert-plugin trackPath="$send0" slotIndex="0" format="clap"
+                   uid="tw.test.clap.latency" name="Smaragd Test Latency" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <assert-plugin-strip trackPath="$send0" slotIndex="0" contains="|latency=1000|"/>
+    <!-- The send lane's path is its insert's; the master aligns Dry and Src
+         by it. The send lane's fader is fed material 1000 frames late. -->
+    <assert-path-latency trackPath="$send0" own="1000" path="1000" align="0" faderLin="1000"/>
+    <assert-path-latency trackPath="0" own="0" path="0" align="1000" faderLin="0"/>
+    <assert-path-latency trackPath="1" own="0" path="0" align="1000" faderLin="0"/>
+    <assert-path-latency trackPath="$send0" faderLin="0" expectReject="true"/>
+
+    <render filename="send_lat.wav" format="wav" quality="10" durationSec="4.0"/>
+    <assert-audio-onset filename="send_lat.wav" channel="1" refChannel="0"
+                        minFrame="0" maxFrame="0"/>
+    <assert-audio-onset filename="send_lat.wav" channel="0" minFrame="54618" maxFrame="54618"/>
+    <assert-channels-differ filename="send_lat.wav" channelA="0" channelB="1"
+                            minRmsDelta="0" minDiffRms="0.000000001" expectReject="true"/>
+    <assert-render-policy maxMissPages="0"/>
+
+    <!-- ===== (B) fader lanes on Dry and on the latent send lane ========== -->
+    <add-automation-lane owner="0" target="self:Volume" mode="read" name="Vol"/>
+    <add-automation-point owner="0" target="self:Volume" time="0" value="-1000" curve="step"/>
+    <add-automation-point owner="0" target="self:Volume" time="72000" value="0" curve="step"/>
+    <add-automation-lane owner="$send0" target="self:Volume" mode="read" name="Vol"/>
+    <add-automation-point owner="$send0" target="self:Volume" time="0" value="-1000" curve="step"/>
+    <add-automation-point owner="$send0" target="self:Volume" time="72000" value="0" curve="step"/>
+
+    <render filename="send_fader.wav" format="wav" quality="10" durationSec="4.0"/>
+    <assert-audio-onset filename="send_fader.wav" channel="1" refChannel="0"
+                        minFrame="0" maxFrame="0"/>
+    <!-- Both open at the step (the onset scan reports the start of the
+         64-frame window that first crosses its threshold, as in
+         latency_automation_follows). -->
+    <assert-audio-onset filename="send_fader.wav" channel="0" minFrame="71939" maxFrame="71939"/>
+    <assert-audio-onset filename="send_fader.wav" channel="1" minFrame="71939" maxFrame="71939"/>
+    <assert-channels-differ filename="send_fader.wav" channelA="0" channelB="1"
+                            minRmsDelta="0" minDiffRms="0.000000001" expectReject="true"/>
+    <assert-render-policy maxMissPages="0"/>
+
+    <!-- ===== (B') the send lane's latency CHANGES at runtime ============== -->
+    <!-- 1000 -> 480, as latency_fixture_render (B): the render in which the
+         plugin first sees 480 is aligned with the cache's 1000 and is not
+         asserted. Once the poll has looked, the next render's start
+         publishes faderLin 480: the fader's pages evaluated at P - 1000 are
+         STALE (the walk reports the moved Lin), and R == L again. -->
+    <set-plugin-param trackPath="$send0" slotIndex="0" paramId="1" value="480"/>
+    <render filename="send_fader480_first.wav" format="wav" quality="10" durationSec="4.0"/>
+    <wait-ms ms="800"/>
+    <assert-plugin-strip trackPath="$send0" slotIndex="0" contains="|latency=480|"/>
+    <assert-path-latency trackPath="$send0" own="480" path="480" faderLin="480"/>
+    <render filename="send_fader480.wav" format="wav" quality="10" durationSec="4.0"/>
+    <assert-audio-onset filename="send_fader480.wav" channel="1" refChannel="0"
+                        minFrame="0" maxFrame="0"/>
+    <assert-channels-differ filename="send_fader480.wav" channelA="0" channelB="1"
+                            minRmsDelta="0" minDiffRms="0.000000001" expectReject="true"/>
+    <assert-render-policy maxMissPages="0"/>
+
+    <!-- ===== (C) the send bus is a sum =================================== -->
+    <!-- Back to (A)'s Dry without lanes, and Fx emptied: no tap, no insert. -->
+    <remove-automation-lane owner="0" target="self:Volume"/>
+    <remove-automation-lane owner="$send0" target="self:Volume"/>
+    <remove-send track="1" dest="Fx"/>
+    <remove-plugin trackPath="$send0" slotIndex="0"/>
+
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <set-track-name trackPath="2" name="Dry2"/>
+    <set-track-name trackPath="3" name="Src2"/>
+    <add-sample trackPath="2" filePath="../test_sawtooth.wav" timePos="48000"/>
+    <add-sample trackPath="3" filePath="../test_sawtooth.wav" timePos="48000"/>
+    <set-track-pan trackPath="2" pan="-1"/>
+    <set-track-volume trackPath="3" volume="-1000"/>
+    <!-- The latency moves onto a SOURCE of the bus. -->
+    <insert-plugin trackPath="1" slotIndex="0" format="clap"
+                   uid="tw.test.clap.latency" name="Smaragd Test Latency" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <add-send-lane sendName="Bus"/>
+    <set-track-pan trackPath="$send1" pan="1"/>
+    <add-send track="1" dest="Bus" level="0" pre="true"/>
+    <add-send track="3" dest="Bus" level="0" pre="true"/>
+    <!-- The bus carries the later source's path; the send lane is fed by it. -->
+    <assert-path-latency trackPath="1" own="1000" path="1000" align="0"/>
+    <assert-path-latency trackPath="$send1" own="0" path="1000" align="0" faderLin="1000"/>
+    <assert-path-latency trackPath="2" path="0" align="1000"/>
+
+    <render filename="send_bus.wav" format="wav" quality="10" durationSec="4.0"/>
+    <assert-audio-onset filename="send_bus.wav" channel="1" refChannel="0"
+                        minFrame="0" maxFrame="0"/>
+    <!-- 2 x saw on the left, where both dry tracks sound (measured 0.31794;
+         a two-sided 1 % band). -->
+    <assert-audio-energy filename="send_bus.wav" startFrame="60000" frameCount="96000"
+                         channel="0" minRms="0.3148" maxRms="0.3211"/>
+    <assert-channels-differ filename="send_bus.wav" channelA="0" channelB="1"
+                            minRmsDelta="0" minDiffRms="0.000000001" expectReject="true"/>
+    <assert-render-policy maxMissPages="0"/>
+  </actions>
+  <assertions>
+    <assert-track-count equals="4"/>
+  </assertions>
+</SActionScript>

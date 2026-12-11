@@ -1,0 +1,143 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  PROPOSAL 60 M5 (QBX-410), D5: A SIDECHAIN KEY IS COMPENSATED. THE KEY IS
+  ALIGNED WITH THE KEYED INSERT'S MAIN INPUT, SO A DUCKER DUCKS THE BEAT IT
+  IS KEYED BY.
+
+  Fixture as sidechain_routing: "Bass" (track 0) plays test_stereo.wav (ch0
+  RMS 0.5, ch1 0.25) through tw.test.clap.duck (out = in * 0.25 while the
+  key is on, held 2048 frames after its last hit); "Kick" (track 1) plays
+  test_clipsaw.wav from frame 24000 and is MUTED, so it is heard only as the
+  key (a key ignores mute, 55 D6). Bass's duck is keyed from Kick at its pre
+  tap. With no latency anywhere the key is on from 24000 and the duck starts
+  there: that render is the REFERENCE.
+
+  (A) A LATENT KEY. Kick carries tw.test.clap.latency (Latency 1000), so the
+      key's path is 1000 and Bass's main input's is 0. The keyed insert
+      delays its MAIN input by 1000 to meet the key; its path is 1000, the
+      render reads the root 1000 frames ahead, and the file is the
+      reference, byte for byte: the duck is on the beat. Unaligned, the key
+      reached the duck 1000 frames late, so the duck started at 25000.
+  (A'') The duck BYPASSED with the key still latent (D13 with D5): a bypass
+      keeps the alignment, so its copy is the main input read 1000 late and
+      the file is the bypassed reference (the dry Bass).
+  (A') The key's Latency changes to 480 at runtime: once the cache has it,
+      the duck's main input is re-aligned to 480 and its pages aligned for
+      1000 are stale: the reference again.
+  (B) A LATENT MAIN INPUT. The latency fixture moves from Kick to Bass,
+      before the duck. Now the main input's path is 1000 and the key's 0: the
+      KEY is delayed by 1000. The file is the reference again. Unaligned, the
+      key reached the duck 1000 frames EARLY in the material, so the duck
+      started at 23000.
+
+  The energy windows are two-sided bands (a dead upstream also reads "quiet"):
+  [24256, 25000) is ducked, 0.25 x 0.5, inside the first 1000 frames of the
+  key; [22000, 23000) is dry, before it.
+-->
+<SActionScript version="1" name="latency_key_duck">
+  <setup project="new"/>
+  <actions>
+    <add-track index="-1"/>
+    <set-track-name trackPath="0" name="Bass"/>
+    <add-sample trackPath="0" filePath="../test_stereo.wav" timePos="0"/>
+    <insert-plugin trackPath="0" slotIndex="0"
+                   format="clap" uid="tw.test.clap.duck"
+                   name="Smaragd Test Duck" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <add-track index="-1"/>
+    <set-track-name trackPath="1" name="Kick"/>
+    <add-sample trackPath="1" filePath="../test_clipsaw.wav" timePos="24000"/>
+    <set-track-mute trackPath="1" muted="1"/>
+    <set-plugin-sidechain trackPath="0" slot="0" source="1"/>
+
+    <!-- ===== THE REFERENCE: no latency anywhere ========================== -->
+    <assert-path-latency trackPath="0" slot="0" own="0" path="0" lin="0"
+                         mainAlign="0" keyAlign="0"/>
+    <render filename="key_ref.wav" format="wav" quality="10" durationSec="3.0"/>
+    <assert-audio-energy filename="key_ref.wav" startFrame="24256" frameCount="744"
+                         channel="0" minRms="0.12375" maxRms="0.12625"/>
+    <assert-audio-energy filename="key_ref.wav" startFrame="22000" frameCount="1000"
+                         channel="0" minRms="0.495" maxRms="0.505"/>
+    <assert-audio-energy filename="key_ref.wav" startFrame="23256" frameCount="744"
+                         channel="0" minRms="0.495" maxRms="0.505"/>
+
+    <!-- The duck BYPASSED, no latency: the dry Bass, for (A''). -->
+    <set-plugin-bypass trackPath="0" slotIndex="0" bypassed="true"/>
+    <render filename="key_ref_bypassed.wav" format="wav" quality="10" durationSec="3.0"/>
+    <assert-audio-energy filename="key_ref_bypassed.wav" startFrame="24256" frameCount="744"
+                         channel="0" minRms="0.495" maxRms="0.505"/>
+    <set-plugin-bypass trackPath="0" slotIndex="0" bypassed="false"/>
+
+    <!-- ===== (A) a latent key ============================================ -->
+    <insert-plugin trackPath="1" slotIndex="0" format="clap"
+                   uid="tw.test.clap.latency" name="Smaragd Test Latency" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <assert-plugin-strip trackPath="1" slotIndex="0" contains="|latency=1000|"/>
+    <!-- The key is the later port: the MAIN input is read 1000 frames late,
+         and the duck's path (and so Bass's) is 1000. -->
+    <assert-path-latency trackPath="0" slot="0" own="0" path="1000" lin="1000"
+                         mainAlign="1000" keyAlign="0"/>
+    <assert-path-latency trackPath="0" path="1000"/>
+    <assert-path-latency trackPath="0" slot="0" mainAlign="0" expectReject="true"/>
+    <render filename="key_late.wav" format="wav" quality="10" durationSec="3.0"/>
+    <assert-audio-energy filename="key_late.wav" startFrame="24256" frameCount="744"
+                         channel="0" minRms="0.12375" maxRms="0.12625"/>
+    <assert-audio-energy filename="key_late.wav" startFrame="22000" frameCount="1000"
+                         channel="0" minRms="0.495" maxRms="0.505"/>
+    <assert-audio-energy filename="key_late.wav" startFrame="23256" frameCount="744"
+                         channel="0" minRms="0.495" maxRms="0.505"/>
+    <assert-file-identical actual="key_late.wav" expected="key_ref.wav"/>
+    <assert-render-policy maxMissPages="0"/>
+
+    <!-- ===== (A'') the keyed duck BYPASSED, the key still latent ========= -->
+    <!-- D13 with D5: the bypassed slot keeps its alignment (a toggle moves
+         nothing in time), so its copy is the main input read 1000 late, and
+         the file is the dry reference. -->
+    <set-plugin-bypass trackPath="0" slotIndex="0" bypassed="true"/>
+    <assert-path-latency trackPath="0" slot="0" path="1000" lin="1000"
+                         mainAlign="1000" keyAlign="0"/>
+    <render filename="key_late_bypassed.wav" format="wav" quality="10" durationSec="3.0"/>
+    <assert-file-identical actual="key_late_bypassed.wav" expected="key_ref_bypassed.wav"/>
+    <assert-render-policy maxMissPages="0"/>
+    <set-plugin-bypass trackPath="0" slotIndex="0" bypassed="false"/>
+
+    <!-- ===== (A') the key's latency CHANGES at runtime =================== -->
+    <!-- 1000 -> 480. The plugin first sees 480 inside the next render, which
+         is aligned with the cache's 1000 (M3's limit, M8's to close) and is
+         not asserted. Once the slot's poll has looked, the next render's
+         start publishes mainAlign 480: the duck's pages aligned for 1000 are
+         STALE (the walk reports the moved align), and the file is the
+         reference again. -->
+    <set-plugin-param trackPath="1" slotIndex="0" paramId="1" value="480"/>
+    <render filename="key_late480_first.wav" format="wav" quality="10" durationSec="3.0"/>
+    <wait-ms ms="800"/>
+    <assert-plugin-strip trackPath="1" slotIndex="0" contains="|latency=480|"/>
+    <assert-path-latency trackPath="0" slot="0" own="0" path="480" lin="480"
+                         mainAlign="480" keyAlign="0"/>
+    <render filename="key_late480.wav" format="wav" quality="10" durationSec="3.0"/>
+    <assert-file-identical actual="key_late480.wav" expected="key_ref.wav"/>
+    <assert-render-policy maxMissPages="0"/>
+
+    <!-- ===== (B) a latent main input ===================================== -->
+    <remove-plugin trackPath="1" slotIndex="0"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="clap"
+                   uid="tw.test.clap.latency" name="Smaragd Test Latency" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <assert-plugin-sidechain trackPath="0" slot="1" source="1" wired="1"/>
+    <!-- The main input is the later port now: the KEY is read 1000 late. -->
+    <assert-path-latency trackPath="0" slot="1" own="0" path="1000" lin="1000"
+                         mainAlign="0" keyAlign="1000"/>
+    <render filename="key_early.wav" format="wav" quality="10" durationSec="3.0"/>
+    <assert-audio-energy filename="key_early.wav" startFrame="24256" frameCount="744"
+                         channel="0" minRms="0.12375" maxRms="0.12625"/>
+    <assert-audio-energy filename="key_early.wav" startFrame="22000" frameCount="1000"
+                         channel="0" minRms="0.495" maxRms="0.505"/>
+    <assert-audio-energy filename="key_early.wav" startFrame="23256" frameCount="744"
+                         channel="0" minRms="0.495" maxRms="0.505"/>
+    <assert-file-identical actual="key_early.wav" expected="key_ref.wav"/>
+    <assert-render-policy maxMissPages="0"/>
+  </actions>
+  <assertions>
+    <assert-track-count equals="2"/>
+  </assertions>
+</SActionScript>
