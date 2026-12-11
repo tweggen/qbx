@@ -1045,8 +1045,45 @@ seam, the engine's API (docs/contracts/POSITION_DOMAINS.md):
    at the root-read position the next seek will read.
 5. With no latent plugin the read-ahead is 0 and the engine is the pre-M6 one.
 
-Not here: a latency change while playing is adopted at the next start, locate
-or re-root, not at once (M8, D12); the live pump's frozen inputs and the
-backing delay D (M10). Gates: `latency_playback_aligned`,
-`latency_record_over_latent_mix`.
+6. **A change while the transport runs FLIPS AT ONCE, under the crossfade**
+   (M8 = QBX-413, D12). Every `SProject::publishLatency()` reaches the shell
+   (`SAppContext::pathLatencyPublished`), which calls
+   `twSpeaker::followPathLatency()`: it re-publishes the root the engine plays
+   and hands the engine `setReadAhead(path, flipEpoch)`, the epoch being the
+   root's content epoch right after the publication bumped what moved. Pages
+   older than it are aligned for the read-ahead in force, pages at or past it
+   for the new one, so the RT (`maybeFlipReadAhead_`, once per pull, before
+   the first batch):
+   - HOLDS: while the flip is pending, `updateFrozenPage()` never adopts a
+     page of the new alignment at the old offset; the old offset is served
+     from old pages (the held one, the stale fallback of proposal 16, a
+     `stalePredecessor`);
+   - FLIPS when every page the pull will read at the new root-read position
+     is of the new alignment and the readahead frontier is past it: the
+     read-ahead and `currentPos_` move by exactly the difference together, so
+     `currentPosition()` -- the TIMELINE -- does not move, and nothing is a
+     seek (no page dropped, no resampler reset, no short pull);
+   - CROSSFADES the first N engine frames from the old stream (the old
+     alignment's page at the old position) into the new one:
+     `o + (d/N)(n - o)`, the live lane's flip ramp, N = the speaker's live
+     crossfade (2.5 ms) in engine frames, shortened only where the old page
+     ends. Written so that equal streams blend to exactly the stream, which
+     is the usual case: old pages at the old offset and new pages at the new
+     one carry the SAME material at the same timeline frame, so what is heard
+     does not move at all (D11 holds across the change). A seek cancels a
+     pending flip and a running fade; a cycle wrap cancels the fade.
+   - While a SHRINK is pending, the readahead's window starts at the new
+     position's page when that is behind the playhead's, so the page the flip
+     waits for is re-frozen (the jump detector and the frontier keep the
+     playhead's page).
+   M6's sites (start, locate, re-root) still set the target with
+   `kAdoptAtSeek`, which a running flip never takes.
+
+Not here: the live pump's frozen inputs and the backing delay D (M10).
+Gates: `latency_playback_aligned`, `latency_record_over_latent_mix`, and for
+M8 `latency_runtime_change_playback` (byte-identical to a dry control across a
+shrink, a grow, fifty same-value re-reports and a lone latent track) and
+`playback_test` "proposal 60 M8" (every sample old@old, the linear blend, or
+new@new, across a shrink of more than a page, a grow inside one and a grow
+across one with slow pages).
 

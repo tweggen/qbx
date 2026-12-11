@@ -560,7 +560,7 @@ fix (M2) has already landed as QBX-400. Every other row is one ticket.
 | **M5** | **Sends, returns and keys** (D5): the send bus as a sum, the return through the master sum, the key aligned with the main input; send levels and gain-stage curves at `P - Lin`. | A latent insert on a send lane against the dry track (render lag 0); a latent insert before a split's aux, return against dry; a latent key into `tw.test.clap.duck`: the duck lands on the beat. | M4 |
 | **M6** | **EXECUTED, QBX-411** (see the correction below). **Playback** (D2, D11): the readahead and the RT read the root at `P + path(root)`; locate and page warming at the offset position. | The dry-L / latent-R playback capture from 0 and from a locate: lag 0, max difference 0; the first material frame lands where it does with no latent insert (playback starts on time). | M4 |
 | **M7** | **Captures and bounces store aligned pages** (D8): an arrangement capture and a sampler bounce read their inner root ahead and report 0. | **The author's gate:** a latent insert inside an arrangement placed as an asset, rendered against a dry reference in the outer root: lag 0, and the inner latency is NOT added again (a second latent insert outside proves single compensation). A sampler bounce of latent content plays aligned. | M4, M6 |
-| **M8** | **Runtime changes rebuild alignment** (D7, D1, D12): a real change recomputes `path` and invalidates exactly the moved pages; a running transport jumps the root read-ahead at once under the flip crossfade; the live plan republishes. | Changing `Latency` mid-project re-aligns the next render; changing it during playback moves the capture by exactly the difference after one crossfade, and never stalls; a same-value re-report under playback does not stall playback (the livelock shape with alignment armed). | M3, M6 |
+| **M8** | **EXECUTED, QBX-413** (see the correction below). **Runtime changes rebuild alignment** (D7, D1, D12): a real change recomputes `path` and invalidates exactly the moved pages; a running transport jumps the root read-ahead at once under the flip crossfade; the live plan republishes. | Changing `Latency` mid-project re-aligns the next render; changing it during playback moves the capture by exactly the difference after one crossfade, and never stalls; a same-value re-report under playback does not stall playback (the livelock shape with alignment armed). | M3, M6 |
 | **M9** | **One output-latency conversion** (D4 prerequisite): merge `saudiorecorder.cpp:425-435` into `SApplication::outputLatencyFramesProject()`. No behaviour change. **EXECUTED, QBX-408 (2026-12-09).** Measured first: the two copies gave the same frames at every anchor over project 48 k / 44.1 k x device 48 k / 44.1 k x input 48 k / 44.1 k, each with a +20 ms user offset (e.g. 1024 device frames at 48 k -> 941 at 44.1 k in both). Gate: `record_rate_44k_on_48k_device`. Measured beside it, NOT changed (input side, readout only): `inputLatencyFramesProject()` does not scale the bridge's input latency, while the recorder's placement does, so on an input whose rate differs from the project's the latency readout and the placement disagree (4800 shown, 5224 placed, for a 44.1 k input in a 48 k project). **Input side EXECUTED, QBX-417 (2026-12-09):** `inputLatencyFramesProject()` scales by `projectRate / inputRate` and the recorder reads it, so each conversion exists once; measured equal to the recorder's former copy first. Gate: `record_rate_input_readout`. | Every `record_*` case unchanged; a 44.1 k project on a 48 k capture device places identically before and after; sabotage the shared function and watch the recorder's case fail too. | — |
 | **M10** | **The live lane delays the backing; constrain** (D3, §3.4): live path latencies over the plan; D; the RT and pump offsets; real delay lines at live sums, kept under constrain (D14); the metronome at `pos - D`; a D change applied at once under the flip crossfade (D12); `SOpt` constrain (default off) with its `Group::Recording` row in `sprefgroups.cpp` and the same row in shell inv. 81's table, in the same commit (D15); the Options control and the transport toggle reading the same key. Flips shell inv. 36, the transport tooltip, the badge tooltips and `PROJECT_OVERVIEW` §5. | An armed track monitored through a latent chain plus a backing clip: monitored input and backing aligned through `CaptureBackend`'s host-time log; with constrain on, the backing not delayed and the monitored input late by exactly the latency; arming the latent track during playback moves the backing by D once, crossfaded; two armed tracks on one input (valid since QBX-401, T7) with different chain latencies, panned apart, stay aligned with each other with constrain on and off (`assert-audio-onset refChannel`; the same with two instrument tracks played by one live note, the `sampler_q5_live_play` shape); `check_pref_groups` classifies the new key in the recording group. | M6, M8 |
 | **M11** | **The heard conversion** (D4, D6, §3.5): `heardLatencyFramesProject() = out + D`; `SRecordPlacement` subtracts D with its header derivation; `SPlayheadClock`, meters and the drawn playhead on it. Shell inv. 6 rewritten. | A take recorded while monitoring through a latent chain lands where the backing was heard: placement moves by exactly D, and by 0 with constrain on. A MIDI take the same. Meters and playhead agree (the inv. 6 seam). | M9, M10 |
@@ -635,6 +635,8 @@ open, as built:
   transport stopped leaves the cache where it was until something renders.
   M8 should know this: "re-aligns the next render" means the render AFTER the
   one in which the plugin first saw the value, unless a flush is added.
+  *(Closed for CLAP by M8, QBX-413: the host edit is flushed and answered
+  before it stales anything. VST3 keeps it; see the M8 correction.)*
 - **VST3's re-report on reset never reaches the slot** (plugins inv. 53 drops
   it at the source); only a `kLatencyChanged` raised outside a host call
   (from `process()`, the plugin's own thread) is recorded. AU is not watched.
@@ -673,7 +675,9 @@ open, as built:
   after every `invalidateRenderPath(Range)`, and `assert-path-latency`
   before it reads. So a latency CHANGE alone (M3's `latencyChanged`) is
   picked up at the next render start or edit, not at once: M8 keeps that,
-  the range-exact invalidation and the running-transport jump.
+  the range-exact invalidation and the running-transport jump. *(M8,
+  QBX-413: a real change now publishes at once, and every publication
+  reaches a running engine.)*
 - **The clip sum's offset read is one freeze at P - align**, not two grid
   pages: a clip freeze already takes any position, and that one freeze is
   what planPage declares. The clip's WINDOW was the open question: it now
@@ -716,7 +720,8 @@ open, as built:
   process()). It asserts that render's latent channel 520 frames EARLY,
   then waits for the poll and asserts the NEXT render at lag 0: the render
   start's publication reads 480 and stales the master's pages aligned for
-  1000. M8 flips the first half.
+  1000. M8 flips the first half. *(Flipped by M8, QBX-413: the first render
+  after the change is at lag 0.)*
 - **Gates:** `qxa.latency_fixture_render` (flipped: lag 0 and R == L for the
   CLAP fixture, bypassed, after a runtime change, and the VST3 twin; the
   seam's path/align/lin), `qxa.latency_align_folder` (a latent folder lane
@@ -770,6 +775,7 @@ M6 closes that. As built:
 - **A latency change while playing** is picked up at the next start, locate
   or re-root (each republishes); in between the mix stays coherent and is
   heard early or late by the change. The immediate crossfaded jump is M8's.
+  *(Built by M8, QBX-413.)*
 - **Gates:** `qxa.latency_playback_aligned` (dry-L / latent-R at Latency 4800
   on the capture backend: from 0, the left onset in the dry control's band
   6618 +- 16, lag 0 and R == L over the capture; from a locate and across a

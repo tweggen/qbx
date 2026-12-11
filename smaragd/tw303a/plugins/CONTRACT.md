@@ -1032,9 +1032,10 @@ Known debt:
   and the render reads the root ahead by its path (graph CONTRACT L1-L3,
   render CONTRACT, D1/D2/D11), so a latent insert's output still leaves the
   insert `latency` late and is lined up where it meets the rest; since M6
-  (QBX-411) playback reads the root ahead too, so it starts on time. Not yet:
-  the send bus / return / key (M5), captures and bounces
-  (M7), runtime changes under a running transport (M8), the live lane (M10).
+  (QBX-411) playback reads the root ahead too, so it starts on time; since M8
+  (QBX-413) a runtime change re-aligns at once, under a running transport
+  too (below). Not yet: the send bus / return / key (M5), captures and
+  bounces (M7), the live lane (M10).
   (The effect pre-roll of inv. 40 is not compensation: it fills a latent
   effect's delay line at an out-of-order page.) What the INSERT does for M4:
   - its path is own + the path of port 0 (the key is not on it until M5);
@@ -1089,10 +1090,27 @@ Known debt:
   the pre-roll's reset asks again, and that request is external. This is
   bounded by the page rate, not a loop: nothing is invalidated, and the
   playhead moves (measured: 3 restarts over about 3 s, `qxa.
-  latency_cache_follows`). M3 itself stales no page and moves no epoch; since
-  M4 the NEXT latency publication (a render's start, an edit's coalesced
-  publish, assert-path-latency) reads the moved cache and stales what its
-  alignment moves. M8 makes the change itself re-align, under playback too. The host now vends `clap.latency`
+  latency_cache_follows`). M3 itself stales no page and moves no epoch.
+  SINCE M8 (QBX-413) A REAL CHANGE RE-ALIGNS AT ONCE: `SPluginSlot`
+  re-publishes the project's path latency (the walk counts the insert's own
+  latency moving as a move of its output, graph CONTRACT L1, so exactly this
+  insert, what follows it and the sums whose align moved go stale), the
+  publication reaches a running engine, which flips its root read-ahead under
+  the crossfade (playback CONTRACT, read-ahead item 6), and the live plan is
+  republished. A re-report of the cached value does none of it (trap T1).
+  AND A HOST EDIT IS SETTLED BEFORE IT RENDERS: `SPluginSlot::
+  notifyPluginEdited()` first runs `twPluginSlotProcessor::
+  settleAfterHostEdit()`, which hands the instances their QUEUED edits
+  (`twPlugin::flushParamEdits()`, QBX-332's flush, CLAP only) and answers any
+  request that raised exactly as the poll does -- try-locking the processor,
+  and waiting for an in-flight render (one page) only when an instance
+  actually asked (`twPlugin::restartRequestPending()`). Only then are the
+  param epoch bumped and the path above staled, so no page is frozen with the
+  new value under the old alignment, and the next RENDER after an edit made
+  while stopped is aligned (M3/M4's "first render 520 frames early" is gone).
+  VST3 has no flush: its edit reaches the plugin inside the next process(),
+  and a `kLatencyChanged` raised there is found by the poll, so for VST3 the
+  first render after a host edit is still aligned for the old value. The host now vends `clap.latency`
   (`changed()` records `latencyLook_`; `request_restart()` records
   `restartWatch_` beside the editor's `restartRequested_`, so neither drain
   steals the other's), and `twVst3ComponentHandler` records `kLatencyChanged`

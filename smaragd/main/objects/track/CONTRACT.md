@@ -453,8 +453,19 @@ action slice — a path-resolution service extraction is a Phase 6 candidate.
     Identical: logged at debug ("restart with no observable change") and
     nothing else moves. A latency change:
     the format's restart, the cache, `latencyChanged()` for the badge, and
-    NOTHING ELSE -- no page is staled, no epoch moves (M8 re-aligns). A
-    parameter-count change: `notifyPluginEdited()`, as the editor always did.
+    -- since proposal 60 M8 (QBX-413) -- `realignForLatency_()`:
+    `SProject::publishLatency()` at once (it stales exactly what the walk
+    finds moved and reaches a running engine, which flips its read-ahead
+    under the crossfade) and, on the next event-loop turn,
+    `SAppContext::pluginLatencyChanged()`, which republishes the live plan
+    (`realigns=` in `describeLatency()`). A parameter-count change:
+    `notifyPluginEdited()`, as the editor always did. A HOST parameter edit
+    (`notifyPluginEdited()`) first SETTLES: the CLAP instances get their
+    queued edits now and the request that raises is answered before the edit
+    stales anything (plugins CONTRACT, the latency bullet), so the next render
+    after an edit made while stopped is aligned. Gated by `qxa.
+    latency_fixture_render` (B), `qxa.latency_runtime_change_playback` and
+    `qxa.latency_change_republishes_live_plan`.
     The comparison is against the CACHE, not against what a window last saw,
     so there is no "first restart after opening is acted on" exception and no
     window is needed: a 100 ms main-thread timer (`SPluginSlot::

@@ -3031,6 +3031,20 @@ Not measured: a mute on a closure MEMBER (the armed lane, or the folder
 itself). Members join the plan whatever their audibility, so that is a
 different question from frozen-input membership.
 
+*Since proposal 60 M8 (QBX-413)* a plugin's REAL latency change is a rebuild
+trigger too, because M10 builds the live path latencies and the backing delay
+D into the plan. `SPluginSlot` raises `SAppContext::pluginLatencyChanged()`
+(queued, after it re-published the path; never for a re-report of the same
+value) and `SApplication` hands it to `SLiveMonitor::pluginLatencyChanged()`,
+which runs `refresh()` and counts a plan it published in answer as
+`latencyRepublishes=` at the end of `describePlan()`. Beside it,
+`SAppContext::pathLatencyPublished()` (raised by every
+`SProject::publishLatency()`) makes `SApplication` call
+`twSpeaker::followPathLatency()`, so a RUNNING transport's read-ahead follows
+any publication at once (playback CONTRACT, the read-ahead section). Gate:
+`latency_change_republishes_live_plan` (one republish for a real change, none
+for a same-value edit or fifty same-value resets).
+
 ## inv. 74 — Edit > "Purge unused clips..." is greyed on the same list it confirms and the verb indexes (QBX-319)
 
 The menu entry for `purge-unused-clips`. Its model side is model/CONTRACT.md
