@@ -150,6 +150,14 @@ State handoff UI→audio is snapshot/double-buffer based:
   setters count any off-main writer, and every `--test-case` run fails on a
   non-zero count at exit. `smaragd/main/objects/cut/CONTRACT.md`, "The comp
   column is PUBLISHED on the main thread".
+  The same publish carries what the rest of the stack's render reads
+  (QBX-421): the degenerate path's active take and its extent start, the
+  synthesised event sequence (built on the main thread when its generation
+  has moved, never by the collect) and the silent component, each through
+  `std::atomic_load`. A worker that reads the take list, the model's routing
+  predicate, builds the event sequence or creates the silence is counted in
+  the same `mainThreadRefusals`. Same file, "The degenerate take, the event
+  sequence and the silence are PUBLISHED too".
 - `twLivePlan`'s scratch (QBX-298): the plan is immutable once published, and
   its one mutable member — the pump's working buffers — is NOT copied with it.
   A copy (the usual way to derive the next plan) is unfinalized until its own

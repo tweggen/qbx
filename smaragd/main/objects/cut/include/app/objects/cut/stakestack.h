@@ -311,7 +311,7 @@ public:
      * extra page copy is bit-exact, but routing a stretched take's DSP state
      * through a second component's chaining is not).
      */
-    bool resolvesThroughComp() const;
+    bool resolvesThroughComp() const;   // the MODEL's answer: main thread (QBX-421)
 
     /**
      * EACH TAKE'S OWN GAIN IS APPLIED HERE, PER REGION (QBX-185) — so the
@@ -332,6 +332,9 @@ public:
      * CURRENT model -- the takes, their extents, each take's own gain, the
      * project auto-fade, the map and the active take -- and publish it, with
      * whether this column routes through it, for the threads that render.
+     * The same publish carries the rest of what the render reads (QBX-421):
+     * the degenerate path's active take, the synthesised event sequence of
+     * an event column, and the silent component.
      *
      * MAIN THREAD ONLY, and checked: off it the call is REFUSED, counted
      * (`twRtThreadGuard::mainThreadRefusals`, which every --test-case run
@@ -514,6 +517,10 @@ protected:
     int serializeSelfAttributes( QTextStream &o ) override;
 
 private:
+    // THE SILENT COMPONENT a stack with no take to hand out resolves to. Made
+    // on the MAIN thread, by the first `publishCompColumn` (QBX-421), and read
+    // by everyone through `std::atomic_load`; a first ask from a worker still
+    // gets one, but is counted (`offModelThread_`).
     std::shared_ptr<twComponent> ensureSilence();
 
     int activeTake_ = -1;
@@ -584,6 +591,20 @@ private:
     // ever written off the main thread.
     std::shared_ptr<twCompColumn> cpComp_;
     std::atomic<bool> compRouted_{ false };
+    // THE DEGENERATE PATH'S TAKE, as last published (QBX-421): the active
+    // take's object and its extent start. A worker that does not route
+    // through the column resolves through THIS, never through `activeTake_`
+    // and the child list, which the main thread reassigns. Read and written
+    // with `std::atomic_load` / `std::atomic_store`; written by
+    // `publishCompColumn` only.
+    struct RenderTake
+    {
+        SObject *take = nullptr;
+        offset_t tStart = 0;
+    };
+    std::shared_ptr<const RenderTake> renderTake_;
+    std::shared_ptr<const RenderTake> publishedTake_() const
+    { return std::atomic_load( &renderTake_ ); }
     /** The published column (silence if none has been published yet). */
     std::shared_ptr<twComponent> publishedCompColumn_();
     /**
@@ -619,22 +640,22 @@ private:
 
     // THE SYNTHESISED EVENT SEQUENCE (QBX-189), the event twin of `cpComp_`.
     //
-    // Built LAZILY by `resolveEventClip`, which a collect calls once per page
-    // and from whatever thread collects, and rebuilt only when
-    // `eventCompGen_` has moved since: every mutation that changes what the
-    // column sounds -- the map, the active take, a take's extent, the
-    // column's length, a take's window or events -- calls
-    // `invalidateEventComp_()` on the main thread. The generation is read
-    // BEFORE the build, so an invalidation that lands during one leaves the
-    // result stale and the next collect builds again.
+    // PUBLISHED on the MAIN thread, like the column (QBX-421): every mutation
+    // that changes what the column sounds -- the map, the active take, a
+    // take's extent, the column's length, a take's window or events -- moves
+    // `eventCompGen_` and republishes, and `publishEventComp_` rebuilds when
+    // the generation has moved since the last build. `resolveEventClip`, which
+    // a collect calls once per page from whatever thread collects, only
+    // `std::atomic_load`s what was published. It used to build here LAZILY,
+    // on the collecting thread -- a worker, for an instrument's page.
     std::shared_ptr<const twEventSeq> buildEventComp_();
+    void publishEventComp_();
     void invalidateEventComp_() { eventCompGen_.fetch_add( 1 ); }
     std::atomic<unsigned long long> eventCompGen_{ 1 };
-    std::mutex eventCompMutex_;
-    std::shared_ptr<const twEventSeq> eventCompSeq_;   // under eventCompMutex_
-    unsigned long long eventCompSeqGen_ = 0;           // under eventCompMutex_
+    std::shared_ptr<const twEventSeq> eventCompSeq_;   // atomic_load/atomic_store
+    unsigned long long eventCompSeqGen_ = 0;           // main thread only
     std::atomic<int> eventCompBuilds_{ 0 };
-    std::shared_ptr<twComponent> cpSilence_ = nullptr;   // lazily-built silent component
+    std::shared_ptr<twComponent> cpSilence_ = nullptr;   // atomic_load/atomic_store
     STakeStackRendererInline *inlineRenderer_ = nullptr;
 };
 

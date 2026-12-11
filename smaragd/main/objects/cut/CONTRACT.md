@@ -1245,17 +1245,23 @@ from every take, in COLUMN frames, with an identity map — the event twin of
 - **`xfade` has no event meaning**: a comp crossfade on an event column is a
   HARD SWITCH at the boundary. Overlapping the two takes over the fade would
   attack both performances, which is a doubling, not a fade.
-- **Cached**, because the track resolves the column once per collect, i.e. once
-  per page. A generation counter is bumped by every mutation of what the column
-  sounds — `setCompMap`, `setActiveTake`, `insertTake`, `removeTake`,
-  `setTakeExtent`, `setColumnDuration`, `applyColumnLength_`,
-  `onTakeCutChanged`, a tempo re-derivation of `duration_`, the loader — and by
-  each take's `eventsChanged`, now connected for that alone. It is NOT
-  forwarded as the column's own: the dirty-range walk up from the take already
-  invalidates the rendered pages (a forward was added, sabotaged away, and
-  `midi_comp_audible_render` still heard the edit). The next collect rebuilds
-  once. `assert-take-column eventBuilds=` is
-  the seam; `midi_comp_audible.qxa` pins each trigger.
+- **Built at the edit, on the main thread, and only READ by a collect**
+  (QBX-421; it was built lazily by the next collect, which for an
+  instrument's page is a scheduler worker). A generation counter is bumped by
+  every mutation of what the column sounds — `setCompMap`, `setActiveTake`,
+  `insertTake`, `removeTake`, `setTakeExtent`, `setColumnDuration`,
+  `applyColumnLength_`, `onTakeCutChanged`, a tempo re-derivation
+  (`rederiveMusicalPositions`, which republishes whatever moved, because no
+  link tells its column its start was re-derived), the loader — and by each
+  take's `eventsChanged`, connected for that alone; each of them republishes,
+  and the publish rebuilds when the generation moved. The take's
+  `eventsChanged` is NOT forwarded as the column's own: the dirty-range walk
+  up from the take already invalidates the rendered pages (a forward was
+  added, sabotaged away, and `midi_comp_audible_render` still heard the
+  edit). So an edit that fires several triggers builds several times — a
+  tempo edit over `midi_comp_audible`'s column builds five times where the
+  lazy build built once — and a collect builds never. `assert-take-column
+  eventBuilds=` is the seam; `midi_comp_audible.qxa` pins each trigger.
 
 ## A clip FADE is audio-only, and it is a third factor in the mix's product
 
@@ -1949,11 +1955,55 @@ because every ask rebuilt the take list. It now lives from one publish to the
 next, i.e. until something changes, which is what the column's "per-take DSP
 state chain" comment always described.
 
-**Not covered** (pre-existing, same class, left for their own tickets): the
-DEGENERATE path still reads `activeTake_` and the child list on a worker to
-find the active take; `resolveEventClip` still rebuilds the synthesised event
-sequence (`buildEventComp_`) from the model on whichever thread collects; and
-`ensureSilence()` is still created lazily on whichever thread asks first.
+**Not covered here, and since covered** (QBX-421, the next section): the
+DEGENERATE path read `activeTake_` and the child list on a worker to find the
+active take; `resolveEventClip` rebuilt the synthesised event sequence
+(`buildEventComp_`) from the model on whichever thread collected; and
+`ensureSilence()` was created lazily on whichever thread asked first.
+
+## The degenerate take, the event sequence and the silence are PUBLISHED too (QBX-421)
+
+The three reads QBX-420 left are gone the same way: `publishCompColumn()`, on
+the main thread, publishes what the render needs, and the render reads only
+that.
+
+| Read | What a worker read on `main` | What it reads now |
+|---|---|---|
+| the DEGENERATE path (no map, every take full) | `activeTake_` and the child list, through `activeTakeObject()` / `takeObjectAt()` | `publishedTake_()`: the active take's object and its extent start, `std::atomic_store`d by every publish, routed or not, before `compRouted_` |
+| the synthesised EVENT sequence | built it (`buildEventComp_`) under a mutex, from every take, the map and the extents, after asking the model `resolvesThroughComp()` | `std::atomic_load( &eventCompSeq_ )`, built by `publishEventComp_()` when `eventCompGen_` has moved, and the published `compRouted_` |
+| the SILENCE | created it, into a plain `shared_ptr` other workers read | `ensureSilence()` → `std::atomic_load`; the first publish makes it |
+
+MEASURED on `main` (bbe18f96), a backtrace probe in each reader, 124
+take/comp/rec_union/event/MIDI cases run with their ctest environment (main =
+`tid == pid`):
+
+| Path | Worker calls | Main calls | Worker cases | Worker callers |
+|---|---|---|---|---|
+| degenerate `resolveClip` | 316 | 1 | 24 | `twView::resolve` from `CaptureRevalidator::expandNode_` (page plan) and `twComponent::freezePageWithInputs` (page freeze); `SCut::revalPrepPreview` (a wrapped column's capture); `twComponent::requestPage` |
+| degenerate `getRootComponent` | 101 | 370 | 7 | `SCut::contentEpochForCapture_` (from `revalPrepPreview` and `ensureReader`); `SObject::revalRootComponent` |
+| degenerate `resolveEventClip` | 10 | 8 | 3 | `twEventClipSet::collect` from `twPluginSlotProcessor::render` (an instrument's page freeze) |
+| degenerate `seekTo`, `mapTimelineToComponentPos` | 0 | 0 | — | — |
+| `buildEventComp_` | 4 | 24 | 3 | `twEventClipSet::collect` from `twPluginSlotProcessor::render` and its pre-roll |
+| its `resolvesThroughComp()` predicate | 34 | — | 6 | the same collect |
+| `ensureSilence` creation | 3 | 1 | 3 | `resolveClip` from a page plan, a page freeze and `SCut::revalPrepPreview` |
+
+Every off-main `takeObjectAt` call (449) came from these rows; nothing else in
+the cases reads the take list on a worker.
+
+**THE GATE, AS QBX-420's.** `STakeStack::offModelThread_()` counts a model read
+made off the main thread into `twRtThreadGuard::mainThreadRefusals()` and logs
+each kind once. It sits in the four places those reads go through:
+`takeObjectAt` (the take list — the degenerate path and the event build both
+read it), `resolvesThroughComp` (the model's routing answer), `buildEventComp_`
+and the creating branch of `ensureSilence`. It counts and does not refuse: what
+is wrong is that the read was reached. On `main`'s STakeStack with only the
+checks added, it fails the cases listed in the PR (QBX-421), each path by name.
+
+**WHERE THE EVENT SEQUENCE IS BUILT.** At the publish, and so at the EDIT:
+`compInputsChanged_()` (every mutation of the column's own state, which moves
+the generation), `onTakeEventsChanged` (a take's events, which now republishes
+as well as moving it), `bumpRenderChainEpoch` and every main-thread ask, the
+last two rebuilding only if the generation moved. A collect never builds.
 
 ## N placements of ONE container share ONE capture-validity stamp (QBX-258)
 

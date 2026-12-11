@@ -57,11 +57,16 @@
       HARD SWITCH at the boundary (section D).
 
   THE REBUILD IS MEASURED, not assumed: `assert-take-column eventBuilds=` is
-  how many times this column has synthesised its sequence. A collect with
-  nothing changed must not rebuild (the track resolves the column once per
-  collect, i.e. once per page); a comp map change, a take switch, a take's
-  window or events changing, and a tempo change each rebuild exactly once at
-  the next collect.
+  how many times this column has synthesised its sequence. A COLLECT NEVER
+  BUILDS (the track resolves the column once per collect, i.e. once per page,
+  and for an instrument's page that runs on a scheduler worker): since QBX-421
+  the sequence is built on the MAIN thread at the edit, once for each of the
+  column's triggers the edit fires: a comp map change, a take switch, a
+  take's window or events changing, a take's extent, the column's length, a
+  tempo re-derivation. So each count below is the triggers the edits so far
+  fired, and it does not move between two edits however many collects run.
+  (Before QBX-421 the build was lazy, at the first collect after any number of
+  triggers, so every edit counted one, and that build ran on the worker.)
 -->
 <SActionScript version="1" name="midi_comp_audible">
 
@@ -117,11 +122,11 @@
     <!-- 67 crosses NO take change (section E splits its span in two): its own
          real note-off. -->
     <assert-midi-events scope="feed" trackPath="0" kind="noteoff-real" at="399000" key="67" count="1"/>
-    <!-- One build for the first collect above, and NONE for the seventeen
-         collects after it. -->
-    <assert-take-column clip="0,0" eventBuilds="1"/>
+    <!-- The builds the setup's edits made, and NONE for the collects above or
+         the one between these two. -->
+    <assert-take-column clip="0,0" eventBuilds="4"/>
     <assert-midi-events scope="feed" trackPath="0" kind="noteon" count="8"/>
-    <assert-take-column clip="0,0" eventBuilds="1"/>
+    <assert-take-column clip="0,0" eventBuilds="4"/>
 
     <!-- ===== B. select-take changes the pass window, nothing else ======== -->
     <!-- Take 0 is full-extent, so this is the clear: take 0 everywhere. The
@@ -136,7 +141,7 @@
     <assert-midi-events scope="feed" trackPath="0" key="72" count="0"/>
     <assert-midi-events scope="feed" trackPath="0" kind="noteoff-real" at="786000" key="65" count="1"/>
     <assert-midi-events scope="feed" trackPath="0" kind="noteoff-synth" count="0"/>
-    <assert-take-column clip="0,0" eventBuilds="2"/>
+    <assert-take-column clip="0,0" eventBuilds="6"/>
 
     <!-- ...and back: take 1 inside its window, take 0 around it, exactly A. -->
     <select-take clip="0,0" take="1"/>
@@ -144,7 +149,7 @@
     <assert-midi-events scope="feed" trackPath="0" kind="noteon" count="8"/>
     <assert-midi-events scope="feed" trackPath="0" key="62" count="0"/>
     <assert-midi-events scope="feed" trackPath="0" kind="noteon" at="1920000" key="64" count="1"/>
-    <assert-take-column clip="0,0" eventBuilds="3"/>
+    <assert-take-column clip="0,0" eventBuilds="8"/>
 
     <!-- ===== C. THE EXTENT, with no map at all ========================== -->
     <!-- `whole` isolates take 1: the map is cleared, so take 1 answers the
@@ -158,7 +163,7 @@
     <assert-midi-events scope="feed" trackPath="0" key="60" count="0"/>
     <assert-midi-events scope="feed" trackPath="0" key="64" count="0"/>
     <assert-midi-events scope="feed" trackPath="0" kind="noteoff-synth" at="1536000" key="76" count="1"/>
-    <assert-take-column clip="0,0" eventBuilds="4"/>
+    <assert-take-column clip="0,0" eventBuilds="9"/>
 
     <!-- A TAKE SWITCH ALONE, the map staying empty: `whole` on take 0 changes
          only `activeTake_` (setCompMap sees an equal map and does nothing), so
@@ -167,7 +172,7 @@
     <assert-take-column clip="0,0" activeTake="0" comp=""/>
     <assert-midi-events scope="feed" trackPath="0" kind="noteon" count="6"/>
     <assert-midi-events scope="feed" trackPath="0" key="72" count="0"/>
-    <assert-take-column clip="0,0" eventBuilds="5"/>
+    <assert-take-column clip="0,0" eventBuilds="10"/>
 
     <!-- ===== D. A COMP CROSSFADE IS A HARD SWITCH ======================== -->
     <!-- 96000 frames centred on 768000 would be [720000, 816000) on the audio
@@ -186,7 +191,7 @@
     <assert-midi-events scope="feed" trackPath="0" kind="noteoff" key="65" count="1"/>
     <assert-midi-events scope="feed" trackPath="0" kind="noteon" at="768000" key="72" count="1"/>
     <assert-midi-events scope="feed" trackPath="0" kind="noteon" at="1536000" key="71" count="1"/>
-    <assert-take-column clip="0,0" eventBuilds="6"/>
+    <assert-take-column clip="0,0" eventBuilds="11"/>
 
     <!-- ===== E. TWO SEGMENTS, ONE TAKE: one run, not two ================= -->
     <!-- A boundary that does not change the take is not a place to cut a
@@ -201,7 +206,7 @@
     <assert-midi-events scope="feed" trackPath="0" kind="noteoff-real" at="399000" key="67" count="1"/>
     <assert-midi-events scope="feed" trackPath="0" kind="noteoff" key="67" count="1"/>
     <assert-midi-events scope="feed" trackPath="0" kind="noteon" count="8"/>
-    <assert-take-column clip="0,0" eventBuilds="7"/>
+    <assert-take-column clip="0,0" eventBuilds="12"/>
 
     <!-- ===== F. A TAKE'S OWN EVENTS CHANGE ============================== -->
     <!-- A note added to take 0 after the pass is heard at once. Nothing about
@@ -210,13 +215,13 @@
     <add-note clip="0,0" take="0" tick="92160" dur="480" key="69" velocity="100" channel="0"/>
     <assert-midi-events scope="feed" trackPath="0" kind="noteon" at="2304000" key="69" count="1"/>
     <assert-midi-events scope="feed" trackPath="0" kind="noteon" count="9"/>
-    <assert-take-column clip="0,0" eventBuilds="8"/>
+    <assert-take-column clip="0,0" eventBuilds="13"/>
     <undo/>
     <assert-midi-events scope="feed" trackPath="0" key="69" count="0"/>
-    <assert-take-column clip="0,0" eventBuilds="9"/>
+    <assert-take-column clip="0,0" eventBuilds="14"/>
     <redo/>
     <assert-midi-events scope="feed" trackPath="0" kind="noteon" at="2304000" key="69" count="1"/>
-    <assert-take-column clip="0,0" eventBuilds="10"/>
+    <assert-take-column clip="0,0" eventBuilds="15"/>
 
     <!-- ===== G. THE TEMPO ================================================ -->
     <!-- Halve it: every musical position doubles in frames, and the column's
@@ -230,14 +235,15 @@
     <assert-midi-events scope="feed" trackPath="0" kind="noteon" at="3840000" key="64" count="1"/>
     <assert-midi-events scope="feed" trackPath="0" kind="noteoff-synth" at="1536000" key="65" count="1"/>
     <assert-midi-events scope="feed" trackPath="0" key="62" count="0"/>
-    <!-- One tempo edit, one rebuild - however many of the column's triggers
-         it fires on its way (each take's window and events, the map's
-         re-derivation): they only invalidate, the collect builds. -->
-    <assert-take-column clip="0,0" eventBuilds="11"/>
+    <!-- One tempo edit, FIVE builds since QBX-421: every trigger it fires on
+         its way builds on the main thread (each take's window and each take's
+         events, then the map's re-derivation), where they used to only
+         invalidate and the next collect built once. -->
+    <assert-take-column clip="0,0" eventBuilds="20"/>
     <set-tempo bpm="120"/>
     <assert-midi-events scope="feed" trackPath="0" kind="noteon" at="768000" key="72" count="1"/>
     <assert-midi-events scope="feed" trackPath="0" kind="noteon" at="1920000" key="64" count="1"/>
-    <assert-take-column clip="0,0" eventBuilds="12"/>
+    <assert-take-column clip="0,0" eventBuilds="25"/>
 
     <!-- ===== H. ONE UNDO OF THE PASS: a plain clip again ================= -->
     <undo/>
