@@ -1032,13 +1032,26 @@ Known debt:
   and the render reads the root ahead by its path (graph CONTRACT L1-L3,
   render CONTRACT, D1/D2/D11), so a latent insert's output still leaves the
   insert `latency` late and is lined up where it meets the rest; since M6
-  (QBX-411) playback reads the root ahead too, so it starts on time; since M8
-  (QBX-413) a runtime change re-aligns at once, under a running transport
-  too (below). Not yet: the send bus / return / key (M5), captures and
-  bounces (M7), the live lane (M10).
+  (QBX-411) playback reads the root ahead too, so it starts on time. The send
+  bus, the return and the key are compensated since M5 (QBX-410), below; since
+  M8 (QBX-413) a runtime change re-aligns at once, under a running transport
+  too (below). Not yet: captures and bounces (M7), the live lane (M10).
   (The effect pre-roll of inv. 40 is not compensation: it fills a latent
   effect's delay line at an out-of-order page.) What the INSERT does for M4:
-  - its path is own + the path of port 0 (the key is not on it until M5);
+  - its path is own + Lin, where Lin = max(path(port 0), path(key)) (the key
+    only while it is wired and the processor reads it, M5);
+  - M5 (QBX-410, D5): A KEYED INSERT IS A SUM OF ITS TWO PORTS. The walk
+    publishes mainAlign = Lin - path(main) and keyAlign = Lin - path(key)
+    (`mainAlignFrames()`, `keyAlignFrames()`), and the render reads each
+    aligned port as an OFFSET READ, as a twMixer input: the main input from
+    P - mainAlign (the effect pre-roll's window and a bypass copy move with
+    it), the key from P - keyAlign, two pages at most each, all declared by
+    planPage() in the base's order (port 0's pages ascending, then the key's).
+    So a ducker ducks the beat it is keyed by, whichever port is late. A moved
+    align stales the insert and everything downstream. Both 0 (every unkeyed
+    insert, every insert of a project with no latent plugin) is M4's insert
+    and M4's plan, byte for byte. A bypassed keyed slot keeps its alignment
+    (D13: a toggle moves nothing in time). Gate: `qxa.latency_key_duck`;
   - D10: the latency walk publishes that input path as Lin
     (`inputLatencyFrames()`), the render hands it to the processor as
     `render(..., automationLag)`, and `buildAutomationForChunk_nolock`

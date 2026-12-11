@@ -224,6 +224,13 @@ milestone for sends lands, what D8 describes is still what the user hears,
 and the surfaces that say so stay as they are; they flip with that milestone
 (60 §7). D9 below is unaffected: a live lane still does not feed a send.)*
 
+*(Correction, QBX-410, 2026-12-11: **60's milestone for sends has landed**
+(60 M5). A latent insert on a send lane is aligned against the dry tracks at
+the master sum, the send bus aligns its taps as any twMixer does, and a send
+lane's fader lanes are evaluated at its material's position. The paragraph
+below no longer describes what a render hears, and docs/ACTIONS.md flipped
+with it; gate `latency_send_lane`. Playback hears it from 60 M6.)*
+
 Unchanged from 37 P9 and 45. A latency-reporting insert on a send lane makes the
 wet path late by exactly its reported amount. This proposal adds no delay line
 and does not pretend to.
@@ -603,7 +610,8 @@ would erase the fact that the plan changed.
 ## What this proposal will NOT gate
 
 - **PDC across a send** (D8) — not implemented. *(Correction, QBX-369, 2026-12-09:
-  D8 is reversed; it is proposal 60 (`60_PLUGIN_DELAY_COMPENSATION.md`), D5.)*
+  D8 is reversed; it is proposal 60 (`60_PLUGIN_DELAY_COMPENSATION.md`), D5.
+  Built by 60 M5, QBX-410, 2026-12-11; gate `latency_send_lane`.)*
 - **Real device latency** under a send-heavy project. Every measurement here is
   against the capture backend, as everywhere else in this repo.
 - **The monitored-send dropout** until M4 pins it (D9). M1-M3 implement option

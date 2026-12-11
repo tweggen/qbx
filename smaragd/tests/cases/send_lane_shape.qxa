@@ -15,6 +15,11 @@
   send lane changes NOTHING audible, and it is measured rather than assumed:
   the same project renders BYTE-IDENTICALLY with and without one.
 
+  (Note, QBX-410, 2026-12-11: the paragraph above is 45 M7's wording. Proposal
+  47 built the tap and the cycle refusal, and proposal 60 M5 compensates
+  latency across a send (latency_send_lane). The claim gated HERE still holds:
+  a send lane that nothing feeds changes nothing audible.)
+
   THE NAME IS THE ADDRESS (AC7.2), which is what makes AC7.5's collision
   refusal a correctness rule rather than tidiness: uniquifying a second
   "Reverb" to "Reverb 2" would leave every path the user wrote addressing the

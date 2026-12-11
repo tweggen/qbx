@@ -164,17 +164,37 @@ public:
     // delays the bypass copy by it.
     std::uint32_t ownLatencyFrames() const override;
 
-    // Proposal 60 M4 (QBX-409). An insert's PATH is own + the path of its MAIN
-    // input; the key port is not on it (aligning the key with the main input
-    // is M5's, D5), so only port 0 is a latency input. The walk publishes that
-    // input path as Lin (inputLatencyFrames()), which the render hands the
-    // processor so the parameter lanes are evaluated at P - Lin (D10). It also
-    // remembers the bypass delay it last saw, so a bypassed slot whose cached
-    // latency moved is staled with everything downstream of it.
+    // Proposal 60 M4 (QBX-409), M5 (QBX-410). A keyed insert is a SUM of two
+    // ports (§3.1): its main input (port 0) and its sidechain key (port 1).
+    // The walk aligns them to each other before the plugin sees them (D5):
+    //
+    //   Lin            = max( path(main), path(key) )   (the key only while
+    //                    it is wired and the processor reads it)
+    //   mainAlign      = Lin - path(main)
+    //   keyAlign       = Lin - path(key)
+    //   path(insert)   = own + Lin
+    //
+    // Each aligned port is an OFFSET READ, as a twMixer input is: the main
+    // input from P - mainAlign (and, while bypassed, a further `latency`
+    // earlier, D13; the effect pre-roll's window moves with it), the key from
+    // P - keyAlign, both over two pages at most, both declared by planPage()
+    // (T2). So a ducker ducks the beat it is keyed by, whichever side is late.
+    // An unkeyed insert has keyAlign 0 and mainAlign 0 and is M4's insert byte
+    // for byte; so is every insert of a project with no latent plugin (inv. 7).
+    //
+    // Lin (inputLatencyFrames()) is also what the render hands the processor
+    // so the parameter lanes are evaluated at P - Lin (D10). The walk remembers
+    // the bypass delay it last saw, so a bypassed slot whose cached latency
+    // moved is staled with everything downstream of it; a moved Lin or align
+    // stales it the same way.
     void latencyInputs( std::vector<std::shared_ptr<twComponent>> &out ) const override;
     LatencyVisit walkLatency( LatencyWalk &walk ) override;
     std::uint32_t inputLatencyFrames() const
     { return inputLatency_.load( std::memory_order_acquire ); }
+    std::uint32_t mainAlignFrames() const
+    { return mainAlign_.load( std::memory_order_acquire ); }
+    std::uint32_t keyAlignFrames() const
+    { return keyAlign_.load( std::memory_order_acquire ); }
 
     virtual void teardown() override;
 
@@ -207,10 +227,17 @@ private:
     // the walk are stale -- even when no parameter edit staled them (a
     // plugin's own restart, a preset).
     std::atomic<std::uint32_t> walkedOwn_{ 0 };
+    // Proposal 60 M5: the main/key alignment, published by the walk.
+    std::atomic<std::uint32_t> mainAlign_{ 0 };
+    std::atomic<std::uint32_t> keyAlign_{ 0 };
 
-    // The D13 bypass copy's input: `frames` frames of every channel of the
-    // upstream from `from` on (two pages at most), zero where nothing is.
-    void gatherDelayed_( offset_t from, length_t frames, idx_t nCh );
+    // An offset read of one port: `frames` frames of `nCh` channels of the
+    // producer on `port` from `from` on (two pages at most), zero where
+    // nothing is, written planar into `dst` at `stride`. The D13 bypass copy
+    // and an aligned main input (port 0, into gather_), and an aligned key
+    // (port 1, into keyGather_).
+    void gatherDelayed_( idx_t port, offset_t from, length_t frames, idx_t nCh,
+                         sample_t *dst, std::size_t stride );
 
     // The per-channel input gather, zero-padded past the upstream page's valid
     // frames. Sized on demand; touched only from the render, which
