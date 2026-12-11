@@ -726,6 +726,83 @@ open, as built:
   Equality is `assert-channels-differ expectReject minDiffRms=1e-9`, below
   one 16-bit step over the file.
 
+**Correction from the build, M5 (QBX-410, 2026-12-11).** As built:
+
+- **Measured first, on main after M4 (`afcef4d6`).** Two of the three gates
+  were already true: a latent insert on a send lane rendered against the dry
+  track gave lag 0 and R == L, and a latent insert before
+  `tw.test.clap.split`'s aux gave a return equal to the dry track. The send
+  bus and the master are `twMixer`s, so M4's alignment already covered them,
+  and `twPluginAuxTap`'s default latency input (its insert) already gave it
+  `path = path(insert)`. "The send bus becomes a sum" and "the return goes
+  through the master sum" are therefore GATES in this milestone, not code.
+  What main got wrong was the rest: a `self:Volume` step on a latent send
+  lane or on a return opened 997 frames early (the onset scan's window), and
+  a latent key put `tw.test.clap.duck`'s duck 1000 frames late (a latent
+  main input, 1000 frames early).
+- **The key (D5).** A keyed `twPluginInsert` is a sum of its two ports. Its
+  walk step visits port 0 and, while the key is wired and the processor
+  reads it (`keyChannels() > 0`), port 1; `Lin = max(path(main), path(key))`,
+  `mainAlign = Lin - path(main)`, `keyAlign = Lin - path(key)`, and
+  `path = own + Lin`. Each aligned port is an offset read (two pages at
+  most): the main input from `P - mainAlign` (the effect pre-roll's window
+  and the D13 bypass copy move with it), the key from `P - keyAlign`;
+  `planPage` declares exactly those pages, port 0's then the key's, and is
+  M4's plan unchanged while both aligns are 0. A bypassed keyed slot keeps
+  its alignment (D13 with D5). A moved align stales the insert and
+  everything downstream. `latencyInputs()` names the key too (the describe
+  seam's search reaches it).
+- **The fader (section 3.8).** `twGainStage` publishes its own Lin
+  (`path(its chain)`) and evaluates the whole Envelope -- the
+  `self:Volume`, `self:Muted` and `self:Pan` lanes and the mute ramp's
+  anchor -- at `P - Lin`, in the page render and in the width-1 pull. A
+  moved Lin stales it. The master lane's fader follows too (its Lin is the
+  master sum's path). The live pump applies the same Envelope at the
+  block's position: Lin 0 in the live lane until M10.
+- **A send LEVEL has no position.** It is the send bus's static per-input
+  level (47 D7); no lane drives it, so "send levels at `P - Lin`" holds
+  trivially and nothing was built for it. A send-level lane, if one is ever
+  added, must be evaluated at the material's position like the fader's.
+- **The seam.** `assert-path-latency` appends `faderLin` to a track's
+  description and `mainAlign`/`keyAlign` to a slot's (appended, never
+  inserted).
+- **Gates.** Each new case fails on main as a whole. Section by section,
+  send (A) and return (A) PASS on main (measured, above); send (C) was not
+  run on main and rests on the same M4 mechanism, so it is a regression
+  gate, watched failing only under sabotage of nothing M5 added; every other
+  section fails on main (measured for send B, return B and the key sections;
+  the fader's width-1 pull and the moved-align sections by the arms below,
+  which restore exactly main's code for them):
+  `qxa.latency_send_lane` (A: a latent send lane against dry, lag 0, R == L;
+  B: fader lanes on the dry track and the latent send lane, R == L; B': the
+  send lane's Latency changing at runtime re-evaluates the fader; C: the
+  send bus as a sum of a latent and a dry tap), `qxa.latency_return_aux`
+  (A: the return of a split after a latent insert against dry; B: fader
+  lanes on dry and the return), `qxa.latency_key_duck` (a latent key, the
+  duck bypassed, a latent main input, and a runtime change of the earlier
+  port's latency, each the no-latency reference byte for byte, with
+  two-sided energy bands at the beat), `qxa.latency_fader_mono` (the fader's
+  width-1 pull).
+- **Not built here:** the live lane's keys and sends (47 D9 and 55 T9/Q1
+  stand: a live lane feeds no send, an armed source's returns are silent);
+  an instrument's note feed and `ctx.position` (M4's limit stands); a
+  latency change applied while the transport runs (M8).
+- **Sabotage** (each arm alone, rebuilt, restored from saved bytes):
+
+  | arm | caught by |
+  |---|---|
+  | fader page render at P, not P - Lin | `latency_send_lane` (B, B'), `latency_return_aux` (B) |
+  | fader width-1 pull at P | `latency_fader_mono` |
+  | a moved fader Lin not reported (no bump) | `latency_send_lane` (B') |
+  | the key not on the insert's path (M4's insert) | `latency_key_duck` (every section, seam and audio) |
+  | the main input's offset read off | `latency_key_duck` (A, A', A'') |
+  | the key's offset read off | `latency_key_duck` (B) |
+  | `planPage` not aligned | `latency_key_duck` (`maxMissPages="0"`, every aligned render) |
+  | a moved port align not reported (no bump) | `latency_key_duck` (A') |
+  | a bypassed slot drops its key from the walk | `latency_key_duck` (A''), by the seam only: an offline render cannot hear it, because the root read-ahead absorbs a whole track's shift |
+  | the pre-roll window not moved by mainAlign | NOTHING: it needs a LATENT keyed effect, and no fixture is both |
+  | `latencyInputs()` without the key | NOTHING: only the describe seam's `align` search reads it, and no case asks it about a key lane |
+
 ## 9. Questions raised by the first draft, and the author's answers (2026-12-09)
 
 The first draft of this plan left five questions open. The author answered all
