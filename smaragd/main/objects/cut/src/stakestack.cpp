@@ -66,6 +66,9 @@ STakeStack::~STakeStack()
 
 SObject *STakeStack::takeObjectAt( int index ) const
 {
+    // THE TAKE LIST belongs to the main thread: every take, the active one
+    // included, is reached through here (QBX-421).
+    offModelThread_( "STakeStack::takeObjectAt (the take list)" );
     if( index < 0 || index >= childCount() ) return nullptr;
     SLink *lk = childAt( index );
     return lk ? &lk->getSObject() : nullptr;
@@ -400,13 +403,24 @@ bool STakeStack::rederiveMusicalPositions()
         if( derived > 0 && derived != duration_ ) {
             duration_ = derived;
             refreshPartial_();
-            compInputsChanged_();
             moved = true;
         }
     }
 
-    if( compMap_.empty() || compTicks_.size() != compMap_.segments().size() )
+    // REPUBLISHED HERE WHATEVER MOVED (QBX-421). The takes' LINK starts --
+    // their extent starts -- were re-derived by this same loop just before,
+    // and no link tells its column it moved. While the render read the model
+    // that did not matter: it found the new starts at the next collect. Now
+    // it reads what was PUBLISHED, and the last publish ran mid-move (a
+    // take's new length, `onTakeCutChanged`, before its link's new start), so
+    // a column whose length came out unchanged kept the OLD extent start:
+    // measured, `midi_take_extent` heard its take's note at bar 2 of the old
+    // tempo after halving it. A map that moved republishes through
+    // `setCompMap` below; everything else republishes here, once.
+    if( compMap_.empty() || compTicks_.size() != compMap_.segments().size() ) {
+        compInputsChanged_();
         return moved;
+    }
 
     const twTempoMap &tmap = getProject().tempoMap();
     const int         rate = getProject().getSRate();
@@ -422,7 +436,10 @@ bool STakeStack::rederiveMusicalPositions()
         // event-path counterpart and no gate sets one here. Moving a number
         // nothing reads would be invention, not parity.
     }
-    if( !mapMoved ) return moved;
+    if( !mapMoved ) {
+        compInputsChanged_();
+        return moved;
+    }
     // Through `setCompMap`: it normalizes and it publishes the change the
     // track needs in order to re-collect the clip. It also re-syncs the ticks
     // from these frames, which would feed the conversion's own rounding back
@@ -584,12 +601,24 @@ void STakeStack::onTakeCutChanged( length_t )
 
 std::shared_ptr<twComponent> STakeStack::ensureSilence()
 {
-    if( !cpSilence_ ) {
-        cpSilence_ = std::make_shared<STakeSilence>(
-            *( SAppContext::get().get303aEnvironment() ) );
-        cpSilence_->init();
-    }
-    return cpSilence_;
+    std::shared_ptr<twComponent> s = std::atomic_load( &cpSilence_ );
+    if( s ) return s;
+    // MADE ON THE MAIN THREAD (QBX-421), by the first publish. It used to be
+    // made by whichever thread asked first -- a worker, measured: three of
+    // the four creations in the take/comp cases -- and assigned to a plain
+    // shared_ptr other workers were reading. A worker that still gets here
+    // has found a stack nothing published: counted, and it gets a silence of
+    // its own through a compare-exchange, so the one that wins is the one
+    // everybody reads.
+    offModelThread_( "STakeStack::ensureSilence (lazy create)" );
+    tw303aEnvironment *env = SAppContext::get().get303aEnvironment();
+    if( !env ) return nullptr;
+    std::shared_ptr<twComponent> made = std::make_shared<STakeSilence>( *env );
+    made->init();
+    std::shared_ptr<twComponent> expected;
+    if( std::atomic_compare_exchange_strong( &cpSilence_, &expected, made ) )
+        return made;
+    return expected;
 }
 
 // --- THE COMP COLUMN: built on the MAIN thread, read anywhere (QBX-420) -----
@@ -630,6 +659,32 @@ bool STakeStack::onModelThread_()
     return !twRtThreadGuard::mainThreadKnown() || twRtThreadGuard::onMainThread();
 }
 
+bool STakeStack::offModelThread_( const char *what )
+{
+    if( onModelThread_() ) return false;
+    twRtThreadGuard::noteMainThreadRefusal( what );
+    // `noteMainThreadRefusal` logs only the FIRST refusal in the process; this
+    // names each kind once, so a run that reaches two of them says so.
+    static std::mutex m;
+    static std::vector<const char *> reported;
+    std::lock_guard<std::mutex> lock( m );
+    if( std::find( reported.begin(), reported.end(), what ) == reported.end() ) {
+        reported.push_back( what );
+        qWarning( "%s reached off the main thread: a model read the render "
+                  "must not make (QBX-421). Counted in "
+                  "twRtThreadGuard::mainThreadRefusals.", what );
+    }
+    return true;
+}
+
+bool STakeStack::resolvesThroughComp() const
+{
+    // THE MODEL'S answer (`compMap_`, `hasPartial_`, the take count), which the
+    // main thread reassigns. The render asks `routesThroughComp_()` instead.
+    offModelThread_( "STakeStack::resolvesThroughComp (compMap_/hasPartial_)" );
+    return nTakes() > 0 && ( !compMap_.empty() || hasPartial_ );
+}
+
 void STakeStack::compInputsChanged_()
 {
     invalidateEventComp_();
@@ -663,6 +718,24 @@ void STakeStack::publishCompColumn()
         return;
     }
 
+    // THE SILENCE, made here and not by whichever thread first needs it
+    // (QBX-421). Once per stack; every later publish finds it.
+    ensureSilence();
+
+    // THE DEGENERATE PATH'S TAKE (QBX-421): which object is active, and where
+    // its extent starts. Published on EVERY publish, routed or not, and BEFORE
+    // the flag below, so a worker that reads `compRouted_ == false` finds the
+    // take the same publish chose. A worker never reads `activeTake_` or the
+    // child list -- measured on main, it did on every page plan and freeze of
+    // a column without a map or a partial take.
+    {
+        auto rt = std::make_shared<RenderTake>();
+        rt->take = activeTakeObject();
+        rt->tStart = rt->take ? takeExtentStart( activeTake_ ) : 0;
+        std::atomic_store( &renderTake_,
+                           std::shared_ptr<const RenderTake>( std::move( rt ) ) );
+    }
+
     const bool routed = resolvesThroughComp();
     // NO COLUMN FOR A DEGENERATE STACK, as before: with no map and every take
     // full the active take's own component is handed out and nothing is
@@ -672,6 +745,10 @@ void STakeStack::publishCompColumn()
         compRouted_.store( false, std::memory_order_release );
         return;
     }
+    // THE SYNTHESISED EVENT SEQUENCE (QBX-189), rebuilt here when anything it
+    // is made of has moved, and before the flag, so a worker that routes
+    // through the comp reads a sequence that exists.
+    if( contentKind() == SContentKind::Event ) publishEventComp_();
     // A stack that is not (yet, or any longer) in a project has no channel
     // count and no engine to build against. It publishes when it is linked:
     // an insert, its own `readPostChildrenAttributes`, or the first
@@ -798,8 +875,10 @@ std::shared_ptr<twComponent> STakeStack::getRootComponent()
     // the comp column. No map and every take full is the DEGENERATE case and
     // takes the ORIGINAL path, byte for byte (proposal 43 N2).
     if( routesThroughComp_() ) return publishedCompColumn_();
-    if( SObject *take = activeTakeObject() )
-        return take->getRootComponent();
+    // THE TAKE AS PUBLISHED (QBX-421), on every thread: on the main one
+    // `routesThroughComp_` has just published it.
+    const std::shared_ptr<const RenderTake> rt = publishedTake_();
+    if( rt && rt->take ) return rt->take->getRootComponent();
     return ensureSilence();
 }
 
@@ -868,7 +947,7 @@ twEventClipResolved STakeStack::resolveEventClip( offset_t clipPos )
     // DEGENERATE case and keeps the original path, byte for byte -- the same
     // split `getRootComponent` makes between the comp column and the active
     // take's component.
-    if( resolvesThroughComp() ) {
+    if( routesThroughComp_() ) {
         // QBX-189. ONE sequence, synthesised from every take along the map,
         // already in COLUMN frames -- so the map is the identity (null).
         //
@@ -879,16 +958,13 @@ twEventClipResolved STakeStack::resolveEventClip( offset_t clipPos )
         // notes and none of the part's, although the map gives the part
         // everything outside the pass.
         //
-        // Cached: a collect resolves the column once per PAGE, and the build
-        // collects the whole column.
-        const unsigned long long gen = eventCompGen_.load();
-        std::lock_guard<std::mutex> lock( eventCompMutex_ );
-        if( !eventCompSeq_ || eventCompSeqGen_ != gen ) {
-            eventCompSeq_ = buildEventComp_();
-            eventCompSeqGen_ = gen;
-        }
+        // AS PUBLISHED (QBX-421): a collect resolves the column once per PAGE,
+        // on whatever thread collects -- an instrument's page freeze is a
+        // worker -- so it reads the sequence the main thread last built and
+        // never builds. On the main thread `routesThroughComp_` has just
+        // published, which rebuilds only if something moved.
         twEventClipResolved out;
-        out.seq = eventCompSeq_;
+        out.seq = std::atomic_load( &eventCompSeq_ );
         return out;
     }
 
@@ -896,10 +972,13 @@ twEventClipResolved STakeStack::resolveEventClip( offset_t clipPos )
     // extent starts at 0 and the shift below composes nothing. Kept as it was
     // (QBX-181) rather than special-cased away, so a column that is partial
     // for an instant mid-edit cannot take a third path.
-    const int active = activeTake_;
-    SObject *take = takeObjectAt( active );
+    //
+    // THE TAKE AS PUBLISHED (QBX-421), for the reason `resolveClip` gives:
+    // an instrument's page freeze collects on a worker.
+    const std::shared_ptr<const RenderTake> rt = publishedTake_();
+    SObject *take = rt ? rt->take : nullptr;
     if( !take ) return twEventClipResolved{};
-    const offset_t tStart = takeExtentStart( active );
+    const offset_t tStart = rt->tStart;
 
     twEventClipResolved out =
         take->resolveEventClip( clipPos - tStart );
@@ -923,6 +1002,7 @@ twEventClipResolved STakeStack::resolveEventClip( offset_t clipPos )
 
 std::shared_ptr<const twEventSeq> STakeStack::buildEventComp_()
 {
+    offModelThread_( "STakeStack::buildEventComp_" );
     eventCompBuilds_.fetch_add( 1 );
     const int n = nTakes();
     const offset_t colEnd = (offset_t) duration_;
@@ -1078,14 +1158,29 @@ std::shared_ptr<const twEventSeq> STakeStack::buildEventComp_()
     return b.build();
 }
 
+void STakeStack::publishEventComp_()
+{
+    // MAIN THREAD ONLY, reached only through `publishCompColumn`, which has
+    // already refused any other. Rebuilt when the generation has moved since
+    // the last build -- read BEFORE the build, so an invalidation landing
+    // during one leaves it stale for the next publish -- and stored for the
+    // collecting threads to `atomic_load`.
+    const unsigned long long gen = eventCompGen_.load();
+    if( eventCompSeqGen_ == gen && std::atomic_load( &eventCompSeq_ ) ) return;
+    std::atomic_store( &eventCompSeq_, buildEventComp_() );
+    eventCompSeqGen_ = gen;
+}
+
 void STakeStack::onTakeEventsChanged( offset_t )
 {
-    // Drop the synthesised sequence, and only that. NOT forwarded as our own
+    // Drop the synthesised sequence AND republish it (QBX-421: built here, on
+    // the main thread, not by the next collect). NOT forwarded as our own
     // eventsChanged, and that is measured: the rendered pages are already
     // invalidated by the dirty-range walk up from the take
     // (`mapChildRangesToSelf`), so with a forward added and then removed
     // `midi_comp_audible_render` still hears a note added to a take at once.
     invalidateEventComp_();
+    publishCompColumn();
 }
 
 offset_t STakeStack::mapTimelineToComponentPos( offset_t off )
@@ -1095,8 +1190,8 @@ offset_t STakeStack::mapTimelineToComponentPos( offset_t off )
     // addressed in the column's own frame domain. Delegating to the active
     // take would hand back a position in a DIFFERENT component's domain.
     if( routesThroughComp_() ) return off;
-    if( SObject *take = activeTakeObject() )
-        return take->mapTimelineToComponentPos( off );
+    const std::shared_ptr<const RenderTake> rt = publishedTake_();
+    if( rt && rt->take ) return rt->take->mapTimelineToComponentPos( off );
     return off;
 }
 
@@ -1116,8 +1211,13 @@ twResolvedClip STakeStack::resolveClip( offset_t off )
     // component and the mapping can't come from different takes (getRootComponent
     // and mapTimelineToComponentPos used to resolve the take separately) nor from
     // different reader generations of the same take (SCut::resolveClip fuses it).
-    if( SObject *take = activeTakeObject() )
-        return take->resolveClip( off );
+    //
+    // THE TAKE AS PUBLISHED (QBX-421): this branch runs on the scheduler's
+    // workers too -- every page plan and freeze of a column with no map and
+    // no partial take -- so it reads the take the main thread last chose,
+    // never `activeTake_` and the child list.
+    const std::shared_ptr<const RenderTake> rt = publishedTake_();
+    if( rt && rt->take ) return rt->take->resolveClip( off );
     return twResolvedClip{ ensureSilence(), off };
 }
 
@@ -1128,8 +1228,8 @@ int STakeStack::seekTo( offset_t off )
     // needs. Seeking the active take alone left every other contributing take
     // where the last seek had put it.
     if( routesThroughComp_() ) return publishedCompColumn_()->seekTo( off );
-    if( SObject *take = activeTakeObject() )
-        return take->seekTo( off );
+    const std::shared_ptr<const RenderTake> rt = publishedTake_();
+    if( rt && rt->take ) return rt->take->seekTo( off );
     return 0;
 }
 
