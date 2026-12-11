@@ -230,11 +230,17 @@ void twTrackMix::invalidatePagesInRange(offset_t start, offset_t end)
     twComponent::invalidatePagesInRange(start, end);
     if (end <= start) return;
 
+    // Proposal 60 M4: an aligned or latent clip's window sits up to path(this)
+    // later than its extent, so the intersection test is widened by it (the
+    // same conservative extension the base applies to our own pages).
+    const offset_t lat = (offset_t) pathLatencyFrames();
+    const offset_t endX = (lat > 0 && end <= (offset_t) INT64_MAX - lat) ? end + lat
+                        : (lat > 0 ? (offset_t) INT64_MAX : end);
     {
         std::lock_guard<std::mutex> lock(mutex());
         for( ClipEntry &clip : clips_ ) {
             twEditRange e = clipExtent(clip.startTime, clip.duration);
-            const bool intersects = e.start < end && start < e.end;
+            const bool intersects = e.start < endX && start < e.end;
             if( !intersects ) continue;
             // Restart this clip's state chain, exactly as updateClip does: a
             // predecessor page rendered against pre-edit audio would restore
@@ -496,7 +502,12 @@ twPagePlan twTrackMix::planPage( offset_t pageStart )
         } else {
             clipEnd = endPos;      // unbounded clip: extends to page end
         }
-        if( clip.startTime >= endPos || clipEnd <= pageStart ) {
+        // The SAME window the freeze computes (proposal 60 M4: an aligned or
+        // latent clip's window is moved with its material). shift 0 is the
+        // pre-M4 overlap test.
+        const offset_t shift = (offset_t) clip.pathFrames + (offset_t) clip.alignFrames;
+        if( shift > 0 && clip.duration > 0 ) clipEnd += shift;
+        if( clip.startTime + shift >= endPos || clipEnd <= pageStart ) {
             continue;              // no overlap with this page
         }
         if( !clip.view ) continue;
@@ -504,9 +515,9 @@ twPagePlan twTrackMix::planPage( offset_t pageStart )
         // nothing will consume (setClipMuted).
         if( clip.muted ) continue;
 
-        offset_t childPos = (pageStart >= clip.startTime)
-                            ? (pageStart - clip.startTime)
-                            : 0;
+        offset_t childPos = (pageStart >= clip.startTime + shift)
+                            ? (pageStart - clip.startTime - (offset_t) clip.alignFrames)
+                            : (offset_t) clip.pathFrames;
         // The SAME single resolution the render's view->freezePage performs
         // (Inv-1): component identity + mapped position from one snapshot.
         // mappedPos may be NEGATIVE (clip anchored before its data) and is
@@ -517,6 +528,92 @@ twPagePlan twTrackMix::planPage( offset_t pageStart )
         plan.deps.push_back( twPageDep{ r.component, r.mappedPos } );
     }
     return plan;
+}
+
+// --- Proposal 60 M4: the clip sum aligns its clips -------------------------
+
+void twTrackMix::latencyInputs(std::vector<std::shared_ptr<twComponent>> &out) const
+{
+    std::vector<std::shared_ptr<twView>> views;
+    {
+        std::lock_guard<std::mutex> lock(mutex());
+        for( const ClipEntry &clip : clips_ )
+            if( clip.view ) views.push_back( clip.view );
+    }
+    // The views are walked as the twView they are: each forwards to its
+    // component (twView::latencyInputs), position-independently.
+    for( std::shared_ptr<twView> &v : views )
+        out.push_back( std::static_pointer_cast<twComponent>( std::move( v ) ) );
+}
+
+twComponent::LatencyVisit twTrackMix::walkLatency(LatencyWalk &walk)
+{
+    // Snapshot (key, view) under the lock, walk with it RELEASED (the walk
+    // reaches the whole graph below), publish by key under it again. Clips are
+    // mutated on the main thread only, as this walk runs, so a key cannot
+    // change meaning in between.
+    std::vector<std::pair<const void *, std::shared_ptr<twView>>> snap;
+    {
+        std::lock_guard<std::mutex> lock(mutex());
+        for( const ClipEntry &clip : clips_ )
+            snap.emplace_back( clip.key, clip.view );
+    }
+    LatencyVisit me;
+    std::vector<std::uint32_t> paths( snap.size(), 0u );
+    std::uint32_t m = 0;
+    for( std::size_t i = 0; i < snap.size(); ++i ) {
+        if( !snap[i].second ) continue;
+        const LatencyVisit v = walk.visit( std::static_pointer_cast<twComponent>( snap[i].second ) );
+        paths[i] = v.path;
+        if( v.path > m ) m = v.path;
+        me.moved = me.moved || v.moved;
+    }
+    bool alignMoved = false;
+    // Deferred drop: ~twOutputPage must not run under our lock (the same
+    // discipline as invalidatePagesInRange and updateClip).
+    std::vector<std::shared_ptr<twOutputPage>> doomed;
+    {
+        std::lock_guard<std::mutex> lock(mutex());
+        for( std::size_t i = 0; i < snap.size(); ++i ) {
+            for( ClipEntry &clip : clips_ ) {
+                if( clip.key != snap[i].first ) continue;
+                const std::uint32_t p = paths[i];
+                const std::uint32_t d = m - p;
+                if( clip.pathFrames != p || clip.alignFrames != d ) {
+                    clip.pathFrames  = p;
+                    clip.alignFrames = d;
+                    alignMoved = true;
+                    // The clip's state chain was built at the old read position.
+                    if( clip.previousPage ) doomed.push_back( std::move( clip.previousPage ) );
+                }
+                break;
+            }
+        }
+    }
+    me.moved = me.moved || alignMoved;
+    me.path  = m + ownLatencyFrames();
+    pathLatency_.store( me.path, std::memory_order_release );
+    if( me.moved ) bumpContentEpoch();
+    return me;
+}
+
+bool twTrackMix::alignLatencyFor(const twComponent *producer, std::uint32_t &align) const
+{
+    if( !producer ) return false;
+    // The views' components are resolved with the lock RELEASED: resolving
+    // calls into the model's callback.
+    std::vector<std::pair<std::shared_ptr<twView>, std::uint32_t>> snap;
+    {
+        std::lock_guard<std::mutex> lock(mutex());
+        for( const ClipEntry &clip : clips_ )
+            if( clip.view ) snap.emplace_back( clip.view, clip.alignFrames );
+    }
+    for( const auto &e : snap ) {
+        if( e.first.get() != producer && e.first->getComponent().get() != producer ) continue;
+        align = e.second;
+        return true;
+    }
+    return false;
 }
 
 // Caller must hold mutex()
@@ -567,8 +664,21 @@ length_t twTrackMix::freezePage_nolock(
             clipEnd = endPos;
         }
 
+        // PROPOSAL 60 M4: an ALIGNED clip (alignFrames > 0) is read alignFrames
+        // later, and a LATENT one (pathFrames > 0, a folder lane through a
+        // latent insert) carries its material pathFrames later in its own
+        // output. The window [start, end) is the MATERIAL's, so in this sum's
+        // domain it is moved by both: [start + shift, end + shift). Both 0 --
+        // every clip of a project with no latent plugin -- is the pre-M4
+        // window, read and mix, byte for byte (inv. 7).
+        const offset_t pathF  = (offset_t) clip.pathFrames;
+        const offset_t alignF = (offset_t) clip.alignFrames;
+        const offset_t shift  = pathF + alignF;
+        if( shift > 0 && clip.duration > 0 ) clipEnd += shift;
+        const offset_t winStart = clip.startTime + shift;
+
         // Skip clips that don't overlap this page
-        if( clip.startTime >= endPos || clipEnd <= startPos ) {
+        if( winStart >= endPos || clipEnd <= startPos ) {
             continue;
         }
 
@@ -582,9 +692,12 @@ length_t twTrackMix::freezePage_nolock(
         if( clip.muted ) continue;
 
         // Child position: what frame offset in the child corresponds to startPos?
-        offset_t childPos = (startPos >= clip.startTime)
-                            ? (startPos - clip.startTime)
-                            : 0;
+        // Aligned: the child is read alignFrames earlier than the page, and
+        // its first frame in the window is pathFrames (where its material
+        // starts). Both 0 is the pre-M4 mapping.
+        offset_t childPos = (startPos >= winStart)
+                            ? (startPos - clip.startTime - alignF)
+                            : pathF;
 
         // Pass the clip's previous page so state carries forward across page boundaries
         // If this is the first page for this clip, previousPage will be nullptr (correct)
@@ -605,8 +718,8 @@ length_t twTrackMix::freezePage_nolock(
         clip.previousPage = childPage;
 
         // Mix child's frozen output into track output at correct timeline position
-        offset_t destOffset = (clip.startTime >= startPos)
-                              ? (clip.startTime - startPos)
+        offset_t destOffset = (winStart >= startPos)
+                              ? (winStart - startPos)
                               : 0;
 
         // Clamp to the clip's end: a frozen page always carries a full page of
@@ -660,6 +773,10 @@ length_t twTrackMix::freezePage_nolock(
         // scaling branch (trap T7) -- and a centred clip does NOT, so its mix
         // stays the straight copy it has always been (D5: pan 0 does no
         // arithmetic, and the law is never even called for it).
+        // The envelope and the fade follow the MATERIAL (proposal 60 D10):
+        // child frame childPos + i carries the material's clip frame
+        // childPos - pathFrames + i. pathFrames 0 is the pre-M4 position.
+        const offset_t curvePos = childPos - pathF;
         const double pan = clip.pan;
         const bool panned = ( nCh == 2 ) && pan != 0.0;
         const twPanGains panGains = panned ? twPanLaw( pan ) : twPanGains{ 1.0, 1.0 };
@@ -679,10 +796,10 @@ length_t twTrackMix::freezePage_nolock(
                 const sample_t *src = childPage->channelPtr( srcCh );
                 for( offset_t i = 0; i < framesToMix; ++i ) {
                     const double envelope =
-                        gainCurve ? gainCurve->valueAt( childPos + i ) : 1.0;
+                        gainCurve ? gainCurve->valueAt( curvePos + i ) : 1.0;
                     const double fadeGain =
                         fade.none() ? 1.0
-                                    : fade.gainAt( childPos + i, fadeClipLen );
+                                    : fade.gainAt( curvePos + i, fadeClipLen );
                     clipGainScratch_[(std::size_t) i] =
                         src[i] * (sample_t) ( gainScalar * envelope * fadeGain * panGain );
                 }

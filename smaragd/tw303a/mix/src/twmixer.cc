@@ -190,8 +190,45 @@ length_t twMixer::renderPageWide( twOutputPage &page, length_t frames,
         std::fill( dst, dst + n, 0.0f );
     }
 
+    // PROPOSAL 60 M4: the aligns, read ONCE for the page (see the header).
+    // Null is every input at align 0: the loop below is then exactly the
+    // pre-M4 one.
+    const std::shared_ptr<const std::vector<std::uint32_t>> aligns = alignsSnapshot_();
+
     for( idx_t i = 0; i < (idx_t) snap.size(); ++i ) {
         if( !snap[i].wired ) continue;
+
+        const std::uint32_t d =
+            ( aligns && i < (idx_t) aligns->size() ) ? (*aligns)[(std::size_t) i] : 0u;
+        if( d > 0 ) {
+            // THE OFFSET READ (proposal 60 §3.1): output frame k is the
+            // producer's frame P - d + k. [P - d, P - d + n) spans at most two
+            // producer pages, fetched in ascending order so this reader's page
+            // chain hint stays sequential. A page before 0 is silence (pages
+            // sit on the grid, so one is either wholly before 0 or not at all).
+            const float    factor = snap[i].factor;
+            const offset_t cap    = (offset_t) twOutputPage::FRAME_CAPACITY;
+            const offset_t from   = page.startPosition - (offset_t) d;
+            const offset_t to     = from + (offset_t) n;
+            for( offset_t ps = twFloorAlign( from, cap ); ps < to; ps += cap ) {
+                if( ps < 0 ) continue;
+                std::shared_ptr<twOutputPage> src = fetchInputPage( i, ps );
+                if( !src || src->validAspects == 0 || src->startPosition != ps ) continue;
+                const offset_t a = std::max<offset_t>( from, ps );
+                const offset_t b = std::min<offset_t>(
+                    to, ps + (offset_t) std::min<std::uint32_t>(
+                            src->validFrames, (std::uint32_t) src->channelFrames() ) );
+                for( offset_t q = a; q < b; ++q ) {
+                    const length_t k = (length_t)( q - from );
+                    for( idx_t c = 0; c < nCh; ++c ) {
+                        const sample_t *sp = src->channelPtr( twPageClampChannel( *src, c ) );
+                        page.channelPtr( c )[k] += sp[q - ps] * factor;
+                    }
+                }
+            }
+            continue;
+        }
+
         std::shared_ptr<twOutputPage> src = fetchInputPage( i, page.startPosition );
         if( !src || src->validAspects == 0 ) continue;
 
@@ -209,6 +246,120 @@ length_t twMixer::renderPageWide( twOutputPage &page, length_t frames,
     }
 
     return n;
+}
+
+// --- Proposal 60 M4: alignment --------------------------------------------
+
+twComponent::LatencyVisit twMixer::walkLatency( LatencyWalk &walk )
+{
+    // Per INPUT INDEX, not per producer: the align vector is indexed the way
+    // the render reads it. An unwired input carries nothing and aligns 0.
+    std::vector<std::shared_ptr<twComponent>> producers;
+    {
+        std::lock_guard<std::mutex> lock( mutex() );
+        producers.resize( (std::size_t) mixerInputs_ );
+        for( idx_t i = 0; i < mixerInputs_ && i < (idx_t) pInputPlugs_.size(); ++i )
+            if( pInputPlugs_[i] ) producers[(std::size_t) i] = twProducerOf( pInputPlugs_[i].get() );
+    }
+
+    LatencyVisit me;
+    std::vector<std::uint32_t> paths( producers.size(), 0u );
+    std::uint32_t m = 0;
+    for( std::size_t i = 0; i < producers.size(); ++i ) {
+        if( !producers[i] ) continue;
+        const LatencyVisit v = walk.visit( producers[i] );
+        paths[i] = v.path;
+        if( v.path > m ) m = v.path;
+        me.moved = me.moved || v.moved;
+    }
+
+    // align(s, i) = max_j path(j) - path(i). All zero publishes NULL, so a
+    // project with no latent plugin reads exactly as before M4.
+    std::shared_ptr<std::vector<std::uint32_t>> next;
+    for( std::size_t i = 0; i < producers.size(); ++i ) {
+        if( !producers[i] || paths[i] == m ) continue;
+        if( !next ) next = std::make_shared<std::vector<std::uint32_t>>( producers.size(), 0u );
+        (*next)[i] = m - paths[i];
+    }
+    const std::shared_ptr<const std::vector<std::uint32_t>> prev = alignsSnapshot_();
+    auto alignAt = []( const std::shared_ptr<const std::vector<std::uint32_t>> &v,
+                       std::size_t i ) -> std::uint32_t {
+        return ( v && i < v->size() ) ? (*v)[i] : 0u;
+    };
+    bool alignMoved = false;
+    const std::size_t nCmp = std::max( prev ? prev->size() : 0, next ? next->size() : 0 );
+    for( std::size_t i = 0; i < nCmp && !alignMoved; ++i )
+        alignMoved = alignAt( prev, i ) != alignAt( next, i );
+    // The size of a vector is not a value: swap only when an align moved, or
+    // when an all-zero vector gives way to null (it cannot, by construction).
+    if( alignMoved )
+        std::atomic_store( &aligns_, std::shared_ptr<const std::vector<std::uint32_t>>( next ) );
+
+    me.moved = me.moved || alignMoved;
+    me.path  = m + ownLatencyFrames();   // own 0: a mixer only sums
+    pathLatency_.store( me.path, std::memory_order_release );
+    if( me.moved ) bumpContentEpoch();
+    return me;
+}
+
+bool twMixer::alignLatencyFor( const twComponent *producer, std::uint32_t &align ) const
+{
+    if( !producer ) return false;
+    const std::shared_ptr<const std::vector<std::uint32_t>> a = alignsSnapshot_();
+    std::lock_guard<std::mutex> lock( mutex() );
+    for( idx_t i = 0; i < mixerInputs_ && i < (idx_t) pInputPlugs_.size(); ++i ) {
+        if( !pInputPlugs_[i] ) continue;
+        if( twProducerOf( pInputPlugs_[i].get() ).get() != producer ) continue;
+        align = ( a && (std::size_t) i < a->size() ) ? (*a)[(std::size_t) i] : 0u;
+        return true;
+    }
+    return false;
+}
+
+// T2: an aligned input's read spans two producer pages, and BOTH are declared,
+// or the scheduler records a miss and falls back to the recursive pull on every
+// page. An input at align 0 is the base plan's one dep at P, in the same order.
+twPagePlan twMixer::planPage( offset_t pageStart )
+{
+    twPagePlan plan;
+    plan.component = shared_from_this();
+    plan.pageStart = pageStart;
+    plan.epoch     = contentEpochNow();
+
+    const std::shared_ptr<const std::vector<std::uint32_t>> aligns = alignsSnapshot_();
+    const offset_t cap = (offset_t) twOutputPage::FRAME_CAPACITY;
+
+    std::lock_guard<std::mutex> lock( mutex() );
+    for( idx_t i = 0; i < (idx_t) pInputPlugs_.size(); ++i ) {
+        const std::shared_ptr<twLatchOutput> &plug = pInputPlugs_[i];
+        if( !plug ) continue;
+        std::shared_ptr<twComponent> producer = twProducerOf( plug.get() );
+        if( !producer ) continue;
+        const std::uint32_t d =
+            ( aligns && (std::size_t) i < aligns->size() ) ? (*aligns)[(std::size_t) i] : 0u;
+        if( d == 0 ) {
+            plan.deps.push_back( twPageDep{ std::move( producer ), pageStart } );
+            continue;
+        }
+        const offset_t from = pageStart - (offset_t) d;
+        for( offset_t ps = twFloorAlign( from, cap ); ps < from + cap; ps += cap ) {
+            if( ps < 0 ) continue;
+            plan.deps.push_back( twPageDep{ producer, ps } );
+        }
+    }
+    return plan;
+}
+
+// At width 1 the freeze calls this, and the pre-M4 call is the streaming read
+// (renderFrames -> calcOutputTo). That stays the path while nothing is aligned;
+// an aligned mixer takes the page read, which handles one channel as well as
+// many (renderPageWide clamps every read to the page in hand).
+length_t twMixer::renderPageNarrow( twOutputPage &page, length_t frames,
+                                    const sample_t *input, length_t inputLength )
+{
+    if( !alignsSnapshot_() )
+        return twComponent::renderPageNarrow( page, frames, input, inputLength );
+    return renderPageWide( page, frames, input, inputLength );
 }
 
 /**

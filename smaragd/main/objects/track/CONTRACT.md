@@ -416,13 +416,18 @@ action slice — a path-resolution service extraction is a Phase 6 candidate.
     port and it exists on every machine; `midi:keyboard:any` means the same
     thing.
 
-21. **`SPluginSlot::reportedLatencyFrames()` is REPORTED, never compensated**
-    (proposal 21 L5). It exists here for the same reason `paramRows()` does: the
-    FX strip and the transport readout have to show it, and the number belongs
-    to the plugin the slot owns. **Nothing anywhere compensates for it** —
-    plugin delay compensation is out of scope (proposal 37 P9) — so every mount
-    that displays it must also say that it is not compensated. 0 for a Missing
-    or Unsupported slot, and 0 for the many plugins that report nothing.
+21. **`SPluginSlot::reportedLatencyFrames()` is REPORTED, and since proposal 60
+    M4 (QBX-409) compensated in the FROZEN graph** (proposal 21 L5). It exists
+    here for the same reason `paramRows()` does: the FX strip and the transport
+    readout have to show it, and the number belongs to the plugin the slot owns.
+    **What compensates for it**: the render graph (every sum aligns its inputs
+    by path, the render reads the root ahead by path(root); tw/graph CONTRACT
+    L1-L3), so a TRACK's latent insert costs a render nothing. Not yet: playback
+    (M6: it hears the aligned mix path(root) late), sends/returns/keys (M5),
+    captures and bounces (M7), the live lane (M10). So every mount that
+    displays it still says that live monitoring is not compensated (the mounts'
+    wording finishes in M10). 0 for a Missing or Unsupported slot, and 0 for
+    the many plugins that report nothing.
 
     **Since proposal 60 M3 (QBX-407) it is the slot's CACHE**,
     `twPluginSlotProcessor::latencyFrames()` -- the number the graph's

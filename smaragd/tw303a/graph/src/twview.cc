@@ -187,3 +187,9 @@ void twView::teardown()
         comp->teardown();
     }
 }
+
+void twView::latencyInputs(std::vector<std::shared_ptr<twComponent>> &out) const
+{
+    if (!getComponentFn_) return;
+    if (std::shared_ptr<twComponent> c = getComponentFn_()) out.push_back(std::move(c));
+}

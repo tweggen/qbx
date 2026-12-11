@@ -556,7 +556,7 @@ fix (M2) has already landed as QBX-400. Every other row is one ticket.
 | **M1** | **EXECUTED, QBX-406.** **The latency fixture**, `tw.test.clap.latency` and its VST3 twin (§5): a runtime `Latency` parameter and an unconditional re-report on every reset. Plus `assert-path-latency`'s scaffolding, answering `own` only. | Unit: the reported value follows the parameter; a reset re-requests a restart. A render through it is shifted by exactly `Latency` (§1.2's shape, committed; M4 changes the case's expected lag from `Latency` to 0). | — |
 | **M2** | **QBX-400: effect pre-roll = latency, capped at 4 s** (D9, §3.7). **EXECUTED, #510**, before this plan merged. | `qxa.effect_latency_preroll` (playback, `TW_TESTCLAP_LATENCY=1000`, `maxMissPages="0"`) and `plugins_test` "QBX-400". | — |
 | **M3** | **EXECUTED, QBX-407** (see the correction below). **Latency cache and change detection** (D7, §3.6): the cached atomic on the processor; the guard moved into `SPluginSlot`; the editor-less poll; CLAP `clap.latency` host extension; VST3 `kLatencyChanged`. No alignment yet: a change only updates the cache and the badge. | Changing `Latency` at runtime updates the cache once. Fifty resets re-reporting the same value rebuild nothing (the D7 counter is 0); `plugin_restart_no_livelock` stays green. | M1 |
-| **M4** | **Graph latency and alignment at every sum** (D1, D2, §3.1, §3.3, §3.8 for plugins): `own`/`path`/`align`; offset reads at `twMixer` and the clip sum; `planPage` declaring both pages; the render session reading the root at `P + path(root)` (D11); plugin automation at `P - Lin`; the bypass copy delayed by the cached latency (D13). | The dry-L / latent-R render: lag 0, `R == L` byte for byte (it is the M1 case's verdict reversed). The same with the latent insert BYPASSED: still lag 0 against the dry track, and `assert-path-latency` unchanged across the toggle. A latent insert on a FOLDER child against a dry sibling. An automation step on a plugin after a latent insert lands on the material's frame. `assert-path-latency` reports `path` and `align`. Every golden unchanged (inv. 7). | M2, M3 |
+| **M4** | **EXECUTED, QBX-409** (see the correction below). **Graph latency and alignment at every sum** (D1, D2, §3.1, §3.3, §3.8 for plugins): `own`/`path`/`align`; offset reads at `twMixer` and the clip sum; `planPage` declaring both pages; the render session reading the root at `P + path(root)` (D11); plugin automation at `P - Lin`; the bypass copy delayed by the cached latency (D13). | The dry-L / latent-R render: lag 0, `R == L` byte for byte (it is the M1 case's verdict reversed). The same with the latent insert BYPASSED: still lag 0 against the dry track, and `assert-path-latency` unchanged across the toggle. A latent insert on a FOLDER child against a dry sibling. An automation step on a plugin after a latent insert lands on the material's frame. `assert-path-latency` reports `path` and `align`. Every golden unchanged (inv. 7). | M2, M3 |
 | **M5** | **Sends, returns and keys** (D5): the send bus as a sum, the return through the master sum, the key aligned with the main input; send levels and gain-stage curves at `P - Lin`. | A latent insert on a send lane against the dry track (render lag 0); a latent insert before a split's aux, return against dry; a latent key into `tw.test.clap.duck`: the duck lands on the beat. | M4 |
 | **M6** | **Playback** (D2, D11): the readahead and the RT read the root at `P + path(root)`; locate and page warming at the offset position. | The dry-L / latent-R playback capture from 0 and from a locate: lag 0, max difference 0; the first material frame lands where it does with no latent insert (playback starts on time). | M4 |
 | **M7** | **Captures and bounces store aligned pages** (D8): an arrangement capture and a sampler bounce read their inner root ahead and report 0. | **The author's gate:** a latent insert inside an arrangement placed as an asset, rendered against a dry reference in the outer root: lag 0, and the inner latency is NOT added again (a second latent insert outside proves single compensation). A sampler bounce of latent content plays aligned. | M4, M6 |
@@ -654,6 +654,75 @@ open, as built:
   `qxa.plugin_restart_no_livelock` asserts no restart acted on and exactly
   one invalidation (its own parameter edit). New verbs:
   `assert-plugin-latency`, `plugin-reset-storm`.
+
+**Correction from the build, M4 (QBX-409, 2026-12-11).** As built:
+
+- **Publication.** `twComponent::publishPathLatency(root)` is the one walk:
+  main thread, memoised (`LatencyWalk`), path = own + max over a component's
+  LATENCY INPUTS (plug producers by default; a view forwards, a clip sum's
+  are its clips, a chain's is its last insert because its own is already
+  the inserts' sum, an insert's is port 0 only because the key is M5's). It
+  publishes path on every component, per-input align on `twMixer` (one
+  immutable vector swapped atomically; null while every align is 0) and on
+  `twTrackMix` (per clip entry), and Lin on every insert; then bumps the
+  content epoch of every component whose OUTPUT a moved value changes and
+  of everything downstream on the walk, AFTER the stores. Callers:
+  `RenderSession::start()` over its root (so a render can never read pages
+  aligned for a latency the cache no longer holds), `SProject::
+  publishLatency()` over every root, coalesced onto the next event-loop turn
+  after every `invalidateRenderPath(Range)`, and `assert-path-latency`
+  before it reads. So a latency CHANGE alone (M3's `latencyChanged`) is
+  picked up at the next render start or edit, not at once: M8 keeps that,
+  the range-exact invalidation and the running-transport jump.
+- **The clip sum's offset read is one freeze at P - align**, not two grid
+  pages: a clip freeze already takes any position, and that one freeze is
+  what planPage declares. The clip's WINDOW was the open question: it now
+  belongs to the MATERIAL, `[start + path + align, end + path + align)` in
+  the sum's domain, so a latent folder lane is neither cut `latency` frames
+  short at its end nor lets in `latency` frames of pre-material, and its
+  gain envelope and fade are evaluated at the material's clip frame. Both 0
+  is the pre-M4 window (inv. 7).
+- **The mixer's offset read** fetches the two grid pages of
+  `[P - align, P - align + N)` and planPage declares both (T2,
+  `maxMissPages="0"` after every aligned render). A width-1 mixer keeps its
+  streaming read until something is aligned.
+- **D13** is an offset read too: a bypassed slot with instances
+  (`bypassDelayFrames()`, 0 for a transparent slot and for an instrument,
+  whose bypass is silence) gathers its upstream from P - latency for the
+  copy, and declares those pages.
+- **D10 is the parameter lanes only.** The insert hands Lin to the processor
+  (`render(..., automationLag)`, cleared after the render; the live pump
+  passes 0) and the lanes are built at P - Lin. NOT shifted yet: an
+  instrument's note feed and the transport context's position (`ctx.position`)
+  -- Lin is 0 for any instrument in slot 0 of a lane whose clip sum carries
+  no latency, so only a folder instrument over latent lanes, or an
+  instrument after a latent insert, is early by Lin. Fader/pan/send curves
+  are M5's.
+- **Range invalidation is widened by path**: a component's pages are staled
+  over `[s, e + path(this))`, the edit's material reaching it up to path
+  later. Conservative, exact at 0.
+- **What playback does meanwhile (until M6):** it reads the root at P, so it
+  hears the ALIGNED mix, late by path(root) -- coherent, every track late by
+  the same amount, where before M4 only the latent track was late. The live
+  lane is untouched (M10): in LinearSplit the RT adds the ring at P to a root
+  that is path(root) late; in Closure the pump's frozen inputs are unaligned
+  track roots.
+- **Sends:** a send bus is a `twMixer`, so its inputs are aligned by the
+  same code, but nothing gates it and send levels are not at P - Lin; M5
+  owns both.
+- **The M1 case's (B)** could not flip to 0 in the render where the plugin
+  first sees a new Latency (M3's limit: the cache moves after that render's
+  process()). It asserts that render's latent channel 520 frames EARLY,
+  then waits for the poll and asserts the NEXT render at lag 0: the render
+  start's publication reads 480 and stales the master's pages aligned for
+  1000. M8 flips the first half.
+- **Gates:** `qxa.latency_fixture_render` (flipped: lag 0 and R == L for the
+  CLAP fixture, bypassed, after a runtime change, and the VST3 twin; the
+  seam's path/align/lin), `qxa.latency_align_folder` (a latent folder lane
+  against a dry sibling at the clip sum), `qxa.latency_automation_follows`
+  (a gain step after a latent insert lands on the material's frame, R == L).
+  Equality is `assert-channels-differ expectReject minDiffRms=1e-9`, below
+  one 16-bit step over the file.
 
 ## 9. Questions raised by the first draft, and the author's answers (2026-12-09)
 

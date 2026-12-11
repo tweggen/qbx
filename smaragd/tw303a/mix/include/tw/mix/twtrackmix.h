@@ -83,6 +83,19 @@ struct ClipEntry {
     // STrack::refreshClipGainCurves() from the same window as gainScalar.
     // APPENDED, for the aggregate-initialisation reason `fade` gives.
     double pan{ 0.0 };
+
+    // PROPOSAL 60 M4 (QBX-409): the clip sum ALIGNS its clips. `pathFrames` is
+    // path(the clip's component) -- a folder lane's chain latency, 0 for every
+    // plain clip -- and `alignFrames` the delay this sum adds on it,
+    // max over clips of path - pathFrames. Both are published by the latency
+    // walk under mutex() and read by the freeze under the same lock. The clip
+    // is then read as an OFFSET READ: its component at P - alignFrames, its
+    // window [start, end) moved to [start + pathFrames + alignFrames, end +
+    // pathFrames + alignFrames) so the window follows the MATERIAL, and its
+    // gain envelope and fade evaluated at the material's own clip frame. Both
+    // 0 is the pre-M4 read, byte for byte (inv. 7). APPENDED, as `fade` says.
+    std::uint32_t pathFrames{ 0 };
+    std::uint32_t alignFrames{ 0 };
 };
 
 // State snapshot for page boundary continuity
@@ -132,6 +145,13 @@ public:
     // single-resolution path (twView::resolve) the render uses, so plan and
     // render cannot disagree (Inv-1 extended to the plan).
     twPagePlan planPage(offset_t pageStart) override;
+
+    // Proposal 60 M4: the clip sum is a SUM (§3.1). Its latency inputs are its
+    // clips' components (a folder's lanes, a plain clip's reader); the walk
+    // publishes every entry's path and align (see ClipEntry::alignFrames).
+    void latencyInputs(std::vector<std::shared_ptr<twComponent>> &out) const override;
+    LatencyVisit walkLatency(LatencyWalk &walk) override;
+    bool alignLatencyFor(const twComponent *producer, std::uint32_t &align) const override;
 
     // Mute one summed entry. Mute belongs to the mixer CHANNEL, not to the
     // track: it is enforced where a parent sums a child and never baked into

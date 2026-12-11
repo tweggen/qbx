@@ -148,6 +148,8 @@ private:
     unsigned renderChannels_ = 1;   // resolved in start(); what the file carries
     std::size_t totalSamples_ = 0;
     std::size_t startOffsetSamples_ = 0;
+    // Proposal 60 D11 (M4): path(root), published and read in start().
+    offset_t readAhead_ = 0;
     std::atomic<std::size_t> samplesWritten_{0};
     std::atomic<bool> running_{false};
     std::atomic<bool> cancelRequested_{false};

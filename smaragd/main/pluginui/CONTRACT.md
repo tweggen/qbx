@@ -556,12 +556,14 @@ Two invariants:
   `plugin_ui_strip_and_editor` (`contains="latency=0"` — the test CLAP reports
   none, which is the honest expectation and still proves the number reaches the
   widget).
-- **The number is REPORTED, never compensated, and every mount says so.** Plugin
-  delay compensation is out of scope (proposal 37 P9), and the LIVE lane has no
-  delay line anywhere: the pump renders block-wise straight into the ring. A
-  latency-reporting plugin monitored live is heard late by exactly the badge's
-  number, and the row tooltip, the chain footer's tooltip and the transport
-  bar's latency readout all state it.
+- **The number is REPORTED; a RENDER compensates it, the live lane does not,
+  and every mount says so.** Since proposal 60 M4 (QBX-409) the frozen graph
+  aligns every sum and the render reads the root ahead (the FROZEN half), so
+  the row tooltip and the chain footer's tooltip say a render compensates it.
+  The LIVE lane still has no delay line anywhere (M10): the pump renders
+  block-wise straight into the ring, a latency-reporting plugin monitored live
+  is heard late by exactly the badge's number, and the row tooltip and the
+  transport bar's latency readout state that.
 
 ## A plugin restart is metadata, and only acted on when it changed something
 

@@ -310,12 +310,66 @@ public:
     // override it (a plugin insert: its slot's CACHED reported latency; a
     // plugin chain: the sum over its inserts, which are wired in series).
     //
-    // M1 (QBX-406) is the vocabulary and its describe seam only
-    // (assert-path-latency answers `own`): NOTHING reads this to align or
-    // compensate yet. path() and align() arrive with M4. Main thread only by
-    // contract (it is read where the wiring is known); the overrides read
-    // values cached elsewhere and never call into a plugin.
+    // M1 (QBX-406) built the vocabulary and its describe seam; M4 (QBX-409)
+    // aligns on it (below). Main thread only by contract (it is read where the
+    // wiring is known); the overrides read values cached elsewhere and never
+    // call into a plugin.
     virtual std::uint32_t ownLatencyFrames() const { return 0; }
+
+    // --- Path latency and alignment (proposal 60 §3.1, D1; M4 = QBX-409) ---
+    //
+    //   path(c)     = own(c) + max over c's latency inputs i of path(i)
+    //   align(s, i) = max_j path(j) - path(i), the delay sum s adds on input i
+    //
+    // COMPUTED ON THE MAIN THREAD by publishPathLatency(root), which walks the
+    // graph below a root once (memoised: a component shared by two consumers
+    // is visited once), PUBLISHES the results as plain values -- this path, a
+    // sum's per-input align, an insert's input latency -- and then bumps the
+    // content epoch of every component whose OUTPUT a moved value changes,
+    // and of everything downstream of it on the walk. The stores come BEFORE
+    // the bumps, so a page stamped with the new epoch was rendered with the
+    // new values (a freeze reads the epoch before it reads any of them). No
+    // render thread walks the graph (inv. 1 of proposal 60 §4); with every
+    // latency 0 nothing moves and nothing is bumped (inv. 7).
+    std::uint32_t pathLatencyFrames() const
+    { return pathLatency_.load( std::memory_order_acquire ); }
+
+    // One walk's result for one component: its path, and whether its OUTPUT
+    // moved because a published alignment value changed (its own or any
+    // upstream component's) -- the walk bumps such a component's epoch.
+    struct LatencyVisit {
+        std::uint32_t path  = 0;
+        bool          moved = false;
+    };
+    struct LatencyWalk;
+
+    // The walk's entry point. Returns path(root): what a consumer of the root
+    // reads ahead by (D11; the render session today, playback with M6).
+    static std::uint32_t publishPathLatency( const std::shared_ptr<twComponent> &root );
+
+    // The describe seam's question (assert-path-latency align=): the align the
+    // SUM that consumes `producer` applies to it, read from the value that sum
+    // publishes and its render reads. Searches the graph below `root`; false
+    // when no sum below it consumes `producer`.
+    static bool findAlignLatency( const std::shared_ptr<twComponent> &root,
+                                  const twComponent *producer, std::uint32_t &align );
+
+    // A sum answers the align it publishes for `producer` (true), anything
+    // else false. Overridden by twMixer and twTrackMix.
+    virtual bool alignLatencyFor( const twComponent *producer, std::uint32_t &align ) const
+    { (void)producer; (void)align; return false; }
+
+    // The components whose path this one's output carries: by default the
+    // producers of its input plugs. A sum, a chain, a view and an insert
+    // (whose key port is not on its path until M5) override it.
+    virtual void latencyInputs( std::vector<std::shared_ptr<twComponent>> &out ) const;
+
+    // One component's step of the walk: visit the inputs (through
+    // walk.visit, which memoises), publish, report. The base is
+    // path = own + max(path(input)) and publishes nothing else; a component
+    // whose output depends on a published value (a sum's align, an insert's
+    // input latency) overrides it and says when that value moved.
+    virtual LatencyVisit walkLatency( LatencyWalk &walk );
 
     // --- Format negotiation (proposal 04 §3) -----------------------------
     // Seed capability domains for one port. Default: mono Float32 at any rate.
@@ -785,6 +839,15 @@ protected:
     // Readiness gate (see setRenderReady()); true = render normally.
     std::atomic<bool> renderReady_{true};
 
+    // path(this), published by the latency walk (see pathLatencyFrames()).
+    std::atomic<std::uint32_t> pathLatency_{0};
+
+    // The base step of the walk over an explicit input list, publishing
+    // path = own + max and bumping when an input moved. Overrides that only
+    // change WHICH inputs count call it.
+    LatencyVisit walkLatencyOver_( LatencyWalk &walk,
+                                   const std::vector<std::shared_ptr<twComponent>> &ins );
+
     // How many freeze renders are inside their reset/seek/render window on this
     // component right now (see seek() and FreezeInFlight). Only ever read by
     // the seek() assert — it is a detector, not a lock, and nothing waits on it.
@@ -823,6 +886,21 @@ private:
 private:
     std::vector<twFormat> committedIn_;
     std::vector<twFormat> committedOut_;
+};
+
+// The latency walk's memo (proposal 60 M4). One per publishPathLatency() call,
+// main thread only. visit() runs a component's walkLatency() once and answers
+// every later visit from the memo; a component reached again while it is
+// still being visited (a cycle the freeze would break with FreezeContext)
+// answers path 0, unmoved.
+struct twComponent::LatencyWalk {
+    LatencyVisit visit( const std::shared_ptr<twComponent> &c );
+
+    std::map<const twComponent *, LatencyVisit> done;
+    std::map<const twComponent *, bool>         active;
+    // Keeps every visited component alive for the walk's duration, so a
+    // memo key can never be reused by a new allocation mid-walk.
+    std::vector<std::shared_ptr<twComponent>>   keep;
 };
 
 #include "tw/graph/tw303aenv.h"

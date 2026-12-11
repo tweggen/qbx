@@ -422,9 +422,10 @@ void SPluginEffectStrip::rebuildUI()
         }
 
         // THE LATENCY BADGE (proposal 21 L5). Shown only when the plugin
-        // reports one, so a chain of ordinary effects is unchanged on screen;
-        // the number is REPORTED and nothing compensates for it (proposal 37 P9
-        // owns plugin delay compensation), which is what the tooltip says.
+        // reports one, so a chain of ordinary effects is unchanged on screen.
+        // Since proposal 60 M4 the RENDER compensates it (every sum aligned, the
+        // root read ahead); the live monitoring lane does not until M10, and
+        // the tooltip says both.
         const std::uint32_t slotLatency = slot->reportedLatencyFrames();
         if (slotLatency > 0) {
             double rate = 48000.0;
@@ -434,10 +435,10 @@ void SPluginEffectStrip::rebuildUI()
                 QStringLiteral("%1 ms").arg(
                     QString::number(1000.0 * (double) slotLatency / rate, 'f', 1)));
             lat->setStyleSheet("QLabel { color: #a06000; border: none; }");
-            lat->setToolTip(tr("This plugin reports %1 frames of latency. It is "
-                               "NOT compensated: the live monitoring lane has no "
-                               "delay line, so what you hear through it is late "
-                               "by this much.").arg(slotLatency));
+            lat->setToolTip(tr("This plugin reports %1 frames of latency. A render "
+                               "compensates it. The live monitoring lane does NOT: "
+                               "it has no delay line, so what you hear through it "
+                               "is late by this much.").arg(slotLatency));
             rowLayout->addWidget(lat);
         }
 
@@ -587,8 +588,8 @@ void SPluginEffectStrip::rebuildUI()
             QLabel *foot = new QLabel(tr("Chain latency: %1").arg(chainLatencyText()));
             foot->setObjectName(QStringLiteral("chainLatency"));
             foot->setStyleSheet("QLabel { color: #a06000; border: none; }");
-            foot->setToolTip(tr("Reported by the plugins, NOT compensated. Plugin "
-                                "delay compensation is not implemented."));
+            foot->setToolTip(tr("Reported by the plugins. A render compensates it; "
+                                "live monitoring through the chain does not yet."));
             pluginsLayout_->addWidget(foot);
         }
     }

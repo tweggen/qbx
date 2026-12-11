@@ -1027,10 +1027,31 @@ Known debt:
   from whichever thread renders next.
 - Plugin output events (the plugin reporting a moved parameter, gestures) are
   accepted and dropped; no host extensions are offered (get_extension returns
-  nullptr for everything). Insert latency is reported, never compensated. (The
-  effect pre-roll of inv. 40 is not compensation: it fills a latent effect's
-  delay line at an out-of-order page; the output is still `latency` late.)
-  Since proposal 60 M1 (QBX-406) the graph NAMES it, and still acts on nothing:
+  nullptr for everything). Insert latency is reported, and since proposal 60
+  M4 (QBX-409) COMPENSATED IN THE FROZEN GRAPH: every sum aligns its inputs
+  and the render reads the root ahead by its path (graph CONTRACT L1-L3,
+  render CONTRACT, D1/D2/D11), so a latent insert's output still leaves the
+  insert `latency` late and is lined up where it meets the rest. Not yet: the
+  playback read (M6, the root is read at P, so playback hears the aligned mix
+  path(root) late), the send bus / return / key (M5), captures and bounces
+  (M7), runtime changes under a running transport (M8), the live lane (M10).
+  (The effect pre-roll of inv. 40 is not compensation: it fills a latent
+  effect's delay line at an out-of-order page.) What the INSERT does for M4:
+  - its path is own + the path of port 0 (the key is not on it until M5);
+  - D10: the latency walk publishes that input path as Lin
+    (`inputLatencyFrames()`), the render hands it to the processor as
+    `render(..., automationLag)`, and `buildAutomationForChunk_nolock`
+    evaluates the parameter lanes at P - Lin (the live pump passes 0; the
+    hold is untouched). An instrument's NOTE FEED and the transport context's
+    position are NOT shifted yet (an instrument has Lin 0 unless it sits after
+    a latent insert or on a folder whose lanes are latent);
+  - D13: a BYPASSED slot keeps its latency. `bypassDelayFrames()` is the
+    cached latency while bypassed with instances (0 for a transparent slot or
+    an instrument), and the insert then gathers its upstream from
+    P - latency (two pages at most, both in planPage) for the bypass copy, so
+    a toggle changes no path and re-aligns nothing (proposal 60 inv. 8). The
+    walk remembers the delay it saw and stales the insert when it moves.
+  Since proposal 60 M1 (QBX-406) the graph NAMES it:
   twPluginInsert::ownLatencyFrames() is the slot's cached effectLatencyFrames(),
   twPluginChain's the sum over its inserts, read by `assert-path-latency`. The
   fixture for every PDC gate is `tw.test.clap.latency` (runtime `Latency`,
@@ -1038,7 +1059,8 @@ Known debt:
   reset and every Latency value) and its VST3 twin `TestLatency`
   (restartComponent(kLatencyChanged) on every activation and value);
   `latency_fixture_test` gates both through a raw host, and
-  `qxa.latency_fixture_render` measures today's uncompensated lag exactly.
+  `qxa.latency_fixture_render` measured the uncompensated lag exactly (M1)
+  and, since M4, lag 0 and equal channels.
   Since M3 (QBX-407, D7) the cache FOLLOWS the plugin, on the main thread
   and only on a real change: `twPluginSlotProcessor::latencyFrames()` is the
   slot's latency (an instrument's included; `effectLatencyFrames()`, the
@@ -1067,8 +1089,10 @@ Known debt:
   the pre-roll's reset asks again, and that request is external. This is
   bounded by the page rate, not a loop: nothing is invalidated, and the
   playhead moves (measured: 3 restarts over about 3 s, `qxa.
-  latency_cache_follows`). NO page is staled and no epoch moves: M3 changes
-  the cache and the badge, M8 re-aligns. The host now vends `clap.latency`
+  latency_cache_follows`). M3 itself stales no page and moves no epoch; since
+  M4 the NEXT latency publication (a render's start, an edit's coalesced
+  publish, assert-path-latency) reads the moved cache and stales what its
+  alignment moves. M8 makes the change itself re-align, under playback too. The host now vends `clap.latency`
   (`changed()` records `latencyLook_`; `request_restart()` records
   `restartWatch_` beside the editor's `restartRequested_`, so neither drain
   steals the other's), and `twVst3ComponentHandler` records `kLatencyChanged`

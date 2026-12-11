@@ -82,6 +82,15 @@ void twPluginSlotProcessor::setBypass( bool bypass )
     bumpParamEpoch();
 }
 
+std::uint32_t twPluginSlotProcessor::bypassDelayFrames() const
+{
+    if( !bypass_.load( std::memory_order_acquire ) ) return 0;
+    std::lock_guard<std::mutex> lock( mutex_ );
+    if( isGenerator_ || instances_.empty() || mode_ == twPluginSlotMode::Transparent )
+        return 0;
+    return latency_.load( std::memory_order_acquire );
+}
+
 void twPluginSlotProcessor::bumpParamEpoch()
 {
     std::lock_guard<std::mutex> lock( mutex_ );
@@ -643,7 +652,9 @@ void twPluginSlotProcessor::buildAutomationForChunk_nolock( offset_t chunkStart,
         buildAutomationChunk_nolock( liveTx_.holdAutomationAt, 1 );
         return;
     }
-    buildAutomationChunk_nolock( chunkStart, n );
+    // D10 (M4): the material's position, P - Lin. autoLag_ is 0 outside a
+    // frozen insert's render behind latency.
+    buildAutomationChunk_nolock( chunkStart - autoLag_, n );
 }
 
 void twPluginSlotProcessor::mergeLiveBlock_nolock( twEventBlock &dst,
@@ -1610,12 +1621,20 @@ void twPluginSlotProcessor::render( const sample_t *const *in, sample_t **out,
                                     bool positional, int sampleRate,
                                     std::shared_ptr<twOutputPage> *auxOut,
                                     const sample_t *const *key, idx_t keyCh,
-                                    const sample_t *const *preIn, length_t preLen )
+                                    const sample_t *const *preIn, length_t preLen,
+                                    std::uint32_t automationLag )
 {
     if( auxOut ) auxOut->reset();
     if( len <= 0 ) return;
 
     std::lock_guard<std::mutex> lock( mutex_ );
+
+    // D10 (M4): this render's Lin, cleared on every exit like keyIn_.
+    struct LagGuard {
+        offset_t &lag;
+        ~LagGuard() { lag = 0; }
+    } lagGuard{ autoLag_ };
+    autoLag_ = (offset_t)automationLag;
 
     // THE SIDE PAGE (proposal 55 D2). Allocated under this lock, from the
     // layout in force under it, so the page and the bus layout stamped on it
