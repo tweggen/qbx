@@ -85,7 +85,8 @@ position. With every latency 0 the read-ahead is 0 and the loop is the pre-M4
 one (proposal 60 inv. 7). The whole render range reads at most path(root)
 frames past its end, which the barrier's range (from the range start)
 already covers. Gate: `latency_fixture_render`, `latency_align_folder`,
-`latency_automation_follows`. Playback reads the root at P until M6.
+`latency_automation_follows`. Playback reads the root ahead the same way since
+M6 (QBX-411, playback CONTRACT).
 
 Known debt: Extent enum in RenderParams is advisory (start/end seconds are what
 counts).

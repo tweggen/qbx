@@ -12,6 +12,7 @@ domains. Learn the table, then the rules.
 | **Clip-relative** | frames @ project rate | clip's `startTime` | what `twTrackMix` hands a clip: `pos - clip.startTime` |
 | **Component/source** | frames @ project rate | source material start (or stretched/loop-window equivalents) | `twSampleReader::pos_`, `twWavInput::playOffset_`, page-cache keys |
 | **Native file** | frames @ file rate | file start | `twSampleSource` internals only |
+| **Root-read** | frames @ project rate | project start + path(root) | INSIDE `AudioEngine` only (`currentPos_`, page cursor, readahead frontier, loop bounds, adopted seek), `RenderSession`'s page fetch, `twLevelProbe`'s page fetch (+ path(tap)). Proposal 60 D11 |
 | **Ticks** (musical) | ticks @ PPQ 960, exact rational | the sequence's start | `SMidiSequence` events, `SMidiCut`'s window (`srcStart`/`lengthTicks`/`loopTicks`), the ruler's bars.beats. **Only `twTempoMap` converts.** |
 
 ## The rules
@@ -89,3 +90,24 @@ domains. Learn the table, then the rules.
 - Clip audio bleeding ~0.19 s past its end: a frozen page always carries a
   full page of source; the TRACK must clamp mixing to the clip window (see
   CLIP_MODEL.md).
+
+## The root is read ahead (proposal 60 D11; M4 = QBX-409, M6 = QBX-411)
+
+Every sum of the frozen graph aligns its inputs, so a root's output at
+position X carries the timeline's frame X - path(root). A consumer that wants
+timeline frame P therefore reads the root at the ROOT-READ position
+P + path(root), and that offset is applied at exactly one seam per consumer:
+
+- `RenderSession`: the page loop fetches at `startOffset + written +
+  path(root)`; `onPosition` publishes timeline.
+- `AudioEngine`: everything it owns is root-read; everything crossing its API
+  (`seekTo`, `requestSeek`, `setLoopBoundaries`, `currentPosition`) is
+  timeline. A read-ahead change is adopted only together with a seek.
+- `twLevelProbe`: measures its tap at `pos + path(tap)` (a track's rewire
+  carries its material path(track) late in its own output).
+
+Nothing else may add or remove the offset. The transport, the locator, the
+published playhead, loop bounds, the live lane's gate and the record anchor
+stay timeline. The live pump (M10) and captures/bounces (M7) do not read
+ahead yet.
+

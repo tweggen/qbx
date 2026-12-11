@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  PROPOSAL 60 M6 (QBX-411): A RECORDING MADE OVER A LATENT MIX LANDS WHERE IT
+  DID BEFORE PDC.
+
+  record_punch's take, with a BACKING track beside it that plays through
+  tw.test.clap.latency (Latency 1000). Playback now reads the root 1000 frames
+  ahead (D11), but every position that crosses the engine's API is still
+  TIMELINE: the transport position the recorder anchors on, the playhead that
+  ends the punch, the range. So the take is placed exactly as record_punch's
+  is, number for number, and the input frame at the take's start is the one
+  it was before #524 (53248, the position code decoded at the take's start, measured on #524's head 38c8648d, whose transport and recorder are main's, and unchanged by M6; a 1000-frame anchor shift moves it a whole 1024-frame code). The device
+  terms are unchanged (input 4800, output 1024, compensation -5824): the
+  heard-position conversion that will add the backing delay D is M11's, and
+  with no live chain D is 0 anyway (D3).
+
+  Env, as record_punch's (CMakeLists.txt): the position-coded input file and
+  an input latency of 4800 frames.
+-->
+<SActionScript version="1" name="latency_record_over_latent_mix">
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+    <set-monitor-mode trackPath="0" mode="off"/>
+
+    <!-- NAME THE INPUT DEVICE. The user offset the placement applies is read
+         as `audio/recordingOffsetMs/<device>`, and without this the device is
+         whatever `audio/inputDeviceId` names in the person's own smaragd.ini
+         - so every frame position below would move by that machine's
+         calibration. `qxa-record-input` is a name no real device can have, and
+         SMARAGD_AUDIO_INPUT_BACKEND=file: ignores it anyway. See
+         record_offset_zero, which gates the term itself. -->
+    <set-track-input trackPath="0" input="audio:qxa-record-input:1"/>
+    <!-- THE LATENT BACKING: track 1, a clip through the latency fixture. -->
+    <add-track index="-1"/>
+    <add-sample trackPath="1" filePath="../test_sawtooth.wav" timePos="0"/>
+    <insert-plugin trackPath="1" slotIndex="0" format="clap"
+                   uid="tw.test.clap.latency" name="Smaragd Test Latency" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <assert-path-latency trackPath="1" own="1000" path="1000" align="0"/>
+    <assert-path-latency trackPath="0" own="0" path="0" align="1000"/>
+
+    <!-- The punch region: 1 s .. 2 s. Cycle stays OFF. -->
+    <set-property key="rangeStart" value="[48000]"/>
+    <set-property key="rangeEnd" value="[96000]"/>
+    <set-property key="rangeValid" value="[true]"/>
+    <!-- PUNCH ON (QBX-174): a range with Cycle off punches only when the
+         project's Punch flag is set. Without it this take records normally
+         (record_range_no_punch). -->
+    <set-property key="punch" value="[true]"/>
+    <!-- ...and the transport says so, from the function the recorder asks. -->
+    <assert-transport-readout contains="|rangeRole=Range: punch in/out"/>
+
+    <set-locator position="0"/>
+    <arm-track trackPath="0" armed="1"/>
+
+    <record-start/>
+
+    <!-- MID-TAKE: the growing clip is on the lane, it is a live recording, and
+         its waveform is not empty. -->
+    <wait-ms ms="2000"/>
+    <assert-recorded-clip trackPath="0" clips="1" growing="true"
+                          previewNonEmpty="true"
+                          minDurationFrames="24000"/>
+
+    <!-- The take ends BY ITSELF at the out point; no record-stop here. -->
+    <wait-ms ms="6000"/>
+
+    <assert-recorded-clip trackPath="0" clips="1" passes="1"
+                          startFrame="48000" startTolerance="0"
+                          durationFrames="48000" durationTolerance="0"
+                          inputLatencyFrames="4800"
+                          outputLatencyFrames="1024"
+                          compensationFrames="-5824"
+                          sourceAtStartFrame="53248" sourceTolerance="512"/>
+
+    <undo/>
+    <assert-recorded-clip trackPath="0" clips="0"/>
+
+    <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="2"/>
+  </assertions>
+
+</SActionScript>

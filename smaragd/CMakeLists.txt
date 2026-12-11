@@ -909,6 +909,9 @@ endforeach()
 #
 # Note ENVIRONMENT is REPLACED, not appended, so the render timeout is restated.
 foreach(_rec record_offset_zero record_loop_takes record_loop_late_start record_punch
+              # Proposal 60 M6 (QBX-411): record_punch's take over a LATENT
+              # backing lands exactly where record_punch's does.
+              latency_record_over_latent_mix
               record_while_monitoring record_stays_armed
               record_loop_overshoot record_loop_overshoot_late_start
               record_mixed_one_undo
@@ -1043,6 +1046,16 @@ endif()
 # 1000-frame latency; the fixture reads it when an instance is CREATED, so it
 # is set here rather than in the .qxa. Unset, the fixture reports 0 and is
 # byte-identical (test_plugin_insert.cc asserts that 0).
+# Proposal 60 M6 (QBX-411): playback of a latent mix, read on the capture
+# backend -- a wall-clock case, so RUN_SERIAL with SMARAGD_CAPTURE_SPEED=1, as
+# effect_latency_preroll below. The fixture's latency is set in the .qxa (a
+# runtime parameter, tw.test.clap.latency), so no environment switch.
+if(TEST qxa.latency_playback_aligned)
+    set_tests_properties(qxa.latency_playback_aligned PROPERTIES
+        RUN_SERIAL TRUE
+        ENVIRONMENT "SMARAGD_RENDER_TIMEOUT_MS=180000;SMARAGD_CAPTURE_SPEED=1")
+endif()
+
 if(TEST qxa.effect_latency_preroll)
     set_tests_properties(qxa.effect_latency_preroll PROPERTIES
         RUN_SERIAL TRUE
