@@ -311,8 +311,7 @@ public:
      * extra page copy is bit-exact, but routing a stretched take's DSP state
      * through a second component's chaining is not).
      */
-    bool resolvesThroughComp() const
-    { return nTakes() > 0 && ( !compMap_.empty() || hasPartial_ ); }
+    bool resolvesThroughComp() const;
 
     /**
      * EACH TAKE'S OWN GAIN IS APPLIED HERE, PER REGION (QBX-185) — so the
@@ -595,6 +594,14 @@ private:
     bool routesThroughComp_();
     /** The thread the model belongs to (the main thread, once one is marked). */
     static bool onModelThread_();
+    /**
+     * A MODEL READ the render must never make (QBX-421): false on the model's
+     * thread; off it, COUNTED in `twRtThreadGuard::mainThreadRefusals()` --
+     * which every --test-case run requires to be zero at exit -- and logged
+     * once per `what`, then true. It does not refuse: the caller still reads,
+     * because what is wrong is that it was reached, and the count says so.
+     */
+    static bool offModelThread_( const char *what );
     /**
      * Every mutation of this column's own state: drop the synthesised event
      * sequence AND republish the column. The one call the mutation sites make.

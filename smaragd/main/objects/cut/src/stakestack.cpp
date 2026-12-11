@@ -66,6 +66,9 @@ STakeStack::~STakeStack()
 
 SObject *STakeStack::takeObjectAt( int index ) const
 {
+    // THE TAKE LIST belongs to the main thread: every take, the active one
+    // included, is reached through here (QBX-421).
+    offModelThread_( "STakeStack::takeObjectAt (the take list)" );
     if( index < 0 || index >= childCount() ) return nullptr;
     SLink *lk = childAt( index );
     return lk ? &lk->getSObject() : nullptr;
@@ -585,6 +588,7 @@ void STakeStack::onTakeCutChanged( length_t )
 std::shared_ptr<twComponent> STakeStack::ensureSilence()
 {
     if( !cpSilence_ ) {
+        offModelThread_( "STakeStack::ensureSilence (lazy create)" );
         cpSilence_ = std::make_shared<STakeSilence>(
             *( SAppContext::get().get303aEnvironment() ) );
         cpSilence_->init();
@@ -628,6 +632,32 @@ bool STakeStack::onModelThread_()
     // A process that never marked a main thread (an engine-only unit test)
     // has no second thread to tell it apart from, and runs everything on one.
     return !twRtThreadGuard::mainThreadKnown() || twRtThreadGuard::onMainThread();
+}
+
+bool STakeStack::offModelThread_( const char *what )
+{
+    if( onModelThread_() ) return false;
+    twRtThreadGuard::noteMainThreadRefusal( what );
+    // `noteMainThreadRefusal` logs only the FIRST refusal in the process; this
+    // names each kind once, so a run that reaches two of them says so.
+    static std::mutex m;
+    static std::vector<const char *> reported;
+    std::lock_guard<std::mutex> lock( m );
+    if( std::find( reported.begin(), reported.end(), what ) == reported.end() ) {
+        reported.push_back( what );
+        qWarning( "%s reached off the main thread: a model read the render "
+                  "must not make (QBX-421). Counted in "
+                  "twRtThreadGuard::mainThreadRefusals.", what );
+    }
+    return true;
+}
+
+bool STakeStack::resolvesThroughComp() const
+{
+    // THE MODEL'S answer (`compMap_`, `hasPartial_`, the take count), which the
+    // main thread reassigns. The render asks `routesThroughComp_()` instead.
+    offModelThread_( "STakeStack::resolvesThroughComp (compMap_/hasPartial_)" );
+    return nTakes() > 0 && ( !compMap_.empty() || hasPartial_ );
 }
 
 void STakeStack::compInputsChanged_()
@@ -923,6 +953,7 @@ twEventClipResolved STakeStack::resolveEventClip( offset_t clipPos )
 
 std::shared_ptr<const twEventSeq> STakeStack::buildEventComp_()
 {
+    offModelThread_( "STakeStack::buildEventComp_" );
     eventCompBuilds_.fetch_add( 1 );
     const int n = nTakes();
     const offset_t colEnd = (offset_t) duration_;
