@@ -446,7 +446,13 @@ A2. twTrackMix (a track's clip sum, and a FOLDER's lane sum) publishes per
     (childPos - pathFrames + i). Both 0 is the pre-M4 window and mix byte for
     byte. A published change drops the entry's state predecessor (its read
     position moved). The legacy calcOutputTo pull is NOT aligned (nothing in
-    the app reaches it).
+    the app reaches it). A clip inserted as a LATENCY SOURCE
+    (insertClip(..., latencySource), proposal 60 M7, QBX-412) has
+    pathFrames 0 by construction: its twView reports no latency inputs
+    (twView::setLatencySource), whatever its getComponentFn answers. STrack
+    and SLaneFragment pass SObject::isLatencySource() -- true for a cut or a
+    take stack, whose material is a reader or an ALIGNED capture (D8); false
+    for a folder's child track, whose path is real graph latency.
 A3. A muted clip entry still counts in the clip sum's max (alignment is
     structure and does not move under a mute toggle); a mixer's muted input
     is a null plug and does not. Either way the root read-ahead absorbs the

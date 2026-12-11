@@ -1283,6 +1283,18 @@ playback run plays whatever generation is installed, and a later install
 stales the track as any edit does (DESIGN §6.1 asks byte identity of renders,
 not of playback).
 
+**An offline render publishes every root's path latency first (proposal 60
+M7, QBX-412, D8).** `startRender()` calls `SProject::publishLatency()` after
+the live lanes are suspended and BEFORE the sampler settle. The render
+session publishes only its OWN root, while an asset capture and a sampler
+bounce read an ARRANGEMENT's root ahead by its published path; a latency
+change with no edit since (M3: the slot's cache follows a plugin's report and
+invalidates nothing) would otherwise leave a capture, or the settle's bounce
+key, at the old read-ahead. The publication's `latencyPublished()` recaptures
+what moved (`SCut::onLatencyPublished`, objects/cut CONTRACT), and the settle
+then keys each bounce with the path just published. Gates:
+`latency_asset_capture` (C), `latency_sampler_bounce` (B).
+
 **A bounce over an ARMED track waits for the disarm (QBX-274; objects/sampler
 inv. 32).** The SApplication constructor calls
 `ssamplerwiring::installLiveOwnership()` once the live monitor exists. It

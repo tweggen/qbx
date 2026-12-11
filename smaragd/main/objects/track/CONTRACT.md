@@ -423,8 +423,11 @@ action slice — a path-resolution service extraction is a Phase 6 candidate.
     **What compensates for it**: the render graph (every sum aligns its inputs
     by path, the render reads the root ahead by path(root); tw/graph CONTRACT
     L1-L3), so a TRACK's latent insert costs a render nothing, and since M6
-    (QBX-411) playback nothing either. Not yet: sends/returns/keys (M5),
-    captures and bounces (M7), the live lane (M10). So every mount that
+    (QBX-411) playback nothing either, and since M7 (QBX-412) an asset
+    capture and a sampler bounce nothing: they read their content ahead and
+    store aligned pages (D8), and a placed cut is a latency SOURCE to its
+    clip sum (`SObject::isLatencySource()`, passed to `twTrackMix::
+    insertClip`). Not yet: sends/returns/keys (M5), the live lane (M10). So every mount that
     displays it still says that live monitoring is not compensated (the mounts'
     wording finishes in M10). 0 for a Missing or Unsupported slot, and 0 for
     the many plugins that report nothing.
