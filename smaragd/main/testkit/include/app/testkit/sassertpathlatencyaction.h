@@ -16,8 +16,18 @@
  *                    sum of its inserts); >= 0: that slot's insert alone
  *   own       = ""   the exact own latency in frames, as the graph's
  *                    twComponent::ownLatencyFrames() answers it
- *   path      = ""   REFUSED until M4
- *   align     = ""   REFUSED until M4
+ *   path      = ""   M4: the exact path latency the latency walk published
+ *                    on the component (twComponent::pathLatencyFrames())
+ *   align     = ""   M4, TRACK only: the delay the sum consuming the track
+ *                    applies to it (the root's mixer or a folder's clip sum),
+ *                    or "none" when nothing sums it; a slot has no align
+ *                    field, so asking for one fails
+ *   lin       = ""   M4, SLOT only: the insert's input latency, where its
+ *                    parameter lanes are evaluated (P - lin, D10)
+ *
+ * Before reading, the verb runs SProject::publishLatency() -- the product's
+ * own publication, the same walk the render session runs at its start -- so
+ * it reports what the next render reads.
  *
  * It reads the SAME function the product will align with, not a
  * recomputation: the value comes from the component, which reads the slot's
@@ -36,7 +46,7 @@ public:
     QStringList knownAttributes() const override
     { return { QStringLiteral( "trackPath" ), QStringLiteral( "slot" ),
                QStringLiteral( "own" ), QStringLiteral( "path" ),
-               QStringLiteral( "align" ) }; }
+               QStringLiteral( "align" ), QStringLiteral( "lin" ) }; }
 
 private:
     QString trackPath_;
@@ -44,6 +54,7 @@ private:
     QString own_;
     QString path_;
     QString align_;
+    QString lin_;
 };
 
 #endif

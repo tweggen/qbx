@@ -11,13 +11,12 @@ SApplyResult SAssertPathLatencyAction::apply( SProject *project )
 {
     if( !project ) return { false, nullptr };
 
-    // Proposal 60 M1: `path` and `align` do not exist in the graph yet. A case
-    // that asks for them must fail, not pass on an attribute nobody read.
-    if( !path_.isEmpty() || !align_.isEmpty() ) {
-        qWarning().noquote() << "assert-path-latency FAILED: path/align are not answered "
-                                "before proposal 60 M4; M1 answers own only";
-        return { false, nullptr };
-    }
+    // Proposal 60 M4: path and align are PUBLISHED values. Publish first,
+    // through the product's own entry (SProject::publishLatency(), the walk
+    // the render session also runs), so the seam reads what the next render
+    // would read -- and a case need not depend on the event loop having run
+    // the coalesced publish after its last edit.
+    project->publishLatency();
 
     QString root;
     STrack *t = dynamic_cast<STrack *>( splacements::laneBySpec( project, trackPath_, root ) );
@@ -43,6 +42,33 @@ SApplyResult SAssertPathLatencyAction::apply( SProject *project )
             ok = false;
         }
     }
+    // Each further field is an exact token, matched wherever it sits, so a
+    // field appended later cannot break a case that asks for this one.
+    auto field = [&desc]( const QString &key ) -> QString {
+        for( const QString &tok : desc.split( '|' ) )
+            if( tok.startsWith( key + QLatin1Char( '=' ) ) ) return tok;
+        return QString();
+    };
+    auto check = [&]( const QString &key, const QString &want ) {
+        if( want.isEmpty() ) return;
+        const QString got = field( key );
+        if( got.isEmpty() ) {
+            qWarning().noquote() << "assert-path-latency FAILED [" << trackPath_ << "slot"
+                                 << slot_ << "]: no" << key << "field in" << desc;
+            ok = false;
+            return;
+        }
+        if( got != key + QLatin1Char( '=' ) + want ) {
+            qWarning().noquote() << "assert-path-latency FAILED [" << trackPath_ << "slot"
+                                 << slot_ << "]" << key << ": got" << got << "want"
+                                 << ( key + QLatin1Char( '=' ) + want );
+            ok = false;
+        }
+    };
+    check( QStringLiteral( "path" ), path_ );
+    check( QStringLiteral( "align" ), align_ );
+    check( QStringLiteral( "lin" ), lin_ );
+
     if( ok )
         qInfo().noquote() << "assert-path-latency OK [" << trackPath_ << "slot" << slot_
                           << "]" << desc;
@@ -56,6 +82,7 @@ void SAssertPathLatencyAction::writeXml( QDomElement &elem ) const
     if( !own_.isEmpty() )    elem.setAttribute( "own", own_ );
     if( !path_.isEmpty() )   elem.setAttribute( "path", path_ );
     if( !align_.isEmpty() )  elem.setAttribute( "align", align_ );
+    if( !lin_.isEmpty() )    elem.setAttribute( "lin", lin_ );
 }
 
 bool SAssertPathLatencyAction::readXml( const QDomElement &elem, int )
@@ -65,6 +92,7 @@ bool SAssertPathLatencyAction::readXml( const QDomElement &elem, int )
     own_       = elem.attribute( "own" );
     path_      = elem.attribute( "path" );
     align_     = elem.attribute( "align" );
+    lin_       = elem.attribute( "lin" );
     return !trackPath_.isEmpty();
 }
 

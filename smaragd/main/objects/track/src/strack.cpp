@@ -1224,7 +1224,28 @@ QString STrack::describePathLatency( int slotIndex ) const
         c   = ins.get();
     }
     if( !c ) return QString();
-    return QStringLiteral( "own=%1" ).arg( c->ownLatencyFrames() );
+    // PROPOSAL 60 M4 (QBX-409): APPENDED, never inserted. `path` is the value
+    // the latency walk PUBLISHED on the component (what the render reads, not
+    // a recomputation). For the TRACK, `align` is the delay the sum that
+    // consumes this track's output applies to it -- the root's mixer, or a
+    // folder's clip sum -- read from that sum's published values by the same
+    // search the walk's consumers would make ("none" when nothing below the
+    // root sums it: a muted or live-owned plug is null). For a SLOT, `lin` is
+    // the insert's input latency, where its parameter lanes are evaluated
+    // (P - lin, D10).
+    QString d = QStringLiteral( "own=%1|path=%2" )
+                    .arg( c->ownLatencyFrames() ).arg( c->pathLatencyFrames() );
+    if( slotIndex >= 0 ) {
+        d += QStringLiteral( "|lin=%1" ).arg( ins ? ins->inputLatencyFrames() : 0u );
+        return d;
+    }
+    std::uint32_t align = 0;
+    bool found = false;
+    SProject *project = const_cast<STrack *>( this )->getProjectSafe();
+    if( SObject *root = splacements::rootHolding( project, const_cast<STrack *>( this ) ) )
+        found = twComponent::findAlignLatency( root->getRootComponent(), cpRewire_.get(), align );
+    d += found ? QStringLiteral( "|align=%1" ).arg( align ) : QStringLiteral( "|align=none" );
+    return d;
 }
 
 void STrack::bumpRenderChainEpoch()

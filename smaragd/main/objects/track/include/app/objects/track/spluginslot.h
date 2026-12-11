@@ -125,9 +125,9 @@ public:
      *
      * It is here for the same reason `paramRows()` is: the FX strip
      * (app/pluginui) and the transport readout have to show it, and the number
-     * belongs to the plugin the slot owns. NOTHING COMPENSATES FOR IT YET -
-     * proposal 60 M4 aligns the graph on it - so every mount that shows it must
-     * also say that it is not compensated.
+     * belongs to the plugin the slot owns. Since proposal 60 M4 the frozen
+     * graph aligns on it (a render is compensated); the live lane is not until
+     * M10, so every mount that shows it says that monitoring is not.
      */
     std::uint32_t reportedLatencyFrames() const;
 

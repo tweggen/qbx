@@ -164,6 +164,18 @@ public:
     // delays the bypass copy by it.
     std::uint32_t ownLatencyFrames() const override;
 
+    // Proposal 60 M4 (QBX-409). An insert's PATH is own + the path of its MAIN
+    // input; the key port is not on it (aligning the key with the main input
+    // is M5's, D5), so only port 0 is a latency input. The walk publishes that
+    // input path as Lin (inputLatencyFrames()), which the render hands the
+    // processor so the parameter lanes are evaluated at P - Lin (D10). It also
+    // remembers the bypass delay it last saw, so a bypassed slot whose cached
+    // latency moved is staled with everything downstream of it.
+    void latencyInputs( std::vector<std::shared_ptr<twComponent>> &out ) const override;
+    LatencyVisit walkLatency( LatencyWalk &walk ) override;
+    std::uint32_t inputLatencyFrames() const
+    { return inputLatency_.load( std::memory_order_acquire ); }
+
     virtual void teardown() override;
 
 private:
@@ -185,6 +197,15 @@ private:
     // against a concurrent freeze. Atomic because seekTo() is also reachable
     // from the chain's own seek.
     std::atomic<offset_t> renderPos_{ 0 };
+
+    // Proposal 60 M4: Lin, published by the latency walk; and the bypass delay
+    // the walk last saw (see walkLatency()).
+    std::atomic<std::uint32_t> inputLatency_{ 0 };
+    std::atomic<std::uint32_t> walkedBypassDelay_{ 0 };
+
+    // The D13 bypass copy's input: `frames` frames of every channel of the
+    // upstream from `from` on (two pages at most), zero where nothing is.
+    void gatherDelayed_( offset_t from, length_t frames, idx_t nCh );
 
     // The per-channel input gather, zero-padded past the upstream page's valid
     // frames. Sized on demand; touched only from the render, which

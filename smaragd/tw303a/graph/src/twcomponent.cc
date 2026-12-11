@@ -857,6 +857,15 @@ void twComponent::invalidatePagesInRange(offset_t start, offset_t end)
 void twComponent::invalidatePagesInRange_nolock(offset_t start, offset_t end)
 {
     if (end <= start) return;
+    // PROPOSAL 60 M4: material edited at [start, end) leaves this component
+    // up to path(this) frames LATER -- a latent insert delays it, a sum delays
+    // an aligned input by its align, which is never more than the sum's path.
+    // So the range this component's own pages are stale over is extended by
+    // its published path, conservatively (a few re-blessed pages fewer). With
+    // path 0 the range is exactly what it was (inv. 7).
+    const offset_t lat = (offset_t) pathLatency_.load(std::memory_order_acquire);
+    if (lat > 0)
+        end = (end > (offset_t) INT64_MAX - lat) ? (offset_t) INT64_MAX : end + lat;
     const uint64_t before = contentEpoch_.fetch_add(1, std::memory_order_acq_rel);
     const uint64_t now = before + 1;
     for (auto &kv : outputPages_) {
@@ -1178,6 +1187,88 @@ twPagePlan twComponent::planPage( offset_t pageStart )
         plan.deps.push_back( twPageDep{ std::move(producer), pageStart } );
     }
     return plan;
+}
+
+// --- Path latency and alignment (proposal 60 §3.1, M4) --------------------
+
+void twComponent::latencyInputs( std::vector<std::shared_ptr<twComponent>> &out ) const
+{
+    std::lock_guard<std::mutex> lock( mutex() );
+    for (const std::shared_ptr<twLatchOutput> &plug : pInputPlugs_) {
+        if (!plug) continue;
+        if (std::shared_ptr<twComponent> producer = twProducerOf( plug.get() ))
+            out.push_back( std::move( producer ) );
+    }
+}
+
+twComponent::LatencyVisit twComponent::walkLatencyOver_(
+    LatencyWalk &walk, const std::vector<std::shared_ptr<twComponent>> &ins )
+{
+    LatencyVisit me;
+    std::uint32_t m = 0;
+    for (const std::shared_ptr<twComponent> &c : ins) {
+        const LatencyVisit v = walk.visit( c );
+        if (v.path > m) m = v.path;
+        me.moved = me.moved || v.moved;
+    }
+    const std::uint64_t p = (std::uint64_t) ownLatencyFrames() + m;
+    me.path = p > UINT32_MAX ? UINT32_MAX : (std::uint32_t) p;
+    pathLatency_.store( me.path, std::memory_order_release );
+    // Our pages bake in an input whose output moved: they are stale too.
+    if (me.moved) bumpContentEpoch();
+    return me;
+}
+
+twComponent::LatencyVisit twComponent::walkLatency( LatencyWalk &walk )
+{
+    std::vector<std::shared_ptr<twComponent>> ins;
+    latencyInputs( ins );
+    return walkLatencyOver_( walk, ins );
+}
+
+twComponent::LatencyVisit twComponent::LatencyWalk::visit(
+    const std::shared_ptr<twComponent> &c )
+{
+    if (!c) return LatencyVisit{};
+    auto it = done.find( c.get() );
+    if (it != done.end()) return it->second;
+    if (active[c.get()]) return LatencyVisit{};   // a cycle: the freeze breaks it too
+    active[c.get()] = true;
+    keep.push_back( c );
+    const LatencyVisit v = c->walkLatency( *this );
+    active[c.get()] = false;
+    done[c.get()] = v;
+    return v;
+}
+
+std::uint32_t twComponent::publishPathLatency( const std::shared_ptr<twComponent> &root )
+{
+    if (!root) return 0;
+    LatencyWalk walk;
+    const LatencyVisit v = walk.visit( root );
+    if (v.moved || v.path > 0) {
+        TW_LOGD( "graph", "[PDC] published path latency: root path=%u%s (%zu components)",
+                 (unsigned) v.path, v.moved ? ", alignment moved" : "",
+                 walk.done.size() );
+    }
+    return v.path;
+}
+
+bool twComponent::findAlignLatency( const std::shared_ptr<twComponent> &root,
+                                    const twComponent *producer, std::uint32_t &align )
+{
+    if (!root || !producer) return false;
+    std::vector<std::shared_ptr<twComponent>> stack{ root };
+    std::map<const twComponent *, bool> seen;
+    while (!stack.empty()) {
+        std::shared_ptr<twComponent> c = std::move( stack.back() );
+        stack.pop_back();
+        if (!c || seen[c.get()]) continue;
+        seen[c.get()] = true;
+        if (c->alignLatencyFor( producer, align )) return true;
+        c->latencyInputs( stack );
+    }
+    return false;
 }
 
 // Caller must NOT hold mutex. This function does all work outside the lock.

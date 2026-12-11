@@ -14,6 +14,7 @@
 #include <QVector>
 #include <QPointer>
 
+#include <atomic>
 #include <cstdint>
 #include <vector>
 #include <memory>
@@ -100,6 +101,19 @@ public:
 
     SObject *masterRoot() const;
     void setRootComponent( SObject * );
+
+    // PROPOSAL 60 M4 (QBX-409): publish the graph's path latency and alignment
+    // for EVERY root (the master and each arrangement), on the main thread --
+    // twComponent::publishPathLatency() over each root's component, which
+    // re-reads every slot's cached latency, publishes path/align/Lin and stales
+    // what a moved value changes. Returns path(master root). The render
+    // session runs the same walk over its root when it starts.
+    std::uint32_t publishLatency();
+    // ...coalesced: one publishLatency() on the next turn of the event loop,
+    // however many edits ask for it in this one. SObject::invalidateRenderPath
+    // (and its range twin) ask, so path is republished whenever the wiring or
+    // the material changes (proposal 60 §3.1).
+    void requestLatencyPublish();
 
     SLink *linkToFile( QString & );
 
@@ -690,6 +704,7 @@ protected:
 private slots:
 
 private:
+    std::atomic<bool> latencyPublishPending_{ false };   // see requestLatencyPublish()
     QString fileName_;
     QString projectFilePath_; // see setProjectFilePath()
     QString sampleBaseDir_;   // see setSampleBaseDir()

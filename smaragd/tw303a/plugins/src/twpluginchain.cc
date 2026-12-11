@@ -371,6 +371,31 @@ std::uint32_t twPluginChain::ownLatencyFrames() const
     return sum;
 }
 
+void twPluginChain::latencyInputs( std::vector<std::shared_ptr<twComponent>> &out ) const
+{
+    std::vector<std::shared_ptr<twComponent> > snapshot = snapshotPlugins();
+    if( !snapshot.empty() ) {
+        if( snapshot.back() ) out.push_back( snapshot.back() );
+        return;
+    }
+    twComponent::latencyInputs( out );   // no inserts: the producer, forwarded
+}
+
+twComponent::LatencyVisit twPluginChain::walkLatency( LatencyWalk &walk )
+{
+    std::vector<std::shared_ptr<twComponent> > ins;
+    latencyInputs( ins );
+    LatencyVisit me;
+    for( const std::shared_ptr<twComponent> &c : ins ) {
+        const LatencyVisit v = walk.visit( c );
+        if( v.path > me.path ) me.path = v.path;
+        me.moved = me.moved || v.moved;
+    }
+    pathLatency_.store( me.path, std::memory_order_release );
+    if( me.moved ) bumpContentEpoch();
+    return me;
+}
+
 void twPluginChain::invalidatePagesInRange(offset_t start, offset_t end)
 {
     twComponent::invalidatePagesInRange(start, end);

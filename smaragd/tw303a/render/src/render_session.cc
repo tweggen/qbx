@@ -73,6 +73,22 @@ bool RenderSession::start(std::shared_ptr<twComponent> synthOutput, const Render
     params_ = params;
     sampleRate_ = sampleRate;
 
+    // PROPOSAL 60 D11 (M4, QBX-409): THE ROOT IS READ AHEAD BY ITS PATH
+    // LATENCY. Every sum below the root is aligned (D1), so the root's output
+    // is the timeline delayed by path(root); reading it at P + path(root)
+    // starts the file aligned at frame 0. The path is PUBLISHED here, on the
+    // caller's (main) thread and before the render thread exists, by the same
+    // walk the app runs after an edit: it re-reads every slot's cached latency,
+    // publishes path and align, and stales whatever a moved value changes, so
+    // the render can never read pages aligned for a latency the cache no
+    // longer holds. With every latency 0 it publishes 0 and moves nothing.
+    readAhead_ = (offset_t) twComponent::publishPathLatency(synthOutput_);
+    if (readAhead_ > 0) {
+        TW_LOGI( "render", "[RenderSession] PDC: the root's path latency is %lld frames; "
+                           "the render reads it that far ahead (proposal 60 D11)",
+                 (long long) readAhead_ );
+    }
+
     // Calculate total samples to render. ROUND, do not truncate: the extent now
     // comes from a frame count divided by the sample rate, and a ratio that is
     // not exactly representable (190001/48000, say) truncates one frame short of
@@ -253,7 +269,10 @@ void RenderSession::renderThreadMain() {
             // start mid-project (marked in/out range), so the graph position is
             // the range start plus what we've written so far — not just the
             // written count (that rendered the wrong region for ranges > 0).
-            uint64_t currentPos = startOffsetSamples_ + samplesWrittenVal;
+            // D11 (M4): the graph is read path(root) ahead of the file
+            // position, so file frame t is the root's frame t + path(root).
+            uint64_t currentPos = startOffsetSamples_ + samplesWrittenVal
+                                + (uint64_t) readAhead_;
             offset_t pageStartPos = (currentPos / PAGE_FRAMES) * PAGE_FRAMES;
 
             // Stage 4: wait for the scheduler to have this page frozen — a

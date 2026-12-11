@@ -232,7 +232,8 @@ public:
     QString describeSlot( int slotIndex ) const;
 
     /// "0 frames (0.0 ms)" — the chain's TOTAL reported plugin latency, as the
-    /// strip's footer shows it (proposal 21 L5). Reported, never compensated.
+    /// strip's footer shows it (proposal 21 L5). Compensated in a render since
+    /// proposal 60 M4; not in the live lane (M10).
     QString chainLatencyText() const;
     /// The same number, unformatted: the sum of every slot's reported latency.
     std::uint32_t chainLatencyFrames() const;

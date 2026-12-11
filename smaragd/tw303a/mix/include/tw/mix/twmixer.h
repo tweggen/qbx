@@ -5,6 +5,9 @@
 #include "tw/graph/twcomponent.h"
 
 #include <atomic>
+#include <cstdint>
+#include <memory>
+#include <vector>
 
 class tw303aEnvironment;
 
@@ -19,6 +22,12 @@ private:
         sample_t volumeFactor_;
     };
     InputProperties *inputProperties_;
+
+    // Proposal 60 M4: align per input index, or null when every align is 0.
+    // Accessed only through std::atomic_load/std::atomic_store.
+    std::shared_ptr<const std::vector<std::uint32_t>> aligns_;
+    std::shared_ptr<const std::vector<std::uint32_t>> alignsSnapshot_() const
+    { return std::atomic_load( &aligns_ ); }
 
     // Helpers: do work outside lock (caller must hold mutex)
     int setNInputs_nolock(idx_t n);
@@ -53,6 +62,27 @@ public:
     virtual length_t renderPageWide( twOutputPage &page, length_t frames,
                                      const sample_t *input,
                                      length_t inputLength ) override;
+
+    // --- Alignment (proposal 60 §3.1, D1; M4 = QBX-409) ---------------------
+    //
+    // The mixer is a SUM, so it aligns its inputs: input i is read
+    // align(i) = max_j path(j) - path(i) frames LATE, as an OFFSET READ of its
+    // producer's pages over [P - align, P - align + N). That range spans two
+    // producer pages, both fetched through fetchInputPage() and both declared
+    // by planPage() (trap T2). Positions before 0 read silence. It holds no
+    // state, so it survives out-of-order pages and needs no pre-roll.
+    //
+    // The aligns are published by the latency walk (walkLatency, main thread)
+    // as ONE immutable vector swapped atomically; a render reads it once. Null
+    // -- every mixer whose inputs all carry the same path, and so every mixer
+    // of a project with no latent plugin -- takes exactly the pre-M4 reads, the
+    // streaming one at width 1 included (inv. 7).
+    LatencyVisit walkLatency( LatencyWalk &walk ) override;
+    bool alignLatencyFor( const twComponent *producer, std::uint32_t &align ) const override;
+    twPagePlan planPage( offset_t pageStart ) override;
+    virtual length_t renderPageNarrow( twOutputPage &page, length_t frames,
+                                       const sample_t *input,
+                                       length_t inputLength ) override;
 
     void createOutputLatches( void ) override;
 

@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  PROPOSAL 60 M4 (QBX-409): A LATENT INSERT ON A FOLDER CHILD IS ALIGNED WITH
+  ITS DRY SIBLING AT THE FOLDER'S CLIP SUM.
+
+  A folder sums its lanes in its own twTrackMix, as clip entries (STrack), so
+  this is the CLIP SUM of proposal 60 section 3.1, not the master's twMixer.
+  The folder F holds two lanes that play the same 4 s sawtooth from 1.0 s: A
+  hard RIGHT through tw.test.clap.latency (Latency 1000), B hard LEFT and dry.
+  The clip sum delays B by align = path(A) - path(B) = 1000 (an offset read
+  of B's output at P - 1000), F's own path is 1000, the master aligns F against
+  nothing (it is the only top-level lane), and the render reads the root 1000
+  ahead (D11). So the two channels of the file are EQUAL, byte for byte, and
+  start where the dry one always did.
+
+  The renders run 6 s, past the clips' end at 5.0 s: the clip sum's window
+  belongs to the MATERIAL (moved by the lane's path as well as its align), so
+  the latent lane's last 1000 frames of material are not cut at the window's
+  end, and the two channels stay equal to the last frame.
+
+  Before M4 the latent channel was exactly 1000 frames late (the M1 case's
+  shape, measured on a folder here, 2026-12-11).
+
+  The seam: assert-path-latency on each lane answers its path and the align
+  its summing parent (the folder's clip sum) applies; on the folder, its path
+  and the master's align. The lane spellings are "0,0" and "0,1".
+-->
+<SActionScript version="1" name="latency_align_folder">
+  <setup project="new"/>
+  <actions>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <!-- After these, top level is F (0); F holds A (0,0) and B (0,1). -->
+    <reparent-track source="2" destParent="0" destIndex="-1"/>
+    <reparent-track source="1" destParent="0" destIndex="0"/>
+
+    <add-sample trackPath="0,0" filePath="../test_sawtooth.wav" timePos="48000"/>
+    <add-sample trackPath="0,1" filePath="../test_sawtooth.wav" timePos="48000"/>
+    <set-track-pan trackPath="0,0" pan="1"/>
+    <set-track-pan trackPath="0,1" pan="-1"/>
+
+    <!-- The control: no latency anywhere, nothing aligned, equal channels. -->
+    <assert-path-latency trackPath="0,0" own="0" path="0" align="0"/>
+    <assert-path-latency trackPath="0,1" own="0" path="0" align="0"/>
+    <render filename="fold_dry.wav" format="wav" quality="10" durationSec="6.0"/>
+    <assert-audio-onset filename="fold_dry.wav" channel="1" refChannel="0"
+                        minFrame="0" maxFrame="0"/>
+    <assert-audio-onset filename="fold_dry.wav" channel="0" minFrame="54618" maxFrame="54618"/>
+
+    <!-- ===== the latent child ============================================ -->
+    <insert-plugin trackPath="0,0" slotIndex="0" format="clap"
+                   uid="tw.test.clap.latency" name="Smaragd Test Latency" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <assert-plugin-strip trackPath="0,0" slotIndex="0" contains="|latency=1000|"/>
+    <assert-path-latency trackPath="0,0" own="1000" path="1000" align="0"/>
+    <assert-path-latency trackPath="0,1" own="0" path="0" align="1000"/>
+    <!-- The folder carries the latency on to the master, which has nothing
+         to align it against. -->
+    <assert-path-latency trackPath="0" own="0" path="1000" align="0"/>
+
+    <render filename="fold_latent.wav" format="wav" quality="10" durationSec="6.0"/>
+    <assert-audio-onset filename="fold_latent.wav" channel="1" refChannel="0"
+                        minFrame="0" maxFrame="0"/>
+    <assert-audio-onset filename="fold_latent.wav" channel="0" minFrame="54618" maxFrame="54618"/>
+    <assert-audio-onset filename="fold_latent.wav" channel="1" minFrame="54618" maxFrame="54618"/>
+    <assert-channels-differ filename="fold_latent.wav" channelA="0" channelB="1"
+                            minRmsDelta="0" minDiffRms="0.000000001" expectReject="true"/>
+    <assert-render-policy maxMissPages="0"/>
+
+    <!-- Removing the insert takes the alignment away again: the sibling is
+         read where it always was. -->
+    <remove-plugin trackPath="0,0" slotIndex="0"/>
+    <assert-path-latency trackPath="0,1" own="0" path="0" align="0"/>
+    <assert-path-latency trackPath="0" own="0" path="0" align="0"/>
+    <render filename="fold_removed.wav" format="wav" quality="10" durationSec="6.0"/>
+    <assert-file-identical actual="fold_removed.wav" expected="fold_dry.wav"/>
+  </actions>
+  <assertions>
+    <assert-track-count equals="1"/>
+  </assertions>
+</SActionScript>

@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  PROPOSAL 60 M4 (QBX-409), D10: AUTOMATION FOLLOWS THE MATERIAL. AN
+  AUTOMATION STEP ON A PLUGIN PLACED AFTER A LATENT INSERT LANDS ON THE
+  MATERIAL'S FRAME.
+
+  Two tracks play the same 4 s sawtooth from 1.0 s. Track 0, hard LEFT, has
+  tw.test.clap.gain in slot 0 with a gain lane that STEPS from 0 to 1 at
+  frame 72000 (mid-chunk: chunks are 4096 frames, 72000 = 69632 + 2368).
+  Track 1, hard RIGHT, has tw.test.clap.latency (Latency 1000) in slot 0 and
+  the same gain plugin with the same lane in slot 1.
+
+  Slot 1 of track 1 processes, at block position P, material that belongs to
+  timeline position P - 1000: its input latency Lin is 1000. Its lane is
+  therefore evaluated at P - Lin, so the step opens the gain on the material's
+  frame 72000, exactly as on the dry track. With the master's alignment (D1)
+  and the render's read-ahead (D11), the two channels are EQUAL, byte for
+  byte. Evaluated at P instead, the step would open the latent track's gain
+  1000 frames early in its material, so its channel would start 1000 frames
+  before the dry one.
+-->
+<SActionScript version="1" name="latency_automation_follows">
+  <setup project="new"/>
+  <actions>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-sample trackPath="0" filePath="../test_sawtooth.wav" timePos="48000"/>
+    <add-sample trackPath="1" filePath="../test_sawtooth.wav" timePos="48000"/>
+    <set-track-pan trackPath="0" pan="-1"/>
+    <set-track-pan trackPath="1" pan="1"/>
+
+    <!-- Track 0: the gain step, dry. -->
+    <insert-plugin trackPath="0" slotIndex="0" format="clap"
+                   uid="tw.test.clap.gain" name="Test Gain" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <add-automation-lane owner="0" slotIndex="0" target="param:0" mode="read" name="Gain"/>
+    <add-automation-point owner="0" slotIndex="0" target="param:0"
+                          time="0" value="0.0" curve="step"/>
+    <add-automation-point owner="0" slotIndex="0" target="param:0"
+                          time="72000" value="1.0" curve="step"/>
+
+    <!-- Track 1: the latent insert, then the same gain step. -->
+    <insert-plugin trackPath="1" slotIndex="0" format="clap"
+                   uid="tw.test.clap.latency" name="Smaragd Test Latency" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <insert-plugin trackPath="1" slotIndex="1" format="clap"
+                   uid="tw.test.clap.gain" name="Test Gain" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <add-automation-lane owner="1" slotIndex="1" target="param:0" mode="read" name="Gain"/>
+    <add-automation-point owner="1" slotIndex="1" target="param:0"
+                          time="0" value="0.0" curve="step"/>
+    <add-automation-point owner="1" slotIndex="1" target="param:0"
+                          time="72000" value="1.0" curve="step"/>
+
+    <assert-plugin-strip trackPath="1" slotIndex="0" contains="|latency=1000|"/>
+    <!-- The gain slot after the latent insert has Lin 1000; the dry track's
+         has 0. -->
+    <assert-path-latency trackPath="1" slot="1" own="0" path="1000" lin="1000"/>
+    <assert-path-latency trackPath="0" slot="0" own="0" path="0" lin="0"/>
+    <assert-path-latency trackPath="0" own="0" path="0" align="1000"/>
+
+    <render filename="auto_follow.wav" format="wav" quality="10" durationSec="4.0"/>
+    <!-- Both channels open at the step, on the same frame (measured 71939:
+         the onset scan reports the start of the 64-frame window that first
+         crosses its threshold). -->
+    <assert-audio-onset filename="auto_follow.wav" channel="1" refChannel="0"
+                        minFrame="0" maxFrame="0"/>
+    <assert-audio-onset filename="auto_follow.wav" channel="0" minFrame="71939" maxFrame="71939"/>
+    <assert-audio-onset filename="auto_follow.wav" channel="1" minFrame="71939" maxFrame="71939"/>
+    <assert-channels-differ filename="auto_follow.wav" channelA="0" channelB="1"
+                            minRmsDelta="0" minDiffRms="0.000000001" expectReject="true"/>
+    <assert-render-policy maxMissPages="0"/>
+  </actions>
+  <assertions>
+    <assert-track-count equals="2"/>
+  </assertions>
+</SActionScript>

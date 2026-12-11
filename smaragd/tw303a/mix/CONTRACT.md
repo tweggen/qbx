@@ -420,3 +420,37 @@ caller that sets no extent, which nothing in the app is.
 So this is recorded rather than gated. A case written to bite it would have to
 fabricate a column the model cannot build, which tests the test and not the
 product.
+
+## Alignment at every sum (proposal 60 M4, QBX-409)
+
+Both summing components of this module ALIGN their inputs (D1; graph CONTRACT
+L1-L3 for the walk that publishes the numbers). Their rules are lettered A1-A4
+so they never collide with the numbered invariants above.
+
+A1. twMixer (the master sum, a folder-free root's bus, a send bus) reads input
+    i with align(i) = max_j path(j) - path(i) as an OFFSET READ of grid pages
+    [P - align, P - align + N), two at most, fetched in ascending order and
+    both declared by planPage() (trap T2). The aligns are ONE immutable
+    vector swapped atomically by the walk and read once per page; null is
+    every align 0 and takes the pre-M4 reads byte for byte, the width-1
+    streaming read included (renderPageNarrow forks on it).
+A2. twTrackMix (a track's clip sum, and a FOLDER's lane sum) publishes per
+    clip entry pathFrames = path(clip's component) and alignFrames = max -
+    pathFrames. An aligned clip's component is frozen at P - alignFrames (a
+    clip freeze already takes any position, so it is one freeze, the one
+    planPage declares). The clip's WINDOW belongs to its material, so in the
+    sum's domain it is [start + pathFrames + alignFrames, end + pathFrames +
+    alignFrames): a latent lane's material is not cut at its window's end and
+    its leading `latency` frames of pre-material are not let in. The clip's
+    gain envelope and fade are evaluated at the material's clip frame
+    (childPos - pathFrames + i). Both 0 is the pre-M4 window and mix byte for
+    byte. A published change drops the entry's state predecessor (its read
+    position moved). The legacy calcOutputTo pull is NOT aligned (nothing in
+    the app reaches it).
+A3. A muted clip entry still counts in the clip sum's max (alignment is
+    structure and does not move under a mute toggle); a mixer's muted input
+    is a null plug and does not. Either way the root read-ahead absorbs the
+    difference in a render.
+A4. twGainStage's fader and pan curves and a send's level are NOT yet
+    evaluated at P - Lin (M5); a plugin's lanes are (plugins CONTRACT).
+

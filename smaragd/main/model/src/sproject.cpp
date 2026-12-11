@@ -18,6 +18,8 @@ using namespace std;
 #include "app/model/sexternfile.h"
 #include "app/model/svaultref.h"
 #include "tw/schedule/capture_revalidator.h"
+#include "tw/graph/twcomponent.h"
+#include <QTimer>
 
 // Minimal XML escaping for embedding a JSON string inside a single-quoted
 // attribute. JSON's own double quotes are fine inside single quotes; we only
@@ -1040,4 +1042,29 @@ void SProject::enableInvalidation()
         // but views need to know to trigger repaints as data becomes available.
         emit arrangementChanged();
     }
+}
+
+// --- Proposal 60 M4: path latency, published per root ------------------------
+
+std::uint32_t SProject::publishLatency()
+{
+    latencyPublishPending_ = false;
+    std::uint32_t masterPath = 0;
+    // check_root_resolution: master -- enumerates EVERY root -- the master here, then arrangements() below
+    SObject *master = masterRoot();
+    if( master )
+        masterPath = twComponent::publishPathLatency( master->getRootComponent() );
+    for( SObject *arr : arrangements() ) {
+        if( arr && arr != master )
+            twComponent::publishPathLatency( arr->getRootComponent() );
+    }
+    return masterPath;
+}
+
+void SProject::requestLatencyPublish()
+{
+    if( latencyPublishPending_.exchange( true ) ) return;
+    QTimer::singleShot( 0, this, [this]() {
+        if( latencyPublishPending_ ) publishLatency();
+    } );
 }

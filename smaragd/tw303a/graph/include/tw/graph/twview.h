@@ -97,6 +97,11 @@ public:
     // the render will use, so plan and render cannot disagree.
     twResolvedClip resolve(offset_t pos) const;
 
+    // Proposal 60 M4: a view is a forwarder, so its path is the path of what
+    // it resolves to (the position-independent getComponent(), which builds
+    // no reader).
+    void latencyInputs(std::vector<std::shared_ptr<twComponent>> &out) const override;
+
 private:
     GetComponentFn getComponentFn_;
     ResolveFn resolveFn_;

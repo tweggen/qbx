@@ -73,5 +73,19 @@ every render_*.qxa and grain_*.qxa case end-to-end.
    fails on cue. The GUI sees the outcome through lastSuccess() (inv. 9) and
    the message through errorMessage().
 
+THE ROOT IS READ AHEAD BY ITS PATH LATENCY (proposal 60 D11, M4 = QBX-409).
+start(), on the caller's (main) thread and before the render thread exists,
+runs twComponent::publishPathLatency(synthOutput) -- the graph's own latency
+walk (graph CONTRACT L1): it re-reads every slot's cached latency, publishes
+path and align, and stales whatever a moved value changes -- and keeps
+path(root). The loop then reads the root at P + path(root) for file frame P,
+so every sum being aligned (D1), the file starts aligned at frame 0 and a
+latent insert costs the file nothing. onPosition still publishes the TIMELINE
+position. With every latency 0 the read-ahead is 0 and the loop is the pre-M4
+one (proposal 60 inv. 7). The whole render range reads at most path(root)
+frames past its end, which the barrier's range (from the range start)
+already covers. Gate: `latency_fixture_render`, `latency_align_folder`,
+`latency_automation_follows`. Playback reads the root at P until M6.
+
 Known debt: Extent enum in RenderParams is advisory (start/end seconds are what
 counts).

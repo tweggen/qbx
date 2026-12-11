@@ -190,15 +190,44 @@ Both markers are POD thread_locals (a thread_local with a non-trivial
 destructor corrupts the heap under MinGW at 3+ threads), the counters are plain
 process-wide atomics, and marking one thread never changes another's policy.
 
-Latency vocabulary (proposal 60 §3.1, D1; M1 = QBX-406). A component reports
-its OWN latency through twComponent::ownLatencyFrames(): the frames between an
-input sample and the output sample it becomes, in project frames, 0 unless
-overridden. Today only plugins/ overrides it (an insert: its slot's cached
-latency; a chain: the series sum). M1 is the vocabulary and its describe seam
-(`assert-path-latency own=`) and NOTHING ELSE: no component reads it to align,
-delay or offset a read until M4 adds path() and align(), so every page is what
-it was. Read on the main thread; an override reads a cached value and never
-calls into a plugin.
+Latency vocabulary (proposal 60 §3.1, D1; M1 = QBX-406, M4 = QBX-409; its
+rules are numbered L1-L3 so they never collide with the numbered invariants). A
+component reports its OWN latency through twComponent::ownLatencyFrames(): the
+frames between an input sample and the output sample it becomes, in project
+frames, 0 unless overridden (an insert: its slot's cached latency; a chain: the
+series sum). Read on the main thread; an override reads a cached value and
+never calls into a plugin.
+
+L1. PATH AND ALIGN ARE PUBLISHED VALUES, COMPUTED ON THE MAIN THREAD (M4).
+   twComponent::publishPathLatency(root) walks the graph below a root once
+   (LatencyWalk memoises, so a shared reader is visited once; a cycle answers
+   0): path(c) = own(c) + max over c's LATENCY INPUTS of path(i). The latency
+   inputs are the input plugs' producers by default; a twView forwards to its
+   component, a twTrackMix's are its clips, a twPluginChain's is its last
+   insert (its own is the inserts' sum, which the last insert's path already
+   carries), and an insert's is port 0 only (its key is M5's). Each SUM
+   (twMixer, twTrackMix) publishes align(s, i) = max_j path(j) - path(i) per
+   input, an insert publishes its input latency Lin, every component its path
+   (pathLatencyFrames()). Then every component whose OUTPUT a moved value
+   changes -- a sum whose align moved, an insert whose Lin or bypass delay
+   moved, and everything downstream of either on the walk -- has its content
+   epoch bumped, AFTER the stores, so a page stamped with the new epoch was
+   rendered with the new values. Nothing in a render walks the graph. Who
+   publishes: RenderSession::start() over its root (D11), SProject::
+   publishLatency() over every root (coalesced after every render-path
+   invalidation, and run by assert-path-latency before it reads).
+L2. A SUM'S ALIGNMENT IS AN OFFSET READ. twMixer reads an aligned input's
+   producer over [P - align, P - align + N), two grid pages at most, both
+   fetched through fetchInputPage() in ascending order and both declared by
+   planPage() (trap T2); twTrackMix freezes an aligned clip's component at
+   P - align (a clip freeze already takes any position) and moves the clip's
+   window and its gain/fade evaluation with its material. Positions before 0
+   read silence. No state, no pre-roll. With every align 0 the reads are
+   byte for byte the pre-M4 ones, the width-1 mixer's streaming read included
+   (proposal 60 inv. 7).
+L3. A range invalidation is widened by path(this): an edit over [s, e) leaves
+   a component up to path(this) frames later, so its pages are staled over
+   [s, e + path). Conservative; exact at path 0.
 
 How to test: the full qxa suite exercises every sub-contract;
 render_split_slip_offset.qxa is the MapPosFn regression; `ctest -R graph_test`

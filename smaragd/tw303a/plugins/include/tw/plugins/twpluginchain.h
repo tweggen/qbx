@@ -106,6 +106,13 @@ public:
     // chain's own latency is the sum of theirs (path through a series chain).
     // 0 with no inserts: the chain then forwards its producer's page.
     std::uint32_t ownLatencyFrames() const override;
+
+    // Proposal 60 M4: the chain's output IS its last insert's (or, with none,
+    // its producer's), and each insert already carries own + its input in its
+    // path. So the walk follows that one component and the chain's path is its
+    // path -- not own(chain) + it, which would count every insert twice.
+    void latencyInputs( std::vector<std::shared_ptr<twComponent>> &out ) const override;
+    LatencyVisit walkLatency( LatencyWalk &walk ) override;
     void invalidatePagesInRange(offset_t start, offset_t end) override;
 
     virtual void reset() override;

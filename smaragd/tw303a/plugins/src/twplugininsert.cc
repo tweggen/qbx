@@ -230,20 +230,35 @@ length_t twPluginInsert::renderCore_( sample_t **outCh, idx_t nCh,
         preIn = prePtrs_.data();
     }
 
-    std::shared_ptr<twOutputPage> up = fetchInputPage( 0, startPos );
-    const bool haveUp = up && up->validAspects != 0 && up->startPosition == startPos;
-    const length_t m = haveUp
-        ? std::min<length_t>( frames, (length_t)up->validFrames )
-        : 0;
+    // D13 (proposal 60 M4): A BYPASSED PLUGIN KEEPS ITS LATENCY. The processor
+    // copies input to output while bypassed, so handing it the upstream from
+    // P - latency instead of P IS the delayed copy: the bypassed insert's
+    // output is its input `latency` frames late, exactly where the plugin's
+    // own output would sit, and a toggle moves nothing in time. An offset read
+    // like a sum's (two pages at most, both in the plan), so it holds no state
+    // and needs no pre-roll. 0 -- not bypassed, or no latency -- is the
+    // pre-M4 gather below.
+    const std::uint32_t bypassDelay = positional ? proc_->bypassDelayFrames() : 0u;
+    if( bypassDelay > 0 ) {
+        gatherDelayed_( startPos - (offset_t)bypassDelay, frames, nCh );
+        for( idx_t c = 0; c < nCh; ++c )
+            inPtrs_[c] = gather_.data() + (std::size_t)c * stride;
+    } else {
+        std::shared_ptr<twOutputPage> up = fetchInputPage( 0, startPos );
+        const bool haveUp = up && up->validAspects != 0 && up->startPosition == startPos;
+        const length_t m = haveUp
+            ? std::min<length_t>( frames, (length_t)up->validFrames )
+            : 0;
 
-    for( idx_t c = 0; c < nCh; ++c ) {
-        sample_t *dst = gather_.data() + (std::size_t)c * stride;
-        if( m > 0 ) {
-            const sample_t *s = up->channelPtr( twPageClampChannel( *up, c ) );
-            std::copy( s, s + m, dst );
+        for( idx_t c = 0; c < nCh; ++c ) {
+            sample_t *dst = gather_.data() + (std::size_t)c * stride;
+            if( m > 0 ) {
+                const sample_t *s = up->channelPtr( twPageClampChannel( *up, c ) );
+                std::copy( s, s + m, dst );
+            }
+            if( m < frames ) std::fill( dst + m, dst + frames, 0.0f );
+            inPtrs_[c] = dst;
         }
-        if( m < frames ) std::fill( dst + m, dst + frames, 0.0f );
-        inPtrs_[c] = dst;
     }
 
     // THE KEY (proposal 55 D5): port 1's page at the same position, gathered
@@ -276,15 +291,95 @@ length_t twPluginInsert::renderCore_( sample_t **outCh, idx_t nCh,
         key = keyPtrs_.data();
     }
 
+    // D10 (M4): the parameter lanes at P - Lin. Lin is published by the
+    // latency walk on the main thread; 0 behind no latency (inv. 7).
     proc_->render( inPtrs_.data(), outCh, frames, startPos, positional,
-                   env.getSRate(), aux, key, keyCh, preIn, preLen );
+                   env.getSRate(), aux, key, keyCh, preIn, preLen,
+                   positional ? inputLatency_.load( std::memory_order_acquire ) : 0u );
     return frames;
+}
+
+void twPluginInsert::gatherDelayed_( offset_t from, length_t frames, idx_t nCh )
+{
+    const std::size_t stride = gatherStride_;
+    for( idx_t c = 0; c < nCh; ++c ) {
+        sample_t *dst = gather_.data() + (std::size_t)c * stride;
+        std::fill( dst, dst + frames, 0.0f );
+    }
+    const offset_t cap = (offset_t)twOutputPage::FRAME_CAPACITY;
+    const offset_t to  = from + (offset_t)frames;
+    for( offset_t ps = twFloorAlign( from, cap ); ps < to; ps += cap ) {
+        if( ps < 0 ) continue;              // before the timeline: silence
+        std::shared_ptr<twOutputPage> pg = fetchInputPage( 0, ps );
+        if( !pg || pg->validAspects == 0 || pg->startPosition != ps ) continue;
+        const offset_t a = std::max<offset_t>( from, ps );
+        const offset_t b = std::min<offset_t>( to, ps + (offset_t)pg->validFrames );
+        if( b <= a ) continue;
+        for( idx_t c = 0; c < nCh; ++c ) {
+            const sample_t *s = pg->channelPtr( twPageClampChannel( *pg, c ) ) + ( a - ps );
+            std::copy( s, s + ( b - a ),
+                       gather_.data() + (std::size_t)c * stride + (std::size_t)( a - from ) );
+        }
+    }
+}
+
+void twPluginInsert::latencyInputs( std::vector<std::shared_ptr<twComponent>> &out ) const
+{
+    std::lock_guard<std::mutex> lock( mutex() );
+    if( !pInputPlugs_.empty() && pInputPlugs_[0] )
+        if( std::shared_ptr<twComponent> p = twProducerOf( pInputPlugs_[0].get() ) )
+            out.push_back( std::move( p ) );
+}
+
+twComponent::LatencyVisit twPluginInsert::walkLatency( LatencyWalk &walk )
+{
+    std::vector<std::shared_ptr<twComponent>> ins;
+    latencyInputs( ins );
+    LatencyVisit in;
+    for( const std::shared_ptr<twComponent> &c : ins ) {
+        const LatencyVisit v = walk.visit( c );
+        if( v.path > in.path ) in.path = v.path;
+        in.moved = in.moved || v.moved;
+    }
+    // Lin moves the automation (D10); the bypass delay moves a bypassed
+    // slot's output (D13). Either moving changes this insert's pages.
+    const bool linMoved = inputLatency_.exchange( in.path, std::memory_order_acq_rel ) != in.path;
+    const std::uint32_t bd = proc_ ? proc_->bypassDelayFrames() : 0u;
+    const bool bypassMoved = walkedBypassDelay_.exchange( bd, std::memory_order_acq_rel ) != bd;
+
+    LatencyVisit me;
+    const std::uint64_t p = (std::uint64_t)ownLatencyFrames() + in.path;
+    me.path  = p > UINT32_MAX ? UINT32_MAX : (std::uint32_t)p;
+    me.moved = in.moved || linMoved || bypassMoved;
+    pathLatency_.store( me.path, std::memory_order_release );
+    if( me.moved ) bumpContentEpoch();
+    return me;
 }
 
 twPagePlan twPluginInsert::planPage( offset_t pageStart )
 {
     twPagePlan plan = twComponent::planPage( pageStart );   // stamps the epoch first
     if( !proc_ ) return plan;
+
+    // D13 (M4): a bypassed latent slot reads its upstream over
+    // [P - latency, P - latency + N), up to two pages: both are declared, in
+    // ascending order and ahead of the base dep (trap T2).
+    if( const std::uint32_t bd = proc_->bypassDelayFrames() ) {
+        std::shared_ptr<twLatchOutput> plug;
+        {
+            std::lock_guard<std::mutex> lock( mutex() );
+            if( !pInputPlugs_.empty() ) plug = pInputPlugs_[0];
+        }
+        if( std::shared_ptr<twComponent> producer = twProducerOf( plug.get() ) ) {
+            const offset_t cap  = (offset_t)twOutputPage::FRAME_CAPACITY;
+            const offset_t from = pageStart - (offset_t)bd;
+            std::vector<twPageDep> delayed;
+            for( offset_t ps = twFloorAlign( from, cap ); ps < from + cap; ps += cap )
+                if( ps >= 0 && ps != pageStart ) delayed.push_back( twPageDep{ producer, ps } );
+            plan.deps.insert( plan.deps.begin(), delayed.begin(), delayed.end() );
+        }
+        return plan;   // a bypassed slot is never pre-rolled
+    }
 
     const length_t k = twPluginSlotProcessor::effectPreRollLength(
         proc_->effectLatencyFrames(), pageStart, env.getSRate() );

@@ -180,6 +180,15 @@ public:
     void setBypass( bool bypass );
     bool bypass() const { return bypass_.load( std::memory_order_acquire ); }
 
+    // PROPOSAL 60 D13 (M4, QBX-409): A BYPASSED PLUGIN KEEPS ITS LATENCY. The
+    // frames the bypass copy is delayed by: the cached latency while the slot
+    // is bypassed AND would otherwise process (an effect with instances; a
+    // transparent slot reports 0 and copies undelayed, as always), 0 otherwise.
+    // An instrument's bypass is silence, which no delay changes, so it is 0
+    // there too. The insert reads its upstream that much earlier, so a bypass
+    // toggle changes no path and re-aligns nothing (proposal 60 inv. 8).
+    std::uint32_t bypassDelayFrames() const;
+
     // --- the instrument slot (proposal 37 P3b, design 4.3) -------------------
 
     // True when the mapping is one of the GENERATOR rows, i.e. the plugin has
@@ -406,11 +415,18 @@ public:
     // moved lastEnd_) is ignored and the page renders as it always did. Null --
     // the default, the live pump and every zero-latency slot -- makes exactly
     // the calls render() always made.
+    //
+    // `automationLag` (proposal 60 D10, M4): the input latency Lin of the
+    // insert rendering this page. Automation is evaluated at P - Lin, so a
+    // step on a plugin after a latent insert lands on the material's frame. 0
+    // -- the default, the live pump (whose path latency is M10's) -- is the
+    // pre-M4 evaluation.
     void render( const sample_t *const *in, sample_t **out, length_t len,
                  offset_t startPos, bool positional, int sampleRate,
                  std::shared_ptr<twOutputPage> *auxOut = nullptr,
                  const sample_t *const *key = nullptr, idx_t keyCh = 0,
-                 const sample_t *const *preIn = nullptr, length_t preLen = 0 );
+                 const sample_t *const *preIn = nullptr, length_t preLen = 0,
+                 std::uint32_t automationLag = 0 );
 
     // --- the effect pre-roll (QBX-400, plugins inv. 40) ---------------------
     //
@@ -688,6 +704,12 @@ private:
     // Set for the duration of ONE page render (render() with a key of the
     // decided width); null otherwise, which feeds silence.
     const sample_t *const     *keyIn_ = nullptr;
+    // PROPOSAL 60 D10 (M4): the input latency Lin of the page being rendered,
+    // held for that one render() only. The parameter lanes are evaluated at
+    // P - Lin, the timeline position of the material the plugin is processing.
+    // 0 -- every caller but a frozen insert behind latency, the live pump
+    // included -- evaluates them where they always were.
+    offset_t                   autoLag_ = 0;
     std::vector<std::vector<sample_t>> keyMapped_;   // S x kChunkFrames, Mean/Duplicate
     std::vector<const sample_t *>      keyChunk_;    // S pointers for this chunk
     std::vector<const float *const *>  inBusArr_;    // audioInBusCount() entries

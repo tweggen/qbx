@@ -65,8 +65,8 @@
          latency, so the number is 0 - which is the honest expectation and is
          still the only thing that proves the plugin's reported latency reaches
          the widget at all. It is APPENDED to describeSlot, after every field
-         the spans above assert, so none of them moved. Nothing compensates for
-         a non-zero value: plugin delay compensation is out of scope. -->
+         the spans above assert, so none of them moved. Since proposal 60 M4 a
+         render compensates a non-zero value; the live lane does not (M10). -->
     <assert-plugin-strip trackIndex="0" slotIndex="0" contains="latency=0"/>
 
     <!-- ...and BUILDING the row opened no window (QBX-117). The three buttons

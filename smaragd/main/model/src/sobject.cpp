@@ -1244,6 +1244,9 @@ static QList<SObject *> invalidationRootsOf( SProject *project )
 void SObject::invalidateRenderPath()
 {
     SProject *project = getProjectSafe();
+    // Proposal 60 M4: the wiring or the material moved; path and align are
+    // republished once, on the next turn of the event loop.
+    if (project) project->requestLatencyPublish();
     const QList<SObject *> roots = invalidationRootsOf(project);
     bool found = false;
     for (SObject *root : roots) {
@@ -1341,6 +1344,7 @@ void SObject::invalidateRenderPathRange( offset_t start, offset_t end )
 {
     if (end <= start) return;
     SProject *project = getProjectSafe();
+    if (project) project->requestLatencyPublish();   // proposal 60 M4, as above
     const QList<SObject *> roots = invalidationRootsOf(project);
     bool found = false;
     for (SObject *root : roots) {
