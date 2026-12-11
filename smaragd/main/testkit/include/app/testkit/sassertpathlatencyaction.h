@@ -24,6 +24,14 @@
  *                    field, so asking for one fails
  *   lin       = ""   M4, SLOT only: the insert's input latency, where its
  *                    parameter lanes are evaluated (P - lin, D10)
+ *   mainAlign = ""   M5, SLOT only: the offset read on the insert's MAIN
+ *                    input, lin - path(main) (D5: the key is the later)
+ *   keyAlign  = ""   M5, SLOT only: the offset read on its sidechain KEY,
+ *                    lin - path(key) (the main input is the later); 0 on an
+ *                    unkeyed slot
+ *   faderLin  = ""   M5, TRACK only: the fader's (twGainStage's) input
+ *                    latency, where its self:Volume/Muted/Pan lanes are
+ *                    evaluated (P - faderLin, section 3.8)
  *
  * Before reading, the verb runs SProject::publishLatency() -- the product's
  * own publication, the same walk the render session runs at its start -- so
@@ -46,7 +54,9 @@ public:
     QStringList knownAttributes() const override
     { return { QStringLiteral( "trackPath" ), QStringLiteral( "slot" ),
                QStringLiteral( "own" ), QStringLiteral( "path" ),
-               QStringLiteral( "align" ), QStringLiteral( "lin" ) }; }
+               QStringLiteral( "align" ), QStringLiteral( "lin" ),
+               QStringLiteral( "mainAlign" ), QStringLiteral( "keyAlign" ),
+               QStringLiteral( "faderLin" ) }; }
 
 private:
     QString trackPath_;
@@ -55,6 +65,9 @@ private:
     QString path_;
     QString align_;
     QString lin_;
+    QString mainAlign_;
+    QString keyAlign_;
+    QString faderLin_;
 };
 
 #endif

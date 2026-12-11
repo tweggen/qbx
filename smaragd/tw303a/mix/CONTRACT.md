@@ -457,6 +457,24 @@ A3. A muted clip entry still counts in the clip sum's max (alignment is
     structure and does not move under a mute toggle); a mixer's muted input
     is a null plug and does not. Either way the root read-ahead absorbs the
     difference in a render.
-A4. twGainStage's fader and pan curves and a send's level are NOT yet
-    evaluated at P - Lin (M5); a plugin's lanes are (plugins CONTRACT).
+A4. THE FADER FOLLOWS THE MATERIAL (M5, QBX-410; proposal 60 section 3.8).
+    twGainStage's input latency Lin is path(its chain), published by its own
+    walk step; its render evaluates the whole Envelope -- the self:Volume,
+    self:Muted and self:Pan lanes and the mute ramp's anchor -- at P - Lin,
+    in the page render and the width-1 pull alike, read once per page. A
+    moved Lin stales the gain stage and everything downstream. Lin 0 (every
+    fader of a project with no latent plugin, and every fader the live pump
+    applies, until M10) is the pre-M5 evaluation, byte for byte. A send's
+    LEVEL is the send bus's static per-input level (47 D7) and has no lane:
+    there is no position to move. A plugin's lanes have been at P - Lin since
+    M4 (plugins CONTRACT).
+A5. THE SEND BUS IS A SUM (M5, QBX-410; proposal 60 D5). It is a twMixer, so
+    A1 aligns its taps exactly as the master's inputs: a source behind a
+    latent insert and a dry source meet coherently, and the send lane's path
+    is the latest tap's. A latent insert ON the send lane is aligned against
+    the dry tracks at the master sum. A RETURN is not a sum: its aux tap's
+    path is its insert's, and it is aligned at the master sum. Gates:
+    `qxa.latency_send_lane` (lag 0 on a latent send lane, the bus as a sum,
+    the send lane's fader lane), `qxa.latency_return_aux` (the return of a
+    split after a latent insert against dry, the return's fader lane).
 

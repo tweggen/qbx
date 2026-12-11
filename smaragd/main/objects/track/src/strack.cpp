@@ -1237,6 +1237,13 @@ QString STrack::describePathLatency( int slotIndex ) const
                     .arg( c->ownLatencyFrames() ).arg( c->pathLatencyFrames() );
     if( slotIndex >= 0 ) {
         d += QStringLiteral( "|lin=%1" ).arg( ins ? ins->inputLatencyFrames() : 0u );
+        // PROPOSAL 60 M5 (QBX-410), APPENDED: the keyed insert's two ports
+        // meet at Lin (D5). mainAlign is the offset read on the main input
+        // (the key is the later), keyAlign the one on the key (the main
+        // input is); both 0 on an unkeyed slot.
+        d += QStringLiteral( "|mainAlign=%1|keyAlign=%2" )
+                 .arg( ins ? ins->mainAlignFrames() : 0u )
+                 .arg( ins ? ins->keyAlignFrames() : 0u );
         return d;
     }
     std::uint32_t align = 0;
@@ -1245,6 +1252,11 @@ QString STrack::describePathLatency( int slotIndex ) const
     if( SObject *root = splacements::rootHolding( project, const_cast<STrack *>( this ) ) )
         found = twComponent::findAlignLatency( root->getRootComponent(), cpRewire_.get(), align );
     d += found ? QStringLiteral( "|align=%1" ).arg( align ) : QStringLiteral( "|align=none" );
+    // PROPOSAL 60 M5 (QBX-410), APPENDED: the fader's input latency -- where
+    // its self:Volume / self:Muted / self:Pan lanes are evaluated (P - lin,
+    // section 3.8), the value twGainStage's render reads.
+    d += QStringLiteral( "|faderLin=%1" )
+             .arg( cpGainStage_ ? cpGainStage_->inputLatencyFrames() : 0u );
     return d;
 }
 
