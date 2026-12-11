@@ -77,10 +77,13 @@ SApplyResult SAssertMeterAction::apply( SProject *project )
     // so the page we must materialise is the one holding the window's START.
     const offset_t CAP = (offset_t) twOutputPage::FRAME_CAPACITY;
     // Proposal 60 M6: the probe reads its tap at pos + path(tap) (what is
-    // heard at pos left the tap that much later), so that is the page to
-    // materialise. 0 with no latent plugin upstream.
-    offset_t winStart = pos + (offset_t) tap->pathLatencyFrames()
-                      - twLevelProbe::MIN_WINDOW;
+    // heard at pos left the tap that much later). Every page from the
+    // unshifted window's start to the shifted window's end is materialised,
+    // so a probe that read the WRONG position would find audio there rather
+    // than a miss, which reads as silence and would pass a maxRms. 0 with no
+    // latent plugin upstream: the one page it always was.
+    const offset_t readAhead = (offset_t) tap->pathLatencyFrames();
+    offset_t winStart = pos - twLevelProbe::MIN_WINDOW;
     if( winStart < 0 ) winStart = 0;
     const offset_t pageStart = twFloorAlign( winStart, CAP );
 
@@ -106,7 +109,9 @@ SApplyResult SAssertMeterAction::apply( SProject *project )
         // bumps exactly the epoch that gate consults. meter_gain_after_probe.qxa
         // is the case that would have been impossible to write before: probe,
         // set the gain, probe the SAME position again.
-        tap->requestPage( pageStart, nullptr, 0, CAP, project->getSRate(), nullptr );
+        const offset_t lastPage = readAhead > 0 ? twFloorAlign( pos + readAhead, CAP ) : pageStart;
+        for( offset_t ps = pageStart; ps <= lastPage; ps += CAP )
+            tap->requestPage( ps, nullptr, 0, CAP, project->getSRate(), nullptr );
     }
 
     twLevelSampleSet set;
