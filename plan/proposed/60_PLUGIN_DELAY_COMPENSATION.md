@@ -769,10 +769,10 @@ open, as built:
 - **Gates.** Each new case fails on main as a whole. Section by section,
   send (A) and return (A) PASS on main (measured, above); send (C) was not
   run on main and rests on the same M4 mechanism, so it is a regression
-  gate, watched failing only under sabotage of nothing M5 added; every other
-  section fails on main (measured for send B, return B and the key sections;
-  the fader's width-1 pull and the moved-align sections by the arms below,
-  which restore exactly main's code for them):
+  gate for M4's mechanism; every other section fails on main (measured on
+  main for send B, return B and the key's A and B; the later sections by
+  the arms below, whose "M4's insert" and "width-1 pull at P" arms are
+  main's behaviour for them):
   `qxa.latency_send_lane` (A: a latent send lane against dry, lag 0, R == L;
   B: fader lanes on the dry track and the latent send lane, R == L; B': the
   send lane's Latency changing at runtime re-evaluates the fader; C: the
