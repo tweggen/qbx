@@ -123,9 +123,14 @@ public:
     // Each mutator range-scopes its own page invalidation (only pages
     // intersecting the affected extent go stale) and RETURNS that extent
     // so the caller can stale the downstream chain the same way.
+    // latencySource (proposal 60 M7, D8): the clip plays a reader or a capture,
+    // so its view is a latency source (twView::setLatencySource) whatever
+    // getComponentFn answers before the reader exists. A folder's child TRACK
+    // is not one: its path is real graph latency the clip sum aligns.
     twEditRange insertClip(const void *key, offset_t startTime, length_t duration,
                     std::function<std::shared_ptr<twComponent>()> getComponentFn,
-                    std::function<twResolvedClip(offset_t)> resolveFn = nullptr);
+                    std::function<twResolvedClip(offset_t)> resolveFn = nullptr,
+                    bool latencySource = false);
     twEditRange removeClip(const void *key);
     twEditRange updateClip(const void *key, offset_t newStartTime, length_t newDuration);
 

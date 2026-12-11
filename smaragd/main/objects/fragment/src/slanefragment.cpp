@@ -230,7 +230,8 @@ void SLaneFragment::fragmentChildWasAdded( SLink &child )
     twEditRange affected;
     if( cpTrackMix_ ) {
         twEditRange r = cpTrackMix_->insertClip(
-            &child, startTime, duration, getComponentFn, resolveFn );
+            &child, startTime, duration, getComponentFn, resolveFn,
+            child.getSObject().isLatencySource() );   // proposal 60 M7, D8
         affected.unite( r.start, r.end );
         ++audioChildCount_;
     }

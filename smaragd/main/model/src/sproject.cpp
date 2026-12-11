@@ -1058,6 +1058,9 @@ std::uint32_t SProject::publishLatency()
         if( arr && arr != master )
             twComponent::publishPathLatency( arr->getRootComponent() );
     }
+    // Proposal 60 M7 (D8): the captures that read a root ahead compare their
+    // read-ahead with what was just published (SCut::onLatencyPublished).
+    emit latencyPublished();
     return masterPath;
 }
 

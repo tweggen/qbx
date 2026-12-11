@@ -95,7 +95,8 @@ static twEditRange clipExtent(offset_t startTime, length_t duration)
 
 twEditRange twTrackMix::insertClip(const void *key, offset_t startTime, length_t duration,
                             std::function<std::shared_ptr<twComponent>()> getComponentFn,
-                            std::function<twResolvedClip(offset_t)> resolveFn)
+                            std::function<twResolvedClip(offset_t)> resolveFn,
+                            bool latencySource)
 {
     if( !getComponentFn ) {
         TW_LOGE( "mix", "ERROR: twTrackMix::insertClip received null callback!" );
@@ -113,6 +114,7 @@ twEditRange twTrackMix::insertClip(const void *key, offset_t startTime, length_t
     // view is not reachable by any other thread until the push_back below, so
     // building it unlocked is safe.
     auto view = std::make_shared<twView>(env, getComponentFn, resolveFn);
+    view->setLatencySource(latencySource);   // proposal 60 M7, D8
     view->init();
 
     std::lock_guard<std::mutex> lock(mutex());

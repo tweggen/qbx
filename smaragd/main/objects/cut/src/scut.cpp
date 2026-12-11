@@ -543,6 +543,8 @@ void SCut::buildCapture_()
 
     SObject &c = content_->getSObject();
     uint64_t pendingCaptureEpoch = 0;   // see captureContentEpoch_
+    std::uint32_t pendingReadAhead = 0; // see heardReadAhead_ (proposal 60 M7)
+    std::shared_ptr<twComponent> pendingReadComp;
     // [Q258-DIAG]
     const auto q258T0 = std::chrono::steady_clock::now();
     // Blocking: a capture built from a stale window would be stamped valid with
@@ -677,6 +679,21 @@ void SCut::buildCapture_()
         // next reader instead of being trusted.
         pendingCaptureEpoch = rootComp ? (uint64_t) rootComp->contentEpochNow() : 0;
 
+        // PROPOSAL 60 D8 (M7, QBX-412): THE CAPTURE STORES ALIGNED PAGES. The
+        // content root's output is its material delayed by path(root), the
+        // latency every sum inside it was aligned to (M4). Read it that far
+        // AHEAD, as the render and playback read their own root (D11), so
+        // capture index i holds the content's material for position i and the
+        // placement is a latency source to the outer root (path 0,
+        // twView::setLatencySource): compensated here, once, never carried.
+        // The value is the one the main thread PUBLISHED (twComponent::
+        // publishPathLatency, an atomic load): this runs on a revalidator
+        // worker, where the walk may not. A publication that moves it later
+        // is onLatencyPublished()'s to notice. With every latency 0 the read
+        // is exactly the old one (proposal 60 inv. 7).
+        pendingReadComp = rootComp;
+        pendingReadAhead = rootComp ? rootComp->pathLatencyFrames() : 0;
+
         // The container's DECLARED width is what the pages it is about to freeze
         // will carry (twComponent::freezePage allocates at getOutputChannels()),
         // and it is the only width available before the first page exists. Each
@@ -693,7 +710,7 @@ void SCut::buildCapture_()
         // Page at a time to avoid huge allocations.
         size_t remainingSamples = n;
         size_t bufOffset = 0;
-        uint64_t pagePos = readBase;
+        uint64_t pagePos = readBase + (uint64_t) pendingReadAhead;
 
         while( remainingSamples > 0 && bufOffset < n ) {
             auto frozenPage = rootComp->freezePage(
@@ -814,6 +831,10 @@ void SCut::buildCapture_()
                  (int) captureChannels, (long long) captureLen,
                  (long long)( (size_t) captureChannels * (size_t) captureLen
                               * sizeof( sample_t ) ) );
+        if( pendingReadAhead > 0 )
+            TW_LOGD( "cut", "capture of '%s' read %u frames ahead: its content's path "
+                            "latency (proposal 60 D8)",
+                     getSName().toUtf8().constData(), (unsigned) pendingReadAhead );
         auto newCapture = std::make_shared<twCapturingSource>(
             std::move( buf ), captureLen, captureChannels, env.getSRate() );
         // [Q258-DIAG]
@@ -866,6 +887,8 @@ void SCut::buildCapture_()
         capture_ = newCapture;
         lastGoodCapture_ = newCapture;
         captureContentEpoch_.store( pendingCaptureEpoch );
+        heardReadComp_ = pendingReadComp;       // proposal 60 M7, under mutex()
+        heardReadAhead_ = pendingReadAhead;
         // [Q258-DIAG] stamped == now is the dangerous case: this capture is
         // believed CURRENT, so if its audio is wrong it stays wrong until a
         // real edit. stamped < now is the self-healing case.
@@ -1822,6 +1845,10 @@ SCut::SCut( SProject *parentProject, SObject &content )
     if( parentProject ) {
         QObject::connect( parentProject, SIGNAL( arrangementChanged() ),
                           this, SLOT( onArrangementChanged() ) );
+        // Proposal 60 M7 (D8): a publication that moves the path the capture
+        // was read ahead by. Same gate as above (everHadCapture_).
+        QObject::connect( parentProject, SIGNAL( latencyPublished() ),
+                          this, SLOT( onLatencyPublished() ) );
     }
 
     // The per-clip static volume (see onVolumeChanged / ssetclipvolumeaction.h).
@@ -1874,6 +1901,37 @@ void SCut::onArrangementChanged()
     // workers=8 takes_group_broadcast hang).
     if( !everHadCapture_.load() ) return;
     invalidateCapture();
+}
+
+void SCut::onLatencyPublished()
+{
+    if( !everHadCapture_.load() ) return;
+    // QBX-283: a held capture is the one to keep; the disarm recaptures.
+    if( liveHold_.load() ) return;
+    std::uint32_t readAhead = 0;
+    std::uint32_t now = 0;
+    {
+        std::lock_guard<std::mutex> lock( mutex() );
+        // What the placements last HEARD, whether or not a capture is held
+        // right now: an action drops the capture and stales none of the pages
+        // frozen from it, so "no capture" is not "nothing stale".
+        std::shared_ptr<twComponent> comp = heardReadComp_.lock();
+        if( !comp ) return;              // never published, or grained: no content root
+        now = comp->pathLatencyFrames();
+        readAhead = heardReadAhead_;
+        if( now == readAhead ) return;
+        // Once: the invalidation below stales everything that heard the old
+        // offset, and a build in flight that read it is beaten by captureGen_.
+        heardReadAhead_ = now;
+    }
+    TW_LOGI( "cut", "capture of '%s' was read %u frames ahead; its content's path latency "
+                    "is now %u: recapturing (proposal 60 D8)",
+             getSName().toUtf8().constData(), (unsigned) readAhead, (unsigned) now );
+    // Drop the capture (the next pull reads the content at the new offset)
+    // AND stale the placements' pages: a page the outer root froze from the
+    // old capture is current by every epoch, because a path change moves none.
+    invalidateCapture();
+    invalidateRenderPath();
 }
 
 int SCut::serializeSelfAttributes( QTextStream &o )

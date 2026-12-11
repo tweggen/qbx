@@ -1593,6 +1593,17 @@ bool SApplication::startRender(const audio::RenderParams &params, QString *error
     // installs. A job that does not finish inside the bound refuses the render
     // with the reason (QBX-145): never a render of the older generation
     // pretending to be current. Playback does not settle (see beginRun).
+    //
+    // PROPOSAL 60 M7 (QBX-412), D8: FIRST publish every root's path latency.
+    // The render session publishes only its OWN root, and an asset capture or
+    // a sampler bounce reads an ARRANGEMENT's root ahead by that root's
+    // published path. A latency change with no edit since (M3: the cache
+    // follows a plugin's report with no invalidation) would otherwise leave a
+    // capture, or the settle's bounce key, at the old read-ahead. The
+    // publication's latencyPublished() recaptures what moved
+    // (SCut::onLatencyPublished), and the settle below then keys each bounce
+    // with the path just published.
+    if (currentProject_) currentProject_->publishLatency();
     {
         QString why;
         if (!ssamplerwiring::settleBeforeRender(currentProject_, &why)) {

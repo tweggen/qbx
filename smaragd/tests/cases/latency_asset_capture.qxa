@@ -1,0 +1,132 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  PROPOSAL 60 M7 (QBX-412), D8: AN ARRANGEMENT CAPTURE STORES ALIGNED PAGES
+  AND REPORTS LATENCY 0. THE AUTHOR'S GATE.
+
+  "Arr" is a detached arrangement with ONE lane: the 4 s sawtooth at 0
+  through TWO latency fixtures in series (tw.test.clap.latency, default
+  Latency 1000 each), so path(Arr's root) = 2000. The asset "ArrAsset"
+  windows Arr's root over the whole sawtooth and is placed on master lane 1
+  at 1.0 s, panned hard RIGHT. Master lane 0 is the DRY REFERENCE: the same
+  sawtooth at 1.0 s, panned hard LEFT, no insert.
+
+  D8: the capture reads Arr's root at P + path(root), so the capture page at
+  P holds the material of timeline position P, and the placement reports
+  latency 0 to the outer root. The onset DIFFERENCE between the channels of
+  one rendered file carries no timing jitter, so it is asserted exactly, and
+  R == L byte for byte (assert-channels-differ, rejected with minDiffRms 1e-9,
+  below one 16-bit step over the file). On main the capture reads the root at
+  P: the right channel is 2000 frames LATE.
+
+  (A) The inner latency alone: lag 0, R == L.
+  (B) A SECOND latent insert OUTSIDE, on the asset's own lane (Latency 1000).
+      The outer root aligns the dry lane by 1000 and reads ahead by 1000:
+      its own latency, NOT 3000: the inner 2000 is not added again. Lag 0,
+      R == L. Had the capture reported its inner latency as well as
+      compensating it, the right channel would be 2000 frames EARLY.
+  (C) The inner latency changes at RUNTIME (the second fixture to 480,
+      set-plugin-param). The render in which the plugin first sees 480
+      rebuilds the capture with the cached alignment (proposal 60 M3's limit,
+      M8's to close) and is not asserted. Once the slot's poll has looked,
+      the NEXT render's start publishes path(Arr) = 1480: the capture that
+      was read 2000 ahead is stale by its read-ahead alone (its content
+      epoch did not move), so the publication recaptures it and stales its
+      placements. Lag 0, R == L. Nothing between the poll and that render
+      publishes: assert-plugin-strip reads the cache without a walk.
+  (D) Saved and loaded: the loaded fixture's state holds Latency 480, and the
+      render is aligned again (lag 0, R == L).
+
+  Every channel check is TWO-SIDED: an exact lag (min = max), an exact onset
+  for each channel, and equality. Silence on either side fails the onsets.
+-->
+<SActionScript version="1" name="latency_asset_capture">
+  <setup project="new"/>
+  <actions>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-sample trackPath="0" filePath="../test_sawtooth.wav" timePos="48000"/>
+    <set-track-pan trackPath="0" pan="-1"/>
+    <set-track-pan trackPath="1" pan="1"/>
+
+    <create-arrangement name="Arr"/>
+    <add-track arrangement="Arr" index="-1"/>
+    <add-sample trackPath="Arr:0" filePath="../test_sawtooth.wav" timePos="0"/>
+    <insert-plugin trackPath="Arr:0" slotIndex="0" format="clap"
+                   uid="tw.test.clap.latency" name="Smaragd Test Latency" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <insert-plugin trackPath="Arr:0" slotIndex="1" format="clap"
+                   uid="tw.test.clap.latency" name="Smaragd Test Latency" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <assert-plugin-strip trackPath="Arr:0" slotIndex="0" contains="|latency=1000|"/>
+    <assert-plugin-strip trackPath="Arr:0" slotIndex="1" contains="|latency=1000|"/>
+    <create-asset container="Arr:" startOffset="0" duration="192000" assetName="ArrAsset"/>
+    <place-asset assetName="ArrAsset" trackPath="1" timePos="48000"/>
+
+    <!-- ===== (A) the inner latency alone ================================ -->
+    <assert-path-latency trackPath="Arr:0" own="2000" path="2000"/>
+    <!-- The placement is a source to the outer root: nothing is carried. -->
+    <assert-path-latency trackPath="1" own="0" path="0" align="0"/>
+    <assert-path-latency trackPath="0" own="0" path="0" align="0"/>
+    <render filename="lac_a.wav" format="wav" quality="10" durationSec="4.0"/>
+    <assert-audio-onset filename="lac_a.wav" channel="1" refChannel="0"
+                        minFrame="0" maxFrame="0"/>
+    <assert-audio-onset filename="lac_a.wav" channel="0" minFrame="54618" maxFrame="54618"/>
+    <assert-audio-onset filename="lac_a.wav" channel="1" minFrame="54618" maxFrame="54618"/>
+    <assert-channels-differ filename="lac_a.wav" channelA="0" channelB="1"
+                            minRmsDelta="0" minDiffRms="0.000000001" expectReject="true"/>
+    <assert-render-policy maxMissPages="0"/>
+
+    <!-- ===== (B) a second latent insert OUTSIDE ========================= -->
+    <insert-plugin trackPath="1" slotIndex="0" format="clap"
+                   uid="tw.test.clap.latency" name="Smaragd Test Latency" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <assert-plugin-strip trackPath="1" slotIndex="0" contains="|latency=1000|"/>
+    <!-- Its own 1000 and nothing of the inner 2000. -->
+    <assert-path-latency trackPath="1" own="1000" path="1000" align="0"/>
+    <assert-path-latency trackPath="0" own="0" path="0" align="1000"/>
+    <assert-path-latency trackPath="Arr:0" own="2000" path="2000"/>
+    <render filename="lac_b.wav" format="wav" quality="10" durationSec="4.0"/>
+    <assert-audio-onset filename="lac_b.wav" channel="1" refChannel="0"
+                        minFrame="0" maxFrame="0"/>
+    <assert-audio-onset filename="lac_b.wav" channel="0" minFrame="54618" maxFrame="54618"/>
+    <assert-audio-onset filename="lac_b.wav" channel="1" minFrame="54618" maxFrame="54618"/>
+    <assert-channels-differ filename="lac_b.wav" channelA="0" channelB="1"
+                            minRmsDelta="0" minDiffRms="0.000000001" expectReject="true"/>
+    <assert-render-policy maxMissPages="0"/>
+
+    <!-- ===== (C) the inner latency changes at runtime =================== -->
+    <set-plugin-param trackPath="Arr:0" slotIndex="1" paramId="1" value="480"/>
+    <!-- The plugin first sees 480 inside this render (M3's limit): it builds
+         the capture with the cached alignment. Not asserted. -->
+    <render filename="lac_c_first.wav" format="wav" quality="10" durationSec="4.0"/>
+    <wait-ms ms="800"/>
+    <assert-plugin-strip trackPath="Arr:0" slotIndex="1" contains="|latency=480|"/>
+    <render filename="lac_c.wav" format="wav" quality="10" durationSec="4.0"/>
+    <assert-audio-onset filename="lac_c.wav" channel="1" refChannel="0"
+                        minFrame="0" maxFrame="0"/>
+    <assert-audio-onset filename="lac_c.wav" channel="0" minFrame="54618" maxFrame="54618"/>
+    <assert-audio-onset filename="lac_c.wav" channel="1" minFrame="54618" maxFrame="54618"/>
+    <assert-channels-differ filename="lac_c.wav" channelA="0" channelB="1"
+                            minRmsDelta="0" minDiffRms="0.000000001" expectReject="true"/>
+    <assert-render-policy maxMissPages="0"/>
+    <assert-path-latency trackPath="Arr:0" own="1480" path="1480"/>
+    <assert-path-latency trackPath="1" own="1000" path="1000" align="0"/>
+
+    <!-- ===== (D) across a save and a load ============================== -->
+    <save-project path="../../build/latency_asset_capture.qxp"/>
+    <load-project path="../../build/latency_asset_capture.qxp"/>
+    <assert-plugin-strip trackPath="Arr:0" slotIndex="1" contains="|latency=480|"/>
+    <render filename="lac_d.wav" format="wav" quality="10" durationSec="4.0"/>
+    <assert-audio-onset filename="lac_d.wav" channel="1" refChannel="0"
+                        minFrame="0" maxFrame="0"/>
+    <assert-audio-onset filename="lac_d.wav" channel="0" minFrame="54618" maxFrame="54618"/>
+    <assert-audio-onset filename="lac_d.wav" channel="1" minFrame="54618" maxFrame="54618"/>
+    <assert-channels-differ filename="lac_d.wav" channelA="0" channelB="1"
+                            minRmsDelta="0" minDiffRms="0.000000001" expectReject="true"/>
+    <assert-path-latency trackPath="1" own="1000" path="1000" align="0"/>
+    <assert-path-latency trackPath="Arr:0" own="1480" path="1480"/>
+  </actions>
+  <assertions>
+    <assert-track-count equals="2"/>
+  </assertions>
+</SActionScript>
