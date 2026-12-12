@@ -37,6 +37,7 @@
 #include "app/objects/mixer/strackbroadcast.h"
 #include "app/timeline/sstdmixerview.h"
 #include "app/timeline/sfollowplayhead.h"
+#include "app/shell/sgesturewatch.h"
 #include "app/timeline/ssubmit.h"
 #include "app/timeline/strackgestures.h"
 #include "app/shell/sviewtabs.h"
@@ -487,24 +488,21 @@ bool SMVActualView::playheadInView() const
     return pos >= upperLeftOffset_ && pos < upperLeftOffset_ + visibleSpanFrames();
 }
 
-void SMVActualView::followLocator( offset_t newPos, offset_t oldPos )
+sfollow::State SMVActualView::followState_( bool advancing )
 {
-    // Only for a real advance under playback/recording (this slot is wired to
-    // locatorAdvanced, so a manual seek never lands here).
-    if( newPos == oldPos ) return;
-    static_assert( FOLLOW_HOLD_MS == sfollow::HOLD_MS,
-                   "the contract's FOLLOW_HOLD_MS is sfollow's HOLD_MS" );
-
-    // QBX-237: the decision is sfollow::decide; this only gathers its state.
+    // QBX-237: the decision is sfollow's; this only gathers its state.
     // The playhead is the DRAWN one (proposal 09 §15): in an arrangement tab
-    // newPos is a MASTER frame and names a column the cursor is nowhere near,
-    // which is why the re-page used to land the view past the cursor there.
+    // the transport's frame is a MASTER frame and names a column the cursor
+    // is nowhere near, which is why the re-page used to land the view past
+    // the cursor there.
     const LocalPlayhead lp = localPlayhead();
     sfollow::State st;
     st.enabled     = followPlayhead_;
     st.sounding    = lp.sounding;
-    st.advancing   = newPos > oldPos;
-    st.interacting = pointerGesture_ || dndOver_;
+    st.advancing   = advancing;
+    // QBX-142: ONE answer for every mouse gesture in the arranger and the
+    // event editor (SGestureWatch), plus a drag-and-drop over this canvas.
+    st.interacting = SGestureWatch::instance().active() || dndOver_;
     // AC-g1: armed ONLY from a user-initiated pan (wheelEvent, the scrollbar's
     // own user-driven signal, drag-scroll-past-the-edge) -- never from here or
     // from setLeftOffset() itself, which would let the very re-page the hold
@@ -514,10 +512,62 @@ void SMVActualView::followLocator( offset_t newPos, offset_t oldPos )
     st.playhead    = lp.pos;
     st.leftOffset  = upperLeftOffset_;
     st.visibleSpan = visibleSpanFrames();
+    return st;
+}
 
-    const sfollow::Decision d = sfollow::decide( st );
+void SMVActualView::applyFollow_( const sfollow::Decision &d )
+{
     if( d.holdExpired ) followHoldArmed_ = false;   // resume following
-    if( d.scroll ) setLeftOffset( d.newLeft );   // recomputes upperLeftX_, syncs scrollbar, repaints
+    followLastWhy_ = sfollow::whyName( d.why );
+    if( !d.scroll ) return;
+    ++followFlips_;
+    setLeftOffset( d.newLeft );   // recomputes upperLeftX_, syncs scrollbar, repaints
+}
+
+void SMVActualView::followLocator( offset_t newPos, offset_t oldPos )
+{
+    // Only for a real advance under playback/recording (this slot is wired to
+    // locatorAdvanced, so a manual seek never lands here).
+    if( newPos == oldPos ) return;
+    static_assert( FOLLOW_HOLD_MS == sfollow::HOLD_MS,
+                   "the contract's FOLLOW_HOLD_MS is sfollow's HOLD_MS" );
+
+    // newPos and oldPos give only the DIRECTION (inv. 26a).
+    const sfollow::Decision d = sfollow::decide( followState_( newPos > oldPos ) );
+    // QBX-142: a flip the gesture held back is owed on its release; a tick
+    // decided with no gesture under way has applied the ordinary rule itself,
+    // so nothing is owed any more.
+    if( d.why == sfollow::Why::Interacting ) {
+        if( d.deferred ) followDeferred_ = true;
+    } else {
+        followDeferred_ = false;
+    }
+    applyFollow_( d );
+}
+
+void SMVActualView::catchUpAfterGesture()
+{
+    if( !followDeferred_ ) return;
+    // A new gesture is already under way (the second press of a double
+    // click, a drop aimed right after a drag): the flip is still owed.
+    if( SGestureWatch::instance().active() || dndOver_ ) return;
+    followDeferred_ = false;
+    applyFollow_( sfollow::catchUp( followState_( true ) ) );
+}
+
+QString SMVActualView::describeFollow() const
+{
+    return SGestureWatch::instance().describe()
+        + QStringLiteral( "|dnd=%1|deferred=%2|flips=%3|last=%4" )
+              .arg( dndOver_ ? 1 : 0 )
+              .arg( followDeferred_ ? 1 : 0 )
+              .arg( followFlips_ )
+              .arg( QLatin1String( followLastWhy_ ) );
+}
+
+offset_t SMVActualView::viewFrameAt( double fraction ) const
+{
+    return upperLeftOffset_ + (offset_t)( fraction * (double) visibleSpanFrames() );
 }
 
 void SMVActualView::resizeEvent( QResizeEvent * )
@@ -2968,7 +3018,6 @@ void SMVActualView::syncDuplicateGroup()
 
 void SMVActualView::mouseReleaseEvent( QMouseEvent *ev )
 {
-    if( !( ev->buttons() & Qt::LeftButton ) ) pointerGesture_ = false;   // QBX-237
     // ...and finishes it: revert the live preview, then commit ONE action (P6).
     if( smv_.automationUi().release( *this, ev->pos() ) ) return;
 
@@ -4076,7 +4125,6 @@ void SMVActualView::mouseMoveEvent( QMouseEvent *ev )
 
     // No button held: this is a hover — just update the gesture cursor.
     if( !( ev->buttons() & Qt::LeftButton ) ) {
-        pointerGesture_ = false;   // QBX-237: a release some popup swallowed
         updateHoverCursor( ev->pos(), ev->modifiers() );
         return;
     }
@@ -4938,7 +4986,6 @@ void SMVActualView::reportContainerDeadEnd( SObject &content )
 
 void SMVActualView::mouseDoubleClickEvent( QMouseEvent *ev )
 {
-    if( ev->button() == Qt::LeftButton ) pointerGesture_ = true;   // QBX-237
     // W2: double-click in a clip's marker strip adds a warp marker. LEFT
     // EXACTLY AS IS: the strip wins even over a container clip, so opening
     // one means double-clicking lower on its body.
@@ -5019,7 +5066,6 @@ void SMVActualView::mousePressEvent( QMouseEvent *ev )
 {
     // QBX-237: a gesture is under way until the left button is let go, and
     // the view must not follow the playhead under it.
-    if( ev->button() == Qt::LeftButton ) pointerGesture_ = true;
     qWarning( "mousePressEvent() called button=%d.\n",
 	      ev->button() );
     updateLastClickVars( ev->pos() );
@@ -7470,14 +7516,25 @@ void SMVActualView::dragMoveEvent(QDragMoveEvent *e)
     }
 }
 
+// QBX-142: the end of a drag-and-drop is the end of a gesture too, and owes
+// the same catch-up. QUEUED, as SGestureWatch's is, so a drop has been turned
+// into a placement before the view can move under it.
+// A queued call is dropped if the view is deleted first.
+static void queueCatchUp_( SMVActualView *v )
+{
+    QMetaObject::invokeMethod( v, "catchUpAfterGesture", Qt::QueuedConnection );
+}
+
 void SMVActualView::dragLeaveEvent( QDragLeaveEvent * )
 {
     dndOver_ = false;   // QBX-237
+    queueCatchUp_( this );
 }
 
 void SMVActualView::dropEvent(QDropEvent *e)
 {
     dndOver_ = false;   // QBX-237
+    queueCatchUp_( this );   // QBX-142: runs after this handler returns
     const QMimeData *mimeData = e->mimeData();
     QString payload;
     // QBX-376: every zip in the drop is taken out of it and refused with a
@@ -7699,6 +7756,10 @@ SStdMixerView::SStdMixerView( QWidget *parent, SStdMixer *model )
 
     qGridLayout_ = new QGridLayout( this /* , 4, 5 */ );    
     qContent_ = new SMVActualView( this, *this );
+    // QBX-142: a left press anywhere in the arranger - canvas, ruler band,
+    // track heads, automation lanes - is a gesture follow-the-playhead waits
+    // for (timeline CONTRACT inv. 71).
+    SGestureWatch::markScope( this );
     // Clicking the arranger focuses it, which is what scopes the +/- pitch
     // shortcuts below to this widget: a bare "+"/"-" as a WINDOW shortcut would
     // be stolen from the tempo spin box and any other numeric field the moment
@@ -7834,6 +7895,12 @@ SStdMixerView::SStdMixerView( QWidget *parent, SStdMixer *model )
     outlivingConnections_ << QObject::connect(
         &(SApplication::app()), SIGNAL( locatorAdvanced( offset_t, offset_t ) ),
         qContent_, SLOT( followLocator( offset_t, offset_t ) ) );
+    // QBX-142: the catch-up owed when a gesture ends. The watch outlives the
+    // model like the app does, and the catch-up reads localPlayhead(), so it
+    // is cut with the model too (QBX-301 below).
+    outlivingConnections_ << QObject::connect(
+        &SGestureWatch::instance(), SIGNAL( gestureEnded() ),
+        qContent_, SLOT( catchUpAfterGesture() ) );
     // QBX-301: those two and SMVActualView's SSettings::changed go when the
     // MODEL goes, not when this view does (see outlivingConnections_).
     // Measured before this: open-project deleted the old project, the old

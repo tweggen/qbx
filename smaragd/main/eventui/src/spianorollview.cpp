@@ -1215,8 +1215,24 @@ bool SPianoRollView::applyWheel( QWheelEvent *ev )
 bool SPianoRollView::tkDragNote( qint64 tick, int key, int channel,
                                  qint64 toTick, int toKey, const QString &edge,
                                  const QString &lane, double toValue,
-                                 Qt::KeyboardModifiers mods )
+                                 Qt::KeyboardModifiers mods,
+                                 const QString &phase )
 {
+    auto send = [&]( QEvent::Type type, int x, int y, Qt::MouseButton button,
+                     Qt::MouseButtons buttons ) {
+        const QPointF local( x, y );
+        QMouseEvent ev( type, local, mapToGlobal( local ), button, buttons,
+                        mods );
+        QApplication::sendEvent( this, &ev );
+    };
+    // QBX-142: let go of a drag a "press-move" left held, where it is.
+    if( phase == QLatin1String( "release" ) ) {
+        if( drag_.kind == DragKind::None ) return false;
+        send( QEvent::MouseButtonRelease, drag_.cur.x(), drag_.cur.y(),
+              Qt::LeftButton, Qt::NoButton );
+        return true;
+    }
+
     const Resolved r = resolve();
     if( !r.valid() || !axis_ ) return false;
 
@@ -1279,16 +1295,10 @@ bool SPianoRollView::tkDragNote( qint64 tick, int key, int channel,
         if( y0 < 0 || y1 < 0 ) return false;
     }
 
-    auto send = [&]( QEvent::Type type, int x, int y, Qt::MouseButton button,
-                     Qt::MouseButtons buttons ) {
-        const QPointF local( x, y );
-        QMouseEvent ev( type, local, mapToGlobal( local ), button, buttons,
-                        mods );
-        QApplication::sendEvent( this, &ev );
-    };
     send( QEvent::MouseButtonPress,   x0, y0, Qt::LeftButton, Qt::LeftButton );
     send( QEvent::MouseMove,          x1, y1, Qt::NoButton,   Qt::LeftButton );
-    send( QEvent::MouseButtonRelease, x1, y1, Qt::LeftButton, Qt::NoButton );
+    if( phase != QLatin1String( "press-move" ) )
+        send( QEvent::MouseButtonRelease, x1, y1, Qt::LeftButton, Qt::NoButton );
     return true;
 }
 

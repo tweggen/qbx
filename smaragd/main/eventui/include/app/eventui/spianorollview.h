@@ -82,12 +82,20 @@ public:
      * way Ctrl-stretch is on a clip edge. Applied to every press/move/release
      * in the gesture, matching a real held-modifier drag.
      *
-     * Returns false when the note is not there or the geometry is degenerate.
+     * `phase` (QBX-142) splits the gesture so a case can hold it open, as
+     * drag-range's does: "" = press, move and release; "press-move" = press
+     * and move, and the drag stays held; "release" = let go of the HELD drag
+     * where its last move left the pointer (the note arguments are not
+     * consulted - the drag already knows what it holds).
+     *
+     * Returns false when the note is not there or the geometry is degenerate,
+     * and for "release" when no drag is held.
      */
     bool tkDragNote( qint64 tick, int key, int channel, qint64 toTick,
                      int toKey, const QString &edge, const QString &lane,
                      double toValue,
-                     Qt::KeyboardModifiers mods = Qt::NoModifier );
+                     Qt::KeyboardModifiers mods = Qt::NoModifier,
+                     const QString &phase = QString() );
 
     /**
      * TEST ENTRY POINT for the vertical key scrollbar - drives the REAL

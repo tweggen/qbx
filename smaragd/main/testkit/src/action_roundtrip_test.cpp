@@ -640,7 +640,7 @@ const Fixture kFixtures[] = {
     // which would hide a dropped toKey.
     { "drag-note",
       "<drag-note clip='1,0' tick='960' key='64' channel='2' toTick='1920'"
-      " toKey='67' edge='end' lane='notes' toValue='90'/>" },
+      " toKey='67' edge='end' lane='notes' toValue='90' phase='press-move'/>" },
     // `repeat` is non-zero deliberately: 0 is the default, so a dropped
     // attribute would read back identical and hide itself.
     // Non-default values, so a dropped attribute cannot read back identical.
@@ -659,6 +659,12 @@ const Fixture kFixtures[] = {
     { "assert-status-bar",
       "<assert-status-bar contains='soloRoots=Drums' absent='soloShown=0'/>" },
     { "click-solo-indicator", "<click-solo-indicator/>" },
+    // QBX-142. assert-follow writes each attribute only when given and
+    // refuses neither; advance-locator writes viewFraction INSTEAD of
+    // position when it is given, so the fixture takes that branch.
+    { "assert-follow",
+      "<assert-follow contains='last=caught-up' absent='deferred=1'/>" },
+    { "advance-locator", "<advance-locator viewFraction='0.9'/>" },
     // QBX-176. Every attribute is written only when given (`reason` by
     // PRESENCE: an empty one asserts "no reason given"), so the fixture gives
     // all five, `shown` at its non-default 0.
