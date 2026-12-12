@@ -963,6 +963,26 @@ M6 closes that. As built:
     moves its path has no heard stamp yet, so the hook cannot see it; it
     stays at the old offset until the next publication (every edit requests
     one, every offline render runs one). Not reproducible on demand.
+    *(Corrected 2026-12-12, QBX-422: covered since M8. M8's walk counts an
+    insert's own latency moving as a move of its output
+    (`twPluginInsert::walkedOwn_`), so a path move bumps the content root's
+    epoch -- the walk stores the path, then bumps -- and `buildCapture_`
+    stamps the epoch BEFORE it reads the read-ahead: a build that read the
+    old path carries a stale stamp and the next `ensureReader()` rebuilds it
+    at the new offset; any applied action drops it too (`arrangementChanged`).
+    "A path change moves no content epoch" above held for M7 alone.
+    Measured on main `c82ca51f` with a test-only seam (not kept) that held
+    the asset's FIRST build on its worker after it had read 2000 ahead, while
+    the second fixture went to 480 (path 1480): (A) released before
+    observing -- playback and the next render both lag 0, R == L; (B) held
+    6 s across the render's own start publication -- the render found the
+    stale stamp ("STALE, rebuild 1 of 2 (stamp 10, content 13)") and rebuilt
+    at 1480. Both renders lag 0, R == L, onsets 54618/54618. The window left
+    is a consumer's FIRST `ensureReader()`, which checks no stamp, between a
+    stale publish and the next action or publication: the general
+    stale-capture class of QBX-258, not observable here and not filed.
+    `onLatencyPublished()` stays as the second line, and is still the only
+    one for outer pages frozen from an old capture.)*
   - Playback of an aligned capture is not a case: the capture is a source
     and playback reads the outer root exactly as M6 gates. Checked by hand
     (the hand check in the PR).
