@@ -1,0 +1,160 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  PROPOSAL 60 M10 (QBX-414, D3, D13, D14): LIVE PATHS ARE ALIGNED WITH EACH
+  OTHER, WITH CONSTRAIN OFF AND ON.
+
+  Input: SMARAGD_AUDIO_INPUT_BACKEND=file:../test_gapsaw.wav (RUN_SERIAL,
+  SMARAGD_CAPTURE_SPEED=1). The transport stays STOPPED (monitor Auto: the
+  input is live), so the live lane is the only producer.
+
+  (A) TWO ARMED TRACKS ON ONE INPUT (valid since QBX-401, trap T7), DIFFERENT
+      CHAINS: track 0 through tw.test.clap.latency at 2400, hard LEFT; track 1
+      at 7200, hard RIGHT. One pump block feeds both from one fan-out, so the
+      difference of the two channels' onsets (refChannel) carries no
+      scheduling jitter at all: it is what one chain adds over the other after
+      the live sum. The plan delays track 0 by 4800 at the sum (its alignment
+      line), so the difference is 0, exactly. On main: 4800.
+      The live plan names it: D = liveLatency = 7200, and per track
+      own/path/align = 2400/2400/4800 and 7200/7200/0.
+  (B) THE SAME WITH TRACK 0's INSERT BYPASSED (D13): a bypassed plugin keeps
+      its latency, and the pump's bypass copy is delayed by it (the
+      processor's own bypass copies undelayed), so the plan does not change
+      and the lag is still 0.
+  (C) CONSTRAIN ON (D14): the backing is no longer delayed (D = 0) but the
+      alignment line stays: the lag is still 0, and the plan says
+      backingDelay=0 liveLatency=7200 constrain=1 with track 0's align 4800.
+  (D) TWO INSTRUMENT TRACKS PLAYED BY ONE LIVE NOTE (the sampler_q5_live_play
+      shape): tw.test.clap.sine on both, track 3's followed by the latency
+      fixture at 4800, panned apart. One injected note, the onset difference
+      0, with constrain on and off. On main: 4800.
+
+  Each section re-arms after the lane has gone, so the device re-opens and
+  the capture starts again (CaptureBackend clears at device start).
+  The onset is the gapsaw's third segment (threshold 0.33, a 480-frame window
+  = one period of its saw; see live_backing_delay).
+-->
+<SActionScript version="1" name="live_lanes_aligned">
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <set-track-pan trackPath="0" pan="-1"/>
+    <set-track-pan trackPath="1" pan="1"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="clap"
+                   uid="tw.test.clap.latency" name="Smaragd Test Latency" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <insert-plugin trackPath="1" slotIndex="0" format="clap"
+                   uid="tw.test.clap.latency" name="Smaragd Test Latency" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <set-plugin-param trackPath="0" slotIndex="0" paramId="1" value="2400"/>
+    <set-plugin-param trackPath="1" slotIndex="0" paramId="1" value="7200"/>
+    <assert-plugin-latency trackPath="0" slotIndex="0" contains="cached=2400|"/>
+    <assert-plugin-latency trackPath="1" slotIndex="0" contains="cached=7200|"/>
+    <set-track-input trackPath="0" input="audio:file:3"/>
+    <set-track-input trackPath="1" input="audio:file:3"/>
+
+    <!-- ===== (A) constrain off ========================================== -->
+    <arm-track trackPath="0" armed="1"/>
+    <arm-track trackPath="1" armed="1"/>
+    <wait-ms ms="4300"/>
+    <assert-live-plan contains=" backingDelay=7200 liveLatency=7200 constrain=0 "/>
+    <assert-live-plan contains=":2400/2400/4800/"/>
+    <assert-live-plan contains=":7200/7200/0/"/>
+    <dump-playback-capture filename="lla_off.wav" minFrames="190000"/>
+    <assert-audio-onset filename="lla_off.wav" channel="1" refChannel="0"
+                        threshold="0.33" window="480" minFrame="0" maxFrame="0"/>
+    <arm-track trackPath="0" armed="0"/>
+    <arm-track trackPath="1" armed="0"/>
+    <wait-ms ms="300"/>
+
+    <!-- ===== (B) track 0's latent insert bypassed ======================= -->
+    <set-plugin-bypass trackPath="0" slotIndex="0" bypassed="true"/>
+    <arm-track trackPath="0" armed="1"/>
+    <arm-track trackPath="1" armed="1"/>
+    <wait-ms ms="4300"/>
+    <assert-live-plan contains=" backingDelay=7200 liveLatency=7200 constrain=0 "/>
+    <assert-live-plan contains=":2400/2400/4800/"/>
+    <dump-playback-capture filename="lla_bypass.wav" minFrames="190000"/>
+    <assert-audio-onset filename="lla_bypass.wav" channel="1" refChannel="0"
+                        threshold="0.33" window="480" minFrame="0" maxFrame="0"/>
+    <arm-track trackPath="0" armed="0"/>
+    <arm-track trackPath="1" armed="0"/>
+    <set-plugin-bypass trackPath="0" slotIndex="0" bypassed="false"/>
+    <wait-ms ms="300"/>
+
+    <!-- ===== (C) constrain on =========================================== -->
+    <set-option key="transport/constrainDelayCompensation" value="true"
+                restoreAtExit="1"/>
+    <arm-track trackPath="0" armed="1"/>
+    <arm-track trackPath="1" armed="1"/>
+    <wait-ms ms="4300"/>
+    <assert-live-plan contains=" backingDelay=0 liveLatency=7200 constrain=1 "/>
+    <assert-live-plan contains=":2400/2400/4800/"/>
+    <dump-playback-capture filename="lla_on.wav" minFrames="190000"/>
+    <assert-audio-onset filename="lla_on.wav" channel="1" refChannel="0"
+                        threshold="0.33" window="480" minFrame="0" maxFrame="0"/>
+    <arm-track trackPath="0" armed="0"/>
+    <arm-track trackPath="1" armed="0"/>
+    <set-option key="transport/constrainDelayCompensation" value="false"/>
+    <wait-ms ms="300"/>
+
+    <!-- ===== (D) two instruments, one live note ========================= -->
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <insert-plugin trackPath="2" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <insert-plugin trackPath="3" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <insert-plugin trackPath="3" slotIndex="1" format="clap"
+                   uid="tw.test.clap.latency" name="Smaragd Test Latency" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <set-plugin-param trackPath="3" slotIndex="1" paramId="1" value="4800"/>
+    <assert-plugin-latency trackPath="3" slotIndex="1" contains="cached=4800|"/>
+    <set-track-pan trackPath="2" pan="-1"/>
+    <set-track-pan trackPath="3" pan="1"/>
+    <set-track-input trackPath="2" input="midi:capture:any"/>
+    <set-track-input trackPath="3" input="midi:capture:any"/>
+
+    <arm-track trackPath="2" armed="1"/>
+    <arm-track trackPath="3" armed="1"/>
+    <wait-ms ms="600"/>
+    <assert-live-plan contains=" backingDelay=4800 liveLatency=4800 constrain=0 "/>
+    <midi-in-event kind="noteon" key="60" velocity="127" channel="0"/>
+    <wait-ms ms="1500"/>
+    <midi-in-event kind="noteoff" key="60" velocity="0" channel="0"/>
+    <dump-playback-capture filename="lla_inst_off.wav" minFrames="72000"/>
+    <assert-audio-onset filename="lla_inst_off.wav" channel="1" refChannel="0"
+                        startFrame="14400" threshold="0.05" minFrame="0" maxFrame="0"/>
+    <arm-track trackPath="2" armed="0"/>
+    <arm-track trackPath="3" armed="0"/>
+    <wait-ms ms="300"/>
+
+    <set-option key="transport/constrainDelayCompensation" value="true"/>
+    <arm-track trackPath="2" armed="1"/>
+    <arm-track trackPath="3" armed="1"/>
+    <wait-ms ms="600"/>
+    <assert-live-plan contains=" backingDelay=0 liveLatency=4800 constrain=1 "/>
+    <midi-in-event kind="noteon" key="60" velocity="127" channel="0"/>
+    <wait-ms ms="1500"/>
+    <midi-in-event kind="noteoff" key="60" velocity="0" channel="0"/>
+    <dump-playback-capture filename="lla_inst_on.wav" minFrames="72000"/>
+    <!-- From 14400 (0.3 s after the re-arm; the note is injected at 0.6 s):
+         the latency fixture's own delay line still holds the end of the
+         previous note when the lane comes back, and plays it out first. -->
+    <assert-audio-onset filename="lla_inst_on.wav" channel="1" refChannel="0"
+                        startFrame="14400" threshold="0.05" minFrame="0" maxFrame="0"/>
+    <arm-track trackPath="2" armed="0"/>
+    <arm-track trackPath="3" armed="0"/>
+
+    <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="4"/>
+  </assertions>
+
+</SActionScript>

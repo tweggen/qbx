@@ -125,6 +125,42 @@ struct twLiveTrackPlan {
     // feeding them at master positions would play them a second time, at the
     // wrong place.
     bool sequenced = true;
+
+    // --- PROPOSAL 60 M10 (QBX-414): the live lane's latency (D3, D14) -------
+    //
+    // IDENTITY ACROSS PLANS. A plan is rebuilt for a fader move as readily as
+    // for an arm, and the delay lines below are STATEFUL: the pump carries a
+    // line's history from the plan it replaces to the new one by this key
+    // (the STrack's address for a track, a fixed tag for a synthetic node).
+    // 0 = no identity, the line starts silent.
+    std::uint64_t key = 0;
+
+    // A POSITIONAL input (the metronome): a pure function of the position it
+    // is pulled at, so it is ALIGNED BY ITS READ POSITION like a frozen input
+    // (`inputOffset`), never by a delay line, and it does not take part in
+    // its parent's live alignment. A device input or an instrument is not.
+    bool positional = false;
+
+    // Computed by twLivePlan::computeLatency() on the main thread, from the
+    // values the graph PUBLISHED (an insert's cached latency, a frozen root's
+    // path), and never re-derived by the pump:
+    //   ownLatency  the inserts in series (their cached latency; a bypassed
+    //               insert keeps it, D13, and its bypass copy is delayed by it)
+    //   linLatency  the latest live child at this track's sum (0: none)
+    //   livePath    ownLatency + linLatency: how late this track's output is
+    //               against the "now" its live material entered at
+    //   alignDelay  the REAL DELAY LINE on this track's output at its parent's
+    //               sum: parent.linLatency - livePath. Kept under constrain
+    //               (D14): live paths stay aligned with each other.
+    //   inputOffset a positional input is pulled at pos + inputOffset
+    //   frozenOffsets[k]  frozenInputs[k] is read at pos + frozenOffsets[k]
+    std::uint32_t ownLatency = 0;
+    std::uint32_t linLatency = 0;
+    std::uint32_t livePath   = 0;
+    std::uint32_t alignDelay = 0;
+    std::int64_t  inputOffset = 0;
+    std::vector<std::int64_t> frozenOffsets;
+    int parent = -1;   // the track whose liveChildren name this one; -1 = the output
 };
 
 class twLivePlan {
@@ -185,10 +221,41 @@ public:
         return (std::uint32_t)( ( lead + blockFrames - 1 ) / blockFrames ) + 2u;
     }
 
+    // --- PROPOSAL 60 M10 (QBX-414, D3/D12/D14): THE BACKING DELAY ----------
+    //
+    // D is the latest live path where live and frozen material meet: the
+    // output track's livePath (the ring in LinearSplit; the pump's master sum
+    // in Closure). The BACKING is delayed by D -- the RT reads the root at
+    // P + path(root) - D (twSpeaker::setLiveBackingDelay), the pump reads a
+    // frozen input so that its material leaves the plan D late, and the
+    // metronome is pulled so that its click leaves D late -- so the monitored
+    // input and the backing it is played against stay together. CONSTRAIN
+    // (SOpt::ConstrainDelayCompensation, default off) sets D to 0: the backing
+    // is not delayed and the live paths play late by their chains, as before
+    // PDC; the delay lines that align the live paths WITH EACH OTHER stay
+    // (D14). Every latency 0 => every offset and delay 0: today's plan.
+    bool          constrain    = false;
+    std::uint32_t liveLatency  = 0;   // livePath(output): D before constrain
+    std::uint32_t backingDelay = 0;   // D
+
+    // The crossfade the pump applies when a plan it adopts moves a delay
+    // line's tap or a frozen input's read offset (D12), in project frames.
+    std::uint32_t fadeFrames = 120;
+
+    // Fill the latency fields above and on every track. Main thread, after the
+    // tracks, their inserts and frozen inputs are set and BEFORE finalize()
+    // (which sizes the delay lines from them).
+    void computeLatency( bool constrainOn );
+
     // Allocate the scratch and validate the shape. Called once, on the main
     // thread, before the plan is published. Returns false (and logs) when the
     // plan is inconsistent — a topological order violation, a zero block.
-    bool finalize();
+    //
+    // M10: `previous` is the plan this one replaces (the one the pump holds),
+    // or null. Its delay lines size this plan's: a line whose delay goes to 0
+    // is kept (at delay 0) so the pump can crossfade out of the old tap, and
+    // every line holds the old delay's history as well as its own.
+    bool finalize( const twLivePlan *previous = nullptr );
 
     bool empty() const { return outputTrack < 0 || tracks.empty(); }
 
@@ -198,6 +265,52 @@ public:
     float *scratch( int track, int which ) const;   // which = 0 | 1
     std::size_t scratchStride() const { return (std::size_t)blockFrames; }
 
+    // --- the delay lines (M10). Pump-thread state, allocated by finalize() --
+    //
+    // One line per track whose alignDelay > 0 (`slot` -1), and one per LATENT
+    // insert (`slot` = its index in `inserts`) for the D13 bypass copy, which
+    // the pump otherwise passes undelayed. A line is a ring of `cap` frames
+    // per channel, written every block and read `delay` frames back.
+    struct DelayLine {
+        std::uint64_t key     = 0;    // the track's key
+        int           track   = -1;
+        int           slot    = -1;   // -1 = the track's alignment line
+        idx_t         channels = 1;
+        std::uint32_t delay   = 0;
+        std::size_t   cap     = 0;    // frames per channel
+        std::size_t   write   = 0;    // next write index
+        // The crossfade from a tap the previous plan used (D12): the first
+        // `fadeLen` frames blend the old tap into the new one.
+        std::uint32_t fadeFromDelay = 0;
+        std::uint32_t fadeLen  = 0;
+        std::uint32_t fadeDone = 0;
+        // Frames run since adoption, and the first one whose tap reads a frame
+        // that was really written (a line with no history reads silence until
+        // then, and fades in over `fadeLen` from there, so a delay inserted
+        // into a running stream is a short hole, never a click).
+        std::uint64_t run       = 0;
+        std::uint64_t validFrom = 0;
+        float        *buf     = nullptr;   // planar, channels * cap
+    };
+    std::size_t delayLineCount() const { return scratch_.lines.size(); }
+    DelayLine  *delayLine( std::size_t i ) const
+    { return i < scratch_.lines.size() ? &scratch_.lines[i] : nullptr; }
+    // The line on track `track`'s output (slot -1) or after its insert `slot`,
+    // or null when there is none.
+    DelayLine  *findDelayLine( int track, int slot ) const;
+
+    // Push `frames` frames of `io` (planar, `stride` apart) through `line`,
+    // in place: written first, then read `delay` back (so a delay shorter than
+    // the block reads what was just written). Pump thread; no allocation.
+    static void runDelayLine( DelayLine &line, float *const *io, idx_t channels,
+                              length_t frames );
+    // Carry `from`'s history into `to` (the newest frames, as many as fit) and
+    // arm the crossfade when the tap moved. Pump thread, at plan adoption.
+    // `from` null: the stream ran undelayed before (no line), so tap 0 is the
+    // old tap and the new line has no history to read.
+    static void carryDelayLine( const DelayLine *from, DelayLine &to,
+                                std::uint32_t fadeFrames );
+
 private:
     // The pump's working memory; see SCRATCH and A COPY DOES NOT CARRY THE
     // SCRATCH above. Copy-constructing or copy-assigning yields an EMPTY
@@ -205,6 +318,8 @@ private:
     struct Scratch {
         std::vector<float>       arena;
         std::vector<std::size_t> base;   // per track, index of its buffer 0
+        std::vector<float>       delayArena;   // M10: every delay line's ring
+        std::vector<DelayLine>   lines;
 
         Scratch() = default;
         Scratch( const Scratch & ) {}
@@ -212,6 +327,8 @@ private:
         {
             arena.clear();
             base.clear();
+            delayArena.clear();
+            lines.clear();
             return *this;
         }
         Scratch( Scratch && ) = default;

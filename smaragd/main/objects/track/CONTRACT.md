@@ -430,10 +430,11 @@ action slice — a path-resolution service extraction is a Phase 6 candidate.
     an asset capture and a sampler bounce cost nothing either: they read
     their content ahead and store aligned pages (D8), and a placed cut is a
     latency SOURCE to its clip sum (`SObject::isLatencySource()`, passed to
-    `twTrackMix::insertClip`). Not yet: the live lane (M10). So every mount that
-    displays it still says that live monitoring is not compensated (the mounts'
-    wording finishes in M10). 0 for a Missing or Unsupported slot, and 0 for
-    the many plugins that report nothing.
+    `twTrackMix::insertClip`). Since M10 (QBX-414) the live lane compensates it
+    too, by delaying the BACKING by the latest live path (shell inv. 97), unless
+    constrain is on (shell inv. 98), and every mount that displays it says so
+    (the mounts' wording finished there). 0 for a Missing or Unsupported slot,
+    and 0 for the many plugins that report nothing.
 
     **Since proposal 60 M3 (QBX-407) it is the slot's CACHE**,
     `twPluginSlotProcessor::latencyFrames()` -- the number the graph's

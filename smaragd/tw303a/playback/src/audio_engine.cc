@@ -142,9 +142,9 @@ length_t AudioEngine::pullBlock(float* const* outChannels, std::size_t nChannels
         // it (proposal 60 M6), so the root is read at target + path(root).
         adoptReadAhead_();
         cancelFlipFade_();   // M8: a seek supersedes any crossfade in progress
-        uint64_t sp = seekTarget_.load(std::memory_order_relaxed)
-                    + readAhead_.load(std::memory_order_relaxed);
-        currentPos_.store(sp, std::memory_order_relaxed);
+        // M10: signed -- a position below 0 is a lead-in of silence.
+        setRootReadPos_((int64_t) seekTarget_.load(std::memory_order_relaxed)
+                        + readAhead_.load(std::memory_order_relaxed));
         currentFrozenPage_ = nullptr;
         prevFrozenPage_ = nullptr;
         pageFrameOffset_ = 0;
@@ -182,6 +182,24 @@ length_t AudioEngine::pullBlock(float* const* outChannels, std::size_t nChannels
         length_t inOffset = 0;
 
         while (inProduced < inFramesNeeded) {
+            // PROPOSAL 60 M10: A LEAD-IN OF SILENCE before root position 0
+            // (the backing delayed past the timeline's start). Served first,
+            // at the ENGINE rate like every other frame, and counted as
+            // produced: the transport moves through it.
+            if (const length_t n = takeLeadIn_(inFramesNeeded - inProduced)) {
+                for (std::size_t c = 0; c < nChannels; ++c) {
+                    float *dst = resampleBuf_.data() + c * stride + inOffset;
+                    std::fill(dst, dst + n, 0.0f);
+                    if (fadeDone_ < fadeLen_) blendFlipFade_(dst, c, (std::size_t) n);
+                }
+                if (fadeDone_ < fadeLen_)
+                    fadeDone_ = (uint32_t) std::min<uint64_t>(fadeLen_, (uint64_t) fadeDone_ + n);
+                servedEpoch_.store(root->contentEpochNow(), std::memory_order_relaxed);
+                inOffset += n;
+                inProduced += n;
+                continue;
+            }
+
             // Step 1: Cache atomic state ONCE per batch
             uint64_t pos = currentPos_.load(std::memory_order_relaxed);
             const bool loopValid = cycleEnabled_.load(std::memory_order_relaxed);
@@ -191,8 +209,12 @@ length_t AudioEngine::pullBlock(float* const* outChannels, std::size_t nChannels
 
             // Handle loop wrapping
             if (loopValid && pos >= loopEnd) {
-                if (loopEnd > loopStart) {
+                if (loopEnd > loopStart || loopStartLeadIn_.load(std::memory_order_relaxed) > 0) {
                     pos = loopStart;
+                    // M10: a cycle start below root position 0 re-arms the
+                    // lead-in, served at the top of the next batch.
+                    const uint64_t sli = loopStartLeadIn_.load(std::memory_order_relaxed);
+                    leadIn_.store(sli, std::memory_order_relaxed);
                     prevFrozenPage_ = nullptr;
                     cancelFlipFade_();   // M8: the old stream does not wrap
                     // fix/loop-behaviour, issue h (point 5): publish the
@@ -205,6 +227,7 @@ length_t AudioEngine::pullBlock(float* const* outChannels, std::size_t nChannels
                     // never learns the wrap happened and keeps demanding
                     // pages past loopEnd_ that can never play.
                     currentPos_.store(pos, std::memory_order_relaxed);
+                    if (sli > 0) continue;
                 }
             }
 
@@ -371,6 +394,22 @@ length_t AudioEngine::pullBlock(float* const* outChannels, std::size_t nChannels
     length_t outOffset = 0;
 
     while (produced < nFrames) {
+        // PROPOSAL 60 M10: the lead-in (see the resample path above).
+        if (const length_t n = takeLeadIn_(nFrames - produced)) {
+            for (std::size_t c = 0; c < nChannels; ++c) {
+                float *out = outChannels[c];
+                if (!out) continue;
+                std::memset(out + outOffset, 0, (std::size_t) n * sizeof(float));
+                if (fadeDone_ < fadeLen_) blendFlipFade_(out + outOffset, c, (std::size_t) n);
+            }
+            if (fadeDone_ < fadeLen_)
+                fadeDone_ = (uint32_t) std::min<uint64_t>(fadeLen_, (uint64_t) fadeDone_ + n);
+            servedEpoch_.store(root->contentEpochNow(), std::memory_order_relaxed);
+            outOffset += n;
+            produced += n;
+            continue;
+        }
+
         // Step 1: Cache atomic state ONCE per batch
         uint64_t pos = currentPos_.load(std::memory_order_relaxed);
         const bool loopValid = cycleEnabled_.load(std::memory_order_relaxed);
@@ -380,14 +419,17 @@ length_t AudioEngine::pullBlock(float* const* outChannels, std::size_t nChannels
 
         // Handle loop wrapping (before page load)
         if (loopValid && pos >= loopEnd) {
-            if (loopEnd > loopStart) {
+            const uint64_t sli = loopStartLeadIn_.load(std::memory_order_relaxed);
+            if (loopEnd > loopStart || sli > 0) {
                 pos = loopStart;
+                leadIn_.store(sli, std::memory_order_relaxed);   // M10
                 prevFrozenPage_ = nullptr;  // Reset state chain for loop restart
                 cancelFlipFade_();   // M8: the old stream does not wrap
                 // fix/loop-behaviour, issue h (point 5): publish the wrap AT
                 // the wrap, not only after a successful batch — see the
                 // resample path's identical fix above for why.
                 currentPos_.store(pos, std::memory_order_relaxed);
+                if (sli > 0) continue;
             }
         }
 
@@ -479,6 +521,13 @@ length_t AudioEngine::pullBlock(float* const* outChannels, std::size_t nChannels
 }
 
 void AudioEngine::advanceWithoutAudio(length_t nFrames) {
+    if (nFrames <= 0) return;
+    // M10: a lead-in owed is consumed first, as the pull would serve it.
+    while (nFrames > 0) {
+        const length_t n = takeLeadIn_(nFrames);
+        if (n == 0) break;
+        nFrames -= n;
+    }
     if (nFrames <= 0) return;
     uint64_t pos = currentPos_.load(std::memory_order_relaxed);
     const bool loopValid = cycleEnabled_.load(std::memory_order_relaxed);
@@ -716,8 +765,7 @@ void AudioEngine::seekTo(uint64_t offsetSamples) {
     // Proposal 60 M6: a TIMELINE target, read at target + path(root).
     adoptReadAhead_();
     cancelFlipFade_();
-    currentPos_.store(offsetSamples + readAhead_.load(std::memory_order_relaxed),
-                      std::memory_order_relaxed);
+    setRootReadPos_((int64_t) offsetSamples + readAhead_.load(std::memory_order_relaxed));
     currentFrozenPage_ = nullptr;  // Clear frozen page cache
     prevFrozenPage_ = nullptr;
     pageFrameOffset_ = 0;
@@ -739,10 +787,59 @@ void AudioEngine::requestSeek(uint64_t offsetSamples) {
 
 uint64_t AudioEngine::currentPosition() const {
     // TIMELINE: the root-read position minus the read-ahead in force (M6).
-    // Both are written together by the one thread that applies a seek.
-    const uint64_t pos = currentPos_.load(std::memory_order_relaxed);
-    const uint64_t ra  = readAhead_.load(std::memory_order_relaxed);
-    return pos > ra ? pos - ra : 0;
+    // Both are written together by the one thread that applies a seek. M10:
+    // signed, and the root-read position is currentPos_ less any lead-in.
+    const int64_t rr = (int64_t) currentPos_.load(std::memory_order_relaxed)
+                     - (int64_t) leadIn_.load(std::memory_order_relaxed);
+    const int64_t tl = rr - readAhead_.load(std::memory_order_relaxed);
+    return tl > 0 ? (uint64_t) tl : 0;
+}
+
+void AudioEngine::setRootReadPos_(int64_t rr) {
+    // The lead-in first: a reader of currentPosition() between the two stores
+    // sees at worst a position one lead-in early, never a huge one.
+    if (rr < 0) {
+        leadIn_.store((uint64_t) -rr, std::memory_order_relaxed);
+        currentPos_.store(0, std::memory_order_relaxed);
+    } else {
+        leadIn_.store(0, std::memory_order_relaxed);
+        currentPos_.store((uint64_t) rr, std::memory_order_relaxed);
+    }
+}
+
+void AudioEngine::applyLoopBounds_(int64_t ra) {
+    const int64_t s = (int64_t) loopStartTl_.load(std::memory_order_relaxed) + ra;
+    const int64_t e = (int64_t) loopEndTl_.load(std::memory_order_relaxed) + ra;
+    loopStart_.store(s > 0 ? (uint64_t) s : 0, std::memory_order_relaxed);
+    loopStartLeadIn_.store(s < 0 ? (uint64_t) -s : 0, std::memory_order_relaxed);
+    loopEnd_.store(e > 0 ? (uint64_t) e : 0, std::memory_order_relaxed);
+    loopEndLeadIn_.store(e < 0 ? (uint64_t) -e : 0, std::memory_order_relaxed);
+}
+
+length_t AudioEngine::takeLeadIn_(length_t want) {
+    uint64_t li = leadIn_.load(std::memory_order_relaxed);
+    if (li == 0 || want <= 0) return 0;
+    // A cycle whose END lies inside the lead-in wraps there (only a cycle
+    // shorter than the backing delay, at the timeline's start, can).
+    if (cycleEnabled_.load(std::memory_order_relaxed)) {
+        const uint64_t endLi = loopEndLeadIn_.load(std::memory_order_relaxed);
+        if (endLi > 0 && li <= endLi) {
+            li = loopStartLeadIn_.load(std::memory_order_relaxed);
+            currentPos_.store(loopStart_.load(std::memory_order_relaxed),
+                              std::memory_order_relaxed);
+            prevFrozenPage_ = nullptr;
+            cancelFlipFade_();
+            leadIn_.store(li, std::memory_order_relaxed);
+            if (li <= endLi) return 0;   // an empty cycle: nothing to serve
+        }
+        const uint64_t avail = endLi > 0 ? li - endLi : li;
+        const length_t n = (length_t) std::min<uint64_t>(avail, (uint64_t) want);
+        leadIn_.store(li - (uint64_t) n, std::memory_order_relaxed);
+        return n;
+    }
+    const length_t n = (length_t) std::min<uint64_t>(li, (uint64_t) want);
+    leadIn_.store(li - (uint64_t) n, std::memory_order_relaxed);
+    return n;
 }
 
 void AudioEngine::setLoopBoundaries(bool enabled, uint64_t start, uint64_t end) {
@@ -750,23 +847,20 @@ void AudioEngine::setLoopBoundaries(bool enabled, uint64_t start, uint64_t end) 
     // at the same timeline frames whatever the read-ahead.
     loopStartTl_.store(start, std::memory_order_relaxed);
     loopEndTl_.store(end, std::memory_order_relaxed);
-    const uint64_t ra = readAhead_.load(std::memory_order_relaxed);
-    loopStart_.store(start + ra, std::memory_order_relaxed);
-    loopEnd_.store(end + ra, std::memory_order_relaxed);
+    applyLoopBounds_(readAhead_.load(std::memory_order_relaxed));
     cycleEnabled_.store(enabled, std::memory_order_relaxed);
 }
 
-void AudioEngine::setReadAhead(uint64_t frames, uint64_t flipEpoch) {
+void AudioEngine::setReadAhead(int64_t frames, uint64_t flipEpoch) {
     // The epoch FIRST: an RT that acquires the new target sees its epoch.
     pendingFlipEpoch_.store(flipEpoch, std::memory_order_relaxed);
     pendingReadAhead_.store(frames, std::memory_order_release);
 }
 
 void AudioEngine::adoptReadAhead_() {
-    const uint64_t ra = pendingReadAhead_.load(std::memory_order_acquire);
+    const int64_t ra = pendingReadAhead_.load(std::memory_order_acquire);
     if (readAhead_.exchange(ra, std::memory_order_acq_rel) == ra) return;
-    loopStart_.store(loopStartTl_.load(std::memory_order_relaxed) + ra, std::memory_order_relaxed);
-    loopEnd_.store(loopEndTl_.load(std::memory_order_relaxed) + ra, std::memory_order_relaxed);
+    applyLoopBounds_(ra);
 }
 
 // --- PROPOSAL 60 M8 (QBX-413, D12): THE RUNNING FLIP ----------------------
@@ -792,70 +886,82 @@ void AudioEngine::adoptReadAhead_() {
 // A seek (start, locate, re-root) adopts the target itself and cancels both
 // the hold and any fade; so does a cycle wrap for the fade.
 void AudioEngine::maybeFlipReadAhead_(twComponent *root, uint64_t want) {
-    const uint64_t ra  = readAhead_.load(std::memory_order_relaxed);
-    const uint64_t pra = pendingReadAhead_.load(std::memory_order_acquire);
+    const int64_t ra  = readAhead_.load(std::memory_order_relaxed);
+    const int64_t pra = pendingReadAhead_.load(std::memory_order_acquire);
     if (pra == ra) { flipHoldEpoch_ = 0; return; }
     const uint64_t fe = pendingFlipEpoch_.load(std::memory_order_relaxed);
     if (fe == kAdoptAtSeek || !root) { flipHoldEpoch_ = 0; return; }   // M6: a seek adopts it
     flipHoldEpoch_ = fe;
 
+    // Proposal 60 M10: SIGNED. The root-read position is currentPos_ less any
+    // lead-in owed, and the new one may lie below 0 (the backing delayed past
+    // the timeline's start): that part of the new stream is silence and needs
+    // no page.
+    const uint64_t li  = leadIn_.load(std::memory_order_relaxed);
     const uint64_t pos = currentPos_.load(std::memory_order_relaxed);
-    const uint64_t tl  = pos > ra ? pos - ra : 0;
-    const uint64_t np  = tl + pra;
-    if (readaheadComputedUpTo_.load(std::memory_order_acquire) <= np) return;
-
-    // EVERY page this pull will read at the new position must be of the new
-    // alignment already: a flip near a page's end would otherwise cross into
-    // an old page and play it at the new offset.
+    const int64_t rr  = (int64_t) pos - (int64_t) li;
+    const int64_t tl  = rr - ra;
+    const int64_t np  = tl + pra;
     const offset_t cap = (offset_t) twOutputPage::FRAME_CAPACITY;
     const idx_t width  = root->getOutputChannels();
-    const offset_t last = (offset_t) (np + (want > 0 ? want - 1 : 0));
-    if ((uint64_t) last >= readaheadComputedUpTo_.load(std::memory_order_acquire)) return;
-    for (offset_t ps = twFloorAlign((offset_t) np, cap); ps <= last; ps += cap) {
-        bool busy = false;
-        std::shared_ptr<twOutputPage> pg = root->getPageIfExists(ps, busy);
-        if (!pg || pg->validAspects == 0 || pg->startPosition != ps ||
-            pg->contentEpoch.load() < fe || !twPageWidthUsable(pg.get(), width))
-            return;   // not yet: keep the old offset, from old pages
+    const int64_t last = np + (int64_t) (want > 0 ? want - 1 : 0);
+    if (last >= 0) {
+        const int64_t first = np > 0 ? np : 0;
+        const uint64_t frontier = readaheadComputedUpTo_.load(std::memory_order_acquire);
+        if ((int64_t) frontier <= first) return;
+
+        // EVERY page this pull will read at the new position must be of the
+        // new alignment already: a flip near a page's end would otherwise
+        // cross into an old page and play it at the new offset.
+        if (last >= (int64_t) frontier) return;
+        for (offset_t ps = twFloorAlign((offset_t) first, cap); ps <= (offset_t) last; ps += cap) {
+            bool busy = false;
+            std::shared_ptr<twOutputPage> pg = root->getPageIfExists(ps, busy);
+            if (!pg || pg->validAspects == 0 || pg->startPosition != ps ||
+                pg->contentEpoch.load() < fe || !twPageWidthUsable(pg.get(), width))
+                return;   // not yet: keep the old offset, from old pages
+        }
     }
 
     // THE FLIP. The old stream is the page of the OLD alignment at the old
     // position: the one in hand, or (when the last pull ended on its page's
-    // end) the cache's, or the stale page a re-freeze replaced there.
+    // end) the cache's, or the stale page a re-freeze replaced there. In a
+    // lead-in the old stream is silence (no page): the fade is then a fade-in.
     uint32_t n = flipFadeFrames_.load(std::memory_order_relaxed);
     fadeOldPage_.reset();
     fadeOldOffset_ = 0;
-    const offset_t ops = twFloorAlign((offset_t) pos, cap);
-    auto oldAligned = [&](const std::shared_ptr<twOutputPage> &p) {
-        return p && p->validAspects != 0 && p->startPosition == ops &&
-               p->contentEpoch.load() < fe && twPageWidthUsable(p.get(), width);
-    };
-    std::shared_ptr<twOutputPage> oldPage;
-    if (oldAligned(currentFrozenPage_)) {
-        oldPage = currentFrozenPage_;
-    } else {
-        bool busy = false;
-        std::shared_ptr<twOutputPage> p = root->getPageIfExists(ops, busy);
-        if (oldAligned(p)) oldPage = p;
-        else if (p) {
-            std::shared_ptr<twOutputPage> pred = std::atomic_load(&p->stalePredecessor);
-            if (oldAligned(pred)) oldPage = pred;
+    if (li == 0) {
+        const offset_t ops = twFloorAlign((offset_t) pos, cap);
+        auto oldAligned = [&](const std::shared_ptr<twOutputPage> &p) {
+            return p && p->validAspects != 0 && p->startPosition == ops &&
+                   p->contentEpoch.load() < fe && twPageWidthUsable(p.get(), width);
+        };
+        std::shared_ptr<twOutputPage> oldPage;
+        if (oldAligned(currentFrozenPage_)) {
+            oldPage = currentFrozenPage_;
+        } else {
+            bool busy = false;
+            std::shared_ptr<twOutputPage> p = root->getPageIfExists(ops, busy);
+            if (oldAligned(p)) oldPage = p;
+            else if (p) {
+                std::shared_ptr<twOutputPage> pred = std::atomic_load(&p->stalePredecessor);
+                if (oldAligned(pred)) oldPage = pred;
+            }
         }
-    }
-    if (oldPage) {
-        fadeOldPage_   = oldPage;
-        fadeOldOffset_ = (std::size_t) (pos - (uint64_t) ops);
-        // The old page ends where it ends: the fade does not outlast it.
-        n = (uint32_t) std::min<uint64_t>(n, (uint64_t) cap - fadeOldOffset_);
+        if (oldPage) {
+            fadeOldPage_   = oldPage;
+            fadeOldOffset_ = (std::size_t) (pos - (uint64_t) ops);
+            // The old page ends where it ends: the fade does not outlast it.
+            n = (uint32_t) std::min<uint64_t>(n, (uint64_t) cap - fadeOldOffset_);
+        }
     }
     fadeLen_  = n;
     fadeDone_ = 0;
     // Adopt exactly the target this flip was computed for (pendingReadAhead_
     // may have moved again since; the next batch flips again if so).
     readAhead_.store(pra, std::memory_order_release);
-    loopStart_.store(loopStartTl_.load(std::memory_order_relaxed) + pra, std::memory_order_relaxed);
-    loopEnd_.store(loopEndTl_.load(std::memory_order_relaxed) + pra, std::memory_order_relaxed);
-    currentPos_.store(np, std::memory_order_relaxed);
+    applyLoopBounds_(pra);
+    setRootReadPos_(np);
     // The cursor is re-derived from the new position by updateFrozenPage().
     currentFrozenPage_ = nullptr;
     prevFrozenPage_ = nullptr;
@@ -1397,12 +1503,16 @@ void AudioEngine::readaheadLoop() {
         // keep the playhead's own page.
         uint64_t windowStart = (uint64_t) pageStart;
         {
-            const uint64_t ra  = readAhead_.load(std::memory_order_relaxed);
-            const uint64_t pra = pendingReadAhead_.load(std::memory_order_acquire);
+            // M10: signed, and the playhead's root-read position is currentPos
+            // less any lead-in; a new position below 0 needs page 0.
+            const int64_t ra  = readAhead_.load(std::memory_order_relaxed);
+            const int64_t pra = pendingReadAhead_.load(std::memory_order_acquire);
             if (pra < ra &&
-                pendingFlipEpoch_.load(std::memory_order_relaxed) != kAdoptAtSeek &&
-                currentPos >= ra) {
-                const uint64_t flipPos = currentPos - ra + pra;
+                pendingFlipEpoch_.load(std::memory_order_relaxed) != kAdoptAtSeek) {
+                const int64_t rr = (int64_t) currentPos
+                                 - (int64_t) leadIn_.load(std::memory_order_relaxed);
+                int64_t flipPos = rr - ra + pra;
+                if (flipPos < 0) flipPos = 0;
                 const uint64_t fps = (uint64_t) twFloorAlign((offset_t) flipPos, (offset_t) pageSize);
                 if (fps < windowStart) windowStart = fps;
             }

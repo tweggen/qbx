@@ -733,6 +733,8 @@ public:
     //                           (QBX-170): the record-mode selector's CHECKED
     //                           menu item (`-` when none is) and the glyph its
     //                           palette button shows.
+    //                           `|constrain=<0|1>` (proposal 60 M10): the
+    //                           palette's constrain toggle, per user.
     //                           Fields APPENDED, never inserted. THE FIRST
     //                           READ BINDS the palette to the app's project
     //                           (a --test-case run never routes its project
@@ -749,7 +751,8 @@ public:
     //                           (QBX-170) "recordMode:<mode>" -- one of the
     //                           record-mode selector's four menu items -- or
     //                           "recordModeDefault", its "Use as default for
-    //                           new projects" item. A DISABLED action is
+    //                           new projects" item, or (proposal 60 M10)
+    //                           "constrain", the per-user constrain toggle. A DISABLED action is
     //                           refused (false), as QMenu/QToolButton refuse
     //                           it -- QAction::trigger() would not.
     bool triggerProjectSurface( const QString &which );
@@ -1110,6 +1113,7 @@ protected slots:
     // UNDOABLE set-property, so it is an undo step and dirties the project --
     // unlike Cycle's own toggle, which is a transport setting.
     void togglePunch();
+    void toggleConstrainDelayCompensation( bool on );
     // THE RECORD-MODE SELECTOR (QBX-170, plan 53 §5.2): one of its four menu
     // items was picked. Writes SProjectProps::RecordMode through an UNDOABLE
     // set-property (the author's decision of 2026-12-02: a project edit that
@@ -1364,6 +1368,10 @@ private:
     void openOptionsDialogAt( int pageIndex );
     QAction *actSnapToGrid_, *actGrid_, *actMetronome_, *actCycle_;
     QAction *actPunch_ = nullptr;   // beside Cycle (QBX-174)
+    // Proposal 60 M10 (D3): constrain delay compensation, a PER-USER toggle
+    // (SOpt::ConstrainDelayCompensation) beside the per-song ones. Always
+    // enabled, checked from the setting, which the Options page writes too.
+    QAction *actConstrain_ = nullptr;
     // Beside Punch (QBX-170): the palette button, its four exclusive mode
     // items (data = the plan-53 mode) and the "Use as default" item.
     QAction *actRecordMode_ = nullptr;

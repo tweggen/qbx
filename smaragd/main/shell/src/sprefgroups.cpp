@@ -23,6 +23,7 @@ const Row kRows[] = {
     { SOpt::AutoFadeMs,              Exact,  Group::Recording },
     { SOpt::MetronomeLevel,          Exact,  Group::Recording },
     { SOpt::ClickWhileRecording,     Exact,  Group::Recording },
+    { SOpt::ConstrainDelayCompensation, Exact, Group::Recording },
     { SOpt::CountInBars,             Exact,  Group::Recording },
     { SOpt::PreRollBars,             Exact,  Group::Recording },
     { SOpt::MidiChaseNoteOns,        Exact,  Group::Recording },

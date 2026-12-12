@@ -58,6 +58,16 @@ frozenRootsOf( const std::shared_ptr<const twLivePlan> &plan )
 // is read, and converted in ONE place so the two computeClosure call sites
 // cannot disagree about what the INI says. An unrecognised value is
 // `armed-only`, the default (SOpt::MonitorArming).
+// PROPOSAL 60 M10 (D3, D15): the constrain switch, read where every other
+// per-user option this file consults is read. Off by default.
+bool constrainDelayCompensationOption()
+{
+    return SSettings::instance()
+        .value( SOpt::ConstrainDelayCompensation,
+                SOpt::def( SOpt::ConstrainDelayCompensation ) )
+        .toBool();
+}
+
 sliveplan::MonitorArming monitorArmingOption()
 {
     const QString v = SSettings::instance()
@@ -590,11 +600,26 @@ void SLiveMonitor::ensurePump()
     pump_.reset( new LiveGraphPump( spk->liveRing(), spk->engineClock() ) );
 }
 
+std::int64_t SLiveMonitor::inputStreamStartHostNs() const
+{
+    return bridge_ ? bridge_->inputStreamStartHostNs() : 0;
+}
+
+std::uint32_t SLiveMonitor::inputStreamRate() const
+{
+    return bridge_ ? bridge_->inputRate() : 0u;
+}
+
 void SLiveMonitor::stopPump()
 {
     if( !pump_ ) return;
     pump_->stop();
     pump_.reset();
+    // Proposal 60 M10: no pump, no live lane to wait for: the backing is not
+    // delayed.
+    if( std::shared_ptr<twSpeaker> spk = app_ ? app_->getSpeaker()
+                                              : std::shared_ptr<twSpeaker>() )
+        spk->setLiveBackingDelay( 0 );
 }
 
 // --- live instruments (proposal 21 L2, design D2/D4/D8) ---------------------
@@ -1024,6 +1049,15 @@ void SLiveMonitor::publishPlan( const SLiveClosure &closure,
         p.blockFrames = (length_t) b->getConfig().bufferFrames;
     if( p.blockFrames <= 0 ) p.blockFrames = 1024;
 
+    // PROPOSAL 60 M10: the constrain switch, the crossfade the pump uses when a
+    // delay moves (the RT's own 2.5 ms, at the device rate, which the live
+    // lane requires to be the project rate), and the plan being replaced, so
+    // its delay lines can hand over their history.
+    p.constrain  = constrainDelayCompensationOption();
+    if( const std::uint32_t f = spk->liveCrossfadeFrames() ) p.fadeFrames = f;
+    const std::shared_ptr<const twLivePlan> previous = pump_ ? pump_->plan() : nullptr;
+    p.previous   = previous.get();
+
     // THE CLICK (proposal 21 L5). A synthetic plan track at the output; it owns
     // no STrack and live-owns nothing, so nothing above this line changes.
     p.metronome = ensureMetronome( closure.metronome );
@@ -1053,7 +1087,23 @@ void SLiveMonitor::publishPlan( const SLiveClosure &closure,
     std::shared_ptr<twLivePlan> plan = SLivePlanBuilder::build( closure, p, fn );
     if( !plan ) {
         if( pump_ ) pump_->setPlan( nullptr );
+        spk->setLiveBackingDelay( 0 );   // proposal 60 M10: no lane, no D
         return;
+    }
+    // PROPOSAL 60 M10 (D3, D12, trap T4): THE BACKING DELAY reaches the RT
+    // BEFORE the pump adopts the plan that assumes it, and before a closure
+    // re-root below (whose seek then reads the root at path - D). A running
+    // engine retargets under M8's flip; the epoch it flips on is the master's
+    // content epoch after the path was re-published (an arm re-wired the
+    // master, so path(root) may have moved too). The ring's gate must open on
+    // THAT page and no earlier: an entry built for the new D summed onto a
+    // root read at the old offset is exactly T4. So a plan that gates at all
+    // gates on the newer epoch.
+    spk->setLiveBackingDelay( plan->backingDelay,
+                              plan->masterLinear ? plan->flipEpoch : 0 );
+    if( plan->flipEpoch != 0 && plan->masterLinear ) {
+        const std::uint64_t after = rootEpoch();
+        if( after > plan->flipEpoch ) plan->flipEpoch = after;
     }
     ensurePump();
     if( !pump_ ) return;
@@ -1988,8 +2038,8 @@ void SLiveMonitor::pumpDemands()
     CaptureRevalidator *sched = p ? p->getRevalidator() : nullptr;
     if( !sched ) return;
 
-    const std::vector<std::shared_ptr<twComponent> > roots =
-        frozenRootsOf( pump_->plan() );
+    const std::shared_ptr<const twLivePlan> plan = pump_->plan();
+    const std::vector<std::shared_ptr<twComponent> > roots = frozenRootsOf( plan );
     if( roots.empty() ) { demands_.clear(); return; }
 
     // Every UNARMED sibling under an excluded folder is rendered by the PUMP
@@ -1998,11 +2048,26 @@ void SLiveMonitor::pumpDemands()
     // main thread, superseded per handle by replacing it.
     const offset_t page = (offset_t) twOutputPage::FRAME_CAPACITY;
     const offset_t pos  = app_->getGlobalLocatorPos();
-    const offset_t start = ( pos / page ) * page;
 
+    // PROPOSAL 60 M10: the pump reads a frozen input at pos + its plan offset
+    // (path(input) + the latency above its sum - D), so the horizon starts at
+    // the EARLIEST page any of its reads names.
     demands_.resize( roots.size() );
-    for( std::size_t i = 0; i < roots.size(); ++i )
+    for( std::size_t i = 0; i < roots.size(); ++i ) {
+        std::int64_t off = 0;
+        bool         any = false;
+        for( const twLiveTrackPlan &t : plan->tracks )
+            for( std::size_t k = 0; k < t.frozenInputs.size(); ++k ) {
+                if( t.frozenInputs[k] != roots[i] ) continue;
+                const std::int64_t x = k < t.frozenOffsets.size() ? t.frozenOffsets[k] : 0;
+                off = any ? std::min( off, x ) : x;
+                any = true;
+            }
+        offset_t at = pos + (offset_t) off;
+        if( at < 0 ) at = 0;
+        const offset_t start = ( at / page ) * page;
         demands_[i] = sched->requestGraphPages( roots[i], start, kDemandPages, 9 );
+    }
 }
 
 void SLiveMonitor::pumpEdits()
@@ -2187,6 +2252,11 @@ std::vector<std::uintptr_t> SLiveMonitor::planSignature() const
     // 3's rebuild triggers). Asked rather than wired, exactly like the fader:
     // `set-tempo` re-derives every beats-timebase link in the project and would
     // otherwise have to know about the live lane as well.
+    // PROPOSAL 60 M10: the constrain switch is a plan input (it moves D), and
+    // asking it here republishes on every way it can be written -- the
+    // transport toggle, the Options page, set-option, a vault delivery.
+    sig.push_back( 0xC0D5u );
+    sig.push_back( constrainDelayCompensationOption() ? 1u : 0u );
     sig.push_back( current_.metronome ? 1u : 0u );
     if( current_.metronome ) {
         if( SProject *p = app_ ? app_->getCurrentProject() : nullptr ) {
@@ -2394,5 +2464,23 @@ QString SLiveMonitor::describePlan() const
                        : QStringLiteral( "none" ) );
     // Proposal 60 M8, APPENDED (assert-* verbs match substrings).
     s += QStringLiteral( " latencyRepublishes=%1" ).arg( latencyRepublishes_ );
+    // Proposal 60 M10, APPENDED: the backing delay D, the latest live path
+    // (D before constrain), the switch, and per track
+    // name:own/path/align/frozen-offsets/input-offset -- read off the plan the
+    // pump holds, the values its render uses.
+    s += QStringLiteral( " backingDelay=%1 liveLatency=%2 constrain=%3 lat=" )
+             .arg( plan->backingDelay ).arg( plan->liveLatency )
+             .arg( plan->constrain ? 1 : 0 );
+    QStringList lat;
+    for( const twLiveTrackPlan &tp : plan->tracks ) {
+        QStringList offs;
+        for( std::int64_t x : tp.frozenOffsets ) offs << QString::number( (qlonglong) x );
+        lat << QStringLiteral( "%1:%2/%3/%4/[%5]/%6" )
+                   .arg( QString::fromStdString( tp.name ) )
+                   .arg( tp.ownLatency ).arg( tp.livePath ).arg( tp.alignDelay )
+                   .arg( offs.join( ',' ) )
+                   .arg( (qlonglong) tp.inputOffset );
+    }
+    s += lat.join( ';' );
     return s;
 }

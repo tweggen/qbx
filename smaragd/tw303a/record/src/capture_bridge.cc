@@ -627,3 +627,10 @@ CaptureBridgeStats CaptureBridge::stats() const
 }
 
 }  // namespace audio
+
+namespace audio {
+std::int64_t CaptureBridge::inputStreamStartHostNs() const
+{
+    return input_ ? input_->streamStartHostNs() : 0;
+}
+}  // namespace audio

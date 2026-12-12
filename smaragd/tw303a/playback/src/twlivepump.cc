@@ -174,6 +174,9 @@ bool LiveGraphPump::renderOneBlock()
         }
         // The OLD plan dies HERE, at the top of a block, with nothing of it in
         // flight — which is what "released after the pump's next block" means.
+        // Proposal 60 M10: but not before its delay lines have handed their
+        // history to the new plan's (carryLatencyState, below).
+        std::shared_ptr<const twLivePlan> prev = std::move( held_ );
         held_    = std::move( next );
         heldGen_ = gen;
 
@@ -194,6 +197,12 @@ bool LiveGraphPump::renderOneBlock()
         heldPages_.assign( nPages, nullptr );
         inPtrs_.assign( widest, nullptr );
         outPtrs_.assign( widest, nullptr );
+        fadeFromOffset_.assign( nPages, 0 );
+        fadeDone_.assign( nPages, held_ ? held_->fadeFrames : 0u );
+        fadeScratch_.assign( held_ ? 2u * widest * (std::size_t)std::max<length_t>( held_->blockFrames, 0 )
+                                   : 0u, 0.0f );
+        if( held_ && prev.get() != held_.get() ) carryLatencyState( prev.get(), *held_ );
+        prev.reset();
 
         // THE RING MUST BE DEEP ENOUGH FOR THE PLAN's LEAD. Warned rather than
         // clamped: the ring is sized by openLive() and the lead by the plan
@@ -469,14 +478,19 @@ void LiveGraphPump::renderTrack( const twLivePlan &plan, int index, length_t fra
     for( idx_t c = 0; c < nch; ++c ) outPtrs_[(std::size_t)c] = sig + (std::size_t)c * stride;
 
     if( t.input ) {
+        // PROPOSAL 60 M10: a POSITIONAL source (the metronome) is pulled where
+        // its sound leaves the plan D late (twLiveTrackPlan::inputOffset); a
+        // stream ignores the position.
+        const offset_t at = t.positional ? pos + (offset_t)t.inputOffset : pos;
         const std::size_t got =
-            t.input->pull( outPtrs_.data(), (std::size_t)nch, (std::size_t)frames, pos );
+            t.input->pull( outPtrs_.data(), (std::size_t)nch, (std::size_t)frames, at );
         if( got < (std::size_t)frames )
             shortfalls_.fetch_add( 1, std::memory_order_relaxed );
     }
 
     // A folder's LIVE children, already rendered (the plan is topologically
-    // ordered and finalize() proved it).
+    // ordered and finalize() proved it), each already through its own
+    // alignment line (proposal 60 M10, step 5 below).
     for( int child : t.liveChildren ) {
         const twLiveTrackPlan &c0 = plan.tracks[(std::size_t)child];
         const float *csrc = plan.scratch( child, resultBuf_[(std::size_t)child] );
@@ -498,16 +512,57 @@ void LiveGraphPump::renderTrack( const twLivePlan &plan, int index, length_t fra
     // every unarmed top-level track. The plan keeps the list either way: it is
     // what SLiveMonitor::pumpDemands warms at the locator, so the start of play
     // finds the pages already there.
+    //
+    // PROPOSAL 60 M10: each is read at pos + frozenOffsets[k], so its material
+    // leaves the plan D late, aligned with the live children (D3); a read
+    // offset the adopted plan moved is crossfaded from the old one (D12).
     if( plan.transport.playing ) {
+        const std::uint32_t N = plan.fadeFrames;
         for( std::size_t k = 0; k < t.frozenInputs.size(); ++k ) {
-            if( !sumFrozenInput( index, k, t.frozenInputs[k], sig, stride, nch, frames, pos ) )
-                frozenMisses_.fetch_add( 1, std::memory_order_relaxed );
+            const offset_t x = k < t.frozenOffsets.size() ? (offset_t)t.frozenOffsets[k] : 0;
+            const std::size_t slot = pageBase_[(std::size_t)index] + k;
+            bool ok = true;
+            if( slot < fadeDone_.size() && fadeDone_[slot] < N &&
+                fadeScratch_.size() >= 2u * (std::size_t)nch * stride ) {
+                float *nb = fadeScratch_.data();
+                float *ob = nb + (std::size_t)nch * stride;
+                std::fill( nb, nb + 2u * (std::size_t)nch * stride, 0.0f );
+                ok = sumFrozenInput( index, k, t.frozenInputs[k], nb, stride, nch, frames, pos + x );
+                (void)sumFrozenInput( index, k, t.frozenInputs[k], ob, stride, nch, frames,
+                                      pos + (offset_t)fadeFromOffset_[slot], false );
+                const std::uint32_t d0 = fadeDone_[slot];
+                for( idx_t c = 0; c < nch; ++c ) {
+                    const float *ns = nb + (std::size_t)c * stride;
+                    const float *os = ob + (std::size_t)c * stride;
+                    float       *d  = sig + (std::size_t)c * stride;
+                    for( length_t i = 0; i < frames; ++i ) {
+                        float v = ns[i];
+                        if( d0 + (std::uint32_t)i < N ) {
+                            // o + t(n - o): equal reads blend to exactly the read.
+                            const float tt = (float)( d0 + (std::uint32_t)i ) / (float)N;
+                            v = os[i] + tt * ( ns[i] - os[i] );
+                        }
+                        d[i] += v;
+                    }
+                }
+                fadeDone_[slot] = (std::uint32_t)std::min<std::uint64_t>( N, (std::uint64_t)d0 + (std::uint64_t)frames );
+            } else {
+                ok = sumFrozenInput( index, k, t.frozenInputs[k], sig, stride, nch, frames, pos + x );
+            }
+            if( !ok ) frozenMisses_.fetch_add( 1, std::memory_order_relaxed );
         }
     }
 
     // 2. THE INSERTS, block-wise, in slot order. Every call is `positional`, so
     //    the processor's own continuity check is the reposition mechanism.
-    for( const std::shared_ptr<audio::twPluginSlotProcessor> &s : t.inserts ) {
+    //
+    //    PROPOSAL 60 M10 / D13: A BYPASSED LATENT INSERT KEEPS ITS LATENCY here
+    //    too. The processor's bypass is an UNDELAYED copy, so a latent insert's
+    //    line is fed its input on every block and, while the slot is bypassed,
+    //    its output is that input `latency` frames back: a bypass toggle moves
+    //    no live path and re-aligns nothing (proposal 60 inv. 8).
+    for( std::size_t si = 0; si < t.inserts.size(); ++si ) {
+        const std::shared_ptr<audio::twPluginSlotProcessor> &s = t.inserts[si];
         if( !s ) continue;
         const float *const *in = nullptr;
         float *dst = plan.scratch( index, 1 - cur );
@@ -518,6 +573,22 @@ void LiveGraphPump::renderTrack( const twLivePlan &plan, int index, length_t fra
         }
         in = inPtrs_.data();
         s->render( in, outPtrs_.data(), frames, pos, /*positional=*/true, plan.sampleRate );
+        if( twLivePlan::DelayLine *bl = plan.findDelayLine( index, (int)si ) ) {
+            if( s->bypassDelayFrames() > 0 ) {
+                // The copy the bypass made IS the input: delay it in place.
+                twLivePlan::runDelayLine( *bl, outPtrs_.data(), nch, frames );
+            } else if( fadeScratch_.size() >= (std::size_t)nch * stride ) {
+                // Keep the line's history: feed it the input, drop its output.
+                float *tmp = fadeScratch_.data();
+                for( idx_t c = 0; c < nch; ++c ) {
+                    std::copy( sig + (std::size_t)c * stride,
+                               sig + (std::size_t)c * stride + (std::size_t)frames,
+                               tmp + (std::size_t)c * stride );
+                    outPtrs_[(std::size_t)c] = tmp + (std::size_t)c * stride;
+                }
+                twLivePlan::runDelayLine( *bl, outPtrs_.data(), nch, frames );
+            }
+        }
         cur = 1 - cur;
         sig = dst;
     }
@@ -548,19 +619,78 @@ void LiveGraphPump::renderTrack( const twLivePlan &plan, int index, length_t fra
         }
     }
 
+    // 5. PROPOSAL 60 M10: THE ALIGNMENT LINE (D3, D14). A track whose live
+    //    path is shorter than its parent's latest live child is delayed by the
+    //    difference before the parent sums it, with constrain on or off.
+    if( twLivePlan::DelayLine *al = plan.findDelayLine( index, -1 ) ) {
+        float *res = plan.scratch( index, cur );
+        if( res ) {
+            for( idx_t c = 0; c < nch; ++c ) outPtrs_[(std::size_t)c] = res + (std::size_t)c * stride;
+            twLivePlan::runDelayLine( *al, outPtrs_.data(), nch, frames );
+        }
+    }
+
     resultBuf_[(std::size_t)index] = cur;
+}
+
+void LiveGraphPump::carryLatencyState( const twLivePlan *prev, const twLivePlan &next )
+{
+    // Delay lines, by (track key, slot): the newest history the new line can
+    // hold, and a crossfade when the tap moved.
+    for( std::size_t i = 0; i < next.delayLineCount(); ++i ) {
+        twLivePlan::DelayLine *to = next.delayLine( i );
+        if( !to ) continue;
+        const twLivePlan::DelayLine *from = nullptr;
+        if( prev && to->key != 0 )
+            for( std::size_t j = 0; j < prev->delayLineCount() && !from; ++j ) {
+                const twLivePlan::DelayLine *l = prev->delayLine( j );
+                if( l && l->key == to->key && l->slot == to->slot ) from = l;
+            }
+        twLivePlan::carryDelayLine( from, *to, next.fadeFrames );
+    }
+    // Frozen read offsets, by (track key, component).
+    if( !prev ) return;
+    for( std::size_t ti = 0; ti < next.tracks.size(); ++ti ) {
+        const twLiveTrackPlan &t = next.tracks[ti];
+        if( t.key == 0 ) continue;
+        const twLiveTrackPlan *pt = nullptr;
+        for( const twLiveTrackPlan &o : prev->tracks )
+            if( o.key == t.key ) { pt = &o; break; }
+        if( !pt ) continue;
+        for( std::size_t k = 0; k < t.frozenInputs.size(); ++k ) {
+            const std::size_t slot = pageBase_[ti] + k;
+            for( std::size_t pk = 0; pk < pt->frozenInputs.size(); ++pk ) {
+                if( pt->frozenInputs[pk] != t.frozenInputs[k] ) continue;
+                const std::int64_t was = pk < pt->frozenOffsets.size() ? pt->frozenOffsets[pk] : 0;
+                const std::int64_t now = k < t.frozenOffsets.size() ? t.frozenOffsets[k] : 0;
+                if( was != now && slot < fadeDone_.size() ) {
+                    fadeFromOffset_[slot] = was;
+                    fadeDone_[slot]       = 0;
+                }
+                break;
+            }
+        }
+    }
 }
 
 bool LiveGraphPump::sumFrozenInput( int trackIndex, std::size_t inputIndex,
                                     const std::shared_ptr<twComponent> &comp,
                                     float *dst, std::size_t stride, idx_t channels,
-                                    length_t frames, offset_t pos )
+                                    length_t frames, offset_t pos, bool keep )
 {
     if( !comp || !dst ) return false;
 
     const std::size_t slot    = pageBase_[(std::size_t)trackIndex] + inputIndex;
     bool              complete = true;
     length_t          done     = 0;
+
+    // PROPOSAL 60 M10: a read position below 0 is silence (the backing read
+    // D late, before the timeline's start), and complete: nothing is missing.
+    if( pos < 0 ) {
+        done = (length_t)std::min<offset_t>( (offset_t)frames, -pos );
+        if( done >= frames ) return true;
+    }
+    std::shared_ptr<twOutputPage> scratchKept;
 
     while( done < frames ) {
         const offset_t p    = pos + done;
@@ -576,7 +706,7 @@ bool LiveGraphPump::sumFrozenInput( int trackIndex, std::size_t inputIndex,
         // this block, which reads as a dropout and is counted.
         std::shared_ptr<twOutputPage> pg = comp->getPageIfExists( page );
         if( pg && pg->getValidAspects() == 0 ) pg.reset();   // allocated, not frozen
-        std::shared_ptr<twOutputPage> &kept = heldPages_[slot];
+        std::shared_ptr<twOutputPage> &kept = keep ? heldPages_[slot] : scratchKept;
         if( !pg && kept && kept->startPosition == page ) {
             // Keep the previous page, exactly as twLevelProbe does: a page that
             // is momentarily locked has not stopped existing.

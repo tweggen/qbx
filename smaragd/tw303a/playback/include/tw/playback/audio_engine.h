@@ -188,8 +188,18 @@ public:
     // lane's flip ramp (twlivering.cc). Never a seek, so nothing is dropped
     // and the transport never stops. kAdoptAtSeek (the default) is M6's
     // contract: only a seek adopts the target.
+    //
+    // PROPOSAL 60 M10 (QBX-414, D3): THE READ-AHEAD IS SIGNED. The live lane
+    // delays the BACKING by D, so the root is read at P + path(root) - D, and
+    // with an armed latent chain over a dry mix that is BEHIND the timeline.
+    // A root-read position below 0 is silence (the root has no material there,
+    // in any alignment): the engine keeps currentPos_ at 0 and owes the
+    // difference as a LEAD-IN of silence (leadInFrames()), which the pull
+    // serves before it reads page 0. A flip may land in it, and a cycle start
+    // may begin in it. With D = 0 the read-ahead is path(root) >= 0 and there
+    // is never a lead-in: M6/M8 byte for byte.
     static constexpr uint64_t kAdoptAtSeek = UINT64_MAX;
-    void setReadAhead(uint64_t frames, uint64_t flipEpoch = kAdoptAtSeek);
+    void setReadAhead(int64_t frames, uint64_t flipEpoch = kAdoptAtSeek);
     // The flip crossfade's length in engine frames (twSpeaker sets it to the
     // live lane's 2.5 ms). 0 is a hard cut.
     void setFlipCrossfadeFrames(uint32_t frames)
@@ -200,13 +210,17 @@ public:
     // length of the last one's crossfade.
     uint64_t readAheadFlips() const { return readAheadFlips_.load(std::memory_order_relaxed); }
     uint32_t lastFlipFadeFrames() const { return lastFlipFade_.load(std::memory_order_relaxed); }
-    uint64_t readAhead() const { return readAhead_.load(std::memory_order_acquire); }
+    int64_t readAhead() const { return readAhead_.load(std::memory_order_acquire); }
     // The read-ahead the NEXT seek adopts (what setReadAhead() last set).
-    uint64_t pendingReadAhead() const { return pendingReadAhead_.load(std::memory_order_acquire); }
+    int64_t pendingReadAhead() const { return pendingReadAhead_.load(std::memory_order_acquire); }
     // The engine's own position: where it reads the ROOT (timeline +
-    // readAhead()). For the page warm-ups and probes that must name the root
-    // page the next pull reads; never for a transport consumer.
+    // readAhead()), clamped at 0 while a lead-in is owed. For the page
+    // warm-ups and probes that must name the root page the next pull reads;
+    // never for a transport consumer.
     uint64_t rootReadPosition() const { return currentPos_.load(std::memory_order_relaxed); }
+    // M10: frames of silence still owed before the root is read from
+    // rootReadPosition() (a root-read position below 0). 0 unless D > path.
+    uint64_t leadInFrames() const { return leadIn_.load(std::memory_order_relaxed); }
 
     /**
      * Configure the resampler sample rate.
@@ -535,11 +549,27 @@ private:
     std::atomic<uint64_t> loopEnd_{0};
     // Proposal 60 M6: the read-ahead in force, the one the next seek adopts,
     // and the loop bounds in TIMELINE (loopStart_/loopEnd_ are root-read).
-    std::atomic<uint64_t> readAhead_{0};
-    std::atomic<uint64_t> pendingReadAhead_{0};
+    // M10: SIGNED (path(root) - D), see setReadAhead().
+    std::atomic<int64_t> readAhead_{0};
+    std::atomic<int64_t> pendingReadAhead_{0};
     std::atomic<uint64_t> loopStartTl_{0};
     std::atomic<uint64_t> loopEndTl_{0};
     void adoptReadAhead_();   // readAhead_ = pending; loop bounds re-derived
+    // M10: the root-read position is currentPos_ - leadIn_. leadIn_ > 0 only
+    // while currentPos_ == 0: the silence a negative root-read position owes.
+    // Written by whoever applies a seek or a flip (the RT, or seekTo() before
+    // the device runs), read by currentPosition() anywhere.
+    std::atomic<uint64_t> leadIn_{0};
+    // The lead-in a cycle wrap re-arms (a cycle start whose root-read
+    // position is below 0); loopStart_ is then 0.
+    std::atomic<uint64_t> loopStartLeadIn_{0};
+    // ...and the lead-in at which a cycle END below root position 0 is reached.
+    std::atomic<uint64_t> loopEndLeadIn_{0};
+    // RT (and advanceWithoutAudio): how many of the next `want` frames are
+    // lead-in silence, consumed; wraps a cycle that ends inside the lead-in.
+    length_t takeLeadIn_(length_t want);
+    void setRootReadPos_(int64_t rr);        // currentPos_/leadIn_ from a signed position
+    void applyLoopBounds_(int64_t ra);       // loopStart_/loopEnd_/loopStartLeadIn_ from timeline
     // Proposal 60 M8: the flip (see setReadAhead()). pendingFlipEpoch_ is
     // written BEFORE pendingReadAhead_ (release), so an RT that sees a new
     // target sees its epoch. The rest is RT-private.

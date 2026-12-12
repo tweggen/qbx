@@ -536,6 +536,11 @@ public:
     audio::CaptureBridge *acquireBridge( const QString &deviceId );
     void releaseBridge();
     audio::CaptureBridge *bridge() const { return bridge_.get(); }
+    // PROPOSAL 60 M10 test seam (assert-audio-onset afterInputFrame): the open
+    // input device's own frame-0 host time (the FILE backend's pacing anchor;
+    // 0 for hardware or no bridge) and its rate (0 with no bridge).
+    std::int64_t  inputStreamStartHostNs() const;
+    std::uint32_t inputStreamRate() const;
     /// The device the bridge is open on ("" when closed).
     QString inputDeviceId() const { return inputDeviceId_; }
 

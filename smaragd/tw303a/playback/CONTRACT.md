@@ -1079,11 +1079,29 @@ seam, the engine's API (docs/contracts/POSITION_DOMAINS.md):
    M6's sites (start, locate, re-root) still set the target with
    `kAdoptAtSeek`, which a running flip never takes.
 
-Not here: the live pump's frozen inputs and the backing delay D (M10).
+7. **THE LIVE LANE'S BACKING DELAY D (M10 = QBX-414, D3).** The read-ahead is
+   SIGNED: twSpeaker sets it to path(root) - D (`setLiveBackingDelay()`, D
+   from the live plan, 0 with no lane or with constrain on), and with an armed
+   latent chain over a dry mix it is NEGATIVE. A root-read position below 0 is
+   a LEAD-IN of silence: `currentPos_` stays at 0, `leadInFrames()` is owed,
+   the pull serves it first (counted as produced, so the transport moves
+   through it and the clock never stalls), then reads page 0. A seek, a flip
+   and a cycle wrap may each land in it (`setRootReadPos_`, `takeLeadIn_`); a
+   flip out of a lead-in fades in from silence. `currentPosition()` is
+   `currentPos_ - leadIn - readAhead`, timeline as ever. A change of D alone
+   flips with epoch 0 (no hold: every page is of the graph as it is); an arm,
+   which re-wires the master, flips on the newer of the walk's epoch and the
+   plan's ring gate (shell inv. 97). The live pump's frozen inputs and the
+   metronome take D at their own reads (twLiveTrackPlan::frozenOffsets,
+   inputOffset; shell inv. 97, 98). With D = 0 this is M8 byte for byte.
+
 Gates: `latency_playback_aligned`, `latency_record_over_latent_mix`, and for
 M8 `latency_runtime_change_playback` (byte-identical to a dry control across a
 shrink, a grow, fifty same-value re-reports and a lone latent track) and
 `playback_test` "proposal 60 M8" (every sample old@old, the linear blend, or
 new@new, across a shrink of more than a page, a grow inside one and a grow
-across one with slow pages).
+across one with slow pages); for M10 `live_backing_delay`,
+`live_backing_delay_pump`, `live_metronome_backing_delay` and `playback_test`
+"proposal 60 M10" (the lead-in exactly, a flip into it and out of it, a cycle
+starting in it).
 

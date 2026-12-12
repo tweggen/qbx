@@ -60,6 +60,7 @@ public:
     // startCapture). Block i was due at captureStartHostNs() + (i+1)*period.
     std::int64_t captureStartHostNs() const
     { return startHostNs_.load(std::memory_order_acquire); }
+    std::int64_t streamStartHostNs() const override { return captureStartHostNs(); }
 
     // Blocks pushed so far, and whether the file has been played out (only
     // meaningful with looping off).
