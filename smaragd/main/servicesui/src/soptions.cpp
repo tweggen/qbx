@@ -117,6 +117,9 @@ QVariant SOpt::def( const QString &key )
     // `any` restores the pre-option rule for whoever wants a lane that
     // monitors on its own.
     if( key == MonitorArming )       return QStringLiteral( "armed-only" );
+    // QBX-136: the master strip stays where it always was until a user moves
+    // it (the author's decision of 2026-12-12).
+    if( key == MixerMasterSide )     return QStringLiteral( "right" );
     // DESIGN §7 (decided): Key by default.
     if( key == SamplerDefaultView )  return QStringLiteral( "key" );
     // Media browser (proposal 38 gate 2). "local" is the only source the MVP

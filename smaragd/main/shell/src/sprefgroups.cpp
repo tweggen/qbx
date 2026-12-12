@@ -31,6 +31,7 @@ const Row kRows[] = {
     { SOpt::MixerSections,           Exact,  Group::MixerSampler },
     { SOpt::SoloScope,               Exact,  Group::MixerSampler },
     { SOpt::MonitorArming,           Exact,  Group::MixerSampler },
+    { SOpt::MixerMasterSide,         Exact,  Group::MixerSampler },
     { SOpt::SamplerDefaultView,      Exact,  Group::MixerSampler },
 
     // --- look and feel: theme, mouse, editor preferences, log settings ------

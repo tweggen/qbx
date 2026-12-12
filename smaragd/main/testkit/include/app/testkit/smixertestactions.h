@@ -223,6 +223,7 @@ private:
 //   contains        a substring of the describe() dump
 //   soloScope       the exact value, "global" | "arrangement"
 //   monitorArming   the exact value, "armed-only" | "any" (QBX-260)
+//   masterSide      the exact value, "right" | "left" (QBX-136)
 //
 // Each named attribute matches its own FIELD of the dump rather than the whole
 // string. It was an equality against the whole dump while there was one field,
@@ -244,6 +245,35 @@ private:
     QString contains_;
     QString soloScope_;
     QString monitorArming_;
+    QString masterSide_;
+};
+
+// set-mixing-options -- set Mixing-page controls as the user would, then
+// press the dialog's OK (QBX-136).
+//
+// Builds the REAL SOptionsDialog off screen (so the page LOADS first), sets
+// each named control through SOptionsDialog::setMixingControl() -- a value the
+// control does not offer is REFUSED and nothing is pressed -- and presses OK,
+// which runs every page's apply. OK writes only the controls that CHANGED
+// (servicesui inv. 15), so this writes the named keys and nothing else.
+//
+//   masterSide      "right" | "left"
+//
+// Not undoable: a per-user preference, like set-option.
+class SSetMixingOptionsAction : public SAction
+{
+public:
+    SSetMixingOptionsAction() = default;
+
+    QString name() const override
+    { return QStringLiteral( "set-mixing-options" ); }
+    QStringList knownAttributes() const override;
+    SApplyResult apply( SProject *project ) override;
+    void writeXml( QDomElement &elem ) const override;
+    bool readXml( const QDomElement &elem, int version ) override;
+
+private:
+    QString masterSide_;
 };
 
 #endif // SMIXERTESTACTIONS_H

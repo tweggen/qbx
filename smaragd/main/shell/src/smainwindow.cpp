@@ -503,6 +503,11 @@ SMixerPane *SMainWindow::buildScratchMixerPane( const QString &arrangement ) con
     // covers the cached pane too. The two differ from the section mask in the
     // one way that matters — `SOpt::MixerSections` emits no signal, so
     // `applyStoredSections()` above has no production route and must stay.
+    //
+    // The master strip's SIDE (QBX-136, mixerui inv. 17) is the opposite case
+    // and is deliberately NOT re-applied here: the pane follows
+    // `SSettings::changed` itself, and re-applying it in the seam would make
+    // `mixer_master_side`'s live switch pass on a pane that never listens.
     return slot;
 }
 

@@ -19,6 +19,7 @@ SMixerPane::SMixerPane( QWidget *parent ) : QWidget( parent )
 {
     // NO EXPLICIT MINIMUM ON ANYTHING THAT CARRIES A LAYOUT (CONTRACT inv. 6).
     QHBoxLayout *outer = new QHBoxLayout( this );
+    outer_ = outer;
     outer->setContentsMargins( 2, 2, 2, 2 );
     outer->setSpacing( 4 );
 
@@ -41,11 +42,26 @@ SMixerPane::SMixerPane( QWidget *parent ) : QWidget( parent )
     // end, which is where both reference DAWs put it, and it is the one strip
     // a user needs while looking at any other -- so it lives in a separate,
     // non-scrolling container beside the scroll area rather than inside it.
+    //
+    // WHICH SIDE is a per-user option since QBX-136 (CONTRACT inv. 17), right
+    // by default. Either way the column is a sibling of the scroll area in
+    // this outer row, never inside it, so it keeps D6 on both sides.
     masterHost_ = new QWidget( this );
     masterLayout_ = new QHBoxLayout( masterHost_ );
     masterLayout_->setContentsMargins( 0, 0, 0, 0 );
     masterLayout_->setSpacing( 0 );
     outer->addWidget( masterHost_, 0 );
+    applyMasterSide();
+
+    // THE SIDE FOLLOWS THE OPTION LIVE, from the pane itself rather than from
+    // whoever wrote the key: the Options dialog's OK, a `set-option`, and a
+    // vault re-bind that changes the roaming value all arrive here the same
+    // way, and so do the live dock and every scratch pane a seam holds.
+    connect( &SSettings::instance(), &SSettings::changed,
+             this, [this]( const QString &key ) {
+                 if( key == QLatin1String( SOpt::MixerMasterSide ) )
+                     applyMasterSide();
+             } );
 
     connect( &SApplication::app(), &SApplication::meterTick,
              this, [this]( offset_t pos, qint64 nowMs, bool live ) {
@@ -194,6 +210,7 @@ slaneorder::Options SMixerPane::walkOptions()
 
 void SMixerPane::rebuildStrips()
 {
+    ++rebuilds_;
     clearStrips_();
     // A pane built now must honour the stored preference, not the defaults it
     // was constructed with: every test seam builds a FRESH pane (shell inv. 62)
@@ -284,6 +301,31 @@ void SMixerPane::refreshStripState()
             st->refreshEnabledState();
 }
 
+bool SMixerPane::masterOnLeftOption()
+{
+    return SSettings::instance()
+               .value( SOpt::MixerMasterSide, SOpt::def( SOpt::MixerMasterSide ) )
+               .toString() == QLatin1String( "left" );
+}
+
+// A MOVE, NOT A REBUILD (inv. 7 / inv. 17). The master column is taken out of
+// the outer row and put back at the other end; the strips inside it, and every
+// strip in the scroll area, are the same widgets before and after.
+void SMixerPane::applyMasterSide()
+{
+    if( !outer_ || !masterHost_ ) return;
+    const bool left = masterOnLeftOption();
+    if( outer_->indexOf( masterHost_ ) >= 0 && masterOnLeft() == left ) return;
+    outer_->removeWidget( masterHost_ );
+    outer_->insertWidget( left ? 0 : -1, masterHost_, 0 );
+}
+
+bool SMixerPane::masterOnLeft() const
+{
+    if( !outer_ ) return false;
+    return outer_->indexOf( masterHost_ ) < outer_->indexOf( scroll_ );
+}
+
 void SMixerPane::applyStoredSections()
 {
     const int m = sectionsMask();
@@ -310,12 +352,43 @@ QString SMixerPane::describe() const
         names << ( s->track() ? s->track()->getSName() : QStringLiteral( "?" ) );
     if( masterStrip_ && masterStrip_->track() )
         names << masterStrip_->track()->getSName();
-    return QStringLiteral( "strips=%1|master=%2|sections=%3|tickWork=%4|names=%5" )
+    // QBX-136, APPENDED after `names=` (never inserted: assert-* match
+    // substrings). All three are read off the WIDGETS, never off the option,
+    // so a pane that ignored the option reports where its master really is:
+    //   masterSide     the column's place in the outer row;
+    //   masterInScroll whether the master strip sits inside the scroll area
+    //                  (D6 says it never may, on either side);
+    //   rebuilds       rebuildStrips() calls -- a side switch must not move it;
+    //   visual         every strip's name in on-screen order, left to right.
+    QStringList visual;
+    const auto nameOf = []( SMixerStrip *s ) {
+        return s->track() ? s->track()->getSName() : QStringLiteral( "?" );
+    };
+    for( int i = 0; outer_ && i < outer_->count(); ++i ) {
+        QWidget *w = outer_->itemAt( i )->widget();
+        if( w == masterHost_ ) {
+            if( masterStrip_ ) visual << nameOf( masterStrip_ );
+        } else if( w == scroll_ ) {
+            for( int j = 0; j < stripLayout_->count(); ++j )
+                if( auto *s = qobject_cast<SMixerStrip *>(
+                        stripLayout_->itemAt( j )->widget() ) )
+                    visual << nameOf( s );
+        }
+    }
+    const bool masterInScroll =
+        masterStrip_ && scroll_ && scroll_->isAncestorOf( masterStrip_ );
+    return QStringLiteral( "strips=%1|master=%2|sections=%3|tickWork=%4|names=%5"
+                           "|masterSide=%6|masterInScroll=%7|rebuilds=%8"
+                           "|visual=%9" )
         .arg( strips_.size() + ( masterStrip_ ? 1 : 0 ) )
         .arg( masterStrip_ ? 1 : 0 )
         .arg( sectionsMask() )
         .arg( tickWork_ )
-        .arg( names.join( QLatin1Char( ',' ) ) );
+        .arg( names.join( QLatin1Char( ',' ) ),
+              masterOnLeft() ? QStringLiteral( "left" ) : QStringLiteral( "right" ),
+              QString::number( masterInScroll ? 1 : 0 ),
+              QString::number( rebuilds_ ),
+              visual.join( QLatin1Char( ',' ) ) );
 }
 
 // D13. The pane holds one STrack* and one twLevelProbe PER STRIP, and
