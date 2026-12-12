@@ -1,0 +1,141 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-424 (the author's rule heard-playhead-hold-and-settle; shell inv. 6):
+  THE HEARD PLAYHEAD HOLDS AT PLAY AND SETTLES AT STOP.
+
+  Since proposal 60 M11 the drawn playhead (and the meters, the arranger's
+  cursor, the readout, the recording overlay) reads the HEARD position: the
+  locator less out + D while the transport runs. On its own that made the
+  cursor step BACK by out + D at Play and FORWARD by out + D at Stop. The rule:
+
+  * HOLD. The heard position never goes below the position the run started
+    from: the cursor waits there until the sound arrives. The same at a
+    locate while playing (it waits at the new position) and at a cycle wrap
+    (it waits at the cycle's start).
+  * SETTLE. At Stop the locator settles on the position heard at that
+    moment, so the cursor does not move and the next Play resumes where the
+    user heard it stop.
+
+  Track 0 is a MONITORED LATENT CHAIN (tw.test.clap.sine, then
+  tw.test.clap.latency at 10240, armed for MIDI, monitor on): D = 10240, and
+  the capture backend's output latency is 1024, so out + D = 11264. Nothing is
+  measured on the capture here, so the track is armed before Play.
+
+  `assert-heard-position` appends QBX-424's fields after the views' lags:
+  playStartStep is the drawn position at the Play edge (polled at once,
+  before any publication) less the position Play started from; stopStep is
+  the locator after Stop less the position drawn at that Stop.
+
+  (A) D = 10240. Play from 96000: holdFloor=96000 and playStartStep=0 (it was
+      -11264 under M11 alone). While playing every lag is out + D (the M11
+      gate, heard_position_backing_delay). A locate to 300000 draws 300000 at
+      once (the hold at a locate; under M11 alone it drew 288736). Stop:
+      stopStep=0, settled=1, and with the locator now ON the drawn position
+      every lag reads 0 (under M11 alone stopStep=11264).
+  (B) Constrain ON, D = 0: the same with out alone - playStartStep=0,
+      stopStep=0 (M11 alone: -1024 and +1024).
+  (C) A cycle 96000 .. 144000, Play from 120000: after the wrap the floor is
+      the cycle's start (holdFloor=96000, wrapHolds not 0).
+  (D) The transport stopped while a (MIDI) take still runs: NO settle
+      (settled=0, the locator stays where the transport stopped), because a
+      running take reads the locator for its stop frame; record-stop then
+      returns the locator to the record start, as before.
+
+  On main (ec097d27, M11 alone), measured with this shape before the change:
+  played from 48000 with D = 10240, the arranger's cursor read 36736 right
+  after Play (assert-view-playhead: 48000 - 11264, the step back), and
+  after Stop the locator and the cursor were at 120704 where the last drawn
+  position had been 109440 (the step forward, +11264). This case's own
+  fields do not exist there; the sabotage arms that restore M11's code give
+  playStartStep=-11264 and stopStep=11264.
+
+  Env (CMakeLists.txt): SMARAGD_CAPTURE_SPEED=1, RUN_SERIAL.
+-->
+<SActionScript version="1" name="heard_playhead_hold_settle">
+
+  <setup project="new"/>
+
+  <actions>
+    <set-option key="transport/constrainDelayCompensation" value="false"
+                restoreAtExit="1"/>
+
+    <add-track index="-1"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <insert-plugin trackPath="0" slotIndex="1" format="clap"
+                   uid="tw.test.clap.latency" name="Smaragd Test Latency" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <set-plugin-param trackPath="0" slotIndex="1" paramId="1" value="10240"/>
+    <assert-plugin-latency trackPath="0" slotIndex="1" contains="cached=10240|"/>
+    <set-track-input trackPath="0" input="midi:capture:any"/>
+    <set-monitor-mode trackPath="0" mode="on"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-ms ms="600"/>
+    <assert-live-plan contains=" backingDelay=10240 liveLatency=10240 constrain=0 "/>
+
+    <!-- ===== (A) D = 10240 ============================================== -->
+    <set-locator position="96000"/>
+    <toggle-playback play="1"/>
+    <assert-heard-position contains="|holdFloor=96000|"/>
+    <assert-heard-position contains="|playStartStep=0|"/>
+    <wait-playhead position="160000" timeoutMs="30000"/>
+    <wait-ms ms="200"/>
+    <assert-heard-position contains="heard=11264|meterLag=11264|drawnLag=11264|playing=1|viewLag=11264|readoutLag=11264|"/>
+    <!-- the hold at a locate -->
+    <set-locator position="300000"/>
+    <assert-heard-position contains="|holdFloor=300000|drawn=300000|"/>
+    <wait-ms ms="1000"/>
+    <toggle-playback play="0"/>
+    <assert-heard-position contains="|stopStep=0|settled=1|"/>
+    <assert-heard-position contains="|drawnLag=0|playing=0|viewLag=0|readoutLag=0|"/>
+
+    <!-- ===== (B) constrain on: out alone ================================ -->
+    <set-option key="transport/constrainDelayCompensation" value="true"/>
+    <wait-ms ms="400"/>
+    <assert-live-plan contains=" backingDelay=0 liveLatency=10240 constrain=1 "/>
+    <set-locator position="96000"/>
+    <toggle-playback play="1"/>
+    <assert-heard-position contains="|holdFloor=96000|"/>
+    <assert-heard-position contains="|playStartStep=0|"/>
+    <wait-playhead position="160000" timeoutMs="30000"/>
+    <wait-ms ms="200"/>
+    <assert-heard-position contains="heard=1024|meterLag=1024|drawnLag=1024|playing=1|viewLag=1024|readoutLag=1024|"/>
+    <toggle-playback play="0"/>
+    <assert-heard-position contains="|stopStep=0|settled=1|"/>
+    <assert-heard-position contains="|drawnLag=0|playing=0|viewLag=0|readoutLag=0|"/>
+
+    <!-- ===== (C) a cycle wrap holds at the cycle's start ================ -->
+    <set-option key="transport/constrainDelayCompensation" value="false"/>
+    <wait-ms ms="400"/>
+    <set-property key="rangeStart" value="[96000]"/>
+    <set-property key="rangeEnd" value="[144000]"/>
+    <set-property key="rangeValid" value="[true]"/>
+    <set-property key="cycle" value="[true]"/>
+    <set-locator position="120000"/>
+    <toggle-playback play="1"/>
+    <assert-heard-position contains="|holdFloor=120000|"/>
+    <wait-ms ms="1200"/>
+    <assert-heard-position contains="|holdFloor=96000|" absent="|wrapHolds=0|"/>
+    <toggle-playback play="0"/>
+
+    <!-- ===== (D) no settle while a take is still running ================ -->
+    <!-- The transport stopped BEFORE record-stop: the MIDI take still runs
+         and reads the locator for its stop frame, so the locator stays where
+         the transport stopped (stopStep = out + D, settled=0); record-stop
+         then returns it to the record start as always. -->
+    <set-property key="cycle" value="[false]"/>
+    <set-locator position="96000"/>
+    <record-start/>
+    <wait-playhead position="150000" timeoutMs="30000"/>
+    <toggle-playback play="0"/>
+    <assert-heard-position contains="|stopStep=11264|settled=0|"/>
+    <record-stop/>
+    <assert-locator position="96000"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="1"/>
+  </assertions>
+
+</SActionScript>
