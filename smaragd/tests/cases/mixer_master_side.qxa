@@ -24,8 +24,8 @@
   THE SWITCH IS LIVE. The scratch pane is cached across steps (shell inv.
   62's seam), and nothing in the seam re-applies the side: the pane follows
   `SSettings::changed` itself, the way the live dock does. Both routes that
-  write the key are driven - the Options dialog's OK (`set-mixing-options
-  press="ok"`) and a plain `set-option`.
+  write the key are driven - the Options dialog's OK (`set-mixing-options`)
+  and a plain `set-option`.
 
   THIS CASE OWNS `mixer/masterSide` and writes it back to `right` at the end.
   Under CTest the INI is this case's own (QBX-194).
@@ -49,7 +49,7 @@
          OK writes only what changed (servicesui inv. 15), so this writes
          `mixer/masterSide` and nothing else. -->
 
-    <set-mixing-options masterSide="left" press="ok"/>
+    <set-mixing-options masterSide="left"/>
     <assert-mixer-pane contains="|masterSide=left|masterInScroll=0|"/>
     <assert-mixer-pane contains="|visual=Master,Alpha,Beta|"/>
     <!-- inv. 7: the switch moved the column and kept every strip. -->
