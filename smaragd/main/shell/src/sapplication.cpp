@@ -637,9 +637,15 @@ tw303aEnvironment *SApplication::get303aEnvironment() const
 void SApplication::setGlobalLocatorPos( offset_t o )
 {
     // UI-thread setter: store and repaint immediately. Safe to emit here.
-    offset_t old = globalLocatorPos_.exchange( o );
-    lastShownLocator_ = o;
-    emit globalLocatorMoved( o, old );
+    // What is EMITTED is the drawn (heard) position of the new locator
+    // (proposal 60 M11, shell inv. 6), so a locate while playing does not draw
+    // the cursor at the raw value for one tick and then snap back by out + D.
+    // While stopped it is `o` itself.
+    globalLocatorPos_.store( o );
+    const offset_t old = lastShownLocator_;
+    lastDrawnFrom_    = o;
+    lastShownLocator_ = heardPositionOf( o );
+    emit globalLocatorMoved( lastShownLocator_, old );
 
     // If the engine is live, reposition PLAYBACK too — the playback position is
     // owned by the AudioEngine, not the component graph, so a click/transport
@@ -676,7 +682,13 @@ void SApplication::setGlobalLocatorPosRealtime( offset_t o )
 void SApplication::pumpLocator()
 {
     // Main thread: reflect the audio/record thread's advance into the playhead.
-    offset_t now = globalLocatorPos_.load( std::memory_order_relaxed );
+    // The playhead is DRAWN where the material is HEARD (proposal 60 M11, D6,
+    // shell inv. 6): the published locator less the device latency and the
+    // live lane's backing delay D while the transport runs. The SAME function
+    // the metering pump uses, so the cursor and the meters agree.
+    const offset_t raw = globalLocatorPos_.load( std::memory_order_relaxed );
+    const offset_t now = heardPositionOf( raw );
+    lastDrawnFrom_ = raw;
     if( now != lastShownLocator_ ) {
         offset_t old = lastShownLocator_;
         lastShownLocator_ = now;
@@ -699,13 +711,61 @@ bool SApplication::isMeteringActive() const
     return meterTimer_ && meterTimer_->isActive();
 }
 
-offset_t SApplication::meterLatencyFrames() const
+offset_t SApplication::heardLatencyFrames() const
 {
     // Only the live output path has a device buffer sitting between the position
     // the RT thread published and the sound the ear gets. A render publishes
     // positions faster than realtime and is not metered at all (startMetering).
     if( !isPlaying_ ) return 0;
-    return outputLatencyFramesProject();
+    return heardLatencyFramesProject();
+}
+
+offset_t SApplication::heardPositionOf( offset_t pos ) const
+{
+    const offset_t h = pos - heardLatencyFrames();
+    return h < 0 ? 0 : h;
+}
+
+// THE HEARD CONVERSION (proposal 60 M11, D4, D6). Two terms, one function:
+//
+//   * the device's output latency, `outputLatencyFramesProject()` (M9's one
+//     scaling from device frames at the device rate);
+//   * D, the live lane's backing delay (M10, shell inv. 97): while a latent
+//     chain is monitored the backing is read D late at every point it enters
+//     the live mix, so the material the performer hears at host time t is D
+//     older than what the device position says. D is the value the last plan
+//     PUBLISHED to the speaker (SLiveMonitor::publishPlan() ->
+//     twSpeaker::setLiveBackingDelay()), the number the RT reads the root
+//     with; 0 under constrain (inv. 98) and with no live lane.
+//
+// Nothing else adds D: the recorder's placement (inv. 19, 22), the MIDI clock
+// (inv. 25), the meters and the drawn playhead (inv. 6) all come here.
+SApplication::HeardLatency SApplication::heardLatency() const
+{
+    HeardLatency h;
+    h.output       = outputLatencyFramesProject();
+    h.backingDelay = liveBackingDelayFrames();
+    return h;
+}
+
+offset_t SApplication::liveBackingDelayFrames() const
+{
+    if( !t3Speaker_ ) return 0;
+    const std::int64_t d = t3Speaker_->liveBackingDelay();
+    return d > 0 ? (offset_t) d : 0;
+}
+
+QString SApplication::describeHeardPosition() const
+{
+    const HeardLatency h = heardLatency();
+    return QStringLiteral( "out=%1|backingDelay=%2|heard=%3|meterLag=%4|"
+                           "drawnLag=%5|playing=%6|" )
+        .arg( (qlonglong) h.output )
+        .arg( (qlonglong) h.backingDelay )
+        .arg( (qlonglong) h.total() )
+        .arg( (qlonglong) ( lastMeterFrom_ - lastMeterPos_ ) )
+        .arg( (qlonglong) ( lastDrawnFrom_ - lastShownLocator_ ) )
+        .arg( isPlaying_ ? 1 : 0 );
 }
 
 // The same conversion WITHOUT the transport gate (proposal 21 L5). The latency
@@ -713,11 +773,11 @@ offset_t SApplication::meterLatencyFrames() const
 // the device, not the playhead - while a COMPENSATION applied at a standstill
 // would shift a position nobody is playing.
 //
-// THE ONE OUTPUT-LATENCY CONVERSION (proposal 60 M9, QBX-408). The meters, the
-// MIDI clock (through meterLatencyFrames()) and the audio recorder's placement
-// (SAudioRecorder::tryAnchor_, shell inv. 22) all read this function; nothing
-// else scales the device's output latency. Plugin delay compensation adds its
-// backing delay HERE, once, for all of them.
+// THE ONE OUTPUT-LATENCY CONVERSION (proposal 60 M9, QBX-408): nothing else
+// scales the device's output latency. It is the device term of heardLatency()
+// (M11), which adds the live lane's backing delay D beside it, once, for the
+// recorder's placement (SAudioRecorder::tryAnchor_, shell inv. 22), the MIDI
+// clock, the meters and the drawn playhead.
 offset_t SApplication::outputLatencyFramesProject() const
 {
     if( !t3Speaker_ ) return 0;
@@ -843,9 +903,14 @@ void SApplication::pumpMeters()
     const bool live = isPlaying_ || isRecordingActive()
                       || ( liveMonitor_ && liveMonitor_->active() );
 
-    offset_t pos = globalLocatorPos_.load( std::memory_order_relaxed )
-                   - meterLatencyFrames();
-    if( pos < 0 ) pos = 0;
+    // THE HEARD POSITION (proposal 60 M11, shell inv. 6): the published
+    // locator less the device latency and the backing delay D, through the
+    // function the playhead poll calls too. Each meter's probe then reads its
+    // tap at pos + path(tap) (M6), which is what is heard at pos.
+    const offset_t raw = globalLocatorPos_.load( std::memory_order_relaxed );
+    const offset_t pos = heardPositionOf( raw );
+    lastMeterFrom_ = raw;
+    lastMeterPos_  = pos;
 
     emit meterTick( pos, meterClock_.elapsed(), live );
 

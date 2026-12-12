@@ -13,6 +13,7 @@
  *     placementFrame(k) = P0 + k
  *                            - inputLatencyProj
  *                            - outputLatencyProj
+ *                            - backingDelayProj
  *                            + userOffsetProj
  *
  * `P0` is the project frame that capture frame 0's HOST TIME maps to through
@@ -30,6 +31,22 @@
  * `inputLatency` before it is delivered. So the musical moment of capture
  * frame k is `positionDelivered(t_arrival(k)) - outLat - inLat` — what
  * REAPER's "use audio driver reported latency" does.
+ *
+ * THE BACKING DELAY D (proposal 60 M11, D4; shell inv. 97). While a track is
+ * monitored through a latent chain, the live lane reads the backing D frames
+ * LATE wherever it enters the live mix (the RT reads the root at
+ * P + path(root) - D), so the timeline material leaving the device at engine
+ * position P is P - D. The performer plays to THAT: what they hear at host
+ * time t is `positionDelivered(t) - outLat - D`, and the musical moment of
+ * capture frame k is `positionDelivered(t_arrival(k)) - outLat - D - inLat`.
+ * D is 0 with constrain on (shell inv. 98) and with no live lane, which leaves
+ * every placement as it was. Like the output latency, D is READ WITH THE
+ * ANCHOR (shell inv. 22: by then the transport edge has published the plan the
+ * take runs under) and is constant for the take; a D change during the take
+ * moves the backing once (D12) but not the placement. Both terms come from
+ * ONE function, `SApplication::heardLatency()` (out + D, the heard
+ * conversion), which the MIDI clock, the meters and the drawn playhead read
+ * too (shell inv. 6, 25).
  *
  * `userOffsetProj` is the term the design writes with a PLUS, and
  * `SSettings::recordingOffsetMs` is the knob behind it. That setting's sign
@@ -53,11 +70,13 @@
  * DEVICE frames at the DEVICE rate and are scaled by `projectRate /
  * deviceRate`; skipping it is a ~9 % error for a 44.1 k project on a 48 k
  * device. The OUTPUT term is not scaled by the recorder at all: it IS
- * `SApplication::outputLatencyFramesProject()`, the one conversion the meters
- * (`meterLatencyFrames()`) and the MIDI clock (`SPlayheadClock`) read as well
- * (proposal 60 M9, QBX-408; gate `record_rate_44k_on_48k_device`, 1024 device
- * frames at 48 k -> 941 at 44.1 k). Never restate that scaling here or in the
- * recorder: a second copy is where the backing delay D would be missed (60 T5).
+ * `SApplication::outputLatencyFramesProject()`, the device term of the heard
+ * conversion the meters, the drawn playhead and the MIDI clock
+ * (`SPlayheadClock`) read as well (proposal 60 M9, QBX-408; gate
+ * `record_rate_44k_on_48k_device`, 1024 device frames at 48 k -> 941 at
+ * 44.1 k). Never restate that scaling here or in the recorder, and never add
+ * D anywhere but `SApplication::heardLatency()`: a second copy is where the
+ * backing delay would be missed (60 T5).
  * The INPUT term is likewise `SApplication::inputLatencyFramesProject()`, the
  * one input-latency conversion the latency readout shows (QBX-417; gate
  * `record_rate_input_readout`, 1001 device frames at 48 k -> 920 at 44.1 k).
@@ -67,13 +86,16 @@ struct SRecordPlacement
     std::int64_t p0                 = 0;
     std::int64_t inputLatencyProj   = 0;
     std::int64_t outputLatencyProj  = 0;
+    /// D, the live lane's backing delay (proposal 60 M11), read with the
+    /// anchor. 0 under constrain and with no live lane.
+    std::int64_t backingDelayProj   = 0;
     std::int64_t userOffsetProj     = 0;
     bool         anchored           = false;
 
-    /// Design D6, verbatim.
+    /// Design D6, verbatim, with proposal 60 D4's backing delay.
     std::int64_t placementFrame( std::int64_t k ) const
     {
-        return p0 + k - inputLatencyProj - outputLatencyProj + userOffsetProj;
+        return p0 + k + compensationFrames();
     }
 
     /// `placementFrame(k) - p0 - k` — everything the conversion moved the
@@ -81,7 +103,8 @@ struct SRecordPlacement
     /// the number a gate can hold to a closed form.
     std::int64_t compensationFrames() const
     {
-        return -inputLatencyProj - outputLatencyProj + userOffsetProj;
+        return -inputLatencyProj - outputLatencyProj - backingDelayProj
+               + userOffsetProj;
     }
 
     /// See the class comment: POSITIVE ms == EARLIER.

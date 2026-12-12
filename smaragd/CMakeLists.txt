@@ -855,6 +855,19 @@ foreach(_m10 live_backing_delay live_lanes_aligned live_metronome_backing_delay
     endif()
 endforeach()
 
+# Proposal 60 M11 (QBX-415): the meters, the drawn playhead and MIDI out on
+# the heard position (out + D) while a latent instrument chain is monitored.
+# A wall-clock case: it plays, arms while playing and maps MIDI out through
+# the capture backend's block log, so RUN_SERIAL with SMARAGD_CAPTURE_SPEED=1.
+# No audio input backend: the armed track is a MIDI instrument track. It writes
+# transport/constrainDelayCompensation and puts it back.
+if(TEST qxa.heard_position_backing_delay)
+    set_tests_properties(qxa.heard_position_backing_delay PROPERTIES
+        RUN_SERIAL TRUE
+        TIMEOUT 600
+        ENVIRONMENT "SMARAGD_RENDER_TIMEOUT_MS=180000;SMARAGD_CAPTURE_SPEED=1")
+endif()
+
 # The four master_closure_* cases (proposal 45 M3, AC3.3) and
 # master_insert_while_monitoring (the same discriminator with the master built
 # LATE, while a lane is already live) take the SAWTOOTH fixture
@@ -993,7 +1006,13 @@ foreach(_rec record_offset_zero record_loop_takes record_loop_late_start record_
               # conversion, SApplication::outputLatencyFramesProject(), and
               # the device's 1024 frames scale to 941. It owns
               # audio/recordingOffsetMs/qxa-record-44k.
-              record_rate_44k_on_48k_device)
+              record_rate_44k_on_48k_device
+              # Proposal 60 M11 (QBX-415): an audio and a MIDI take while a
+              # 10240-frame instrument chain is monitored are placed 10240
+              # earlier (the heard conversion, out + D), and by 0 with
+              # constrain on. It writes transport/constrainDelayCompensation
+              # and puts it back.
+              record_heard_backing_delay)
     if(TEST qxa.${_rec})
         set_tests_properties(qxa.${_rec} PROPERTIES
             RUN_SERIAL TRUE

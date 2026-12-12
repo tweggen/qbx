@@ -793,6 +793,14 @@ where it lies.
 frame**; in an arrangement tab it names nothing, and drawing it there was a
 green line borrowed from another coordinate system.
 
+Since proposal 60 M11 (QBX-415, shell inv. 6) the master frame it derives from
+is `SApplication::drawnPlayheadPos()`: the HEARD position, the locator less
+the device latency and the live lane's backing delay D while the transport
+runs (the locator itself while it is stopped), the position the meters read.
+`localLocatorPos()`, the position an EDIT acts at, derives from the raw locator
+instead (`localPlayheadAt()`), so an edit made from the arranger lands where
+the mixer strip's and every verb's do.
+
 The master view returns the locator unchanged and pays for nothing else, which
 is what makes the rest of the suite the gate for "the master did not move".
 
@@ -807,7 +815,8 @@ Three consequences a change here must keep:
   cursor rests where the root was last heard. A resting cursor drawn in the
   playing colour is indistinguishable from a stalled transport.
 - **Every locator-consuming edit driven from a view reads
-  `localLocatorPos()`**, not the transport: `ctSplitSample` and
+  `localLocatorPos()`** (the raw locator derived into the view's root, not
+  the drawn cursor), not the transport: `ctSplitSample` and
   `SSMVMixerControl`'s automation write tick do. `followLocator` follows the
   DRAWN cursor and does not scroll while the root is resting. The recording
   overlay is gated to the master, where both of its inputs live.

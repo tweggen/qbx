@@ -34,18 +34,47 @@ Invariants:
    show() (see STATE.md 2026-07-11 — reordering re-breaks startup).
 5. Startup: settings-selected device is applied to the speaker before any
    playback.
-6. Metering pump (proposal 34): `meterTimer_` (33 ms) emits `meterTick(pos,
-   nowMs, live)` to every meter. `pos` is LATENCY-COMPENSATED here, once, so
-   all meters agree with each other and with the ear —
-   `meterLatencyFrames()` scales the backend's `outputLatencyFrames` from
-   DEVICE frames at the device rate into PROJECT frames (skipping that
-   conversion mis-compensates by the rate ratio). It is a SEPARATE timer from
-   `locatorTimer_`, not a fold into `pumpLocator`: meters need a tick at an
-   unchanged position (to decay) plus a tail after stop, or the bars freeze
-   mid-level. It does NOT run during an offline render (which publishes
-   positions faster than realtime) but DOES run while recording (monitoring
-   playback is live). Consequence, deliberate: meters trail the DRAWN playhead
-   by the device latency, because the playhead itself is uncompensated.
+6. Metering pump (proposal 34) and THE HEARD POSITION (proposal 60 M11, D6;
+   QBX-415): `meterTimer_` (33 ms) emits `meterTick(pos, nowMs, live)` to
+   every meter, and `pumpLocator()` emits the playhead. BOTH positions are
+   `heardPositionOf( published locator )`: the locator less
+   `heardLatencyFrames()` while the transport runs (floored at 0), the locator
+   itself while it is stopped. `heardLatencyFrames()` is the gated form of THE
+   HEARD CONVERSION, `SApplication::heardLatency()` = the device's output
+   latency (`outputLatencyFramesProject()`, scaled from DEVICE frames at the
+   device rate into PROJECT frames - skipping that mis-compensates by the rate
+   ratio) PLUS D, the live lane's backing delay (inv. 97: while a latent chain
+   is monitored the backing is read D late; 0 under constrain, inv. 98, and
+   with no live lane). So the meters and the DRAWN PLAYHEAD AGREE, by
+   construction, and both show what is HEARD; each meter's probe then reads
+   its tap at pos + path(tap) (proposal 60 M6), which is what is heard at pos.
+   Every view that draws the playhead reads `drawnPlayheadPos()` (the same
+   function on the current locator), never the raw locator: the arranger's
+   cursor and its arrangement-tab derivation (`SMVActualView::localPlayhead()`,
+   which `followLocator` follows too), the transport readout and the recording
+   overlay. The raw locator stays the transport's: the engine, the recorders'
+   run bounds, a seek, the MIDI pumps' wrap counting, and every EDIT made at
+   the playhead (`localLocatorPos()` - "split at the playhead", the head's
+   automation write tick - reads the raw locator, as the mixer strip's write
+   and the verbs do; the two differ only while the transport runs).
+   The meter pump is a SEPARATE timer from `locatorTimer_`, not a fold into
+   `pumpLocator`: meters need a tick at an unchanged position (to decay) plus a
+   tail after stop, or the bars freeze mid-level. It does NOT run during an
+   offline render (which publishes positions faster than realtime) but DOES
+   run while recording (monitoring playback is live).
+   Consequences, deliberate: at a play start the cursor first moves back by
+   out + D (the material heard first is the locator's minus D, inv. 97, and
+   none of it reaches the ear for `out`); at a STOP it steps forward by out + D
+   to the locator the transport stopped at, because the gate drops to 0 and a
+   stopped transport is not compensated (the meters decay from there).
+   Seam: `assert-heard-position` (`describeHeardPosition()` plus the
+   arranger's cursor and the readout, each as a lag against the raw locator
+   it came from). Gate: `heard_position_backing_delay` (D 10240 on the
+   capture backend's 1024: every lag 11264 while playing, 1024 with constrain
+   on, 0 stopped; and MIDI out 10240 later, inv. 25). Before M11 the playhead
+   was the raw locator and the meters trailed it by the device latency alone:
+   with main's code restored by the sabotage arms, meterLag=1024 and
+   drawnLag=0 with D 10240 (main itself has no seam to read).
 7. MIDI-out pump (proposal 37 P7b): `SMidiOutPump`, a 20 ms main-thread
    QTimer started by `setPlaying(true)` and stopped by `setPlaying(false)`.
    It reads the playhead, slices every MIDI-out track's `STrack::eventFeed()`
@@ -66,9 +95,12 @@ Invariants:
      note 59 ms early.
    - Two corrections that are properties of the DEVICE, not of the pump: the
      PUBLISH LAG (twSpeaker publishes `currentPosition()` AFTER the pull, so the
-     frame just delivered is `published - bufferFrames`) and the OUTPUT LATENCY
-     (`meterLatencyFrames()`, reused verbatim because it already converts device
-     frames at the device rate into project frames).
+     frame just delivered is `published - bufferFrames`) and the HEARD LATENCY
+     (`heardLatencyFrames()`, reused verbatim because it already converts device
+     frames at the device rate into project frames; since proposal 60 M11 it
+     also carries the live lane's backing delay D, inv. 6, so a MIDI message
+     reaches the outboard synth with the backing as it is heard - D late while
+     a latent chain is monitored - and follows a change of D at once, D12).
    - De-dup is a monotone per-track FRONTIER plus its loop ITERATION, which
      subsumes the `(clip key, event ordinal, loop iteration)` key of the design
      and additionally survives an edit that renumbers ordinals mid-flight.
@@ -430,7 +462,7 @@ start and a record stop MEAN in the app.
     and it is coded exactly once:
 
         placementFrame(k) = P0 + k - inputLatencyProj - outputLatencyProj
-                                   + userOffsetProj
+                                   - backingDelayProj + userOffsetProj
 
     `P0` is the project frame that capture frame 0's HOST TIME maps to through
     the ENGINE-owned clock anchor (`twEngineClock::read()`'s
@@ -439,6 +471,12 @@ start and a record stop MEAN in the app.
     already carries. The sign is design D6's derivation and is not re-argued:
     the performer plays to what they HEAR (`outputLatency` earlier) and the
     microphone's sample reaches the ADC `inputLatency` before delivery.
+    `backingDelayProj` is proposal 60 M11's line of the same derivation (D4):
+    while a latent chain is monitored the live lane reads the backing D late
+    (inv. 97), so what is heard is `outputLatency + D` earlier and the take is
+    placed D earlier too; D is 0 with constrain on (inv. 98) or no live lane.
+    The output and backing terms are ONE function's, `SApplication::
+    heardLatency()` (inv. 6, 22).
 
 20. **`recordingOffsetMs` is POSITIVE = EARLIER**, the app-wide convention (37
     P7's `midi/offsetMs`). The design writes the term with a PLUS, so the
@@ -477,16 +515,31 @@ start and a record stop MEAN in the app.
     from a stopped transport OPENS the device as part of starting, so at
     `start()` there is no backend to ask and the term would silently be 0.
     By the time the clock has published, the device is open by construction.
-    The term IS `SApplication::outputLatencyFramesProject()`, the ungated form
-    of `meterLatencyFrames()` (which answers 0 unless `isPlaying_`), so the
-    recorder, the meters and the MIDI clock share ONE output-latency
+    The term IS `SApplication::outputLatencyFramesProject()`, the device term
+    of the heard conversion `heardLatency()` whose gated form
+    `heardLatencyFrames()` (0 unless `isPlaying_`) the meters, the drawn
+    playhead and the MIDI clock read, so all of them share ONE output-latency
     conversion. Until proposal 60 M9 (QBX-408) the recorder restated the
     scaling; the two copies were measured equal in every rate pairing (project
     48 k / 44.1 k x device 48 k / 44.1 k x input 48 k / 44.1 k, with a user
     offset) before the merge. Do not restate it again: plugin delay
-    compensation adds the backing delay to the one function, and a second copy
-    would place every take that far off (proposal 60 T5). Gate:
+    compensation adds the backing delay beside it in the one heard function
+    (M11, below), and a second copy would place every take that far off
+    (proposal 60 T5). Gate:
     `record_rate_44k_on_48k_device` (1024 device frames at 48 k -> 941).
+    **THE BACKING DELAY D IS READ WITH THE SAME ANCHOR** (proposal 60 M11,
+    QBX-415), through the same function: the recorder reads
+    `SApplication::heardLatency()` once, `{output, backingDelay}`, into
+    `outputLatencyProj` and `backingDelayProj`. By the run's first
+    publication the transport edge (inv. 24) has published the plan the take
+    runs under, so D is the one the performer hears; it is constant for the
+    take, and a D change during it (constrain toggled, a latent track armed)
+    moves the backing once (D12) but not the placement. The MIDI recorder
+    follows the same rule (inv. 25). Gate: `record_heard_backing_delay` (an
+    audio and a MIDI take while a 10240-frame instrument chain is monitored:
+    placed 10240 earlier, `backingDelayFrames="10240"`, compensation -16064;
+    with constrain on, as without the chain, -5824; constrain toggled during a
+    take moves neither take).
     The INPUT term is read at `start()` (the take opens the input device
     itself) and is likewise not the recorder's own arithmetic: it IS
     `SApplication::inputLatencyFramesProject()`, the readout's conversion
@@ -847,12 +900,25 @@ than guessed at. The trim floor already distinguishes the two cases
     (the two differ exactly once, at the start, and that is the time that
     matters - measured: anchoring on a change put the first note of a run 59 ms
     early), the publish-lag correction (`twSpeaker` publishes AFTER the pull, so
-    the frame just delivered is `P - bufferFrames`), the device-latency term
-    through `meterLatencyFrames()`, and the GUARD on the first anchor of a run
+    the frame just delivered is `P - bufferFrames`), the HEARD-latency term
+    through `heardLatencyFrames()` (the device latency plus, since proposal 60
+    M11, the live lane's backing delay D: inv. 6), and the GUARD on the first anchor of a run
     (a locate is published by the UI thread before the engine's seek lands, and
     anchoring on that publication would put a whole window in the past). A
     second implementation of any of that would be a second set of corrections to
     keep in step.
+    **Which heard latency each consumer passes** (proposal 60 M11): the MIDI-out
+    pump passes `heardLatencyFrames()` fresh on every publication, so MIDI out
+    moves with the backing when D changes; the MIDI RECORDER passes the value it
+    read with the take's FIRST anchor and keeps it for the take
+    (`SMidiRecorder::takeHeard_`, `describe()`'s appended `heard= backingDelay=`),
+    inv. 22's rule for the audio placement. Its messages are mapped at the stop
+    through the LAST anchor, so a clock that followed D would map the whole take,
+    the notes played before a change included, at the new D, and an audio and a
+    MIDI take of one press would disagree. Gates: `record_heard_backing_delay`
+    (the MIDI half; and constrain toggled after the notes: still placed with
+    D), `heard_position_backing_delay` (MIDI out 10240 later while the chain is
+    monitored, on time with constrain on).
 
 26. **`SMidiRecorder` maps NOTHING on its tick.** The 20 ms poll pops each
     port's recorder ring into a buffer of `{hostTimeNs, bytes}` and offers the
@@ -1121,9 +1187,10 @@ than guessed at. The trim floor already distinguishes the two cases
     by which time the frozen lane is holding the device.
 
 36. **THE LATENCY READOUT DESCRIBES THE DEVICES, NOT THE PLAYHEAD** (proposal 21
-    L5, design D5). `SApplication::outputLatencyFramesProject()` is
-    `meterLatencyFrames()` WITHOUT its "only while playing" gate, and
-    `meterLatencyFrames()` is now one line on top of it. The gate belongs to the
+    L5, design D5). `SApplication::outputLatencyFramesProject()` is the device
+    term of the heard conversion WITHOUT its "only while playing" gate
+    (`heardLatencyFrames()`, which was `meterLatencyFrames()` until proposal 60
+    M11 added the backing delay D beside it, inv. 6). The gate belongs to the
     COMPENSATION — shifting a position nobody is playing is meaningless — and
     not to the READOUT, which has to show a number the moment a device opens,
     including when arming opens it with the transport stopped. `latencyReport()`
@@ -1149,7 +1216,10 @@ than guessed at. The trim floor already distinguishes the two cases
     compensation" is on, when the backing is not delayed and the monitored
     input is heard late by its chain (inv. 97, 98). Neither changes the
     devices' round trip this readout reports; its tooltip says which way the
-    plugins' latency is being paid now. The heard position (out + D) is M11.
+    plugins' latency is being paid now. What IS heard - out + D - is what
+    the meters, the drawn playhead, the MIDI clock and the take's placement
+    follow (proposal 60 M11, inv. 6, 19, 22, 25); the readout keeps the
+    devices' number.
 
 37. **"CLICK WHILE RECORDING" (`SOpt::ClickWhileRecording`) IS A SECOND GATE ON
     THE CLICK, NOT A REPLACEMENT FOR THE METRONOME SWITCH** (proposal 21 L5
@@ -4852,10 +4922,12 @@ under a Closure, an unarmed top-level track, both read by the pump D late),
 `live_metronome_backing_delay` (the click at +9600, and on the grid with
 constrain on), `playback_test` "proposal 60 M10" (the lead-in, a flip into and
 out of it, a cycle starting in it).
-**KNOWN LIMIT (accepted by the author, 2026-12-12; M10 merges ahead of
-M11):** with constrain off, a take recorded while monitoring through a latent
-chain lands D frames late until M11 (QBX-415) subtracts D in
-`SRecordPlacement` (D4). No guard. **NOT GATED:** a D change crossfading a frozen read inside the pump
+**The late take is gone (proposal 60 M11, QBX-415).** M10 merged ahead of M11
+with a KNOWN LIMIT the author accepted on 2026-12-12: with constrain off, a take
+recorded while monitoring through a latent chain landed D frames late, because
+the placement still assumed the undelayed backing. M11 subtracts D in
+`SRecordPlacement` (inv. 19, 22) and puts the MIDI clock, the meters and the
+drawn playhead on the same heard conversion, out + D (inv. 6, 25). **NOT GATED:** a D change crossfading a frozen read inside the pump
 in a qxa (gated at unit level, `playback_test` "M10" pump crossfade); the metronome across a D change
 (it jumps, uncrossfaded; a click is short); a cycle shorter than D at the
 timeline's start (handled in the engine, unit-level only); the ring gate

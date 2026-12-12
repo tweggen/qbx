@@ -332,6 +332,31 @@ private:
     QString absent_;
 };
 
+// `assert-heard-position` (proposal 60 M11, shell inv. 6): matches
+// SApplication::describeHeardPosition() -- "out=<o>|backingDelay=<D>|heard=
+// <o+D>|meterLag=<L>|drawnLag=<L>|playing=<0|1>|", the lags being what the
+// metering pump and the playhead poll EMITTED, each against the raw locator
+// it was computed from -- followed by "viewLag=<L>|readoutLag=<L>|": the
+// master arranger's drawn cursor (SMVActualView::localPlayhead(), through
+// SMainWindow::viewPlayheadFor) against a raw locator read on both sides of
+// it, and the transport readout's last shown frame against the raw locator
+// the playhead poll last converted. While the transport runs (and past the
+// first heard frame) every lag is out + D: meters and playhead agree, and
+// both follow what is heard. `contains` / `absent` as assert-latency-report;
+// at least one is required. Read-only, not undoable.
+class SAssertHeardPositionAction : public SAction {
+public:
+    QString name() const override { return QStringLiteral("assert-heard-position"); }
+    QStringList knownAttributes() const override;
+    SApplyResult apply(SProject *project) override;
+    void writeXml(QDomElement &elem) const override;
+    bool readXml(const QDomElement &elem, int version) override;
+
+private:
+    QString contains_;
+    QString absent_;
+};
+
 // The record BUTTON and its dialog (QBX-290). `press-record` triggers the
 // real record QAction (SMainWindow::onRecordTriggered: a press starts a take
 // and shows the dialog, a press during one stops it); `recording-dialog`

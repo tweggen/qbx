@@ -813,8 +813,10 @@ void SMainWindow::refreshTransportReadout()
     const bool bars = project->prop( SProjectProps::RulerMode,
                                      QStringLiteral( "bars" ) ).toString()
                       != QLatin1String( "time" );
+    // The DRAWN playhead (proposal 60 M11, shell inv. 6): where the material
+    // is heard, the same position the arranger's cursor and the meters use.
     transportReadout_->setState(
-        SApplication::app().getGlobalLocatorPos(),
+        SApplication::app().drawnPlayheadPos(),
         c && c->hasRange(), c ? c->getRangeStart() : 0,
         c ? c->getRangeEnd() : 0,
         project->tempoMap(), project->getSRate(), bars );
@@ -880,6 +882,13 @@ QString SMainWindow::describeTransportRow()
     return fields.join( QLatin1Char( '|' ) )
         + QStringLiteral( "|latency=%1" )
               .arg( qLatencyLabel_ ? qLatencyLabel_->text() : QStringLiteral( "-" ) );
+}
+
+bool SMainWindow::transportReadoutFrames( offset_t &pos ) const
+{
+    if( !transportReadout_ ) return false;
+    pos = transportReadout_->positionFrames();
+    return true;
 }
 
 QString SMainWindow::describeTransportReadout()

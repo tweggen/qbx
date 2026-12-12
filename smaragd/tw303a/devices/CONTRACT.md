@@ -269,9 +269,11 @@ Invariants:
 28. LATENCIES ARE READ AFTER setSampleRate AND createBuffers, and again after
     any rate change — never cached from open. Measured on a US-16x08: output
     latency 702 frames at 44100 and 735 at 48000. The number feeds
-    `AudioConfig::outputLatencyFrames`, hence `meterLatencyFrames()`, hence
-    every position the meters, the MIDI-out pump and both recorders compensate
-    with.
+    `AudioConfig::outputLatencyFrames`, hence the app's heard conversion
+    (`SApplication::heardLatency()`, the device term beside the live lane's
+    backing delay; `meterLatencyFrames()` until proposal 60 M11), hence every
+    position the meters, the drawn playhead, the MIDI-out pump and both
+    recorders compensate with.
 29. THE CALLBACK OBEYS THREADING.md rule 1 like any other: no locks, no
     allocation, no logging. Scratch is sized at createBuffers time; a rate
     change and a reset request LATCH into atomics and are reported from the

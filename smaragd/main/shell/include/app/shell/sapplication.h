@@ -397,11 +397,35 @@ public:
     // --- the latency readout (proposal 21 L5, design D5) -------------------
 
     /// The device's output latency in PROJECT frames, WITHOUT the "only while
-    /// playing" gate `meterLatencyFrames()` applies. The readout has to show a
+    /// playing" gate `heardLatencyFrames()` applies. The readout has to show a
     /// number while the transport is stopped; a compensation must not.
-    /// The ONE output-latency conversion: the audio recorder's placement reads
-    /// it too (proposal 60 M9, shell inv. 22).
+    /// The ONE output-latency conversion (proposal 60 M9, shell inv. 22): the
+    /// device term of `heardLatency()` below, and the readout's number.
     offset_t outputLatencyFramesProject() const;
+
+    /**
+     * THE HEARD CONVERSION (proposal 60 M11, D4, D6; shell inv. 6, 22, 25).
+     * What the performer hears at host time t is the frame published at t
+     * minus the device's output latency AND minus D, the live lane's backing
+     * delay (shell inv. 97: the backing is read D late while a latent chain is
+     * monitored; D is 0 under constrain, inv. 98, and with no live lane). The
+     * two terms come from ONE function so no consumer adds D by itself and
+     * none forgets it (proposal 60 T5): placement, the MIDI clock (MIDI out
+     * and MIDI record), the meters and the drawn playhead all read it.
+     * Ungated, like `outputLatencyFramesProject()`: the recorder reads it with
+     * its anchor (inv. 22).
+     */
+    struct HeardLatency {
+        offset_t output       = 0;   ///< the device's, project frames
+        offset_t backingDelay = 0;   ///< D, project frames
+        offset_t total() const { return output + backingDelay; }
+    };
+    HeardLatency heardLatency() const;
+    /// `heardLatency().total()`: out + D, ungated.
+    offset_t heardLatencyFramesProject() const { return heardLatency().total(); }
+    /// D alone: the speaker's live backing delay as the last plan published it
+    /// (`twSpeaker::liveBackingDelay()`), 0 with no speaker.
+    offset_t liveBackingDelayFrames() const;
     /// The open input device's reported latency in PROJECT frames, or 0:
     /// the device's own frames at the bridge's inputRate(), scaled. The ONE
     /// input-latency conversion: the audio recorder's placement reads it too
@@ -449,11 +473,34 @@ public:
 
     // Frames to subtract from the published locator so a consumer reads the
     // audio that is being HEARD rather than the audio just handed to the
-    // device. 0 when the backend does not report a latency, or nothing is
-    // playing. Named for the meters (proposal 34) that first needed it; the
-    // MIDI-out pump reuses it verbatim, because the conversion from DEVICE
-    // frames at the DEVICE rate to PROJECT frames is the same conversion.
-    offset_t meterLatencyFrames() const;
+    // device: `heardLatencyFramesProject()` (out + D) while the transport
+    // runs, 0 while it is stopped. The meters (proposal 34) first needed it as
+    // the device latency alone (`meterLatencyFrames()`, renamed); since
+    // proposal 60 M11 it carries the backing delay D too, and the meters, the
+    // drawn playhead and the MIDI clock (MIDI out and MIDI record) read it.
+    offset_t heardLatencyFrames() const;
+    // The HEARD POSITION of a published locator value: `pos -
+    // heardLatencyFrames()`, floored at 0. THE function the metering pump,
+    // the playhead poll and every view that draws the playhead call (shell
+    // inv. 6), so meters and playhead agree by construction. While stopped it
+    // is `pos` itself.
+    offset_t heardPositionOf( offset_t pos ) const;
+    // The playhead as it is DRAWN: `heardPositionOf( getGlobalLocatorPos() )`.
+    // The arranger's cursor (and its arrangement-tab derivation), the
+    // transport readout and the recording overlay read this, never the raw
+    // locator, which leads what is heard by out + D while playing.
+    offset_t drawnPlayheadPos() const { return heardPositionOf( getGlobalLocatorPos() ); }
+    // The inv. 6 seam (`assert-heard-position`): "out=<o>|backingDelay=<D>|
+    // heard=<o+D>|meterLag=<raw - pos of the last meter tick>|drawnLag=<raw -
+    // pos of the last playhead emission>|playing=<0|1>|". The lags are the
+    // values the two pumps EMITTED, kept beside the raw locator each was
+    // computed from, never recomputed here. Fields are appended, never
+    // inserted.
+    QString describeHeardPosition() const;
+    // The raw locator the playhead poll last converted, beside what it
+    // emitted (lastShownLocator_): for the seam above and the view's lag.
+    offset_t lastDrawnFromLocator() const { return lastDrawnFrom_; }
+    offset_t lastDrawnLocator() const { return lastShownLocator_; }
     // The device's buffer size, in PROJECT frames. twSpeaker publishes the
     // position AFTER the pull, so the frame just handed to the device is
     // `published - this`; the MIDI-out pump needs that correction and nothing
@@ -696,7 +743,7 @@ signals:
     void midiInputPortsChanged();
 
     // Proposal 34 — one tick for EVERY meter in the app, ~30 Hz.
-    //   pos    is already LATENCY-COMPENSATED (see meterLatencyFrames): it is the
+    //   pos    is already LATENCY-COMPENSATED (see heardPositionOf): it is the
     //          position being HEARD, not the one just handed to the device. Every
     //          meter shares it, so all of them stay mutually consistent.
     //   nowMs  monotonic timestamp for the ballistics, which integrate over the
@@ -858,6 +905,11 @@ private:
     // locatorPublishSeq). Atomic store only - no signal, no QObject.
     std::atomic<std::uint64_t> locatorPublishSeq_{ 0 };
     offset_t lastShownLocator_ = 0;   // last position the UI emitted (main thread only)
+    // Proposal 60 M11, the inv. 6 seam: the raw locator lastShownLocator_ was
+    // converted from, and the last meter tick's raw locator and position.
+    offset_t lastDrawnFrom_  = 0;
+    offset_t lastMeterFrom_  = 0;
+    offset_t lastMeterPos_   = 0;
     offset_t recordingStartFrame_ = 0; // locator at record start (for the live region)
     // See lastNavigatedLocatorPos()/noteUserNavigatedLocator() above (item o).
     // Main-thread only — every call site that updates it already runs there.

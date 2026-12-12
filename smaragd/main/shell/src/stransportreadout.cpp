@@ -158,6 +158,7 @@ void STransportReadout::setState( offset_t position, bool hasRange,
                                   bool barsMode )
 {
     bars_ = barsMode;
+    position_ = position;
     selFrames_ = ( hasRange && rangeEnd > rangeStart )
         ? QStringLiteral( "%1-%2" ).arg( (qulonglong) rangeStart )
                                    .arg( (qulonglong) rangeEnd )

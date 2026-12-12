@@ -666,6 +666,84 @@ static const bool s_reg_assertlatencyreport = (
     ), true
 );
 
+// ------------------------------------- assert-heard-position (proposal 60 M11)
+
+QStringList SAssertHeardPositionAction::knownAttributes() const
+{
+    return { QStringLiteral("contains"), QStringLiteral("absent") };
+}
+
+SApplyResult SAssertHeardPositionAction::apply(SProject * /*project*/)
+{
+    SApplication &app = SApplication::app();
+    SMainWindow *win = nullptr;
+    for (QWidget *w : QApplication::topLevelWidgets()) {
+        if ((win = qobject_cast<SMainWindow *>(w))) break;
+    }
+    // THE PUMPS' OWN VALUES: what the metering pump and the playhead poll
+    // emitted, each beside the raw locator it converted. Nothing recomputed.
+    QString got = app.describeHeardPosition();
+
+    // THE ARRANGER'S CURSOR: localPlayhead() as paintEvent asks it, between
+    // two reads of the raw locator. The RT thread publishes about every
+    // device block, so a pair that straddles a publication is read again.
+    QString view = QStringLiteral("-");
+    if (win) {
+        win->ensureViewShell();   // the master arranger, as assert-view-playhead
+        for (int attempt = 0; attempt < 50; ++attempt) {
+            const offset_t before = app.getGlobalLocatorPos();
+            offset_t pos = 0;
+            bool sounding = false;
+            if (!win->viewPlayheadFor(QString(), pos, sounding)) break;
+            if (app.getGlobalLocatorPos() != before) continue;
+            view = QString::number((qlonglong) (before - pos));
+            break;
+        }
+    }
+    // THE TRANSPORT READOUT: refreshed by the playhead poll's own signal, so
+    // its last frame pairs with the raw locator that poll converted.
+    QString readout = QStringLiteral("-");
+    offset_t shown = 0;
+    if (win && win->transportReadoutFrames(shown))
+        readout = QString::number((qlonglong) (app.lastDrawnFromLocator() - shown));
+    got += QStringLiteral("viewLag=%1|readoutLag=%2|").arg(view, readout);
+
+    if (!contains_.isEmpty() && !got.contains(contains_)) {
+        qWarning().noquote() << "assert-heard-position FAILED: seam is"
+                             << ("\"" + got + "\"") << "which lacks"
+                             << ("\"" + contains_ + "\"");
+        return {false, nullptr};
+    }
+    if (!absent_.isEmpty() && got.contains(absent_)) {
+        qWarning().noquote() << "assert-heard-position FAILED: seam is"
+                             << ("\"" + got + "\"") << "which contains"
+                             << ("\"" + absent_ + "\"");
+        return {false, nullptr};
+    }
+    qDebug().noquote() << "assert-heard-position: OK -" << ("\"" + got + "\"");
+    return {true, nullptr};
+}
+
+void SAssertHeardPositionAction::writeXml(QDomElement &elem) const
+{
+    if (!contains_.isEmpty()) elem.setAttribute("contains", contains_);
+    if (!absent_.isEmpty())   elem.setAttribute("absent", absent_);
+}
+
+bool SAssertHeardPositionAction::readXml(const QDomElement &elem, int /*version*/)
+{
+    contains_ = elem.attribute("contains");
+    absent_   = elem.attribute("absent");
+    return !contains_.isEmpty() || !absent_.isEmpty();
+}
+
+static const bool s_reg_assertheardposition = (
+    SActionRegistry::instance().registerType(
+        QStringLiteral("assert-heard-position"),
+        []{ return new SAssertHeardPositionAction; }
+    ), true
+);
+
 // ------------------------------------- press-record / recording-dialog (QBX-290)
 
 static SMainWindow *sMainWindow()

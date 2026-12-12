@@ -1,0 +1,124 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  PROPOSAL 60 M11 (QBX-415, D6; shell inv. 6, 25): THE METERS, THE DRAWN
+  PLAYHEAD AND MIDI OUT FOLLOW WHAT IS HEARD - out + D.
+
+  Track 1 is a MONITORED LATENT CHAIN (tw.test.clap.sine, then
+  tw.test.clap.latency at 10240 frames, armed for MIDI, monitor on), so the
+  live lane reads the backing 10240 frames late (M10, shell inv. 97): D =
+  10240. Track 0 sends two notes to the capture MIDI port, at 48000 and 96000.
+  The capture backend reports an output latency of one buffer, 1024 frames.
+
+  (A) Constrain OFF, playing: `assert-heard-position` reads what the metering
+      pump and the playhead poll EMITTED, each against the raw locator it
+      converted, and the master arranger's drawn cursor and the transport
+      readout against the raw locator: every lag is out + D = 11264 - meters
+      and playhead agree, and both are on the heard position. MIDI out lands
+      with the backing as heard: at 48000 + D and 96000 + D in the capture's
+      own frames (`assert-midi-out` maps a message's host time through the
+      audio capture's block log and subtracts the device latency, so `at` is
+      the ENGINE frame being heard; the backing heard there is at - D).
+  (B) Stopped: the gate drops to 0, so every lag is 0 (the playhead steps
+      forward to the locator, shell inv. 6's stated consequence).
+  (C) Constrain ON, playing: D = 0, every lag 1024, MIDI out on time (48000,
+      96000) - as before M11, where the meters trailed the device latency
+      alone.
+
+  THE ARM COMES AFTER PLAY, in both runs: the transport then opens the
+  device, so the capture (audio block log and MIDI recording alike) starts
+  with the run and `at` counts from it. Armed before Play, the live lane
+  would open the device at the arm and the capture would count from there.
+  Both notes are after the arm (about 0.3 s), so both are sent under its D.
+
+  On main (ac044d44) MIDI out landed at 48000 and 96000 with D = 10240 too -
+  D frames EARLY against the backing - and, by main's code, the meters
+  trailed the raw locator by 1024 and the playhead was the raw locator
+  (no seam existed; the M11 sabotage arms that restore main's code measure
+  meterLag=1024 and drawnLag=0, viewLag=0, readoutLag=0).
+
+  Env (CMakeLists.txt): SMARAGD_CAPTURE_SPEED=1, RUN_SERIAL; no audio input
+  backend (a MIDI-armed track has no audio input); MIDI on the capture
+  backend, the default.
+-->
+<SActionScript version="1" name="heard_position_backing_delay">
+
+  <setup project="new"/>
+
+  <actions>
+    <set-option key="transport/constrainDelayCompensation" value="false"
+                restoreAtExit="1"/>
+
+    <!-- Track 0: MIDI out, two notes. -->
+    <add-track index="-1"/>
+    <insert-midi-clip trackPath="0" timePos="0" duration="11520" name="notes"/>
+    <add-note clip="0,0" tick="1920" dur="960" key="64" velocity="100" channel="0"/>
+    <add-note clip="0,0" tick="3840" dur="960" key="67" velocity="100" channel="0"/>
+    <set-track-midi-output trackPath="0" port="capture" channel="2" offsetMs="0"/>
+
+    <!-- Track 1: the monitored latent instrument chain, D = 10240. -->
+    <add-track index="-1"/>
+    <insert-plugin trackPath="1" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <insert-plugin trackPath="1" slotIndex="1" format="clap"
+                   uid="tw.test.clap.latency" name="Smaragd Test Latency" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <set-plugin-param trackPath="1" slotIndex="1" paramId="1" value="10240"/>
+    <assert-plugin-latency trackPath="1" slotIndex="1" contains="cached=10240|"/>
+    <set-track-input trackPath="1" input="midi:capture:any"/>
+    <set-monitor-mode trackPath="1" mode="on"/>
+
+    <!-- ===== (A) playing, D = 10240 ===================================== -->
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead minAdvance="4096" timeoutMs="30000"/>
+    <arm-track trackPath="1" armed="1"/>
+    <wait-ms ms="300"/>
+    <assert-live-plan contains=" backingDelay=10240 liveLatency=10240 constrain=0 "/>
+    <wait-playhead position="72000" timeoutMs="30000"/>
+    <wait-ms ms="200"/>
+    <assert-heard-position contains="out=1024|backingDelay=10240|heard=11264|meterLag=11264|drawnLag=11264|playing=1|viewLag=11264|readoutLag=11264|"/>
+    <!-- A LOCATE while playing draws the heard position of the new locator
+         at once, not the raw one for a tick. Well after both notes and their
+         note-offs have gone out (the last, key 67's off, is heard at 108000,
+         so sent near raw 120300): a locate DROPS the MIDI queue, and one
+         landing just after key 67's on was due (raw ~108300; 110000 in the
+         first version) could drop it unsent - seen once in 13 runs. -->
+    <wait-playhead position="135000" timeoutMs="30000"/>
+    <set-locator position="200000"/>
+    <assert-heard-position contains="|drawnLag=11264|playing=1|"/>
+    <wait-ms ms="500"/>
+    <toggle-playback play="0"/>
+    <dump-midi-capture filename="hpbd_on.txt" minCount="4"/>
+    <assert-midi-out kind="noteon" key="64" channel="2" at="58240" tolerance="4096" count="1"/>
+    <assert-midi-out kind="noteon" key="67" channel="2" at="106240" tolerance="4096" count="1"/>
+
+    <!-- ===== (B) stopped: no compensation ================================ -->
+    <wait-ms ms="200"/>
+    <assert-heard-position contains="|meterLag=0|drawnLag=0|playing=0|viewLag=0|readoutLag=0|"/>
+    <arm-track trackPath="1" armed="0"/>
+    <wait-ms ms="400"/>
+
+    <!-- ===== (C) constrain on: D = 0 ===================================== -->
+    <set-option key="transport/constrainDelayCompensation" value="true"/>
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead minAdvance="4096" timeoutMs="30000"/>
+    <arm-track trackPath="1" armed="1"/>
+    <wait-ms ms="300"/>
+    <assert-live-plan contains=" backingDelay=0 liveLatency=10240 constrain=1 "/>
+    <wait-playhead position="72000" timeoutMs="30000"/>
+    <wait-ms ms="200"/>
+    <assert-heard-position contains="out=1024|backingDelay=0|heard=1024|meterLag=1024|drawnLag=1024|playing=1|viewLag=1024|readoutLag=1024|"/>
+    <wait-ms ms="2400"/>
+    <toggle-playback play="0"/>
+    <dump-midi-capture filename="hpbd_constrained.txt" minCount="4"/>
+    <assert-midi-out kind="noteon" key="64" channel="2" at="48000" tolerance="4096" count="1"/>
+    <assert-midi-out kind="noteon" key="67" channel="2" at="96000" tolerance="4096" count="1"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="2"/>
+  </assertions>
+
+</SActionScript>

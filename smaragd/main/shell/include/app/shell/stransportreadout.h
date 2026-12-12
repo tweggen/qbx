@@ -75,6 +75,9 @@ public:
      *  empty. widthPinned() is all three: nothing this widget shows can move
      *  anything right of it. */
     bool widthPinned() const;
+    /** The position frame the last setState() showed (proposal 60 M11: the
+     *  DRAWN playhead, SApplication::drawnPlayheadPos(); shell inv. 6). */
+    offset_t positionFrames() const { return position_; }
 
     // The formatting, exposed for setState() and for anyone else that must
     // spell a position the way the ruler does.
@@ -93,6 +96,7 @@ private:
     QLabel *role_ = nullptr;
     bool    bars_ = true;
     QString selFrames_ = QStringLiteral( "-" );
+    offset_t position_ = 0;
 };
 
 #endif // _STRANSPORTREADOUT_H_
