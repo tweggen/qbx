@@ -4854,7 +4854,10 @@ latent chain is placed for the UNDELAYED backing, i.e. D late, until M11
 subtracts D, D4); a D change crossfading a frozen read inside the pump
 (implemented, no case measures the blend); the metronome across a D change
 (it jumps, uncrossfaded; a click is short); a cycle shorter than D at the
-timeline's start (handled in the engine, unit-level only); Windows and macOS.
+timeline's start (handled in the engine, unit-level only); the ring gate
+raised to the publication's epoch and the epoch-0 flip for a D-only change
+(each was sabotaged and no case failed: on these graphs the pages and the
+flip land within a pull); Windows and macOS.
 
 ## inv. 98 — CONSTRAIN DELAY COMPENSATION stops delaying the backing and nothing else; live paths stay aligned with each other through REAL delay lines (proposal 60 M10, D3, D14, D15; QBX-414)
 

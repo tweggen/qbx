@@ -1225,6 +1225,33 @@ M6 closes that. As built:
   track, read by the pump at +9600), `qxa.live_metronome_backing_delay` (the
   click at +9600 on its grid, back with constrain on), `playback_test`
   "proposal 60 M10", `check_pref_groups`.
+- **Sabotage** (each arm alone, rebuilt, restored from the harness's own
+  bytes; the four cases, plus `playback_test` where named):
+
+  | arm | caught by |
+  |---|---|
+  | the RT ignores D (`setLiveBackingDelay` stores 0) -- main's behaviour | `live_backing_delay` (no flip, backing at 143921 after the arm), `live_backing_delay_pump` (the top-level backing, read by the RT) |
+  | no alignment lines (`alignDelay` 0) | `live_lanes_aligned` (every section, audio and instruments, and the seam) |
+  | THE REJECTED DESIGN: constrain drops the live alignment | `live_lanes_aligned` (C) and the instruments with constrain on |
+  | THE REJECTED ALTERNATIVE (Cubase/Logic): constrain bypasses the latent plugins | `live_backing_delay` (the monitored input no longer late by the chain), `live_lanes_aligned` (C, D) |
+  | constrain ignored (D always the live latency) | `live_backing_delay` (C: no second flip, backing still delayed), `live_lanes_aligned` (seam), `live_metronome_backing_delay` (C) |
+  | the metronome pulled at pos | `live_metronome_backing_delay` (B) |
+  | frozen inputs read at pos in the pump | `live_backing_delay_pump` (B's folder child, every onset of C) |
+  | no lead-in (a negative root-read clamped to 0) | `playback_test` "M10" only: every qxa arm lands at a positive root-read |
+  | the pump's bypass copy undelayed (no D13 line) | `live_lanes_aligned` (B) |
+  | no history carried into a rebuilt plan's line | `live_lanes_aligned` (A': a 4800-frame hole) |
+  | `setLiveMasterClosure` re-syncs on every publication (main's code) | `live_backing_delay` (C: the constrain flip cancelled) |
+  | `check_pref_groups`: the row missing from `sprefgroups.cpp`, in the wrong group, or missing from inv. 81's table | the checker, all three |
+  | the ring gate not raised to the publication's epoch (T4) | NOTHING: the walk's bump and the wiring's land microseconds apart on this graph |
+  | a D-only change holding the CURRENT epoch (the first version) | NOTHING once the re-sync defect above was fixed: the next pull flips before the old offset leaves its held page |
+  | the pump's frozen-offset crossfade off (a hard cut) | NOTHING: no case measures the blend at a D change inside the pump |
+
+  The first harness run also failed `live_metronome_backing_delay` under
+  arms that cannot touch it: with the click on before Play its lane opened
+  the device and the capture's start wandered against the transport (25
+  stripped blocks, then 1). The click is now switched on after Play (the
+  frozen lane opens the device), stable over five runs, and those arms were
+  re-run.
 - **"Exactly", and where it is not.** The backing's delay, the live paths'
   alignment with each other and the click are exact (an offset read, the same
   pump block, a positional pull). The monitored input against the backing is
