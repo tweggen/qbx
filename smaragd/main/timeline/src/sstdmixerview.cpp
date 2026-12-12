@@ -6843,6 +6843,20 @@ void SStdMixerView::recalcPageStep()
     if( pageFrames < 0 ) pageFrames = 0;
     if( pageFrames > 0x7fffffff ) pageFrames = 0x7fffffff;
     const int ps = (int) pageFrames;
+    // QBX-423: the bar's signals stay blocked across the WHOLE range update,
+    // not only across the value sync. The canvas is the authority for the
+    // pan (QBX-255), so nothing this function does to the bar may write back
+    // into it -- and setMaximum() does, whenever the new maximum is below the
+    // bar's OLD value: QAbstractSlider clamps the value and emits
+    // valueChanged() -> timeSliderMoved() -> setLeftOffset(the new maximum),
+    // nested inside the setLeftOffset() that called us. That is a jump LEFT
+    // from beyond the content end: the extent shrinks to max(dur, floor), and
+    // the canvas landed on `extent - pageStep` instead of where it was sent
+    // (measured: set-lane-view scrollX=0 from 14392800 read 408000, and gdb
+    // put the second setLeftOffset under QAbstractSlider::setValue <-
+    // setMaximum <- recalcPageStep <- leftOffsetChanged). The same clamp hit
+    // a follow page-flip back to an earlier cursor (a loop wrap).
+    const QSignalBlocker blockHoriz( qScrollHoriz_ );
     qScrollHoriz_->setPageStep( ps );
     qScrollHoriz_->setSingleStep( (ps/10)+1 );
     const offset_t extent = horizontalExtent();
@@ -6854,6 +6868,8 @@ void SStdMixerView::recalcPageStep()
     // horizontalExtent() is max(dur, cur + visSpan) and `ps` IS that visSpan,
     // so maximum >= cur identically -- the sync can never be clamped away,
     // not even at construction time when the canvas has no real width yet.
+    // (It is the bar's PREVIOUS value that a shrinking maximum clamps, which
+    // is why the blocker above has to cover setMaximum() too.)
     syncHScrollToCanvas_();
 
     // Vertical (fix/arranger-ui-fixes C): pixel-granular, so the page step is

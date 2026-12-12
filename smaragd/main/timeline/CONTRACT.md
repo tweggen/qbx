@@ -643,6 +643,30 @@ long-term shape.
     roundtrip.qxa` cannot see this, because `load-project` loads into the
     live project and does not rebuild the view.
 
+    **The bar never writes back into the canvas from a RANGE change
+    (QBX-423).** `maximum >= cur` holds for the NEW pan, but `setMaximum()`
+    clamps the bar's OLD value, and a clamp emits `valueChanged()` like any
+    other. A jump LEFT from beyond the content end (the extent shrinks from
+    `cur + visSpan` to `max(dur, floor)`) to a frame left of `extent -
+    pageStep` therefore went `setLeftOffset(target)` → `leftOffsetChanged`
+    → `recalcPageStep()` → `setMaximum()` clamps → `timeSliderMoved()` →
+    `setLeftOffset(extent - pageStep)`, nested inside the first call, and
+    the canvas ended on the bar's new maximum, not on the target. Measured
+    with gdb on `SMVActualView::setLeftOffset`: `set-lane-view scrollX="0"`
+    from 14392800 read 408000, the second call under
+    `QAbstractSlider::setValue` ← `setMaximum` ← `recalcPageStep`. Not the
+    verb, and not a late follow tick: the same clamp hit follow's own
+    page-flip back to an earlier cursor (a loop wrap), which left the cursor
+    out of view until the next tick. `recalcPageStep()` now holds ONE
+    `QSignalBlocker` on `qScrollHoriz_` across the page step, the maximum and
+    the value sync — the canvas is the authority (above), so nothing a range
+    update does to the bar may move it. Only a user's own scroll-bar gesture
+    reaches `timeSliderMoved()`. Gate: `arranger_hscroll_jump_left_past_
+    content.qxa` (the verb to 0, the verb to a non-zero frame, and a
+    backwards follow advance, each reading `scrollX=` and `hScroll=`), and
+    `follow_playhead_gesture_catchup.qxa`, whose note-drag section now runs
+    LAST after `set-lane-view scrollX="0"` instead of first as a workaround.
+
 53. **The lane paint is CLIPPED below the ruler band, and the head column
     has a matching clamp** (fix/arranger-ui-fixes C, a consequence of inv.
     27's pixel granularity). `SMVActualView::paintEvent()` wraps the lane
