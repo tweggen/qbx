@@ -172,7 +172,34 @@ public:
     // it plays (twComponent::publishPathLatency) and sets it before every
     // start, locate and re-root. 0 -- every project with no latent plugin --
     // is the pre-M6 engine, byte for byte.
-    void setReadAhead(uint64_t frames);
+    //
+    // PROPOSAL 60 M8 (QBX-413, D12): A RUNNING TRANSPORT FOLLOWS A CHANGE AT
+    // ONCE, UNDER THE FLIP CROSSFADE. `flipEpoch` says which pages are aligned
+    // for the new target: the root's content epoch right after the latency
+    // publication that produced it. While it is set, the RT keeps reading the
+    // root at the OLD offset from pages OLDER than it (the stale-page fallback
+    // of proposal 16 already serves them), and refuses to adopt a page of the
+    // new alignment at the old offset; the moment a page of epoch >= flipEpoch
+    // covers the NEW root-read position (and the readahead frontier is past
+    // it), the RT moves to it with the TIMELINE position unchanged -- the
+    // read-ahead jumps, the playhead does not -- and blends the first
+    // flipCrossfadeFrames() frames linearly from the old stream into the new
+    // one: out[i] = (1 - i/N) * old[i] + (i/N) * new[i], i < N, the live
+    // lane's flip ramp (twlivering.cc). Never a seek, so nothing is dropped
+    // and the transport never stops. kAdoptAtSeek (the default) is M6's
+    // contract: only a seek adopts the target.
+    static constexpr uint64_t kAdoptAtSeek = UINT64_MAX;
+    void setReadAhead(uint64_t frames, uint64_t flipEpoch = kAdoptAtSeek);
+    // The flip crossfade's length in engine frames (twSpeaker sets it to the
+    // live lane's 2.5 ms). 0 is a hard cut.
+    void setFlipCrossfadeFrames(uint32_t frames)
+    { flipFadeFrames_.store(frames, std::memory_order_relaxed); }
+    uint32_t flipCrossfadeFrames() const
+    { return flipFadeFrames_.load(std::memory_order_relaxed); }
+    // How many running-transport flips the RT has made (the M8 seam), and the
+    // length of the last one's crossfade.
+    uint64_t readAheadFlips() const { return readAheadFlips_.load(std::memory_order_relaxed); }
+    uint32_t lastFlipFadeFrames() const { return lastFlipFade_.load(std::memory_order_relaxed); }
     uint64_t readAhead() const { return readAhead_.load(std::memory_order_acquire); }
     // The read-ahead the NEXT seek adopts (what setReadAhead() last set).
     uint64_t pendingReadAhead() const { return pendingReadAhead_.load(std::memory_order_acquire); }
@@ -513,6 +540,26 @@ private:
     std::atomic<uint64_t> loopStartTl_{0};
     std::atomic<uint64_t> loopEndTl_{0};
     void adoptReadAhead_();   // readAhead_ = pending; loop bounds re-derived
+    // Proposal 60 M8: the flip (see setReadAhead()). pendingFlipEpoch_ is
+    // written BEFORE pendingReadAhead_ (release), so an RT that sees a new
+    // target sees its epoch. The rest is RT-private.
+    std::atomic<uint64_t> pendingFlipEpoch_{kAdoptAtSeek};
+    std::atomic<uint32_t> flipFadeFrames_{120};   // 2.5 ms at 48 kHz until set
+    std::atomic<uint64_t> readAheadFlips_{0};
+    std::atomic<uint32_t> lastFlipFade_{0};
+    uint64_t flipHoldEpoch_ = 0;     // RT: pages >= this are the NEW alignment
+    std::shared_ptr<twOutputPage> fadeOldPage_;   // RT: the old stream's page
+    std::size_t fadeOldOffset_ = 0;  // RT: frame in fadeOldPage_ of fade frame 0
+    uint32_t fadeLen_ = 0;           // RT: N of the running crossfade
+    uint32_t fadeDone_ = 0;          // RT: frames of it already applied
+    // RT, at the top of every batch: arm the hold, or make the flip.
+    // `want`: the engine frames this pull will read (every page they touch
+    // at the new position must already be of the new alignment).
+    void maybeFlipReadAhead_(twComponent *root, uint64_t want);
+    // RT: blend the next `n` frames of channel `c` (already holding the NEW
+    // stream at `dst`) with the old one; the caller advances fadeDone_ once.
+    void blendFlipFade_(float *dst, std::size_t c, std::size_t n) const;
+    void cancelFlipFade_() { fadeLen_ = fadeDone_ = 0; fadeOldPage_.reset(); }
     std::atomic<uint64_t> currentPos_{0};
 
     // Live-seek request (requestSeek): posted by the UI thread, adopted by the

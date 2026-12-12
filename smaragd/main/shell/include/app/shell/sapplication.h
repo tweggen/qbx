@@ -485,6 +485,12 @@ public:
     // SAppContext: a track was armed / disarmed, or its input or monitor mode
     // moved. One plan rebuild, here, on the main thread.
     void liveLanesChanged() override;
+    // SAppContext (proposal 60 M8): the path latency was re-published; a
+    // running transport's read-ahead follows at once.
+    void pathLatencyPublished() override;
+    // SAppContext (proposal 60 M8): a plugin's real latency change; the live
+    // plan is republished.
+    void pluginLatencyChanged() override;
 
     // Test output directory for artifacts (screenshots, renders, etc.)
     void setTestOutputDir(const QString &path);

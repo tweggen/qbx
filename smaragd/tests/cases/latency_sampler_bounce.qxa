@@ -20,14 +20,14 @@
   channel is 1000 frames LATE.
 
   (A) Both layers at their first generation: lag 0, R == L.
-  (B) Lat's Latency changes at RUNTIME to 480 (set-plugin-param). The render
-      in which the plugin first sees it bounces with the cached alignment
-      (proposal 60 M3's limit, M8's to close) and is not asserted. Once the
-      slot's poll has looked, the next render's start publishes path(Lat) =
-      480 BEFORE the sampler settle, so the settle finds the layer's key
-      moved by its read-ahead alone (the content epoch did not move) and
-      bounces it again: generation 3, lag 0, R == L. Nothing between the
-      poll and that render publishes.
+  (B) Lat's Latency changes at RUNTIME to 480 (set-plugin-param). Since M8
+      (QBX-413) the host edit is settled before it renders and the real
+      change re-publishes path(Lat) = 480 at once, so the FIRST render after
+      it already bounces the layer at the new read-ahead: generation 2, lag
+      0, R == L (M7 as first merged asserted M3's limit here: the first
+      render at the cached alignment, generation 3 only after the poll).
+      Once the slot's poll has looked, the next render finds the layer's key
+      unchanged and does NOT bounce again: still generation 2, still aligned.
 -->
 <SActionScript version="1" name="latency_sampler_bounce">
   <setup project="new"/>
@@ -95,12 +95,25 @@
 
     <!-- ===== (B) the latency changes at runtime ========================= -->
     <set-plugin-param trackPath="Lat:0" slotIndex="0" paramId="1" value="480"/>
+    <!-- M8: the first render after the edit is already aligned. -->
     <render filename="lsb_b_first.wav" format="wav" quality="10" durationSec="3.0"/>
     <assert-sampler-layer trackPath="1" slotIndex="0" layer="2" generation="2" renders="2"/>
+    <assert-audio-onset filename="lsb_b_first.wav" channel="1" refChannel="0"
+                        minFrame="0" maxFrame="0"/>
+    <!-- The note's frame plus the sawtooth's own onset (the dry track's
+         54618 in latency_fixture_render, one frame later through the
+         voice), on BOTH channels: the voice starts on time. -->
+    <assert-audio-onset filename="lsb_b_first.wav" channel="0" minFrame="54619" maxFrame="54619"/>
+    <assert-audio-onset filename="lsb_b_first.wav" channel="1" minFrame="54619" maxFrame="54619"/>
+    <assert-audio-energy filename="lsb_b_first.wav" startFrame="48000" frameCount="48000"
+                         channel="1" minRms="0.060" maxRms="0.073"/>
+    <assert-channels-differ filename="lsb_b_first.wav" channelA="0" channelB="1"
+                            minRmsDelta="0" minDiffRms="0.000000001" expectReject="true"/>
+    <!-- The poll finds nothing new: the next render bounces nothing. -->
     <wait-ms ms="800"/>
     <assert-plugin-strip trackPath="Lat:0" slotIndex="0" contains="|latency=480|"/>
     <render filename="lsb_b.wav" format="wav" quality="10" durationSec="3.0"/>
-    <assert-sampler-layer trackPath="1" slotIndex="0" layer="2" generation="3" renders="3"/>
+    <assert-sampler-layer trackPath="1" slotIndex="0" layer="2" generation="2" renders="2"/>
     <assert-audio-onset filename="lsb_b.wav" channel="1" refChannel="0"
                         minFrame="0" maxFrame="0"/>
     <!-- The note's frame plus the sawtooth's own onset (the dry track's

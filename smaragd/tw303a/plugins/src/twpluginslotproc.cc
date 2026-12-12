@@ -976,6 +976,37 @@ twPluginSlotProcessor::LatencyRead twPluginSlotProcessor::pollLatency( bool forc
     return r;
 }
 
+twPluginSlotProcessor::LatencyRead twPluginSlotProcessor::settleAfterHostEdit()
+{
+    LatencyRead r;
+    std::unique_lock<std::mutex> lock( mutex_, std::try_to_lock );
+    if( !lock.owns_lock() ) {
+        // A render holds the processor. Flush through the format's own lock,
+        // and wait for the render only if an instance now asks to be looked
+        // at; otherwise there is nothing to answer.
+        bool asked = false;
+        for( const std::unique_ptr<twPlugin> &p : instances_ )
+            if( p ) { p->flushParamEdits(); asked = asked || p->restartRequestPending(); }
+        if( !asked ) {
+            r.before = r.now = latency_.load( std::memory_order_acquire );
+            return r;
+        }
+        lock.lock();
+    } else {
+        for( const std::unique_ptr<twPlugin> &p : instances_ )
+            if( p ) p->flushParamEdits();
+    }
+    const std::uint32_t asked = takeRequests_nolock();
+    r.external  = ( asked & twPlugin::kRestartRequestRestart ) != 0;
+    r.requested = asked != twPlugin::kRestartRequestNone;
+    if( !r.requested ) {
+        r.before = r.now = latency_.load( std::memory_order_acquire );
+        return r;
+    }
+    rereadLatency_nolock( r, r.external );
+    return r;
+}
+
 twPluginSlotProcessor::LatencyRead twPluginSlotProcessor::rereadLatency()
 {
     LatencyRead r;

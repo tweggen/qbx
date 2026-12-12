@@ -102,7 +102,10 @@ P + path(root), and that offset is applied at exactly one seam per consumer:
   path(root)`; `onPosition` publishes timeline.
 - `AudioEngine`: everything it owns is root-read; everything crossing its API
   (`seekTo`, `requestSeek`, `setLoopBoundaries`, `currentPosition`) is
-  timeline. A read-ahead change is adopted only together with a seek.
+  timeline. A read-ahead change is adopted together with a seek, or (M8,
+  QBX-413) while the transport runs by a FLIP that moves the root-read
+  position and the read-ahead by the same amount, so the timeline does not
+  move (playback CONTRACT, the read-ahead section, item 6).
 - `twLevelProbe`: measures its tap at `pos + path(tap)` (a track's rewire
   carries its material path(track) late in its own output).
 

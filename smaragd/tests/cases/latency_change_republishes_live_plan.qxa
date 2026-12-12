@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  PROPOSAL 60 M8 (QBX-413): A REAL LATENCY CHANGE REPUBLISHES THE LIVE PLAN;
+  A RE-REPORT OF THE SAME VALUE DOES NOT.
+  The live plan is a snapshot built on the main thread. M10 builds the live
+  path latencies and the backing delay D into it, so from M8 on a plugin's
+  real latency change must rebuild it, as a solo or a mute flip does
+  (QBX-307, QBX-311). Until M10 the plan carries no latency, so what can be
+  witnessed is THAT it was republished for the change: describePlan() counts
+  `latencyRepublishes=`, the plans SLiveMonitor published in answer to a real
+  latency change (SAppContext::pluginLatencyChanged, queued by SPluginSlot
+  after it re-published the path).
+  THE SHAPE: one track armed and monitored through tw.test.clap.latency, so
+  a live plan exists and the latent slot is the pump's.
+  (1) The control: the plan, no latency republish yet.
+  (2) A REAL change (1000 -> 480): exactly one republish, and the cache moved.
+  (3) The SAME value again (480 -> 480): a host edit that makes the plugin
+      re-report its latency, unchanged. No republish (trap T1's rule, here
+      on the live side).
+  (4) Fifty resets re-reporting the same value: none either.
+  RUN_SERIAL with a real input (the live list in smaragd/CMakeLists.txt):
+  without an input the armed track never becomes live and no plan exists.
+  KEY WRITTEN: none.
+-->
+<SActionScript version="1" name="latency_change_republishes_live_plan">
+  <setup project="new"/>
+  <actions>
+    <add-track index="-1"/>
+    <set-track-name trackPath="0" name="Arm"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="clap"
+                   uid="tw.test.clap.latency" name="Smaragd Test Latency" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <assert-plugin-strip trackPath="0" slotIndex="0" contains="|latency=1000|"/>
+    <set-track-input trackPath="0" input="audio:file:3"/>
+    <set-monitor-mode trackPath="0" mode="on"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-ms ms="400"/>
+    <!-- ===== (1) the control ============================================== -->
+    <assert-live-plan contains="[Arm live= frozen=]" />
+    <assert-live-plan contains="latencyRepublishes=0"/>
+    <!-- ===== (2) a real change ============================================ -->
+    <set-plugin-param trackPath="0" slotIndex="0" paramId="1" value="480"/>
+    <wait-ms ms="300"/>
+    <assert-plugin-latency trackPath="0" slotIndex="0" contains="cached=480|"/>
+    <assert-live-plan contains="latencyRepublishes=1"/>
+    <!-- ===== (3) the same value again ===================================== -->
+    <set-plugin-param trackPath="0" slotIndex="0" paramId="1" value="480"/>
+    <wait-ms ms="300"/>
+    <assert-live-plan contains="latencyRepublishes=1"/>
+    <!-- ===== (4) fifty same-value re-reports =============================== -->
+    <plugin-reset-storm trackPath="0" slotIndex="0" count="50" idleMs="300"/>
+    <wait-ms ms="300"/>
+    <assert-live-plan contains="latencyRepublishes=1"/>
+    <arm-track trackPath="0" armed="0"/>
+  </actions>
+  <assertions>
+    <assert-track-count equals="1"/>
+  </assertions>
+</SActionScript>

@@ -313,6 +313,19 @@ public:
      * `plan=none` when no pump or no plan.
      */
     QString describePlan() const;
+    // Since proposal 60 M8 describePlan() ends with " latencyRepublishes=<n>":
+    // the plans published in answer to a plugin's REAL latency change
+    // (pluginLatencyChanged() below).
+
+    /**
+     * A plugin's latency REALLY changed (proposal 60 M8, D7): the plan is
+     * rebuilt and republished, as for any other plan input (refresh()). Until
+     * M10 the plan carries no latency of its own; M10's live path latencies
+     * and backing delay D are what this keeps current. A re-report of the
+     * same value never reaches here (SPluginSlot compares first). Counted in
+     * describePlan() when a plan was in fact published.
+     */
+    void pluginLatencyChanged();
 
 private slots:
     void finishDisarm();
@@ -641,6 +654,10 @@ private:
     bool liveOpened_ = false;
     QString lastRefusal_;
     std::vector<std::uintptr_t> publishedSignature_;
+    // Proposal 60 M8: plans handed to the pump, and those handed in answer
+    // to a real latency change (see pluginLatencyChanged()).
+    quint64 plansPublished_     = 0;
+    quint64 latencyRepublishes_ = 0;
     // QBX-384/385: the processors this monitor made live-owned, and the
     // derivation the last refresh() acted on.
     std::vector<OwnedProc>      owned_;

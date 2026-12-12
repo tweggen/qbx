@@ -212,14 +212,19 @@ L1. PATH AND ALIGN ARE PUBLISHED VALUES, COMPUTED ON THE MAIN THREAD (M4).
    lanes at P - Lin), every component its path
    (pathLatencyFrames()). Then every component whose OUTPUT a moved value
    changes -- a sum whose align moved, an insert whose Lin, bypass delay or
-   port align moved, a gain stage whose Lin moved, and everything downstream
-   of any of them on the walk -- has its content
-   epoch bumped, AFTER the stores, so a page stamped with the new epoch was
-   rendered with the new values. Nothing in a render walks the graph. Who
-   publishes: RenderSession::start() over its root (D11), twSpeaker before
-   every playback start, locate and re-root (M6), SProject::
-   publishLatency() over every root (coalesced after every render-path
-   invalidation, and run by assert-path-latency before it reads).
+   port align moved, a gain stage whose Lin moved, an insert whose OWN
+   latency moved (since M8, QBX-413), and everything downstream of any of
+   them on the walk -- has its content epoch bumped, AFTER the stores, so a
+   page stamped with the new epoch was rendered with the new values. A
+   sibling whose output did not move keeps its pages. Nothing in a render
+   walks the graph. Who publishes: RenderSession::start() over its root
+   (D11), twSpeaker before every playback start, locate and re-root (M6),
+   SProject::publishLatency() over every root (coalesced after every
+   render-path invalidation, at once on a plugin's REAL latency change since
+   M8, and run by assert-path-latency before it reads); since M8 every
+   SProject publication also reaches a running engine
+   (SAppContext::pathLatencyPublished -> twSpeaker::followPathLatency, playback
+   CONTRACT).
 L2. A SUM'S ALIGNMENT IS AN OFFSET READ. twMixer reads an aligned input's
    producer over [P - align, P - align + N), two grid pages at most, both
    fetched through fetchInputPage() in ascending order and both declared by

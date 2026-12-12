@@ -145,9 +145,14 @@ public:
     // plugin_restart_no_livelock.
     //
     // A REAL LATENCY CHANGE updates the processor's cache (through the format's
-    // restart) and emits latencyChanged() for the badge, and NOTHING ELSE: no
-    // page is staled (M8 re-aligns). A parameter-COUNT change is the one the
-    // editor always acted on and still does: notifyPluginEdited().
+    // restart), emits latencyChanged() for the badge, and -- since proposal 60
+    // M8 -- RE-ALIGNS at once (realignForLatency_()): the project's path
+    // latency is re-published (which stales exactly what moved: this insert
+    // and everything after it on the walk, plus every sum whose align moved),
+    // a running transport's read-ahead follows under the flip crossfade, and
+    // the live plan is republished. A re-report of the same value still does
+    // none of it (trap T1). A parameter-COUNT change is the one the editor
+    // always acted on and still does: notifyPluginEdited().
     //
     // pollLatency() is the slot's own drain, run by a low-rate main-thread
     // timer for EVERY slot, so a slot with no editor open -- a preset load,
@@ -170,6 +175,9 @@ public:
     //   restarts= format restarts performed (an external CLAP restart request,
     //             honoured; or a real change a look found); echoes raised during
     //             one are never answered, so this is bounded by the requests
+    //   realigns= real changes that re-published the path latency (M8); equal
+    //             to changes= except for a change found while the slot had no
+    //             project
     // Every field ends in "|" and fields are appended, never inserted
     // (assert-* verbs match substrings, so "|changes=1|" is exact).
     QString describeLatency() const;
@@ -515,6 +523,12 @@ private:
     // Account for one look (counters, logs, the signal, the param branch).
     void applyLatencyRead( const audio::twPluginSlotProcessor::LatencyRead &r,
                            bool fromRequest, const char *why );
+    // M8: a real change re-aligns (see the class comment above pollLatency()).
+    void realignForLatency_();
+    // M8: after a host parameter edit, hand the plugin its queued edits and
+    // answer what that made it ask, before anything renders with them.
+    void settleAfterHostEdit_();
+    bool settling_ = false;
     // Hand a newly attached model child to the child-adopted hook.
     void notifyChildAdopted_( SObject &child );
 
@@ -553,6 +567,7 @@ private:
     quint64      latChanges_     = 0;
     quint64      latRestarts_    = 0;
     quint64      invalidations_  = 0;
+    quint64      latRealigns_    = 0;   // M8, see describeLatency()
 };
 
 #endif

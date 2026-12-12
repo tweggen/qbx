@@ -25,14 +25,17 @@
   (A') The same insert BYPASSED (D13): the bypass copy is delayed by the
       cached latency, so path and align do not move across the toggle and the
       render is the same aligned file.
-  (B) Latency set to 480 at runtime (set-plugin-param). A CLAP value reaches
-      the plugin inside its next process(), so the render in which the plugin
-      FIRST sees it is aligned with the cache it found, 1000: the latent
-      channel sits 520 frames EARLY. That is M3's recorded limit (proposal 60,
-      M3 correction: "the render AFTER the one in which the plugin first saw
-      the value"), and M8 owns it. Once the slot's poll has looked, the cache
-      reads 480, and the NEXT render's start publishes path 480 / align 480
-      and stales the master's pages aligned for 1000: lag 0, equal again.
+  (B) Latency set to 480 at runtime (set-plugin-param). Since M8 (QBX-413)
+      the edit is handed to the plugin AT ONCE (the CLAP flush) and the
+      restart it asks for is answered before anything renders: the cache
+      reads 480 and the path is re-published (path 480 / align 480, the
+      master's pages aligned for 1000 staled) by the time set-plugin-param
+      returns. So the VERY NEXT render is aligned: lag 0, equal. Before M8 the
+      plugin first saw 480 inside that render, which was aligned with the
+      cache it found (1000), and the latent channel sat 520 frames EARLY (M3's
+      recorded limit, which this case asserted until M8); only the render
+      after the slot's poll was aligned. A second render, after the poll
+      would have run, stays aligned.
   (C) The VST3 twin at its default: lag 0, equal.
 
   Watched failing (sabotage, QBX-409, each arm alone, rebuilt): see the M4
@@ -97,17 +100,23 @@
 
     <!-- ===== (B) the same instance, Latency 480 at runtime =============== -->
     <set-plugin-param trackPath="1" slotIndex="0" paramId="1" value="480"/>
+    <!-- M8: the cache and the alignment moved with the edit, before any
+         render or poll. One real change, one realign. -->
+    <assert-plugin-latency trackPath="1" slotIndex="0" contains="cached=480|"/>
+    <assert-plugin-latency trackPath="1" slotIndex="0" contains="|realigns=1|"/>
     <render filename="lat_clap480_first.wav" format="wav" quality="10" durationSec="4.0"/>
-    <!-- The plugin first sees 480 inside this render; the alignment is the
-         cache's 1000, so the latent channel is 520 frames EARLY (M3's limit,
-         M8's to close). The magnitude, and the direction from the absolute
-         onsets. -->
+    <!-- The FIRST render after the change is aligned (it was 520 frames
+         early before M8). -->
     <assert-audio-onset filename="lat_clap480_first.wav" channel="1" refChannel="0"
-                        minFrame="520" maxFrame="520"/>
+                        minFrame="0" maxFrame="0"/>
     <assert-audio-onset filename="lat_clap480_first.wav" channel="0" minFrame="54618" maxFrame="54618"/>
-    <assert-audio-onset filename="lat_clap480_first.wav" channel="1" minFrame="54098" maxFrame="54098"/>
+    <assert-audio-onset filename="lat_clap480_first.wav" channel="1" minFrame="54618" maxFrame="54618"/>
+    <assert-channels-differ filename="lat_clap480_first.wav" channelA="0" channelB="1"
+                            minRmsDelta="0" minDiffRms="0.000000001" expectReject="true"/>
+    <assert-render-policy maxMissPages="0"/>
     <!-- The cache, which the strip's latency= and the graph's own both read
-         since M3, follows once the slot's poll has looked. -->
+         since M3, stays where the edit put it once the slot's poll has
+         looked. -->
     <wait-ms ms="800"/>
     <assert-plugin-strip trackPath="1" slotIndex="0" contains="|latency=480|"/>
     <assert-path-latency trackPath="1" own="480" path="480" align="0"/>

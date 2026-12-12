@@ -149,6 +149,14 @@ public:
             r |= kRestartRequestLook;
         return r;
     }
+    bool restartRequestPending() const override
+    {
+        return restartWatch_.load( std::memory_order_acquire ) ||
+               latencyLook_.load( std::memory_order_acquire );
+    }
+    // Proposal 60 M8: QBX-332's flush, for the slot's settle after a host
+    // edit (see SPluginSlot::notifyPluginEdited()).
+    void flushParamEdits() override { flushQueuedEdits(); }
     void restart() override;
     bool supportsNativeEditor() const override { return hasGui_; }
     std::unique_ptr<twPluginEditor> createEditor() override;   // proposal 33 M6

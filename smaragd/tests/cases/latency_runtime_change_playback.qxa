@@ -1,0 +1,201 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  PROPOSAL 60 M8 (QBX-413): A LATENCY CHANGE WHILE PLAYING RE-ALIGNS AT ONCE,
+  UNDER THE FLIP CROSSFADE, AND PLAYBACK NEVER STALLS (D7, D1, D12).
+  Two tracks play the same sawtooth from frame 0, track 0 hard LEFT and dry,
+  track 1 hard RIGHT through tw.test.clap.latency. The latency is changed by
+  set-plugin-param WHILE THE TRANSPORT RUNS. What happens, in order:
+    1. the slot hands the plugin the edit at once (the CLAP flush) and
+       answers the restart it asks for: the cache moves (a real change);
+    2. the project re-publishes the path latency: the latent insert and
+       everything after it on the walk go stale, the master's align moves,
+       and the dry track's own pages stay as they are;
+    3. the running engine is handed the new root read-ahead with the epoch
+       of the re-aligned pages, keeps reading the OLD offset from the OLD
+       pages until the new ones are in, and then flips: the read-ahead jumps
+       by exactly the difference, the timeline does not, and the first
+       2.5 ms are a linear crossfade from the old stream into the new one.
+  Both streams carry the same material at the same timeline frame (the old
+  pages were aligned for the old read-ahead, the new ones for the new), so
+  what is HEARD does not move at all: D11's "playback starts on time" holds
+  across the change. The gate is therefore the strongest one there is: the
+  capture of the changed run is BYTE-IDENTICAL to the capture of a run with
+  no latent plugin at all (a dry control), over 1.5 s that span the change.
+  A stall (a short pull, silence inserted), a jump (the read-ahead moved
+  without the pages, or the pages without the read-ahead: the material skips
+  or repeats the difference) and a misalignment (the latent channel early or
+  late) each break the identity. assert-playback-readahead reads the engine:
+  the read-ahead moved by exactly the difference in ONE flip with one full
+  crossfade (120 frames), and the timeline was never moved by it.
+  The crossfade blends equal streams; it is written o + t(n - o), which is
+  exactly o when n == o, so it costs the identity nothing. Its per-sample
+  shape against the expected linear blend of DIFFERENT streams is gated in
+  playback_test "proposal 60 M8".
+  (A) The CONTROL: the same two tracks, no plugin.
+  (B) Latency 4800 -> 2400 at about 0.5 s into the run (a SHRINK).
+  (C) 2400 -> 7200 (a GROW), from a fresh start.
+  (D) THE LIVELOCK SHAPE WITH ALIGNMENT ARMED (trap T1): fifty resets of the
+      latent plugin while playing, each re-reporting the SAME latency. Every
+      one is an external restart request and is honoured (M3's ruling), none
+      is a change: 0 changes, no realign, no flip, and the run is still
+      byte-identical to the control.
+  (E) The latent track ALONE (the dry one muted; its control is (A')),
+      7200 -> 2400. No sum's align moves here: only the insert's OWN latency
+      does, and the walk must count that as a move of its output, or the
+      root's epoch does not move, the flip takes the OLD pages at the new
+      offset, and the material repeats the difference.
+  (F) The VST3 twin, 4800 -> 2400 while playing: a change found by the
+      slot's POLL, not by the edit (VST3 has no flush). The realign's
+      publication is the only one that sees it; the read-ahead flips and the
+      channels are equal from 1.25 s on.
+  On main (before M8) (B) fails: the latency change reached the cache only
+  through the slot's poll, nothing re-published the path, and the running
+  engine kept the old read-ahead until the next start or locate (M6's
+  limit), so the latent channel played 2400 frames EARLY from the change on.
+-->
+<SActionScript version="1" name="latency_runtime_change_playback">
+  <setup project="new"/>
+  <actions>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-sample trackPath="0" filePath="../test_sawtooth.wav" timePos="0"/>
+    <add-sample trackPath="1" filePath="../test_sawtooth.wav" timePos="0"/>
+    <set-track-pan trackPath="0" pan="-1"/>
+    <set-track-pan trackPath="1" pan="1"/>
+    <!-- ===== (A) the control: no plugin ================================== -->
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead minAdvance="4096" timeoutMs="30000"/>
+    <wait-ms ms="2000"/>
+    <toggle-playback play="0"/>
+    <dump-playback-capture filename="rc_dry.wav" minFrames="96000" stripLeadZeroBlocks="1"/>
+    <assert-audio-onset filename="rc_dry.wav" channel="0" minFrame="6602" maxFrame="6634"/>
+    <!-- (A') the control for (E): the dry track muted, the right channel
+         alone. -->
+    <set-track-mute trackPath="0" muted="1"/>
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead minAdvance="4096" timeoutMs="30000"/>
+    <wait-ms ms="2000"/>
+    <toggle-playback play="0"/>
+    <dump-playback-capture filename="rc_dry_r.wav" minFrames="96000" stripLeadZeroBlocks="1"/>
+    <set-track-mute trackPath="0" muted="0"/>
+    <!-- ===== the latent insert at 4800, settled while stopped ============ -->
+    <insert-plugin trackPath="1" slotIndex="0" format="clap"
+                   uid="tw.test.clap.latency" name="Smaragd Test Latency" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <set-plugin-param trackPath="1" slotIndex="0" paramId="1" value="4800"/>
+    <!-- M8: the edit reached the cache and the alignment at once, with no
+         render and no poll in between. -->
+    <assert-plugin-strip trackPath="1" slotIndex="0" contains="|latency=4800|"/>
+    <assert-path-latency trackPath="0" own="0" path="0" align="4800"/>
+    <!-- ===== (B) 4800 -> 2400 while playing ================================ -->
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead minAdvance="4096" timeoutMs="30000"/>
+    <assert-playback-readahead contains="readAhead=4800|pending=4800|flips=0|"/>
+    <wait-ms ms="400"/>
+    <set-plugin-param trackPath="1" slotIndex="0" paramId="1" value="2400"/>
+    <assert-plugin-latency trackPath="1" slotIndex="0" contains="cached=2400|"/>
+    <wait-ms ms="2000"/>
+    <!-- One flip, one full crossfade, the read-ahead moved by exactly the
+         difference. -->
+    <assert-playback-readahead contains="readAhead=2400|pending=2400|flips=1|fade=120|"/>
+    <toggle-playback play="0"/>
+    <assert-path-latency trackPath="0" own="0" path="0" align="2400"/>
+    <dump-playback-capture filename="rc_shrink.wav" minFrames="96000" stripLeadZeroBlocks="1"/>
+    <assert-audio-onset filename="rc_shrink.wav" channel="1" refChannel="0"
+                        minFrame="0" maxFrame="0"/>
+    <assert-channels-differ filename="rc_shrink.wav" channelA="0" channelB="1"
+                            minRmsDelta="0" minDiffRms="0.000000001" expectReject="true"/>
+    <!-- THE GATE: what was heard across the change is what the dry control
+         played, frame for frame. -->
+    <assert-file-identical actual="rc_shrink.wav" expected="rc_dry.wav"
+                           startFrame="0" frameCount="96000"/>
+    <!-- ===== (C) 2400 -> 7200 while playing ================================ -->
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead minAdvance="4096" timeoutMs="30000"/>
+    <assert-playback-readahead contains="readAhead=2400|pending=2400|flips=0|"/>
+    <wait-ms ms="400"/>
+    <set-plugin-param trackPath="1" slotIndex="0" paramId="1" value="7200"/>
+    <wait-ms ms="2000"/>
+    <assert-playback-readahead contains="readAhead=7200|pending=7200|flips=1|fade=120|"/>
+    <toggle-playback play="0"/>
+    <dump-playback-capture filename="rc_grow.wav" minFrames="96000" stripLeadZeroBlocks="1"/>
+    <assert-channels-differ filename="rc_grow.wav" channelA="0" channelB="1"
+                            minRmsDelta="0" minDiffRms="0.000000001" expectReject="true"/>
+    <assert-file-identical actual="rc_grow.wav" expected="rc_dry.wav"
+                           startFrame="0" frameCount="96000"/>
+    <!-- ===== (D) fifty same-value re-reports while playing ================= -->
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead minAdvance="4096" timeoutMs="30000"/>
+    <wait-ms ms="300"/>
+    <assert-plugin-latency trackPath="1" slotIndex="0" contains="|changes=3|invalidations=3|"/>
+    <assert-plugin-latency trackPath="1" slotIndex="0" contains="|realigns=3|"/>
+    <plugin-reset-storm trackPath="1" slotIndex="0" count="50" idleMs="600"/>
+    <assert-log contains="plugin-reset-storm: 50 resets, 50 re-reports looked at, 0 changes, 0 invalidations, 50 restarts; idle 600 ms: 0 restarts"/>
+    <wait-ms ms="1500"/>
+    <!-- Exact counts: nothing invalidated, nothing re-aligned. -->
+    <assert-plugin-latency trackPath="1" slotIndex="0" contains="|changes=3|invalidations=3|"/>
+    <assert-plugin-latency trackPath="1" slotIndex="0" contains="|realigns=3|"/>
+    <assert-playback-readahead contains="readAhead=7200|pending=7200|flips=0|"/>
+    <toggle-playback play="0"/>
+    <dump-playback-capture filename="rc_storm.wav" minFrames="96000" stripLeadZeroBlocks="1"/>
+    <assert-file-identical actual="rc_storm.wav" expected="rc_dry.wav"
+                           startFrame="0" frameCount="96000"/>
+    <!-- ===== (E) the latent track ALONE: 7200 -> 2400 ====================== -->
+    <set-track-mute trackPath="0" muted="1"/>
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead minAdvance="4096" timeoutMs="30000"/>
+    <assert-playback-readahead contains="readAhead=7200|pending=7200|flips=0|"/>
+    <wait-ms ms="400"/>
+    <set-plugin-param trackPath="1" slotIndex="0" paramId="1" value="2400"/>
+    <wait-ms ms="2000"/>
+    <assert-playback-readahead contains="readAhead=2400|pending=2400|flips=1|fade=120|"/>
+    <toggle-playback play="0"/>
+    <dump-playback-capture filename="rc_alone.wav" minFrames="96000" stripLeadZeroBlocks="1"/>
+    <assert-file-identical actual="rc_alone.wav" expected="rc_dry_r.wav"
+                           startFrame="0" frameCount="96000"/>
+    <set-track-mute trackPath="0" muted="0"/>
+    <assert-render-policy maxMissPages="0"/>
+    <!-- ===== (F) the VST3 twin: a change found by the POLL ================= -->
+    <!-- A VST3 host edit reaches the plugin only inside its next process(),
+         and its kLatencyChanged is found by the slot's poll, after the edit's
+         own coalesced publication has come and gone with nothing moved. So
+         here the realign's publication is the ONLY one, and the flip follows
+         it. The first ~100 ms after the edit play the new latency under the
+         old alignment (VST3 has no flush), so the capture is not compared
+         with the control; R == L is asserted from 1.25 s on. -->
+    <remove-plugin trackPath="1" slotIndex="0"/>
+    <insert-plugin trackPath="1" slotIndex="0" format="vst3"
+                   uid="455457545453535654334C4154000000"
+                   name="TW Test VST3 Latency" vendor="Smaragd"
+                   path="twtestvst3.vst3" nIn="2" nOut="2"/>
+    <assert-plugin-strip trackPath="1" slotIndex="0" contains="state=Active"/>
+    <!-- VST3 parameters are NORMALIZED (plugins inv. 26): 4800 / 96000. -->
+    <set-plugin-param trackPath="1" slotIndex="0" paramId="1" value="0.05"/>
+    <render filename="rc_vst3_settle.wav" format="wav" quality="10" durationSec="0.5"/>
+    <wait-ms ms="800"/>
+    <assert-plugin-latency trackPath="1" slotIndex="0" contains="cached=4800|"/>
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead minAdvance="4096" timeoutMs="30000"/>
+    <assert-playback-readahead contains="readAhead=4800|pending=4800|flips=0|"/>
+    <wait-ms ms="400"/>
+    <set-plugin-param trackPath="1" slotIndex="0" paramId="1" value="0.025"/>
+    <wait-ms ms="2000"/>
+    <assert-plugin-latency trackPath="1" slotIndex="0" contains="cached=2400|"/>
+    <assert-playback-readahead contains="readAhead=2400|pending=2400|flips=1|fade=120|"/>
+    <toggle-playback play="0"/>
+    <dump-playback-capture filename="rc_vst3.wav" minFrames="96000" stripLeadZeroBlocks="1"/>
+    <assert-channels-differ filename="rc_vst3.wav" channelA="0" channelB="1"
+                            startFrame="60000" frameCount="30000"
+                            minRmsDelta="0" minDiffRms="0.000000001" expectReject="true"/>
+  </actions>
+  <assertions>
+    <assert-track-count equals="2"/>
+  </assertions>
+</SActionScript>

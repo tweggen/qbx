@@ -54,6 +54,48 @@ static const bool s_reg_set_locator = (
 // main/objects/track/src/ssettrackmuteaction.cpp next to set-track-solo. Its
 // XML is unchanged, index form included, so the committed cases are untouched.
 
+// --------------------------------------------- assert-playback-readahead (M8)
+
+SApplyResult SAssertPlaybackReadAheadAction::apply(SProject *)
+{
+    std::shared_ptr<twSpeaker> spk = SApplication::app().getSpeaker();
+    const QString desc = spk ? QString::fromStdString(spk->describeReadAhead())
+                             : QStringLiteral("speaker=none");
+    bool ok = true;
+    if (!contains_.isEmpty() && !desc.contains(contains_)) {
+        qWarning().noquote() << "assert-playback-readahead FAILED: got" << desc
+                             << "want contains" << contains_;
+        ok = false;
+    }
+    if (!absent_.isEmpty() && desc.contains(absent_)) {
+        qWarning().noquote() << "assert-playback-readahead FAILED: got" << desc
+                             << "want absent" << absent_;
+        ok = false;
+    }
+    if (ok) qInfo().noquote() << "assert-playback-readahead OK" << desc;
+    return {ok, nullptr};
+}
+
+void SAssertPlaybackReadAheadAction::writeXml(QDomElement &elem) const
+{
+    if (!contains_.isEmpty()) elem.setAttribute("contains", contains_);
+    if (!absent_.isEmpty())   elem.setAttribute("absent", absent_);
+}
+
+bool SAssertPlaybackReadAheadAction::readXml(const QDomElement &elem, int)
+{
+    contains_ = elem.attribute("contains");
+    absent_   = elem.attribute("absent");
+    return !contains_.isEmpty() || !absent_.isEmpty();
+}
+
+static const bool s_reg_assert_playback_readahead = (
+    SActionRegistry::instance().registerType(
+        QStringLiteral("assert-playback-readahead"),
+        []{ return new SAssertPlaybackReadAheadAction; }
+    ), true
+);
+
 // -------------------------------------------------------------- assert-locator
 
 SApplyResult SAssertLocatorAction::apply(SProject *project)

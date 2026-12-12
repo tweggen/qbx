@@ -1093,6 +1093,17 @@ void SLiveMonitor::publishPlan( const SLiveClosure &closure,
     pump_->setPlan( plan );
     pump_->start();
     publishedSignature_ = planSignature();
+    ++plansPublished_;
+}
+
+// PROPOSAL 60 M8: a plugin's real latency change is a plan input like a solo
+// or a fader. refresh() is THE rebuild trigger; it republishes when a live
+// lane exists and does nothing otherwise.
+void SLiveMonitor::pluginLatencyChanged()
+{
+    const quint64 before = plansPublished_;
+    refresh();
+    if( plansPublished_ > before ) ++latencyRepublishes_;
 }
 
 // --- the triggers -----------------------------------------------------------
@@ -2381,5 +2392,7 @@ QString SLiveMonitor::describePlan() const
              .arg( out >= 0 && out < (int) plan->tracks.size()
                        ? QString::fromStdString( plan->tracks[out].name )
                        : QStringLiteral( "none" ) );
+    // Proposal 60 M8, APPENDED (assert-* verbs match substrings).
+    s += QStringLiteral( " latencyRepublishes=%1" ).arg( latencyRepublishes_ );
     return s;
 }

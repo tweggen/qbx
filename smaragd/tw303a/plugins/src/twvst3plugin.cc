@@ -186,6 +186,10 @@ public:
         return ( handler_ && handler_->takeLatencyChanged() ) ? kRestartRequestLook
                                                               : kRestartRequestNone;
     }
+    bool restartRequestPending() const override
+    {
+        return handler_ && handler_->latencyChangedPending();
+    }
     void restart() override;
     bool supportsNativeEditor() const override { return hasGui_; }
     std::unique_ptr<twPluginEditor> createEditor() override;   // proposal 33 M3

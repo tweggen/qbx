@@ -4242,6 +4242,74 @@ static int testLatencyCache()
 }
 #endif
 
+// ---------------------------------------------------------------------------
+// Proposal 60 M8 (QBX-413): A REAL CHANGE STALES EXACTLY WHAT MOVED. The
+// latency walk counts an insert's OWN latency moving as a move of its output:
+// the insert and everything after it on the walk get a new content epoch, and
+// what lies BEFORE it (its source) keeps its pages. A re-publication of an
+// unchanged graph moves nothing. Without the own-latency term a graph whose
+// only path is the latent one moves no align, and nothing would stale at all:
+// the root's epoch would not move, and a running transport's flip
+// (AudioEngine::setReadAhead) would take the OLD pages at the new offset.
+static int testRealChangeStalesWhatMoved()
+{
+    std::cout << "=== proposal 60 M8: a real latency change stales exactly what moved ==="
+              << std::endl;
+    tw303aEnvironment env;
+    env.setSRate( 48000 );
+    auto makeProc = [&env]( std::uint32_t lat, WatchMock **out ) {
+        auto hold = std::make_shared<WatchMock *>( nullptr );
+        auto proc = std::make_shared<twPluginSlotProcessor>(
+            env,
+            [lat, hold]() -> std::unique_ptr<twPlugin> {
+                auto p = std::make_unique<WatchMock>( lat, false );
+                *hold = p.get();
+                return p;
+            },
+            twPluginIoLayout{ 2, 2 } );
+        proc->setChannelCount( 2 );
+        *out = *hold;
+        return proc;
+    };
+    WatchMock *latent = nullptr, *after = nullptr;
+    auto procA = makeProc( 1000, &latent );
+    auto procB = makeProc( 0, &after );
+    if( !check( latent && after, "M8: the watch mocks instantiate" ) ) return gFailures;
+
+    auto source = std::make_shared<TestSource>( env, 2 );
+    source->init();
+    auto insA = std::make_shared<twPluginInsert>( env, procA );
+    insA->init();
+    insA->setInput( 0, source->linkOutput( 0 ) );
+    auto insB = std::make_shared<twPluginInsert>( env, procB );
+    insB->init();
+    insB->setInput( 0, insA->linkOutput( 0 ) );
+
+    check( twComponent::publishPathLatency( insB ) == 1000, "M8: the path through the latent insert is 1000" );
+    const uint64_t s0 = source->contentEpochNow();
+    const uint64_t a0 = insA->contentEpochNow();
+    const uint64_t b0 = insB->contentEpochNow();
+    twComponent::publishPathLatency( insB );
+    check( source->contentEpochNow() == s0 && insA->contentEpochNow() == a0 &&
+           insB->contentEpochNow() == b0,
+           "M8: re-publishing an unchanged graph moves no epoch" );
+
+    // The plugin reports 480 and asks to be looked at: a real change.
+    latent->lat_.store( 480 );
+    latent->looked.store( true );
+    const twPluginSlotProcessor::LatencyRead r = procA->pollLatency( false );
+    check( r.changed && procA->latencyFrames() == 480, "M8: the cache moves 1000 -> 480" );
+    check( twComponent::publishPathLatency( insB ) == 480, "M8: the path follows, 480" );
+    check( insA->contentEpochNow() > a0, "M8: the latent insert's pages are stale (its OWN latency moved)" );
+    check( insB->contentEpochNow() > b0, "M8: ...and so are those of what follows it" );
+    check( source->contentEpochNow() == s0, "M8: ...and NOT those before it" );
+    const uint64_t a1 = insA->contentEpochNow(), b1 = insB->contentEpochNow();
+    twComponent::publishPathLatency( insB );
+    check( insA->contentEpochNow() == a1 && insB->contentEpochNow() == b1,
+           "M8: publishing again moves nothing (a re-report never re-stales)" );
+    return gFailures;
+}
+
 int testPluginInsert()
 {
     testBuiltinPlugin();
@@ -4261,6 +4329,7 @@ int testPluginInsert()
     testEffectPreRoll();
     testOwnLatency();
     testLatencyCache();
+    testRealChangeStalesWhatMoved();
 #else
     std::cout << "=== CLAP backend: SKIPPED (built without TW_HAVE_CLAP) ===" << std::endl;
 #endif

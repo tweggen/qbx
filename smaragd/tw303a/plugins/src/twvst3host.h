@@ -353,6 +353,8 @@ public:
     // Recorded under the same rule as the bits: never from inside a host call.
     bool takeLatencyChanged()
     { return latencyChanged_.exchange( false, std::memory_order_acq_rel ); }
+    bool latencyChangedPending() const
+    { return latencyChanged_.load( std::memory_order_acquire ); }
 
     // --- restarts the HOST provoked (the freeze livelock) --------------------
     //

@@ -17,6 +17,7 @@ using namespace std;
 #include "app/model/sprojectprops.h"
 #include "app/model/sexternfile.h"
 #include "app/model/svaultref.h"
+#include "app/model/sappcontext.h"
 #include "tw/schedule/capture_revalidator.h"
 #include "tw/graph/twcomponent.h"
 #include <QTimer>
@@ -1061,6 +1062,8 @@ std::uint32_t SProject::publishLatency()
     // Proposal 60 M7 (D8): the captures that read a root ahead compare their
     // read-ahead with what was just published (SCut::onLatencyPublished).
     emit latencyPublished();
+    // Proposal 60 M8: a running transport follows at once (D12).
+    if( SAppContext::hasInstance() ) SAppContext::get().pathLatencyPublished();
     return masterPath;
 }
 
