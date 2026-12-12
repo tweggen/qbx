@@ -188,6 +188,9 @@ public:
     // Inv-1: resolve component + mapped position from ONE snapshot (never two
     // straddling getSnapshotBlocking() reads that a lazy reader build can split).
     virtual twResolvedClip resolveClip( offset_t off ) override;
+    // Proposal 60 M7, D8: a cut plays a reader or a capture that stores
+    // aligned pages, so its placement reports latency 0 (see SObject).
+    bool isLatencySource() const override { return true; }
     /// Proposal 21 L3b: a window over a live recording IS a live recording,
     /// so the track's routing predicate holds for the cut the arranger
     /// actually owns and not only for the content behind it.
@@ -578,6 +581,16 @@ private slots:
     // stalled renders (the workers=8 takes_group_broadcast hang).
     void onArrangementChanged();
 
+    // Proposal 60 M7 (QBX-412), D8: SProject::latencyPublished. A built
+    // container capture was read ahead by its content root's path latency
+    // (heardReadAhead_); when the publication moved that path, the capture
+    // holds the material at the wrong position although the content's epoch
+    // did not move (a path change bumps nothing the stamp reads). Drop it and
+    // stale this cut's render path, so its placements re-pull a capture read
+    // at the new offset. Main thread. Held captures (QBX-283) are left alone:
+    // the disarm recaptures.
+    void onLatencyPublished();
+
     // The per-clip static volume (SObject::volume_, dB — see
     // ssetclipvolumeaction.h). Connected to our OWN volumeChanged in the ctor,
     // the same self-signal idiom STrack uses for its fader
@@ -740,6 +753,20 @@ private:
     // stamp is taken BEFORE the freeze loop, so a content change DURING a build
     // leaves the older value and is correctly detected as stale.
     std::atomic<uint64_t> captureContentEpoch_{ 0 };
+
+    // PROPOSAL 60 M7 (QBX-412), D8: the component the LAST PUBLISHED capture
+    // was read from and how far AHEAD it was read -- that component's
+    // published path latency at the build, so capture index i holds the
+    // content's material for position i, not that material late by the
+    // content's own latency. Under mutex(). Set when a capture is published
+    // and deliberately NOT reset by invalidateCapture(): it records what the
+    // placements' pages HEARD, and those pages outlive the capture (an
+    // unrelated action drops the capture through arrangementChanged and stales
+    // no page). onLatencyPublished() compares the component's path NOW with
+    // it -- the one staleness the epoch stamp cannot see -- and moves it to
+    // the new path once it has staled what heard the old one.
+    std::weak_ptr<twComponent> heardReadComp_;
+    std::uint32_t heardReadAhead_ = 0;
 
     // How many times in a row we have rebuilt this capture WITHOUT the stamp
     // converging, and the bound on it.

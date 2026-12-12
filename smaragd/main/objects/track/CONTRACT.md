@@ -426,8 +426,11 @@ action slice — a path-resolution service extraction is a Phase 6 candidate.
     (QBX-410) neither does one on a send lane, before a return's aux or on a
     key lane (the send bus and the master are sums, and a keyed insert aligns
     its key with its main input), and since M6 (QBX-411) playback reads the
-    root ahead too, so it costs playback nothing either. Not yet: captures and
-    bounces (M7), the live lane (M10). So every mount that
+    root ahead too, so it costs playback nothing either. Since M7 (QBX-412)
+    an asset capture and a sampler bounce cost nothing either: they read
+    their content ahead and store aligned pages (D8), and a placed cut is a
+    latency SOURCE to its clip sum (`SObject::isLatencySource()`, passed to
+    `twTrackMix::insertClip`). Not yet: the live lane (M10). So every mount that
     displays it still says that live monitoring is not compensated (the mounts'
     wording finishes in M10). 0 for a Missing or Unsupported slot, and 0 for
     the many plugins that report nothing.

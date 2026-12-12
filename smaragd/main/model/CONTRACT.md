@@ -1567,3 +1567,23 @@ layer" for a NassauDigital layer's `file:` src). The inverse lookup,
 `svaultref::itemAt( absPath )` (plan 59 V4, QBX-361), answers whether a LOCAL
 file is a vault item and with which reference; the shell installs it beside
 the resolver, and without it nothing is a vault item (shell CONTRACT inv. 87).
+
+## Path latency is published per root, and the publication is announced (proposal 60 M4, M7)
+
+`SProject::publishLatency()` (M4, QBX-409) runs `twComponent::
+publishPathLatency()` over the master root and every arrangement root, on the
+main thread; `requestLatencyPublish()` coalesces it onto the next event-loop
+turn, and every `invalidateRenderPath(Range)` asks for it. Since M7 (QBX-412)
+it ends with `latencyPublished()`, raised on every publication, moved or not.
+Its consumer is a reader that read a root AHEAD by a published path and stored
+the result (proposal 60 D8): `SCut::onLatencyPublished()` compares the
+read-ahead its placements last heard with the path now published and
+recaptures when they differ (objects/cut CONTRACT). An offline render runs the
+publication before its sampler settle (shell CONTRACT), so a bounce key and a
+capture never start a render at a path the slot caches have left.
+
+`SObject::isLatencySource()` (M7, default false) says whether an object placed
+as a CLIP is a latency source to its clip sum: its material is a reader or an
+aligned capture, so its path is 0 whatever `getRootComponent()` answers before
+the reader is built. `SCut` and `STakeStack` say true; a folder's child track
+does not, because its path is real graph latency the clip sum aligns.

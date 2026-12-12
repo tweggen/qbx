@@ -66,12 +66,17 @@ struct SSamplerProgram::LinkKey {
     offset_t                     base   = 0;   // the window's start, in the content
     length_t                     frames = 0;   // the window's length
     int                          srate  = 0;
+    // PROPOSAL 60 D8 (M7, QBX-412): how far AHEAD the content's root is read,
+    // its published path latency, so the bounce stores ALIGNED material. Part
+    // of the key: a path that moved changes what the layer must play even
+    // though nothing moved the content's epoch.
+    std::uint32_t                readAhead = 0;
     QString                      asset;        // for the log only
 
     bool sameAs( const LinkKey &o ) const
     {
         return comp == o.comp && epoch == o.epoch && base == o.base && frames == o.frames &&
-               srate == o.srate;
+               srate == o.srate && readAhead == o.readAhead;
     }
 };
 
@@ -237,7 +242,9 @@ struct SSamplerProgram::Job {
         s->frames   = (std::int64_t)n;
         for( idx_t k = 0; k < ch; ++k ) s->plane[k].assign( (std::size_t)n, 0.0f );
         length_t done = 0;
-        offset_t pos  = (offset_t)key->base;
+        // D8: the content root read ahead by its path latency (the key's,
+        // read on the main thread), so the sample starts on its material.
+        offset_t pos  = (offset_t)key->base + (offset_t)key->readAhead;
         while( done < n ) {
             if( cancelled.load( std::memory_order_acquire ) ) { err = "cancelled"; return nullptr; }
             const length_t need = std::min<length_t>( n - done,
@@ -1062,6 +1069,9 @@ bool SSamplerProgram::linkKeyOf_( const QString &src, LinkKey &out, QString *why
     out.epoch  = comp->contentEpochNow();
     out.base   = base;
     out.frames = frames;
+    // Proposal 60 D8: the value the main thread published (an atomic load).
+    // SApplication::startRender publishes every root before the settle asks.
+    out.readAhead = comp->pathLatencyFrames();
     out.srate  = SAppContext::hasInstance() && SAppContext::get().get303aEnvironment()
                      ? (int)SAppContext::get().get303aEnvironment()->getSRate() : 48000;
     out.asset  = proj ? proj->assetNameOf( body ) : QString();
@@ -1104,13 +1114,17 @@ void SSamplerProgram::startBounce_( std::uint32_t layerId, const QString &src, c
     jobs_[layerId] = job;
     qInfo().noquote() << QStringLiteral( "NassauDigital: layer %1: generation %2 rendering: "
                                          "bounce %3 of asset \"%4\" (content epoch %5, "
-                                         "%6 frames from %7)%8" )
+                                         "%6 frames from %7)%8%9" )
                              .arg( layerId ).arg( (qulonglong)job->generation )
                              .arg( renders_[layerId] ).arg( key.asset )
                              .arg( (qulonglong)key.epoch ).arg( (qlonglong)key.frames )
                              .arg( (qlonglong)key.base )
                              .arg( job->gate ? QStringLiteral( " (HELD by the render gate)" )
-                                             : QString() );
+                                             : QString() )
+                             .arg( key.readAhead > 0
+                                       ? QStringLiteral( ", read %1 frames ahead (proposal 60 D8)" )
+                                             .arg( key.readAhead )
+                                       : QString() );
     ensurePolling_();
 }
 

@@ -1548,8 +1548,11 @@ void STrack::trackChildWasAdded( SLink &child )
             };
             twEditRange affected;
             if( cpTrackMix_ ) {
+                // Proposal 60 M7, D8: a cut is a latency source (its capture
+                // is aligned); a folder's child TRACK is not.
                 twEditRange r = cpTrackMix_->insertClip(
-                    &child, startTime, duration, getComponentFn, resolveFn);
+                    &child, startTime, duration, getComponentFn, resolveFn,
+                    child.getSObject().isLatencySource());
                 affected.unite(r.start, r.end);
             }
 
@@ -1758,7 +1761,8 @@ void STrack::setChannels( int n )
                 return lk->getSObject().resolveClip( off );
             };
             cpTrackMix_->insertClip( lk, lk->getStartTime(), duration,
-                                     getComponentFn, resolveFn );
+                                     getComponentFn, resolveFn,
+                                     lk->getSObject().isLatencySource() );   // proposal 60 M7
             QObject::connect( lk, SIGNAL( startTimeChanged( offset_t ) ),
                               this, SLOT( trackChildWasMoved( offset_t ) ),
                               Qt::UniqueConnection );
