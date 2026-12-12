@@ -28,6 +28,9 @@
       fixture at 4800, panned apart. One injected note, the onset difference
       0, with constrain on and off. On main: 4800.
 
+  (A') adds a fader move while monitoring: the plan is rebuilt, and the
+      alignment line's history carries into the new plan's line, so channel
+      0 has no hole (assert-audio-continuity over the gapsaw's third segment).
   Each section re-arms after the lane has gone, so the device re-opens and
   the capture starts again (CaptureBackend clears at device start).
   The onset is the gapsaw's third segment (threshold 0.33, a 480-frame window
@@ -38,6 +41,12 @@
   <setup project="new"/>
 
   <actions>
+    <!-- The constrain key is per-USER and this run's config dir outlives it:
+         start from OFF, and put whatever was there back at exit (the later
+         writes below carry no restoreAtExit, so this one's saved value is
+         the one restored). -->
+    <set-option key="transport/constrainDelayCompensation" value="false"
+                restoreAtExit="1"/>
     <add-track index="-1"/>
     <add-track index="-1"/>
     <set-track-pan trackPath="0" pan="-1"/>
@@ -58,13 +67,28 @@
     <!-- ===== (A) constrain off ========================================== -->
     <arm-track trackPath="0" armed="1"/>
     <arm-track trackPath="1" armed="1"/>
-    <wait-ms ms="4300"/>
+    <wait-ms ms="3400"/>
+    <!-- (A') A REPUBLISH WHILE MONITORING: a fader move on track 1 rebuilds
+         the plan (its signature), and track 0's alignment line hands its
+         history to the new plan's (carryDelayLine). Without that the line
+         would restart empty: a 4800-frame hole in channel 0, inside the
+         gapsaw's third segment, which spans capture frames ~152500..205000
+         here (the input starts at the arm, plus the lane and 7200). -->
+    <set-track-volume trackPath="1" volume="-0.5"/>
+    <wait-ms ms="900"/>
     <assert-live-plan contains=" backingDelay=7200 liveLatency=7200 constrain=0 "/>
     <assert-live-plan contains=":2400/2400/4800/"/>
     <assert-live-plan contains=":7200/7200/0/"/>
-    <dump-playback-capture filename="lla_off.wav" minFrames="190000"/>
+    <dump-playback-capture filename="lla_off.wav" minFrames="200000"/>
     <assert-audio-onset filename="lla_off.wav" channel="1" refChannel="0"
                         threshold="0.33" window="480" minFrame="0" maxFrame="0"/>
+    <assert-audio-continuity filename="lla_off.wav" startFrame="158000"
+                             frameCount="40000" channel="0"
+                             maxGapFrames="1024" maxStep="3.8"
+                             silenceLevel="0.002"/>
+    <!-- Back to unity: a quieter channel 1 crosses the onset threshold later
+         (32 frames at -0.5 dB, measured), which is level, not alignment. -->
+    <set-track-volume trackPath="1" volume="0"/>
     <arm-track trackPath="0" armed="0"/>
     <arm-track trackPath="1" armed="0"/>
     <wait-ms ms="300"/>
@@ -85,8 +109,7 @@
     <wait-ms ms="300"/>
 
     <!-- ===== (C) constrain on =========================================== -->
-    <set-option key="transport/constrainDelayCompensation" value="true"
-                restoreAtExit="1"/>
+    <set-option key="transport/constrainDelayCompensation" value="true"/>
     <arm-track trackPath="0" armed="1"/>
     <arm-track trackPath="1" armed="1"/>
     <wait-ms ms="4300"/>

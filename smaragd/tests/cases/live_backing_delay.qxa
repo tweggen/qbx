@@ -60,6 +60,12 @@
   <setup project="new"/>
 
   <actions>
+    <!-- The constrain key is per-USER and this run's config dir outlives it:
+         start from OFF, and put whatever was there back at exit (the later
+         writes below carry no restoreAtExit, so this one's saved value is
+         the one restored). -->
+    <set-option key="transport/constrainDelayCompensation" value="false"
+                restoreAtExit="1"/>
     <add-track index="-1"/>
     <add-track index="-1"/>
     <add-sample trackPath="0" filePath="../test_gapsaw.wav" timePos="0"/>
@@ -139,8 +145,7 @@
                         minFrame="10624" maxFrame="17792"/>
 
     <!-- constrain off through ANY writer: the plan follows the key -->
-    <set-option key="transport/constrainDelayCompensation" value="false"
-                restoreAtExit="1"/>
+    <set-option key="transport/constrainDelayCompensation" value="false"/>
     <assert-project-surfaces contains="|constrain=0"/>
     <wait-ms ms="400"/>
     <assert-live-plan contains=" backingDelay=9600 liveLatency=9600 constrain=0 "/>

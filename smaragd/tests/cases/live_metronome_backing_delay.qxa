@@ -29,6 +29,12 @@
   <setup project="new"/>
 
   <actions>
+    <!-- The constrain key is per-USER and this run's config dir outlives it:
+         start from OFF, and put whatever was there back at exit (the later
+         writes below carry no restoreAtExit, so this one's saved value is
+         the one restored). -->
+    <set-option key="transport/constrainDelayCompensation" value="false"
+                restoreAtExit="1"/>
     <add-track index="-1"/>
     <set-tempo bpm="120"/>
     <insert-plugin trackPath="0" slotIndex="0" format="clap"
