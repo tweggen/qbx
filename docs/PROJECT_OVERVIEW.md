@@ -163,12 +163,17 @@ depends on where it was *measured*, it names the gate document.
    class does not arise. Its coverage is manual and narrow: one vendor driver,
    no wrapper driver (`docs/ASIO_WINDOWS_GATE.md`, "Still not proven"). A
    Windows user without an ASIO driver gets WASAPI shared mode.
-5. **No plugin delay compensation.** Out of scope as of proposal 37 P9
-   (`plan/proposed/37_MIDI_INSTRUMENTS_AUTOMATION.md`), restated in
-   `smaragd/main/shell/CONTRACT.md` and `smaragd/main/pluginui/CONTRACT.md`. A
-   plugin's reported latency is read and shown
-   (`SPluginSlot::reportedLatencyFrames`) but never compensated: through the
-   live lane, what you hear is late by that much.
+5. **Plugin delay compensation, and what it does not cover yet.** Proposal 60
+   (`plan/proposed/60_PLUGIN_DELAY_COMPENSATION.md`) reversed 37 P9: a plugin's
+   reported latency (`SPluginSlot::reportedLatencyFrames`) is compensated in
+   the render, playback, sends, returns, keys and captures (M4-M8), and, since
+   M10, in the live lane by delaying the backing, so a track monitored through
+   a latent chain is heard with what it is played against. "Constrain delay
+   compensation" (a per-user option and a transport toggle) stops delaying the
+   backing and lets the monitored track play late instead; no plugin is ever
+   bypassed. Not yet: a take recorded while monitoring through a latent chain
+   is placed for the undelayed backing (D late) until M11 subtracts D, and the
+   drawn playhead and meters do not yet follow the heard position.
 
 ## Build
 

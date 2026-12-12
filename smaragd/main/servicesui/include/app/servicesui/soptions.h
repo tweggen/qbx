@@ -251,6 +251,20 @@ inline constexpr const char *CountInBars          = "transport/countInBars";
 inline constexpr const char *PreRollBars          = "transport/preRollBars";
 inline constexpr const char *ClickWhileRecording  = "metronome/clickWhileRecording";
 
+// CONSTRAIN DELAY COMPENSATION (proposal 60 D3/D14/D15, M10 = QBX-414), a bool,
+// default OFF. With an armed track monitored through a latent chain, the live
+// lane delays the BACKING by its latest live path D, so the input is heard
+// together with the backing it is played against. ON: the backing is NOT
+// delayed (D = 0) and the monitored input is heard late by its chain, as it
+// was before plugin delay compensation; NO plugin is bypassed, and the live
+// paths stay aligned with each other (two armed tracks with different chains
+// still sound together). A per-user work-style preference that roams in the
+// RECORDING group (sprefgroups.cpp, shell inv. 81). The transport bar's toggle
+// and the Options page's checkbox read and write this one key; the live
+// monitor asks it on every plan build (SLiveMonitor::planSignature), so a
+// write from anywhere reaches a running lane.
+inline constexpr const char *ConstrainDelayCompensation = "transport/constrainDelayCompensation";
+
 // THE DEFAULT MONITORING (QBX-141): "auto" | "on" | "off". What a track whose
 // monitor mode is DEFAULT -- every track until the user sets one by hand --
 // does: Auto (the tape machine), On or Off. Per-USER, in the Recording
@@ -306,6 +320,16 @@ inline constexpr const char *SoloScope            = "mixer/soloScope";
 // a second spelling of the comparison is a second chance for two readers to
 // disagree about what the INI says.
 inline constexpr const char *MonitorArming        = "mixer/monitorArming";
+// WHICH SIDE OF THE MIXER PANE THE PINNED MASTER STRIP SITS ON (QBX-136, the
+// author's convention `master-strip-side-option`): "right" | "left".
+//
+// `right` (the default) is where the pane put it before the option, so nothing
+// moves until a user sets it. It is read in ONE place,
+// `SMixerPane::masterOnLeftOption()` (mixerui), and an unrecognised value
+// reads as `right`. It applies to the mixer PANE only: the arranger's track
+// list and the timeline's mixer view do not read it. Per-user and roaming
+// (mixer-sampler group, beside MixerSections), and not undoable.
+inline constexpr const char *MixerMasterSide      = "mixer/masterSide";
 
 // THE VIEW A NEW NASSAUDIGITAL INSTANCE STARTS IN (proposal 56 Q7.1, QBX-279;
 // nassau-digital DESIGN §7: "a new instance starts in the view a per-user

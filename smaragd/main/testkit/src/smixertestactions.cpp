@@ -470,7 +470,7 @@ static const bool s_reg_mixer_strip_menu = (
 QStringList SAssertMixingOptionsAction::knownAttributes() const
 {
     return { QStringLiteral( "contains" ), QStringLiteral( "soloScope" ),
-             QStringLiteral( "monitorArming" ) };
+             QStringLiteral( "monitorArming" ), QStringLiteral( "masterSide" ) };
 }
 
 namespace {
@@ -509,6 +509,9 @@ SApplyResult SAssertMixingOptionsAction::apply( SProject * )
     if( !monitorArming_.isEmpty()
         && mixingFieldOf( desc, QStringLiteral( "monitorArming" ) ) != monitorArming_ )
         problems << QString( "expected monitorArming=%1" ).arg( monitorArming_ );
+    if( !masterSide_.isEmpty()
+        && mixingFieldOf( desc, QStringLiteral( "masterSide" ) ) != masterSide_ )
+        problems << QString( "expected masterSide=%1" ).arg( masterSide_ );
 
     if( !problems.isEmpty() ) {
         qWarning().noquote() << "assert-mixing-options: FAILED -"
@@ -525,6 +528,7 @@ void SAssertMixingOptionsAction::writeXml( QDomElement &elem ) const
     if( !soloScope_.isEmpty() ) elem.setAttribute( "soloScope", soloScope_ );
     if( !monitorArming_.isEmpty() )
         elem.setAttribute( "monitorArming", monitorArming_ );
+    if( !masterSide_.isEmpty() ) elem.setAttribute( "masterSide", masterSide_ );
 }
 
 bool SAssertMixingOptionsAction::readXml( const QDomElement &elem, int )
@@ -532,14 +536,58 @@ bool SAssertMixingOptionsAction::readXml( const QDomElement &elem, int )
     contains_      = elem.attribute( "contains", QString() );
     soloScope_     = elem.attribute( "soloScope", QString() );
     monitorArming_ = elem.attribute( "monitorArming", QString() );
-    // One of the three, or the verb asserts nothing at all -- the
+    masterSide_    = elem.attribute( "masterSide", QString() );
+    // One of the four, or the verb asserts nothing at all -- the
     // assert-recorded-clip minClips lesson (an attribute nobody reads is a
     // check that is not there).
     return !contains_.isEmpty() || !soloScope_.isEmpty()
-           || !monitorArming_.isEmpty();
+           || !monitorArming_.isEmpty() || !masterSide_.isEmpty();
 }
 
 static const bool s_reg_assert_mixing_options = (
     SActionRegistry::instance().registerType(
         QStringLiteral( "assert-mixing-options" ),
         []{ return new SAssertMixingOptionsAction; } ), true );
+
+// --- set-mixing-options (QBX-136) ------------------------------------------
+
+QStringList SSetMixingOptionsAction::knownAttributes() const
+{
+    return { QStringLiteral( "masterSide" ) };
+}
+
+SApplyResult SSetMixingOptionsAction::apply( SProject * )
+{
+    SOptionsDialog dialog( nullptr );
+    if( !masterSide_.isEmpty() ) {
+        const QString why =
+            dialog.setMixingControl( QStringLiteral( "masterSide" ), masterSide_ );
+        if( !why.isEmpty() ) {
+            qWarning().noquote() << "set-mixing-options: refused -" << why;
+            return { false, nullptr };
+        }
+    }
+    const QString shown = dialog.describeMixingPage();
+    // The dialog's own OK: every page's apply, then close. Through a QDialog*
+    // because SOptionsDialog overrides done() privately (close-options-dialog).
+    QDialog *base = &dialog;
+    base->accept();
+    qDebug().noquote() << "set-mixing-options: applied" << shown;
+    return { true, nullptr };   // Not undoable: a per-user preference.
+}
+
+void SSetMixingOptionsAction::writeXml( QDomElement &elem ) const
+{
+    if( !masterSide_.isEmpty() ) elem.setAttribute( "masterSide", masterSide_ );
+}
+
+bool SSetMixingOptionsAction::readXml( const QDomElement &elem, int )
+{
+    masterSide_ = elem.attribute( "masterSide", QString() );
+    return !masterSide_.isEmpty();   // nothing to set is nothing to gate
+}
+
+static const bool s_reg_set_mixing_options = (
+    SActionRegistry::instance().registerType(
+        QStringLiteral( "set-mixing-options" ),
+        []{ return new SSetMixingOptionsAction; } ), true );

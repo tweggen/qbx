@@ -331,6 +331,25 @@ public:
     // stopped. Fields are appended, never inserted.
     std::string describeReadAhead() const;
 
+    // PROPOSAL 60 M10 (QBX-414, D3/D12): the live lane's BACKING DELAY D, as
+    // the plan just built computed it (0 under constrain, or with no lane).
+    // Every later start, locate and re-root reads the root at
+    // P + path(root) - D; a running engine is retargeted at once under the
+    // flip crossfade. Main thread. Returns the root's content epoch after the
+    // path was re-published (0 while stopped): the epoch the flip waits for,
+    // which the live plan's ring gate must use too (trap T4).
+    //
+    // `alignEpoch`: the plan's ring gate (the master's epoch after an arm or
+    // disarm re-wired it), or 0. Pages older than it are the OLD wiring, and a
+    // flip waits for newer ones; with 0 and no path change, any page will do.
+    std::uint64_t setLiveBackingDelay( std::uint32_t frames, std::uint64_t alignEpoch = 0 );
+    std::int64_t liveBackingDelay() const
+    { return liveBackingDelay_.load( std::memory_order_acquire ); }
+    // The live lane's crossfade in DEVICE frames (2.5 ms), for the plan's own
+    // flips (the pump's delay-line and backing-read crossfades).
+    std::uint32_t liveCrossfadeFrames() const
+    { return liveCrossfadeFrames_.load( std::memory_order_relaxed ); }
+
     // Output device selection (for a device-picker UI). The id is a backend
     // device id from outputDevices(); "default" / empty means the system
     // default endpoint. It only STORES the id: the device is opened on it at
@@ -691,6 +710,12 @@ private:
     twEngineClock  engineClock_;
     std::atomic<std::uint64_t> bufferFramesProject_{ 0 };
     std::atomic<std::uint32_t> liveCrossfadeFrames_{ 0 };
+    // Proposal 60 M10: D, see setLiveBackingDelay().
+    std::atomic<std::int64_t> liveBackingDelay_{ 0 };
+    void retargetReadAhead_( audio::AudioEngine &engine,
+                             const std::shared_ptr<twComponent> &root,
+                             std::uint64_t path, std::uint64_t flipEpoch,
+                             const char *why );
     // The same crossfade in milliseconds, for the engine's read-ahead flip
     // (proposal 60 M8), which counts engine frames rather than device ones.
     std::atomic<double> liveCrossfadeMs_{ 2.5 };

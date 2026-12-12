@@ -135,7 +135,8 @@ QStringList SDragNoteAction::knownAttributes() const
              QStringLiteral( "key" ),     QStringLiteral( "channel" ),
              QStringLiteral( "toTick" ),  QStringLiteral( "toKey" ),
              QStringLiteral( "edge" ),    QStringLiteral( "lane" ),
-             QStringLiteral( "toValue" ), QStringLiteral( "modifiers" ) };
+             QStringLiteral( "toValue" ), QStringLiteral( "modifiers" ),
+             QStringLiteral( "phase" ) };
 }
 
 QStringList SEventEditorKeyAction::knownAttributes() const
@@ -382,7 +383,11 @@ SApplyResult SDragNoteAction::apply( SProject * )
         return { false, nullptr };
     }
     if( !win->dragNote( clip_, tick_, key_, channel_, toTick_, toKey_, edge_,
-                        lane_, toValue_, mods ) ) {
+                        lane_, toValue_, mods, phase_ ) ) {
+        if( phase_ == QLatin1String( "release" ) ) {
+            qWarning() << "drag-note: phase=release, but no drag is held";
+            return { false, nullptr };
+        }
         qWarning() << "drag-note: no note at tick" << tick_ << "key" << key_
                    << "in clip" << clip_;
         return { false, nullptr };
@@ -402,6 +407,7 @@ void SDragNoteAction::writeXml( QDomElement &elem ) const
     elem.setAttribute( "lane", lane_ );
     elem.setAttribute( "toValue", QString::number( toValue_ ) );
     if( !modifiers_.isEmpty() ) elem.setAttribute( "modifiers", modifiers_ );
+    if( !phase_.isEmpty() ) elem.setAttribute( "phase", phase_ );
 }
 
 bool SDragNoteAction::readXml( const QDomElement &elem, int )
@@ -416,7 +422,14 @@ bool SDragNoteAction::readXml( const QDomElement &elem, int )
     lane_    = elem.attribute( "lane", "notes" );
     toValue_ = elem.attribute( "toValue", "-1" ).toDouble();
     modifiers_ = elem.attribute( "modifiers", "" );
+    phase_     = elem.attribute( "phase", "" );
 
+    if( !phase_.isEmpty() && phase_ != QLatin1String( "press-move" )
+        && phase_ != QLatin1String( "release" ) ) {
+        qWarning() << "drag-note: unknown phase:" << phase_
+                   << "- expected press-move or release";
+        return false;
+    }
     if( !edge_.isEmpty() && edge_ != QLatin1String( "end" ) ) {
         qWarning() << "drag-note: unknown edge:" << edge_;
         return false;

@@ -897,7 +897,8 @@ QStringList SAssertAudioOnsetAction::knownAttributes() const
              QStringLiteral( "startFrame" ), QStringLiteral( "threshold" ),
              QStringLiteral( "window" ),     QStringLiteral( "minFrame" ),
              QStringLiteral( "maxFrame" ),   QStringLiteral( "afterMidiIn" ),
-             QStringLiteral( "refChannel" ), QStringLiteral( "fromMidiIn" ) };
+             QStringLiteral( "refChannel" ), QStringLiteral( "fromMidiIn" ),
+             QStringLiteral( "afterInputFrame" ) };
 }
 
 SApplyResult SAssertAudioOnsetAction::apply( SProject *project )
@@ -907,6 +908,11 @@ SApplyResult SAssertAudioOnsetAction::apply( SProject *project )
         return { false, nullptr };
     }
     // Two references for one difference would be a question nobody asked.
+    if( afterInputFrame_ >= 0 && ( afterMidiIn_ || refChannel_ >= 0 ) ) {
+        qWarning() << "assert-audio-onset: afterInputFrame is exclusive with"
+                      " afterMidiIn and refChannel";
+        return { false, nullptr };
+    }
     if( afterMidiIn_ && refChannel_ >= 0 ) {
         qWarning() << "assert-audio-onset: afterMidiIn and refChannel are"
                       " exclusive - the bounds apply to ONE difference";
@@ -936,6 +942,28 @@ SApplyResult SAssertAudioOnsetAction::apply( SProject *project )
             return { false, nullptr };
         }
         scanFrom = std::max( scanFrom, (qint64) cap->frameAtHostTime( injected ) );
+    }
+
+    // PROPOSAL 60 M10: the input frame's capture frame, through the input
+    // device's own pacing anchor and the audio block log.
+    qint64 inputRefFrame = -1;
+    if( afterInputFrame_ >= 0 ) {
+        SLiveMonitor *mon = SApplication::app().liveMonitor();
+        std::shared_ptr<twSpeaker> speaker = SApplication::app().getSpeaker();
+        audio::CaptureBackend *cap = dynamic_cast<audio::CaptureBackend *>(
+            speaker ? speaker->getBackend() : nullptr );
+        const std::int64_t h0 = mon ? mon->inputStreamStartHostNs() : 0;
+        const std::uint32_t inRate = mon ? mon->inputStreamRate() : 0;
+        if( h0 == 0 || inRate == 0 || !cap ) {
+            qWarning() << "assert-audio-onset: afterInputFrame needs an open input"
+                          " on the FILE backend (SMARAGD_AUDIO_INPUT_BACKEND=file:...)"
+                          " and the CAPTURE audio backend";
+            return { false, nullptr };
+        }
+        const std::int64_t h = h0 + (std::int64_t)( (double) afterInputFrame_
+                                                    * 1.0e9 / (double) inRate );
+        inputRefFrame = (qint64) cap->frameAtHostTime( h );
+        scanFrom = std::max( scanFrom, inputRefFrame );
     }
 
     std::string err;
@@ -982,6 +1010,12 @@ SApplyResult SAssertAudioOnsetAction::apply( SProject *project )
         measured = absOnset - refFrame;
         what = QStringLiteral( "onset lag (note-on at capture frame %1)" )
                    .arg( refFrame );
+    }
+
+    if( inputRefFrame >= 0 ) {
+        measured = absOnset - inputRefFrame;
+        what = QStringLiteral( "onset lag (input frame %1 at capture frame %2)" )
+                   .arg( afterInputFrame_ ).arg( inputRefFrame );
     }
 
     // ONE NOTE, TWO CHANNELS (QBX-271). The onset of `channel` RELATIVE to the
@@ -1042,6 +1076,8 @@ void SAssertAudioOnsetAction::writeXml( QDomElement &elem ) const
     if( afterMidiIn_ ) elem.setAttribute( "afterMidiIn", "1" );
     if( fromMidiIn_ )  elem.setAttribute( "fromMidiIn", "1" );
     if( refChannel_ >= 0 ) elem.setAttribute( "refChannel", refChannel_ );
+    if( afterInputFrame_ >= 0 )
+        elem.setAttribute( "afterInputFrame", QString::number( afterInputFrame_ ) );
 }
 
 bool SAssertAudioOnsetAction::readXml( const QDomElement &elem, int )
@@ -1056,6 +1092,7 @@ bool SAssertAudioOnsetAction::readXml( const QDomElement &elem, int )
     afterMidiIn_ = elem.attribute( "afterMidiIn", "0" ).toInt() != 0;
     fromMidiIn_  = elem.attribute( "fromMidiIn", "0" ).toInt() != 0;
     refChannel_  = elem.attribute( "refChannel", "-1" ).toInt();
+    afterInputFrame_ = elem.attribute( "afterInputFrame", "-1" ).toLongLong();
     return true;
 }
 

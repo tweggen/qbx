@@ -22,6 +22,7 @@
 #include <QElapsedTimer>
 
 #include "app/objects/mixer/slaneorder.h"
+#include "app/timeline/sfollowplayhead.h"
 
 struct SCutFadeHandleBoxes;   // app/objects/cut/scutrndrinline.h
 class SStdMixer;
@@ -200,6 +201,18 @@ public:
     // drawn cursor is inside it now (read by assert-view-playhead inView=).
     offset_t visibleSpanFrames() const;
     bool playheadInView() const;
+    // QBX-142 TEST SEAMS. describeFollow() is what following last did and
+    // what it owes:
+    //   gesture=<0|1>|began=<n>|ended=<n>   SGestureWatch::describe()
+    //   |dnd=<0|1>                          a drag-and-drop over this canvas
+    //   |deferred=<0|1>                     a gesture held back a flip
+    //   |flips=<n>                          times following moved the view
+    //   |last=<why>                         sfollow::whyName of the last answer
+    // viewFrameAt() is the frame `fraction` of the way across the visible
+    // span (advance-locator viewFraction=), so a case can stand the playhead
+    // at 90 % of a view whose width the headless layout chose.
+    QString describeFollow() const;
+    offset_t viewFrameAt( double fraction ) const;
 
     // Time-range selection (shown in the ruler band). Bounds are normalized
     // (start <= end). hasRange() is false when there is no selection.
@@ -273,6 +286,10 @@ private slots:
     // (wired to SApplication::locatorAdvanced, never to a manual seek). Re-pages
     // the view when the cursor nears the leading edge; gated by followPlayhead_.
     void followLocator( offset_t newPos, offset_t oldPos );
+    // QBX-142 (timeline CONTRACT inv. 71): a gesture that held back a flip
+    // has ended - SGestureWatch::gestureEnded, or a drag-and-drop leaving or
+    // dropping on the canvas. Flips ONCE if the cursor has left the view.
+    void catchUpAfterGesture();
 
 private:
     void updateLastClickVars( const QPoint & );
@@ -327,13 +344,24 @@ private:
     qint64 followClockSkewMs_ = 0;
     qint64 followHoldStartMs_ = 0;
     bool followHoldArmed_ = false;
-    // QBX-237: a gesture is under way on the canvas, so following would move
-    // the content under the pointer mid-edit. Set by a LEFT press (or double
-    // click), cleared by the release that lets go of the left button and, as
-    // a backstop for a release some popup swallowed, by any hover move.
-    // dndOver_ is the same for a drag-and-drop held over the canvas.
-    bool pointerGesture_ = false;
+    // QBX-237 / QBX-142: a gesture is under way, so following would move the
+    // content under the pointer mid-edit. A MOUSE gesture is not this view's
+    // to track: SGestureWatch (app/shell/sgesturewatch.h) answers for the
+    // arranger AND the event editor at once, from one application event
+    // filter (timeline CONTRACT inv. 71). dndOver_ is a drag-and-drop held
+    // over this canvas, which no press in a scope starts.
     bool dndOver_ = false;
+    // The State every follow decision is asked about (followLocator and
+    // catchUpAfterGesture gather it the same way), and the one place an
+    // answer is applied.
+    sfollow::State followState_( bool advancing );
+    void applyFollow_( const sfollow::Decision &d );
+    // QBX-142: a gesture held back a flip (sfollow::Decision::deferred), so
+    // its end owes one catch-up. Cleared by the catch-up and by any tick
+    // decided with no gesture under way, so a flip is never owed twice.
+    bool followDeferred_ = false;
+    int followFlips_ = 0;                  // describeFollow()'s flips=
+    const char *followLastWhy_ = "none";   // ...and last=
     // The x column where paintEvent last drew the playhead (-1 = off-screen /
     // not yet drawn). globalLocatorMoved erases THIS column rather than a
     // position-derived one, so an RT-advanced locator can't leave a ghost line.

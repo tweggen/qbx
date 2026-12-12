@@ -1,4 +1,5 @@
 #include "tw/playback/twspeaker.h"
+#include "tw/playback/twliveplan.h"
 
 #include "tw/devices/audio_backend.h"
 #include "tw/playback/playback_context.h"
@@ -20,10 +21,18 @@
 // read it that far ahead from its next seek on. Every start, locate and
 // re-root calls this before it seeks, so the read-ahead always belongs to the
 // root being read. 0 for a graph with no latent plugin: the pre-M6 engine.
-static std::uint64_t syncReadAhead(audio::AudioEngine &engine,
-                                   const std::shared_ptr<twComponent> &root)
+//
+// PROPOSAL 60 M10 (D3): LESS THE LIVE LANE'S BACKING DELAY D. With an armed
+// latent chain the backing is read D later, so the root is read at
+// P + path(root) - D, which may be behind the timeline (a lead-in of silence,
+// AudioEngine::setReadAhead()). D is 0 with no live lane or with constrain on,
+// and then this is M6's read-ahead byte for byte.
+static std::int64_t syncReadAhead(audio::AudioEngine &engine,
+                                  const std::shared_ptr<twComponent> &root,
+                                  std::int64_t backingDelay)
 {
-    const std::uint64_t ra = root ? (std::uint64_t) twComponent::publishPathLatency(root) : 0u;
+    const std::int64_t path = root ? (std::int64_t) twComponent::publishPathLatency(root) : 0;
+    const std::int64_t ra = path - backingDelay;
     engine.setReadAhead(ra);
     return ra;
 }
@@ -33,7 +42,9 @@ static std::uint64_t syncReadAhead(audio::AudioEngine &engine,
 // the root's pages must name (M6); never a transport position.
 static offset_t nextRootReadPosition(const audio::AudioEngine &engine)
 {
-    return (offset_t) (engine.currentPosition() + engine.pendingReadAhead());
+    // M10: a position below 0 is the lead-in; its first page is page 0.
+    const std::int64_t p = (std::int64_t) engine.currentPosition() + engine.pendingReadAhead();
+    return (offset_t) (p > 0 ? p : 0);
 }
 
 
@@ -232,7 +243,8 @@ bool twSpeaker::startOutput()
     // PROPOSAL 60 M6: the locator is TIMELINE; the engine reads the root it
     // plays path(root) ahead of it, so playback starts on time (D11).
     syncReadAhead(*engine, liveFrozenRootUnderMaster_ ? liveFrozenRootUnderMaster_
-                                                       : synthOutput);
+                                                       : synthOutput,
+                  liveBackingDelay_.load(std::memory_order_acquire));
     // PROPOSAL 60 M8: a read-ahead change while playing flips under the live
     // lane's crossfade length, in ENGINE (project) frames.
     engine->setFlipCrossfadeFrames((std::uint32_t) (
@@ -489,7 +501,7 @@ void twSpeaker::setLiveMasterClosure(
             // lacks the master lane's inserts); the re-root's seek adopts it,
             // and the warm-up and the probe below name the page that seek
             // will read.
-            if (nr) syncReadAhead(*e, nr);
+            if (nr) syncReadAhead(*e, nr, liveBackingDelay_.load(std::memory_order_acquire));
             std::shared_ptr<twOutputPage> rerootPage, rerootNext;
             if (nr && e->readaheadActive()) {
                 if (staleRerootForTest_.exchange(false, std::memory_order_relaxed))
@@ -535,14 +547,24 @@ void twSpeaker::setLiveMasterClosure(
         return;
     }
     liveMasterClosure_.store(closure, std::memory_order_release);
-    liveFrozenRootUnderMaster_ = closure ? frozenRootUnderMaster
-                                         : std::shared_ptr<twComponent>();
+    const std::shared_ptr<twComponent> nextRoot = closure ? frozenRootUnderMaster
+                                                          : std::shared_ptr<twComponent>();
+    // Proposal 60 M10: ONLY A ROOT THAT MOVES re-syncs the read-ahead. This
+    // runs on EVERY plan publication, and a re-sync is a seek-adopted target
+    // (kAdoptAtSeek): before M10 it silently replaced a pending running flip
+    // -- M8's, or the backing delay's set just before it -- with one that
+    // waits for a seek, so a republish while a flip was pending cancelled it.
+    // A root that does not move has no new read-ahead to adopt by a seek.
+    const bool rootMoves = nextRoot != liveFrozenRootUnderMaster_;
+    liveFrozenRootUnderMaster_ = nextRoot;
     if (auto e = engineSnapshot()) {
         // Proposal 60 M6: the read-ahead of the root the re-root lands on (the
         // engine's own root when it leaves the closure), adopted by its seek.
-        syncReadAhead(*e, liveFrozenRootUnderMaster_ ? liveFrozenRootUnderMaster_
-                          : ( context_ ? context_->rootComponent()
-                                       : std::shared_ptr<twComponent>() ));
+        if (rootMoves)
+            syncReadAhead(*e, liveFrozenRootUnderMaster_ ? liveFrozenRootUnderMaster_
+                              : ( context_ ? context_->rootComponent()
+                                           : std::shared_ptr<twComponent>() ),
+                          liveBackingDelay_.load(std::memory_order_acquire));
         e->setFrozenDemandRoot(liveFrozenRootUnderMaster_);
     }
 }
@@ -845,7 +867,8 @@ void twSpeaker::requestSeek(offset_t frame)
     if (auto engine = engineSnapshot()) {
         // Proposal 60 M6: a locate re-reads the root's path, so the seek lands
         // on the root-read position of the graph as it is NOW.
-        syncReadAhead(*engine, engine->frozenRoot());
+        syncReadAhead(*engine, engine->frozenRoot(),
+                      liveBackingDelay_.load(std::memory_order_acquire));
         engine->requestSeek((uint64_t) frame);
     }
 }
@@ -864,30 +887,82 @@ std::uint64_t twSpeaker::followPathLatency()
     if (!engine) return 0;
     const std::shared_ptr<twComponent> root = engine->frozenRoot();
     if (!root) return 0;
-    const std::uint64_t ra = (std::uint64_t) twComponent::publishPathLatency(root);
-    const std::uint64_t now = engine->readAhead();
-    if (ra != now || engine->pendingReadAhead() != ra) {
-        engine->setReadAhead(ra, root->contentEpochNow());
-        TWSPK_LOG( "path latency moved while playing: read-ahead %llu -> %llu, "
-                   "flipping when a page of epoch %llu is in (proposal 60 D12)",
-                   (unsigned long long) now, (unsigned long long) ra,
-                   (unsigned long long) root->contentEpochNow() );
+    const std::uint64_t path = (std::uint64_t) twComponent::publishPathLatency(root);
+    retargetReadAhead_(*engine, root, path, root->contentEpochNow(), "path latency moved");
+    return path;
+}
+
+// PROPOSAL 60 M10 (QBX-414, D3/D12): THE LIVE LANE'S BACKING DELAY. The plan
+// that was just built says how much later the backing must be read (D, 0 under
+// constrain or with no lane). It is stored for every later start, locate and
+// re-root (syncReadAhead), and a RUNNING engine retargets at once, under M8's
+// flip: the root's path is re-published first (an arm re-wires the master, so
+// path(root) may have moved too), the target is path - D, and the epoch is the
+// root's content epoch after that publication -- so the RT flips onto pages of
+// the new wiring at the new offset in one step, the same step the live plan's
+// ring gate waits for (trap T4). Returns the root's epoch after that
+// publication (0 when not playing).
+//
+// WHICH PAGES ARE THE NEW ONES. A change of D alone moves no page: every page
+// is aligned for the graph as it is, and the flip may take the next one at the
+// new offset (epoch 0: no hold). Pages become OLD only when something moved
+// what they hold -- the walk re-aligned the root (its epoch moved during the
+// publication here), or the wiring changed (an arm or disarm re-wired the
+// master: `alignEpoch`, the plan's ring gate, newer than the page the RT is
+// serving). Holding the CURRENT pages for a D-only change would refuse the
+// very page the old offset is playing.
+std::uint64_t twSpeaker::setLiveBackingDelay(std::uint32_t frames, std::uint64_t alignEpoch)
+{
+    liveBackingDelay_.store((std::int64_t) frames, std::memory_order_release);
+    auto engine = engineSnapshot();
+    if (!engine) return 0;
+    const std::shared_ptr<twComponent> root = engine->frozenRoot();
+    if (!root) return 0;
+    const std::uint64_t before = root->contentEpochNow();
+    const std::uint64_t path = (std::uint64_t) twComponent::publishPathLatency(root);
+    const std::uint64_t after = root->contentEpochNow();
+    const std::uint64_t fe = twlive::backingFlipEpoch(before, after, alignEpoch,
+                                                      engine->servedContentEpoch());
+    retargetReadAhead_(*engine, root, path, fe, "live backing delay moved");
+    return after;
+}
+
+void twSpeaker::retargetReadAhead_(audio::AudioEngine &engine,
+                                   const std::shared_ptr<twComponent> &root,
+                                   std::uint64_t path, std::uint64_t flipEpoch,
+                                   const char *why)
+{
+    (void) root;
+    const std::int64_t ra  = (std::int64_t) path - liveBackingDelay_.load(std::memory_order_acquire);
+    const std::int64_t now = engine.readAhead();
+    if (ra != now || engine.pendingReadAhead() != ra) {
+        engine.setReadAhead(ra, flipEpoch);
+        TWSPK_LOG( "%s while playing: read-ahead %lld -> %lld (path %llu, backing "
+                   "delay %lld), flipping when a page of epoch %llu is in "
+                   "(proposal 60 D12)", why,
+                   (long long) now, (long long) ra, (unsigned long long) path,
+                   (long long) liveBackingDelay_.load(std::memory_order_relaxed),
+                   (unsigned long long) flipEpoch );
     }
-    return ra;
 }
 
 std::string twSpeaker::describeReadAhead() const
 {
     auto engine = engineSnapshot();
     if (!engine) return "engine=none";
-    char buf[192];
+    char buf[256];
+    // M10: readAhead/pending are SIGNED (path - D); backingDelay and leadIn
+    // are APPENDED.
     std::snprintf(buf, sizeof buf,
-                  "readAhead=%llu|pending=%llu|flips=%llu|fade=%u|timeline=%llu|",
-                  (unsigned long long) engine->readAhead(),
-                  (unsigned long long) engine->pendingReadAhead(),
+                  "readAhead=%lld|pending=%lld|flips=%llu|fade=%u|timeline=%llu|"
+                  "backingDelay=%lld|leadIn=%llu|",
+                  (long long) engine->readAhead(),
+                  (long long) engine->pendingReadAhead(),
                   (unsigned long long) engine->readAheadFlips(),
                   (unsigned) engine->lastFlipFadeFrames(),
-                  (unsigned long long) engine->currentPosition());
+                  (unsigned long long) engine->currentPosition(),
+                  (long long) liveBackingDelay_.load(std::memory_order_relaxed),
+                  (unsigned long long) engine->leadInFrames());
     return buf;
 }
 

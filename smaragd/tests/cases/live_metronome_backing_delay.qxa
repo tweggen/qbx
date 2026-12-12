@@ -1,0 +1,132 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  PROPOSAL 60 M10 (QBX-414, D3): THE METRONOME PLAYS AT pos - D, so the click
+  stays with the backing it counts; with constrain on it plays at pos.
+
+  Input: SMARAGD_AUDIO_INPUT_BACKEND=file:../test_gapsaw.wav (RUN_SERIAL,
+  SMARAGD_CAPTURE_SPEED=1). 120 BPM: a beat is 24000 frames. Track 0 is the
+  live track through tw.test.clap.latency at 9600, monitor on, its fader at
+  -60 dB so the click (0.35 at an ordinary beat) is the only thing above the
+  onset threshold. The transport starts from 0 with the metronome on and
+  nothing armed; the track is armed at about 1.1 s (D = 9600, one flip).
+
+  The click grid is read with assert-metronome-clicks' absolute first onset.
+  The metronome is switched on AFTER Play: with a clip on the track, the
+  frozen lane opens the device at the transport start, so capture frame ==
+  timeline frame (stripLeadZeroBlocks strips 0). With the click on before
+  Play, the click's lane opened the device first and the strip varied run to
+  run (25 blocks, then 1: measured). The onset scan (64-frame window, 0.05)
+  reports a click at its beat - 62, so the beat at 72000 reads 71938
+  (measured, every run, every phase).
+  (A) the CONTROL, Latency 0: the first click from 70000 on is 71938 +- 16.
+  (B) Latency 9600: the first click after the arm is at 71938 + 9600 =
+      81538 +- 16 - the click moved with the backing (live_backing_delay shows
+      the backing at +9600 too), and the clicks after it keep the 24000 grid
+      (+- 16).
+  (C) constrain on (the transport toggle): back at 71938.
+  Before M10 (B) read 71938: the click stayed put while the backing it counts
+  moved.
+-->
+<SActionScript version="1" name="live_metronome_backing_delay">
+
+  <setup project="new"/>
+
+  <actions>
+    <!-- The constrain key is per-USER and this run's config dir outlives it:
+         start from OFF, and put whatever was there back at exit (the later
+         writes below carry no restoreAtExit, so this one's saved value is
+         the one restored). -->
+    <set-option key="transport/constrainDelayCompensation" value="false"
+                restoreAtExit="1"/>
+    <add-track index="-1"/>
+    <set-tempo bpm="120"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="clap"
+                   uid="tw.test.clap.latency" name="Smaragd Test Latency" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <set-plugin-param trackPath="0" slotIndex="0" paramId="1" value="0"/>
+    <assert-plugin-latency trackPath="0" slotIndex="0" contains="cached=0|"/>
+    <set-track-volume trackPath="0" volume="-60"/>
+    <set-track-input trackPath="0" input="audio:file:3"/>
+    <set-monitor-mode trackPath="0" mode="on"/>
+    <!-- A clip, so the frozen lane opens the device at Play (with nothing to
+         play and only the click, the lane would open it first and the
+         capture's start would wander against the transport's); at -60 dB it
+         stays far below the click threshold. -->
+    <add-sample trackPath="0" filePath="../test_gapsaw.wav" timePos="0"/>
+
+    <!-- ===== (A) the control ============================================ -->
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead minAdvance="4096" timeoutMs="30000"/>
+    <metronome-enable/>
+    <wait-ms ms="1000"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-ms ms="2600"/>
+    <assert-live-plan contains=" backingDelay=0 liveLatency=0 constrain=0 "/>
+    <toggle-playback play="0"/>
+    <dump-playback-capture filename="lmb_control.wav" minFrames="150000"
+                           stripLeadZeroBlocks="1"/>
+    <assert-metronome-clicks filename="lmb_control.wav" channel="0"
+                             startFrame="70000" threshold="0.05" window="64"
+                             minGapFrames="4800" minCount="2"
+                             intervalFrames="24000" toleranceFrames="16"
+                             firstFrame="71938" firstTolerance="16"/>
+    <arm-track trackPath="0" armed="0"/>
+    <metronome-disable/>
+    <wait-ms ms="300"/>
+
+    <set-plugin-param trackPath="0" slotIndex="0" paramId="1" value="9600"/>
+    <assert-plugin-latency trackPath="0" slotIndex="0" contains="cached=9600|"/>
+
+    <!-- ===== (B) D = 9600 =============================================== -->
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead minAdvance="4096" timeoutMs="30000"/>
+    <metronome-enable/>
+    <wait-ms ms="1000"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-ms ms="2600"/>
+    <assert-live-plan contains=" backingDelay=9600 liveLatency=9600 constrain=0 "/>
+    <assert-live-plan contains="metronome:0/0/0/[]/-9600"/>
+    <toggle-playback play="0"/>
+    <dump-playback-capture filename="lmb_delayed.wav" minFrames="150000"
+                           stripLeadZeroBlocks="1"/>
+    <assert-metronome-clicks filename="lmb_delayed.wav" channel="0"
+                             startFrame="76000" threshold="0.05" window="64"
+                             minGapFrames="4800" minCount="2"
+                             intervalFrames="24000" toleranceFrames="16"
+                             firstFrame="81538" firstTolerance="16"/>
+    <arm-track trackPath="0" armed="0"/>
+    <metronome-disable/>
+    <wait-ms ms="300"/>
+
+    <!-- ===== (C) constrain on =========================================== -->
+    <project-surface-trigger item="constrain"/>
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead minAdvance="4096" timeoutMs="30000"/>
+    <metronome-enable/>
+    <wait-ms ms="1000"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-ms ms="2600"/>
+    <assert-live-plan contains=" backingDelay=0 liveLatency=9600 constrain=1 "/>
+    <toggle-playback play="0"/>
+    <dump-playback-capture filename="lmb_constrained.wav" minFrames="150000"
+                           stripLeadZeroBlocks="1"/>
+    <assert-metronome-clicks filename="lmb_constrained.wav" channel="0"
+                             startFrame="70000" threshold="0.05" window="64"
+                             minGapFrames="4800" minCount="2"
+                             intervalFrames="24000" toleranceFrames="16"
+                             firstFrame="71938" firstTolerance="16"/>
+    <project-surface-trigger item="constrain"/>
+    <arm-track trackPath="0" armed="0"/>
+    <metronome-disable/>
+
+    <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="1"/>
+  </assertions>
+
+</SActionScript>

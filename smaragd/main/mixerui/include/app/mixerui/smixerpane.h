@@ -110,9 +110,24 @@ public:
     /// (the pan control's enabled state). Cheap; safe to call on any signal.
     void refreshStripState();
 
+    /// THE MASTER STRIP'S SIDE (QBX-136, CONTRACT inv. 17). The stored
+    /// per-user option `SOpt::MixerMasterSide`, read in this one place:
+    /// true for "left", false for "right" and for anything unrecognised.
+    static bool masterOnLeftOption();
+    /// Put the pinned master column on the side the option names. NOT a
+    /// structure change (inv. 7): it moves the column within the pane's
+    /// outer row and keeps every strip, so no meter loses its ballistics and
+    /// no fader is deleted under the hand. The pane calls it itself on
+    /// `SSettings::changed`, so an open pane follows the option at once.
+    void applyMasterSide();
+    /// Where the pinned column ACTUALLY sits, read off the outer layout --
+    /// what `describe()` reports, never the option.
+    bool masterOnLeft() const;
+
 private:
     void clearStrips_();
 
+    QHBoxLayout *outer_      = nullptr;  ///< [master] scroll | scroll [master]
     QScrollArea *scroll_     = nullptr;  ///< the SCROLLING strip row
     QWidget     *stripHost_  = nullptr;
     QHBoxLayout *stripLayout_ = nullptr;
@@ -130,6 +145,7 @@ private:
     bool showMeter_   = true;
     bool showFader_   = true;
     qint64 tickWork_  = 0;
+    int    rebuilds_  = 0;   ///< rebuildStrips() calls; `rebuilds=` in describe()
 };
 
 #endif // SMIXERPANE_H

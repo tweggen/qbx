@@ -281,6 +281,19 @@ public:
          * every lane, so there is no branch here for "is this a render".
          */
         std::shared_ptr<twLiveInputSource> metronome;
+        /**
+         * PROPOSAL 60 M10 (D3, D14, D15): SOpt::ConstrainDelayCompensation.
+         * Off: the plan's backing delay D is its latest live path, so the
+         * backing is heard with the monitored input. On: D = 0; the live paths
+         * stay aligned with each other (the plan's delay lines are kept).
+         */
+        bool          constrain  = false;
+        /** The crossfade, in project frames, the pump applies when a plan it
+         *  adopts moves a delay line's tap or a frozen read offset (D12). */
+        std::uint32_t fadeFrames = 120;
+        /** The plan this one replaces (the pump's), for the delay lines'
+         *  sizing (twLivePlan::finalize). Null on a first plan. */
+        const twLivePlan *previous = nullptr;
     };
 
     static std::shared_ptr<twLivePlan> build( const SLiveClosure &closure,

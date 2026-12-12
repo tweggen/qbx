@@ -154,10 +154,19 @@ private:
     void renderTrack( const twLivePlan &plan, int index, length_t frames, offset_t pos );
     // Sum one frozen input's page at `pos` into `dst` (planar, `channels` x
     // `frames`). Returns false on a miss — silence for that input this block.
+    //
+    // PROPOSAL 60 M10: `pos` is the READ position (the block's position plus
+    // the input's frozenOffset), and may be below 0 (silence there). `keep`
+    // false reads without the per-input retained page: the old offset of a
+    // crossfade must not evict the page the new one keeps.
     bool sumFrozenInput( int trackIndex, std::size_t inputIndex,
                          const std::shared_ptr<twComponent> &comp,
                          float *dst, std::size_t stride, idx_t channels,
-                         length_t frames, offset_t pos );
+                         length_t frames, offset_t pos, bool keep = true );
+    // M10, at plan adoption: carry every delay line's history out of `prev`
+    // and arm the crossfades for each line whose tap and each frozen input
+    // whose read offset the new plan moved (D12).
+    void carryLatencyState( const twLivePlan *prev, const twLivePlan &next );
 
     twLiveMixRing       &ring_;
     const twEngineClock &clock_;
@@ -185,6 +194,14 @@ private:
     // nothing once the plan is adopted.
     std::vector<const float *> inPtrs_;
     std::vector<float *>       outPtrs_;
+    // PROPOSAL 60 M10: a frozen input whose read offset the adopted plan moved
+    // is read at BOTH offsets for the plan's fadeFrames and blended (D12).
+    // Flattened like heldPages_; fadeDone_ >= the plan's fadeFrames = none.
+    std::vector<std::int64_t>  fadeFromOffset_;
+    std::vector<std::uint32_t> fadeDone_;
+    // Two planar scratch blocks for that blend and for feeding a bypass
+    // line with an insert's input; allocated on adoption.
+    std::vector<float>         fadeScratch_;
 
     offset_t      nextPos_   = 0;
     bool          havePos_   = false;

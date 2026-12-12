@@ -1,0 +1,124 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  PROPOSAL 60 M10 (QBX-414, D3): WHERE FROZEN MATERIAL ENTERS THE PUMP, IT IS
+  READ D LATE TOO - a live folder's unarmed child, and under a Closure every
+  unarmed top-level track.
+
+  Input: SMARAGD_AUDIO_INPUT_BACKEND=file:../test_gapsaw.wav (RUN_SERIAL,
+  SMARAGD_CAPTURE_SPEED=1). Track 0 is a FOLDER holding the live track 0,0
+  (tw.test.clap.latency, monitor on, hard RIGHT) and the backing 0,1 (a
+  gapsaw clip at 0, hard LEFT). Track 1 is a top-level backing (a gapsaw clip
+  at 192000, hard LEFT). Once 0,0 is armed the folder is in the closure, and
+  0,1 is one of its FROZEN INPUTS: the pump reads it, at pos + path - D
+  (twLiveTrackPlan::frozenOffsets), not the RT.
+  The onsets are live_backing_delay's: 143921 (0,1) and 335921 (track 1) with
+  D = 0.
+
+  (A) the control, Latency 0, LinearSplit: 143921 and 335921 (+- 16).
+  (B) Latency 9600, armed while playing, LinearSplit: the folder child, read
+      by the PUMP, at 153521; the top-level backing, read by the RT, at 345521.
+  (C) the same under a CLOSURE (the master fader at -1 dB: the pump renders
+      the master and reads track 1 as a frozen input of its master node,
+      twSpeaker discards the root page): 153521 and 345521 again. The
+      threshold is scaled by the fader (0.33 * 0.891 = 0.29403), so the
+      crossing is the same material frame.
+  Before M10, (B)'s folder child and all of (C) were at their D = 0 frames.
+-->
+<SActionScript version="1" name="live_backing_delay_pump">
+
+  <setup project="new"/>
+
+  <actions>
+    <!-- The constrain key is per-USER and this run's config dir outlives it:
+         start from OFF, and put whatever was there back at exit (the later
+         writes below carry no restoreAtExit, so this one's saved value is
+         the one restored). -->
+    <set-option key="transport/constrainDelayCompensation" value="false"
+                restoreAtExit="1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <!-- Each reparent renumbers the top level: 0 = the folder (0,0 live, 0,1
+         backing), 1 = the top-level backing. -->
+    <reparent-track source="1" destParent="0" destIndex="-1"/>
+    <reparent-track source="1" destParent="0" destIndex="-1"/>
+    <add-sample trackPath="0,1" filePath="../test_gapsaw.wav" timePos="0"/>
+    <add-sample trackPath="1" filePath="../test_gapsaw.wav" timePos="192000"/>
+    <set-track-pan trackPath="0,0" pan="1"/>
+    <set-track-pan trackPath="0,1" pan="-1"/>
+    <set-track-pan trackPath="1" pan="-1"/>
+    <insert-plugin trackPath="0,0" slotIndex="0" format="clap"
+                   uid="tw.test.clap.latency" name="Smaragd Test Latency" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <set-plugin-param trackPath="0,0" slotIndex="0" paramId="1" value="0"/>
+    <assert-plugin-latency trackPath="0,0" slotIndex="0" contains="cached=0|"/>
+    <set-track-input trackPath="0,0" input="audio:file:3"/>
+    <set-monitor-mode trackPath="0,0" mode="on"/>
+
+    <!-- ===== (A) the control ============================================ -->
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead minAdvance="4096" timeoutMs="30000"/>
+    <wait-ms ms="1000"/>
+    <arm-track trackPath="0,0" armed="1"/>
+    <wait-ms ms="6800"/>
+    <assert-live-plan contains=" backingDelay=0 liveLatency=0 constrain=0 "/>
+    <toggle-playback play="0"/>
+    <dump-playback-capture filename="lbp_control.wav" minFrames="340000"
+                           stripLeadZeroBlocks="1"/>
+    <assert-audio-onset filename="lbp_control.wav" channel="0" startFrame="96000"
+                        threshold="0.33" window="480" minFrame="143905" maxFrame="143937"/>
+    <assert-audio-onset filename="lbp_control.wav" channel="0" startFrame="250000"
+                        threshold="0.33" window="480" minFrame="335905" maxFrame="335937"/>
+    <arm-track trackPath="0,0" armed="0"/>
+    <wait-ms ms="300"/>
+
+    <set-plugin-param trackPath="0,0" slotIndex="0" paramId="1" value="9600"/>
+    <assert-plugin-latency trackPath="0,0" slotIndex="0" contains="cached=9600|"/>
+
+    <!-- ===== (B) LinearSplit, D = 9600 ================================== -->
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead minAdvance="4096" timeoutMs="30000"/>
+    <wait-ms ms="1000"/>
+    <arm-track trackPath="0,0" armed="1"/>
+    <wait-ms ms="6800"/>
+    <assert-live-plan contains=" backingDelay=9600 liveLatency=9600 constrain=0 "/>
+    <toggle-playback play="0"/>
+    <dump-playback-capture filename="lbp_split.wav" minFrames="352000"
+                           stripLeadZeroBlocks="1"/>
+    <assert-audio-onset filename="lbp_split.wav" channel="0" startFrame="96000"
+                        threshold="0.33" window="480" minFrame="153505" maxFrame="153537"/>
+    <assert-audio-onset filename="lbp_split.wav" channel="0" startFrame="250000"
+                        threshold="0.33" window="480" minFrame="345505" maxFrame="345537"/>
+    <arm-track trackPath="0,0" armed="0"/>
+    <wait-ms ms="300"/>
+
+    <!-- ===== (C) Closure, D = 9600 ====================================== -->
+    <set-track-volume trackPath="$master" volume="-1"/>
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead minAdvance="4096" timeoutMs="30000"/>
+    <wait-ms ms="1000"/>
+    <arm-track trackPath="0,0" armed="1"/>
+    <wait-ms ms="6800"/>
+    <assert-live-plan contains="[master live="/>
+    <assert-live-plan contains=" backingDelay=9600 liveLatency=9600 constrain=0 "/>
+    <toggle-playback play="0"/>
+    <dump-playback-capture filename="lbp_closure.wav" minFrames="352000"
+                           stripLeadZeroBlocks="1"/>
+    <assert-audio-onset filename="lbp_closure.wav" channel="0" startFrame="96000"
+                        threshold="0.29403" window="480" minFrame="153505" maxFrame="153537"/>
+    <assert-audio-onset filename="lbp_closure.wav" channel="0" startFrame="250000"
+                        threshold="0.29403" window="480" minFrame="345505" maxFrame="345537"/>
+    <arm-track trackPath="0,0" armed="0"/>
+
+    <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="2"/>
+  </assertions>
+
+</SActionScript>

@@ -213,6 +213,12 @@ public:
     std::int64_t captureStartHostNs() const
     { return captureStartHostNs_.load( std::memory_order_acquire ); }
 
+    /// The input DEVICE's own frame-0 host time (AudioInput::
+    /// streamStartHostNs(): the file backend's pacing anchor, 0 for hardware),
+    /// and its rate. A test seam for mapping an input frame to an output
+    /// capture frame (proposal 60 M10); nothing in the product reads it.
+    std::int64_t inputStreamStartHostNs() const;
+
     /// Turn the live-lane sink on or off while running (see
     /// CaptureBridgeParams::liveEnabled).
     void setLiveEnabled( bool on )

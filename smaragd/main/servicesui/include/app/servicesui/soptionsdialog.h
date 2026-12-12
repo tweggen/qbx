@@ -68,6 +68,12 @@ public:
     // describe string could make; this exists so the round trip through the
     // REAL dialog -- load, Apply, re-read -- is assertable too.
     QString describeMixingPage() const;
+    // A TEST SEAM for the Mixing page (QBX-136), used only by the
+    // `set-mixing-options` verb, in setRecordingControl()'s shape: `field` is
+    // a describe field name (today only masterSide) and `value` its INI
+    // spelling. Empty on success, otherwise why it was refused -- a value the
+    // combo does not offer -- so a case cannot reach a state the mouse cannot.
+    QString setMixingControl( const QString &field, const QString &value );
     // Same house pattern for the Recording page (QBX-192): the four per-user
     // plan-53 settings as the INI spells them, `recordModeShown=` (the label
     // the record-mode combo is showing, in plan 53's vocabulary), and the
@@ -238,7 +244,10 @@ private:
     // Transport polish (proposal 21 L5): per-USER, not per project.
     QSpinBox  *metronomeLevel_ = nullptr;     // accented click, 0..100 %
     QSpinBox  *countInBars_    = nullptr;
-    QSpinBox  *preRollBars_    = nullptr;    // Input device (for recording)
+    QSpinBox  *preRollBars_    = nullptr;
+    // Proposal 60 M10: SOpt::ConstrainDelayCompensation (the transport
+    // toggle reads the same key).
+    QCheckBox *constrainDelayComp_ = nullptr;    // Input device (for recording)
     QComboBox *bufferSizeCombo_;     // Buffer size (ALSA and ASIO)
     // The DRIVER's own settings window (proposal 35 Phase 5). Shown only
     // for a backend that has one — WASAPI does not, because a shared-mode
@@ -258,6 +267,8 @@ private:
     QComboBox *soloScope_ = nullptr;
     // Mixing page (QBX-260): whether a monitor mode needs the record arm.
     QComboBox *monitorArming_ = nullptr;
+    // Mixing page (QBX-136): which side of the mixer pane the master sits on.
+    QComboBox *masterSide_ = nullptr;
     // Recording page (QBX-192): plan 53's per-user seeds and preferences.
     // Behaviour, not hardware, which is why none of it is on the Audio page.
     QWidget        *recordingPage_      = nullptr;

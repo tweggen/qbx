@@ -1,0 +1,161 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-142: NO FOLLOW FLIP WHILE A DRAG IS HELD, AND ONE CATCH-UP ON RELEASE -
+  through the REAL arranger and the REAL event editor, with no playback.
+  timeline CONTRACT inv. 71.
+
+  The author, 2026-12-12 (convention no-autoscroll-during-drag): "While ANY
+  mouse drag is active in the arranger or an editor, follow-playhead must not
+  page-flip. On release, if the playhead has left the visible span, the page
+  flips ONCE to catch up, by the normal flip rule."
+
+  ONE SEAM, TWO GESTURE KINDS. The gesture is SGestureWatch's (an application
+  event filter over every widget inside the arranger and the event editor),
+  so this case drives two gestures that share nothing but that seam: a RANGE
+  DRAG in the arranger's ruler band (B, C, E) and a NOTE DRAG in the linked
+  MIDI editor (D).
+
+  The sections run D, A, B, C, E because D needs the view where the note
+  is, at 0: D the note drag, A the no-gesture control (the flip as it was),
+  B released with the cursor still in view (no flip), C released with it out
+  of view (one flip), E a gesture that held nothing back (no flip on release
+  either - the catch-up is OWED by a refused flip, never inferred from where
+  the cursor happens to be).
+
+  NO PLAYBACK, as in follow_playhead_conditions: advance-locator is one tick
+  of the playback poll. `viewFraction=` stands the cursor at a fraction of the
+  view the headless layout chose (its width is not ours to name), so "past
+  the 80 % edge but still in view" needs no pixel count.
+
+  WHAT IS READ. assert-follow is SMVActualView::describeFollow():
+  gesture= (the watch), deferred= (a flip the gesture held back), flips= (how
+  many times following moved the view in this run, so "flips ONCE" is a count,
+  not an impression) and last= (sfollow's reason). assert-lane-view
+  snapshot/compareTo says whether the view moved; assert-view-playhead inView=
+  whether the drawn cursor is inside it.
+-->
+<SActionScript version="1" name="follow_playhead_gesture_catchup">
+
+  <setup project="new"/>
+
+  <actions>
+    <!-- The master root is always sounding (localPlayhead's early return for
+         an empty root name). The MIDI clip is only there for D's note. -->
+    <add-track index="-1"/>
+    <insert-midi-clip trackPath="0" timePos="0" duration="7680" name="Notes"/>
+    <add-note clip="0,0" tick="0" dur="480" key="60" velocity="100"/>
+    <set-lane-view secondWidth="100" scrollX="0"/>
+    <assert-lane-alignment grabPng="follow_gesture_canvas.png"
+                           grabWidth="800" grabHeight="200"/>
+    <assert-follow contains="gesture=0|"/>
+    <assert-follow contains="|deferred=0|flips=0|last=none"/>
+
+    <!-- D FIRST (the view starts at 0, where the note is). A NOTE DRAG IN
+         THE LINKED MIDI EDITOR, held while the cursor leaves the view: the
+         ARRANGER does not flip (and so the linked editor does not scroll
+         under the note). Released: one catch-up flip - AFTER the release has
+         been turned into a tick, so the note lands where it was let go (1920
+         ticks = 48000 frames), not where the flipped view would put the
+         pointer. A note drag never reaches the arranger's canvas: before
+         QBX-142 nothing the arranger read could see it. -->
+    <assert-view-playhead root="" frame="0" inView="true"/>
+    <drag-note clip="0,0" tick="0" key="60" toTick="1920" toKey="60"
+               phase="press-move"/>
+    <assert-follow contains="gesture=1|"/>
+    <advance-locator position="4800000"/>
+    <assert-follow contains="|deferred=1|flips=0|last=interacting"/>
+    <assert-view-playhead root="" inView="false"/>
+    <assert-lane-view scrollX="0"/>
+    <advance-locator position="4800048"/>
+    <assert-follow contains="|deferred=1|flips=0|last=interacting"/>
+    <assert-lane-view scrollX="0"/>
+    <drag-note clip="0,0" tick="0" key="60" toTick="1920" toKey="60"
+               phase="release"/>
+    <assert-midi-events clip="0,0" kind="note" count="1" key="60" at="48000"/>
+    <assert-follow contains="gesture=0|"/>
+    <assert-follow contains="|deferred=0|flips=1|last=caught-up"/>
+    <assert-view-playhead root="" frame="4800048" inView="true"/>
+    <assert-lane-view minScrollX="1" snapshot="atA"/>
+
+    <!-- A. NO GESTURE: THE FLIP IS AS IT WAS. Mid-span stays; past 80 % it
+         pages forward; off screen it pages into view. -->
+    <advance-locator viewFraction="0.5"/>
+    <assert-follow contains="|flips=1|last=visible"/>
+    <assert-lane-view compareTo="atA"/>
+    <advance-locator viewFraction="0.9"/>
+    <assert-follow contains="|flips=2|last=paged-forward"/>
+    <assert-view-playhead root="" inView="true"/>
+    <assert-lane-view compareTo="atA" expectReject="true"/>
+    <advance-locator position="9600000"/>
+    <assert-follow contains="|flips=3|last=paged-into-view"/>
+    <assert-view-playhead root="" frame="9600000" inView="true"/>
+    <assert-lane-view snapshot="atB"/>
+
+    <!-- B. A RANGE DRAG HELD WHILE THE CURSOR PASSES THE 80 % EDGE: no flip.
+         Released with the cursor STILL IN VIEW: still no flip - the catch-up
+         is only for a cursor that has LEFT the view. -->
+    <drag-range from="9600000" to="9696000" phase="press-move"/>
+    <assert-follow contains="gesture=1|"/>
+    <advance-locator viewFraction="0.9"/>
+    <assert-follow contains="|deferred=1|flips=3|last=interacting"/>
+    <assert-view-playhead root="" inView="true"/>
+    <assert-lane-view compareTo="atB"/>
+    <drag-range from="9600000" to="9696000" phase="release"/>
+    <assert-follow contains="gesture=0|"/>
+    <assert-follow contains="|deferred=0|flips=3|last=visible"/>
+    <assert-view-playhead root="" inView="true"/>
+    <assert-lane-view compareTo="atB"/>
+    <!-- The next tick is the ORDINARY rule again: past 80 %, it pages. -->
+    <advance-locator viewFraction="0.92"/>
+    <assert-follow contains="|flips=4|last=paged-forward"/>
+    <assert-lane-view compareTo="atB" expectReject="true"/>
+
+    <!-- C. A RANGE DRAG HELD WHILE THE CURSOR LEAVES THE VIEW: no flip, over
+         several ticks. Released: ONE flip, to the cursor by the normal rule,
+         after the range end was taken where the drag let go. -->
+    <advance-locator position="14400000"/>
+    <assert-follow contains="|flips=5|last=paged-into-view"/>
+    <assert-lane-view snapshot="atC"/>
+    <drag-range from="14400000" to="14496000" phase="press-move"/>
+    <advance-locator position="19200000"/>
+    <assert-follow contains="gesture=1|"/>
+    <assert-follow contains="|deferred=1|flips=5|last=interacting"/>
+    <assert-view-playhead root="" inView="false"/>
+    <assert-lane-view compareTo="atC"/>
+    <advance-locator position="19200048"/>
+    <assert-follow contains="|deferred=1|flips=5|last=interacting"/>
+    <assert-lane-view compareTo="atC"/>
+    <drag-range from="14400000" to="14496000" phase="release"/>
+    <!-- The range is what the release made of the pointer BEFORE the view
+         moved (bar 151 to bar 152): a catch-up run ahead of the release
+         would have read its end off the flipped view, seconds later. -->
+    <assert-property key="rangeValid" equals="true"/>
+    <assert-property key="rangeStart" equals="14400000"/>
+    <assert-property key="rangeEnd" equals="14496000"/>
+    <assert-follow contains="gesture=0|"/>
+    <assert-follow contains="|deferred=0|flips=6|last=caught-up"/>
+    <assert-view-playhead root="" frame="19200048" inView="true"/>
+    <assert-lane-view compareTo="atC" expectReject="true"/>
+    <assert-lane-view snapshot="atE"/>
+
+    <!-- E. ONLY A FLIP THE GESTURE HELD BACK IS CAUGHT UP. A SEEK puts the
+         cursor far out of view (no tick, so nothing is owed); a drag pressed
+         and released there must NOT drag the view to the cursor - a click on
+         a clip with the transport stopped is not a reason to scroll. -->
+    <set-locator position="0"/>
+    <assert-view-playhead root="" frame="0" inView="false"/>
+    <drag-range from="19200000" to="19296000" phase="press-move"/>
+    <assert-follow contains="gesture=1|"/>
+    <assert-follow contains="|deferred=0|flips=6|"/>
+    <drag-range from="19200000" to="19296000" phase="release"/>
+    <assert-follow contains="gesture=0|"/>
+    <assert-follow contains="|deferred=0|flips=6|last=caught-up"/>
+    <assert-view-playhead root="" frame="0" inView="false"/>
+    <assert-lane-view compareTo="atE"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="1"/>
+  </assertions>
+
+</SActionScript>

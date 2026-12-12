@@ -15,10 +15,11 @@
 //   2. resting   this view's root is not being heard          -> never scroll
 //                (proposal 09 §15: the cursor RESTS, and a view that scrolled
 //                while nothing moved would be chasing a still line)
-//   3. gesture   a pointer gesture or a drag-and-drop is under way on the
-//                canvas (a clip drag, a resize, a range drag, an automation
-//                marquee...)                                  -> never scroll:
-//                the content would move under the pointer mid-edit
+//   3. gesture   a mouse gesture is under way in the arranger or an editor
+//                (SGestureWatch, QBX-142: a clip drag, a resize, a range
+//                drag, a marquee, a note drag in the MIDI editor...) or a
+//                drag-and-drop is held over the canvas -> never scroll: the
+//                content would move under the pointer mid-edit
 //   4. held      the user scrolled by hand less than HOLD_MS ago (AC-g1,
 //                timeline CONTRACT inv. 26: 5 s)              -> never scroll
 //
@@ -30,6 +31,14 @@
 //   - is advancing and has crossed FORWARD_EDGE of the span.
 // Otherwise the view stays. Page-flip rather than a continuous scroll is the
 // behaviour the arranger already had (bef8b104); QBX-237 kept it.
+//
+// CATCHING UP AFTER A GESTURE (QBX-142, timeline CONTRACT inv. 71). While
+// condition 3 refuses, decide() still says whether the flip it refused WOULD
+// have happened (Decision::deferred). When the gesture ends the view asks
+// catchUp(): ONE flip, by the rule above, if the cursor is now OUTSIDE the
+// span - and nothing if it is still inside, even past FORWARD_EDGE: the
+// author's rule flips on release only for a playhead that has left the view.
+// The next advance applies the ordinary rule again.
 //
 // All positions are frames in THIS VIEW's own timeline - in an arrangement
 // tab, the DERIVED playhead, never the master frame the transport reports.
@@ -57,12 +66,16 @@ enum class Why {
     Visible,                                   // in view, not at the edge
     PagedForward,                              // crossed FORWARD_EDGE
     PagedIntoView,                             // was outside the span
+    CaughtUp,                                  // catchUp(): outside, after a gesture
 };
 
 struct Decision {
     bool      scroll      = false;
     long long newLeft     = 0;       // valid when scroll
     bool      holdExpired = false;   // the view may clear its hold flag
+    // Why::Interacting only: the gesture held back a flip that would
+    // otherwise have happened. The view keeps it, and catches up on release.
+    bool      deferred    = false;
     Why       why         = Why::Off;
 };
 
@@ -76,7 +89,13 @@ inline Decision decide( const State &s )
 
     if( !s.enabled )     { d.why = Why::Off;         return d; }
     if( !s.sounding )    { d.why = Why::Resting;     return d; }
-    if( s.interacting )  { d.why = Why::Interacting; return d; }
+    if( s.interacting ) {
+        State free = s;
+        free.interacting = false;
+        d.deferred = decide( free ).scroll;
+        d.why = Why::Interacting;
+        return d;
+    }
     if( s.holdArmed && !d.holdExpired ) { d.why = Why::Held; return d; }
     if( s.visibleSpan <= 0 ) { d.why = Why::NoSpan;  return d; }
 
@@ -98,6 +117,26 @@ inline Decision decide( const State &s )
     return d;
 }
 
+// The ONE flip owed when a gesture that deferred one ends (QBX-142): the
+// ordinary rule with the gesture gone, but only for a cursor that has LEFT
+// the span. A cursor still in view stays put even past FORWARD_EDGE - the
+// next advance pages it by the ordinary rule. Every other condition (off,
+// resting, held, no span) refuses exactly as in decide().
+inline Decision catchUp( const State &s )
+{
+    State free = s;
+    free.interacting = false;
+    Decision d = decide( free );
+    if( d.why == Why::PagedForward ) {
+        d.scroll  = false;
+        d.newLeft = s.leftOffset;
+        d.why     = Why::Visible;
+    } else if( d.why == Why::PagedIntoView ) {
+        d.why = Why::CaughtUp;
+    }
+    return d;
+}
+
 inline const char *whyName( Why w )
 {
     switch( w ) {
@@ -109,6 +148,7 @@ inline const char *whyName( Why w )
     case Why::Visible:       return "visible";
     case Why::PagedForward:  return "paged-forward";
     case Why::PagedIntoView: return "paged-into-view";
+    case Why::CaughtUp:      return "caught-up";
     }
     return "?";
 }

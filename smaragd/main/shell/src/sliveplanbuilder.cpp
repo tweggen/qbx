@@ -322,6 +322,14 @@ void holdGainStatic( twGainStage::Envelope &e )
     e.panCu.reset();
 }
 
+// Proposal 60 M10: the delay-line identities of the plan's SYNTHETIC nodes,
+// which own no STrack. Odd, so no track's address (aligned) can equal one.
+constexpr std::uint64_t kKeyMetronome      = 0x4d4554524f4e4f4dull | 1u;
+constexpr std::uint64_t kKeyLiveSum        = 0x4c49564553554d31ull | 1u;
+constexpr std::uint64_t kKeyMaster         = 0x4d41535445525f31ull | 1u;
+constexpr std::uint64_t kKeyLiveOutput     = 0x4c4956454f555431ull | 1u;
+constexpr std::uint64_t kKeyArrangementTag = 0x1ull;
+
 }  // namespace
 
 std::shared_ptr<twLivePlan>
@@ -382,6 +390,8 @@ SLivePlanBuilder::build( const SLiveClosure &closure, const Params &params,
     for( STrack *t : closure.ordered ) {
         twLiveTrackPlan tp;
         tp.name     = t->getSName().toStdString();
+        // Proposal 60 M10: the identity a delay line's history is carried by.
+        tp.key      = (std::uint64_t)(std::uintptr_t) t;
         tp.channels = (idx_t) t->getChannels();
         if( tp.channels < 1 ) tp.channels = 1;
         collectInserts( t, tp );
@@ -443,6 +453,10 @@ SLivePlanBuilder::build( const SLiveClosure &closure, const Params &params,
         m.name     = "metronome";
         m.channels = params.width < 1 ? 1 : params.width;
         m.input    = params.metronome;
+        // Proposal 60 M10: a function of position, so it is aligned by WHERE
+        // it is pulled (pos - D at the output), never by a delay line.
+        m.positional = true;
+        m.key        = kKeyMetronome;
         metroIndex = (int) plan->tracks.size();
         plan->tracks.push_back( std::move( m ) );
     }
@@ -463,6 +477,7 @@ SLivePlanBuilder::build( const SLiveClosure &closure, const Params &params,
             twLiveTrackPlan master;
             master.name     = plan->masterLinear ? "live sum" : "master";
             master.channels = params.width < 1 ? 1 : params.width;
+            master.key      = plan->masterLinear ? kKeyLiveSum : kKeyMaster;
             for( STrack *t : closure.topLevel ) master.liveChildren.push_back( indexOf[t] );
             if( metroIndex >= 0 ) master.liveChildren.push_back( metroIndex );
             if( !plan->masterLinear ) {
@@ -514,6 +529,7 @@ SLivePlanBuilder::build( const SLiveClosure &closure, const Params &params,
         twLiveTrackPlan node;
         node.name      = "arrangement " + a.name.toStdString();
         node.channels  = params.width < 1 ? 1 : params.width;
+        node.key       = (std::uint64_t)(std::uintptr_t) a.mixer ^ kKeyArrangementTag;
         node.sequenced = false;
         for( STrack *t : a.topLevel ) node.liveChildren.push_back( indexOf[t] );
         if( STrack *lane = a.mixer->masterLane() ) {
@@ -534,11 +550,18 @@ SLivePlanBuilder::build( const SLiveClosure &closure, const Params &params,
         twLiveTrackPlan sum;
         sum.name         = "live output";
         sum.channels     = params.width < 1 ? 1 : params.width;
+        sum.key          = kKeyLiveOutput;
         sum.liveChildren = outs;
         plan->outputTrack = (int) plan->tracks.size();
         plan->tracks.push_back( std::move( sum ) );
     }
 
-    if( !plan->finalize() ) return nullptr;
+    // PROPOSAL 60 M10: the live lane's latency (D3, D14), from the values the
+    // graph published -- each insert's cached latency, each frozen root's
+    // path -- and then the delay lines it needs, sized against the plan the
+    // pump holds so a tap that moves can be crossfaded.
+    plan->computeLatency( params.constrain );
+    plan->fadeFrames = params.fadeFrames;
+    if( !plan->finalize( params.previous ) ) return nullptr;
     return plan;
 }

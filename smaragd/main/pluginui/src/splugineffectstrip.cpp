@@ -424,8 +424,9 @@ void SPluginEffectStrip::rebuildUI()
         // THE LATENCY BADGE (proposal 21 L5). Shown only when the plugin
         // reports one, so a chain of ordinary effects is unchanged on screen.
         // Since proposal 60 M4 the RENDER compensates it (every sum aligned, the
-        // root read ahead); the live monitoring lane does not until M10, and
-        // the tooltip says both.
+        // root read ahead), and since M10 the live monitoring lane does too, by
+        // delaying the backing -- unless constrain is on, and the tooltip says
+        // both.
         const std::uint32_t slotLatency = slot->reportedLatencyFrames();
         if (slotLatency > 0) {
             double rate = 48000.0;
@@ -435,10 +436,13 @@ void SPluginEffectStrip::rebuildUI()
                 QStringLiteral("%1 ms").arg(
                     QString::number(1000.0 * (double) slotLatency / rate, 'f', 1)));
             lat->setStyleSheet("QLabel { color: #a06000; border: none; }");
-            lat->setToolTip(tr("This plugin reports %1 frames of latency. A render "
-                               "compensates it. The live monitoring lane does NOT: "
-                               "it has no delay line, so what you hear through it "
-                               "is late by this much.").arg(slotLatency));
+            lat->setToolTip(tr("This plugin reports %1 frames of latency. Playback "
+                               "and a render compensate it. Monitored live, the "
+                               "backing is delayed by it, so you hear the track "
+                               "with the backing; with \"Constrain delay "
+                               "compensation\" on, the backing is not delayed and "
+                               "what you hear through this plugin is late by this "
+                               "much.").arg(slotLatency));
             rowLayout->addWidget(lat);
         }
 
@@ -588,8 +592,11 @@ void SPluginEffectStrip::rebuildUI()
             QLabel *foot = new QLabel(tr("Chain latency: %1").arg(chainLatencyText()));
             foot->setObjectName(QStringLiteral("chainLatency"));
             foot->setStyleSheet("QLabel { color: #a06000; border: none; }");
-            foot->setToolTip(tr("Reported by the plugins. A render compensates it; "
-                                "live monitoring through the chain does not yet."));
+            foot->setToolTip(tr("Reported by the plugins. Playback and a render "
+                                "compensate it. Monitoring live through this chain "
+                                "delays the backing by it, unless \"Constrain "
+                                "delay compensation\" is on, when what you hear "
+                                "through the chain is late by it instead."));
             pluginsLayout_->addWidget(foot);
         }
     }
@@ -668,11 +675,11 @@ QString SPluginEffectStrip::describeSlot(int slotIndex) const
 }
 
 // THE CHAIN TOTAL (proposal 21 L5). A plain sum: every insert is in series, so
-// the delay a chain adds is the sum of what its plugins report. NOTHING
-// COMPENSATES FOR IT — plugin delay compensation is out of scope (proposal 37
-// P9) — and on the LIVE lane in particular the pump renders block-wise with no
-// delay line anywhere, so a latency-reporting plugin monitored live is heard
-// late by exactly this much.
+// the delay a chain adds is the sum of what its plugins report. Since proposal
+// 60 the frozen graph compensates it (M4-M8), and the LIVE lane does too (M10)
+// by delaying the backing by the latest live path: the number is what
+// monitoring through this chain costs while delay compensation is not
+// constrained -- and, with constrain on, how late the monitored track is.
 std::uint32_t SPluginEffectStrip::chainLatencyFrames() const
 {
     std::uint32_t total = 0;

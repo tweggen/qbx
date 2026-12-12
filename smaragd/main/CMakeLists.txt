@@ -592,6 +592,8 @@ set(APP_UI_FILES
     shell/src/sdrumkitui.cpp
     shell/src/sdrumkitreportdialog.cpp
     shell/src/sapplication.cpp
+    shell/include/app/shell/sgesturewatch.h
+    shell/src/sgesturewatch.cpp
     shell/include/app/shell/ssamplerwiring.h
     shell/src/ssamplerwiring.cpp
     shell/src/saudiorecorder.cpp

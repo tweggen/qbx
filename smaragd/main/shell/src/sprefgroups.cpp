@@ -23,6 +23,7 @@ const Row kRows[] = {
     { SOpt::AutoFadeMs,              Exact,  Group::Recording },
     { SOpt::MetronomeLevel,          Exact,  Group::Recording },
     { SOpt::ClickWhileRecording,     Exact,  Group::Recording },
+    { SOpt::ConstrainDelayCompensation, Exact, Group::Recording },
     { SOpt::CountInBars,             Exact,  Group::Recording },
     { SOpt::PreRollBars,             Exact,  Group::Recording },
     { SOpt::MidiChaseNoteOns,        Exact,  Group::Recording },
@@ -32,6 +33,7 @@ const Row kRows[] = {
     { SOpt::MixerSections,           Exact,  Group::MixerSampler },
     { SOpt::SoloScope,               Exact,  Group::MixerSampler },
     { SOpt::MonitorArming,           Exact,  Group::MixerSampler },
+    { SOpt::MixerMasterSide,         Exact,  Group::MixerSampler },
     { SOpt::SamplerDefaultView,      Exact,  Group::MixerSampler },
 
     // --- look and feel: theme, mouse, editor preferences, log settings ------

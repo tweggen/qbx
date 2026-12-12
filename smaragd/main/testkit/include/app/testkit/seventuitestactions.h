@@ -250,6 +250,10 @@ private:
     QString edge_;                              // "" | "end"
     QString lane_ = QStringLiteral( "notes" );  // "notes" | "velocity"
     double  toValue_ = -1.0;
+    // QBX-142: "" (press, move, release) | "press-move" (the drag stays
+    // held) | "release" (let go of the held drag where it is) - drag-range's
+    // spelling, so a case can hold a note drag open across playback ticks.
+    QString phase_;
     // AC-a2: "" | "ctrl" | "alt" | "shift", "+"-joined, spelled exactly as
     // drag-clip-edge's own `modifiers` attribute. Ctrl on a note BODY (lane
     //="notes", edge="") copies it instead of moving it; every other

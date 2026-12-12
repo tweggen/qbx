@@ -1,0 +1,161 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  PROPOSAL 60 M10 (QBX-414, D3, D12, D15): THE LIVE LANE DELAYS THE BACKING BY
+  D, SO A TRACK MONITORED THROUGH A LATENT CHAIN IS HEARD WITH THE BACKING IT
+  IS PLAYED AGAINST; CONSTRAIN STOPS DELAYING THE BACKING.
+
+  Input: SMARAGD_AUDIO_INPUT_BACKEND=file:../test_gapsaw.wav, the capture
+  backend at SMARAGD_CAPTURE_SPEED=1 (RUN_SERIAL, a wall-clock case).
+  Track 0 is the BACKING: test_gapsaw.wav at 0, 192000 and 384000, hard LEFT,
+  so capture channel 0 is the backing alone. Track 1 is the LIVE track: the
+  same file as its input (channels 1+2), monitor on, through
+  tw.test.clap.latency, hard RIGHT, so channel 1 is the monitored input alone.
+  The transport starts from 0 with nothing armed, so the capture starts with
+  the transport (stripLeadZeroBlocks) and capture frame == timeline frame.
+
+  THE ONSET. test_gapsaw.wav ramps 0.06 -> 0.12, a gap, 0.15 -> 0.31, a gap,
+  then 0.36 -> 0.46 from frame 139200. At threshold 0.33 over a 480-frame
+  window (one period of its 100 Hz saw) the only onset in each 192000-frame
+  loop is that third segment's, at material frame 143921 (measured: main and
+  every run below). So:
+    * a BACKING onset at capture frame c is the backing's material frame
+      c - D: on main (and with D = 0) 143921 for the first clip, 335921 for
+      the second;
+    * a MONITORED onset is placed against the input's own clock: input frame
+      143921 (counted from the input device's start, which is the arm) was
+      recorded at a host time the file backend knows, and
+      `assert-audio-onset afterInputFrame` maps it to a capture frame through
+      CaptureBackend's host-time block log. The difference is how late the
+      input is HEARD: the lane's own latency (the ring, the pump's lead, the
+      RT block; a few device blocks, jittering by one) plus the chain's.
+
+  (A) THE CONTROL, Latency 0: the fixture reports nothing, D = 0. The backing
+      onset is 143921 +- 16 (the strip's band, latency_playback_aligned), no
+      flip, and the monitored lag is the lane alone: 1024..8192.
+  (B) Latency 9600 (0.2 s), ARMED WHILE PLAYING at about 1.1 s:
+      * the arm moves the backing by D ONCE, CROSSFADED: one running flip of
+        the engine's read-ahead, to path(root) - D = 0 - 9600, with a
+        120-frame (2.5 ms) fade, and the live plan says backingDelay=9600;
+      * the backing's onset after the arm is 143921 + 9600 = 153521 +- 16 -
+        later by exactly D, not 2D, not 0;
+      * the monitored lag is 9600 + the lane: 10624..17792. ALIGNED: both are
+        late by the chain's 9600 beyond what (A) measured, the backing exactly
+        (its read is an offset), the input up to the lane's one-block jitter
+        that (A) also shows.
+  (C) CONSTRAIN ON while playing (the transport toggle, the real QAction):
+      the plan republishes with backingDelay=0 constrain=1 and the read-ahead
+      flips back to 0 (a second flip). The backing's next onset is 335921 +-
+      16, NOT delayed; the monitored input is still late by the chain
+      (10624..17792) - constrain bypasses nothing.
+  Then constrain off again through set-option (any writer reaches the plan:
+  SLiveMonitor::planSignature asks the key) and the plan says D=9600.
+
+  On main the arm moved nothing: the read-ahead stayed 9600 with no flip and
+  the backing's first onset after the arm was 143921 - the input heard 9600
+  late against an undelayed backing.
+  RUN_SERIAL, SMARAGD_CAPTURE_SPEED=1.
+-->
+<SActionScript version="1" name="live_backing_delay">
+
+  <setup project="new"/>
+
+  <actions>
+    <!-- The constrain key is per-USER and this run's config dir outlives it:
+         start from OFF, and put whatever was there back at exit (the later
+         writes below carry no restoreAtExit, so this one's saved value is
+         the one restored). -->
+    <set-option key="transport/constrainDelayCompensation" value="false"
+                restoreAtExit="1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-sample trackPath="0" filePath="../test_gapsaw.wav" timePos="0"/>
+    <add-sample trackPath="0" filePath="../test_gapsaw.wav" timePos="192000"/>
+    <add-sample trackPath="0" filePath="../test_gapsaw.wav" timePos="384000"/>
+    <set-track-pan trackPath="0" pan="-1"/>
+    <set-track-pan trackPath="1" pan="1"/>
+    <insert-plugin trackPath="1" slotIndex="0" format="clap"
+                   uid="tw.test.clap.latency" name="Smaragd Test Latency" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <set-plugin-param trackPath="1" slotIndex="0" paramId="1" value="0"/>
+    <assert-plugin-latency trackPath="1" slotIndex="0" contains="cached=0|"/>
+    <set-track-input trackPath="1" input="audio:file:3"/>
+    <set-monitor-mode trackPath="1" mode="on"/>
+
+    <!-- ===== (A) the control: Latency 0, D = 0 ========================== -->
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead minAdvance="4096" timeoutMs="30000"/>
+    <wait-ms ms="1000"/>
+    <arm-track trackPath="1" armed="1"/>
+    <wait-ms ms="3700"/>
+    <assert-live-plan contains=" backingDelay=0 liveLatency=0 constrain=0 "/>
+    <assert-playback-readahead contains="readAhead=0|pending=0|flips=0|"/>
+    <assert-playback-readahead contains="|backingDelay=0|"/>
+    <toggle-playback play="0"/>
+    <dump-playback-capture filename="lbd_control.wav" minFrames="215000"
+                           stripLeadZeroBlocks="1"/>
+    <assert-audio-onset filename="lbd_control.wav" channel="0" threshold="0.33"
+                        window="480" minFrame="143905" maxFrame="143937"/>
+    <assert-audio-onset filename="lbd_control.wav" channel="1" threshold="0.33"
+                        window="480" afterInputFrame="143921"
+                        minFrame="1024" maxFrame="8192"/>
+    <arm-track trackPath="1" armed="0"/>
+    <wait-ms ms="300"/>
+
+    <!-- ===== the latent chain: 9600 frames ============================== -->
+    <set-plugin-param trackPath="1" slotIndex="0" paramId="1" value="9600"/>
+    <assert-plugin-latency trackPath="1" slotIndex="0" contains="cached=9600|"/>
+
+    <!-- ===== (B) armed while playing: D = 9600 ========================== -->
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead minAdvance="4096" timeoutMs="30000"/>
+    <wait-ms ms="1000"/>
+    <arm-track trackPath="1" armed="1"/>
+    <wait-ms ms="2200"/>
+    <assert-live-plan contains=" backingDelay=9600 liveLatency=9600 constrain=0 "/>
+    <assert-playback-readahead contains="readAhead=-9600|pending=-9600|flips=1|fade=120|"/>
+    <assert-playback-readahead contains="|backingDelay=9600|leadIn=0|"/>
+    <wait-ms ms="1000"/>
+
+    <!-- ===== (C) constrain ON, through the transport toggle ============= -->
+    <project-surface-trigger item="constrain"/>
+    <assert-project-surfaces contains="|constrain=1"/>
+    <wait-ms ms="400"/>
+    <assert-live-plan contains=" backingDelay=0 liveLatency=9600 constrain=1 "/>
+    <assert-playback-readahead contains="readAhead=0|pending=0|flips=2|fade=120|"/>
+    <wait-ms ms="4600"/>
+    <toggle-playback play="0"/>
+    <dump-playback-capture filename="lbd_live.wav" minFrames="420000"
+                           stripLeadZeroBlocks="1"/>
+    <!-- (B) the backing after the arm: exactly D later -->
+    <assert-audio-onset filename="lbd_live.wav" channel="0" startFrame="96000"
+                        threshold="0.33" window="480"
+                        minFrame="153505" maxFrame="153537"/>
+    <!-- (C) the backing after constrain: not delayed -->
+    <assert-audio-onset filename="lbd_live.wav" channel="0" startFrame="250000"
+                        threshold="0.33" window="480"
+                        minFrame="335905" maxFrame="335937"/>
+    <!-- the monitored input: late by the chain, under both -->
+    <assert-audio-onset filename="lbd_live.wav" channel="1" threshold="0.33"
+                        window="480" afterInputFrame="143921"
+                        minFrame="10624" maxFrame="17792"/>
+    <assert-audio-onset filename="lbd_live.wav" channel="1" threshold="0.33"
+                        window="480" afterInputFrame="335921"
+                        minFrame="10624" maxFrame="17792"/>
+
+    <!-- constrain off through ANY writer: the plan follows the key -->
+    <set-option key="transport/constrainDelayCompensation" value="false"/>
+    <assert-project-surfaces contains="|constrain=0"/>
+    <wait-ms ms="400"/>
+    <assert-live-plan contains=" backingDelay=9600 liveLatency=9600 constrain=0 "/>
+
+    <arm-track trackPath="1" armed="0"/>
+    <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="2"/>
+  </assertions>
+
+</SActionScript>
