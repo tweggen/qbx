@@ -486,7 +486,7 @@ today, and stay true until then. Line numbers are on `1c2e8e70`.
 | site | today | flips in |
 |---|---|---|
 | `smaragd/main/shell/CONTRACT.md:1121-1123` (inv. 36) | "PLUGIN DELAY COMPENSATION IS OUT OF SCOPE … the live lane has no delay line" | M10 |
-| `smaragd/main/shell/CONTRACT.md:37-48` (inv. 6) | meters trail the drawn playhead, which is uncompensated | M11 |
+| `smaragd/main/shell/CONTRACT.md:37-48` (inv. 6) | meters trail the drawn playhead, which is uncompensated | M11: **flipped, QBX-415** (meters and the drawn playhead both on the heard position, out + D) |
 | `smaragd/main/shell/CONTRACT.md:3399` (inv. 81) | the roaming groups table: gains the constrain row | M10 |
 | `smaragd/main/objects/track/CONTRACT.md:419-424` (inv. 21) | reported, never compensated; every mount must say so | M4 (tracks); the mounts' wording finishes in M10 |
 | `smaragd/main/pluginui/CONTRACT.md:544-563` | the badge section: "REPORTED, never compensated … the LIVE lane has no delay line" | M4 and M10 |
@@ -543,7 +543,9 @@ next touched, or at M12:
 
 **Not this feature, but the same words:** `twliveclock.h:51` ("deliberately NOT
 latency-compensated") is about the device clock the pump follows. It stays
-true; M11 re-reads it.
+true; M11 re-reads it. **Re-read, QBX-415:** still true (the clock carries
+neither the device latency nor D); one sentence added saying that "heard" is
+out + D and is the app's conversion (`SApplication::heardLatency()`).
 
 ---
 
@@ -565,7 +567,7 @@ fix (M2) has already landed as QBX-400. Every other row is one ticket.
 | **M8** | **EXECUTED, QBX-413** (see the correction below). **Runtime changes rebuild alignment** (D7, D1, D12): a real change recomputes `path` and invalidates exactly the moved pages; a running transport jumps the root read-ahead at once under the flip crossfade; the live plan republishes. | Changing `Latency` mid-project re-aligns the next render; changing it during playback moves the capture by exactly the difference after one crossfade, and never stalls; a same-value re-report under playback does not stall playback (the livelock shape with alignment armed). | M3, M6 |
 | **M9** | **One output-latency conversion** (D4 prerequisite): merge `saudiorecorder.cpp:425-435` into `SApplication::outputLatencyFramesProject()`. No behaviour change. **EXECUTED, QBX-408 (2026-12-09).** Measured first: the two copies gave the same frames at every anchor over project 48 k / 44.1 k x device 48 k / 44.1 k x input 48 k / 44.1 k, each with a +20 ms user offset (e.g. 1024 device frames at 48 k -> 941 at 44.1 k in both). Gate: `record_rate_44k_on_48k_device`. Measured beside it, NOT changed (input side, readout only): `inputLatencyFramesProject()` does not scale the bridge's input latency, while the recorder's placement does, so on an input whose rate differs from the project's the latency readout and the placement disagree (4800 shown, 5224 placed, for a 44.1 k input in a 48 k project). **Input side EXECUTED, QBX-417 (2026-12-09):** `inputLatencyFramesProject()` scales by `projectRate / inputRate` and the recorder reads it, so each conversion exists once; measured equal to the recorder's former copy first. Gate: `record_rate_input_readout`. | Every `record_*` case unchanged; a 44.1 k project on a 48 k capture device places identically before and after; sabotage the shared function and watch the recorder's case fail too. | — |
 | **M10** | **EXECUTED, QBX-414** (see the correction below). **The live lane delays the backing; constrain** (D3, §3.4): live path latencies over the plan; D; the RT and pump offsets; real delay lines at live sums, kept under constrain (D14); the metronome at `pos - D`; a D change applied at once under the flip crossfade (D12); `SOpt` constrain (default off) with its `Group::Recording` row in `sprefgroups.cpp` and the same row in shell inv. 81's table, in the same commit (D15); the Options control and the transport toggle reading the same key. Flips shell inv. 36, the transport tooltip, the badge tooltips and `PROJECT_OVERVIEW` §5. | An armed track monitored through a latent chain plus a backing clip: monitored input and backing aligned through `CaptureBackend`'s host-time log; with constrain on, the backing not delayed and the monitored input late by exactly the latency; arming the latent track during playback moves the backing by D once, crossfaded; two armed tracks on one input (valid since QBX-401, T7) with different chain latencies, panned apart, stay aligned with each other with constrain on and off (`assert-audio-onset refChannel`; the same with two instrument tracks played by one live note, the `sampler_q5_live_play` shape); `check_pref_groups` classifies the new key in the recording group. | M6, M8 |
-| **M11** | **The heard conversion** (D4, D6, §3.5): `heardLatencyFramesProject() = out + D`; `SRecordPlacement` subtracts D with its header derivation; `SPlayheadClock`, meters and the drawn playhead on it. Shell inv. 6 rewritten. | A take recorded while monitoring through a latent chain lands where the backing was heard: placement moves by exactly D, and by 0 with constrain on. A MIDI take the same. Meters and playhead agree (the inv. 6 seam). | M9, M10 |
+| **M11** | **EXECUTED, QBX-415** (see the correction below). **The heard conversion** (D4, D6, §3.5): `heardLatencyFramesProject() = out + D`; `SRecordPlacement` subtracts D with its header derivation; `SPlayheadClock`, meters and the drawn playhead on it. Shell inv. 6 rewritten. | A take recorded while monitoring through a latent chain lands where the backing was heard: placement moves by exactly D, and by 0 with constrain on. A MIDI take the same. Meters and playhead agree (the inv. 6 seam). | M9, M10 |
 | **M12** | **The sweep**: every remaining §7 item, the passing-mention plans (§7.3), and a re-read of `twliveclock.h:51`. | `git grep -i "not compensated\|delay compensation is"` lists only sentences that are still true. | M5, M7, M11 |
 
 ---
@@ -1281,15 +1283,129 @@ M6 closes that. As built:
   shows the control's lane beside it. The chain's own delay is exact by the
   fixture (M1).
 - **KNOWN LIMIT, ACCEPTED BY THE AUTHOR (2026-12-12): M10 merges alone,
-  ahead of M11.** With constrain OFF, a take recorded while monitoring through
+  ahead of M11.** (REMOVED by M11, QBX-415: see its correction below.) With constrain OFF, a take recorded while monitoring through
   a latent chain lands D frames LATE until M11 (QBX-415) subtracts D inside
   `SRecordPlacement`: the performer plays against the backing delayed by D,
   and the placement still assumes the undelayed one. No guard is added for
   it. With constrain on, or with no latent live chain, D is 0 and placement
   is unchanged.
-- **Not built here:** the heard playhead and meters (M11); D10 in the live lane (automation and the note feed at the
+- **Not built here:** the heard playhead and meters (M11; built by QBX-415); D10 in the live lane (automation and the note feed at the
   material's position; the pump still passes 0); the metronome crossfaded
   across a D change (it jumps).
+
+**Correction from the build, M11 (QBX-415, 2026-12-12).** As built:
+
+- **Measured first, on main (`ac044d44`, capture backend).** A 10240-frame
+  instrument chain (`tw.test.clap.sine` then `tw.test.clap.latency`) armed
+  for MIDI and monitored, so D = 10240 (the plan said so). An audio take
+  (record_punch's, punched 48000..192000) beside it was placed with
+  `comp=-5824` with constrain off, on, and toggled: D frames late, M10's
+  accepted limit. The MIDI half of the same press put its first note at
+  45725 with D on and 45375 with constrain on: D in neither. MIDI out, the
+  same chain armed while playing, sent notes due at 48000 and 96000 at about
+  48268 and 96877 in the capture's engine frames: D EARLY against the backing
+  it is heard with. Main has no seam for the meters or the playhead; its code
+  is the sabotage arms' "main" rows below (meterLag=1024, drawnLag=0).
+- **The one function** is `SApplication::heardLatency()` = `{output,
+  backingDelay}`: the output term is M9's `outputLatencyFramesProject()`, D
+  is `twSpeaker::liveBackingDelay()` (the value the last plan PUBLISHED and
+  the RT reads the root with; 0 under constrain and with no lane).
+  `heardLatencyFramesProject()` is their sum; `heardLatencyFrames()` is its
+  transport-gated form and replaces `meterLatencyFrames()` (renamed; it was
+  the device latency alone). `outputLatencyFramesProject()` stays, as the
+  readout's number (shell inv. 36) and as the term.
+- **Placement (D4).** `SRecordPlacement::backingDelayProj`, in the one formula
+  (`placementFrame = P0 + k + compensationFrames()`, compensation `-in - out
+  - D + user`), with the derivation's D line in `srecordplacement.h`. D is
+  read WITH THE ANCHOR, beside the output term (shell inv. 22: the transport
+  edge that publishes the take's plan comes after `start()`), and is constant
+  for the take. `describe()` appends ` backingDelay=`, and
+  `assert-recorded-clip backingDelayFrames=` asserts it.
+- **The MIDI clock (inv. 25).** `SPlayheadClock` takes the heard latency.
+  The MIDI-OUT pump passes `heardLatencyFrames()` fresh on every publication,
+  so MIDI out follows a change of D at once, like the backing (D12). The MIDI
+  RECORDER passes the value it read with the take's FIRST anchor and holds it
+  for the take (`takeHeard_`): its messages are mapped at the stop through
+  the LAST anchor, so a clock that followed D would have mapped the notes
+  played before a change at the new D, and an audio and a MIDI take of one
+  press would disagree. This was not in the plan; it is inv. 22's rule
+  carried over. `describe()` appends ` heard= backingDelay=`.
+- **The meters and the drawn playhead (inv. 6, rewritten).** Both are
+  `heardPositionOf( published locator )` = the locator less
+  `heardLatencyFrames()`, floored at 0: the metering pump's `pos`, the
+  playhead poll's emission (and a locate's), and `drawnPlayheadPos()`, which
+  the arranger's cursor (`SMVActualView::localPlayhead()`, so its
+  arrangement-tab derivation and the follow too), the transport readout and
+  the recording overlay read. Each meter's probe still reads its tap at pos +
+  path(tap) (M6), the author's decision. What did NOT move: the raw locator
+  stays the transport's (engine, recorders, seeks, the MIDI pumps' wrap
+  counting), and an EDIT at the playhead (`localLocatorPos()`: split, the
+  head's automation write tick) still acts at the raw locator, as the mixer
+  strip's write and the verbs do. Moving edits onto the heard position would
+  be automation-write latency compensation, which is not M11's.
+  Consequences, stated in inv. 6: the cursor steps back by out + D at a play
+  start (the first material heard is the locator's minus D) and forward by
+  out + D at a stop, where the gate drops to 0.
+- **Seams:** `assert-heard-position` (new): `describeHeardPosition()`'s
+  `out= backingDelay= heard= meterLag= drawnLag= playing=` (the lags are what
+  the two pumps EMITTED, each against the raw locator it converted) plus
+  `viewLag=` (the master arranger's cursor between two raw reads) and
+  `readoutLag=`.
+- **Gates.** Both new cases fail on main as a whole (the measurement above),
+  their sections by the arms below. `qxa.record_heard_backing_delay` (A:
+  constrain off, comp -16064, backingDelayFrames=10240, MIDI heard=11264 and
+  notes at about 35400/71400 against main's 45725/81725; B: constrain on,
+  comp -5824, heard=1024, notes at about 45400/81400; C: D read with the
+  anchor, constrain switched on after the performance and before the take
+  ends, both takes keep A's D). `qxa.heard_position_backing_delay` (A: every
+  lag 11264 while playing, a locate draws its heard position at once, MIDI
+  out at 58240/106240 +- 4096 against main's ~48268/96877; B: stopped, every
+  lag 0; C: constrain on, every lag 1024, MIDI out on time).
+- **Sabotage** (each arm alone, rebuilt, restored from the harness's own
+  bytes; the two cases):
+
+  | arm | caught by |
+  |---|---|
+  | D ignored by the heard conversion (`heardLatency()` returns D = 0) -- main's behaviour, every consumer | `record_heard_backing_delay` (A and C: comp, backingDelayFrames, MIDI heard= and notes), `heard_position_backing_delay` (A: every lag 1024; MIDI out at 48000/96000) |
+  | THE REJECTED ALTERNATIVE: the placement ignores D (the recorder stores 0) | `record_heard_backing_delay` (A, C: the audio take only; the MIDI half stays right) |
+  | THE REJECTED DESIGN: D subtracted even with constrain on (the plan's live latency instead of its backing delay) | `record_heard_backing_delay` (B: comp -16064, heard=11264), `heard_position_backing_delay` (C: lags 11264, MIDI out late) |
+  | the MIDI recorder follows D (re-read on every anchor, not held from the first) | `record_heard_backing_delay` (C: the notes at B's positions) |
+  | the playhead poll emits the raw locator | `heard_position_backing_delay` (A, C: drawnLag=0, readoutLag=0) |
+  | the arranger's cursor reads the raw locator | `heard_position_backing_delay` (A, C: viewLag=0) |
+  | the transport readout shows the raw locator | `heard_position_backing_delay` (A, C: readoutLag=0) |
+  | the meters on the device latency alone -- main's meter | `heard_position_backing_delay` (A: meterLag=1024) |
+  | MIDI out on the device latency alone -- main's pump | `heard_position_backing_delay` (A: MIDI out at 48000/96000) |
+  | the MIDI recorder on the device latency alone -- main's recorder | `record_heard_backing_delay` (A, C: heard=1024, notes at B's positions) |
+  | the heard latency not gated by the transport (applied while stopped) | `heard_position_backing_delay` (B: lags 11264 while stopped) |
+  | a locate while playing emits the raw locator | `heard_position_backing_delay` (A: drawnLag=0 right after `set-locator`) |
+- **The late take is gone**: M10's KNOWN LIMIT (above, and shell inv. 97)
+  is rewritten as history.
+- **Not gated:** the drawn cursor in an ARRANGEMENT tab (its derivation takes the
+  heard master frame; only the master view's lag is asserted); the
+  recording overlay's end and the follow-playhead page flips on the heard
+  position (no seam reads either under playback); the cursor's step back at
+  a play start and forward at a stop as pixels (the stopped lags are
+  asserted, 0); an audio take's PHYSICAL position (the position code at a
+  take's start is no closed form once a run's input stays open between
+  takes, and is coarser than P0's jitter: the exact gate is the recorder's
+  terms, and the MIDI half is the physical one); a looped or punched MIDI
+  take under D (the cases punch the audio half only through the region; the
+  MIDI recorder's loop arithmetic is unchanged); real devices, Windows and
+  macOS. Deliberately unchanged: the feel-flow panel's compliance label
+  reads the raw locator (a readout of the performance analysis, not a
+  meter), and automation written from a control while playing lands at the
+  raw locator (see above).
+- **A flake found and fixed in the new case itself:** the first version of
+  `heard_position_backing_delay` located at raw 110000 to gate the locate,
+  about 35 ms after key 67's note-on was due; a locate drops the MIDI-out
+  queue, and once in 13 runs (the S7 arm's run, whose sabotage cannot touch
+  MIDI) the note was dropped unsent. The locate is at 135000 now, after the
+  last note-off, and the S12 arm (a locate emitting the raw locator) still
+  fails it. Over 12 further runs (8 before the move, 4 after) the MIDI-out
+  offsets stayed within 1000 frames of the expected 58240/106240 and
+  48000/96000 (tolerance 4096),
+  and the MIDI take's first note at 35275..35475 (D on) against 45650..45875
+  (constrain on), the difference 10240 within the clock's band.
 
 ## 9. Questions raised by the first draft, and the author's answers (2026-12-09)
 

@@ -400,7 +400,24 @@ int SMVActualView::getXPosOfOffset( offset_t off ) const
 // suite the gate for "nothing moved".
 SMVActualView::LocalPlayhead SMVActualView::localPlayhead() const
 {
-    const offset_t masterPos = SApplication::app().getGlobalLocatorPos();
+    // The DRAWN playhead (proposal 60 M11, shell inv. 6): where the material
+    // is HEARD - the transport's locator less the device latency and the live
+    // lane's backing delay while it runs, the position the meters read too.
+    // The raw locator while stopped.
+    return localPlayheadAt( SApplication::app().drawnPlayheadPos() );
+}
+
+// The position an edit acts at stays the TRANSPORT's (the raw locator,
+// derived into this root): "split at the playhead" and the head's automation
+// write tick do what the mixer strip's write and every verb do, which read
+// getGlobalLocatorPos(). While the transport is stopped the two agree.
+offset_t SMVActualView::localLocatorPos() const
+{
+    return localPlayheadAt( SApplication::app().getGlobalLocatorPos() ).pos;
+}
+
+SMVActualView::LocalPlayhead SMVActualView::localPlayheadAt( offset_t masterPos ) const
+{
     const QString root = smv_.rootName();
     if( root.isEmpty() ) return { masterPos, true };
 
@@ -679,7 +696,8 @@ void SMVActualView::paintEvent( QPaintEvent * )
     // to draw rather than something drawn wrongly.
     if( SApplication::app().isRecordingActive() && smv_.rootName().isEmpty() ) {
         int xs = getXPosOfOffset( SApplication::app().recordingStartFrame() );
-        int xe = getXPosOfOffset( SApplication::app().getGlobalLocatorPos() );
+        // ...to the DRAWN playhead (proposal 60 M11), where the cursor is.
+        int xe = getXPosOfOffset( SApplication::app().drawnPlayheadPos() );
         if( xe > xs ) {
             for( int i=firstTrack; i<nTracks; i++ ) {
                 int top = laneTop( i );

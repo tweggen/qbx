@@ -11,8 +11,8 @@
   is, number for number, and the input frame at the take's start is the one
   it was before #524 (53248, the position code decoded at the take's start, measured on #524's head 38c8648d, whose transport and recorder are main's, and unchanged by M6; a 1000-frame anchor shift moves it a whole 1024-frame code). The device
   terms are unchanged (input 4800, output 1024, compensation -5824): the
-  heard-position conversion that will add the backing delay D is M11's, and
-  with no live chain D is 0 anyway (D3).
+  heard-position conversion adds the backing delay D since M11 (QBX-415,
+  record_heard_backing_delay), and with no live chain D is 0 (D3).
 
   Env, as record_punch's (CMakeLists.txt): the position-coded input file and
   an input latency of 4800 frames.

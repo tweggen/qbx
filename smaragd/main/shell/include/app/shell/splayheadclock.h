@@ -32,10 +32,17 @@
  *     the pull, so the value seen at `now` means "everything up to P has been
  *     HANDED to the device": the frame just delivered is `P - bufferFrames`.
  *     ~21 ms at 1024 frames / 48 kHz.
- *  3. THE DEVICE LATENCY. Audio handed over now is HEARD one output latency
- *     later. `SApplication::meterLatencyFrames()` is passed in because it
- *     already converts DEVICE frames at the DEVICE rate into PROJECT frames
- *     (proposal 34) - the ~9 % error at 44.1 kHz on a 48 kHz device.
+ *  3. THE HEARD LATENCY. Audio handed over now is HEARD one output latency
+ *     later - and, while a latent chain is monitored, the backing in it is D
+ *     older still (proposal 60 M11, shell inv. 97: the live lane reads the
+ *     backing D late). `SApplication::heardLatencyFrames()` (out + D, the one
+ *     heard conversion) is passed in because it already converts DEVICE
+ *     frames at the DEVICE rate into PROJECT frames (proposal 34 - the ~9 %
+ *     error at 44.1 kHz on a 48 kHz device) and adds D beside them. The MIDI
+ *     out pump passes it fresh on every publication, so MIDI out follows a
+ *     change of D at once, as the backing does (D12); the MIDI recorder
+ *     passes the value it read with the take's first anchor (shell inv. 22's
+ *     rule, the one the audio placement follows).
  *
  * THE FIRST ANCHOR OF A RUN IS GUARDED. A locate is published by the UI thread
  * immediately, but the RT thread can still deliver one block against the OLD

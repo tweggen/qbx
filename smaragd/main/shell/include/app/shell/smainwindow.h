@@ -705,6 +705,9 @@ public:
     //   dragRange             — a REAL drag in the active arranger's ruler
     //                           band, from `from` to `to` (frames).
     QString describeTransportReadout();
+    // Proposal 60 M11 (the inv. 6 seam): the frame the transport readout
+    // last showed - the DRAWN playhead it was handed. False with no readout.
+    bool transportReadoutFrames( offset_t &pos ) const;
     //   describeTransportRow  — QBX-364: every widget the transport toolbar
     //                           holds, in toolbar order, as
     //                           `<objectName>=<0|1>`, '|'-joined: 1 while its

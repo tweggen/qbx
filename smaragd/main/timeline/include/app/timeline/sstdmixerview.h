@@ -380,14 +380,20 @@ private:
     // cursor that stops moving must not read as a cursor that is playing.
 public:
     struct LocalPlayhead { offset_t pos = 0; bool sounding = false; };
+    // The DRAWN cursor: SApplication::drawnPlayheadPos() (the HEARD position
+    // while the transport runs, proposal 60 M11, shell inv. 6) in this root.
     LocalPlayhead localPlayhead() const;
     // The position an edit driven from THIS view should act at ("split at the
     // playhead", "write an automation point here"). In the master that is the
     // transport's own locator; in an arrangement tab it is the derived or
     // resting position, because a MASTER frame does not name a moment in an
-    // arrangement's timeline.
-    offset_t localLocatorPos() const { return localPlayhead().pos; }
+    // arrangement's timeline. The RAW locator, not the drawn one: an edit acts
+    // where every other edit path does (the mixer strip, the verbs); the two
+    // differ only while the transport runs.
+    offset_t localLocatorPos() const;
 private:
+    // localPlayhead()'s derivation for a given MASTER frame.
+    LocalPlayhead localPlayheadAt( offset_t masterPos ) const;
     // Parked position for the idle case. Mutable: paintEvent updates it while
     // the arrangement IS sounding, so the moment it stops the cursor rests
     // exactly where it was last heard.

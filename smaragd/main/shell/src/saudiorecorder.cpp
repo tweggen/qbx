@@ -302,6 +302,7 @@ bool SAudioRecorder::start()
     placement_.inputLatencyProj =
         (std::int64_t) app_->inputLatencyFramesProject();
     placement_.outputLatencyProj = 0;   // read with the anchor, see tryAnchor_
+    placement_.backingDelayProj  = 0;   // likewise (proposal 60 M11)
     placement_.setUserOffsetMs(
         SSettings::instance().recordingOffsetMs( deviceName_ ), projectRate_() );
 
@@ -429,17 +430,26 @@ void SAudioRecorder::tryAnchor_()
     // there is no backend to ask and the term would silently be 0. By the time
     // the clock has published, the device is open by construction.
     //
-    // It is THE one output-latency conversion, the same function the meters
-    // (meterLatencyFrames()) and the MIDI clock (SPlayheadClock) read --
-    // device frames at the device rate scaled into project frames. Its
-    // ungated form: meterLatencyFrames() answers 0 unless isPlaying_. The
-    // recorder used to restate the scaling here; proposal 60 M9 (QBX-408)
-    // merged it, measured equal in every rate pairing first, so that the
-    // backing delay D (M11) is added in one place and a take cannot land D
-    // frames away from where every other surface says it was heard (trap T5).
-    // Gate: record_rate_44k_on_48k_device (1024 device frames -> 941).
-    placement_.outputLatencyProj =
-        (std::int64_t) app_->outputLatencyFramesProject();
+    // It is THE HEARD CONVERSION, SApplication::heardLatency(), the same
+    // function the meters, the drawn playhead and the MIDI clock
+    // (SPlayheadClock) read -- its ungated form (heardLatencyFrames() answers 0
+    // unless isPlaying_). Two terms:
+    //  * the device's output latency, scaled into project frames by THE one
+    //    output-latency conversion. The recorder used to restate the scaling
+    //    here; proposal 60 M9 (QBX-408) merged it, measured equal in every
+    //    rate pairing first. Gate: record_rate_44k_on_48k_device (1024 device
+    //    frames -> 941).
+    //  * D, the live lane's backing delay (proposal 60 M11, D4): the backing
+    //    the performer plays to is read D late while a latent chain is
+    //    monitored, so the take is placed D earlier. Read HERE for the same
+    //    reason as the output term: the transport edge that publishes the
+    //    plan this take runs under comes after start() (inv. 24), and by the
+    //    first publication of the run it has happened. Constant for the take.
+    //    Gate: record_heard_backing_delay (D 10240 placed 10240 earlier; 0
+    //    with constrain on).
+    const SApplication::HeardLatency heard = app_->heardLatency();
+    placement_.outputLatencyProj = (std::int64_t) heard.output;
+    placement_.backingDelayProj  = (std::int64_t) heard.backingDelay;
 
     placement_.p0 = srecord::projectFrameAtHostNs( anchor, h0, projectRate_() );
     placement_.anchored = true;
@@ -454,11 +464,11 @@ void SAudioRecorder::tryAnchor_()
     trimmed_ = ( first < floor ) ? ( floor - first ) : 0;
 
     TW_LOGI( "shell", "[REC] anchored: P0=%lld (anchor frame=%lld host=%lld, "
-                      "capture host=%lld) comp=%lld trim=%lld",
+                      "capture host=%lld) comp=%lld trim=%lld backingDelay=%lld",
              (long long) placement_.p0, (long long) anchor.deliveredFrame,
              (long long) anchor.hostNs, (long long) h0,
              (long long) placement_.compensationFrames(),
-             (long long) trimmed_ );
+             (long long) trimmed_, (long long) placement_.backingDelayProj );
     reseatClips_();
 }
 
@@ -1479,5 +1489,9 @@ QString SAudioRecorder::describe() const
         // Proposal 58, APPENDED: the arrangements the last commit placed a
         // take into, and why armed lanes were left out at the collection.
         .arg( lastArrangements_.join( QLatin1Char( ',' ) ) )
-        .arg( skips_.join( QStringLiteral( "; " ) ) );
+        .arg( skips_.join( QStringLiteral( "; " ) ) )
+        // Proposal 60 M11, APPENDED: D, the backing delay the take was placed
+        // with (read with the anchor; part of comp= above).
+        + QStringLiteral( " backingDelay=%1" )
+              .arg( (qlonglong) placement_.backingDelayProj );
 }

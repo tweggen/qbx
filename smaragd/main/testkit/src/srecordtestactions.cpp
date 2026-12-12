@@ -74,6 +74,7 @@ QStringList SAssertRecordedClipAction::knownAttributes() const
              QStringLiteral( "maxDurationFrames" ),
              QStringLiteral( "inputLatencyFrames" ),
              QStringLiteral( "outputLatencyFrames" ),
+             QStringLiteral( "backingDelayFrames" ),
              QStringLiteral( "userOffsetFrames" ), QStringLiteral( "compensationFrames" ),
              QStringLiteral( "trimmedFrames" ),    QStringLiteral( "passes" ),
              QStringLiteral( "extraTakes" ),
@@ -231,6 +232,7 @@ SApplyResult SAssertRecordedClipAction::apply( SProject *project )
     if( !rec
         && ( !inputDevice_.isEmpty()
              || inputLatency_ != kUnset || outputLatency_ != kUnset
+             || backingDelay_ != kUnset
              || userOffset_ != kUnsetS || compensation_ != kUnsetS
              || trimmed_ != kUnset || passes_ != kUnset
              || sourceAtStart_ != kUnset ) ) {
@@ -264,6 +266,11 @@ SApplyResult SAssertRecordedClipAction::apply( SProject *project )
         if( outputLatency_ != kUnset && pl.outputLatencyProj != outputLatency_ ) {
             qWarning() << "assert-recorded-clip: output latency"
                        << (qint64) pl.outputLatencyProj << "expected" << outputLatency_;
+            return { false, nullptr };
+        }
+        if( backingDelay_ != kUnset && pl.backingDelayProj != backingDelay_ ) {
+            qWarning() << "assert-recorded-clip: backing delay"
+                       << (qint64) pl.backingDelayProj << "expected" << backingDelay_;
             return { false, nullptr };
         }
         if( userOffset_ != kUnsetS && pl.userOffsetProj != userOffset_ ) {
@@ -402,6 +409,8 @@ void SAssertRecordedClipAction::writeXml( QDomElement &elem ) const
         elem.setAttribute( "inputLatencyFrames", QString::number( inputLatency_ ) );
     if( outputLatency_ != kUnset )
         elem.setAttribute( "outputLatencyFrames", QString::number( outputLatency_ ) );
+    if( backingDelay_ != kUnset )
+        elem.setAttribute( "backingDelayFrames", QString::number( backingDelay_ ) );
     if( userOffset_ != kUnsetS )
         elem.setAttribute( "userOffsetFrames", QString::number( userOffset_ ) );
     if( compensation_ != kUnsetS )
@@ -443,6 +452,7 @@ bool SAssertRecordedClipAction::readXml( const QDomElement &elem, int )
     maxDurationFrames_ = elem.attribute( "maxDurationFrames", "-1" ).toLongLong();
     inputLatency_      = elem.attribute( "inputLatencyFrames", "-1" ).toLongLong();
     outputLatency_     = elem.attribute( "outputLatencyFrames", "-1" ).toLongLong();
+    backingDelay_      = elem.attribute( "backingDelayFrames", "-1" ).toLongLong();
     userOffset_        = elem.attribute( "userOffsetFrames", "-999999" ).toLongLong();
     compensation_      = elem.attribute( "compensationFrames", "-999999" ).toLongLong();
     trimmed_           = elem.attribute( "trimmedFrames", "-1" ).toLongLong();

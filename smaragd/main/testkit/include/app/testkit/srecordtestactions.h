@@ -26,6 +26,7 @@
  *                         startFrame="-1" startTolerance="1024"
  *                         durationFrames="-1" durationTolerance="4096"
  *                         inputLatencyFrames="-1" outputLatencyFrames="-1"
+ *                         backingDelayFrames="-1"
  *                         userOffsetFrames="-999999"
  *                         compensationFrames="-999999"
  *                         trimmedFrames="-1" passes="-1"
@@ -52,7 +53,9 @@
  * capture thread and the render callback actually ran, so it is NOT
  * predictable and no case asserts it. What IS exact, in integers, is the
  * COMPENSATION: `startFrame - P0 - trimmed`, which the conversion defines as
- * `-inputLatency - outputLatency + userOffset`. A case that sets the reported
+ * `-inputLatency - outputLatency - backingDelay + userOffset` (the backing
+ * delay D is proposal 60 M11's term: the live lane's, read with the anchor,
+ * 0 under constrain or with no live lane; `backingDelayFrames` asserts it). A case that sets the reported
  * input latency (`SMARAGD_AUDIO_INPUT_LATENCY_FRAMES`) and knows the capture
  * backend's output latency can predict that number to the frame, and the verb
  * ALSO checks the identity internally — so a recorder whose stored terms and
@@ -125,6 +128,7 @@ private:
     qint64 maxDurationFrames_ = kUnset;
     qint64 inputLatency_      = kUnset;
     qint64 outputLatency_     = kUnset;
+    qint64 backingDelay_      = kUnset;   // proposal 60 M11
     qint64 userOffset_        = kUnsetS;
     qint64 compensation_      = kUnsetS;
     qint64 trimmed_           = kUnset;

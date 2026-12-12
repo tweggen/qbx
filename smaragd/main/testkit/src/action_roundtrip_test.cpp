@@ -545,6 +545,7 @@ const Fixture kFixtures[] = {
       " startFrame='48000' startTolerance='0' durationFrames='48000'"
       " durationTolerance='0' minDurationFrames='24000' maxDurationFrames='96000'"
       " inputLatencyFrames='4800' outputLatencyFrames='1024'"
+      " backingDelayFrames='10240'"
       " userOffsetFrames='-960' compensationFrames='-6784' trimmedFrames='0'"
       " growing='true' previewNonEmpty='true' sourceAtStartFrame='0'"
       " sourceTolerance='2048' inputDevice='qxa-record-input'/>" },
@@ -656,6 +657,8 @@ const Fixture kFixtures[] = {
     { "show-latency-reading", "<show-latency-reading ms='9999.9'/>" },
     { "assert-latency-report",
       "<assert-latency-report contains='in 920 fr' absent='in 1001 fr'/>" },
+    { "assert-heard-position",
+      "<assert-heard-position contains='heard=11264|' absent='drawnLag=0|'/>" },
     { "assert-status-bar",
       "<assert-status-bar contains='soloRoots=Drums' absent='soloShown=0'/>" },
     { "click-solo-indicator", "<click-solo-indicator/>" },

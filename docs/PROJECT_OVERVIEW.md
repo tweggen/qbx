@@ -171,9 +171,10 @@ depends on where it was *measured*, it names the gate document.
    a latent chain is heard with what it is played against. "Constrain delay
    compensation" (a per-user option and a transport toggle) stops delaying the
    backing and lets the monitored track play late instead; no plugin is ever
-   bypassed. Not yet: a take recorded while monitoring through a latent chain
-   is placed for the undelayed backing (D late) until M11 subtracts D, and the
-   drawn playhead and meters do not yet follow the heard position.
+   bypassed. Since M11 a take recorded while monitoring through a latent
+   chain is placed where the backing was heard (D subtracted), and the meters,
+   the drawn playhead and MIDI out follow the heard position (device latency
+   plus D). What is left is the sweep of the remaining wording (M12).
 
 ## Build
 

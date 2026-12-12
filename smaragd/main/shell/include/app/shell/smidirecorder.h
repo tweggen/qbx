@@ -313,6 +313,21 @@ private:
     QString  error_;
 
     SPlayheadClock clock_;
+    /**
+     * THE HEARD LATENCY THIS TAKE IS MAPPED WITH (proposal 60 M11, D4; shell
+     * inv. 25): `SApplication::heardLatencyFrames()` - the device's output
+     * latency plus the live lane's backing delay D - read WITH THE TAKE'S
+     * FIRST ANCHOR and held for every later re-anchor of the take, the rule
+     * the audio recorder's placement follows (inv. 22). A MIDI take and an
+     * audio take recorded by one press are therefore placed by the same D,
+     * and a D change during the take (constrain toggled, a second latent
+     * track armed) moves neither: the messages are mapped at the stop
+     * through the last anchor, and a clock that had followed D would map the
+     * whole take, the notes played before the change included, at the new
+     * one. `-1` until the first anchor of a take.
+     */
+    qint64         takeHeard_ = -1;
+    qint64         takeBackingDelay_ = 0;
     qint64         lastPos_  = 0;
     int            playIter_ = 0;    // loop iteration the PLAYHEAD is in
 

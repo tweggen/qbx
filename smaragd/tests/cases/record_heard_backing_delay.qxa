@@ -1,0 +1,171 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  PROPOSAL 60 M11 (QBX-415, D4): A TAKE RECORDED WHILE A LATENT CHAIN IS
+  MONITORED LANDS WHERE THE BACKING WAS HEARD.
+
+  While a track is monitored through a latent chain the live lane reads the
+  backing D frames late (M10, shell inv. 97), so the performer plays to a
+  backing D older than the device position. The placement subtracts D
+  (`SRecordPlacement::backingDelayProj`, read with the anchor through
+  `SApplication::heardLatency()`), and the MIDI recorder's clock maps with
+  out + D read with the take's first anchor (shell inv. 22, 25).
+
+  Track 0 records AUDIO (monitor off, input `qxa-record-input`, the paced
+  position-coded test_position.wav, input latency 4800 claimed:
+  record_punch's take). Track 1 is the MONITORED LATENT CHAIN: tw.test.clap.sine
+  followed by tw.test.clap.latency at 10240 frames, armed for MIDI
+  (`midi:capture:any`), monitor on. It is what makes D = 10240 (the plan says
+  so), and it records the MIDI half of the same press. An instrument chain
+  rather than an audio one on purpose: track 0's input then opens at the
+  record start, as record_punch's does, so the position code at the take's
+  start is a closed form; an audio track monitored through the chain would
+  open the input at the arm.
+
+  The punch region is 48000 .. 192000 with Punch on, so the AUDIO clip lands
+  at exactly 48000 for 144000 frames whatever P0 is; what the placement moves
+  is the audio inside it, and the recorder's own terms say by how much, in
+  integers: `compensationFrames` is -input - output - D + userOffset, and
+  `backingDelayFrames` is D. (The position code at the clip's start is NOT
+  asserted: the input stays open between the takes of one run, and the code
+  is coarser than the jitter of P0, so it is no closed form here.) The MIDI
+  performance (midi_perf4: four notes 250 ms apart, 200 ms long) starts when
+  the PUBLISHED locator reaches 96000, so in the clip (whose zero is the
+  record start, 0) the first note is played at 96000 and HEARD at 96000 -
+  1024 (the publish lag) - 1024 (out) - D; the band is the MIDI clock's.
+
+  (A) Constrain OFF, D = 10240. The audio take: compensation
+      -4800 - 1024 - 10240 = -16064 (backingDelayFrames=10240). The MIDI take
+      is mapped with heard=11264 (out 1024 + D) and its notes land D earlier
+      than (B)'s: key 60 at about 35400, key 65 at about 71400.
+  (B) Constrain ON, D = 0: compensation -5824 and MIDI heard=1024; key 60 at
+      about 45400, key 65 at about 81400. So A - B is EXACTLY D in the audio
+      terms and D within the MIDI clock's band in the notes.
+  (C) Constrain OFF again (D = 10240 at the anchor), and switched ON after the
+      performance but BEFORE the take ends: the backing flips back (D12), and
+      neither take moves - both keep the D their first anchor read
+      (shell inv. 22's rule): the audio compensation is (A)'s, the MIDI take
+      says heard=11264 and its notes are (A)'s.
+
+  On main (ac044d44), measured with this case's shape: the audio take was
+  placed with comp=-5824 in (A) as in (B) and (C), D frames late (M10's
+  accepted KNOWN LIMIT), and the MIDI notes landed at 45725 / 81725 in (A),
+  45375 / 81375 in (B) and 45300 / 81300 in (C): D was in none of them.
+
+  Env (CMakeLists.txt, the record list): SMARAGD_CAPTURE_SPEED=1, the
+  position-coded input file, SMARAGD_AUDIO_INPUT_LATENCY_FRAMES=4800,
+  RUN_SERIAL.
+-->
+<SActionScript version="1" name="record_heard_backing_delay">
+
+  <setup project="new"/>
+
+  <actions>
+    <!-- Per-user: start from OFF and put whatever was there back at exit. -->
+    <set-option key="transport/constrainDelayCompensation" value="false"
+                restoreAtExit="1"/>
+
+    <!-- Track 0: the audio take (record_punch's). -->
+    <add-track index="-1"/>
+    <set-monitor-mode trackPath="0" mode="off"/>
+    <set-track-input trackPath="0" input="audio:qxa-record-input:1"/>
+
+    <!-- Track 1: the monitored latent instrument chain, D = 10240. -->
+    <add-track index="-1"/>
+    <insert-plugin trackPath="1" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <insert-plugin trackPath="1" slotIndex="1" format="clap"
+                   uid="tw.test.clap.latency" name="Smaragd Test Latency" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <set-plugin-param trackPath="1" slotIndex="1" paramId="1" value="10240"/>
+    <assert-plugin-latency trackPath="1" slotIndex="1" contains="cached=10240|"/>
+    <set-track-input trackPath="1" input="midi:capture:any"/>
+    <set-monitor-mode trackPath="1" mode="on"/>
+
+    <set-property key="rangeStart" value="[48000]"/>
+    <set-property key="rangeEnd" value="[192000]"/>
+    <set-property key="rangeValid" value="[true]"/>
+    <set-property key="punch" value="[true]"/>
+
+    <arm-track trackPath="0" armed="1"/>
+    <arm-track trackPath="1" armed="1"/>
+    <wait-ms ms="600"/>
+
+    <!-- ===== (A) constrain off: D = 10240 =============================== -->
+    <assert-live-plan contains=" backingDelay=10240 liveLatency=10240 constrain=0 "/>
+    <set-locator position="0"/>
+    <record-start/>
+    <midi-in-replay filePath="../midi_perf4.txt" startFrame="96000"/>
+    <!-- The take ends BY ITSELF at the out point (4 s). -->
+    <wait-ms ms="4000"/>
+    <assert-recorded-clip trackPath="0" clips="1" passes="1"
+                          startFrame="48000" startTolerance="0"
+                          durationFrames="144000" durationTolerance="0"
+                          inputLatencyFrames="4800" outputLatencyFrames="1024"
+                          backingDelayFrames="10240"
+                          compensationFrames="-16064"/>
+    <assert-midi-recorded trackPath="1" clips="1" notes="4"
+                          contains=" heard=11264 backingDelay=10240"/>
+    <assert-midi-events scope="clip" clip="1,0" kind="noteon" key="60"
+                        at="35400" tolerance="4096" count="1"/>
+    <assert-midi-events scope="clip" clip="1,0" kind="noteon" key="65"
+                        at="71400" tolerance="4096" count="1"/>
+    <undo/>
+    <assert-recorded-clip trackPath="0" clips="0"/>
+    <assert-midi-recorded trackPath="1" clips="0"/>
+
+    <!-- ===== (B) constrain on: D = 0 ==================================== -->
+    <set-option key="transport/constrainDelayCompensation" value="true"/>
+    <wait-ms ms="400"/>
+    <assert-live-plan contains=" backingDelay=0 liveLatency=10240 constrain=1 "/>
+    <set-locator position="0"/>
+    <record-start/>
+    <midi-in-replay filePath="../midi_perf4.txt" startFrame="96000"/>
+    <wait-ms ms="4000"/>
+    <assert-recorded-clip trackPath="0" clips="1" passes="1"
+                          startFrame="48000" startTolerance="0"
+                          durationFrames="144000" durationTolerance="0"
+                          inputLatencyFrames="4800" outputLatencyFrames="1024"
+                          backingDelayFrames="0"
+                          compensationFrames="-5824"/>
+    <assert-midi-recorded trackPath="1" clips="1" notes="4"
+                          contains=" heard=1024 backingDelay=0"/>
+    <assert-midi-events scope="clip" clip="1,0" kind="noteon" key="60"
+                        at="45400" tolerance="4096" count="1"/>
+    <assert-midi-events scope="clip" clip="1,0" kind="noteon" key="65"
+                        at="81400" tolerance="4096" count="1"/>
+    <undo/>
+
+    <!-- ===== (C) D read with the anchor, held through a change ========== -->
+    <set-option key="transport/constrainDelayCompensation" value="false"/>
+    <wait-ms ms="400"/>
+    <assert-live-plan contains=" backingDelay=10240 liveLatency=10240 constrain=0 "/>
+    <set-locator position="0"/>
+    <record-start/>
+    <midi-in-replay filePath="../midi_perf4.txt" startFrame="96000"/>
+    <!-- After the last note-off (about 141600), before the out point. -->
+    <wait-playhead position="150000" timeoutMs="10000"/>
+    <set-option key="transport/constrainDelayCompensation" value="true"/>
+    <wait-ms ms="300"/>
+    <assert-live-plan contains=" backingDelay=0 liveLatency=10240 constrain=1 "/>
+    <wait-ms ms="2500"/>
+    <assert-recorded-clip trackPath="0" clips="1" passes="1"
+                          startFrame="48000" startTolerance="0"
+                          backingDelayFrames="10240"
+                          compensationFrames="-16064"/>
+    <assert-midi-recorded trackPath="1" clips="1" notes="4"
+                          contains=" heard=11264 backingDelay=10240"/>
+    <assert-midi-events scope="clip" clip="1,0" kind="noteon" key="60"
+                        at="35400" tolerance="4096" count="1"/>
+    <assert-midi-events scope="clip" clip="1,0" kind="noteon" key="65"
+                        at="71400" tolerance="4096" count="1"/>
+    <undo/>
+
+    <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="2"/>
+  </assertions>
+
+</SActionScript>

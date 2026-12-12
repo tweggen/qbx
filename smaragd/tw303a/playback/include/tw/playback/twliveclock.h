@@ -51,7 +51,10 @@
 // It is deliberately NOT latency-compensated: `outputLatencyFrames` says when
 // the frame will be HEARD, which is what a MIDI-out send and a meter want. The
 // pump wants the frame the DEVICE IS TAKING, plus its own lead. Mixing the two
-// would double-count.
+// would double-count. Nor does it carry the live lane's backing delay D
+// (re-read for proposal 60 M11): "heard" is out + D, and that conversion is the
+// app's (SApplication::heardLatency()), applied by its consumers; this clock
+// stays the device's.
 //
 // Threading: ONE writer (the RT callback), any number of readers. A seqlock
 // rather than a mutex — the callback may never block — and rather than three

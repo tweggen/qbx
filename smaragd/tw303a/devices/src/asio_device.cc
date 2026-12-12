@@ -369,9 +369,10 @@ int AsioDevice::createBuffers_(long frames)
     // LATENCY IS READ HERE, not at open, and again after any rate change.
     // Measured on a US-16x08: output latency 702 frames at 44100 and 735 at
     // 48000, so a value cached before setSampleRate is wrong by 33 frames
-    // before anything interesting has happened — and it feeds
-    // meterLatencyFrames(), hence every position the meters, the MIDI-out pump
-    // and both recorders compensate with.
+    // before anything interesting has happened — and it feeds the app's heard
+    // conversion (SApplication::heardLatency(), the device term beside the
+    // live lane's backing delay), hence every position the meters, the drawn
+    // playhead, the MIDI-out pump and both recorders compensate with.
     long lIn = 0, lOut = 0;
     if (driver_->getLatencies(&lIn, &lOut) == ASE_OK) {
         outputLatency_ = lOut >= 0 ? (std::uint32_t) lOut : 0;

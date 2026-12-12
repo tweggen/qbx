@@ -332,6 +332,8 @@ bool SMidiRecorder::start()
     lastPos_  = (qint64) recordStart_;
     playIter_ = 0;
     clock_.beginRun( (qint64) recordStart_, app_->locatorPublishSeq() );
+    takeHeard_ = -1;          // read with the first anchor (proposal 60 M11)
+    takeBackingDelay_ = 0;
 
     active_ = true;
     timer_->start();
@@ -396,10 +398,29 @@ void SMidiRecorder::poll()
         ++playIter_;
     lastPos_ = pos;
 
-    clock_.observe( now, pos, app.locatorPublishSeq(), rate,
-                    (qint64) app.outputBufferFramesProject(),
-                    (qint64) app.meterLatencyFrames(),
-                    (qint64) playIter_ * cycleLen );
+    // THE HEARD LATENCY (proposal 60 M11, shell inv. 25): out + D, through
+    // the one heard conversion, READ WITH THE TAKE'S FIRST ANCHOR and held
+    // for the take (see takeHeard_), as the audio recorder reads its
+    // placement terms (inv. 22). Before the first anchor it is read afresh
+    // on every tick, because the anchor may be taken on any of them.
+    const bool hadAnchor = clock_.hasAnchor();
+    qint64 heard = takeHeard_;
+    qint64 backingDelay = takeBackingDelay_;
+    if( !hadAnchor ) {
+        // heardLatencyFrames()'s own gate: 0 unless the transport runs.
+        const SApplication::HeardLatency h =
+            app.isPlaying() ? app.heardLatency() : SApplication::HeardLatency();
+        heard        = (qint64) h.total();
+        backingDelay = (qint64) h.backingDelay;
+    }
+    if( clock_.observe( now, pos, app.locatorPublishSeq(), rate,
+                        (qint64) app.outputBufferFramesProject(),
+                        heard,
+                        (qint64) playIter_ * cycleLen )
+        && !hadAnchor ) {
+        takeHeard_        = heard;
+        takeBackingDelay_ = backingDelay;
+    }
 
     // The rings are drained WHATEVER the clock says. A message that arrived
     // before the first publication is exactly the retrospective case (design
@@ -1058,5 +1079,10 @@ QString SMidiRecorder::describe() const
         // armed lanes were left out at the collection (answer 10).
         .arg( dropped_ )
         .arg( lastArrangements_.join( QLatin1Char( ',' ) ) )
-        .arg( skips_.join( QStringLiteral( "; " ) ) );
+        .arg( skips_.join( QStringLiteral( "; " ) ) )
+        // Proposal 60 M11, APPENDED: the heard latency the take is mapped
+        // with (out + D, read with its first anchor; -1 before one) and D.
+        + QStringLiteral( " heard=%1 backingDelay=%2" )
+              .arg( (qlonglong) takeHeard_ )
+              .arg( (qlonglong) takeBackingDelay_ );
 }

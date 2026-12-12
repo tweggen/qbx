@@ -26,9 +26,9 @@ namespace {
 
 // Frames -> nanoseconds at the PROJECT rate. Everything the pump measures is
 // in project frames (the locator's domain); only the device latency arrives in
-// device frames, and SApplication::meterLatencyFrames() has already converted
+// device frames, and SApplication::heardLatencyFrames() has already converted
 // that one (proposal 34 - skipping it is a ~9 % error at 44.1 kHz on a 48 kHz
-// device). The arithmetic itself lives on SPlayheadClock since proposal 21 L4,
+// device) and added the live lane's backing delay D (proposal 60 M11). The arithmetic itself lives on SPlayheadClock since proposal 21 L4,
 // so the pump and the MIDI recorder cannot round differently.
 inline qint64 framesToNs( qint64 frames, qint64 rate )
 {
@@ -469,9 +469,15 @@ void SMidiOutPump::tick()
     //    (~21 ms at 1024 frames / 48 kHz) early.
     //  * THE DEVICE LATENCY. Audio handed over now is HEARD one output latency
     //    later, and the MIDI has to reach the outboard synth at that same
-    //    instant (D6). meterLatencyFrames() is reused verbatim because it
+    //    instant (D6). heardLatencyFrames() is reused verbatim because it
     //    already converts DEVICE frames at the DEVICE rate into PROJECT frames
     //    - the ~9 % error proposal 34 records for 44.1 kHz on a 48 kHz device.
+    //  * THE BACKING DELAY D (proposal 60 M11, shell inv. 97). While a latent
+    //    chain is monitored the backing is read D late, so the audio a MIDI
+    //    message must land with is HEARD D later again. heardLatencyFrames()
+    //    carries D beside the device term, and it follows a change of D at
+    //    the next publication (an arm while playing moves MIDI out by D once,
+    //    as it moves the backing, D12).
     // The first anchor of a run is GUARDED (SPlayheadClock): a locate is
     // published by the UI thread immediately, but the RT thread can still
     // deliver one block against the OLD position before the engine's seek
@@ -481,7 +487,7 @@ void SMidiOutPump::tick()
     // behaviours would be flaky.
     if( !clock_.observe( now, pos, app.locatorPublishSeq(), rate,
                          (qint64) app.outputBufferFramesProject(),
-                         (qint64) app.meterLatencyFrames(),
+                         (qint64) app.heardLatencyFrames(),
                          (qint64) playIter_ * cycleLen ) )
         return;
 
