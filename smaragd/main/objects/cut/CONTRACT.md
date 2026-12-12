@@ -2234,8 +2234,17 @@ said `path=2000` and the dry lane `align=2000` before any render, while the
 render (reader built by then) saw path 0. With an aligned capture that
 fallback compensates the inner latency TWICE.
 
-**A path change moves no content epoch,** so `captureContentEpoch_` cannot see
-it. `heardReadComp_` / `heardReadAhead_` record the component and read-ahead
+**A path change moves the content epoch since M8, and the hook stays.** As
+M7 was built a path change moved no content epoch, so `captureContentEpoch_`
+could not see it. *(Corrected 2026-12-12, QBX-422: since M8 (QBX-413,
+`twPluginInsert::walkedOwn_`) an insert's own latency moving stales the insert
+and everything after it on the walk, so a path move bumps the content root's
+epoch -- the walk stores the path, THEN bumps. `buildCapture_` stamps the
+epoch BEFORE it reads the read-ahead, so a build that read the old path
+carries a stale stamp and the next `ensureReader()` rebuilds it at the new
+offset. The epoch is now the first line; `onLatencyPublished()` below is the
+second, and still the only one for the outer pages frozen from an old
+capture.)* `heardReadComp_` / `heardReadAhead_` record the component and read-ahead
 of the last capture PUBLISHED to the placements. They are not reset by
 `invalidateCapture()`, because an unrelated action drops the capture through
 `arrangementChanged` and stales none of the pages the placements froze from
@@ -2256,10 +2265,19 @@ insert OUTSIDE, compensated once; a runtime latency change inside, recaptured
 at the next render's publication; a save and a load). Its sabotage table is
 in proposal 60's M7 correction.
 
-**Not covered:** a FIRST capture whose build is in flight during the
-publication that moves its path has no stamp yet, so the hook cannot see it;
-it stays read at the old offset until the next publication (every edit
-requests one, every offline render runs one) finds the stamp it published. A publication that only the render
+**A FIRST capture whose build is in flight** during the publication that
+moves its path has no heard stamp yet, so the hook cannot see it. Since M8
+that build carries a stale epoch stamp (above) and is rebuilt at the next
+`ensureReader()`; any applied action drops it too (`arrangementChanged`), and
+every offline render publishes first. Measured (QBX-422, the first build held
+after reading its read-ahead while the inner path moved 2000 -> 1480,
+released before the render, or held across the render's own publication):
+lag 0, R == L, both cases. The remaining window -- a consumer's FIRST
+`ensureReader()` (no stamp check) between the stale publish and the next
+action or publication -- is the general stale-capture class of QBX-258 and
+was not observable.
+
+**Not covered:** a publication that only the render
 session or twSpeaker makes (over their own root) emits nothing: an
 arrangement's path is published by `SProject::publishLatency()`, which an
 offline render now runs first (shell CONTRACT) and every edit requests.
