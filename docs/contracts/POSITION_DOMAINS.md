@@ -111,6 +111,16 @@ P + path(root), and that offset is applied at exactly one seam per consumer:
 
 Nothing else may add or remove the offset. The transport, the locator, the
 published playhead, loop bounds, the live lane's gate and the record anchor
-stay timeline. The live pump (M10) and captures/bounces (M7) do not read
-ahead yet.
+stay timeline. The live pump (M10) does not read ahead yet.
+
+Since proposal 60 M7 (QBX-412) two more consumers read a root ahead, each at
+its one seam, and both store the result ALIGNED (D8):
+
+- `SCut::buildCapture_`: the capture freezes its content's component from
+  `readBase + path(component)`; capture index i is content position i.
+- The NassauDigital asset bounce (`SSamplerProgram`): it freezes from
+  `base + readAhead`, the readAhead being part of the bounce key.
+
+What they produce is a SOURCE in timeline terms: a placement of a capture,
+and a sampler voice, add no offset of their own.
 

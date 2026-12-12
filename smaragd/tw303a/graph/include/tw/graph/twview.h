@@ -102,9 +102,20 @@ public:
     // no reader).
     void latencyInputs(std::vector<std::shared_ptr<twComponent>> &out) const override;
 
+    // Proposal 60 M7 (QBX-412), D8: a view whose clip plays a READER -- a
+    // sample, a grain source, or the CAPTURE of a container, which stores
+    // aligned pages -- is a latency SOURCE: path 0, no latency inputs. Set by
+    // the owner at insertion (twTrackMix::insertClip). Without it the walk
+    // asks getComponentFn_, and an SCut whose reader is not built yet answers
+    // its CONTENT's root there (the arrangement), so the outer root would align
+    // for an inner latency the capture has already removed: compensated twice.
+    void setLatencySource(bool source) { latencySource_.store(source, std::memory_order_release); }
+    bool isLatencySource() const { return latencySource_.load(std::memory_order_acquire); }
+
 private:
     GetComponentFn getComponentFn_;
     ResolveFn resolveFn_;
+    std::atomic<bool> latencySource_{false};
 };
 
 #endif

@@ -190,6 +190,7 @@ void twView::teardown()
 
 void twView::latencyInputs(std::vector<std::shared_ptr<twComponent>> &out) const
 {
+    if (latencySource_.load(std::memory_order_acquire)) return;   // D8: a source
     if (!getComponentFn_) return;
     if (std::shared_ptr<twComponent> c = getComponentFn_()) out.push_back(std::move(c));
 }

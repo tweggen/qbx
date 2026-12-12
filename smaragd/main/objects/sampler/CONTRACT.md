@@ -242,7 +242,9 @@ Design: `plan/proposed/56_NASSAU_DIGITAL_SAMPLER.md` §4.4, §4.5, §11 (Q1).
     (DESIGN §6.2, GATES Q3.2). The program listens to
     `SProject::arrangementChanged` (after every action) and, per linked layer,
     compares a KEY — the asset content's root component (identity), its
-    `contentEpochNow()`, the window (start, length) and the rate — with the key
+    `contentEpochNow()`, the window (start, length), the rate and, since
+    proposal 60 M7, the read-ahead (its published path latency, invariant
+    19) — with the key
     its newest generation (installed or on its way) was bounced from. Equal: no
     work beyond the compare. Different: the layer is marked DUE and a trailing
     debounce (re)starts; when it fires, every due layer is bounced. The
@@ -265,6 +267,16 @@ Design: `plan/proposed/56_NASSAU_DIGITAL_SAMPLER.md` §4.4, §4.5, §11 (Q1).
     capture rebuilt asynchronously that may be stale. A bounce is cancelled
     between pages when superseded. `rendering` (DESIGN §6.2's mark) is a job
     outstanding OR a bounce due; the previous generation plays meanwhile.
+    **The bounce stores ALIGNED material** (proposal 60 D8, M7, QBX-412): it
+    freezes the content's component from `base + readAhead`, where readAhead
+    is that component's PUBLISHED path latency (`pathLatencyFrames()`, read
+    on the main thread into the key), so the sample starts on its material
+    and not `latency` frames of silence before it. The readAhead is part of
+    the KEY (invariant 18): a path that moved re-bounces the layer although
+    the content's epoch did not move. A render's settle sees the current
+    path because `SApplication::startRender()` publishes every root first.
+    The bounce line names it (", read N frames ahead (proposal 60 D8)",
+    only when N > 0). Gate: `latency_sampler_bounce`.
 
 20. **AN OFFLINE RENDER HEARS THE ASSET AS IT IS** (GATES Q3.1). `settle()`
     and the shell's `settleBeforeRender()` first call `flushDueBounces()`,

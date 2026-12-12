@@ -238,6 +238,16 @@ L3. A range invalidation is widened by path(this): an edit over [s, e) leaves
    a component up to path(this) frames later, so its pages are staled over
    [s, e + path). Conservative; exact at path 0.
 
+A view marked as a LATENCY SOURCE (twView::setLatencySource, proposal 60 M7,
+QBX-412, D8) has no latency inputs: its path is 0. A clip whose material is a
+reader or a capture is one, because a capture stores ALIGNED pages: whoever
+reads a root on a capture's behalf reads it at P + path(root), exactly as the
+render session and playback do (D11; SCut::buildCapture_, the NassauDigital
+asset bounce). Without the mark the walk followed getComponentFn into whatever
+it answered, and an SCut answers its CONTENT's root until its reader is built,
+so the outer root aligned for an inner latency the capture had already
+removed: compensated twice.
+
 How to test: the full qxa suite exercises every sub-contract;
 render_split_slip_offset.qxa is the MapPosFn regression; `ctest -R graph_test`
 pins invariants 8-9 (links only tw_graph) and, since proposal 21 L0, the render

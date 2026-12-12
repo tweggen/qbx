@@ -234,6 +234,17 @@ public:
     { return twResolvedClip{ getRootComponent(), mapTimelineToComponentPos( off ) }; }
 
     /**
+     * Proposal 60 M7 (QBX-412), D8: whether this object, placed as a CLIP,
+     * plays a reader (a sample, a grain source, or the CAPTURE of a
+     * container, which stores aligned pages) and is therefore a latency
+     * SOURCE to the clip sum it sits in: path 0, whatever getRootComponent()
+     * answers before the reader is built. The track hands it to
+     * twTrackMix::insertClip. Default false: a folder's child track is real
+     * graph latency, aligned by the clip sum. SCut and STakeStack say true.
+     */
+    virtual bool isLatencySource() const { return false; }
+
+    /**
      * The EVENT twin of resolveClip (proposal 37 §4.2): the frame-domain event
      * sequence this clip contributes, plus the clip-relative position map the
      * track's twEventClipSet enumerates it through. The default returns an

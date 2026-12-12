@@ -561,7 +561,7 @@ fix (M2) has already landed as QBX-400. Every other row is one ticket.
 | **M4** | **EXECUTED, QBX-409** (see the correction below). **Graph latency and alignment at every sum** (D1, D2, §3.1, §3.3, §3.8 for plugins): `own`/`path`/`align`; offset reads at `twMixer` and the clip sum; `planPage` declaring both pages; the render session reading the root at `P + path(root)` (D11); plugin automation at `P - Lin`; the bypass copy delayed by the cached latency (D13). | The dry-L / latent-R render: lag 0, `R == L` byte for byte (it is the M1 case's verdict reversed). The same with the latent insert BYPASSED: still lag 0 against the dry track, and `assert-path-latency` unchanged across the toggle. A latent insert on a FOLDER child against a dry sibling. An automation step on a plugin after a latent insert lands on the material's frame. `assert-path-latency` reports `path` and `align`. Every golden unchanged (inv. 7). | M2, M3 |
 | **M5** | **EXECUTED, QBX-410** (see the correction below). **Sends, returns and keys** (D5): the send bus as a sum, the return through the master sum, the key aligned with the main input; send levels and gain-stage curves at `P - Lin`. | A latent insert on a send lane against the dry track (render lag 0); a latent insert before a split's aux, return against dry; a latent key into `tw.test.clap.duck`: the duck lands on the beat. | M4 |
 | **M6** | **EXECUTED, QBX-411** (see the correction below). **Playback** (D2, D11): the readahead and the RT read the root at `P + path(root)`; locate and page warming at the offset position. | The dry-L / latent-R playback capture from 0 and from a locate: lag 0, max difference 0; the first material frame lands where it does with no latent insert (playback starts on time). | M4 |
-| **M7** | **Captures and bounces store aligned pages** (D8): an arrangement capture and a sampler bounce read their inner root ahead and report 0. | **The author's gate:** a latent insert inside an arrangement placed as an asset, rendered against a dry reference in the outer root: lag 0, and the inner latency is NOT added again (a second latent insert outside proves single compensation). A sampler bounce of latent content plays aligned. | M4, M6 |
+| **M7** | **EXECUTED, QBX-412** (see the correction below). **Captures and bounces store aligned pages** (D8): an arrangement capture and a sampler bounce read their inner root ahead and report 0. | **The author's gate:** a latent insert inside an arrangement placed as an asset, rendered against a dry reference in the outer root: lag 0, and the inner latency is NOT added again (a second latent insert outside proves single compensation). A sampler bounce of latent content plays aligned. | M4, M6 |
 | **M8** | **EXECUTED, QBX-413** (see the correction below). **Runtime changes rebuild alignment** (D7, D1, D12): a real change recomputes `path` and invalidates exactly the moved pages; a running transport jumps the root read-ahead at once under the flip crossfade; the live plan republishes. | Changing `Latency` mid-project re-aligns the next render; changing it during playback moves the capture by exactly the difference after one crossfade, and never stalls; a same-value re-report under playback does not stall playback (the livelock shape with alignment armed). | M3, M6 |
 | **M9** | **One output-latency conversion** (D4 prerequisite): merge `saudiorecorder.cpp:425-435` into `SApplication::outputLatencyFramesProject()`. No behaviour change. **EXECUTED, QBX-408 (2026-12-09).** Measured first: the two copies gave the same frames at every anchor over project 48 k / 44.1 k x device 48 k / 44.1 k x input 48 k / 44.1 k, each with a +20 ms user offset (e.g. 1024 device frames at 48 k -> 941 at 44.1 k in both). Gate: `record_rate_44k_on_48k_device`. Measured beside it, NOT changed (input side, readout only): `inputLatencyFramesProject()` does not scale the bridge's input latency, while the recorder's placement does, so on an input whose rate differs from the project's the latency readout and the placement disagree (4800 shown, 5224 placed, for a 44.1 k input in a 48 k project). **Input side EXECUTED, QBX-417 (2026-12-09):** `inputLatencyFramesProject()` scales by `projectRate / inputRate` and the recorder reads it, so each conversion exists once; measured equal to the recorder's former copy first. Gate: `record_rate_input_readout`. | Every `record_*` case unchanged; a 44.1 k project on a 48 k capture device places identically before and after; sabotage the shared function and watch the recorder's case fail too. | — |
 | **M10** | **The live lane delays the backing; constrain** (D3, §3.4): live path latencies over the plan; D; the RT and pump offsets; real delay lines at live sums, kept under constrain (D14); the metronome at `pos - D`; a D change applied at once under the flip crossfade (D12); `SOpt` constrain (default off) with its `Group::Recording` row in `sprefgroups.cpp` and the same row in shell inv. 81's table, in the same commit (D15); the Options control and the transport toggle reading the same key. Flips shell inv. 36, the transport tooltip, the badge tooltips and `PROJECT_OVERVIEW` §5. | An armed track monitored through a latent chain plus a backing clip: monitored input and backing aligned through `CaptureBackend`'s host-time log; with constrain on, the backing not delayed and the monitored input late by exactly the latency; arming the latent track during playback moves the backing by D once, crossfaded; two armed tracks on one input (valid since QBX-401, T7) with different chain latencies, panned apart, stay aligned with each other with constrain on and off (`assert-audio-onset refChannel`; the same with two instrument tracks played by one live note, the `sampler_q5_live_play` shape); `check_pref_groups` classifies the new key in the recording group. | M6, M8 |
@@ -879,6 +879,101 @@ M6 closes that. As built:
     Also not gated: the count-in warm-up's offset, and a locate republishing
     after a latency change.
 
+**Correction from the build, M7 (QBX-412, 2026-12-11).** As built:
+
+- **Measured first, on main after M6 (`ac422abe`).** An arrangement placed
+  as an asset over two latent inserts (2000 frames), against a dry lane:
+  the right channel rendered 2000 frames LATE, and a sampler layer linked to
+  a latent arrangement (1000) played 1000 late. The measurement also found
+  a hazard the plan did not name. The latency walk reached the placement
+  through twView's position-independent `getComponentFn`, i.e.
+  `SCut::getRootComponent()`, which answers the built READER (path 0) once
+  one exists and the CONTENT's root (path = the inner latency) before. So
+  `assert-path-latency` on the asset's lane said `path=2000` and the dry
+  lane `align=2000` until something built the reader, and the render (reader
+  built by then) saw 0. With an aligned capture that fallback compensates
+  the inner latency TWICE (measured by the sabotage arm that removes the fix
+  below: the outer root read ahead for the inner latency, and the dry
+  channel came out 2000 frames EARLY).
+- **The capture (`SCut::buildCapture_`)** freezes its content's resolved
+  component from `readBase + path(component)`, the value the main thread
+  PUBLISHED (an atomic load; the capture is built on a revalidator worker,
+  where the walk may not run). Capture index i is the content's material
+  for position i. With every latency 0 the read is the old one (inv. 7).
+- **The placement is a latency SOURCE.** `SObject::isLatencySource()` (true
+  for `SCut` and `STakeStack`) is handed to `twTrackMix::insertClip`, which
+  marks the clip's twView (`setLatencySource`): no latency inputs, path 0,
+  whatever `getComponentFn` answers. A folder's child track is not a source;
+  its path is real graph latency the clip sum aligns (M4).
+- **A path change moves no content epoch**, so the capture's epoch stamp
+  cannot see one. `SProject::publishLatency()` now ends with
+  `latencyPublished()`, and `SCut::onLatencyPublished()` compares the
+  read-ahead its placements last HEARD (`heardReadComp_`/`heardReadAhead_`,
+  set when a capture is published, deliberately NOT reset by
+  `invalidateCapture()`) with the path just published. On a difference it
+  drops the capture AND stales its own render path. Both halves are needed:
+  the outer lane's pages frozen from the old capture are current by every
+  epoch, and a render whose pages are all cached never pulls the capture
+  (measured: 4 ms). A stamp that `invalidateCapture()` reset (the first
+  version) missed exactly that case, because an unrelated action drops the
+  capture through `arrangementChanged` and stales no page.
+- **The sampler bounce** freezes from `base + readAhead`, `readAhead` being
+  the content component's published path, read on the main thread into the
+  bounce KEY; `sameAs` compares it, so a path that moved re-bounces the layer
+  although the content's epoch did not move. The bounce line names it
+  (", read N frames ahead (proposal 60 D8)", only when N > 0).
+- **An offline render publishes every root first**
+  (`SApplication::startRender()`, before the sampler settle). The render
+  session publishes only its own root; an arrangement's path is published
+  by `SProject::publishLatency()`. A latency change with no edit since (M3's
+  cache moves and invalidates nothing) would otherwise leave a capture, or
+  the settle's bounce key, at the old read-ahead.
+- **Gates.** Both new cases fail on main as a whole (measured, above):
+  `qxa.latency_asset_capture` (the author's gate. A: the inner latency
+  alone, lag 0, R == L, exact onsets 54618 on both channels; B: a second
+  latent insert OUTSIDE on the asset's lane, path 1000 and not 3000, lag 0,
+  R == L; C: the inner Latency changed at runtime, the next render
+  recaptures at 1480, lag 0, R == L; D: a save and a load, lag 0, R == L)
+  and `qxa.latency_sampler_bounce` (A: two NassauDigital tracks, one linked
+  to a dry arrangement and one to a latent one, lag 0, exact onsets 54619,
+  R == L, a two-sided energy band; B: a runtime change re-bounces by the
+  read-ahead alone, generation 3, lag 0, R == L).
+- **Sabotage** (each arm alone, rebuilt, restored from saved bytes; the
+  harness is on QBX-412):
+
+  | arm | caught by |
+  |---|---|
+  | the capture read at `readBase` (no read-ahead) | `latency_asset_capture` (A, B: lag 2000; C, D: lag 1480) |
+  | twView ignores the latency-source mark | `latency_asset_capture` (the seam: lane path 2000, dry align 2000; audio: the dry channel 2000 EARLY, the double compensation) |
+  | `SCut::isLatencySource()` false | `latency_asset_capture` (the same as the arm above) |
+  | `latencyPublished()` never emitted | `latency_asset_capture` (C: 520 early) |
+  | `SCut::onLatencyPublished()` returns at once | `latency_asset_capture` (C) |
+  | the hook drops the capture but does not stale the render path | `latency_asset_capture` (C) |
+  | the hook stales the render path but keeps the capture | `latency_asset_capture` (C) |
+  | the heard stamp reset by `invalidateCapture()` (the first version) | `latency_asset_capture` (C) |
+  | `startRender()` does not publish first | `latency_asset_capture` (C) and `latency_sampler_bounce` (B: 520 early) |
+  | the bounce frozen from `base` (no read-ahead) | `latency_sampler_bounce` (A: lag 1000; B: 480) |
+  | the bounce key ignores the read-ahead | `latency_sampler_bounce` (B: no generation 3, 520 early) |
+
+  Every arm was caught; after the last one the harness rebuilt the restored
+  tree and both cases passed.
+
+- **Not built or not gated here:**
+  - A FIRST capture whose build is in flight during the publication that
+    moves its path has no heard stamp yet, so the hook cannot see it; it
+    stays at the old offset until the next publication (every edit requests
+    one, every offline render runs one). Not reproducible on demand.
+  - Playback of an aligned capture is not a case: the capture is a source
+    and playback reads the outer root exactly as M6 gates. Checked by hand
+    (the hand check in the PR).
+  - A runtime latency change while the transport RUNS (M8): the hook fires
+    on the next publication, which today is the next edit, render start or
+    `assert-path-latency`; twSpeaker's own publication (its root only) emits
+    nothing.
+  - A latent SEND or key INSIDE an arrangement is covered by M5's sums and
+    this read-ahead together; no case combines them.
+  - The feel-flow bounce is a `RenderSession`, already read ahead by M4.
+
 **Correction from the build, M8 (QBX-413, 2026-12-11).** As built:
 
 - **A real change re-aligns at once.** `SPluginSlot::applyLatencyRead()`, on
@@ -963,6 +1058,19 @@ M6 closes that. As built:
   read-ahead flips, R == L from 1.25 s on. New verb: `assert-playback-readahead`; new fields:
   `realigns=` (assert-plugin-latency), `latencyRepublishes=`
   (assert-live-plan).
+- **Merged with M7 (#528) after it.** `SProject::publishLatency()` raises
+  both: M7's `latencyPublished()` (the captures compare their read-ahead)
+  and then M8's `pathLatencyPublished()` (the engine follows). M7's
+  `qxa.latency_sampler_bounce` (B) asserted M3's limit, so it failed on the
+  combination (generation 2, not 3, with every audio check passing). It now
+  asserts the stronger result: the FIRST render after `set-plugin-param` is
+  already aligned (generation 2, lag 0, onsets 54619, R == L), and after the
+  poll the next render bounces nothing (still generation 2). M7's sabotage
+  arm "the bounce key ignores the read-ahead" was caught by (B)'s
+  generation 3; on the combination the edit's own content epoch re-bounces
+  the layer, so that arm is not re-measured here. M7's "not built" item on a
+  change while the transport runs is answered by this milestone: the
+  realign publishes at once, so the hook fires then.
 - **Sabotaged arm by arm** (each alone, rebuilt, restored from the harness's
   own bytes):
   - All of M8 off at once (no settle, no realign publish, no engine follow,

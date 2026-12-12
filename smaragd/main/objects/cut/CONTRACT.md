@@ -29,7 +29,10 @@ Invariants (normative detail: CLIP_MODEL.md, POSITION_DOMAINS.md):
    domain-typed (twdomains.h). Split arithmetic is exact rational and
    relies on the second cut inheriting grain params RAW (setGrainParams
    would preserve-span-rescale the duration).
-5. Container-backed cuts capture via freezePage of the content root;
+5. Container-backed cuts capture via freezePage of the content root, READ
+   AHEAD by the content root's published path latency so the capture stores
+   aligned pages and the placement is a latency source (proposal 60 D8, M7;
+   the section "A container capture is ALIGNED" below);
    arrangementChanged drops the capture transparently. A GRAINED cut's
    capture bakes the grain params in, so every grain-param setter must
    invalidateCapture() or the waveform preview keeps drawing the previous
@@ -2207,4 +2210,57 @@ chain: the reader, the capture and the last good capture are dropped, the
 reader is rebuilt at once over the new random source, and the render path is
 staled. Gate: `vault_find_missing_live` (the render after the re-link is
 byte-identical to the project loaded with the file present).
+
+## A container capture is ALIGNED and its placement reports latency 0 (proposal 60 D8, M7, QBX-412)
+
+The content root's output carries its material `path(root)` late, the latency
+every sum inside it was aligned to (proposal 60 M4). `buildCapture_` therefore
+freezes the content's resolved component from `readBase + path(component)`,
+the value the main thread PUBLISHED (`twComponent::pathLatencyFrames()`, an
+atomic load: this runs on a revalidator worker, where the latency walk may
+not). Capture index i holds the content's material for position i. The
+compensation happens here, once, and is never carried as metadata: the cut is
+a LATENCY SOURCE (`SObject::isLatencySource()`, true for `SCut` and
+`STakeStack`), which the track hands to `twTrackMix::insertClip` so the clip's
+twView reports no latency inputs. With every latency 0 the read is the old one
+byte for byte (proposal 60 inv. 7).
+
+**Why the source mark is not optional.** Before it, the walk reached a placement
+through twView's position-independent `getComponentFn`, i.e.
+`SCut::getRootComponent()`, which answers the built READER (path 0) once one
+exists and the CONTENT's root (an arrangement, path = its inner latency)
+before. Measured on main before M7: `assert-path-latency` on the asset's lane
+said `path=2000` and the dry lane `align=2000` before any render, while the
+render (reader built by then) saw path 0. With an aligned capture that
+fallback compensates the inner latency TWICE.
+
+**A path change moves no content epoch,** so `captureContentEpoch_` cannot see
+it. `heardReadComp_` / `heardReadAhead_` record the component and read-ahead
+of the last capture PUBLISHED to the placements. They are not reset by
+`invalidateCapture()`, because an unrelated action drops the capture through
+`arrangementChanged` and stales none of the pages the placements froze from
+it. `SProject::publishLatency()` emits `latencyPublished()`, and
+`SCut::onLatencyPublished()` (main thread) compares: when the component's
+published path differs from what the placements heard, it moves the stamp,
+drops the capture (a build in flight that read the old path is beaten by
+`captureGen_`) and stales its own render path, so the placements re-pull a
+capture read at the new offset. A held capture (QBX-283) is left alone; the
+disarm recaptures. Both halves are needed: the outer lane's pages, frozen from
+the old capture, are current by every epoch, and a render whose pages are all
+cached never pulls the capture at all (measured: the render after the runtime
+change took 4 ms and served them).
+
+Gate: `latency_asset_capture.qxa` (the author's gate: a latent arrangement
+placed as an asset against a dry lane, lag 0 and R == L; a second latent
+insert OUTSIDE, compensated once; a runtime latency change inside, recaptured
+at the next render's publication; a save and a load). Its sabotage table is
+in proposal 60's M7 correction.
+
+**Not covered:** a FIRST capture whose build is in flight during the
+publication that moves its path has no stamp yet, so the hook cannot see it;
+it stays read at the old offset until the next publication (every edit
+requests one, every offline render runs one) finds the stamp it published. A publication that only the render
+session or twSpeaker makes (over their own root) emits nothing: an
+arrangement's path is published by `SProject::publishLatency()`, which an
+offline render now runs first (shell CONTRACT) and every edit requests.
 

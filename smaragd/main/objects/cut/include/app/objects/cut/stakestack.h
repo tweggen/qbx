@@ -434,6 +434,8 @@ public:
     // Inv-1: resolve component + mapped position via the active take in
     // ONE call, so a take switch or lazy reader build can't split them.
     twResolvedClip resolveClip( offset_t off ) override;
+    // Proposal 60 M7, D8: every take is a cut, a latency source (SObject).
+    bool isLatencySource() const override { return true; }
     // Range-scoped invalidation. UNDER 1′ EVERY TAKE MAPS, not only the
     // active one: a comped or partial column makes an inactive take audible
     // over its own span, so an edit inside it must bump an epoch. The child's

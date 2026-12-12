@@ -107,7 +107,11 @@ public:
     // twComponent::publishPathLatency() over each root's component, which
     // re-reads every slot's cached latency, publishes path/align/Lin and stales
     // what a moved value changes. Returns path(master root). The render
-    // session runs the same walk over its root when it starts.
+    // session runs the same walk over its root when it starts. Since M7
+    // (QBX-412) it then emits latencyPublished(), so a capture read ahead
+    // by a path that moved is recaptured (D8); and an offline render calls
+    // it before the sampler settle (SApplication::startRender), so a
+    // capture or a bounce is never read ahead by a path the cache has left.
     std::uint32_t publishLatency();
     // ...coalesced: one publishLatency() on the next turn of the event loop,
     // however many edits ask for it in this one. SObject::invalidateRenderPath
@@ -668,6 +672,11 @@ signals:
     void muteSetChanged();
     // Any applied action; consumers that cache rendered audio drop their cache.
     void arrangementChanged();
+    // Proposal 60 M7 (QBX-412), D8: publishLatency() finished -- every root's
+    // path, align and Lin are the values the next render reads. Raised on
+    // every publication, moved or not; a consumer that READ a path ahead
+    // (an asset capture, SCut::onLatencyPublished) compares its own stamp.
+    void latencyPublished();
     // An async capture revalidation landed (preview/metadata fresh); views
     // repaint but nothing invalidates (see notifyCaptureRevalidated()).
     void captureRevalidated();

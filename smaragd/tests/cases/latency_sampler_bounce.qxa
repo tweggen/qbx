@@ -1,0 +1,130 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  PROPOSAL 60 M7 (QBX-412), D8: A SAMPLER BOUNCE OF LATENT CONTENT PLAYS
+  ALIGNED.
+
+  Two NassauDigital tracks with the same program (one zone over every key,
+  root 60, one-shot, one layer) play the same note: key 60 at tick 1920 =
+  frame 48000, velocity 127. Track 0 is panned hard LEFT, track 1 hard
+  RIGHT. Each layer LINKS an asset over a detached arrangement holding the
+  4 s sawtooth at 0:
+    - track 0: "Dry asset" over "Dry", no insert, the reference;
+    - track 1: "Lat asset" over "Lat", the same sawtooth through
+      tw.test.clap.latency (Latency 1000), so path(Lat's root) = 1000.
+
+  D8: the bounce reads its content's root at P + path(root), so the sample it
+  stores starts on the sawtooth's first frame, exactly as the dry one does,
+  and the two voices are the same bytes: lag 0 (exact), R == L (rejected
+  assert-channels-differ, minDiffRms 1e-9). On main the bounce reads the root
+  at P: the latent sample starts with 1000 frames of silence and the right
+  channel is 1000 frames LATE.
+
+  (A) Both layers at their first generation: lag 0, R == L.
+  (B) Lat's Latency changes at RUNTIME to 480 (set-plugin-param). Since M8
+      (QBX-413) the host edit is settled before it renders and the real
+      change re-publishes path(Lat) = 480 at once, so the FIRST render after
+      it already bounces the layer at the new read-ahead: generation 2, lag
+      0, R == L (M7 as first merged asserted M3's limit here: the first
+      render at the cached alignment, generation 3 only after the poll).
+      Once the slot's poll has looked, the next render finds the layer's key
+      unchanged and does NOT bounce again: still generation 2, still aligned.
+-->
+<SActionScript version="1" name="latency_sampler_bounce">
+  <setup project="new"/>
+  <actions>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <set-track-pan trackPath="0" pan="-1"/>
+    <set-track-pan trackPath="1" pan="1"/>
+    <insert-plugin trackPath="0" slotIndex="0"
+                   format="tw" uid="tw.native.nassaudigital"
+                   name="NassauDigital" vendor="Nassau"
+                   path="" nIn="0" nOut="2"/>
+    <insert-plugin trackPath="1" slotIndex="0"
+                   format="tw" uid="tw.native.nassaudigital"
+                   name="NassauDigital" vendor="Nassau"
+                   path="" nIn="0" nOut="2"/>
+    <insert-midi-clip trackPath="0" timePos="0" duration="7680" name="HitL"/>
+    <add-note clip="0,0" tick="1920" dur="960" key="60" velocity="127" channel="0"/>
+    <insert-midi-clip trackPath="1" timePos="0" duration="7680" name="HitR"/>
+    <add-note clip="1,0" tick="1920" dur="960" key="60" velocity="127" channel="0"/>
+
+    <create-arrangement name="Dry"/>
+    <add-track arrangement="Dry" index="-1"/>
+    <add-sample trackPath="Dry:0" filePath="../test_sawtooth.wav" timePos="0"/>
+    <create-asset container="Dry:" startOffset="0" duration="96000" assetName="Dry asset"/>
+
+    <create-arrangement name="Lat"/>
+    <add-track arrangement="Lat" index="-1"/>
+    <add-sample trackPath="Lat:0" filePath="../test_sawtooth.wav" timePos="0"/>
+    <insert-plugin trackPath="Lat:0" slotIndex="0" format="clap"
+                   uid="tw.test.clap.latency" name="Smaragd Test Latency" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <assert-plugin-strip trackPath="Lat:0" slotIndex="0" contains="|latency=1000|"/>
+    <create-asset container="Lat:" startOffset="0" duration="96000" assetName="Lat asset"/>
+
+    <add-zone trackPath="0" slotIndex="0" keyLo="0" keyHi="127" rootKey="60" mode="oneshot">
+      <layer src="test:none"/>
+    </add-zone>
+    <add-zone trackPath="1" slotIndex="0" keyLo="0" keyHi="127" rootKey="60" mode="oneshot">
+      <layer src="test:none"/>
+    </add-zone>
+    <set-layer trackPath="0" slotIndex="0" layer="2" src="asset:Dry asset"/>
+    <set-layer trackPath="1" slotIndex="0" layer="2" src="asset:Lat asset"/>
+
+    <!-- ===== (A) the first generation =================================== -->
+    <wait-sampler-generations trackPath="0" slotIndex="0" timeoutMs="15000"/>
+    <wait-sampler-generations trackPath="1" slotIndex="0" timeoutMs="15000"/>
+    <assert-path-latency trackPath="Lat:0" own="1000" path="1000"/>
+    <assert-sampler-layer trackPath="1" slotIndex="0" layer="2" generation="1"
+                          rendering="0" renders="1" asset="Lat asset"/>
+    <render filename="lsb_a.wav" format="wav" quality="10" durationSec="3.0"/>
+    <assert-audio-onset filename="lsb_a.wav" channel="1" refChannel="0"
+                        minFrame="0" maxFrame="0"/>
+    <!-- The note's frame plus the sawtooth's own onset (the dry track's
+         54618 in latency_fixture_render, one frame later through the
+         voice), on BOTH channels: the voice starts on time. -->
+    <assert-audio-onset filename="lsb_a.wav" channel="0" minFrame="54619" maxFrame="54619"/>
+    <assert-audio-onset filename="lsb_a.wav" channel="1" minFrame="54619" maxFrame="54619"/>
+    <assert-audio-energy filename="lsb_a.wav" startFrame="0" frameCount="48000"
+                         channel="1" minRms="0.0" maxRms="0.00001"/>
+    <assert-audio-energy filename="lsb_a.wav" startFrame="48000" frameCount="48000"
+                         channel="1" minRms="0.060" maxRms="0.073"/>
+    <assert-channels-differ filename="lsb_a.wav" channelA="0" channelB="1"
+                            minRmsDelta="0" minDiffRms="0.000000001" expectReject="true"/>
+
+    <!-- ===== (B) the latency changes at runtime ========================= -->
+    <set-plugin-param trackPath="Lat:0" slotIndex="0" paramId="1" value="480"/>
+    <!-- M8: the first render after the edit is already aligned. -->
+    <render filename="lsb_b_first.wav" format="wav" quality="10" durationSec="3.0"/>
+    <assert-sampler-layer trackPath="1" slotIndex="0" layer="2" generation="2" renders="2"/>
+    <assert-audio-onset filename="lsb_b_first.wav" channel="1" refChannel="0"
+                        minFrame="0" maxFrame="0"/>
+    <!-- The note's frame plus the sawtooth's own onset (the dry track's
+         54618 in latency_fixture_render, one frame later through the
+         voice), on BOTH channels: the voice starts on time. -->
+    <assert-audio-onset filename="lsb_b_first.wav" channel="0" minFrame="54619" maxFrame="54619"/>
+    <assert-audio-onset filename="lsb_b_first.wav" channel="1" minFrame="54619" maxFrame="54619"/>
+    <assert-audio-energy filename="lsb_b_first.wav" startFrame="48000" frameCount="48000"
+                         channel="1" minRms="0.060" maxRms="0.073"/>
+    <assert-channels-differ filename="lsb_b_first.wav" channelA="0" channelB="1"
+                            minRmsDelta="0" minDiffRms="0.000000001" expectReject="true"/>
+    <!-- The poll finds nothing new: the next render bounces nothing. -->
+    <wait-ms ms="800"/>
+    <assert-plugin-strip trackPath="Lat:0" slotIndex="0" contains="|latency=480|"/>
+    <render filename="lsb_b.wav" format="wav" quality="10" durationSec="3.0"/>
+    <assert-sampler-layer trackPath="1" slotIndex="0" layer="2" generation="2" renders="2"/>
+    <assert-audio-onset filename="lsb_b.wav" channel="1" refChannel="0"
+                        minFrame="0" maxFrame="0"/>
+    <!-- The note's frame plus the sawtooth's own onset (the dry track's
+         54618 in latency_fixture_render, one frame later through the
+         voice), on BOTH channels: the voice starts on time. -->
+    <assert-audio-onset filename="lsb_b.wav" channel="0" minFrame="54619" maxFrame="54619"/>
+    <assert-audio-onset filename="lsb_b.wav" channel="1" minFrame="54619" maxFrame="54619"/>
+    <assert-audio-energy filename="lsb_b.wav" startFrame="48000" frameCount="48000"
+                         channel="1" minRms="0.060" maxRms="0.073"/>
+    <assert-channels-differ filename="lsb_b.wav" channelA="0" channelB="1"
+                            minRmsDelta="0" minDiffRms="0.000000001" expectReject="true"/>
+    <assert-path-latency trackPath="Lat:0" own="480" path="480"/>
+  </actions>
+</SActionScript>
