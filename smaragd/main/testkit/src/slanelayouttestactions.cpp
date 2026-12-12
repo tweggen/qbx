@@ -305,7 +305,7 @@ SApplyResult SAssertLaneViewAction::apply(SProject * /*project*/)
         }
     }
     if (expectSecondWidth_ >= 0.0 || expectScrollX_ >= 0
-        || expectHScroll_ >= 0
+        || expectHScroll_ >= 0 || expectHScrollAgrees_
         || !snapshot_.isEmpty() || !compareTo_.isEmpty()
         || minScrollX_ >= 0) {
         const QString view = win->arrangerDescribeView();
@@ -346,6 +346,19 @@ SApplyResult SAssertLaneViewAction::apply(SProject * /*project*/)
             if (!m.hasMatch() || got != expectHScroll_) {
                 qWarning() << "assert-lane-view FAILED: hScroll=" << got
                            << "expected" << expectHScroll_ << "in" << view;
+                return {false, nullptr};
+            }
+        }
+        // QBX-423: bar and canvas agree, with no number named.
+        if (expectHScrollAgrees_) {
+            const QRegularExpressionMatch mx =
+                QRegularExpression(QStringLiteral("scrollX=([0-9]+)")).match(view);
+            const QRegularExpressionMatch mh =
+                QRegularExpression(QStringLiteral("hScroll=([0-9]+)")).match(view);
+            if (!mx.hasMatch() || !mh.hasMatch()
+                || mx.captured(1) != mh.captured(1)) {
+                qWarning() << "assert-lane-view FAILED: hScroll does not agree"
+                              " with scrollX in" << view;
                 return {false, nullptr};
             }
         }
@@ -403,6 +416,7 @@ void SAssertLaneViewAction::writeXml(QDomElement &elem) const
         elem.setAttribute("scrollX", (qlonglong) expectScrollX_);
     if (expectHScroll_ >= 0)
         elem.setAttribute("hScroll", (qlonglong) expectHScroll_);
+    if (expectHScrollAgrees_) elem.setAttribute("hScrollAgrees", 1);
     if (!snapshot_.isEmpty())  elem.setAttribute("snapshot", snapshot_);
     if (!compareTo_.isEmpty()) elem.setAttribute("compareTo", compareTo_);
     if (minScrollX_ >= 0)      elem.setAttribute("minScrollX", (qlonglong) minScrollX_);
@@ -419,6 +433,7 @@ bool SAssertLaneViewAction::readXml(const QDomElement &elem, int /*version*/)
         ? (qlonglong) elem.attribute("scrollX").toULongLong() : -1;
     expectHScroll_ = elem.hasAttribute("hScroll")
         ? (qlonglong) elem.attribute("hScroll").toULongLong() : -1;
+    expectHScrollAgrees_ = elem.attribute("hScrollAgrees", "0").toInt() != 0;
     expectLaneScale_ = elem.hasAttribute("laneScale")
         ? elem.attribute("laneScale").toDouble() : -1.0;
     expectTakesExpanded_ = elem.hasAttribute("takesExpanded")

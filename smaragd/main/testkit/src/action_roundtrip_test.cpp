@@ -842,6 +842,9 @@ const Fixture kFixtures[] = {
     { "assert-lane-view",
       "<assert-lane-view trackPath='0,1' collapsed='1' secondWidth='45.5'"
       " scrollX='123456' hScroll='123456'/>" },
+    // QBX-423: written only when set, as "1".
+    { "assert-lane-view",
+      "<assert-lane-view hScrollAgrees='1'/>" },
     // Proposal 46 M3: the three that joined `collapsed` on STrack. Written
     // only when checked, and `automation` is written whenever it was GIVEN --
     // the empty string is a legitimate expectation ("no automation lane"),

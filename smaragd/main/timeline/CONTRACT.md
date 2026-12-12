@@ -663,7 +663,10 @@ long-term shape.
     update does to the bar may move it. Only a user's own scroll-bar gesture
     reaches `timeSliderMoved()`. Gate: `arranger_hscroll_jump_left_past_
     content.qxa` (the verb to 0, the verb to a non-zero frame, and a
-    backwards follow advance, each reading `scrollX=` and `hScroll=`), and
+    backwards follow advance, each reading `scrollX=` and `hScroll=`, and
+    `hScrollAgrees` after every far-right page, which is what tells this from
+    syncing the value BEFORE the maximum: that order survives a jump left
+    and leaves the bar on its old maximum after a jump right), and
     `follow_playhead_gesture_catchup.qxa`, whose note-drag section now runs
     LAST after `set-lane-view scrollX="0"` instead of first as a workaround.
 

@@ -25,7 +25,12 @@
     C. follow-playhead itself, on a backwards advance (a loop wrap): the
        page-flip into view is the product path the clamp also broke - the
        view landed seconds right of the cursor until the next tick.
-  Each reads scrollX AND hScroll: the bar must agree with the canvas.
+  Each reads scrollX AND hScroll: the bar must agree with the canvas, after
+  every far-right page too (hScrollAgrees: the page lands at a fraction of a
+  span the headless layout chose, so the number is not ours to name). That
+  half is what tells this fix from "sync the value BEFORE setting the
+  maximum", which survives a jump left and leaves the bar on its old maximum
+  after a jump right.
 
   NO PLAYBACK: advance-locator is one tick of the playback poll, as in
   follow_playhead_conditions.
@@ -46,7 +51,7 @@
     <advance-locator position="9600000"/>
     <advance-locator position="14400000"/>
     <assert-follow contains="|last=paged-into-view"/>
-    <assert-lane-view minScrollX="14000000"/>
+    <assert-lane-view minScrollX="14000000" hScrollAgrees="1"/>
     <set-lane-view scrollX="0"/>
     <assert-lane-view scrollX="0" hScroll="0"/>
 
@@ -54,7 +59,7 @@
          (on main this read the same clamped maximum as A). -->
     <advance-locator position="19200000"/>
     <assert-follow contains="|last=paged-into-view"/>
-    <assert-lane-view minScrollX="19000000"/>
+    <assert-lane-view minScrollX="19000000" hScrollAgrees="1"/>
     <set-lane-view scrollX="96000"/>
     <assert-lane-view scrollX="96000" hScroll="96000"/>
 
@@ -63,7 +68,7 @@
          in view. -->
     <advance-locator position="24000000"/>
     <assert-follow contains="|last=paged-into-view"/>
-    <assert-lane-view minScrollX="23900000"/>
+    <assert-lane-view minScrollX="23900000" hScrollAgrees="1"/>
     <advance-locator position="0"/>
     <assert-follow contains="|last=paged-into-view"/>
     <assert-lane-view scrollX="0" hScroll="0"/>
