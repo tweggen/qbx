@@ -105,6 +105,9 @@ QVariant SOpt::def( const QString &key )
     // Proposal 60 D3: the backing IS delayed by default; constrain is the
     // escape a performer picks.
     if( key == ConstrainDelayCompensation ) return false;
+    // QBX-141: Auto, so a Default track behaves as every track did before the
+    // option existed until the user chooses otherwise.
+    if( key == DefaultMonitorMode )  return QStringLiteral( "auto" );
     // Every mixer section ON: 1 inserts | 2 sends | 4 meter | 8 fader. A
     // first-run pane shows everything it has, and hiding is the choice.
     if( key == MixerSections )       return 15;

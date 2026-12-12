@@ -7,12 +7,12 @@
 
 #include <QString>
 
+#include "app/objects/track/strack.h"   // STrack::MonitorMode (a nested enum)
 #include "tw/core/twtypes.h"
 #include "tw/playback/twliveplan.h"
 
 class SObject;
 class SStdMixer;
-class STrack;
 
 /**
  * THE LIVE CLOSURE and THE PLAN BUILDER (proposal 21 L1b, design D1/D3/D9).
@@ -178,6 +178,12 @@ enum class MonitorArming {
  * so a loaded project still never opens the microphone), and what is left
  * armed -- an instrument track -- is live at once.
  *
+ * `userDefault` is the per-user default monitoring (QBX-141,
+ * `SLiveMonitor::defaultMonitorMode()`), which a track whose mode is Default
+ * follows: every mode test below asks the RESOLVED mode, so a Default track
+ * is in or out of the set exactly as the explicit mode it resolves to would
+ * be, and a change of the option is a change of the set (shell inv. 99).
+ *
  * `arming` is the per-user `SOpt::MonitorArming` policy. Under the default
  * `ArmedOnly` a monitor mode is inert until the lane is armed: the second
  * term is dropped entirely, which is the only route by which a lane used to
@@ -193,7 +199,8 @@ enum class MonitorArming {
  * still not a source: excluding it would trade the arrangement for silence.
  */
 SLiveClosure computeClosure( SObject *rootMixer, bool playing, bool recording,
-                             MonitorArming arming );
+                             MonitorArming arming,
+                             STrack::MonitorMode userDefault );
 
 /**
  * Add an ARRANGEMENT's closure to the master's (QBX-286). `part` is

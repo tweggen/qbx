@@ -1371,7 +1371,22 @@ QWidget *SOptionsDialog::buildRecordingPage()
         "and the status bar says so." );
     form->addRow( "Expand take lanes on landing:", expandOnLanding_ );
 
-    for( QComboBox *c : { recordMode_, locatorAfterRecord_, expandOnLanding_ } )
+    // QBX-141. The one LIVE control on this page: a track whose monitor mode
+    // is Default follows it at once, armed or not (shell inv. 99).
+    defaultMonitorMode_ = new QComboBox;
+    defaultMonitorMode_->addItem( "Auto (tape machine)", "auto" );
+    defaultMonitorMode_->addItem( "On", "on" );
+    defaultMonitorMode_->addItem( "Off", "off" );
+    defaultMonitorMode_->setToolTip(
+        "How a track monitors its input when you have not set its monitor by "
+        "hand (its monitor shows Default). Auto hears the input while stopped "
+        "or recording and the track's own material on Play; On always hears "
+        "the input; Off never does. Changing it changes every such track at "
+        "once, in every project; a track you set by hand keeps its own." );
+    form->addRow( "Default track monitoring:", defaultMonitorMode_ );
+
+    for( QComboBox *c : { recordMode_, locatorAfterRecord_, expandOnLanding_,
+                          defaultMonitorMode_ } )
         c->setProperty( kOffered, c->count() );
 
     loadRecordingPage();
@@ -1392,13 +1407,18 @@ void SOptionsDialog::loadRecordingPage()
     selectOrKeep( expandOnLanding_,
         s.value( SOpt::TakesExpandOnLanding,
                  SOpt::def( SOpt::TakesExpandOnLanding ) ).toString() );
+    selectOrKeep( defaultMonitorMode_,
+        s.value( SOpt::DefaultMonitorMode,
+                 SOpt::def( SOpt::DefaultMonitorMode ) ).toString() );
     rememberShown( { autoFadeMs_, recordMode_, locatorAfterRecord_,
-                     expandOnLanding_ } );
+                     expandOnLanding_, defaultMonitorMode_ } );
 }
 
 void SOptionsDialog::applyRecordingPage()
 {
-    // The writes are all this does. Nothing here is live: the two seeds are
+    // The writes are all this does. Only the default monitoring is live, and
+    // not here: SApplication hears the key change and re-derives the live
+    // lanes (QBX-141, shell inv. 99). The two seeds are
     // read when a project is CREATED (sautofadeseed / srecmodeseed), the
     // MIDI recorder reads the record mode at each record start, and the
     // audio recorder reads the other two when a take stops. So an open
@@ -1414,6 +1434,9 @@ void SOptionsDialog::applyRecordingPage()
     if( edited( expandOnLanding_ ) )
         s.setValue( SOpt::TakesExpandOnLanding,
                     expandOnLanding_->currentData().toString() );
+    if( edited( defaultMonitorMode_ ) )
+        s.setValue( SOpt::DefaultMonitorMode,
+                    defaultMonitorMode_->currentData().toString() );
 }
 
 QString SOptionsDialog::setRecordingControl( const QString &field,
@@ -1432,6 +1455,7 @@ QString SOptionsDialog::setRecordingControl( const QString &field,
     if( field == QLatin1String( "recordMode" ) )         combo = recordMode_;
     if( field == QLatin1String( "locatorAfterRecord" ) ) combo = locatorAfterRecord_;
     if( field == QLatin1String( "expandOnLanding" ) )    combo = expandOnLanding_;
+    if( field == QLatin1String( "defaultMonitorMode" ) ) combo = defaultMonitorMode_;
     if( !combo ) return QStringLiteral( "no Recording control named '%1'" ).arg( field );
     const int i = combo->findData( value );
     // Only what the combo offers by construction: an item selectOrKeep()
@@ -1465,7 +1489,9 @@ QString SOptionsDialog::describeRecordingPage() const
                return -1;
            }() )
          + QStringLiteral( "|stackIndex=" )
-         + QString::number( recordingPage_ ? stack_->indexOf( recordingPage_ ) : -1 );
+         + QString::number( recordingPage_ ? stack_->indexOf( recordingPage_ ) : -1 )
+         // QBX-141, APPENDED LAST.
+         + QStringLiteral( "|defaultMonitorMode=" ) + data( defaultMonitorMode_ );
 }
 
 // ------------------------------------------------------------ Vault page

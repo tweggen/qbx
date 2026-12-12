@@ -34,7 +34,13 @@
  *                            PROPERTIES cannot see that; only the round trip
  *                            can.
  *   armed      = ""          "1"/"0" — SObject::isArmedForRecording()
- *   monitor    = ""          off | auto | on — STrack::getMonitorMode()
+ *   monitor    = ""          default | off | auto | on — STrack::getMonitorMode(),
+ *                            the mode AS SET (QBX-141: a new track is default)
+ *   monitorResolved = ""     off | auto | on — the mode IN FORCE,
+ *                            STrack::resolvedMonitorMode() with the shell's one
+ *                            reader of the option (SLiveMonitor::
+ *                            defaultMonitorMode()); a Default lane answers the
+ *                            Options default
  *   input      = ""          the raw portable trackInput string; the literal
  *                            "none" and "" both mean "no input", so a case
  *                            asserting the ABSENCE of one writes input="none"
@@ -73,7 +79,8 @@ public:
                QStringLiteral( "inChildLinks" ),
                QStringLiteral( "armed" ),      QStringLiteral( "monitor" ),
                QStringLiteral( "input" ),      QStringLiteral( "solo" ),
-               QStringLiteral( "muted" ),      QStringLiteral( "midiOutPort" ) }; }
+               QStringLiteral( "muted" ),      QStringLiteral( "midiOutPort" ),
+               QStringLiteral( "monitorResolved" ) }; }
     void writeXml( QDomElement &elem ) const override;
     bool readXml( const QDomElement &elem, int version ) override;
 
@@ -89,6 +96,7 @@ private:
     QString inChildLinks_;
     QString armed_;
     QString monitor_;
+    QString monitorResolved_;
     QString input_;
     QString solo_;
     QString muted_;

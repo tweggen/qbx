@@ -8,6 +8,7 @@
 #include "app/model/sobjectpath.h"
 #include "app/objects/track/strack.h"
 #include "app/objects/track/spluginchain.h"
+#include "app/shell/slivemonitor.h"
 
 SApplyResult SAssertSystemLaneAction::apply( SProject *project )
 {
@@ -123,7 +124,8 @@ SApplyResult SAssertSystemLaneAction::apply( SProject *project )
     if( !muted_.isEmpty() && obj->isMuted() != wantBool( muted_ ) )
         fail( "muted", obj->isMuted() ? "1" : "0", wantBool( muted_ ) ? "1" : "0" );
 
-    if( !monitor_.isEmpty() || !input_.isEmpty() || !midiOutPort_.isEmpty() ) {
+    if( !monitor_.isEmpty() || !monitorResolved_.isEmpty() || !input_.isEmpty()
+        || !midiOutPort_.isEmpty() ) {
         STrack *track = dynamic_cast<STrack *>( obj );
         if( !track ) {
             fail( "kind", "not an STrack",
@@ -133,6 +135,12 @@ SApplyResult SAssertSystemLaneAction::apply( SProject *project )
                 const QString got =
                     STrack::monitorModeToString( track->getMonitorMode() );
                 if( got != monitor_ ) fail( "monitor", got, monitor_ );
+            }
+            if( !monitorResolved_.isEmpty() ) {
+                const QString got = STrack::monitorModeToString(
+                    track->resolvedMonitorMode( SLiveMonitor::defaultMonitorMode() ) );
+                if( got != monitorResolved_ )
+                    fail( "monitorResolved", got, monitorResolved_ );
             }
             if( !input_.isEmpty() ) {
                 // "" and the literal "none" are the same state; the verb
@@ -178,6 +186,8 @@ void SAssertSystemLaneAction::writeXml( QDomElement &elem ) const
     if( !inChildLinks_.isEmpty() ) elem.setAttribute( "inChildLinks", inChildLinks_ );
     if( !armed_.isEmpty() )        elem.setAttribute( "armed", armed_ );
     if( !monitor_.isEmpty() )      elem.setAttribute( "monitor", monitor_ );
+    if( !monitorResolved_.isEmpty() )
+        elem.setAttribute( "monitorResolved", monitorResolved_ );
     if( !input_.isEmpty() )        elem.setAttribute( "input", input_ );
     if( !solo_.isEmpty() )         elem.setAttribute( "solo", solo_ );
     if( !muted_.isEmpty() )        elem.setAttribute( "muted", muted_ );
@@ -197,6 +207,7 @@ bool SAssertSystemLaneAction::readXml( const QDomElement &elem, int )
     inChildLinks_ = elem.attribute( "inChildLinks" );
     armed_        = elem.attribute( "armed" );
     monitor_      = elem.attribute( "monitor" );
+    monitorResolved_ = elem.attribute( "monitorResolved" );
     input_        = elem.attribute( "input" );
     solo_         = elem.attribute( "solo" );
     muted_        = elem.attribute( "muted" );

@@ -126,8 +126,11 @@ int STrack::serializeSelfAttributes( QTextStream &o )
     // state, not a property of the project.
     if( !trackInput_.isEmpty() )
         o << " trackInput='" << trackInput_.toHtmlEscaped() << "'";
-    if( monitorMode_ != MonitorMode::Auto )
-        o << " monitorMode='" << monitorModeToString( monitorMode_ ) << "'";
+    // Default (QBX-141) is the unwritten one now: a track nobody set by hand
+    // writes nothing, exactly as an Auto one did before, and a hand-set Auto
+    // writes its explicit token (inv. 50).
+    if( monitorMode_ != MonitorMode::Default )
+        o << " monitorMode='" << monitorModeFileToken( monitorMode_ ) << "'";
     // Record mode (plan 53 §5.2), same non-default-only rule: empty means
     // INHERIT, which is what every project written before plan 53 means, so
     // such a project re-serializes byte-identically.
@@ -340,9 +343,10 @@ void STrack::setRecordMode( const QString &m )
 STrack::MonitorMode STrack::monitorModeFromString( const QString &s, bool *ok )
 {
     if( ok ) *ok = true;
-    if( s.compare( "on",   Qt::CaseInsensitive ) == 0 ) return MonitorMode::On;
-    if( s.compare( "off",  Qt::CaseInsensitive ) == 0 ) return MonitorMode::Off;
-    if( s.compare( "auto", Qt::CaseInsensitive ) == 0 ) return MonitorMode::Auto;
+    if( s.compare( "on",      Qt::CaseInsensitive ) == 0 ) return MonitorMode::On;
+    if( s.compare( "off",     Qt::CaseInsensitive ) == 0 ) return MonitorMode::Off;
+    if( s.compare( "auto",    Qt::CaseInsensitive ) == 0 ) return MonitorMode::Auto;
+    if( s.compare( "default", Qt::CaseInsensitive ) == 0 ) return MonitorMode::Default;
     if( ok ) *ok = false;
     return MonitorMode::Auto;
 }
@@ -350,10 +354,47 @@ STrack::MonitorMode STrack::monitorModeFromString( const QString &s, bool *ok )
 QString STrack::monitorModeToString( MonitorMode m )
 {
     switch( m ) {
-    case MonitorMode::On:  return QStringLiteral( "on" );
-    case MonitorMode::Off: return QStringLiteral( "off" );
-    default:               return QStringLiteral( "auto" );
+    case MonitorMode::On:      return QStringLiteral( "on" );
+    case MonitorMode::Off:     return QStringLiteral( "off" );
+    case MonitorMode::Default: return QStringLiteral( "default" );
+    default:                   return QStringLiteral( "auto" );
     }
+}
+
+// THE FILE SPELLING (QBX-141, inv. 50). Kept apart from the verb spelling on
+// purpose: in a file `auto` means Default (no build ever wrote it, so it can
+// only be hand-written XML, and the author's rule reads it as the default),
+// while the verb's `auto` is a hand-set Auto. The token for a hand-set Auto
+// is one an older build does not know, so it reads it as Auto through
+// monitorModeFromString's fallback -- the mode that track has here.
+STrack::MonitorMode STrack::monitorModeFromFile( const QString &attr )
+{
+    if( attr.isEmpty() || attr.compare( "auto", Qt::CaseInsensitive ) == 0 )
+        return MonitorMode::Default;
+    if( attr.compare( "auto-explicit", Qt::CaseInsensitive ) == 0 )
+        return MonitorMode::Auto;
+    if( attr.compare( "on", Qt::CaseInsensitive ) == 0 )  return MonitorMode::On;
+    if( attr.compare( "off", Qt::CaseInsensitive ) == 0 ) return MonitorMode::Off;
+    // Unknown: Auto, as it always read (the author's rule, 2026-12-12).
+    return MonitorMode::Auto;
+}
+
+QString STrack::monitorModeFileToken( MonitorMode m )
+{
+    switch( m ) {
+    case MonitorMode::On:      return QStringLiteral( "on" );
+    case MonitorMode::Off:     return QStringLiteral( "off" );
+    case MonitorMode::Auto:    return QStringLiteral( "auto-explicit" );
+    case MonitorMode::Default: break;
+    }
+    return QString();
+}
+
+STrack::MonitorMode STrack::resolveMonitorMode( MonitorMode set,
+                                                MonitorMode userDefault )
+{
+    if( set != MonitorMode::Default ) return set;
+    return userDefault == MonitorMode::Default ? MonitorMode::Auto : userDefault;
 }
 
 void STrack::setMonitorMode( MonitorMode m )
@@ -363,9 +404,10 @@ void STrack::setMonitorMode( MonitorMode m )
     emit trackInputChanged();
 }
 
-bool STrack::monitorEffective( bool playing, bool recording ) const
+bool STrack::monitorEffective( bool playing, bool recording,
+                               MonitorMode userDefault ) const
 {
-    switch( monitorMode_ ) {
+    switch( resolvedMonitorMode( userDefault ) ) {
     case MonitorMode::Off: return false;
     case MonitorMode::On:  return true;
     default: break;
@@ -2065,15 +2107,16 @@ int STrack::readPreChildrenAttributes( QDomElement &element )
                    element.attribute( "midiOutChannel", "-1" ).toInt(),
                    element.attribute( "midiOutOffsetMs", "0" ).toInt() );
 
-    // Live input / monitoring (L1b). Absent = no input, monitor Auto, which is
-    // what every project written before proposal 21 means. ArmedForRecording
+    // Live input / monitoring (L1b). Absent = no input, monitor DEFAULT
+    // (QBX-141; before it, the unwritten Auto, which is exactly what Default
+    // resolves to until the user changes the option) -- what every project
+    // written before proposal 21 means. ArmedForRecording
     // is read by SObject above and is INERT on load: SLiveMonitor records the
     // set of tracks that arrived armed and refuses to monitor them until the
     // user arms them in this session (design D9, "never starts monitoring on
     // load") - a loaded project must not open the developer's microphone.
     setTrackInput( element.attribute( "trackInput", "" ) );
-    setMonitorMode( monitorModeFromString(
-        element.attribute( "monitorMode", "auto" ) ) );
+    setMonitorMode( monitorModeFromFile( element.attribute( "monitorMode" ) ) );
     // Absent = inherit. An UNKNOWN value is refused back to inherit rather
     // than carried: a typo would otherwise silently pin a lane to a mode
     // nothing can name.

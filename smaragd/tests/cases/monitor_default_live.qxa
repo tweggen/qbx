@@ -1,0 +1,134 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-141 (shell inv. 99): CHANGING THE DEFAULT MONITORING RE-DERIVES THE LIVE
+  LANE OF EVERY DEFAULT TRACK AT ONCE - armed, stopped or playing, with no
+  re-arm - and leaves a track set by hand alone.
+
+  The option changes no track and no action runs, so inv. 94's
+  model-change notification cannot see it: SApplication hears the key on
+  SSettings::changed and raises liveLanesChanged(), the one rebuild trigger
+  (as it does for mixer/monitorArming). EVERY key write below is
+  `set-option deferred="1"`: written from the event loop after the verb and
+  the arrangementChanged() its chokepoint raises, as the Options dialog writes
+  it. A plain set-option is itself an applied action, so onModelChanged()
+  re-derived on it and MASKED a missing key trigger (measured: with the
+  trigger removed this case still passed on plain writes). Every reading here is the live lane's
+  own answer (`assert-input-meter live=`, SLiveMonitor::describe()) and the
+  ARRANGER's own head (`live="1"`), so a value seen arrived through that
+  wiring: the speaker's lit face (isInputMonitored), its resolved glyph
+  (`monRes=`) and the skip reason the head shows.
+
+  Real time (it plays a live instrument), so RUN_SERIAL with
+  SMARAGD_CAPTURE_SPEED=1 and no audio input backend, like
+  track_head_monitor_lit: a MIDI-armed instrument track has no audio source.
+  KEYS WRITTEN: `recording/defaultMonitorMode`, put back to `auto` at the
+  end, and `mixer/monitorArming` (F), put back to `armed-only`.
+
+  Sections:
+    A. armed Default lane, option Auto: live stopped, not on Play
+    B. while PLAYING: the option to On makes it live, to Off takes it out,
+       with no re-arm and no transport edge
+    C. while STOPPED: Off keeps it out, Auto brings it back
+    D. a lane set to Auto BY HAND does not follow the option
+    E. back to Default: it follows again at once
+    F. mixer/monitorArming=any: an UNARMED Default lane is live when the
+       option says On (the policy's second term asks the resolved mode)
+-->
+<SActionScript version="1" name="monitor_default_live">
+
+  <setup project="new"/>
+
+  <actions>
+    <set-option key="recording/defaultMonitorMode" value="auto"/>
+    <add-track index="-1"/>
+    <insert-plugin trackPath="0" slotIndex="0"
+                   format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="0" nOut="2"
+                   isInstrument="true"/>
+    <set-track-input trackPath="0" input="midi:capture:any"/>
+    <set-locator position="0"/>
+
+    <!-- ===================== A. armed Default, option Auto -->
+    <assert-system-lane trackPath="0" role="none" monitor="default" monitorResolved="auto"/>
+    <arm-track trackPath="0" armed="1"/>
+    <assert-input-meter trackPath="0" contains="live=on"/>
+    <assert-track-head trackPath="0" live="1" contains="|monitor=default|monLit=1"/>
+    <toggle-playback play="1"/>
+    <wait-playhead minAdvance="4096" timeoutMs="30000"/>
+    <assert-input-meter trackPath="0" contains="live=off"/>
+    <assert-track-head trackPath="0" live="1" contains="|monitor=default|monLit=0"/>
+    <!-- The reason names the mode it resolves to AND that the option is why. -->
+    <assert-track-head trackPath="0" live="1"
+        contains="NOT MONITORED: its monitor is Auto (the default monitoring in Options), which plays"/>
+
+    <!-- ======================= B. while playing, no re-arm -->
+    <set-option deferred="1" key="recording/defaultMonitorMode" value="on"/>
+    <assert-input-meter trackPath="0" contains="live=on"/>
+    <assert-track-head trackPath="0" live="1" contains="|monitor=default|monLit=1"/>
+    <assert-track-head trackPath="0" live="1" contains="|monRes=on"/>
+    <assert-track-head trackPath="0" live="1" absent="NOT MONITORED"/>
+    <assert-track-head trackPath="0" live="1" contains="|armLit=1"/>
+    <set-option deferred="1" key="recording/defaultMonitorMode" value="off"/>
+    <assert-input-meter trackPath="0" contains="live=off"/>
+    <assert-track-head trackPath="0" live="1" contains="|monitor=default|monLit=0"/>
+    <assert-track-head trackPath="0" live="1" contains="|monRes=off"/>
+    <assert-track-head trackPath="0" live="1"
+        contains="NOT MONITORED: its monitor is Off (the default monitoring in Options)"/>
+    <toggle-playback play="0"/>
+    <wait-ms ms="200"/>
+
+    <!-- ========================== C. while stopped -->
+    <!-- Off: out, stopped as well. -->
+    <assert-input-meter trackPath="0" contains="live=off"/>
+    <assert-track-head trackPath="0" live="1" contains="|monLit=0"/>
+    <set-option deferred="1" key="recording/defaultMonitorMode" value="auto"/>
+    <assert-input-meter trackPath="0" contains="live=on"/>
+    <assert-track-head trackPath="0" live="1" contains="|monitor=default|monLit=1"/>
+    <assert-track-head trackPath="0" live="1" contains="|monRes=auto"/>
+
+    <!-- ================ D. Auto by hand ignores the option -->
+    <set-monitor-mode trackPath="0" mode="auto"/>
+    <toggle-playback play="1"/>
+    <wait-playhead minAdvance="4096" timeoutMs="30000"/>
+    <assert-input-meter trackPath="0" contains="live=off"/>
+    <set-option deferred="1" key="recording/defaultMonitorMode" value="on"/>
+    <assert-input-meter trackPath="0" contains="live=off"/>
+    <assert-track-head trackPath="0" live="1" contains="|monitor=auto|monLit=0"/>
+    <assert-track-head trackPath="0" live="1" contains="|monRes=auto"/>
+    <assert-track-head trackPath="0" live="1"
+        contains="NOT MONITORED: its monitor is Auto, which plays"/>
+
+    <!-- ======================= E. back to Default follows at once -->
+    <set-monitor-mode trackPath="0" mode="default"/>
+    <assert-input-meter trackPath="0" contains="live=on"/>
+    <assert-track-head trackPath="0" live="1" contains="|monitor=default|monLit=1"/>
+    <undo/>
+    <assert-input-meter trackPath="0" contains="live=off"/>
+    <redo/>
+    <assert-input-meter trackPath="0" contains="live=on"/>
+    <toggle-playback play="0"/>
+    <wait-ms ms="200"/>
+    <arm-track trackPath="0" armed="0"/>
+    <assert-input-meter trackPath="0" contains="live=off"/>
+
+    <!-- ================= F. monitorArming=any, unarmed Default -->
+    <set-option key="mixer/monitorArming" value="any"/>
+    <assert-input-meter trackPath="0" contains="live=on"/>
+    <assert-track-head trackPath="0" live="1" contains="|armLit=0"/>
+    <set-option deferred="1" key="recording/defaultMonitorMode" value="auto"/>
+    <assert-input-meter trackPath="0" contains="live=off"/>
+    <set-option deferred="1" key="recording/defaultMonitorMode" value="on"/>
+    <assert-input-meter trackPath="0" contains="live=on"/>
+    <set-option key="mixer/monitorArming" value="armed-only"/>
+    <assert-input-meter trackPath="0" contains="live=off"/>
+    <set-option deferred="1" key="recording/defaultMonitorMode" value="auto"/>
+
+    <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="1"/>
+  </assertions>
+
+</SActionScript>

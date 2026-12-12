@@ -1219,6 +1219,10 @@ foreach(_liveinst live_instrument_play live_instrument_merge live_arm_loaded_ins
                   # and record. It plays and records a live instrument, and it
                   # writes mixer/monitorArming (put back by the case itself).
                   track_head_monitor_lit
+                  # QBX-141 (shell inv. 99): the default monitoring option
+                  # re-derives an armed Default lane while it plays; it
+                  # writes recording/defaultMonitorMode (put back by itself).
+                  monitor_default_live
                   live_instrument_disarm_playback live_instrument_ownership
                   live_instrument_thru live_instrument_keyboard
                   sampler_q5_live_play sampler_q5_live_playing

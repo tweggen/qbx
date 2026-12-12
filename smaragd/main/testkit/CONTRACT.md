@@ -1921,6 +1921,7 @@ neither writes `ui/optionsLastPage`).
   | `midi/recordMode` | `record_mode_ini_seed.qxa` (and shown word vs stored spelling) |
   | `transport/locatorAfterRecord` | `record_locator_stay.qxa` |
   | `takes/expandOnLanding` | `takes_auto_expand.qxa` |
+  | `recording/defaultMonitorMode` | `monitor_default_option.qxa` (QBX-141: the Default lanes following what OK wrote) |
 
   `options_recording_page.qxa` owns nothing and writes nothing; it gates the
   page's position (appended at 8, `treeIndex == stackIndex`, every page above

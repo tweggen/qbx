@@ -126,6 +126,16 @@ Invariants:
     page's round trip for its own key and `options_recording_page.qxa` gates
     only the structure and writes nothing (testkit/CONTRACT.md has the table).
 
+    **A fifth control, the DEFAULT TRACK MONITORING (QBX-141)**:
+    `recording/defaultMonitorMode` (`SOpt::DefaultMonitorMode`, `auto` | `on`
+    | `off`, default `auto`), what a track whose monitor mode is Default does.
+    It is the page's one LIVE control, but not through the page: the dialog
+    only writes the key (when its control changed, inv. 15), and SApplication,
+    which hears every key change, re-derives the live lanes (shell inv. 99).
+    `describeRecordingPage()` appends `|defaultMonitorMode=`;
+    `setRecordingControl( "defaultMonitorMode", … )` drives it. Its owning case
+    is `monitor_default_option.qxa`.
+
 13. **File -> Project Settings... (`SProjectSettingsDialog`, QBX-326) is the
     per-SONG twin of the Options dialog, and the only home a per-song value
     gets a control on** (the author's rule of 2026-11-28/29: never an Options

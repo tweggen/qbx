@@ -1,0 +1,104 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-141: THE PROJECT FILE SPELLING OF A TRACK'S MONITOR MODE (track
+  CONTRACT inv. 50). The author's rules (2026-12-12, revised the same day):
+    * Default is the `monitorMode` attribute ABSENT - so a project that never
+      set a mode re-saves byte for byte and no golden file changes;
+    * a hand-set Auto writes the explicit token `auto-explicit`;
+    * `on` and `off` are written as before;
+    * reading: absent and a literal `auto` are Default (no build ever wrote
+      `auto` - before QBX-141 Auto was the unwritten default - so it is
+      hand-written XML); `on`/`off` stay explicit; an unknown token reads as
+      it always did, Auto.
+  The fixture monitor_mode_files.qxp was SAVED BY AN OLDER BUILD (main at
+  bf84f043, before this change: six fresh tracks, 2 set On, 3 set Off) and
+  then hand-edited: track 1 `auto`, track 4 `auto-explicit`, track 5 `loud`;
+  track 0 carries no attribute.
+
+  The option is set to `on` for the whole case, so a Default lane and an Auto
+  one answer differently (`monitorResolved=`) - with the option at its
+  default the two are indistinguishable by what they do.
+
+  KEY WRITTEN: `recording/defaultMonitorMode`, this case's own config dir;
+  put back to `auto` at the end.
+
+  Sections:
+    A. the load rules, every spelling
+    B. the save: Default writes nothing, a hand-set Auto writes auto-explicit
+    C. the round trip of what B wrote
+    D. hand edits both ways (Default -> Auto, Auto -> Default), saved and read
+-->
+<SActionScript version="1" name="monitor_default_load">
+
+  <setup project="new"/>
+
+  <actions>
+    <set-option key="recording/defaultMonitorMode" value="on"/>
+
+    <!-- ===================================== A. the load rules -->
+    <load-project path="../monitor_mode_files.qxp"/>
+    <assert-track-count count="6"/>
+    <!-- absent: Default -->
+    <assert-system-lane trackPath="0" role="none" monitor="default" monitorResolved="on"/>
+    <!-- a literal auto: Default -->
+    <assert-system-lane trackPath="1" role="none" monitor="default" monitorResolved="on"/>
+    <!-- on and off stay explicit -->
+    <assert-system-lane trackPath="2" role="none" monitor="on"  monitorResolved="on"/>
+    <assert-system-lane trackPath="3" role="none" monitor="off" monitorResolved="off"/>
+    <!-- auto-explicit: Auto, set by hand -->
+    <assert-system-lane trackPath="4" role="none" monitor="auto" monitorResolved="auto"/>
+    <!-- unknown: Auto, as before -->
+    <assert-system-lane trackPath="5" role="none" monitor="auto" monitorResolved="auto"/>
+
+    <!-- ========================================== B. the save -->
+    <save-project path="../../build/monitor_default_load_a.qxp"/>
+    <!-- Exactly four attributes: on, off and two hand-set Autos. The two
+         Default lanes write nothing at all. -->
+    <assert-file-matches actual="../../build/monitor_default_load_a.qxp"
+                         pattern="monitorMode='[^']*'" count="4"/>
+    <assert-file-contains path="../../build/monitor_default_load_a.qxp"
+                          text="monitorMode='auto-explicit'"/>
+    <assert-file-contains path="../../build/monitor_default_load_a.qxp"
+                          text="monitorMode='on'"/>
+    <assert-file-contains path="../../build/monitor_default_load_a.qxp"
+                          text="monitorMode='off'"/>
+    <assert-file-contains path="../../build/monitor_default_load_a.qxp"
+                          text="monitorMode='default'" absent="true"/>
+    <assert-file-contains path="../../build/monitor_default_load_a.qxp"
+                          text="monitorMode='auto'" absent="true"/>
+    <assert-file-contains path="../../build/monitor_default_load_a.qxp"
+                          text="monitorMode='loud'" absent="true"/>
+
+    <!-- ===================================== C. the round trip -->
+    <load-project path="../../build/monitor_default_load_a.qxp"/>
+    <assert-system-lane trackPath="0" role="none" monitor="default" monitorResolved="on"/>
+    <assert-system-lane trackPath="1" role="none" monitor="default" monitorResolved="on"/>
+    <assert-system-lane trackPath="2" role="none" monitor="on"/>
+    <assert-system-lane trackPath="3" role="none" monitor="off"/>
+    <assert-system-lane trackPath="4" role="none" monitor="auto" monitorResolved="auto"/>
+    <assert-system-lane trackPath="5" role="none" monitor="auto" monitorResolved="auto"/>
+
+    <!-- ===================================== D. hand edits, both ways -->
+    <set-monitor-mode trackPath="0" mode="auto"/>
+    <set-monitor-mode trackPath="4" mode="default"/>
+    <save-project path="../../build/monitor_default_load_b.qxp"/>
+    <assert-file-matches actual="../../build/monitor_default_load_b.qxp"
+                         pattern="monitorMode='[^']*'" count="4"/>
+    <load-project path="../../build/monitor_default_load_b.qxp"/>
+    <assert-system-lane trackPath="0" role="none" monitor="auto" monitorResolved="auto"/>
+    <assert-system-lane trackPath="4" role="none" monitor="default" monitorResolved="on"/>
+    <assert-system-lane trackPath="1" role="none" monitor="default"/>
+    <assert-system-lane trackPath="5" role="none" monitor="auto"/>
+    <!-- And a lane the user set to Auto by hand still ignores the option. -->
+    <set-option key="recording/defaultMonitorMode" value="off"/>
+    <assert-system-lane trackPath="0" role="none" monitor="auto" monitorResolved="auto"/>
+    <assert-system-lane trackPath="4" role="none" monitor="default" monitorResolved="off"/>
+
+    <set-option key="recording/defaultMonitorMode" value="auto"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="6"/>
+  </assertions>
+
+</SActionScript>

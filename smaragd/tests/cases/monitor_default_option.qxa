@@ -1,0 +1,171 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-141: A TRACK'S MONITOR MODE HAS A FOURTH STATE, DEFAULT, WHICH FOLLOWS
+  THE USER'S DEFAULT MONITORING OPTION. The author's decisions (2026-12-12,
+  thinktank convention monitor-mode-default-follows-option):
+    * Default = "follow the per-user option `recording/defaultMonitorMode`"
+      (Options -> Recording, the Recording roaming group, default Auto, so
+      nothing audible changes until the user sets it);
+    * a new track is Default; a track the user sets by hand - Auto included -
+      keeps its own mode whatever the option says;
+    * Default is chosen from the same control (the speaker's click cycle
+      Default -> On -> Off -> Auto -> Default and a "Default (Options: X)" row
+      on the Monitor menu) and from `set-monitor-mode mode="default"`;
+    * the speaker shows Default distinctly AND what it resolves to.
+  The live lane following the option while armed is
+  monitor_default_live.qxa (real time); the file rules are
+  monitor_default_load.qxa.
+
+  THE SEAMS. `assert-system-lane monitor=` is the mode AS SET and
+  `monitorResolved=` the mode IN FORCE, through STrack::resolvedMonitorMode()
+  and the shell's one reader of the option (SLiveMonitor::defaultMonitorMode()).
+  describeHead() gained `|monRes=`, APPENDED after `monShown=`: the mode the
+  speaker's glyph resolves to, read off the widget. `live="1"` reads the
+  ARRANGER's own head, so a value seen there arrived through the head's
+  wiring (liveLanesMayHaveChanged, which the key change raises), not through
+  a fresh constructor.
+
+  KEY WRITTEN: `recording/defaultMonitorMode` - this case's own config dir
+  under CTest (SMARAGD_CONFIG_DIR, QBX-194); put back to `auto` at the end.
+
+  Sections:
+    A. a new track is Default and resolves to the option's default, Auto
+    B. the option moves the Default track only; explicit Auto/On/Off stay
+    C. set-monitor-mode to and from Default, undo and redo
+    D. the speaker: the click cycle and the Monitor menu's Default row
+    E. the Options -> Recording page: shows, writes, refuses
+-->
+<SActionScript version="1" name="monitor_default_option">
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <assert-unsaved-changes expect="1" undoEntries="4"/>
+
+    <!-- ============================ A. a new track is Default -->
+    <assert-option key="recording/defaultMonitorMode" value="auto"/>
+    <assert-system-lane trackPath="0" role="none" monitor="default" monitorResolved="auto"/>
+    <assert-track-head trackPath="0" headHeight="160"
+                       contains="|monitor=default|monLit=0|monShown=1|monRes=auto"/>
+    <assert-track-head trackPath="0" live="1" contains="|monitor=default|"/>
+    <assert-track-head trackPath="0" live="1" contains="|monRes=auto"/>
+    <!-- Three lanes set by hand, one per explicit mode. Auto by hand is NOT
+         Default: it is the lane that must not move with the option. -->
+    <set-monitor-mode trackPath="1" mode="auto"/>
+    <set-monitor-mode trackPath="2" mode="on"/>
+    <set-monitor-mode trackPath="3" mode="off"/>
+    <assert-system-lane trackPath="1" role="none" monitor="auto" monitorResolved="auto"/>
+    <assert-track-head trackPath="1" live="1" contains="|monitor=auto|"/>
+    <assert-unsaved-changes expect="1" undoEntries="7"/>
+
+    <!-- ================= B. the option moves Default lanes only -->
+    <!-- deferred: written after the verb's own chokepoint, as the dialog
+         writes it, so the heads must hear the KEY (shell inv. 99), not the
+         arrangementChanged() any applied verb raises. -->
+    <set-option deferred="1" key="recording/defaultMonitorMode" value="on"/>
+    <assert-option key="recording/defaultMonitorMode" value="on"/>
+    <assert-system-lane trackPath="0" role="none" monitor="default" monitorResolved="on"/>
+    <assert-track-head trackPath="0" live="1" contains="|monitor=default|"/>
+    <assert-track-head trackPath="0" live="1" contains="|monRes=on"/>
+    <assert-system-lane trackPath="1" role="none" monitor="auto" monitorResolved="auto"/>
+    <assert-track-head trackPath="1" live="1" contains="|monRes=auto"/>
+    <assert-system-lane trackPath="2" role="none" monitor="on"  monitorResolved="on"/>
+    <assert-system-lane trackPath="3" role="none" monitor="off" monitorResolved="off"/>
+    <assert-track-head trackPath="3" live="1" contains="|monRes=off"/>
+    <!-- A preference is not an edit: no undo step, nothing to save. -->
+    <assert-unsaved-changes expect="1" undoEntries="7"/>
+    <set-option deferred="1" key="recording/defaultMonitorMode" value="off"/>
+    <assert-system-lane trackPath="0" role="none" monitor="default" monitorResolved="off"/>
+    <assert-track-head trackPath="0" live="1" contains="|monRes=off"/>
+    <assert-system-lane trackPath="1" role="none" monitor="auto" monitorResolved="auto"/>
+    <assert-system-lane trackPath="2" role="none" monitor="on"  monitorResolved="on"/>
+    <!-- An unrecognised value reads as auto, the option's default. -->
+    <set-option key="recording/defaultMonitorMode" value="loud"/>
+    <assert-system-lane trackPath="0" role="none" monitor="default" monitorResolved="auto"/>
+    <assert-track-head trackPath="0" live="1" contains="|monRes=auto"/>
+    <set-option key="recording/defaultMonitorMode" value="on"/>
+
+    <!-- ======================== C. to and from Default, undoable -->
+    <set-monitor-mode trackPath="3" mode="default"/>
+    <assert-system-lane trackPath="3" role="none" monitor="default" monitorResolved="on"/>
+    <assert-track-head trackPath="3" live="1" contains="|monitor=default|"/>
+    <assert-track-head trackPath="3" live="1" contains="|monRes=on"/>
+    <assert-unsaved-changes expect="1" undoEntries="8"/>
+    <undo/>
+    <assert-system-lane trackPath="3" role="none" monitor="off" monitorResolved="off"/>
+    <assert-track-head trackPath="3" live="1" contains="|monitor=off|"/>
+    <redo/>
+    <assert-system-lane trackPath="3" role="none" monitor="default" monitorResolved="on"/>
+    <!-- From Default to a mode set by hand, and back. -->
+    <set-monitor-mode trackPath="0" mode="auto"/>
+    <assert-system-lane trackPath="0" role="none" monitor="auto" monitorResolved="auto"/>
+    <assert-track-head trackPath="0" live="1" contains="|monRes=auto"/>
+    <undo/>
+    <assert-system-lane trackPath="0" role="none" monitor="default" monitorResolved="on"/>
+    <assert-track-head trackPath="0" live="1" contains="|monitor=default|"/>
+    <redo/>
+    <assert-system-lane trackPath="0" role="none" monitor="auto" monitorResolved="auto"/>
+    <undo/>
+    <!-- The verb's own spelling of Default on a lane that has it. -->
+    <set-monitor-mode trackPath="0" mode="default"/>
+    <assert-system-lane trackPath="0" role="none" monitor="default"/>
+
+    <!-- ============================ D. the speaker and its menu -->
+    <!-- The click cycle: Default -> On -> Off -> Auto -> Default, one undo
+         step per click. -->
+    <set-option key="recording/defaultMonitorMode" value="auto"/>
+    <click-monitor-speaker trackPath="0"/>
+    <assert-track-head trackPath="0" live="1" contains="|monitor=on|"/>
+    <click-monitor-speaker trackPath="0"/>
+    <assert-track-head trackPath="0" live="1" contains="|monitor=off|"/>
+    <click-monitor-speaker trackPath="0"/>
+    <assert-track-head trackPath="0" live="1" contains="|monitor=auto|"/>
+    <click-monitor-speaker trackPath="0"/>
+    <assert-track-head trackPath="0" live="1" contains="|monitor=default|"/>
+    <undo/>
+    <assert-track-head trackPath="0" live="1" contains="|monitor=auto|"/>
+    <redo/>
+    <assert-track-head trackPath="0" live="1" contains="|monitor=default|"/>
+    <!-- The Default row comes first and names what the option is NOW. -->
+    <assert-monitor-menu trackPath="0" menu="speaker"
+        contains="Monitor[Default (Options: Auto)=1{Follow the default monitoring set in Options &gt; Recording}|Auto (tape machine)=0{"/>
+    <assert-monitor-menu trackPath="0" menu="speaker" sameAs="arm"/>
+    <set-option key="recording/defaultMonitorMode" value="off"/>
+    <assert-monitor-menu trackPath="0" menu="speaker" contains="Monitor[Default (Options: Off)=1{"/>
+    <assert-monitor-menu trackPath="0" menu="arm" contains="Monitor[Default (Options: Off)=1{"/>
+    <!-- Picking the row by its label sets Default by hand. -->
+    <click-monitor-speaker trackPath="1" button="right" item="Default (Options: Off)"/>
+    <assert-system-lane trackPath="1" role="none" monitor="default" monitorResolved="off"/>
+    <assert-track-head trackPath="1" live="1" contains="|monRes=off"/>
+    <assert-monitor-menu trackPath="1" menu="speaker" contains="|Auto (tape machine)=0{"/>
+    <undo/>
+    <assert-system-lane trackPath="1" role="none" monitor="auto"/>
+
+    <!-- ================ E. the Options -> Recording page control -->
+    <assert-recording-options contains="|defaultMonitorMode=off"/>
+    <set-recording-options defaultMonitorMode="on" press="ok"/>
+    <assert-option key="recording/defaultMonitorMode" value="on"/>
+    <assert-recording-options contains="|defaultMonitorMode=on"/>
+    <!-- What OK wrote is what the lanes follow. -->
+    <assert-system-lane trackPath="0" role="none" monitor="default" monitorResolved="on"/>
+    <assert-track-head trackPath="0" live="1" contains="|monRes=on"/>
+    <assert-system-lane trackPath="1" role="none" monitor="auto" monitorResolved="auto"/>
+    <!-- A value the control does not offer is refused, nothing written. -->
+    <set-recording-options defaultMonitorMode="loud" expectReject="true"/>
+    <set-recording-options defaultMonitorMode="default" expectReject="true"/>
+    <assert-option key="recording/defaultMonitorMode" value="on"/>
+    <set-recording-options defaultMonitorMode="auto" press="ok"/>
+    <assert-option key="recording/defaultMonitorMode" value="auto"/>
+    <assert-system-lane trackPath="0" role="none" monitor="default" monitorResolved="auto"/>
+    <assert-track-head trackPath="0" live="1" contains="|monRes=auto"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="4"/>
+  </assertions>
+
+</SActionScript>

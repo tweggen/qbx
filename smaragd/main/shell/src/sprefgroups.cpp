@@ -27,6 +27,7 @@ const Row kRows[] = {
     { SOpt::CountInBars,             Exact,  Group::Recording },
     { SOpt::PreRollBars,             Exact,  Group::Recording },
     { SOpt::MidiChaseNoteOns,        Exact,  Group::Recording },
+    { SOpt::DefaultMonitorMode,      Exact,  Group::Recording },
 
     // --- mixer and sampler --------------------------------------------------
     { SOpt::MixerSections,           Exact,  Group::MixerSampler },

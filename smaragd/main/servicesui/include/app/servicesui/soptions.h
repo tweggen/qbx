@@ -265,6 +265,20 @@ inline constexpr const char *ClickWhileRecording  = "metronome/clickWhileRecordi
 // write from anywhere reaches a running lane.
 inline constexpr const char *ConstrainDelayCompensation = "transport/constrainDelayCompensation";
 
+// THE DEFAULT MONITORING (QBX-141): "auto" | "on" | "off". What a track whose
+// monitor mode is DEFAULT -- every track until the user sets one by hand --
+// does: Auto (the tape machine), On or Off. Per-USER, in the Recording
+// roaming group, and edited on the Options -> Recording page. Default `auto`,
+// which is what every track did before the option existed, so nothing
+// audible changes until the user sets it.
+//
+// It is LIVE: changing it re-derives every Default track's live lane at once,
+// armed or not, with no re-arm (SApplication's SSettings::changed handler
+// raises liveLanesChanged(), shell inv. 99). Read in ONE place,
+// SLiveMonitor::defaultMonitorMode() (shell), which turns it into an
+// STrack::MonitorMode; an unrecognised value reads as `auto`.
+inline constexpr const char *DefaultMonitorMode   = "recording/defaultMonitorMode";
+
 // THE MIXER PANE's section toggles (proposal 48 M2 / D9) -- a BITMASK of which
 // of the four sections every strip shows: 1 inserts, 2 sends, 4 meter, 8 fader.
 //

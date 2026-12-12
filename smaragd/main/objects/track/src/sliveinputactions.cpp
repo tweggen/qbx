@@ -181,7 +181,8 @@ bool SSetMonitorModeAction::readXml( const QDomElement &elem, int )
         STrack::monitorModeFromString( elem.attribute( "mode", "auto" ), &ok );
     if( !ok ) {
         qWarning() << "set-monitor-mode: unknown mode"
-                   << elem.attribute( "mode" ) << "- expected auto | on | off";
+                   << elem.attribute( "mode" )
+                   << "- expected default | auto | on | off";
         return false;
     }
     mode_ = m;
