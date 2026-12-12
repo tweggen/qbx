@@ -87,7 +87,9 @@ rebuilt every strip on every model signal deletes the fader mid-drag. Structure
 ## How to test
 
 `assert-mixer-pane` (the strip list and each strip's `describe()`, plus
-`colorMismatch=` / `colors=`), `assert-mixer-layout` (the geometry audit, BOTH
+`colorMismatch=` / `colors=`, and `masterSide=` / `masterInScroll=` /
+`rebuilds=` / `visual=` for inv. 17), `set-mixing-options` (the Options
+dialog's Mixing page, pressed OK), `assert-mixer-layout` (the geometry audit, BOTH
 axes, plus `scrolled=` / `masterPinned=`), `mixer-strip-toggle`,
 `mixer-strip-set` (the fader, including `gesture="wheel"`),
 `mixer-meter-tick` and `mixer-strip-menu`.
@@ -200,6 +202,42 @@ RANGE and "insert sample" a click POSITION. A pane has none of those. See
 and reparent on the master; refusing to OFFER is that rule read forwards, and
 `mixer-strip-menu expect="false"` gates it — an accidental refusal is not
 gated by hoping.
+
+**inv. 17 — THE PINNED MASTER COLUMN SITS ON THE SIDE THE USER CHOSE, AND
+MOVING IT IS NOT A REBUILD** (QBX-136; the author's convention
+`master-strip-side-option`). `SOpt::MixerMasterSide` (`mixer/masterSide`,
+`right` | `left`, default `right`, so nothing moved until a user sets it) is
+per-user and roams in the mixer-sampler group beside `mixer/sections` (shell
+inv. 81); the Options dialog's Mixing page sets it. It is read in ONE place,
+`SMixerPane::masterOnLeftOption()`, and an unrecognised value reads as `right`.
+It applies to this pane ONLY: the arranger's track list and the timeline's
+mixer view (`SStdMixerView`) do not read it.
+
+- **D6 holds on both sides.** The master column is a sibling of the scroll
+  area in the pane's outer row, never inside it, so it does not scroll whichever
+  end it is at.
+- **A side switch is inv. 7's "update in place", not structure.**
+  `applyMasterSide()` takes the column out of the outer row and puts it back at
+  the other end; every strip, meter and fader is the same widget before and
+  after. A `rebuildStrips()` for it would throw away every meter's ballistics
+  and delete a fader under the hand — the hazard inv. 7 exists for.
+- **The pane follows the option LIVE, by itself.** It connects
+  `SSettings::changed` for the key, so the Options dialog's OK, a `set-option`
+  and a vault re-bind that changes the roaming value all move an open pane at
+  once, the live dock and the seams' cached panes alike. The scratch-pane seam
+  (`buildScratchMixerPane`) deliberately does NOT re-apply the side, so the
+  connection is what the switch gates.
+- Inv. 6 is untouched: the move sets no size on anything.
+
+Gate: `mixer_master_side` — the default, Left through the dialog's OK, the
+switch on an OPEN pane with `rebuilds=` unchanged, still pinned on the left
+(`masterInScroll=0`, and the D6 scroll measure `masterPinned=1` beside its
+`scrolled=1` control), a structure rebuild keeping the side, a FRESH pane built
+while Left, back to the right by the key alone, and an unknown value reading as
+right. The pane's `masterSide=`, `masterInScroll=` and `visual=` are read off
+the widgets, never off the option. **Not gated:** the live dock itself (as for
+every pane seam, see Known debt) and the arranger / timeline mixer view being
+unaffected, which holds because neither reads the key.
 
 **inv. 63 — THE STRIP'S M/S/R WEAR THE TRACK HEAD'S STYLE SHEETS, FROM THE ONE
 STATE-BUTTON TABLE** (QBX-395; the author's convention

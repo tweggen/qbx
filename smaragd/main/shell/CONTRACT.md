@@ -3527,6 +3527,7 @@ below `key/`.
 | `mixer/sections` | exact | mixer-sampler | mixer display options |
 | `mixer/soloScope` | exact | mixer-sampler | solo scope (the audible one, D9) |
 | `mixer/monitorArming` | exact | mixer-sampler | whether a monitor mode needs the arm |
+| `mixer/masterSide` | exact | mixer-sampler | which side of the mixer pane the master strip sits on (QBX-136), a mixer display option like `mixer/sections` |
 | `sampler/defaultView` | exact | mixer-sampler | the sampler's default view |
 | `mouse/wheelPlain` | exact | look-and-feel | mouse |
 | `mouse/wheelShift` | exact | look-and-feel | mouse |

@@ -890,7 +890,9 @@ const Fixture kFixtures[] = {
       "<dump-midi-capture filename='midi_out.txt' minCount='6'/>" },
     { "assert-mixing-options",
       "<assert-mixing-options contains='soloScope=' soloScope='global'"
-      " monitorArming='armed-only'/>" },
+      " monitorArming='armed-only' masterSide='left'/>" },
+    // QBX-136. Written only when given.
+    { "set-mixing-options", "<set-mixing-options masterSide='left'/>" },
     { "assert-midi-options",
       "<assert-midi-options contains='backend=capture' absent='virtual=no'"
       " outputPorts='1' inputPorts='1'/>" },

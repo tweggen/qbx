@@ -292,6 +292,16 @@ inline constexpr const char *SoloScope            = "mixer/soloScope";
 // a second spelling of the comparison is a second chance for two readers to
 // disagree about what the INI says.
 inline constexpr const char *MonitorArming        = "mixer/monitorArming";
+// WHICH SIDE OF THE MIXER PANE THE PINNED MASTER STRIP SITS ON (QBX-136, the
+// author's convention `master-strip-side-option`): "right" | "left".
+//
+// `right` (the default) is where the pane put it before the option, so nothing
+// moves until a user sets it. It is read in ONE place,
+// `SMixerPane::masterOnLeftOption()` (mixerui), and an unrecognised value
+// reads as `right`. It applies to the mixer PANE only: the arranger's track
+// list and the timeline's mixer view do not read it. Per-user and roaming
+// (mixer-sampler group, beside MixerSections), and not undoable.
+inline constexpr const char *MixerMasterSide      = "mixer/masterSide";
 
 // THE VIEW A NEW NASSAUDIGITAL INSTANCE STARTS IN (proposal 56 Q7.1, QBX-279;
 // nassau-digital DESIGN §7: "a new instance starts in the view a per-user

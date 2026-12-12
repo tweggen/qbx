@@ -1173,6 +1173,17 @@ QWidget *SOptionsDialog::buildMixingPage()
         "the older behaviour." );
     form->addRow( "Monitor:", monitorArming_ );
 
+    // QBX-136 (the author's convention `master-strip-side-option`). The mixer
+    // PANE only: the arranger's track list and the timeline's mixer view keep
+    // their own order, so the label names the pane.
+    masterSide_ = new QComboBox;
+    masterSide_->addItem( "on the right, after the tracks", "right" );
+    masterSide_->addItem( "on the left, before the tracks", "left" );
+    masterSide_->setToolTip(
+        "Where the mixer pane shows the master strip. It stays in place "
+        "while the other strips scroll, on either side." );
+    form->addRow( "Master strip in the mixer:", masterSide_ );
+
     loadMixingPage();
     return page;
 }
@@ -1185,7 +1196,12 @@ void SOptionsDialog::loadMixingPage()
     selectByData( monitorArming_,
         s.value( SOpt::MonitorArming,
                  SOpt::def( SOpt::MonitorArming ) ).toString() );
-    rememberShown( { soloScope_, monitorArming_ } );
+    // An unrecognised side (a newer build's, from the roaming vault) leaves
+    // the combo on "right"; untouched, OK does not write it back (QBX-365).
+    selectByData( masterSide_,
+        s.value( SOpt::MixerMasterSide,
+                 SOpt::def( SOpt::MixerMasterSide ) ).toString() );
+    rememberShown( { soloScope_, monitorArming_, masterSide_ } );
 }
 
 void SOptionsDialog::applyMixingPage()
@@ -1205,6 +1221,23 @@ void SOptionsDialog::applyMixingPage()
     if( edited( monitorArming_ ) )
         SSettings::instance().setValue( SOpt::MonitorArming,
                                         monitorArming_->currentData().toString() );
+    // Same shape (QBX-136): every SMixerPane watches SSettings::changed for
+    // the key and moves its master column, so an open pane follows at once.
+    if( edited( masterSide_ ) )
+        SSettings::instance().setValue( SOpt::MixerMasterSide,
+                                        masterSide_->currentData().toString() );
+}
+
+QString SOptionsDialog::setMixingControl( const QString &field,
+                                          const QString &value )
+{
+    QComboBox *combo = nullptr;
+    if( field == QLatin1String( "masterSide" ) ) combo = masterSide_;
+    if( !combo ) return QStringLiteral( "no Mixing control named '%1'" ).arg( field );
+    const int i = combo->findData( value );
+    if( i < 0 ) return QStringLiteral( "%1 offers no '%2'" ).arg( field, value );
+    combo->setCurrentIndex( i );
+    return QString();
 }
 
 QString SOptionsDialog::describeMixingPage() const
@@ -1216,7 +1249,10 @@ QString SOptionsDialog::describeMixingPage() const
                         : QStringLiteral( "?" ) )
          + QStringLiteral( "|monitorArming=" )
          + ( monitorArming_ ? monitorArming_->currentData().toString()
-                            : QStringLiteral( "?" ) );
+                            : QStringLiteral( "?" ) )
+         + QStringLiteral( "|masterSide=" )
+         + ( masterSide_ ? masterSide_->currentData().toString()
+                         : QStringLiteral( "?" ) );
 }
 
 // ---------------------------------------------------------- Recording page

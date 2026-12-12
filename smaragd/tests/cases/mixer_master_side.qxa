@@ -1,0 +1,119 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-136: THE MIXER PANE'S MASTER STRIP SITS LEFT OR RIGHT, BY A PER-USER
+  OPTION (the author's convention `master-strip-side-option`, 2026-12-12).
+
+  `SOpt::MixerMasterSide` (`mixer/masterSide`): "right" (the default, so
+  nothing moves until a user sets it) | "left". It roams in the
+  mixer-sampler group beside `mixer/sections`. It applies to the mixer PANE
+  only; the arranger and the timeline's mixer view do not read it.
+
+  WHAT IS READ. `assert-mixer-pane`'s `masterSide=`, `masterInScroll=` and
+  `visual=` are read off the pane's own LAYOUT (`SMixerPane::describe()`),
+  never off the option: `masterSide` is where the pinned column sits in the
+  pane's outer row, `masterInScroll` whether the master strip is inside the
+  scrolling row, and `visual` every strip's name in on-screen order. A run
+  never shows a window, so ORDER is asserted, not geometry; the one geometry
+  read is the existing D6 measure `masterPinned=` (scroll the row, the master
+  must not move), kept beside its `scrolled=1` control.
+
+  `rebuilds=` counts `rebuildStrips()` calls. A side switch is NOT structure
+  (mixerui inv. 7): it moves the pinned column and keeps every strip, so the
+  count must not move across a switch, and does move on an `add-track`.
+
+  THE SWITCH IS LIVE. The scratch pane is cached across steps (shell inv.
+  62's seam), and nothing in the seam re-applies the side: the pane follows
+  `SSettings::changed` itself, the way the live dock does. Both routes that
+  write the key are driven - the Options dialog's OK (`set-mixing-options`)
+  and a plain `set-option`.
+
+  THIS CASE OWNS `mixer/masterSide` and writes it back to `right` at the end.
+  Under CTest the INI is this case's own (QBX-194).
+-->
+<SActionScript version="1" name="mixer_master_side">
+  <actions>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <set-track-name trackPath="0" name="Alpha"/>
+    <set-track-name trackPath="1" name="Beta"/>
+
+    <!-- ============ THE DEFAULT IS RIGHT, AS BEFORE THE OPTION ========= -->
+
+    <assert-mixing-options masterSide="right"/>
+    <assert-mixer-pane contains="|masterSide=right|masterInScroll=0|"/>
+    <assert-mixer-pane contains="|visual=Alpha,Beta,Master|"/>
+    <assert-mixer-pane contains="|rebuilds=1|"/>
+
+    <!-- ============ THE OPTIONS DIALOG MOVES AN OPEN PANE ============== -->
+    <!-- The pane above is the one asserted below: no rebuild, no re-root.
+         OK writes only what changed (servicesui inv. 15), so this writes
+         `mixer/masterSide` and nothing else. -->
+
+    <set-mixing-options masterSide="left"/>
+    <assert-mixer-pane contains="|masterSide=left|masterInScroll=0|"/>
+    <assert-mixer-pane contains="|visual=Master,Alpha,Beta|"/>
+    <!-- inv. 7: the switch moved the column and kept every strip. -->
+    <assert-mixer-pane contains="|rebuilds=1|"/>
+    <!-- ...and the dialog, opened again, shows what it wrote. -->
+    <assert-mixing-options masterSide="left"/>
+
+    <!-- ============ STILL PINNED ON THE LEFT (D6) ===================== -->
+    <!-- 200 px cannot hold three 96 px strips, so the row scrolls
+         (`scrolled=1`, the control) and the master does not move. -->
+
+    <assert-mixer-layout paneWidth="200" paneHeight="260" stripWidth="96"
+                         maxCrushed="0" maxOverlap="0" scrollNeeded="1"
+                         contains="|scrolled=1|masterPinned=1|"/>
+    <assert-mixer-layout paneWidth="640" paneHeight="260" stripWidth="96"
+                         maxCrushed="0" maxOverlap="0"/>
+
+    <!-- ============ A STRUCTURE REBUILD KEEPS THE SIDE ================= -->
+
+    <add-track index="-1"/>
+    <set-track-name trackPath="2" name="Gamma"/>
+    <assert-mixer-pane contains="|rebuilds=2|"/>
+    <assert-mixer-pane contains="|masterSide=left|masterInScroll=0|"/>
+    <assert-mixer-pane contains="|visual=Master,Alpha,Beta,Gamma|"/>
+
+    <!-- ============ A PANE BUILT WHILE THE OPTION IS LEFT ============== -->
+    <!-- A different arrangement gets its own, FRESH scratch pane, so this is
+         the construction path rather than the switch. -->
+
+    <create-arrangement name="Drums"/>
+    <add-track arrangement="Drums" index="-1"/>
+    <set-track-name trackPath="Drums:0" name="Kick"/>
+    <assert-mixer-pane arrangement="Drums"
+                       contains="|masterSide=left|masterInScroll=0|"/>
+    <assert-mixer-pane arrangement="Drums" contains="|visual=Master,Kick|"/>
+
+    <!-- ============ BACK TO THE RIGHT, BY THE KEY ALONE ================ -->
+
+    <set-option key="mixer/masterSide" value="right"/>
+    <assert-mixer-pane contains="|masterSide=right|masterInScroll=0|"/>
+    <assert-mixer-pane contains="|visual=Alpha,Beta,Gamma,Master|"/>
+    <assert-mixer-pane contains="|rebuilds=2|"/>
+    <assert-mixer-pane arrangement="Drums" contains="|visual=Kick,Master|"/>
+    <assert-mixer-layout paneWidth="200" paneHeight="260" stripWidth="96"
+                         maxCrushed="0" maxOverlap="0" scrollNeeded="1"
+                         contains="|scrolled=1|masterPinned=1|"/>
+
+    <!-- ============ AN UNKNOWN VALUE READS AS RIGHT =================== -->
+    <!-- A newer build's value in the roaming vault. Left first, so the
+         unknown value has somewhere to move FROM. -->
+
+    <set-option key="mixer/masterSide" value="left"/>
+    <assert-mixer-pane contains="|masterSide=left|"/>
+    <set-option key="mixer/masterSide" value="middle"/>
+    <assert-mixer-pane contains="|masterSide=right|masterInScroll=0|"/>
+    <!-- The dialog shows its fallback, and an UNTOUCHED OK does not write
+         that fallback over the other build's value (servicesui inv. 15). -->
+    <assert-mixing-options masterSide="right"/>
+    <close-options-dialog result="ok"/>
+    <assert-option key="mixer/masterSide" value="middle"/>
+
+    <!-- ============ RESTORE THE KEY THIS CASE OWNS ==================== -->
+
+    <set-option key="mixer/masterSide" value="right"/>
+    <assert-mixer-pane contains="|masterSide=right|"/>
+  </actions>
+</SActionScript>
