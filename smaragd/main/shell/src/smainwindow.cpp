@@ -6043,6 +6043,21 @@ bool SMainWindow::advanceArrangerFollowClock( qint64 ms )
     return true;
 }
 
+QString SMainWindow::describeArrangerFollow()
+{
+    SStdMixerView *v = ensureArranger_();
+    if( !v || !v->contentView() ) return QString();
+    return v->contentView()->describeFollow();
+}
+
+bool SMainWindow::arrangerViewFrameAt( double fraction, offset_t &pos )
+{
+    SStdMixerView *v = ensureArranger_();
+    if( !v || !v->contentView() ) return false;
+    pos = v->contentView()->viewFrameAt( fraction );
+    return true;
+}
+
 bool SMainWindow::collectClipEnvelope( const QString &clipPath, offset_t start,
                                        length_t length, int width,
                                        std::vector<preview_t> &out,
@@ -6816,7 +6831,8 @@ bool SMainWindow::grabEventEditor( const QString &path, int w, int h )
 bool SMainWindow::dragNote( const QString &clipPath, qint64 tick, int key,
                             int channel, qint64 toTick, int toKey,
                             const QString &edge, const QString &lane,
-                            double toValue, Qt::KeyboardModifiers mods )
+                            double toValue, Qt::KeyboardModifiers mods,
+                            const QString &phase )
 {
     if( !eventEditor_ ) return false;
     // The axis must exist before a gesture can be expressed in pixels; the
@@ -6824,11 +6840,13 @@ bool SMainWindow::dragNote( const QString &clipPath, qint64 tick, int key,
     ensureArranger_();
     linkEventEditorAxis();
 
-    eventEditor_->bindClip( clipPath );
+    // A release lets go of the drag already held: re-binding would refresh
+    // the view under it.
+    if( phase != QLatin1String( "release" ) ) eventEditor_->bindClip( clipPath );
     SPianoRollView *roll = eventEditor_->pianoRoll();
     if( !roll ) return false;
     return roll->tkDragNote( tick, key, channel, toTick, toKey, edge, lane,
-                             toValue, mods );
+                             toValue, mods, phase );
 }
 
 bool SMainWindow::eventEditorKey( const QString &clipPath,

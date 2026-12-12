@@ -894,14 +894,18 @@ next:
 1. `SOpt::FollowPlayhead` unchecked (Edit -> Options, default on) -> stay.
 2. The view's root is not being heard (`localPlayhead().sounding`, inv. above
    on proposal 09 §15) -> stay; the cursor is resting.
-3. A gesture is under way on the canvas -> stay. `pointerGesture_` is set by a
-   LEFT press or double click and cleared by the release that lets go of the
-   left button — so every gesture the canvas has (clip move, resize, slip,
-   copy-drag, range drag, marker drag, automation drag and marquee) counts,
-   including any added later, without a list of them to keep current. A hover
-   move (no button) also clears it, as a backstop for a release a popup
-   swallowed. `dndOver_` is the same for a drag-and-drop held over the canvas
-   (`dragEnterEvent` .. `dragLeaveEvent`/`dropEvent`).
+3. A gesture is under way -> stay. Since QBX-142 (inv. 71) a MOUSE gesture is
+   `SGestureWatch`'s: a LEFT press or double click anywhere in the arranger OR
+   the event editor begins it and the release that lets go of the left button
+   ends it — so every gesture those views have (clip move, resize, slip,
+   copy-drag, range drag, marker drag, automation drag and marquee, a note
+   drag in the MIDI editor) counts, including any added later, without a list
+   of them to keep current. A hover move (no button) also ends it, as a
+   backstop for a release a popup swallowed. (Before QBX-142 this was the
+   canvas's own `pointerGesture_`, which a note drag never reached.)
+   `dndOver_` is a drag-and-drop held over the canvas (`dragEnterEvent` ..
+   `dragLeaveEvent`/`dropEvent`). On release a flip the gesture held back is
+   caught up ONCE if the cursor has left the view (inv. 71).
 4. The hold (inv. 26) -> stay.
 
 Past those it PAGE-FLIPS: when the drawn cursor is OUTSIDE the visible span
@@ -2523,3 +2527,76 @@ off the ARRANGER's own head, `live="1"`, and held against `assert-input-meter`
 glyph's pixels (hand check; `assert-track-head grabPng=` paints it), and a
 private menu copy that is VERBATIM — it is behaviourally identical and only
 review can see it; `sameAs` catches it from the first drift.
+
+### inv. 71 — NO FOLLOW FLIP WHILE A MOUSE GESTURE IS HELD IN THE ARRANGER OR AN EDITOR; ONE CATCH-UP FLIP ON RELEASE (QBX-142)
+
+The author's rule (2026-12-12, convention `no-autoscroll-during-drag`):
+while ANY mouse drag is active in the arranger or an editor, follow-the-
+playhead does not page-flip; on release, if the playhead has left the visible
+span, the page flips ONCE to catch up, by the ordinary flip rule (inv. 26a:
+cursor to 10 % of the span). A cursor still inside the view at release stays
+where it is, even past the 80 % edge — the next advance pages it by the
+ordinary rule.
+
+**ONE SEAM: `SGestureWatch` (`app/shell/sgesturewatch.h`).** An event filter
+on the application. A LEFT press or double click on a widget inside a SCOPE
+begins a gesture; the release that lets go of the left button ends it,
+wherever it lands; a hover move with the left button up also ends it (the
+backstop for a release a popup swallowed, which QBX-237 kept on the canvas).
+A scope is a widget tree a view registered with `SGestureWatch::markScope()`:
+`SStdMixerView` (canvas, ruler band, track heads, automation lanes, its scroll
+bars) and `SEventEditorDock` (piano roll, velocity and CC lanes, its ruler).
+`sfollow::State::interacting` is `SGestureWatch::active() || dndOver_` and
+nothing else. **Why one seam and not a flag per gesture:** a flag set in each
+press handler has to be remembered by every gesture written later, and a
+gesture in the event editor happens in a widget the arranger's canvas never
+sees — yet a LINKED editor scrolls with the arranger (`linkEventEditorAxis`),
+so an arranger flip moves the notes under the pointer. Before QBX-142 the
+canvas had its own `pointerGesture_` for exactly that reason, and a note drag
+did not hold the arranger back. That member is gone: one flag answering for
+both would be two seams again.
+
+**The catch-up is owed, not inferred.** `sfollow::decide` still reports, while
+a gesture refuses (`Why::Interacting`), whether the flip it refused WOULD have
+happened (`Decision::deferred`); the view keeps that in `followDeferred_`. Any
+tick decided with no gesture under way clears it (the ordinary rule has
+applied itself), so a flip is never owed twice. When the gesture ends the view
+asks `sfollow::catchUp()` — `decide()` with the gesture gone, but a forward
+page (`PagedForward`) becomes `Visible`, and an off-screen cursor pages as
+`CaughtUp`. Only a gesture that deferred a flip triggers one: a click on a
+clip with the transport STOPPED and the playhead scrolled out of view does
+not drag the view to the resting cursor. Option off, a resting root, a hold
+(a drag past the canvas edge arms one, inv. 26) and an unsized view refuse a
+catch-up exactly as they refuse a flip.
+
+**The end is QUEUED.** `SGestureWatch::gestureEnded` is emitted through the
+event queue, and the end of a drag-and-drop queues `catchUpAfterGesture` the
+same way: an event filter runs BEFORE the releasing widget's handler, and a
+catch-up that ran there would scroll the view under a release that is still
+being turned into a time — the note, the range end, the clip would land where
+the pointer points after the flip. A catch-up that finds a new gesture already
+under way keeps the flip owed. The connection is an outliving one, cut with
+the model (QBX-301): the catch-up reads `localPlayhead()`.
+
+`describeFollow()` (`assert-follow`) reports `gesture=|began=|ended=` (the
+watch), `dnd=`, `deferred=`, `flips=` (times following moved the view) and
+`last=` (`sfollow::whyName`).
+
+Gates: `followplayhead_test` (deferred under a gesture and not under a
+refusal that outranks it; `catchUp` off screen either side, in view at 90 %
+against the control that `decide` pages it, and each other refusal) and
+`follow_playhead_gesture_catchup.qxa` — TWO gesture kinds through the one
+seam: a ruler RANGE DRAG in the arranger (held past the 80 % edge: no flip,
+released in view: no flip, next tick pages; held while the cursor leaves the
+view over several ticks: no flip, released: exactly one flip, `caught-up`) and
+a NOTE DRAG in the linked MIDI editor (held while the cursor leaves: the
+arranger stays at scrollX 0; released: one catch-up flip AND the note lands at
+the tick it was released on). Section A is the no-gesture control (mid-span
+stays, 80 % pages forward, off screen pages into view).
+`follow_playhead_conditions.qxa` B still holds a range drag through the seam.
+NOT gated: the other press-drags (clip move/resize/slip, fade handles, the
+rubber band, automation, track-head controls, the editor's marquee, velocity
+and CC lanes) — they reach the watch the same way, a left press in a scope,
+and are named here, not driven; the hover-move backstop; the drag-and-drop
+catch-up (no verb holds a drop over the canvas, inv. 26a). Hand check: in a
+playing project, hold a clip drag past the page edge, then let go.

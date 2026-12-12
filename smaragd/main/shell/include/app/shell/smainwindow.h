@@ -394,6 +394,12 @@ public:
     // arranger's follow-hold clock forward by `ms`, so a case steps across
     // the 5 s hold without waiting for it. False with no arranger.
     bool advanceArrangerFollowClock( qint64 ms );
+    // QBX-142 TEST SEAMS (`assert-follow`, `advance-locator viewFraction=`):
+    // the ACTIVE arranger's SMVActualView::describeFollow() (empty with no
+    // arranger), and the frame `fraction` of the way across its visible span
+    // (false with no arranger).
+    QString describeArrangerFollow();
+    bool arrangerViewFrameAt( double fraction, offset_t &pos );
 
     // `takeIndex >= 0` reads ONE TAKE of a take column through
     // `SObjectRenderer::collectTakeEnvelope` — the exact call a TAKE LANE
@@ -785,7 +791,8 @@ public:
     bool dragNote( const QString &clipPath, qint64 tick, int key, int channel,
                    qint64 toTick, int toKey, const QString &edge,
                    const QString &lane, double toValue,
-                   Qt::KeyboardModifiers mods = Qt::NoModifier );
+                   Qt::KeyboardModifiers mods = Qt::NoModifier,
+                   const QString &phase = QString() );
     int  scrollEventEditorKeys( const QString &clipPath, int topKey );
     //   eventEditorKey        — REAL key presses on the piano roll, with
     //                           auto-repeat, which is the only way a case can

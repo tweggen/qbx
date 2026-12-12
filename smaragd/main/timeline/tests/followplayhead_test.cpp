@@ -1,4 +1,4 @@
-// Gate for QBX-237: follow-the-playhead's ONE decision, sfollow::decide
+// Gate for QBX-237 (and QBX-142's catch-up): follow-the-playhead's ONE decision, sfollow::decide
 // (app/timeline/sfollowplayhead.h). The view (SMVActualView::followLocator)
 // only gathers the State and applies the answer; the .qxa
 // follow_playhead_conditions drives that wiring through the real view.
@@ -169,6 +169,77 @@ int main()
         d = sfollow::decide( s );
         check( !d.scroll && d.why == sfollow::Why::NoSpan,
                "an unsized view (span 0) never scrolls (got " + why( d ) + ")" );
+    }
+
+
+    // --- QBX-142: what a gesture defers, and the catch-up on release ---------
+    // decide() still says whether the flip it refused WOULD have happened, and
+    // catchUp() flips once only for a cursor that has LEFT the span.
+    {
+        auto s = allowing(); s.interacting = true;            // off screen
+        auto d = sfollow::decide( s );
+        check( !d.scroll && d.why == sfollow::Why::Interacting && d.deferred,
+               "a gesture held back a flip: deferred (got " + why( d ) + ")" );
+
+        s.playhead = LEFT + ( SPAN * 80 ) / 100;               // past the edge
+        d = sfollow::decide( s );
+        check( !d.scroll && d.deferred,
+               "a gesture held back a forward page at 80 %: deferred" );
+
+        s.playhead = LEFT + SPAN / 2;                         // nothing owed
+        d = sfollow::decide( s );
+        check( !d.scroll && !d.deferred,
+               "a gesture over a cursor mid-span: nothing deferred" );
+
+        s = allowing(); s.interacting = true; s.enabled = false;
+        d = sfollow::decide( s );
+        check( !d.scroll && !d.deferred && d.why == sfollow::Why::Off,
+               "the option off outranks the gesture: nothing deferred" );
+
+        s = allowing(); s.interacting = true;
+        s.holdArmed = true; s.msSinceManualScroll = 0;
+        d = sfollow::decide( s );
+        check( !d.scroll && !d.deferred,
+               "a gesture inside a hold: the hold would refuse too, nothing deferred" );
+    }
+    {
+        // Released with the cursor off screen: ONE flip, by the ordinary rule.
+        auto s = allowing(); s.interacting = true;   // the flag is ignored
+        auto d = sfollow::catchUp( s );
+        check( d.scroll && d.newLeft == PAGED_TO && d.why == sfollow::Why::CaughtUp,
+               "catch-up, cursor off screen: flips to playhead - span/10 (got "
+               + why( d ) + ")" );
+
+        s = allowing(); s.playhead = LEFT - 1;       // a loop wrap, left of it
+        d = sfollow::catchUp( s );
+        check( d.scroll && d.why == sfollow::Why::CaughtUp
+                   && d.newLeft == LEFT - 1 - SPAN / 10,
+               "catch-up, cursor left of the view: flips back to it" );
+
+        // Released with the cursor still in view, even past 80 %: no flip.
+        s = allowing(); s.playhead = LEFT + ( SPAN * 90 ) / 100;
+        d = sfollow::catchUp( s );
+        check( !d.scroll && d.newLeft == LEFT && d.why == sfollow::Why::Visible,
+               "catch-up, cursor in view at 90 %: stays (got " + why( d ) + ")" );
+        // ...where the ordinary rule WOULD page (the control for the line above).
+        d = sfollow::decide( s );
+        check( d.scroll && d.why == sfollow::Why::PagedForward,
+               "control: the ordinary rule pages that cursor forward" );
+
+        s = allowing(); s.playhead = LEFT + SPAN / 2;
+        d = sfollow::catchUp( s );
+        check( !d.scroll, "catch-up, cursor mid-span: stays" );
+
+        // The other conditions refuse a catch-up exactly as they refuse a flip.
+        s = allowing(); s.enabled = false;
+        check( !sfollow::catchUp( s ).scroll, "catch-up with the option off: stays" );
+        s = allowing(); s.sounding = false;
+        check( !sfollow::catchUp( s ).scroll, "catch-up on a resting root: stays" );
+        s = allowing(); s.holdArmed = true; s.msSinceManualScroll = 0;
+        check( !sfollow::catchUp( s ).scroll,
+               "catch-up inside a hold (a drag past the edge armed one): stays" );
+        s = allowing(); s.visibleSpan = 0;
+        check( !sfollow::catchUp( s ).scroll, "catch-up on an unsized view: stays" );
     }
 
     std::printf( "%d failure(s)\n", g_failures );

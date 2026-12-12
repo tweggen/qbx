@@ -21,6 +21,7 @@
 #include "app/eventui/seventtimeaxis.h"
 #include "app/eventui/seventtimeruler.h"
 #include "app/eventui/spianorollview.h"
+#include "app/shell/sgesturewatch.h"
 
 #include "app/model/sclipwindow.h"
 #include "app/model/slink.h"
@@ -57,6 +58,11 @@ SEventEditorDock::SEventEditorDock( QWidget *parent )
     : QWidget( parent )
 {
     axis_ = new SEventTimeAxis( this );
+    // QBX-142: a press-drag anywhere in the editor (a note, a marquee, the
+    // velocity and CC lanes, the ruler) holds the ARRANGER's follow flips
+    // back: a linked editor scrolls with the arranger, so a flip would move
+    // the notes under the pointer (timeline CONTRACT inv. 71).
+    SGestureWatch::markScope( this );
     buildUi();
     // The first registered kind is the default, which is the piano roll.
     const QStringList kinds = SEventEditorRegistry::instance().kinds();
