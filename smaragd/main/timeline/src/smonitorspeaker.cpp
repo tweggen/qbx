@@ -19,10 +19,12 @@ SMonitorSpeaker::SMonitorSpeaker( QWidget *parent )
     setFocusPolicy( Qt::NoFocus );
 }
 
-void SMonitorSpeaker::setMode( STrack::MonitorMode m )
+void SMonitorSpeaker::setMode( STrack::MonitorMode m,
+                               STrack::MonitorMode resolved )
 {
-    if( m == mode_ ) return;
-    mode_ = m;
+    if( m == mode_ && resolved == resolved_ ) return;
+    mode_     = m;
+    resolved_ = resolved;
     update();
 }
 
@@ -34,11 +36,12 @@ void SMonitorSpeaker::setLit( bool lit )
 STrack::MonitorMode SMonitorSpeaker::nextMode( STrack::MonitorMode m )
 {
     switch( m ) {
-        case STrack::MonitorMode::Auto: return STrack::MonitorMode::On;
-        case STrack::MonitorMode::On:   return STrack::MonitorMode::Off;
-        case STrack::MonitorMode::Off:  return STrack::MonitorMode::Auto;
+        case STrack::MonitorMode::Default: return STrack::MonitorMode::On;
+        case STrack::MonitorMode::On:      return STrack::MonitorMode::Off;
+        case STrack::MonitorMode::Off:     return STrack::MonitorMode::Auto;
+        case STrack::MonitorMode::Auto:    return STrack::MonitorMode::Default;
     }
-    return STrack::MonitorMode::Auto;
+    return STrack::MonitorMode::Default;
 }
 
 void SMonitorSpeaker::paintEvent( QPaintEvent *e )
@@ -74,7 +77,14 @@ void SMonitorSpeaker::paintEvent( QPaintEvent *e )
     QPen pen( ink, 1.3, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin );
     g.setPen( pen );
     g.setBrush( Qt::NoBrush );
-    switch( mode_ ) {
+    // DEFAULT draws the mark of the mode it resolves to, underlined: what the
+    // lane will do, and that the Options default is why (QBX-141).
+    const STrack::MonitorMode mark =
+        ( mode_ == STrack::MonitorMode::Default ) ? resolved_ : mode_;
+    if( mode_ == STrack::MonitorMode::Default )
+        g.drawLine( QPointF( 10.0, 14.3 ), QPointF( 14.8, 14.3 ) );
+    switch( mark ) {
+        case STrack::MonitorMode::Default:   // never: resolved_ is explicit
         case STrack::MonitorMode::On:
             // Two sound waves: the input is always on its way out.
             g.drawArc( QRectF( 6.5, 5.5, 5.0, 5.0 ), -50 * 16, 100 * 16 );

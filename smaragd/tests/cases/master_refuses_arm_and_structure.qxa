@@ -69,7 +69,7 @@
          below are compared against a state this case established rather than
          against a default nobody checked. -->
     <assert-system-lane trackPath="$master" role="master" inChildLinks="0"
-                        armed="0" monitor="auto" input="none" solo="0"
+                        armed="0" monitor="default" input="none" solo="0"
                         muted="0" midiOutPort="&lt;none&gt;"/>
 
     <!-- ================= THE LIVE-INPUT THREE ================= -->
@@ -88,7 +88,7 @@
     <!-- ...and none of the three left a trace. If arm-track had set the flag
          before refusing, or set-track-input had stored the string, this is
          where it shows. -->
-    <assert-system-lane trackPath="$master" armed="0" monitor="auto"
+    <assert-system-lane trackPath="$master" armed="0" monitor="default"
                         input="none"/>
 
     <!-- set-monitor-mode is refused for EVERY mode, not only "on". There is
@@ -96,7 +96,10 @@
          monitor, and accepting two of three would put a value in the model
          that no reader may act on. -->
     <set-monitor-mode trackPath="$master" mode="off" expectReject="true"/>
-    <assert-system-lane trackPath="$master" monitor="auto"/>
+    <!-- QBX-141: Default too. A new lane's mode is Default, the master's
+         included, and it stays that. -->
+    <set-monitor-mode trackPath="$master" mode="default" expectReject="true"/>
+    <assert-system-lane trackPath="$master" monitor="default"/>
 
     <!-- ================= SOLO AND MIDI OUT ================= -->
 

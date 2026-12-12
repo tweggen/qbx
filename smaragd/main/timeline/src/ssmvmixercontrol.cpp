@@ -1027,6 +1027,14 @@ SSMVMixerControl::SSMVMixerControl(
             outlivingConnections_ << QObject::connect(
                 mon, &SLiveMonitor::monitoredInputsChanged,
                 this, [this]() { refreshMonitorSpeaker_(); } );
+        // QBX-141: what a DEFAULT lane resolves to moves with the user's
+        // default monitoring, which changes no track and so raises no
+        // trackInputChanged. SApplication raises liveLanesMayHaveChanged()
+        // for the key (shell inv. 99) -- a superset, so the refresh compares
+        // and repaints only on a difference. An outliving sender too.
+        outlivingConnections_ << QObject::connect(
+            &SApplication::app(), &SApplication::liveLanesMayHaveChanged,
+            this, [this]() { refreshMonitorSpeaker_(); } );
         refreshMonitorSpeaker_();
     }
 
@@ -1139,20 +1147,35 @@ void SSMVMixerControl::showChannelMenu()
 // setMonitorMode_, over the selection, as one undo step.
 void SSMVMixerControl::fillMonitorMenu_( QMenu *mon )
 {
-    struct Row { const char *label; STrack::MonitorMode mode; const char *tip; };
-    static const Row rows[] = {
-        { "Auto (tape machine)", STrack::MonitorMode::Auto,
+    // QBX-141: DEFAULT first, labelled with what the Options default is NOW,
+    // so the row says what choosing it will do.
+    struct Row { QString label; STrack::MonitorMode mode; const char *tip; };
+    const Row rows[] = {
+        { QStringLiteral( "Default (Options: %1)" )
+              .arg( monitorModeWord_( SLiveMonitor::defaultMonitorMode() ) ),
+          STrack::MonitorMode::Default,
+          "Follow the default monitoring set in Options > Recording" },
+        { QStringLiteral( "Auto (tape machine)" ), STrack::MonitorMode::Auto,
           "Input while stopped or recording; the track's own material on Play" },
-        { "On",  STrack::MonitorMode::On,  "Always monitor the input" },
-        { "Off", STrack::MonitorMode::Off, "Never monitor the input" },
+        { QStringLiteral( "On" ),  STrack::MonitorMode::On,  "Always monitor the input" },
+        { QStringLiteral( "Off" ), STrack::MonitorMode::Off, "Never monitor the input" },
     };
     for( const Row &r : rows ) {
-        QAction *a = mon->addAction( QString::fromUtf8( r.label ) );
+        QAction *a = mon->addAction( r.label );
         a->setCheckable( true );
         a->setChecked( tk_.getMonitorMode() == r.mode );
         a->setToolTip( QString::fromUtf8( r.tip ) );
         const STrack::MonitorMode m = r.mode;
         connect( a, &QAction::triggered, this, [this, m]() { setMonitorMode_( m ); } );
+    }
+}
+
+QString SSMVMixerControl::monitorModeWord_( STrack::MonitorMode m )
+{
+    switch( m ) {
+        case STrack::MonitorMode::On:  return QStringLiteral( "On" );
+        case STrack::MonitorMode::Off: return QStringLiteral( "Off" );
+        default:                       return QStringLiteral( "Auto" );
     }
 }
 
@@ -1171,7 +1194,8 @@ void SSMVMixerControl::showSpeakerMenu_()
     menu.exec( QCursor::pos() );
 }
 
-// The speaker's left click: the NEXT mode, Auto -> On -> Off -> Auto, as one
+// The speaker's left click: the NEXT mode, Default -> On -> Off -> Auto ->
+// Default (QBX-141), as one
 // `set-monitor-mode` (one per selected lane, in one macro, like every head
 // toggle). The speaker's lit state is not touched here: it follows the live
 // lane, which the verb's own liveLanesChanged() re-derives.
@@ -1186,21 +1210,26 @@ void SSMVMixerControl::monitorSpeakerClicked_()
 void SSMVMixerControl::refreshMonitorSpeaker_()
 {
     if( !qMon_ ) return;
-    qMon_->setMode( tk_.getMonitorMode() );
+    const STrack::MonitorMode resolved =
+        tk_.resolvedMonitorMode( SLiveMonitor::defaultMonitorMode() );
+    qMon_->setMode( tk_.getMonitorMode(), resolved );
     const SLiveMonitor *mon = SApplication::app().liveMonitor();
     const bool lit = mon && mon->isInputMonitored( &tk_ );
     qMon_->setLit( lit );
-    QString tip = QStringLiteral( "Monitor: %1" );
-    switch( tk_.getMonitorMode() ) {
-        case STrack::MonitorMode::Auto:
-            tip = tip.arg( QStringLiteral( "Auto (input while stopped or recording)" ) );
+    QString what;
+    switch( resolved ) {
+        case STrack::MonitorMode::On:  what = QStringLiteral( "On" );  break;
+        case STrack::MonitorMode::Off: what = QStringLiteral( "Off" ); break;
+        default:
+            what = QStringLiteral( "Auto (input while stopped or recording)" );
             break;
-        case STrack::MonitorMode::On:  tip = tip.arg( QStringLiteral( "On" ) );  break;
-        case STrack::MonitorMode::Off: tip = tip.arg( QStringLiteral( "Off" ) ); break;
     }
+    QString tip = ( tk_.getMonitorMode() == STrack::MonitorMode::Default )
+        ? QStringLiteral( "Monitor: Default, which Options sets to %1" ).arg( what )
+        : QStringLiteral( "Monitor: %1" ).arg( what );
     tip += lit ? QStringLiteral( "\nThe input is audible now" )
                : QStringLiteral( "\nThe input is not audible now" );
-    tip += QStringLiteral( "\n(Click: Auto, On, Off. Right-click: choose)" );
+    tip += QStringLiteral( "\n(Click: On, Off, Auto, Default. Right-click: choose)" );
     if( qMon_->toolTip() != tip ) qMon_->setToolTip( tip );
 }
 
@@ -1484,8 +1513,13 @@ QString SSMVMixerControl::armTooltipText_() const
     tip += QStringLiteral( "\nInput: %1" )
                .arg( tk_.hasTrackInput() ? tk_.getTrackInput()
                                          : QStringLiteral( "none" ) );
+    // QBX-141: a Default lane names what it resolves to as well.
     tip += QStringLiteral( "\nMonitor: %1" )
                .arg( STrack::monitorModeToString( tk_.getMonitorMode() ) );
+    if( tk_.getMonitorMode() == STrack::MonitorMode::Default )
+        tip += QStringLiteral( " (%1 in Options)" )
+                   .arg( STrack::monitorModeToString(
+                             SLiveMonitor::defaultMonitorMode() ) );
     // QBX-170: the lane's RESOLVED record mode, beside its monitor mode, and
     // what it differs from when it does -- the words for the R button's mark.
     {
@@ -1946,7 +1980,14 @@ QString SSMVMixerControl::describeHead()
         + ( qMon_ && qMon_->isLit() ? QStringLiteral( "1" ) : QStringLiteral( "0" ) )
         + QStringLiteral( "|monShown=" )
         + ( qMon_ && !qMon_->isHidden() && qNameBox_ && !qNameBox_->isHidden()
-                ? QStringLiteral( "1" ) : QStringLiteral( "0" ) );
+                ? QStringLiteral( "1" ) : QStringLiteral( "0" ) )
+        // QBX-141, APPENDED LAST: the mode the speaker's glyph RESOLVES to,
+        // read off the widget like `monitor=` -- the Options default for a
+        // Default lane (`monitor=default`), the mode itself otherwise; `none`
+        // where there is no speaker.
+        + QStringLiteral( "|monRes=" )
+        + ( qMon_ ? SMonitorSpeaker::modeText( qMon_->resolvedMode() )
+                  : QStringLiteral( "none" ) );
 }
 
 QString SSMVMixerControl::describeMeter()

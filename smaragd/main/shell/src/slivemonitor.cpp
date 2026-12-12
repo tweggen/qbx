@@ -69,6 +69,21 @@ sliveplan::MonitorArming monitorArmingOption()
 
 }  // namespace
 
+// QBX-141: THE ONE READER of the per-user default monitoring. Every place
+// that resolves a Default track -- the live closure below, the track head's
+// speaker and menu, the testkit -- asks here, so none of them parses the
+// stored string and two of them cannot disagree about what the INI (or the
+// vault) says. An unrecognised value is `auto`, the option's default.
+STrack::MonitorMode SLiveMonitor::defaultMonitorMode()
+{
+    const QString v = SSettings::instance()
+        .value( SOpt::DefaultMonitorMode, SOpt::def( SOpt::DefaultMonitorMode ) )
+        .toString();
+    if( v == QLatin1String( "on" ) )  return STrack::MonitorMode::On;
+    if( v == QLatin1String( "off" ) ) return STrack::MonitorMode::Off;
+    return STrack::MonitorMode::Auto;
+}
+
 SLiveMonitor::SLiveMonitor( SApplication *app )
     : QObject( app ), app_( app )
 {
@@ -137,13 +152,14 @@ SLiveClosure SLiveMonitor::computeLiveClosure( bool playing, bool recording ) co
     // walked on its own, so a MIDI track's consumer, a folder's members and a
     // skip reason are that root's - and an arrangement's members never meet
     // the master's folders.
+    const STrack::MonitorMode userDefault = defaultMonitorMode();
     SLiveClosure out = sliveplan::computeClosure(
-        rootMixer(), playing, recording, monitorArmingOption() );
+        rootMixer(), playing, recording, monitorArmingOption(), userDefault );
     for( const auto &a : arrangementMixers() )
         sliveplan::mergeArrangement(
             out, a.second, a.first,
             sliveplan::computeClosure( a.second, playing, recording,
-                                       monitorArmingOption() ) );
+                                       monitorArmingOption(), userDefault ) );
     return out;
 }
 

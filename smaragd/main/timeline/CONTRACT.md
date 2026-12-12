@@ -2460,7 +2460,25 @@ it moved. That sender outlives the project, so the connection is an outliving
 one, cut with the track (QBX-300). The glyph follows `trackInputChanged`,
 which `setMonitorMode` emits, undo included.
 
-**The gestures.** A LEFT click asks for the NEXT mode, Auto → On → Off → Auto,
+**DEFAULT (QBX-141, the author's decisions of 2026-12-12).** A lane nobody
+set by hand has the mode Default, which follows the user's default monitoring
+option (track inv. 50, shell inv. 99). The glyph shows it DISTINCTLY and shows
+what it RESOLVES to: the mark of the resolved mode (the "A", the waves or the
+cross) with a bar under it. The head resolves with `SLiveMonitor::
+defaultMonitorMode()`, the shell's one reader of the option, and hands the
+speaker both modes (`setMode( set, resolved )`); `describeHead()` APPENDS
+`|monRes=` after `monShown=`, the resolved mode read off the widget, and
+`monitor=` says `default`. The option changes no track, so `trackInputChanged`
+does not fire for it: the head also listens to `SApplication::
+liveLanesMayHaveChanged()` (an outliving sender, cut with the track like the
+monitor's), which SApplication raises for the key. The tooltip and the arm
+tooltip say "Default" and what Options sets it to. The Monitor menu LEADS with
+a "Default (Options: X)" row, X the option's word now (Auto, On, Off), from
+the same one builder; choosing it hands the lane back to the option.
+
+**The gestures.** A LEFT click asks for the NEXT mode, Default → On → Off →
+Auto → Default since QBX-141 (Auto → On → Off → Auto before it: a new lane's
+first click still asks for On),
 through `setMonitorMode_` — `set-monitor-mode` over the head's toggle targets
 (the selection when the lane is in it), one undo step. A click never flips
 LIT (`nextCheckState()` is a no-op): whether the new mode makes the input
@@ -2508,7 +2526,11 @@ column-fit counts still count it, so nothing else in the head moves. Gate:
 the master and the conductor, at three densities, fresh and in the arranger;
 the press refused without reaching the verb; the same in the mixer strips).
 
-Gates: `track_head_monitor_speaker.qxa` (the three modes at every density, the
+Gates (QBX-141: `monitor_default_option.qxa` -- `monRes=` following the
+option for a Default lane and not for explicit ones, through the arranger's
+own head; the four-step cycle; the Default row's label following the option;
+`monitor_default_live.qxa` -- lit following the option while armed and
+playing): `track_head_monitor_speaker.qxa` (the three modes at every density, the
 click cycle one undo step per click, the right-click menu `sameAs` the arm
 menu's, a pick as one undo step, the selection broadcast, no speaker on the
 master, conductor and a send, contrast), `track_head_arm_system_lanes.qxa`

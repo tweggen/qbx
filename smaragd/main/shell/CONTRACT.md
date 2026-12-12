@@ -3500,7 +3500,8 @@ alone, as is every key while no vault is bound. `SRoamingPrefs`
    `SApplication` right after `SVault::init()`, before `main()` reads the log
    and theme keys) binds now and re-binds on every `SVault::changed()`;
    every roaming key whose answer moved is emitted through `changed()`, so
-   the solo scope and the monitor policy follow a vault chosen mid-session.
+   the solo scope, the monitor policy and the default monitoring (inv. 99)
+   follow a vault chosen mid-session.
 9. **Every key is classified.** A key no row matches is treated as a machine
    fact and logged once at run time; `tools/check_pref_groups.py`
    (`ci/gates.sh`) fails when a key spelled in the product sources matches no
@@ -3524,6 +3525,7 @@ below `key/`.
 | `transport/countInBars` | exact | recording | count-in |
 | `transport/preRollBars` | exact | recording | pre-roll |
 | `midi/chaseNoteOns` | exact | recording | how this person starts playback mid-note, a work style (QBX-365; was machine) |
+| `recording/defaultMonitorMode` | exact | recording | what a Default track monitors, the audible default monitoring (QBX-141) |
 | `mixer/sections` | exact | mixer-sampler | mixer display options |
 | `mixer/soloScope` | exact | mixer-sampler | solo scope (the audible one, D9) |
 | `mixer/monitorArming` | exact | mixer-sampler | whether a monitor mode needs the arm |
@@ -4794,3 +4796,80 @@ the track's own input, which reaches the same deferral and the same
 re-apply); a new device that refuses to open or to run at the project rate
 (no backend in the suite refuses); the pump-before-bridge order of row 5 (a
 race on freed memory, which a passing run cannot show).
+
+## inv. 99 — the DEFAULT MONITORING is LIVE: changing `recording/defaultMonitorMode` re-derives the live lane of every track whose monitor mode is Default at once - armed, stopped or playing, with no re-arm - and a track set by hand is not touched (QBX-141)
+
+The author's decisions (2026-12-12, thinktank convention
+`monitor-mode-default-follows-option`): a track's monitor mode gained a fourth
+state, Default (track inv. 50), which follows a per-user option on the Options
+-> Recording page, in the Recording roaming group (inv. 81), default `auto` so
+nothing audible changed until the user sets it; and changing the option
+changes every Default track at once, "the way existing live-path
+re-derivation works".
+
+1. **ONE READER.** `SLiveMonitor::defaultMonitorMode()` turns the stored
+   string into an `STrack::MonitorMode` (Auto, On or Off, never Default; an
+   unrecognised value is Auto). Nothing else parses the key: the live closure,
+   the track head's speaker and Monitor menu, and the testkit
+   (`assert-system-lane monitorResolved=`) all ask it, so two of them cannot
+   disagree about what the INI or the vault says. `app/objects/track` may not
+   read settings, so the option reaches the model as a PARAMETER:
+   `STrack::resolvedMonitorMode( userDefault )` and
+   `monitorEffective( playing, recording, userDefault )`, the latter with no
+   default argument.
+2. **THE CLOSURE ASKS THE RESOLVED MODE.** `computeLiveClosure()` reads the
+   option once per computation and hands it to `sliveplan::computeClosure()`
+   for the master and every arrangement root; both terms of the live set -
+   `{armed && monitorEffective}` and, under `mixer/monitorArming=any`,
+   `{mode == on}` - ask the RESOLVED mode, so a Default track is in or out of
+   the set exactly as the explicit mode it resolves to would be. A skip reason
+   names the resolved mode and, for a Default track, says the Options default
+   is why ("its monitor is Off (the default monitoring in Options)"), placed
+   right after the mode's name so the explicit wording's prefix still reads.
+3. **THE TRIGGER IS THE KEY, NOT AN EDIT.** The option changes no track and
+   runs no action, so inv. 94's `onModelChanged()` never sees it, and
+   `planSignature()` cannot either. SApplication's one `SSettings::changed`
+   handler - the one that already serves `mixer/soloScope` and
+   `mixer/monitorArming` - raises `liveLanesChanged()` for the key: `refresh()`
+   recomputes the closure with the new option and rewires only on a
+   difference (the whole arm/disarm protocol, as an arm verb's), and
+   `liveLanesMayHaveChanged()` follows it. Every route that writes the key
+   arrives there: the Options dialog's OK/Apply (which writes the key only
+   when its control changed, servicesui inv. 15), `set-option`, and a vault
+   bound or re-synced mid-session (inv. 81 item 8 emits every roaming key
+   whose answer moved).
+4. **THE HEAD FOLLOWS TOO.** The speaker's glyph shows what a Default lane
+   resolves to (timeline inv. 70), which no `trackInputChanged` announces, so
+   the head also listens to `SApplication::liveLanesMayHaveChanged()` - an
+   outliving sender, cut with the track (QBX-300) - and its lit face follows
+   `monitoredInputsChanged()` as before.
+
+Gates: `monitor_default_live.qxa` (real time, RUN_SERIAL: an armed Default
+instrument lane goes live and out with the option while PLAYING and while
+stopped, no re-arm; a lane set to Auto by hand ignores it; set back to
+Default it follows at once, undo and redo included; under
+`mixer/monitorArming=any` an UNARMED Default lane is live when the option says
+On; the head's lit face, `monRes=` and skip reason throughout) and
+`monitor_default_option.qxa` (the resolved mode and the arranger head's
+`monRes=` following the option for Default lanes and not for explicit Auto,
+On or Off; the Options -> Recording control's OK writing the key the lanes
+then follow). Every key write in the live case, and the first two in the
+option case, is `set-option deferred="1"`: a plain `set-option` is an applied
+action, so the chokepoint's `arrangementChanged()` re-derived the lane through
+inv. 94 and MASKED a missing trigger (measured: arm 1 below passed the live
+case on plain writes). SABOTAGE, each arm built and seven cases run (the two
+above, `monitor_default_load`, `track_head_monitor_speaker`,
+`track_head_monitor_lit`, `master_refuses_arm_and_structure`,
+`live_skip_reasons`): **1** (no `liveLanesChanged()` for the key) fails the
+live case at section B and the option case's heads; **2** (the closure
+resolves Default as Auto) and **15** (the one reader always answers Auto) fail
+the live case at B; **3** (the `any` term reads the mode as set) fails live
+F; **4** (the skip reason without its Options suffix) fails live A;
+**11** (the head not listening to `liveLanesMayHaveChanged`) and **18** (the
+speaker not told the resolved mode) fail the option case's `monRes=`.
+**NOT GATED:** the vault route (a roaming `recording.json` changed by a sync
+tool mid-session reaches the same `SSettings::changed` emission inv. 81 item 8
+gates for its own keys, but no case binds a vault and moves this key); the
+option changed DURING A TAKE (the same refresh() runs, but no case records
+while it moves the key); a real audio-input lane (the suite has no
+audio input backend; the MIDI instrument lane reaches the same closure).

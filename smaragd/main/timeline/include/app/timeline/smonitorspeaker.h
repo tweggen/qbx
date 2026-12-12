@@ -12,7 +12,9 @@
 //   * the MODE -- Auto, On or Off -- is the GLYPH: a speaker with an "A"
 //     beside it, with sound waves, or struck through. Every mode is visible at
 //     rest, so a glance tells a lane that will monitor from one that never
-//     will.
+//     will. DEFAULT (QBX-141) draws the mark of the mode it RESOLVES to (the
+//     Options default) with a bar under it, so a Default lane is told apart
+//     from one set to that mode by hand and still shows what it will do.
 //   * whether the input is AUDIBLE RIGHT NOW is the FACE: lit (the engaged
 //     colour of SStateButton::Kind::Monitor) or the released face every other
 //     head button has. Auto on an armed lane is lit while the transport is
@@ -31,17 +33,22 @@ class SMonitorSpeaker : public QPushButton
 public:
     explicit SMonitorSpeaker( QWidget *parent = nullptr );
 
-    // The glyph. Set by the head from the track's mode; repaints on a change.
-    void setMode( STrack::MonitorMode m );
+    // The glyph. Set by the head from the track's mode AS SET and the mode
+    // it resolves to (the same for an explicit mode; the Options default for
+    // Default); repaints on a change of either.
+    void setMode( STrack::MonitorMode m, STrack::MonitorMode resolved );
     STrack::MonitorMode mode() const { return mode_; }
+    STrack::MonitorMode resolvedMode() const { return resolved_; }
 
     // The face. Set by the head from the live lane's answer.
     void setLit( bool lit );
     bool isLit() const { return isChecked(); }
 
-    // The click cycle, Auto -> On -> Off -> Auto (the author's order).
+    // The click cycle, Default -> On -> Off -> Auto -> Default (the author's
+    // order, QBX-141; before it Auto -> On -> Off -> Auto), so the first click
+    // on a new lane still asks for On.
     static STrack::MonitorMode nextMode( STrack::MonitorMode m );
-    // "auto" / "on" / "off", STrack's own spelling.
+    // "default" / "auto" / "on" / "off", STrack's own spelling.
     static QString modeText( STrack::MonitorMode m )
     { return STrack::monitorModeToString( m ); }
 
@@ -55,7 +62,8 @@ protected:
     void paintEvent( QPaintEvent *e ) override;
 
 private:
-    STrack::MonitorMode mode_ = STrack::MonitorMode::Auto;
+    STrack::MonitorMode mode_     = STrack::MonitorMode::Default;
+    STrack::MonitorMode resolved_ = STrack::MonitorMode::Auto;
 };
 
 #endif // SMONITORSPEAKER_H

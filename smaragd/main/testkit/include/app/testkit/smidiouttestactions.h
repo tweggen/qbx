@@ -184,7 +184,7 @@ public:
     QString name() const override { return QStringLiteral( "set-option" ); }
     QStringList knownAttributes() const override
     { return { QStringLiteral( "key" ), QStringLiteral( "value" ),
-               QStringLiteral( "restoreAtExit" ) }; }
+               QStringLiteral( "restoreAtExit" ), QStringLiteral( "deferred" ) }; }
     SApplyResult apply( SProject *project ) override;
     void writeXml( QDomElement &elem ) const override;
     bool readXml( const QDomElement &elem, int version ) override;
@@ -193,6 +193,14 @@ private:
     QString key_;
     QString value_;
     bool    restoreAtExit_ = false;
+    // QBX-141: write the key from the event loop AFTER this action -- and the
+    // arrangementChanged() the action chokepoint raises for it -- has
+    // finished, the way the Options dialog writes a key outside any action.
+    // Without it, every reader that rides the chokepoint (shell inv. 94's
+    // onModelChanged) re-derives on the verb itself and MASKS a missing key
+    // trigger. The runner's processEvents() after each submit delivers it, so
+    // the next action already sees the key written.
+    bool    deferred_ = false;
 };
 
 // close-options-dialog - drive the REAL SOptionsDialog's close path (AC-b1),

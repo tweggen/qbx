@@ -446,9 +446,19 @@ public:
     // Off / On / Auto, design D9. AUTO is TAPE-MACHINE style (Cubase
     // "Tapemachine", REAPER "auto"): the input sounds while the transport is
     // STOPPED or RECORDING and gives way to the track's own material on plain
-    // Play. ON always monitors; OFF never does. Serialized only when it is not
-    // the default.
-    enum class MonitorMode { Auto = 0, On = 1, Off = 2 };
+    // Play. ON always monitors; OFF never does.
+    //
+    // DEFAULT (QBX-141, track CONTRACT inv. 50) is what a track has until the
+    // user sets one by hand: it FOLLOWS the per-user default monitoring
+    // option (`SOpt::DefaultMonitorMode`, Options -> Recording), so changing
+    // the option changes every such track at once. The option is per-user and
+    // this module may not read settings, so Default is resolved by whoever
+    // asks with the option in hand -- `resolvedMonitorMode( userDefault )` --
+    // and the shell holds the one reader of the option
+    // (`SLiveMonitor::defaultMonitorMode()`). Default is the one mode not
+    // written to a project file; a hand-set Auto is written as the explicit
+    // token `auto-explicit` (see monitorModeFromFile).
+    enum class MonitorMode { Auto = 0, On = 1, Off = 2, Default = 3 };
     /**
      * This lane's OWN record mode, or empty meaning INHERIT (plan 53 §5.2).
      *
@@ -463,18 +473,46 @@ public:
     const QString &getRecordMode() const { return recordMode_; }
     void setRecordMode( const QString &m );
 
+    /** The mode AS SET: Default unless the user set one by hand. */
     MonitorMode getMonitorMode() const { return monitorMode_; }
     void setMonitorMode( MonitorMode );
+    /**
+     * The mode IN FORCE: a Default track answers `userDefault`, the user's
+     * default monitoring option as the shell read it; an explicit mode answers
+     * itself. Never Default (a `userDefault` of Default reads as Auto, the
+     * option's own default).
+     */
+    MonitorMode resolvedMonitorMode( MonitorMode userDefault ) const
+    { return resolveMonitorMode( monitorMode_, userDefault ); }
+    static MonitorMode resolveMonitorMode( MonitorMode set, MonitorMode userDefault );
+    /**
+     * The VERB and describe spelling: `default | auto | on | off`
+     * (`set-monitor-mode`, `assert-*`). Not the file's: see below.
+     */
     static MonitorMode monitorModeFromString( const QString &, bool *ok = nullptr );
     static QString monitorModeToString( MonitorMode );
+    /**
+     * The PROJECT FILE spelling of the `monitorMode` attribute (inv. 50).
+     * Default is the attribute ABSENT, so a project that never set a mode
+     * re-serializes byte-identically; a hand-set Auto is `auto-explicit`;
+     * `on` and `off` as before. Reading: absent and a literal `auto` (which no
+     * build ever wrote -- before QBX-141 Auto was the unwritten default) are
+     * Default; an unknown token is Auto, as it always was. An older build
+     * reads `auto-explicit` as Auto through the same fallback.
+     */
+    static MonitorMode monitorModeFromFile( const QString &attr );
+    static QString monitorModeFileToken( MonitorMode );   // "" for Default
     /**
      * Should this track monitor its input right now?
      *
      * `playing` is the transport state and `recording` says a record pass is
      * running; the two are separate because Auto follows the tape machine:
-     * input while STOPPED or RECORDING, playback on plain Play.
+     * input while STOPPED or RECORDING, playback on plain Play. `userDefault`
+     * resolves a Default track (resolvedMonitorMode); it is a parameter, not
+     * defaulted, so no caller can forget the option.
      */
-    bool monitorEffective( bool playing, bool recording ) const;
+    bool monitorEffective( bool playing, bool recording,
+                           MonitorMode userDefault ) const;
 
     // THE LIVE-OWNED PREDICATE (design D3). It is a WIRING predicate and
     // NOTHING else: the mixer nulls the plug of a live-owned top-level track
@@ -1078,7 +1116,7 @@ private:
     // Live input / monitoring (proposal 21 L1b). trackInput_ is the portable
     // selector string; liveOwnedLane_ is session state and is never written.
     QString                         trackInput_;
-    MonitorMode                     monitorMode_ = MonitorMode::Auto;
+    MonitorMode                     monitorMode_ = MonitorMode::Default;
     QString                         recordMode_;      // "" = inherit
     bool                            liveOwnedLane_ = false;
     // The invalidation owed to the root while live-owned (proposal 21 L3b).

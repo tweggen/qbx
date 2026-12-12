@@ -1302,6 +1302,14 @@ SApplication::SApplication( int &argc, char **argv )
                           // costs one walk of the lane tree.
                           if( key == QLatin1String( SOpt::MonitorArming ) )
                               liveLanesChanged();
+                          // QBX-141 (shell inv. 99): the default monitoring
+                          // moves the mode of every Default track at once,
+                          // which no action and no model edit announces, so
+                          // the same one trigger: refresh() re-derives the
+                          // set, and liveLanesMayHaveChanged() tells the
+                          // track heads to redraw what their speakers resolve.
+                          if( key == QLatin1String( SOpt::DefaultMonitorMode ) )
+                              liveLanesChanged();
                       } );
 
     // Restore the audio output device chosen in a previous session.

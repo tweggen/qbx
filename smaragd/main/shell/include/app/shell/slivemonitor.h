@@ -250,6 +250,14 @@ public:
      * monitoredInputsChanged() for when to ask again.
      */
     bool isInputMonitored( const STrack *track ) const;
+    /**
+     * The per-user DEFAULT MONITORING (QBX-141, `SOpt::DefaultMonitorMode`)
+     * as a mode -- Auto, On or Off, never Default. THE ONE READER of the
+     * option: the closure resolves Default tracks with it, and the track
+     * head's speaker, its Monitor menu and the testkit ask it too. A change of
+     * the key raises SApplication::liveLanesChanged() (shell inv. 99).
+     */
+    static STrack::MonitorMode defaultMonitorMode();
     /// The tracks whose processors the live lane OWNS (the closure). QBX-274:
     /// a NassauDigital asset bounce over any of them waits for the disarm.
     /// NOT the ones a running render's suspension holds: their ownership is

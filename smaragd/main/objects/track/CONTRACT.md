@@ -305,7 +305,9 @@ action slice — a path-resolution service extraction is a Phase 6 candidate.
     parsed once, by the plan builder, on the main thread — the model's job is
     to round-trip it, and an unknown spelling must survive a save/load rather
     than be normalised away. `monitorMode` is `auto|on|off` with AUTO the tape
-    machine (input while STOPPED or RECORDING). Both are written only when they
+    machine (input while STOPPED or RECORDING) -- and, since QBX-141, `default`,
+    a new track's mode, which follows the user's option (inv. 50, which also
+    owns the file spelling). Both are written only when they
     are not the default, so every project written before this phase
     re-serializes byte-identically, and `liveOwnedLane_` is NEVER written: it
     describes this session's monitoring, not the project.
@@ -1192,3 +1194,51 @@ thread.
    removal and reorder of the chain (a removed slot's entries are dropped), so the
    arranger never shows a lane row for whatever plugin moved into an index.
    `move-plugin` carries the moved slot's entries to the destination itself.
+
+## The DEFAULT monitor mode (QBX-141)
+
+50. **A track's monitor mode has a fourth state, DEFAULT, which FOLLOWS the
+    user's default monitoring option; the file spells it by leaving the
+    attribute out.** The author's decisions (2026-12-12, thinktank convention
+    `monitor-mode-default-follows-option`):
+    - **What it is.** `STrack::MonitorMode::Default` is every track's mode
+      until the user sets one by hand (the member's initial value), the
+      master's and the other system lanes' included. It means "whatever the
+      per-user `recording/defaultMonitorMode` says" (Auto by default, so
+      nothing audible changed). A mode set by hand -- Auto included -- is
+      explicit and ignores the option.
+    - **Two accessors, never one.** `getMonitorMode()` is the mode AS SET
+      (Default is a value of it); `resolvedMonitorMode( userDefault )` is the
+      mode IN FORCE and is never Default. This module may not read settings,
+      so the option arrives as a parameter, and `monitorEffective()` TAKES it
+      (no default argument: a caller cannot forget the option). The shell
+      holds the one reader, `SLiveMonitor::defaultMonitorMode()`; the live
+      closure, the track head and the testkit all ask it (shell inv. 99).
+    - **The file spelling** (`monitorModeFromFile` / `monitorModeFileToken`,
+      apart from the verb spelling on purpose):
+
+      | mode | written | read back from |
+      |---|---|---|
+      | Default | nothing (attribute absent) | absent, or a literal `auto` |
+      | Auto set by hand | `monitorMode='auto-explicit'` | `auto-explicit` |
+      | On / Off | `on` / `off` | `on` / `off` |
+      | -- | -- | any other token: Auto, as it always read |
+
+      A project that never set a mode therefore re-saves byte for byte, and
+      no golden file moved. No build before QBX-141 ever WROTE `auto` (Auto
+      was the unwritten default), so a literal `auto` is hand-written XML,
+      which the author's rule reads as Default. An OLDER build reads
+      `auto-explicit` as Auto through `monitorModeFromString`'s fallback --
+      the mode the track has here (measured with main at bf84f043 on
+      `monitor_mode_files.qxp`; not a CI gate, which has no older binary).
+    - **The verb spelling** is `default | auto | on | off`
+      (`monitorModeFromString` / `monitorModeToString`): `set-monitor-mode
+      mode="auto"` is a hand-set Auto, `mode="default"` hands the lane back to
+      the option. Undoable both ways like any mode.
+
+    Gates: `monitor_default_load` (every spelling read, the save writing
+    exactly the explicit modes, the round trip, hand edits both ways),
+    `monitor_default_option` (the resolved mode following the option for
+    Default lanes and not for explicit ones; the verb to and from Default,
+    undo and redo), `master_refuses_arm_and_structure` (a system lane is
+    Default and `set-monitor-mode` refuses `default` there too).

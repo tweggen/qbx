@@ -145,14 +145,24 @@ STrack *midiConsumerIn( const TreeInfo &info, STrack *t )
 // There is no "armed by loading the project" reason any more (QBX-382): a
 // loaded instrument arm is live, and a loaded audio arm is cleared at load,
 // so neither is ever an armed track left out for a reason a re-arm would cure.
-QString skipReasonFor( const STrack *t, bool playing )
+//
+// A DEFAULT track (QBX-141) is reported by the mode it RESOLVES to, with the
+// reason it has that mode right after the mode's name -- so the user is told
+// both what the track is doing and that it is the Options default doing it,
+// and a case asserting the explicit wording's prefix reads both alike.
+QString skipReasonFor( const STrack *t, bool playing,
+                       STrack::MonitorMode userDefault )
 {
-    if( t->getMonitorMode() == STrack::MonitorMode::Off )
-        return QStringLiteral( "its monitor is Off" );
-    if( playing )
-        return QStringLiteral( "its monitor is Auto, which plays the track's "
-                               "own material while the transport plays (it "
-                               "monitors when stopped or recording)" );
+    const QString from = ( t->getMonitorMode() == STrack::MonitorMode::Default )
+        ? QStringLiteral( " (the default monitoring in Options)" ) : QString();
+    const STrack::MonitorMode m = t->resolvedMonitorMode( userDefault );
+    if( m == STrack::MonitorMode::Off )
+        return QStringLiteral( "its monitor is Off" ) + from;
+    if( playing && m == STrack::MonitorMode::Auto )
+        return QStringLiteral( "its monitor is Auto" ) + from
+             + QStringLiteral( ", which plays the track's own material while "
+                               "the transport plays (it monitors when stopped "
+                               "or recording)" );
     return QStringLiteral( "its monitor does not monitor now" );
 }
 
@@ -167,7 +177,8 @@ STrack *midiConsumerFor( SObject *rootMixer, STrack *t )
 }
 
 SLiveClosure computeClosure( SObject *rootMixer, bool playing, bool recording,
-                             MonitorArming arming )
+                             MonitorArming arming,
+                             STrack::MonitorMode userDefault )
 {
     SLiveClosure out;
     if( !rootMixer ) return out;
@@ -200,14 +211,19 @@ SLiveClosure computeClosure( SObject *rootMixer, bool playing, bool recording,
         // `ArmedOnly` drops is exactly the UNARMED monitor-on case -- the one
         // route by which touching a monitor mode opened an input and took a
         // lane live-owned with no arm anywhere in the gesture.
-        const bool want  = ( armed && t->monitorEffective( playing, recording ) )
+        // QBX-141: both terms ask the RESOLVED mode, so a Default track
+        // whose option says On is On here too, under either policy.
+        const bool want  = ( armed && t->monitorEffective( playing, recording,
+                                                           userDefault ) )
                            || ( arming == MonitorArming::Any
-                                && t->getMonitorMode() == STrack::MonitorMode::On );
+                                && t->resolvedMonitorMode( userDefault )
+                                       == STrack::MonitorMode::On );
         if( !want ) {
             // WHY an armed track is left out (QBX-292). Unarmed tracks are not
             // expected to be live, so they carry no reason.
             if( t->isArmedForRecording() )
-                out.skipped.push_back( { t, skipReasonFor( t, playing ) } );
+                out.skipped.push_back( { t, skipReasonFor( t, playing,
+                                                           userDefault ) } );
             continue;
         }
         if( audio ) {

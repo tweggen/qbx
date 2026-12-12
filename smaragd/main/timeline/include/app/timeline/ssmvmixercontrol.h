@@ -134,6 +134,9 @@ protected slots:
     void showSpeakerMenu_();
     void monitorSpeakerClicked_();
     void refreshMonitorSpeaker_();
+    // "Auto" / "On" / "Off": an explicit mode's word on the Monitor menu, for
+    // its "Default (Options: X)" row (QBX-141).
+    static QString monitorModeWord_( STrack::MonitorMode m );
     // The arm button's whole right-click menu, built and not shown; false when
     // there is no project or no audio input backend. showChannelMenu execs it.
     bool buildChannelMenu_( QMenu &menu );

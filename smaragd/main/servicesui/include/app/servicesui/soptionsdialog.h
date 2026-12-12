@@ -265,6 +265,7 @@ private:
     QComboBox      *recordMode_         = nullptr;   // SOpt::MidiRecordMode
     QComboBox      *locatorAfterRecord_ = nullptr;   // SOpt::LocatorAfterRecord
     QComboBox      *expandOnLanding_    = nullptr;   // SOpt::TakesExpandOnLanding
+    QComboBox      *defaultMonitorMode_ = nullptr;   // SOpt::DefaultMonitorMode (QBX-141)
     // Vault page (QBX-356): live buttons, like the Media page's.
     QWidget     *vaultPage_      = nullptr;
     QLabel      *vaultStatus_    = nullptr;

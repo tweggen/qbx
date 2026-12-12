@@ -504,6 +504,16 @@ SApplyResult SSetOptionAction::apply( SProject * )
             r.saved.insert( key_, { st.contains( key_ ), st.value( key_ ) } );
         }
     }
+    if( deferred_ ) {
+        // A POSTED call, not a timer: the runner's processEvents() after the
+        // submit is guaranteed to deliver it, before the next action starts.
+        const QString key = key_;
+        const QString value = value_;
+        QMetaObject::invokeMethod( QCoreApplication::instance(),
+            [key, value]() { SSettings::instance().setValue( key, value ); },
+            Qt::QueuedConnection );
+        return { true, nullptr };
+    }
     SSettings::instance().setValue( key_, value_ );
     return { true, nullptr };   // Not undoable: a per-user preference.
 }
@@ -513,6 +523,7 @@ void SSetOptionAction::writeXml( QDomElement &elem ) const
     elem.setAttribute( "key", key_ );
     elem.setAttribute( "value", value_ );
     if( restoreAtExit_ ) elem.setAttribute( "restoreAtExit", "1" );
+    if( deferred_ )      elem.setAttribute( "deferred", "1" );
 }
 
 bool SSetOptionAction::readXml( const QDomElement &elem, int )
@@ -520,6 +531,7 @@ bool SSetOptionAction::readXml( const QDomElement &elem, int )
     key_   = elem.attribute( "key", "" );
     value_ = elem.attribute( "value", "" );
     restoreAtExit_ = elem.attribute( "restoreAtExit", "0" ) == QStringLiteral( "1" );
+    deferred_      = elem.attribute( "deferred", "0" ) == QStringLiteral( "1" );
     return true;
 }
 
@@ -595,7 +607,8 @@ bool SAssertRecordingOptionsAction::readXml( const QDomElement &elem, int )
 
 namespace {
 const char *const kRecordingFields[] = {
-    "autoFadeMs", "recordMode", "locatorAfterRecord", "expandOnLanding" };
+    "autoFadeMs", "recordMode", "locatorAfterRecord", "expandOnLanding",
+    "defaultMonitorMode" };   // QBX-141
 }
 
 QStringList SSetRecordingOptionsAction::knownAttributes() const
