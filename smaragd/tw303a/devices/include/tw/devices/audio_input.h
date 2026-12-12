@@ -96,6 +96,15 @@ public:
     // Capture-thread / ring diagnostics. Zero for a backend that has neither.
     virtual AudioInputStats stats() const { return {}; }
 
+    // The steady-clock host time (MidiOutScheduler::hostNowNs()) at which the
+    // device's frame 0 was recorded, when the backend KNOWS it -- the file
+    // backend paces on that clock, so its frame k was recorded at
+    // streamStartHostNs() + k / rate. 0 for a hardware backend, which does not
+    // say. A test seam (proposal 60 M10: assert-audio-onset afterInputFrame
+    // maps an input frame to a capture frame through it); nothing in the
+    // product reads it.
+    virtual std::int64_t streamStartHostNs() const { return 0; }
+
     // Query current configuration
     virtual const AudioInputConfig &getConfig() const = 0;
 

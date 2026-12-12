@@ -841,6 +841,20 @@ foreach(_live monitor_through_chain monitor_folder_closure arm_during_playback
     endif()
 endforeach()
 
+# Proposal 60 M10 (QBX-414): the live lane delays the backing by D. Wall-clock
+# cases on the capture backend with the GAPSAW input, whose third segment is a
+# clean onset in every 4 s loop (threshold 0.33 over one 480-frame saw period)
+# on the monitored input and on the backing clip alike.
+foreach(_m10 live_backing_delay live_lanes_aligned live_metronome_backing_delay
+             live_backing_delay_pump)
+    if(TEST qxa.${_m10})
+        set_tests_properties(qxa.${_m10} PROPERTIES
+            RUN_SERIAL TRUE
+            TIMEOUT 600
+            ENVIRONMENT "SMARAGD_RENDER_TIMEOUT_MS=180000;SMARAGD_CAPTURE_SPEED=1;SMARAGD_AUDIO_INPUT_BACKEND=file:../test_gapsaw.wav")
+    endif()
+endforeach()
+
 # The four master_closure_* cases (proposal 45 M3, AC3.3) and
 # master_insert_while_monitoring (the same discriminator with the master built
 # LATE, while a lane is already live) take the SAWTOOTH fixture

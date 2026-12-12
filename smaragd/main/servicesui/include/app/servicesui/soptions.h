@@ -251,6 +251,20 @@ inline constexpr const char *CountInBars          = "transport/countInBars";
 inline constexpr const char *PreRollBars          = "transport/preRollBars";
 inline constexpr const char *ClickWhileRecording  = "metronome/clickWhileRecording";
 
+// CONSTRAIN DELAY COMPENSATION (proposal 60 D3/D14/D15, M10 = QBX-414), a bool,
+// default OFF. With an armed track monitored through a latent chain, the live
+// lane delays the BACKING by its latest live path D, so the input is heard
+// together with the backing it is played against. ON: the backing is NOT
+// delayed (D = 0) and the monitored input is heard late by its chain, as it
+// was before plugin delay compensation; NO plugin is bypassed, and the live
+// paths stay aligned with each other (two armed tracks with different chains
+// still sound together). A per-user work-style preference that roams in the
+// RECORDING group (sprefgroups.cpp, shell inv. 81). The transport bar's toggle
+// and the Options page's checkbox read and write this one key; the live
+// monitor asks it on every plan build (SLiveMonitor::planSignature), so a
+// write from anywhere reaches a running lane.
+inline constexpr const char *ConstrainDelayCompensation = "transport/constrainDelayCompensation";
+
 // THE MIXER PANE's section toggles (proposal 48 M2 / D9) -- a BITMASK of which
 // of the four sections every strip shows: 1 inserts, 2 sends, 4 meter, 8 fader.
 //

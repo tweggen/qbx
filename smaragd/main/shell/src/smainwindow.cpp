@@ -837,13 +837,25 @@ void SMainWindow::showLatencyReading( double roundTripMs, const QString &report 
     // the report CHANGES, so a seam's reading stays until a real one differs.
     lastLatencyText_ = report;
     qLatencyLabel_->setText( latencyText_( roundTripMs ) );
-    // PDC is out of scope (proposal 37 P9): the live lane is not
-    // delay-compensated, so the tooltip says so rather than letting the
-    // number imply it.
+    // Proposal 60 M10 (D3): the live lane IS plugin-delay-compensated, by
+    // delaying the backing, unless constrain is on -- and this number is the
+    // DEVICES' round trip, which neither setting changes. The tooltip says
+    // which way the plugins' latency is being paid right now.
+    const bool constrained = SSettings::instance()
+        .value( SOpt::ConstrainDelayCompensation,
+                SOpt::def( SOpt::ConstrainDelayCompensation ) ).toBool();
     qLatencyLabel_->setToolTip(
-        QStringLiteral( "%1\nThe live monitoring lane is "
-                        "NOT plugin-delay-compensated." )
-            .arg( report ) );
+        QStringLiteral( "%1\n%2" )
+            .arg( report )
+            .arg( constrained
+                      ? QStringLiteral( "Delay compensation is CONSTRAINED: the "
+                                        "backing is not delayed, so a track "
+                                        "monitored through plugins that report "
+                                        "latency is heard late by it." )
+                      : QStringLiteral( "Plugin delay compensation is on: a track "
+                                        "monitored through plugins that report "
+                                        "latency is heard with the backing, which "
+                                        "is delayed by that latency." ) ) );
 }
 
 QString SMainWindow::describeTransportRow()
@@ -3818,6 +3830,39 @@ void SMainWindow::buildPaletteToolbar()
     // which of those is in force.
     actPunch_      = addToggle( "P", "Punch",        Qt::Key_P, SLOT( togglePunch() ) );
 
+    // CONSTRAIN DELAY COMPENSATION (proposal 60 M10, D3/D15). Beside the
+    // transport's per-song toggles, but a PER-USER preference: it reads and
+    // writes SOpt::ConstrainDelayCompensation, the key the Options page's
+    // checkbox edits, so it is enabled without a project and follows the
+    // setting however it is written (SSettings::changed).
+    actConstrain_ = new QAction( makePaletteIcon( QStringLiteral( "Cd" ) ),
+                                 tr( "Constrain delay compensation" ), this );
+    actConstrain_->setObjectName( QStringLiteral( "constrainDelayCompensation" ) );
+    actConstrain_->setCheckable( true );
+    actConstrain_->setToolTip( tr(
+        "Constrain delay compensation\n"
+        "Off: while a track is monitored through plugins that report latency, "
+        "the backing is delayed by that latency, so you hear your input "
+        "together with what you play it against.\n"
+        "On: the backing is not delayed; the monitored input is heard late by "
+        "its plugins' latency. No plugin is bypassed." ) );
+    actConstrain_->setChecked( SSettings::instance()
+        .value( SOpt::ConstrainDelayCompensation,
+                SOpt::def( SOpt::ConstrainDelayCompensation ) ).toBool() );
+    QObject::connect( actConstrain_, &QAction::triggered,
+                      this, &SMainWindow::toggleConstrainDelayCompensation );
+    QObject::connect( &SSettings::instance(), &SSettings::changed, this,
+                      [this]( const QString &key ) {
+                          if( key != QLatin1String( SOpt::ConstrainDelayCompensation ) )
+                              return;
+                          if( actConstrain_ )
+                              actConstrain_->setChecked( SSettings::instance()
+                                  .value( SOpt::ConstrainDelayCompensation,
+                                          SOpt::def( SOpt::ConstrainDelayCompensation ) )
+                                  .toBool() );
+                      } );
+    qTBPalette_->addGridAction( actConstrain_ );
+
     // THE RECORD-MODE SELECTOR, beside Punch (QBX-170, plan 53 §5.2): one
     // palette cell whose glyph is the PROJECT's mode, and whose menu offers the
     // four modes plus "Use as default for new projects". A menu button rather
@@ -4041,7 +4086,9 @@ QString SMainWindow::describeProjectSurfaces( bool noProject )
          + QStringLiteral( "|recordModeShown=" ) + actRecordMode_->iconText()
          // QBX-349, APPENDED: the palette's M toggle, the one toggle no field
          // reported, so a load's re-read of it can be gated.
-         + QStringLiteral( "|metronome=" ) + on( actMetronome_ );
+         + QStringLiteral( "|metronome=" ) + on( actMetronome_ )
+         // Proposal 60 M10, APPENDED: the per-user constrain toggle.
+         + QStringLiteral( "|constrain=" ) + on( actConstrain_ );
 }
 
 bool SMainWindow::triggerProjectSurface( const QString &which )
@@ -4057,6 +4104,7 @@ bool SMainWindow::triggerProjectSurface( const QString &which )
     else if( which == QLatin1String( "projectSettings" ) ) a = actProjectSettings_;
     else if( which == QLatin1String( "cycle" ) )           a = actCycle_;
     else if( which == QLatin1String( "punch" ) )           a = actPunch_;
+    else if( which == QLatin1String( "constrain" ) )       a = actConstrain_;
     else if( which == QLatin1String( "recordModeDefault" ) ) a = actRecordModeDefault_;
     else if( which.startsWith( QLatin1String( "recordMode:" ) ) ) {
         // One of the selector's four menu items, by the mode it carries; a
@@ -4229,6 +4277,15 @@ void SMainWindow::showMetronomeContextMenu()
 void SMainWindow::toggleCycle()
 {
     SApplication::app().submitAction( new SCycleAction( SToggleSettingAction::Toggle ) );
+}
+
+// Proposal 60 M10: a preference, written directly (not an SAction, as every
+// per-user toggle is), and the live lane told at once; its plan signature
+// would see it on the next demand tick anyway.
+void SMainWindow::toggleConstrainDelayCompensation( bool on )
+{
+    SSettings::instance().setValue( SOpt::ConstrainDelayCompensation, on );
+    SApplication::app().liveLanesChanged();
 }
 
 void SMainWindow::togglePunch()

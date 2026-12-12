@@ -1140,9 +1140,16 @@ than guessed at. The trim floor already distinguishes the two cases
     `record_rate_input_readout` (1001 device frames at 48 k -> 920 at 44.1 k,
     on the readout and on the placement).
 
-    **PLUGIN DELAY COMPENSATION IS OUT OF SCOPE** (proposal 37 P9). Every mount
-    that shows a plugin's reported latency says so, because the live lane has no
-    delay line anywhere: what you hear through it really is late by that much.
+    **THE PLUGINS' LATENCY IS COMPENSATED, AND THIS READOUT DOES NOT SHOW IT**
+    (proposal 60; this said "plugin delay compensation is out of scope" until
+    M10). The frozen graph aligns every path and is read ahead by
+    path(root) (M4-M8), and since M10 (QBX-414) the live lane delays the
+    BACKING by its latest live path D, so a track monitored through a latent
+    chain is heard with what it is played against -- unless "Constrain delay
+    compensation" is on, when the backing is not delayed and the monitored
+    input is heard late by its chain (inv. 97, 98). Neither changes the
+    devices' round trip this readout reports; its tooltip says which way the
+    plugins' latency is being paid now. The heard position (out + D) is M11.
 
 37. **"CLICK WHILE RECORDING" (`SOpt::ClickWhileRecording`) IS A SECOND GATE ON
     THE CLICK, NOT A REPLACEMENT FOR THE METRONOME SWITCH** (proposal 21 L5
@@ -3521,6 +3528,7 @@ below `key/`.
 | `audio/autoFadeMs` | exact | recording | the auto-fade seed for new projects |
 | `metronome/level` | exact | recording | metronome |
 | `metronome/clickWhileRecording` | exact | recording | metronome |
+| `transport/constrainDelayCompensation` | exact | recording | whether the live lane delays the backing (proposal 60 D3, D15) |
 | `transport/countInBars` | exact | recording | count-in |
 | `transport/preRollBars` | exact | recording | pre-roll |
 | `midi/chaseNoteOns` | exact | recording | how this person starts playback mid-note, a work style (QBX-365; was machine) |
@@ -4795,3 +4803,104 @@ the track's own input, which reaches the same deferral and the same
 re-apply); a new device that refuses to open or to run at the project rate
 (no backend in the suite refuses); the pump-before-bridge order of row 5 (a
 race on freed memory, which a passing run cannot show).
+
+## inv. 97 — the live lane DELAYS THE BACKING by its latest live path D, so a track monitored through a latent chain is heard with what it is played against (proposal 60 M10, D3, D12; QBX-414)
+
+1. **D IS THE PLAN'S, COMPUTED ONCE.** `twLivePlan::computeLatency()` (main
+   thread, from the values the graph PUBLISHED: each insert's cached latency,
+   each frozen root's path) gives every plan track its own latency (its
+   inserts in series; a bypassed insert keeps it, D13), its live path (own +
+   its latest live child), the REAL DELAY LINE that aligns it at its parent's
+   sum, and the read offset of every frozen input and of a positional source
+   (the metronome). D is the output track's live path, where live and frozen
+   material meet (the ring in LinearSplit, the pump's master in Closure); 0
+   with constrain on (inv. 98) or no lane. Every latency 0 is today's plan
+   byte for byte (proposal 60 inv. 7).
+2. **THE BACKING IS READ D LATE WHEREVER IT ENTERS.** The RT reads the root at
+   P + path(root) - D (`twSpeaker::setLiveBackingDelay()`, the engine's read-ahead
+   made SIGNED: a root-read position below 0 is a LEAD-IN of silence, playback
+   CONTRACT "The root is read ahead"); the pump reads a frozen input at
+   pos + path(input) + S - D, S being the latency between that input's sum and
+   the plan's output; the metronome is pulled at pos + S - D, so the click
+   stays with the backing it counts (stopped too, so a count-in runs on into
+   the take without a gap). The monitored input is not moved: it is late by
+   its chain, and so is everything it is heard with.
+3. **D REACHES THE RT BEFORE THE PUMP ADOPTS THE PLAN** (`publishPlan()`), and
+   before a closure re-root, whose seek then reads at path - D. A running
+   engine flips at once under M8's crossfade (D12): an arm of a latent chain
+   is one flip to path - D, the backing repeating the difference once. The
+   flip waits for pages of the new WIRING only when there is one -- the walk
+   re-aligned the root, or the plan's ring gate (an arm or disarm re-wiring
+   the master) is newer than the page the RT serves -- and then the ring gate
+   is raised to the same epoch, so an entry built for the new D is never summed
+   onto a root read at the old offset (trap T4). A change of D alone (constrain,
+   a live member's latency) holds nothing: the next pull flips.
+4. **A REPUBLISH NEVER CANCELS A PENDING FLIP.** `twSpeaker::setLiveMasterClosure()`
+   runs on every publication and used to re-sync the read-ahead as a
+   seek-adopted target every time, which silently turned a pending running
+   flip (M8's, or this one) into one that waits for a seek. It re-syncs only
+   when the root it plays actually moves.
+
+Gates: `live_backing_delay` (an arm while playing: one flip to -9600 with a
+120-frame fade, the backing's next onset exactly 9600 later and the monitored
+input late by the chain plus the lane, aligned; constrain on through the
+transport toggle: a second flip, the backing on time, the input still late by
+the chain), `live_backing_delay_pump` (a live folder's unarmed child and,
+under a Closure, an unarmed top-level track, both read by the pump D late),
+`live_metronome_backing_delay` (the click at +9600, and on the grid with
+constrain on), `playback_test` "proposal 60 M10" (the lead-in, a flip into and
+out of it, a cycle starting in it).
+**KNOWN LIMIT (accepted by the author, 2026-12-12; M10 merges ahead of
+M11):** with constrain off, a take recorded while monitoring through a latent
+chain lands D frames late until M11 (QBX-415) subtracts D in
+`SRecordPlacement` (D4). No guard. **NOT GATED:** a D change crossfading a frozen read inside the pump
+in a qxa (gated at unit level, `playback_test` "M10" pump crossfade); the metronome across a D change
+(it jumps, uncrossfaded; a click is short); a cycle shorter than D at the
+timeline's start (handled in the engine, unit-level only); the ring gate
+raised to the publication's epoch (`twlive::ringGateEpoch`) and the epoch-0
+flip for a D-only change (`twlive::backingFlipEpoch`) are gated at UNIT level
+only (`playback_test` "M10 T4" and "M10 D-only"): on the cases' graphs the
+pages and the flip land within a pull, so no qxa bites, and a call site that
+stopped calling them would be seen by nothing; Windows and macOS.
+
+## inv. 98 — CONSTRAIN DELAY COMPENSATION stops delaying the backing and nothing else; live paths stay aligned with each other through REAL delay lines (proposal 60 M10, D3, D14, D15; QBX-414)
+
+1. **ONE KEY, `transport/constrainDelayCompensation`** (`SOpt::
+   ConstrainDelayCompensation`), a bool, DEFAULT OFF, a work-style preference
+   that roams in the RECORDING group (`sprefgroups.cpp` and inv. 81's table).
+   The palette's toggle (`Cd`, `describeProjectSurfaces()`'s `|constrain=`) and
+   Options -> Audio's checkbox read and write it; the toggle follows any write
+   (`SSettings::changed`). The live monitor asks it on every plan build and in
+   `planSignature()`, so a write from anywhere -- either control, `set-option`,
+   a vault delivery -- republishes the plan within one demand tick.
+2. **ON: D = 0. No plugin is bypassed**, the backing is read on time and the
+   monitored input plays late by its chain, as before PDC.
+3. **THE ALIGNMENT STAYS (D14).** Each live track shorter than its parent's
+   latest live child is delayed by the difference in the pump
+   (`twLivePlan::DelayLine`, allocated by `finalize()`, run in place by the
+   pump after the track's fader and map), with constrain on or off. A latent
+   insert also has a line for its BYPASS copy (D13): the processor's bypass
+   copies undelayed, so the pump feeds the line every block and outputs its
+   delayed copy while the slot is bypassed.
+4. **A DELAY LINE IS STATEFUL ACROSS PLANS.** A plan is rebuilt for a fader
+   move as readily as for an arm, so the pump hands each line's history to the
+   new plan's line with the same (track key, slot) at adoption
+   (`carryDelayLine`), and sizes the new one from the old (`finalize(previous)`)
+   so a tap that moved is crossfaded from the old tap (`fadeFrames`, the RT's
+   2.5 ms). A line with no history (a delay inserted into a running stream)
+   fades out of the undelayed stream, is silent for the delay, then fades in:
+   a hole, never a click. A frozen input whose read offset moved is read at
+   both offsets for the crossfade.
+
+Gates: `live_lanes_aligned` (two armed tracks on one input through 2400 and
+7200: the onset difference 0 with constrain off, with the 2400 insert
+bypassed, and with constrain on; two instrument tracks on one live note, one
+through 4800: 0 with constrain off and on; the plan's backingDelay, liveLatency
+and per-track align), `live_backing_delay` (the transport toggle and
+`set-option` both reach the plan), `playback_test` "proposal 60 M10" (exact
+delays across blocks, a carried history, a moved tap's crossfade, a new line's
+fade), `check_pref_groups` (the key in the Recording group).
+**NOT GATED:** the Options checkbox (a hand check: the dialog writes the key,
+the transport toggle follows); a bypass TOGGLED while monitoring (the case
+bypasses before the arm; the line is fed either way); the hole a new delay
+line leaves when a second, latent track is armed beside a monitored one.

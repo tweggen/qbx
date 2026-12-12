@@ -410,6 +410,16 @@ private:
  *                    is the same independent-measurement arrangement
  *                    `assert-midi-out` uses and requires the capture audio
  *                    backend and `SMARAGD_CAPTURE_SPEED=1`.
+ *   afterInputFrame  (proposal 60 M10) the same for a MONITORED AUDIO input:
+ *                    input frame F (counted from the input device's start) was
+ *                    recorded at the device's frame-0 host time + F / rate
+ *                    (the FILE backend's pacing anchor, AudioInput::
+ *                    streamStartHostNs()); that host time is mapped to a
+ *                    capture frame through the same block log, the scan
+ *                    starts there (or at `startFrame`, the later), and the
+ *                    bounds apply to the difference: how late the input is
+ *                    HEARD. Needs the file input backend. Exclusive with
+ *                    afterMidiIn and refChannel.
  */
 class SAssertAudioOnsetAction : public SAction
 {
@@ -436,6 +446,7 @@ private:
     // earlier note measures the note just played. Needs afterMidiIn.
     bool    fromMidiIn_  = false;
     int     refChannel_  = -1;   // >= 0: bound onset(channel) - onset(refChannel)
+    qint64  afterInputFrame_ = -1;   // proposal 60 M10, see above
 };
 
 /**

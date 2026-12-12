@@ -244,7 +244,10 @@ private:
     // Transport polish (proposal 21 L5): per-USER, not per project.
     QSpinBox  *metronomeLevel_ = nullptr;     // accented click, 0..100 %
     QSpinBox  *countInBars_    = nullptr;
-    QSpinBox  *preRollBars_    = nullptr;    // Input device (for recording)
+    QSpinBox  *preRollBars_    = nullptr;
+    // Proposal 60 M10: SOpt::ConstrainDelayCompensation (the transport
+    // toggle reads the same key).
+    QCheckBox *constrainDelayComp_ = nullptr;    // Input device (for recording)
     QComboBox *bufferSizeCombo_;     // Buffer size (ALSA and ASIO)
     // The DRIVER's own settings window (proposal 35 Phase 5). Shown only
     // for a backend that has one — WASAPI does not, because a shared-mode

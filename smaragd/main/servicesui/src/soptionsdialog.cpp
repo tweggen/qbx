@@ -372,6 +372,19 @@ QWidget *SOptionsDialog::buildAudioPage()
         "the playhead; pre-roll ROLLS them. Recording begins at the locator "
         "either way." ) );
 
+    // PROPOSAL 60 M10 (D3, D15): constrain delay compensation. The transport
+    // bar's toggle writes the same key.
+    constrainDelayComp_ = new QCheckBox( "Constrain delay compensation" );
+    constrainDelayComp_->setObjectName( QStringLiteral( "constrainDelayCompensation" ) );
+    constrainDelayComp_->setToolTip(
+        "Off (the default): while a track is monitored through plugins that "
+        "report latency, the backing is delayed by that latency, so what you "
+        "play is heard together with what you play it against.\n\n"
+        "On: the backing is not delayed and the monitored input is heard late by "
+        "its plugins' latency. No plugin is bypassed, and tracks monitored at "
+        "the same time stay together." );
+    form->addRow( QString(), constrainDelayComp_ );
+
     bufferSizeCombo_ = new QComboBox;
     form->addRow( "Buffer size:", bufferSizeCombo_ );
     form->addRow( new QLabel( "Smaller buffer = lower latency but higher CPU load. "
@@ -758,6 +771,10 @@ void SOptionsDialog::loadAudioPage()
         preRollBars_->setValue( SSettings::instance()
                                     .value( SOpt::PreRollBars,
                                             SOpt::def( SOpt::PreRollBars ) ).toInt() );
+    if( constrainDelayComp_ )
+        constrainDelayComp_->setChecked( SSettings::instance()
+            .value( SOpt::ConstrainDelayCompensation,
+                    SOpt::def( SOpt::ConstrainDelayCompensation ) ).toBool() );
 
     // Load latencies (cached from startup) and buffer size options
     if( spk ) {
@@ -835,7 +852,7 @@ void SOptionsDialog::loadAudioPage()
     // a reload shows is what the device or the settings hold, not an edit.
     rememberShown( { audioDevice_, audioInputDevice_, recordingOffsetMs_,
                      metronomeLevel_, countInBars_, preRollBars_,
-                     bufferSizeCombo_ } );
+                     constrainDelayComp_, bufferSizeCombo_ } );
 }
 
 void SOptionsDialog::onMeasureLoopback()
@@ -1103,6 +1120,13 @@ void SOptionsDialog::applyAudioPage()
         SSettings::instance().setValue( SOpt::CountInBars, countInBars_->value() );
     if( edited( preRollBars_ ) )
         SSettings::instance().setValue( SOpt::PreRollBars, preRollBars_->value() );
+    // Proposal 60 M10: a live-plan input (it moves the backing delay); the
+    // monitor re-asks it through the plan signature, and is told at once.
+    if( edited( constrainDelayComp_ ) ) {
+        SSettings::instance().setValue( SOpt::ConstrainDelayCompensation,
+                                        constrainDelayComp_->isChecked() );
+        SApplication::app().liveLanesChanged();
+    }
 
     // Apply buffer size change (if supported)
     if( auto spk = SApplication::app().getSpeaker() ) {
