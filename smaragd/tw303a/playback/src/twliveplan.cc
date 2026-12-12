@@ -364,4 +364,19 @@ twMasterShape checkMasterShape( const twMixer *mixer, const twRewire *root,
     return out;   // LinearSplit
 }
 
+std::uint64_t backingFlipEpoch( std::uint64_t before, std::uint64_t after,
+                                std::uint64_t alignEpoch, std::uint64_t served )
+{
+    std::uint64_t fe = 0;
+    if( after != before ) fe = after;
+    if( alignEpoch > served ) fe = std::max( fe, alignEpoch );
+    return fe;
+}
+
+std::uint64_t ringGateEpoch( std::uint64_t planFlipEpoch, std::uint64_t rootEpochAfter )
+{
+    if( planFlipEpoch == 0 ) return 0;
+    return std::max( planFlipEpoch, rootEpochAfter );
+}
+
 }  // namespace twlive

@@ -4276,6 +4276,194 @@ int main()
         }
     }
 
+    // PROPOSAL 60 M10, TRAP T4: AN ARM CHANGES THE WIRING AND D TOGETHER, AND
+    // THE RING'S GATE MUST NOT OPEN BEFORE THE ROOT'S FLIP. The arm re-wires
+    // the master (epoch e1, the plan's gate as SLiveMonitor reads it), pages
+    // re-freeze at e1, then the path publication re-aligns the root (e2: the
+    // excluded latent track took its latency with it) and D reaches the engine
+    // with the flip epoch twlive::backingFlipEpoch() gives it. The engine HOLDS
+    // e1 pages at the OLD offset until e2 pages are in. The ring gate is
+    // twlive::ringGateEpoch(e1, e2); on every pull the RT asks the gate with
+    // the epoch it served, exactly as twSpeaker's callback does. A gate that
+    // opens while the engine still reads the old offset sums entries built for
+    // the new D onto the old backing: every such pull is counted.
+    {
+        printf("\n=== proposal 60 M10: the ring gate opens with the root's flip (T4) ===\n");
+        auto src = std::make_shared<AlignRampComponent>(env);
+        src->init();
+        src->lat.store(1000);
+        audio::AudioEngine engine(src, (uint32_t)env.getSRate());
+        constexpr length_t BLOCK = 1024;
+        engine.setFlipCrossfadeFrames(120);
+        std::vector<float> L(BLOCK), R(BLOCK);
+        engine.setReadAhead(1000);
+        engine.seekTo(20000);
+        engine.startReadahead();
+        for (int i = 0; i < 400; ++i) {
+            if (pullLR(engine, L, R, BLOCK) == BLOCK) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        // The wiring: a new epoch, the same alignment; let the pages re-freeze.
+        src->bumpContentEpoch();
+        const uint64_t e1 = src->contentEpochNow();
+        for (int i = 0; i < 40; ++i) {
+            pullLR(engine, L, R, BLOCK);
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            if (engine.servedContentEpoch() >= e1) break;
+        }
+        CHECK(engine.servedContentEpoch() >= e1, "M10 T4: the re-wired pages are being served");
+        // The publication: the root re-aligned (lat 1000 -> 0) with SLOW pages,
+        // and D = 600 reaching the engine: read-ahead 0 - 600.
+        src->renderDelayMs.store(60);
+        const uint64_t before = src->contentEpochNow();
+        src->lat.store(0);
+        src->sign.store(-1);
+        src->bumpContentEpoch();
+        const uint64_t e2 = src->contentEpochNow();
+        const uint64_t fe = twlive::backingFlipEpoch(before, e2, e1, engine.servedContentEpoch());
+        CHECK(fe == e2, "M10 T4: the flip waits for the re-aligned pages");
+        const uint64_t gate = twlive::ringGateEpoch(e1, e2);
+        engine.setReadAhead(-600, fe);
+        std::vector<float> one(4, 1.0f);
+        int early = 0, summedAfter = 0, pulls = 0;
+        bool flipped = false;
+        for (int b = 0; b < 300 && summedAfter < 3; ++b) {
+            pullLR(engine, L, R, BLOCK);
+            ++pulls;
+            twLiveRingEntry e;
+            e.startPos = (std::int64_t) engine.currentPosition();
+            e.frames = 1; e.channels = 1; e.data = one.data(); e.stride = 1;
+            e.flipEpoch = gate;
+            twLiveMixGate g;
+            g.haveRoot = true;
+            g.rootEpoch = engine.servedContentEpoch();
+            const bool summed = twlive::gateEpoch(e, g) == twLiveMixOutcome::Summed;
+            flipped = engine.readAhead() == -600;
+            if (summed && !flipped) ++early;
+            if (summed && flipped) ++summedAfter;
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        printf("     T4: %d pull(s), the gate open before the root flipped on %d\n", pulls, early);
+        CHECK(flipped, "M10 T4: the engine flips to path - D");
+        CHECK(summedAfter > 0, "M10 T4: the gate opens once the root has flipped");
+        CHECK(early == 0, "M10 T4: the ring gate never opens on the OLD offset");
+        engine.stopReadahead();
+    }
+
+    // PROPOSAL 60 M10: A CHANGE OF D ALONE HOLDS NO PAGE. The alignment is
+    // unchanged, so backingFlipEpoch() is 0; the flip waits only for the
+    // readahead frontier (a grow far ahead of it here), and meanwhile the OLD
+    // offset keeps playing across a page boundary. Holding the current epoch
+    // instead refuses the very pages the old offset reads: short pulls, a
+    // stopped clock.
+    {
+        printf("\n=== proposal 60 M10: a D-only change holds nothing ===\n");
+        auto src = std::make_shared<AlignRampComponent>(env);
+        src->init();
+        audio::AudioEngine engine(src, (uint32_t)env.getSRate());
+        constexpr length_t BLOCK = 1024;
+        engine.setFlipCrossfadeFrames(0);
+        std::vector<float> L(BLOCK), R(BLOCK);
+        engine.setReadAhead(0);
+        engine.seekTo(60000);   // 5536 frames before the page at 65536
+        engine.startReadahead();
+        for (int i = 0; i < 400; ++i) {
+            if (pullLR(engine, L, R, BLOCK) == BLOCK) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(150));   // readahead idle
+        const uint64_t E = src->contentEpochNow();
+        const uint64_t fe = twlive::backingFlipEpoch(E, E, 0, engine.servedContentEpoch());
+        CHECK(fe == 0, "M10: a D-only change flips on epoch 0");
+        // D shrinks by more than the readahead's window: the flip must wait.
+        engine.setReadAhead(1000000, fe);
+        int shortPulls = 0, bad = 0;
+        for (int b = 0; b < 12; ++b) {
+            const uint64_t at = engine.currentPosition();
+            const length_t n = pullLR(engine, L, R, BLOCK);
+            if (n != BLOCK) { ++shortPulls; continue; }
+            for (length_t i = 0; i < BLOCK; ++i)
+                if (L[i] != rampVal((long long) at + i)) ++bad;
+        }
+        printf("     D-only: %d short pull(s) while the flip waits\n", shortPulls);
+        CHECK(engine.readAhead() == 0, "M10: the flip is still waiting for the frontier");
+        CHECK(shortPulls == 0 && bad == 0,
+              "M10: the old offset plays on across a page boundary while it waits");
+        engine.stopReadahead();
+    }
+
+    // PROPOSAL 60 M10 (D12): A FROZEN READ THE ADOPTED PLAN MOVED IS
+    // CROSSFADED. One plan track sums a frozen root (RampComponent, every
+    // frame its own position) at a read offset; the next plan moves the offset
+    // from 0 to -500 (its D grew by 500). The first fadeFrames of the first
+    // block after the adoption are o + t(n - o) of the old read and the new;
+    // the rest is the new read. A hard cut is a click.
+    {
+        printf("\n=== proposal 60 M10: a moved frozen read is crossfaded in the pump ===\n");
+        constexpr length_t BLOCK = 256;
+        constexpr std::uint32_t FADE = 64;
+        auto src = std::make_shared<RampComponent>(env);
+        src->init();
+        const int rate = (int) env.getSRate();
+        for (offset_t ps = 0; ps < 3 * (offset_t) twOutputPage::FRAME_CAPACITY;
+             ps += (offset_t) twOutputPage::FRAME_CAPACITY)
+            src->freezePage(ps, nullptr, 0, (length_t) twOutputPage::FRAME_CAPACITY, rate, nullptr);
+        auto mk = [&](std::int64_t off) {
+            auto plan = std::make_shared<twLivePlan>();
+            plan->blockFrames = BLOCK;
+            plan->sampleRate  = rate;
+            plan->leadFrames  = BLOCK;
+            plan->outputTrack = 0;
+            plan->fadeFrames  = FADE;
+            plan->transport.playing     = true;
+            plan->transport.feedEnabled = true;
+            twLiveTrackPlan t;
+            t.name = "folder";
+            t.key  = 0x51;
+            t.channels = 1;
+            t.frozenInputs.push_back(src);
+            t.frozenOffsets.push_back(off);
+            plan->tracks.push_back(std::move(t));
+            plan->finalize();
+            return plan;
+        };
+        auto planA = mk(0), planB = mk(-500);
+        twLiveMixRing ring;
+        ring.reset(1, (std::uint32_t) BLOCK, 4);
+        twEngineClock clock;
+        LiveGraphPump pump(ring, clock);
+        pump.setPlan(planA);
+        const offset_t base = 70000;
+        std::vector<float> blk0(BLOCK), blk1(BLOCK);
+        bool ok0 = false, ok1 = false;
+        std::thread harness([&] {
+            for (int b = 0; b < 2; ++b) {
+                const std::int64_t p = base + (std::int64_t) b * BLOCK;
+                clock.stamp(p - (std::int64_t) BLOCK, p, 0);
+                if (b == 1) pump.setPlan(planB);
+                if (!pump.renderOneBlock()) return;
+                twLiveRingEntry e;
+                if (!ring.peek(e)) return;
+                std::copy(e.channel(0), e.channel(0) + BLOCK, (b ? blk1 : blk0).begin());
+                (b ? ok1 : ok0) = (e.startPos == p);
+                ring.pop();
+            }
+        });
+        harness.join();
+        int bad0 = 0, bad1 = 0;
+        for (length_t i = 0; i < BLOCK; ++i)
+            if (blk0[(std::size_t) i] != rampVal(base + i)) ++bad0;
+        const long long p1 = base + BLOCK;
+        for (length_t i = 0; i < BLOCK; ++i) {
+            const float o = rampVal(p1 + i), nn = rampVal(p1 + i - 500);
+            const float want = (std::uint32_t) i < FADE
+                ? o + ((float) i / (float) FADE) * (nn - o) : nn;
+            if (blk1[(std::size_t) i] != want) ++bad1;
+        }
+        CHECK(ok0 && bad0 == 0, "M10: the frozen input read at its offset");
+        CHECK(ok1 && bad1 == 0, "M10: the moved read is crossfaded from the old offset, then the new");
+    }
+
     printf(failures ? "\n%d FAILURE(S)\n" : "\nall playback tests passed\n",
            failures);
     return failures ? 1 : 0;

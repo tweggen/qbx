@@ -4849,15 +4849,18 @@ under a Closure, an unarmed top-level track, both read by the pump D late),
 `live_metronome_backing_delay` (the click at +9600, and on the grid with
 constrain on), `playback_test` "proposal 60 M10" (the lead-in, a flip into and
 out of it, a cycle starting in it).
-**NOT GATED:** record placement (a take recorded while monitoring through a
-latent chain is placed for the UNDELAYED backing, i.e. D late, until M11
-subtracts D, D4); a D change crossfading a frozen read inside the pump
-(implemented, no case measures the blend); the metronome across a D change
+**KNOWN LIMIT (accepted by the author, 2026-12-12; M10 merges ahead of
+M11):** with constrain off, a take recorded while monitoring through a latent
+chain lands D frames late until M11 (QBX-415) subtracts D in
+`SRecordPlacement` (D4). No guard. **NOT GATED:** a D change crossfading a frozen read inside the pump
+in a qxa (gated at unit level, `playback_test` "M10" pump crossfade); the metronome across a D change
 (it jumps, uncrossfaded; a click is short); a cycle shorter than D at the
 timeline's start (handled in the engine, unit-level only); the ring gate
-raised to the publication's epoch and the epoch-0 flip for a D-only change
-(each was sabotaged and no case failed: on these graphs the pages and the
-flip land within a pull); Windows and macOS.
+raised to the publication's epoch (`twlive::ringGateEpoch`) and the epoch-0
+flip for a D-only change (`twlive::backingFlipEpoch`) are gated at UNIT level
+only (`playback_test` "M10 T4" and "M10 D-only"): on the cases' graphs the
+pages and the flip land within a pull, so no qxa bites, and a call site that
+stopped calling them would be seen by nothing; Windows and macOS.
 
 ## inv. 98 — CONSTRAIN DELAY COMPENSATION stops delaying the backing and nothing else; live paths stay aligned with each other through REAL delay lines (proposal 60 M10, D3, D14, D15; QBX-414)
 

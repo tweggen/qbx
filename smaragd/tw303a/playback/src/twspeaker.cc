@@ -1,4 +1,5 @@
 #include "tw/playback/twspeaker.h"
+#include "tw/playback/twliveplan.h"
 
 #include "tw/devices/audio_backend.h"
 #include "tw/playback/playback_context.h"
@@ -920,9 +921,8 @@ std::uint64_t twSpeaker::setLiveBackingDelay(std::uint32_t frames, std::uint64_t
     const std::uint64_t before = root->contentEpochNow();
     const std::uint64_t path = (std::uint64_t) twComponent::publishPathLatency(root);
     const std::uint64_t after = root->contentEpochNow();
-    std::uint64_t fe = 0;
-    if (after != before) fe = after;
-    if (alignEpoch > engine->servedContentEpoch()) fe = std::max(fe, alignEpoch);
+    const std::uint64_t fe = twlive::backingFlipEpoch(before, after, alignEpoch,
+                                                      engine->servedContentEpoch());
     retargetReadAhead_(*engine, root, path, fe, "live backing delay moved");
     return after;
 }

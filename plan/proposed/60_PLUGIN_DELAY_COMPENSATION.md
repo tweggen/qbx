@@ -1262,9 +1262,9 @@ M6 closes that. As built:
   | no history carried into a rebuilt plan's line | `live_lanes_aligned` (A': a 4800-frame hole) |
   | `setLiveMasterClosure` re-syncs on every publication (main's code) | `live_backing_delay` (C: the constrain flip cancelled) |
   | `check_pref_groups`: the row missing from `sprefgroups.cpp`, in the wrong group, or missing from inv. 81's table | the checker, all three |
-  | the ring gate not raised to the publication's epoch (T4) | NOTHING: the walk's bump and the wiring's land microseconds apart on this graph |
-  | a D-only change holding the CURRENT epoch (the first version) | NOTHING once the re-sync defect above was fixed: the next pull flips before the old offset leaves its held page |
-  | the pump's frozen-offset crossfade off (a hard cut) | NOTHING: no case measures the blend at a D change inside the pump |
+  | the ring gate not raised to the publication's epoch (T4; `twlive::ringGateEpoch` returns the plan's) | `playback_test` "M10 T4" (the gate open on 12 of 15 pulls before the root flipped). No qxa: on the cases' graphs the walk's bump and the wiring's land microseconds apart |
+  | a D-only change holding the CURRENT epoch (the first version; `twlive::backingFlipEpoch` returns `after`) | `playback_test` "M10 D-only" (8 short pulls while the flip waits: the old offset refused its own pages). No qxa: there the next pull flips before the old offset leaves its held page |
+  | the pump's frozen-offset crossfade off (a hard cut) | `playback_test` "M10" pump crossfade. No qxa measures the blend |
 
   The first harness run also failed `live_metronome_backing_delay` under
   arms that cannot touch it: with the click on before Play its lane opened
@@ -1280,10 +1280,14 @@ M6 closes that. As built:
   device block; the case bounds it as the chain plus a lane of 1024..8192 and
   shows the control's lane beside it. The chain's own delay is exact by the
   fixture (M1).
-- **Not built here:** record placement (M11: until it subtracts D, a take
-  recorded while monitoring through a latent chain with constrain off is
-  placed for the UNDELAYED backing, D frames late), the heard playhead and
-  meters (M11); D10 in the live lane (automation and the note feed at the
+- **KNOWN LIMIT, ACCEPTED BY THE AUTHOR (2026-12-12): M10 merges alone,
+  ahead of M11.** With constrain OFF, a take recorded while monitoring through
+  a latent chain lands D frames LATE until M11 (QBX-415) subtracts D inside
+  `SRecordPlacement`: the performer plays against the backing delayed by D,
+  and the placement still assumes the undelayed one. No guard is added for
+  it. With constrain on, or with no latent live chain, D is 0 and placement
+  is unchanged.
+- **Not built here:** the heard playhead and meters (M11); D10 in the live lane (automation and the note feed at the
   material's position; the pump still passes 0); the metronome crossfaded
   across a D change (it jumps).
 

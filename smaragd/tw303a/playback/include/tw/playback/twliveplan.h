@@ -441,6 +441,30 @@ struct twMasterChainState {
 twMasterShape checkMasterShape( const twMixer *mixer, const twRewire *root,
                                 idx_t width, const twMasterChainState &chain );
 
+// --- PROPOSAL 60 M10 (QBX-414, D12, trap T4): WHICH PAGES A D CHANGE WAITS FOR.
+// Two decisions, as pure functions so a unit test can hold the engine's flip
+// and the ring's gate against each other (playback_test "proposal 60 M10").
+//
+// backingFlipEpoch: the epoch the ENGINE's running flip to path(root) - D
+// waits for (AudioEngine::setReadAhead's flipEpoch). `before`/`after` are the
+// root's content epoch around the path publication that preceded it,
+// `alignEpoch` the plan's ring gate (an arm or disarm re-wired the master) or
+// 0, `served` the epoch of the page the RT is serving. A change of D ALONE
+// moves no page: 0, no hold, the next pull flips -- holding the CURRENT epoch
+// would refuse the page the old offset is playing. Pages are OLD only when the
+// walk re-aligned the root (its epoch moved) or the wiring changed after the
+// page in hand.
+std::uint64_t backingFlipEpoch( std::uint64_t before, std::uint64_t after,
+                                std::uint64_t alignEpoch, std::uint64_t served );
+
+// ringGateEpoch: the epoch the plan's ring entries gate on (twLiveRingEntry::
+// flipEpoch) once D has reached the RT. A plan that gates at all gates on the
+// root's epoch AFTER the path publication when that is newer: the engine
+// HOLDS pages older than its flip epoch at the old offset, so a ring that
+// opened on the wiring's (older) epoch would sum entries built for the new D
+// onto a root read at the old offset (T4). 0 stays 0 (no gate).
+std::uint64_t ringGateEpoch( std::uint64_t planFlipEpoch, std::uint64_t rootEpochAfter );
+
 }  // namespace twlive
 
 #endif  // _TW_LIVE_PLAN_H_

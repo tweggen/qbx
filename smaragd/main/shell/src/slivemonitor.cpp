@@ -1101,10 +1101,8 @@ void SLiveMonitor::publishPlan( const SLiveClosure &closure,
     // gates on the newer epoch.
     spk->setLiveBackingDelay( plan->backingDelay,
                               plan->masterLinear ? plan->flipEpoch : 0 );
-    if( plan->flipEpoch != 0 && plan->masterLinear ) {
-        const std::uint64_t after = rootEpoch();
-        if( after > plan->flipEpoch ) plan->flipEpoch = after;
-    }
+    if( plan->masterLinear )
+        plan->flipEpoch = twlive::ringGateEpoch( plan->flipEpoch, rootEpoch() );
     ensurePump();
     if( !pump_ ) return;
     // THE SPEAKER LEARNS THE MODE WITH THE PLAN, and BEFORE the pump starts
