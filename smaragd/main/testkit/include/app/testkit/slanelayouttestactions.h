@@ -198,6 +198,7 @@ private:
  * <assert-lane-view trackPath="0" collapsed="1"/>
  * <assert-lane-view secondWidth="45.0" scrollX="12345"/>
  * <assert-lane-view scrollX="12345" hScroll="12345"/>
+ * <assert-lane-view hScrollAgrees="1"/>
  * <assert-lane-view trackPath="0" laneScale="2.5" takesExpanded="1"
  *                   automation="self:Volume"/>
  */
@@ -224,6 +225,10 @@ private:
     qlonglong expectScrollX_ = -1;      // < 0 = not checked
     // QBX-255: the SCROLL BAR's own value, not the canvas'. < 0 = not checked.
     qlonglong expectHScroll_ = -1;
+    // QBX-423: the bar's value EQUALS the canvas' scrollX, whatever both are.
+    // For a pan whose distance is not the case's to name (a follow page lands
+    // at a fraction of a span the headless layout chose). false = not checked.
+    bool expectHScrollAgrees_ = false;
     // RELATIVE pan checks (same shape as assert-envelope's, and for the same
     // reason): `snapshot` records the current scrollX under a name and asserts
     // nothing; `compareTo` asserts the current scrollX EQUALS the named one,

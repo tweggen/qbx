@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-423: A JUMP LEFT FROM BEYOND THE CONTENT END LANDS WHERE IT WAS SENT.
+  timeline CONTRACT inv. 52.
+
+  The defect: after follow-playhead had paged the arranger far past the last
+  clip, `set-lane-view scrollX="0"` read scrollX=408000 (292800 in the case
+  that first saw it, whose canvas was wider). Neither the verb nor a late
+  follow tick moved it: the canvas took 0, emitted leftOffsetChanged, and
+  recalcPageStep() shrank the horizontal bar's maximum from "far right" to
+  max(duration, ten-second floor) - pageStep. setMaximum() below the bar's
+  OLD value clamps that value and emits valueChanged() -> timeSliderMoved()
+  -> setLeftOffset(the new maximum), nested inside the first setLeftOffset.
+  The bar's signals are now blocked across the whole range update: the
+  canvas is the authority for the pan (QBX-255) and the bar never writes back
+  into it from a range change.
+
+  The jump has to START beyond the content end (one short MIDI clip here, so
+  the extent drops to the floor) and land left of `floor - pageStep`; a jump
+  within the content never shrank the maximum below the old value.
+
+  Three writers of the pan, one rule:
+    A. the test verb set-lane-view (SMainWindow::arrangerSetZoomPan), to 0;
+    B. the same verb to a NON-ZERO frame, so the case is not about 0;
+    C. follow-playhead itself, on a backwards advance (a loop wrap): the
+       page-flip into view is the product path the clamp also broke - the
+       view landed seconds right of the cursor until the next tick.
+  Each reads scrollX AND hScroll: the bar must agree with the canvas, after
+  every far-right page too (hScrollAgrees: the page lands at a fraction of a
+  span the headless layout chose, so the number is not ours to name). That
+  half is what tells this fix from "sync the value BEFORE setting the
+  maximum", which survives a jump left and leaves the bar on its old maximum
+  after a jump right.
+
+  NO PLAYBACK: advance-locator is one tick of the playback poll, as in
+  follow_playhead_conditions.
+-->
+<SActionScript version="1" name="arranger_hscroll_jump_left_past_content">
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+    <insert-midi-clip trackPath="0" timePos="0" duration="7680" name="Notes"/>
+    <set-lane-view secondWidth="100" scrollX="0"/>
+    <assert-lane-alignment/>
+    <assert-lane-view scrollX="0" hScroll="0"/>
+
+    <!-- A. Page far right through follow, then send the view to 0. -->
+    <advance-locator position="4800000"/>
+    <advance-locator position="9600000"/>
+    <advance-locator position="14400000"/>
+    <assert-follow contains="|last=paged-into-view"/>
+    <assert-lane-view minScrollX="14000000" hScrollAgrees="1"/>
+    <set-lane-view scrollX="0"/>
+    <assert-lane-view scrollX="0" hScroll="0"/>
+
+    <!-- B. Far right again, then to a frame inside the floor that is not 0
+         (on main this read the same clamped maximum as A). -->
+    <advance-locator position="19200000"/>
+    <assert-follow contains="|last=paged-into-view"/>
+    <assert-lane-view minScrollX="19000000" hScrollAgrees="1"/>
+    <set-lane-view scrollX="96000"/>
+    <assert-lane-view scrollX="96000" hScroll="96000"/>
+
+    <!-- C. Far right again, then the cursor jumps back to 0 (a loop wrap):
+         follow pages it into view, and the page lands at 0 with the cursor
+         in view. -->
+    <advance-locator position="24000000"/>
+    <assert-follow contains="|last=paged-into-view"/>
+    <assert-lane-view minScrollX="23900000" hScrollAgrees="1"/>
+    <advance-locator position="0"/>
+    <assert-follow contains="|last=paged-into-view"/>
+    <assert-lane-view scrollX="0" hScroll="0"/>
+    <assert-view-playhead root="" frame="0" inView="true"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="1"/>
+  </assertions>
+
+</SActionScript>
