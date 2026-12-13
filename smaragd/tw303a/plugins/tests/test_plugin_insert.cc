@@ -3,6 +3,7 @@
 #include "tw/plugins/twpluginchain.h"
 #include "tw/plugins/twpluginslotproc.h"
 #include "tw/events/tweventsource.h"
+#include "tw/events/twautomationcurve.h"
 #include "tw/events/twtempomap.h"
 #include "tw/graph/tw303aenv.h"
 #include "tw/graph/tw_freeze_context.h"
@@ -19,6 +20,8 @@
 #include <functional>
 #include <future>
 #include <iostream>
+#include <map>
+#include <memory>
 #include <thread>
 #include <vector>
 
@@ -1633,6 +1636,12 @@ public:
         for( std::uint32_t k = 0; k < events.count; ++k )
             if( events.events[k].kind == twEventKind::NoteOff )
                 noteOffAt_.push_back( ctx.position + events.events[k].time );
+        // QBX-425: the parameter value CHASED at offset 0 of this call, so a
+        // test can tell at which timeline position the lanes were evaluated.
+        for( std::uint32_t k = 0; k < events.count; ++k )
+            if( events.events[k].kind == twEventKind::ParamValue &&
+                events.events[k].time == 0 )
+                lastParamAt0_ = events.events[k].value;
         std::uint32_t ev = 0;
         float *const *out = ( outBuses ? outBuses[0] : nullptr );
         for( std::uint32_t i = 0; i < nframes; ++i ) {
@@ -1683,9 +1692,11 @@ public:
     std::int64_t  framesProcessed() const { return framesProcessed_; }
     const std::vector<std::int64_t> &noteOffAt() const { return noteOffAt_; }
     const twProcessContext &lastCtx() const { return lastCtx_; }
+    double lastParamAt0() const { return lastParamAt0_; }
 
 private:
     twPluginIoLayout io_{};
+    double           lastParamAt0_ = -1.0;
     std::int64_t     framesProcessed_ = 0;
     std::vector<std::int64_t> noteOffAt_;
     std::uint32_t    rate_ = 48000, maxBlock_ = 4096, tail_ = 0;
@@ -2115,6 +2126,253 @@ static int testLiveCatchUp()
         renderGen( *fx, 2, 1024, 256, 0.5f, rate );
         check( fxPlug && fxPlug->resets_ == before + 1,
                "...and a frozen effect still resets on a non-sequential page" );
+    }
+
+    return gFailures;
+}
+
+// ---------------------------------------------------------------------------
+// PROPOSAL 60 D10, QBX-425: AN INSTRUMENT'S NOTE FEED AND THE TRANSPORT
+// CONTEXT FOLLOW THE MATERIAL. render(..., automationLag = Lin) is what the
+// frozen insert hands every page (twPluginInsert::renderPageWide); a folder
+// instrument over latent lanes is the generator that sees Lin > 0. The
+// generator runs at P - Lin: feed, context, lanes, continuity, chase and
+// pre-roll. (The qxa end of it is latency_note_feed_follows.)
+// ---------------------------------------------------------------------------
+namespace {
+
+std::vector<std::vector<float>> renderGenLag( twPluginSlotProcessor &proc, int nCh,
+                                              offset_t pos, length_t len, int rate,
+                                              std::uint32_t lag )
+{
+    std::vector<std::vector<float>> in( (std::size_t)nCh,
+                                        std::vector<float>( (std::size_t)len, 0.0f ) );
+    std::vector<std::vector<float>> out( (std::size_t)nCh,
+                                         std::vector<float>( (std::size_t)len, -99.0f ) );
+    std::vector<const float *> inP( (std::size_t)nCh );
+    std::vector<float *>       outP( (std::size_t)nCh );
+    for( int c = 0; c < nCh; ++c ) {
+        inP[(std::size_t)c]  = in[(std::size_t)c].data();
+        outP[(std::size_t)c] = out[(std::size_t)c].data();
+    }
+    proc.render( inP.data(), outP.data(), len, pos, true, rate,
+                 nullptr, nullptr, 0, nullptr, 0, lag );
+    return out;
+}
+
+// A 2-in/2-out EFFECT that copies its input and records the transport
+// position of every event-aware call (the automated path).
+class CtxEffectMock : public twPlugin {
+public:
+    CtxEffectMock() { io_.audioInputs = 2; io_.audioOutputs = 2; }
+    const twPluginIoLayout &ioLayout() const override { return io_; }
+    void prepare( std::uint32_t, std::uint32_t ) override {}
+    void reset() override {}
+    void process( const float *const *in, float *const *out,
+                  std::uint32_t nframes ) override
+    {
+        for( int c = 0; c < 2; ++c ) std::copy( in[c], in[c] + nframes, out[c] );
+    }
+    void process( const float *const *in, float *const *const *outBuses,
+                  std::uint32_t nframes, const twEventList &events,
+                  twEventOut &, const twProcessContext &ctx ) override
+    {
+        positions.push_back( ctx.position );
+        for( std::uint32_t k = 0; k < events.count; ++k )
+            if( events.events[k].kind == twEventKind::ParamValue &&
+                events.events[k].time == 0 )
+                paramAt0.push_back( events.events[k].value );
+        process( in, outBuses[0], nframes );
+    }
+    std::size_t       paramCount() const override { return 1; }
+    twPluginParamInfo paramInfo( std::size_t ) const override
+    {
+        return twPluginParamInfo{ 0, "P", 0.0, 1.0, 0.0, false };
+    }
+    double getParam( std::uint32_t ) const override { return 0.0; }
+    void   setParam( std::uint32_t, double ) override {}
+    std::vector<std::uint8_t> saveState() const override { return {}; }
+    bool loadState( const std::vector<std::uint8_t> & ) override { return true; }
+
+    std::vector<std::int64_t> positions;
+    std::vector<double>       paramAt0;
+
+private:
+    twPluginIoLayout io_{};
+};
+
+// A linear lane 0 -> 1 over [0, 192000): its value names the frame it was
+// read at (v * 192000), so "evaluated at P" and "at P - Lin" differ visibly.
+std::map<std::uint32_t, std::shared_ptr<const twAutomationCurve> > rampLane()
+{
+    std::vector<twCurvePoint> pts;
+    pts.push_back( twCurvePoint{ 0,      0.0, twCurveShape::Linear, 0.0 } );
+    pts.push_back( twCurvePoint{ 192000, 1.0, twCurveShape::Linear, 0.0 } );
+    std::map<std::uint32_t, std::shared_ptr<const twAutomationCurve> > curves;
+    curves[0] = std::make_shared<const twAutomationCurve>( pts, 0.0 );
+    return curves;
+}
+
+bool sameAudio( const std::vector<std::vector<float>> &a,
+                const std::vector<std::vector<float>> &b )
+{
+    if( a.size() != b.size() ) return false;
+    for( std::size_t c = 0; c < a.size(); ++c )
+        if( a[c] != b[c] ) return false;
+    return true;
+}
+
+}  // namespace
+
+static int testNoteFeedFollowsMaterial()
+{
+    std::cout << "=== QBX-425 D10: the note feed and ctx.position at P - Lin ===" << std::endl;
+
+    tw303aEnvironment env;
+    env.setSRate( 48000 );
+    const int rate = env.getSRate();
+    const std::uint32_t lin = 1000;
+
+    // --- inv. 7: Lin 0 is the render it always was --------------------------
+    {
+        GenRig a = buildGenRig( env, 2, 2 );
+        GenRig b = buildGenRig( env, 2, 2 );
+        a.feed->add( 5000, 3000, 60, 127.0 );
+        b.feed->add( 5000, 3000, 60, 127.0 );
+        auto x = renderGen( *a.proc, 2, 0, 16384, 0.0f, rate );
+        auto y = renderGenLag( *b.proc, 2, 0, 16384, rate, 0 );
+        check( sameAudio( x, y ), "Lin 0: the instrument renders byte for byte as "
+                                  "with no lag argument (proposal 60 inv. 7)" );
+        check( x[0][4999] == 0.0f && x[0][5000] == 1.0f,
+               "...with the note at its own frame" );
+    }
+
+    // --- the feed at P - Lin ------------------------------------------------
+    {
+        GenRig r = buildGenRig( env, 2, 2 );
+        r.feed->add( 5000, 3000, 60, 127.0 );
+        auto o = renderGenLag( *r.proc, 2, 0, 16384, rate, lin );
+        check( o[0][5500] == 0.0f,
+               "Lin 1000: the note does NOT sound at its own frame on the page "
+               "(the feed at P played it Lin early against the aligned audio)" );
+        check( o[0][5999] == 0.0f && o[0][6000] == 1.0f && o[1][6000] == 1.0f,
+               "...it starts Lin later on the page, where its material sits" );
+        check( o[0][8999] == 1.0f && o[0][9000] == 0.0f,
+               "...and its note-off moves with it" );
+    }
+
+    // --- ctx.position (and the lanes) at P - Lin, not twice -----------------
+    {
+        GenRig r = buildGenRig( env, 2, 2 );
+        twTempoMap map;
+        map.setBpm( 150.0 );
+        r.proc->setTempoMap( map, true );
+        r.proc->setParamCurves( rampLane() );
+        renderGenLag( *r.proc, 2, 96000, 4096, rate, lin );
+        const twProcessContext &ctx = r.gen->lastCtx();
+        check( ctx.position == 95000,
+               "the instrument's transport context is the material's position, "
+               "P - Lin (96000 - 1000)" );
+        check( nearly( ctx.ppqPos, 95000.0 / 48000.0 * 150.0 / 60.0, 1e-9 ),
+               "...and so is the quarter-note position derived from it" );
+        check( nearly( r.gen->lastParamAt0(), 95000.0 / 192000.0, 1e-9 ),
+               "...and the lanes are read at P - Lin ONCE (95000), not at P and "
+               "not at P - 2 Lin" );
+    }
+
+    // --- the start of the timeline: P - Lin < 0 -----------------------------
+    {
+        GenRig r = buildGenRig( env, 2, 2 );
+        r.feed->add( 0, 2000, 60, 127.0 );
+        auto o = renderGenLag( *r.proc, 2, 0, 4096, rate, lin );
+        check( o[0][999] == 0.0f && o[0][1000] == 1.0f,
+               "page 0 behind Lin: the first Lin frames are material before the "
+               "timeline (silence) and a note at frame 0 sounds at page frame Lin" );
+        check( o[0][2999] == 1.0f && o[0][3000] == 0.0f, "...for its full length" );
+        check( r.gen->lastCtx().position == -1000,
+               "...and the context there is NEGATIVE, the material's own position "
+               "(a count-in to the plugin), not clamped to 0" );
+    }
+
+    // --- a held note across contiguous pages: one continuous run ------------
+    {
+        GenRig r = buildGenRig( env, 2, 2 );
+        r.feed->add( 2000, 48000, 60, 127.0 );
+        renderGenLag( *r.proc, 2, 0, 4096, rate, lin );
+        const int resets = r.gen->resets();
+        auto o = renderGenLag( *r.proc, 2, 4096, 4096, rate, lin );
+        check( r.gen->resets() == resets,
+               "contiguous pages at one Lin are contiguous MATERIAL: no reset" );
+        bool held = true;
+        for( float v : o[0] ) if( v != 1.0f ) held = false;
+        check( held, "...and the held note sounds once (1.0), never re-attacked (2.0)" );
+
+        GenRig cold = buildGenRig( env, 2, 2 );
+        cold.feed->add( 2000, 48000, 60, 127.0 );
+        auto c = renderGenLag( *cold.proc, 2, 4096, 4096, rate, lin );
+        check( sameAudio( o, c ), "...and a COLD page there is byte-identical "
+                                  "(chase + pre-roll at P - Lin)" );
+    }
+
+    // --- the shift moving under a held note (a runtime latency change) ------
+    {
+        GenRig r = buildGenRig( env, 2, 2 );
+        r.feed->add( 0, 100000, 60, 127.0 );
+        renderGenLag( *r.proc, 2, 0, 8192, rate, 0 );
+        const int resets = r.gen->resets();
+        auto o = renderGenLag( *r.proc, 2, 8192, 8192, rate, lin );
+        check( r.gen->resets() == resets + 1,
+               "Lin moving 0 -> 1000 between pages moves the material back by Lin: "
+               "a REPOSITION in the material's domain (reset + chase + pre-roll)" );
+        GenRig cold = buildGenRig( env, 2, 2 );
+        cold.feed->add( 0, 100000, 60, 127.0 );
+        auto c = renderGenLag( *cold.proc, 2, 8192, 8192, rate, lin );
+        check( sameAudio( o, c ),
+               "...so the page is the cold page at the new Lin, byte for byte, and "
+               "the held note is rebuilt once, not doubled" );
+        check( o[0][0] == 1.0f && o[0][8191] == 1.0f, "...sounding throughout" );
+    }
+
+    // --- a cycle wrap: a page behind the last one ---------------------------
+    {
+        GenRig r = buildGenRig( env, 2, 2 );
+        r.feed->add( 0, 2000, 60, 127.0 );
+        r.feed->add( 66000, 2000, 62, 127.0 );
+        renderGenLag( *r.proc, 2, 65536, 4096, rate, lin );
+        auto o = renderGenLag( *r.proc, 2, 0, 4096, rate, lin );
+        GenRig cold = buildGenRig( env, 2, 2 );
+        cold.feed->add( 0, 2000, 60, 127.0 );
+        cold.feed->add( 66000, 2000, 62, 127.0 );
+        auto c = renderGenLag( *cold.proc, 2, 0, 4096, rate, lin );
+        check( sameAudio( o, c ),
+               "a wrap back to the loop start is a reposition at P - Lin: the page "
+               "is the cold one, byte for byte" );
+    }
+
+    // --- an EFFECT's transport context ---------------------------------------
+    {
+        CtxEffectMock *mock = nullptr;
+        CtxEffectMock **slot = &mock;
+        auto proc = std::make_shared<twPluginSlotProcessor>(
+            env,
+            [slot]() -> std::unique_ptr<twPlugin> {
+                CtxEffectMock *m = new CtxEffectMock();
+                *slot = m;
+                return std::unique_ptr<twPlugin>( m );
+            },
+            twPluginIoLayout{ 2, 2 } );
+        proc->setChannelCount( 2 );
+        proc->setParamCurves( rampLane() );
+        renderGenLag( *proc, 2, 96000, 4096, rate, 0 );
+        check( mock && mock->positions.size() == 1 && mock->positions[0] == 96000,
+               "an automated effect at Lin 0 is told P (inv. 7)" );
+        renderGenLag( *proc, 2, 100096, 4096, rate, lin );
+        check( mock && mock->positions.size() == 2 && mock->positions[1] == 99096,
+               "...and behind Lin 1000 the material's position, P - Lin, where its "
+               "lanes are read" );
+        check( mock && mock->paramAt0.size() == 2 &&
+                   nearly( mock->paramAt0[1], 99096.0 / 192000.0, 1e-9 ),
+               "...the lane chased at the same frame as the context names" );
     }
 
     return gFailures;
@@ -4320,6 +4578,7 @@ int testPluginInsert()
     testEventAbi();
     testGeneratorSlot();
     testLiveCatchUp();
+    testNoteFeedFollowsMaterial();
     testAuxBuses();
     testSidechain();
 #ifdef TW_TESTCLAP_PATH

@@ -742,6 +742,18 @@ open, as built:
   no latency, so only a folder instrument over latent lanes, or an
   instrument after a latent insert, is early by Lin. Fader/pan/send curves
   are M5's.
+  *(Built, QBX-425, 2026-12-13: the frozen graph's note feed and
+  `ctx.position` are at P - Lin too. render() moves an instrument onto the
+  material's timeline -- feed, context, lanes, continuity, chase and
+  pre-roll -- and consumes the lag there so the lanes are not shifted twice;
+  an effect's context is P - Lin beside its lanes. An instrument is always
+  slot 0, so "after a latent insert" means a folder's latent clip sum.
+  Before frame Lin the material's position is negative (no events, a
+  count-in context). Lin 0 is byte-identical (inv. 7). Gates:
+  `qxa.latency_note_feed_follows`, a folder sampler over a latent lane whose
+  hits and round-robin choices equal the dry render's, file for file (on
+  main the first hit was 1000 frames early), and the D10 block of
+  plugins_test.)*
 - **Range invalidation is widened by path**: a component's pages are staled
   over `[s, e + path(this))`, the edit's material reaching it up to path
   later. Conservative, exact at 0.
@@ -1326,8 +1338,10 @@ M6 closes that. As built:
   it. With constrain on, or with no latent live chain, D is 0 and placement
   is unchanged.
 - **Not built here:** the heard playhead and meters (M11; built by QBX-415); D10 in the live lane (automation and the note feed at the
-  material's position; the pump still passes 0); the metronome crossfaded
-  across a D change (it jumps).
+  material's position; the pump still passes 0; automation built by
+  QBX-426, the note feed not); the metronome crossfaded
+  across a D change (it jumps). *(The metronome: built by QBX-428, 2026-12-13,
+  as a once-and-whole rule rather than a crossfade; shell inv. 97 item 5.)*
 
 **Correction from the build, M11 (QBX-415, 2026-12-12).** As built:
 
@@ -1547,16 +1561,34 @@ Play and the locator settles at Stop. As built:
   "until 60 lands" carry a one-line "built" note.
 - **STILL NOT COMPENSATED** (each verified against the code or a CONTRACT,
   and each said so where it is documented):
-  - **D10 in the live lane.** The live pump renders a plugin with
+  - ~~**D10 in the live lane.** The live pump renders a plugin with
     `automationLag` 0 (`twlivepump.cc`, the slot `render()` call) and applies
     the fader Envelope at the block's position (`applyGain(..., pos, ...)`),
     so automation in a monitored chain is not moved onto its material
-    (M10's "not built"; plugins CONTRACT D10 item, mix CONTRACT A4).
-  - **An instrument's note feed and `ctx.position`** in the frozen graph:
+    (M10's "not built"; plugins CONTRACT D10 item, mix CONTRACT A4).~~
+    *(QBX-426, 2026-12-13: **built.** Measured first on main (`15148a37`):
+    two tracks on one input, dry and behind a 4800 insert, with a gain-lane
+    step and a fader step -- the latent channel's gain opened 4800 frames
+    early and its fader dropped 4800 early, where the frozen render of the
+    same chain had the channels equal. `computeLatency()` now gives each
+    plan track `insertLin[k]` (the live path in front of slot k) and
+    `faderLin` (its live path); the pump passes the first as
+    `render(..., automationLag)` and evaluates the fader Envelope at
+    `pos - faderLin`. THE CONSTRAIN RULE: constrain moves the backing and
+    nothing in the live lane's processing, so the lags are the same with it
+    on (shell inv. 98 item 5). A bypassed latent insert keeps its latency in
+    the lags (D13). A live lane feeds no send, so there is no send curve to
+    move. Gates: `qxa.live_automation_follows`, `playback_test` "QBX-426".
+    Merged together with QBX-425, whose instrument branch of `render()`
+    runs entirely at `startPos - automationLag`, the live lag reaches a
+    live instrument's note feed too (a live folder instrument over latent
+    live lanes); that combination is NOT gated.)*
+  - ~~**An instrument's note feed and `ctx.position`** in the frozen graph:
     only parameter lanes are at `P - Lin` (`buildAutomationForChunk_nolock`);
     the transport context is `startPos + off`. An instrument after a latent
     insert, or on a folder over latent lanes, plays early by Lin (M4's limit;
-    plugins CONTRACT D10 item).
+    plugins CONTRACT D10 item).~~ *(Built, QBX-425, 2026-12-13: the M4
+    correction's note.)*
   - ~~**Automation written from a control while playing** lands at the RAW
     locator, not the heard position (`localLocatorPos()`; shell inv. 6; M11's
     "deliberately unchanged"). Moving it would be automation-write latency
@@ -1566,8 +1598,14 @@ Play and the locator settles at Stop. As built:
     heard position: a control's write tick, split at the playhead, the head's
     tick, a Read lane's point, and the write pass's end at Stop. Shell inv. 6;
     gate `playhead_edit_heard`.)*
-  - **The metronome across a D change** jumps, uncrossfaded (shell inv. 97's
-    NOT GATED list; M10's "not built").
+  - ~~**The metronome across a D change** jumps, uncrossfaded (shell inv. 97's
+    NOT GATED list; M10's "not built").~~ *(Built 2026-12-13, QBX-428: not a
+    crossfade but a rule, shell inv. 97 item 5 -- every beat sounds once and
+    whole, at the new read only when its onset is at or after the flip under
+    both reads, else at the old one. Main doubled the beat in the repeated
+    stretch and dropped the one in the skipped stretch, measured; a crossfade
+    would have kept both faults. Gates: `live_metronome_d_change`,
+    `playback_test` "QBX-428".)*
   - **AU**: the latency is read at prepare and after a state only; no
     notification is watched (plugins CONTRACT, under M3). AU has no
     state-dirty callback either (plugins CONTRACT, the dirty-mark item),

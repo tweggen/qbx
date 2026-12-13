@@ -142,11 +142,20 @@ void LiveGraphPump::loop()
 // timeline we are abandoning, and the consumer's keep-the-future rule would
 // hold it forever -- so the run id is bumped here and the consumer drops the
 // stale entries on its next call, which is what unblocks the producer.
-void LiveGraphPump::applyReposition( const twLivePlan &plan, offset_t want )
+void LiveGraphPump::applyReposition( const twLivePlan &plan, offset_t want,
+                                     bool keepsTimeline )
 {
     nextPos_    = want;
     blockIndex_ = 0;
     repositionReq_.store( false, std::memory_order_release );
+    // QBX-428: a seek, a wrap or a transport edge leaves nothing to keep
+    // whole -- the click is the plain read at the plan's offset from here (a
+    // move kept past a seek back would put the beats before its flip at the
+    // old read). An explicit reposition onto the timeline the RT is already
+    // playing (an arm publishes and repositions, with the clock inside what
+    // we rendered) is NOT a seek: what was heard before `want` was the old
+    // plan's, so a move adopted with it begins at `want`. No deallocation.
+    if( !keepsTimeline ) posMoves_.clear();
     repositions_.fetch_add( 1, std::memory_order_relaxed );
     ring_.setRun( ++runId_ );
     for( const twLiveTrackPlan &t : plan.tracks )
@@ -271,6 +280,10 @@ bool LiveGraphPump::renderOneBlock()
 
     bool     reposition = forced || !havePos_ || ( havePos_ && playing != wasPlaying_ );
     bool     catchUp    = false;
+    // QBX-428: the reposition lands on the timeline the RT is playing (an
+    // explicit request with the clock inside, or just behind, what we
+    // rendered) -- see applyReposition().
+    bool     keepsTimeline = false;
     offset_t want       = havePos_ ? nextPos_ : plan->stoppedAnchor;
 
     if( playing ) {
@@ -315,6 +328,9 @@ bool LiveGraphPump::renderOneBlock()
                 // so invited the next late wake-up. Beyond the bound (a real
                 // seek) re-rendering the gap would cost more than that, so it
                 // stays a reposition.
+                if( forced && playing == wasPlaying_ &&
+                    nf - nextPos_ <= (offset_t)audio::twPluginSlotProcessor::kLiveCatchUpMaxFrames )
+                    keepsTimeline = true;
                 if( !reposition &&
                     nf - nextPos_ <= (offset_t)audio::twPluginSlotProcessor::kLiveCatchUpMaxFrames ) {
                     catchUp = true;
@@ -331,6 +347,7 @@ bool LiveGraphPump::renderOneBlock()
                 want       = nf;
             } else if( forced ) {
                 want = nf;
+                keepsTimeline = ( playing == wasPlaying_ );
             }
 
             lateReleased_ = false;
@@ -343,7 +360,7 @@ bool LiveGraphPump::renderOneBlock()
                 // rendering this block: the RT is ahead of us and the next
                 // call must not count the same jump twice.
                 if( reposition ) {
-                    applyReposition( *plan, want );
+                    applyReposition( *plan, want, keepsTimeline );
                     havePos_    = true;
                     wasPlaying_ = playing;
                 }
@@ -364,7 +381,7 @@ bool LiveGraphPump::renderOneBlock()
     // creates: the ring is full of the run we are abandoning, and the run bump
     // inside applyReposition() is what tells the consumer to throw it away and
     // let the producer back in.
-    if( reposition ) applyReposition( *plan, want );
+    if( reposition ) applyReposition( *plan, want, keepsTimeline );
     else if( catchUp ) {
         // No new RUN: everything still queued is behind `want`, and the
         // consumer drops wholly-behind entries itself (twlivering.cc). No
@@ -480,10 +497,22 @@ void LiveGraphPump::renderTrack( const twLivePlan &plan, int index, length_t fra
     if( t.input ) {
         // PROPOSAL 60 M10: a POSITIONAL source (the metronome) is pulled where
         // its sound leaves the plan D late (twLiveTrackPlan::inputOffset); a
-        // stream ignores the position.
-        const offset_t at = t.positional ? pos + (offset_t)t.inputOffset : pos;
-        const std::size_t got =
-            t.input->pull( outPtrs_.data(), (std::size_t)nch, (std::size_t)frames, at );
+        // stream ignores the position. QBX-428: across a MOVED offset (a
+        // change of D) the source is told where the read was and where the
+        // move began, so it can keep each beat once and whole.
+        PositionalMove *mv = nullptr;
+        if( t.positional && t.key != 0 )
+            for( PositionalMove &m : posMoves_ )
+                if( m.key == t.key ) { mv = &m; break; }
+        std::size_t got;
+        if( mv ) {
+            if( !mv->begun ) { mv->at = pos; mv->begun = true; }
+            got = t.input->pullAcrossMove( outPtrs_.data(), (std::size_t)nch,
+                                           (std::size_t)frames, pos, mv->to, mv->from, mv->at );
+        } else {
+            const offset_t at = t.positional ? pos + (offset_t)t.inputOffset : pos;
+            got = t.input->pull( outPtrs_.data(), (std::size_t)nch, (std::size_t)frames, at );
+        }
         if( got < (std::size_t)frames )
             shortfalls_.fetch_add( 1, std::memory_order_relaxed );
     }
@@ -572,7 +601,14 @@ void LiveGraphPump::renderTrack( const twLivePlan &plan, int index, length_t fra
             outPtrs_[(std::size_t)c] = dst + (std::size_t)c * stride;
         }
         in = inPtrs_.data();
-        s->render( in, outPtrs_.data(), frames, pos, /*positional=*/true, plan.sampleRate );
+        // QBX-426 (proposal 60 D10): the slot's Lin, so its parameter lanes
+        // are built at pos - Lin, on the material it is processing -- the
+        // frozen insert's render(..., automationLag) (M4). 0 for a plan that
+        // never ran computeLatency(), and for every slot with no latent
+        // insert in front of it: the pre-QBX-426 call.
+        const std::uint32_t lag = si < t.insertLin.size() ? t.insertLin[si] : 0u;
+        s->render( in, outPtrs_.data(), frames, pos, /*positional=*/true, plan.sampleRate,
+                   nullptr, nullptr, 0, nullptr, 0, lag );
         if( twLivePlan::DelayLine *bl = plan.findDelayLine( index, (int)si ) ) {
             if( s->bypassDelayFrames() > 0 ) {
                 // The copy the bypass made IS the input: delay it in place.
@@ -595,12 +631,18 @@ void LiveGraphPump::renderTrack( const twLivePlan &plan, int index, length_t fra
 
     // 3. THE FADER — the same twGainStage arithmetic a frozen page gets, over
     //    the Envelope the plan snapshotted. In place: applyGain allows it.
+    //
+    //    QBX-426 (proposal 60 D10, M5's rule): evaluated at the MATERIAL's
+    //    position, pos - faderLin (the track's live path), as the frozen gain
+    //    stage evaluates at P - Lin: a volume, mute or pan step lands on the
+    //    frame of material it was written for, behind a latent chain too.
+    const offset_t curvePos = pos - (offset_t)t.faderLin;
     for( idx_t c = 0; c < nch; ++c ) {
         float *ch = sig + (std::size_t)c * stride;
         // Channel and width are REQUIRED (proposal 49 T5): the plan's pan is
         // per channel, and this is the call that would otherwise have panned
         // both channels with channel 0's gain.
-        twGainStage::applyGain( ch, ch, frames, pos, t.gain, c, nch );
+        twGainStage::applyGain( ch, ch, frames, curvePos, t.gain, c, nch );
     }
 
     // 4. THE CHANNEL MAP. Empty is the identity, which is every track today, so
@@ -647,6 +689,31 @@ void LiveGraphPump::carryLatencyState( const twLivePlan *prev, const twLivePlan 
                 if( l && l->key == to->key && l->slot == to->slot ) from = l;
             }
         twLivePlan::carryDelayLine( from, *to, next.fadeFrames );
+    }
+    // QBX-428: positional inputs (the metronome), by track key. A moved
+    // offset starts a move from the old one; an unmoved offset keeps the move
+    // already running toward it; anything else has none.
+    {
+        std::vector<PositionalMove> moves;
+        if( prev )
+            for( const twLiveTrackPlan &t : next.tracks ) {
+                if( !t.positional || t.key == 0 ) continue;
+                const twLiveTrackPlan *pt = nullptr;
+                for( const twLiveTrackPlan &o : prev->tracks )
+                    if( o.key == t.key ) { pt = &o; break; }
+                if( !pt || !pt->positional ) continue;
+                if( pt->inputOffset != t.inputOffset ) {
+                    PositionalMove m;
+                    m.key  = t.key;
+                    m.from = pt->inputOffset;
+                    m.to   = t.inputOffset;
+                    moves.push_back( m );
+                    continue;
+                }
+                for( const PositionalMove &m : posMoves_ )
+                    if( m.key == t.key && m.to == t.inputOffset ) { moves.push_back( m ); break; }
+            }
+        posMoves_.swap( moves );
     }
     // Frozen read offsets, by (track key, component).
     if( !prev ) return;

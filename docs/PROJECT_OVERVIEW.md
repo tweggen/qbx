@@ -178,15 +178,15 @@ depends on where it was *measured*, it names the gate document.
    and every edit at the playhead while playing (automation written from a
    control, split, the write pass's end at Stop) lands at that heard position
    (QBX-427).
-   Still NOT compensated: inside the live lane, plugin and fader automation
-   and an instrument's notes are evaluated at the block's position, not the
-   material's (60 D10 is built for the frozen graph only); in the frozen graph,
-   an instrument's note feed and the transport position a plugin is handed
-   are not shifted either (an instrument after a latent insert, or on a folder
-   over latent lanes, plays early by that latency);
-   the metronome jumps uncrossfaded when D changes; an Audio Unit's latency is
+   Plugin and fader automation follow the material in the live lane too
+   (QBX-426), with constrain on or off, and since QBX-425 an instrument's
+   notes and the transport position a plugin is handed follow it in the
+   frozen graph (a folder instrument over latent lanes plays with them).
+   Still NOT compensated: an Audio Unit's latency is
    read only when it is prepared or loads a state, and a VST3 latency change
    is picked up by a 100 ms poll (60 §8, the M3, M8 and M12 corrections).
+   Across a change of D the click keeps every beat once and whole (QBX-428,
+   shell inv. 97 item 5).
 
 ## Build
 

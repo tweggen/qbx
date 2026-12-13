@@ -1,0 +1,211 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-426 (PROPOSAL 60 D10 IN THE LIVE LANE): AUTOMATION AND FADER CURVES IN
+  A MONITORED LATENT CHAIN FOLLOW THEIR MATERIAL, AS IN THE FROZEN GRAPH.
+
+  Input: SMARAGD_AUDIO_INPUT_BACKEND=file:../test_autosaw.wav (a continuous
+  sawtooth, both channels equal), the capture backend at
+  SMARAGD_CAPTURE_SPEED=1 (RUN_SERIAL, a wall-clock case).
+
+  Two tracks, ONE chain shape each, panned apart:
+    track 0, hard LEFT:  tw.test.clap.gain in slot 0;
+    track 1, hard RIGHT: tw.test.clap.latency at 4800 in slot 0, then the same
+                         gain plugin in slot 1.
+  Both carry the same two lanes: the gain plugin's Gain STEPS 0 -> 1 at T1 =
+  144000, and the fader's self:Volume steps 0 dB -> -12 dB at T2 = 216000.
+
+  (F) THE FROZEN GRAPH, the reference: the sawtooth as clips on both tracks,
+      rendered. Track 1's gain slot has Lin 4800 and its fader Lin 4800 (M4,
+      M5), so both steps land on the material's frame and the two channels
+      are EQUAL, byte for byte (latency_automation_follows' claim, with a
+      fader step added). The clips are then removed.
+  (A) THE LIVE LANE: both tracks armed on one input (valid since QBX-401) and
+      monitored, armed while PLAYING (the automation runs only then). The
+      plan aligns track 0 to track 1 (a 4800 line at the live sum, M10), and
+      since QBX-426 hands track 1's gain slot automationLag 4800 and
+      evaluates its fader at pos - 4800 (the plan's autoLag= seam says so).
+      One pump block feeds both tracks, so the channels carry no scheduling
+      jitter against each other: the gain step's onset difference is exactly
+      0 and the channels are EQUAL around both steps: the frozen result.
+      ON MAIN (measured): the right channel opened 4800 frames EARLY
+      (assert-audio-onset refChannel: -4800) and its fader dropped 4800
+      frames early (the channels differ around T2).
+  (B) THE SAME WITH TRACK 1's LATENT INSERT BYPASSED (D13): a bypassed insert
+      keeps its latency (the pump delays its bypass copy), so the lags do not
+      move and the channels stay equal.
+  (C) CONSTRAIN ON. THE RULE (shell inv. 98): constrain moves the BACKING
+      (D = 0), never the live lane's processing, so automation still follows
+      the material: the plan's lags are unchanged and the channels are equal.
+      Dropping the lags under constrain (lag 0, main's evaluation) would put
+      the right channel's steps 4800 early again.
+
+  The capture is not stripped (the live lane is silent until the gain opens,
+  so stripping would cut into the material): capture frame 0 is the device
+  start, about the transport's 0, and every window is wide enough for that
+  slip. The left channel is the dry control: its lags are 0 on main and here.
+-->
+<SActionScript version="1" name="live_automation_follows">
+
+  <setup project="new"/>
+
+  <actions>
+    <!-- The constrain key is per-USER and this run's config dir outlives it:
+         start from OFF and put whatever was there back at exit. -->
+    <set-option key="transport/constrainDelayCompensation" value="false"
+                restoreAtExit="1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <set-track-pan trackPath="0" pan="-1"/>
+    <set-track-pan trackPath="1" pan="1"/>
+
+    <insert-plugin trackPath="0" slotIndex="0" format="clap"
+                   uid="tw.test.clap.gain" name="Test Gain" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <insert-plugin trackPath="1" slotIndex="0" format="clap"
+                   uid="tw.test.clap.latency" name="Smaragd Test Latency" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <set-plugin-param trackPath="1" slotIndex="0" paramId="1" value="4800"/>
+    <assert-plugin-latency trackPath="1" slotIndex="0" contains="cached=4800|"/>
+    <insert-plugin trackPath="1" slotIndex="1" format="clap"
+                   uid="tw.test.clap.gain" name="Test Gain" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+
+    <!-- The two lanes, the same on both tracks. -->
+    <add-automation-lane owner="0" slotIndex="0" target="param:0" mode="read" name="Gain"/>
+    <add-automation-point owner="0" slotIndex="0" target="param:0" time="0" value="0.0" curve="step"/>
+    <add-automation-point owner="0" slotIndex="0" target="param:0" time="144000" value="1.0" curve="step"/>
+    <add-automation-lane owner="1" slotIndex="1" target="param:0" mode="read" name="Gain"/>
+    <add-automation-point owner="1" slotIndex="1" target="param:0" time="0" value="0.0" curve="step"/>
+    <add-automation-point owner="1" slotIndex="1" target="param:0" time="144000" value="1.0" curve="step"/>
+    <add-automation-lane owner="0" target="self:Volume" mode="read" name="Vol"/>
+    <add-automation-point owner="0" target="self:Volume" time="0" value="0" curve="step"/>
+    <add-automation-point owner="0" target="self:Volume" time="216000" value="-12" curve="step"/>
+    <add-automation-lane owner="1" target="self:Volume" mode="read" name="Vol"/>
+    <add-automation-point owner="1" target="self:Volume" time="0" value="0" curve="step"/>
+    <add-automation-point owner="1" target="self:Volume" time="216000" value="-12" curve="step"/>
+
+    <!-- ===== (F) the frozen graph: the reference ======================== -->
+    <add-sample trackPath="0" filePath="../test_autosaw.wav" timePos="0"/>
+    <add-sample trackPath="0" filePath="../test_autosaw.wav" timePos="192000"/>
+    <add-sample trackPath="1" filePath="../test_autosaw.wav" timePos="0"/>
+    <add-sample trackPath="1" filePath="../test_autosaw.wav" timePos="192000"/>
+    <assert-path-latency trackPath="1" slot="1" own="0" path="4800" lin="4800"/>
+    <render filename="laf_frozen.wav" format="wav" quality="10" durationSec="5.0"/>
+    <assert-audio-onset filename="laf_frozen.wav" channel="1" refChannel="0"
+                        minFrame="0" maxFrame="0"/>
+    <assert-channels-differ filename="laf_frozen.wav" channelA="0" channelB="1"
+                            minRmsDelta="0" minDiffRms="0.000000001" expectReject="true"/>
+    <assert-render-policy maxMissPages="0"/>
+    <remove-sample trackPath="1" clipIndex="1"/>
+    <remove-sample trackPath="1" clipIndex="0"/>
+    <remove-sample trackPath="0" clipIndex="1"/>
+    <remove-sample trackPath="0" clipIndex="0"/>
+
+    <set-track-input trackPath="0" input="audio:file:3"/>
+    <set-track-input trackPath="1" input="audio:file:3"/>
+    <set-monitor-mode trackPath="0" mode="on"/>
+    <set-monitor-mode trackPath="1" mode="on"/>
+
+    <!-- ===== (A) the live lane, constrain off ============================ -->
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead minAdvance="4096" timeoutMs="30000"/>
+    <wait-ms ms="1000"/>
+    <arm-track trackPath="0" armed="1"/>
+    <arm-track trackPath="1" armed="1"/>
+    <wait-ms ms="4300"/>
+    <assert-live-plan contains=" backingDelay=4800 liveLatency=4800 constrain=0 "/>
+    <assert-live-plan contains=":0/[0];"/>
+    <assert-live-plan contains=":4800/[0,4800];live sum:4800/[]"/>
+    <toggle-playback play="0"/>
+    <dump-playback-capture filename="laf_live.wav" minFrames="236000"/>
+    <!-- The gain step: the right channel opens with the left, exactly. -->
+    <assert-audio-onset filename="laf_live.wav" channel="1" refChannel="0"
+                        minFrame="0" maxFrame="0"/>
+    <!-- Not vacuous: both channels sound between the steps. -->
+    <assert-audio-energy filename="laf_live.wav" channel="0" startFrame="170000"
+                         frameCount="30000" minRms="0.05" maxRms="0.95"/>
+    <assert-audio-energy filename="laf_live.wav" channel="1" startFrame="170000"
+                         frameCount="30000" minRms="0.05" maxRms="0.95"/>
+    <!-- ...and the channels are EQUAL around it (on main the right channel
+         sounded alone for 4800 frames in here) and around the fader step
+         (on main the right channel dropped 4800 frames before the left). -->
+    <assert-channels-differ filename="laf_live.wav" channelA="0" channelB="1"
+                            startFrame="141952" frameCount="15000"
+                            minRmsDelta="0" minDiffRms="0.000000001" expectReject="true"/>
+    <assert-channels-differ filename="laf_live.wav" channelA="0" channelB="1"
+                            startFrame="213952" frameCount="15000"
+                            minRmsDelta="0" minDiffRms="0.000000001" expectReject="true"/>
+    <arm-track trackPath="0" armed="0"/>
+    <arm-track trackPath="1" armed="0"/>
+    <wait-ms ms="300"/>
+
+    <!-- ===== (B) track 1's latent insert bypassed (D13) ================== -->
+    <set-plugin-bypass trackPath="1" slotIndex="0" bypassed="true"/>
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead minAdvance="4096" timeoutMs="30000"/>
+    <wait-ms ms="1000"/>
+    <arm-track trackPath="0" armed="1"/>
+    <arm-track trackPath="1" armed="1"/>
+    <wait-ms ms="4300"/>
+    <assert-live-plan contains=" backingDelay=4800 liveLatency=4800 constrain=0 "/>
+    <assert-live-plan contains=":4800/[0,4800];live sum:4800/[]"/>
+    <toggle-playback play="0"/>
+    <dump-playback-capture filename="laf_bypass.wav" minFrames="236000"/>
+    <assert-audio-onset filename="laf_bypass.wav" channel="1" refChannel="0"
+                        minFrame="0" maxFrame="0"/>
+    <!-- Not vacuous: both channels sound between the steps. -->
+    <assert-audio-energy filename="laf_bypass.wav" channel="0" startFrame="170000"
+                         frameCount="30000" minRms="0.05" maxRms="0.95"/>
+    <assert-audio-energy filename="laf_bypass.wav" channel="1" startFrame="170000"
+                         frameCount="30000" minRms="0.05" maxRms="0.95"/>
+    <assert-channels-differ filename="laf_bypass.wav" channelA="0" channelB="1"
+                            startFrame="141952" frameCount="15000"
+                            minRmsDelta="0" minDiffRms="0.000000001" expectReject="true"/>
+    <assert-channels-differ filename="laf_bypass.wav" channelA="0" channelB="1"
+                            startFrame="213952" frameCount="15000"
+                            minRmsDelta="0" minDiffRms="0.000000001" expectReject="true"/>
+    <arm-track trackPath="0" armed="0"/>
+    <arm-track trackPath="1" armed="0"/>
+    <set-plugin-bypass trackPath="1" slotIndex="0" bypassed="false"/>
+    <wait-ms ms="300"/>
+
+    <!-- ===== (C) constrain on: automation still follows the material ===== -->
+    <set-option key="transport/constrainDelayCompensation" value="true"/>
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead minAdvance="4096" timeoutMs="30000"/>
+    <wait-ms ms="1000"/>
+    <arm-track trackPath="0" armed="1"/>
+    <arm-track trackPath="1" armed="1"/>
+    <wait-ms ms="4300"/>
+    <assert-live-plan contains=" backingDelay=0 liveLatency=4800 constrain=1 "/>
+    <assert-live-plan contains=":4800/[0,4800];live sum:4800/[]"/>
+    <toggle-playback play="0"/>
+    <dump-playback-capture filename="laf_constrain.wav" minFrames="236000"/>
+    <assert-audio-onset filename="laf_constrain.wav" channel="1" refChannel="0"
+                        minFrame="0" maxFrame="0"/>
+    <!-- Not vacuous: both channels sound between the steps. -->
+    <assert-audio-energy filename="laf_constrain.wav" channel="0" startFrame="170000"
+                         frameCount="30000" minRms="0.05" maxRms="0.95"/>
+    <assert-audio-energy filename="laf_constrain.wav" channel="1" startFrame="170000"
+                         frameCount="30000" minRms="0.05" maxRms="0.95"/>
+    <assert-channels-differ filename="laf_constrain.wav" channelA="0" channelB="1"
+                            startFrame="141952" frameCount="15000"
+                            minRmsDelta="0" minDiffRms="0.000000001" expectReject="true"/>
+    <assert-channels-differ filename="laf_constrain.wav" channelA="0" channelB="1"
+                            startFrame="213952" frameCount="15000"
+                            minRmsDelta="0" minDiffRms="0.000000001" expectReject="true"/>
+    <arm-track trackPath="0" armed="0"/>
+    <arm-track trackPath="1" armed="0"/>
+    <set-option key="transport/constrainDelayCompensation" value="false"/>
+
+    <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="2"/>
+  </assertions>
+
+</SActionScript>

@@ -2496,5 +2496,19 @@ QString SLiveMonitor::describePlan() const
                    .arg( (qlonglong) tp.inputOffset );
     }
     s += lat.join( ';' );
+    // QBX-426 (proposal 60 D10 in the live lane), APPENDED: per track
+    // name:faderLin/[insertLin,...] -- the lags behind the block position at
+    // which the pump evaluates the fader Envelope and hands each slot its
+    // automationLag, read off the plan the pump holds.
+    QStringList lags;
+    for( const twLiveTrackPlan &tp : plan->tracks ) {
+        QStringList ins;
+        for( std::uint32_t x : tp.insertLin ) ins << QString::number( x );
+        lags << QStringLiteral( "%1:%2/[%3]" )
+                    .arg( QString::fromStdString( tp.name ) )
+                    .arg( tp.faderLin )
+                    .arg( ins.join( ',' ) );
+    }
+    s += QStringLiteral( " autoLag=" ) + lags.join( ';' );
     return s;
 }

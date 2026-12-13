@@ -182,9 +182,9 @@ public:
     // the walk reports it as moved and bumps the epoch.
     //
     // The live pump does not come through here: it applies the same Envelope
-    // to the block it rendered at the block's position (Lin 0 in the live
-    // lane: M10 gave the live lane path latencies and delay lines, but not
-    // D10, so a live fader is not moved onto its material's position).
+    // to the block it rendered, at the block's position minus the track's
+    // live path (twLiveTrackPlan::faderLin, QBX-426) -- the same rule, with
+    // the live lane's latency.
     LatencyVisit walkLatency( LatencyWalk &walk ) override;
     std::uint32_t inputLatencyFrames() const
     { return inputLatency_.load( std::memory_order_acquire ); }

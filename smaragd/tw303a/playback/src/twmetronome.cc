@@ -123,21 +123,65 @@ std::size_t twMetronomeSource::pull( float *const *out, std::size_t channels,
         if( at >= blockEnd ) break;
         if( at >= cfg_.rangeEnd ) break;
         if( at < cfg_.rangeStart ) continue;
-        const std::int64_t rel = (std::int64_t) at - (std::int64_t) pos;
-        if( rel + (std::int64_t) clickFrames_ <= 0 ) continue;   // wholly behind
+        mixClick_( out, channels, frames, k, (std::int64_t) at - (std::int64_t) pos );
+    }
+    return frames;
+}
 
-        const std::vector<float> &wave = isAccent( k ) ? accentWave_ : beatWave_;
-        const std::size_t srcFrom = ( rel < 0 ) ? (std::size_t) ( -rel ) : 0;
-        const std::size_t dstFrom = ( rel > 0 ) ? (std::size_t) rel : 0;
-        if( srcFrom >= wave.size() || dstFrom >= frames ) continue;
-        const std::size_t n = std::min( wave.size() - srcFrom, frames - dstFrom );
+void twMetronomeSource::mixClick_( float *const *out, std::size_t channels,
+                                   std::size_t frames, std::int64_t k, std::int64_t rel )
+{
+    if( rel + (std::int64_t) clickFrames_ <= 0 ) return;     // wholly behind
+    if( rel >= (std::int64_t) frames ) return;               // wholly ahead
 
-        for( std::size_t c = 0; c < channels; ++c ) {
-            float *d = out[c];
-            if( !d ) continue;
-            for( std::size_t i = 0; i < n; ++i ) d[dstFrom + i] += wave[srcFrom + i];
-        }
-        if( rel >= 0 ) clicks_.fetch_add( 1, std::memory_order_relaxed );
+    const std::vector<float> &wave = isAccent( k ) ? accentWave_ : beatWave_;
+    const std::size_t srcFrom = ( rel < 0 ) ? (std::size_t) ( -rel ) : 0;
+    const std::size_t dstFrom = ( rel > 0 ) ? (std::size_t) rel : 0;
+    if( srcFrom >= wave.size() || dstFrom >= frames ) return;
+    const std::size_t n = std::min( wave.size() - srcFrom, frames - dstFrom );
+
+    for( std::size_t c = 0; c < channels; ++c ) {
+        float *d = out[c];
+        if( !d ) continue;
+        for( std::size_t i = 0; i < n; ++i ) d[dstFrom + i] += wave[srcFrom + i];
+    }
+    if( rel >= 0 ) clicks_.fetch_add( 1, std::memory_order_relaxed );
+}
+
+// QBX-428: THE RULE, per beat. Each beat k has two candidate onsets on the
+// heard side, one per read: `ho` at the old offset, `hn` at the new. It sounds
+// at `hn` only if neither read had started it before the flip; otherwise at
+// `ho`. That one comparison is the whole of "once and whole":
+//   D grew  (hn = ho + |dD|): ho < flipAt means the old read already started
+//           it -- it finishes there and is not started again at hn;
+//   D shrank (hn = ho - |dD|): hn < flipAt <= ho means the jump passed over
+//           it -- it sounds at ho rather than not at all;
+// and every beat gets exactly one onset. The candidate beats are those whose
+// EITHER onset can overlap the block, so the scan is widened by both offsets.
+std::size_t twMetronomeSource::pullAcrossMove( float *const *out, std::size_t channels,
+                                               std::size_t frames, offset_t pos,
+                                               std::int64_t toOffset,
+                                               std::int64_t fromOffset, offset_t flipAt )
+{
+    if( !out || channels == 0 || frames == 0 ) return frames;
+    if( clickFrames_ == 0 ) return frames;
+
+    const std::int64_t lo = std::min( toOffset, fromOffset );
+    const std::int64_t hi = std::max( toOffset, fromOffset );
+    const std::int64_t first = beatAtOrBefore(
+        (offset_t) ( (std::int64_t) pos - (std::int64_t) clickFrames_ + 1 + lo ) );
+    const std::int64_t beatEnd = (std::int64_t) pos + (std::int64_t) frames + hi;
+
+    for( std::int64_t k = first;; ++k ) {
+        const offset_t b = frameOfBeat( k );
+        if( (std::int64_t) b >= beatEnd ) break;
+        if( b >= cfg_.rangeEnd ) break;
+        if( b < cfg_.rangeStart ) continue;
+        const std::int64_t ho = (std::int64_t) b - fromOffset;
+        const std::int64_t hn = (std::int64_t) b - toOffset;
+        const std::int64_t at = ( ho >= (std::int64_t) flipAt && hn >= (std::int64_t) flipAt )
+                                    ? hn : ho;
+        mixClick_( out, channels, frames, k, at - (std::int64_t) pos );
     }
     return frames;
 }
