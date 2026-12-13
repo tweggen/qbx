@@ -4465,6 +4465,174 @@ int main()
         CHECK(ok1 && bad1 == 0, "M10: the moved read is crossfaded from the old offset, then the new");
     }
 
+    // QBX-426 (PROPOSAL 60 D10 IN THE LIVE LANE): THE LIVE PUMP'S AUTOMATION
+    // FOLLOWS THE MATERIAL, AS THE FROZEN CHAIN'S DOES. One chain, built twice:
+    // tw.test.clap.latency (its default Latency, 1000) then tw.test.clap.gain
+    // with a STEP lane on its gain (0 until T1, then 1), then a fader whose
+    // self:Volume lane (Read) steps from 0 dB to -6.0206 dB at T2. The FROZEN
+    // chain (twPluginInsert x2 -> twGainStage, published by the latency walk)
+    // evaluates the gain lane and the fader at P - 1000 (M4, M5); the LIVE
+    // plan over two more processors, fed by the same pure function of
+    // position, must produce the same frames, sample for sample, across the
+    // pump's 1024-frame blocks (both plugins are partition-invariant: a delay
+    // line and a sample-accurate gain). Main's pump (automationLag 0, the
+    // fader at the block position) opened the gain and dropped the fader 1000
+    // frames early in the material.
+    {
+        printf("\n=== QBX-426: the live pump's automation follows the material ===\n");
+        const int      rate  = (int) env.getSRate();
+        constexpr length_t BLOCK = 1024;
+        constexpr int      NBLK  = 32;
+        constexpr offset_t T1 = 9500, T2 = 21700, LAT = 1000;
+
+        auto mkDesc = [](const char *uid, const char *name) {
+            twPluginDescriptor d;
+            d.format = "clap";
+            d.uid    = uid;
+            d.path   = TW_TESTCLAP_PATH;
+            d.name   = name;
+            return d;
+        };
+        const twPluginDescriptor dLat  = mkDesc("tw.test.clap.latency", "Smaragd Test Latency");
+        const twPluginDescriptor dGain = mkDesc("tw.test.clap.gain", "Smaragd Test Gain");
+        auto mkProc = [&](const twPluginDescriptor &d) {
+            auto p = std::make_shared<twPluginSlotProcessor>(
+                env, [d] { return pluginRegistry().instantiate(d); },
+                twPluginIoLayout{ 2, 2 });
+            p->setChannelCount(2);
+            return p;
+        };
+        std::map<std::uint32_t, std::shared_ptr<const twAutomationCurve> > gainLane;
+        gainLane[0] = std::make_shared<const twAutomationCurve>(
+            std::vector<twCurvePoint>{ twCurvePoint{ 0,  0.0, twCurveShape::Step, 0.0 },
+                                       twCurvePoint{ T1, 1.0, twCurveShape::Step, 0.0 } },
+            0.0);
+        auto volLane = std::make_shared<const twAutomationCurve>(
+            std::vector<twCurvePoint>{ twCurvePoint{ 0,  0.0,     twCurveShape::Step, 0.0 },
+                                       twCurvePoint{ T2, -6.0206, twCurveShape::Step, 0.0 } },
+            0.0);
+
+        // (1) THE FROZEN CHAIN, on this thread (render policy Any).
+        auto latF  = mkProc(dLat);
+        auto gainF = mkProc(dGain);
+        gainF->setParamCurves(gainLane);
+        auto src = std::make_shared<PosSource>(env, 2);
+        src->init();
+        auto insA = std::make_shared<twPluginInsert>(env, latF);
+        insA->init();
+        insA->setInput(0, src->linkOutput(0));
+        auto insB = std::make_shared<twPluginInsert>(env, gainF);
+        insB->init();
+        insB->setInput(0, insA->linkOutput(0));
+        auto gs = std::make_shared<twGainStage>(env);
+        gs->init();
+        gs->setChannels(2);
+        gs->setInput(0, insB->linkOutput(0));
+        gs->setVolumeCurve(volLane, true);
+        const std::uint32_t pathF = twComponent::publishPathLatency(gs);
+        CHECK(latF->latencyFrames() == (std::uint32_t) LAT && pathF == (std::uint32_t) LAT &&
+              insB->inputLatencyFrames() == (std::uint32_t) LAT &&
+              gs->inputLatencyFrames() == (std::uint32_t) LAT,
+              "QBX-426: the frozen chain's gain slot and fader have Lin 1000");
+        std::shared_ptr<twOutputPage> ref = gs->freezePage(
+            0, nullptr, 0, (length_t) twOutputPage::FRAME_CAPACITY, rate, nullptr);
+        CHECK(ref && ref->channels() == 2 && ref->validFrames >= NBLK * BLOCK,
+              "QBX-426: the frozen reference page renders");
+
+        // (2) THE LIVE PLAN over the same chain.
+        auto latL  = mkProc(dLat);
+        auto gainL = mkProc(dGain);
+        gainL->setParamCurves(gainLane);
+        latL->setLiveOwned(true);
+        gainL->setLiveOwned(true);
+        auto plan = std::make_shared<twLivePlan>();
+        plan->blockFrames = BLOCK;
+        plan->sampleRate  = rate;
+        plan->leadFrames  = BLOCK;
+        plan->outputTrack = 0;
+        plan->transport.playing     = true;
+        plan->transport.feedEnabled = true;
+        {
+            twLiveTrackPlan t;
+            t.name     = "live";
+            t.key      = 0x426;
+            t.channels = 2;
+            t.inserts.push_back(latL);
+            t.inserts.push_back(gainL);
+            t.gain  = gs->envelope();
+            t.input = std::make_shared<PosInput>();
+            plan->tracks.push_back(std::move(t));
+        }
+        plan->computeLatency(false);
+        const twLiveTrackPlan &lt = plan->tracks[0];
+        CHECK(lt.insertLin.size() == 2 && lt.insertLin[0] == 0 &&
+              lt.insertLin[1] == (std::uint32_t) LAT && lt.faderLin == (std::uint32_t) LAT,
+              "QBX-426: the plan's lags are the live path in front of each slot and the fader");
+        {
+            // THE CONSTRAIN RULE (shell inv. 98): constrain moves the backing
+            // (D = 0), never the live lane's processing, so the lags stay.
+            twLivePlan con = *plan;
+            con.computeLatency(true);
+            const twLiveTrackPlan &ct = con.tracks[0];
+            CHECK(con.backingDelay == 0 && ct.insertLin == lt.insertLin && ct.faderLin == lt.faderLin,
+                  "QBX-426: constrain on keeps every lag (automation follows the material)");
+        }
+        CHECK(plan->finalize(), "QBX-426: the plan finalizes");
+
+        twLiveMixRing ring;
+        ring.reset(2, (std::uint32_t) BLOCK, 4);
+        twEngineClock clock;
+        LiveGraphPump pump(ring, clock);
+        pump.setPlan(plan);
+        std::vector<float> got0(NBLK * BLOCK, 0.0f), got1(NBLK * BLOCK, 0.0f);
+        std::thread harness([&] {
+            for (int b = 0; b < NBLK; ++b) {
+                clock.stamp((std::int64_t) b * BLOCK - (std::int64_t) BLOCK,
+                            (std::int64_t) b * BLOCK, 0);
+                if (!pump.renderOneBlock()) break;
+                twLiveRingEntry e;
+                if (!ring.peek(e)) break;
+                std::copy(e.channel(0), e.channel(0) + BLOCK, got0.begin() + b * BLOCK);
+                std::copy(e.channel(1), e.channel(1) + BLOCK, got1.begin() + b * BLOCK);
+                ring.pop();
+            }
+        });
+        harness.join();
+
+        // (3) LIVE == FROZEN, and where the steps land.
+        std::size_t diffs = 0, firstDiff = (std::size_t) -1;
+        for (std::size_t i = 0; ref && i < (std::size_t)(NBLK * BLOCK); ++i)
+            if (got0[i] != ref->channelPtr(0)[i] || got1[i] != ref->channelPtr(1)[i]) {
+                if (!diffs) firstDiff = i;
+                ++diffs;
+            }
+        if (diffs)
+            printf("     first difference at frame %llu: live (%g, %g) vs frozen (%g, %g)\n",
+                   (unsigned long long) firstDiff, (double) got0[firstDiff],
+                   (double) got1[firstDiff], (double) ref->channelPtr(0)[firstDiff],
+                   (double) ref->channelPtr(1)[firstDiff]);
+        CHECK(diffs == 0, "QBX-426: the live chain equals the frozen chain, sample for sample");
+        // The gain opens on the MATERIAL's frame T1, which leaves the latent
+        // chain at T1 + 1000 (silent before it: the lane is 0, and the delay
+        // line held silence for its first 1000 frames).
+        std::size_t open = (std::size_t) -1;
+        for (std::size_t i = 0; i < got0.size(); ++i)
+            if (got0[i] != 0.0f) { open = i; break; }
+        CHECK(open == (std::size_t)(T1 + LAT),
+              "QBX-426: the live gain step opens on the material's frame (T1 + Lin)");
+        if (open != (std::size_t)(T1 + LAT))
+            printf("     first sounding frame %lld, want %lld\n", (long long) open,
+                   (long long)(T1 + LAT));
+        // The fader halves on the material's frame T2: frame T2 + 1000 is the
+        // first at half the unfaded material (the material there is the source
+        // 1000 frames back, through a gain of 1).
+        const sample_t g = (sample_t) std::pow(10., -6.0206 / 20.);
+        const std::size_t f = (std::size_t)(T2 + LAT);
+        CHECK(got0[f - 1] == PosSource::value(0, (offset_t) f - 1 - LAT) &&
+              got0[f] == PosSource::value(0, (offset_t) f - LAT) * g,
+              "QBX-426: the live fader step lands on the material's frame (T2 + Lin)");
+    }
+
     // QBX-428: THE METRONOME ACROSS A CHANGE OF D. The pump pulls a POSITIONAL
     // input at pos + inputOffset; a plan that moves the offset (a change of D)
     // used to jump the read, so a beat inside the moved stretch sounded twice

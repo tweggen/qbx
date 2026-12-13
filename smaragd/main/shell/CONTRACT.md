@@ -5031,8 +5031,29 @@ stopped calling them would be seen by nothing; Windows and macOS.
    fades out of the undelayed stream, is silent for the delay, then fades in:
    a hole, never a click. A frozen input whose read offset moved is read at
    both offsets for the crossfade.
+5. **AUTOMATION FOLLOWS THE LIVE MATERIAL, WITH CONSTRAIN ON OR OFF**
+   (QBX-426, proposal 60 D10). The pump hands each slot the live path in
+   front of it as `render(..., automationLag)` and evaluates the fader
+   Envelope (volume, mute, pan, the mute ramp's anchor) at pos minus the
+   track's live path (`twLiveTrackPlan::insertLin`, `faderLin`, computed in
+   `computeLatency()` from the same reads as the delay lines), as the frozen
+   graph does at P - Lin. Constrain moves the BACKING and nothing in the live
+   lane's processing, so the lags do not depend on it: a step written at T
+   acts on the live material that entered at T and is heard with it, late by
+   the chain under constrain. Under constrain a live FOLDER's frozen inputs
+   are read ahead (item 2) and so are not on that position; the folder's
+   curves follow its live material. A republished plan carries its lags with
+   its delay lines: a moved lag jumps at adoption, with the material's own
+   crossfade (item 4); a plugin's runtime latency change reaches the lags
+   behind it at the republish (M8). Every latency 0 is today's render byte
+   for byte.
 
-Gates: `live_lanes_aligned` (two armed tracks on one input through 2400 and
+Gates: `live_automation_follows` (item 5: two tracks on one input, dry and
+behind a 4800 insert, with a plugin gain step and a fader step: the channels
+equal around both steps and the step's onset difference 0, as in the frozen
+render of the same chain; with the latent insert bypassed; with constrain on),
+`playback_test` "QBX-426" (the live chain equals the frozen chain sample for
+sample, and constrain keeps the lags), `live_lanes_aligned` (two armed tracks on one input through 2400 and
 7200: the onset difference 0 with constrain off, with the 2400 insert
 bypassed, and with constrain on; two instrument tracks on one live note, one
 through 4800: 0 with constrain off and on; the plan's backingDelay, liveLatency
@@ -5044,6 +5065,13 @@ fade), `check_pref_groups` (the key in the Recording group).
 the transport toggle follows); a bypass TOGGLED while monitoring (the case
 bypasses before the arm; the line is fed either way); the hole a new delay
 line leaves when a second, latent track is armed beside a monitored one.
+Item 5 (QBX-426): a lag that MOVES while playing (a republish with a changed
+live path; the code takes the new plan's lags at adoption, nothing gates the
+instant); a live folder's curves under constrain; the pan and mute lanes in
+the live lane (the same applyGain call as the volume lane, gated only for
+volume); a live instrument's sequenced note feed behind latency (not shifted
+here: the processor's note feed ignores automationLag, plugins CONTRACT D10
+item).
 
 ## inv. 99 — the DEFAULT MONITORING is LIVE: changing `recording/defaultMonitorMode` re-derives the live lane of every track whose monitor mode is Default at once - armed, stopped or playing, with no re-arm - and a track set by hand is not touched (QBX-141)
 

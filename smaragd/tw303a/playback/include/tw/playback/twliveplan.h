@@ -183,6 +183,28 @@ struct twLiveTrackPlan {
     std::int64_t  inputOffset = 0;
     std::vector<std::int64_t> frozenOffsets;
     int parent = -1;   // the track whose liveChildren name this one; -1 = the output
+
+    // --- QBX-426 (proposal 60 D10 in the live lane): AUTOMATION FOLLOWS THE
+    // MATERIAL, as it does in the frozen graph (M4's parameter lanes at
+    // P - Lin, M5's fader at P - Lin). At block position `pos` the live
+    // material reaching insert k entered the track's sum at pos - insertLin[k]
+    // (the latest live child at the sum, plus the inserts before k in series,
+    // a bypassed one included: D13), and the material reaching the fader at
+    // pos - faderLin (= livePath). The pump hands insertLin[k] to the slot as
+    // `render(..., automationLag)` and applies the fader Envelope -- volume,
+    // mute, pan and the mute ramp's anchor -- at pos - faderLin. Computed by
+    // computeLatency() from the SAME latency reads as ownLatency, so the lags
+    // and the delay lines can never disagree within one plan.
+    //
+    // CONSTRAIN DOES NOT MOVE THEM (the rule, shell inv. 98): constrain moves
+    // the BACKING, never the live lane's processing, so the lags are the live
+    // paths with constrain on or off. A live folder's FROZEN inputs read under
+    // constrain are not on that position (they are read ahead so the backing
+    // leaves undelayed); the folder's curves follow its live material. A
+    // POSITIONAL source (the metronome) has no inserts and a unity Envelope.
+    // Every latency 0 => every lag 0 => today's render, byte for byte.
+    std::vector<std::uint32_t> insertLin;   // one per `inserts` entry
+    std::uint32_t              faderLin = 0;
 };
 
 class twLivePlan {
