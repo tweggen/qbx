@@ -572,7 +572,14 @@ void LiveGraphPump::renderTrack( const twLivePlan &plan, int index, length_t fra
             outPtrs_[(std::size_t)c] = dst + (std::size_t)c * stride;
         }
         in = inPtrs_.data();
-        s->render( in, outPtrs_.data(), frames, pos, /*positional=*/true, plan.sampleRate );
+        // QBX-426 (proposal 60 D10): the slot's Lin, so its parameter lanes
+        // are built at pos - Lin, on the material it is processing -- the
+        // frozen insert's render(..., automationLag) (M4). 0 for a plan that
+        // never ran computeLatency(), and for every slot with no latent
+        // insert in front of it: the pre-QBX-426 call.
+        const std::uint32_t lag = si < t.insertLin.size() ? t.insertLin[si] : 0u;
+        s->render( in, outPtrs_.data(), frames, pos, /*positional=*/true, plan.sampleRate,
+                   nullptr, nullptr, 0, nullptr, 0, lag );
         if( twLivePlan::DelayLine *bl = plan.findDelayLine( index, (int)si ) ) {
             if( s->bypassDelayFrames() > 0 ) {
                 // The copy the bypass made IS the input: delay it in place.
@@ -595,12 +602,18 @@ void LiveGraphPump::renderTrack( const twLivePlan &plan, int index, length_t fra
 
     // 3. THE FADER — the same twGainStage arithmetic a frozen page gets, over
     //    the Envelope the plan snapshotted. In place: applyGain allows it.
+    //
+    //    QBX-426 (proposal 60 D10, M5's rule): evaluated at the MATERIAL's
+    //    position, pos - faderLin (the track's live path), as the frozen gain
+    //    stage evaluates at P - Lin: a volume, mute or pan step lands on the
+    //    frame of material it was written for, behind a latent chain too.
+    const offset_t curvePos = pos - (offset_t)t.faderLin;
     for( idx_t c = 0; c < nch; ++c ) {
         float *ch = sig + (std::size_t)c * stride;
         // Channel and width are REQUIRED (proposal 49 T5): the plan's pan is
         // per channel, and this is the call that would otherwise have panned
         // both channels with channel 0's gain.
-        twGainStage::applyGain( ch, ch, frames, pos, t.gain, c, nch );
+        twGainStage::applyGain( ch, ch, frames, curvePos, t.gain, c, nch );
     }
 
     // 4. THE CHANNEL MAP. Empty is the identity, which is every track today, so

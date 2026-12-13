@@ -463,9 +463,13 @@ A4. THE FADER FOLLOWS THE MATERIAL (M5, QBX-410; proposal 60 section 3.8).
     self:Muted and self:Pan lanes and the mute ramp's anchor -- at P - Lin,
     in the page render and the width-1 pull alike, read once per page. A
     moved Lin stales the gain stage and everything downstream. Lin 0 (every
-    fader of a project with no latent plugin, and every fader the live pump
-    applies: proposal 60 M10 aligned the live paths but did not build D10 in
-    the live lane) is the pre-M5 evaluation, byte for byte. A send's
+    fader of a project with no latent plugin) is the pre-M5 evaluation, byte
+    for byte. THE LIVE PUMP applies the same Envelope through the public
+    applyGain() at pos - `twLiveTrackPlan::faderLin`, the track's live path
+    (QBX-426; constrain leaves it alone, shell inv. 98 item 5): the live
+    twin of this rule, gated by `playback_test` "QBX-426" and
+    `qxa.live_automation_follows`. (Until QBX-426 the pump evaluated at the
+    block's position.) A live lane feeds no send (47 D9). A send's
     LEVEL is the send bus's static per-input level (47 D7) and has no lane:
     there is no position to move. A plugin's lanes have been at P - Lin since
     M4 (plugins CONTRACT).
