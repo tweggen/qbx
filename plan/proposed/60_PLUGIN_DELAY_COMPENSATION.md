@@ -742,6 +742,18 @@ open, as built:
   no latency, so only a folder instrument over latent lanes, or an
   instrument after a latent insert, is early by Lin. Fader/pan/send curves
   are M5's.
+  *(Built, QBX-425, 2026-12-13: the frozen graph's note feed and
+  `ctx.position` are at P - Lin too. render() moves an instrument onto the
+  material's timeline -- feed, context, lanes, continuity, chase and
+  pre-roll -- and consumes the lag there so the lanes are not shifted twice;
+  an effect's context is P - Lin beside its lanes. An instrument is always
+  slot 0, so "after a latent insert" means a folder's latent clip sum.
+  Before frame Lin the material's position is negative (no events, a
+  count-in context). Lin 0 is byte-identical (inv. 7). Gates:
+  `qxa.latency_note_feed_follows`, a folder sampler over a latent lane whose
+  hits and round-robin choices equal the dry render's, file for file (on
+  main the first hit was 1000 frames early), and the D10 block of
+  plugins_test.)*
 - **Range invalidation is widened by path**: a component's pages are staled
   over `[s, e + path(this))`, the edit's material reaching it up to path
   later. Conservative, exact at 0.
@@ -1552,11 +1564,12 @@ Play and the locator settles at Stop. As built:
     the fader Envelope at the block's position (`applyGain(..., pos, ...)`),
     so automation in a monitored chain is not moved onto its material
     (M10's "not built"; plugins CONTRACT D10 item, mix CONTRACT A4).
-  - **An instrument's note feed and `ctx.position`** in the frozen graph:
+  - ~~**An instrument's note feed and `ctx.position`** in the frozen graph:
     only parameter lanes are at `P - Lin` (`buildAutomationForChunk_nolock`);
     the transport context is `startPos + off`. An instrument after a latent
     insert, or on a folder over latent lanes, plays early by Lin (M4's limit;
-    plugins CONTRACT D10 item).
+    plugins CONTRACT D10 item).~~ *(Built, QBX-425, 2026-12-13: the M4
+    correction's note.)*
   - **Automation written from a control while playing** lands at the RAW
     locator, not the heard position (`localLocatorPos()`; shell inv. 6; M11's
     "deliberately unchanged"). Moving it would be automation-write latency

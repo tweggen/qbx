@@ -418,10 +418,17 @@ public:
     //
     // `automationLag` (proposal 60 D10, M4): the input latency Lin of the
     // insert rendering this page. Automation is evaluated at P - Lin, so a
-    // step on a plugin after a latent insert lands on the material's frame. 0
-    // -- the default, and the live pump's: M10 gave the live lane path
-    // latencies and delay lines but not D10, so a live chain's automation
-    // stays at the block's position -- is the pre-M4 evaluation.
+    // step on a plugin after a latent insert lands on the material's frame,
+    // and so is the transport context's position (QBX-425). An INSTRUMENT
+    // runs entirely at P - Lin (QBX-425): its note feed, its transport
+    // context, its lanes, and the continuity / chase / pre-roll decisions,
+    // so a folder instrument over latent lanes plays with them, not Lin
+    // early. In the first Lin frames of the timeline that position is
+    // NEGATIVE (material before frame 0: no events, and a context a plugin
+    // sees as a count-in). 0 -- the default, and the live pump's: M10 gave
+    // the live lane path latencies and delay lines but not D10, so a live
+    // chain's automation and notes stay at the block's position -- is the
+    // pre-M4 evaluation.
     void render( const sample_t *const *in, sample_t **out, length_t len,
                  offset_t startPos, bool positional, int sampleRate,
                  std::shared_ptr<twOutputPage> *auxOut = nullptr,
@@ -719,10 +726,13 @@ private:
     // decided width); null otherwise, which feeds silence.
     const sample_t *const     *keyIn_ = nullptr;
     // PROPOSAL 60 D10 (M4): the input latency Lin of the page being rendered,
-    // held for that one render() only. The parameter lanes are evaluated at
-    // P - Lin, the timeline position of the material the plugin is processing.
-    // 0 -- every caller but a frozen insert behind latency, the live pump
-    // included -- evaluates them where they always were.
+    // held for that one render() only. The parameter lanes and the transport
+    // context are evaluated at P - Lin, the timeline position of the material
+    // the plugin is processing. An instrument consumes it at the top of its
+    // branch (render() moves the whole generator to P - Lin and zeroes this,
+    // so the lanes are not shifted twice; QBX-425). 0 -- every caller but a
+    // frozen insert behind latency, the live pump included -- evaluates them
+    // where they always were.
     offset_t                   autoLag_ = 0;
     std::vector<std::vector<sample_t>> keyMapped_;   // S x kChunkFrames, Mean/Duplicate
     std::vector<const sample_t *>      keyChunk_;    // S pointers for this chunk

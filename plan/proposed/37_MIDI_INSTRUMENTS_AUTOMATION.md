@@ -750,6 +750,10 @@ shape every invalidation walk assumes).
   it is handed are NOT shifted, so an instrument after a latent insert, or on
   a folder over latent lanes, plays early by that latency (plugins CONTRACT,
   the D10 item; 60's M4 and M12 corrections).)*
+  *(Built, QBX-425, 2026-12-13: in the frozen graph the note feed and the
+  transport position now follow the material too; the instrument runs at
+  P - Lin (60's M4 correction, gate `latency_note_feed_follows`). The live
+  lane still evaluates notes at the block's position.)*
 - Instruments are **freeze-path only**: `calcOutputTo` on an instrument tap
   returns silence and logs once (the legacy pull is positionless and on proposal
   20's retirement list) — so `SMARAGD_REVAL_WORKERS=0` (legacy pull everywhere)

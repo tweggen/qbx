@@ -967,6 +967,10 @@ and core C6. Scope: §4.12.
   stores aligned pages (60 M7, D8, gate `latency_sampler_bounce`), and latent
   effects after an instance are aligned like any track's. An instrument's
   note feed is not shifted (60 D10 covers parameter lanes only).)*
+  *(Built, QBX-425, 2026-12-13: in the frozen graph a sampler's note feed and
+  transport position follow the material, so a folder sampler over latent
+  lanes plays with them, round-robin hashed at the material's position (gate
+  `latency_note_feed_follows`).)*
 
 ---
 
