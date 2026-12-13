@@ -418,10 +418,10 @@ public:
     //
     // `automationLag` (proposal 60 D10, M4): the input latency Lin of the
     // insert rendering this page. Automation is evaluated at P - Lin, so a
-    // step on a plugin after a latent insert lands on the material's frame. 0
-    // -- the default, and the live pump's: M10 gave the live lane path
-    // latencies and delay lines but not D10, so a live chain's automation
-    // stays at the block's position -- is the pre-M4 evaluation.
+    // step on a plugin after a latent insert lands on the material's frame.
+    // The live pump passes the slot's live Lin (twLiveTrackPlan::insertLin,
+    // QBX-426). 0 -- the default, and every slot with no latency in front of
+    // it -- is the pre-M4 evaluation. The stopped-transport hold ignores it.
     void render( const sample_t *const *in, sample_t **out, length_t len,
                  offset_t startPos, bool positional, int sampleRate,
                  std::shared_ptr<twOutputPage> *auxOut = nullptr,

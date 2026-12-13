@@ -833,7 +833,12 @@ foreach(_live monitor_through_chain monitor_folder_closure arm_during_playback
               monitor_shared_input
               # Proposal 60 M8 (QBX-413): a real latency change republishes
               # the live plan. Needs a real input so a plan exists at all.
-              latency_change_republishes_live_plan)
+              latency_change_republishes_live_plan
+              # QBX-426 (proposal 60 D10 in the live lane): automation and
+              # the fader in a monitored latent chain follow the material.
+              # Plays and arms while playing, two tracks on one input; the
+              # SAWTOOTH input is continuous, so every step has material.
+              live_automation_follows)
     if(TEST qxa.${_live})
         set_tests_properties(qxa.${_live} PROPERTIES
             RUN_SERIAL TRUE

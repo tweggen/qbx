@@ -1040,9 +1040,9 @@ Known debt:
   (QBX-414) the live lane aligns its live paths with real delay lines and
   delays the BACKING by the latest live path, unless constrain is on (shell
   inv. 97, 98). What is NOT compensated is listed in the D10 item below (an
-  instrument's note feed and the transport context's position, and the live
-  pump's automation) and, for the formats, under M3 (an AU's latency is read
-  at prepare and after a state only). (Until M12, QBX-416, this said "Not yet:
+  instrument's note feed and the transport context's position) and, for the
+  formats, under M3 (an AU's latency is read at prepare and after a state
+  only). (Until QBX-426 the D10 item also listed the live pump's automation.) (Until M12, QBX-416, this said "Not yet:
   captures and bounces (M7), the live lane (M10)".)
   (The effect pre-roll of inv. 40 is not compensation: it fills a latent
   effect's delay line at an out-of-order page.) What the INSERT does for M4:
@@ -1063,10 +1063,15 @@ Known debt:
   - D10: the latency walk publishes that input path as Lin
     (`inputLatencyFrames()`), the render hands it to the processor as
     `render(..., automationLag)`, and `buildAutomationForChunk_nolock`
-    evaluates the parameter lanes at P - Lin (the live pump passes 0, so in
-    the live lane a plugin's lanes stay at the block's position even behind a
-    latent insert: D10 in the live lane was not built by M10; the hold is
-    untouched). An instrument's NOTE FEED and the transport context's
+    evaluates the parameter lanes at P - Lin (the hold is untouched). Since
+    QBX-426 the LIVE PUMP does the same with the live lane's latency: it hands
+    each slot `twLiveTrackPlan::insertLin[k]` (the latest live child at the
+    track's sum plus the inserts before k, a bypassed one included, D13), so a
+    monitored plugin's lanes act on the material it is processing; constrain
+    leaves the lags alone (shell inv. 98 item 5). Gates: `playback_test`
+    "QBX-426" (the live chain equals the frozen chain sample for sample),
+    `qxa.live_automation_follows`. (Until QBX-426 the pump passed 0.) An
+    instrument's NOTE FEED and the transport context's
     position are NOT shifted yet (an instrument has Lin 0 unless it sits after
     a latent insert or on a folder whose lanes are latent);
   - D13: a BYPASSED slot keeps its latency. `bypassDelayFrames()` is the
