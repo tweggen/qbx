@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-428 (shell inv. 97 item 5): THE CLICK ACROSS A CHANGE OF D. Every beat
+  sounds once and whole: at the new read only when its onset is at or after
+  the flip under both reads, otherwise at the old one. So each change of D
+  leaves exactly ONE interval that is not a beat: a beat + |dD| when D grew
+  (the click waits the difference the backing repeats), a beat - |dD| when D
+  shrank (the beat the jump passed over still sounds, the next one is on the
+  new grid).
+
+  Input: SMARAGD_AUDIO_INPUT_BACKEND=file:../test_gapsaw.wav (RUN_SERIAL,
+  SMARAGD_CAPTURE_SPEED=1), the live_metronome_backing_delay setup: track 0
+  through tw.test.clap.latency, monitor on, fader at -60 dB so the click is
+  the only thing above the onset threshold. 240 BPM: a beat is 12000 frames,
+  so a 9600 change covers 80 % of a beat and main's jump doubles or drops a
+  click at a flip with that probability. One play, five changes of D, each
+  about 1 s apart:
+
+    1  arm                 D 0 -> 9600     seam 12000 + 9600 = 21600
+    2  constrain on        D 9600 -> 0     seam 12000 - 9600 =  2400
+    3  constrain off       D 0 -> 9600     seam 21600
+    4  latency 9600->2400  D 9600 -> 2400  seam 12000 - 7200 =  4800
+    5  disarm              D 2400 -> 0     seam 12000 - 2400 =  9600
+
+  On main (an uncrossfaded jump) a grow with a beat inside the repeated
+  stretch reads 9600 then 12000 (the beat twice), and a shrink with a beat
+  inside the skipped stretch reads 14400 (the beat lost); main passes all five
+  only when no flip has a beat in its stretch, 0.2 x 0.2 x 0.2 x 0.4 x 0.8 =
+  0.26 % of runs. MEASURED on main (15148a37), three runs, IDENTICAL to the
+  frame (the capture backend places the flips the same way every run): the
+  non-beat intervals read 9600 (the downbeat twice), 14400 (a beat lost),
+  9600, 16800 (a beat lost), 9601; flips 1-4 wrong, flip 5 clean. With the
+  rule: 21601, 2401, 21601, 4801, 9601. playback_test "QBX-428" gates the
+  rule bit-exactly at chosen flip positions; this case gates it through the
+  real arm (which publishes AND repositions the pump), the constrain toggle
+  and a latency report.
+-->
+<SActionScript version="1" name="live_metronome_d_change">
+
+  <setup project="new"/>
+
+  <actions>
+    <set-option key="transport/constrainDelayCompensation" value="false"
+                restoreAtExit="1"/>
+    <add-track index="-1"/>
+    <set-tempo bpm="240"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="clap"
+                   uid="tw.test.clap.latency" name="Smaragd Test Latency" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <set-plugin-param trackPath="0" slotIndex="0" paramId="1" value="9600"/>
+    <assert-plugin-latency trackPath="0" slotIndex="0" contains="cached=9600|"/>
+    <set-track-volume trackPath="0" volume="-60"/>
+    <set-track-input trackPath="0" input="audio:file:3"/>
+    <set-monitor-mode trackPath="0" mode="on"/>
+    <!-- A clip, so the frozen lane opens the device at Play (see
+         live_metronome_backing_delay); at -60 dB it stays below the click
+         threshold. -->
+    <add-sample trackPath="0" filePath="../test_gapsaw.wav" timePos="0"/>
+
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead minAdvance="4096" timeoutMs="30000"/>
+    <metronome-enable/>
+    <wait-ms ms="1000"/>
+
+    <arm-track trackPath="0" armed="1"/>
+    <wait-ms ms="1000"/>
+    <assert-live-plan contains=" backingDelay=9600 liveLatency=9600 constrain=0 "/>
+
+    <project-surface-trigger item="constrain"/>
+    <wait-ms ms="1000"/>
+    <assert-live-plan contains=" backingDelay=0 liveLatency=9600 constrain=1 "/>
+
+    <project-surface-trigger item="constrain"/>
+    <wait-ms ms="1000"/>
+    <assert-live-plan contains=" backingDelay=9600 liveLatency=9600 constrain=0 "/>
+
+    <set-plugin-param trackPath="0" slotIndex="0" paramId="1" value="2400"/>
+    <wait-ms ms="1000"/>
+    <assert-live-plan contains=" backingDelay=2400 liveLatency=2400 constrain=0 "/>
+
+    <arm-track trackPath="0" armed="0"/>
+    <wait-ms ms="1000"/>
+    <toggle-playback play="0"/>
+    <dump-playback-capture filename="lmd_flips.wav" minFrames="250000"
+                           stripLeadZeroBlocks="1"/>
+    <!-- minGapFrames 1200: the shortest seam is 2400, a click is 960. -->
+    <assert-metronome-clicks filename="lmd_flips.wav" channel="0"
+                             startFrame="0" threshold="0.05" window="64"
+                             minGapFrames="1200" minCount="20"
+                             intervalFrames="12000" toleranceFrames="16"
+                             seamIntervals="21600,2400,21600,4800,9600"/>
+    <metronome-disable/>
+
+    <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="1"/>
+  </assertions>
+
+</SActionScript>

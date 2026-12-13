@@ -183,9 +183,11 @@ depends on where it was *measured*, it names the gate document.
    are not shifted either (an instrument after a latent insert, or on a folder
    over latent lanes, plays early by that latency); automation written from a
    control while playing lands at the raw locator, not the heard position;
-   the metronome jumps uncrossfaded when D changes; an Audio Unit's latency is
+   an Audio Unit's latency is
    read only when it is prepared or loads a state, and a VST3 latency change
    is picked up by a 100 ms poll (60 §8, the M3, M8 and M12 corrections).
+   Across a change of D the click keeps every beat once and whole (QBX-428,
+   shell inv. 97 item 5).
 
 ## Build
 

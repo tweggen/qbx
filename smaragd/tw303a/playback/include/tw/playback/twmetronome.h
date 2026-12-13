@@ -107,6 +107,24 @@ public:
     std::size_t pull( float *const *out, std::size_t channels,
                       std::size_t frames, offset_t pos ) override;
 
+    // ACROSS A CHANGE OF D (QBX-428, shell inv. 97 item 5): EVERY BEAT SOUNDS
+    // ONCE AND WHOLE. A beat whose onset is at or after `flipAt` under BOTH
+    // reads sounds at the new read (pos + toOffset); every other beat sounds
+    // at the old read (pos + fromOffset). So the click in flight at the flip
+    // finishes; when D grew, a beat that already sounded is not sounded again
+    // (the click waits the difference, as the backing repeats it); when D
+    // shrank, a beat the jump passes over still sounds, at the old read, and
+    // the next one is on the new grid. Nothing is cut or started mid-click,
+    // so nothing needs a crossfade, and a count-in keeps its count. The
+    // seam's one interval is a beat + |dD| (grew) or a beat - |dD| (shrank):
+    // a jump of more than a beat less a click puts a passed-over beat on top
+    // of a new one (the count still holds). Away from the seam this is pull()
+    // at the new read, sample for sample.
+    std::size_t pullAcrossMove( float *const *out, std::size_t channels,
+                                std::size_t frames, offset_t pos,
+                                std::int64_t toOffset, std::int64_t fromOffset,
+                                offset_t flipAt ) override;
+
     // --- the grid, exactly (also the unit test's whole surface) -------------
 
     /// Project frame of beat `k`, counted from `gridOrigin`. Exact: the beat
@@ -132,6 +150,11 @@ public:
 
 private:
     void buildClick_( std::vector<float> &dst, double hz, float level ) const;
+    // ADD beat k's click into `out`, its first sample `rel` frames after the
+    // block's start (negative: it started before the block). The one place a
+    // click is written, so pull() and pullAcrossMove() cannot disagree on one.
+    void mixClick_( float *const *out, std::size_t channels, std::size_t frames,
+                    std::int64_t k, std::int64_t rel );
 
     twMetronomeConfig cfg_;
     // The beat length as a REDUCED rational, so `frameOfBeat` is exact.

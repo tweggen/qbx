@@ -64,6 +64,28 @@ public:
     virtual std::size_t pull( float *const *out, std::size_t channels,
                               std::size_t frames, offset_t pos ) = 0;
 
+    // A POSITIONAL source ACROSS A MOVED READ (QBX-428, shell inv. 97 item 5).
+    // The pump pulls a positional source at `pos + inputOffset`; when an
+    // adopted plan moved that offset (a change of the live backing delay D)
+    // from `fromOffset` to `toOffset`, the first block rendered with the new
+    // one started at `flipAt`, and the pump calls this instead of pull() for
+    // every block from then until a reposition that leaves the timeline (a
+    // seek, a wrap, a transport edge; not the one an arm makes onto the
+    // timeline already playing). `pos` is the block's
+    // position (the heard side, before any offset). The source decides what
+    // happens at the seam; the default is a plain jump to the new read, which
+    // is what a source with nothing to keep whole (the L1a harness) wants.
+    // Same rules as pull().
+    virtual std::size_t pullAcrossMove( float *const *out, std::size_t channels,
+                                        std::size_t frames, offset_t pos,
+                                        std::int64_t toOffset, std::int64_t fromOffset,
+                                        offset_t flipAt )
+    {
+        (void)fromOffset;
+        (void)flipAt;
+        return pull( out, channels, frames, (offset_t)( pos + (offset_t)toOffset ) );
+    }
+
     // RESYNC AFTER A CLOCK STALL (QBX-320). A STREAM (a device ring) kept
     // filling while the transport clock stood still, so its backlog is now
     // that much deeper and everything monitored from it would stay that much

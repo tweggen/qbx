@@ -850,8 +850,10 @@ endforeach()
 # cases on the capture backend with the GAPSAW input, whose third segment is a
 # clean onset in every 4 s loop (threshold 0.33 over one 480-frame saw period)
 # on the monitored input and on the backing clip alike.
+# QBX-428: live_metronome_d_change, the click across five changes of D in one
+# play, joins them for the same reasons.
 foreach(_m10 live_backing_delay live_lanes_aligned live_metronome_backing_delay
-             live_backing_delay_pump)
+             live_backing_delay_pump live_metronome_d_change)
     if(TEST qxa.${_m10})
         set_tests_properties(qxa.${_m10} PROPERTIES
             RUN_SERIAL TRUE
