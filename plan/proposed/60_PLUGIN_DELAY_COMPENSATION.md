@@ -1327,7 +1327,8 @@ M6 closes that. As built:
   is unchanged.
 - **Not built here:** the heard playhead and meters (M11; built by QBX-415); D10 in the live lane (automation and the note feed at the
   material's position; the pump still passes 0); the metronome crossfaded
-  across a D change (it jumps).
+  across a D change (it jumps). *(The metronome: built by QBX-428, 2026-12-13,
+  as a once-and-whole rule rather than a crossfade; shell inv. 97 item 5.)*
 
 **Correction from the build, M11 (QBX-415, 2026-12-12).** As built:
 
@@ -1561,8 +1562,14 @@ Play and the locator settles at Stop. As built:
     locator, not the heard position (`localLocatorPos()`; shell inv. 6; M11's
     "deliberately unchanged"). Moving it would be automation-write latency
     compensation, which no milestone took on.
-  - **The metronome across a D change** jumps, uncrossfaded (shell inv. 97's
-    NOT GATED list; M10's "not built").
+  - ~~**The metronome across a D change** jumps, uncrossfaded (shell inv. 97's
+    NOT GATED list; M10's "not built").~~ *(Built 2026-12-13, QBX-428: not a
+    crossfade but a rule, shell inv. 97 item 5 -- every beat sounds once and
+    whole, at the new read only when its onset is at or after the flip under
+    both reads, else at the old one. Main doubled the beat in the repeated
+    stretch and dropped the one in the skipped stretch, measured; a crossfade
+    would have kept both faults. Gates: `live_metronome_d_change`,
+    `playback_test` "QBX-428".)*
   - **AU**: the latency is read at prepare and after a state only; no
     notification is watched (plugins CONTRACT, under M3). AU has no
     state-dirty callback either (plugins CONTRACT, the dirty-mark item),

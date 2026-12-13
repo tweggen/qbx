@@ -149,7 +149,10 @@ private:
     // Apply ONE reposition: move the position, clear the request, count it,
     // open a new RUN on the ring, and tell the plan's processors to forget
     // continuity. Pump thread only.
-    void applyReposition( const twLivePlan &plan, offset_t want );
+    // keepsTimeline (QBX-428): the reposition lands on the timeline the RT is
+    // already playing, so a positional move survives it; false ends it.
+    void applyReposition( const twLivePlan &plan, offset_t want,
+                          bool keepsTimeline = false );
     // Everything below runs on the pump thread (or the harness's caller).
     void renderTrack( const twLivePlan &plan, int index, length_t frames, offset_t pos );
     // Sum one frozen input's page at `pos` into `dst` (planar, `channels` x
@@ -199,6 +202,23 @@ private:
     // Flattened like heldPages_; fadeDone_ >= the plan's fadeFrames = none.
     std::vector<std::int64_t>  fadeFromOffset_;
     std::vector<std::uint32_t> fadeDone_;
+    // QBX-428: a POSITIONAL input (the metronome) whose read offset an
+    // adopted plan moved is pulled through pullAcrossMove() from the first
+    // block rendered with the new offset (`at`, set by that block) until the
+    // next reposition. Keyed by the plan track's key, and CARRIED across a
+    // republish that leaves the offset where it is (a fader move rebuilds the
+    // plan as readily as an arm), so the seam is not lost to an unrelated
+    // rebuild. Rebuilt on adoption, cleared by a reposition that does not keep
+    // the timeline (applyReposition()), never
+    // allocated inside a block.
+    struct PositionalMove {
+        std::uint64_t key   = 0;
+        std::int64_t  from  = 0;
+        std::int64_t  to    = 0;
+        offset_t      at    = 0;
+        bool          begun = false;   // `at` is set
+    };
+    std::vector<PositionalMove> posMoves_;
     // Two planar scratch blocks for that blend and for feeding a bypass
     // line with an insert's input; allocated on adoption.
     std::vector<float>         fadeScratch_;

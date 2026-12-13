@@ -18,6 +18,7 @@
 #include "tw/playback/twliveplan.h"
 #include "tw/playback/twlivepump.h"
 #include "tw/playback/twlivering.h"
+#include "tw/playback/twmetronome.h"
 #include "tw/devices/capture_backend.h"
 #include "tw/devices/midi_out_scheduler.h"
 #include "tw/devices/precise_waiter.h"
@@ -4462,6 +4463,259 @@ int main()
         }
         CHECK(ok0 && bad0 == 0, "M10: the frozen input read at its offset");
         CHECK(ok1 && bad1 == 0, "M10: the moved read is crossfaded from the old offset, then the new");
+    }
+
+    // QBX-428: THE METRONOME ACROSS A CHANGE OF D. The pump pulls a POSITIONAL
+    // input at pos + inputOffset; a plan that moves the offset (a change of D)
+    // used to jump the read, so a beat inside the moved stretch sounded twice
+    // (D grew) or not at all (D shrank), and a click in flight was cut. The
+    // rule (shell inv. 97, item 5): EVERY BEAT SOUNDS ONCE AND WHOLE -- at the
+    // new read only when its onset is at or after the flip under both reads,
+    // otherwise at the old read. Built bit-exactly from single clicks.
+    {
+        printf("\n=== QBX-428: the metronome across a change of D ===\n");
+        constexpr length_t BLOCK = 256;
+        constexpr int RATE = 48000;
+        twMetronomeConfig mc;
+        mc.tempo.setBpm(240.0);                    // a beat is 12000 frames
+        mc.sampleRate = RATE;
+        auto metro = std::make_shared<twMetronomeSource>(mc);
+        const std::int64_t beat = metro->frameOfBeat(1) - metro->frameOfBeat(0);
+        const std::int64_t click = (std::int64_t) metro->clickFrames();
+        CHECK(beat == 12000 && click == 960, "QBX-428: 240 BPM, a 960-frame click");
+        // One click, alone: beat k pulled over its own click.
+        auto clickOf = [&](twMetronomeSource &m, std::int64_t k) {
+            std::vector<float> w((std::size_t) click, 0.0f);
+            float *p = w.data();
+            m.pull(&p, 1, (std::size_t) click, m.frameOfBeat(k));
+            return w;
+        };
+        auto mkPlan = [&](std::shared_ptr<twLiveInputSource> src, std::int64_t off,
+                          bool playing) {
+            auto plan = std::make_shared<twLivePlan>();
+            plan->blockFrames = BLOCK;
+            plan->sampleRate  = RATE;
+            plan->leadFrames  = BLOCK;
+            plan->outputTrack = 0;
+            plan->transport.playing     = playing;
+            plan->transport.feedEnabled = playing;
+            plan->stoppedAnchor = 0;
+            twLiveTrackPlan t;
+            t.name = "metronome";
+            t.key  = 0x4D;
+            t.channels = 1;
+            t.input = src;
+            t.positional  = true;
+            t.inputOffset = off;
+            plan->tracks.push_back(std::move(t));
+            plan->finalize();
+            return plan;
+        };
+        // Render `nBlocks` from `base`; before block b, adopt plans[b] if set.
+        // Playing: the clock paces it. Stopped: the virtual counter from 0.
+        struct Step { int block; std::shared_ptr<twLivePlan> plan; };
+        auto run = [&](std::shared_ptr<twLivePlan> first, const std::vector<Step> &steps,
+                       offset_t base, int nBlocks, bool playing, offset_t &start) {
+            std::vector<float> out((std::size_t) nBlocks * BLOCK, 0.0f);
+            twLiveMixRing ring;
+            ring.reset(1, (std::uint32_t) BLOCK, 4);
+            twEngineClock clock;
+            LiveGraphPump pump(ring, clock);
+            pump.setPlan(first);
+            start = -1;
+            bool ok = true;
+            std::thread harness([&] {
+                for (int b = 0; b < nBlocks; ++b) {
+                    const std::int64_t p = base + (std::int64_t) b * BLOCK;
+                    if (playing) clock.stamp(p - (std::int64_t) BLOCK, p, 0);
+                    for (const Step &s : steps) if (s.block == b) pump.setPlan(s.plan);
+                    if (!pump.renderOneBlock()) { ok = false; return; }
+                    twLiveRingEntry e;
+                    if (!ring.peek(e)) { ok = false; return; }
+                    if (b == 0) start = (offset_t) e.startPos;
+                    else if ((offset_t) e.startPos != start + (offset_t) b * BLOCK) ok = false;
+                    std::copy(e.channel(0), e.channel(0) + BLOCK,
+                              out.begin() + (std::ptrdiff_t) b * BLOCK);
+                    ring.pop();
+                }
+            });
+            harness.join();
+            if (!ok) out.clear();
+            return out;
+        };
+        // The expected buffer: beat k's whole click at heard frame s(k).
+        auto expect = [&](twMetronomeSource &m, offset_t start, std::size_t n,
+                          std::int64_t from, std::int64_t to, offset_t at) {
+            std::vector<float> want(n, 0.0f);
+            const std::int64_t lo = std::min(from, to), hi = std::max(from, to);
+            const std::int64_t k0 = m.beatAtOrBefore(start - click + lo);
+            for (std::int64_t k = k0; m.frameOfBeat(k) < start + (std::int64_t) n + hi; ++k) {
+                const std::int64_t b = m.frameOfBeat(k);
+                if (b < m.config().rangeStart || b >= m.config().rangeEnd) continue;
+                const std::int64_t ho = b - from, hn = b - to;
+                const std::int64_t s = (ho >= at && hn >= at) ? hn : ho;
+                const std::vector<float> w = clickOf(m, k);
+                for (std::int64_t i = 0; i < click; ++i) {
+                    const std::int64_t f = s + i - start;
+                    if (f >= 0 && f < (std::int64_t) n) want[(std::size_t) f] += w[(std::size_t) i];
+                }
+            }
+            return want;
+        };
+        auto same = [](const std::vector<float> &a, const std::vector<float> &b) {
+            if (a.size() != b.size() || a.empty()) return false;
+            for (std::size_t i = 0; i < a.size(); ++i) if (a[i] != b[i]) return false;
+            return true;
+        };
+        // Clicks in a buffer: runs of non-zero samples split by > one click
+        // of silence. Independent of the rule: "once" is a count.
+        auto countClicks = [&](const std::vector<float> &v) {
+            int n = 0; std::int64_t lastNz = -1000000;
+            for (std::size_t i = 0; i < v.size(); ++i)
+                if (v[i] != 0.0f) {
+                    if ((std::int64_t) i - lastNz > click) ++n;
+                    lastNz = (std::int64_t) i;
+                }
+            return n;
+        };
+        const offset_t base = 115200;              // 450 blocks
+        const int N = 120;                         // 30720 frames
+        offset_t st = 0;
+        // (1) D GREW by 9600 at 120320, with beat 10 (120000) in flight:
+        //     it finishes at the old read and is not started again at the
+        //     new one (main: cut at the flip, then replayed at 129600).
+        {
+            auto a = mkPlan(metro, 0, true), b = mkPlan(metro, -9600, true);
+            const auto got = run(a, {{20, b}}, base, N, true, st);
+            const auto want = expect(*metro, st, got.size(), 0, -9600, st + 20 * BLOCK);
+            CHECK(st == base && same(got, want),
+                  "QBX-428: D grew -- the click in flight finishes, no beat twice");
+            CHECK(countClicks(got) == 2, "QBX-428: D grew -- two beats, two clicks (120000, 141600)");
+        }
+        // (2) D SHRANK by 9600 at 120320: beat 10 (120000) is passed over by
+        //     the jump (its new onset behind the flip, its old one ahead) and
+        //     sounds at the old read, 129600; beat 11 at the new, 132000
+        //     (main: beat 10 never sounds).
+        {
+            auto a = mkPlan(metro, -9600, true), b = mkPlan(metro, 0, true);
+            const auto got = run(a, {{20, b}}, base, N, true, st);
+            const auto want = expect(*metro, st, got.size(), -9600, 0, st + 20 * BLOCK);
+            CHECK(st == base && same(got, want),
+                  "QBX-428: D shrank -- the passed-over beat sounds at the old read");
+            CHECK(countClicks(got) == 4, "QBX-428: D shrank -- four beats, none dropped (117600, 129600, 132000, 144000)");
+        }
+        // (3) D SHRANK at 117760 with beat 9 (old onset 117600) in flight: it
+        //     finishes (main: cut 160 frames in).
+        {
+            auto a = mkPlan(metro, -9600, true), b = mkPlan(metro, 0, true);
+            const auto got = run(a, {{10, b}}, base, N, true, st);
+            const auto want = expect(*metro, st, got.size(), -9600, 0, st + 10 * BLOCK);
+            CHECK(st == base && same(got, want),
+                  "QBX-428: D shrank with a click in flight -- it finishes");
+        }
+        // (4) The move survives a republish that does not move the read (a
+        //     fader move rebuilds the plan as readily as an arm).
+        {
+            auto a = mkPlan(metro, 0, true), b = mkPlan(metro, -9600, true),
+                 b2 = mkPlan(metro, -9600, true);
+            const auto got = run(a, {{20, b}, {22, b2}}, base, N, true, st);
+            const auto want = expect(*metro, st, got.size(), 0, -9600, st + 20 * BLOCK);
+            CHECK(st == base && same(got, want),
+                  "QBX-428: a republish at the same offset keeps the move");
+        }
+        // (4b) An ARM publishes and repositions in one go (SLiveMonitor,
+        //      step 7): an explicit reposition onto the timeline the RT is
+        //      playing, with the clock inside what was rendered. It is not a
+        //      seek, so the move adopted with it begins there.
+        {
+            auto a = mkPlan(metro, 0, true), b = mkPlan(metro, -9600, true);
+            twLiveMixRing ring;
+            ring.reset(1, (std::uint32_t) BLOCK, 4);
+            twEngineClock clock;
+            LiveGraphPump pump(ring, clock);
+            pump.setPlan(a);
+            std::vector<float> got;
+            offset_t first = -1;
+            std::thread harness([&] {
+                for (int bk = 0; bk < N; ++bk) {
+                    const std::int64_t p = base + (std::int64_t) bk * BLOCK;
+                    clock.stamp(p - (std::int64_t) BLOCK, p, 0);
+                    if (bk == 20) { pump.setPlan(b); pump.requestReposition(); }
+                    if (!pump.renderOneBlock()) return;
+                    twLiveRingEntry e;
+                    if (!ring.peek(e)) return;
+                    if (bk == 0) first = (offset_t) e.startPos;
+                    got.insert(got.end(), e.channel(0), e.channel(0) + BLOCK);
+                    ring.pop();
+                }
+            });
+            harness.join();
+            const auto want = expect(*metro, first, got.size(), 0, -9600, base + 20 * BLOCK);
+            CHECK(first == base && same(got, want),
+                  "QBX-428: an arm's reposition onto the playing timeline keeps the move");
+        }
+        // (5) A COUNT-IN (stopped: the virtual counter from 0, one bar of
+        //     click in [0, 48000)) keeps its four beats through a shrink
+        //     (beat 1 passed over: main drops it) and through a grow (beat 2
+        //     sounded before the flip: main sounds it again at 33600).
+        {
+            twMetronomeConfig ci = mc;
+            ci.rangeStart = 0;
+            ci.rangeEnd   = 4 * beat;
+            auto cm = std::make_shared<twMetronomeSource>(ci);
+            {
+                auto a = mkPlan(cm, -9600, false), b = mkPlan(cm, 0, false);
+                const auto got = run(a, {{51, b}}, 0, 260, false, st);   // at 13056
+                    const auto want = expect(*cm, st, got.size(), -9600, 0, st + 51 * BLOCK);
+                CHECK(st == 0 && countClicks(got) == 4 && same(got, want),
+                      "QBX-428: a count-in through a shrink keeps its 4 beats");
+            }
+            {
+                auto a = mkPlan(cm, 0, false), c = mkPlan(cm, -9600, false);
+                const auto got = run(a, {{100, c}}, 0, 260, false, st);  // at 25600
+                    const auto want = expect(*cm, st, got.size(), 0, -9600, st + 100 * BLOCK);
+                CHECK(st == 0 && countClicks(got) == 4 && same(got, want),
+                      "QBX-428: a count-in through a grow keeps its 4 beats");
+            }
+        }
+        // (6) A SEEK ENDS THE MOVE: after a seek back, the click is the
+        //     plain read at the new offset (a stale move would put the beats
+        //     before the old flip at the old read).
+        {
+            auto a = mkPlan(metro, 0, true), b = mkPlan(metro, -9600, true);
+            twLiveMixRing ring;
+            ring.reset(1, (std::uint32_t) BLOCK, 4);
+            twEngineClock clock;
+            LiveGraphPump pump(ring, clock);
+            pump.setPlan(a);
+            std::vector<float> after;
+            offset_t seekStart = -1;
+            std::thread harness([&] {
+                for (int bk = 0; bk < 40 + N; ++bk) {
+                    // blocks 0..39 from base; then a seek back to base - 12800
+                    const std::int64_t p = bk < 40
+                        ? base + (std::int64_t) bk * BLOCK
+                        : base - 12800 + (std::int64_t) (bk - 40) * BLOCK;
+                    clock.stamp(p - (std::int64_t) BLOCK, p, 0);
+                    if (bk == 20) pump.setPlan(b);
+                    if (!pump.renderOneBlock()) return;
+                    twLiveRingEntry e;
+                    if (!ring.peek(e)) return;
+                    if (bk >= 40) {
+                        if (bk == 40) seekStart = (offset_t) e.startPos;
+                        after.insert(after.end(), e.channel(0), e.channel(0) + BLOCK);
+                    }
+                    ring.pop();
+                }
+            });
+            harness.join();
+            std::vector<float> plain(after.size(), 0.0f);
+            float *pp = plain.data();
+            twMetronomeSource ref(mc);
+            ref.pull(&pp, 1, plain.size(), seekStart - 9600);
+            CHECK(seekStart == base - 12800 && same(after, plain),
+                  "QBX-428: a seek ends the move (the plain read after it)");
+        }
     }
 
     printf(failures ? "\n%d FAILURE(S)\n" : "\nall playback tests passed\n",

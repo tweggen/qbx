@@ -496,6 +496,13 @@ private:
  *   silenceMaxRms   the RMS of the middle of each gap must be BELOW this.
  *                   0 = do not check
  *   firstFrame / firstTolerance  bound the first onset absolutely (-1 = no)
+ *   seamIntervals   QBX-428: a comma list of the intervals a change of the
+ *                   live backing delay D must leave, IN ORDER. With it the
+ *                   grid is checked interval by interval instead of anchored:
+ *                   every interval from onset 1 on is `intervalFrames` or the
+ *                   next seam (both +- toleranceFrames), and every seam must
+ *                   be met. A doubled click (an interval of |dD|) or a dropped
+ *                   one (a beat too long) is neither.
  */
 class SAssertMetronomeClicksAction : public SAction
 {
@@ -525,6 +532,7 @@ private:
     double  silenceMaxRms_  = 0.0;
     qint64  firstFrame_     = -1;
     qint64  firstTolerance_ = -1;
+    QList<qint64> seams_;
 };
 
 #endif // _SLIVETESTACTIONS_H_

@@ -1093,7 +1093,13 @@ seam, the engine's API (docs/contracts/POSITION_DOMAINS.md):
    which re-wires the master, flips on the newer of the walk's epoch and the
    plan's ring gate (shell inv. 97). The live pump's frozen inputs and the
    metronome take D at their own reads (twLiveTrackPlan::frozenOffsets,
-   inputOffset; shell inv. 97, 98). With D = 0 this is M8 byte for byte.
+   inputOffset; shell inv. 97, 98). Across a change of D a frozen read is
+   crossfaded, but a POSITIONAL source is pulled through
+   `twLiveInputSource::pullAcrossMove()` (old offset, new offset, the first
+   block of the new plan) until a seek, a wrap or a transport edge, and the
+   metronome keeps every beat once and whole there (QBX-428, shell inv. 97
+   item 5; gates `live_metronome_d_change`, `playback_test` "QBX-428"). With
+   D = 0 this is M8 byte for byte.
 
 Gates: `latency_playback_aligned`, `latency_record_over_latent_mix`, and for
 M8 `latency_runtime_change_playback` (byte-identical to a dry control across a

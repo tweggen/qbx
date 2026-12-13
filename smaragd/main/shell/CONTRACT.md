@@ -4923,8 +4923,8 @@ race on freed memory, which a passing run cannot show).
    made SIGNED: a root-read position below 0 is a LEAD-IN of silence, playback
    CONTRACT "The root is read ahead"); the pump reads a frozen input at
    pos + path(input) + S - D, S being the latency between that input's sum and
-   the plan's output; the metronome is pulled at pos + S - D, so the click
-   stays with the backing it counts (stopped too, so a count-in runs on into
+   the plan's output; the metronome is pulled at pos + S - D (across a change
+   of D, by item 5), so the click stays with the backing it counts (stopped too, so a count-in runs on into
    the take without a gap). The monitored input is not moved: it is late by
    its chain, and so is everything it is heard with.
 3. **D REACHES THE RT BEFORE THE PUMP ADOPTS THE PLAN** (`publishPlan()`), and
@@ -4942,6 +4942,32 @@ race on freed memory, which a passing run cannot show).
    seek-adopted target every time, which silently turned a pending running
    flip (M8's, or this one) into one that waits for a seek. It re-syncs only
    when the root it plays actually moves.
+5. **THE CLICK CROSSES A CHANGE OF D BEAT BY BEAT, ONCE AND WHOLE (QBX-428).**
+   The backing repeats or skips the difference under a crossfade (item 3); a
+   click must not: a beat sounded twice is a false beat to play to, one
+   skipped is a lost count, and main's jump did both (measured: the downbeat
+   twice, 9600 frames apart, on an arm; a beat lost on constrain on). When an
+   adopted plan moves the metronome's read, `LiveGraphPump` hands the source
+   the old offset, the new one and the first block position of the new plan
+   (`twLiveInputSource::pullAcrossMove()`; the move is carried by track key
+   across a republish that does not move it, survives the explicit
+   reposition an arm or a finished disarm makes onto the timeline already
+   playing, and ends at a seek, a wrap or a transport edge), and
+   `twMetronomeSource` applies ONE rule: **a beat sounds at
+   the new read only when its onset is at or after the flip under BOTH reads;
+   every other beat sounds at the old read.** So the click in flight finishes
+   where it started; when D grew, a beat that already sounded is not started
+   again (the click waits the difference, one interval of a beat + |dD|);
+   when D shrank, the beat the jump passes over still sounds, at the old
+   read, and the next is on the new grid (one interval of a beat - |dD|).
+   Before the seam the click is on the old backing's grid, after it on the
+   new one's, and a count-in keeps its count. Nothing is cut or begun
+   mid-click, so there is no crossfade: blending the two reads as the backing
+   does would still sound the repeated beat and still lose the skipped one.
+   LIMITS: a jump of more than a beat less a click (|dD| > 480 ms at 120 BPM)
+   puts a passed-over beat on top of a new one (the count still holds); a
+   second change of D before the first one's seam has passed is measured
+   against the previous plan's read only.
 
 Gates: `live_backing_delay` (an arm while playing: one flip to -9600 with a
 120-frame fade, the backing's next onset exactly 9600 later and the monitored
@@ -4951,15 +4977,25 @@ the chain), `live_backing_delay_pump` (a live folder's unarmed child and,
 under a Closure, an unarmed top-level track, both read by the pump D late),
 `live_metronome_backing_delay` (the click at +9600, and on the grid with
 constrain on), `playback_test` "proposal 60 M10" (the lead-in, a flip into and
-out of it, a cycle starting in it).
+out of it, a cycle starting in it); item 5: `live_metronome_d_change` (one
+play, five changes of D -- arm, constrain on, constrain off, a latency report,
+disarm -- each leaving exactly its one seam interval, through
+`assert-metronome-clicks seamIntervals`) and `playback_test` "QBX-428"
+(bit-exact at chosen flips: a click in flight on a grow and on a shrink, a
+passed-over beat, the move carried across a republish and across an arm's
+reposition, a count-in through a shrink and a grow keeping four beats, a seek
+ending the move).
 **The late take is gone (proposal 60 M11, QBX-415).** M10 merged ahead of M11
 with a KNOWN LIMIT the author accepted on 2026-12-12: with constrain off, a take
 recorded while monitoring through a latent chain landed D frames late, because
 the placement still assumed the undelayed backing. M11 subtracts D in
 `SRecordPlacement` (inv. 19, 22) and puts the MIDI clock, the meters and the
 drawn playhead on the same heard conversion, out + D (inv. 6, 25). **NOT GATED:** a D change crossfading a frozen read inside the pump
-in a qxa (gated at unit level, `playback_test` "M10" pump crossfade); the metronome across a D change
-(it jumps, uncrossfaded; a click is short); a cycle shorter than D at the
+in a qxa (gated at unit level, `playback_test` "M10" pump crossfade); item 5's
+count-in kept across a change of D (unit level only: a qxa count-in runs
+stopped and no case changes D inside one), a seek ending the move (unit
+level only) and its two limits (a jump longer than a beat, two changes
+inside one seam); a cycle shorter than D at the
 timeline's start (handled in the engine, unit-level only); the ring gate
 raised to the publication's epoch (`twlive::ringGateEpoch`) and the epoch-0
 flip for a D-only change (`twlive::backingFlipEpoch`) are gated at UNIT level

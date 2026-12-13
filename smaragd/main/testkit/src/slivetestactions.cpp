@@ -1108,7 +1108,7 @@ QStringList SAssertMetronomeClicksAction::knownAttributes() const
              QStringLiteral( "intervalFrames" ),
              QStringLiteral( "toleranceFrames" ), QStringLiteral( "accentRatio" ),
              QStringLiteral( "silenceMaxRms" ), QStringLiteral( "firstFrame" ),
-             QStringLiteral( "firstTolerance" ) };
+             QStringLiteral( "firstTolerance" ), QStringLiteral( "seamIntervals" ) };
 }
 
 SApplyResult SAssertMetronomeClicksAction::apply( SProject *project )
@@ -1213,7 +1213,41 @@ SApplyResult SAssertMetronomeClicksAction::apply( SProject *project )
     //
     // From the second onset the measurement is what it claims to be: the same
     // data now reads a worst error of 1 frame.
-    if( intervalFrames_ > 0 ) {
+    // QBX-428: SEAMS. A change of D while the click runs leaves exactly one
+    // interval that is not a beat; with `seamIntervals` the walk below takes
+    // each interval from onset 1 on as either the beat or the NEXT expected
+    // seam, in order, and refuses anything else -- or a seam never met.
+    if( intervalFrames_ > 0 && !seams_.isEmpty() ) {
+        if( onsets.size() < 3 ) {
+            qWarning() << "assert-metronome-clicks: seamIntervals needs at least 3"
+                       << "onsets; found" << (qint64) onsets.size();
+            return { false, nullptr };
+        }
+        int next = 0;
+        QStringList ivs;
+        bool bad = false;
+        for( std::size_t k = 2; k < onsets.size(); ++k ) {
+            const qint64 iv = onsets[k] - onsets[k - 1];
+            ivs << QString::number( iv );
+            if( std::llabs( iv - intervalFrames_ ) <= tolerance_ ) continue;
+            if( next < seams_.size() && std::llabs( iv - seams_[next] ) <= tolerance_ ) {
+                ivs.last() += QStringLiteral( "(seam %1)" ).arg( next );
+                ++next;
+                continue;
+            }
+            ivs.last() += QStringLiteral( "(BAD)" );
+            bad = true;
+        }
+        qInfo().noquote() << QStringLiteral(
+            "assert-metronome-clicks: intervals from onset 1 = [%1]; %2 of %3 seam(s) met" )
+            .arg( ivs.join( QStringLiteral( ", " ) ) ).arg( next ).arg( seams_.size() );
+        if( bad || next != seams_.size() ) {
+            qWarning() << "assert-metronome-clicks: an interval is neither the beat nor"
+                       << "the next seam, or a seam was not met (" << next << "of"
+                       << seams_.size() << ")";
+            return { false, nullptr };
+        }
+    } else if( intervalFrames_ > 0 ) {
         // ONE anchor plus at least two points, so dropping onset 0 cannot
         // leave a grid with nothing in it. A case that asked for a grid and
         // got too few clicks is told so, rather than passing on no evidence.
@@ -1339,6 +1373,11 @@ void SAssertMetronomeClicksAction::writeXml( QDomElement &elem ) const
                                                   QString::number( firstFrame_ ) );
     if( firstTolerance_ >= 0 ) elem.setAttribute( "firstTolerance",
                                                   QString::number( firstTolerance_ ) );
+    if( !seams_.isEmpty() ) {
+        QStringList l;
+        for( qint64 v : seams_ ) l << QString::number( v );
+        elem.setAttribute( "seamIntervals", l.join( QLatin1Char( ',' ) ) );
+    }
 }
 
 bool SAssertMetronomeClicksAction::readXml( const QDomElement &elem, int )
@@ -1359,6 +1398,18 @@ bool SAssertMetronomeClicksAction::readXml( const QDomElement &elem, int )
     silenceMaxRms_  = elem.attribute( "silenceMaxRms", "0" ).toDouble();
     firstFrame_     = elem.attribute( "firstFrame", "-1" ).toLongLong();
     firstTolerance_ = elem.attribute( "firstTolerance", "-1" ).toLongLong();
+    seams_.clear();
+    for( const QString &v : elem.attribute( "seamIntervals", "" )
+                                .split( QLatin1Char( ',' ), Qt::SkipEmptyParts ) ) {
+        bool ok = false;
+        const qint64 n = v.trimmed().toLongLong( &ok );
+        if( !ok || n <= 0 ) {
+            qWarning() << "assert-metronome-clicks: seamIntervals entry" << v
+                       << "is not a positive frame count";
+            return false;
+        }
+        seams_ << n;
+    }
     return true;
 }
 
