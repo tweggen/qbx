@@ -1589,7 +1589,8 @@ Play and the locator settles at Stop. As built:
   2026; every plan since, executed or not, stays in `plan/proposed/` carrying
   its corrections (CLAUDE.md, "Code map"), so this one does too.
 - **Gates:** documentation and comments only; no behaviour changed. The full
-  `./ci/gates.sh` ran (the build, the eight checkers and the suite).
+  `./ci/gates.sh` passed on Linux (the build, every checker, and the suite:
+  843 of 843).
 
 ## 9. Questions raised by the first draft, and the author's answers (2026-12-09)
 
