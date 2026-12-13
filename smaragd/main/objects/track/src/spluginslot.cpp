@@ -882,10 +882,10 @@ void SPluginSlot::restoreState( const std::vector<std::uint8_t> &state )
 // declared range to label a lane and to scale it. It may not include
 // tw/plugins (tools/check_layering.py), and it should not have to: the slot
 // already owns the plugin, so the translation belongs here.
-// PROPOSAL 21 L5. Reported, not yet compensated - see the header. Since
-// proposal 60 M3 the CACHE, which the graph reads too, never a fresh query: a
-// badge and a render that disagree about one slot's latency would be a bug a
-// user could see.
+// PROPOSAL 21 L5. Reported, and compensated since proposal 60 (M4-M10) - see
+// the header. Since proposal 60 M3 the CACHE, which the graph reads too, never
+// a fresh query: a badge and a render that disagree about one slot's latency
+// would be a bug a user could see.
 std::uint32_t SPluginSlot::reportedLatencyFrames() const
 {
     return proc_ ? proc_->latencyFrames() : 0u;

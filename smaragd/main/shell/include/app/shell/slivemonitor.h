@@ -327,9 +327,9 @@ public:
 
     /**
      * A plugin's latency REALLY changed (proposal 60 M8, D7): the plan is
-     * rebuilt and republished, as for any other plan input (refresh()). Until
-     * M10 the plan carries no latency of its own; M10's live path latencies
-     * and backing delay D are what this keeps current. A re-report of the
+     * rebuilt and republished, as for any other plan input (refresh()). Since
+     * M10 (QBX-414) the plan carries live path latencies, delay lines and the
+     * backing delay D, and this keeps them current. A re-report of the
      * same value never reaches here (SPluginSlot compares first). Counted in
      * describePlan() when a plan was in fact published.
      */

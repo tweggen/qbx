@@ -111,7 +111,17 @@ P + path(root), and that offset is applied at exactly one seam per consumer:
 
 Nothing else may add or remove the offset. The transport, the locator, the
 published playhead, loop bounds, the live lane's gate and the record anchor
-stay timeline. The live pump (M10) does not read ahead yet.
+stay timeline. Since M10 (QBX-414) the live lane's backing delay D enters at
+the same seams, signed: the RT reads the root at `P + path(root) - D` (a
+negative root-read position is a lead-in of silence, playback CONTRACT,
+read-ahead item 7), and the live pump reads each frozen input at
+`pos + path(input) + S - D` and the metronome at `pos + S - D`
+(`twLiveTrackPlan::frozenOffsets`, `inputOffset`; shell inv. 97). Since M11
+(QBX-415) the drawn playhead and the meters show the HEARD position, the
+locator less out + D (shell inv. 6): still a timeline position, read off the
+raw locator by one conversion, and never an offset any engine read applies.
+(Until M12, QBX-416, this paragraph ended "The live pump (M10) does not read
+ahead yet.")
 
 Since proposal 60 M7 (QBX-412) two more consumers read a root ahead, each at
 its one seam, and both store the result ALIGNED (D8):

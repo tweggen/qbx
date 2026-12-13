@@ -464,7 +464,8 @@ A4. THE FADER FOLLOWS THE MATERIAL (M5, QBX-410; proposal 60 section 3.8).
     in the page render and the width-1 pull alike, read once per page. A
     moved Lin stales the gain stage and everything downstream. Lin 0 (every
     fader of a project with no latent plugin, and every fader the live pump
-    applies, until M10) is the pre-M5 evaluation, byte for byte. A send's
+    applies: proposal 60 M10 aligned the live paths but did not build D10 in
+    the live lane) is the pre-M5 evaluation, byte for byte. A send's
     LEVEL is the send bus's static per-input level (47 D7) and has no lane:
     there is no position to move. A plugin's lanes have been at P - Lin since
     M4 (plugins CONTRACT).

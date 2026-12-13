@@ -3,7 +3,11 @@
 > **Status: EXECUTED (2026-08-18) — every executable phase L0–L5 has landed** on
 > `main` (PR #58: L0, L1a, L3a, L1b, L3b; PR #59: L2, L4, L5). L6 (multi-device
 > duplex + drift, loopback wizard, ASIO validation) stays an outline gated on
-> proposal 35; PDC on the live path is proposal 37 P9. §13.3 records the five
+> proposal 35; PDC on the live path is proposal 37 P9 *(correction, QBX-416,
+> 2026-12-13: PDC on the live path is built, by proposal 60 M10 (QBX-414): the
+> live lane aligns its live paths with real delay lines and delays the backing
+> by its latest live path D, unless constrain is on; see
+> `60_PLUGIN_DELAY_COMPENSATION.md`)*. §13.3 records the five
 > execution findings (E1–E5) that amended D1/D2/D3/D5, and `21_ORCHESTRATION.md`
 > §6 is the closed tracker with the measured gates per phase.
 >

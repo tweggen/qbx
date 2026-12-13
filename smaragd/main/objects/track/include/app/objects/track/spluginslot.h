@@ -126,8 +126,10 @@ public:
      * It is here for the same reason `paramRows()` is: the FX strip
      * (app/pluginui) and the transport readout have to show it, and the number
      * belongs to the plugin the slot owns. Since proposal 60 M4 the frozen
-     * graph aligns on it (a render is compensated); the live lane is not until
-     * M10, so every mount that shows it says that monitoring is not.
+     * graph aligns on it (a render and, since M6, playback are compensated),
+     * and since M10 the live lane compensates it too, by delaying the backing
+     * by the latest live path -- unless constrain is on, when the monitored
+     * track is heard late by it. Every mount that shows it says which.
      */
     std::uint32_t reportedLatencyFrames() const;
 

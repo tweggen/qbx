@@ -744,6 +744,12 @@ shape every invalidation walk assumes).
   *(Correction, QBX-369, 2026-12-09: that separate proposal is proposal 60 (`60_PLUGIN_DELAY_COMPENSATION.md`). It
   compensates instruments as well; its D10 evaluates an instrument's note feed
   at the timeline position of the material it produces.)*
+  *(Built, QBX-416, 2026-12-13: an instrument's latency is compensated (60 M3
+  counts it in the slot's cache; M4-M10 align on it). D10 was built for
+  PARAMETER lanes only: an instrument's note feed and the transport position
+  it is handed are NOT shifted, so an instrument after a latent insert, or on
+  a folder over latent lanes, plays early by that latency (plugins CONTRACT,
+  the D10 item; 60's M4 and M12 corrections).)*
 - Instruments are **freeze-path only**: `calcOutputTo` on an instrument tap
   returns silence and logs once (the legacy pull is positionless and on proposal
   20's retirement list) — so `SMARAGD_REVAL_WORKERS=0` (legacy pull everywhere)
@@ -1006,6 +1012,9 @@ put it in scope on 2026-12-05 ("We will need to put it in scope now"). Its
 proposal is proposal 60 (`60_PLUGIN_DELAY_COMPENSATION.md`), with the author's rulings of 2026-12-09 as its
 decisions D1-D10. Every "PDC is out of scope (37 P9)" elsewhere in the tree
 points here and is listed in 60 §7 as prose that flips with the behaviour.)*
+*(Built, QBX-416, 2026-12-13: proposal 60 is executed, M1-M12, and every
+sentence its §7 lists has flipped. What is still not compensated is in its
+M12 correction.)*
 
 Parallelism: P0a ∥ P0b at the start; P1 (after P0a+P0b) ∥ P2 (after P0b); P3a
 after 36-B4 + P2; P3b after P1+P2+P3a; P3c after P3b; P4 ∥ P5 after P3b; P6 after

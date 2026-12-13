@@ -961,7 +961,12 @@ and core C6. Scope: §4.12.
   and gets one when the author schedules it.
 * Programs wider than stereo, or a sampler on a project wider than 2 channels
   (Q-7).
-* Plugin delay compensation (37 P9).
+* Plugin delay compensation (37 P9). *(Correction, QBX-416, 2026-12-13: built
+  by proposal 60 (`60_PLUGIN_DELAY_COMPENSATION.md`), which reversed 37 P9.
+  For the sampler: a bounce of latent content reads its content ahead and
+  stores aligned pages (60 M7, D8, gate `latency_sampler_bounce`), and latent
+  effects after an instance are aligned like any track's. An instrument's
+  note feed is not shifted (60 D10 covers parameter lanes only).)*
 
 ---
 

@@ -13717,6 +13717,13 @@ take (implemented and reachable, no case), and the Options page's three new
 controls (no verb builds the Audio page off screen the way
 `assert-midi-options` builds the MIDI one).
 
+*Correction (2026-12-13, QBX-416):* "plugin delay compensation, which is not
+implemented" was true on this date and is not now. Proposal 60
+(`plan/proposed/60_PLUGIN_DELAY_COMPENSATION.md`) reversed 37 P9 and built it,
+M1-M12 (2026-12-09 .. 2026-12-13): the frozen graph aligns every sum and is
+read ahead, the live lane delays the backing, and the badge's and readout's
+tooltips say so. This entry is otherwise left as the record it is.
+
 ## 2026-08-15 — Proposal 35 Phase 1: ASIO SDK detection + asio_probe ABI spike (PR #31)
 
 (Recorded 2026-08-18 — the merge predates the two 2026-08-17/18 entries above;

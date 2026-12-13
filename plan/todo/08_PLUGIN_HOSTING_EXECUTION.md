@@ -624,3 +624,8 @@ Gates, in the order they should be run:
 Native plugin editor windows; plugin-delay compensation (`reportedLatency()` is exposed, not
 compensated); instrument/synth plugins (needs the MIDI/note model); send/aux tracks; automation
 lanes; out-of-process *playback*; AU and LV2 backends.
+
+*(Correction, QBX-416, 2026-12-13: plugin-delay compensation is no longer deferred. Proposal 60
+(`plan/proposed/60_PLUGIN_DELAY_COMPENSATION.md`) built it: the graph aligns every sum on each slot's
+cached `reportedLatency()`, the render and playback read the root ahead, and the live lane delays
+the backing.)*

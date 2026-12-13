@@ -1,5 +1,11 @@
 # Proposal 60 — Plugin delay compensation
 
+> **Status: EXECUTED (2026-12-13): every milestone M1-M12 has landed** (§8;
+> M2 was QBX-400, the rest one ticket each, M12 = QBX-416). What is still not
+> compensated, deliberately or not yet, is listed in the M12 correction at the
+> end of §8. The plan stays in `plan/proposed/` with its corrections from the
+> build, as every executed plan in this tree does.
+
 **Ticket:** QBX-369. **Status:** PROPOSED (2026-12-09), not built. The decisions
 in §2 are the author's: PDC was put in scope on 2026-12-05 (*"Please file
 ticket about PDC. We will need to put it in scope now."*). The rulings D1-D10
@@ -481,29 +487,35 @@ describes**, in the milestone named. None is edited by this proposal: the
 CONTRACT invariants and user-facing strings describe what the user hears
 today, and stay true until then. Line numbers are on `1c2e8e70`.
 
+*(M12, QBX-416, 2026-12-13: **the sweep is done.** Every row below is marked
+with the milestone and ticket that flipped it, checked against the text on
+`2b6d5cd2` and against the code. A sentence that is still not compensated was
+left and says so precisely; the list is in the M12 correction at the end of
+§8.)*
+
 ### 7.1 CONTRACTs (move with their milestone)
 
 | site | today | flips in |
 |---|---|---|
-| `smaragd/main/shell/CONTRACT.md:1121-1123` (inv. 36) | "PLUGIN DELAY COMPENSATION IS OUT OF SCOPE … the live lane has no delay line" | M10 |
+| `smaragd/main/shell/CONTRACT.md:1121-1123` (inv. 36) | "PLUGIN DELAY COMPENSATION IS OUT OF SCOPE … the live lane has no delay line" | M10: **flipped, QBX-414** ("THE PLUGINS' LATENCY IS COMPENSATED, AND THIS READOUT DOES NOT SHOW IT"; inv. 97 and 98 added) |
 | `smaragd/main/shell/CONTRACT.md:37-48` (inv. 6) | meters trail the drawn playhead, which is uncompensated | M11: **flipped, QBX-415** (meters and the drawn playhead both on the heard position, out + D) |
-| `smaragd/main/shell/CONTRACT.md:3399` (inv. 81) | the roaming groups table: gains the constrain row | M10 |
-| `smaragd/main/objects/track/CONTRACT.md:419-424` (inv. 21) | reported, never compensated; every mount must say so | M4 (tracks); the mounts' wording finishes in M10 |
-| `smaragd/main/pluginui/CONTRACT.md:544-563` | the badge section: "REPORTED, never compensated … the LIVE lane has no delay line" | M4 and M10 |
-| `smaragd/tw303a/plugins/CONTRACT.md:997-999` | "Insert latency is reported, never compensated." plus QBX-400's note that the effect pre-roll "is not compensation … the output is still `latency` late" | M4 |
+| `smaragd/main/shell/CONTRACT.md:3399` (inv. 81) | the roaming groups table: gains the constrain row | M10: **flipped, QBX-414** (`transport/constrainDelayCompensation`, group recording; `check_pref_groups` holds it) |
+| `smaragd/main/objects/track/CONTRACT.md:419-424` (inv. 21) | reported, never compensated; every mount must say so | M4: **flipped, QBX-409** (tracks), extended by M5-M7; the mounts' wording **finished in M10, QBX-414** |
+| `smaragd/main/pluginui/CONTRACT.md:544-563` | the badge section: "REPORTED, never compensated … the LIVE lane has no delay line" | M4 and M10: **flipped, QBX-409 then QBX-414** ("REPORTED, and COMPENSATED, and every mount says how") |
+| `smaragd/tw303a/plugins/CONTRACT.md:997-999` | "Insert latency is reported, never compensated." plus QBX-400's note that the effect pre-roll "is not compensation … the output is still `latency` late" | M4: **flipped, QBX-409**. Its tail "Not yet: captures and bounces (M7), the live lane (M10)" outlived both and was **flipped by M12, QBX-416**. QBX-400's note stays, reworded by M4: the pre-roll fills a latent effect's delay line, and is still not compensation |
 
 ### 7.2 User-facing strings (move with their milestone)
 
 | site | today | flips in |
 |---|---|---|
-| `smaragd/main/shell/src/smainwindow.cpp:838-841` | transport readout tooltip: "The live monitoring lane is NOT plugin-delay-compensated." (a `QStringLiteral`, not `tr()`) | M10 |
-| `smaragd/main/pluginui/src/splugineffectstrip.cpp:437-440` | the badge tooltip: "NOT compensated: the live monitoring lane has no delay line …" | M10 (M4 for the frozen half) |
-| `splugineffectstrip.cpp:582-583` | the chain footer tooltip: "Reported by the plugins, NOT compensated. Plugin delay compensation is not implemented." | M4 |
-| `splugineffectstrip.cpp:579` | "Chain latency: %1": stays, but now means what monitoring through the chain costs while not constrained | M10 |
+| `smaragd/main/shell/src/smainwindow.cpp:838-841` | transport readout tooltip: "The live monitoring lane is NOT plugin-delay-compensated." (a `QStringLiteral`, not `tr()`) | M10: **flipped, QBX-414** (one sentence per constrain state: "Plugin delay compensation is on: …" / "Delay compensation is CONSTRAINED: …"; still `QStringLiteral`, as the readout's other strings) |
+| `smaragd/main/pluginui/src/splugineffectstrip.cpp:437-440` | the badge tooltip: "NOT compensated: the live monitoring lane has no delay line …" | M4: **frozen half flipped, QBX-409**; M10: **flipped, QBX-414** ("Playback and a render compensate it. Monitored live, the backing is delayed by it …") |
+| `splugineffectstrip.cpp:582-583` | the chain footer tooltip: "Reported by the plugins, NOT compensated. Plugin delay compensation is not implemented." | M4: **flipped, QBX-409** ("A render compensates it; live monitoring … does not yet"); M10: **flipped again, QBX-414** ("Playback and a render compensate it. Monitoring live through this chain delays the backing by it …") |
+| `splugineffectstrip.cpp:579` | "Chain latency: %1": stays, but now means what monitoring through the chain costs while not constrained | M10: **stays, QBX-414** (the pluginui CONTRACT and `chainLatencyFrames()`'s comment say what it means now) |
 | `docs/ACTIONS.md:150` | "There is no PDC across a send (D8)" | M5: **flipped, QBX-410** ("A send is compensated") |
 | `docs/ACTIONS.md:216` | "No PDC across an aux bus (D10)" | M5: **flipped, QBX-410** ("An aux bus is compensated") |
 | `docs/ACTIONS.md:359` | "No PDC across a key (D10)" | M5: **flipped, QBX-410** ("A key is compensated") |
-| `docs/PROJECT_OVERVIEW.md:166-171` | §5 of the standing limitations, "No plugin delay compensation" | M10 (the last behaviour milestone) |
+| `docs/PROJECT_OVERVIEW.md:166-171` | §5 of the standing limitations, "No plugin delay compensation" | M10: **flipped, QBX-414**, extended by M11 (QBX-415); its last line "What is left is the sweep … (M12)" **replaced by M12, QBX-416** with what is still not compensated |
 
 ### 7.3 Plans (dated corrections, done by THIS proposal's commit)
 
@@ -513,7 +525,11 @@ today, and stay true until then. Line numbers are on `1c2e8e70`.
 `47_SEND_ROUTING.md` (:16-18, D8 :214, :594), `48_MIXER_PANE.md` (:1367,
 :1372-1373) and `55_RETURN_TRACKS_AND_SIDECHAIN.md` (D10 :417-421, :604)
 each carry a correction dated 2026-12-09 pointing here. (Line numbers are
-those before the corrections were inserted.)
+those before the corrections were inserted.) *(M12, QBX-416, 2026-12-13:
+47 and 55, and 45's send notes, already carried M5's "built" notes. The
+others, whose 2026-12-09 correction still read as "until 60 lands", each
+carry a one-line note dated 2026-12-13 saying what was built and by which
+milestone; 37's instrument note says where D10 stops short (the note feed).)*
 
 Plans that mention PDC in passing and are corrected when their own area is
 next touched, or at M12:
@@ -525,18 +541,38 @@ next touched, or at M12:
 - `plan/todo/08_PLUGIN_HOSTING_EXECUTION.md:624-625`
 - `plan/STATE.md:13714` (a historical record: a dated correction at most)
 
+*(M12, QBX-416, 2026-12-13: **done.** Each carries a correction dated
+2026-12-13 pointing here; `21_ORCHESTRATION.md`'s is a note under its closed
+tracker table, `plan/STATE.md`'s an appended dated correction inside the
+entry. The sweep found one more passing mention the list missed,
+`37_ORCHESTRATION.md:697` (P9's follow-ups name PDC), corrected the same
+way.)*
+
 ### 7.4 Code and test comments (move with the code they sit in)
 
 - `spluginslot.h:120-124` ("NOTHING COMPENSATES; every mount must say so") and
-  `spluginslot.cpp:856`: M3/M4.
+  `spluginslot.cpp:856`: M3/M4. **Flipped by M4 (QBX-409)** to "a render is
+  compensated; the live lane is not until M10", which M10 left stale; the
+  header and the `.cpp`'s "Reported, not yet compensated" were **flipped by
+  M12, QBX-416**.
 - `splugineffectstrip.cpp:424-427, 661-666` and `splugineffectstrip.h:234-235`:
-  M4/M10.
-- `smainwindow.cpp:835-837`: M10.
+  M4/M10. **Flipped, QBX-409 then QBX-414.**
+- `smainwindow.cpp:835-837`: M10. **Flipped, QBX-414.**
 - `sstdmixer.h:156-161`: says there is no send tap and that latency
   compensation across a send is unimplemented. The first half is already stale
   (47 built the tap). M5: **flipped, QBX-410** (both halves).
 - `tests/cases/plugin_ui_strip_and_editor.qxa:64-69` ("Nothing compensates …
-  PDC is out of scope"): M4.
+  PDC is out of scope"): M4. **Flipped by M4 (QBX-409)** to "the live lane
+  does not (M10)", which M10 left stale; **flipped by M12, QBX-416** (a
+  comment: the case asserts `latency=0` and nothing about compensation).
+- **Found by the sweep, not in this list** (each a comment or a CONTRACT
+  sentence that said the live lane had no latency "until M10"; M10 built the
+  live path latencies but NOT D10 in the live lane, so each now says that):
+  `docs/contracts/POSITION_DOMAINS.md:114` ("The live pump (M10) does not
+  read ahead yet": it reads each frozen input at `pos + path + S - D` since
+  M10), tw/mix CONTRACT A4 and `twgainstage.h:186` (the live pump's fader),
+  `twpluginslotproc.h:422` (the live pump's `automationLag`) and
+  `slivemonitor.h:331`. **Flipped by M12, QBX-416.**
 - `tests/cases/send_lane_shape.qxa:12-14` (pre-47 wording): M5: **flipped,
   QBX-410** (a dated note: the case's claim, a send lane with no tap changes
   nothing audible, still holds).
@@ -568,7 +604,7 @@ fix (M2) has already landed as QBX-400. Every other row is one ticket.
 | **M9** | **One output-latency conversion** (D4 prerequisite): merge `saudiorecorder.cpp:425-435` into `SApplication::outputLatencyFramesProject()`. No behaviour change. **EXECUTED, QBX-408 (2026-12-09).** Measured first: the two copies gave the same frames at every anchor over project 48 k / 44.1 k x device 48 k / 44.1 k x input 48 k / 44.1 k, each with a +20 ms user offset (e.g. 1024 device frames at 48 k -> 941 at 44.1 k in both). Gate: `record_rate_44k_on_48k_device`. Measured beside it, NOT changed (input side, readout only): `inputLatencyFramesProject()` does not scale the bridge's input latency, while the recorder's placement does, so on an input whose rate differs from the project's the latency readout and the placement disagree (4800 shown, 5224 placed, for a 44.1 k input in a 48 k project). **Input side EXECUTED, QBX-417 (2026-12-09):** `inputLatencyFramesProject()` scales by `projectRate / inputRate` and the recorder reads it, so each conversion exists once; measured equal to the recorder's former copy first. Gate: `record_rate_input_readout`. | Every `record_*` case unchanged; a 44.1 k project on a 48 k capture device places identically before and after; sabotage the shared function and watch the recorder's case fail too. | — |
 | **M10** | **EXECUTED, QBX-414** (see the correction below). **The live lane delays the backing; constrain** (D3, §3.4): live path latencies over the plan; D; the RT and pump offsets; real delay lines at live sums, kept under constrain (D14); the metronome at `pos - D`; a D change applied at once under the flip crossfade (D12); `SOpt` constrain (default off) with its `Group::Recording` row in `sprefgroups.cpp` and the same row in shell inv. 81's table, in the same commit (D15); the Options control and the transport toggle reading the same key. Flips shell inv. 36, the transport tooltip, the badge tooltips and `PROJECT_OVERVIEW` §5. | An armed track monitored through a latent chain plus a backing clip: monitored input and backing aligned through `CaptureBackend`'s host-time log; with constrain on, the backing not delayed and the monitored input late by exactly the latency; arming the latent track during playback moves the backing by D once, crossfaded; two armed tracks on one input (valid since QBX-401, T7) with different chain latencies, panned apart, stay aligned with each other with constrain on and off (`assert-audio-onset refChannel`; the same with two instrument tracks played by one live note, the `sampler_q5_live_play` shape); `check_pref_groups` classifies the new key in the recording group. | M6, M8 |
 | **M11** | **EXECUTED, QBX-415** (see the correction below). **The heard conversion** (D4, D6, §3.5): `heardLatencyFramesProject() = out + D`; `SRecordPlacement` subtracts D with its header derivation; `SPlayheadClock`, meters and the drawn playhead on it. Shell inv. 6 rewritten. | A take recorded while monitoring through a latent chain lands where the backing was heard: placement moves by exactly D, and by 0 with constrain on. A MIDI take the same. Meters and playhead agree (the inv. 6 seam). | M9, M10 |
-| **M12** | **The sweep**: every remaining §7 item, the passing-mention plans (§7.3), and a re-read of `twliveclock.h:51`. | `git grep -i "not compensated\|delay compensation is"` lists only sentences that are still true. | M5, M7, M11 |
+| **M12** | **EXECUTED, QBX-416** (see the correction below). **The sweep**: every remaining §7 item, the passing-mention plans (§7.3), and a re-read of `twliveclock.h:51`. | `git grep -i "not compensated\|delay compensation is"` lists only sentences that are still true. | M5, M7, M11 |
 
 ---
 
@@ -1476,6 +1512,85 @@ Play and the locator settles at Stop. As built:
   the Play edge exactly); the cursor at a wrap as pixels (the floor is
   asserted, the drawing is the same function); a stop during a pre-roll;
   real devices, Windows and macOS.
+
+**Correction from the build, M12 (QBX-416, 2026-12-13).** As built:
+
+- **Measured first, on main (`2b6d5cd2`, M1-M11 and QBX-424).** The
+  milestones had flipped almost every §7 row in their own commits: shell inv.
+  36 and 81, the transport readout's tooltip, the badge and chain-footer
+  tooltips and `PROJECT_OVERVIEW` §5 in M10; shell inv. 6 in M11; the track
+  and pluginui CONTRACTs in M4 and M10; `ACTIONS.md`, `sstdmixer.h` and
+  `send_lane_shape.qxa` in M5. §7 now names the milestone and ticket on each
+  row. What was LEFT STALE was text that a milestone had already flipped once
+  to "... until M10" or "not yet: ... (M7), ... (M10)" and the later
+  milestone did not revisit: the plugins CONTRACT's "Not yet: captures and
+  bounces (M7), the live lane (M10)", `spluginslot.h`/`.cpp` ("the live lane
+  is not until M10", "Reported, not yet compensated"), the
+  `plugin_ui_strip_and_editor.qxa` comment ("the live lane does not (M10)"),
+  `POSITION_DOMAINS.md` ("The live pump (M10) does not read ahead yet"), the
+  mix CONTRACT A4, `twgainstage.h`, `twpluginslotproc.h` and
+  `slivemonitor.h` ("until M10 gives it live path latencies"). Each now says
+  what is true: M10 built live path latencies, delay lines and D, and did NOT
+  build D10 in the live lane.
+- **The user-facing strings needed no change.** Each was checked against the
+  code it describes (`smainwindow.cpp` `showLatencyReading()`,
+  `splugineffectstrip.cpp`'s badge and footer, the Options dialog's
+  constrain checkbox) and is true. No `.qxa` or unit test asserts any of
+  them (searched: no seam returns a latency tooltip; `describeSlot()` carries
+  `latency=`, `describeTransportRow()` widths only), so there was nothing to
+  update and no failing-on-main case to write.
+- **`twliveclock.h:51` re-read again:** still true (the clock is the
+  device's; the heard conversion is the app's).
+- **§7.3** is done (dated corrections in 49, 56, 21, 21_ORCHESTRATION,
+  `plan/todo/08`, `plan/STATE.md`, and `37_ORCHESTRATION.md`, which the list
+  missed), and the 2026-12-09 corrections in 33, 37 and 48 that still read
+  "until 60 lands" carry a one-line "built" note.
+- **STILL NOT COMPENSATED** (each verified against the code or a CONTRACT,
+  and each said so where it is documented):
+  - **D10 in the live lane.** The live pump renders a plugin with
+    `automationLag` 0 (`twlivepump.cc`, the slot `render()` call) and applies
+    the fader Envelope at the block's position (`applyGain(..., pos, ...)`),
+    so automation in a monitored chain is not moved onto its material
+    (M10's "not built"; plugins CONTRACT D10 item, mix CONTRACT A4).
+  - **An instrument's note feed and `ctx.position`** in the frozen graph:
+    only parameter lanes are at `P - Lin` (`buildAutomationForChunk_nolock`);
+    the transport context is `startPos + off`. An instrument after a latent
+    insert, or on a folder over latent lanes, plays early by Lin (M4's limit;
+    plugins CONTRACT D10 item).
+  - **Automation written from a control while playing** lands at the RAW
+    locator, not the heard position (`localLocatorPos()`; shell inv. 6; M11's
+    "deliberately unchanged"). Moving it would be automation-write latency
+    compensation, which no milestone took on.
+  - **The metronome across a D change** jumps, uncrossfaded (shell inv. 97's
+    NOT GATED list; M10's "not built").
+  - **AU**: the latency is read at prepare and after a state only; no
+    notification is watched (plugins CONTRACT, under M3). AU has no
+    state-dirty callback either (plugins CONTRACT, the dirty-mark item),
+    which is not a PDC matter.
+  - **VST3**: no parameter flush, so the first render after a host edit made
+    while stopped is aligned for the OLD latency, and a change while playing
+    plays under the old alignment until the 100 ms poll (M8's limit; plugins
+    CONTRACT, under M3/M8).
+  - **By design, not a gap:** the transport readout shows the devices' round
+    trip, not the plugins' latency (shell inv. 36); the feel-flow compliance
+    label reads the raw locator (M11); a live lane feeds no send and an armed
+    source's returns are silent (47 D9, 55 T9/Q1); the effect pre-roll is not
+    compensation (plugins inv. 40).
+- **The final grep** (`git grep -i "not compensated\|delay compensation is"`,
+  plus "no PDC", "PDC is out of scope", "NOTHING COMPENSATES", "no delay
+  line") lists, outside this plan: sentences that say what IS compensated
+  (the tooltips, shell inv. 36, the effect strip's comment), the true
+  "not latency-compensated" of `twliveclock.h`, the still-not-compensated
+  list in `PROJECT_OVERVIEW` §5 and the plugins CONTRACT, and historical plan
+  text (37 P9, 33, 45, 47 D8, 55 D10, 21_ORCHESTRATION L5, `plan/STATE.md`)
+  each with its dated correction beside it, kept by the rule that a plan's
+  corrections stay visible. The PR (QBX-416) lists every hit with its reason.
+- **The plan stays in `plan/proposed/`.** `plan/done/` was last used in June
+  2026; every plan since, executed or not, stays in `plan/proposed/` carrying
+  its corrections (CLAUDE.md, "Code map"), so this one does too.
+- **Gates:** documentation and comments only; no behaviour changed. The full
+  `./ci/gates.sh` passed on Linux (the build, every checker, and the suite:
+  843 of 843).
 
 ## 9. Questions raised by the first draft, and the author's answers (2026-12-09)
 

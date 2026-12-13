@@ -705,7 +705,12 @@ is, and gated no better than the fader's — which is to say not at all).
 - **Send pan and "pre-fader send follows main pan"** (D2).
 - **`cut:Pan`** clip envelopes (D3).
 - **Per-note pan** (CLAP note expressions / VST3 `kPanTypeID`).
-- **Plugin delay compensation**, unchanged (37 P9).
+- **Plugin delay compensation**, unchanged (37 P9). *(Correction, QBX-416,
+  2026-12-13: PDC is built, by proposal 60 (`60_PLUGIN_DELAY_COMPENSATION.md`),
+  which reversed 37 P9. Pan is one of the fader's lanes, so behind a latent
+  chain `self:Pan` is evaluated at its material's position in a render and
+  playback (60 M5, mix CONTRACT A4); the live pump still applies it at the
+  block's position.)*
 - **An L/R indicator on the clip body** (T13).
 
 ## 5. NOT gated (by design, stated before execution)
