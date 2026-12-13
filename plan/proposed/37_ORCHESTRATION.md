@@ -695,7 +695,8 @@ Return tracks for multi-out (`Output.bus[M]` + tap `(processor, out ≥ C)`), te
 segments (proposal 37 behind `twTempoMap`), MIDI-FX event routing between slots
 (arp → instrument in-app), `split-notes-at`, score/tab/tracker editor kinds,
 generic `widget-gesture` seam, PDC, a playback-run barrier (needs an RT page-
-boundary swap policy).
+boundary swap policy). *(Correction, QBX-416, 2026-12-13: PDC became its own
+proposal, 60 (`60_PLUGIN_DELAY_COMPENSATION.md`), and is built, M1-M12.)*
 
 ## 4. Failure & flake protocol
 A flake at any worker count is a real bug — never rerun-until-green. **Known

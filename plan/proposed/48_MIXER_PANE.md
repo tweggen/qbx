@@ -1376,6 +1376,9 @@ header is painted at all, only what colour it resolves to.
   surfaces in this pane, the strip's latency badge and chain total, flip with
   60's milestones (60 §7), and 60 D6 moves the meters to the same "heard"
   conversion as the playhead.)*
+  *(Built, QBX-416, 2026-12-13: the badge and chain-total tooltips flipped in
+  60 M4 and M10; each meter reads its tap at pos + path(tap) since M6, and the
+  meters and the playhead share the heard position, out + D, since M11.)*
 - **A separate mixer WINDOW or tab.** A dock is what was asked for, and the
   view-tab machinery (`SViewTabs`) is per-editor-ROOT, which a mixer is not.
 - **Channel-strip EQ, input gain, phase, record-path monitoring controls.**

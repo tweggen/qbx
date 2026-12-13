@@ -115,6 +115,10 @@ degrade to the generic slider editor whenever any of that is unavailable.
   behaviour lands, and flips in the same commits (60 §7). 60 D7 also moves
   `SPluginNativeEditor::handleRestart()`'s compare-before-acting guard down
   into `SPluginSlot`, so a latency change is seen with no editor open.)*
+  *(Built, QBX-416, 2026-12-13: the guard moved in 60 M3 (QBX-407), and the
+  mounts' wording flipped with the behaviour, the frozen half in M4
+  (QBX-409) and the live half in M10 (QBX-414). No mount says "not
+  compensated" any more.)*
 - **Native Wayland.** `iwaylandframe.h` is vendored and unused; Linux is
   X11/XWayland, stated rather than discovered.
 - **A custom-drawn editor of our own** per plugin. The generic slider editor

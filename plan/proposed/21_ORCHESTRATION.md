@@ -427,3 +427,11 @@ STATE.md + §6 + git are the durable state.
 | L6a loopback latency calibration | ☑ | 2026-08-18 | | measurement, runner and Options wizard; MEASURED on hardware (1084 vs a claimed 1039, residual +0.94 ms). The DIALOG has no headless gate — no verb builds the Audio page off screen |
 | L6b ASIO validation | ◐ | | | mostly discharged BY 35; what is left needs a SECOND DRIVER |
 | L6c multi-device duplex + drift | ☐ | | | should become its OWN PROPOSAL; mixed mode is now user-reachable, so warn first |
+
+*(Correction, QBX-416, 2026-12-13: the L5 row announces the latency badge and
+chain total "as NOT compensated" and lists plugin delay compensation among what
+was not gated ("not implemented, 37 P9"). Both were true at L5. Plugin delay
+compensation is built since, by proposal 60
+(`60_PLUGIN_DELAY_COMPENSATION.md`), which reversed 37 P9: the frozen graph
+aligns every sum and is read ahead (M4-M8), the live lane delays the backing
+(M10), and the badge and footer tooltips say so (M10).)*

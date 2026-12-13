@@ -1035,7 +1035,15 @@ Known debt:
   (QBX-411) playback reads the root ahead too, so it starts on time. The send
   bus, the return and the key are compensated since M5 (QBX-410), below; since
   M8 (QBX-413) a runtime change re-aligns at once, under a running transport
-  too (below). Not yet: captures and bounces (M7), the live lane (M10).
+  too (below). Since M7 (QBX-412) an asset capture and a sampler bounce read
+  their content ahead and store aligned pages (cut CONTRACT), and since M10
+  (QBX-414) the live lane aligns its live paths with real delay lines and
+  delays the BACKING by the latest live path, unless constrain is on (shell
+  inv. 97, 98). What is NOT compensated is listed in the D10 item below (an
+  instrument's note feed and the transport context's position, and the live
+  pump's automation) and, for the formats, under M3 (an AU's latency is read
+  at prepare and after a state only). (Until M12, QBX-416, this said "Not yet:
+  captures and bounces (M7), the live lane (M10)".)
   (The effect pre-roll of inv. 40 is not compensation: it fills a latent
   effect's delay line at an out-of-order page.) What the INSERT does for M4:
   - its path is own + Lin, where Lin = max(path(port 0), path(key)) (the key
@@ -1055,8 +1063,10 @@ Known debt:
   - D10: the latency walk publishes that input path as Lin
     (`inputLatencyFrames()`), the render hands it to the processor as
     `render(..., automationLag)`, and `buildAutomationForChunk_nolock`
-    evaluates the parameter lanes at P - Lin (the live pump passes 0; the
-    hold is untouched). An instrument's NOTE FEED and the transport context's
+    evaluates the parameter lanes at P - Lin (the live pump passes 0, so in
+    the live lane a plugin's lanes stay at the block's position even behind a
+    latent insert: D10 in the live lane was not built by M10; the hold is
+    untouched). An instrument's NOTE FEED and the transport context's
     position are NOT shifted yet (an instrument has Lin 0 unless it sits after
     a latent insert or on a folder whose lanes are latent);
   - D13: a BYPASSED slot keeps its latency. `bypassDelayFrames()` is the
