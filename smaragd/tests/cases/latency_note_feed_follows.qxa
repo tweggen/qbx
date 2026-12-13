@@ -1,0 +1,105 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  PROPOSAL 60 D10, QBX-425: AN INSTRUMENT'S NOTE FEED AND ITS TRANSPORT
+  CONTEXT FOLLOW THE MATERIAL. A FOLDER SAMPLER OVER A LATENT LANE PLAYS WITH
+  THE LANE, NOT LIN EARLY.
+
+  The folder F (0) holds NassauDigital in slot 0 and two lanes:
+    - C (0,0): the 4 s sawtooth from 1.0 s, panned hard LEFT;
+    - N (0,1): a MIDI clip and no instrument, so its notes bubble up to F.
+  F's program has two zones:
+    - keys 0..63, root 60: one layer, the same sawtooth;
+    - keys 64..127, root 72: a ROUND-ROBIN pair (rrGroup 1), the sawtooth and
+      test:none (silence). The core picks the layer by a hash of the note's
+      TIMELINE position (nd_instrument.cpp rrHash), and that position is the
+      transport context's (twSamplerInstrument: core_.process( ctx.position
+      + done, ... )). So which hits sound is a witness of ctx.position.
+  N plays key 60 at 2.0 s (frame 96000) and key 72 at six later frames.
+  The voice is centred, so the RIGHT channel holds the instrument alone and
+  the LEFT holds C's material plus the instrument.
+
+  (A) Dry (no latency anywhere): C's material starts at 54618 (the sawtooth's
+      own onset, latency_fixture_render) and the first hit at 102619 (96000
+      plus the sawtooth's onset, one frame later through the voice, as in
+      latency_sampler_bounce): R - L = 48001.
+  (B) tw.test.clap.latency (Latency 1000) on C. C's path is 1000, so F's clip
+      sum carries 1000 and F's slot 0 has Lin 1000. The folder instrument
+      runs at P - Lin: the feed is collected there and the context names it,
+      so every hit lands on the frame it had dry and picks the layer it
+      picked dry. The whole file is the dry file, byte for byte.
+
+  Measured on main (15148a37, before QBX-425): (B)'s first hit at 101619,
+  R - L = 47001 (the instrument 1000 frames EARLY against its lane), and
+  the file differs from the dry one. The feed was collected at P and the
+  context was P.
+
+  What each half of the fix is caught by (sabotage, QBX-425's PR):
+    - the feed at P (main's behaviour): the onsets and the file;
+    - ctx.position shifted, the feed not: the onsets and the file (the hits
+      early, and the round-robin pair rehashed);
+    - the feed shifted, ctx.position not: the file (the onsets are right; the
+      round-robin pair is rehashed at P instead of P - Lin), and the
+      plugins_test D10 block.
+-->
+<SActionScript version="1" name="latency_note_feed_follows">
+  <setup project="new"/>
+  <actions>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-sample trackPath="1" filePath="../test_sawtooth.wav" timePos="48000"/>
+    <insert-midi-clip trackPath="2" timePos="0" duration="7680" name="Hits"/>
+    <add-note clip="2,0" tick="3840" dur="960" key="60" velocity="127" channel="0"/>
+    <add-note clip="2,0" tick="4800" dur="240" key="72" velocity="127" channel="0"/>
+    <add-note clip="2,0" tick="5100" dur="240" key="72" velocity="127" channel="0"/>
+    <add-note clip="2,0" tick="5400" dur="240" key="72" velocity="127" channel="0"/>
+    <add-note clip="2,0" tick="5700" dur="240" key="72" velocity="127" channel="0"/>
+    <add-note clip="2,0" tick="6000" dur="240" key="72" velocity="127" channel="0"/>
+    <add-note clip="2,0" tick="6300" dur="240" key="72" velocity="127" channel="0"/>
+    <!-- After these, top level is F (0); F holds C (0,0) and N (0,1). -->
+    <reparent-track source="2" destParent="0" destIndex="-1"/>
+    <reparent-track source="1" destParent="0" destIndex="0"/>
+    <set-track-pan trackPath="0,0" pan="-1"/>
+
+    <insert-plugin trackPath="0" slotIndex="0"
+                   format="tw" uid="tw.native.nassaudigital"
+                   name="NassauDigital" vendor="Nassau"
+                   path="" nIn="0" nOut="2"/>
+    <add-zone trackPath="0" slotIndex="0" keyLo="0" keyHi="63" rootKey="60" mode="oneshot">
+      <layer src="file:../test_sawtooth.wav"/>
+    </add-zone>
+    <add-zone trackPath="0" slotIndex="0" keyLo="64" keyHi="127" rootKey="72" mode="oneshot">
+      <layer src="file:../test_sawtooth.wav" rrGroup="1"/>
+      <layer src="test:none" rrGroup="1"/>
+    </add-zone>
+    <assert-instrument-slot trackPath="0" present="1" hasFeed="1"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="note" count="7"/>
+
+    <!-- ===== (A) dry ===================================================== -->
+    <assert-path-latency trackPath="0" slot="0" own="0" path="0" lin="0"/>
+    <render filename="nff_dry.wav" format="wav" quality="10" durationSec="4.0"/>
+    <assert-audio-onset filename="nff_dry.wav" channel="0" minFrame="54618" maxFrame="54618"/>
+    <assert-audio-onset filename="nff_dry.wav" channel="1" minFrame="102619" maxFrame="102619"/>
+    <assert-audio-onset filename="nff_dry.wav" channel="1" refChannel="0"
+                        minFrame="48001" maxFrame="48001"/>
+
+    <!-- ===== (B) the latent lane ========================================= -->
+    <insert-plugin trackPath="0,0" slotIndex="0" format="clap"
+                   uid="tw.test.clap.latency" name="Smaragd Test Latency" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <assert-plugin-strip trackPath="0,0" slotIndex="0" contains="|latency=1000|"/>
+    <assert-path-latency trackPath="0,0" own="1000" path="1000"/>
+    <!-- The folder instrument's input latency: F's clip sum carries C's. -->
+    <assert-path-latency trackPath="0" slot="0" own="0" path="1000" lin="1000"/>
+    <render filename="nff_lat.wav" format="wav" quality="10" durationSec="4.0"/>
+    <assert-audio-onset filename="nff_lat.wav" channel="0" minFrame="54618" maxFrame="54618"/>
+    <assert-audio-onset filename="nff_lat.wav" channel="1" minFrame="102619" maxFrame="102619"/>
+    <assert-audio-onset filename="nff_lat.wav" channel="1" refChannel="0"
+                        minFrame="48001" maxFrame="48001"/>
+    <assert-file-identical actual="nff_lat.wav" expected="nff_dry.wav"/>
+    <assert-render-policy maxMissPages="0"/>
+  </actions>
+  <assertions>
+    <assert-track-count equals="1"/>
+  </assertions>
+</SActionScript>

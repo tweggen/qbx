@@ -1093,7 +1093,10 @@ void twPluginSlotProcessor::runChunked_nolock( const sample_t *const *in,
             buildAutomationForChunk_nolock( startPos + off, n );
             list.events = autoEvents_.empty() ? nullptr : autoEvents_.data();
             list.count  = (std::uint32_t) autoEvents_.size();
-            ctx.position   = (std::int64_t)( startPos + off );
+            // D10 (QBX-425): the transport position is the MATERIAL's, P - Lin,
+            // where the lanes above were evaluated. autoLag_ is 0 outside a
+            // frozen insert's render behind latency (inv. 7).
+            ctx.position   = (std::int64_t)( startPos + off - autoLag_ );
             // TRUTHFUL SINCE PROPOSAL 21 L1a: still `true` on every freeze path
             // (an offline render IS a moving timeline to a plugin's transport),
             // and the live transport's own answer while live-owned.
@@ -1485,6 +1488,9 @@ void twPluginSlotProcessor::runGenerator_nolock( const sample_t *const *in,
             (std::uint32_t)chunkArena_.size() };
 
         twProcessContext ctx;
+        // `startPos` is the MATERIAL's position here: render() hands the
+        // generator P - Lin (D10, QBX-425), so the context, the feed and the
+        // lanes of one chunk name the same frame.
         ctx.position   = (std::int64_t)( startPos + off );
         // A freeze always represents a moving timeline - an offline render is
         // "playing" as far as a plugin's transport is concerned. What is NOT
@@ -1749,6 +1755,25 @@ void twPluginSlotProcessor::render( const sample_t *const *in, sample_t **out,
             return;
         }
 
+        // D10 (QBX-425): THE GENERATOR RUNS ON THE MATERIAL'S TIMELINE. Behind
+        // an input latency Lin (a folder instrument over latent lanes: its
+        // input, the folder's clip sum, carries Lin) the page at P sums
+        // material that belongs to P - Lin, so the instrument produces P - Lin
+        // too: the note feed is collected there, the transport context and the
+        // parameter lanes are evaluated there, and continuity, the chase and
+        // the pre-roll are all decided in that one domain. `startPos` itself
+        // stays the PAGE's position (the side page is stamped with it). The
+        // lag is consumed here -- autoLag_ goes to 0 for the rest of this
+        // render -- because `mat` already carries it and the lanes would
+        // otherwise subtract it twice. The live pump hands the same lag
+        // (twLiveTrackPlan::insertLin[0], QBX-426), so a live folder
+        // instrument over latent live lanes runs on its material as well.
+        // With Lin 0 (every slot-0 instrument of a lane whose clip sum carries
+        // no latency, a live track's own instrument included) `mat` is
+        // `startPos` and every call below is the one it always was (inv. 7).
+        const offset_t mat = startPos - autoLag_;
+        autoLag_ = 0;
+
         // CONTINUITY (design D4). A page that does not start exactly where the
         // last one ended is a REPOSITION, not a continuation: reset all notes
         // off, chase what was sounding at P - K, pre-roll K frames with the
@@ -1769,20 +1794,20 @@ void twPluginSlotProcessor::render( const sample_t *const *in, sample_t **out,
         // function of its position (invariant 40), so every golden is
         // untouched. Beyond kLiveCatchUpMaxFrames the gap would cost more than
         // the reposition, so that is what it gets.
-        const bool liveCatchUp = liveOwned_ && haveLastEnd_ && startPos > lastEnd_ &&
-                                 startPos - lastEnd_ <= (offset_t)kLiveCatchUpMaxFrames;
+        const bool liveCatchUp = liveOwned_ && haveLastEnd_ && mat > lastEnd_ &&
+                                 mat - lastEnd_ <= (offset_t)kLiveCatchUpMaxFrames;
         if( liveCatchUp ) {
-            const length_t gap = (length_t)( startPos - lastEnd_ );
+            const length_t gap = (length_t)( mat - lastEnd_ );
             TW_LOGD( "plugins", "[slot] live catch-up over %lld frames to %lld (no reset)",
-                     (long long)gap, (long long)startPos );
+                     (long long)gap, (long long)mat );
             gapBlock_.clear();
             if( events_ && liveTx_.feedEnabled )
                 events_->collect( (std::int64_t)lastEnd_, (std::int64_t)gap, gapBlock_ );
             runGenerator_nolock( nullptr, nullptr, gap, lastEnd_, gapBlock_, false, sampleRate );
-        } else if( !haveLastEnd_ || startPos != lastEnd_ ) {
+        } else if( !haveLastEnd_ || mat != lastEnd_ ) {
             TW_LOGD( "plugins", "[slot] instrument reposition to %lld (expected %lld); "
                      "reset + chase + pre-roll",
-                     (long long)startPos,
+                     (long long)mat,
                      haveLastEnd_ ? (long long)lastEnd_ : -1LL );
             resetInstances_nolock();
             // THE PRE-ROLL IS PART OF THE FEED (proposal 21 L1a, design D2).
@@ -1792,7 +1817,7 @@ void twPluginSlotProcessor::render( const sample_t *const *in, sample_t **out,
             // notes — the exact thing the mask exists to prevent. With no feed
             // there is nothing behind this position to rebuild.
             if( !liveOwned_ || liveTx_.feedEnabled )
-                preRoll_nolock( startPos, sampleRate );
+                preRoll_nolock( mat, sampleRate );
 
             // AND THE LIVE HALF, which the pre-roll above cannot rebuild.
             //
@@ -1821,7 +1846,7 @@ void twPluginSlotProcessor::render( const sample_t *const *in, sample_t **out,
             if( liveOwned_ && liveEvents_ )
                 liveEvents_->requestChase();
         }
-        lastEnd_     = startPos + (offset_t)len;
+        lastEnd_     = mat + (offset_t)len;
         haveLastEnd_ = true;
 
         pageBlock_.clear();
@@ -1830,15 +1855,15 @@ void twPluginSlotProcessor::render( const sample_t *const *in, sample_t **out,
         // sound the arrangement's notes, but it must still sound what the
         // performer is playing right now.
         if( events_ && ( !liveOwned_ || liveTx_.feedEnabled ) )
-            events_->collect( (std::int64_t)startPos, (std::int64_t)len, pageBlock_ );
+            events_->collect( (std::int64_t)mat, (std::int64_t)len, pageBlock_ );
         if( liveOwned_ && liveEvents_ ) {
             liveBlock_.clear();
-            liveEvents_->collect( (std::int64_t)startPos, (std::int64_t)len, liveBlock_ );
+            liveEvents_->collect( (std::int64_t)mat, (std::int64_t)len, liveBlock_ );
             mergeLiveBlock_nolock( pageBlock_, liveBlock_ );
         }
         if( side ) auxBase_ = auxBaseStore_.data();
         keyIn_ = pageKey;
-        runGenerator_nolock( in, out, len, startPos, pageBlock_, false, sampleRate );
+        runGenerator_nolock( in, out, len, mat, pageBlock_, false, sampleRate );
         return;
     }
 
