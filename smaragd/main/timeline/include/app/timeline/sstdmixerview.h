@@ -384,12 +384,14 @@ public:
     // while the transport runs, proposal 60 M11, shell inv. 6) in this root.
     LocalPlayhead localPlayhead() const;
     // The position an edit driven from THIS view should act at ("split at the
-    // playhead", "write an automation point here"). In the master that is the
-    // transport's own locator; in an arrangement tab it is the derived or
-    // resting position, because a MASTER frame does not name a moment in an
-    // arrangement's timeline. The RAW locator, not the drawn one: an edit acts
-    // where every other edit path does (the mixer strip, the verbs); the two
-    // differ only while the transport runs.
+    // playhead", "write an automation point here"). In the master that is
+    // SApplication::playheadEditPos(); in an arrangement tab it is the derived
+    // or resting position of it, because a MASTER frame does not name a
+    // moment in an arrangement's timeline. The HEARD position, the same one
+    // the cursor is drawn at (QBX-427, shell inv. 6): an edit lands where the
+    // user heard it, as every other edit at the playhead does (the mixer
+    // strip, the plugin editors, the Read-lane verbs). It differs from the raw
+    // locator only while the transport runs.
     offset_t localLocatorPos() const;
 private:
     // localPlayhead()'s derivation for a given MASTER frame.

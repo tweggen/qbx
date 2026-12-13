@@ -37,6 +37,8 @@ void SAutomationRecorder::transportStarted( offset_t pos )
 
 void SAutomationRecorder::transportStopped( offset_t pos )
 {
+    seamStop_     = pos;
+    seamStopFrom_ = SApplication::app().lastPlayheadEditFrom();
     transportRunning_ = false;
     if( active_ ) commit_( pos );
 }
@@ -51,6 +53,9 @@ bool SAutomationRecorder::writeTick( const Target &t, double value,
 {
     const SAutomationMode m = modeOf( t );
     if( !isRecordMode( m ) ) return false;
+
+    seamTick_     = frame;
+    seamTickFrom_ = SApplication::app().lastPlayheadEditFrom();
 
     // A tick aimed at a DIFFERENT lane ends the pass that is open: two
     // simultaneous passes would each own part of one undo step.
@@ -140,4 +145,13 @@ void SAutomationRecorder::commit_( offset_t stopFrame )
         new SSetAutomationPointsAction( t.ownerPath, t.target, from, to,
                                         std::move( pts ), t.slotIndex,
                                         t.take ) );
+}
+
+QString SAutomationRecorder::describeLastPass() const
+{
+    return QStringLiteral( "tick=%1|tickLag=%2|passEnd=%3|passEndLag=%4|" )
+        .arg( (qlonglong) seamTick_ )
+        .arg( (qlonglong) ( seamTickFrom_ - seamTick_ ) )
+        .arg( (qlonglong) seamStop_ )
+        .arg( (qlonglong) ( seamStopFrom_ - seamStop_ ) );
 }

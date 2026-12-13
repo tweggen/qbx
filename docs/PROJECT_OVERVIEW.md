@@ -174,14 +174,15 @@ depends on where it was *measured*, it names the gate document.
    bypassed. Since M11 a take recorded while monitoring through a latent
    chain is placed where the backing was heard (D subtracted), and the meters,
    the drawn playhead and MIDI out follow the heard position (device latency
-   plus D); the drawn playhead holds at Play and settles at Stop (QBX-424).
+   plus D); the drawn playhead holds at Play and settles at Stop (QBX-424),
+   and every edit at the playhead while playing (automation written from a
+   control, split, the write pass's end at Stop) lands at that heard position
+   (QBX-427).
    Plugin and fader automation follow the material in the live lane too
    (QBX-426), with constrain on or off, and since QBX-425 an instrument's
    notes and the transport position a plugin is handed follow it in the
    frozen graph (a folder instrument over latent lanes plays with them).
-   Still NOT compensated: automation written from a
-   control while playing lands at the raw locator, not the heard position;
-   an Audio Unit's latency is
+   Still NOT compensated: an Audio Unit's latency is
    read only when it is prepared or loads a state, and a VST3 latency change
    is picked up by a 100 ms poll (60 §8, the M3, M8 and M12 corrections).
    Across a change of D the click keeps every beat once and whole (QBX-428,

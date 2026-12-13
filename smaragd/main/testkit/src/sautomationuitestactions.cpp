@@ -171,7 +171,7 @@ SApplyResult SAutomationWriteTickAction::apply( SProject *project )
     }
 
     const offset_t frame =
-        hasTime_ ? time_ : SApplication::app().getGlobalLocatorPos();
+        hasTime_ ? time_ : SApplication::app().playheadEditPos();
     if( !rec.writeTick( t, value_, frame ) ) {
         qWarning() << "automation-write-tick:" << target_ << "on"
                    << pathToString( ownerPath_ )

@@ -49,7 +49,7 @@ SApplyResult SSetTrackPanAction::apply( SProject *project )
     // hear. Trim and Off are deliberately NOT redirected — there the static
     // value is still the thing being edited.
     if( sautomation::readLaneFor( track, QStringLiteral( "self:Pan" ) ) ) {
-        const offset_t at = SAppContext::get().getGlobalLocatorPos();
+        const offset_t at = SAppContext::get().playheadEditPos();   // QBX-427
         std::unique_ptr<SAction> pt(
             sautomation::pointAtLocatorAction( trackPath_,
                                                QStringLiteral( "self:Pan" ),

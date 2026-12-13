@@ -96,10 +96,20 @@ public:
     virtual audio::RenderSession *renderSession() const { return nullptr; }
     // Start/stop transport playback (speaker output + playing flag).
     virtual void setPlaybackRunning( bool play ) = 0;
-    // The global locator, in project frames. Needed by proposal 37 P5: a
+    // The global locator, in project frames. Proposal 37 P5 needed it: a
     // set-track-volume / set-track-mute on a track that carries a READ lane
-    // becomes a point ON that lane, and "where" is the locator.
+    // becomes a point ON that lane. "Where" is playheadEditPos() since
+    // QBX-427 (below).
     virtual offset_t getGlobalLocatorPos() const = 0;
+    // THE POSITION AN EDIT "AT THE PLAYHEAD" ACTS AT (QBX-427, the author's
+    // rule at-the-playhead-means-heard-position; shell inv. 6). While the
+    // transport runs that is the HEARD position, the drawn playhead (the
+    // locator less out + D, never below the hold floor), never the raw
+    // locator; while it is stopped, the locator itself. A Read lane's point
+    // (set-track-volume / -pan / -mute), a control's automation write tick,
+    // "split at the playhead", the end of a write pass at Stop and the
+    // virtual keyboard's step write all ask this. Not pure: a context with no transport answers the locator.
+    virtual offset_t playheadEditPos() const { return getGlobalLocatorPos(); }
 
     // A LIVE-LANE input changed (proposal 21 L1b, design §3 "plan rebuild
     // triggers"): a track was armed or disarmed, or its trackInput /

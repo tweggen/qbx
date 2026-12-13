@@ -45,7 +45,7 @@ SApplyResult SSetTrackMuteAction::apply( SProject *project )
     if( sautomation::readLaneFor( lane, QStringLiteral( "self:Muted" ) ) ) {
         const QList<int> path = trackPath_.isEmpty() ? QList<int>{ trackIndex_ }
                                                      : trackPath_;
-        const offset_t at = SAppContext::get().getGlobalLocatorPos();
+        const offset_t at = SAppContext::get().playheadEditPos();   // QBX-427
         std::unique_ptr<SAction> pt( sautomation::pointAtLocatorAction(
             path, QStringLiteral( "self:Muted" ), at, muted_ ? 1.0 : 0.0 ) );
         SApplyResult r = pt->apply( project );

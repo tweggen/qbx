@@ -357,6 +357,39 @@ private:
     QString absent_;
 };
 
+// `assert-playhead-edit` (QBX-427, shell inv. 6): matches
+// SApplication::describePlayheadEdit() -- "editFrom=<raw locator the last
+// playheadEditPos() converted>|editPos=<what it answered>|editLag=<the two's
+// difference>|playing=<0|1>|" then the automation recorder's
+// "tick=<f>|tickLag=<L>|passEnd=<f>|passEndLag=<L>|" -- and, when asked,
+// what the model now HOLDS against that same raw locator: with `owner` +
+// `target` (+ `slotIndex`, `take`) "lastPointLag=<editFrom - the lane's last
+// point frame>|", with `clip` "clipLag=<editFrom - that placement's start>|",
+// with `noteClip` + `noteKey` (a step note, stored in TICKS) "noteAtEdit=<1 if
+// the latest such note sits on the tick editPos names in that clip>|
+// noteRawTickLag=<the tick editFrom names - the note's tick>|".
+// While the transport runs every lag is out + D: an edit at the playhead acts
+// at the heard position. `contains` / `absent`, at least one. Read-only.
+class SAssertPlayheadEditAction : public SAction {
+public:
+    QString name() const override { return QStringLiteral("assert-playhead-edit"); }
+    QStringList knownAttributes() const override;
+    SApplyResult apply(SProject *project) override;
+    void writeXml(QDomElement &elem) const override;
+    bool readXml(const QDomElement &elem, int version) override;
+
+private:
+    QString contains_;
+    QString absent_;
+    QString owner_;
+    QString target_;
+    int     slotIndex_ = -1;
+    int     take_ = -1;
+    QString clip_;
+    QString noteClip_;
+    int     noteKey_ = 60;
+};
+
 // The record BUTTON and its dialog (QBX-290). `press-record` triggers the
 // real record QAction (SMainWindow::onRecordTriggered: a press starts a take
 // and shows the dialog, a press during one stops it); `recording-dialog`

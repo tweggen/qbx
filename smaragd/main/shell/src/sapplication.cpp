@@ -343,9 +343,6 @@ void SApplication::setStatusMode( const QString &mode )
 void SApplication::setPlaying( bool f )
 {
     const bool wasPlaying = isPlaying_;
-    // The raw locator the transport stopped at: the automation pass ends here
-    // whatever the settle below does with the locator (QBX-424).
-    const offset_t stopRaw = globalLocatorPos_.load( std::memory_order_relaxed );
 
     // HOLD AT PLAY (QBX-424, the author's rule; shell inv. 6). The drawn
     // position never goes below the position the run starts from: it waits
@@ -369,6 +366,19 @@ void SApplication::setPlaying( bool f )
         pumpLocator();
         drawnAtStop_ = lastShownLocator_;
     }
+
+    // WHERE THE AUTOMATION PASS ENDS (QBX-427, at-the-playhead-means-heard-
+    // position): the position HEARD at the stop, asked of the one edit
+    // function while the transport still runs, so a Latch/Write pass holds
+    // its last value to where the user heard it stop, not out + D past it.
+    // That is the drawn position the settle below moves the locator to (the
+    // same function after the same poll). QBX-424 left it at the raw stop
+    // position. Asked here, before isPlaying_ drops, and only at a real stop:
+    // anywhere else there is no pass to end and the locator is all a
+    // transportStopped() can be told.
+    const offset_t passEnd = ( !f && wasPlaying )
+                           ? playheadEditPos()
+                           : globalLocatorPos_.load( std::memory_order_relaxed );
 
     isPlaying_ = f;
 
@@ -414,10 +424,13 @@ void SApplication::setPlaying( bool f )
     // Automation write passes (proposal 37 P6) are bounded by the TRANSPORT:
     // Write's overwrite window opens where the run did, and Latch holds its
     // last value until the run ends. A stop therefore commits whatever pass is
-    // open - one action, here, on the main thread.
+    // open - one action, here, on the main thread. The pass starts at the raw
+    // locator Play took, which IS the heard position there (the hold makes
+    // the drawn position the start, QBX-424), and ends at the heard stop
+    // position (QBX-427, above).
     if( automationRecorder_ ) {
         if( f ) automationRecorder_->transportStarted( getGlobalLocatorPos() );
-        else    automationRecorder_->transportStopped( stopRaw );
+        else    automationRecorder_->transportStopped( passEnd );
     }
 
     // The live lane (proposal 21 L1b). The transport decides the FEED POLICY
@@ -793,6 +806,31 @@ offset_t SApplication::heardPositionOf( offset_t pos ) const
     offset_t h = pos - heardLatencyFrames();
     if( h < holdFloor_ ) h = holdFloor_;   // the hold (QBX-424)
     return h < 0 ? 0 : h;
+}
+
+offset_t SApplication::playheadEditPos() const
+{
+    // THE ONE FUNCTION (QBX-427): every edit made "at the playhead" acts at
+    // the heard position, the number the playhead is drawn at, so while the
+    // transport runs it lands where the user heard it. Stopped, it is the
+    // locator. The raw value it converted is kept beside the answer for the
+    // seam, never recomputed there.
+    const offset_t raw = globalLocatorPos_.load( std::memory_order_relaxed );
+    const offset_t pos = heardPositionOf( raw );
+    lastEditFrom_ = raw;
+    lastEditPos_  = pos;
+    return pos;
+}
+
+QString SApplication::describePlayheadEdit() const
+{
+    QString s = QStringLiteral( "editFrom=%1|editPos=%2|editLag=%3|playing=%4|" )
+        .arg( (qlonglong) lastEditFrom_ )
+        .arg( (qlonglong) lastEditPos_ )
+        .arg( (qlonglong) ( lastEditFrom_ - lastEditPos_ ) )
+        .arg( isPlaying_ ? 1 : 0 );
+    if( automationRecorder_ ) s += automationRecorder_->describeLastPass();
+    return s;
 }
 
 bool SApplication::cycleRegion_( offset_t &start, offset_t &end ) const

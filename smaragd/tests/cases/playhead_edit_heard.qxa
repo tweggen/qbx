@@ -1,0 +1,190 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-427 (the author's rule at-the-playhead-means-heard-position; shell
+  inv. 6): WHILE PLAYING, AN EDIT "AT THE PLAYHEAD" ACTS AT THE HEARD POSITION.
+
+  The heard position is the drawn playhead: the locator less out + D, never
+  below the QBX-424 hold floor (SApplication::heardPositionOf()). Since
+  QBX-427 every edit made at the playhead asks ONE function for it,
+  SApplication::playheadEditPos():
+
+    * automation written from a control in touch/latch/write: the mixer
+      strip's fader (and pan), the track head's fader, the plugin parameter
+      editor (and the native editor, not driven here);
+    * "split at the playhead" (SMVActualView::localLocatorPos());
+    * a Read lane's point, the static edit set-track-volume turns into a
+      point "at the playhead" (proposal 37 P5);
+    * the end of an automation write pass at Stop;
+    * the virtual keyboard's step write, an add-note at the playhead
+      (sections G and H; the author's rule
+      virtual-keyboard-step-write-at-heard-position).
+
+  While stopped it is the locator, so an edit made while stopped is
+  unchanged (section F); since QBX-424 the locator settles on the heard
+  position at Stop anyway.
+
+  Track 0 is a MONITORED LATENT CHAIN (tw.test.clap.sine, then
+  tw.test.clap.latency at 10240, armed for MIDI, monitor on, constrain off):
+  D = 10240 and the capture backend's output latency is 1024, so out + D =
+  11264. Track 1 "Beta" carries a 4 s clip at 0 and tw.test.clap.gain.
+
+  `assert-playhead-edit` reads what the edit function converted (editFrom =
+  the raw locator, editPos = its heard position, editLag = the difference),
+  the recorder's frames against the raw locator the function had converted
+  when each arrived (tickLag for the last write tick, passEndLag for the last
+  transportStopped()), and, when asked, what the MODEL holds against that raw
+  locator: lastPointLag (a lane's last point) and clipLag (a placement's
+  start). Every lag is out + D while playing, 0 while stopped.
+
+  On main (15148a37) a write and a split while playing landed at the raw
+  locator: measured with the mixer strip's fader at locator ~121k, the
+  written point was 11264 later than the position heard at the gesture, and
+  the split boundary the same. main has no seam to read; the sabotage arm
+  that restores main's behaviour (every edit on the raw locator) gives every
+  lag 0 here.
+
+  Env (CMakeLists.txt): SMARAGD_CAPTURE_SPEED=1, RUN_SERIAL.
+-->
+<SActionScript version="1" name="playhead_edit_heard">
+
+  <setup project="new"/>
+
+  <actions>
+    <set-option key="transport/constrainDelayCompensation" value="false"
+                restoreAtExit="1"/>
+
+    <add-track index="-1"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <insert-plugin trackPath="0" slotIndex="1" format="clap"
+                   uid="tw.test.clap.latency" name="Smaragd Test Latency" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <set-plugin-param trackPath="0" slotIndex="1" paramId="1" value="10240"/>
+    <assert-plugin-latency trackPath="0" slotIndex="1" contains="cached=10240|"/>
+    <set-track-input trackPath="0" input="midi:capture:any"/>
+    <set-monitor-mode trackPath="0" mode="on"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-ms ms="600"/>
+    <assert-live-plan contains=" backingDelay=10240 liveLatency=10240 constrain=0 "/>
+
+    <add-track index="-1"/>
+    <set-track-name trackPath="1" name="Beta"/>
+    <add-sample trackPath="1" filePath="../test_sawtooth.wav" timePos="0"/>
+    <insert-plugin trackPath="1" slotIndex="0" format="clap" uid="tw.test.clap.gain"
+                   name="Smaragd Test Gain" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="2" nOut="2"/>
+    <add-automation-lane owner="1" target="self:Volume" mode="latch">
+      <p t="0" v="-6"/>
+    </add-automation-lane>
+    <add-automation-lane owner="1" target="param:0" slotIndex="0" mode="write">
+      <p t="0" v="1"/>
+    </add-automation-lane>
+
+    <!-- ===== (A) the MIXER STRIP's fader, a Latch pass ================= -->
+    <set-locator position="48000"/>
+    <toggle-playback play="1"/>
+    <wait-playhead position="120000" timeoutMs="30000"/>
+    <mixer-strip-set track="Beta" control="fader" value="-30"/>
+    <assert-playhead-edit contains="|editLag=11264|playing=1|"/>
+    <assert-playhead-edit contains="|tickLag=11264|"/>
+    <wait-playhead position="140000" timeoutMs="30000"/>
+    <toggle-playback play="0"/>
+    <!-- The pass ends where the stop was HEARD: the settle moved the locator
+         there (stopStep=0), and the Latch hold point sits on it. -->
+    <assert-heard-position contains="|stopStep=0|settled=1|"/>
+    <assert-playhead-edit contains="|passEndLag=11264|"/>
+    <assert-playhead-edit owner="1" target="self:Volume" contains="|lastPointLag=11264|"/>
+
+    <!-- ===== (B) the TRACK HEAD's fader (localLocatorPos) =============== -->
+    <set-locator position="48000"/>
+    <toggle-playback play="1"/>
+    <wait-playhead position="120000" timeoutMs="30000"/>
+    <head-fader trackPath="1" db="-18"/>
+    <assert-playhead-edit contains="|editLag=11264|playing=1|"/>
+    <assert-playhead-edit contains="|tickLag=11264|"/>
+    <!-- Stopped well past (A)'s stop, so this pass's hold point is the
+         lane's LAST point: a Latch pass replaces only its own span. -->
+    <wait-playhead position="170000" timeoutMs="30000"/>
+    <toggle-playback play="0"/>
+    <assert-playhead-edit owner="1" target="self:Volume" contains="|lastPointLag=11264|"/>
+
+    <!-- ===== (C) the PLUGIN PARAMETER editor, a Write pass =============== -->
+    <set-locator position="48000"/>
+    <toggle-playback play="1"/>
+    <wait-playhead position="120000" timeoutMs="30000"/>
+    <plugin-editor-set-param trackPath="1" slotIndex="0" paramId="0" value="0.5"/>
+    <assert-playhead-edit contains="|editLag=11264|playing=1|"/>
+    <assert-playhead-edit contains="|tickLag=11264|"/>
+    <wait-ms ms="300"/>
+    <toggle-playback play="0"/>
+    <assert-playhead-edit contains="|passEndLag=11264|"/>
+    <assert-playhead-edit owner="1" target="param:0" slotIndex="0"
+                          contains="|lastPointLag=11264|"/>
+
+    <!-- ===== (D) SPLIT AT THE PLAYHEAD ================================== -->
+    <set-selection paths="1,0"/>
+    <set-locator position="48000"/>
+    <toggle-playback play="1"/>
+    <wait-playhead position="120000" timeoutMs="30000"/>
+    <split-selection/>
+    <assert-playhead-edit clip="1,1" contains="|editLag=11264|playing=1|"/>
+    <assert-playhead-edit clip="1,1" contains="|clipLag=11264|"/>
+    <toggle-playback play="0"/>
+
+    <!-- ===== (F) STOPPED: an edit acts at the locator, as before ======== -->
+    <!-- A Read lane's static edit becomes a point at the playhead; stopped,
+         that is the locator itself. -->
+    <set-automation-mode owner="1" target="self:Volume" mode="read"/>
+    <set-locator position="300000"/>
+    <mixer-strip-set track="Beta" control="fader" value="-24"/>
+    <assert-playhead-edit owner="1" target="self:Volume"
+                          contains="editFrom=300000|editPos=300000|editLag=0|playing=0|"/>
+    <assert-playhead-edit owner="1" target="self:Volume" contains="|lastPointLag=0|"/>
+
+    <!-- ===== (E) PLAYING: a Read lane's point at the heard position ===== -->
+    <set-locator position="400000"/>
+    <toggle-playback play="1"/>
+    <wait-playhead position="470000" timeoutMs="30000"/>
+    <mixer-strip-set track="Beta" control="fader" value="-12"/>
+    <assert-playhead-edit owner="1" target="self:Volume"
+                          contains="|editLag=11264|playing=1|"/>
+    <assert-playhead-edit owner="1" target="self:Volume" contains="|lastPointLag=11264|"/>
+    <toggle-playback play="0"/>
+
+    <!-- ===== (G) the VIRTUAL KEYBOARD's step write, while playing ======= -->
+    <!-- The author's rule virtual-keyboard-step-write-at-heard-position: a
+         key pressed on the virtual keyboard writes an add-note "at the
+         playhead", so while playing it lands on the tick of the HEARD
+         position. A note is stored in content TICKS (25 frames each here), so
+         the seam compares ticks: noteAtEdit=1 is "on the tick editPos names",
+         and the raw locator's tick lies about 450 ticks later. -->
+    <add-track index="-1"/>
+    <insert-midi-clip trackPath="2" timePos="0" duration="19200" name="Keys"/>
+    <set-selection paths="2,0"/>
+    <set-locator position="48000"/>
+    <toggle-playback play="1"/>
+    <wait-playhead position="120000" timeoutMs="30000"/>
+    <virtual-key key="60" velocity="100" durationTicks="240"/>
+    <assert-playhead-edit noteClip="2,0" noteKey="60"
+                          contains="|editLag=11264|playing=1|"/>
+    <assert-playhead-edit noteClip="2,0" noteKey="60" contains="|noteAtEdit=1|"
+                          absent="|noteRawTickLag=0|"/>
+    <toggle-playback play="0"/>
+
+    <!-- ===== (H) ...and while stopped, at the locator, as before ======== -->
+    <!-- 300000 frames is tick 12000 exactly, so the note sits on it. -->
+    <set-locator position="300000"/>
+    <virtual-key key="62" velocity="100" durationTicks="240"/>
+    <assert-playhead-edit noteClip="2,0" noteKey="62"
+                          contains="editFrom=300000|editPos=300000|editLag=0|playing=0|"/>
+    <assert-playhead-edit noteClip="2,0" noteKey="62"
+                          contains="|noteAtEdit=1|noteRawTickLag=0|"/>
+    <assert-midi-events clip="2,0" kind="note" count="1" key="62" at="300000"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="3"/>
+  </assertions>
+
+</SActionScript>

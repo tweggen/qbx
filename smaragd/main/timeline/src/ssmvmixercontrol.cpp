@@ -123,7 +123,7 @@ void SSMVMixerControl::applyVolume_( double newVolume )
             && SApplication::app().automationRecorder().writeTick(
                    t, newVolume,
                    smv_.contentView() ? smv_.contentView()->localLocatorPos()
-                                      : SApplication::app().getGlobalLocatorPos() ) )
+                                      : SApplication::app().playheadEditPos() ) )
             return;
         SSetTrackVolumeAction *act =
             new SSetTrackVolumeAction( trackPath, newVolume );
@@ -163,7 +163,7 @@ void SSMVMixerControl::applyPan_( double newPan )
             && SApplication::app().automationRecorder().writeTick(
                    t, newPan,
                    smv_.contentView() ? smv_.contentView()->localLocatorPos()
-                                      : SApplication::app().getGlobalLocatorPos() ) )
+                                      : SApplication::app().playheadEditPos() ) )
             return;
         SSetTrackPanAction *act = new SSetTrackPanAction( trackPath, newPan );
         act->setGesture( panGesture_ );

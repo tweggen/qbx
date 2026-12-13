@@ -870,7 +870,11 @@ endforeach()
 # transport/constrainDelayCompensation and puts it back.
 # QBX-424 (heard-playhead-hold-and-settle): the same chain, the cursor held at
 # Play / a locate / a cycle wrap and the locator settled at Stop. Same reasons.
-foreach(_heard heard_position_backing_delay heard_playhead_hold_settle)
+# QBX-427 (at-the-playhead-means-heard-position): the same chain, every edit
+# at the playhead (a control's write tick, split, a Read lane's point, the
+# write pass's end at Stop) at the heard position while playing. Same reasons.
+foreach(_heard heard_position_backing_delay heard_playhead_hold_settle
+               playhead_edit_heard)
     if(TEST qxa.${_heard})
         set_tests_properties(qxa.${_heard} PROPERTIES
             RUN_SERIAL TRUE

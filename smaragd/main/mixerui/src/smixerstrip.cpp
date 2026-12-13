@@ -469,7 +469,7 @@ void SMixerStrip::applyVolumeDb_( double db )
     target.target    = QStringLiteral( "self:Volume" );
     if( SApplication::app().isPlaying()
         && SApplication::app().automationRecorder().writeTick(
-               target, db, SApplication::app().getGlobalLocatorPos() ) )
+               target, db, SApplication::app().playheadEditPos() ) )
         return;
 
     SSetTrackVolumeAction *act = new SSetTrackVolumeAction( path, db );
@@ -499,7 +499,7 @@ void SMixerStrip::applyPan_( double pan )
     target.target    = QStringLiteral( "self:Pan" );
     if( SApplication::app().isPlaying()
         && SApplication::app().automationRecorder().writeTick(
-               target, pan, SApplication::app().getGlobalLocatorPos() ) )
+               target, pan, SApplication::app().playheadEditPos() ) )
         return;
 
     SSetTrackPanAction *act = new SSetTrackPanAction( path, pan );

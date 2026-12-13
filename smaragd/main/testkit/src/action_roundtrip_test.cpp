@@ -659,6 +659,9 @@ const Fixture kFixtures[] = {
       "<assert-latency-report contains='in 920 fr' absent='in 1001 fr'/>" },
     { "assert-heard-position",
       "<assert-heard-position contains='heard=11264|' absent='drawnLag=0|'/>" },
+    { "assert-playhead-edit",
+      "<assert-playhead-edit contains='clipLag=11264|' owner='1' target='param:0'"
+      " slotIndex='0' take='2' clip='1,1' noteClip='2,0' noteKey='62'/>" },
     { "assert-status-bar",
       "<assert-status-bar contains='soloRoots=Drums' absent='soloShown=0'/>" },
     { "click-solo-indicator", "<click-solo-indicator/>" },
@@ -1577,6 +1580,7 @@ const LaneRow kLaneRows[] = {
     // "assert-" is a naming convention and a convention is not a guarantee;
     // a row per verb is what makes the audit's coverage checkable.
     { "assert-automation-value",   Accept, "read-only" },
+    { "assert-playhead-edit",      Accept, "read-only" },
     { "assert-record-mode",        Accept, "read-only" },
     { "assert-envelope",           Accept, "read-only" },
     { "assert-feel-flow-panel",    Accept, "read-only" },

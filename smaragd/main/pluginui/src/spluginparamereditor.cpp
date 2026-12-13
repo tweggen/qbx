@@ -218,7 +218,7 @@ void SPluginParamEditor::onParamSliderChanged( int sliderIndex )
     t.slotIndex = currentSlotIndex();
     if( SApplication::app().isPlaying()
         && SApplication::app().automationRecorder().writeTick(
-               t, value, SApplication::app().getGlobalLocatorPos() ) )
+               t, value, SApplication::app().playheadEditPos() ) )
         return;
 
     // THE action, not twPlugin::setParam(). The action broadcasts to every

@@ -965,7 +965,7 @@ void SPluginNativeEditor::applyEdit( std::uint32_t paramId, double value,
 
     SApplication &app = SApplication::app();
     if( app.isPlaying() &&
-        app.automationRecorder().writeTick( t, value, app.getGlobalLocatorPos() ) ) {
+        app.automationRecorder().writeTick( t, value, app.playheadEditPos() ) ) {
         if( gestureEnd ) app.automationRecorder().releaseControl();
         return;
     }
