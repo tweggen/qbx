@@ -480,10 +480,13 @@ public:
     // drawn playhead and the MIDI clock (MIDI out and MIDI record) read it.
     offset_t heardLatencyFrames() const;
     // The HEARD POSITION of a published locator value: `pos -
-    // heardLatencyFrames()`, floored at 0. THE function the metering pump,
-    // the playhead poll and every view that draws the playhead call (shell
-    // inv. 6), so meters and playhead agree by construction. While stopped it
-    // is `pos` itself.
+    // heardLatencyFrames()`, never below the HOLD FLOOR (QBX-424: the position
+    // the run started from, or the last locate or cycle wrap of the run, so
+    // the cursor waits there until the sound arrives instead of stepping
+    // back), and never below 0. THE function the metering pump, the playhead
+    // poll and every view that draws the playhead call (shell inv. 6), so
+    // meters and playhead agree by construction. While stopped it is `pos`
+    // itself.
     offset_t heardPositionOf( offset_t pos ) const;
     // The playhead as it is DRAWN: `heardPositionOf( getGlobalLocatorPos() )`.
     // The arranger's cursor (and its arrangement-tab derivation), the
@@ -497,6 +500,14 @@ public:
     // computed from, never recomputed here. Fields are appended, never
     // inserted.
     QString describeHeardPosition() const;
+    // QBX-424's half of the seam, appended by `assert-heard-position` after
+    // the views' lags: "holdFloor=<f>|drawn=<last drawn>|playStartStep=<the
+    // drawn position at the Play edge - the position Play started from>|
+    // stopStep=<the locator after the last Stop - the drawn position at that
+    // Stop>|settled=<0|1>|wrapHolds=<n>|". playStartStep is 0 with the hold
+    // (it was -(out + D) under M11 alone) and stopStep 0 with the settle (it
+    // was +(out + D)). Fields are appended, never inserted.
+    QString describeHeardHold() const;
     // The raw locator the playhead poll last converted, beside what it
     // emitted (lastShownLocator_): for the seam above and the view's lag.
     offset_t lastDrawnFromLocator() const { return lastDrawnFrom_; }
@@ -908,6 +919,21 @@ private:
     // Proposal 60 M11, the inv. 6 seam: the raw locator lastShownLocator_ was
     // converted from, and the last meter tick's raw locator and position.
     offset_t lastDrawnFrom_  = 0;
+    // QBX-424: the hold floor heardPositionOf() never goes below while playing
+    // (the run's start, its last locate, its last cycle wrap), the raw locator
+    // of the last poll (to tell a wrap), and the Play/Stop edges the seam
+    // reports.
+    offset_t holdFloor_       = 0;
+    offset_t lastPolledRaw_   = 0;
+    offset_t playStartFloor_  = 0;
+    offset_t playStartDrawn_  = 0;
+    offset_t drawnAtStop_     = 0;
+    offset_t locatorAfterStop_ = 0;
+    bool     settledAtStop_   = false;
+    int      wrapHolds_       = 0;
+    // The cycle region the engine loops over (Cycle && RangeValid), read from
+    // the project properties as setPlaybackRunning() pushes them.
+    bool cycleRegion_( offset_t &start, offset_t &end ) const;
     offset_t lastMeterFrom_  = 0;
     offset_t lastMeterPos_   = 0;
     offset_t recordingStartFrame_ = 0; // locator at record start (for the live region)

@@ -38,8 +38,8 @@ Invariants:
    QBX-415): `meterTimer_` (33 ms) emits `meterTick(pos, nowMs, live)` to
    every meter, and `pumpLocator()` emits the playhead. BOTH positions are
    `heardPositionOf( published locator )`: the locator less
-   `heardLatencyFrames()` while the transport runs (floored at 0), the locator
-   itself while it is stopped. `heardLatencyFrames()` is the gated form of THE
+   `heardLatencyFrames()` while the transport runs, never below the HOLD
+   FLOOR (below) and never below 0; the locator itself while it is stopped. `heardLatencyFrames()` is the gated form of THE
    HEARD CONVERSION, `SApplication::heardLatency()` = the device's output
    latency (`outputLatencyFramesProject()`, scaled from DEVICE frames at the
    device rate into PROJECT frames - skipping that mis-compensates by the rate
@@ -62,14 +62,44 @@ Invariants:
    tail after stop, or the bars freeze mid-level. It does NOT run during an
    offline render (which publishes positions faster than realtime) but DOES
    run while recording (monitoring playback is live).
-   Consequences, deliberate: at a play start the cursor first moves back by
-   out + D (the material heard first is the locator's minus D, inv. 97, and
-   none of it reaches the ear for `out`); at a STOP it steps forward by out + D
-   to the locator the transport stopped at, because the gate drops to 0 and a
-   stopped transport is not compensated (the meters decay from there).
+   **HOLD AT PLAY, SETTLE AT STOP** (the author's rule
+   heard-playhead-hold-and-settle, QBX-424; under M11 alone the cursor
+   stepped BACK by out + D at Play and FORWARD by out + D at Stop):
+   - **HOLD.** The heard position never goes below the hold floor: the
+     position the run started from (`setPlaying(true)` takes the locator).
+     The cursor - and the meters, the readout and the overlay, which read the
+     same function - waits there until the sound arrives, then moves on. The
+     same at a LOCATE while playing (`setGlobalLocatorPos()` makes the new
+     position the floor, so it is drawn at once and waits there) and at a
+     CYCLE WRAP (the playhead poll sees the locator jump back into the cycle
+     region with a small span across the jump and makes the cycle's start the
+     floor; the end of the cycle is in fact still being heard for out + D, but
+     the rule is that the cursor does not step back). The Play edge polls the
+     playhead at once, so the run's first drawn position is the start.
+   - **SETTLE.** At Stop (`setPlaying(false)`; every caller stops the speaker
+     first, so the published locator is final) one last poll WHILE STILL
+     PLAYING draws the heard position, and the locator settles there: the
+     cursor does not move, and the next Play (and Shift+Space) resumes where
+     the user heard it stop. What it does not move: the automation pass ends
+     at the raw stop position, as before; NOT while a take is still running
+     (the transport stopped before record-stop - a recorder reads the locator
+     for its own stop frame), so a take's end and its content never move;
+     record-stop ends the takes FIRST and `locatorAfterRecord=return` and a
+     MIDI-only take's return to the record start set the locator AFTER the
+     settle, so they still win (`stay` now leaves the heard position); the
+     MIDI-out pump's all-notes-off is sent at the same edge as before, and its
+     next run starts from the settled locator; a count-in runs with the
+     transport stopped (nothing to settle), a stop during a pre-roll settles
+     like any stop and cancels the preamble as before.
    Seam: `assert-heard-position` (`describeHeardPosition()` plus the
    arranger's cursor and the readout, each as a lag against the raw locator
-   it came from). Gate: `heard_position_backing_delay` (D 10240 on the
+   it came from; then `describeHeardHold()`: `holdFloor= drawn=
+   playStartStep= stopStep= settled= wrapHolds=`). Gate for the rule:
+   `heard_playhead_hold_settle` (playStartStep=0 and stopStep=0 with out + D
+   = 11264 and with constrain on, 1024; a locate drawn at its position at
+   once; a wrap's floor at the cycle start). On main (M11 alone) the cursor
+   read 36736 right after Play from 48000, and the locator after Stop was
+   11264 past the last drawn position. Gate: `heard_position_backing_delay` (D 10240 on the
    capture backend's 1024: every lag 11264 while playing, 1024 with constrain
    on, 0 stopped; and MIDI out 10240 later, inv. 25). Before M11 the playhead
    was the raw locator and the meters trailed it by the device latency alone:

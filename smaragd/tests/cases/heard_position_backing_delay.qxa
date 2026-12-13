@@ -18,8 +18,9 @@
       own frames (`assert-midi-out` maps a message's host time through the
       audio capture's block log and subtracts the device latency, so `at` is
       the ENGINE frame being heard; the backing heard there is at - D).
-  (B) Stopped: the gate drops to 0, so every lag is 0 (the playhead steps
-      forward to the locator, shell inv. 6's stated consequence).
+  (B) Stopped: the gate drops to 0, so every lag is 0 (since QBX-424 the
+      locator settles on the heard position at the stop, so nothing steps;
+      heard_playhead_hold_settle gates that).
   (C) Constrain ON, playing: D = 0, every lag 1024, MIDI out on time (48000,
       96000) - as before M11, where the meters trailed the device latency
       alone.
@@ -78,15 +79,17 @@
     <wait-playhead position="72000" timeoutMs="30000"/>
     <wait-ms ms="200"/>
     <assert-heard-position contains="out=1024|backingDelay=10240|heard=11264|meterLag=11264|drawnLag=11264|playing=1|viewLag=11264|readoutLag=11264|"/>
-    <!-- A LOCATE while playing draws the heard position of the new locator
-         at once, not the raw one for a tick. Well after both notes and their
+    <!-- A LOCATE while playing is drawn at the new position at once and
+         waits there until its sound arrives (QBX-424's hold; under M11 alone
+         it drew the heard position of the new locator, 188736, and this
+         asserted drawnLag=11264). Well after both notes and their
          note-offs have gone out (the last, key 67's off, is heard at 108000,
          so sent near raw 120300): a locate DROPS the MIDI queue, and one
          landing just after key 67's on was due (raw ~108300; 110000 in the
          first version) could drop it unsent - seen once in 13 runs. -->
     <wait-playhead position="135000" timeoutMs="30000"/>
     <set-locator position="200000"/>
-    <assert-heard-position contains="|drawnLag=11264|playing=1|"/>
+    <assert-heard-position contains="|holdFloor=200000|drawn=200000|"/>
     <wait-ms ms="500"/>
     <toggle-playback play="0"/>
     <dump-midi-capture filename="hpbd_on.txt" minCount="4"/>

@@ -707,6 +707,8 @@ SApplyResult SAssertHeardPositionAction::apply(SProject * /*project*/)
     if (win && win->transportReadoutFrames(shown))
         readout = QString::number((qlonglong) (app.lastDrawnFromLocator() - shown));
     got += QStringLiteral("viewLag=%1|readoutLag=%2|").arg(view, readout);
+    // QBX-424, APPENDED: the hold and the settle.
+    got += app.describeHeardHold();
 
     if (!contains_.isEmpty() && !got.contains(contains_)) {
         qWarning().noquote() << "assert-heard-position FAILED: seam is"

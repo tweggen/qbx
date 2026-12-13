@@ -1343,9 +1343,11 @@ M6 closes that. As built:
   head's automation write tick) still acts at the raw locator, as the mixer
   strip's write and the verbs do. Moving edits onto the heard position would
   be automation-write latency compensation, which is not M11's.
-  Consequences, stated in inv. 6: the cursor steps back by out + D at a play
-  start (the first material heard is the locator's minus D) and forward by
-  out + D at a stop, where the gate drops to 0.
+  Consequences, stated in inv. 6 as built: the cursor stepped back by out + D
+  at a play start (the first material heard is the locator's minus D) and
+  forward by out + D at a stop, where the gate drops to 0. **Superseded by
+  the author's hold-and-settle rule, QBX-424: see the correction after this
+  one.**
 - **Seams:** `assert-heard-position` (new): `describeHeardPosition()`'s
   `out= backingDelay= heard= meterLag= drawnLag= playing=` (the lags are what
   the two pumps EMITTED, each against the raw locator it converted) plus
@@ -1406,6 +1408,74 @@ M6 closes that. As built:
   48000/96000 (tolerance 4096),
   and the MIDI take's first note at 35275..35475 (D on) against 45650..45875
   (constrain on), the difference 10240 within the clock's band.
+
+**Correction from the build, M11 follow-up: HOLD AT PLAY, SETTLE AT STOP
+(QBX-424, 2026-12-12).** M11 merged (#535) with the drawn playhead stepping
+back by out + D at Play and forward by out + D at Stop. The author's rule
+(convention heard-playhead-hold-and-settle, stated): the cursor holds at
+Play and the locator settles at Stop. As built:
+
+- **Measured first, on main (`ec097d27`, M11 alone; D 10240, out 1024).**
+  Played from 48000, the arranger's cursor read 36736 right after Play (the
+  step back, -11264); at Stop the locator, and the cursor with it, went to
+  120704 where the last drawn position had been 109440 (the step forward,
+  +11264).
+- **The hold.** `heardPositionOf()` never returns less than a hold floor
+  while the transport runs: the locator Play started from
+  (`setPlaying(true)`), the position of a LOCATE while playing
+  (`setGlobalLocatorPos()`), and the cycle's start after a CYCLE WRAP (the
+  playhead poll sees the locator move back into the cycle region with a span
+  across the jump under one second). The meters, the arranger cursor, the
+  readout and the overlay read that one function, so all of them wait. The
+  Play edge polls the playhead at once, so the run's first drawn position is
+  the start. Decision on the two the author left open: a locate HOLDS at the
+  new position (M11 drew its heard position, out + D before it, so it
+  stepped back too) and a wrap HOLDS at the cycle's start (the end of the
+  cycle is in fact still heard for out + D after the wrap; the cursor waits
+  rather than show it).
+- **The settle.** `setPlaying(false)`: every caller stops the speaker first,
+  so the locator is final; one last poll while still playing draws the heard
+  position and the locator is set to it. Checked, and how each still holds:
+  record-stop ends both takes BEFORE it stops the transport, so a take's end
+  and content never see the settle; `locatorAfterRecord=return` and a
+  MIDI-only take's return to the record start move the locator AFTER the stop,
+  so they win (`stay` now leaves the heard position, `record_locator_stay`
+  unchanged); a transport stopped while a take still runs does NOT settle (a
+  running MIDI take reads the locator for its stop frame); the automation
+  write pass ends at the RAW stop position, as before; the MIDI-out pump's
+  all-notes-off goes out at the same edge, and its next run starts from the
+  settled locator; a count-in runs with the transport stopped (nothing to
+  settle), and a stop during a pre-roll settles and cancels the preamble as
+  before.
+- **Seam:** `assert-heard-position` appends `describeHeardHold()`:
+  `holdFloor= drawn= playStartStep= stopStep= settled= wrapHolds=`.
+- **Gate:** `qxa.heard_playhead_hold_settle` (RUN_SERIAL): (A) D 10240, Play
+  from 96000: holdFloor=96000, playStartStep=0; a locate to 300000 drawn at
+  300000 at once; Stop: stopStep=0, settled=1, every lag 0. (B) Constrain on
+  (out alone): playStartStep=0, stopStep=0. (C) A cycle 96000..144000 played
+  from 120000: the floor moves to 96000 at the wrap. (D) The transport
+  stopped during a MIDI take: settled=0, stopStep=11264, and record-stop
+  returns the locator to 96000. `heard_position_backing_delay`'s locate
+  assertion now reads the hold (holdFloor=200000|drawn=200000).
+- **Sabotage** (each arm alone, rebuilt, restored from the harness's own
+  bytes):
+
+  | arm | caught by |
+  |---|---|
+  | no hold at Play (the floor left at 0) | `heard_playhead_hold_settle` (A, B: playStartStep=-11264 / -1024, holdFloor) |
+  | the floor ignored altogether (M11's code) | `heard_playhead_hold_settle` (A, B, the locate), `heard_position_backing_delay` (the locate) |
+  | no hold at a locate | `heard_playhead_hold_settle` (A), `heard_position_backing_delay` |
+  | no hold at a cycle wrap | `heard_playhead_hold_settle` (C) |
+  | THE REJECTED DESIGN: no settle (M11's forward step) | `heard_playhead_hold_settle` (A, B: stopStep=11264 / 1024) |
+  | a settle even while a take runs | `heard_playhead_hold_settle` (D). The existing record cases (live_input_device_after_take, midi_record_cycle_offset, live_recording_delete_refused, track_head_monitor_lit, record_heard_backing_delay, record_locator_stay, midi_record_placement, record_punch) all PASSED under it: none asserts where a take ends after a transport stopped mid-take, so (D) was added |
+  | the automation pass ends at the settled locator, not the raw stop | nothing (`mixer_write_pass` passed): NOT GATED |
+
+- **Not gated:** the automation pass's end at a Stop (above); the Play-edge
+  poll on its own (removing it changes nothing observable, because the hold
+  already keeps the first poll at the start; it is what lets the seam read
+  the Play edge exactly); the cursor at a wrap as pixels (the floor is
+  asserted, the drawing is the same function); a stop during a pre-roll;
+  real devices, Windows and macOS.
 
 ## 9. Questions raised by the first draft, and the author's answers (2026-12-09)
 

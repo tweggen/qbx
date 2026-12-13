@@ -861,12 +861,16 @@ endforeach()
 # the capture backend's block log, so RUN_SERIAL with SMARAGD_CAPTURE_SPEED=1.
 # No audio input backend: the armed track is a MIDI instrument track. It writes
 # transport/constrainDelayCompensation and puts it back.
-if(TEST qxa.heard_position_backing_delay)
-    set_tests_properties(qxa.heard_position_backing_delay PROPERTIES
-        RUN_SERIAL TRUE
-        TIMEOUT 600
-        ENVIRONMENT "SMARAGD_RENDER_TIMEOUT_MS=180000;SMARAGD_CAPTURE_SPEED=1")
-endif()
+# QBX-424 (heard-playhead-hold-and-settle): the same chain, the cursor held at
+# Play / a locate / a cycle wrap and the locator settled at Stop. Same reasons.
+foreach(_heard heard_position_backing_delay heard_playhead_hold_settle)
+    if(TEST qxa.${_heard})
+        set_tests_properties(qxa.${_heard} PROPERTIES
+            RUN_SERIAL TRUE
+            TIMEOUT 600
+            ENVIRONMENT "SMARAGD_RENDER_TIMEOUT_MS=180000;SMARAGD_CAPTURE_SPEED=1")
+    endif()
+endforeach()
 
 # The four master_closure_* cases (proposal 45 M3, AC3.3) and
 # master_insert_while_monitoring (the same discriminator with the master built

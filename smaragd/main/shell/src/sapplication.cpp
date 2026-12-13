@@ -342,11 +342,59 @@ void SApplication::setStatusMode( const QString &mode )
 
 void SApplication::setPlaying( bool f )
 {
+    const bool wasPlaying = isPlaying_;
+    // The raw locator the transport stopped at: the automation pass ends here
+    // whatever the settle below does with the locator (QBX-424).
+    const offset_t stopRaw = globalLocatorPos_.load( std::memory_order_relaxed );
+
+    // HOLD AT PLAY (QBX-424, the author's rule; shell inv. 6). The drawn
+    // position never goes below the position the run starts from: it waits
+    // there until the sound arrives, rather than stepping back by out + D.
+    if( f && !wasPlaying ) {
+        holdFloor_      = globalLocatorPos_.load( std::memory_order_relaxed );
+        lastPolledRaw_  = holdFloor_;
+        playStartFloor_ = holdFloor_;
+    }
+
+    // SETTLE AT STOP (QBX-424). The speaker has stopped (every caller stops
+    // output first), so the published locator is final. One last poll WHILE
+    // STILL PLAYING draws its heard position, and the locator then settles
+    // THERE: the cursor does not step forward by out + D, and the next Play
+    // resumes where the user heard it stop. Not while a take is still running
+    // (the transport stopped before record-stop): a recorder reads the locator
+    // for its own stop frame, and the settle must not move where a take ends.
+    // record-stop ends the takes first, and locatorAfterRecord / MIDI-only's
+    // return to the record start set the locator AFTER this, so they still win.
+    if( !f && wasPlaying && locatorTimer_ ) {
+        pumpLocator();
+        drawnAtStop_ = lastShownLocator_;
+    }
+
     isPlaying_ = f;
+
+    if( !f && wasPlaying ) {
+        settledAtStop_ = locatorTimer_ && !isRecordingActive();
+        if( settledAtStop_ ) {
+            globalLocatorPos_.store( drawnAtStop_ );
+            lastDrawnFrom_ = drawnAtStop_;
+            lastPolledRaw_ = drawnAtStop_;
+        }
+        locatorAfterStop_ = globalLocatorPos_.load( std::memory_order_relaxed );
+    }
+
     // Run the playhead poll while playing; on stop, pumpLocator() emits one final
     // update and self-stops the timer (unless recording is still driving it).
+    // At the Play edge it is polled at once too, so the first drawn position of
+    // the run is the held start, before any publication (the seam's
+    // playStartStep).
     if( locatorTimer_ ) {
-        if( f ) { if( !locatorTimer_->isActive() ) locatorTimer_->start(); }
+        if( f ) {
+            if( !locatorTimer_->isActive() ) locatorTimer_->start();
+            if( !wasPlaying ) {
+                pumpLocator();
+                playStartDrawn_ = lastShownLocator_;
+            }
+        }
         else pumpLocator();
     }
     // Meters: start on play; on stop leave the pump running so the bars decay to
@@ -369,7 +417,7 @@ void SApplication::setPlaying( bool f )
     // open - one action, here, on the main thread.
     if( automationRecorder_ ) {
         if( f ) automationRecorder_->transportStarted( getGlobalLocatorPos() );
-        else    automationRecorder_->transportStopped( getGlobalLocatorPos() );
+        else    automationRecorder_->transportStopped( stopRaw );
     }
 
     // The live lane (proposal 21 L1b). The transport decides the FEED POLICY
@@ -643,6 +691,10 @@ void SApplication::setGlobalLocatorPos( offset_t o )
     // While stopped it is `o` itself.
     globalLocatorPos_.store( o );
     const offset_t old = lastShownLocator_;
+    // HOLD AT A LOCATE (QBX-424): while playing, the cursor waits at the new
+    // position until its sound arrives, as at Play.
+    if( isPlaying_ ) holdFloor_ = o;
+    lastPolledRaw_    = o;
     lastDrawnFrom_    = o;
     lastShownLocator_ = heardPositionOf( o );
     emit globalLocatorMoved( lastShownLocator_, old );
@@ -687,6 +739,21 @@ void SApplication::pumpLocator()
     // live lane's backing delay D while the transport runs. The SAME function
     // the metering pump uses, so the cursor and the meters agree.
     const offset_t raw = globalLocatorPos_.load( std::memory_order_relaxed );
+    // HOLD AT A CYCLE WRAP (QBX-424): the engine jumped from the cycle's end
+    // back to its start, so the cursor waits at the start until that sound
+    // arrives, as at Play. A wrap is a backwards move into the region whose
+    // span across the jump is small; a locate has set lastPolledRaw_ itself.
+    if( isPlaying_ && raw < lastPolledRaw_ ) {
+        offset_t cs = 0, ce = 0;
+        const offset_t rate = t3Env_ && t3Env_->getSRate() > 0
+                            ? (offset_t) t3Env_->getSRate() : 48000;
+        if( cycleRegion_( cs, ce ) && raw >= cs && raw < ce
+            && ( ce - lastPolledRaw_ ) + ( raw - cs ) <= rate ) {
+            holdFloor_ = cs;
+            ++wrapHolds_;
+        }
+    }
+    lastPolledRaw_ = raw;
     const offset_t now = heardPositionOf( raw );
     lastDrawnFrom_ = raw;
     if( now != lastShownLocator_ ) {
@@ -722,8 +789,33 @@ offset_t SApplication::heardLatencyFrames() const
 
 offset_t SApplication::heardPositionOf( offset_t pos ) const
 {
-    const offset_t h = pos - heardLatencyFrames();
+    if( !isPlaying_ ) return pos;
+    offset_t h = pos - heardLatencyFrames();
+    if( h < holdFloor_ ) h = holdFloor_;   // the hold (QBX-424)
     return h < 0 ? 0 : h;
+}
+
+bool SApplication::cycleRegion_( offset_t &start, offset_t &end ) const
+{
+    SProject *proj = currentProject_;
+    if( !proj ) return false;
+    if( !proj->prop( SProjectProps::Cycle, false ).toBool() ) return false;
+    if( !proj->prop( SProjectProps::RangeValid, false ).toBool() ) return false;
+    start = (offset_t) proj->prop( SProjectProps::RangeStart, (qulonglong) 0 ).toULongLong();
+    end   = (offset_t) proj->prop( SProjectProps::RangeEnd, (qulonglong) 0 ).toULongLong();
+    return end > start;
+}
+
+QString SApplication::describeHeardHold() const
+{
+    return QStringLiteral( "holdFloor=%1|drawn=%2|playStartStep=%3|stopStep=%4|"
+                           "settled=%5|wrapHolds=%6|" )
+        .arg( (qlonglong) holdFloor_ )
+        .arg( (qlonglong) lastShownLocator_ )
+        .arg( (qlonglong) ( playStartDrawn_ - playStartFloor_ ) )
+        .arg( (qlonglong) ( locatorAfterStop_ - drawnAtStop_ ) )
+        .arg( settledAtStop_ ? 1 : 0 )
+        .arg( wrapHolds_ );
 }
 
 // THE HEARD CONVERSION (proposal 60 M11, D4, D6). Two terms, one function:
