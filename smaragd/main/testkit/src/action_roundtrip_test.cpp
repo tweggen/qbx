@@ -661,7 +661,7 @@ const Fixture kFixtures[] = {
       "<assert-heard-position contains='heard=11264|' absent='drawnLag=0|'/>" },
     { "assert-playhead-edit",
       "<assert-playhead-edit contains='clipLag=11264|' owner='1' target='param:0'"
-      " slotIndex='0' take='2' clip='1,1'/>" },
+      " slotIndex='0' take='2' clip='1,1' noteClip='2,0' noteKey='62'/>" },
     { "assert-status-bar",
       "<assert-status-bar contains='soloRoots=Drums' absent='soloShown=0'/>" },
     { "click-solo-indicator", "<click-solo-indicator/>" },

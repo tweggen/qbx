@@ -107,8 +107,8 @@ public:
     // locator less out + D, never below the hold floor), never the raw
     // locator; while it is stopped, the locator itself. A Read lane's point
     // (set-track-volume / -pan / -mute), a control's automation write tick,
-    // "split at the playhead" and the end of a write pass at Stop all ask
-    // this. Not pure: a context with no transport answers the locator.
+    // "split at the playhead", the end of a write pass at Stop and the
+    // virtual keyboard's step write all ask this. Not pure: a context with no transport answers the locator.
     virtual offset_t playheadEditPos() const { return getGlobalLocatorPos(); }
 
     // A LIVE-LANE input changed (proposal 21 L1b, design §3 "plan rebuild

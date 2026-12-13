@@ -364,7 +364,10 @@ private:
 // "tick=<f>|tickLag=<L>|passEnd=<f>|passEndLag=<L>|" -- and, when asked,
 // what the model now HOLDS against that same raw locator: with `owner` +
 // `target` (+ `slotIndex`, `take`) "lastPointLag=<editFrom - the lane's last
-// point frame>|", with `clip` "clipLag=<editFrom - that placement's start>|".
+// point frame>|", with `clip` "clipLag=<editFrom - that placement's start>|",
+// with `noteClip` + `noteKey` (a step note, stored in TICKS) "noteAtEdit=<1 if
+// the latest such note sits on the tick editPos names in that clip>|
+// noteRawTickLag=<the tick editFrom names - the note's tick>|".
 // While the transport runs every lag is out + D: an edit at the playhead acts
 // at the heard position. `contains` / `absent`, at least one. Read-only.
 class SAssertPlayheadEditAction : public SAction {
@@ -383,6 +386,8 @@ private:
     int     slotIndex_ = -1;
     int     take_ = -1;
     QString clip_;
+    QString noteClip_;
+    int     noteKey_ = 60;
 };
 
 // The record BUTTON and its dialog (QBX-290). `press-record` triggers the

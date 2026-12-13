@@ -14,7 +14,10 @@
     * "split at the playhead" (SMVActualView::localLocatorPos());
     * a Read lane's point, the static edit set-track-volume turns into a
       point "at the playhead" (proposal 37 P5);
-    * the end of an automation write pass at Stop.
+    * the end of an automation write pass at Stop;
+    * the virtual keyboard's step write, an add-note at the playhead
+      (sections G and H; the author's rule
+      virtual-keyboard-step-write-at-heard-position).
 
   While stopped it is the locator, so an edit made while stopped is
   unchanged (section F); since QBX-424 the locator settles on the heard
@@ -148,10 +151,40 @@
                           contains="|editLag=11264|playing=1|"/>
     <assert-playhead-edit owner="1" target="self:Volume" contains="|lastPointLag=11264|"/>
     <toggle-playback play="0"/>
+
+    <!-- ===== (G) the VIRTUAL KEYBOARD's step write, while playing ======= -->
+    <!-- The author's rule virtual-keyboard-step-write-at-heard-position: a
+         key pressed on the virtual keyboard writes an add-note "at the
+         playhead", so while playing it lands on the tick of the HEARD
+         position. A note is stored in content TICKS (25 frames each here), so
+         the seam compares ticks: noteAtEdit=1 is "on the tick editPos names",
+         and the raw locator's tick lies about 450 ticks later. -->
+    <add-track index="-1"/>
+    <insert-midi-clip trackPath="2" timePos="0" duration="19200" name="Keys"/>
+    <set-selection paths="2,0"/>
+    <set-locator position="48000"/>
+    <toggle-playback play="1"/>
+    <wait-playhead position="120000" timeoutMs="30000"/>
+    <virtual-key key="60" velocity="100" durationTicks="240"/>
+    <assert-playhead-edit noteClip="2,0" noteKey="60"
+                          contains="|editLag=11264|playing=1|"/>
+    <assert-playhead-edit noteClip="2,0" noteKey="60" contains="|noteAtEdit=1|"
+                          absent="|noteRawTickLag=0|"/>
+    <toggle-playback play="0"/>
+
+    <!-- ===== (H) ...and while stopped, at the locator, as before ======== -->
+    <!-- 300000 frames is tick 12000 exactly, so the note sits on it. -->
+    <set-locator position="300000"/>
+    <virtual-key key="62" velocity="100" durationTicks="240"/>
+    <assert-playhead-edit noteClip="2,0" noteKey="62"
+                          contains="editFrom=300000|editPos=300000|editLag=0|playing=0|"/>
+    <assert-playhead-edit noteClip="2,0" noteKey="62"
+                          contains="|noteAtEdit=1|noteRawTickLag=0|"/>
+    <assert-midi-events clip="2,0" kind="note" count="1" key="62" at="300000"/>
   </actions>
 
   <assertions>
-    <assert-track-count equals="2"/>
+    <assert-track-count equals="3"/>
   </assertions>
 
 </SActionScript>

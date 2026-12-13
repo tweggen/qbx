@@ -74,15 +74,20 @@ Invariants:
    conversion, `SRecordPlacement`), a seek, the MIDI pumps' wrap counting and
    queue, a write pass's START (the raw locator Play took, which the hold
    makes the heard position there), and the feel-flow compliance label (a
-   readout of the analysis, by design since M11). Not moved and not decided:
-   the virtual keyboard's step write (`virtual-key`, an `add-note` at the
-   locator, designed for a stopped transport, design D9). Seam:
+   readout of the analysis, by design since M11). The virtual keyboard's
+   step write (`virtual-key`, an `add-note` at the playhead) asks
+   `playheadEditPos()` too (the author's rule
+   virtual-keyboard-step-write-at-heard-position): a key pressed while
+   playing lands on the tick of the heard position, and one pressed while
+   stopped on the locator's, as before (design D9's step input). Seam:
    `assert-playhead-edit` (`describePlayheadEdit()`: `editFrom= editPos=
    editLag= playing=`, the recorder's `tick= tickLag= passEnd= passEndLag=`,
    each frame against the raw locator the function had converted when it
    arrived, plus what the model holds against it: `lastPointLag=`,
-   `clipLag=`). Gate: `playhead_edit_heard` (every lag 11264 with D 10240,
-   out 1024; 0 for a Read-lane point made while stopped).
+   `clipLag=`, and for a step note, stored in ticks, `noteAtEdit=`
+   `noteRawTickLag=`). Gate: `playhead_edit_heard` (every lag 11264 with D
+   10240, out 1024; 0 for a Read-lane point and a step note made while
+   stopped).
    The meter pump is a SEPARATE timer from `locatorTimer_`, not a fold into
    `pumpLocator`: meters need a tick at an unchanged position (to decay) plus a
    tail after stop, or the bars freeze mid-level. It does NOT run during an

@@ -250,9 +250,14 @@ bool SVirtualKeyboardDock::pressNote( int midiKey, double velocity,
     SMidiCut *cut = dynamic_cast<SMidiCut *>( obj );
     if( !cut ) return false;
 
-    // The locator, expressed in the CLIP's content ticks. One conversion,
-    // inside the cut, exactly as POSITION_DOMAINS rule 7 requires.
-    const offset_t locator = SApplication::app().getGlobalLocatorPos();
+    // The playhead, expressed in the CLIP's content ticks. One conversion,
+    // inside the cut, exactly as POSITION_DOMAINS rule 7 requires. The
+    // playhead is SApplication::playheadEditPos(), the position every edit at
+    // the playhead acts at (QBX-427, the author's rule
+    // virtual-keyboard-step-write-at-heard-position; shell inv. 6): the
+    // locator while stopped, the HEARD position while the transport runs, so
+    // a key pressed while playing lands where the user heard it.
+    const offset_t locator = SApplication::app().playheadEditPos();
     const offset_t start = link->hasStartTime() ? link->getStartTime() : 0;
     const qint64 rel = (qint64) locator - (qint64) start;
     const Fraction relFrames( rel > 0 ? (int64_t) rel : (int64_t) 0 );

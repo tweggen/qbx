@@ -11,6 +11,10 @@
 #include "app/model/splacements.h"
 #include "app/model/sautomationlane.h"
 #include "app/objects/track/sautomationactions.h"
+#include "app/objects/midi/smidicut.h"
+#include "app/objects/midi/smidisequence.h"
+#include "app/model/sclipwindow.h"
+#include "tw/core/twfraction.h"
 #include "tw/playback/twspeaker.h"
 #include <QApplication>
 #include <QCoreApplication>
@@ -756,7 +760,8 @@ QStringList SAssertPlayheadEditAction::knownAttributes() const
     return { QStringLiteral("contains"), QStringLiteral("absent"),
              QStringLiteral("owner"), QStringLiteral("target"),
              QStringLiteral("slotIndex"), QStringLiteral("take"),
-             QStringLiteral("clip") };
+             QStringLiteral("clip"), QStringLiteral("noteClip"),
+             QStringLiteral("noteKey") };
 }
 
 SApplyResult SAssertPlayheadEditAction::apply(SProject *project)
@@ -796,6 +801,42 @@ SApplyResult SAssertPlayheadEditAction::apply(SProject *project)
         got += QStringLiteral("clipLag=%1|")
                    .arg((qlonglong) (from - (offset_t) link->getStartTime()));
     }
+    if (!noteClip_.isEmpty()) {
+        // A STEP NOTE (virtual-key): the note is stored in content TICKS, so
+        // what is compared is the tick the edit's answer (editPos) and the
+        // raw locator (editFrom) each name in that clip, through the cut's own
+        // conversion (the one the dock uses, POSITION_DOMAINS rule 7).
+        QString root;
+        const QList<int> idx = strackpath::parseInto(root, noteClip_);
+        SObject *mixer = project ? splacements::rootNamed(project, root) : nullptr;
+        SLink *link = mixer ? splacements::placementAt(mixer, idx) : nullptr;
+        SObject *obj = link ? &link->getSObject() : nullptr;
+        if (obj) if (SClipWindow *w = obj->windowTakeAt(-1)) obj = &w->asObject();
+        SMidiCut *cut = dynamic_cast<SMidiCut *>(obj);
+        SMidiSequence *seq = cut ? cut->sequence() : nullptr;
+        if (!seq) {
+            qWarning() << "assert-playhead-edit: no event clip at" << noteClip_;
+            return {false, nullptr};
+        }
+        qint64 noteTick = -1;
+        for (const SEvent &e : seq->events())
+            if (e.kind == twEventKind::NoteOn && e.key == noteKey_ && e.t > noteTick)
+                noteTick = e.t;
+        if (noteTick < 0) {
+            qWarning() << "assert-playhead-edit: no note" << noteKey_ << "in" << noteClip_;
+            return {false, nullptr};
+        }
+        const offset_t start = link->hasStartTime() ? link->getStartTime() : 0;
+        auto tickOf = [&](offset_t frame) -> qint64 {
+            const qint64 rel = (qint64) frame - (qint64) start;
+            const qint64 t = (qint64) cut->timelineToSourceExact(
+                Fraction((int64_t) (rel > 0 ? rel : 0))).floorToInt();
+            return t < 0 ? 0 : t;
+        };
+        got += QStringLiteral("noteAtEdit=%1|noteRawTickLag=%2|")
+                   .arg(noteTick == tickOf(app.lastPlayheadEditPos()) ? 1 : 0)
+                   .arg((qlonglong) (tickOf(from) - noteTick));
+    }
 
     if (!contains_.isEmpty() && !got.contains(contains_)) {
         qWarning().noquote() << "assert-playhead-edit FAILED: seam is"
@@ -822,6 +863,10 @@ void SAssertPlayheadEditAction::writeXml(QDomElement &elem) const
     if (slotIndex_ >= 0)      elem.setAttribute("slotIndex", slotIndex_);
     if (take_ >= 0)           elem.setAttribute("take", take_);
     if (!clip_.isEmpty())     elem.setAttribute("clip", clip_);
+    if (!noteClip_.isEmpty()) {
+        elem.setAttribute("noteClip", noteClip_);
+        elem.setAttribute("noteKey", noteKey_);
+    }
 }
 
 bool SAssertPlayheadEditAction::readXml(const QDomElement &elem, int /*version*/)
@@ -833,6 +878,8 @@ bool SAssertPlayheadEditAction::readXml(const QDomElement &elem, int /*version*/
     slotIndex_ = elem.attribute("slotIndex", "-1").toInt();
     take_      = elem.attribute("take", "-1").toInt();
     clip_      = elem.attribute("clip");
+    noteClip_  = elem.attribute("noteClip");
+    noteKey_   = elem.attribute("noteKey", "60").toInt();
     return !contains_.isEmpty() || !absent_.isEmpty();
 }
 

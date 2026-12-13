@@ -503,8 +503,8 @@ public:
     // automation write tick (the mixer strip, the track head, both plugin
     // editors, `automation-write-tick` without `time`), "split at the
     // playhead" (via SMVActualView::localLocatorPos()), a Read lane's point
-    // (set-track-volume / -pan / -mute), and the end of a write pass at Stop
-    // (setPlaying). It keeps the raw locator it converted beside what it
+    // (set-track-volume / -pan / -mute), the end of a write pass at Stop
+    // (setPlaying), and the virtual keyboard's step write (an add-note). It keeps the raw locator it converted beside what it
     // answered, for the seam below; it is never recomputed there.
     offset_t playheadEditPos() const override;
     // The QBX-427 seam (`assert-playhead-edit`): "editFrom=<raw locator the
@@ -513,6 +513,7 @@ public:
     // recorder's describeLastPass(). Fields are appended, never inserted.
     QString describePlayheadEdit() const;
     offset_t lastPlayheadEditFrom() const { return lastEditFrom_; }
+    offset_t lastPlayheadEditPos() const { return lastEditPos_; }
     // The inv. 6 seam (`assert-heard-position`): "out=<o>|backingDelay=<D>|
     // heard=<o+D>|meterLag=<raw - pos of the last meter tick>|drawnLag=<raw -
     // pos of the last playhead emission>|playing=<0|1>|". The lags are the
