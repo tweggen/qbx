@@ -52,11 +52,37 @@ Invariants:
    function on the current locator), never the raw locator: the arranger's
    cursor and its arrangement-tab derivation (`SMVActualView::localPlayhead()`,
    which `followLocator` follows too), the transport readout and the recording
-   overlay. The raw locator stays the transport's: the engine, the recorders'
-   run bounds, a seek, the MIDI pumps' wrap counting, and every EDIT made at
-   the playhead (`localLocatorPos()` - "split at the playhead", the head's
-   automation write tick - reads the raw locator, as the mixer strip's write
-   and the verbs do; the two differ only while the transport runs).
+   overlay. **Every EDIT made at the playhead acts at the heard position
+   too** (QBX-427, the author's rule at-the-playhead-means-heard-position):
+   it asks ONE function, `playheadEditPos()` (`SAppContext`, overridden by
+   `SApplication` as `heardPositionOf( locator )`, the number the cursor is
+   drawn at), never the raw locator - a control's automation write tick in
+   touch/latch/write (the mixer strip's fader and pan, the track head's fader
+   and pan through `SMVActualView::localLocatorPos()`, the plugin parameter
+   editor, the native editor, `automation-write-tick` without `time`), "split
+   at the playhead" (`localLocatorPos()`, derived into an arrangement tab's
+   root), a Read lane's point (`set-track-volume` / `-pan` / `-mute`'s
+   redirect, proposal 37 P5), and the END of a write pass at Stop (asked in
+   `setPlaying(false)` before the transport flag drops, after the settle's
+   poll, so it is the position the locator settles on). While playing an
+   edit therefore lands where the user heard it, not out + D early; while
+   stopped `playheadEditPos()` is the locator, so an edit made while stopped
+   is unchanged. QBX-415 had kept edits on the raw locator so that the strip,
+   the verbs and the head agree; they still agree, all on the heard position.
+   The raw locator stays the transport's: the engine, the scheduler and the
+   live pump, the recorders' run bounds (record placement has its own
+   conversion, `SRecordPlacement`), a seek, the MIDI pumps' wrap counting and
+   queue, a write pass's START (the raw locator Play took, which the hold
+   makes the heard position there), and the feel-flow compliance label (a
+   readout of the analysis, by design since M11). Not moved and not decided:
+   the virtual keyboard's step write (`virtual-key`, an `add-note` at the
+   locator, designed for a stopped transport, design D9). Seam:
+   `assert-playhead-edit` (`describePlayheadEdit()`: `editFrom= editPos=
+   editLag= playing=`, the recorder's `tick= tickLag= passEnd= passEndLag=`,
+   each frame against the raw locator the function had converted when it
+   arrived, plus what the model holds against it: `lastPointLag=`,
+   `clipLag=`). Gate: `playhead_edit_heard` (every lag 11264 with D 10240,
+   out 1024; 0 for a Read-lane point made while stopped).
    The meter pump is a SEPARATE timer from `locatorTimer_`, not a fold into
    `pumpLocator`: meters need a tick at an unchanged position (to decay) plus a
    tail after stop, or the bars freeze mid-level. It does NOT run during an
@@ -80,8 +106,9 @@ Invariants:
      first, so the published locator is final) one last poll WHILE STILL
      PLAYING draws the heard position, and the locator settles there: the
      cursor does not move, and the next Play (and Shift+Space) resumes where
-     the user heard it stop. What it does not move: the automation pass ends
-     at the raw stop position, as before; NOT while a take is still running
+     the user heard it stop. The automation pass ends at that same heard
+     position (QBX-427; QBX-424 had left it at the raw stop position). What
+     it does not move: NOT while a take is still running
      (the transport stopped before record-stop - a recorder reads the locator
      for its own stop frame), so a take's end and its content never move;
      record-stop ends the takes FIRST and `locatorAfterRecord=return` and a

@@ -407,13 +407,17 @@ SMVActualView::LocalPlayhead SMVActualView::localPlayhead() const
     return localPlayheadAt( SApplication::app().drawnPlayheadPos() );
 }
 
-// The position an edit acts at stays the TRANSPORT's (the raw locator,
-// derived into this root): "split at the playhead" and the head's automation
-// write tick do what the mixer strip's write and every verb do, which read
-// getGlobalLocatorPos(). While the transport is stopped the two agree.
+// The position an edit acts at is the HEARD position (QBX-427, the author's
+// rule at-the-playhead-means-heard-position; shell inv. 6), derived into this
+// root: "split at the playhead" and the head's automation write tick ask
+// SApplication::playheadEditPos(), the one function the mixer strip's write,
+// both plugin editors and the Read-lane verbs ask too. While the transport
+// runs that is the drawn playhead, never the raw locator; stopped, the two
+// agree. (QBX-415 had kept this on the raw locator; QBX-427 moved every edit
+// at the playhead together, so the strip, the verbs and the head still agree.)
 offset_t SMVActualView::localLocatorPos() const
 {
-    return localPlayheadAt( SApplication::app().getGlobalLocatorPos() ).pos;
+    return localPlayheadAt( SApplication::app().playheadEditPos() ).pos;
 }
 
 SMVActualView::LocalPlayhead SMVActualView::localPlayheadAt( offset_t masterPos ) const
@@ -1128,7 +1132,7 @@ void SStdMixerView::ctSplitSample()
     // global locator is a master frame and would split at an unrelated moment
     // (proposal 09 §15). In the master the two are the same number.
     offset_t splitTime = qContent_ ? qContent_->localLocatorPos()
-                                   : app.getGlobalLocatorPos();
+                                   : app.playheadEditPos();
 
     // THIS VIEW'S selection, as paths from THIS VIEW'S root (QBX-243). The
     // bare getCurrentSelectionPaths() converts against the master, so in an

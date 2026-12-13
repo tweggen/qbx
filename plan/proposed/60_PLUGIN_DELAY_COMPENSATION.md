@@ -1557,10 +1557,15 @@ Play and the locator settles at Stop. As built:
     the transport context is `startPos + off`. An instrument after a latent
     insert, or on a folder over latent lanes, plays early by Lin (M4's limit;
     plugins CONTRACT D10 item).
-  - **Automation written from a control while playing** lands at the RAW
+  - ~~**Automation written from a control while playing** lands at the RAW
     locator, not the heard position (`localLocatorPos()`; shell inv. 6; M11's
     "deliberately unchanged"). Moving it would be automation-write latency
-    compensation, which no milestone took on.
+    compensation, which no milestone took on.~~ *(QBX-427, 2026-12-13:
+    **done**, by the author's rule at-the-playhead-means-heard-position.
+    Every edit at the playhead asks `SApplication::playheadEditPos()`, the
+    heard position: a control's write tick, split at the playhead, the head's
+    tick, a Read lane's point, and the write pass's end at Stop. Shell inv. 6;
+    gate `playhead_edit_heard`.)*
   - **The metronome across a D change** jumps, uncrossfaded (shell inv. 97's
     NOT GATED list; M10's "not built").
   - **AU**: the latency is read at prepare and after a state only; no

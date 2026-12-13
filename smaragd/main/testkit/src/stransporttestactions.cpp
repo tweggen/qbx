@@ -8,6 +8,9 @@
 #include "app/objects/mixer/sstdmixer.h"
 #include "app/objects/track/strack.h"
 #include "app/model/sobjectpath.h"
+#include "app/model/splacements.h"
+#include "app/model/sautomationlane.h"
+#include "app/objects/track/sautomationactions.h"
 #include "tw/playback/twspeaker.h"
 #include <QApplication>
 #include <QCoreApplication>
@@ -743,6 +746,100 @@ static const bool s_reg_assertheardposition = (
     SActionRegistry::instance().registerType(
         QStringLiteral("assert-heard-position"),
         []{ return new SAssertHeardPositionAction; }
+    ), true
+);
+
+// ------------------------------------- assert-playhead-edit (QBX-427)
+
+QStringList SAssertPlayheadEditAction::knownAttributes() const
+{
+    return { QStringLiteral("contains"), QStringLiteral("absent"),
+             QStringLiteral("owner"), QStringLiteral("target"),
+             QStringLiteral("slotIndex"), QStringLiteral("take"),
+             QStringLiteral("clip") };
+}
+
+SApplyResult SAssertPlayheadEditAction::apply(SProject *project)
+{
+    SApplication &app = SApplication::app();
+    // THE EDIT FUNCTION'S OWN VALUES (SApplication::playheadEditPos(), the
+    // one every edit at the playhead calls) and the recorder's: nothing
+    // recomputed here.
+    QString got = app.describePlayheadEdit();
+    const offset_t from = app.lastPlayheadEditFrom();
+
+    // WHAT THE MODEL HOLDS, against the raw locator the last edit converted.
+    if (!target_.isEmpty()) {
+        QString root;
+        const QList<int> owner = strackpath::parseInto(root, owner_);
+        sautomation::OwnerRef o = sautomation::resolveOwner(
+            project, root, owner, target_, slotIndex_, take_);
+        SAutomationLane *lane = o.valid() ? o.owner->automationLane(target_) : nullptr;
+        if (!lane || lane->pointCount() == 0) {
+            qWarning() << "assert-playhead-edit: no points on" << target_
+                       << "of" << owner_;
+            return {false, nullptr};
+        }
+        const std::vector<SAutomationPoint> pts = lane->points();
+        got += QStringLiteral("lastPointLag=%1|")
+                   .arg((qlonglong) (from - pts.back().frame));
+    }
+    if (!clip_.isEmpty()) {
+        QString root;
+        const QList<int> idx = strackpath::parseInto(root, clip_);
+        SObject *mixer = project ? splacements::rootNamed(project, root) : nullptr;
+        SLink *link = mixer ? splacements::placementAt(mixer, idx) : nullptr;
+        if (!link) {
+            qWarning() << "assert-playhead-edit: no clip at" << clip_;
+            return {false, nullptr};
+        }
+        got += QStringLiteral("clipLag=%1|")
+                   .arg((qlonglong) (from - (offset_t) link->getStartTime()));
+    }
+
+    if (!contains_.isEmpty() && !got.contains(contains_)) {
+        qWarning().noquote() << "assert-playhead-edit FAILED: seam is"
+                             << ("\"" + got + "\"") << "which lacks"
+                             << ("\"" + contains_ + "\"");
+        return {false, nullptr};
+    }
+    if (!absent_.isEmpty() && got.contains(absent_)) {
+        qWarning().noquote() << "assert-playhead-edit FAILED: seam is"
+                             << ("\"" + got + "\"") << "which contains"
+                             << ("\"" + absent_ + "\"");
+        return {false, nullptr};
+    }
+    qDebug().noquote() << "assert-playhead-edit: OK -" << ("\"" + got + "\"");
+    return {true, nullptr};
+}
+
+void SAssertPlayheadEditAction::writeXml(QDomElement &elem) const
+{
+    if (!contains_.isEmpty()) elem.setAttribute("contains", contains_);
+    if (!absent_.isEmpty())   elem.setAttribute("absent", absent_);
+    if (!owner_.isEmpty())    elem.setAttribute("owner", owner_);
+    if (!target_.isEmpty())   elem.setAttribute("target", target_);
+    if (slotIndex_ >= 0)      elem.setAttribute("slotIndex", slotIndex_);
+    if (take_ >= 0)           elem.setAttribute("take", take_);
+    if (!clip_.isEmpty())     elem.setAttribute("clip", clip_);
+}
+
+bool SAssertPlayheadEditAction::readXml(const QDomElement &elem, int /*version*/)
+{
+    contains_  = elem.attribute("contains");
+    absent_    = elem.attribute("absent");
+    owner_     = elem.attribute("owner");
+    target_    = elem.attribute("target");
+    slotIndex_ = elem.attribute("slotIndex", "-1").toInt();
+    take_      = elem.attribute("take", "-1").toInt();
+    clip_      = elem.attribute("clip");
+    return !contains_.isEmpty() || !absent_.isEmpty();
+}
+
+static const bool s_reg_assertplayheadedit = (
+    SActionRegistry::instance().registerType(
+        QStringLiteral("assert-playhead-edit"),
+        []{ return new SAssertPlayheadEditAction; }
     ), true
 );
 

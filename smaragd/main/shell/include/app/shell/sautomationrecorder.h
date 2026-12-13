@@ -104,6 +104,17 @@ public:
     static bool isReadFamily( SAutomationMode m )
     { return m == SAutomationMode::Read || isRecordMode( m ); }
 
+    /// The QBX-427 seam, appended to SApplication::describePlayheadEdit():
+    /// "tick=<frame of the last tick>|tickLag=<the raw locator the last
+    /// SApplication::playheadEditPos() had converted when that tick arrived
+    /// - its frame>|passEnd=<the frame the last transportStopped() was
+    /// told>|passEndLag=<the raw locator converted then - that frame>|".
+    /// While the transport runs both lags are out + D (the edit acts at the
+    /// heard position); a control that bypassed the function, or a stop told
+    /// the raw locator, reads 0 or an unrelated number. Fields are appended,
+    /// never inserted.
+    QString describeLastPass() const;
+
 private:
     void commit_( offset_t stopFrame );
 
@@ -117,6 +128,10 @@ private:
     double          lastValue_ = 0.0;
     bool            transportRunning_ = false;
     std::vector<SAutomationPoint> pts_;
+    // describeLastPass(): each frame beside the raw locator the edit function
+    // had converted when it arrived (QBX-427).
+    offset_t        seamTick_ = 0, seamTickFrom_ = 0;
+    offset_t        seamStop_ = 0, seamStopFrom_ = 0;
 };
 
 #endif // _SAUTOMATIONRECORDER_H

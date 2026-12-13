@@ -30,7 +30,7 @@ static SApplyResult redirectToReadLane( SProject *project, const QList<int> &pat
                                         double value )
 {
     if( !sautomation::readLaneFor( track, target ) ) return { false, nullptr };
-    const offset_t at = SAppContext::get().getGlobalLocatorPos();
+    const offset_t at = SAppContext::get().playheadEditPos();   // QBX-427
     std::unique_ptr<SAction> pt(
         sautomation::pointAtLocatorAction( path, target, at, value ) );
     return pt->apply( project );

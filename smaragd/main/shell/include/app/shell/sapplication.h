@@ -493,6 +493,26 @@ public:
     // transport readout and the recording overlay read this, never the raw
     // locator, which leads what is heard by out + D while playing.
     offset_t drawnPlayheadPos() const { return heardPositionOf( getGlobalLocatorPos() ); }
+    // THE POSITION AN EDIT "AT THE PLAYHEAD" ACTS AT (QBX-427, the author's
+    // rule at-the-playhead-means-heard-position; shell inv. 6): the heard
+    // position of the current locator, the same number drawnPlayheadPos()
+    // draws, so while the transport runs an edit lands where the user HEARD
+    // it, never out + D early at the raw locator. While stopped it is the
+    // locator (and since QBX-424 the locator has settled on the heard
+    // position at Stop). The ONE function every such edit calls: a control's
+    // automation write tick (the mixer strip, the track head, both plugin
+    // editors, `automation-write-tick` without `time`), "split at the
+    // playhead" (via SMVActualView::localLocatorPos()), a Read lane's point
+    // (set-track-volume / -pan / -mute), and the end of a write pass at Stop
+    // (setPlaying). It keeps the raw locator it converted beside what it
+    // answered, for the seam below; it is never recomputed there.
+    offset_t playheadEditPos() const override;
+    // The QBX-427 seam (`assert-playhead-edit`): "editFrom=<raw locator the
+    // last playheadEditPos() converted>|editPos=<what it answered>|
+    // editLag=<editFrom - editPos>|playing=<0|1>|" followed by the automation
+    // recorder's describeLastPass(). Fields are appended, never inserted.
+    QString describePlayheadEdit() const;
+    offset_t lastPlayheadEditFrom() const { return lastEditFrom_; }
     // The inv. 6 seam (`assert-heard-position`): "out=<o>|backingDelay=<D>|
     // heard=<o+D>|meterLag=<raw - pos of the last meter tick>|drawnLag=<raw -
     // pos of the last playhead emission>|playing=<0|1>|". The lags are the
@@ -934,6 +954,10 @@ private:
     // The cycle region the engine loops over (Cycle && RangeValid), read from
     // the project properties as setPlaybackRunning() pushes them.
     bool cycleRegion_( offset_t &start, offset_t &end ) const;
+    // QBX-427: the raw locator the last playheadEditPos() converted, and what
+    // it answered (main thread only; mutable because the conversion is const).
+    mutable offset_t lastEditFrom_ = 0;
+    mutable offset_t lastEditPos_  = 0;
     offset_t lastMeterFrom_  = 0;
     offset_t lastMeterPos_   = 0;
     offset_t recordingStartFrame_ = 0; // locator at record start (for the live region)
