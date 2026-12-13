@@ -425,10 +425,10 @@ public:
     // so a folder instrument over latent lanes plays with them, not Lin
     // early. In the first Lin frames of the timeline that position is
     // NEGATIVE (material before frame 0: no events, and a context a plugin
-    // sees as a count-in). 0 -- the default, and the live pump's: M10 gave
-    // the live lane path latencies and delay lines but not D10, so a live
-    // chain's automation and notes stay at the block's position -- is the
-    // pre-M4 evaluation.
+    // sees as a count-in). The live pump passes the slot's live Lin
+    // (twLiveTrackPlan::insertLin, QBX-426). 0 -- the default, and every
+    // slot with no latency in front of it -- is the pre-M4 evaluation. The
+    // stopped-transport hold ignores it.
     void render( const sample_t *const *in, sample_t **out, length_t len,
                  offset_t startPos, bool positional, int sampleRate,
                  std::shared_ptr<twOutputPage> *auxOut = nullptr,
@@ -730,9 +730,9 @@ private:
     // context are evaluated at P - Lin, the timeline position of the material
     // the plugin is processing. An instrument consumes it at the top of its
     // branch (render() moves the whole generator to P - Lin and zeroes this,
-    // so the lanes are not shifted twice; QBX-425). 0 -- every caller but a
-    // frozen insert behind latency, the live pump included -- evaluates them
-    // where they always were.
+    // so the lanes are not shifted twice; QBX-425). 0 -- every caller but an
+    // insert behind latency, frozen or in the live pump (QBX-426) --
+    // evaluates them where they always were.
     offset_t                   autoLag_ = 0;
     std::vector<std::vector<sample_t>> keyMapped_;   // S x kChunkFrames, Mean/Duplicate
     std::vector<const sample_t *>      keyChunk_;    // S pointers for this chunk

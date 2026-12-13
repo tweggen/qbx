@@ -121,7 +121,11 @@ read-ahead item 7), and the live pump reads each frozen input at
 locator less out + D (shell inv. 6): still a timeline position, read off the
 raw locator by one conversion, and never an offset any engine read applies.
 (Until M12, QBX-416, this paragraph ended "The live pump (M10) does not read
-ahead yet.")
+ahead yet.") Since QBX-426 the pump evaluates automation where the frozen
+graph does, at the material's position: each slot's lanes at
+`pos - insertLin[k]` and the fader at `pos - faderLin` (the live twin of
+P - Lin, plugins CONTRACT D10 item, mix CONTRACT A4; shell inv. 98 item 5).
+An evaluation position, not a read offset.
 
 Since proposal 60 M7 (QBX-412) two more consumers read a root ahead, each at
 its one seam, and both store the result ALIGNED (D8):

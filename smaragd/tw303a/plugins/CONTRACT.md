@@ -1039,11 +1039,11 @@ Known debt:
   their content ahead and store aligned pages (cut CONTRACT), and since M10
   (QBX-414) the live lane aligns its live paths with real delay lines and
   delays the BACKING by the latest live path, unless constrain is on (shell
-  inv. 97, 98). What is NOT compensated is listed in the D10 item below (the
-  live pump's automation; an instrument's note feed and the transport
-  context's position follow the material since QBX-425) and, for the
-  formats, under M3 (an AU's latency is read
-  at prepare and after a state only). (Until M12, QBX-416, this said "Not yet:
+  inv. 97, 98). What is NOT compensated is listed in the D10 item below
+  (nothing of its own since QBX-425 and QBX-426: an instrument's note feed
+  and the transport context's position follow the material since QBX-425,
+  the live pump's automation since QBX-426) and, for the formats, under M3
+  (an AU's latency is read at prepare and after a state only). (Until M12, QBX-416, this said "Not yet:
   captures and bounces (M7), the live lane (M10)".)
   (The effect pre-roll of inv. 40 is not compensation: it fills a latent
   effect's delay line at an out-of-order page.) What the INSERT does for M4:
@@ -1064,16 +1064,23 @@ Known debt:
   - D10: the latency walk publishes that input path as Lin
     (`inputLatencyFrames()`), the render hands it to the processor as
     `render(..., automationLag)`, and `buildAutomationForChunk_nolock`
-    evaluates the parameter lanes at P - Lin (the live pump passes 0, so in
-    the live lane a plugin's lanes stay at the block's position even behind a
-    latent insert: D10 in the live lane was not built by M10; the hold is
-    untouched). Since QBX-425 the transport context's position is P - Lin
+    evaluates the parameter lanes at P - Lin (the hold is untouched). Since
+    QBX-426 the LIVE PUMP does the same with the live lane's latency: it hands
+    each slot `twLiveTrackPlan::insertLin[k]` (the latest live child at the
+    track's sum plus the inserts before k, a bypassed one included, D13), so a
+    monitored plugin's lanes act on the material it is processing; constrain
+    leaves the lags alone (shell inv. 98 item 5). Gates: `playback_test`
+    "QBX-426" (the live chain equals the frozen chain sample for sample),
+    `qxa.live_automation_follows`. (Until QBX-426 the pump passed 0.) Since
+    QBX-425 the transport context's position is P - Lin
     too, and an INSTRUMENT runs entirely at P - Lin: render() moves the
     generator onto the material's timeline (its note feed, context, lanes,
     continuity, chase and pre-roll; `autoLag_` is consumed there so the
     lanes are not shifted twice), so a folder instrument over latent lanes
     plays with them instead of Lin early (an instrument has Lin 0 unless its
-    input, the folder's clip sum, is latent). In the first Lin frames that
+    input, the folder's clip sum, is latent). The live pump's lag reaches
+    that branch too, so a live folder instrument over latent live lanes runs
+    at P - insertLin[0] (not gated). In the first Lin frames that
     position is negative: no events, and a context the plugin sees as a
     count-in. Lin 0 is the old render, byte for byte (inv. 7). Gates:
     `qxa.latency_note_feed_follows` (the hits on the dry frames, a

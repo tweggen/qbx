@@ -127,6 +127,8 @@ void twLivePlan::computeLatency( bool constrainOn )
         t.ownLatency = t.linLatency = t.livePath = t.alignDelay = 0;
         t.inputOffset = 0;
         t.frozenOffsets.assign( t.frozenInputs.size(), 0 );
+        t.insertLin.assign( t.inserts.size(), 0 );
+        t.faderLin = 0;
     }
     for( std::size_t i = 0; i < n; ++i )
         for( int c : tracks[i].liveChildren )
@@ -137,18 +139,23 @@ void twLivePlan::computeLatency( bool constrainOn )
     // neither raises its parent's linLatency nor gets a delay line.
     for( std::size_t i = 0; i < n; ++i ) {
         twLiveTrackPlan &t = tracks[i];
-        std::uint32_t own = 0;
-        for( const std::shared_ptr<audio::twPluginSlotProcessor> &sp : t.inserts )
-            if( sp ) own += sp->latencyFrames();
-        t.ownLatency = own;
         std::uint32_t lin = 0;
         for( int c : t.liveChildren ) {
             if( c < 0 || c >= (int)i ) continue;
             const twLiveTrackPlan &ch = tracks[(std::size_t)c];
             if( !ch.positional ) lin = std::max( lin, ch.livePath );
         }
+        // QBX-426 (D10): each insert's lag is the live path in front of it,
+        // read in the SAME pass as `own` (one latencyFrames() read per slot).
+        std::uint32_t own = 0;
+        for( std::size_t k = 0; k < t.inserts.size(); ++k ) {
+            t.insertLin[k] = lin + own;
+            if( t.inserts[k] ) own += t.inserts[k]->latencyFrames();
+        }
+        t.ownLatency = own;
         t.linLatency = lin;
         t.livePath   = own + lin;
+        t.faderLin   = t.livePath;
     }
     for( std::size_t i = 0; i < n; ++i )
         for( int c : tracks[i].liveChildren ) {

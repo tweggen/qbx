@@ -175,12 +175,11 @@ depends on where it was *measured*, it names the gate document.
    chain is placed where the backing was heard (D subtracted), and the meters,
    the drawn playhead and MIDI out follow the heard position (device latency
    plus D); the drawn playhead holds at Play and settles at Stop (QBX-424).
-   Still NOT compensated: inside the live lane, plugin and fader automation
-   and an instrument's notes are evaluated at the block's position, not the
-   material's (60 D10 is built for the frozen graph only; there, since
-   QBX-425, an instrument's notes and the transport position a plugin is
-   handed follow the material too, so a folder instrument over latent lanes
-   plays with them); automation written from a
+   Plugin and fader automation follow the material in the live lane too
+   (QBX-426), with constrain on or off, and since QBX-425 an instrument's
+   notes and the transport position a plugin is handed follow it in the
+   frozen graph (a folder instrument over latent lanes plays with them).
+   Still NOT compensated: automation written from a
    control while playing lands at the raw locator, not the heard position;
    the metronome jumps uncrossfaded when D changes; an Audio Unit's latency is
    read only when it is prepared or loads a state, and a VST3 latency change

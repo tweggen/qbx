@@ -1765,10 +1765,12 @@ void twPluginSlotProcessor::render( const sample_t *const *in, sample_t **out,
         // stays the PAGE's position (the side page is stamped with it). The
         // lag is consumed here -- autoLag_ goes to 0 for the rest of this
         // render -- because `mat` already carries it and the lanes would
-        // otherwise subtract it twice. With Lin 0 (every slot-0 instrument of
-        // a lane whose clip sum carries no latency, and the live pump) `mat`
-        // is `startPos` and every call below is the one it always was
-        // (inv. 7).
+        // otherwise subtract it twice. The live pump hands the same lag
+        // (twLiveTrackPlan::insertLin[0], QBX-426), so a live folder
+        // instrument over latent live lanes runs on its material as well.
+        // With Lin 0 (every slot-0 instrument of a lane whose clip sum carries
+        // no latency, a live track's own instrument included) `mat` is
+        // `startPos` and every call below is the one it always was (inv. 7).
         const offset_t mat = startPos - autoLag_;
         autoLag_ = 0;
 
