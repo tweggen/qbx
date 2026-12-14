@@ -364,3 +364,43 @@ Known debt:
     that did would pass a sabotaged handler - and both read the stored table
     through a save as well as the snapshot, because QBX-341 floors a
     NoteOn's velocity where the snapshot is built.
+
+22. **The playhead is a vertical line at the HEARD position, and the editor
+    never scrolls to follow it (QBX-433; the author's rules
+    at-the-playhead-means-heard-position and
+    event-editor-playhead-line-no-follow).** `SEventEditorView::playhead()`
+    is the ONE function: `SPianoRollView::paintEvent()` draws the line from
+    it and `assert-piano-roll-playhead` reads it, so the seam cannot report a
+    line the paint does not draw. Its source is
+    `SApplication::drawnPlayheadPos()`, the function the arranger's cursor
+    reads (`SMVActualView::localPlayhead`), with the QBX-424 hold at Play
+    and settle at Stop inside it - never the raw locator, which leads what is
+    heard by out + D, and never a recomputation of out + D here. In an
+    arrangement root the master frame is walked down with
+    `splayhead::derivedPos`, the walk the arrangement tab's cursor takes,
+    and while the root is not heard the line RESTS where it was last heard
+    (`parkedFrame_`). The frame goes through `SEventTimeAxis::xOfFrame`
+    (inv. 5) plus `timeLeft()`, the same chain as every note.
+
+    What it shows, decided here and stated in the PR: stopped, the line is
+    at the locator (the arranger's cursor while stopped). It is drawn in the
+    arranger's cursor green, BRIGHT exactly when the edited clip is under it
+    in a root that is heard (`bright = sounding && inClip`), DIMMED
+    otherwise - outside the clip's span, or the root not sounding - and
+    never hidden for being outside the clip, because the editor's axis is
+    the timeline and the line still says where the transport is. Off the
+    visible time span it is simply not drawn; no code here moves the axis
+    for it. Only the shell's link to the arranger moves the view (inv. 20).
+
+    The repaint is the base view's own: `globalLocatorMoved` (every advance
+    and every locate) and `SApplication::transportRunningChanged` (the Play /
+    Stop edge, which under the hold and settle moves no drawn position)
+    invalidate the old and the new 3 px column, as the arranger does; the
+    seam's `moves` counts those column changes. Gate:
+    `piano_roll_playhead.qxa` on a monitored latent chain (D = 46976,
+    out + D = 48000): stopped in and out of the clip, the hold at Play
+    (`frame=96000`), `lag=48000` and a growing frame while playing, the
+    settle at Stop, an arrangement root's derived and resting frame, and the
+    line leaving the view without the view following. Not gated: the pixels
+    (a `--test-case` run never shows the dock) and the two greens, which are
+    hand-checked.

@@ -301,6 +301,43 @@ private:
 };
 
 /**
+ * `assert-piano-roll-playhead` - the piano roll's playhead LINE (QBX-433,
+ * eventui inv. 22), read from SEventEditorView::playhead(), the function the
+ * paint draws it from:
+ *
+ *   playing=…|master=…|frame=…|x=…|visible=…|sounding=…|inClip=…|bright=…|
+ *   moves=…|lag=<raw locator - master>|
+ *
+ * `lag` is APPENDED here, by the verb: the raw locator read before and after
+ * the view's own describe, and the pair retried when a publication straddled
+ * it (assert-heard-position's viewLag discipline), so it is what the view's
+ * drawnPlayheadPos() converted -- never recomputed from the latencies.
+ * `minFrame`/`maxFrame` bound `frame`, `minMoves` bounds `moves` ("-1" =
+ * unchecked). `clip` binds the dock first (root-qualified); empty describes
+ * what is bound.
+ */
+class SAssertPianoRollPlayheadAction : public SAction
+{
+public:
+    SAssertPianoRollPlayheadAction() = default;
+
+    QString name() const override
+    { return QStringLiteral( "assert-piano-roll-playhead" ); }
+    QStringList knownAttributes() const override;
+    SApplyResult apply( SProject *project ) override;
+    void writeXml( QDomElement &elem ) const override;
+    bool readXml( const QDomElement &elem, int version ) override;
+
+private:
+    QString clip_;
+    QString contains_;
+    QString absent_;
+    qint64  minFrame_ = -1;
+    qint64  maxFrame_ = -1;
+    int     minMoves_ = -1;
+};
+
+/**
  * `assert-event-editor` - what the REAL dock, built in the main window and
  * never shown, reports for a clip.
  *

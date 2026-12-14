@@ -873,8 +873,10 @@ endforeach()
 # QBX-427 (at-the-playhead-means-heard-position): the same chain, every edit
 # at the playhead (a control's write tick, split, a Read lane's point, the
 # write pass's end at Stop) at the heard position while playing. Same reasons.
+# QBX-433: the event editor's playhead line on the heard position of the
+# same kind of chain. Same reasons.
 foreach(_heard heard_position_backing_delay heard_playhead_hold_settle
-               playhead_edit_heard)
+               playhead_edit_heard piano_roll_playhead)
     if(TEST qxa.${_heard})
         set_tests_properties(qxa.${_heard} PROPERTIES
             RUN_SERIAL TRUE

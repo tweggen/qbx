@@ -6878,6 +6878,27 @@ QString SMainWindow::describeEventEditor( const QString &clipPath,
     return eventEditor_->describe();
 }
 
+// The piano roll the playhead seam reads: the dock switched to the piano
+// roll and, for a named clip, bound to it -- through the same axis link the
+// production dock has, so the line's x is the x the paint would use.
+static SPianoRollView *pianoRollForSeam( SEventEditorDock *dock,
+                                         const QString &clipPath )
+{
+    if( !dock ) return nullptr;
+    dock->setKind( QStringLiteral( "pianoroll" ) );
+    if( !clipPath.isEmpty() ) dock->bindClip( clipPath );
+    return dock->pianoRoll();
+}
+
+QString SMainWindow::describePianoRollPlayhead( const QString &clipPath )
+{
+    if( !eventEditor_ ) return QString();
+    ensureArranger_();
+    linkEventEditorAxis();
+    SPianoRollView *roll = pianoRollForSeam( eventEditor_, clipPath );
+    return roll ? roll->describePlayhead() : QString();
+}
+
 bool SMainWindow::grabEventEditor( const QString &path, int w, int h )
 {
     if( !eventEditor_ || !qDockEventEditor_ ) return false;

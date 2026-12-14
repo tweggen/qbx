@@ -96,6 +96,12 @@ double clampCc( double v )
     return v < 0.0 ? 0.0 : ( v > 127.0 ? 127.0 : v );
 }
 
+// The playhead line: the arranger's cursor colours (SMVActualView::
+// paintEvent), bright when the edited clip is under it in a root that is
+// heard, dimmed otherwise.
+const QColor PLAYHEAD_BRIGHT( 30, 200, 30 );
+const QColor PLAYHEAD_DIM( 60, 110, 60 );
+
 bool sameNotes( const std::vector<SEvent> &a, const std::vector<SEvent> &b )
 {
     if( a.size() != b.size() ) return false;
@@ -392,6 +398,8 @@ void SPianoRollView::paintEvent( QPaintEvent * )
 
     const Resolved r = resolve();
     const int gh = gridHeight();
+    // THE SAME FUNCTION the seam reads (inv. 22).
+    const Playhead ph = playhead();
 
     // --- key rows + the painted keyboard ---------------------------------
     const int rows = gh / keyHeight_ + 1;
@@ -492,6 +500,14 @@ void SPianoRollView::paintEvent( QPaintEvent * )
             p.fillRect( QRect( x, top + CC_H - h, 3, h ),
                         QColor( 120, 200, 140 ) );
         }
+    }
+
+    // --- the playhead (QBX-433): where the transport is HEARD -------------
+    // Across every band, in the time span only; off it, nothing is drawn and
+    // nothing scrolls (event-editor-playhead-line-no-follow).
+    if( ph.valid && ph.visible ) {
+        p.setPen( ph.bright() ? PLAYHEAD_BRIGHT : PLAYHEAD_DIM );
+        p.drawLine( ph.x, 0, ph.x, all.height() - 1 );
     }
 
     // --- marquee ----------------------------------------------------------

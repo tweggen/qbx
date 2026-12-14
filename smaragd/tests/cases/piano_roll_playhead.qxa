@@ -1,0 +1,149 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-433 (the author's rules at-the-playhead-means-heard-position and
+  event-editor-playhead-line-no-follow; eventui inv. 22): THE EVENT EDITOR
+  DRAWS THE PLAYHEAD AS A VERTICAL LINE AT THE HEARD POSITION, AND NEVER
+  SCROLLS TO FOLLOW IT.
+
+  The line comes from SEventEditorView::playhead(), the one function the
+  piano roll's paintEvent() and this case's seam both call. Its source is
+  SApplication::drawnPlayheadPos(), the function the arranger's cursor reads:
+  the locator less out + D while the transport runs, held at the start of a
+  run until the sound arrives (QBX-424), settled at Stop. In an arrangement
+  root the master frame is walked down with splayhead::derivedPos, the walk
+  the arrangement tab's cursor takes, and the line rests where the root was
+  last heard while it is not.
+
+  `assert-piano-roll-playhead` reads playhead() and APPENDS `lag`, the raw
+  locator (read before and after, a straddling pair retried) less the
+  `master` frame the view's drawnPlayheadPos() gave: never recomputed from
+  the latencies. `moves` counts the columns the view's own
+  globalLocatorMoved handler repainted, the wiring that moves the line.
+
+  Track 0 is a MONITORED LATENT CHAIN (tw.test.clap.sine, then
+  tw.test.clap.latency at 46976, armed for MIDI, monitor on, constrain off):
+  D = 46976 and the capture backend's output latency is 1024, so out + D =
+  48000, one second. It also holds the edited event clip, 16 beats from
+  96000: [96000, 480000).
+
+  THE DECISIONS THIS CASE PINS (stated in the PR):
+    * Stopped, the line is at the locator (the arranger's cursor while
+      stopped), lag 0.
+    * Bright exactly when the edited clip is under the heard playhead in a
+      root that is heard; outside the clip's span it is drawn DIMMED
+      (bright=0), not hidden - the editor's axis is the timeline, and the
+      line still says where the transport is.
+    * Off the visible span it is not drawn, and the editor does not scroll
+      to it: the dock's scroll fields do not move.
+
+  (A) stopped, in and out of the clip;
+  (B) Play from 96000: the line HOLDS at 96000 (a recompute that drops the
+      hold reads 48000-ish);
+  (C) playing: lag = 48000, the line moves (frame and moves grow);
+  (D) Stop: the settle, lag 0;
+  (E) an arrangement root: the frame is the DERIVED one, and it rests
+      (dimmed) where the root was last heard when the root goes quiet;
+  (F) no follow: the line leaves the view, the view stays.
+
+  Env (CMakeLists.txt): SMARAGD_CAPTURE_SPEED=1, RUN_SERIAL.
+-->
+<SActionScript version="1" name="piano_roll_playhead">
+
+  <setup project="new"/>
+
+  <actions>
+    <set-option key="transport/constrainDelayCompensation" value="false"
+                restoreAtExit="1"/>
+
+    <add-track index="-1"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <insert-plugin trackPath="0" slotIndex="1" format="clap"
+                   uid="tw.test.clap.latency" name="Smaragd Test Latency" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <set-plugin-param trackPath="0" slotIndex="1" paramId="1" value="46976"/>
+    <assert-plugin-latency trackPath="0" slotIndex="1" contains="cached=46976|"/>
+    <set-track-input trackPath="0" input="midi:capture:any"/>
+    <set-monitor-mode trackPath="0" mode="on"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-ms ms="600"/>
+    <assert-live-plan contains=" backingDelay=46976 liveLatency=46976 constrain=0 "/>
+
+    <insert-midi-clip trackPath="0" timePos="96000" duration="15360" name="Edited"/>
+    <add-note clip="0,0" tick="0" dur="960" key="60" velocity="100" channel="0"/>
+
+    <!-- ===== (A) STOPPED: the line at the locator ====================== -->
+    <set-locator position="144000"/>
+    <assert-piano-roll-playhead clip="0,0"
+        contains="playing=0|master=144000|frame=144000|"/>
+    <assert-piano-roll-playhead contains="|sounding=1|inClip=1|bright=1|"/>
+    <assert-piano-roll-playhead contains="|lag=0|"/>
+    <!-- Before the clip: drawn, dimmed. -->
+    <set-locator position="48000"/>
+    <assert-piano-roll-playhead contains="playing=0|master=48000|frame=48000|"/>
+    <assert-piano-roll-playhead contains="|sounding=1|inClip=0|bright=0|"/>
+
+    <!-- ===== (B) PLAY: the hold ======================================== -->
+    <set-locator position="96000"/>
+    <toggle-playback play="1"/>
+    <assert-piano-roll-playhead contains="playing=1|master=96000|frame=96000|"/>
+
+    <!-- ===== (C) PLAYING: the heard position, and the line moves ======= -->
+    <wait-playhead position="240000" timeoutMs="30000"/>
+    <assert-piano-roll-playhead contains="|lag=48000|" minFrame="192000"/>
+    <assert-piano-roll-playhead contains="playing=1|" minFrame="192000"/>
+    <assert-piano-roll-playhead contains="|sounding=1|inClip=1|bright=1|"/>
+    <wait-playhead position="300000" timeoutMs="30000"/>
+    <assert-piano-roll-playhead contains="|lag=48000|" minFrame="252000"
+                                minMoves="4"/>
+
+    <!-- ===== (D) STOP: the settle ======================================= -->
+    <toggle-playback play="0"/>
+    <assert-heard-position contains="|stopStep=0|settled=1|"/>
+    <assert-piano-roll-playhead contains="playing=0|" minFrame="252000"/>
+    <assert-piano-roll-playhead contains="|lag=0|"/>
+
+    <!-- ===== (E) AN ARRANGEMENT ROOT: the derived position ============ -->
+    <!-- Track 1's clip goes into "Riff", whose placement in the master then
+         starts at 96000 and runs 192000: the arrangement is heard over
+         [96000, 288000), at master - 96000. -->
+    <add-track index="-1"/>
+    <insert-midi-clip trackPath="1" timePos="0" duration="3840" name="RiffNotes"/>
+    <add-note clip="1,0" tick="0" dur="960" key="72" velocity="100" channel="0"/>
+    <extract-arrangement trackPaths="1" rangeStart="0" rangeEnd="192000"
+                         name="Riff" window="range" placeAt="0"/>
+    <resize-clip clip="1,0" startTime="96000" startOffset="0" duration="192000"
+                 loopLength="0"/>
+    <set-locator position="144000"/>
+    <assert-piano-roll-playhead clip="Riff:0,0"
+        contains="playing=0|master=144000|frame=48000|"/>
+    <assert-piano-roll-playhead contains="|sounding=1|inClip=1|bright=1|"/>
+    <!-- Past the placement: the root is not heard. The line RESTS at 48000,
+         where it was last heard - not the master's frame - and dims. -->
+    <set-locator position="400000"/>
+    <assert-piano-roll-playhead contains="master=400000|frame=48000|"/>
+    <assert-piano-roll-playhead contains="|sounding=0|inClip=1|bright=0|"/>
+    <!-- Back to the master's clip for the rest. -->
+    <assert-piano-roll-playhead clip="0,0" contains="master=400000|frame=400000|"/>
+
+    <!-- ===== (F) NO FOLLOW ============================================== -->
+    <!-- Playing, the ARRANGER page-flips with the playhead and the linked
+         axis follows it: that is the link, and the editor's own scroll is
+         whatever it last gave. Put the editor back at its start, then move
+         the line out of the view: the view stays where it is. -->
+    <scroll-event-editor-time clip="0,0" to="start"/>
+    <assert-event-editor rebind="0" kind="pianoroll" contains="|atStart=1|"/>
+    <set-locator position="144000"/>
+    <assert-piano-roll-playhead contains="frame=144000|x=130|visible=1|"/>
+    <set-locator position="9600000"/>
+    <assert-piano-roll-playhead contains="master=9600000|frame=9600000|"/>
+    <assert-piano-roll-playhead contains="|visible=0|"/>
+    <assert-event-editor rebind="0" kind="pianoroll" contains="|atStart=1|"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="2"/>
+  </assertions>
+
+</SActionScript>

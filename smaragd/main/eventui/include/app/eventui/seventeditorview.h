@@ -107,6 +107,68 @@ public:
      */
     bool clipFrames( offset_t *start, offset_t *end ) const;
 
+    // --- the playhead (QBX-433, CONTRACT inv. 22) -------------------------
+    //
+    // The line the view draws where the transport is HEARD (the author's rule
+    // at-the-playhead-means-heard-position, and event-editor-playhead-line-
+    // no-follow). ONE function computes it and BOTH the paint and the seam
+    // call it, so the seam cannot report a line the paint does not draw.
+    //
+    // Its source is SApplication::drawnPlayheadPos(), the very function the
+    // arranger's cursor reads (SMVActualView::localPlayhead), with the QBX-424
+    // hold at Play and settle at Stop inside it -- never the raw locator and
+    // never a recomputation of out + D here. In an ARRANGEMENT root that
+    // master frame is walked down through whatever places the root with
+    // splayhead::derivedPos, the same walk the arrangement tab's cursor takes,
+    // and while the root is not heard the line RESTS where it was last heard
+    // (parkedFrame_), dimmed, as the tab's cursor does.
+    //
+    // The view NEVER scrolls to follow it: an x outside the time span is
+    // simply not drawn. Only the shell's link to the arranger moves the axis.
+    struct Playhead {
+        bool     valid    = false;  // a clip is bound and an axis is set
+        bool     playing  = false;  // the transport runs
+        offset_t master   = 0;      // drawnPlayheadPos(), a MASTER frame
+        offset_t frame    = 0;      // the same moment in the clip's root
+        bool     sounding = false;  // the root is heard at `master`
+        bool     inClip   = false;  // `frame` inside the clip's [start, end)
+        int      x        = 0;      // WIDGET x: timeLeft() + the axis's x
+        bool     visible  = false;  // timeLeft() <= x < timeRight()
+        // Drawn bright exactly when the edited clip is under the heard
+        // playhead in a root that is heard; dimmed otherwise (outside the
+        // clip's span, or the root not sounding). Stopped, the same rule
+        // applies at the locator, as the arranger's cursor does.
+        bool bright() const { return sounding && inClip; }
+    };
+    Playhead playhead() const;
+
+    /**
+     * The seam (`assert-piano-roll-playhead`), from playhead() itself:
+     *
+     *   playing=<0|1>|master=<f>|frame=<f>|x=<px>|visible=<0|1>|
+     *   sounding=<0|1>|inClip=<0|1>|bright=<0|1>|moves=<n>|
+     *
+     * `moves` counts the column changes the view's own globalLocatorMoved
+     * handler saw since the clip was bound: the wiring that repaints the line
+     * as it moves. Fields are appended, never inserted.
+     */
+    QString describePlayhead() const;
+
+protected:
+    /**
+     * The playhead may have moved (globalLocatorMoved, transportRunningChanged,
+     * a rebind). The base repaints the line's old and new columns and counts
+     * the move; a subclass that draws more off the playhead re-derives it
+     * here. `ph` is playhead().
+     */
+    virtual void playheadChanged( const Playhead &ph );
+
+private:
+    void onPlayheadSignal();
+    mutable offset_t parkedFrame_ = 0;   // where the root was last heard
+    int              lastPlayheadX_ = -1;  // the column last invalidated
+    int              playheadMoves_ = 0;
+
 protected:
     /**
      * A resolved clip. Built fresh at every use and NEVER stored in a member
