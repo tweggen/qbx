@@ -41,6 +41,13 @@
       A4 (69) 440.00 Hz  SEQUENCED vel 60   5.00 s - 6.75 s
       A4 (69)            LIVE      vel 100  5.50 s - 6.00 s   (same key, inside the sequenced one)
 
+  MEASURED with the change, idle box: the clip's onset at frame 47948 (the
+  note is at 48000; the running-RMS window starts before it), the live G4's
+  onset 1988 frames (41 ms) after its injection; sine fits of the capture:
+  E4 alone 0.473, C4 + E4 0.48 / 0.47, live G4 alone 0.785, live G4 after the
+  sequenced G4's note-off 0.786, sequenced A4 after the live A4's note-off at
+  the sequenced level (rms 0.334).
+
   Real time (it plays a live instrument and monitors an audio input), so
   RUN_SERIAL with SMARAGD_CAPTURE_SPEED=1 and the file audio input backend
   (test_autosaw.wav) for section C's audio-input track. Writes no settings

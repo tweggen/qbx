@@ -5255,7 +5255,20 @@ no-repeat half moved to Off), `track_head_monitor_lit` B (lit on Play);
 `track_head_monitor_speaker` reads the new tooltip.
 
 SABOTAGE (each arm rebuilt and run against the five cases above):
-SAB_RESULTS_PLACEHOLDER
+**1** (the old Auto rule: the MIDI test removed, so every input is the tape
+machine) fails `live_midi_on_top` A (meter, head, the live onset, the
+two-note window, both live-G4 windows), `monitor_default_live`,
+`live_skip_reasons` and `track_head_monitor_lit`; **2** (audio treated like
+MIDI: any input live under Auto) fails `live_midi_on_top` C; **3** (Off
+ignored for a MIDI input) fails `live_midi_on_top` B (meter, head, both audio
+windows), `monitor_default_live`, `live_skip_reasons` and
+`track_head_monitor_lit`; **4** (the rejected alternative: the presence of an
+instrument instead of the input spec) fails `live_midi_on_top` C, the
+audio-input lane holding an instrument; **5** (the live note-off sent by key,
+note id -1) fails A's sequenced A4 after the live A4's note-off; **6** (the
+sequenced note-off sent by key) fails A's live G4 after the sequenced G4's
+note-off. `track_head_monitor_speaker` fails none (it reads the tooltip,
+which no arm touches).
 
 **NOT GATED:** a real hardware MIDI device (the capture port and the computer
 keyboard reach the same fan-out; the probes measured both alike); a MIDI lane
