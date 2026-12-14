@@ -730,6 +730,14 @@ signals:
     // view-follows-playhead feature listens to this so manual positioning never
     // scrolls the view.
     void locatorAdvanced( offset_t newPos, offset_t oldPos );
+    // The transport started or stopped (QBX-433 / QBX-432): emitted at the
+    // END of setPlaying(), on a real edge only, once isPlaying() and the
+    // settled locator are final. A Stop under the QBX-424 settle moves
+    // nothing the playhead poll would emit, so a reader whose picture
+    // depends on whether the transport RUNS (the event editor's playhead
+    // line and its playback-lit keys) needs this edge of its own rather than
+    // globalLocatorMoved.
+    void transportRunningChanged( bool playing );
     void statusModeChanged( const QString &mode );
     /**
      * THE LIVE SET MAY HAVE MOVED, raised at the end of liveLanesChanged().

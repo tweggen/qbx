@@ -562,6 +562,7 @@ set(APP_UI_FILES
     shell/include/app/shell/smidioutpump.h
     shell/include/app/shell/smidirecorder.h
     shell/include/app/shell/ssamplerkeytaps.h
+    shell/include/app/shell/smidiinputheldkeys.h
     shell/include/app/shell/splayheadclock.h
     shell/include/app/shell/sviewtabs.h
     shell/include/app/shell/slanebadge.h
@@ -607,6 +608,7 @@ set(APP_UI_FILES
     shell/src/smidioutpump.cpp
     shell/src/smidirecorder.cpp
     shell/src/ssamplerkeytaps.cpp
+    shell/src/smidiinputheldkeys.cpp
     shell/src/sviewtabs.cpp
     shell/src/slanebadge.cpp
     shell/src/ssoloindicator.cpp

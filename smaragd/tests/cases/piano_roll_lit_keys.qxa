@@ -1,0 +1,147 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-432 (the author's rule piano-roll-lit-keys-input-and-playback; eventui
+  inv. 23): THE PIANO ROLL'S KEYS LIGHT UP, IN TWO SHADES.
+
+    INPUT    - while the note is HELD ON THE EDITED TRACK'S MIDI INPUT: the
+               track's own port and channel, read through a private sink of
+               that port's SMidiInputHub fan-out (SMidiInputHeldKeys). A
+               device port, the computer keyboard's `keyboard` port, and the
+               capture port a headless case injects into are all ports.
+               Another track's input never lights it.
+    PLAYBACK - while the edited clip SOUNDS that note at the HEARD playhead:
+               SEventEditorView::soundingKeys at playhead() (the line's own
+               frame, QBX-433), through the playback walk - a one-clip
+               twEventClipSet resolved as STrack resolves its clips - so the
+               key is the one HEARD, the clip's transpose included.
+
+  `assert-piano-roll-keys` reads SPianoRollView::litKeys(), the function the
+  paint lights the keys from, after draining the input tap the way its 10 ms
+  poll would. `shown` is what the view's own playhead handler last repainted
+  the playback shade for: the wiring that makes a lit key go dark at a note's
+  end and at Stop.
+
+  Track 0 "Keys": a MONITORED LATENT CHAIN (sine, latency 46976; out + D =
+  48000, one second), input midi:capture:0, and the edited clip at 0 with ONE
+  note, key 60 from beat 4 to beat 8: frames [96000, 192000), transposed +2 by
+  the clip, so it SOUNDS as 62. Track 1 "Other": input midi:capture:1. Track
+  2 "Kbd": input `keyboard`. Each holds a clip.
+
+  (A) input on the edited track's port AND channel lights; the same port on
+      another channel (track 1's) does not; note-off goes dark;
+  (B) the other track's editor lights its own channel, not track 0's;
+  (C) the `keyboard` port lights only a track whose input is the keyboard;
+  (D) playback: dark while the HEARD position is before the note (the raw
+      locator is already inside it), lit as 62 inside it, dark at Stop (the
+      edge), dark again past the note-off;
+  (E) stopped inside the note: nothing sounds.
+
+  Env (CMakeLists.txt): SMARAGD_CAPTURE_SPEED=1, RUN_SERIAL.
+-->
+<SActionScript version="1" name="piano_roll_lit_keys">
+
+  <setup project="new"/>
+
+  <actions>
+    <set-option key="transport/constrainDelayCompensation" value="false"
+                restoreAtExit="1"/>
+
+    <!-- Track 0 "Keys": the latent monitored chain, and the edited clip. -->
+    <add-track index="-1"/>
+    <set-track-name trackPath="0" name="Keys"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <insert-plugin trackPath="0" slotIndex="1" format="clap"
+                   uid="tw.test.clap.latency" name="Smaragd Test Latency" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <set-plugin-param trackPath="0" slotIndex="1" paramId="1" value="46976"/>
+    <assert-plugin-latency trackPath="0" slotIndex="1" contains="cached=46976|"/>
+    <set-track-input trackPath="0" input="midi:capture:0"/>
+    <set-monitor-mode trackPath="0" mode="on"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-ms ms="600"/>
+    <assert-live-plan contains=" backingDelay=46976 liveLatency=46976 constrain=0 "/>
+    <insert-midi-clip trackPath="0" timePos="0" duration="15360" name="KeysClip"/>
+    <add-note clip="0,0" tick="3840" dur="3840" key="60" velocity="100" channel="0"/>
+    <set-midi-cut clip="0,0" transpose="2"/>
+
+    <!-- Track 1 "Other": the same port, channel 1. -->
+    <add-track index="-1"/>
+    <set-track-name trackPath="1" name="Other"/>
+    <set-track-input trackPath="1" input="midi:capture:1"/>
+    <insert-midi-clip trackPath="1" timePos="0" duration="3840" name="OtherClip"/>
+
+    <!-- Track 2 "Kbd": the computer keyboard's port. -->
+    <add-track index="-1"/>
+    <set-track-name trackPath="2" name="Kbd"/>
+    <set-track-input trackPath="2" input="keyboard"/>
+    <insert-midi-clip trackPath="2" timePos="0" duration="3840" name="KbdClip"/>
+
+    <!-- ===== (A) the edited track's input ============================== -->
+    <assert-piano-roll-keys clip="0,0"
+        contains="input=-|playback=-|port=capture|channel=0|tap=1|"/>
+    <midi-in-event kind="noteon" key="64" velocity="100" channel="0"/>
+    <assert-piano-roll-keys contains="input=64|playback=-|"/>
+    <!-- Another track's channel on the same port: not this track's input. -->
+    <midi-in-event kind="noteon" key="67" velocity="100" channel="1"/>
+    <assert-piano-roll-keys contains="input=64|playback=-|"/>
+    <midi-in-event kind="noteoff" key="64" velocity="0" channel="0"/>
+    <assert-piano-roll-keys contains="input=-|playback=-|"/>
+
+    <!-- ===== (B) the other track's editor ============================== -->
+    <assert-piano-roll-keys clip="1,0" contains="input=-|playback=-|port=capture|channel=1|tap=1|"/>
+    <midi-in-event kind="noteon" key="65" velocity="100" channel="0"/>
+    <midi-in-event kind="noteon" key="69" velocity="100" channel="1"/>
+    <assert-piano-roll-keys contains="input=69|"/>
+    <midi-in-event kind="noteoff" key="65" velocity="0" channel="0"/>
+    <midi-in-event kind="noteoff" key="69" velocity="0" channel="1"/>
+    <midi-in-event kind="noteoff" key="67" velocity="0" channel="1"/>
+    <assert-piano-roll-keys contains="input=-|"/>
+
+    <!-- ===== (C) the computer keyboard's port =========================== -->
+    <assert-piano-roll-keys clip="0,0" contains="input=-|playback=-|port=capture|"/>
+    <virtual-key key="71" velocity="100" hold="1"/>
+    <assert-piano-roll-keys contains="input=-|"/>
+    <virtual-key key="71" release="1"/>
+    <assert-piano-roll-keys clip="2,0" contains="input=-|playback=-|port=keyboard|channel=any|tap=1|"/>
+    <virtual-key key="71" velocity="100" hold="1"/>
+    <assert-piano-roll-keys contains="input=71|"/>
+    <virtual-key key="71" release="1"/>
+    <assert-piano-roll-keys contains="input=-|"/>
+
+    <!-- ===== (D) playback at the heard position ========================= -->
+    <assert-piano-roll-keys clip="0,0" contains="input=-|playback=-|"/>
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <!-- Raw 120000 is inside the note; heard (~72000) is not yet. -->
+    <wait-playhead position="120000" timeoutMs="30000"/>
+    <assert-piano-roll-keys contains="playback=-|"/>
+    <assert-piano-roll-playhead contains="|lag=48000|" maxFrame="95999"/>
+    <!-- Heard ~144000: the note sounds, as the clip transposes it. -->
+    <wait-playhead position="192000" timeoutMs="30000"/>
+    <assert-piano-roll-playhead contains="|lag=48000|" minFrame="96000" maxFrame="191999"/>
+    <assert-piano-roll-keys contains="input=-|playback=62|"/>
+    <assert-piano-roll-keys contains="|shown=62|"/>
+    <!-- Stop while it sounds: the settle moves nothing, the shade goes. -->
+    <toggle-playback play="0"/>
+    <assert-piano-roll-keys contains="input=-|playback=-|"/>
+    <assert-piano-roll-keys contains="|shown=-|"/>
+    <!-- Play on from where it stopped, past the note-off. -->
+    <toggle-playback play="1"/>
+    <wait-playhead position="288000" timeoutMs="30000"/>
+    <assert-piano-roll-playhead contains="|lag=48000|" minFrame="192000"/>
+    <assert-piano-roll-keys contains="playback=-|"/>
+    <assert-piano-roll-keys contains="|shown=-|"/>
+    <toggle-playback play="0"/>
+
+    <!-- ===== (E) stopped inside the note ================================ -->
+    <set-locator position="120000"/>
+    <assert-piano-roll-keys contains="input=-|playback=-|"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="3"/>
+  </assertions>
+
+</SActionScript>

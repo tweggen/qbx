@@ -13,6 +13,7 @@
 class QScrollBar;
 class QTimer;
 class QWheelEvent;
+class SMidiInputHeldKeys;
 
 /**
  * SPianoRollView - the first registered event editor kind ("pianoroll",
@@ -166,6 +167,54 @@ public:
      */
     bool tkDrawCc( int controller, qint64 tick, double value );
 
+    // --- lit keys (QBX-432, CONTRACT inv. 23) ------------------------------
+    //
+    // The key column lights a key in one of two shades (the author's rule
+    // piano-roll-lit-keys-input-and-playback):
+    //   INPUT    - its note is HELD on the EDITED TRACK's MIDI input: the
+    //              track's own port and channel (a device, the computer
+    //              keyboard's `keyboard` port), read through a private sink
+    //              of that port's SMidiInputHub fan-out (SMidiInputHeldKeys).
+    //              Another track's input never lights it.
+    //   PLAYBACK - the edited clip SOUNDS that note at the heard playhead
+    //              (SEventEditorView::soundingKeys at playhead(): the line's
+    //              own frame, through the playback walk).
+    // litKeys() is the ONE function: paintEvent() and describeKeys() both
+    // call it. The grid row of a lit key is tinted in the same shade, so the
+    // notes on it are easy to find.
+    struct LitKeys {
+        QSet<int> input;
+        QSet<int> playback;
+    };
+    LitKeys litKeys() const;
+
+    /**
+     * The seam (`assert-piano-roll-keys`), from litKeys() itself:
+     *
+     *   input=<k;k…>|playback=<k;k…>|port=<name>|channel=<c|any>|tap=<0|1>|
+     *   shown=<k;k…>|
+     *
+     * `shown` is the playback set the view's own playhead handler last
+     * repainted for (globalLocatorMoved / transportRunningChanged), so the
+     * repaint wiring is gated as well as the function.
+     * keys ascending, `-` for none; `port` empty when the edited track has no
+     * MIDI input. Fields are appended, never inserted.
+     */
+    QString describeKeys() const;
+
+    /** Drain the input tap now -- what its 10 ms poll does; the seam's
+     *  first step, so a case needs no wait. Returns messages read. */
+    int pollInputKeys();
+
+    /**
+     * THE QBX-434 HOOK (the piano roll's keyboard audition, filed and not
+     * built): the audition marks the key it plays held, and lets go of it,
+     * through here, so it lights in the INPUT shade whatever port the
+     * track's input names -- an audition plays the instrument directly and
+     * never passes the track's input port. Nothing calls it yet.
+     */
+    void markAuditionKey( int key, bool down );
+
 protected:
     void paintEvent( QPaintEvent * ) override;
     void mousePressEvent( QMouseEvent * ) override;
@@ -183,8 +232,13 @@ protected:
     // the shell's "Select All" QAction (select every clip) — the same trick
     // QLineEdit uses internally to keep its own Ctrl-A "select all text".
     bool event( QEvent * ) override;
+    void playheadChanged( const Playhead &ph ) override;
 
 private:
+    // Point the input tap at the edited track's MIDI input (or at nothing).
+    void syncInputSource();
+    SMidiInputHeldKeys *heldInput_ = nullptr;
+    QSet<int>           lastPlaybackLit_;   // what the last repaint showed
     // --- band geometry ----------------------------------------------------
     static constexpr int KEYS_W  = 40;   // the painted keyboard / lane labels
     static constexpr int VEL_H   = 48;

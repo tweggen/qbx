@@ -18,11 +18,14 @@
 #include "app/eventui/seventtimeaxis.h"
 
 #include "app/model/slink.h"
+#include "app/model/splacements.h"
 #include "app/model/sproject.h"
 #include "app/objects/midi/smidicut.h"
 #include "app/objects/midi/smidieventactions.h"
+#include "app/objects/track/strack.h"
 #include "app/servicesui/soptions.h"
 #include "app/shell/sapplication.h"
+#include "app/shell/smidiinputheldkeys.h"
 #include "app/shell/ssettings.h"
 
 namespace {
@@ -96,6 +99,34 @@ double clampCc( double v )
     return v < 0.0 ? 0.0 : ( v > 127.0 ? 127.0 : v );
 }
 
+// THE TWO LIT-KEY SHADES (QBX-432). Fixed, like the rest of this view's
+// palette, and chosen against it: both read against a WHITE key (225) and a
+// BLACK key (25) by hue as well as by level, they differ from each other in
+// hue (amber vs blue) so the kinds cannot be confused, and a key label drawn
+// on either in LIT_TEXT keeps a contrast above 7:1 (WCAG AAA; amber ~9.6:1,
+// blue ~7.4:1). The grid row of a lit key gets the same shade at ROW_ALPHA,
+// low enough that the notes on it keep their own colours.
+const QColor LIT_INPUT( 255, 170, 40 );      // held on the track's input
+const QColor LIT_PLAYBACK( 60, 170, 255 );   // sounded by the clip, heard now
+const QColor LIT_TEXT( 20, 20, 25 );
+constexpr int ROW_ALPHA = 48;
+
+// The playhead line: the arranger's cursor colours (SMVActualView::
+// paintEvent), bright when the edited clip is under it in a root that is
+// heard, dimmed otherwise.
+const QColor PLAYHEAD_BRIGHT( 30, 200, 30 );
+const QColor PLAYHEAD_DIM( 60, 110, 60 );
+
+QString keyList( const QSet<int> &keys )
+{
+    if( keys.isEmpty() ) return QStringLiteral( "-" );
+    QList<int> v = keys.values();
+    std::sort( v.begin(), v.end() );
+    QStringList out;
+    for( int k : v ) out << QString::number( k );
+    return out.join( QLatin1Char( ';' ) );
+}
+
 bool sameNotes( const std::vector<SEvent> &a, const std::vector<SEvent> &b )
 {
     if( a.size() != b.size() ) return false;
@@ -143,6 +174,19 @@ SPianoRollView::SPianoRollView( QWidget *parent )
     loadWheelConfig();
     connect( &SSettings::instance(), &SSettings::changed,
              this, [this]( const QString & ) { loadWheelConfig(); } );
+
+    // LIT KEYS, the INPUT half (QBX-432): a private tap of the edited track's
+    // MIDI input. Re-pointed on every refresh (a set-track-input is an action,
+    // so it ends in one) and whenever the live set or the port list may have
+    // moved.
+    heldInput_ = new SMidiInputHeldKeys( this );
+    connect( heldInput_, &SMidiInputHeldKeys::changed,
+             this, QOverload<>::of( &QWidget::update ) );
+    SApplication &app = SApplication::app();
+    connect( &app, &SApplication::liveLanesMayHaveChanged,
+             this, [this]() { syncInputSource(); } );
+    connect( &app, &SApplication::midiInputPortsChanged,
+             this, [this]() { syncInputSource(); } );
 }
 
 SPianoRollView::~SPianoRollView() = default;
@@ -348,7 +392,83 @@ void SPianoRollView::refresh()
         }
     }
     layoutKeyScroll();
+    syncInputSource();
     update();
+}
+
+// ---------------------------------------------------------------------------
+// Lit keys (QBX-432)
+// ---------------------------------------------------------------------------
+
+void SPianoRollView::syncInputSource()
+{
+    if( !heldInput_ ) return;
+    // The EDITED TRACK: the lane that holds the bound placement, resolved
+    // from the path on every call (inv. 1) -- never a cached pointer.
+    QString port;
+    int channel = -1;
+    const Resolved r = resolve();
+    if( r.valid() && clipPath_.size() >= 1 ) {
+        QList<int> lanePath = clipPath_;
+        lanePath.removeLast();
+        SObject *root = splacements::rootNamed( r.project, clipRoot_ );
+        SObject *holder = root ? splacements::containerAt( root, lanePath ) : nullptr;
+        if( STrack *tr = dynamic_cast<STrack *>( holder ) ) {
+            if( tr->hasMidiTrackInput() ) {
+                port    = tr->trackInputMidiPort();
+                channel = tr->trackInputMidiChannel();
+            }
+        }
+    }
+    heldInput_->setSource( port, channel );
+}
+
+SPianoRollView::LitKeys SPianoRollView::litKeys() const
+{
+    LitKeys lit;
+    if( heldInput_ ) lit.input = heldInput_->held();
+    // The PLAYBACK half at the line's own frame: playhead() is the one
+    // function the playhead line is drawn from (QBX-433).
+    lit.playback = soundingKeys( playhead() );
+    return lit;
+}
+
+QString SPianoRollView::describeKeys() const
+{
+    const LitKeys lit = litKeys();
+    const QString port = heldInput_ ? heldInput_->port() : QString();
+    const int ch = heldInput_ ? heldInput_->channel() : -1;
+    // `shown` is what the view's own playhead handler last repainted the
+    // playback shade for (playheadChanged): the wiring, not the function.
+    return QStringLiteral( "input=%1|playback=%2|port=%3|channel=%4|tap=%5|"
+                           "shown=%6|" )
+        .arg( keyList( lit.input ), keyList( lit.playback ), port,
+              ch < 0 ? QStringLiteral( "any" ) : QString::number( ch ) )
+        .arg( ( heldInput_ && heldInput_->tapped() ) ? 1 : 0 )
+        .arg( keyList( lastPlaybackLit_ ) );
+}
+
+int SPianoRollView::pollInputKeys()
+{
+    syncInputSource();
+    return heldInput_ ? heldInput_->poll() : 0;
+}
+
+void SPianoRollView::markAuditionKey( int key, bool down )
+{
+    if( heldInput_ ) heldInput_->holdLocal( key, down );
+}
+
+void SPianoRollView::playheadChanged( const Playhead &ph )
+{
+    SEventEditorView::playheadChanged( ph );
+    // The PLAYBACK shade follows the line: a note's start or end crossed
+    // repaints the key column and the tinted rows.
+    QSet<int> now = soundingKeys( ph );
+    if( now != lastPlaybackLit_ ) {
+        lastPlaybackLit_ = std::move( now );
+        update();
+    }
 }
 
 QString SPianoRollView::describeExtra() const
@@ -392,6 +512,9 @@ void SPianoRollView::paintEvent( QPaintEvent * )
 
     const Resolved r = resolve();
     const int gh = gridHeight();
+    // THE SAME TWO FUNCTIONS the seams read (inv. 22, 23).
+    const Playhead ph = playhead();
+    const LitKeys lit = litKeys();
 
     // --- key rows + the painted keyboard ---------------------------------
     const int rows = gh / keyHeight_ + 1;
@@ -402,13 +525,29 @@ void SPianoRollView::paintEvent( QPaintEvent * )
         const QRect row( KEYS_W, y, all.width() - KEYS_W, keyHeight_ );
         p.fillRect( row, isBlackKey( key ) ? QColor( 34, 36, 40 )
                                            : QColor( 48, 50, 55 ) );
-        p.fillRect( QRect( 0, y, KEYS_W, keyHeight_ ),
-                    isBlackKey( key ) ? QColor( 25, 25, 28 )
-                                      : QColor( 225, 225, 225 ) );
+        const QRect keyRect( 0, y, KEYS_W, keyHeight_ );
+        p.fillRect( keyRect, isBlackKey( key ) ? QColor( 25, 25, 28 )
+                                               : QColor( 225, 225, 225 ) );
+        // LIT (QBX-432): input and playback in their own shades; a key lit
+        // both ways shows both, input on the left half.
+        const bool litIn = lit.input.contains( key );
+        const bool litPb = lit.playback.contains( key );
+        if( litIn && litPb ) {
+            p.fillRect( QRect( 0, y, KEYS_W / 2, keyHeight_ ), LIT_INPUT );
+            p.fillRect( QRect( KEYS_W / 2, y, KEYS_W - KEYS_W / 2, keyHeight_ ),
+                        LIT_PLAYBACK );
+        } else if( litIn || litPb ) {
+            p.fillRect( keyRect, litIn ? LIT_INPUT : LIT_PLAYBACK );
+        }
+        if( litIn || litPb ) {
+            QColor tint = litIn ? LIT_INPUT : LIT_PLAYBACK;
+            tint.setAlpha( ROW_ALPHA );
+            p.fillRect( row, tint );
+        }
         p.setPen( QColor( 30, 31, 34 ) );
         p.drawLine( 0, y, all.width(), y );
         if( key % 12 == 0 && keyHeight_ >= 8 ) {
-            p.setPen( QColor( 90, 90, 90 ) );
+            p.setPen( ( litIn || litPb ) ? LIT_TEXT : QColor( 90, 90, 90 ) );
             p.drawText( QRect( 2, y, KEYS_W - 4, keyHeight_ ),
                         Qt::AlignLeft | Qt::AlignVCenter,
                         QStringLiteral( "C%1" ).arg( key / 12 - 1 ) );
@@ -492,6 +631,14 @@ void SPianoRollView::paintEvent( QPaintEvent * )
             p.fillRect( QRect( x, top + CC_H - h, 3, h ),
                         QColor( 120, 200, 140 ) );
         }
+    }
+
+    // --- the playhead (QBX-433): where the transport is HEARD -------------
+    // Across every band, in the time span only; off it, nothing is drawn and
+    // nothing scrolls (event-editor-playhead-line-no-follow).
+    if( ph.valid && ph.visible ) {
+        p.setPen( ph.bright() ? PLAYHEAD_BRIGHT : PLAYHEAD_DIM );
+        p.drawLine( ph.x, 0, ph.x, all.height() - 1 );
     }
 
     // --- marquee ----------------------------------------------------------

@@ -7,25 +7,44 @@
 #include "app/model/sclipwindow.h"
 #include "app/model/slink.h"
 #include "app/model/splacements.h"
+#include "app/model/splayheadmap.h"
 #include "app/model/sproject.h"
 #include "app/objects/midi/smidicut.h"
 #include "app/objects/midi/smidieventactions.h"
 #include "app/shell/sapplication.h"
 
+#include "tw/events/tweventclipset.h"
 #include "tw/events/twtempomap.h"
 
 SEventEditorView::SEventEditorView( QWidget *parent )
     : QWidget( parent )
 {
+    // THE PLAYHEAD'S REPAINT (QBX-433). globalLocatorMoved carries the DRAWN
+    // position on every advance under playback and on every locate;
+    // transportRunningChanged is the Play / Stop edge, which under the
+    // QBX-424 hold and settle moves no drawn position at all but changes what
+    // is lit and whether anything sounds.
+    SApplication &app = SApplication::app();
+    connect( &app, &SApplication::globalLocatorMoved, this,
+             [this]( offset_t, offset_t ) { onPlayheadSignal(); } );
+    connect( &app, &SApplication::transportRunningChanged, this,
+             [this]( bool ) { onPlayheadSignal(); } );
 }
 
 SEventEditorView::~SEventEditorView() = default;
 
 void SEventEditorView::setClip( const QString &root, const QList<int> &clipPath )
 {
+    if( root != clipRoot_ || clipPath != clipPath_ ) {
+        // A different clip: the line's move count and its resting place
+        // belong to the clip they were taken for.
+        playheadMoves_ = 0;
+        parkedFrame_   = 0;
+    }
     clipRoot_ = root;
     clipPath_ = clipPath;
     refresh();
+    onPlayheadSignal();
 }
 
 void SEventEditorView::submitForClip( SAction *a ) const
@@ -72,6 +91,114 @@ QString SEventEditorView::describe() const
     const QString extra = describeExtra();
     if( !extra.isEmpty() ) out += QStringLiteral( "|" ) + extra;
     return out;
+}
+
+// ---------------------------------------------------------------------------
+// The playhead (QBX-433) and what it sounds (QBX-432)
+// ---------------------------------------------------------------------------
+
+SEventEditorView::Playhead SEventEditorView::playhead() const
+{
+    Playhead ph;
+    SApplication &app = SApplication::app();
+    ph.playing = app.isPlaying();
+    // THE FUNCTION THE ARRANGER'S CURSOR READS (SMVActualView::localPlayhead):
+    // the heard position, with the QBX-424 hold and settle inside it. Never
+    // the raw locator, which leads what is heard by out + D while playing.
+    ph.master = app.drawnPlayheadPos();
+
+    // ...walked into the clip's ROOT the way the arrangement tab walks it
+    // (SMVActualView::localPlayheadAt): the master is the identity.
+    if( clipRoot_.isEmpty() ) {
+        ph.frame    = ph.master;
+        ph.sounding = true;
+    } else {
+        const splayhead::Position d =
+            splayhead::derivedPos( app.getCurrentProject(), clipRoot_, ph.master );
+        if( d.sounding ) {
+            ph.frame     = d.pos;
+            ph.sounding  = true;
+            parkedFrame_ = d.pos;   // where it rests once the root goes quiet
+        } else {
+            ph.frame    = parkedFrame_;
+            ph.sounding = false;
+        }
+    }
+
+    offset_t s = 0, e = 0;
+    if( !axis_ || !clipFrames( &s, &e ) ) return ph;   // nothing bound
+    ph.valid   = true;
+    ph.inClip  = ( ph.frame >= s && ph.frame < e );
+    ph.x       = timeLeft() + axis_->xOfFrame( ph.frame );
+    ph.visible = ( ph.x >= timeLeft() && ph.x < timeRight() );
+    return ph;
+}
+
+QSet<int> SEventEditorView::soundingKeys( const Playhead &ph ) const
+{
+    QSet<int> out;
+    if( !ph.valid || !ph.playing || !ph.sounding ) return out;
+    const Resolved r = resolve();
+    if( !r.valid() ) return out;
+
+    // THE PLAYBACK WALK, not a second reading of the note table: one clip
+    // entry keyed and resolved exactly as STrack::childAdded inserts an event
+    // placement into the track's own twEventClipSet, collected over one frame.
+    SLink *key = r.link;
+    const offset_t start = key->hasStartTime() ? key->getStartTime() : 0;
+    twEventClipSet set;
+    set.insertClip( key, start, key->getSObject().getDurationBlocking(),
+                    [key]( offset_t clipPos ) {
+                        return key->getSObject().resolveEventClip( clipPos );
+                    } );
+    twEventBlock block;
+    set.collect( ph.frame, 1, block );
+    for( const twHeldNote &h : block.chase.notes )
+        if( h.key >= 0 && h.key <= 127 ) out.insert( h.key );
+    // Events at the frame itself, in the block's order (offs before ons): a
+    // note ending exactly here has stopped, one starting here sounds.
+    for( const twEvent &ev : block.events ) {
+        if( ev.key < 0 || ev.key > 127 ) continue;
+        if( ev.kind == twEventKind::NoteOn && ev.value > 0.0 ) out.insert( ev.key );
+        else if( ev.kind == twEventKind::NoteOff
+                 || ( ev.kind == twEventKind::NoteOn && ev.value <= 0.0 ) )
+            out.remove( ev.key );
+    }
+    return out;
+}
+
+QString SEventEditorView::describePlayhead() const
+{
+    const Playhead ph = playhead();
+    return QStringLiteral( "playing=%1|master=%2|frame=%3|x=%4|visible=%5|"
+                           "sounding=%6|inClip=%7|bright=%8|moves=%9|" )
+        .arg( ph.playing ? 1 : 0 )
+        .arg( (qlonglong) ph.master )
+        .arg( (qlonglong) ph.frame )
+        .arg( ph.valid ? QString::number( ph.x ) : QStringLiteral( "-" ) )
+        .arg( ph.visible ? 1 : 0 )
+        .arg( ph.sounding ? 1 : 0 )
+        .arg( ph.inClip ? 1 : 0 )
+        .arg( ph.bright() ? 1 : 0 )
+        .arg( playheadMoves_ );
+}
+
+void SEventEditorView::onPlayheadSignal()
+{
+    playheadChanged( playhead() );
+}
+
+void SEventEditorView::playheadChanged( const Playhead &ph )
+{
+    // Repaint the column the line was last drawn in and the one it moves to
+    // (the arranger's 3 px columns, SMVActualView::globalLocatorMoved), never
+    // the axis: the editor does not follow the playhead (QBX-433).
+    const int newX = ( ph.valid && ph.visible ) ? ph.x : -1;
+    if( newX == lastPlayheadX_ ) return;
+    if( lastPlayheadX_ >= 0 ) update( lastPlayheadX_ - 1, 0, 3, height() );
+    if( newX >= 0 )           update( newX - 1, 0, 3, height() );
+    lastPlayheadX_ = newX;
+    ++playheadMoves_;
 }
 
 // ---------------------------------------------------------------------------
