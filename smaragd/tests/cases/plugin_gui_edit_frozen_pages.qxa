@@ -1,0 +1,133 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<SActionScript version="1" name="plugin_gui_edit_frozen_pages">
+
+  <!-- QBX-226: A KNOB TURNED IN A PROCESSING CLAP PLUGIN'S OWN EDITOR IS
+       AUDIBLE OVER PAGES THAT ARE ALREADY FROZEN - stopped, after a restart,
+       and while playing - at every position in a chain of three.
+
+       THE REPORT. "Audio Track -> Zermatt -> Bloom -> EQ, all CLAP: changes in
+       the plugins are not noticeable in a running playback, even after
+       restart." All three are iPlug2 builds. A knob turned in an iPlug2 editor
+       moves the DSP at once and queues the edit for the host, and the plugin
+       asks for a flush (clap_host_params->request_flush) ONLY when it is not
+       processing (IPlugCLAP::FlushParamsIfNeeded; clap/ext/params.h: a
+       processing plugin's edits ride out on process()). qbx starts processing
+       at prepare() and never stops, and calls process() only to freeze a page
+       it has not frozen - so over frozen pages the edit stayed inside the
+       plugin: the frozen pages kept the old sound, the model never heard of
+       the edit, and nothing staled them. Fixed by flushing an open editor's
+       processing instance on every poll (plugins CONTRACT inv. 70).
+
+       THE FIXTURE. tw.test.clap.guiproc is tw.test.clap.gui with that habit:
+       show() - the verb opens the editor windowless - moves Gain (id 0, the
+       gain effect, out = in * gain) from 1 to 2.5 at once and requests a
+       flush only while not processing. Three instances in series; each knob
+       multiplies the level by exactly 2.5.
+
+       THE MATERIAL. ../test_autosaw.wav, every one-second window at rms
+       0.230956 on both channels, under a -24 dB fader (x 0.0631) so three
+       knobs (x 15.625) stay below full scale. Measured on the fix:
+
+           0 knobs   0.01457        2 knobs   0.09108
+           1 knob    0.03643        3 knobs   0.22769
+
+       The bands are +/- 6 %, far inside the x 2.5 between neighbours.
+
+       MEASURED ON MAIN (a24ab518) with this case: play1 and play2 read
+       0.01457 - both knobs lost over frozen pages, stopped and while
+       playing. The edits then leaked out late and piecemeal, whenever some
+       page outside the frozen range happened to be rendered, so gfp_three
+       came out MIXED: 0.2277 over its first page and 0.0911 after it. The
+       same build was audible at once with tw.test.clap.gui, which asks for a
+       flush whatever its state: the defect is the flush habit, not the chain
+       and not a width change - a qbx chain is one wire of one width
+       (proposal 36 B4), and iPlug2 reports its 2-2 configuration to a host
+       that offers no clap.track-info, so Zermatt ("1-1 2-2") and Bloom
+       ("1-2 2-2") both run Direct on a stereo track.
+
+       THE SHAPE (thinktank: a two-pass live fixture isolates "already-frozen
+       audio is re-served"): the whole timeline is frozen first, by a render
+       and a playback pass, and every edit is then heard over that frozen
+       audio. -->
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+    <add-sample trackIndex="0" filePath="../test_autosaw.wav" timePos="0"/>
+    <set-track-volume trackPath="0" volume="-24"/>
+
+    <insert-plugin trackPath="0" slotIndex="0" format="clap" uid="tw.test.clap.guiproc"
+                   name="Smaragd Test GUI Processing" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <insert-plugin trackPath="0" slotIndex="1" format="clap" uid="tw.test.clap.guiproc"
+                   name="Smaragd Test GUI Processing" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <insert-plugin trackPath="0" slotIndex="2" format="clap" uid="tw.test.clap.guiproc"
+                   name="Smaragd Test GUI Processing" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+
+    <!-- ===== Freeze everything: a render past the material, a playback pass. -->
+    <render filename="gfp_base.wav" format="wav" quality="10" durationSec="5"/>
+    <assert-audio-energy filename="gfp_base.wav" startFrame="0" frameCount="144000"
+                         channel="0" minRms="0.0137" maxRms="0.0155"/>
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead minAdvance="4096" timeoutMs="30000"/>
+    <wait-ms ms="1000"/>
+    <toggle-playback play="0"/>
+    <dump-playback-capture filename="gfp_play0.wav" minFrames="24000" stripLeadZeroBlocks="1"/>
+    <assert-audio-energy filename="gfp_play0.wav" startFrame="4800" frameCount="19200"
+                         channel="0" minRms="0.0137" maxRms="0.0155"/>
+
+    <!-- ===== 1. The MIDDLE insert, turned with the transport STOPPED, then
+         Play from the same place ("even after restart"). -->
+    <plugin-native-editor trackIndex="0" slotIndex="1" action="open" expectOpen="1"/>
+    <wait-ms ms="300"/>
+    <plugin-native-editor trackIndex="0" slotIndex="1" action="close" expectOpen="0"/>
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead minAdvance="4096" timeoutMs="30000"/>
+    <wait-ms ms="1000"/>
+    <toggle-playback play="0"/>
+    <dump-playback-capture filename="gfp_play1.wav" minFrames="24000" stripLeadZeroBlocks="1"/>
+    <assert-audio-energy filename="gfp_play1.wav" startFrame="4800" frameCount="19200"
+                         channel="0" minRms="0.0343" maxRms="0.0387"/>
+
+    <!-- ===== 2. The FIRST insert, turned WHILE PLAYING over frozen pages. The
+         window measured starts 1.5 s after the knob: what is heard then was
+         re-frozen after it. -->
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead minAdvance="4096" timeoutMs="30000"/>
+    <plugin-native-editor trackIndex="0" slotIndex="0" action="open" expectOpen="1"/>
+    <wait-ms ms="2500"/>
+    <toggle-playback play="0"/>
+    <plugin-native-editor trackIndex="0" slotIndex="0" action="close" expectOpen="0"/>
+    <dump-playback-capture filename="gfp_play2.wav" minFrames="96000" stripLeadZeroBlocks="1"/>
+    <assert-audio-energy filename="gfp_play2.wav" startFrame="96000" frameCount="19200"
+                         channel="0" minRms="0.0856" maxRms="0.0966"/>
+
+    <!-- ===== 3. The LAST insert, turned stopped, heard by a render: a render
+         reads the same frozen pages playback does. -->
+    <plugin-native-editor trackIndex="0" slotIndex="2" action="open" expectOpen="1"/>
+    <wait-ms ms="300"/>
+    <plugin-native-editor trackIndex="0" slotIndex="2" action="close" expectOpen="0"/>
+    <render filename="gfp_three.wav" format="wav" quality="10" durationSec="3"/>
+    <assert-audio-energy filename="gfp_three.wav" startFrame="0" frameCount="144000"
+                         channel="0" minRms="0.2141" maxRms="0.2415"/>
+    <assert-audio-energy filename="gfp_three.wav" startFrame="0" frameCount="144000"
+                         channel="1" minRms="0.2141" maxRms="0.2415"/>
+
+    <!-- Each knob is ONE undo entry, and undoing the last puts its x 2.5 back. -->
+    <undo count="1"/>
+    <render filename="gfp_undone.wav" format="wav" quality="10" durationSec="3"/>
+    <assert-audio-energy filename="gfp_undone.wav" startFrame="0" frameCount="144000"
+                         channel="0" minRms="0.0856" maxRms="0.0966"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="1"/>
+  </assertions>
+
+</SActionScript>
