@@ -1321,8 +1321,9 @@ different views of the same type.
     VST3's `performEdit` (a UI-thread callback), a CLAP plugin reports a GUI
     edit as `CLAP_EVENT_PARAM_VALUE` / `PARAM_GESTURE_BEGIN` / `_END` in
     `clap_process::out_events`, i.e. from a revalidation worker — or, when
-    nothing is rendering, only after the host answers
-    `clap_host_params->request_flush` by calling `params->flush()`.
+    nothing is rendering, only when the host calls `params->flush()`: on the
+    plugin's `clap_host_params->request_flush`, and since QBX-226 on every
+    editor poll of a processing instance (invariant 70).
 
     CLAP forbids `flush()` concurrent with `process()` and annotates it
     `[active ? audio-thread : main-thread]`. This engine freezes pages on demand
@@ -1705,3 +1706,30 @@ different views of the same type.
     the CLAP route end to end, through `tw.test.clap.dirty`, by
     `qxa.plugin_state_dirty_marks_modified`. `twVst3Editor::poll()`'s one line
     copying the flag has no headless gate (no VST3 fixture has a view).
+
+70. **AN OPEN EDITOR'S POLL FLUSHES A PROCESSING INSTANCE ON EVERY TICK, ASKED
+    OR NOT (QBX-226).** A CLAP plugin asks for a flush only while it is NOT
+    processing: `clap/ext/params.h` says a processing plugin's edits ride out on
+    `process()`, and iPlug2 (`IPlugCLAP::FlushParamsIfNeeded`) -- every Nassau
+    plugin -- skips `request_flush` between `start_processing()` and
+    `stop_processing()`. This engine starts processing at `prepare()` and stops
+    at teardown, and calls `process()` only to freeze a page it has not frozen.
+    So a knob turned in such a plugin's window moved its DSP at once while the
+    edit stayed inside it for as long as no new page was rendered: with the
+    transport stopped, or over a region already played or rendered, the frozen
+    pages were served with the old sound, the model never heard of the edit,
+    and nothing staled them. Measured on main a24ab518 with
+    `tw.test.clap.guiproc`: unity gain through a render, a playback pass and a
+    second render after its knob set 2.5; the edit came out only when a render
+    reached a page that had never been frozen, and the pages then disagreed
+    with each other. `twClapPlugin::guiDrain()` therefore calls
+    `params->flush()` on every poll while `processing_` is set, under the same
+    `try_lock` of `guiMutex_` as invariant 49's flush, and on the plugin's
+    request as before. A flush that finds nothing queued costs the plugin one
+    call per 33 ms per open window and changes nothing; with no window open
+    there is no poll and no flush, so every render stays as it was. Gated by
+    `plugins_test` (a poll of `tw.test.clap.guiproc` carries the gesture out
+    with no render, and so does one of `tw.test.clap.gui`'s `set_size` route)
+    and end to end by `qxa.plugin_gui_edit_frozen_pages` (three such inserts,
+    a knob each: stopped then Play, while playing, and stopped then render, all
+    over pages frozen before the knob).

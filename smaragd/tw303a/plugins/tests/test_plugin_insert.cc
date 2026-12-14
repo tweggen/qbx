@@ -845,14 +845,28 @@ static void testClapEditor()
         check( ed->poll().empty(), "a second poll reports nothing twice" );
     }
 
-    // --- ROUTE 2: process(). set_size queues an edit and deliberately does NOT
-    // request a flush, so it can only come out through a render — which is what
-    // happens for every GUI move made while the transport is rolling.
+    // --- ROUTE 2: an edit queued with NO request_flush. set_size queues one
+    // and deliberately does not ask, which is what a processing plugin does
+    // (clap/ext/params.h; iPlug2's FlushParamsIfNeeded). It used to come out
+    // only through a render -- and this engine renders only a page it has not
+    // frozen, so over frozen pages the edit never came out at all (QBX-226).
+    // A processing instance is now flushed on every poll (invariant 70).
     {
         check( ed->setSize( twEditorSize{ 400, 300 } ), "setSize() reaches set_size" );
-        check( ed->poll().edits.empty(),
-               "with no flush requested, a poll alone carries nothing out" );
+        twEditorFeedback fb = ed->poll();
+        check( fb.edits.size() == 3,
+               "with no flush requested, a poll of a PROCESSING instance carries the "
+               "whole gesture out, no render needed (QBX-226)" );
+        if( fb.edits.size() == 3 )
+            check( nearly( fb.edits[1].value, 0.75 ), "...with set_size's value" );
+        check( nearly( plugin->getParam( 0 ), 0.75 ), "the mirror followed that one too" );
+        check( ed->poll().edits.empty(), "...and the next poll reports nothing twice" );
+    }
 
+    // --- ROUTE 3: process(), still. A gesture a render reaches first comes out
+    // of that render, and the poll after it hands it over exactly once.
+    {
+        check( ed->setSize( twEditorSize{ 320, 240 } ), "setSize() queues another" );
         const std::uint32_t n = 64;
         std::vector<float>  inA( n, 1.0f ), inB( n, 1.0f ), outA( n ), outB( n );
         const float *ins[2]  = { inA.data(), inB.data() };
@@ -861,9 +875,7 @@ static void testClapEditor()
 
         twEditorFeedback fb = ed->poll();
         check( fb.edits.size() == 3, "...and a render carries the whole gesture out" );
-        if( fb.edits.size() == 3 )
-            check( nearly( fb.edits[1].value, 0.75 ), "...with set_size's value" );
-        check( nearly( plugin->getParam( 0 ), 0.75 ), "the mirror followed that one too" );
+        check( ed->poll().edits.empty(), "...once" );
     }
 
     // --- the lifetime contract. The count has to come back to zero, or the
@@ -878,6 +890,59 @@ static void testClapEditor()
     }
 }
 #endif
+
+// --- QBX-226: a knob turned in the editor of a PROCESSING plugin ------------
+//
+// tw.test.clap.guiproc is tw.test.clap.gui with iPlug2's habit: its show()
+// moves Gain to 2.5 at once and asks for a flush ONLY when it is not between
+// start_processing() and stop_processing() (IPlugCLAP::FlushParamsIfNeeded).
+// This engine starts processing at prepare() and calls process() only to
+// freeze a page it has not frozen, so a poll that flushed only on request
+// left the edit inside the plugin for as long as no new page was rendered:
+// the DSP had moved, the model never heard of it, and nothing staled the
+// frozen pages. Invariant 70: an open editor's poll flushes a processing
+// instance on every tick.
+static void testClapEditorFlushWhileProcessing()
+{
+    std::cout << "=== CLAP editor of a processing plugin (QBX-226) ===" << std::endl;
+
+    tw303aEnvironment env;
+    auto             &registry = pluginRegistry();
+
+    twPluginDescriptor d;
+    d.format = "clap";
+    d.uid    = "tw.test.clap.guiproc";
+    d.path   = TW_TESTCLAP_PATH;
+    d.name   = "Smaragd Test GUI Processing";
+    std::unique_ptr<twPlugin> plugin = registry.instantiate( d );
+    if( !check( plugin != nullptr, "the module exports tw.test.clap.guiproc" ) )
+        return;
+    plugin->prepare( 48000, twPluginInsert::kChunkFrames );
+
+    std::unique_ptr<twPluginEditor> ed = plugin->createEditor();
+    if( !check( ed != nullptr, "createEditor() yields one" ) )
+        return;
+    twEditorHandle h;
+    h.api    = ed->api();
+    h.handle = reinterpret_cast<void *>( (std::uintptr_t)0x1234 );
+    if( !check( ed->attach( h ), "attach() embeds; show() turns the knob to 2.5" ) )
+        return;
+
+    // No process() anywhere in this test: the poll alone must carry it out.
+    twEditorFeedback fb = ed->poll();
+    check( fb.edits.size() == 3,
+           "a poll carries the processing plugin's gesture out with NO render and "
+           "no request_flush (QBX-226, inv. 70)" );
+    if( fb.edits.size() == 3 )
+        check( fb.edits[1].phase == twEditorGesture::Change && fb.edits[1].paramId == 0 &&
+                   nearly( fb.edits[1].value, 2.5 ) && nearly( fb.edits[1].previousValue, 1.0 ),
+               "...as param 0, 1.0 -> 2.5" );
+    check( nearly( plugin->getParam( 0 ), 2.5 ), "the mirror agrees with the DSP" );
+    check( ed->poll().edits.empty(), "a second poll reports nothing twice" );
+
+    ed->detach();
+    ed.reset();
+}
 
 static int testClapBackend()
 {
@@ -4584,6 +4649,7 @@ int testPluginInsert()
 #ifdef TW_TESTCLAP_PATH
     testClapBackend();
     testClapEditor();
+    testClapEditorFlushWhileProcessing();
     testRoutedOutReset();
     testEffectPreRoll();
     testOwnLatency();

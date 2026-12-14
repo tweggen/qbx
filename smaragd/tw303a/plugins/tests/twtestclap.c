@@ -11,7 +11,7 @@
  * It is written in C on purpose: a C DLL has no libstdc++/libgcc import, so it
  * loads regardless of where the test binary runs from or what is on PATH.
  *
- * FOURTEEN entry points:
+ * SEVENTEEN entry points:
  *
  *   tw.test.clap.gain         2 in / 2 out effect     (M1)
  *   tw.test.clap.stereoskew   2 in / 2 out effect     (M3)
@@ -28,6 +28,33 @@
  *   tw.test.clap.sine.midi    the sine with a MIDI-1.0-only note input       (QBX-341)
  *   tw.test.clap.latency      gain + a RUNTIME latency, re-reported on every reset
  *                                                       (proposal 60 M1, QBX-406)
+ *   tw.test.clap.monogain     gain with MONO ports: 1 in / 1 out          (QBX-226)
+ *   tw.test.clap.widen        gain, 1 in / 2 out: MONO IN, STEREO OUT     (QBX-226)
+ *   tw.test.clap.guiproc      gui whose knob asks for a flush only while it is
+ *                             NOT processing, as iPlug2 does             (QBX-226)
+ *
+ * --- tw.test.clap.monogain / tw.test.clap.widen (QBX-226) -----------------------
+ *
+ * The two port layouts an iPlug2 plugin reports when its PLUG_CHANNEL_IO lists
+ * a mono configuration FIRST: iPlug2's CLAP audio_ports answers with config 0
+ * ("1-1 2-2" -> 1 in / 1 out, nassau-zermatt; "1-2 2-2" -> 1 in / 2 out,
+ * nassau-bloom), and a host that never selects another configuration sees only
+ * that one. Both are the gain effect (param 0 "Gain", 0..4, default 1, the same
+ * state blob). widen's second output is its one input times gain, times 0.5,
+ * so the two outputs are told apart by level:
+ *
+ *   monogain   out[0] = in[0] * gain
+ *   widen      out[0] = in[0] * gain,   out[1] = in[0] * gain * 0.5
+ *
+ * --- tw.test.clap.guiproc (QBX-226) ---------------------------------------------
+ *
+ * tw.test.clap.gui with iPlug2's habit about request_flush. A knob turned in an
+ * iPlug2 editor moves the DSP at once and queues the edit for the host; the
+ * plugin calls clap_host_params->request_flush ONLY when it is not between
+ * start_processing() and stop_processing() (IPlugCLAP::FlushParamsIfNeeded),
+ * because a processing plugin expects process() to come and carry the edit out.
+ * show() stands in for the knob: Gain goes to 2.5 internally, the edit is
+ * queued, and the flush is requested only when the instance is not processing.
  *
  * --- tw.test.clap.latency (proposal 60 §5, M1) ---------------------------------
  *
@@ -234,6 +261,9 @@
 #define TW_TESTCLAP_DUCK_ID    "tw.test.clap.duck"
 #define TW_TESTCLAP_SPLITTAIL_ID "tw.test.clap.splittail"
 #define TW_TESTCLAP_LATENCY_ID "tw.test.clap.latency"
+#define TW_TESTCLAP_MONOGAIN_ID "tw.test.clap.monogain"
+#define TW_TESTCLAP_WIDEN_ID   "tw.test.clap.widen"
+#define TW_TESTCLAP_GUIPROC_ID "tw.test.clap.guiproc"
 
 /* Which behaviour this instance has. tw.test.clap.gui and
  * tw.test.clap.restart share GAIN's, and are told apart by hasGui /
@@ -416,7 +446,10 @@ static const clap_plugin_descriptor_t s_desc_sine_midi = {
  *                      nothing is rendering, and the one that does not work
  *                      unless the host services request_flush.
  *   set_size(w,h)   -> queues Begin/0.75/End on param 0 WITHOUT asking for a
- *                      flush, so it can only come out through process().
+ *                      flush. It used to come out only through process();
+ *                      since QBX-226 the editor poll flushes a processing
+ *                      instance unasked (plugins CONTRACT inv. 70), so a
+ *                      poll carries it out too.
  *
  * show() also calls host_gui->request_resize(300, 200), so the resize half of
  * twEditorFeedback has a closed form too.
@@ -525,6 +558,46 @@ static const clap_plugin_descriptor_t s_desc_dirty = {
    .features     = s_features,
 };
 
+/* QBX-226: see the header. */
+static const clap_plugin_descriptor_t s_desc_monogain = {
+   .clap_version = CLAP_VERSION_INIT,
+   .id           = TW_TESTCLAP_MONOGAIN_ID,
+   .name         = "Smaragd Test Mono Gain",
+   .vendor       = "Smaragd",
+   .url          = "https://github.com/tweggen/qbx",
+   .manual_url   = "",
+   .support_url  = "",
+   .version      = "1.0.0",
+   .description  = "Test fixture: gain with one mono input and one mono output",
+   .features     = s_features,
+};
+
+static const clap_plugin_descriptor_t s_desc_widen = {
+   .clap_version = CLAP_VERSION_INIT,
+   .id           = TW_TESTCLAP_WIDEN_ID,
+   .name         = "Smaragd Test Widen",
+   .vendor       = "Smaragd",
+   .url          = "https://github.com/tweggen/qbx",
+   .manual_url   = "",
+   .support_url  = "",
+   .version      = "1.0.0",
+   .description  = "Test fixture: gain with a mono input and a stereo output (right at -6 dB)",
+   .features     = s_features,
+};
+
+static const clap_plugin_descriptor_t s_desc_guiproc = {
+   .clap_version = CLAP_VERSION_INIT,
+   .id           = TW_TESTCLAP_GUIPROC_ID,
+   .name         = "Smaragd Test GUI Processing",
+   .vendor       = "Smaragd",
+   .url          = "https://github.com/tweggen/qbx",
+   .manual_url   = "",
+   .support_url  = "",
+   .version      = "1.0.0",
+   .description  = "Test fixture: windowless GUI that asks for a flush only while not processing",
+   .features     = s_features,
+};
+
 static const clap_plugin_descriptor_t s_desc_arp = {
    .clap_version = CLAP_VERSION_INIT,
    .id           = TW_TESTCLAP_ARP_ID,
@@ -579,8 +652,15 @@ typedef struct {
    int32_t  arpOffId;
    int32_t  arpNextId;
 
-   /* tw.test.clap.monosplit: every SPLIT port is mono (proposal 55 M2) */
+   /* tw.test.clap.monosplit: every SPLIT port is mono (proposal 55 M2);
+    * tw.test.clap.monogain: the gain's ports are mono (QBX-226) */
    int      monoPorts;
+   /* tw.test.clap.widen (QBX-226): mono input, stereo output */
+   int      widenPorts;
+   /* tw.test.clap.guiproc (QBX-226): request_flush only while not processing */
+   int      flushOnlyIdle;
+   /* between start_processing() and stop_processing() */
+   int      processing;
 
    /* tw.test.clap.sine.midi (QBX-341): the note input speaks MIDI 1.0 only */
    int      midiDialect;
@@ -959,8 +1039,11 @@ static bool tc_ports_get( const clap_plugin_t *p, uint32_t index, bool is_input,
       return false;
    info->id            = is_input ? 0 : 1;
    info->flags         = CLAP_AUDIO_PORT_IS_MAIN;
-   info->channel_count = self->monoPorts ? 1 : 2;
-   info->port_type     = self->monoPorts ? CLAP_PORT_MONO : CLAP_PORT_STEREO;
+   {
+      const int mono = self->monoPorts || ( self->widenPorts && is_input );
+      info->channel_count = mono ? 1 : 2;
+      info->port_type     = mono ? CLAP_PORT_MONO : CLAP_PORT_STEREO;
+   }
    strncpy( info->name, is_input ? "Main In" : "Main Out", CLAP_NAME_SIZE - 1 );
    return true;
 }
@@ -1366,13 +1449,15 @@ static void tc_deactivate( const clap_plugin_t *p )
 
 static bool tc_start_processing( const clap_plugin_t *p )
 {
-   (void)p;
+   tw_testclap_t *self = (tw_testclap_t *)p->plugin_data;
+   self->processing = 1;
    return true;
 }
 
 static void tc_stop_processing( const clap_plugin_t *p )
 {
-   (void)p;
+   tw_testclap_t *self = (tw_testclap_t *)p->plugin_data;
+   self->processing = 0;
 }
 
 static void tc_reset( const clap_plugin_t *p )
@@ -1426,6 +1511,19 @@ static void tc_render_effect( tw_testclap_t *self, const clap_audio_buffer_t *ib
          continue;
       }
       const float *in = ( c < ib->channel_count ) ? ib->data32[c] : NULL;
+      /* tw.test.clap.widen: every output reads the one input, the second at
+       * half level (QBX-226). */
+      if( self->widenPorts && ib->channel_count > 0 ) {
+         const float *in0 = ib->data32[0];
+         const float  gw  = c == 0 ? g : g * 0.5f;
+         if( !in0 ) {
+            memset( o + from, 0, (size_t)( to - from ) * sizeof( float ) );
+            continue;
+         }
+         for( uint32_t i = from; i < to; ++i )
+            o[i] = in0[i] * gw;
+         continue;
+      }
       if( !in ) {
          memset( o + from, 0, (size_t)( to - from ) * sizeof( float ) );
          continue;
@@ -1975,8 +2073,9 @@ static bool tc_gui_set_size( const clap_plugin_t *p, uint32_t w, uint32_t h )
       return false;
    self->guiW = w;
    self->guiH = h;
-   /* A knob move with NO request_flush: it can only reach the host through
-    * process(), which is the second of the two routes M6 has to cover. */
+   /* A knob move with NO request_flush: it reaches the host through
+    * process(), or through the poll's unasked flush of a processing
+    * instance (QBX-226). */
    self->guiPendingEdit  = 1;
    self->guiPendingValue = 0.75;
    return true;
@@ -2047,7 +2146,9 @@ static bool tc_gui_show( const clap_plugin_t *p )
    if( self->host && self->host->get_extension ) {
       const clap_host_params_t *hp =
          (const clap_host_params_t *)self->host->get_extension( self->host, CLAP_EXT_PARAMS );
-      if( hp && hp->request_flush )
+      /* tw.test.clap.guiproc: iPlug2's FlushParamsIfNeeded() - a processing
+       * plugin waits for process() to carry the edit out (QBX-226). */
+      if( hp && hp->request_flush && !( self->flushOnlyIdle && self->processing ) )
          hp->request_flush( self->host );
 
       const clap_host_gui_t *hg =
@@ -2108,7 +2209,7 @@ static void tc_on_main_thread( const clap_plugin_t *p )
 static uint32_t tc_factory_count( const clap_plugin_factory_t *f )
 {
    (void)f;
-   return 14;
+   return 17;
 }
 
 static const clap_plugin_descriptor_t *
@@ -2129,6 +2230,9 @@ tc_factory_descriptor( const clap_plugin_factory_t *f, uint32_t index )
    if( index == 11 ) return &s_desc_dirty;
    if( index == 12 ) return &s_desc_sine_midi;
    if( index == 13 ) return &s_desc_latency;
+   if( index == 14 ) return &s_desc_monogain;
+   if( index == 15 ) return &s_desc_widen;
+   if( index == 16 ) return &s_desc_guiproc;
    return NULL;
 }
 
@@ -2170,6 +2274,12 @@ static const clap_plugin_t *tc_factory_create( const clap_plugin_factory_t *f,
    /* And DIRTY is GUI that marks its state dirty when shown. */
    else if( !strcmp( id, TW_TESTCLAP_DIRTY_ID ) )
                                                  { kind = TW_KIND_GAIN; desc = &s_desc_dirty; }
+   /* QBX-226: the gain with other ports, and GUI with iPlug2's flush habit. */
+   else if( !strcmp( id, TW_TESTCLAP_MONOGAIN_ID ) )
+                                                 { kind = TW_KIND_GAIN; desc = &s_desc_monogain; }
+   else if( !strcmp( id, TW_TESTCLAP_WIDEN_ID ) ) { kind = TW_KIND_GAIN; desc = &s_desc_widen; }
+   else if( !strcmp( id, TW_TESTCLAP_GUIPROC_ID ) )
+                                                 { kind = TW_KIND_GAIN; desc = &s_desc_guiproc; }
    else                                          { return NULL; }
 
    tw_testclap_t *self = (tw_testclap_t *)calloc( 1, sizeof( tw_testclap_t ) );
@@ -2188,10 +2298,13 @@ static const clap_plugin_t *tc_factory_create( const clap_plugin_factory_t *f,
    self->restartsOnReset = !strcmp( id, TW_TESTCLAP_RESTART_ID );
    self->zeroOnReattach = !strcmp( id, TW_TESTCLAP_REOPEN_ID );
    self->marksDirtyOnShow = !strcmp( id, TW_TESTCLAP_DIRTY_ID );
+   self->flushOnlyIdle = !strcmp( id, TW_TESTCLAP_GUIPROC_ID );
    self->hasGui     = !strcmp( id, TW_TESTCLAP_GUI_ID ) || self->restartsOnReset ||
-                      self->zeroOnReattach || self->marksDirtyOnShow;
+                      self->zeroOnReattach || self->marksDirtyOnShow || self->flushOnlyIdle;
    self->guiScale   = 1.0;
-   self->monoPorts  = !strcmp( id, TW_TESTCLAP_MONOSPLIT_ID );
+   self->monoPorts  = !strcmp( id, TW_TESTCLAP_MONOSPLIT_ID ) ||
+                      !strcmp( id, TW_TESTCLAP_MONOGAIN_ID );
+   self->widenPorts = !strcmp( id, TW_TESTCLAP_WIDEN_ID );
    self->midiDialect = !strcmp( id, TW_TESTCLAP_SINE_MIDI_ID );
    self->tailMain   = !strcmp( id, TW_TESTCLAP_SPLITTAIL_ID );
    self->duckThreshold = 0.01;

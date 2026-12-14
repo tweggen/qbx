@@ -1404,9 +1404,24 @@ twEditorFeedback twClapPlugin::guiDrain( bool &guiWasDestroyed )
 
     // THE FLUSH. This is what makes a CLAP knob work with the transport
     // stopped: nothing is calling process(), so out_events has no other way
-    // out of the plugin. Only when the plugin asked (clap_host_params->
-    // request_flush), which is the protocol, and only while a window is open.
-    if( guiFlushWanted_.exchange( false, std::memory_order_acq_rel ) &&
+    // out of the plugin. Only while a window is open (this is the editor's
+    // poll), and on EVERY poll while the instance is processing (QBX-226,
+    // invariant 70), not only when the plugin asked.
+    //
+    // A plugin asks (clap_host_params->request_flush) only while it is NOT
+    // processing: params.h says a processing plugin's edits ride out on
+    // process(), and iPlug2 (IPlugCLAP::FlushParamsIfNeeded) -- every Nassau
+    // plugin -- skips the request between start_processing() and
+    // stop_processing(). This engine starts processing at prepare() and stops
+    // at teardown, and calls process() only when it freezes a page that is not
+    // cached. So with the transport stopped, or over a region already frozen,
+    // the knob's edit stayed inside the plugin while its DSP had already moved:
+    // the frozen pages were served with the old sound, the model never heard of
+    // the edit, and nothing staled them (measured on main with
+    // tw.test.clap.guiproc: unity gain through a render, a playback pass and a
+    // second render after a knob set 2.5).
+    const bool asked = guiFlushWanted_.exchange( false, std::memory_order_acq_rel );
+    if( ( asked || processing_.load( std::memory_order_acquire ) ) &&
         extParams_ && extParams_->flush ) {
         // Our own pending host->plugin edits ride along; they would otherwise
         // wait for a render too. drainEditsIntoEvents() fills events_/
