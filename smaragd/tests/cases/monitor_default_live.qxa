@@ -25,12 +25,16 @@
   end, and `mixer/monitorArming` (F), put back to `armed-only`.
 
   Sections:
-    A. armed Default lane, option Auto: live stopped, not on Play
+    A. armed Default lane, option Auto: live stopped AND on Play - the lane
+       has a MIDI input, which Auto keeps live in every state (QBX-431,
+       shell inv. 100); the tape machine is an audio-input rule, gated by
+       live_midi_on_top section C
     B. while PLAYING: the option to On makes it live, to Off takes it out,
        with no re-arm and no transport edge
     C. while STOPPED: Off keeps it out, Auto brings it back
-    D. a lane set to Auto BY HAND does not follow the option
-    E. back to Default: it follows again at once
+    D. a lane set to Auto BY HAND does not follow the option: the option to
+       Off leaves it live (a MIDI lane on Auto is live while playing)
+    E. back to Default: it follows again at once (Off: out)
     F. mixer/monitorArming=any: an UNARMED Default lane is live when the
        option says On (the policy's second term asks the resolved mode)
 -->
@@ -56,11 +60,13 @@
     <assert-track-head trackPath="0" live="1" contains="|monitor=default|monLit=1"/>
     <toggle-playback play="1"/>
     <wait-playhead minAdvance="4096" timeoutMs="30000"/>
-    <assert-input-meter trackPath="0" contains="live=off"/>
-    <assert-track-head trackPath="0" live="1" contains="|monitor=default|monLit=0"/>
-    <!-- The reason names the mode it resolves to AND that the option is why. -->
-    <assert-track-head trackPath="0" live="1"
-        contains="NOT MONITORED: its monitor is Auto (the default monitoring in Options), which plays"/>
+    <!-- QBX-431: a MIDI input on Auto stays live on Play (inv. 100). Before
+         it this lane went out here with "its monitor is Auto (the default
+         monitoring in Options), which plays ..."; that reason is now an
+         audio-input lane's, asserted in live_midi_on_top C. -->
+    <assert-input-meter trackPath="0" contains="live=on"/>
+    <assert-track-head trackPath="0" live="1" contains="|monitor=default|monLit=1"/>
+    <assert-track-head trackPath="0" live="1" absent="NOT MONITORED"/>
 
     <!-- ======================= B. while playing, no re-arm -->
     <set-option deferred="1" key="recording/defaultMonitorMode" value="on"/>
@@ -88,31 +94,36 @@
     <assert-track-head trackPath="0" live="1" contains="|monRes=auto"/>
 
     <!-- ================ D. Auto by hand ignores the option -->
+    <!-- QBX-431: Auto on this MIDI lane is live while playing, so the option
+         that would take a Default lane OUT (Off) is what tells the hand-set
+         mode from Default here. -->
     <set-monitor-mode trackPath="0" mode="auto"/>
     <toggle-playback play="1"/>
     <wait-playhead minAdvance="4096" timeoutMs="30000"/>
-    <assert-input-meter trackPath="0" contains="live=off"/>
-    <set-option deferred="1" key="recording/defaultMonitorMode" value="on"/>
-    <assert-input-meter trackPath="0" contains="live=off"/>
-    <assert-track-head trackPath="0" live="1" contains="|monitor=auto|monLit=0"/>
+    <assert-input-meter trackPath="0" contains="live=on"/>
+    <set-option deferred="1" key="recording/defaultMonitorMode" value="off"/>
+    <assert-input-meter trackPath="0" contains="live=on"/>
+    <assert-track-head trackPath="0" live="1" contains="|monitor=auto|monLit=1"/>
     <assert-track-head trackPath="0" live="1" contains="|monRes=auto"/>
-    <assert-track-head trackPath="0" live="1"
-        contains="NOT MONITORED: its monitor is Auto, which plays"/>
+    <assert-track-head trackPath="0" live="1" absent="NOT MONITORED"/>
 
     <!-- ======================= E. back to Default follows at once -->
     <set-monitor-mode trackPath="0" mode="default"/>
-    <assert-input-meter trackPath="0" contains="live=on"/>
-    <assert-track-head trackPath="0" live="1" contains="|monitor=default|monLit=1"/>
-    <undo/>
     <assert-input-meter trackPath="0" contains="live=off"/>
-    <redo/>
+    <assert-track-head trackPath="0" live="1" contains="|monitor=default|monLit=0"/>
+    <assert-track-head trackPath="0" live="1"
+        contains="NOT MONITORED: its monitor is Off (the default monitoring in Options)"/>
+    <undo/>
     <assert-input-meter trackPath="0" contains="live=on"/>
+    <redo/>
+    <assert-input-meter trackPath="0" contains="live=off"/>
     <toggle-playback play="0"/>
     <wait-ms ms="200"/>
     <arm-track trackPath="0" armed="0"/>
     <assert-input-meter trackPath="0" contains="live=off"/>
 
     <!-- ================= F. monitorArming=any, unarmed Default -->
+    <set-option deferred="1" key="recording/defaultMonitorMode" value="on"/>
     <set-option key="mixer/monitorArming" value="any"/>
     <assert-input-meter trackPath="0" contains="live=on"/>
     <assert-track-head trackPath="0" live="1" contains="|armLit=0"/>

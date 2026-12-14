@@ -1156,7 +1156,8 @@ void SSMVMixerControl::fillMonitorMenu_( QMenu *mon )
           STrack::MonitorMode::Default,
           "Follow the default monitoring set in Options > Recording" },
         { QStringLiteral( "Auto (tape machine)" ), STrack::MonitorMode::Auto,
-          "Input while stopped or recording; the track's own material on Play" },
+          "Audio input: while stopped or recording, the track's own material "
+          "on Play. MIDI input: always, on top of the track's own notes" },
         { QStringLiteral( "On" ),  STrack::MonitorMode::On,  "Always monitor the input" },
         { QStringLiteral( "Off" ), STrack::MonitorMode::Off, "Never monitor the input" },
     };

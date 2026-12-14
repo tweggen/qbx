@@ -617,7 +617,9 @@ start and a record stop MEAN in the app.
     is NOT implemented.
 
 24. **THE TRANSPORT EDGE IS LAST IN `start()`, AND AFTER `active_`.** Monitor
-    Auto is "input while stopped OR RECORDING" (design D9), so the plan has to
+    Auto is "input while stopped OR RECORDING" for an AUDIO input (design D9;
+    a MIDI input on Auto is live in every state since QBX-431, inv. 100), so
+    the plan has to
     be built with `isRecordingActive()` already true or plain Play would take
     the input away from the take. And it goes through `setPlaybackRunning()`
     like any other transport start — the old path set `isPlaying_` directly and
@@ -1010,7 +1012,8 @@ than guessed at. The trim floor already distinguishes the two cases
     touch the transport; the audio recorder starts second and owns the transport
     edge whenever it has a take of its own; only a MIDI-ONLY run starts the
     transport from `startRecording` itself. Monitor AUTO is "input while stopped
-    OR RECORDING" (design D9), so `isRecordingActive()` has to be true before
+    OR RECORDING" for an audio input (design D9; a MIDI input on Auto is live
+    in every state, inv. 100), so `isRecordingActive()` has to be true before
     the live plan is rebuilt by that edge - which is why the MIDI half sets its
     `active_` before anything transport-shaped happens.
 
@@ -5115,6 +5118,14 @@ nothing audible changed until the user sets it; and changing the option
 changes every Default track at once, "the way existing live-path
 re-derivation works".
 
+**Amended by QBX-431 (2026-12-14, inv. 100).** The Auto a Default track
+resolves to is the tape machine for an AUDIO input only. A MIDI input on
+Auto -- explicit or resolved from this option -- is live in every state,
+so for a MIDI lane the option moves it only between "live" (Auto, On) and
+"out" (Off). The option's shipped default stays `auto`. Every item below
+holds as written; what changed is the answer `monitorEffective()` gives for
+Auto, not who asks it or when.
+
 1. **ONE READER.** `SLiveMonitor::defaultMonitorMode()` turns the stored
    string into an `STrack::MonitorMode` (Auto, On or Off, never Default; an
    unrecognised value is Auto). Nothing else parses the key: the live closure,
@@ -5179,5 +5190,77 @@ speaker not told the resolved mode) fail the option case's `monRes=`.
 tool mid-session reaches the same `SSettings::changed` emission inv. 81 item 8
 gates for its own keys, but no case binds a vault and moves this key); the
 option changed DURING A TAKE (the same refresh() runs, but no case records
-while it moves the key); a real audio-input lane (the suite has no
-audio input backend; the MIDI instrument lane reaches the same closure).
+while it moves the key); a real audio-input lane CHANGED BY THE OPTION
+(no case moves the key with an audio lane armed; `live_midi_on_top` C gates
+an audio-input Default lane's tape machine itself, since QBX-431).
+
+## inv. 100 — an armed track with a MIDI INPUT is live under Auto in EVERY state, its live notes ON TOP of its sequenced ones; the tape machine is the AUDIO input's (QBX-431)
+
+The author's decision of 2026-12-14 (thinktank conventions
+`auto-monitor-midi-input-always-live`, `monitor-off-silences-midi-live-input`,
+`live-midi-track-latency-delays-backing`,
+`live-and-sequenced-same-key-independent`), reversing design D9's tape
+machine for MIDI. The author compared Cubase, Logic, Pro Tools, Live and
+Studio One: every one keeps an armed MIDI or instrument track live and applies
+auto monitoring to audio only.
+
+1. **THE RULE IS IN `STrack::monitorEffective()`, AND ONLY THERE.** Under
+   Auto (explicit, or a Default track resolving to Auto through inv. 99's one
+   reader) a track whose input is MIDI answers true whatever the transport
+   does; an audio input keeps `recording || !playing`. On is always true and
+   Off always false, for every input. `sliveplan::computeClosure()` asks it
+   for the live set, so the closure, the skip reason (`skipReasonFor`'s Auto
+   wording is reached by an audio input alone), the speaker's lit face
+   (timeline inv. 70, which reads the published closure) and the arm tooltip
+   all follow with nothing of their own.
+2. **"MIDI INPUT" MEANS THE INPUT SPEC, NOT AN INSTRUMENT.** The test is
+   `STrack::hasMidiTrackInput()` -- a `midi:` or `keyboard` track input, the
+   one spelling `sliveplan::isMidiInput` reads -- never the presence of an
+   instrument in slot 0: an instrument track fed by an AUDIO input is an audio
+   monitor and keeps the tape machine, and an armed MIDI child whose notes a
+   folder instrument sounds is a MIDI input too.
+3. **ON TOP, NOT INSTEAD, AND NOT TWICE.** Live, the lane's slot-0 instrument
+   is live-owned and merges the two feeds (proposal 21 design D2,
+   `twPluginSlotProcessor`): the sequenced feed while the transport plays (it
+   is masked while stopped, as before), the live source always, the live note
+   ids namespaced to `kLiveNoteIdSource`. The lane leaves the frozen sum (its
+   plug nulled, design D3), so its sequenced notes are rendered once, by the
+   pump. A live note and a sequenced note on the SAME key are two voices and
+   each ends on its OWN note-off (the note-off carries its source's note id);
+   this already held under On on main and is now gated under Default.
+4. **NO SPECIAL CASE FOR LATENCY.** A live MIDI lane through a latent chain
+   delays the backing by D like any live lane (inv. 97), during plain
+   playback now as well; constrain (inv. 98) is the escape hatch.
+5. **THE OPTION'S DEFAULT STAYS `auto`** (inv. 99). The menu row keeps its
+   label "Auto (tape machine)" (a `click-monitor-speaker item=` and the
+   Options combo spell it); its tooltip, and the Options control's, state
+   both rules.
+
+Gates: `live_midi_on_top.qxa` (RUN_SERIAL, CAPTURE_SPEED=1, the file audio
+input backend): A, a MIDI lane on Default armed while PLAYING is live (meter
+and arranger head), the clip's onset at 1.0 s, its sequenced note at one
+note's level (not doubled), a live note on another key on top of it at the
+two-note level and the sequenced note going on alone after the live note-off,
+the live note's onset against the audio block log (live_instrument_play's
+12288-frame bound), and both same-key halves: the live note still held at the
+live velocity after the sequenced note-off, the sequenced note still sounding
+at the sequenced velocity after the live note-off; B, Off: out stopped and
+playing, the clip alone and silence where only live notes are down; C, an
+AUDIO-input lane on Default holding an instrument keeps the tape machine
+(live stopped, out on Play with the Auto reason, live at Stop). Flipped to the
+rule: `monitor_default_live` A, D, E (D now tells a hand-set Auto from
+Default by the option Off, which takes a Default MIDI lane out and leaves a
+hand-set Auto one live), `live_skip_reasons` E (Auto while playing is no reason for a MIDI lane; the
+no-repeat half moved to Off), `track_head_monitor_lit` B (lit on Play);
+`track_head_monitor_speaker` reads the new tooltip.
+
+SABOTAGE (each arm rebuilt and run against the five cases above):
+SAB_RESULTS_PLACEHOLDER
+
+**NOT GATED:** a real hardware MIDI device (the capture port and the computer
+keyboard reach the same fan-out; the probes measured both alike); a MIDI lane
+inside an ARRANGEMENT under Auto while playing (inv. 71's path is the same
+closure, asked per root with the same `monitorEffective`); a latent instrument
+delaying the backing during plain playback (inv. 97's own gates cover D for a
+live lane; none arms a latent MIDI lane on Auto and plays); a MIDI take while
+recording (unchanged: Auto was already live while recording).

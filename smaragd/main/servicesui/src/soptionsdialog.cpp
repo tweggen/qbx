@@ -1379,8 +1379,9 @@ QWidget *SOptionsDialog::buildRecordingPage()
     defaultMonitorMode_->addItem( "Off", "off" );
     defaultMonitorMode_->setToolTip(
         "How a track monitors its input when you have not set its monitor by "
-        "hand (its monitor shows Default). Auto hears the input while stopped "
-        "or recording and the track's own material on Play; On always hears "
+        "hand (its monitor shows Default). Auto hears an audio input while "
+        "stopped or recording and the track's own material on Play, and a "
+        "MIDI input always, on top of the track's own notes; On always hears "
         "the input; Off never does. Changing it changes every such track at "
         "once, in every project; a track you set by hand keeps its own." );
     form->addRow( "Default track monitoring:", defaultMonitorMode_ );

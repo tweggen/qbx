@@ -305,7 +305,9 @@ action slice — a path-resolution service extraction is a Phase 6 candidate.
     parsed once, by the plan builder, on the main thread — the model's job is
     to round-trip it, and an unknown spelling must survive a save/load rather
     than be normalised away. `monitorMode` is `auto|on|off` with AUTO the tape
-    machine (input while STOPPED or RECORDING) -- and, since QBX-141, `default`,
+    machine (input while STOPPED or RECORDING) for an AUDIO input and always
+    live for a MIDI input (`hasMidiTrackInput()`, QBX-431, shell inv. 100;
+    `monitorEffective()` is the one place that says so) -- and, since QBX-141, `default`,
     a new track's mode, which follows the user's option (inv. 50, which also
     owns the file spelling). Both are written only when they
     are not the default, so every project written before this phase

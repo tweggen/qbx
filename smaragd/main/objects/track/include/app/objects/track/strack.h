@@ -444,9 +444,12 @@ public:
     { return trackInput_.startsWith( QStringLiteral( "audio:" ) ); }
 
     // Off / On / Auto, design D9. AUTO is TAPE-MACHINE style (Cubase
-    // "Tapemachine", REAPER "auto"): the input sounds while the transport is
-    // STOPPED or RECORDING and gives way to the track's own material on plain
-    // Play. ON always monitors; OFF never does.
+    // "Tapemachine", REAPER "auto") FOR AN AUDIO INPUT: the input sounds while
+    // the transport is STOPPED or RECORDING and gives way to the track's own
+    // material on plain Play. FOR A MIDI INPUT (`midi:` / `keyboard`) Auto
+    // ALWAYS monitors, playing included, and the live notes sound on top of
+    // the sequenced ones (QBX-431, shell CONTRACT inv. 100). ON always
+    // monitors; OFF never does, whatever the input.
     //
     // DEFAULT (QBX-141, track CONTRACT inv. 50) is what a track has until the
     // user sets one by hand: it FOLLOWS the per-user default monitoring
@@ -506,8 +509,10 @@ public:
      * Should this track monitor its input right now?
      *
      * `playing` is the transport state and `recording` says a record pass is
-     * running; the two are separate because Auto follows the tape machine:
-     * input while STOPPED or RECORDING, playback on plain Play. `userDefault`
+     * running; the two are separate because Auto follows the tape machine for
+     * an AUDIO input: input while STOPPED or RECORDING, playback on plain
+     * Play. A MIDI input (hasMidiTrackInput) under Auto monitors in every
+     * state (QBX-431, shell inv. 100). `userDefault`
      * resolves a Default track (resolvedMonitorMode); it is a parameter, not
      * defaulted, so no caller can forget the option.
      */

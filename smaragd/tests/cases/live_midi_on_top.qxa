@@ -1,0 +1,241 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-431 (shell CONTRACT inv. 100): AN ARMED TRACK WITH A MIDI INPUT IS LIVE
+  UNDER AUTO / DEFAULT WHILE THE TRANSPORT PLAYS, AND ITS LIVE NOTES SOUND ON
+  TOP OF ITS OWN SEQUENCED ONES - neither muted nor doubled, and a live note
+  and a sequenced note on the same key each end on their OWN note-off. An
+  explicit Off still silences the input, and an AUDIO-input track keeps the
+  tape machine.
+
+  The author's decision of 2026-12-14 (thinktank conventions
+  auto-monitor-midi-input-always-live, monitor-off-silences-midi-live-input,
+  live-and-sequenced-same-key-independent). Measured on main a24ab518 before
+  the change: under Default (resolving to Auto, the shipped default) the live
+  notes were ABSENT while playing (C4 0.012, G4 0.000 against 0.472 for one
+  note), because STrack::monitorEffective() answered Auto with the tape
+  machine for every input; under On they sounded on top. The same-key half
+  already held on main under On (E4 left at the sequenced 0.473 after the live
+  E4's note-off, G4 left at the live 0.790 after the sequenced G4's).
+
+  THE CLOSED FORM, live_instrument_merge's: `tw.test.clap.sine` is
+  envelope-less sine voices with amp = velocity/127, so one note at
+  velocity 60 has rms 0.334066, at velocity 100 rms 0.556769, and two notes on
+  DIFFERENT keys add in mean square (60 + 60: 0.472441). Two notes on the SAME
+  key sum with whatever phase their onsets gave them, so no window below sits
+  on a same-key overlap: each same-key half is read AFTER one of the two
+  note-offs, by which voice is left - the velocity tells them apart.
+
+  THE WINDOWS ARE ABSOLUTE, by live_instrument_merge's construction: the
+  transport starts first and the track is armed a fraction of a second in, so
+  capture frame N is project frame N. `midi-in-event atFrame` waits for the
+  LOCATOR, so no live byte can be heard before atFrame - one device block
+  (1024), and live_instrument_play's 12288-frame onset bound is the latest it
+  is heard. Every live-note window therefore starts at least 12288 frames
+  after its injection and ends at least 1024 before the next live event.
+
+  Section A, Default, playing, one clip 0 - 7 s:
+      E4 (64) 329.63 Hz  SEQUENCED vel 60   1.00 s - 2.75 s
+      C4 (60) 261.63 Hz  LIVE      vel 60   1.40 s - 2.10 s   (inside, over E4)
+      G4 (67) 392.00 Hz  LIVE      vel 100  3.00 s - 4.50 s
+      G4 (67)            SEQUENCED vel 60   3.50 s - 4.00 s   (same key, inside the live one)
+      A4 (69) 440.00 Hz  SEQUENCED vel 60   5.00 s - 6.75 s
+      A4 (69)            LIVE      vel 100  5.50 s - 6.00 s   (same key, inside the sequenced one)
+
+  Real time (it plays a live instrument and monitors an audio input), so
+  RUN_SERIAL with SMARAGD_CAPTURE_SPEED=1 and the file audio input backend
+  (test_autosaw.wav) for section C's audio-input track. Writes no settings
+  key: a new lane is Default and the option's own default is `auto`.
+-->
+<SActionScript version="1" name="live_midi_on_top">
+
+  <setup project="new"/>
+
+  <actions>
+    <!-- ============ A. MIDI input, monitor DEFAULT (resolves to Auto), PLAYING -->
+    <add-track index="-1"/>
+    <insert-plugin trackPath="0" slotIndex="0"
+                   format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="0" nOut="2"
+                   isInstrument="true"/>
+    <!-- 120 BPM / ppq 960: one second is 1920 ticks. -->
+    <insert-midi-clip trackPath="0" timePos="0" duration="13440" name="Seq"/>
+    <add-note clip="0,0" tick="1920" dur="3360" key="64" velocity="60" channel="0"/>
+    <add-note clip="0,0" tick="6720" dur="960"  key="67" velocity="60" channel="0"/>
+    <add-note clip="0,0" tick="9600" dur="3360" key="69" velocity="60" channel="0"/>
+    <set-track-input trackPath="0" input="midi:capture:any"/>
+    <assert-system-lane trackPath="0" role="none" monitor="default" monitorResolved="auto"/>
+
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead minAdvance="4096" timeoutMs="30000"/>
+    <arm-track trackPath="0" armed="1"/>
+    <!-- LIVE WHILE PLAYING, through the live lane's own answer and the
+         arranger head's. Before QBX-431 this read live=off and the head said
+         "NOT MONITORED: its monitor is Auto ..., which plays the track's own
+         material". -->
+    <assert-input-meter trackPath="0" contains="live=on"/>
+    <assert-track-head trackPath="0" live="1" contains="|monitor=default|monLit=1"/>
+    <assert-track-head trackPath="0" live="1" absent="NOT MONITORED"/>
+
+    <midi-in-event kind="noteon"  key="60" velocity="60"  channel="0" atFrame="67200"  timeoutMs="30000"/>
+    <midi-in-event kind="noteoff" key="60"                channel="0" atFrame="100800" timeoutMs="30000"/>
+    <midi-in-event kind="noteon"  key="67" velocity="100" channel="0" atFrame="144000" timeoutMs="30000"/>
+    <!-- THE LIVE NOTE'S ONSET, against the audio block log, read on a capture
+         dumped mid-play while G4 is the only thing the clip is not sounding
+         (E4 ended at 2.75 s, the sequenced G4 starts at 3.5 s). The bound is
+         live_instrument_play's; a missing live note would put the onset at
+         the sequenced G4, 24000 frames on, and fail it. -->
+    <wait-ms ms="300"/>
+    <dump-playback-capture filename="on_top_onset.wav" minFrames="150000"/>
+    <assert-audio-onset filename="on_top_onset.wav" afterMidiIn="1" fromMidiIn="1"
+                        channel="0" threshold="0.05" maxFrame="12288"/>
+    <midi-in-event kind="noteoff" key="67"                channel="0" atFrame="216000" timeoutMs="30000"/>
+    <midi-in-event kind="noteon"  key="69" velocity="100" channel="0" atFrame="264000" timeoutMs="30000"/>
+    <midi-in-event kind="noteoff" key="69"                channel="0" atFrame="288000" timeoutMs="30000"/>
+    <wait-ms ms="1000"/>
+    <toggle-playback play="0"/>
+    <dump-playback-capture filename="on_top.wav" minFrames="330000"/>
+
+    <!-- THE CLIP'S ONSET: the sequenced E4 at 1.0 s = frame 48000, nothing
+         before it. -->
+    <assert-audio-onset filename="on_top.wav" channel="0" threshold="0.05"
+                        minFrame="46976" maxFrame="49024"/>
+    <!-- 1.05 s - 1.30 s: the SEQUENCED E4 alone, at ONE note's level - a
+         doubled sequenced note (frozen lane and live slot both sounding it)
+         would read twice this. 0.334066 +-3 %. -->
+    <assert-audio-frequency filename="on_top.wav" channel="0"
+                            startFrame="50400" frameCount="12000"
+                            minHz="323" maxHz="337"/>
+    <assert-audio-energy filename="on_top.wav" channel="0"
+                         startFrame="50400" frameCount="12000"
+                         minRms="0.32404" maxRms="0.34409"/>
+    <!-- 1.67 s - 2.0 s: BOTH, the live C4 on top of the sequenced E4.
+         0.472441 +-5 %, which excludes either note alone by a factor 1.41. -->
+    <assert-audio-energy filename="on_top.wav" channel="0"
+                         startFrame="80000" frameCount="16000"
+                         minRms="0.44882" maxRms="0.49606"/>
+    <!-- 2.375 s - 2.71 s: the live C4 has ended and the sequenced E4 goes on,
+         alone and undoubled. 0.334066 +-4 %. -->
+    <assert-audio-frequency filename="on_top.wav" channel="0"
+                            startFrame="114000" frameCount="16000"
+                            minHz="323" maxHz="337"/>
+    <assert-audio-energy filename="on_top.wav" channel="0"
+                         startFrame="114000" frameCount="16000"
+                         minRms="0.32070" maxRms="0.34743"/>
+    <!-- 2.79 s - 2.96 s: silence - the sequenced E4 ended on time and the
+         live G4 is not down yet. -->
+    <assert-audio-energy filename="on_top.wav" channel="0"
+                         startFrame="134000" frameCount="8000"
+                         minRms="0" maxRms="0.0005"/>
+    <!-- 3.27 s - 3.46 s: the LIVE G4 alone, outside every sequenced note.
+         0.556769 +-4 %. -->
+    <assert-audio-frequency filename="on_top.wav" channel="0"
+                            startFrame="157000" frameCount="9000"
+                            minHz="384" maxHz="400"/>
+    <assert-audio-energy filename="on_top.wav" channel="0"
+                         startFrame="157000" frameCount="9000"
+                         minRms="0.53450" maxRms="0.57904"/>
+    <!-- 4.08 s - 4.42 s: SAME KEY, the sequenced G4's note-off came at 4.0 s
+         and the LIVE G4 is still held - at the live velocity (0.556769), not
+         ended with it (0) and not the sequenced one's level (0.334). -->
+    <assert-audio-frequency filename="on_top.wav" channel="0"
+                            startFrame="196000" frameCount="16000"
+                            minHz="384" maxHz="400"/>
+    <assert-audio-energy filename="on_top.wav" channel="0"
+                         startFrame="196000" frameCount="16000"
+                         minRms="0.53450" maxRms="0.57904"/>
+    <!-- 6.29 s - 6.71 s: SAME KEY the other way round, the live A4's
+         note-off came at 6.0 s and the SEQUENCED A4 is still sounding - at the
+         sequenced velocity (0.334066), not ended (0) and not the live level. -->
+    <assert-audio-frequency filename="on_top.wav" channel="0"
+                            startFrame="302000" frameCount="20000"
+                            minHz="433" maxHz="447"/>
+    <assert-audio-energy filename="on_top.wav" channel="0"
+                         startFrame="302000" frameCount="20000"
+                         minRms="0.32070" maxRms="0.34743"/>
+    <arm-track trackPath="0" armed="0"/>
+    <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"/>
+
+    <!-- ============ B. the same track on monitor OFF: the input is never heard -->
+    <close-project/>
+    <add-track index="-1"/>
+    <insert-plugin trackPath="0" slotIndex="0"
+                   format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="0" nOut="2"
+                   isInstrument="true"/>
+    <insert-midi-clip trackPath="0" timePos="0" duration="7680" name="Seq"/>
+    <add-note clip="0,0" tick="1920" dur="1920" key="64" velocity="60" channel="0"/>
+    <set-track-input trackPath="0" input="midi:capture:any"/>
+    <set-monitor-mode trackPath="0" mode="off"/>
+    <!-- Stopped: out. -->
+    <arm-track trackPath="0" armed="1"/>
+    <assert-input-meter trackPath="0" contains="live=off"/>
+    <assert-track-head trackPath="0" live="1" contains="NOT MONITORED: its monitor is Off"/>
+    <arm-track trackPath="0" armed="0"/>
+    <wait-ms ms="500"/>
+    <!-- Playing: out, and the clip plays on its own. -->
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead minAdvance="4096" timeoutMs="30000"/>
+    <arm-track trackPath="0" armed="1"/>
+    <assert-input-meter trackPath="0" contains="live=off"/>
+    <assert-track-head trackPath="0" live="1" contains="|monitor=off|monLit=0"/>
+    <assert-track-head trackPath="0" live="1" contains="NOT MONITORED: its monitor is Off"/>
+    <midi-in-event kind="noteon"  key="60" velocity="60"  channel="0" atFrame="57600"  timeoutMs="30000"/>
+    <midi-in-event kind="noteoff" key="60"                channel="0" atFrame="86400"  timeoutMs="30000"/>
+    <midi-in-event kind="noteon"  key="67" velocity="100" channel="0" atFrame="110400" timeoutMs="30000"/>
+    <midi-in-event kind="noteoff" key="67"                channel="0" atFrame="139200" timeoutMs="30000"/>
+    <wait-ms ms="600"/>
+    <toggle-playback play="0"/>
+    <dump-playback-capture filename="off.wav" minFrames="150000"/>
+    <!-- 1.46 s - 1.79 s: the sequenced E4 ALONE although a live C4 is down. -->
+    <assert-audio-frequency filename="off.wav" channel="0"
+                            startFrame="70000" frameCount="16000"
+                            minHz="323" maxHz="337"/>
+    <assert-audio-energy filename="off.wav" channel="0"
+                         startFrame="70000" frameCount="16000"
+                         minRms="0.32070" maxRms="0.34743"/>
+    <!-- 2.55 s - 2.88 s: SILENCE although a live G4 is down. -->
+    <assert-audio-energy filename="off.wav" channel="0"
+                         startFrame="122400" frameCount="16000"
+                         minRms="0" maxRms="0.0005"/>
+    <arm-track trackPath="0" armed="0"/>
+
+    <!-- ============ C. an AUDIO input on DEFAULT keeps the tape machine -->
+    <!-- The track holds an INSTRUMENT in slot 0, so the rule is seen to be
+         asked of the INPUT and not of the instrument: an instrument track fed
+         by an audio input is an audio monitor. -->
+    <close-project/>
+    <add-track index="-1"/>
+    <insert-plugin trackPath="0" slotIndex="0"
+                   format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="0" nOut="2"
+                   isInstrument="true"/>
+    <set-track-input trackPath="0" input="audio:file:3"/>
+    <assert-system-lane trackPath="0" role="none" monitor="default" monitorResolved="auto"/>
+    <set-locator position="0"/>
+    <arm-track trackPath="0" armed="1"/>
+    <assert-input-meter trackPath="0" contains="live=on"/>
+    <assert-track-head trackPath="0" live="1" contains="|monitor=default|monLit=1"/>
+    <toggle-playback play="1"/>
+    <wait-playhead minAdvance="4096" timeoutMs="30000"/>
+    <assert-input-meter trackPath="0" contains="live=off"/>
+    <assert-track-head trackPath="0" live="1" contains="|monitor=default|monLit=0"/>
+    <assert-track-head trackPath="0" live="1"
+        contains="NOT MONITORED: its monitor is Auto (the default monitoring in Options), which plays"/>
+    <toggle-playback play="0"/>
+    <wait-ms ms="200"/>
+    <assert-input-meter trackPath="0" contains="live=on"/>
+    <assert-track-head trackPath="0" live="1" contains="|monitor=default|monLit=1"/>
+    <arm-track trackPath="0" armed="0"/>
+    <assert-input-meter trackPath="0" contains="live=off"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="1"/>
+  </assertions>
+
+</SActionScript>

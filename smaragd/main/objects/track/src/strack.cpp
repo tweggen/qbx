@@ -412,11 +412,22 @@ bool STrack::monitorEffective( bool playing, bool recording,
     case MonitorMode::On:  return true;
     default: break;
     }
-    // AUTO is the tape machine: the input is heard while the transport is
-    // STOPPED or while a record pass is running, and gives way to the track's
-    // own material on plain Play. That is Cubase "Tapemachine" / REAPER
-    // "auto", and it is what makes pressing Play an audition of what is on
-    // the timeline rather than a duet with the performer.
+    // AUTO FOR A MIDI INPUT IS ALWAYS LIVE (QBX-431, shell inv. 100, the
+    // author's decision of 2026-12-14). The live notes sound on top of the
+    // track's own sequenced ones -- the instrument slot merges the two feeds
+    // (proposal 21 design D2) -- so there is nothing to give way to, and every
+    // reference host (Cubase, Logic, Pro Tools, Live, Studio One) keeps an
+    // armed MIDI / instrument track live and applies auto monitoring to audio
+    // only. The test is the INPUT SPEC (`midi:` / `keyboard`), not the
+    // presence of an instrument: an instrument track fed by an audio input is
+    // an audio monitor and keeps the tape machine below.
+    if( hasMidiTrackInput() ) return true;
+    // AUTO FOR AN AUDIO INPUT is the tape machine: the input is heard while
+    // the transport is STOPPED or while a record pass is running, and gives
+    // way to the track's own material on plain Play. That is Cubase
+    // "Tapemachine" / REAPER "auto", and it is what makes pressing Play an
+    // audition of what is on the timeline rather than a duet with the
+    // performer.
     return recording || !playing;
 }
 

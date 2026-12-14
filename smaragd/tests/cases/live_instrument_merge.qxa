@@ -21,7 +21,9 @@
   under it a PLAYING transport gives the track's own material and no input at
   all (design D9). ON is the "replace the playback with the input" mode, and it
   is the only one under which a live instrument can be played along to a
-  running arrangement.
+  running arrangement. (QBX-431, 2026-12-14: no longer so - a MIDI input on
+  Auto/Default is live while playing too, shell inv. 100, gated by
+  live_midi_on_top. ON is kept here because it is what this case measured.)
 
   THE CLOSED FORM. `tw.test.clap.sine` is envelope-less sine voices with
   amp = velocity/127, so at velocity 60 one note is amp 0.472441 and its rms is

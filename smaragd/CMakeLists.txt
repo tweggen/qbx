@@ -1199,6 +1199,16 @@ if(TEST qxa.live_rederive_audio)
         RUN_SERIAL TRUE
         ENVIRONMENT "SMARAGD_RENDER_TIMEOUT_MS=180000;SMARAGD_CAPTURE_SPEED=1;SMARAGD_AUDIO_INPUT_BACKEND=file:../test_autosaw.wav")
 endif()
+# QBX-431 (shell inv. 100): an armed MIDI-input track under Auto/Default is
+# live while PLAYING, its live notes on top of its sequenced ones (wall-clock
+# live instrument windows, live_instrument_merge's construction), Off silences
+# it, and an AUDIO-input track keeps the tape machine - which needs a real
+# audio input backend, or that track never becomes a live source at all.
+if(TEST qxa.live_midi_on_top)
+    set_tests_properties(qxa.live_midi_on_top PROPERTIES
+        RUN_SERIAL TRUE
+        ENVIRONMENT "SMARAGD_RENDER_TIMEOUT_MS=180000;SMARAGD_CAPTURE_SPEED=1;SMARAGD_AUDIO_INPUT_BACKEND=file:../test_autosaw.wav")
+endif()
 
 if(TEST qxa.monitor_latency)
     set_tests_properties(qxa.monitor_latency PROPERTIES

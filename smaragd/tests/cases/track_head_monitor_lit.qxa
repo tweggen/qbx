@@ -3,7 +3,11 @@
   QBX-143: THE MONITOR SPEAKER IS LIT WHILE THE TRACK'S INPUT IS AUDIBLE RIGHT
   NOW, and dark otherwise - the author's decision of 2026-12-07: Auto on an
   armed track lights while the transport is stopped or recording and goes dark
-  on plain Play.
+  on plain Play. AMENDED by QBX-431 (2026-12-14, shell inv. 100): that tape
+  machine is the AUDIO-input rule; a MIDI input on Auto is live in every
+  state, so this case's MIDI lane stays lit on Play (B). The audio-input
+  lane's dark-on-Play head is gated by live_midi_on_top section C, which has
+  the audio input backend this case runs without.
 
   THE ONE ANSWER. The speaker does not work the rule out. It reads
   SLiveMonitor::isInputMonitored(), the live lane's own answer: the pump is
@@ -34,7 +38,7 @@
 
   Sections:
     A. unarmed, every mode: dark
-    B. Auto, armed: lit stopped, dark on Play, lit again on Stop
+    B. Auto, armed, MIDI input: lit stopped, on Play and on Stop (QBX-431)
     C. Auto, armed, recording: lit
     D. On, armed: lit stopped AND playing
     E. Off, armed: dark stopped AND playing
@@ -66,16 +70,16 @@
     <set-monitor-mode trackPath="0" mode="auto"/>
     <assert-input-meter trackPath="0" contains="live=off"/>
 
-    <!-- ============================ B. Auto, armed: the tape machine -->
+    <!-- ================== B. Auto, armed, MIDI input: live in every state -->
     <arm-track trackPath="0" armed="1"/>
     <assert-input-meter trackPath="0" contains="live=on"/>
     <assert-track-head trackPath="0" live="1" contains="|monitor=auto|monLit=1"/>
-    <!-- The R button and the speaker answer different questions: armed
-         stays lit on Play, the input does not. -->
+    <!-- QBX-431: a MIDI input on Auto is NOT the tape machine - the input
+         stays live on Play, its notes on top of the track's own. -->
     <toggle-playback play="1"/>
     <wait-playhead minAdvance="4096" timeoutMs="30000"/>
-    <assert-input-meter trackPath="0" contains="live=off"/>
-    <assert-track-head trackPath="0" live="1" contains="|monitor=auto|monLit=0"/>
+    <assert-input-meter trackPath="0" contains="live=on"/>
+    <assert-track-head trackPath="0" live="1" contains="|monitor=auto|monLit=1"/>
     <assert-track-head trackPath="0" live="1" contains="|armLit=1"/>
     <toggle-playback play="0"/>
     <wait-ms ms="200"/>
@@ -84,8 +88,8 @@
 
     <!-- =================================== C. Auto, armed, recording -->
     <record-start/>
-    <!-- The transport ROLLS: on plain Play Auto would be dark (B), so only
-         the record pass keeps it lit here. -->
+    <!-- The transport ROLLS and the record pass runs: lit, as on plain Play
+         for this MIDI lane (B) and as an audio lane would be only here. -->
     <wait-playhead minAdvance="4096" timeoutMs="30000"/>
     <assert-input-meter trackPath="0" contains="live=on"/>
     <assert-track-head trackPath="0" live="1" contains="|monitor=auto|monLit=1"/>
