@@ -674,6 +674,48 @@ bool SAssertPianoRollPlayheadAction::readXml( const QDomElement &elem, int )
     return true;
 }
 
+// ----------------------------------------------------- assert-piano-roll-keys
+
+SApplyResult SAssertPianoRollKeysAction::apply( SProject * )
+{
+    SMainWindow *win = mainWindow();
+    if( !win ) {
+        qWarning() << "assert-piano-roll-keys: no main window";
+        return { false, nullptr };
+    }
+    const QString desc = win->describePianoRollKeys( clip_ );
+    if( desc.isEmpty() ) {
+        qWarning() << "assert-piano-roll-keys FAILED: no piano roll bound"
+                   << "(clip" << clip_ << ")";
+        return { false, nullptr };
+    }
+    if( ( !contains_.isEmpty() && !desc.contains( contains_ ) )
+        || ( !absent_.isEmpty() && desc.contains( absent_ ) ) ) {
+        qWarning().noquote() << "assert-piano-roll-keys FAILED: seam is"
+                             << ( "\"" + desc + "\"" ) << "- contains"
+                             << ( "\"" + contains_ + "\"" ) << "absent"
+                             << ( "\"" + absent_ + "\"" );
+        return { false, nullptr };
+    }
+    qDebug().noquote() << "assert-piano-roll-keys: OK -" << ( "\"" + desc + "\"" );
+    return { true, nullptr };
+}
+
+void SAssertPianoRollKeysAction::writeXml( QDomElement &elem ) const
+{
+    if( !clip_.isEmpty() )     elem.setAttribute( "clip", clip_ );
+    if( !contains_.isEmpty() ) elem.setAttribute( "contains", contains_ );
+    if( !absent_.isEmpty() )   elem.setAttribute( "absent", absent_ );
+}
+
+bool SAssertPianoRollKeysAction::readXml( const QDomElement &elem, int )
+{
+    clip_     = elem.attribute( "clip" );
+    contains_ = elem.attribute( "contains" );
+    absent_   = elem.attribute( "absent" );
+    return true;
+}
+
 // -------------------------------------------------------- assert-track-head
 
 SApplyResult SAssertTrackHeadAction::apply( SProject * )
@@ -1011,6 +1053,12 @@ static const bool s_reg_assertpianorollplayhead =
     ( SActionRegistry::instance().registerType(
           QStringLiteral( "assert-piano-roll-playhead" ),
           [] { return new SAssertPianoRollPlayheadAction; } ),
+      true );
+
+static const bool s_reg_assertpianorollkeys =
+    ( SActionRegistry::instance().registerType(
+          QStringLiteral( "assert-piano-roll-keys" ),
+          [] { return new SAssertPianoRollKeysAction; } ),
       true );
 
 static const bool s_reg_asserttrackhead =

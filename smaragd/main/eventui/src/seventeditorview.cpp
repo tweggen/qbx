@@ -13,6 +13,7 @@
 #include "app/objects/midi/smidieventactions.h"
 #include "app/shell/sapplication.h"
 
+#include "tw/events/tweventclipset.h"
 #include "tw/events/twtempomap.h"
 
 SEventEditorView::SEventEditorView( QWidget *parent )
@@ -22,7 +23,7 @@ SEventEditorView::SEventEditorView( QWidget *parent )
     // position on every advance under playback and on every locate;
     // transportRunningChanged is the Play / Stop edge, which under the
     // QBX-424 hold and settle moves no drawn position at all but changes what
-    // is drawn.
+    // is lit and whether anything sounds.
     SApplication &app = SApplication::app();
     connect( &app, &SApplication::globalLocatorMoved, this,
              [this]( offset_t, offset_t ) { onPlayheadSignal(); } );
@@ -93,7 +94,7 @@ QString SEventEditorView::describe() const
 }
 
 // ---------------------------------------------------------------------------
-// The playhead (QBX-433)
+// The playhead (QBX-433) and what it sounds (QBX-432)
 // ---------------------------------------------------------------------------
 
 SEventEditorView::Playhead SEventEditorView::playhead() const
@@ -131,6 +132,39 @@ SEventEditorView::Playhead SEventEditorView::playhead() const
     ph.x       = timeLeft() + axis_->xOfFrame( ph.frame );
     ph.visible = ( ph.x >= timeLeft() && ph.x < timeRight() );
     return ph;
+}
+
+QSet<int> SEventEditorView::soundingKeys( const Playhead &ph ) const
+{
+    QSet<int> out;
+    if( !ph.valid || !ph.playing || !ph.sounding ) return out;
+    const Resolved r = resolve();
+    if( !r.valid() ) return out;
+
+    // THE PLAYBACK WALK, not a second reading of the note table: one clip
+    // entry keyed and resolved exactly as STrack::childAdded inserts an event
+    // placement into the track's own twEventClipSet, collected over one frame.
+    SLink *key = r.link;
+    const offset_t start = key->hasStartTime() ? key->getStartTime() : 0;
+    twEventClipSet set;
+    set.insertClip( key, start, key->getSObject().getDurationBlocking(),
+                    [key]( offset_t clipPos ) {
+                        return key->getSObject().resolveEventClip( clipPos );
+                    } );
+    twEventBlock block;
+    set.collect( ph.frame, 1, block );
+    for( const twHeldNote &h : block.chase.notes )
+        if( h.key >= 0 && h.key <= 127 ) out.insert( h.key );
+    // Events at the frame itself, in the block's order (offs before ons): a
+    // note ending exactly here has stopped, one starting here sounds.
+    for( const twEvent &ev : block.events ) {
+        if( ev.key < 0 || ev.key > 127 ) continue;
+        if( ev.kind == twEventKind::NoteOn && ev.value > 0.0 ) out.insert( ev.key );
+        else if( ev.kind == twEventKind::NoteOff
+                 || ( ev.kind == twEventKind::NoteOn && ev.value <= 0.0 ) )
+            out.remove( ev.key );
+    }
+    return out;
 }
 
 QString SEventEditorView::describePlayhead() const

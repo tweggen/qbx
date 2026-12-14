@@ -338,6 +338,37 @@ private:
 };
 
 /**
+ * `assert-piano-roll-keys` - the piano roll's LIT KEYS (QBX-432, eventui
+ * inv. 23), read from SPianoRollView::litKeys(), the function the paint
+ * lights them from, after draining the input tap the way its 10 ms poll
+ * would (so a case needs no wait after `midi-in-event`):
+ *
+ *   input=<k;k…>|playback=<k;k…>|port=…|channel=…|tap=0/1|
+ *
+ * `clip` binds the dock first (root-qualified); empty describes what is
+ * bound.
+ */
+class SAssertPianoRollKeysAction : public SAction
+{
+public:
+    SAssertPianoRollKeysAction() = default;
+
+    QString name() const override
+    { return QStringLiteral( "assert-piano-roll-keys" ); }
+    QStringList knownAttributes() const override
+    { return { QStringLiteral( "clip" ), QStringLiteral( "contains" ),
+               QStringLiteral( "absent" ) }; }
+    SApplyResult apply( SProject *project ) override;
+    void writeXml( QDomElement &elem ) const override;
+    bool readXml( const QDomElement &elem, int version ) override;
+
+private:
+    QString clip_;
+    QString contains_;
+    QString absent_;
+};
+
+/**
  * `assert-event-editor` - what the REAL dock, built in the main window and
  * never shown, reports for a clip.
  *

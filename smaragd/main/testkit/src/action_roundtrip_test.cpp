@@ -710,11 +710,14 @@ const Fixture kFixtures[] = {
       "<assert-event-editor clip='1,0' kind='pianoroll' contains='notes=2'"
       " absent='empty=1' grabPng='roll.png' grabWidth='640'"
       " grabHeight='320'/>" },
-    // QBX-433. Every attribute written only when given, so the
+    // QBX-433 / QBX-432. Every attribute written only when given, so the
     // rows give all of them, each non-default.
     { "assert-piano-roll-playhead",
       "<assert-piano-roll-playhead clip='Drums:1,0' contains='bright=1|'"
       " absent='moves=0|' minFrame='48000' maxFrame='96000' minMoves='2'/>" },
+    { "assert-piano-roll-keys",
+      "<assert-piano-roll-keys clip='1,0' contains='input=60|'"
+      " absent='playback=-|'/>" },
     { "assert-track-head",
       "<assert-track-head trackPath='1,0' headHeight='132'"
       " contains='density=Full' absent='I=1' grabPng='head.png'"

@@ -155,7 +155,12 @@ Known debt:
   setting is still later work.
 - **Nothing sounds.** The editor writes notes; hearing them needs the
   instrument slot (proposal 37 P3b). `virtual-key` therefore inserts rather
-  than previews, and there is no note-preview-on-click.
+  than previews, and there is no note-preview-on-click. (Since then the
+  virtual keyboard plays, inv. 12, and the key column SHOWS what is held and
+  what sounds, inv. 23; a click on the piano roll's own keys still plays
+  nothing. That audition is QBX-434, filed and not built, and
+  `SPianoRollView::markAuditionKey()` is the hook it lights its key
+  through.)
 - The `SStepGridView` (tracker) and score kinds named in design §6.2 are not
   built; the registry exists so they are additions rather than surgery.
 
@@ -404,3 +409,44 @@ Known debt:
     line leaving the view without the view following. Not gated: the pixels
     (a `--test-case` run never shows the dock) and the two greens, which are
     hand-checked.
+
+23. **The keys light in two shades: INPUT while the note is held on the
+    EDITED TRACK's MIDI input, PLAYBACK while the edited clip sounds it at
+    the heard playhead (QBX-432; the author's rule
+    piano-roll-lit-keys-input-and-playback).** `SPianoRollView::litKeys()`
+    is the ONE function the paint and `assert-piano-roll-keys` read.
+
+    INPUT comes from `SMidiInputHeldKeys` (shell): a private sink of the
+    track's input port's `SMidiInputHub` fan-out, acquired with the TRACK's
+    channel as the fan-out's own mask - the same consumer pattern as the
+    NassauDigital editor's hand-selection tap and the shell's key taps, so
+    the hub's interface did not change. The edited track is the lane that
+    holds the bound placement, re-resolved from the path (inv. 1) on every
+    `refresh()` and on `liveLanesMayHaveChanged` / `midiInputPortsChanged`.
+    A device port, the computer keyboard's `keyboard` port (the virtual
+    keyboard plays through it, inv. 12) and the capture port are all ports;
+    another track's input never lights a key here. `markAuditionKey()` is
+    the hook for QBX-434's audition (filed, not built): it holds a key
+    LOCALLY, merged into the input shade, because an audition plays the
+    instrument directly and never reaches the track's input port.
+
+    PLAYBACK is `SEventEditorView::soundingKeys()` at `playhead()`, the
+    line's own frame: a one-clip `twEventClipSet` keyed and resolved exactly
+    as `STrack` inserts an event placement into its own clip set (the set the
+    instrument slot and the MIDI-out pump collect), collected over one frame
+    - its chase notes, with a note-on or note-off at the frame itself on top.
+    So it is the PLAYBACK WALK, not a second reading of the note table: the
+    key is the one HEARD, the clip's transpose included, and nothing sounds
+    while stopped or while the root is not heard. The view repaints when the
+    sounding set changes under the line's own signals (inv. 22); the seam's
+    `shown` is that set.
+
+    The shades are fixed, like the rest of this view's palette: amber
+    (255,170,40) for input, blue (60,170,255) for playback, distinct in hue
+    from each other and from the white and black keys; a C label on either
+    is drawn in near-black at above 7:1. A key lit both ways shows input on
+    the left half and playback on the right; the grid row of a lit key is
+    tinted in its shade at low alpha so its notes are easy to find. Gate:
+    `piano_roll_lit_keys.qxa`. Not gated: the pixels and the shades'
+    readability (hand checks), and a HARDWARE port (the capture port stands
+    in for it).

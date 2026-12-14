@@ -2,6 +2,7 @@
 #define _SEVENTEDITORVIEW_H_
 
 #include <QList>
+#include <QSet>
 #include <QString>
 #include <QStringList>
 #include <QWidget>
@@ -143,6 +144,19 @@ public:
     Playhead playhead() const;
 
     /**
+     * The keys the bound clip SOUNDS at `ph` (QBX-432, inv. 23): what the
+     * playback walk itself produces at that frame. A one-clip twEventClipSet
+     * holding this placement, resolved through SObject::resolveEventClip
+     * exactly as STrack inserts it into its own clip set (the set the
+     * instrument slot and the MIDI-out pump collect), is collected over
+     * [frame, frame + 1): its chase notes are what is sounding, and a note-on
+     * or note-off at the frame itself is applied on top. Keys AS HEARD, the
+     * clip's transpose included. Empty unless the transport runs and the root
+     * is heard: while stopped nothing sounds.
+     */
+    QSet<int> soundingKeys( const Playhead &ph ) const;
+
+    /**
      * The seam (`assert-piano-roll-playhead`), from playhead() itself:
      *
      *   playing=<0|1>|master=<f>|frame=<f>|x=<px>|visible=<0|1>|
@@ -158,8 +172,8 @@ protected:
     /**
      * The playhead may have moved (globalLocatorMoved, transportRunningChanged,
      * a rebind). The base repaints the line's old and new columns and counts
-     * the move; a subclass that draws more off the playhead re-derives it
-     * here. `ph` is playhead().
+     * the move; a subclass that draws more off the playhead (the piano roll's
+     * playback-lit keys) re-derives it here. `ph` is playhead().
      */
     virtual void playheadChanged( const Playhead &ph );
 
