@@ -439,6 +439,8 @@ void SApplication::setPlaying( bool f )
     // the track's own material on plain Play. So a transport edge is a plan
     // REBUILD plus exactly one explicit reposition.
     if( liveMonitor_ ) liveMonitor_->transportChanged();
+
+    if( f != wasPlaying ) emit transportRunningChanged( f );
 }
 
 const SSelectionList &SApplication::getSelectionList() const

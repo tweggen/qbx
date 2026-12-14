@@ -699,6 +699,17 @@ public:
     //                          clip to write into.
     QString describeEventEditor( const QString &clipPath, const QString &kind,
                                  bool rebind = true );
+    //   describePianoRollPlayhead — the piano roll's playhead line
+    //                          (SEventEditorView::describePlayhead, QBX-433,
+    //                          eventui inv. 22). `clipPath` non-empty binds
+    //                          the dock to it first (root-qualified); empty
+    //                          describes what is bound. Empty string when no
+    //                          piano roll is bound.
+    //   describePianoRollKeys — the piano roll's lit keys (SPianoRollView::
+    //                          describeKeys, QBX-432, inv. 23), after draining
+    //                          its input tap the way its poll would.
+    QString describePianoRollPlayhead( const QString &clipPath );
+    QString describePianoRollKeys( const QString &clipPath );
     //   describeTransportReadout — the transport toolbar's position / time
     //                           selection readout as it is shown, after
     //                           re-reading every input (QBX-215).

@@ -570,6 +570,152 @@ bool SAssertEventEditorAction::readXml( const QDomElement &elem, int )
     return true;
 }
 
+// ------------------------------------------------- assert-piano-roll-playhead
+
+QStringList SAssertPianoRollPlayheadAction::knownAttributes() const
+{
+    return { QStringLiteral( "clip" ),     QStringLiteral( "contains" ),
+             QStringLiteral( "absent" ),   QStringLiteral( "minFrame" ),
+             QStringLiteral( "maxFrame" ), QStringLiteral( "minMoves" ) };
+}
+
+namespace {
+
+// One `name=<integer>|` field of a describe string; false when absent.
+bool intField( const QString &desc, const QString &name, qint64 &out )
+{
+    const QString key = name + QLatin1Char( '=' );
+    int at = -1;
+    if( desc.startsWith( key ) ) at = 0;
+    else {
+        const int i = desc.indexOf( QLatin1Char( '|' ) + key );
+        if( i >= 0 ) at = i + 1;
+    }
+    if( at < 0 ) return false;
+    const int from = at + key.size();
+    const int to = desc.indexOf( QLatin1Char( '|' ), from );
+    bool ok = false;
+    out = desc.mid( from, to < 0 ? -1 : to - from ).toLongLong( &ok );
+    return ok;
+}
+
+}  // namespace
+
+SApplyResult SAssertPianoRollPlayheadAction::apply( SProject * )
+{
+    SMainWindow *win = mainWindow();
+    if( !win ) {
+        qWarning() << "assert-piano-roll-playhead: no main window";
+        return { false, nullptr };
+    }
+    SApplication &app = SApplication::app();
+    // The view's own answer, between two reads of the raw locator; a pair
+    // that straddles a publication is read again (the viewLag discipline of
+    // assert-heard-position). The lag is the raw value less what the view's
+    // drawnPlayheadPos() gave, so it is never recomputed here.
+    QString desc;
+    QString lag = QStringLiteral( "-" );
+    for( int attempt = 0; attempt < 50; ++attempt ) {
+        const offset_t before = app.getGlobalLocatorPos();
+        desc = win->describePianoRollPlayhead( attempt == 0 ? clip_ : QString() );
+        if( app.getGlobalLocatorPos() != before ) continue;
+        qint64 master = 0;
+        if( intField( desc, QStringLiteral( "master" ), master ) )
+            lag = QString::number( (qlonglong) ( before - master ) );
+        break;
+    }
+    if( desc.isEmpty() ) {
+        qWarning() << "assert-piano-roll-playhead FAILED: no piano roll bound"
+                   << "(clip" << clip_ << ")";
+        return { false, nullptr };
+    }
+    desc += QStringLiteral( "lag=%1|" ).arg( lag );
+
+    bool ok = true;
+    if( !contains_.isEmpty() && !desc.contains( contains_ ) ) ok = false;
+    if( !absent_.isEmpty() && desc.contains( absent_ ) ) ok = false;
+    qint64 frame = 0, moves = 0;
+    const bool haveFrame = intField( desc, QStringLiteral( "frame" ), frame );
+    const bool haveMoves = intField( desc, QStringLiteral( "moves" ), moves );
+    if( minFrame_ >= 0 && ( !haveFrame || frame < minFrame_ ) ) ok = false;
+    if( maxFrame_ >= 0 && ( !haveFrame || frame > maxFrame_ ) ) ok = false;
+    if( minMoves_ >= 0 && ( !haveMoves || moves < minMoves_ ) ) ok = false;
+    if( !ok ) {
+        qWarning().noquote() << "assert-piano-roll-playhead FAILED: seam is"
+                             << ( "\"" + desc + "\"" ) << "- contains"
+                             << ( "\"" + contains_ + "\"" ) << "absent"
+                             << ( "\"" + absent_ + "\"" ) << "frame in ["
+                             << minFrame_ << "," << maxFrame_ << "] moves >="
+                             << minMoves_;
+        return { false, nullptr };
+    }
+    qDebug().noquote() << "assert-piano-roll-playhead: OK -" << ( "\"" + desc + "\"" );
+    return { true, nullptr };
+}
+
+void SAssertPianoRollPlayheadAction::writeXml( QDomElement &elem ) const
+{
+    if( !clip_.isEmpty() )     elem.setAttribute( "clip", clip_ );
+    if( !contains_.isEmpty() ) elem.setAttribute( "contains", contains_ );
+    if( !absent_.isEmpty() )   elem.setAttribute( "absent", absent_ );
+    if( minFrame_ >= 0 ) elem.setAttribute( "minFrame", QString::number( minFrame_ ) );
+    if( maxFrame_ >= 0 ) elem.setAttribute( "maxFrame", QString::number( maxFrame_ ) );
+    if( minMoves_ >= 0 ) elem.setAttribute( "minMoves", minMoves_ );
+}
+
+bool SAssertPianoRollPlayheadAction::readXml( const QDomElement &elem, int )
+{
+    clip_     = elem.attribute( "clip" );
+    contains_ = elem.attribute( "contains" );
+    absent_   = elem.attribute( "absent" );
+    minFrame_ = elem.attribute( "minFrame", "-1" ).toLongLong();
+    maxFrame_ = elem.attribute( "maxFrame", "-1" ).toLongLong();
+    minMoves_ = elem.attribute( "minMoves", "-1" ).toInt();
+    return true;
+}
+
+// ----------------------------------------------------- assert-piano-roll-keys
+
+SApplyResult SAssertPianoRollKeysAction::apply( SProject * )
+{
+    SMainWindow *win = mainWindow();
+    if( !win ) {
+        qWarning() << "assert-piano-roll-keys: no main window";
+        return { false, nullptr };
+    }
+    const QString desc = win->describePianoRollKeys( clip_ );
+    if( desc.isEmpty() ) {
+        qWarning() << "assert-piano-roll-keys FAILED: no piano roll bound"
+                   << "(clip" << clip_ << ")";
+        return { false, nullptr };
+    }
+    if( ( !contains_.isEmpty() && !desc.contains( contains_ ) )
+        || ( !absent_.isEmpty() && desc.contains( absent_ ) ) ) {
+        qWarning().noquote() << "assert-piano-roll-keys FAILED: seam is"
+                             << ( "\"" + desc + "\"" ) << "- contains"
+                             << ( "\"" + contains_ + "\"" ) << "absent"
+                             << ( "\"" + absent_ + "\"" );
+        return { false, nullptr };
+    }
+    qDebug().noquote() << "assert-piano-roll-keys: OK -" << ( "\"" + desc + "\"" );
+    return { true, nullptr };
+}
+
+void SAssertPianoRollKeysAction::writeXml( QDomElement &elem ) const
+{
+    if( !clip_.isEmpty() )     elem.setAttribute( "clip", clip_ );
+    if( !contains_.isEmpty() ) elem.setAttribute( "contains", contains_ );
+    if( !absent_.isEmpty() )   elem.setAttribute( "absent", absent_ );
+}
+
+bool SAssertPianoRollKeysAction::readXml( const QDomElement &elem, int )
+{
+    clip_     = elem.attribute( "clip" );
+    contains_ = elem.attribute( "contains" );
+    absent_   = elem.attribute( "absent" );
+    return true;
+}
+
 // -------------------------------------------------------- assert-track-head
 
 SApplyResult SAssertTrackHeadAction::apply( SProject * )
@@ -901,6 +1047,18 @@ static const bool s_reg_asserteventeditor =
     ( SActionRegistry::instance().registerType(
           QStringLiteral( "assert-event-editor" ),
           [] { return new SAssertEventEditorAction; } ),
+      true );
+
+static const bool s_reg_assertpianorollplayhead =
+    ( SActionRegistry::instance().registerType(
+          QStringLiteral( "assert-piano-roll-playhead" ),
+          [] { return new SAssertPianoRollPlayheadAction; } ),
+      true );
+
+static const bool s_reg_assertpianorollkeys =
+    ( SActionRegistry::instance().registerType(
+          QStringLiteral( "assert-piano-roll-keys" ),
+          [] { return new SAssertPianoRollKeysAction; } ),
       true );
 
 static const bool s_reg_asserttrackhead =
