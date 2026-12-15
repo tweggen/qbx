@@ -662,7 +662,8 @@ protocol as built is shell inv. 97 item 3.
    nothing. The holes of QBX-436 were NOT this gate (it refused nothing in
    any run) but D2's "one explicit reposition", which opened a new ring run
    and dropped the queued timeline: a new plan while playing now keeps the
-   queued run and repositions at its end.
+   queued run and repositions at its end, unless a top-level member joins
+   (then the queued blocks lack it, and it still starts over at the clock).
 5. **Not fixed, recorded**: one ring entry carries every live member, so a
    flip of one top-level member while another stays live cannot be gated
    per member; and the tail's render of the departing instrument, alongside

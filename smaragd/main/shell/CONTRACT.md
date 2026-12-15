@@ -418,7 +418,8 @@ Phase 6 splits it into narrow context interfaces.
     TOP-LEVEL member joins the master's closure (`topLevel` grows); an arm
     that leaves it unchanged - a child of a folder that is already live - did
     not change the root page, and its gate would have silenced the whole live
-    lane until the root re-froze. The reposition is the PLAN variant: while
+    lane until the root re-froze. Unless a top-level member joins, the
+    reposition is the PLAN variant: while
     playing it keeps the run the pump has queued and goes on from its end
     (playback CONTRACT, "LiveGraphPump"), where `requestReposition()` dropped
     every queued block and left the RT nothing until the new plan's first
@@ -5029,11 +5030,17 @@ race on freed memory, which a passing run cannot show).
        (4 s) it finishes anyway and counts `tailTimeouts` (`describe()`). The
        fixed 250 ms it replaces ended the tail whether or not that page had
        landed: measured with the re-summed page held back 800 ms, the track
-       silent for 765 ms. While a tail is pending and no member arrived (a
-       member left, others stay), the plan without it is published by the
-       tail's end, not over the tail.
+       silent for 765 ms. When members stay live, the rebuild that starts
+       the tail publishes the plan without the departing ones at once, as
+       before, and the tail's end republishes nothing: the second
+       publication repositioned every staying processor for no reason (on
+       main the staying track lost a block 250 ms after the disarm).
    (f) **A NEW PLAN ON THE PLAYING TIMELINE KEEPS THE QUEUED RUN**
-       (`LiveGraphPump::requestPlanReposition()`, inv. 12's amendment).
+       (`LiveGraphPump::requestPlanReposition()`, inv. 12's amendment)
+       unless a TOP-LEVEL member joined: the queued blocks lack it, and a
+       root page that lacks it too can land inside them (measured: the
+       arriving track missing for 1024 frames when they were kept), so such
+       an arm starts over at the clock, as before.
    LIMITS, recorded for the author: (1) the PHASE of a note held longer than
    the instruments' 4 s pre-roll can STEP at a later page boundary after a
    hand-back (measured 0.42 - 0.75 rad on the test sine, at 262144 or 327680,
@@ -5044,10 +5051,15 @@ race on freed memory, which a passing run cannot show).
    of ONE top-level member while ANOTHER top-level member stays live is a
    single ring entry for both, so the gate cannot keep one and refuse the
    other: on the re-summed page's arrival the staying member is not heard
-   from the refused entries (up to a lead, plus the poll, on a disarm), and
-   on an arm it is not heard while the arm's entries wait for the new page.
-   The tickets' cases - one track, or a child of a live folder - have no such
-   member.
+   from the refused entries (up to a lead, on a disarm), and on an arm it is
+   not heard while the arm's entries wait for the new page. Measured with
+   two top-level sines, one armed throughout and the other armed and
+   disarmed while playing: the staying track lost 1024 frames at the arm
+   and ~905 at the disarm (3/3 runs; main: 1024 at the arm 1/2, 1024 at the
+   disarm and 1024 more 250 ms later), the arriving one 1024 at its arm
+   (1/3). Fixing it needs the flipping member's share of the ring carried
+   apart from the rest: QBX-438. The tickets' cases - one track, or a child
+   of a live folder - have no such member.
 4. **A REPUBLISH NEVER CANCELS A PENDING FLIP.** `twSpeaker::setLiveMasterClosure()`
    runs on every publication and used to re-sync the read-ahead as a
    seek-adopted target every time, which silently turned a pending running
@@ -5096,6 +5108,15 @@ disarm -- each leaving exactly its one seam interval, through
 passed-over beat, the move carried across a republish and across an arm's
 reposition, a count-in through a shrink and a grow keeping four beats, a seek
 ending the move).
+The ring protocol (item 3, QBX-436/437): `live_handback_no_doubling` (one
+track armed and disarmed while playing, 1.0 s and 1.5 s apart, and with the
+re-summed page held back 800 ms by `set-readahead-hold`: every 8000-frame
+window of the sustained note at one note's level +-3 %, `tailTimeouts=0`),
+`live_folder_child_flip` (a child of a live folder armed and disarmed twice
+while playing, constrain off, D moving: no silent run over 64 frames on the
+constant backing, `gate=0/0`), `live_folder_instrument_lag` (D)'s two
+continuity windows, and `playback_test` "QBX-437" (the disarm cut and the
+verdict-keyed fade, frame by frame).
 **The late take is gone (proposal 60 M11, QBX-415).** M10 merged ahead of M11
 with a KNOWN LIMIT the author accepted on 2026-12-12: with constrain off, a take
 recorded while monitoring through a latent chain landed D frames late, because
@@ -5112,7 +5133,13 @@ raised to the publication's epoch (`twlive::ringGateEpoch`) and the epoch-0
 flip for a D-only change (`twlive::backingFlipEpoch`) are gated at UNIT level
 only (`playback_test` "M10 T4" and "M10 D-only"): on the cases' graphs the
 pages and the flip land within a pull, so no qxa bites, and a call site that
-stopped calling them would be seen by nothing; Windows and macOS.
+stopped calling them would be seen by nothing; Windows and macOS. Of item 3's
+ring protocol: the tail's END ON EVIDENCE is told apart from a fixed tail
+only when the fixed tail is shorter than the hold (a 1000 ms fixed tail
+passes the 800 ms case); the `kDisarmTailMaxMs` cap is reached by no case;
+a Closure's tail (still the fixed `kDisarmTailMs`); the two LIMITS (the
+phase step, and a flip beside another live top-level member, QBX-438); the
+2.5 ms level rise or dip at the flip is inside the windows, not bounded.
 
 ## inv. 98 — CONSTRAIN DELAY COMPENSATION stops delaying the backing and nothing else; live paths stay aligned with each other through REAL delay lines (proposal 60 M10, D3, D14, D15; QBX-414)
 
@@ -5190,10 +5217,12 @@ with constrain on, the lag moving under held notes with one voice each, a
 live track's own instrument at lag 0) and `playback_test` "QBX-430" (sample
 for sample against the frozen chain and the cold render at each lag across
 the flips). What is heard at such a flip is recorded there: the instrument's
-material repeats or skips Lin frames with a hard cut. NOT GATED, a defect
-(QBX-436): with constrain off, arming or disarming a child of an
-ALREADY-LIVE folder while playing has dropped whole 1024-frame blocks of
-the live lane (every channel exactly 0) at the flip, timing-dependent.
+material repeats or skips Lin frames with a hard cut. Arming or disarming
+a child of an ALREADY-LIVE folder while playing used to drop whole 1024-frame
+blocks of the live lane (every channel exactly 0) at the flip (QBX-436); fixed
+in the ring's arm protocol (inv. 97 item 3) and gated by
+`live_folder_child_flip` and the continuity windows of
+`live_folder_instrument_lag` (D).
 
 ## inv. 99 — the DEFAULT MONITORING is LIVE: changing `recording/defaultMonitorMode` re-derives the live lane of every track whose monitor mode is Default at once - armed, stopped or playing, with no re-arm - and a track set by hand is not touched (QBX-141)
 

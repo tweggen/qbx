@@ -662,6 +662,9 @@ private:
     // root page carries (0: a tail that waits only kDisarmTailMs, as under a
     // Closure); the tail ends on evidence (checkDisarmTail_).
     std::uint64_t disarmEpoch_ = 0;
+    // The pump's plan is the disarm's TAIL plan (the departing members still
+    // in it); false once a rebuild published the plan without them.
+    bool          tailPlanLive_ = false;
     qint64        disarmStartedMs_ = 0;
     quint64       tailTimeouts_ = 0;
     void checkDisarmTail_();

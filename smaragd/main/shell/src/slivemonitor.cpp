@@ -1571,6 +1571,7 @@ bool SLiveMonitor::refreshPlan_()
         departing_   = current_;
         disarmEpoch_ = linearNow ? flipPrime : 0;
         publishPlan( current_, 0, flipPrime );
+        tailPlanLive_ = true;
         // THE TAIL IS ONLY FOR A HAND-BACK THAT SOMEBODY IS LISTENING TO.
         // While the frozen lane is not PLAYING there is no root page being
         // served, so there is nothing for the ring to cover and no reason to
@@ -1688,19 +1689,22 @@ bool SLiveMonitor::refreshPlan_()
     //    rates are equal. Refusing loudly beats monitoring at the wrong pitch.
     if( !liveOpened_ && !openLiveOrRefuse_() ) return true;
 
-    // 7. publish, then one explicit reposition - onto the timeline already
-    //    playing, which keeps what the pump has queued (QBX-436).
+    // 7. publish, then one explicit reposition.
     //
-    //    NOT while a disarm tail is pending and nothing arrived (a member left,
-    //    others stay): this plan, without the departing members, would replace
-    //    the tail plan at once, and the departing track would be heard from
-    //    nowhere until the re-summed page landed. finishDisarm() publishes it
-    //    when that page is served (QBX-437).
-    const bool tailPending = disarmTimer_->isActive() && arriving.ordered.empty()
-                             && arriving.arrangements.empty();
-    if( !tailPending ) {
-        publishPlan( current_, flipEpoch, 0 );
-        if( pump_ ) pump_->requestPlanReposition();
+    //    QBX-436: when no TOP-LEVEL member joined, onto the timeline already
+    //    playing, KEEPING what the pump has queued - the root page did not
+    //    change, so the queued blocks are as right as they were, and dropping
+    //    them left the RT nothing until this plan's first block came back from
+    //    its chase and pre-roll (a whole block of the lane at exactly 0).
+    //    A top-level ARRIVAL still starts over at the clock's next frame: the
+    //    queued blocks lack the arriving track, and the root page that lacks it
+    //    too can land inside them (measured: the arriving track missing for
+    //    1024 frames when they were kept).
+    publishPlan( current_, flipEpoch, 0 );
+    tailPlanLive_ = false;
+    if( pump_ ) {
+        if( topArriving ) pump_->requestReposition();
+        else              pump_->requestPlanReposition();
     }
     requestLiveChase();
     if( !demandTimer_->isActive() ) demandTimer_->start();
@@ -1849,7 +1853,7 @@ void SLiveMonitor::finishDisarm()
     // is nothing to hand back here - only the plan to drop.
     if( current_.empty() ) {
         stopPump();
-    } else {
+    } else if( tailPlanLive_ ) {
         // The departing members are back in the root page (that is what
         // ended the tail), the staying ones never were: no gate (QBX-436),
         // and the queued run is kept.
@@ -1857,6 +1861,11 @@ void SLiveMonitor::finishDisarm()
         if( pump_ ) pump_->requestPlanReposition();
         requestLiveChase();
     }
+    // ...and when the rebuild that started the tail already published the
+    // plan without them (members stayed), there is nothing to republish: a
+    // second publication repositioned every staying processor for nothing
+    // (main: the staying track lost a block 250 ms after a disarm).
+    tailPlanLive_ = false;
     detachLiveEvents( gone );          // idempotent
     setClosureOwned( gone, false );   // idempotent; the belt to the braces above
 
