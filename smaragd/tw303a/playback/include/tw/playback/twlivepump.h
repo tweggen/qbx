@@ -95,6 +95,18 @@ public:
     // the first block after a transport action a race. Consumed by the pump;
     // safe from any thread.
     void requestReposition() { repositionReq_.store( true, std::memory_order_release ); }
+    // THE SAME, FOR A NEW PLAN ON THE TIMELINE ALREADY PLAYING (QBX-436): an
+    // arm, a disarm or a re-derived member while the transport runs. The
+    // processors forget continuity and chase as for any reposition, but at
+    // the end of what is already QUEUED, and the queued run is KEPT: it is
+    // the same timeline, rendered, and the RT is playing it. Abandoning it
+    // (a new run from the clock's next frame) left the RT nothing to play
+    // until the new plan's first block - a pre-roll later - and dropped a
+    // whole device block of the live lane on a loaded box. Outside that case
+    // (stopped, a transport edge, the clock outside what was rendered, or a
+    // requestReposition() pending as well) it is a plain requestReposition().
+    void requestPlanReposition()
+    { planRepositionReq_.store( true, std::memory_order_release ); }
     bool running() const { return running_.load( std::memory_order_acquire ); }
 
     // ONE block, on the CALLING thread. Marks the caller as a live thread (so
@@ -106,6 +118,9 @@ public:
     // --- counters -----------------------------------------------------------
     std::uint64_t blocks()            const { return blocks_.load( std::memory_order_relaxed ); }
     std::uint64_t repositions()       const { return repositions_.load( std::memory_order_relaxed ); }
+    // QBX-436: the repositions that KEPT the queued run (requestPlanReposition()
+    // on the timeline already playing). Counted inside repositions() too.
+    std::uint64_t keptRepositions()   const { return keptRepositions_.load( std::memory_order_relaxed ); }
     // QBX-214: late wake-ups that were absorbed as a CATCH-UP (a forward jump
     // of at most twPluginSlotProcessor::kLiveCatchUpMaxFrames while playing)
     // rather than a reposition. Counted apart so repositions() still means
@@ -152,7 +167,7 @@ private:
     // keepsTimeline (QBX-428): the reposition lands on the timeline the RT is
     // already playing, so a positional move survives it; false ends it.
     void applyReposition( const twLivePlan &plan, offset_t want,
-                          bool keepsTimeline = false );
+                          bool keepsTimeline, bool keepRun = false );
     // Everything below runs on the pump thread (or the harness's caller).
     void renderTrack( const twLivePlan &plan, int index, length_t frames, offset_t pos );
     // Sum one frozen input's page at `pos` into `dst` (planar, `channels` x
@@ -229,6 +244,7 @@ private:
     std::uint64_t blockIndex_ = 0;     // blocks since the last reposition
     std::uint64_t lastSeq_    = 0;
     std::atomic<bool> repositionReq_{ false };
+    std::atomic<bool> planRepositionReq_{ false };   // QBX-436
     // The clock's stall counter as last seen, and the input frames still owed
     // to a resync (QBX-320). Re-anchored at start(), so a stall from before
     // this run of the pump -- a different arm, a different input backlog --
@@ -257,6 +273,7 @@ private:
 
     std::atomic<std::uint64_t> blocks_{ 0 };
     std::atomic<std::uint64_t> repositions_{ 0 };
+    std::atomic<std::uint64_t> keptRepositions_{ 0 };
     std::atomic<std::uint64_t> catchUps_{ 0 };
     std::atomic<std::uint64_t> frozenMisses_{ 0 };
     std::atomic<std::uint64_t> shortfalls_{ 0 };

@@ -61,17 +61,22 @@ class MidiOutScheduler;
  *   6. openLive() if this is the first lane, then requestReposition()
  *
  * DISARM is the mirror (design D2's "the plan's last block carries flipEpoch'"):
- *   1. retireComponentNodes(closure)
- *   2. un-wire, bump  -> the frozen sum wants the track back
- *   3. flipEpochPrime = the root rewire's contentEpochNow()
+ *   1. retireComponentNodes(closure), release ownership
+ *   2. T = the root rewire's contentEpochNow() + 1, and the ring's DISARM CUT
+ *      (T, the next plan generation): every entry already queued holds the
+ *      departing track too, so it is gated like a tail entry (QBX-437)
+ *   3. un-wire, bump  -> the frozen sum wants the track back (epoch >= T)
  *   4. publish the TAIL plan - the departing members are still rendered - with
- *      flipEpochPrime, so the RT keeps summing the ring while the page it
- *      serves still LACKS the track and stops the moment the re-summed one
- *      lands
- *   5. after kDisarmTailMs: publish the plan without them (or stop the pump),
- *      then setLiveOwned(false) + forgetContinuity(), then bump AGAIN so any
- *      page frozen during the tail (which would have been silent for that
- *      track) is stale rather than adopted, then closeLive() if nothing is live
+ *      flipEpochPrime = T, so the RT keeps summing the ring while the page it
+ *      serves still LACKS the track, and fades it out the moment the
+ *      re-summed one is served
+ *   5. when the RT has served a page that new (polled; capped at
+ *      kDisarmTailMaxMs): publish the plan without them (or stop the pump),
+ *      then closeLive() if nothing is live
+ * Steps 2-5 apply only when a TOP-LEVEL member leaves: a child of a folder
+ * that stays live never was in the root page, so there is nothing to wait
+ * for, and the arm's gate likewise applies only to a top-level member that
+ * joins (QBX-436).
  *
  * Step 5's window is the one place where a freeze worker and the pump can both
  * reach a processor. That is not an oversight: zero overlap and zero gap cannot
@@ -91,6 +96,13 @@ public:
     /// Long enough for a re-summed root page to land, short enough that the
     /// ownership overlap above is measured in blocks rather than seconds.
     static constexpr int kDisarmTailMs = 250;
+    /// QBX-437: a disarm tail over a LINEAR master does not end after
+    /// kDisarmTailMs but when the RT has SERVED the re-summed root page (the
+    /// ring's servedRootEpoch() reaches the disarm epoch), asked every
+    /// kDisarmPollMs - and at the latest after kDisarmTailMaxMs, when it ends
+    /// anyway and says so (`tailTimeouts`).
+    static constexpr int kDisarmPollMs    = 10;
+    static constexpr int kDisarmTailMaxMs = 4000;
     /// The re-rooted horizon demand tick (design D3). A sibling of the
     /// readahead's own 20 ms tick, and for the same reason: the pump never
     /// demands, so somebody on the main thread has to.
@@ -646,6 +658,16 @@ private:
 
     QTimer *disarmTimer_ = nullptr;
     QTimer *demandTimer_ = nullptr;
+    // QBX-437: the disarm tail. `disarmEpoch_` is the epoch the re-summed
+    // root page carries (0: a tail that waits only kDisarmTailMs, as under a
+    // Closure); the tail ends on evidence (checkDisarmTail_).
+    std::uint64_t disarmEpoch_ = 0;
+    qint64        disarmStartedMs_ = 0;
+    quint64       tailTimeouts_ = 0;
+    void checkDisarmTail_();
+    // QBX-437: every plan handed to the pump gets the next generation, which
+    // the ring entries carry (twLivePlan::generation).
+    std::uint64_t planGen_ = 0;
     std::vector<std::shared_ptr<void> >  demands_;   // one handle per frozen root
 
     // QBX-292: why each ARMED track is not live. planSkips_ is the plan's

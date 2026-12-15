@@ -413,7 +413,18 @@ Phase 6 splits it into narrow context interfaces.
     ARM: `retireComponentNodes(closure)` → `setLiveOwned(true)` → wire the
     exclusion + invalidate PER MEMBER → read the ROOT REWIRE's
     `contentEpochNow()` as `flipEpoch` → open the INPUT → `openLive()` →
-    publish the plan → `requestReposition()`.
+    publish the plan → `requestPlanReposition()`.
+    AMENDED BY QBX-436 (2026-12-15): `flipEpoch` is taken only when a
+    TOP-LEVEL member joins the master's closure (`topLevel` grows); an arm
+    that leaves it unchanged - a child of a folder that is already live - did
+    not change the root page, and its gate would have silenced the whole live
+    lane until the root re-froze. The reposition is the PLAN variant: while
+    playing it keeps the run the pump has queued and goes on from its end
+    (playback CONTRACT, "LiveGraphPump"), where `requestReposition()` dropped
+    every queued block and left the RT nothing until the new plan's first
+    block came back from its chase and pre-roll - measured as one or two
+    1024-frame blocks of the WHOLE live lane at exactly 0, `ring=` showing
+    `dropped`/`starved`, never `gated`.
 
 13. **DISARM RELEASES OWNERSHIP BEFORE THE RE-WIRE, and the other order is a
     bug that looks like the right one.** `setLiveOwned(false)` runs while the
@@ -426,6 +437,11 @@ Phase 6 splits it into narrow context interfaces.
     tail and eight `liveOwnedRefusals`. The departing members keep being
     rendered by the pump for `kDisarmTailMs` after that, carrying
     `flipEpochPrime`, which is what covers the hole while the root re-freezes.
+    AMENDED BY QBX-437 (2026-12-15), shell inv. 97 item 3 has the protocol:
+    the disarm epoch T is read BEFORE the re-wire (root epoch + 1), the ring's
+    DISARM CUT gates the entries already queued like tail entries, and the
+    tail ends when the RT has SERVED a root page of epoch T or newer, not
+    after a fixed `kDisarmTailMs` (which now times only a Closure's tail).
 
 14. **The tail only runs while the frozen lane is PLAYING.** With no root page
     being served there is nothing for the ring to cover, and holding a
@@ -4972,6 +4988,66 @@ race on freed memory, which a passing run cannot show).
    is raised to the same epoch, so an entry built for the new D is never summed
    onto a root read at the old offset (trap T4). A change of D alone (constrain,
    a live member's latency) holds nothing: the next pull flips.
+   **THE ARM/DISARM PROTOCOL OF THE RING (QBX-436, QBX-437, 2026-12-15).** The
+   author's rule (`live-handback-no-doubling-not-accepted`): a flip while
+   playing neither doubles nor drops the track's own material, not for one
+   block. Over a LINEAR master the RT adds each ring entry to the root page
+   it serves, so an entry must be summed exactly when that page lacks what
+   the entry holds:
+   (a) **THE GATES ARE FOR THE ROOT PAGE ONLY.** An arm gates its entries
+       (`flipEpoch`) only when a TOP-LEVEL member joins the master's closure,
+       a disarm runs its tail and cut only when one leaves it. A child of a
+       folder that stays live was never in the root page (the folder is
+       nulled there): its flip gates nothing (`describePlan()`'s `gate=0/0`),
+       as an arrangement member's does (QBX-286).
+   (b) **THE DISARM EPOCH IS READ BEFORE THE RE-WIRE.** T = the root rewire's
+       `contentEpochNow()` + 1, read after ownership is released and before
+       `applyExclusion()`, is the first epoch the un-wire can produce. The tail
+       plan carries it as `flipEpochPrime`.
+   (c) **THE DISARM CUT.** The entries the pump queued before it adopts the
+       tail plan - up to a lead of them - hold the departing track too, but
+       carry the previous plan's gate (an arm epoch, or none): a re-summed
+       page landing inside the lead had them summed on top of it, the track
+       DOUBLED for one or two blocks (measured on main: rms 0.223 = 2 x 0.111
+       over 1024 frames, 1.0 s after the arm). They cannot be re-stamped, so
+       BEFORE the bump the monitor publishes `twLiveMixRing::setDisarmCut(T,
+       next plan generation)`: every entry of an older plan generation
+       (`twLivePlan::generation`, committed with each entry) is gated as a
+       disarm entry on T.
+   (d) **THE CROSSFADE FOLLOWS THE VERDICT.** The ring fades out over the
+       first span the disarm gate REFUSES (the re-summed page has just brought
+       the track back) and fades in on the first span summed after any
+       refusal. It used to fade out on the first entry CARRYING a disarm
+       epoch, which silenced the departing track from the disarm until the
+       re-summed page landed. Left at the flip: the page takes the track back
+       hard while the ring fades over 2.5 ms (120 frames at 48 kHz), so the
+       track's level rises for those frames (one 128-frame slice at ~1.5x).
+   (e) **THE TAIL ENDS ON EVIDENCE.** The monitor polls (`kDisarmPollMs`) the
+       ring's `servedRootEpoch()` - the newest root epoch the RT has summed
+       against - and finishes the disarm when it reaches T; the pump has
+       rendered the departing members until then. After `kDisarmTailMaxMs`
+       (4 s) it finishes anyway and counts `tailTimeouts` (`describe()`). The
+       fixed 250 ms it replaces ended the tail whether or not that page had
+       landed: measured with the re-summed page held back 800 ms, the track
+       silent for 765 ms. While a tail is pending and no member arrived (a
+       member left, others stay), the plan without it is published by the
+       tail's end, not over the tail.
+   (f) **A NEW PLAN ON THE PLAYING TIMELINE KEEPS THE QUEUED RUN**
+       (`LiveGraphPump::requestPlanReposition()`, inv. 12's amendment).
+   LIMITS, recorded for the author: (1) the PHASE of a note held longer than
+   the instruments' 4 s pre-roll can STEP at a later page boundary after a
+   hand-back (measured 0.42 - 0.75 rad on the test sine, at 262144 or 327680,
+   in about half the runs; none after an insert or a note edit while
+   playing): during the tail the pump renders the departing instrument while
+   the freeze path re-freezes it, and a page frozen after the pump touched the
+   processor pre-rolls from 4 s back, short of the note's onset. (2) A flip
+   of ONE top-level member while ANOTHER top-level member stays live is a
+   single ring entry for both, so the gate cannot keep one and refuse the
+   other: on the re-summed page's arrival the staying member is not heard
+   from the refused entries (up to a lead, plus the poll, on a disarm), and
+   on an arm it is not heard while the arm's entries wait for the new page.
+   The tickets' cases - one track, or a child of a live folder - have no such
+   member.
 4. **A REPUBLISH NEVER CANCELS A PENDING FLIP.** `twSpeaker::setLiveMasterClosure()`
    runs on every publication and used to re-sync the read-ahead as a
    seek-adopted target every time, which silently turned a pending running

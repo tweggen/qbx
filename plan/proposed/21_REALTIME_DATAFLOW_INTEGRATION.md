@@ -633,3 +633,38 @@ the track was armed.
 6. **Not gated**:
    - The drain's 250 ms bound on a real long asset. A build that long is still discarded and counted.
    - Recording in Auto (live-owned while recording) takes the same path, but no case records.
+
+### 13.5 QBX-437 / QBX-436 (2026-12-15): corrections to D2's flip
+
+D2's text above stands as written; three of its claims were not what the code
+did, and one assumption was wrong. Measured on main 620cee6f with the ring's
+counters (now in `SLiveMonitor::describe()`, `ring=`) and capture cases; the
+protocol as built is shell inv. 97 item 3.
+
+1. **"The plan's last block carries flipEpoch'" did not cover the blocks
+   before it.** Entries queued before the pump adopted the tail plan carried
+   the arm's `flipEpoch` and no `flipEpoch'`; a re-summed page landing inside
+   the lead had them summed on top - the departing track DOUBLED for 1024 -
+   2048 frames, a disarm 1.0 - 2.0 s after the arm. Now the disarm publishes a
+   cut (epoch, plan generation) to the ring before its re-wire, and the queued
+   entries are gated like tail entries.
+2. **"The RT keeps summing the ring while rootPage.contentEpoch < flipEpoch'"
+   was not true.** The RT faded the ring out on the first entry carrying
+   `flipEpoch'`, whatever page it served, and the tail ended after a fixed
+   250 ms: with the re-summed page 800 ms late the track was silent for 765 ms.
+   The fade now follows the gate's verdict, and the tail ends when the RT has
+   served a page of the disarm epoch (capped at 4 s).
+3. **"A 2-3 ms crossfade smooths both flips"**: it does, as a 2.5 ms level
+   rise (disarm) or dip (arm) of the flipping track. The root page switches
+   hard.
+4. **The gate assumed the flipping track enters or leaves the ROOT page.** A
+   child of a folder that is already live does neither; its flip now gates
+   nothing. The holes of QBX-436 were NOT this gate (it refused nothing in
+   any run) but D2's "one explicit reposition", which opened a new ring run
+   and dropped the queued timeline: a new plan while playing now keeps the
+   queued run and repositions at its end.
+5. **Not fixed, recorded**: one ring entry carries every live member, so a
+   flip of one top-level member while another stays live cannot be gated
+   per member; and the tail's render of the departing instrument, alongside
+   the freeze path's, can step the phase of a note held past the 4 s
+   pre-roll at a later page boundary (shell inv. 97 item 3, LIMITS).
