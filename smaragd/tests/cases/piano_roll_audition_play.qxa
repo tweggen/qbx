@@ -20,10 +20,12 @@
   level +-3 %: a doubled E4 reads twice that, a dropped one 0, and either over
   more than ~250 frames of an 8000-frame window leaves the band.
 
-  THIS CASE FAILS TODAY, ON PURPOSE (QBX-437): the hand-BACK doubles the E4
-  for one 1024-frame block (3/3 runs, and 3/3 again with the hold stretched
-  to 3 s), the same race the arm path shows for an arm-track and a disarm
-  1.0 - 1.5 s apart. The window is not relaxed.
+  THE HAND-BACK (QBX-437): before PR #547 it doubled the E4 for one
+  1024-frame block (3/3 runs, and 3/3 with the hold stretched to 3 s), the
+  race the arm path showed for an arm-track and a disarm 1.0 - 1.5 s apart.
+  With #547's disarm cut it passes (5/5 on the merge, this case unchanged).
+  What a level band cannot see, and is left: the frozen render resumes the
+  sustained E4 at its own phase, a step of 0.13 - 0.16 at one block boundary.
 
   The windows are ABSOLUTE (capture frame N is project frame N: the transport
   starts the device, as in live_midi_on_top). D stays 0 through the hold.
