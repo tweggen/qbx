@@ -1080,7 +1080,16 @@ Known debt:
     plays with them instead of Lin early (an instrument has Lin 0 unless its
     input, the folder's clip sum, is latent). The live pump's lag reaches
     that branch too, so a live folder instrument over latent live lanes runs
-    at P - insertLin[0] (not gated). In the first Lin frames that
+    at P - insertLin[0] (QBX-430; gates: `qxa.live_folder_instrument_lag` --
+    the hits on the frozen render's frames against a backing child with
+    constrain off, on the live material with constrain on, the lag moving
+    0 -> Lin -> 0 under held notes with one voice each, and a live track's
+    own instrument at lag 0 by `assert-live-plan autoLag=`; `playback_test`
+    "QBX-430" -- the live folder chain equal to the frozen chain sample for
+    sample, and across both flips every frame the cold render at its lag:
+    one reset and one note-on at the arm, a catch-up at the disarm, never
+    two voices. At a flip the instrument's material repeats or skips Lin
+    frames with a hard cut, no crossfade). In the first Lin frames that
     position is negative: no events, and a context the plugin sees as a
     count-in. Lin 0 is the old render, byte for byte (inv. 7). Gates:
     `qxa.latency_note_feed_follows` (the hits on the dry frames, a

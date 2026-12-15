@@ -1,0 +1,227 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-430 (PROPOSAL 60 D10, QBX-425 x QBX-426): A LIVE FOLDER INSTRUMENT OVER
+  A LATENT LIVE CHILD RUNS ON ITS MATERIAL, AT P - insertLin[0].
+
+  Since QBX-426 the live pump hands each slot its live Lin
+  (twLiveTrackPlan::insertLin[k]); since QBX-425 an instrument consumes that
+  lag for its whole render (feed, context, lanes, continuity, chase,
+  pre-roll). So slot 0 of a live folder whose live children are latent plays
+  its hits where its material is, as the frozen graph does.
+
+  The folder Fold (0) holds NassauDigital in slot 0 (one zone, every key,
+  test_autosaw.wav: a constant 0.231-RMS sawtooth, so a level is a level
+  wherever it is read) and four lanes:
+    Back  (0,0): test_autosaw.wav clips at 240000 and 528000, hard LEFT;
+    Notes (0,1): a MIDI clip and no instrument, so its notes bubble up to
+                 Fold: key 60 at 288000 and at 576000, 4 s each (held);
+    Late  (0,2): tw.test.clap.sine, then tw.test.clap.latency at 4800, armed
+                 for MIDI (no notes: silent), monitor on;
+    Plain (0,3): tw.test.clap.sine, armed for MIDI, monitor on.
+  The voice is centred, so the RIGHT channel holds the instrument alone and
+  the LEFT holds Back plus the instrument. Every onset is measured as R - L in
+  one file (assert-audio-onset refChannel): both lanes leave the same pump
+  block, so the difference carries no scheduling jitter.
+
+  (F) THE FROZEN GRAPH, the reference: Late's latent path makes Fold's clip
+      sum carry 4800, so Fold's slot 0 has Lin 4800 and runs at P - Lin
+      (QBX-425): R - L = 48000 for both pairs.
+  (A) CONSTRAIN OFF, Late armed alone while playing: D = 4800, and the plan
+      hands Fold's instrument automationLag 4800 (autoLag= Fold:4800/[4800]).
+      Late's own instrument, a live track instrument with no live children in
+      front of it, keeps lag 0 (Late:4800/[0,0]). R - L = 48000: the frozen
+      render's. Back is a frozen input of Fold, read at pos - D, and the
+      instrument at pos - 4800: the same material.
+  (C) CONSTRAIN ON: D = 0, the lags unchanged (shell inv. 98 item 5:
+      constrain moves the backing, never the live lane's processing). Back is
+      read on time and the instrument stays on its live material:
+      R - L = 48000 + 4800 = 52800.
+  (D) THE LAG MOVES WHILE PLAYING. Plain armed (Fold live, lag 0, D 0), then
+      Late armed under the HELD first note (lag 0 -> 4800: the material jumps
+      back, the instrument repositions - reset, then a pre-roll from the
+      note's own start rebuilds the voice) and disarmed under the held second
+      note (4800 -> 0: forward by 4800 > kLiveCatchUpMaxFrames, a reposition
+      again). Pair 1 (before the arm) R - L = 48000, pair 2 (after it) 48000.
+      Each held voice is ONE voice across its flip: the instrument-only right
+      channel holds the single-voice level over the voice (a doubled voice
+      is twice it, a dropped one a fraction).
+
+  Measured on main (620cee6f), where this already holds: (F) 48000 / 48000,
+  (A) 48000, (C) 52800, (D) 48000 / 48000, the held-voice level 0.2304
+  across both flips (0.2290 in a run with two of QBX-436's holes). With the
+  pump passing 0 for slot 0 (QBX-430's sabotage arm): (A) 43200 (the hits
+  4800 EARLY against their material), (C) 48000, (D) pair 2 43200. With the
+  lags dropped under constrain (the rejected design): (C) 48000.
+
+  WHAT IS AUDIBLE AT THE FLIP, recorded, not gated here: the instrument's
+  material repeats 4800 frames at the arm and skips 4800 at the disarm, with
+  a hard cut (a reposition, no crossfade; a frozen input's moved read is
+  crossfaded, shell inv. 98 item 4). playback_test "QBX-430" pins it frame
+  for frame. ALSO MEASURED, a separate defect (QBX-436), not asserted here:
+  with constrain off the flips have dropped whole 1024-frame blocks of the
+  live lane - Back and the instrument alike, both channels exactly 0 - zero
+  to two per flip, run to run. Not seen with constrain on (D unmoved) nor
+  with Fold's instrument removed, and seen with the lag sabotaged to 0, so it
+  is not the instrument's lag. The level windows below allow for it (four
+  holes cost the window 0.004).
+
+  Env (CMakeLists.txt): SMARAGD_CAPTURE_SPEED=1, RUN_SERIAL; no audio input
+  backend (both armed tracks are MIDI instrument tracks).
+-->
+<SActionScript version="1" name="live_folder_instrument_lag">
+
+  <setup project="new"/>
+
+  <actions>
+    <!-- The constrain key is per-USER and this run's config dir outlives it:
+         start from OFF and put whatever was there back at exit. -->
+    <set-option key="transport/constrainDelayCompensation" value="false"
+                restoreAtExit="1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-sample trackPath="1" filePath="../test_autosaw.wav" timePos="240000"/>
+    <add-sample trackPath="1" filePath="../test_autosaw.wav" timePos="528000"/>
+    <insert-midi-clip trackPath="2" timePos="0" duration="38400" name="Hits"/>
+    <add-note clip="2,0" tick="11520" dur="7680" key="60" velocity="127" channel="0"/>
+    <add-note clip="2,0" tick="23040" dur="7680" key="60" velocity="127" channel="0"/>
+    <!-- After these, top level is Fold (0); it holds 0,0 .. 0,3. -->
+    <reparent-track source="1" destParent="0" destIndex="-1"/>
+    <reparent-track source="1" destParent="0" destIndex="-1"/>
+    <reparent-track source="1" destParent="0" destIndex="-1"/>
+    <reparent-track source="1" destParent="0" destIndex="-1"/>
+    <set-track-name trackPath="0" name="Fold"/>
+    <set-track-name trackPath="0,0" name="Back"/>
+    <set-track-name trackPath="0,1" name="Notes"/>
+    <set-track-name trackPath="0,2" name="Late"/>
+    <set-track-name trackPath="0,3" name="Plain"/>
+    <set-track-pan trackPath="0,0" pan="-1"/>
+
+    <insert-plugin trackPath="0" slotIndex="0"
+                   format="tw" uid="tw.native.nassaudigital"
+                   name="NassauDigital" vendor="Nassau"
+                   path="" nIn="0" nOut="2"/>
+    <add-zone trackPath="0" slotIndex="0" keyLo="0" keyHi="127" rootKey="60" mode="oneshot">
+      <layer src="file:../test_autosaw.wav"/>
+    </add-zone>
+    <assert-instrument-slot trackPath="0" present="1" hasFeed="1"/>
+    <assert-midi-events scope="feed" trackPath="0" kind="note" count="2"/>
+
+    <insert-plugin trackPath="0,2" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <insert-plugin trackPath="0,2" slotIndex="1" format="clap"
+                   uid="tw.test.clap.latency" name="Smaragd Test Latency" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <set-plugin-param trackPath="0,2" slotIndex="1" paramId="1" value="4800"/>
+    <assert-plugin-latency trackPath="0,2" slotIndex="1" contains="cached=4800|"/>
+    <insert-plugin trackPath="0,3" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <set-track-input trackPath="0,2" input="midi:capture:any"/>
+    <set-monitor-mode trackPath="0,2" mode="on"/>
+    <set-track-input trackPath="0,3" input="midi:capture:any"/>
+    <set-monitor-mode trackPath="0,3" mode="on"/>
+
+    <!-- ===== (F) the frozen graph: the reference ======================== -->
+    <assert-path-latency trackPath="0" slot="0" own="0" path="4800" lin="4800"/>
+    <render filename="lfi_frozen.wav" format="wav" quality="10" durationSec="13.0"/>
+    <assert-audio-onset filename="lfi_frozen.wav" channel="1" refChannel="0"
+                        minFrame="48000" maxFrame="48000"/>
+    <assert-audio-onset filename="lfi_frozen.wav" channel="1" refChannel="0" startFrame="500000"
+                        minFrame="48000" maxFrame="48000"/>
+    <assert-render-policy maxMissPages="0"/>
+
+    <!-- ===== (A) constrain off: Late armed alone, while playing ========== -->
+    <set-locator position="96000"/>
+    <toggle-playback play="1"/>
+    <wait-playhead minAdvance="4096" timeoutMs="30000"/>
+    <wait-ms ms="1000"/>
+    <arm-track trackPath="0,2" armed="1"/>
+    <wait-ms ms="300"/>
+    <assert-live-plan contains=" backingDelay=4800 liveLatency=4800 constrain=0 "/>
+    <!-- Fold's instrument: the latent child's path. Late's own instrument
+         (slot 0, no live children in front of it): lag 0. -->
+    <assert-live-plan contains="autoLag=Late:4800/[0,0];Fold:4800/[4800]"/>
+    <wait-playhead position="340000" timeoutMs="30000"/>
+    <wait-ms ms="200"/>
+    <toggle-playback play="0"/>
+    <dump-playback-capture filename="lfi_off.wav" minFrames="230000"/>
+    <!-- The hit on its material: the frozen render's 48000 (the sabotage
+         measured 43200, the hit 4800 early). -->
+    <assert-audio-onset filename="lfi_off.wav" channel="1" refChannel="0" startFrame="100000"
+                        minFrame="48000" maxFrame="48000"/>
+    <arm-track trackPath="0,2" armed="0"/>
+    <wait-ms ms="300"/>
+
+    <!-- ===== (C) constrain on: the lags stay, the backing is on time ===== -->
+    <set-option key="transport/constrainDelayCompensation" value="true"/>
+    <set-locator position="96000"/>
+    <toggle-playback play="1"/>
+    <wait-playhead minAdvance="4096" timeoutMs="30000"/>
+    <wait-ms ms="1000"/>
+    <arm-track trackPath="0,2" armed="1"/>
+    <wait-ms ms="300"/>
+    <assert-live-plan contains=" backingDelay=0 liveLatency=4800 constrain=1 "/>
+    <assert-live-plan contains="autoLag=Late:4800/[0,0];Fold:4800/[4800]"/>
+    <wait-playhead position="340000" timeoutMs="30000"/>
+    <wait-ms ms="200"/>
+    <toggle-playback play="0"/>
+    <dump-playback-capture filename="lfi_on.wav" minFrames="230000"/>
+    <assert-audio-onset filename="lfi_on.wav" channel="1" refChannel="0" startFrame="100000"
+                        minFrame="52800" maxFrame="52800"/>
+    <arm-track trackPath="0,2" armed="0"/>
+    <set-option key="transport/constrainDelayCompensation" value="false"/>
+    <wait-ms ms="300"/>
+
+    <!-- ===== (D) the lag moves under held notes ========================== -->
+    <set-locator position="96000"/>
+    <toggle-playback play="1"/>
+    <wait-playhead minAdvance="4096" timeoutMs="30000"/>
+    <wait-ms ms="1000"/>
+    <arm-track trackPath="0,3" armed="1"/>
+    <wait-ms ms="300"/>
+    <assert-live-plan contains=" backingDelay=0 liveLatency=0 constrain=0 "/>
+    <assert-live-plan contains="autoLag=Plain:0/[0];Fold:0/[0]"/>
+    <!-- Under the first held note (its hit at 288000). -->
+    <wait-playhead position="312000" timeoutMs="30000"/>
+    <arm-track trackPath="0,2" armed="1"/>
+    <wait-ms ms="300"/>
+    <assert-live-plan contains=" backingDelay=4800 liveLatency=4800 constrain=0 "/>
+    <assert-live-plan contains="Fold:4800/[4800]"/>
+    <assert-live-plan contains="Late:4800/[0,0]"/>
+    <assert-live-plan contains="Plain:0/[0]"/>
+    <!-- Under the second held note (its hit at 576000). -->
+    <wait-playhead position="640000" timeoutMs="30000"/>
+    <arm-track trackPath="0,2" armed="0"/>
+    <wait-ms ms="300"/>
+    <assert-live-plan contains="autoLag=Plain:0/[0];Fold:0/[0]"/>
+    <wait-playhead position="800000" timeoutMs="30000"/>
+    <toggle-playback play="0"/>
+    <dump-playback-capture filename="lfi_flip.wav" minFrames="600000"/>
+    <!-- Pair 1, before the arm (lag 0, D 0), and pair 2, after it (lag 4800,
+         D 4800): both on the frozen render's 48000. -->
+    <assert-audio-onset filename="lfi_flip.wav" channel="1" refChannel="0" startFrame="100000"
+                        minFrame="48000" maxFrame="48000"/>
+    <assert-audio-onset filename="lfi_flip.wav" channel="1" refChannel="0" startFrame="400000"
+                        minFrame="48000" maxFrame="48000"/>
+    <!-- ONE voice across each flip: the instrument-only channel at the single
+         voice's level (0.2304 measured; doubled = 0.46, dropped after the
+         flip ~0.09). Voice 1 from its hit (anchored) over the arm; voice 2
+         (capture ~484700 .. ~672000) over the disarm. -->
+    <assert-audio-energy filename="lfi_flip.wav" channel="1" anchorOnset="1"
+                         startFrame="2400" frameCount="177600" minRms="0.20" maxRms="0.26"/>
+    <assert-audio-energy filename="lfi_flip.wav" channel="1" startFrame="490000"
+                         frameCount="170000" minRms="0.20" maxRms="0.26"/>
+    <arm-track trackPath="0,3" armed="0"/>
+
+    <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="1"/>
+  </assertions>
+
+</SActionScript>
