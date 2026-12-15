@@ -42,6 +42,7 @@
 #include <mutex>
 #include <thread>
 #include <cstdlib>
+#include <functional>
 #include <map>
 #include <vector>
 
@@ -623,6 +624,99 @@ private:
     mutable bool              attacked_ = false;
     mutable bool              chaseReq_ = false;
     mutable int               attacks_  = 0;
+};
+
+// QBX-430: a 0-in / 2-out generator whose output names WHICH VOICES are
+// sounding and HOW FAR into each one it is, sample-accurately: every voice adds
+// 0.25 + 0.001 * (age % 97), age counted in frames from its note-on. So a page
+// played at the wrong timeline position, a voice re-attacked at the wrong
+// frame, and a note doubled (two voices on one key, 0.5 and up) are all
+// different samples from the right one. reset() drops every voice; the peak
+// voice count over the run is kept for the "never doubled" check.
+class VoiceGen : public audio::twPlugin {
+public:
+    VoiceGen() { io_.audioInputs = 0; io_.audioOutputs = 2; }
+
+    static float voiceAt(std::int64_t age)
+    {
+        return 0.25f + 0.001f * (float)(age % 97);
+    }
+
+    const audio::twPluginIoLayout &ioLayout() const override { return io_; }
+    void prepare(std::uint32_t, std::uint32_t) override {}
+    void reset() override { ages_.clear(); keys_.clear(); ++resets_; }
+
+    void process(const float *const *in, float *const *out,
+                 std::uint32_t nframes) override
+    {
+        const audio::twEventList      none{};
+        audio::twEventOut             sink;
+        const audio::twProcessContext ctx{};
+        float *const *const    buses[1] = { out };
+        process(in, buses, nframes, none, sink, ctx);
+    }
+    void process(const float *const *, float *const *const *outBuses,
+                 std::uint32_t nframes, const audio::twEventList &events,
+                 audio::twEventOut &, const audio::twProcessContext &) override
+    {
+        float *const *out = outBuses ? outBuses[0] : nullptr;
+        std::uint32_t ev = 0;
+        for (std::uint32_t i = 0; i < nframes; ++i) {
+            while (ev < events.count && events.events[ev].time <= (std::int64_t)i) {
+                apply(events.events[ev]);
+                ++ev;
+            }
+            float v = 0.0f;
+            for (std::int64_t &a : ages_) v += voiceAt(a++);
+            if (out)
+                for (std::uint32_t c = 0; c < 2; ++c)
+                    if (out[c]) out[c][i] = v;
+        }
+        for (; ev < events.count; ++ev) apply(events.events[ev]);
+    }
+
+    std::size_t       paramCount() const override { return 0; }
+    audio::twPluginParamInfo paramInfo(std::size_t) const override { return {}; }
+    double            getParam(std::uint32_t) const override { return 0.0; }
+    void              setParam(std::uint32_t, double) override {}
+    std::vector<std::uint8_t> saveState() const override { return {}; }
+    bool loadState(const std::vector<std::uint8_t> &) override { return true; }
+    audio::twPluginCapabilities capabilities() const override
+    {
+        audio::twPluginCapabilities c;
+        c.acceptsNotes = true;
+        c.isInstrument = true;
+        c.notePortsIn  = 1;
+        return c;
+    }
+
+    int         resets() const { return resets_; }
+    int         noteOns() const { return noteOns_; }
+    std::size_t peakVoices() const { return peak_; }
+
+private:
+    void apply(const twEvent &e)
+    {
+        if (e.kind == twEventKind::NoteOn) {
+            ages_.push_back(0);
+            keys_.push_back(e.key);
+            ++noteOns_;
+            peak_ = std::max(peak_, ages_.size());
+        } else if (e.kind == twEventKind::NoteOff) {
+            for (std::size_t k = keys_.size(); k-- > 0;)
+                if (keys_[k] == e.key) {
+                    keys_.erase(keys_.begin() + (std::ptrdiff_t)k);
+                    ages_.erase(ages_.begin() + (std::ptrdiff_t)k);
+                }
+        }
+    }
+
+    audio::twPluginIoLayout   io_{};
+    std::vector<std::int64_t> ages_;
+    std::vector<std::int16_t> keys_;
+    int                       resets_  = 0;
+    int                       noteOns_ = 0;
+    std::size_t               peak_    = 0;
 };
 
 int main()
@@ -4735,6 +4829,304 @@ int main()
         CHECK(got0[f - 1] == PosSource::value(0, (offset_t) f - 1 - LAT) &&
               got0[f] == PosSource::value(0, (offset_t) f - LAT) * g,
               "QBX-426: the live fader step lands on the material's frame (T2 + Lin)");
+    }
+
+    // QBX-430 (PROPOSAL 60 D10, QBX-425 x QBX-426): A LIVE FOLDER INSTRUMENT
+    // OVER A LATENT LIVE CHILD RUNS ON ITS MATERIAL, P - insertLin[0]. The pump
+    // hands slot 0 of the folder the latest live child's path as automationLag
+    // (QBX-426), and an instrument consumes it for its whole render (QBX-425):
+    // feed, context, continuity, chase and pre-roll at P - Lin.
+    //   (1) STATIC: a live child (PosInput -> VoiceGen instrument with its own
+    //       note -> tw.test.clap.latency at 1000) under a live folder whose
+    //       slot 0 is a VoiceGen with a note. The FROZEN chain (the same
+    //       processors as twPluginInsert x3, published by the latency walk:
+    //       the folder instrument's Lin is 1000, the child's instrument's 0)
+    //       is the reference; the live plan's output must equal it, sample for
+    //       sample: the folder instrument's hit lands on its material, and the
+    //       child's own instrument (a live track instrument: no live children
+    //       in front of it) keeps lag 0.
+    //   (2) THE LAG MOVES WHILE PLAYING: the latent child is armed (plan 0,
+    //       lag 0 -> plan 1, lag 1000) and disarmed (back to plan 0) under a
+    //       HELD note. 0 -> 1000 moves the material back: one reposition (reset,
+    //       then a pre-roll from the note's own start rebuilds the voice, so
+    //       it is ONE voice at the age it has on the material); 1000 -> 0
+    //       moves it forward by 1000 <= kLiveCatchUpMaxFrames: a catch-up, no
+    //       reset. Every frame equals the cold render at that frame's lag; the
+    //       voice is never doubled. AUDIBLE AT THE FLIP: the instrument's
+    //       material repeats 1000 frames (0 -> 1000) or skips 1000 (1000 -> 0)
+    //       with a hard cut -- no crossfade, unlike a frozen input's moved
+    //       read (inv. 98 item 4); D12's repeat/skip for a change of D.
+    // Sabotage (QBX-430's PR): the pump passing 0 for slot 0 fails (1) at the
+    // hit and the sample-for-sample check, and (2) after the first flip.
+    {
+        printf("\n=== QBX-430: a live folder instrument over a latent live child ===\n");
+        const int      rate  = (int) env.getSRate();
+        constexpr length_t BLOCK = 1024;
+        constexpr offset_t LAT = 1000;
+
+        twPluginDescriptor dLat;
+        dLat.format = "clap";
+        dLat.uid    = "tw.test.clap.latency";
+        dLat.path   = TW_TESTCLAP_PATH;
+        dLat.name   = "Smaragd Test Latency";
+        auto mkLat = [&] {
+            auto p = std::make_shared<twPluginSlotProcessor>(
+                env, [dLat] { return pluginRegistry().instantiate(dLat); },
+                twPluginIoLayout{ 2, 2 });
+            p->setChannelCount(2);
+            return p;
+        };
+        struct Gen {
+            std::shared_ptr<twPluginSlotProcessor> proc;
+            VoiceGen                              *gen = nullptr;
+        };
+        auto mkGen = [&](std::int64_t start, std::int64_t len, std::int16_t key) {
+            Gen g;
+            auto holder = std::make_shared<VoiceGen *>(nullptr);
+            g.proc = std::make_shared<twPluginSlotProcessor>(
+                env,
+                [holder]() -> std::unique_ptr<twPlugin> {
+                    VoiceGen *v = new VoiceGen();
+                    *holder = v;
+                    return std::unique_ptr<twPlugin>(v);
+                },
+                twPluginIoLayout{ 0, 2 });
+            g.proc->setChannelCount(2);
+            g.gen = *holder;
+            g.proc->setEventSource(std::make_shared<OneNoteSource>(start, len, key, (std::int32_t) key));
+            return g;
+        };
+        // Pump `nblk` blocks of `plan` (switching to plans[b] where given) on a
+        // thread of its own: a live-owned slot answers silence to any other.
+        auto runPump = [&](std::vector<std::shared_ptr<const twLivePlan> > plans,
+                           int nblk, std::vector<float> &out0, std::vector<float> &out1,
+                           std::vector<std::function<void(int)> > atBlock = {}) {
+            twLiveMixRing ring;
+            ring.reset(2, (std::uint32_t) BLOCK, 4);
+            twEngineClock clock;
+            LiveGraphPump pump(ring, clock);
+            pump.setPlan(plans[0]);
+            out0.assign((std::size_t) nblk * BLOCK, -99.0f);
+            out1.assign((std::size_t) nblk * BLOCK, -99.0f);
+            bool posOk = true;
+            std::thread harness([&] {
+                for (int b = 0; b < nblk; ++b) {
+                    for (auto &f : atBlock) f(b);
+                    if (b > 0 && (std::size_t) b < plans.size() && plans[(std::size_t) b])
+                        pump.setPlan(plans[(std::size_t) b]);
+                    clock.stamp((std::int64_t) b * BLOCK - (std::int64_t) BLOCK,
+                                (std::int64_t) b * BLOCK, 0);
+                    if (!pump.renderOneBlock()) { posOk = false; break; }
+                    twLiveRingEntry e;
+                    if (!ring.peek(e)) { posOk = false; break; }
+                    if (e.startPos != (offset_t) b * BLOCK) posOk = false;
+                    std::copy(e.channel(0), e.channel(0) + BLOCK, out0.begin() + b * BLOCK);
+                    std::copy(e.channel(1), e.channel(1) + BLOCK, out1.begin() + b * BLOCK);
+                    ring.pop();
+                }
+            });
+            harness.join();
+            return posOk;
+        };
+
+        // ---- (1) static: live == frozen --------------------------------------
+        {
+            constexpr int NBLK = 32;
+            constexpr std::int64_t NC = 3000, NF = 9000;
+            // The frozen chain: src -> child instrument -> latency -> folder
+            // instrument (its input, the child's path, carries Lin 1000).
+            Gen genCF = mkGen(NC, 4000, 62);
+            Gen genFF = mkGen(NF, 12000, 60);
+            auto latF = mkLat();
+            auto src = std::make_shared<PosSource>(env, 2);
+            src->init();
+            auto insC = std::make_shared<twPluginInsert>(env, genCF.proc);
+            insC->init();
+            insC->setInput(0, src->linkOutput(0));
+            auto insA = std::make_shared<twPluginInsert>(env, latF);
+            insA->init();
+            insA->setInput(0, insC->linkOutput(0));
+            auto insG = std::make_shared<twPluginInsert>(env, genFF.proc);
+            insG->init();
+            insG->setInput(0, insA->linkOutput(0));
+            const std::uint32_t pathF = twComponent::publishPathLatency(insG);
+            CHECK(latF->latencyFrames() == (std::uint32_t) LAT && pathF == (std::uint32_t) LAT &&
+                  insC->inputLatencyFrames() == 0 &&
+                  insG->inputLatencyFrames() == (std::uint32_t) LAT,
+                  "QBX-430: the frozen folder instrument has Lin 1000, the child's instrument 0");
+            std::shared_ptr<twOutputPage> ref = insG->freezePage(
+                0, nullptr, 0, (length_t) twOutputPage::FRAME_CAPACITY, rate, nullptr);
+            CHECK(ref && ref->channels() == 2 && ref->validFrames >= NBLK * BLOCK,
+                  "QBX-430: the frozen reference page renders");
+
+            // The live plan over the same shapes.
+            Gen genCL = mkGen(NC, 4000, 62);
+            Gen genFL = mkGen(NF, 12000, 60);
+            auto latL = mkLat();
+            genCL.proc->setLiveOwned(true);
+            latL->setLiveOwned(true);
+            genFL.proc->setLiveOwned(true);
+            auto plan = std::make_shared<twLivePlan>();
+            plan->blockFrames = BLOCK;
+            plan->sampleRate  = rate;
+            plan->leadFrames  = BLOCK;
+            plan->outputTrack = 1;
+            plan->transport.playing     = true;
+            plan->transport.feedEnabled = true;
+            {
+                twLiveTrackPlan c;
+                c.name     = "child";
+                c.key      = 0x4301;
+                c.channels = 2;
+                c.input    = std::make_shared<PosInput>();
+                c.inserts.push_back(genCL.proc);
+                c.inserts.push_back(latL);
+                plan->tracks.push_back(std::move(c));
+                twLiveTrackPlan f;
+                f.name     = "folder";
+                f.key      = 0x4302;
+                f.channels = 2;
+                f.liveChildren.push_back(0);
+                f.inserts.push_back(genFL.proc);
+                plan->tracks.push_back(std::move(f));
+            }
+            plan->computeLatency(false);
+            const twLiveTrackPlan &ct = plan->tracks[0];
+            const twLiveTrackPlan &ft = plan->tracks[1];
+            CHECK(ft.insertLin.size() == 1 && ft.insertLin[0] == (std::uint32_t) LAT &&
+                  ft.faderLin == (std::uint32_t) LAT && ct.alignDelay == 0,
+                  "QBX-430: the live folder instrument's lag is the latent child's path");
+            CHECK(ct.insertLin.size() == 2 && ct.insertLin[0] == 0 && ct.insertLin[1] == 0,
+                  "QBX-430: a live track's own instrument (no live children) keeps lag 0");
+            {
+                twLivePlan con = *plan;
+                con.computeLatency(true);
+                CHECK(con.backingDelay == 0 && con.tracks[1].insertLin == ft.insertLin &&
+                      con.tracks[0].insertLin == ct.insertLin,
+                      "QBX-430: constrain on keeps the folder instrument's lag");
+            }
+            CHECK(plan->finalize(), "QBX-430: the plan finalizes");
+
+            std::vector<float> got0, got1;
+            const bool posOk = runPump({ plan }, NBLK, got0, got1);
+            CHECK(posOk, "QBX-430: every block lands at its position");
+            std::size_t diffs = 0, firstDiff = (std::size_t) -1;
+            for (std::size_t i = 0; ref && i < (std::size_t)(NBLK * BLOCK); ++i)
+                if (got0[i] != ref->channelPtr(0)[i] || got1[i] != ref->channelPtr(1)[i]) {
+                    if (!diffs) firstDiff = i;
+                    ++diffs;
+                }
+            if (diffs)
+                printf("     %llu frame(s) differ, the first at %llu: live (%g, %g) vs frozen (%g, %g)\n",
+                       (unsigned long long) diffs, (unsigned long long) firstDiff,
+                       (double) got0[firstDiff], (double) got1[firstDiff],
+                       (double) ref->channelPtr(0)[firstDiff], (double) ref->channelPtr(1)[firstDiff]);
+            CHECK(diffs == 0,
+                  "QBX-430: the live folder instrument equals the frozen chain, sample for sample");
+            // Where the folder's hit lands: on its material's frame, NF + Lin
+            // (the child's own note, NC..NC+4000 before the line, is over by then).
+            const std::size_t h = (std::size_t)(NF + LAT);
+            const float m1 = PosSource::value(0, (offset_t) h - 1 - LAT);
+            const float m0 = PosSource::value(0, (offset_t) h - LAT);
+            CHECK(got0[h - 1] == m1 && got0[h] == m0 + VoiceGen::voiceAt(0),
+                  "QBX-430: the folder instrument's hit lands on its material (NF + Lin), not Lin early");
+            if (!(got0[h - 1] == m1 && got0[h] == m0 + VoiceGen::voiceAt(0)))
+                printf("     at NF + Lin - 1: %g (material %g); at NF + Lin: %g (want %g)\n",
+                       (double) got0[h - 1], (double) m1, (double) got0[h],
+                       (double)(m0 + VoiceGen::voiceAt(0)));
+            // The child's own instrument at lag 0: its note sounds from NC, and
+            // leaves the line at NC + Lin.
+            const std::size_t c0 = (std::size_t)(NC + LAT);
+            CHECK(got0[c0] == PosSource::value(0, (offset_t) NC) + VoiceGen::voiceAt(0) &&
+                  got0[c0 - 1] == PosSource::value(0, (offset_t) NC - 1),
+                  "QBX-430: the live track's own instrument plays at P (lag 0)");
+        }
+
+        // ---- (2) the lag moves under a held note ------------------------------
+        {
+            constexpr int NBLK = 48;
+            constexpr int ARM = 16, DISARM = 32;     // the flips, in blocks
+            constexpr std::int64_t NS = 5000;       // held from here to the end
+            Gen genL = mkGen(NS, 10000000, 60);
+            auto latL = mkLat();
+            genL.proc->setLiveOwned(true);
+            latL->setLiveOwned(true);
+            auto mkPlan = [&](bool armed) {
+                auto p = std::make_shared<twLivePlan>();
+                p->blockFrames = BLOCK;
+                p->sampleRate  = rate;
+                p->leadFrames  = BLOCK;
+                p->transport.playing     = true;
+                p->transport.feedEnabled = true;
+                twLiveTrackPlan b;                  // the plain armed child
+                b.name = "plain"; b.key = 0x4311; b.channels = 2;
+                p->tracks.push_back(std::move(b));
+                if (armed) {                        // the latent child
+                    twLiveTrackPlan c;
+                    c.name = "latent"; c.key = 0x4312; c.channels = 2;
+                    c.inserts.push_back(latL);
+                    p->tracks.push_back(std::move(c));
+                }
+                twLiveTrackPlan f;
+                f.name = "folder"; f.key = 0x4313; f.channels = 2;
+                f.liveChildren.push_back(0);
+                if (armed) f.liveChildren.push_back(1);
+                f.inserts.push_back(genL.proc);
+                p->tracks.push_back(std::move(f));
+                p->outputTrack = (int) p->tracks.size() - 1;
+                p->computeLatency(false);
+                p->finalize();
+                return p;
+            };
+            auto plan0 = mkPlan(false), plan1 = mkPlan(true);
+            CHECK(plan0->tracks.back().insertLin == std::vector<std::uint32_t>{ 0 } &&
+                  plan1->tracks.back().insertLin == std::vector<std::uint32_t>{ (std::uint32_t) LAT },
+                  "QBX-430: arming the latent child moves the folder instrument's lag 0 -> 1000");
+            std::vector<std::shared_ptr<const twLivePlan> > plans((std::size_t) NBLK);
+            plans[0] = plan0;
+            plans[ARM] = plan1;
+            plans[DISARM] = plan0;
+            int resetsAt[NBLK + 1] = {}, onsAt[NBLK + 1] = {};
+            VoiceGen *g = genL.gen;
+            std::vector<std::function<void(int)> > probe{ [&](int b) {
+                resetsAt[b] = g ? g->resets() : -1;
+                onsAt[b]    = g ? g->noteOns() : -1;
+            } };
+            std::vector<float> got0, got1;
+            const bool posOk = runPump(plans, NBLK, got0, got1, probe);
+            CHECK(posOk, "QBX-430: every block lands at its position across the flips");
+            // Every frame is the cold render at that frame's lag: the voice at
+            // the age it has on the material, f - lag - NS.
+            std::size_t diffs = 0, firstDiff = (std::size_t) -1;
+            for (std::size_t i = 0; i < got0.size(); ++i) {
+                const int b = (int)(i / (std::size_t) BLOCK);
+                const offset_t lag = (b >= ARM && b < DISARM) ? LAT : 0;
+                const offset_t mat = (offset_t) i - lag;
+                const float want = mat >= NS ? VoiceGen::voiceAt(mat - NS) : 0.0f;
+                if (got0[i] != want || got1[i] != want) {
+                    if (!diffs) firstDiff = i;
+                    ++diffs;
+                }
+            }
+            if (diffs)
+                printf("     %llu frame(s) differ, the first at %llu (%g)\n",
+                       (unsigned long long) diffs, (unsigned long long) firstDiff,
+                       (double) got0[firstDiff]);
+            CHECK(diffs == 0,
+                  "QBX-430: before, between and after the flips every frame is the "
+                  "cold render at its lag (the held note on its material)");
+            CHECK(g && resetsAt[ARM + 1] - resetsAt[ARM] == 1 && onsAt[ARM + 1] - onsAt[ARM] == 1,
+                  "QBX-430: arming the latent child is ONE reposition: the held note "
+                  "rebuilt once (one reset, one note-on from the pre-roll)");
+            CHECK(g && resetsAt[DISARM + 1] == resetsAt[DISARM] && onsAt[DISARM + 1] == onsAt[DISARM],
+                  "QBX-430: disarming it (1000 frames forward) is a catch-up: no reset, "
+                  "no new note-on");
+            CHECK(g && g->peakVoices() == 1, "QBX-430: the held note is never doubled");
+            if (g)
+                printf("     resets %d -> %d -> %d, note-ons %d -> %d -> %d, peak voices %zu\n",
+                       resetsAt[ARM], resetsAt[ARM + 1], resetsAt[DISARM + 1],
+                       onsAt[ARM], onsAt[ARM + 1], onsAt[DISARM + 1], g->peakVoices());
+        }
     }
 
     // QBX-428: THE METRONOME ACROSS A CHANGE OF D. The pump pulls a POSITIONAL

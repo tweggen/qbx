@@ -5176,13 +5176,24 @@ fade), `check_pref_groups` (the key in the Recording group).
 the transport toggle follows); a bypass TOGGLED while monitoring (the case
 bypasses before the arm; the line is fed either way); the hole a new delay
 line leaves when a second, latent track is armed beside a monitored one.
-Item 5 (QBX-426): a lag that MOVES while playing (a republish with a changed
-live path; the code takes the new plan's lags at adoption, nothing gates the
-instant); a live folder's curves under constrain; the pan and mute lanes in
-the live lane (the same applyGain call as the volume lane, gated only for
-volume); a live instrument's sequenced note feed behind latency (not shifted
-here: the processor's note feed ignores automationLag, plugins CONTRACT D10
-item).
+Item 5 (QBX-426): a lag that MOVES while playing for an EFFECT's lanes or a
+fader (a republish with a changed live path; the code takes the new plan's
+lags at adoption, nothing gates the instant -- for a folder INSTRUMENT it is
+gated since QBX-430, below); a live folder's curves under constrain; the pan
+and mute lanes in the live lane (the same applyGain call as the volume lane,
+gated only for volume).
+Since QBX-430 a live FOLDER INSTRUMENT over a latent live child (its note
+feed and context shifted since QBX-425, plugins CONTRACT D10 item) is gated:
+`live_folder_instrument_lag` (the hits on the frozen render's frames with
+constrain off, on the live material - Lin later than the on-time backing -
+with constrain on, the lag moving under held notes with one voice each, a
+live track's own instrument at lag 0) and `playback_test` "QBX-430" (sample
+for sample against the frozen chain and the cold render at each lag across
+the flips). What is heard at such a flip is recorded there: the instrument's
+material repeats or skips Lin frames with a hard cut. NOT GATED, a defect
+(QBX-436): with constrain off, arming or disarming a child of an
+ALREADY-LIVE folder while playing has dropped whole 1024-frame blocks of
+the live lane (every channel exactly 0) at the flip, timing-dependent.
 
 ## inv. 99 — the DEFAULT MONITORING is LIVE: changing `recording/defaultMonitorMode` re-derives the live lane of every track whose monitor mode is Default at once - armed, stopped or playing, with no re-arm - and a track set by hand is not touched (QBX-141)
 
