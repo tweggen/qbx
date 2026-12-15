@@ -77,7 +77,22 @@
 // mirror: `flipEpochPrime` is the root epoch after the re-wiring back, and the
 // RT KEEPS summing while the served page is older than it (that page still
 // LACKS the track) and stops the moment the re-summed page arrives. A 2-3 ms
-// crossfade smooths both flips.
+// crossfade smooths both flips: the ring fades IN on the first entry summed
+// after a refusal, and fades OUT over the first entry the disarm gate refuses
+// -- keyed to the VERDICT, never to the entry merely carrying a disarm epoch
+// (QBX-437: fading out on the first tail entry silenced the departing track
+// at once, and for as long as the re-summed page took to land).
+//
+// THE DISARM CUT (QBX-437). Entries the pump queued BEFORE it adopted the
+// disarm's tail plan carry the old plan's gate (an arm epoch, or none), and
+// they are up to a lead deep: a re-summed root page landing inside that lead
+// had them summed onto a page that HAS the track again - the departing track
+// doubled for one or two blocks. They cannot be re-stamped (the producer may
+// not touch a committed slot), so the disarm hands the CONSUMER the gate
+// instead: `setDisarmCut(epoch, beforeGen)` says "every entry of a plan
+// generation older than `beforeGen` is a disarm entry gated on `epoch`", and it
+// is published BEFORE the un-wire's bump, so no page that new can be served
+// before the cut is visible. Each entry carries its plan's generation for this.
 //
 // Threading: strict SPSC. ONE producer (the pump) calls beginWrite()/commit();
 // ONE consumer (the RT callback) drives a Reader. reset() is a control-plane
@@ -97,6 +112,7 @@ struct twLiveRingEntry {
     std::uint64_t runId          = 0;    // which contiguous run produced it
     std::uint64_t flipEpoch      = 0;    // arm side; 0 == no arm gate
     std::uint64_t flipEpochPrime = 0;    // disarm side; 0 == not disarming
+    std::uint64_t planGen        = 0;    // the producing plan's generation (QBX-437)
     std::uint32_t frames         = 0;
     std::uint32_t channels       = 0;
     bool          playing        = false;  // false == stopped-and-monitoring
@@ -155,6 +171,11 @@ struct twLiveMixGate {
     std::int64_t  wantPos   = 0;      // the PROJECT frame being delivered
     std::uint64_t rootEpoch = 0;      // contentEpoch of the root page served
     bool          haveRoot  = false;  // false while STOPPED: out = ring alone
+    // THE DISARM CUT (QBX-437, see the header): an entry with no disarm epoch
+    // of its own whose planGen is below `cutBeforeGen` is gated as a disarm
+    // entry on `cutEpoch`. 0 == no cut. mixStream() fills both from the ring.
+    std::uint64_t cutEpoch     = 0;
+    std::uint64_t cutBeforeGen = 0;
 };
 
 class twLiveMixRing;
@@ -234,7 +255,28 @@ public:
     // stamped with the CURRENT RUN (see setRun).
     void commit( std::int64_t startPos, std::uint32_t frames,
                  std::uint64_t flipEpoch, std::uint64_t flipEpochPrime,
-                 bool playing );
+                 bool playing, std::uint64_t planGen = 0 );
+
+    // THE DISARM CUT (QBX-437, see the header). Control plane, any thread;
+    // the consumer reads it per entry. A later cut replaces an earlier one:
+    // by then every entry the earlier one covered has long been consumed.
+    void setDisarmCut( std::uint64_t epoch, std::uint64_t beforeGen )
+    {
+        cutBeforeGen_.store( beforeGen, std::memory_order_seq_cst );
+        cutEpoch_.store( epoch, std::memory_order_seq_cst );
+    }
+    std::uint64_t disarmCutEpoch() const
+    { return cutEpoch_.load( std::memory_order_seq_cst ); }
+    std::uint64_t disarmCutBeforeGen() const
+    { return cutBeforeGen_.load( std::memory_order_seq_cst ); }
+
+    // THE NEWEST ROOT EPOCH THE RT HAS SERVED a ring sum against (QBX-437).
+    // The disarm tail ends on this evidence - the re-summed page is being
+    // played - rather than after a fixed time that a slow re-freeze outlasts.
+    // Monotone: an older page served later (a stale fallback) does not lower it.
+    std::uint64_t servedRootEpoch() const
+    { return servedRoot_.load( std::memory_order_acquire ); }
+    void noteServedRoot( std::uint64_t epoch );
 
     // Producer control plane, called at every REPOSITION and before any commit
     // of the new run. Entries of an older run are dropped by the consumer on
@@ -284,6 +326,7 @@ private:
         std::uint64_t runId          = 0;
         std::uint64_t flipEpoch      = 0;
         std::uint64_t flipEpochPrime = 0;
+        std::uint64_t planGen        = 0;
         std::uint32_t frames         = 0;
         bool          playing        = false;
     };
@@ -297,6 +340,10 @@ private:
     std::atomic<std::uint64_t> run_{ 0 };    // producer's current run
     std::atomic<std::uint64_t> head_{ 0 };   // entries written (producer)
     std::atomic<std::uint64_t> tail_{ 0 };   // entries read (consumer)
+
+    std::atomic<std::uint64_t> cutEpoch_{ 0 };      // QBX-437, see setDisarmCut
+    std::atomic<std::uint64_t> cutBeforeGen_{ 0 };
+    std::atomic<std::uint64_t> servedRoot_{ 0 };    // QBX-437, see servedRootEpoch
 
     std::atomic<std::uint64_t> committed_{ 0 };
     std::atomic<std::uint64_t> summed_{ 0 };

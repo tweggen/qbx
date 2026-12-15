@@ -1794,6 +1794,110 @@ int main()
                       "L1a AC3 ring: a consumer past an entry DROPS it and counts");
             }
         }
+
+        // (7) QBX-437: THE DISARM CUT and THE VERDICT-KEYED FADE, frame by
+        //     frame. Two entries of the PREVIOUS plan (generation 1, an arm
+        //     gate at 100 and no disarm epoch: queued before the pump adopted
+        //     the tail) and two TAIL entries (generation 2, flipEpoch' 201),
+        //     every sample 1.0. The disarm published the cut (201, 2) before
+        //     its bump.
+        {
+            auto fill = [](twLiveMixRing &r) {
+                r.reset(1, 4, 8);
+                for (int i = 0; i < 4; ++i) {
+                    float *w = r.beginWrite();
+                    for (int k = 0; k < 4; ++k) w[k] = 1.0f;
+                    const bool tail = i >= 2;
+                    r.commit(i * 4, 4, 100, tail ? 201 : 0, true, tail ? 2 : 1);
+                }
+                r.setDisarmCut(201, 2);
+            };
+            auto play = [](twLiveMixRing &r, std::uint64_t rootEpoch, twLiveMixState &fs,
+                           std::vector<float> &o) {
+                o.assign(16, 0.0f);
+                twLiveMixReader rd;
+                for (int b = 0; b < 4; ++b) {
+                    float *outs[1] = { o.data() + b * 4 };
+                    twLiveMixGate g; g.wantPos = b * 4; g.haveRoot = true;
+                    g.rootEpoch = rootEpoch;
+                    twLiveStreamStats st;
+                    twlive::mixStream(outs, 1, 4, b * 4, g, r, rd, fs, st);
+                }
+            };
+            twLiveMixRing r;
+            std::vector<float> o;
+
+            // (a) the page served still LACKS the track (epoch 150 < 201):
+            //     every entry, old and tail, is summed at full level - the
+            //     tail fills the hole, and is NOT faded out for carrying a
+            //     disarm epoch (fade running: fadeDone == fadeFrames).
+            fill(r);
+            twLiveMixState fa; fa.fadeFrames = 4; fa.fadeDone = 4;
+            play(r, 150, fa, o);
+            int bad = 0;
+            for (float v : o) if (v != 1.0f) ++bad;
+            CHECK(bad == 0, "QBX-437: before the re-summed page, old AND tail entries "
+                            "are summed at full level (the departing track is not dropped)");
+
+            // (b) the re-summed page is served (epoch 201): it HAS the track.
+            //     The old entries are gated by the cut exactly like the tail:
+            //     a 4-frame fade-out over the first refused entry, then
+            //     nothing - never 1.0 on top of the page (the doubling).
+            fill(r);
+            twLiveMixState fb; fb.fadeFrames = 4; fb.fadeDone = 4;
+            play(r, 201, fb, o);
+            const float want[16] = { 1.0f, 0.75f, 0.5f, 0.25f, 0, 0, 0, 0,
+                                     0, 0, 0, 0, 0, 0, 0, 0 };
+            bad = 0;
+            for (int i = 0; i < 16; ++i)
+                if (std::fabs(o[i] - want[i]) > 1e-6f) {
+                    if (bad < 4) printf("     cut: frame %d got %.3f want %.3f\n", i, o[i], want[i]);
+                    ++bad;
+                }
+            CHECK(bad == 0, "QBX-437: on the re-summed page the entries queued BEFORE "
+                            "the tail are cut too (one fade-out, then silence: no doubling)");
+            CHECK(r.gated() == 4, "QBX-437: ...all four entries counted as gated");
+
+            // (c) the cut covers only the generations before it: a LATER plan
+            //     with no disarm epoch (the next arm) is summed as before.
+            r.reset(1, 4, 8);
+            float *w = r.beginWrite();
+            for (int k = 0; k < 4; ++k) w[k] = 1.0f;
+            r.commit(0, 4, 0, 0, true, 3);
+            r.setDisarmCut(201, 2);
+            {
+                std::vector<float> oc(4, 0.0f);
+                float *outs[1] = { oc.data() };
+                twLiveMixReader rd; twLiveMixState fs;
+                twLiveMixGate g; g.wantPos = 0; g.haveRoot = true; g.rootEpoch = 500;
+                twLiveStreamStats st;
+                twlive::mixStream(outs, 1, 4, 0, g, r, rd, fs, st);
+                CHECK(st.summed == 1 && st.gated == 0,
+                      "QBX-437: a plan published after the cut is not gated by it");
+            }
+
+            // (d) after a refusal the next summed entry FADES IN (the ring
+            //     comes back from silence, never with a step).
+            r.reset(1, 4, 8);
+            for (int i = 0; i < 2; ++i) {
+                float *wi = r.beginWrite();
+                for (int k = 0; k < 4; ++k) wi[k] = 1.0f;
+                r.commit(i * 4, 4, i == 0 ? 300 : 0, 0, true, 5);
+            }
+            {
+                std::vector<float> od(8, 0.0f);
+                twLiveMixReader rd; twLiveMixState fs; fs.fadeFrames = 4; fs.fadeDone = 4;
+                for (int b = 0; b < 2; ++b) {
+                    float *outs[1] = { od.data() + b * 4 };
+                    twLiveMixGate g; g.wantPos = b * 4; g.haveRoot = true; g.rootEpoch = 299;
+                    twLiveStreamStats st;
+                    twlive::mixStream(outs, 1, 4, b * 4, g, r, rd, fs, st);
+                }
+                CHECK(od[0] == 0.0f && od[3] == 0.0f && od[4] == 0.0f &&
+                      std::fabs(od[5] - 0.25f) < 1e-6f && od[7] == 0.75f,
+                      "QBX-437: an arm refusal is silence, and the next sum fades in");
+            }
+        }
     }
 
     // --- AC3b: the master-shape precondition ---------------------------

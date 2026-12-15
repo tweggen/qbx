@@ -1292,7 +1292,12 @@ foreach(_liveinst live_instrument_play live_instrument_merge live_arm_loaded_ins
                   # instrument track re-derive its live path, no re-arm.
                   live_rederive_instrument live_rederive_feed
                   live_rederive_structure live_rederive_moved_out
-                  live_rederive_regressions)
+                  live_rederive_regressions
+                  # QBX-437/436 (shell inv. 97 item 3): a hand-back while
+                  # playing neither doubles nor drops the departing track
+                  # (one-note level windows), and a flip of a live folder's
+                  # child leaves no hole (assert-audio-continuity).
+                  live_handback_no_doubling live_folder_child_flip)
     if(TEST qxa.${_liveinst})
         set_tests_properties(qxa.${_liveinst} PROPERTIES
             RUN_SERIAL TRUE

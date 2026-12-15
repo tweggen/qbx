@@ -214,6 +214,16 @@ Invariants:
       stale root still CONTAINS the armed track, so summing would double it),
       or, on the DISARM mirror, still < `flipEpochPrime` (a stale root still
       LACKS the track, so the ring keeps filling the hole).
+    AMENDED BY QBX-437 (2026-12-15): an entry with no disarm epoch whose
+    `planGen` is below the ring's DISARM CUT (`setDisarmCut(epoch,
+    beforeGen)`, published by the app before a disarm's re-wire) is gated as a
+    disarm entry on the cut's epoch - the entries queued before the pump
+    adopted the tail plan hold the departing track too. The crossfade follows
+    the VERDICT: out over the first span the disarm gate refuses, in on the
+    first span summed after any refusal (it used to fade out on the first
+    entry merely CARRYING a disarm epoch). The ring records the newest root
+    epoch it was summed against (`servedRootEpoch()`), which is what ends the
+    app's disarm tail (shell inv. 97 item 3).
     While STOPPED there is no root page and the ring is the only position
     authority: out = ring, consumed sequentially from the head. The PRODUCER
     keeps its half of that: stopped, `LiveGraphPump` does not sum any
@@ -348,6 +358,14 @@ Invariants:
       `requestReposition()`                     the app said so — the transport
                                                knows before any clock reading
                                                can show it.
+    AMENDED BY QBX-436 (2026-12-15): `requestPlanReposition()`, a new PLAN on
+    the timeline being played (an arm, a finished disarm), keeps the queued
+    run while playing with the clock inside what was rendered and nothing
+    stronger requested: the position stays at the end of the queue, the
+    processors `forgetContinuity()` and chase there, and NO new run is opened
+    (`keptRepositions()`). Dropping the queued run left the RT nothing to play
+    until the new plan's first block, a chase and pre-roll later - a whole
+    device block of the live lane at exactly 0.
     A jump INSIDE the covered window needs none: the RT drops what it passed and
     streams on. The reposition is applied BEFORE the ring slot is claimed, so a
     full ring cannot lose it — which matters most in the case a reposition

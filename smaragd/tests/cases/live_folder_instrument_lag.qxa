@@ -57,13 +57,12 @@
   material repeats 4800 frames at the arm and skips 4800 at the disarm, with
   a hard cut (a reposition, no crossfade; a frozen input's moved read is
   crossfaded, shell inv. 98 item 4). playback_test "QBX-430" pins it frame
-  for frame. ALSO MEASURED, a separate defect (QBX-436), not asserted here:
-  with constrain off the flips have dropped whole 1024-frame blocks of the
-  live lane - Back and the instrument alike, both channels exactly 0 - zero
-  to two per flip, run to run. Not seen with constrain on (D unmoved) nor
-  with Fold's instrument removed, and seen with the lag sabotaged to 0, so it
-  is not the instrument's lag. The level windows below allow for it (four
-  holes cost the window 0.004).
+  for frame. ALSO MEASURED, a separate defect (QBX-436): with constrain off
+  the flips dropped whole 1024-frame blocks of the live lane - Back and the
+  instrument alike, both channels exactly 0 - zero to two per flip, run to
+  run: the reposition after the flip dropped the queued ring run. Fixed and
+  gated since QBX-436 (live_folder_child_flip, and the two continuity
+  windows of (D) below).
 
   Env (CMakeLists.txt): SMARAGD_CAPTURE_SPEED=1, RUN_SERIAL; no audio input
   backend (both armed tracks are MIDI instrument tracks).
@@ -215,6 +214,16 @@
                          startFrame="2400" frameCount="177600" minRms="0.20" maxRms="0.26"/>
     <assert-audio-energy filename="lfi_flip.wav" channel="1" startFrame="490000"
                          frameCount="170000" minRms="0.20" maxRms="0.26"/>
+    <!-- QBX-436: NO HOLE in the live lane across either flip. Back (left)
+         plays through both, inside its clips (capture ~150000 - 330000 over
+         the arm, ~440000 - 620000 over the disarm). Main: one or two runs of
+         exactly 1024 zero frames at the disarm (544768, 557056). -->
+    <assert-audio-continuity filename="lfi_flip.wav" channel="0"
+                             startFrame="150000" frameCount="180000"
+                             maxGapFrames="64" maxStep="-1" silenceLevel="0.002"/>
+    <assert-audio-continuity filename="lfi_flip.wav" channel="0"
+                             startFrame="440000" frameCount="180000"
+                             maxGapFrames="64" maxStep="-1" silenceLevel="0.002"/>
     <arm-track trackPath="0,3" armed="0"/>
 
     <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"/>

@@ -143,11 +143,12 @@ void LiveGraphPump::loop()
 // hold it forever -- so the run id is bumped here and the consumer drops the
 // stale entries on its next call, which is what unblocks the producer.
 void LiveGraphPump::applyReposition( const twLivePlan &plan, offset_t want,
-                                     bool keepsTimeline )
+                                     bool keepsTimeline, bool keepRun )
 {
     nextPos_    = want;
     blockIndex_ = 0;
     repositionReq_.store( false, std::memory_order_release );
+    planRepositionReq_.store( false, std::memory_order_release );
     // QBX-428: a seek, a wrap or a transport edge leaves nothing to keep
     // whole -- the click is the plain read at the plan's offset from here (a
     // move kept past a seek back would put the beats before its flip at the
@@ -157,7 +158,13 @@ void LiveGraphPump::applyReposition( const twLivePlan &plan, offset_t want,
     // plan's, so a move adopted with it begins at `want`. No deallocation.
     if( !keepsTimeline ) posMoves_.clear();
     repositions_.fetch_add( 1, std::memory_order_relaxed );
-    ring_.setRun( ++runId_ );
+    // QBX-436: a new plan on the timeline already playing KEEPS what is
+    // queued - the same frames of the same timeline, which the RT is playing
+    // - and goes on from the end of it (`want` == nextPos_). A new run here
+    // made the consumer drop them all, and the RT had nothing until this
+    // plan's first block came back from its chase and pre-roll.
+    if( keepRun ) keptRepositions_.fetch_add( 1, std::memory_order_relaxed );
+    else          ring_.setRun( ++runId_ );
     for( const twLiveTrackPlan &t : plan.tracks )
         for( const std::shared_ptr<audio::twPluginSlotProcessor> &sp : t.inserts )
             if( sp ) sp->forgetContinuity();
@@ -276,7 +283,12 @@ bool LiveGraphPump::renderOneBlock()
     // READ, do not consume: a request must survive a block we decide not to
     // render (a full ring, or a pace that says idle), or the app's explicit
     // "reposition now" is silently lost exactly when the ring is congested.
-    const bool forced = repositionReq_.load( std::memory_order_acquire );
+    // QBX-436: a PLAN reposition (requestPlanReposition) is a forced one that
+    // may keep the queued run - only when nothing stronger is asked for.
+    const bool strongForced = repositionReq_.load( std::memory_order_acquire );
+    const bool forced = strongForced ||
+                        planRepositionReq_.load( std::memory_order_acquire );
+    bool     keepRun = false;
 
     bool     reposition = forced || !havePos_ || ( havePos_ && playing != wasPlaying_ );
     bool     catchUp    = false;
@@ -346,8 +358,12 @@ bool LiveGraphPump::renderOneBlock()
                 reposition = true;
                 want       = nf;
             } else if( forced ) {
-                want = nf;
                 keepsTimeline = ( playing == wasPlaying_ );
+                // QBX-436: a new PLAN on the timeline being played goes on
+                // from the end of what is queued and keeps it; a seek or a
+                // transport edge starts over at the clock.
+                keepRun = !strongForced && keepsTimeline;
+                want    = keepRun ? nextPos_ : nf;
             }
 
             lateReleased_ = false;
@@ -360,7 +376,7 @@ bool LiveGraphPump::renderOneBlock()
                 // rendering this block: the RT is ahead of us and the next
                 // call must not count the same jump twice.
                 if( reposition ) {
-                    applyReposition( *plan, want, keepsTimeline );
+                    applyReposition( *plan, want, keepsTimeline, keepRun );
                     havePos_    = true;
                     wasPlaying_ = playing;
                 }
@@ -381,7 +397,7 @@ bool LiveGraphPump::renderOneBlock()
     // creates: the ring is full of the run we are abandoning, and the run bump
     // inside applyReposition() is what tells the consumer to throw it away and
     // let the producer back in.
-    if( reposition ) applyReposition( *plan, want, keepsTimeline );
+    if( reposition ) applyReposition( *plan, want, keepsTimeline, keepRun );
     else if( catchUp ) {
         // No new RUN: everything still queued is behind `want`, and the
         // consumer drops wholly-behind entries itself (twlivering.cc). No
@@ -467,7 +483,7 @@ bool LiveGraphPump::renderOneBlock()
         std::copy( s, s + n, d );
     }
     ring_.commit( (std::int64_t)pos, (std::uint32_t)n, plan->flipEpoch,
-                  plan->flipEpochPrime, playing );
+                  plan->flipEpochPrime, playing, plan->generation );
 
     nextPos_ = pos + (offset_t)block;
     ++blockIndex_;
