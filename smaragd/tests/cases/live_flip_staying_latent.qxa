@@ -1,0 +1,196 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-438 (shell inv. 97 item 3 (g)/(h)) WITH THE LIVE PATH D MOVING. As
+  live_flip_staying_member, but Flip (1) runs its sine through
+  tw.test.clap.latency at 4800: arming it moves D 0 -> 4800 (constrain off:
+  the backing is read 4800 late, Stay is re-aligned by 4800), disarming it
+  back. (A) constrain OFF - lat.wav; (B) constrain ON (D stays 0, the live
+  paths are still aligned with each other, shell inv. 98) - latc.wav. Flip
+  armed at 2 s, disarmed at 3 s, armed at 4 s, disarmed at 5 s.
+
+  MEASURED ON MAIN (a97fb16c), 2 runs each: Stay silent for 1024 frames at
+  the second arm (192512+1024, every run) and 905-1929 at disarms (145528+905,
+  144504+1929, 241784+905; 1 to 2 per run) - the flip protocol's holes, which
+  this case gates on Stay's channel (left) from 108000 to the end.
+
+  NOT GATED HERE: two PRE-EXISTING proposal-60 M10 holes the flip protocol
+  does not own, measured on main and on this branch alike: (1) the FIRST arm
+  of Flip silences Stay for ~4800 frames (96256+4801): Stay gets an alignment
+  delay line for the first time, and a line inserted into a running stream
+  reads silence for its delay (twLivePlan::carryDelayLine); the windows on
+  Stay start after it. (2) Flip's own channel is silent for ~4680 frames at
+  its SECOND arm (its latent insert starts empty). Flip's channel is
+  asserted over its first arm only. Filed: (1) QBX-441, (2) QBX-442; and
+  Flip's channel at its disarms is QBX-440's (with the latent chain its
+  re-summed page can land after the queued lead: 1025 frames in 1 of 3
+  runs).
+  Env (CMakeLists.txt): SMARAGD_CAPTURE_SPEED=1, RUN_SERIAL.
+-->
+<SActionScript version="1" name="live_flip_staying_latent">
+
+  <setup project="new"/>
+
+  <actions>
+    <set-option key="transport/constrainDelayCompensation" value="false"
+                restoreAtExit="1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <set-track-name trackPath="0" name="Stay"/>
+    <set-track-name trackPath="1" name="Flip"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <insert-plugin trackPath="1" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <insert-plugin trackPath="1" slotIndex="1" format="clap"
+                   uid="tw.test.clap.latency" name="Smaragd Test Latency" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <set-plugin-param trackPath="1" slotIndex="1" paramId="1" value="4800"/>
+    <assert-plugin-latency trackPath="1" slotIndex="1" contains="cached=4800|"/>
+    <insert-midi-clip trackPath="0" timePos="0" duration="15360" name="StayClip"/>
+    <add-note clip="0,0" tick="960" dur="12480" key="64" velocity="20" channel="0"/>
+    <insert-midi-clip trackPath="1" timePos="0" duration="15360" name="FlipClip"/>
+    <add-note clip="1,0" tick="960" dur="12480" key="69" velocity="20" channel="0"/>
+    <set-track-pan trackPath="0" pan="-1"/>
+    <set-track-pan trackPath="1" pan="1"/>
+    <set-track-input trackPath="0" input="midi:capture:any"/>
+    <set-track-input trackPath="1" input="midi:capture:any"/>
+
+    <!-- ===== (A) constrain OFF: D 0 -> 4800 -> 0, twice ========== -->
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead position="48000" timeoutMs="30000"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-playhead position="96000" timeoutMs="30000"/>
+    <arm-track trackPath="1" armed="1"/>
+    <wait-ms ms="200"/>
+    <assert-live-plan contains=" backingDelay=4800 "/>
+    <assert-live-plan contains=" flux=1"/>
+    <wait-playhead position="144000" timeoutMs="30000"/>
+    <arm-track trackPath="1" armed="0"/>
+    <wait-playhead position="192000" timeoutMs="30000"/>
+    <arm-track trackPath="1" armed="1"/>
+    <wait-playhead position="240000" timeoutMs="30000"/>
+    <arm-track trackPath="1" armed="0"/>
+    <wait-playhead position="336000" timeoutMs="30000"/>
+    <toggle-playback play="0"/>
+    <dump-playback-capture filename="lat.wav" minFrames="330000"/>
+    <assert-audio-continuity filename="lat.wav" channel="0" startFrame="108000" frameCount="216000" maxGapFrames="64" maxStep="-1" silenceLevel="0.002"/>
+    <assert-audio-continuity filename="lat.wav" channel="1" startFrame="52000" frameCount="88000" maxGapFrames="64" maxStep="-1" silenceLevel="0.002"/>
+    <assert-audio-energy filename="lat.wav" channel="0" startFrame="108000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="lat.wav" channel="0" startFrame="116000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="lat.wav" channel="0" startFrame="124000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="lat.wav" channel="0" startFrame="132000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="lat.wav" channel="0" startFrame="140000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="lat.wav" channel="0" startFrame="148000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="lat.wav" channel="0" startFrame="156000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="lat.wav" channel="0" startFrame="164000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="lat.wav" channel="0" startFrame="172000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="lat.wav" channel="0" startFrame="180000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="lat.wav" channel="0" startFrame="188000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="lat.wav" channel="0" startFrame="196000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="lat.wav" channel="0" startFrame="204000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="lat.wav" channel="0" startFrame="212000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="lat.wav" channel="0" startFrame="220000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="lat.wav" channel="0" startFrame="228000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="lat.wav" channel="0" startFrame="236000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="lat.wav" channel="0" startFrame="244000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="lat.wav" channel="0" startFrame="252000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="lat.wav" channel="0" startFrame="260000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="lat.wav" channel="0" startFrame="268000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="lat.wav" channel="0" startFrame="276000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="lat.wav" channel="0" startFrame="284000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="lat.wav" channel="0" startFrame="292000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="lat.wav" channel="0" startFrame="300000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="lat.wav" channel="0" startFrame="308000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="lat.wav" channel="0" startFrame="316000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="lat.wav" channel="1" startFrame="52000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="lat.wav" channel="1" startFrame="60000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="lat.wav" channel="1" startFrame="68000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="lat.wav" channel="1" startFrame="76000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="lat.wav" channel="1" startFrame="84000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="lat.wav" channel="1" startFrame="92000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="lat.wav" channel="1" startFrame="100000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="lat.wav" channel="1" startFrame="108000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="lat.wav" channel="1" startFrame="116000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="lat.wav" channel="1" startFrame="124000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="lat.wav" channel="1" startFrame="132000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <arm-track trackPath="0" armed="0"/>
+    <wait-ms ms="300"/>
+
+    <set-option key="transport/constrainDelayCompensation" value="true"/>
+    <!-- ===== (B) constrain ON: D stays 0, the alignment moves ==== -->
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead position="48000" timeoutMs="30000"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-playhead position="96000" timeoutMs="30000"/>
+    <arm-track trackPath="1" armed="1"/>
+    <wait-ms ms="200"/>
+    <assert-live-plan contains=" backingDelay=0 "/>
+    <assert-live-plan contains=" flux=1"/>
+    <wait-playhead position="144000" timeoutMs="30000"/>
+    <arm-track trackPath="1" armed="0"/>
+    <wait-playhead position="192000" timeoutMs="30000"/>
+    <arm-track trackPath="1" armed="1"/>
+    <wait-playhead position="240000" timeoutMs="30000"/>
+    <arm-track trackPath="1" armed="0"/>
+    <wait-playhead position="336000" timeoutMs="30000"/>
+    <toggle-playback play="0"/>
+    <dump-playback-capture filename="latc.wav" minFrames="330000"/>
+    <assert-audio-continuity filename="latc.wav" channel="0" startFrame="108000" frameCount="216000" maxGapFrames="64" maxStep="-1" silenceLevel="0.002"/>
+    <assert-audio-continuity filename="latc.wav" channel="1" startFrame="52000" frameCount="88000" maxGapFrames="64" maxStep="-1" silenceLevel="0.002"/>
+    <assert-audio-energy filename="latc.wav" channel="0" startFrame="108000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="latc.wav" channel="0" startFrame="116000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="latc.wav" channel="0" startFrame="124000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="latc.wav" channel="0" startFrame="132000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="latc.wav" channel="0" startFrame="140000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="latc.wav" channel="0" startFrame="148000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="latc.wav" channel="0" startFrame="156000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="latc.wav" channel="0" startFrame="164000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="latc.wav" channel="0" startFrame="172000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="latc.wav" channel="0" startFrame="180000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="latc.wav" channel="0" startFrame="188000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="latc.wav" channel="0" startFrame="196000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="latc.wav" channel="0" startFrame="204000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="latc.wav" channel="0" startFrame="212000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="latc.wav" channel="0" startFrame="220000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="latc.wav" channel="0" startFrame="228000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="latc.wav" channel="0" startFrame="236000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="latc.wav" channel="0" startFrame="244000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="latc.wav" channel="0" startFrame="252000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="latc.wav" channel="0" startFrame="260000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="latc.wav" channel="0" startFrame="268000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="latc.wav" channel="0" startFrame="276000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="latc.wav" channel="0" startFrame="284000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="latc.wav" channel="0" startFrame="292000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="latc.wav" channel="0" startFrame="300000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="latc.wav" channel="0" startFrame="308000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="latc.wav" channel="0" startFrame="316000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="latc.wav" channel="1" startFrame="52000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="latc.wav" channel="1" startFrame="60000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="latc.wav" channel="1" startFrame="68000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="latc.wav" channel="1" startFrame="76000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="latc.wav" channel="1" startFrame="84000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="latc.wav" channel="1" startFrame="92000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="latc.wav" channel="1" startFrame="100000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="latc.wav" channel="1" startFrame="108000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="latc.wav" channel="1" startFrame="116000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="latc.wav" channel="1" startFrame="124000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="latc.wav" channel="1" startFrame="132000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <arm-track trackPath="0" armed="0"/>
+    <wait-ms ms="300"/>
+
+    <!-- The split was used, no hold ran into its cap, every tail ended on
+         the served page. -->
+    <assert-input-meter trackPath="0" contains=" tailTimeouts=0 split="/>
+    <assert-input-meter trackPath="0" contains=" holdTimeouts=0 "/>
+    <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="2"/>
+  </assertions>
+
+</SActionScript>

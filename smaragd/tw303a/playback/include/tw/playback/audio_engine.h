@@ -302,6 +302,21 @@ public:
     { return servedEpoch_.load( std::memory_order_relaxed ); }
 
     /**
+     * THE LIVE LANE'S PAGE HOLD (QBX-438). Set by the RT callback before every
+     * pull: while the live ring still plays entries queued BEFORE a flip, the
+     * frozen lane must not ADOPT a root page of epoch >= `epoch` (the flip's
+     * re-summed page) - the queued entries are right only over the page they
+     * were queued for. The page in hand (or the stale fallback, proposal 16)
+     * is served instead, and a running M8 flip whose pages are that new waits
+     * too. It is SOFT: when no older page covers the position at all, the new
+     * one is adopted rather than going silent (counted, liveHoldMisses()). 0
+     * == no hold, which is every pull outside a flip. Pull thread only.
+     */
+    void setLiveHoldEpoch(std::uint64_t epoch) { liveHoldEpoch_ = epoch; }
+    std::uint64_t liveHoldMisses() const
+    { return liveHoldMisses_.load( std::memory_order_relaxed ); }
+
+    /**
      * THE START DIAGNOSTIC (QBX-397). What the RT's page lookup did last time,
      * and why the last pull came up short -- published by the pull thread as
      * plain codes (a relaxed store, nothing more), so the device callback can
@@ -578,6 +593,8 @@ private:
     std::atomic<uint64_t> readAheadFlips_{0};
     std::atomic<uint32_t> lastFlipFade_{0};
     uint64_t flipHoldEpoch_ = 0;     // RT: pages >= this are the NEW alignment
+    uint64_t liveHoldEpoch_ = 0;     // RT: QBX-438, see setLiveHoldEpoch()
+    std::atomic<uint64_t> liveHoldMisses_{0};
     std::shared_ptr<twOutputPage> fadeOldPage_;   // RT: the old stream's page
     std::size_t fadeOldOffset_ = 0;  // RT: frame in fadeOldPage_ of fade frame 0
     uint32_t fadeLen_ = 0;           // RT: N of the running crossfade

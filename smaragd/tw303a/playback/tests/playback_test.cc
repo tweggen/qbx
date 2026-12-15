@@ -1898,6 +1898,142 @@ int main()
                       "QBX-437: an arm refusal is silence, and the next sum fades in");
             }
         }
+
+        // (8) QBX-438: THE FLUX LAYER and THE PAGE HOLD. Every entry's full
+        //     sum is 1.0 = a STEADY member at 0.5 plus a FLIPPING member (the
+        //     flux) at 0.5. The gate's verdict applies to the flux alone: a
+        //     refusal sums full - flux = the steady member, and the crossfade
+        //     fades the flux alone. 4-frame fades.
+        {
+            auto put = [](twLiveMixRing &r, int pos, std::uint64_t fe, std::uint64_t fep,
+                          std::uint64_t gen, std::uint64_t tag) {
+                float *w = r.beginWrite();
+                for (int k = 0; k < 4; ++k) w[k] = 1.0f;
+                if (tag) { float *fx = r.fluxWrite(); for (int k = 0; k < 4; ++k) fx[k] = 0.5f; }
+                r.commit(pos, 4, fe, fep, true, gen, tag);
+            };
+            auto play = [](twLiveMixRing &r, int blocks, std::uint64_t rootEpoch,
+                           twLiveMixState &fs, std::vector<float> &o, twLiveStreamStats *sum) {
+                o.assign((std::size_t)blocks * 4, 0.0f);
+                twLiveMixReader rd;
+                for (int b = 0; b < blocks; ++b) {
+                    float *outs[1] = { o.data() + b * 4 };
+                    twLiveMixGate g; g.wantPos = b * 4; g.haveRoot = true; g.rootEpoch = rootEpoch;
+                    twLiveStreamStats st;
+                    twlive::mixStream(outs, 1, 4, b * 4, g, r, rd, fs, st);
+                    if (sum) { sum->split += st.split; sum->gated += st.gated; sum->summed += st.summed; }
+                }
+            };
+            auto same = [](const std::vector<float> &o, const float *want, const char *what) {
+                int bad = 0;
+                for (std::size_t i = 0; i < o.size(); ++i)
+                    if (std::fabs(o[i] - want[i]) > 1e-6f) {
+                        if (bad < 4) printf("     %s: frame %d got %.4f want %.4f\n", what, (int)i, o[i], want[i]);
+                        ++bad;
+                    }
+                return bad == 0;
+            };
+            twLiveMixRing r;
+            std::vector<float> o;
+
+            // (a) ARM, the page in hand still HAS the arriving member (epoch
+            //     99 < 100): the steady member is summed, not refused with it.
+            r.reset(1, 4, 8);
+            put(r, 0, 100, 0, 5, 7);
+            put(r, 4, 100, 0, 5, 7);
+            {
+                twLiveMixState fs; fs.fadeFrames = 4; fs.fadeDone = 4;
+                twLiveStreamStats sum;
+                play(r, 1, 99, fs, o, &sum);
+                const float w[4] = { 0.5f, 0.5f, 0.5f, 0.5f };
+                CHECK(same(o, w, "arm refused") && sum.split == 1 && sum.gated == 1,
+                      "QBX-438: an arm refusal keeps the STEADY member (full - flux), counted split");
+                // ...and the page that lacks it lands: the flux fades IN alone.
+                std::vector<float> o2(4, 0.0f);
+                float *outs[1] = { o2.data() };
+                twLiveMixReader rd; rd.cursor = 0;
+                twLiveMixGate g; g.wantPos = 4; g.haveRoot = true; g.rootEpoch = 100;
+                twLiveStreamStats st;
+                twlive::mixStream(outs, 1, 4, 4, g, r, rd, fs, st);
+                const float w2[4] = { 0.5f, 0.625f, 0.75f, 0.875f };
+                CHECK(same(o2, w2, "arm fade-in"),
+                      "QBX-438: ...then the flux fades in over the steady member, never a step");
+            }
+
+            // (b) DISARM tail entries on the re-summed page (201): the flux
+            //     fades OUT, the steady member stays at full level.
+            r.reset(1, 4, 8);
+            put(r, 0, 0, 201, 6, 7);
+            put(r, 4, 0, 201, 6, 7);
+            {
+                twLiveMixState fs; fs.fadeFrames = 4; fs.fadeDone = 4;
+                play(r, 2, 201, fs, o, nullptr);
+                const float w[8] = { 1.0f, 0.875f, 0.75f, 0.625f, 0.5f, 0.5f, 0.5f, 0.5f };
+                CHECK(same(o, w, "disarm fade-out"),
+                      "QBX-438: a disarm refusal fades the flux out and keeps the steady member");
+            }
+
+            // (c) THE CUT takes a queued entry's flux alone only when that
+            //     flux is the departing members' (the tag); any other flux
+            //     is gated whole, as before QBX-438.
+            for (int match = 0; match < 2; ++match) {
+                r.reset(1, 4, 8);
+                put(r, 0, 0, 0, 1, 7);
+                r.setDisarmCut(201, 2, match ? 7 : 9);
+                twLiveMixState fs; fs.fadeFrames = 0;
+                play(r, 1, 201, fs, o, nullptr);
+                const float wm[4] = { 0.5f, 0.5f, 0.5f, 0.5f };
+                const float ww[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+                CHECK(same(o, match ? wm : ww, match ? "cut, same flux" : "cut, other flux"),
+                      match ? "QBX-438: the cut gates the departing members' flux alone"
+                            : "QBX-438: a cut over another flip's flux gates the entry whole");
+            }
+
+            // (d) AN ARM ENTRY UNDER A CUT (a disarm before the arm's page
+            //     landed) is right only between its two epochs.
+            {
+                twLiveRingEntry e; float buf[4] = { 1, 1, 1, 1 };
+                e.startPos = 0; e.frames = 4; e.channels = 1; e.data = buf; e.stride = 4;
+                e.flipEpoch = 100; e.planGen = 1;
+                twLiveMixGate g; g.haveRoot = true; g.cutEpoch = 201; g.cutBeforeGen = 2;
+                g.rootEpoch = 50;
+                const bool before = twlive::gateEpoch(e, g) == twLiveMixOutcome::EpochNotYetFlipped;
+                g.rootEpoch = 150;
+                const bool between = twlive::gateEpoch(e, g) == twLiveMixOutcome::Summed;
+                g.rootEpoch = 201;
+                const bool after = twlive::gateEpoch(e, g) == twLiveMixOutcome::EpochResummed;
+                CHECK(before && between && after,
+                      "QBX-438: an arm entry under a disarm cut is summed only between the two epochs");
+            }
+
+            // (e) THE PAGE HOLD: entries of generation 1 (queued before the
+            //     flip) are played over pages older than 300; the flip's own
+            //     (generation 2) over any page.
+            r.reset(1, 4, 8);
+            put(r, 0, 0, 0, 1, 0);
+            put(r, 4, 0, 0, 1, 0);
+            put(r, 8, 300, 0, 2, 7);
+            put(r, 12, 300, 0, 2, 7);
+            r.setPageHold(300, 2);
+            {
+                twLiveMixReader rd;
+                const std::uint64_t h0 = twlive::pageHoldFor(r, rd, 0, 4);
+                const std::uint64_t h1 = twlive::pageHoldFor(r, rd, 6, 10);   // straddles
+                const std::uint64_t h2 = twlive::pageHoldFor(r, rd, 8, 16);
+                CHECK(h0 == 300 && h1 == 300 && h2 == 0,
+                      "QBX-438: the hold covers exactly the callbacks that play pre-flip entries");
+                // A hold that outlives its entries is dropped at the cap.
+                std::uint64_t last = 1;
+                for (int i = 0; i < 20000 && last != 0; ++i) last = twlive::pageHoldFor(r, rd, 0, 4);
+                CHECK(last == 0 && r.holdTimeouts() >= 1,
+                      "QBX-438: a hold is dropped (and counted) after kPageHoldMaxFrames");
+                twLiveMixReader rd2;
+                r.setRun(1);
+                CHECK(twlive::pageHoldFor(r, rd2, 0, 4) == 0,
+                      "QBX-438: an abandoned run's entries hold nothing");
+                r.clearPageHolds();
+            }
+        }
     }
 
     // --- AC3b: the master-shape precondition ---------------------------
@@ -4254,6 +4390,75 @@ int main()
         for (int i = 0; i < 10; ++i) pullLR(engine, L, R, BLOCK);
         CHECK(engine.readAhead() == 65500 && engine.readAheadFlips() == f0,
               "M8: a target set for a seek (M6) is NOT flipped to while playing");
+        engine.stopReadahead();
+    }
+
+    // QBX-438: THE LIVE LANE'S PAGE HOLD in the engine. The root's content
+    // changes (sign, epoch bumped, alignment unchanged): with the hold at the
+    // new epoch the RT keeps serving the OLD page in hand - old content,
+    // served epoch below the hold - however long the re-frozen page has been
+    // there; the first pull without the hold adopts the new one. A hold with
+    // NO older page covering the position (after a seek) is soft: the new
+    // page is served, never silence, and counted (liveHoldMisses).
+    {
+        printf("\n=== QBX-438: the live page hold ===\n");
+        auto src = std::make_shared<AlignRampComponent>(env);
+        src->init();
+        audio::AudioEngine engine(src, (uint32_t)env.getSRate());
+        constexpr length_t BLOCK = 1024;
+        std::vector<float> L(BLOCK), R(BLOCK);
+        engine.seekTo(1000);
+        engine.startReadahead();
+        bool got = false;
+        for (int i = 0; i < 500 && !got; ++i) {
+            if (pullLR(engine, L, R, BLOCK) == BLOCK) got = true;
+            else std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        CHECK(got, "QBX-438 hold: the engine plays");
+        src->sign.store(-1);
+        src->bumpContentEpoch();
+        const std::uint64_t e1 = src->contentEpochNow();
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));   // re-frozen by now
+        int oldWhileHeld = 0, held = 0, servedBelow = 0;
+        for (int b = 0; b < 8; ++b) {
+            const uint64_t at = engine.currentPosition();
+            engine.setLiveHoldEpoch(e1);
+            if (pullLR(engine, L, R, BLOCK) != BLOCK) break;
+            ++held;
+            if (L[0] == rampVal((long long) at) && L[BLOCK - 1] == rampVal((long long) at + BLOCK - 1))
+                ++oldWhileHeld;
+            if (engine.servedContentEpoch() < e1) ++servedBelow;
+        }
+        CHECK(held == 8 && oldWhileHeld == 8 && servedBelow == 8,
+              "QBX-438 hold: held, the page in hand plays on (old content, epoch below the hold)");
+        engine.setLiveHoldEpoch(0);
+        bool flipped = false;
+        for (int b = 0; b < 20 && !flipped; ++b) {
+            const uint64_t at = engine.currentPosition();
+            if (pullLR(engine, L, R, BLOCK) != BLOCK) break;
+            flipped = L[0] == -rampVal((long long) at);
+        }
+        CHECK(flipped && engine.servedContentEpoch() >= e1,
+              "QBX-438 hold: released, the re-summed page is adopted at once");
+
+        // Soft: a seek leaves no older page anywhere; the hold must not silence.
+        src->sign.store(1);
+        src->bumpContentEpoch();
+        const std::uint64_t e2 = src->contentEpochNow();
+        engine.seekTo(400000);
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        const std::uint64_t misses0 = engine.liveHoldMisses();
+        bool heard = false;
+        for (int i = 0; i < 50 && !heard; ++i) {
+            const uint64_t at = engine.currentPosition();
+            engine.setLiveHoldEpoch(e2);
+            const length_t n = pullLR(engine, L, R, BLOCK);
+            if (n == BLOCK) heard = L[0] == rampVal((long long) at);
+            else std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        CHECK(heard && engine.liveHoldMisses() > misses0,
+              "QBX-438 hold: with no older page the new one is served (soft), and counted");
+        engine.setLiveHoldEpoch(0);
         engine.stopReadahead();
     }
 

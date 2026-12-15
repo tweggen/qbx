@@ -482,8 +482,33 @@ bool LiveGraphPump::renderOneBlock()
         float       *d = dest + (std::size_t)c * ringFrames;
         std::copy( s, s + n, d );
     }
+    // QBX-438: THE FLUX LAYER - the flipping members' share of what was just
+    // copied, through the same channel clamps (ring channel c reads the
+    // output's channel min(c, top-1), which sums member channel min(., m-1)).
+    // The path from a member to the output is a unity sum, so the share is
+    // exact and `full - flux` is the steady members to the last bit a float
+    // subtraction allows.
+    std::uint64_t fluxTag = 0;
+    if( plan->fluxTag != 0 && !plan->fluxTracks.empty() ) {
+        if( float *fx = ring_.fluxWrite() ) {
+            fluxTag = plan->fluxTag;
+            for( std::uint32_t c = 0; c < ringCh; ++c ) {
+                const idx_t tc = ( (idx_t)c < top.channels ) ? (idx_t)c : (idx_t)( top.channels - 1 );
+                float *d = fx + (std::size_t)c * ringFrames;
+                std::fill( d, d + n, 0.0f );
+                for( int f : plan->fluxTracks ) {
+                    const twLiveTrackPlan &ft = plan->tracks[(std::size_t)f];
+                    const float *fs = plan->scratch( f, resultBuf_[(std::size_t)f] );
+                    if( !fs ) continue;
+                    const idx_t mc = ( tc < ft.channels ) ? tc : (idx_t)( ft.channels - 1 );
+                    const float *s = fs + (std::size_t)mc * stride;
+                    for( std::size_t i = 0; i < n; ++i ) d[i] += s[i];
+                }
+            }
+        }
+    }
     ring_.commit( (std::int64_t)pos, (std::uint32_t)n, plan->flipEpoch,
-                  plan->flipEpochPrime, playing, plan->generation );
+                  plan->flipEpochPrime, playing, plan->generation, fluxTag );
 
     nextPos_ = pos + (offset_t)block;
     ++blockIndex_;

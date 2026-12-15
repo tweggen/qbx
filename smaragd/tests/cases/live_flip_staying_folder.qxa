@@ -1,0 +1,148 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-438 (shell inv. 97 item 3 (g)/(h)): THE FLIPPING TOP-LEVEL MEMBER IS A
+  FOLDER. Stay (0): the test sine, E4 at velocity 20, 0.5 s - 7.0 s, hard
+  LEFT, armed at 1 s. Fold (1), panned hard RIGHT, holds C (1,0): the test
+  sine, A4 at velocity 20, the same span. Arming C makes Fold a TOP-LEVEL
+  member of the live closure (it leaves the root page); disarming C hands it
+  back. Constrain off. C armed at 2 s, disarmed at 3 s, armed at 4 s,
+  disarmed at 5 s while playing. Every 8000-frame window of each channel at
+  one note's level +-3 %, no silent run over 64 frames.
+
+  MEASURED ON MAIN (a97fb16c), 2 runs: Stay silent for 1024 frames at the arms
+  (96256+1024, 192512+1024) and 905-1929 at the disarms (144504+1929,
+  241784+905); Fold silent for 1024 frames at the second arm (192512+1024).
+  Env (CMakeLists.txt): SMARAGD_CAPTURE_SPEED=1, RUN_SERIAL.
+-->
+<SActionScript version="1" name="live_flip_staying_folder">
+
+  <setup project="new"/>
+
+  <actions>
+    <set-option key="transport/constrainDelayCompensation" value="false"
+                restoreAtExit="1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <insert-plugin trackPath="2" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <insert-midi-clip trackPath="0" timePos="0" duration="15360" name="StayClip"/>
+    <add-note clip="0,0" tick="960" dur="12480" key="64" velocity="20" channel="0"/>
+    <insert-midi-clip trackPath="2" timePos="0" duration="15360" name="CClip"/>
+    <add-note clip="2,0" tick="960" dur="12480" key="69" velocity="20" channel="0"/>
+    <!-- After this, top level is Stay (0) and Fold (1), which holds C (1,0). -->
+    <reparent-track source="2" destParent="1" destIndex="-1"/>
+    <set-track-name trackPath="0" name="Stay"/>
+    <set-track-name trackPath="1" name="Fold"/>
+    <set-track-name trackPath="1,0" name="C"/>
+    <set-track-pan trackPath="0" pan="-1"/>
+    <set-track-pan trackPath="1" pan="1"/>
+    <set-track-input trackPath="0" input="midi:capture:any"/>
+    <set-track-input trackPath="1,0" input="midi:capture:any"/>
+
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead position="48000" timeoutMs="30000"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-playhead position="96000" timeoutMs="30000"/>
+    <arm-track trackPath="1,0" armed="1"/>
+    <wait-ms ms="200"/>
+    <assert-live-plan contains=" flux=1"/>
+    <wait-playhead position="144000" timeoutMs="30000"/>
+    <arm-track trackPath="1,0" armed="0"/>
+    <wait-playhead position="192000" timeoutMs="30000"/>
+    <arm-track trackPath="1,0" armed="1"/>
+    <wait-playhead position="240000" timeoutMs="30000"/>
+    <arm-track trackPath="1,0" armed="0"/>
+    <wait-playhead position="336000" timeoutMs="30000"/>
+    <toggle-playback play="0"/>
+    <dump-playback-capture filename="fold.wav" minFrames="330000"/>
+    <assert-audio-continuity filename="fold.wav" channel="0" startFrame="52000" frameCount="272000" maxGapFrames="64" maxStep="-1" silenceLevel="0.002"/>
+    <assert-audio-continuity filename="fold.wav" channel="1" startFrame="52000" frameCount="272000" maxGapFrames="64" maxStep="-1" silenceLevel="0.002"/>
+    <assert-audio-energy filename="fold.wav" channel="0" startFrame="52000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="fold.wav" channel="0" startFrame="60000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="fold.wav" channel="0" startFrame="68000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="fold.wav" channel="0" startFrame="76000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="fold.wav" channel="0" startFrame="84000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="fold.wav" channel="0" startFrame="92000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="fold.wav" channel="0" startFrame="100000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="fold.wav" channel="0" startFrame="108000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="fold.wav" channel="0" startFrame="116000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="fold.wav" channel="0" startFrame="124000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="fold.wav" channel="0" startFrame="132000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="fold.wav" channel="0" startFrame="140000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="fold.wav" channel="0" startFrame="148000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="fold.wav" channel="0" startFrame="156000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="fold.wav" channel="0" startFrame="164000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="fold.wav" channel="0" startFrame="172000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="fold.wav" channel="0" startFrame="180000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="fold.wav" channel="0" startFrame="188000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="fold.wav" channel="0" startFrame="196000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="fold.wav" channel="0" startFrame="204000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="fold.wav" channel="0" startFrame="212000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="fold.wav" channel="0" startFrame="220000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="fold.wav" channel="0" startFrame="228000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="fold.wav" channel="0" startFrame="236000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="fold.wav" channel="0" startFrame="244000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="fold.wav" channel="0" startFrame="252000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="fold.wav" channel="0" startFrame="260000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="fold.wav" channel="0" startFrame="268000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="fold.wav" channel="0" startFrame="276000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="fold.wav" channel="0" startFrame="284000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="fold.wav" channel="0" startFrame="292000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="fold.wav" channel="0" startFrame="300000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="fold.wav" channel="0" startFrame="308000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="fold.wav" channel="0" startFrame="316000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="fold.wav" channel="1" startFrame="52000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="fold.wav" channel="1" startFrame="60000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="fold.wav" channel="1" startFrame="68000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="fold.wav" channel="1" startFrame="76000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="fold.wav" channel="1" startFrame="84000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="fold.wav" channel="1" startFrame="92000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="fold.wav" channel="1" startFrame="100000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="fold.wav" channel="1" startFrame="108000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="fold.wav" channel="1" startFrame="116000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="fold.wav" channel="1" startFrame="124000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="fold.wav" channel="1" startFrame="132000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="fold.wav" channel="1" startFrame="140000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="fold.wav" channel="1" startFrame="148000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="fold.wav" channel="1" startFrame="156000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="fold.wav" channel="1" startFrame="164000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="fold.wav" channel="1" startFrame="172000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="fold.wav" channel="1" startFrame="180000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="fold.wav" channel="1" startFrame="188000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="fold.wav" channel="1" startFrame="196000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="fold.wav" channel="1" startFrame="204000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="fold.wav" channel="1" startFrame="212000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="fold.wav" channel="1" startFrame="220000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="fold.wav" channel="1" startFrame="228000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="fold.wav" channel="1" startFrame="236000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="fold.wav" channel="1" startFrame="244000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="fold.wav" channel="1" startFrame="252000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="fold.wav" channel="1" startFrame="260000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="fold.wav" channel="1" startFrame="268000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="fold.wav" channel="1" startFrame="276000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="fold.wav" channel="1" startFrame="284000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="fold.wav" channel="1" startFrame="292000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="fold.wav" channel="1" startFrame="300000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="fold.wav" channel="1" startFrame="308000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="fold.wav" channel="1" startFrame="316000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <arm-track trackPath="0" armed="0"/>
+    <wait-ms ms="300"/>
+
+    <!-- The split was used, no hold ran into its cap, every tail ended on
+         the served page. -->
+    <assert-input-meter trackPath="0" contains=" tailTimeouts=0 split="/>
+    <assert-input-meter trackPath="0" contains=" holdTimeouts=0 "/>
+    <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="2"/>
+  </assertions>
+
+</SActionScript>

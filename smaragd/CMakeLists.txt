@@ -1297,7 +1297,13 @@ foreach(_liveinst live_instrument_play live_instrument_merge live_arm_loaded_ins
                   # playing neither doubles nor drops the departing track
                   # (one-note level windows), and a flip of a live folder's
                   # child leaves no hole (assert-audio-continuity).
-                  live_handback_no_doubling live_folder_child_flip)
+                  live_handback_no_doubling live_folder_child_flip
+                  # QBX-438 (shell inv. 97 item 3 (g)/(h)): a flip of one
+                  # top-level track drops and doubles no other live track
+                  # (per-channel one-note windows, held pages, a folder, D
+                  # moving).
+                  live_flip_staying_member live_flip_staying_folder
+                  live_flip_staying_latent)
     if(TEST qxa.${_liveinst})
         set_tests_properties(qxa.${_liveinst} PROPERTIES
             RUN_SERIAL TRUE

@@ -45,6 +45,19 @@ bool twLivePlan::finalize( const twLivePlan *previous )
         }
     }
 
+    // QBX-438: a flux member must be a real track and never the output
+    // itself (then the flux IS the entry, and the gate applies to it whole).
+    {
+        std::vector<int> keep;
+        for( int f : fluxTracks )
+            if( f >= 0 && f < (int)tracks.size() && f != outputTrack &&
+                std::find( keep.begin(), keep.end(), f ) == keep.end() )
+                keep.push_back( f );
+        fluxTracks.swap( keep );
+        if( fluxTracks.empty() ) fluxTag = 0;
+        else if( fluxTag == 0 ) fluxTag = 1;
+    }
+
     // Two planar blocks per track: the insert chain ping-pongs between them,
     // because twPluginSlotProcessor::render() forbids `in` and `out` aliasing.
     std::size_t total = 0;

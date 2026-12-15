@@ -94,6 +94,33 @@
 // is published BEFORE the un-wire's bump, so no page that new can be served
 // before the cut is visible. Each entry carries its plan's generation for this.
 //
+// THE FLUX LAYER (QBX-438). One entry carries EVERY live member's sum, so a
+// gate that may only keep or refuse the entry whole could not keep a member
+// that STAYS live while another one flips: on an arm the staying member was
+// refused with the arriving one, on a disarm cut with the departing one. So a
+// plan whose flip moves only SOME top-level members of a linear master writes
+// a second layer beside the sum: the FLUX, the flipping members' share of it
+// (the live sum is a unity sum, so the share is exact). The gate's verdict
+// then applies to the flux alone - a refusal sums `full - flux`, the steady
+// members - and the crossfade fades the flux alone. An entry with no flux
+// layer is gated whole, as before. Each entry carries the flux's TAG (the
+// flipping members' identity) so a disarm cut gates a flux only when it is
+// the departing members' (setDisarmCut's `fluxTag`), and whole otherwise.
+//
+// THE PAGE HOLD (QBX-438). The flux makes the entries a flip PRODUCES right
+// over either root page. The entries queued BEFORE the flip are right only
+// over the OLD page - an arm's lack the arriving track, a disarm's hold the
+// departing one whole - so the RT must not adopt the re-summed page while it
+// still plays them. `setPageHold(epoch, beforeGen)` says "an entry of a plan
+// generation older than `beforeGen` is played over root pages older than
+// `epoch`": the RT asks pageHoldFor() before it pulls the frozen lane and the
+// engine keeps serving the page it holds (AudioEngine::setLiveHoldEpoch). The
+// root page's switch thereby lands where the ring's does, at the first entry
+// of the flip's plan, and the queued run can be KEPT across an arm (it used to
+// be dropped, which starved the RT for a block while the pump pre-rolled).
+// A hold lasts at most kPageHoldMaxFrames per record and is then ignored
+// (counted): a hold that outlived its entries would freeze the backing.
+//
 // Threading: strict SPSC. ONE producer (the pump) calls beginWrite()/commit();
 // ONE consumer (the RT callback) drives a Reader. reset() is a control-plane
 // call, legal only while neither side runs. No lock, no allocation on either
@@ -113,10 +140,14 @@ struct twLiveRingEntry {
     std::uint64_t flipEpoch      = 0;    // arm side; 0 == no arm gate
     std::uint64_t flipEpochPrime = 0;    // disarm side; 0 == not disarming
     std::uint64_t planGen        = 0;    // the producing plan's generation (QBX-437)
+    std::uint64_t fluxTag        = 0;    // the flux's members (QBX-438); 0 == none
     std::uint32_t frames         = 0;
     std::uint32_t channels       = 0;
     bool          playing        = false;  // false == stopped-and-monitoring
     const float  *data           = nullptr;  // planar, `channels * stride`
+    // QBX-438: the FLUX layer, the flipping members' share of `data`, laid out
+    // like it; null == no flux, the gate applies to the whole entry.
+    const float  *flux           = nullptr;
     std::size_t   stride         = 0;        // floats between channels
 
     const float *channel( std::size_t c ) const
@@ -124,6 +155,12 @@ struct twLiveRingEntry {
         if( !data || channels == 0 ) return nullptr;
         if( c >= channels ) c = channels - 1;   // "mono plays on every channel"
         return data + c * stride;
+    }
+    const float *fluxChannel( std::size_t c ) const
+    {
+        if( !flux || channels == 0 ) return nullptr;
+        if( c >= channels ) c = channels - 1;
+        return flux + c * stride;
     }
 };
 
@@ -146,6 +183,7 @@ struct twLiveStreamStats {
     std::uint32_t gated        = 0;  // entries the epoch gate refused
     std::uint32_t summed       = 0;  // entries (or parts of them) summed
     std::uint32_t starved      = 0;  // the ring ran empty inside the range
+    std::uint32_t split        = 0;  // QBX-438: refused spans whose STEADY layer was summed
     std::uint32_t framesSummed = 0;
     std::uint32_t framesSilent = 0;  // gap + starvation frames
 };
@@ -164,6 +202,11 @@ struct twLiveMixState {
 struct twLiveMixReader {
     std::uint32_t cursor = 0;   // frames already consumed from the HEAD entry
     void rewind() { cursor = 0; }
+    // QBX-438: how many frames each page-hold record has held the frozen lane
+    // (keyed by the record's serial), so a hold that outlives its entries is
+    // dropped after twLiveMixRing::kPageHoldMaxFrames. Consumer-private.
+    std::uint64_t holdSerial[4] = { 0, 0, 0, 0 };
+    std::uint64_t holdFrames[4] = { 0, 0, 0, 0 };
 };
 
 // What the RT knows about the frozen lane this block.
@@ -176,6 +219,9 @@ struct twLiveMixGate {
     // entry on `cutEpoch`. 0 == no cut. mixStream() fills both from the ring.
     std::uint64_t cutEpoch     = 0;
     std::uint64_t cutBeforeGen = 0;
+    // QBX-438: the departing members' flux tag. A cut entry whose flux has
+    // this tag is gated on its flux alone; any other cut entry whole.
+    std::uint64_t cutFluxTag   = 0;
 };
 
 class twLiveMixRing;
@@ -225,6 +271,13 @@ void mixStream( float *const *out, std::size_t outChannels, std::size_t frames,
                 twLiveMixRing &ring, twLiveMixReader &reader,
                 twLiveMixState &st, twLiveStreamStats &stats );
 
+// THE PAGE HOLD (QBX-438, see the header): the root epoch the frozen lane must
+// stay BELOW while the RT plays [from, to), or 0 for no hold. Asked by the RT
+// before it pulls the root. Counts `frames` against every record it applies
+// (reader-private), and ignores a record past kPageHoldMaxFrames.
+std::uint64_t pageHoldFor( twLiveMixRing &ring, twLiveMixReader &reader,
+                           std::int64_t from, std::int64_t to );
+
 }  // namespace twlive
 
 class twLiveMixRing {
@@ -249,22 +302,46 @@ public:
     // which means the RT is not draining, and the pump must DROP rather than
     // block or grow.
     float *beginWrite();
+    // QBX-438: the FLUX block of the slot beginWrite() last handed out, laid
+    // out like it. Written only for an entry committed with a flux tag.
+    float *fluxWrite();
 
     // Publish what beginWrite() handed out. `frames` may be shorter than
     // framesPerEntry (a short last block); the rest is not read. The entry is
     // stamped with the CURRENT RUN (see setRun).
     void commit( std::int64_t startPos, std::uint32_t frames,
                  std::uint64_t flipEpoch, std::uint64_t flipEpochPrime,
-                 bool playing, std::uint64_t planGen = 0 );
+                 bool playing, std::uint64_t planGen = 0,
+                 std::uint64_t fluxTag = 0 );
 
     // THE DISARM CUT (QBX-437, see the header). Control plane, any thread;
     // the consumer reads it per entry. A later cut replaces an earlier one:
     // by then every entry the earlier one covered has long been consumed.
-    void setDisarmCut( std::uint64_t epoch, std::uint64_t beforeGen )
+    void setDisarmCut( std::uint64_t epoch, std::uint64_t beforeGen,
+                       std::uint64_t fluxTag = 0 )
     {
+        cutEpoch_.store( 0, std::memory_order_seq_cst );   // no torn cut is read
         cutBeforeGen_.store( beforeGen, std::memory_order_seq_cst );
+        cutFluxTag_.store( fluxTag, std::memory_order_seq_cst );
         cutEpoch_.store( epoch, std::memory_order_seq_cst );
     }
+    std::uint64_t disarmCutFluxTag() const
+    { return cutFluxTag_.load( std::memory_order_seq_cst ); }
+
+    // THE PAGE HOLD (QBX-438, see the header). Control plane, main thread; the
+    // consumer reads it every callback through twlive::pageHoldFor(). Up to
+    // kPageHoldRecords holds are kept (a later flip before an earlier one's
+    // entries are played); the newest replaces the oldest. clearPageHolds()
+    // drops them all (a flip that published nothing after all).
+    static constexpr int           kPageHoldRecords   = 4;
+    static constexpr std::uint64_t kPageHoldMaxFrames = 32768;
+    void setPageHold( std::uint64_t epoch, std::uint64_t beforeGen );
+    void clearPageHolds();
+    // Consumer side: record i, or false when empty / being rewritten.
+    bool pageHoldRecord( int i, std::uint64_t &serial, std::uint64_t &epoch,
+                         std::uint64_t &beforeGen ) const;
+    // The i-th readable entry (0 == the head), or false. Consumer side.
+    bool peekAt( std::uint32_t i, twLiveRingEntry &out ) const;
     std::uint64_t disarmCutEpoch() const
     { return cutEpoch_.load( std::memory_order_seq_cst ); }
     std::uint64_t disarmCutBeforeGen() const
@@ -307,6 +384,17 @@ public:
     // Stream-side (review fix 1).
     std::uint64_t dropped()    const { return dropped_.load( std::memory_order_relaxed ); }
     std::uint64_t notYet()     const { return notYet_.load( std::memory_order_relaxed ); }
+    // QBX-438: refused spans whose steady layer was still summed (the flux
+    // gated alone), callbacks the RT held the frozen lane for a flip, and page
+    // holds dropped at kPageHoldMaxFrames.
+    std::uint64_t split()        const { return split_.load( std::memory_order_relaxed ); }
+    std::uint64_t holds()        const { return holds_.load( std::memory_order_relaxed ); }
+    std::uint64_t holdTimeouts() const { return holdTimeouts_.load( std::memory_order_relaxed ); }
+    void noteHold( bool timedOut )
+    {
+        if( timedOut ) holdTimeouts_.fetch_add( 1, std::memory_order_relaxed );
+        else           holds_.fetch_add( 1, std::memory_order_relaxed );
+    }
     // FRAMES OF LIVE AUDIO THE RT ACTUALLY HANDED THE DEVICE, cumulative
     // (proposal 21 L5). It is the only wall-clock-free measure of how far a
     // STOPPED live lane has got: while stopped there is no engine clock and no
@@ -327,11 +415,13 @@ private:
         std::uint64_t flipEpoch      = 0;
         std::uint64_t flipEpochPrime = 0;
         std::uint64_t planGen        = 0;
+        std::uint64_t fluxTag        = 0;
         std::uint32_t frames         = 0;
         bool          playing        = false;
     };
 
     std::vector<float> buf_;
+    std::vector<float> fluxBuf_;   // QBX-438: one flux block per slot
     std::vector<Slot>  slots_;
     std::uint32_t      channels_ = 0;
     std::uint32_t      frames_   = 0;
@@ -343,7 +433,18 @@ private:
 
     std::atomic<std::uint64_t> cutEpoch_{ 0 };      // QBX-437, see setDisarmCut
     std::atomic<std::uint64_t> cutBeforeGen_{ 0 };
+    std::atomic<std::uint64_t> cutFluxTag_{ 0 };    // QBX-438
     std::atomic<std::uint64_t> servedRoot_{ 0 };    // QBX-437, see servedRootEpoch
+    // QBX-438: the page holds. A record is (serial, epoch, beforeGen); serial
+    // 0 == empty. Written seqlock-style: serial to 0, the fields, then the new
+    // serial, so the consumer never reads a torn record as a valid one.
+    struct HoldRecord {
+        std::atomic<std::uint64_t> serial{ 0 };
+        std::atomic<std::uint64_t> epoch{ 0 };
+        std::atomic<std::uint64_t> beforeGen{ 0 };
+    };
+    HoldRecord                 holds_r_[kPageHoldRecords];
+    std::uint64_t              holdSerialNext_ = 0;   // main thread only
 
     std::atomic<std::uint64_t> committed_{ 0 };
     std::atomic<std::uint64_t> summed_{ 0 };
@@ -354,6 +455,9 @@ private:
     std::atomic<std::uint64_t> dropped_{ 0 };
     std::atomic<std::uint64_t> notYet_{ 0 };
     std::atomic<std::uint64_t> delivered_{ 0 };
+    std::atomic<std::uint64_t> split_{ 0 };
+    std::atomic<std::uint64_t> holds_{ 0 };
+    std::atomic<std::uint64_t> holdTimeouts_{ 0 };
 };
 
 #endif  // _TW_LIVE_RING_H_
