@@ -118,9 +118,9 @@
     <!-- ============================ C. the right-click Monitor menu -->
     <!-- One builder: the speaker's menu IS the arm menu's Monitor submenu. -->
     <assert-monitor-menu trackPath="0" menu="arm"
-        contains="Monitor[Default (Options: Auto)=1{Follow the default monitoring set in Options &gt; Recording}|Auto (tape machine)=0{Input while stopped or recording; the track's own material on Play}|On=0{Always monitor the input}|Off=0{Never monitor the input}]"/>
+        contains="Monitor[Default (Options: Auto)=1{Follow the default monitoring set in Options &gt; Recording}|Auto (tape machine)=0{Audio input: while stopped or recording, the track's own material on Play. MIDI input: always, on top of the track's own notes}|On=0{Always monitor the input}|Off=0{Never monitor the input}]"/>
     <assert-monitor-menu trackPath="0" menu="speaker"
-        contains="Monitor[Default (Options: Auto)=1{Follow the default monitoring set in Options &gt; Recording}|Auto (tape machine)=0{Input while stopped or recording; the track's own material on Play}|On=0{Always monitor the input}|Off=0{Never monitor the input}]"/>
+        contains="Monitor[Default (Options: Auto)=1{Follow the default monitoring set in Options &gt; Recording}|Auto (tape machine)=0{Audio input: while stopped or recording, the track's own material on Play. MIDI input: always, on top of the track's own notes}|On=0{Always monitor the input}|Off=0{Never monitor the input}]"/>
     <assert-monitor-menu trackPath="0" menu="speaker" sameAs="arm"/>
 
     <click-monitor-speaker trackPath="0" button="right" item="Off"/>

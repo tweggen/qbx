@@ -370,7 +370,18 @@ armed track whose input is MIDI (an instrument track) monitors as soon as the
 project is loaded, with no re-arm; an armed track whose input is AUDIO has its
 arm flag CLEARED by the load (a live microphone can feed back), so its R button
 shows off. The inert loaded arm (QBX-291's re-arm cure included) is gone. See
-shell CONTRACT 11b. `SVirtualKeyboardDock` becomes an in-process `MidiInput` port
+shell CONTRACT 11b. **Correction, 2026-12-14 (QBX-431):** "Auto =
+tape-machine style" now holds for an AUDIO input only. The author's decision:
+under Auto (and a Default track resolving to it), an armed track whose input
+is MIDI (`midi:` / `keyboard`, the input spec, not the presence of an
+instrument) is monitored live while stopped, playing AND recording, its live
+notes on top of its sequenced ones (the slot merge of D2, which On already
+used); an explicit Off still silences it, On stays On, and a latent live MIDI
+lane delays the backing like any live lane (proposal 60 inv. 97) with no
+special case. Rationale: Cubase, Logic, Pro Tools, Live and Studio One all keep
+armed MIDI or instrument tracks live and apply auto monitoring to audio only.
+The pressing-Play-stops-the-input sentence above therefore describes an audio
+input. See shell CONTRACT inv. 100. `SVirtualKeyboardDock` becomes an in-process `MidiInput` port
 ("Computer keyboard") so live play and recording treat it like hardware; step-
 input at the locator stays the stopped-transport behaviour. Meters: the pre-FX
 input meter is a lock-free peak pair from the bridge; a live track's post-FX

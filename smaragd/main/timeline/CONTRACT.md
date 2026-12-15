@@ -2500,6 +2500,15 @@ it moved. That sender outlives the project, so the connection is an outliving
 one, cut with the track (QBX-300). The glyph follows `trackInputChanged`,
 which `setMonitorMode` emits, undo included.
 
+**AUTO ON PLAY, AMENDED BY QBX-431** (2026-12-14, shell inv. 100). The
+QBX-143 decision "Auto on an armed track lights while stopped or recording and
+goes dark on plain Play" is the AUDIO-input rule: a MIDI-input lane on Auto is
+live in every state, so its speaker stays lit on Play. Nothing here changed to
+say so -- the face reads the closure, and `monitorEffective()` is what moved.
+The Auto row's tooltip states both rules. Gates: `track_head_monitor_lit` B
+(the MIDI lane, lit on Play), `live_midi_on_top` C (an audio-input lane,
+dark on Play).
+
 **DEFAULT (QBX-141, the author's decisions of 2026-12-12).** A lane nobody
 set by hand has the mode Default, which follows the user's default monitoring
 option (track inv. 50, shell inv. 99). The glyph shows it DISTINCTLY and shows

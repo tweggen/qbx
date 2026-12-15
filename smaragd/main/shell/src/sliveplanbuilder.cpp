@@ -158,11 +158,14 @@ QString skipReasonFor( const STrack *t, bool playing,
     const STrack::MonitorMode m = t->resolvedMonitorMode( userDefault );
     if( m == STrack::MonitorMode::Off )
         return QStringLiteral( "its monitor is Off" ) + from;
+    // Only an AUDIO input reaches this under Auto: a MIDI input under Auto
+    // monitors in every state (QBX-431, inv. 100), so it is never left out
+    // for its mode.
     if( playing && m == STrack::MonitorMode::Auto )
         return QStringLiteral( "its monitor is Auto" ) + from
              + QStringLiteral( ", which plays the track's own material while "
-                               "the transport plays (it monitors when stopped "
-                               "or recording)" );
+                               "the transport plays (an audio input monitors "
+                               "when stopped or recording)" );
     return QStringLiteral( "its monitor does not monitor now" );
 }
 
