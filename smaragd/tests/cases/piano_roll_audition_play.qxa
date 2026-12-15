@@ -6,20 +6,24 @@
   doubled nor dropped, and the auditioned key sounds on top of it.
 
   Track 0 "Keys": the test sine, unarmed, one sequenced E4 (329.63 Hz) at
-  velocity 20 from 1.0 s to 6.0 s (frames 48000 - 288000; rms 0.111369).
+  velocity 20 from 1.0 s to 7.0 s (frames 48000 - 336000; rms 0.111369).
   Playing from 0, the piano roll's A4 (440 Hz) is pressed at 2.0 s and
   released at 3.0 s; the hold ends 500 ms later (the tail) and the track is
-  handed back to the frozen graph about 3.75 s in. 96 + 20 stays under full
-  scale (0.756 + 0.157): at velocity 60 the sum clipped in the capture.
+  handed back to the frozen graph. 96 + 20 stays under full scale (0.756 +
+  0.157): at velocity 60 the sum clipped in the capture.
 
-  MEASURED (QBX-434, idle box): the hold's start is the arm path's hand-over,
+  MEASURED (QBX-434, idle box). The hold's START is the arm path's hand-over,
   as on main for an arm while playing (measured on main 620cee6f: the frozen
   voice cut at the hand-over block and the live slot's re-attack of the same
-  note, at full level within ~110 frames); the hand-back after the tail is
-  seamless (sine-predictor residual under 1e-4). So the E4 windows below tile
-  everything but the press's own second, at one note's level +-3 %: a doubled
-  E4 (both lanes sounding it) reads twice that, a dropped one 0, and either
-  over more than ~250 frames of an 8000-frame window leaves the band.
+  note, at full level within ~110 frames), so no E4 window covers the press's
+  own second. The E4 windows tile everything after the release at one note's
+  level +-3 %: a doubled E4 reads twice that, a dropped one 0, and either over
+  more than ~250 frames of an 8000-frame window leaves the band.
+
+  THIS CASE FAILS TODAY, ON PURPOSE (QBX-437): the hand-BACK doubles the E4
+  for one 1024-frame block (3/3 runs, and 3/3 again with the hold stretched
+  to 3 s), the same race the arm path shows for an arm-track and a disarm
+  1.0 - 1.5 s apart. The window is not relaxed.
 
   The windows are ABSOLUTE (capture frame N is project frame N: the transport
   starts the device, as in live_midi_on_top). D stays 0 through the hold.
@@ -37,7 +41,7 @@
                    name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
                    nIn="0" nOut="2" isInstrument="true"/>
     <insert-midi-clip trackPath="0" timePos="0" duration="15360" name="KeysClip"/>
-    <add-note clip="0,0" tick="1920" dur="9600" key="64" velocity="20" channel="0"/>
+    <add-note clip="0,0" tick="1920" dur="11520" key="64" velocity="20" channel="0"/>
 
     <set-locator position="0"/>
     <toggle-playback play="1"/>
@@ -48,13 +52,13 @@
     <assert-live-plan contains=" auditionHeld=Keys"/>
     <wait-playhead position="144000" timeoutMs="30000"/>
     <piano-roll-key clip="0,0" phase="release" key="69"/>
-    <wait-playhead position="240000" timeoutMs="30000"/>
-    <!-- handed back: the hold ended after the tail -->
+    <wait-playhead position="288000" timeoutMs="30000"/>
+    <!-- handed back: the hold ended 3 s after it started (kMinHoldMs) -->
     <assert-audition contains="|hold=-|"/>
     <assert-live-plan contains="plan=none"/>
-    <wait-playhead position="288000" timeoutMs="30000"/>
+    <wait-playhead position="336000" timeoutMs="30000"/>
     <toggle-playback play="0"/>
-    <dump-playback-capture filename="play.wav" minFrames="280000"/>
+    <dump-playback-capture filename="play.wav" minFrames="330000"/>
 
     <!-- the clip's onset, at 1.0 s -->
     <assert-audio-onset filename="play.wav" channel="0" threshold="0.05"
@@ -68,8 +72,8 @@
     <!-- E4 + the auditioned A4 at 96: 0.545980 +-4 %, and A4's pitch -->
     <assert-audio-energy filename="play.wav" channel="0" startFrame="112000" frameCount="14000" minRms="0.52414" maxRms="0.56782"/>
     <assert-audio-energy filename="play.wav" channel="0" startFrame="126000" frameCount="14000" minRms="0.52414" maxRms="0.56782"/>
-    <!-- E4 ALONE again after the release, through the tail and the
-         hand-back (about 180000), to the note's end: 0.111369 +-3 % -->
+    <!-- E4 ALONE again after the release, through the hold and the
+         hand-back (about 252000), to the note's end: 0.111369 +-3 % -->
     <assert-audio-energy filename="play.wav" channel="0" startFrame="156000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
     <assert-audio-energy filename="play.wav" channel="0" startFrame="164000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
     <assert-audio-energy filename="play.wav" channel="0" startFrame="172000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
@@ -86,6 +90,12 @@
     <assert-audio-energy filename="play.wav" channel="0" startFrame="260000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
     <assert-audio-energy filename="play.wav" channel="0" startFrame="268000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
     <assert-audio-energy filename="play.wav" channel="0" startFrame="276000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="play.wav" channel="0" startFrame="284000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="play.wav" channel="0" startFrame="292000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="play.wav" channel="0" startFrame="300000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="play.wav" channel="0" startFrame="308000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="play.wav" channel="0" startFrame="316000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="play.wav" channel="0" startFrame="324000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
     <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"/>
   </actions>
 </SActionScript>

@@ -5325,7 +5325,16 @@ track's instrument is rendered ~1.4 s ahead in the frozen graph.
    and most instruments report 0). A press inside the tail keeps the hold.
    Then the ordinary disarm, with its 250 ms tail. While held, the track's
    sequenced material plays through the live lane exactly as an armed
-   track's does.
+   track's does: the take-over is the arm path's hand-over (the frozen voice
+   cut at the hand-over block and the live slot's re-attack, at full level
+   within ~110 frames, as main's arm-track measured). **OPEN (QBX-437):** the
+   hand-BACK while playing doubles the track for one 1024-frame block (3/3
+   runs; a 3 s minimum hold did not help, 3/3), the race the arm path shows
+   for an `arm-track` and a disarm 1.0 - 1.5 s apart (1024 / 2048 frames;
+   none measured at 2.0 s or 2.5 s). Likely mechanism: the ring entries
+   queued before the pump adopts the disarm-tail plan carry no
+   `flipEpochPrime`, so a re-summed root page landing within the lead gets
+   them summed onto it. `piano_roll_audition_play` gates it and fails.
 4. **A HOLD NEVER CHANGES D** (the author's decision on design point 1). A
    `heldOnly` member is `twLiveTrackPlan::unaligned`: `computeLatency()` leaves
    it out of its parent's `linLatency`, so it raises neither D nor any other
@@ -5347,3 +5356,39 @@ track's instrument is rendered ~1.4 s ahead in the frozen graph.
    MIDI outs still get their note-offs - and every hold WITHOUT a rebuild
    (`dropAuditionHold`), since the load's own rebuild hands the old tracks
    back; `forgetLiveState()` clears the set too.
+
+Gates: `piano_roll_audition` (RUN_SERIAL, CAPTURE_SPEED=1: stopped - the hold
+on press, `auditionHeld=Keys`, D 0, no arm or monitor light, velocity 96 at the
+closed form 0.534498 after the press and silence after the release, the hold
+and the plan gone after the tail; a glissando and a three-finger chord on the
+instrument's own held-note table; MIDI out on channel 2 at 96 with no hold,
+and an instrument plus an "as authored" MIDI out on the draw channel; no
+target (the hint, the key still lit, no plan) and a child sounding on its
+folder's instrument; focus-out, a clip switch, the editor closing, the track
+removed and the project closed, each while held; an armed MIDI track taking
+the note with no hold; D 0 for a hold alone and D 2400 kept beside an armed
+2400 chain while a 46976 track is held, the armed track also selected),
+`piano_roll_audition_record` (a take with a computer-keyboard note, an
+audition on the track recorded into and a hold of another track: the take
+holds ONE note), `piano_roll_audition_play` (while playing - FAILS on the
+hand-back, QBX-437, item 3).
+SABOTAGE (each arm built from its own saved bytes and run against
+`piano_roll_audition` and `piano_roll_audition_record`): **1** no release on a
+clip switch fails the first (key 62 still lit); **2** the hold never ends fails
+both (`hold=Keys` / `hold=Other` after the tail); **3** the audition sent to
+the ARM target fails both (`consumer=Armed`, `consumer=Rec`); **4** the hold
+counted in its parent's lin fails the first at G2 (`backingDelay=46976`);
+**5** the rejected design, the computer keyboard's port, fails the record case
+(the recorded track's live source holds two notes); **6** no release on
+focus-out fails the first; **7** the MIDI out ignoring `midiOutChannel` fails
+the first (`out=capture:0`); **8** no re-check when a track leaves fails the
+first (the removed track's key still held). The record case passes arms 1,
+4, 6, 7 and 8, which it does not exercise.
+**NOT GATED:** the QTouchEvent unpacking (the seam hands a touch point to its
+handler), the editor-kind switch (one kind is registered), the dock's
+`visibilityChanged` connection (the seam calls its handler), the status-bar
+text on screen, an instrument with a real `tailFrames()` (the test sine
+reports 0), the hand-back while stopped against a sustained note (stopped,
+the sequenced feed is masked), a hold inside an ARRANGEMENT root (the same
+closure, asked per root), Windows and macOS. Hand checks: a mouse glissando,
+a touch chord on a touchscreen, an audition while playing on a latent chain.

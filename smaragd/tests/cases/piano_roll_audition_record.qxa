@@ -70,7 +70,7 @@
     <!-- The take holds the performance and nothing the audition played. -->
     <assert-midi-recorded trackPath="0" clips="2" takes="1" notes="1"/>
     <assert-midi-recorded trackPath="1" clips="1"/>
-    <wait-ms ms="1200"/>
+    <wait-ms ms="3200"/>
     <assert-audition contains="held=0|keys=-|"/>
     <assert-audition contains="|hold=-|"/>
     <arm-track trackPath="0" armed="0"/>

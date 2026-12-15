@@ -87,7 +87,7 @@
     <!-- Inside the tail the hold stands; past it (500 ms) it has ended and
          the live lane is gone. -->
     <assert-audition contains="|hold=Keys|"/>
-    <wait-ms ms="1200"/>
+    <wait-ms ms="2600"/>
     <assert-audition contains="|hold=-|"/>
     <assert-live-plan contains="plan=none"/>
     <assert-input-meter trackPath="0" contains="live=off"/>
@@ -245,7 +245,7 @@
     <remove-track trackPath="1"/>
     <assert-audition contains="held=0|keys=-|"/>
     <assert-audition absent="Gone|live"/>
-    <wait-ms ms="1200"/>
+    <wait-ms ms="3200"/>
     <assert-audition contains="|hold=-|"/>
     <assert-live-plan contains="plan=none"/>
     <!-- E5 the PROJECT GOES: a document boundary drops everything -->
@@ -309,7 +309,7 @@
     <assert-live-plan contains=" backingDelay=0 "/>
     <assert-live-plan contains=" auditionHeld=Late"/>
     <piano-roll-key clip="1,0" phase="release" key="60"/>
-    <wait-ms ms="1200"/>
+    <wait-ms ms="3200"/>
     <assert-live-plan contains="plan=none"/>
     <!-- G2 beside an ARMED latent chain: D is the armed chain's, 2400, before,
          during and after the hold of a far later track. The armed track is
@@ -326,7 +326,7 @@
     <assert-input-meter trackPath="1" contains="[Late&lt;-audition:any held=1 "/>
     <assert-input-meter trackPath="0" contains="[Armed&lt;-capture:any held=0 "/>
     <piano-roll-key clip="1,0" phase="release" key="62"/>
-    <wait-ms ms="1200"/>
+    <wait-ms ms="3200"/>
     <assert-audition contains="|hold=-|"/>
     <assert-live-plan contains=" backingDelay=2400 liveLatency=2400 "/>
     <assert-live-plan contains=" auditionHeld=-"/>
