@@ -875,13 +875,17 @@ endforeach()
 # write pass's end at Stop) at the heard position while playing. Same reasons.
 # QBX-433 / QBX-432: the event editor's playhead line and its playback-lit
 # keys on the heard position of the same kind of chain. Same reasons.
+# QBX-430: a live folder instrument over a latent live child (the plan's lag
+# at P - insertLin[0]), its children MIDI-armed instrument tracks; it plays,
+# arms while playing and captures. Same reasons, and it writes and restores
+# transport/constrainDelayCompensation.
 # QBX-434: the piano roll's keyboard audition sounds a held instrument through
 # the live lane, measured in wall-clock windows (stopped, playing, recording).
 # Same reasons.
 foreach(_heard heard_position_backing_delay heard_playhead_hold_settle
                playhead_edit_heard piano_roll_playhead piano_roll_lit_keys
-               piano_roll_audition piano_roll_audition_play
-               piano_roll_audition_record)
+               live_folder_instrument_lag piano_roll_audition
+               piano_roll_audition_play piano_roll_audition_record)
     if(TEST qxa.${_heard})
         set_tests_properties(qxa.${_heard} PROPERTIES
             RUN_SERIAL TRUE
@@ -1292,7 +1296,12 @@ foreach(_liveinst live_instrument_play live_instrument_merge live_arm_loaded_ins
                   # instrument track re-derive its live path, no re-arm.
                   live_rederive_instrument live_rederive_feed
                   live_rederive_structure live_rederive_moved_out
-                  live_rederive_regressions)
+                  live_rederive_regressions
+                  # QBX-437/436 (shell inv. 97 item 3): a hand-back while
+                  # playing neither doubles nor drops the departing track
+                  # (one-note level windows), and a flip of a live folder's
+                  # child leaves no hole (assert-audio-continuity).
+                  live_handback_no_doubling live_folder_child_flip)
     if(TEST qxa.${_liveinst})
         set_tests_properties(qxa.${_liveinst} PROPERTIES
             RUN_SERIAL TRUE

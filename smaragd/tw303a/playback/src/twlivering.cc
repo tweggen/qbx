@@ -13,12 +13,20 @@ twLiveMixOutcome gateEpoch( const twLiveRingEntry &entry, const twLiveMixGate &g
     // STOPPED case, where out = ring (design D2).
     if( !gate.haveRoot ) return twLiveMixOutcome::Summed;
 
-    if( entry.flipEpochPrime != 0 ) {
+    // THE DISARM CUT (QBX-437): an entry queued before the disarm's tail plan
+    // was adopted holds the departing track as surely as a tail entry does,
+    // so it is gated exactly like one. Without this it kept its old (arm)
+    // gate and was summed onto a re-summed page that landed inside the lead.
+    std::uint64_t prime = entry.flipEpochPrime;
+    if( prime == 0 && gate.cutEpoch != 0 && entry.planGen < gate.cutBeforeGen )
+        prime = gate.cutEpoch;
+
+    if( prime != 0 ) {
         // DISARM. The last blocks of the plan carry the epoch the root reaches
         // once the track is back in the frozen sum. Until a page that new
         // arrives, the page in hand still LACKS the track, so the ring must
         // keep filling the hole.
-        if( gate.rootEpoch >= entry.flipEpochPrime )
+        if( gate.rootEpoch >= prime )
             return twLiveMixOutcome::EpochResummed;
     } else if( entry.flipEpoch != 0 ) {
         // ARM. Until a page at least as new as the wiring bump arrives, the
@@ -101,12 +109,21 @@ twLiveMixOutcome mixRing( float *const *out, std::size_t outChannels,
 }
 
 void mixStream( float *const *out, std::size_t outChannels, std::size_t frames,
-                std::int64_t wantPos, const twLiveMixGate &gate,
+                std::int64_t wantPos, const twLiveMixGate &gateIn,
                 twLiveMixRing &ring, twLiveMixReader &reader,
                 twLiveMixState &st, twLiveStreamStats &stats )
 {
     stats = twLiveStreamStats{};
     if( !out || outChannels == 0 || frames == 0 ) return;
+
+    // The cut is the ring's (the control plane publishes it there); a caller
+    // that set one of its own (a unit test) keeps it.
+    twLiveMixGate gate = gateIn;
+    if( gate.cutEpoch == 0 ) {
+        gate.cutBeforeGen = ring.disarmCutBeforeGen();
+        gate.cutEpoch     = ring.disarmCutEpoch();
+    }
+    if( gate.haveRoot ) ring.noteServedRoot( gate.rootEpoch );
 
     std::size_t done = 0;
     // A bound on the loop, not a policy: every iteration either advances `done`
@@ -174,11 +191,33 @@ void mixStream( float *const *out, std::size_t outChannels, std::size_t frames,
         // keeps the one its epochs gave it.
         const std::size_t      n = std::min<std::size_t>( frames - done, entryLeft );
         const twLiveMixOutcome v = gateEpoch( e, gate );
+        // THE CROSSFADE FOLLOWS THE VERDICT (QBX-437). Summed after anything
+        // that was not summed fades IN; the first span the DISARM gate refuses
+        // fades OUT (the re-summed page has just brought the track back in
+        // the frozen sum); an arm refusal is silence, and re-arms the fade-in.
+        // It used to be keyed to the head entry CARRYING a disarm epoch, which
+        // faded the ring out on the first tail entry - the departing track
+        // silent from the disarm until the re-summed page landed.
         if( v == twLiveMixOutcome::Summed ) {
+            if( st.fadingOut ) { st.fadingOut = false; st.fadeDone = 0; }
             sumSpan( out, outChannels, done, e, reader.cursor, n, st );
             ++stats.summed;
             stats.framesSummed += (std::uint32_t)n;
         } else {
+            if( v == twLiveMixOutcome::EpochResummed ) {
+                if( !st.fadingOut ) { st.fadingOut = true; st.fadeDone = 0; }
+                // The tail of the fade-out, if any is left; nothing after it.
+                if( st.fadeDone < st.fadeFrames ) {
+                    const std::size_t m = std::min<std::size_t>(
+                        n, (std::size_t)( st.fadeFrames - st.fadeDone ) );
+                    sumSpan( out, outChannels, done, e, reader.cursor, m, st );
+                }
+            } else {
+                // Arm side (the page in hand still contains the track): the
+                // next sum starts from silence, so it fades in.
+                st.fadingOut = false;
+                st.fadeDone  = 0;
+            }
             ++stats.gated;
             stats.framesSilent += (std::uint32_t)n;
         }
@@ -209,7 +248,17 @@ void twLiveMixRing::reset( std::uint32_t channels, std::uint32_t framesPerEntry,
     head_.store( 0, std::memory_order_relaxed );
     tail_.store( 0, std::memory_order_relaxed );
     run_.store( 0, std::memory_order_relaxed );
+    cutEpoch_.store( 0, std::memory_order_relaxed );
+    cutBeforeGen_.store( 0, std::memory_order_relaxed );
+    servedRoot_.store( 0, std::memory_order_relaxed );
     resetStats();
+}
+
+void twLiveMixRing::noteServedRoot( std::uint64_t epoch )
+{
+    // Single writer (the RT), so a load-compare-store is enough.
+    if( epoch > servedRoot_.load( std::memory_order_relaxed ) )
+        servedRoot_.store( epoch, std::memory_order_release );
 }
 
 float *twLiveMixRing::beginWrite()
@@ -227,7 +276,7 @@ float *twLiveMixRing::beginWrite()
 
 void twLiveMixRing::commit( std::int64_t startPos, std::uint32_t frames,
                             std::uint64_t flipEpoch, std::uint64_t flipEpochPrime,
-                            bool playing )
+                            bool playing, std::uint64_t planGen )
 {
     if( depth_ == 0 ) return;
     const std::uint64_t h = head_.load( std::memory_order_relaxed );
@@ -238,6 +287,7 @@ void twLiveMixRing::commit( std::int64_t startPos, std::uint32_t frames,
     s.frames         = std::min( frames, frames_ );
     s.flipEpoch      = flipEpoch;
     s.flipEpochPrime = flipEpochPrime;
+    s.planGen        = planGen;
     s.playing        = playing;
     // The release store is what publishes the SAMPLES written above, not just
     // the slot header.
@@ -258,6 +308,7 @@ bool twLiveMixRing::peek( twLiveRingEntry &out ) const
     out.runId          = s.runId;
     out.flipEpoch      = s.flipEpoch;
     out.flipEpochPrime = s.flipEpochPrime;
+    out.planGen        = s.planGen;
     out.frames         = s.frames;
     out.playing        = s.playing;
     out.channels       = channels_;

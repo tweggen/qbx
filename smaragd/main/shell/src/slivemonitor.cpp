@@ -3,6 +3,7 @@
 #include "app/objects/cut/scut.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 
@@ -97,10 +98,12 @@ STrack::MonitorMode SLiveMonitor::defaultMonitorMode()
 SLiveMonitor::SLiveMonitor( SApplication *app )
     : QObject( app ), app_( app )
 {
+    // QBX-437: the tail is POLLED - it ends when the re-summed root page is
+    // being served (checkDisarmTail_), not after a fixed time.
     disarmTimer_ = new QTimer( this );
-    disarmTimer_->setSingleShot( true );
-    disarmTimer_->setInterval( kDisarmTailMs );
-    connect( disarmTimer_, &QTimer::timeout, this, &SLiveMonitor::finishDisarm );
+    disarmTimer_->setSingleShot( false );
+    disarmTimer_->setInterval( kDisarmPollMs );
+    connect( disarmTimer_, &QTimer::timeout, this, &SLiveMonitor::checkDisarmTail_ );
 
     demandTimer_ = new QTimer( this );
     demandTimer_->setInterval( kDemandTickMs );
@@ -1170,6 +1173,11 @@ void SLiveMonitor::publishPlan( const SLiveClosure &closure,
         };
 
     std::shared_ptr<twLivePlan> plan = SLivePlanBuilder::build( closure, p, fn );
+    // QBX-437: the generation the ring entries carry, which the disarm cut
+    // compares against. Every publication, built or not, takes a number, so
+    // a cut taken as "everything published so far" is exactly that.
+    ++planGen_;
+    if( plan ) plan->generation = planGen_;
     if( !plan ) {
         if( pump_ ) pump_->setPlan( nullptr );
         spk->setLiveBackingDelay( 0 );   // proposal 60 M10: no lane, no D
@@ -1578,9 +1586,22 @@ bool SLiveMonitor::refreshPlan_()
     };
     for( const SLiveClosure::Arrangement &a : current_.arrangements )
         if( !holdsMixer( want, a.mixer ) ) leaving.arrangements.push_back( a );
-    bool leavingMaster = false;
-    for( STrack *t : leaving.ordered )
-        if( !current_.isOutsideMaster( t ) ) leavingMaster = true;
+    // QBX-436: does the ROOT PAGE's content change? Only when a TOP-LEVEL
+    // member of the master leaves it (the page takes that member back) or
+    // joins it (the page loses it). A child of a folder that stays live was
+    // never in the root page - its folder is nulled there - so the epoch gates
+    // have nothing to wait for and would cut the whole folder while the root
+    // re-freezes. An arrangement member is not in `topLevel` either (QBX-286).
+    auto inTop = []( const SLiveClosure &c, const STrack *t ) {
+        return std::find( c.topLevel.begin(), c.topLevel.end(), t ) != c.topLevel.end();
+    };
+    bool topLeaving = false, topArriving = false;
+    for( STrack *t : current_.topLevel ) if( !inTop( want, t ) ) topLeaving = true;
+    for( STrack *t : want.topLevel ) if( !inTop( current_, t ) ) topArriving = true;
+    // The ring is summed onto the root page only over a LINEAR master; under
+    // a Closure the RT plays the ring alone and there is nothing to double.
+    const std::shared_ptr<const twLivePlan> held = pump_ ? pump_->plan() : nullptr;
+    const bool linearNow = !held || held->masterLinear;
 
     bool tailNow = false;
     if( !leaving.ordered.empty() ) {
@@ -1608,8 +1629,20 @@ bool SLiveMonitor::refreshPlan_()
         // re-summed page carries real audio.
         setClosureOwned( leaving, false );
         for( STrack *t : leaving.ordered ) t->setLiveOwnedLane( false );
+        // THE DISARM CUT (QBX-437), BEFORE the un-wire's bump. Every entry
+        // already queued - up to a lead of them, built by the previous plan
+        // with an ARM gate or none - holds the departing track as surely as a
+        // tail entry does. Left alone, a re-summed page landing inside the lead
+        // had them summed on top of it: the track doubled for one or two
+        // blocks (measured on main: rms 0.223 = 2 x 0.111 for 1024 frames).
+        // T is the first epoch the un-wire can produce; published before the
+        // bump, no page that new can be served before the RT sees the cut.
+        const std::uint64_t flipPrime = topLeaving ? rootEpoch() + 1 : 0;
+        if( flipPrime && linearNow ) {
+            if( std::shared_ptr<twSpeaker> spk = app_->getSpeaker() )
+                spk->liveRing().setDisarmCut( flipPrime, planGen_ + 1 );
+        }
         applyExclusion( leaving );
-        const std::uint64_t flipPrime = rootEpoch();
 
         // THE TAIL: the departing members are STILL RENDERED by the pump (on
         // processors it no longer owns exclusively, which is safe for exactly
@@ -1617,8 +1650,10 @@ bool SLiveMonitor::refreshPlan_()
         // and every entry carries flipEpochPrime - so the RT keeps summing the
         // ring while the root page it serves still LACKS them, and stops the
         // moment the re-summed one lands (design D2).
-        departing_ = current_;
+        departing_   = current_;
+        disarmEpoch_ = linearNow ? flipPrime : 0;
         publishPlan( current_, 0, flipPrime );
+        tailPlanLive_ = true;
         // THE TAIL IS ONLY FOR A HAND-BACK THAT SOMEBODY IS LISTENING TO.
         // While the frozen lane is not PLAYING there is no root page being
         // served, so there is nothing for the ring to cover and no reason to
@@ -1628,8 +1663,9 @@ bool SLiveMonitor::refreshPlan_()
         // ...and only for a member the root page will take back. A track held
         // by an arrangement never left the master's page, so the epoch the
         // tail waits for is already there and the ring would be cut at once
-        // - silencing every master member still live (QBX-286).
-        if( !leavingMaster ) tailNow = true;
+        // - silencing every master member still live (QBX-286); a child of a
+        // folder that stays live is the same case (QBX-436).
+        if( !topLeaving ) tailNow = true;
     }
 
     // --- the ARM half ------------------------------------------------------
@@ -1648,7 +1684,11 @@ bool SLiveMonitor::refreshPlan_()
 
     if( !leaving.ordered.empty() ) {
         if( tailNow ) finishDisarm();
-        else          disarmTimer_->start();
+        else {
+            disarmStartedMs_ = std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now().time_since_epoch() ).count();
+            disarmTimer_->start();
+        }
     }
 
     if( want.empty() ) {
@@ -1711,7 +1751,11 @@ bool SLiveMonitor::refreshPlan_()
     // processor (it is taken) or lost one (it is handed back).
     syncOwned_( want );
     attachLiveEvents( want );
-    const std::uint64_t flipEpoch = rootEpoch();
+    // QBX-436: the arm gate only when a TOP-LEVEL member joins - the root page
+    // then still contains it until the re-summed page lands. Otherwise the
+    // root page's content did not change and a gate on the epoch this pass
+    // bumped would silence the WHOLE live lane until the root re-froze.
+    const std::uint64_t flipEpoch = topArriving ? rootEpoch() : 0;
 
     // 5. THE INPUT DEVICE, BEFORE the output one. The capture backend clears
     //    its recording at DEVICE start, and FileAudioInput anchors its pacing
@@ -1730,8 +1774,22 @@ bool SLiveMonitor::refreshPlan_()
     if( !liveOpened_ && !openLiveOrRefuse_() ) return true;
 
     // 7. publish, then one explicit reposition.
+    //
+    //    QBX-436: when no TOP-LEVEL member joined, onto the timeline already
+    //    playing, KEEPING what the pump has queued - the root page did not
+    //    change, so the queued blocks are as right as they were, and dropping
+    //    them left the RT nothing until this plan's first block came back from
+    //    its chase and pre-roll (a whole block of the lane at exactly 0).
+    //    A top-level ARRIVAL still starts over at the clock's next frame: the
+    //    queued blocks lack the arriving track, and the root page that lacks it
+    //    too can land inside them (measured: the arriving track missing for
+    //    1024 frames when they were kept).
     publishPlan( current_, flipEpoch, 0 );
-    if( pump_ ) pump_->requestReposition();
+    tailPlanLive_ = false;
+    if( pump_ ) {
+        if( topArriving ) pump_->requestReposition();
+        else              pump_->requestPlanReposition();
+    }
     requestLiveChase();
     if( !demandTimer_->isActive() ) demandTimer_->start();
     pumpDemands();
@@ -1832,6 +1890,39 @@ void SLiveMonitor::reconcileOutputDevice_( bool fromApply )
     pumpDemands();
 }
 
+void SLiveMonitor::checkDisarmTail_()
+{
+    if( departing_.empty() ) { disarmTimer_->stop(); return; }
+    const qint64 now = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch() ).count();
+    const qint64 elapsed = now - disarmStartedMs_;
+    bool done = false;
+    if( disarmEpoch_ == 0 ) {
+        // A tail with nothing to wait for on the root page (a Closure): the
+        // fixed time it always had.
+        done = elapsed >= kDisarmTailMs;
+    } else {
+        std::shared_ptr<twSpeaker> spk = app_ ? app_->getSpeaker() : nullptr;
+        // THE EVIDENCE (QBX-437): the RT has served a root page at least as
+        // new as the un-wire. From then on the tail entries are refused (the
+        // page holds the departing track), so the pump may stop rendering
+        // them. A fixed 250 ms used to end the tail whether or not that page
+        // had landed, and the track was silent until it did.
+        if( !spk || !app_->isPlaying() || spk->liveRing().servedRootEpoch() >= disarmEpoch_ )
+            done = true;
+        else if( elapsed >= kDisarmTailMaxMs ) {
+            ++tailTimeouts_;
+            TW_LOGW( "shell", "[LIVE] disarm tail: no root page of epoch %llu served "
+                     "after %d ms - handing back anyway",
+                     (unsigned long long) disarmEpoch_, kDisarmTailMaxMs );
+            done = true;
+        }
+    }
+    if( !done ) return;
+    disarmTimer_->stop();
+    finishDisarm();
+}
+
 void SLiveMonitor::finishDisarm()
 {
     const HeardScope heard( this );   // QBX-143: monitoredInputsChanged
@@ -1846,11 +1937,19 @@ void SLiveMonitor::finishDisarm()
     // is nothing to hand back here - only the plan to drop.
     if( current_.empty() ) {
         stopPump();
-    } else {
-        publishPlan( current_, rootEpoch(), 0 );
-        if( pump_ ) pump_->requestReposition();
+    } else if( tailPlanLive_ ) {
+        // The departing members are back in the root page (that is what
+        // ended the tail), the staying ones never were: no gate (QBX-436),
+        // and the queued run is kept.
+        publishPlan( current_, 0, 0 );
+        if( pump_ ) pump_->requestPlanReposition();
         requestLiveChase();
     }
+    // ...and when the rebuild that started the tail already published the
+    // plan without them (members stayed), there is nothing to republish: a
+    // second publication repositioned every staying processor for nothing
+    // (main: the staying track lost a block 250 ms after a disarm).
+    tailPlanLive_ = false;
     detachLiveEvents( gone );          // idempotent
     setClosureOwned( gone, false );   // idempotent; the belt to the braces above
 
@@ -2473,6 +2572,24 @@ QString SLiveMonitor::describe() const
     // off the processors. A plugin moved out of a live track and left owned
     // shows here as one too many, with no wall clock involved.
     s += QStringLiteral( " owned=%1" ).arg( liveOwnedProcessorCount() );
+    // APPENDED (QBX-436): the RT side of the ring, cumulative since the lane
+    // was opened - how many ring spans the epoch gate REFUSED (`gated`), how
+    // many future gaps it left silent (`notYet`), how many entries it dropped
+    // behind the playhead and how often it ran empty. A flip that silences
+    // the whole live lane shows up here as gated spans, with no audio read.
+    if( std::shared_ptr<twSpeaker> spk = app_ ? app_->getSpeaker() : nullptr ) {
+        const twLiveMixRing &r = spk->liveRing();
+        s += QStringLiteral( " ring=summed:%1/gated:%2/notYet:%3/dropped:%4/starved:%5" )
+                 .arg( (qulonglong) r.summed() ).arg( (qulonglong) r.gated() )
+                 .arg( (qulonglong) r.notYet() ).arg( (qulonglong) r.dropped() )
+                 .arg( (qulonglong) r.misses() );
+    }
+    // APPENDED (QBX-436/437): repositions that kept the queued run (a new
+    // plan on the timeline playing), and disarm tails that ended on the
+    // kDisarmTailMaxMs cap instead of the re-summed page being served.
+    s += QStringLiteral( " keptRepositions=%1 tailTimeouts=%2" )
+             .arg( pump_ ? (qulonglong) pump_->keptRepositions() : 0ull )
+             .arg( (qulonglong) tailTimeouts_ );
     return s;
 }
 
@@ -2597,6 +2714,11 @@ QString SLiveMonitor::describePlan() const
                     .arg( ins.join( ',' ) );
     }
     s += QStringLiteral( " autoLag=" ) + lags.join( ';' );
+    // QBX-436/437, APPENDED: the ring gate the pump stamps on this plan's
+    // entries, arm/disarm - read off the plan it holds. 0/0 for a plan whose
+    // flip does not change the root page (a child of a live folder).
+    s += QStringLiteral( " gate=%1/%2" )
+             .arg( (qulonglong) plan->flipEpoch ).arg( (qulonglong) plan->flipEpochPrime );
     // QBX-434, APPENDED: the members only an audition hold put in the plan,
     // the ones it treats as constrained (twLiveTrackPlan::unaligned).
     QStringList held;

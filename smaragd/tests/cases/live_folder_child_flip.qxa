@@ -1,0 +1,142 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-436 (shell inv. 97 item 3, design D2): ARMING AND DISARMING A CHILD OF
+  A FOLDER THAT IS ALREADY LIVE, WHILE PLAYING, LEAVES NO HOLE IN THE LIVE LANE.
+
+  The folder Fold (0) holds NassauDigital in slot 0 (one zone, every key,
+  test_autosaw.wav, one-shot) and four lanes:
+    Back  (0,0): test_autosaw.wav at 96000 and 288000 (2 s - 10 s), hard LEFT
+                 - a CONSTANT 0.231-rms sawtooth, so any all-zero run on the
+                 left channel is a hole and nothing else;
+    Notes (0,1): key 60 at 3.5 s and 6.5 s, 4 s each, no instrument: the notes
+                 bubble up to Fold's NassauDigital, whose voice the plan's
+                 repositions rebuild (a pre-roll: what makes a late block);
+    Late  (0,2): tw.test.clap.sine, then tw.test.clap.latency at 4800, armed
+                 for MIDI (silent), monitor on: arming it moves D 0 -> 4800;
+    Plain (0,3): tw.test.clap.sine, armed for MIDI, monitor on - armed first,
+                 so Fold is LIVE before Late is touched.
+  Constrain OFF. Playing from 0: Plain armed at 1 s, then Late armed at 4.5 s,
+  disarmed at 6.0 s, armed at 7.5 s and disarmed at 9.0 s. Back is a FROZEN INPUT of the live Fold, read by the pump,
+  so it is in the ring: a dropped ring block is silence on the left channel.
+
+  MEASURED ON MAIN (620cee6f), QBX-430's section D construction: one or two
+  1024-frame blocks of BOTH channels exactly 0 at each disarm (3/3 runs) and
+  sometimes at the arm. The ring's counters (assert-input-meter's ring=, new
+  here) showed gated:0 - NOT the epoch gate, as the ticket guessed - and
+  dropped:+6 starved:+2 across the disarm: the explicit reposition an arm or a
+  finished disarm makes opened a NEW RUN, so the RT dropped every queued block
+  of the timeline it was playing and had nothing until the new plan's first
+  block came back from the chase and pre-roll. FIXED: a new plan on the
+  timeline already playing keeps the queued run and goes on from its end
+  (LiveGraphPump::requestPlanReposition). And the flip of a child of a live
+  folder no longer gates the ring at all (`gate=0/0`): the root page never
+  held the folder, so there is nothing to wait for (that gate would silence
+  the whole folder while the root re-froze, measured on no run here).
+
+  Env (CMakeLists.txt): SMARAGD_CAPTURE_SPEED=1, RUN_SERIAL; no audio input
+  backend (both armed tracks are MIDI instrument tracks).
+-->
+<SActionScript version="1" name="live_folder_child_flip">
+
+  <setup project="new"/>
+
+  <actions>
+    <set-option key="transport/constrainDelayCompensation" value="false"
+                restoreAtExit="1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-sample trackPath="1" filePath="../test_autosaw.wav" timePos="96000"/>
+    <add-sample trackPath="1" filePath="../test_autosaw.wav" timePos="288000"/>
+    <insert-midi-clip trackPath="2" timePos="0" duration="23040" name="Hits"/>
+    <add-note clip="2,0" tick="6720" dur="7680" key="60" velocity="127" channel="0"/>
+    <add-note clip="2,0" tick="12480" dur="7680" key="60" velocity="127" channel="0"/>
+    <!-- After these, top level is Fold (0); it holds 0,0 .. 0,3. -->
+    <reparent-track source="1" destParent="0" destIndex="-1"/>
+    <reparent-track source="1" destParent="0" destIndex="-1"/>
+    <reparent-track source="1" destParent="0" destIndex="-1"/>
+    <reparent-track source="1" destParent="0" destIndex="-1"/>
+    <set-track-name trackPath="0" name="Fold"/>
+    <set-track-name trackPath="0,0" name="Back"/>
+    <set-track-name trackPath="0,1" name="Notes"/>
+    <set-track-name trackPath="0,2" name="Late"/>
+    <set-track-name trackPath="0,3" name="Plain"/>
+    <set-track-pan trackPath="0,0" pan="-1"/>
+
+    <insert-plugin trackPath="0" slotIndex="0"
+                   format="tw" uid="tw.native.nassaudigital"
+                   name="NassauDigital" vendor="Nassau"
+                   path="" nIn="0" nOut="2"/>
+    <add-zone trackPath="0" slotIndex="0" keyLo="0" keyHi="127" rootKey="60" mode="oneshot">
+      <layer src="file:../test_autosaw.wav"/>
+    </add-zone>
+    <insert-plugin trackPath="0,2" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <insert-plugin trackPath="0,2" slotIndex="1" format="clap"
+                   uid="tw.test.clap.latency" name="Smaragd Test Latency" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <set-plugin-param trackPath="0,2" slotIndex="1" paramId="1" value="4800"/>
+    <assert-plugin-latency trackPath="0,2" slotIndex="1" contains="cached=4800|"/>
+    <insert-plugin trackPath="0,3" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <set-track-input trackPath="0,2" input="midi:capture:any"/>
+    <set-monitor-mode trackPath="0,2" mode="on"/>
+    <set-track-input trackPath="0,3" input="midi:capture:any"/>
+    <set-monitor-mode trackPath="0,3" mode="on"/>
+
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead position="48000" timeoutMs="30000"/>
+    <arm-track trackPath="0,3" armed="1"/>
+    <wait-ms ms="300"/>
+    <assert-live-plan contains=" backingDelay=0 liveLatency=0 constrain=0 "/>
+
+    <!-- Late joins the live Fold and leaves it, twice: under the first held
+         note, between the notes, under the second, after it. The root page
+         never held Fold: no ring gate either way (gate=0/0). Four flips,
+         because one flip alone holes the lane only in some runs (with the
+         new-run reposition restored and nothing else: 1 run in 3 failed
+         at two flips, 4 in 4 at four). -->
+    <wait-playhead position="216000" timeoutMs="30000"/>
+    <arm-track trackPath="0,2" armed="1"/>
+    <wait-ms ms="300"/>
+    <assert-live-plan contains=" backingDelay=4800 liveLatency=4800 constrain=0 "/>
+    <assert-live-plan contains=" gate=0/0"/>
+    <wait-playhead position="288000" timeoutMs="30000"/>
+    <arm-track trackPath="0,2" armed="0"/>
+    <wait-ms ms="300"/>
+    <assert-live-plan contains=" backingDelay=0 liveLatency=0 constrain=0 "/>
+    <assert-live-plan contains=" gate=0/0"/>
+    <wait-playhead position="360000" timeoutMs="30000"/>
+    <arm-track trackPath="0,2" armed="1"/>
+    <wait-ms ms="300"/>
+    <assert-live-plan contains=" backingDelay=4800 liveLatency=4800 constrain=0 "/>
+    <assert-live-plan contains=" gate=0/0"/>
+    <wait-playhead position="432000" timeoutMs="30000"/>
+    <arm-track trackPath="0,2" armed="0"/>
+    <wait-ms ms="300"/>
+    <assert-live-plan contains=" backingDelay=0 liveLatency=0 constrain=0 "/>
+    <assert-live-plan contains=" gate=0/0"/>
+    <wait-playhead position="470000" timeoutMs="30000"/>
+    <toggle-playback play="0"/>
+    <dump-playback-capture filename="flip.wav" minFrames="465000"/>
+
+    <!-- NO HOLE: Back (left) sounds without a break from 2.5 s through all
+         four flips to 9.7 s. Main: runs of exactly 1024 zero frames. -->
+    <assert-audio-continuity filename="flip.wav" channel="0"
+                             startFrame="120000" frameCount="345000"
+                             maxGapFrames="64" maxStep="-1"
+                             silenceLevel="0.002"/>
+    <arm-track trackPath="0,3" armed="0"/>
+    <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="1"/>
+  </assertions>
+
+</SActionScript>

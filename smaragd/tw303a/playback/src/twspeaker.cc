@@ -1373,11 +1373,10 @@ std::size_t twSpeaker::renderCallbackBody(float *out, std::size_t frames,
         gate.rootEpoch = rootEpoch;
         gate.haveRoot  = haveRoot;
 
-        const bool wantFadeOut = (haveHead && head.flipEpochPrime != 0);
-        if (wantFadeOut != liveFade_.fadingOut) {
-            liveFade_.fadingOut = wantFadeOut;
-            liveFade_.fadeDone  = 0;
-        }
+        // The crossfade's direction is decided per entry by mixStream(), from
+        // the gate's VERDICT (QBX-437): fading out because the head entry
+        // merely CARRIED a disarm epoch silenced the departing track before
+        // the re-summed page had brought it back.
         liveFade_.fadeFrames = liveCrossfadeFrames_.load(std::memory_order_relaxed);
 
         if (frozenPlaying && outFrames < frames) {

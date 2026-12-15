@@ -241,6 +241,10 @@ public:
     // plan that is not the disarm tail.
     std::uint64_t flipEpoch      = 0;
     std::uint64_t flipEpochPrime = 0;
+    // A monotone number the publisher stamps on every plan (QBX-437). The
+    // pump commits it with each entry, so a disarm can gate the entries queued
+    // before its tail plan (twLiveMixRing::setDisarmCut). 0 == unstamped.
+    std::uint64_t generation     = 0;
 
     // The transport every live-owned processor is rendered under (design D2).
     audio::twLiveTransport transport;
