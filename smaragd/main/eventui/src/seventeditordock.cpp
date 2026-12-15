@@ -261,6 +261,11 @@ void SEventEditorDock::resizeEvent( QResizeEvent *event )
     syncHScroll();
 }
 
+void SEventEditorDock::releaseAudition( const char *why )
+{
+    if( view_ ) view_->releaseAudition( why );
+}
+
 void SEventEditorDock::setKind( const QString &kind )
 {
     if( kind_ == kind && view_ ) return;
@@ -269,6 +274,9 @@ void SEventEditorDock::setKind( const QString &kind )
     if( !next ) return;
 
     if( view_ ) {
+        // QBX-434: an editor-kind switch is an exit; the view is deleted
+        // LATER, so it lets go now.
+        view_->releaseAudition( "editor kind switched" );
         viewSlot_->removeWidget( view_ );
         view_->deleteLater();
         view_ = nullptr;

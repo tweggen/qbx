@@ -13,7 +13,9 @@
 
 #include "app/actions/sactionregistry.h"
 #include "app/shell/sapplication.h"
+#include "app/shell/skeyaudition.h"
 #include "app/shell/smainwindow.h"
+#include "app/testkit/smidiintestactions.h"
 #include "tw/devices/midi_out_scheduler.h"
 
 namespace {
@@ -716,6 +718,127 @@ bool SAssertPianoRollKeysAction::readXml( const QDomElement &elem, int )
     return true;
 }
 
+// ------------------------------------------------------------ piano-roll-key
+
+SApplyResult SPianoRollKeyAction::apply( SProject * )
+{
+    SMainWindow *win = mainWindow();
+    if( !win ) {
+        qWarning() << "piano-roll-key: no main window";
+        return { false, nullptr };
+    }
+    int pointer = -1;   // the mouse
+    if( pointer_ != QLatin1String( "mouse" ) ) {
+        bool ok = false;
+        pointer = pointer_.toInt( &ok );
+        if( !ok || pointer < 0 ) {
+            qWarning() << "piano-roll-key: pointer must be 'mouse' or a touch id:"
+                       << pointer_;
+            return { false, nullptr };
+        }
+    }
+    auto drive = [&]( const QString &phase ) -> bool {
+        // The reference time `assert-audio-onset afterMidiIn` measures from:
+        // the instant the press is delivered.
+        if( phase == QLatin1String( "press" ) || phase == QLatin1String( "move" ) )
+            smidiin::setLastInjectedHostNs( audio::MidiOutScheduler::hostNowNs() );
+        QString why;
+        if( !win->pianoRollKey( clip_, phase, key_, pointer, &why ) ) {
+            qWarning().noquote() << "piano-roll-key:" << phase << "refused -" << why;
+            return false;
+        }
+        return true;
+    };
+    if( phase_ == QLatin1String( "tap" ) ) {
+        if( !drive( QStringLiteral( "press" ) ) ) return { false, nullptr };
+        // Pace on the ONE steady clock and pump the event loop meanwhile, as
+        // virtual-key's durationMs does: the hold's own timers and the live
+        // lane's demand tick only run when events are processed.
+        const qint64 until = audio::MidiOutScheduler::hostNowNs()
+                             + (qint64) durationMs_ * 1000000LL;
+        while( audio::MidiOutScheduler::hostNowNs() < until ) {
+            QApplication::processEvents( QEventLoop::AllEvents, 5 );
+            QThread::msleep( 1 );
+        }
+        if( !drive( QStringLiteral( "release" ) ) ) return { false, nullptr };
+        return { true, nullptr };
+    }
+    if( !drive( phase_ ) ) return { false, nullptr };
+    return { true, nullptr };
+}
+
+void SPianoRollKeyAction::writeXml( QDomElement &elem ) const
+{
+    if( !clip_.isEmpty() ) elem.setAttribute( "clip", clip_ );
+    elem.setAttribute( "phase", phase_ );
+    elem.setAttribute( "key", key_ );
+    elem.setAttribute( "pointer", pointer_ );
+    if( durationMs_ > 0 ) elem.setAttribute( "durationMs", durationMs_ );
+}
+
+bool SPianoRollKeyAction::readXml( const QDomElement &elem, int )
+{
+    clip_       = elem.attribute( "clip" );
+    phase_      = elem.attribute( "phase", "press" );
+    key_        = elem.attribute( "key", "60" ).toInt();
+    pointer_    = elem.attribute( "pointer", "mouse" );
+    durationMs_ = elem.attribute( "durationMs", "0" ).toInt();
+    static const QStringList kPhases = {
+        QStringLiteral( "press" ), QStringLiteral( "move" ),
+        QStringLiteral( "release" ), QStringLiteral( "tap" ),
+        QStringLiteral( "focus-out" ), QStringLiteral( "close-editor" )
+    };
+    if( !kPhases.contains( phase_ ) ) {
+        qWarning() << "piano-roll-key: unknown phase:" << phase_
+                   << "- expected one of" << kPhases.join( QLatin1Char( ',' ) );
+        return false;
+    }
+    if( key_ < 0 || key_ > 127 ) {
+        qWarning() << "piano-roll-key: key must be 0..127:" << key_;
+        return false;
+    }
+    return true;
+}
+
+// ----------------------------------------------------------- assert-audition
+
+SApplyResult SAssertAuditionAction::apply( SProject * )
+{
+    SKeyAudition *a = SApplication::app().keyAudition();
+    if( !a ) {
+        qWarning() << "assert-audition: no audition";
+        return { false, nullptr };
+    }
+    const QString desc = a->describe();
+    if( ( !contains_.isEmpty() && !desc.contains( contains_ ) )
+        || ( !absent_.isEmpty() && desc.contains( absent_ ) ) ) {
+        qWarning().noquote() << "assert-audition FAILED: seam is"
+                             << ( "\"" + desc + "\"" ) << "- contains"
+                             << ( "\"" + contains_ + "\"" ) << "absent"
+                             << ( "\"" + absent_ + "\"" );
+        return { false, nullptr };
+    }
+    qDebug().noquote() << "assert-audition: OK -" << ( "\"" + desc + "\"" );
+    return { true, nullptr };
+}
+
+void SAssertAuditionAction::writeXml( QDomElement &elem ) const
+{
+    if( !contains_.isEmpty() ) elem.setAttribute( "contains", contains_ );
+    if( !absent_.isEmpty() )   elem.setAttribute( "absent", absent_ );
+}
+
+bool SAssertAuditionAction::readXml( const QDomElement &elem, int )
+{
+    contains_ = elem.attribute( "contains" );
+    absent_   = elem.attribute( "absent" );
+    if( contains_.isEmpty() && absent_.isEmpty() ) {
+        qWarning() << "assert-audition: give contains= or absent=";
+        return false;
+    }
+    return true;
+}
+
 // -------------------------------------------------------- assert-track-head
 
 SApplyResult SAssertTrackHeadAction::apply( SProject * )
@@ -1059,6 +1182,18 @@ static const bool s_reg_assertpianorollkeys =
     ( SActionRegistry::instance().registerType(
           QStringLiteral( "assert-piano-roll-keys" ),
           [] { return new SAssertPianoRollKeysAction; } ),
+      true );
+
+static const bool s_reg_pianorollkey =
+    ( SActionRegistry::instance().registerType(
+          QStringLiteral( "piano-roll-key" ),
+          [] { return new SPianoRollKeyAction; } ),
+      true );
+
+static const bool s_reg_assertaudition =
+    ( SActionRegistry::instance().registerType(
+          QStringLiteral( "assert-audition" ),
+          [] { return new SAssertAuditionAction; } ),
       true );
 
 static const bool s_reg_asserttrackhead =

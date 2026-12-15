@@ -875,8 +875,13 @@ endforeach()
 # write pass's end at Stop) at the heard position while playing. Same reasons.
 # QBX-433 / QBX-432: the event editor's playhead line and its playback-lit
 # keys on the heard position of the same kind of chain. Same reasons.
+# QBX-434: the piano roll's keyboard audition sounds a held instrument through
+# the live lane, measured in wall-clock windows (stopped, playing, recording).
+# Same reasons.
 foreach(_heard heard_position_backing_delay heard_playhead_hold_settle
-               playhead_edit_heard piano_roll_playhead piano_roll_lit_keys)
+               playhead_edit_heard piano_roll_playhead piano_roll_lit_keys
+               piano_roll_audition piano_roll_audition_play
+               piano_roll_audition_record)
     if(TEST qxa.${_heard})
         set_tests_properties(qxa.${_heard} PROPERTIES
             RUN_SERIAL TRUE

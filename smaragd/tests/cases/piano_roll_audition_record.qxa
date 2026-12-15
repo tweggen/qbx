@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-434 (shell inv. 101 item 5; the author's decision on design point 2):
+  THE PIANO ROLL'S AUDITION WORKS WHILE THE TRANSPORT RECORDS, ON ANY TRACK -
+  THE ONE BEING RECORDED INTO INCLUDED - AND AN AUDITIONED NOTE NEVER LANDS IN
+  A TAKE.
+
+  Track 0 "Rec" holds the sine and records from the COMPUTER KEYBOARD's port
+  (`keyboard`), armed: it is live (inv. 100) and its edited clip is the one the
+  piano roll shows. Track 1 "Other" holds the sine and is not armed. During one
+  take:
+    - a key PLAYED on the computer keyboard (virtual-key hold, key 60) - the
+      one note the take must hold;
+    - an AUDITION on Rec's own clip (key 72): the track is live already, so
+      the note goes into its live source with no hold - and not into the take;
+    - an AUDITION on Other's clip (key 74): Other is HELD in the live lane
+      while the transport records, and sounds.
+  The take holds ONE note. The keyboard port is the computer keyboard's,
+  deliberately: the rejected design (the author's rule
+  piano-roll-keyboard-audition-live-hold: "not via the computer-keyboard input
+  port") would put the audition into this very take.
+
+  Env (CMakeLists.txt): SMARAGD_CAPTURE_SPEED=1, RUN_SERIAL.
+-->
+<SActionScript version="1" name="piano_roll_audition_record">
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+    <set-track-name trackPath="0" name="Rec"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <insert-midi-clip trackPath="0" timePos="0" duration="1920" name="RecClip"/>
+    <add-track index="-1"/>
+    <set-track-name trackPath="1" name="Other"/>
+    <insert-plugin trackPath="1" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <insert-midi-clip trackPath="1" timePos="0" duration="1920" name="OtherClip"/>
+    <set-track-input trackPath="0" input="keyboard"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-ms ms="500"/>
+    <assert-input-meter trackPath="0" contains="[Rec&lt;-keyboard:any held=0 "/>
+
+    <set-locator position="96000"/>
+    <record-start/>
+    <wait-ms ms="400"/>
+    <!-- THE PERFORMANCE: one key on the computer keyboard. -->
+    <virtual-key key="60" velocity="100" hold="1" durationMs="300"/>
+    <wait-ms ms="200"/>
+    <!-- AN AUDITION ON THE TRACK BEING RECORDED INTO: live already, so no
+         hold, and the note reaches its live source. -->
+    <piano-roll-key clip="0,0" phase="press" key="72"/>
+    <assert-audition contains="held=1|keys=72|track=Rec|consumer=Rec|channel=0|velocity=96|hold=-|live=1|"/>
+    <wait-ms ms="150"/>
+    <assert-input-meter trackPath="0" contains="[Rec&lt;-keyboard:any held=1 "/>
+    <piano-roll-key clip="0,0" phase="release" key="72"/>
+    <wait-ms ms="200"/>
+    <!-- AN AUDITION ON ANOTHER TRACK WHILE RECORDING: it is HELD. -->
+    <piano-roll-key clip="1,0" phase="press" key="74"/>
+    <assert-audition contains="held=1|keys=74|track=Other|consumer=Other|channel=0|velocity=96|hold=Other|live=1|"/>
+    <wait-ms ms="150"/>
+    <assert-input-meter trackPath="1" contains="[Other&lt;-audition:any held=1 "/>
+    <piano-roll-key clip="1,0" phase="release" key="74"/>
+    <wait-ms ms="400"/>
+    <record-stop/>
+
+    <!-- The take holds the performance and nothing the audition played. -->
+    <assert-midi-recorded trackPath="0" clips="2" takes="1" notes="1"/>
+    <assert-midi-recorded trackPath="1" clips="1"/>
+    <wait-ms ms="1200"/>
+    <assert-audition contains="held=0|keys=-|"/>
+    <assert-audition contains="|hold=-|"/>
+    <arm-track trackPath="0" armed="0"/>
+    <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"/>
+  </actions>
+</SActionScript>

@@ -47,6 +47,7 @@
 #include <iostream>
 
 #include "app/shell/sapplication.h"
+#include "app/shell/skeyaudition.h"
 #include "app/shell/saudiorecorder.h"
 #include "app/shell/srecordrange.h"
 #include "app/timeline/sgridtoolbar.h"
@@ -2741,6 +2742,15 @@ SMainWindow::SMainWindow()
     addDockWidget( Qt::BottomDockWidgetArea, qDockEventEditor_ );
     tabifyDockWidget( qDockLog_, qDockEventEditor_ );
     qDockEventEditor_->hide();
+    // QBX-434: closing the editor (or tabbing another dock over it) is an
+    // exit for the keyboard audition. Connected after the initial hide().
+    connect( qDockEventEditor_, &QDockWidget::visibilityChanged,
+             this, &SMainWindow::onEventEditorVisibility );
+    // ...and the audition's hint ("Nothing sounds: ...") goes to the status
+    // bar, like every other transient hint.
+    if( SKeyAudition *a = SApplication::app().keyAudition() )
+        connect( a, &SKeyAudition::hint, this,
+                 [this]( const QString &text ) { postHint( text, 4000 ); } );
 
     // The virtual keyboard (proposal 37 6.3). Bottom as well, beside the
     // editor. It inserts notes at the locator through `add-note` and is the
@@ -6908,6 +6918,29 @@ QString SMainWindow::describePianoRollKeys( const QString &clipPath )
     if( !roll ) return QString();
     roll->pollInputKeys();
     return roll->describeKeys();
+}
+
+void SMainWindow::onEventEditorVisibility( bool visible )
+{
+    if( !visible && eventEditor_ ) eventEditor_->releaseAudition( "event editor closed" );
+}
+
+bool SMainWindow::pianoRollKey( const QString &clipPath, const QString &phase,
+                                int key, int pointer, QString *why )
+{
+    if( !eventEditor_ ) { if( why ) *why = QStringLiteral( "no event editor" ); return false; }
+    if( phase == QLatin1String( "close-editor" ) ) {
+        // The dock's own handler: a headless run never shows the dock, so
+        // QDockWidget::visibilityChanged cannot fire here.
+        qDockEventEditor_->hide();
+        onEventEditorVisibility( false );
+        return true;
+    }
+    ensureArranger_();
+    linkEventEditorAxis();
+    SPianoRollView *roll = pianoRollForSeam( eventEditor_, clipPath );
+    if( !roll ) { if( why ) *why = QStringLiteral( "no piano roll bound" ); return false; }
+    return roll->tkAuditionKey( phase, key, pointer, why );
 }
 
 bool SMainWindow::grabEventEditor( const QString &path, int w, int h )

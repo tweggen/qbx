@@ -710,6 +710,16 @@ public:
     //                          its input tap the way its poll would.
     QString describePianoRollPlayhead( const QString &clipPath );
     QString describePianoRollKeys( const QString &clipPath );
+    //   pianoRollKey — the piano roll's keyboard audition (QBX-434,
+    //   eventui inv. 24): `phase` press / move / release / focus-out through
+    //   SPianoRollView::tkAuditionKey (real mouse events on the key column,
+    //   or a touch point for pointer >= 0), and `close-editor` through
+    //   onEventEditorVisibility(false), the dock's own visibility handler.
+    bool pianoRollKey( const QString &clipPath, const QString &phase, int key,
+                       int pointer, QString *why );
+    // QBX-434: the event editor dock was hidden or shown (its
+    // visibilityChanged). Hidden is an exit: every auditioned key goes up.
+    void onEventEditorVisibility( bool visible );
     //   describeTransportReadout — the transport toolbar's position / time
     //                           selection readout as it is shown, after
     //                           re-reading every input (QBX-215).

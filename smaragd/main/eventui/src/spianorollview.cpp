@@ -5,7 +5,10 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QFocusEvent>
+#include <QHideEvent>
 #include <QKeyEvent>
+#include <QTouchEvent>
 #include <QKeySequence>
 #include <QMouseEvent>
 #include <QPainter>
@@ -25,6 +28,7 @@
 #include "app/objects/track/strack.h"
 #include "app/servicesui/soptions.h"
 #include "app/shell/sapplication.h"
+#include "app/shell/skeyaudition.h"
 #include "app/shell/smidiinputheldkeys.h"
 #include "app/shell/ssettings.h"
 
@@ -187,9 +191,30 @@ SPianoRollView::SPianoRollView( QWidget *parent )
              this, [this]() { syncInputSource(); } );
     connect( &app, &SApplication::midiInputPortsChanged,
              this, [this]() { syncInputSource(); } );
+
+    // THE KEYBOARD AUDITION (QBX-434): each touch point is a pointer of its
+    // own, so the key column takes touch. A touch that does not start there
+    // is left to Qt's mouse synthesis (event() ignores its TouchBegin).
+    setAttribute( Qt::WA_AcceptTouchEvents );
+    // A key the audition let go of by itself (the track left the project, a
+    // document boundary) goes dark here too.
+    if( SKeyAudition *a = app.keyAudition() ) {
+        connect( a, &SKeyAudition::keyReleased, this,
+                 [this]( const void *owner, int key ) {
+                     if( owner != this ) return;
+                     for( auto it = auditionKeys_.begin(); it != auditionKeys_.end(); ) {
+                         if( it.value() == key ) it = auditionKeys_.erase( it );
+                         else ++it;
+                     }
+                     unmarkIfFree( key );
+                 } );
+    }
 }
 
-SPianoRollView::~SPianoRollView() = default;
+SPianoRollView::~SPianoRollView()
+{
+    releaseAudition( "piano roll destroyed" );
+}
 
 // ---------------------------------------------------------------------------
 // Geometry
@@ -400,24 +425,28 @@ void SPianoRollView::refresh()
 // Lit keys (QBX-432)
 // ---------------------------------------------------------------------------
 
+STrack *SPianoRollView::editedTrack() const
+{
+    // The EDITED TRACK: the lane that holds the bound placement, resolved
+    // from the path on every call (inv. 1) -- never a cached pointer.
+    const Resolved r = resolve();
+    if( !r.valid() || clipPath_.size() < 1 ) return nullptr;
+    QList<int> lanePath = clipPath_;
+    lanePath.removeLast();
+    SObject *root = splacements::rootNamed( r.project, clipRoot_ );
+    SObject *holder = root ? splacements::containerAt( root, lanePath ) : nullptr;
+    return dynamic_cast<STrack *>( holder );
+}
+
 void SPianoRollView::syncInputSource()
 {
     if( !heldInput_ ) return;
-    // The EDITED TRACK: the lane that holds the bound placement, resolved
-    // from the path on every call (inv. 1) -- never a cached pointer.
     QString port;
     int channel = -1;
-    const Resolved r = resolve();
-    if( r.valid() && clipPath_.size() >= 1 ) {
-        QList<int> lanePath = clipPath_;
-        lanePath.removeLast();
-        SObject *root = splacements::rootNamed( r.project, clipRoot_ );
-        SObject *holder = root ? splacements::containerAt( root, lanePath ) : nullptr;
-        if( STrack *tr = dynamic_cast<STrack *>( holder ) ) {
-            if( tr->hasMidiTrackInput() ) {
-                port    = tr->trackInputMidiPort();
-                channel = tr->trackInputMidiChannel();
-            }
+    if( STrack *tr = editedTrack() ) {
+        if( tr->hasMidiTrackInput() ) {
+            port    = tr->trackInputMidiPort();
+            channel = tr->trackInputMidiChannel();
         }
     }
     heldInput_->setSource( port, channel );
@@ -457,6 +486,149 @@ int SPianoRollView::pollInputKeys()
 void SPianoRollView::markAuditionKey( int key, bool down )
 {
     if( heldInput_ ) heldInput_->holdLocal( key, down );
+}
+
+// ---------------------------------------------------------------------------
+// The keyboard audition (QBX-434, CONTRACT inv. 24)
+// ---------------------------------------------------------------------------
+
+void SPianoRollView::auditionPress( int pointer, int key )
+{
+    key = std::max( 0, std::min( 127, key ) );
+    const auto it = auditionKeys_.constFind( pointer );
+    if( it != auditionKeys_.constEnd() && it.value() == key ) return;
+    // One key per pointer: SKeyAudition::press releases this pointer's old
+    // key before it sounds the new one (a glissando), and its mark goes.
+    const int old = ( it != auditionKeys_.constEnd() ) ? it.value() : -1;
+    auditionKeys_[pointer] = key;
+    if( old >= 0 ) unmarkIfFree( old );
+    markAuditionKey( key, true );   // lit whether or not anything sounds
+    if( SKeyAudition *a = SApplication::app().keyAudition() )
+        a->press( this, pointer, editedTrack(), key, drawChannel() );
+    update();
+}
+
+void SPianoRollView::auditionRelease( int pointer )
+{
+    const auto it = auditionKeys_.find( pointer );
+    if( it == auditionKeys_.end() ) return;
+    const int key = it.value();
+    auditionKeys_.erase( it );
+    if( SKeyAudition *a = SApplication::app().keyAudition() )
+        a->release( this, pointer );
+    unmarkIfFree( key );
+    update();
+}
+
+void SPianoRollView::unmarkIfFree( int key )
+{
+    for( int k : auditionKeys_ )
+        if( k == key ) return;   // another pointer still holds it
+    markAuditionKey( key, false );
+}
+
+void SPianoRollView::releaseAudition( const char *why )
+{
+    if( SKeyAudition *a = SApplication::app().keyAudition() )
+        a->releaseAll( this, why );
+    const QList<int> keys = auditionKeys_.values();
+    auditionKeys_.clear();
+    for( int k : keys ) markAuditionKey( k, false );
+    if( !keys.isEmpty() ) update();
+}
+
+bool SPianoRollView::auditionTouch( int id, int state, const QPoint &pos )
+{
+    const auto st = (QEventPoint::State) state;
+    const bool held = auditionKeys_.contains( id );
+    if( st == QEventPoint::State::Pressed ) {
+        if( pos.x() >= KEYS_W || bandAt( pos.y() ) != Band::Grid ) return false;
+        if( !resolve().valid() ) return false;
+        auditionPress( id, keyOfY( pos.y() ) );
+        return true;
+    }
+    if( !held ) return false;
+    if( st == QEventPoint::State::Released ) {
+        auditionRelease( id );
+        return true;
+    }
+    // Moved or stationary: the finger slides along the column.
+    const int y = std::max( 0, std::min( gridHeight() - 1, pos.y() ) );
+    auditionPress( id, keyOfY( y ) );
+    return true;
+}
+
+bool SPianoRollView::tkAuditionKey( const QString &phase, int key, int pointer,
+                                    QString *why )
+{
+    auto refuse = [why]( const QString &m ) { if( why ) *why = m; return false; };
+    if( !resolve().valid() ) return refuse( QStringLiteral( "no clip bound" ) );
+    if( phase == QLatin1String( "focus-out" ) ) {
+        QFocusEvent fo( QEvent::FocusOut, Qt::OtherFocusReason );
+        QCoreApplication::sendEvent( this, &fo );
+        return true;
+    }
+    // A headless run never shows the dock; give the view a size that holds
+    // the key's row, as tkDragNote does (inv. 11).
+    if( width() < KEYS_W + 200 || height() < 400 ) resize( std::max( width(), KEYS_W + 600 ),
+                                                           std::max( height(), 400 ) );
+    // Scroll so the key's row is on the grid, as a user would.
+    const int rows = std::max( 1, gridHeight() / keyHeight_ );
+    if( key > topKey_ || key <= topKey_ - rows ) {
+        topKey_ = std::max( rows - 1, std::min( 127, key + rows / 2 ) );
+        layoutKeyScroll();
+    }
+    const int y = yOfKey( key ) + keyHeight_ / 2;
+    if( y < 0 || y >= gridHeight() ) return refuse( QStringLiteral( "the key's row is off the grid" ) );
+    const QPoint pos( KEYS_W / 2, y );
+    const bool mouse = pointer < 0;
+    if( phase == QLatin1String( "press" ) ) {
+        if( !mouse ) return auditionTouch( pointer, (int) QEventPoint::State::Pressed, pos )
+                         || refuse( QStringLiteral( "the touch did not land on the keys" ) );
+        QMouseEvent ev( QEvent::MouseButtonPress, QPointF( pos ), mapToGlobal( QPointF( pos ) ),
+                        Qt::LeftButton, Qt::LeftButton, Qt::NoModifier );
+        QCoreApplication::sendEvent( this, &ev );
+        return true;
+    }
+    if( !auditionKeys_.contains( mouse ? SKeyAudition::kMousePointer : pointer ) )
+        return refuse( QStringLiteral( "that pointer holds no key" ) );
+    if( phase == QLatin1String( "move" ) ) {
+        if( !mouse ) return auditionTouch( pointer, (int) QEventPoint::State::Updated, pos );
+        QMouseEvent ev( QEvent::MouseMove, QPointF( pos ), mapToGlobal( QPointF( pos ) ),
+                        Qt::NoButton, Qt::LeftButton, Qt::NoModifier );
+        QCoreApplication::sendEvent( this, &ev );
+        return true;
+    }
+    if( phase == QLatin1String( "release" ) ) {
+        if( !mouse ) return auditionTouch( pointer, (int) QEventPoint::State::Released, pos );
+        QMouseEvent ev( QEvent::MouseButtonRelease, QPointF( pos ), mapToGlobal( QPointF( pos ) ),
+                        Qt::LeftButton, Qt::NoButton, Qt::NoModifier );
+        QCoreApplication::sendEvent( this, &ev );
+        return true;
+    }
+    return refuse( QStringLiteral( "unknown phase %1" ).arg( phase ) );
+}
+
+QString SPianoRollView::describeAudition() const
+{
+    QStringList out;
+    for( auto it = auditionKeys_.constBegin(); it != auditionKeys_.constEnd(); ++it )
+        out << QStringLiteral( "%1:%2" ).arg( it.key() ).arg( it.value() );
+    return out.isEmpty() ? QStringLiteral( "-" ) : out.join( ';' );
+}
+
+void SPianoRollView::focusOutEvent( QFocusEvent *ev )
+{
+    // EVERY EXIT RELEASES (inv. 12's rule, inv. 24): a key held while the
+    // focus leaves would otherwise sound until the next press.
+    releaseAudition( "focus-out" );
+    SEventEditorView::focusOutEvent( ev );
+}
+
+void SPianoRollView::hideEvent( QHideEvent *ev )
+{
+    releaseAudition( "piano roll hidden" );
+    SEventEditorView::hideEvent( ev );
 }
 
 void SPianoRollView::playheadChanged( const Playhead &ph )
@@ -663,7 +835,13 @@ void SPianoRollView::mousePressEvent( QMouseEvent *ev )
 
     const Resolved r = resolve();
     if( !r.valid() || !axis_ ) { ev->accept(); return; }
-    if( pos.x() < KEYS_W ) { ev->accept(); return; }   // the keyboard column
+    if( pos.x() < KEYS_W ) {   // the keyboard column
+        // QBX-434: the key column SOUNDS the key it was pressed on.
+        if( ev->button() == Qt::LeftButton && bandAt( pos.y() ) == Band::Grid )
+            auditionPress( SKeyAudition::kMousePointer, keyOfY( pos.y() ) );
+        ev->accept();
+        return;
+    }
 
     int ccLane = -1;
     const Band band = bandAt( pos.y(), &ccLane );
@@ -767,11 +945,11 @@ void SPianoRollView::mouseDoubleClickEvent( QMouseEvent *ev )
             SEvent made;
             made.t = std::max<qint64>( 0, t );
             made.key = key;
-            made.channel = 0;
+            made.channel = drawChannel();
             selectOnly( idStr( made ) );
             submitForClip(
                 new SAddNoteAction( clipPath_, made.t, d, key, drawVelocity_,
-                                    0, 64.0, -1, true ) );
+                                    drawChannel(), 64.0, -1, true ) );
             update();
             ev->accept();
             return;
@@ -785,6 +963,15 @@ void SPianoRollView::mouseDoubleClickEvent( QMouseEvent *ev )
 
 void SPianoRollView::mouseMoveEvent( QMouseEvent *ev )
 {
+    // QBX-434: a GLISSANDO - the held key follows the pointer along the
+    // column, one key at a time (the row under it, clamped to the grid).
+    if( auditionKeys_.contains( SKeyAudition::kMousePointer ) ) {
+        const int y = std::max( 0, std::min( gridHeight() - 1,
+                                             (int) ev->position().y() ) );
+        auditionPress( SKeyAudition::kMousePointer, keyOfY( y ) );
+        ev->accept();
+        return;
+    }
     if( drag_.kind == DragKind::None ) { ev->ignore(); return; }
     drag_.cur = ev->position().toPoint();
     if( drag_.kind == DragKind::Velocity )
@@ -800,6 +987,11 @@ void SPianoRollView::mouseMoveEvent( QMouseEvent *ev )
 
 void SPianoRollView::mouseReleaseEvent( QMouseEvent *ev )
 {
+    if( auditionKeys_.contains( SKeyAudition::kMousePointer ) ) {   // QBX-434
+        auditionRelease( SKeyAudition::kMousePointer );
+        ev->accept();
+        return;
+    }
     autoScroll_->stop();
     drag_.cur = ev->position().toPoint();
     if( drag_.kind == DragKind::Velocity )
@@ -1169,6 +1361,32 @@ bool SPianoRollView::event( QEvent *ev )
     // All" / "Select None" QActions from firing instead of keyPressEvent()
     // while this view has focus. Every other key (Space included) is left
     // alone, so the shell's shortcuts stay reachable exactly as they were.
+    // QBX-434: TOUCH on the key column, one key per touch point. A
+    // TouchBegin with no point on the column is IGNORED, so Qt synthesises
+    // the mouse events every other gesture of this view is built on.
+    switch( ev->type() ) {
+    case QEvent::TouchBegin:
+    case QEvent::TouchUpdate:
+    case QEvent::TouchEnd: {
+        QTouchEvent *te = static_cast<QTouchEvent *>( ev );
+        bool any = false;
+        for( const QEventPoint &p : te->points() )
+            any = auditionTouch( p.id(), (int) p.state(), p.position().toPoint() ) || any;
+        if( ev->type() == QEvent::TouchBegin && !any ) { ev->ignore(); return false; }
+        ev->accept();
+        return true;
+    }
+    case QEvent::TouchCancel: {
+        QList<int> touches;
+        for( auto it = auditionKeys_.constBegin(); it != auditionKeys_.constEnd(); ++it )
+            if( it.key() >= 0 ) touches << it.key();
+        for( int id : touches ) auditionRelease( id );
+        ev->accept();
+        return true;
+    }
+    default:
+        break;
+    }
     if( ev->type() == QEvent::ShortcutOverride ) {
         QKeyEvent *ke = static_cast<QKeyEvent*>( ev );
         if( ke->key() == Qt::Key_A && hasPrimaryMod( ke->modifiers() ) ) {

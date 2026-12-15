@@ -40,6 +40,9 @@ void SEventEditorView::setClip( const QString &root, const QList<int> &clipPath 
         // belong to the clip they were taken for.
         playheadMoves_ = 0;
         parkedFrame_   = 0;
+        // ...and an audition belongs to the track the old clip was on
+        // (QBX-434: switching the edited clip releases the keys).
+        releaseAudition( "edited clip switched" );
     }
     clipRoot_ = root;
     clipPath_ = clipPath;

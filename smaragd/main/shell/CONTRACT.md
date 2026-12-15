@@ -5277,3 +5277,73 @@ closure, asked per root with the same `monitorEffective`); a latent instrument
 delaying the backing during plain playback (inv. 97's own gates cover D for a
 live lane; none arms a latent MIDI lane on Auto and plays); a MIDI take while
 recording (unchanged: Auto was already live while recording).
+
+## inv. 101 — the piano roll's KEYBOARD AUDITION holds the edited track in the live lane for the gesture and its tail, never moves D, and never records (QBX-434)
+
+The author's decisions (2026-12-14, thinktank conventions
+`piano-roll-keyboard-audition-live-hold`, `piano-roll-audition-velocity-96`,
+`piano-roll-audition-channel-is-draw-channel`, and the three design points
+settled on the ticket): a press on the event editor's key column sounds the
+key on the instrument of the track that owns the EDITED clip (eventui
+inv. 24), at velocity 96 on the editor's draw channel, through a temporary
+LIVE HOLD - only a live-owned slot can take a note in real time; an unarmed
+track's instrument is rendered ~1.4 s ahead in the frozen graph.
+
+1. **ONE OWNER, `SKeyAudition`** (SApplication's, built after the live monitor
+   and the MIDI-out pump, destroyed before the monitor). It keeps every key
+   down per (view, pointer) - the mouse one key at a time, each touch point its
+   own - finds the target under PLAYBACK routing on each press
+   (`sliveplan::midiConsumerFor`: the edited track's slot-0 instrument or the
+   folder it bubbles to; `sliveplan::midiOutRouteFor`: every MIDI out on that
+   route, audible by the playback's own solo/mute rule, remapped to its
+   `midiOutChannel` or on the draw channel for "as authored") and sends the
+   MIDI outs NOW through the port's one scheduler (`SMidiOutPump::sendNow`,
+   enqueue() on the main thread, the pump's own producer). With neither it
+   emits `hint()` ("Nothing sounds: ..."), which the main window puts in the
+   status bar; the key still lights (eventui inv. 23/24).
+2. **THE HOLD IS AN ARM WITHOUT THE ARM.** A consumer with no live event
+   source is held: `SLiveMonitor::setAuditionHold()` adds the EDITED track to
+   `auditionHolds_` and raises `SApplication::liveLanesChanged()`, the one arm
+   trigger, so refresh() runs the ordinary arm protocol (retire, live-own,
+   exclusion, epoch, publish, reposition) and the disarm protocol at the end.
+   No arm flag, no record state, no arm indicator (`armLit=0`, `monLit=0`), no
+   undo step, no input device: `sliveplan::computeClosure()` turns each held
+   track into an `SLiveClosure::Audition` {edited, consumer}, the consumer
+   joins `sources` if it is not one already, and every member ONLY a hold put
+   in the closure is `heldOnly` - `hearsAudioInputOf` and `needsInput()` are
+   false for those, and refresh() opens no input for them. The consumer's
+   source has a PRIVATE sink from `auditionPool_` as its only sink (an
+   `auditionOnly` MidiLive entry: no port, no fan-out, no thru); a consumer
+   that is LIVE already (armed and monitored, or a MIDI input live under Auto,
+   inv. 100) gets the same private sink BESIDE its port's
+   (`twLiveEventSource::setSideSink`) and no hold at all. The main thread is
+   that ring's one producer, the pump its one consumer.
+3. **THE TAIL.** The hold ends `tailMs` after the LAST key on that track is
+   released: max(500 ms, the instrument's own `tailFrames()`), at most 4 s
+   (`SKeyAudition::kMinTailMs`/`kMaxTailMs`, decided here: the hand-back resets
+   the instance, so a hold ending inside a release would cut it; the test sine
+   and most instruments report 0). A press inside the tail keeps the hold.
+   Then the ordinary disarm, with its 250 ms tail. While held, the track's
+   sequenced material plays through the live lane exactly as an armed
+   track's does.
+4. **A HOLD NEVER CHANGES D** (the author's decision on design point 1). A
+   `heldOnly` member is `twLiveTrackPlan::unaligned`: `computeLatency()` leaves
+   it out of its parent's `linLatency`, so it raises neither D nor any other
+   track's alignment, and aligns it at its parent's sum only when it is no
+   later than the rest (`alignDelay = lin - livePath`, else 0: it plays late
+   by its own chain, as under constrain). A plan that exists for holds alone
+   (no aligned source, no metronome) keeps D at 0, what it is with no plan
+   (`computeLatency( constrain, backingFixed )`, which does not report
+   `constrain`). `describePlan()` APPENDS ` auditionHeld=<names|->`.
+5. **IT NEVER RECORDS** (the author's decision on design point 2). The
+   private sink never passes a port's fan-out, which is what the MIDI
+   recorder reads (`SMidiInputHub::recorderSink`), so an audition works while
+   the transport records, on any track - the one being recorded into
+   included - and no auditioned note lands in a take.
+6. **EVERY EXIT RELEASES.** The view's exits are eventui inv. 24's. Here: a
+   track that leaves every root (checked on every `arrangementChanged`) drops
+   its keys and its hold at once; a document boundary (a project switch, or
+   `arrangementsCleared` for a load into the project) forgets every key - the
+   MIDI outs still get their note-offs - and every hold WITHOUT a rebuild
+   (`dropAuditionHold`), since the load's own rebuild hands the old tracks
+   back; `forgetLiveState()` clears the set too.

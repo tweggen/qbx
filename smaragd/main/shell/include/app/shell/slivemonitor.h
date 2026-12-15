@@ -9,6 +9,7 @@
 
 #include <QObject>
 #include <QString>
+#include <QStringList>
 
 #include "app/shell/sliveplanbuilder.h"
 #include "tw/core/twtypes.h"
@@ -335,6 +336,36 @@ public:
      */
     void pluginLatencyChanged();
 
+    // --- THE KEYBOARD AUDITION (QBX-434, shell inv. 101) -------------------
+    //
+    // SKeyAudition's half in the live lane. A HOLD keeps a track that is not
+    // live in the live lane for an audition gesture, through the ordinary
+    // arm protocol (refresh() via SApplication::liveLanesChanged) and nothing
+    // else: no arm flag, no record state, no undo step, no input device. Its
+    // consumer gets a live event source whose only sink is a PRIVATE one from
+    // `auditionPool_`, and a consumer that is live already gets the same
+    // private sink beside its port's (twLiveEventSource::setSideSink), so an
+    // auditioned note never passes a port's fan-out and never lands in a take.
+
+    /// Hold `edited` (or let go): re-derives the live set when it changed.
+    void setAuditionHold( STrack *edited, bool hold );
+    /// Forget a hold WITHOUT a rebuild: a track that is gone, a document
+    /// boundary, a teardown. The next refresh() hands the lane back.
+    void dropAuditionHold( const STrack *edited );
+    /// The held tracks' names, in hold order (the seam).
+    QStringList auditionHoldNames() const;
+    /// The master or arrangement mixer `t` is a lane of; null for none.
+    SStdMixer *mixerHolding( const STrack *t ) const;
+    /// Does `consumer` have a live event source (it is live, its notes reach
+    /// a running instrument)?
+    bool hasLiveEvents( const STrack *consumer ) const;
+    /// Push one MIDI message into `consumer`'s live source through its
+    /// private audition sink (acquired on first use). False when `consumer`
+    /// has no live source, or no sink is free.
+    bool auditionSend( STrack *consumer, const std::uint8_t *bytes, std::size_t n );
+    /// The reason the last openLive() was refused, "" when it was not.
+    QString lastRefusal() const { return lastRefusal_; }
+
 private slots:
     void finishDisarm();
     void pumpDemands();
@@ -403,6 +434,11 @@ private:
         // is not re-asked on every refresh.
         QString                                    thruPort;
         int                                        thruChannel = -1;
+        // QBX-434: the private audition sink (auditionPool_), the source's
+        // side sink - or its ONLY sink for an entry that exists for an
+        // audition hold alone (`auditionOnly`: no port, no fan-out, no thru).
+        audio::MidiInFanout::Sink                 *audition = nullptr;
+        bool                                       auditionOnly = false;
     };
 
     SStdMixer *rootMixer() const;
@@ -640,6 +676,13 @@ private:
     mutable std::uint64_t                countInBase_   = 0;
 
     std::vector<MidiLive>                midiLive_;
+    // QBX-434: the held EDITED tracks (identity only: computeClosure compares
+    // them against each root's own walk) and the never-freed pool the
+    // audition sinks come from. Its fan-out half is never fed: the main
+    // thread pushes straight into one sink's ring, the pump pops it.
+    std::vector<const STrack *>          auditionHolds_;
+    audio::MidiInFanout                  auditionPool_;
+    void attachAuditionSink_( MidiLive &m );
     // The host-time -> project-frame mapping the live sources share. One per
     // monitor: it reads the ENGINE clock, which there is exactly one of.
     std::shared_ptr<twLiveEventClock>    eventClock_;

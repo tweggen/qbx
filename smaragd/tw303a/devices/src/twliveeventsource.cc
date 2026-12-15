@@ -49,6 +49,11 @@ void twLiveEventSource::requestChase() const
     chaseReq_.store( true, std::memory_order_release );
 }
 
+void twLiveEventSource::setSideSink( MidiInFanout::Sink *sink )
+{
+    side_.store( sink, std::memory_order_release );
+}
+
 void twLiveEventSource::requestAllNotesOff()
 {
     panicReq_.store( true, std::memory_order_release );
@@ -280,6 +285,19 @@ void twLiveEventSource::collect( std::int64_t startPos, std::int64_t len,
                 frame = clock->frameForHostTime( m.hostTimeNs, (offset_t) startPos,
                                                  (length_t) len );
             frame -= latency;
+            place( m, frame );
+        }
+    }
+    // QBX-434: the audition's private sink, after the port's. A pressed key
+    // is placed at the frame its host time maps to, like a port's byte, with
+    // no port latency to take off.
+    if( MidiInFanout::Sink *side = side_.load( std::memory_order_acquire ) ) {
+        MidiInMessage m;
+        while( side->pop( m ) ) {
+            offset_t frame = startPos;
+            if( clock )
+                frame = clock->frameForHostTime( m.hostTimeNs, (offset_t) startPos,
+                                                 (length_t) len );
             place( m, frame );
         }
     }
