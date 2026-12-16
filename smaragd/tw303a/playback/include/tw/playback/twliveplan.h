@@ -163,6 +163,14 @@ struct twLiveTrackPlan {
     // its parent's live alignment. A device input or an instrument is not.
     bool positional = false;
 
+    // QBX-434 (shell inv. 101): a member ONLY an audition hold put in the plan
+    // (the piano roll's keyboard audition). It is treated as CONSTRAINED: its
+    // live path never raises its parent's linLatency, so a key press moves
+    // neither D nor any other track's alignment; it is aligned at its parent's
+    // sum when it is no later than the rest (alignDelay = lin - livePath) and
+    // otherwise plays late by its own chain (alignDelay 0).
+    bool unaligned = false;
+
     // Computed by twLivePlan::computeLatency() on the main thread, from the
     // values the graph PUBLISHED (an insert's cached latency, a frozen root's
     // path), and never re-derived by the pump:
@@ -301,7 +309,11 @@ public:
     // Fill the latency fields above and on every track. Main thread, after the
     // tracks, their inserts and frozen inputs are set and BEFORE finalize()
     // (which sizes the delay lines from them).
-    void computeLatency( bool constrainOn );
+    //
+    // `backingFixed` (QBX-434): the plan exists only for audition holds, so D
+    // stays what it is with no plan at all, 0, as under constrain - without
+    // reporting `constrain` (the option did not change).
+    void computeLatency( bool constrainOn, bool backingFixed = false );
 
     // Allocate the scratch and validate the shape. Called once, on the main
     // thread, before the plan is published. Returns false (and logs) when the

@@ -715,6 +715,12 @@ const Fixture kFixtures[] = {
     { "assert-piano-roll-playhead",
       "<assert-piano-roll-playhead clip='Drums:1,0' contains='bright=1|'"
       " absent='moves=0|' minFrame='48000' maxFrame='96000' minMoves='2'/>" },
+    // QBX-434: durationMs is written only when set (tap).
+    { "piano-roll-key",
+      "<piano-roll-key clip='1,0' phase='tap' key='64' pointer='2'"
+      " durationMs='250'/>" },
+    { "assert-audition",
+      "<assert-audition contains='held=1|' absent='hold=-|'/>" },
     { "assert-piano-roll-keys",
       "<assert-piano-roll-keys clip='1,0' contains='input=60|'"
       " absent='playback=-|'/>" },

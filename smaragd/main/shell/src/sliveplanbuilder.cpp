@@ -22,8 +22,29 @@ bool SLiveClosure::contains( const STrack *t ) const
 
 bool SLiveClosure::hearsAudioInputOf( const STrack *t ) const
 {
-    return sliveplan::isAudioInput( t )
+    // An audition hold's member (QBX-434) never opens its microphone: the
+    // hold plays the instrument and nothing else.
+    return sliveplan::isAudioInput( t ) && !isHeldOnly( t )
         && std::find( sources.begin(), sources.end(), t ) != sources.end();
+}
+
+bool SLiveClosure::needsInput() const
+{
+    for( const STrack *t : sources )
+        if( !isHeldOnly( t ) ) return true;
+    return false;
+}
+
+bool SLiveClosure::isHeldOnly( const STrack *t ) const
+{
+    return std::find( heldOnly.begin(), heldOnly.end(), t ) != heldOnly.end();
+}
+
+bool SLiveClosure::isAuditionConsumer( const STrack *t ) const
+{
+    for( const Audition &a : auditions )
+        if( a.consumer == t ) return true;
+    return false;
 }
 
 bool SLiveClosure::monitorsInput( const STrack *t ) const
@@ -179,9 +200,33 @@ STrack *midiConsumerFor( SObject *rootMixer, STrack *t )
     return midiConsumerIn( info, t );
 }
 
+std::vector<STrack *> midiOutRouteFor( SObject *rootMixer, STrack *t )
+{
+    std::vector<STrack *> out;
+    if( !rootMixer || !t ) return out;
+    TreeInfo info;
+    walk( rootMixer, nullptr, 0, info );
+    for( STrack *cur = t; cur; ) {
+        if( cur->hasMidiOut() ) out.push_back( cur );
+        if( !cur->bubblesEventsUp() ) break;
+        auto it = info.parent.find( cur );
+        cur = ( it == info.parent.end() ) ? nullptr : it->second;
+    }
+    return out;
+}
+
+bool holdsTrack( SObject *rootMixer, const STrack *t )
+{
+    if( !rootMixer || !t ) return false;
+    TreeInfo info;
+    walk( rootMixer, nullptr, 0, info );
+    return std::find( info.all.begin(), info.all.end(), t ) != info.all.end();
+}
+
 SLiveClosure computeClosure( SObject *rootMixer, bool playing, bool recording,
                              MonitorArming arming,
-                             STrack::MonitorMode userDefault )
+                             STrack::MonitorMode userDefault,
+                             const std::vector<const STrack *> &auditionHolds )
 {
     SLiveClosure out;
     if( !rootMixer ) return out;
@@ -253,6 +298,24 @@ SLiveClosure computeClosure( SObject *rootMixer, bool playing, bool recording,
             == out.sources.end() )
             out.sources.push_back( consumer );
     }
+    // 1b. THE KEYBOARD AUDITION'S HOLDS (QBX-434, shell inv. 101). A held
+    //     track's notes are heard on its CONSUMER, found exactly as a live
+    //     MIDI feed's is; a consumer that is not a source already becomes one
+    //     for the hold. Compared by pointer against this root's own walk, so a
+    //     held track this root does not hold is never dereferenced here.
+    const std::vector<STrack *> alignedSources = out.sources;
+    for( STrack *t : info.all ) {
+        if( std::find( auditionHolds.begin(), auditionHolds.end(), t )
+            == auditionHolds.end() )
+            continue;
+        STrack *consumer = midiConsumerIn( info, t );
+        if( !consumer ) continue;
+        out.auditions.push_back( { t, consumer } );
+        if( std::find( out.sources.begin(), out.sources.end(), consumer )
+            == out.sources.end() )
+            out.sources.push_back( consumer );
+    }
+
     if( out.sources.empty() ) return out;
 
     // 2. THE CLOSURE: each source plus every folder above it, up to (but not
@@ -276,6 +339,20 @@ SLiveClosure computeClosure( SObject *rootMixer, bool playing, bool recording,
     for( STrack *t : out.ordered )
         if( info.parent[t] == nullptr ) out.topLevel.push_back( t );
 
+    // 4. WHAT ONLY A HOLD PUT HERE (QBX-434): every member that is not on the
+    //    way up from a source of its own. The plan treats those as
+    //    constrained, so the hold moves neither D nor anybody's alignment.
+    if( !out.auditions.empty() ) {
+        std::vector<STrack *> aligned;
+        for( STrack *s : alignedSources )
+            for( STrack *cur = s; cur; cur = info.parent[cur] )
+                if( std::find( aligned.begin(), aligned.end(), cur ) == aligned.end() )
+                    aligned.push_back( cur );
+        for( STrack *t : out.ordered )
+            if( std::find( aligned.begin(), aligned.end(), t ) == aligned.end() )
+                out.heldOnly.push_back( t );
+    }
+
     return out;
 }
 
@@ -287,6 +364,8 @@ void mergeArrangement( SLiveClosure &into, SStdMixer *mixer, const QString &name
     into.ordered.insert( into.ordered.end(), part.ordered.begin(), part.ordered.end() );
     into.sources.insert( into.sources.end(), part.sources.begin(), part.sources.end() );
     into.midiFeeds.insert( into.midiFeeds.end(), part.midiFeeds.begin(), part.midiFeeds.end() );
+    into.auditions.insert( into.auditions.end(), part.auditions.begin(), part.auditions.end() );
+    into.heldOnly.insert( into.heldOnly.end(), part.heldOnly.begin(), part.heldOnly.end() );
     into.outsideMaster.insert( into.outsideMaster.end(),
                                part.ordered.begin(), part.ordered.end() );
     SLiveClosure::Arrangement a;
@@ -414,6 +493,8 @@ SLivePlanBuilder::build( const SLiveClosure &closure, const Params &params,
             tp.gain = t->gainStageComponent()->envelope();
         if( auto r = std::dynamic_pointer_cast<twRewire>( t->getRootComponent() ) )
             tp.channelMap = r->channelMap();
+        // QBX-434: a member only an audition hold put here is CONSTRAINED.
+        tp.unaligned = closure.isHeldOnly( t );
         const bool outside = closure.isOutsideMaster( t );
         if( outside ) {
             tp.sequenced = false;
@@ -591,7 +672,12 @@ SLivePlanBuilder::build( const SLiveClosure &closure, const Params &params,
     // graph published -- each insert's cached latency, each frozen root's
     // path -- and then the delay lines it needs, sized against the plan the
     // pump holds so a tap that moves can be crossfaded.
-    plan->computeLatency( params.constrain );
+    // QBX-434: a plan that exists ONLY for audition holds keeps D at what it
+    // is with no plan at all, 0 - a key press never moves the backing.
+    bool anyAligned = params.metronome != nullptr;
+    for( const STrack *t : closure.sources )
+        if( !closure.isHeldOnly( t ) ) anyAligned = true;
+    plan->computeLatency( params.constrain, !anyAligned );
     plan->fadeFrames = params.fadeFrames;
     if( !plan->finalize( params.previous ) ) return nullptr;
     return plan;

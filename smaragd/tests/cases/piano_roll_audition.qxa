@@ -1,0 +1,336 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-434 (eventui inv. 24, shell inv. 101; the author's rules
+  piano-roll-keyboard-audition-live-hold, piano-roll-audition-velocity-96,
+  piano-roll-audition-channel-is-draw-channel): A PRESS ON THE PIANO ROLL'S KEY
+  COLUMN SOUNDS THE KEY on the instrument of the track that owns the EDITED
+  clip, a release ends it. An instrument that is not live is HELD in the live
+  lane for the gesture plus its tail (no arm, no record state, no undo step);
+  one that is live already takes the note straight into its live input. A
+  hold never changes the backing delay D.
+
+  Measured on main 620cee6f: a press on the key column did nothing
+  (SPianoRollView::mousePressEvent accepted and returned for x < KEYS_W).
+
+  `piano-roll-key` sends REAL mouse events to the key column (a touch point is
+  handed to the handler QEvent::Touch* reaches); `assert-audition` reads
+  SKeyAudition::describe(); the instrument's own held-note table is read
+  through `assert-input-meter`'s `[<consumer><-<port>:<ch> held=<n> ...]`.
+
+  THE CLOSED FORM (live_instrument_merge's): `tw.test.clap.sine` is an
+  envelope-less sine voice of amplitude velocity/127, so the audition's
+  velocity 96 is rms 0.534498 and a note at velocity 20 rms 0.111369; two
+  notes on different keys add in mean square (0.545980). The sum stays under
+  full scale (0.756 + 0.157), which the capture would clip.
+
+  (A) STOPPED, an unarmed instrument track: the hold starts at the press
+      (`hold=Keys`, the plan's `auditionHeld=Keys`, D 0), the key lights in the
+      INPUT shade, the note sounds at velocity 96 on channel 0 after the
+      press and stops after the release; the hold ends after the tail
+      (plan=none); the track was never armed.
+  (B) A GLISSANDO (one key at a time per pointer) and a TOUCH CHORD (one key
+      per touch point).
+  (C) MIDI OUT: a track with no instrument and `set-track-midi-output
+      port="capture" channel="2"` sends note-on/off on channel 2 at 96, with
+      no hold; a track with an instrument AND a MIDI out does both.
+  (D) NOTHING TO SOUND: no instrument, no MIDI out - the key still lights and
+      the hint says why; a child with no instrument under a folder that holds
+      one sounds on the FOLDER (playback routing).
+  (E) EVERY EXIT RELEASES: focus-out, a clip switch, the editor closing, the
+      track deleted, the project closed - each while a key is held.
+  (F) ALREADY LIVE: an armed MIDI-input track (live under Auto, shell
+      inv. 100) takes the note into its live input with no hold.
+  (G) A LATENT TRACK: the hold never changes D - beside an armed 2400-frame
+      chain D stays 2400 while a 46976-frame track is held, and a hold alone
+      leaves D at 0. The audition goes to the EDITED track, never the armed
+      or the selected one.
+
+  Env (CMakeLists.txt): SMARAGD_CAPTURE_SPEED=1, RUN_SERIAL.
+-->
+<SActionScript version="1" name="piano_roll_audition">
+
+  <setup project="new"/>
+
+  <actions>
+    <set-option key="transport/constrainDelayCompensation" value="false"
+                restoreAtExit="1"/>
+
+    <!-- ================================================ A. STOPPED, a hold -->
+    <add-track index="-1"/>
+    <set-track-name trackPath="0" name="Keys"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <insert-midi-clip trackPath="0" timePos="0" duration="7680" name="KeysClip"/>
+    <add-note clip="0,0" tick="1920" dur="1920" key="64" velocity="20" channel="0"/>
+    <assert-audition contains="held=0|keys=-|"/>
+    <assert-audition contains="|hold=-|"/>
+    <assert-live-plan contains="plan=none"/>
+
+    <piano-roll-key clip="0,0" phase="press" key="69"/>
+    <assert-audition contains="held=1|keys=69|track=Keys|consumer=Keys|channel=0|velocity=96|hold=Keys|live=1|out=-|hint=-|"/>
+    <assert-piano-roll-keys clip="0,0" contains="input=69|"/>
+    <assert-live-plan contains=" backingDelay=0 "/>
+    <assert-live-plan contains=" auditionHeld=Keys"/>
+    <assert-input-meter trackPath="0" contains="[Keys&lt;-audition:any "/>
+    <!-- no ARM: the R button is dark and the speaker unlit -->
+    <assert-track-head trackPath="0" contains="|armLit=0"/>
+    <assert-track-head trackPath="0" contains="|monLit=0"/>
+    <wait-ms ms="150"/>
+    <assert-input-meter trackPath="0" contains="[Keys&lt;-audition:any held=1 "/>
+    <wait-ms ms="450"/>
+    <piano-roll-key clip="0,0" phase="release" key="69"/>
+    <assert-audition contains="held=0|keys=-|"/>
+    <assert-piano-roll-keys clip="0,0" contains="input=-|"/>
+    <wait-ms ms="150"/>
+    <assert-input-meter trackPath="0" contains="[Keys&lt;-audition:any held=0 "/>
+    <!-- Inside the tail the hold stands; past it (500 ms) it has ended and
+         the live lane is gone. -->
+    <assert-audition contains="|hold=Keys|"/>
+    <wait-ms ms="2600"/>
+    <assert-audition contains="|hold=-|"/>
+    <assert-live-plan contains="plan=none"/>
+    <assert-input-meter trackPath="0" contains="live=off"/>
+    <!-- The note: velocity 96 (0.534498 +-3 %) after the press, silence after
+         the release. The capture starts with the device the hold opened. -->
+    <dump-playback-capture filename="a_stopped.wav"/>
+    <assert-audio-onset filename="a_stopped.wav" afterMidiIn="1" fromMidiIn="1"
+                        channel="0" threshold="0.05" maxFrame="12288"/>
+    <assert-audio-energy filename="a_stopped.wav" channel="0" anchorOnset="1"
+                         startFrame="4000" frameCount="16000"
+                         minRms="0.51846" maxRms="0.55053"/>
+    <assert-audio-energy filename="a_stopped.wav" channel="0" anchorOnset="1"
+                         startFrame="24000" frameCount="3000"
+                         minRms="0.51846" maxRms="0.55053"/>
+    <assert-audio-energy filename="a_stopped.wav" channel="0" anchorOnset="1"
+                         startFrame="44000" frameCount="6000"
+                         minRms="0" maxRms="0.0005"/>
+    <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"/>
+
+    <!-- ============================== B. a GLISSANDO and a TOUCH CHORD -->
+    <piano-roll-key clip="0,0" phase="press" key="60"/>
+    <piano-roll-key clip="0,0" phase="move" key="62"/>
+    <piano-roll-key clip="0,0" phase="move" key="64"/>
+    <assert-audition contains="held=1|keys=64|"/>
+    <assert-piano-roll-keys clip="0,0" contains="input=64|"/>
+    <wait-ms ms="150"/>
+    <assert-input-meter trackPath="0" contains="[Keys&lt;-audition:any held=1 "/>
+    <piano-roll-key clip="0,0" phase="release" key="64"/>
+    <piano-roll-key clip="0,0" phase="press" key="60" pointer="0"/>
+    <piano-roll-key clip="0,0" phase="press" key="64" pointer="1"/>
+    <piano-roll-key clip="0,0" phase="press" key="67" pointer="2"/>
+    <assert-audition contains="held=1|keys=60;64;67|"/>
+    <assert-piano-roll-keys clip="0,0" contains="input=60;64;67|"/>
+    <wait-ms ms="150"/>
+    <assert-input-meter trackPath="0" contains="[Keys&lt;-audition:any held=3 "/>
+    <piano-roll-key clip="0,0" phase="move" key="65" pointer="1"/>
+    <assert-audition contains="held=1|keys=60;65;67|"/>
+    <piano-roll-key clip="0,0" phase="release" key="60" pointer="0"/>
+    <assert-audition contains="held=1|keys=65;67|"/>
+    <piano-roll-key clip="0,0" phase="release" key="65" pointer="1"/>
+    <piano-roll-key clip="0,0" phase="release" key="67" pointer="2"/>
+    <assert-audition contains="held=0|keys=-|"/>
+    <assert-piano-roll-keys clip="0,0" contains="input=-|"/>
+    <wait-ms ms="150"/>
+    <assert-input-meter trackPath="0" contains="[Keys&lt;-audition:any held=0 "/>
+    <close-project/>
+
+    <!-- ======================================================= C. MIDI OUT -->
+    <add-track index="-1"/>
+    <set-track-name trackPath="0" name="Out"/>
+    <set-track-midi-output trackPath="0" port="capture" channel="2" offsetMs="0"/>
+    <insert-midi-clip trackPath="0" timePos="0" duration="3840" name="OutClip"/>
+    <piano-roll-key clip="0,0" phase="press" key="60"/>
+    <assert-audition contains="held=1|keys=60|track=Out|consumer=-|channel=0|velocity=96|hold=-|live=0|out=capture:2|hint=-|"/>
+    <assert-piano-roll-keys clip="0,0" contains="input=60|"/>
+    <assert-live-plan contains="plan=none"/>
+    <piano-roll-key clip="0,0" phase="release" key="60"/>
+    <wait-ms ms="300"/>
+    <assert-midi-out port="capture" kind="noteon" key="60" channel="2" value="96" count="1"/>
+    <assert-midi-out port="capture" kind="noteoff" key="60" channel="2" count="1"/>
+    <assert-midi-out port="capture" kind="noteon" key="60" channel="0" count="0"/>
+    <!-- An instrument AND a MIDI out "as authored" (-1): the out gets the
+         draw channel, and the instrument sounds through a hold. -->
+    <add-track index="-1"/>
+    <set-track-name trackPath="1" name="Both"/>
+    <insert-plugin trackPath="1" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <set-track-midi-output trackPath="1" port="capture" channel="-1" offsetMs="0"/>
+    <insert-midi-clip trackPath="1" timePos="0" duration="3840" name="BothClip"/>
+    <piano-roll-key clip="1,0" phase="press" key="62"/>
+    <assert-audition contains="held=1|keys=62|track=Both|consumer=Both|channel=0|velocity=96|hold=Both|live=1|out=capture:0|hint=-|"/>
+    <wait-ms ms="150"/>
+    <assert-input-meter trackPath="1" contains="[Both&lt;-audition:any held=1 "/>
+    <piano-roll-key clip="1,0" phase="release" key="62"/>
+    <wait-ms ms="300"/>
+    <assert-midi-out port="capture" kind="noteon" key="62" channel="0" value="96" count="1"/>
+    <assert-midi-out port="capture" kind="noteoff" key="62" channel="0" count="1"/>
+    <close-project/>
+
+    <!-- ============================================ D. NOTHING TO SOUND -->
+    <add-track index="-1"/>
+    <set-track-name trackPath="0" name="Bare"/>
+    <insert-midi-clip trackPath="0" timePos="0" duration="3840" name="BareClip"/>
+    <piano-roll-key clip="0,0" phase="press" key="60"/>
+    <assert-audition contains="held=1|keys=60|track=Bare|consumer=-|"/>
+    <assert-audition contains="|hold=-|live=0|out=-|hint=Nothing sounds: 'Bare' has no instrument and no MIDI output, and no folder above it takes its notes|"/>
+    <!-- The key lights all the same (the author's decision on point 3). -->
+    <assert-piano-roll-keys clip="0,0" contains="input=60|"/>
+    <assert-live-plan contains="plan=none"/>
+    <piano-roll-key clip="0,0" phase="release" key="60"/>
+    <assert-piano-roll-keys clip="0,0" contains="input=-|"/>
+    <!-- A FOLDER instrument: "Kid" has none and bubbles its events up to
+         "Kit", which holds the sine - the notes play there, and Kit is held. -->
+    <add-track index="-1"/>
+    <set-track-name trackPath="1" name="Kit"/>
+    <insert-plugin trackPath="1" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <add-track index="-1"/>
+    <set-track-name trackPath="2" name="Kid"/>
+    <insert-midi-clip trackPath="2" timePos="0" duration="3840" name="KidClip"/>
+    <reparent-track source="2" destParent="1" destIndex="-1"/>
+    <piano-roll-key clip="1,0,0" phase="press" key="60"/>
+    <assert-audition contains="held=1|keys=60|track=Kid|consumer=Kit|channel=0|velocity=96|hold=Kid|live=1|out=-|hint=-|"/>
+    <wait-ms ms="150"/>
+    <assert-input-meter trackPath="1" contains="[Kit&lt;-audition:any held=1 "/>
+    <piano-roll-key clip="1,0,0" phase="release" key="60"/>
+    <close-project/>
+
+    <!-- ============================================ E. EVERY EXIT RELEASES -->
+    <add-track index="-1"/>
+    <set-track-name trackPath="0" name="Keys"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <insert-midi-clip trackPath="0" timePos="0" duration="3840" name="One"/>
+    <insert-midi-clip trackPath="0" timePos="96000" duration="3840" name="Two"/>
+    <!-- E1 focus-out -->
+    <piano-roll-key clip="0,0" phase="press" key="60"/>
+    <wait-ms ms="150"/>
+    <assert-input-meter trackPath="0" contains="[Keys&lt;-audition:any held=1 "/>
+    <piano-roll-key clip="0,0" phase="focus-out"/>
+    <assert-audition contains="held=0|keys=-|"/>
+    <assert-piano-roll-keys clip="0,0" contains="input=-|"/>
+    <wait-ms ms="150"/>
+    <assert-input-meter trackPath="0" contains="[Keys&lt;-audition:any held=0 "/>
+    <!-- E2 a CLIP SWITCH: the editor binds the other clip (any seam that
+         names it does, as a click on it would) -->
+    <piano-roll-key clip="0,0" phase="press" key="62"/>
+    <wait-ms ms="150"/>
+    <assert-input-meter trackPath="0" contains="[Keys&lt;-audition:any held=1 "/>
+    <assert-piano-roll-keys clip="0,1" contains="input=-|"/>
+    <assert-audition contains="held=0|keys=-|"/>
+    <wait-ms ms="150"/>
+    <assert-input-meter trackPath="0" contains="[Keys&lt;-audition:any held=0 "/>
+    <!-- E3 the EDITOR CLOSES -->
+    <piano-roll-key clip="0,1" phase="press" key="64"/>
+    <wait-ms ms="150"/>
+    <assert-input-meter trackPath="0" contains="[Keys&lt;-audition:any held=1 "/>
+    <piano-roll-key phase="close-editor"/>
+    <assert-audition contains="held=0|keys=-|"/>
+    <wait-ms ms="150"/>
+    <assert-input-meter trackPath="0" contains="[Keys&lt;-audition:any held=0 "/>
+    <!-- E4 the TRACK IS DELETED: its keys and its hold go at once -->
+    <add-track index="-1"/>
+    <set-track-name trackPath="1" name="Gone"/>
+    <insert-plugin trackPath="1" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <insert-midi-clip trackPath="1" timePos="0" duration="3840" name="GoneClip"/>
+    <piano-roll-key clip="1,0" phase="press" key="65"/>
+    <assert-audition contains="held=1|keys=65|track=Gone|"/>
+    <assert-audition contains="Gone|live=1|"/>
+    <remove-track trackPath="1"/>
+    <assert-audition contains="held=0|keys=-|"/>
+    <assert-audition absent="Gone|live"/>
+    <wait-ms ms="3200"/>
+    <assert-audition contains="|hold=-|"/>
+    <assert-live-plan contains="plan=none"/>
+    <!-- E5 the PROJECT GOES: a document boundary drops everything -->
+    <piano-roll-key clip="0,0" phase="press" key="67"/>
+    <assert-audition contains="held=1|keys=67|"/>
+    <close-project/>
+    <assert-audition contains="held=0|keys=-|"/>
+    <assert-audition contains="|hold=-|"/>
+
+    <!-- ================================================ F. ALREADY LIVE -->
+    <add-track index="-1"/>
+    <set-track-name trackPath="0" name="Live"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <insert-midi-clip trackPath="0" timePos="0" duration="3840" name="LiveClip"/>
+    <set-track-input trackPath="0" input="midi:capture:any"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-ms ms="500"/>
+    <assert-input-meter trackPath="0" contains="[Live&lt;-capture:any held=0 "/>
+    <piano-roll-key clip="0,0" phase="press" key="67"/>
+    <assert-audition contains="held=1|keys=67|track=Live|consumer=Live|channel=0|velocity=96|hold=-|live=1|"/>
+    <assert-live-plan contains=" auditionHeld=-"/>
+    <wait-ms ms="150"/>
+    <!-- into the armed track's OWN live source, beside its port -->
+    <assert-input-meter trackPath="0" contains="[Live&lt;-capture:any held=1 "/>
+    <piano-roll-key clip="0,0" phase="release" key="67"/>
+    <wait-ms ms="150"/>
+    <assert-input-meter trackPath="0" contains="[Live&lt;-capture:any held=0 "/>
+    <assert-audition contains="|hold=-|"/>
+    <arm-track trackPath="0" armed="0"/>
+    <close-project/>
+
+    <!-- ===================== G. A LATENT TRACK: the hold never changes D -->
+    <add-track index="-1"/>
+    <set-track-name trackPath="0" name="Armed"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <insert-plugin trackPath="0" slotIndex="1" format="clap"
+                   uid="tw.test.clap.latency" name="Smaragd Test Latency" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <set-plugin-param trackPath="0" slotIndex="1" paramId="1" value="2400"/>
+    <assert-plugin-latency trackPath="0" slotIndex="1" contains="cached=2400|"/>
+    <set-track-input trackPath="0" input="midi:capture:any"/>
+    <insert-midi-clip trackPath="0" timePos="0" duration="3840" name="ArmedClip"/>
+    <add-track index="-1"/>
+    <set-track-name trackPath="1" name="Late"/>
+    <insert-plugin trackPath="1" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <insert-plugin trackPath="1" slotIndex="1" format="clap"
+                   uid="tw.test.clap.latency" name="Smaragd Test Latency" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <set-plugin-param trackPath="1" slotIndex="1" paramId="1" value="46976"/>
+    <assert-plugin-latency trackPath="1" slotIndex="1" contains="cached=46976|"/>
+    <insert-midi-clip trackPath="1" timePos="0" duration="3840" name="LateClip"/>
+    <!-- G1 a hold ALONE: D stays 0 (there was no plan at all) -->
+    <piano-roll-key clip="1,0" phase="press" key="60"/>
+    <assert-audition contains="track=Late|consumer=Late|"/>
+    <assert-live-plan contains=" backingDelay=0 "/>
+    <assert-live-plan contains=" auditionHeld=Late"/>
+    <piano-roll-key clip="1,0" phase="release" key="60"/>
+    <wait-ms ms="3200"/>
+    <assert-live-plan contains="plan=none"/>
+    <!-- G2 beside an ARMED latent chain: D is the armed chain's, 2400, before,
+         during and after the hold of a far later track. The armed track is
+         also the SELECTED one: the audition still goes to the edited clip's. -->
+    <arm-track trackPath="0" armed="1"/>
+    <select-track trackPath="0"/>
+    <wait-ms ms="500"/>
+    <assert-live-plan contains=" backingDelay=2400 liveLatency=2400 "/>
+    <piano-roll-key clip="1,0" phase="press" key="62"/>
+    <assert-audition contains="held=1|keys=62|track=Late|consumer=Late|channel=0|velocity=96|hold=Late|live=1|"/>
+    <assert-live-plan contains=" backingDelay=2400 liveLatency=2400 "/>
+    <assert-live-plan contains=" auditionHeld=Late"/>
+    <wait-ms ms="150"/>
+    <assert-input-meter trackPath="1" contains="[Late&lt;-audition:any held=1 "/>
+    <assert-input-meter trackPath="0" contains="[Armed&lt;-capture:any held=0 "/>
+    <piano-roll-key clip="1,0" phase="release" key="62"/>
+    <wait-ms ms="3200"/>
+    <assert-audition contains="|hold=-|"/>
+    <assert-live-plan contains=" backingDelay=2400 liveLatency=2400 "/>
+    <assert-live-plan contains=" auditionHeld=-"/>
+    <arm-track trackPath="0" armed="0"/>
+    <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"/>
+  </actions>
+</SActionScript>

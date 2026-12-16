@@ -32,6 +32,7 @@ class SLiveMonitor;
 class SAudioRecorder;
 class SMidiRecorder;
 class SSamplerKeyTaps;
+class SKeyAudition;
 class SMediaAccountManager;
 class QTimer;
 
@@ -546,6 +547,9 @@ public:
     // The live lane (proposal 21 L1b). Never null after construction; the
     // arm/disarm ordering, the pump and the input device all live in there.
     SLiveMonitor *liveMonitor() const { return liveMonitor_.get(); }
+    // The piano roll's keyboard audition (QBX-434, shell inv. 101). Never
+    // null after construction; destroyed before the live monitor.
+    SKeyAudition *keyAudition() const { return keyAudition_; }
     // The app's MIDI INPUT ports (proposal 21 L2). Never null after
     // construction. Owned here rather than by SLiveMonitor because the MIDI
     // recorder (L4) is a second consumer of the same ports, and neither of
@@ -1003,6 +1007,7 @@ private:
     twLevelProbe masterProbe_;        // reads the mixer root's frozen pages
     std::unique_ptr<SMidiOutPump> midiOutPump_;   // proposal 37 P7b
     std::unique_ptr<SLiveMonitor> liveMonitor_;   // proposal 21 L1b
+    SKeyAudition *keyAudition_ = nullptr;         // QBX-434 (a QObject child)
     std::unique_ptr<SMidiInputHub> midiInputHub_; // proposal 21 L2
     std::unique_ptr<SMediaAccountManager> mediaAccounts_; // proposal 38 GATE 5b
     std::unique_ptr<SAutomationRecorder> automationRecorder_;  // proposal 37 P6

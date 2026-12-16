@@ -58,6 +58,9 @@ public:
 
     /** Switch editor kind. A no-op for an unknown key. */
     void setKind( const QString &kind );
+    /// QBX-434: the dock is closing or hidden - the view lets go of every
+    /// auditioned key (SMainWindow calls it from the dock's visibility).
+    void releaseAudition( const char *why );
     QString kind() const { return kind_; }
 
     /** The clip the editor is bound to; empty when it shows nothing. */

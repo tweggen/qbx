@@ -187,6 +187,14 @@ audio::MidiOutScheduler *SMidiOutPump::thruSchedulerFor( const QString &portName
     return schedulerFor( portId );
 }
 
+bool SMidiOutPump::sendNow( const QString &portName, const std::uint8_t *bytes,
+                            std::size_t n )
+{
+    audio::MidiOutScheduler *sched = thruSchedulerFor( portName );
+    if( !sched || !bytes || n == 0 ) return false;
+    return sched->enqueue( audio::MidiOutScheduler::hostNowNs(), bytes, n );
+}
+
 // ------------------------------------------------------------ test seam ----
 
 bool SMidiOutPump::emitNoteForTest( STrack *track, int key, int channel,

@@ -95,6 +95,16 @@ public:
     // flush of design D4.
     void requestAllNotesOff();
 
+    // A SECOND, PRIVATE sink drained after the port's own (QBX-434, the piano
+    // roll's keyboard audition). The app pushes into it from the MAIN thread,
+    // that ring's one producer, and this source - on the pump - is its one
+    // consumer, so it stays SPSC. It never passes a port's fan-out, which is
+    // what keeps an audition out of every take (the MIDI recorder reads the
+    // fan-out). No latency correction: it is no device. Null clears it.
+    void setSideSink( MidiInFanout::Sink *sink );
+    MidiInFanout::Sink *sideSink() const
+    { return side_.load( std::memory_order_acquire ); }
+
     void collect( std::int64_t startPos, std::int64_t len,
                   twEventBlock &out ) const override;
 
@@ -130,6 +140,7 @@ private:
     void fillChase( twEventBlock &out ) const;
 
     MidiInFanout::Sink *sink_ = nullptr;
+    std::atomic<MidiInFanout::Sink *> side_{ nullptr };
 
     std::atomic<int>      rate_{ 48000 };
     std::atomic<offset_t> latency_{ 0 };

@@ -2,6 +2,7 @@
 #define _SPIANOROLLVIEW_H_
 
 #include <QList>
+#include <QMap>
 #include <QPoint>
 #include <QRect>
 #include <QSet>
@@ -14,6 +15,7 @@ class QScrollBar;
 class QTimer;
 class QWheelEvent;
 class SMidiInputHeldKeys;
+class STrack;
 
 /**
  * SPianoRollView - the first registered event editor kind ("pianoroll",
@@ -207,15 +209,44 @@ public:
     int pollInputKeys();
 
     /**
-     * THE QBX-434 HOOK (the piano roll's keyboard audition, filed and not
-     * built): the audition marks the key it plays held, and lets go of it,
-     * through here, so it lights in the INPUT shade whatever port the
-     * track's input names -- an audition plays the instrument directly and
-     * never passes the track's input port. Nothing calls it yet.
+     * THE AUDITION'S LIGHT (QBX-434): the audition marks the key it plays
+     * held, and lets go of it, through here, so it lights in the INPUT shade
+     * whatever port the track's input names -- an audition plays the
+     * instrument directly and never passes the track's input port. Called by
+     * auditionPress()/auditionRelease() alone.
      */
     void markAuditionKey( int key, bool down );
 
+    // --- the keyboard audition (QBX-434, CONTRACT inv. 24) -------------------
+    //
+    // A press on the key column (the note-grid band, x < KEYS_W) sounds the
+    // key through SKeyAudition on the EDITED track - the lane that holds the
+    // bound placement - at velocity 96 on drawChannel(). One key per POINTER:
+    // the mouse is SKeyAudition::kMousePointer and drags along the column as
+    // a glissando; each touch point holds its own key, so a chord is several.
+
+    /** The channel a double-click draws on and the audition plays on (0). */
+    int drawChannel() const { return kDrawChannel; }
+    /** EVERY EXIT releases: focus-out, hide, a clip or kind switch, the dock
+     *  closing, the view's destruction. */
+    void releaseAudition( const char *why ) override;
+    /**
+     * TEST ENTRY POINT for `piano-roll-key`. `phase` press / move / release
+     * sends REAL mouse events to the key column at `key`'s row for the mouse
+     * (pointer < 0), or hands a touch point (pointer >= 0) to the same
+     * handler QEvent::Touch* reaches (a synthetic QTouchEvent needs a
+     * registered touch device, which a headless run has not got);
+     * `focus-out` sends a real FocusOut event. False + `why` when nothing is
+     * bound, the row is off the grid, or the pointer is not held for a
+     * move / release.
+     */
+    bool tkAuditionKey( const QString &phase, int key, int pointer, QString *why );
+    /** The keys the view's pointers hold, "pointer:key;…" (the seam). */
+    QString describeAudition() const;
+
 protected:
+    void focusOutEvent( QFocusEvent * ) override;
+    void hideEvent( QHideEvent * ) override;
     void paintEvent( QPaintEvent * ) override;
     void mousePressEvent( QMouseEvent * ) override;
     void mouseMoveEvent( QMouseEvent * ) override;
@@ -235,8 +266,20 @@ protected:
     void playheadChanged( const Playhead &ph ) override;
 
 private:
+    // The EDITED TRACK: the lane holding the bound placement, resolved from
+    // the path on every call (inv. 1). Null when nothing is bound.
+    STrack *editedTrack() const;
     // Point the input tap at the edited track's MIDI input (or at nothing).
     void syncInputSource();
+    // --- the keyboard audition (QBX-434) ------------------------------------
+    static constexpr int kDrawChannel = 0;
+    void auditionPress( int pointer, int key );
+    void auditionRelease( int pointer );
+    void unmarkIfFree( int key );
+    // One TOUCH point (QEvent::Touch* and the seam): true when it is an
+    // audition point - pressed on the key column, or one already holding.
+    bool auditionTouch( int id, int state, const QPoint &pos );
+    QMap<int, int> auditionKeys_;   // pointer -> key it holds
     SMidiInputHeldKeys *heldInput_ = nullptr;
     QSet<int>           lastPlaybackLit_;   // what the last repaint showed
     // --- band geometry ----------------------------------------------------

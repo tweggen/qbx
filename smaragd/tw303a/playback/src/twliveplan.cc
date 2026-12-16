@@ -131,7 +131,7 @@ bool twLivePlan::finalize( const twLivePlan *previous )
     return true;
 }
 
-void twLivePlan::computeLatency( bool constrainOn )
+void twLivePlan::computeLatency( bool constrainOn, bool backingFixed )
 {
     constrain = constrainOn;
     const std::size_t n = tracks.size();
@@ -156,7 +156,8 @@ void twLivePlan::computeLatency( bool constrainOn )
         for( int c : t.liveChildren ) {
             if( c < 0 || c >= (int)i ) continue;
             const twLiveTrackPlan &ch = tracks[(std::size_t)c];
-            if( !ch.positional ) lin = std::max( lin, ch.livePath );
+            // QBX-434: an audition hold's member moves nothing above it.
+            if( !ch.positional && !ch.unaligned ) lin = std::max( lin, ch.livePath );
         }
         // QBX-426 (D10): each insert's lag is the live path in front of it,
         // read in the SAME pass as `own` (one latencyFrames() read per slot).
@@ -174,12 +175,15 @@ void twLivePlan::computeLatency( bool constrainOn )
         for( int c : tracks[i].liveChildren ) {
             if( c < 0 || c >= (int)n ) continue;
             twLiveTrackPlan &ch = tracks[(std::size_t)c];
-            ch.alignDelay = ch.positional ? 0u : tracks[i].linLatency - ch.livePath;
+            const std::uint32_t lin = tracks[i].linLatency;
+            ch.alignDelay = ch.positional ? 0u
+                          : ch.unaligned  ? ( lin > ch.livePath ? lin - ch.livePath : 0u )
+                                          : lin - ch.livePath;
         }
 
     liveLatency  = ( outputTrack >= 0 && outputTrack < (int)n )
                        ? tracks[(std::size_t)outputTrack].livePath : 0u;
-    backingDelay = constrain ? 0u : liveLatency;
+    backingDelay = ( constrain || backingFixed ) ? 0u : liveLatency;
 
     // S(t): the frames between material entering t's SUM and leaving the plan
     // (t's inserts, its own alignment line, and everything above it). Parents

@@ -61,6 +61,14 @@ public:
      * so an event clip inside an arrangement could not be edited here at all.
      */
     void setClip( const QString &root, const QList<int> &clipPath );
+
+    /**
+     * EVERY EXIT RELEASES (QBX-434, inv. 24): let go of whatever the view is
+     * auditioning - a key held on the piano roll's key column. setClip() calls
+     * it for a DIFFERENT clip, the dock for an editor-kind switch and for its
+     * own closing. A kind that plays nothing does nothing.
+     */
+    virtual void releaseAudition( const char *why ) { (void) why; }
     const QList<int> &clipPath() const { return clipPath_; }
     const QString &clipRoot() const { return clipRoot_; }
 

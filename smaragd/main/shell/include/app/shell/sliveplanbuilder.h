@@ -119,8 +119,30 @@ struct SLiveClosure {
     bool empty() const { return ordered.empty() && !metronome; }
     /// Is there anything the INPUT DEVICE is needed for? A metronome-only lane
     /// needs no microphone, and opening one would be a surprise.
-    bool needsInput() const { return !sources.empty(); }
+    /// An audition hold's member (QBX-434) is no reason to open one: the
+    /// piano roll's keyboard audition plays an instrument, never a microphone.
+    bool needsInput() const;
     bool contains( const STrack *t ) const;
+
+    /**
+     * THE KEYBOARD AUDITION'S HOLDS (QBX-434, shell inv. 101). Each held
+     * EDITED track (the one whose clip the piano roll edits) and the track
+     * whose slot 0 sounds its notes - its consumer, by the same rule a live
+     * MIDI feed's is found. A consumer that is not otherwise a source joins
+     * `sources` for the hold, and every member that only a hold put in the
+     * closure is in `heldOnly`: the plan treats those as CONSTRAINED
+     * (twLiveTrackPlan::unaligned), so a key press never moves D.
+     */
+    struct Audition {
+        STrack *edited   = nullptr;
+        STrack *consumer = nullptr;
+        bool operator==( const Audition &o ) const
+        { return edited == o.edited && consumer == o.consumer; }
+    };
+    std::vector<Audition> auditions;
+    std::vector<STrack *> heldOnly;
+    bool isHeldOnly( const STrack *t ) const;
+    bool isAuditionConsumer( const STrack *t ) const;
 
     /**
      * IS `t`'S OWN AUDIO INPUT ATTACHED BY THIS PLAN? An `audio:` track that
@@ -200,7 +222,8 @@ enum class MonitorArming {
  */
 SLiveClosure computeClosure( SObject *rootMixer, bool playing, bool recording,
                              MonitorArming arming,
-                             STrack::MonitorMode userDefault );
+                             STrack::MonitorMode userDefault,
+                             const std::vector<const STrack *> &auditionHolds = {} );
 
 /**
  * Add an ARRANGEMENT's closure to the master's (QBX-286). `part` is
@@ -245,6 +268,17 @@ bool isMidiInput( const STrack *t );
  * answer").
  */
 STrack *midiConsumerFor( SObject *rootMixer, STrack *t );
+
+/**
+ * Every track on `t`'s event route that sends to a MIDI OUT port (QBX-434):
+ * `t` itself, then each parent its events bubble up to, while they bubble -
+ * STrack::bubblesEventsUp(), the rule STrack::eventFeed() applies. The piano
+ * roll's audition sends a key to each, as playback sends the clip.
+ */
+std::vector<STrack *> midiOutRouteFor( SObject *rootMixer, STrack *t );
+
+/// Is `t` a lane somewhere below `rootMixer` (QBX-434)?
+bool holdsTrack( SObject *rootMixer, const STrack *t );
 
 }  // namespace sliveplan
 

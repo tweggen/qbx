@@ -166,13 +166,16 @@ SLiveClosure SLiveMonitor::computeLiveClosure( bool playing, bool recording ) co
     // skip reason are that root's - and an arrangement's members never meet
     // the master's folders.
     const STrack::MonitorMode userDefault = defaultMonitorMode();
+    // QBX-434: the keyboard audition's holds, asked of every root alike.
     SLiveClosure out = sliveplan::computeClosure(
-        rootMixer(), playing, recording, monitorArmingOption(), userDefault );
+        rootMixer(), playing, recording, monitorArmingOption(), userDefault,
+        auditionHolds_ );
     for( const auto &a : arrangementMixers() )
         sliveplan::mergeArrangement(
             out, a.second, a.first,
             sliveplan::computeClosure( a.second, playing, recording,
-                                       monitorArmingOption(), userDefault ) );
+                                       monitorArmingOption(), userDefault,
+                                       auditionHolds_ ) );
     return out;
 }
 
@@ -687,7 +690,14 @@ void SLiveMonitor::attachLiveEvents( const SLiveClosure &closure )
     // reposition): a key down under the old feed must not hang.
     for( auto it = midiLive_.begin(); it != midiLive_.end(); ) {
         const SLiveMidiFeed *f = primaryFeed( it->feed.consumer );
-        if( f && f->port == it->feed.port && f->channel == it->feed.channel ) {
+        // QBX-434: an entry that exists for an audition hold alone stays while
+        // the hold does and no port feed has claimed its consumer since.
+        if( it->auditionOnly && !f && closure.isAuditionConsumer( it->feed.consumer ) ) {
+            ++it;
+            continue;
+        }
+        if( !it->auditionOnly && f && f->port == it->feed.port
+            && f->channel == it->feed.channel ) {
             ++it;
             continue;
         }
@@ -855,6 +865,58 @@ void SLiveMonitor::attachLiveEvents( const SLiveClosure &closure )
                  live.thru ? thruPort.toStdString().c_str() : "off" );
         midiLive_.push_back( std::move( live ) );
     }
+
+    // QBX-434: THE AUDITION HOLDS. A held consumer no port feed reaches gets
+    // an entry of its own, whose source's only sink is a private audition
+    // sink - no port, no fan-out, no thru (the audition sends MIDI out
+    // itself), and no attach skip (SKeyAudition says why nothing sounds).
+    for( const SLiveClosure::Audition &a : closure.auditions ) {
+        auto it = std::find_if( midiLive_.begin(), midiLive_.end(),
+                                [&]( const MidiLive &m ) {
+                                    return m.feed.consumer == a.consumer;
+                                } );
+        SPluginSlot *slot = a.consumer ? a.consumer->instrumentSlot() : nullptr;
+        const std::shared_ptr<audio::twPluginSlotProcessor> proc =
+            slot ? slot->getProcessor() : nullptr;
+        if( it != midiLive_.end() ) {
+            if( !it->auditionOnly ) continue;   // a port feed's entry: side sink
+            // The instrument moved under the hold: the same source follows it
+            // with a chase, as a port feed's does.
+            const std::shared_ptr<audio::twPluginSlotProcessor> was = it->proc.lock();
+            if( proc != was ) {
+                if( was ) was->setLiveEventSource( nullptr );
+                it->proc.reset();
+                if( proc && it->source ) {
+                    proc->setLiveEventSource( it->source );
+                    it->source->requestChase();
+                    it->proc = proc;
+                }
+            }
+            continue;
+        }
+        if( !proc ) continue;
+        MidiLive live;
+        live.feed.armed    = a.edited;
+        live.feed.consumer = a.consumer;
+        live.auditionOnly  = true;
+        live.audition = auditionPool_.acquire( 0xFFFF, "audition" );
+        if( !live.audition ) continue;
+        live.source = std::make_shared<audio::twLiveEventSource>( live.audition, rate );
+        live.source->setClock( eventClock_ );
+        live.source->requestChase();
+        proc->setLiveEventSource( live.source );
+        live.proc = proc;
+        TW_LOGI( "shell", "[LIVE] instrument held for an audition: track='%s'",
+                 a.consumer->getSName().toStdString().c_str() );
+        midiLive_.push_back( std::move( live ) );
+    }
+}
+
+void SLiveMonitor::attachAuditionSink_( MidiLive &m )
+{
+    if( m.audition || !m.source ) return;
+    m.audition = auditionPool_.acquire( 0xFFFF, "audition" );
+    if( m.audition ) m.source->setSideSink( m.audition );
 }
 
 // The teardown half of ONE entry, in design D4's order. Called from the disarm
@@ -883,6 +945,13 @@ void SLiveMonitor::releaseLiveEntry( MidiLive &m )
     if( m.fanout ) m.fanout->clearThru();
     if( m.thru )   m.thru->panic();
     if( m.fanout && m.sink ) m.fanout->release( m.sink );
+    // 4. QBX-434: the private audition sink goes back to its pool, off the
+    //    source first. An audition-only entry's source has no other sink.
+    if( m.audition ) {
+        if( m.source && !m.auditionOnly ) m.source->setSideSink( nullptr );
+        auditionPool_.release( m.audition );
+        m.audition = nullptr;
+    }
     m.sink   = nullptr;
     m.fanout = nullptr;
     m.thru   = nullptr;
@@ -1298,6 +1367,7 @@ bool SLiveMonitor::sameLiveShape( const SLiveClosure &a, const SLiveClosure &b )
     // or became top-level keeps every pointer in `ordered` and still needs a
     // different plan - an `arrangement` node, a different exclusion.
     if( a.ordered != b.ordered || a.sources != b.sources || a.midiFeeds != b.midiFeeds
+        || a.heldOnly != b.heldOnly
         || a.topLevel != b.topLevel || a.outsideMaster != b.outsideMaster
         || a.arrangements.size() != b.arrangements.size() )
         return false;
@@ -1338,6 +1408,14 @@ std::vector<std::uintptr_t> SLiveMonitor::derivationOf_( const SLiveClosure &c )
         thruRouteFor_( f, thruPort, thruChannel );
         str( thruPort );
         put( (std::uintptr_t)( thruChannel + 1 ) );
+    }
+    // QBX-434: each audition hold with the processor it attaches to.
+    put( 0xA8 );
+    for( const SLiveClosure::Audition &a : c.auditions ) {
+        put( (std::uintptr_t) a.edited );
+        put( (std::uintptr_t) a.consumer );
+        SPluginSlot *slot = a.consumer ? a.consumer->instrumentSlot() : nullptr;
+        put( (std::uintptr_t) ( slot ? slot->getProcessor().get() : nullptr ) );
     }
     // NOT the skip reasons: a reason is diagnostics and never republishes a
     // plan (item 11). onModelChanged() re-reports them on its own.
@@ -1401,6 +1479,7 @@ void SLiveMonitor::onModelChanged()
             tearDownLiveForRefusal();
         } else {
             attachSkips_.clear();
+            current_.auditions = c.auditions;   // QBX-434, as refresh()'s fast path
             syncOwned_( current_ );
             attachLiveEvents( current_ );
             publishPlan( current_, 0, 0 );
@@ -1486,6 +1565,9 @@ bool SLiveMonitor::refreshPlan_()
             // added to a live member is the pump's from now on, one removed
             // or moved out of it is handed back - before the attach, which
             // may move a live source onto a new processor.
+            // QBX-434: a hold on a consumer that is a source already (an
+            // armed audio-input instrument) moves no member; it is taken here.
+            current_.auditions = want.auditions;
             syncOwned_( current_ );
             attachLiveEvents( current_ );
             publishPlan( current_, rootEpoch(), 0 );
@@ -1712,7 +1794,9 @@ bool SLiveMonitor::refreshPlan_()
     //    leading silence into every monitored recording and make it look like
     //    monitoring latency. Opening it first costs nothing and makes
     //    `assert-monitor-latency` measure the thing it is named after.
-    for( STrack *t : current_.sources ) ensureInput( t );
+    // QBX-434: never for an audition hold's member - it opens no microphone.
+    for( STrack *t : current_.sources )
+        if( !current_.isHeldOnly( t ) ) ensureInput( t );
 
     // 6. the output device. openLive() REFUSES a device rate that is not the project
     //    rate: the ring is stamped in PROJECT frames and the RT sums it
@@ -2059,8 +2143,11 @@ void SLiveMonitor::forgetLiveState()
         if( m.fanout ) m.fanout->clearThru();
         if( m.thru )   m.thru->panic();
         if( m.fanout && m.sink ) m.fanout->release( m.sink );
+        if( m.audition ) auditionPool_.release( m.audition );   // QBX-434
     }
     midiLive_.clear();
+    // QBX-434: a hold names a track of the document that is going.
+    auditionHolds_.clear();
     // ...and the owned set the same way (QBX-385): whatever processor is
     // still alive is handed back, whoever holds it now.
     releaseOwnedExcept_( {} );
@@ -2500,7 +2587,7 @@ QString SLiveMonitor::describe() const
             s += QStringLiteral( " [%1<-%2:%3 held=%4 late=%5 thru=%6 proc=%7]" )
                      .arg( m.feed.consumer ? m.feed.consumer->getSName()
                                            : QStringLiteral( "?" ) )
-                     .arg( m.feed.port )
+                     .arg( m.auditionOnly ? QStringLiteral( "audition" ) : m.feed.port )
                      .arg( m.feed.channel < 0 ? QStringLiteral( "any" )
                                               : QString::number( m.feed.channel ) )
                      .arg( m.source ? (qulonglong) m.source->heldNotes() : 0ull )
@@ -2682,9 +2769,83 @@ QString SLiveMonitor::describePlan() const
     // flip does not change the root page (a child of a live folder).
     s += QStringLiteral( " gate=%1/%2" )
              .arg( (qulonglong) plan->flipEpoch ).arg( (qulonglong) plan->flipEpochPrime );
+    // QBX-434, APPENDED: the members only an audition hold put in the plan,
+    // the ones it treats as constrained (twLiveTrackPlan::unaligned).
+    QStringList held;
+    for( const twLiveTrackPlan &tp : plan->tracks )
+        if( tp.unaligned ) held << QString::fromStdString( tp.name );
+    s += QStringLiteral( " auditionHeld=" )
+         + ( held.isEmpty() ? QStringLiteral( "-" ) : held.join( ',' ) );
     // QBX-438, APPENDED: the flux - the top-level members this plan's flip
     // moves, written as the ring entry's own layer (0: the gate takes the
     // whole entry).
     s += QStringLiteral( " flux=%1" ).arg( plan->fluxTracks.size() );
     return s;
+}
+
+// --- the keyboard audition (QBX-434, shell inv. 101) -------------------------
+
+void SLiveMonitor::setAuditionHold( STrack *edited, bool hold )
+{
+    if( !edited ) return;
+    auto it = std::find( auditionHolds_.begin(), auditionHolds_.end(), edited );
+    if( hold == ( it != auditionHolds_.end() ) ) return;
+    if( hold ) auditionHolds_.push_back( edited );
+    else       auditionHolds_.erase( it );
+    TW_LOGI( "shell", "[LIVE] audition hold %s: '%s'", hold ? "on" : "off",
+             edited->getSName().toStdString().c_str() );
+    // THE ONE ARM TRIGGER, so every reader of liveLanesMayHaveChanged() (the
+    // piano roll's input tap among them) hears what an arm verb would raise.
+    if( app_ ) app_->liveLanesChanged();
+}
+
+void SLiveMonitor::dropAuditionHold( const STrack *edited )
+{
+    auto it = std::find( auditionHolds_.begin(), auditionHolds_.end(), edited );
+    if( it != auditionHolds_.end() ) auditionHolds_.erase( it );
+}
+
+QStringList SLiveMonitor::auditionHoldNames() const
+{
+    // Named through the CLOSURE the last refresh acted on, never through the
+    // raw pointers: a held track that went away is simply not named.
+    QStringList out;
+    for( const SLiveClosure::Audition &a : current_.auditions )
+        if( std::find( auditionHolds_.begin(), auditionHolds_.end(), a.edited )
+            != auditionHolds_.end() )
+            out << a.edited->getSName();
+    return out;
+}
+
+SStdMixer *SLiveMonitor::mixerHolding( const STrack *t ) const
+{
+    if( !t ) return nullptr;
+    if( SStdMixer *m = rootMixer() )
+        if( sliveplan::holdsTrack( m, t ) ) return m;
+    for( const auto &a : arrangementMixers() )
+        if( sliveplan::holdsTrack( a.second, t ) ) return a.second;
+    return nullptr;
+}
+
+bool SLiveMonitor::hasLiveEvents( const STrack *consumer ) const
+{
+    if( !consumer || !active() ) return false;
+    for( const MidiLive &m : midiLive_ )
+        if( m.feed.consumer == consumer && m.source && !m.proc.expired() ) return true;
+    return false;
+}
+
+bool SLiveMonitor::auditionSend( STrack *consumer, const std::uint8_t *bytes,
+                                 std::size_t n )
+{
+    if( !consumer || !bytes || n == 0 ) return false;
+    for( MidiLive &m : midiLive_ ) {
+        if( m.feed.consumer != consumer || !m.source || m.proc.expired() ) continue;
+        attachAuditionSink_( m );
+        if( !m.audition ) return false;
+        // THE MAIN THREAD IS THIS RING'S ONE PRODUCER; the source on the pump
+        // its one consumer. Stamped now, so it lands at the frame "now" maps to.
+        return m.audition->ring.push( bytes, n, audio::MidiOutScheduler::hostNowNs() );
+    }
+    return false;
 }
