@@ -52,6 +52,7 @@
 #include "app/shell/saudiorecorder.h"
 #include "app/shell/smidirecorder.h"
 #include "app/shell/ssamplerkeytaps.h"
+#include "app/shell/skeyaudition.h"
 #include "app/shell/slivemonitor.h"
 #include "app/shell/sautomationrecorder.h"
 #include "app/shell/smediaaccountmanager.h"
@@ -122,6 +123,10 @@ void SApplication::setCurrentProject( SProject *cp )
     // pump and the demand tick go on reading tracks the caller is about to
     // delete - the File -> Close SIGSEGV in appendTrackSignature. Guarded on a
     // real change: a load calls this a second time with the same project.
+    // QBX-434: the keyboard audition lets go of the document being left
+    // first - its keys, its MIDI-out notes and its holds - so the teardown
+    // below finds no hold naming a track it is about to free.
+    if( currentProject_ != cp && keyAudition_ ) keyAudition_->projectChanged( nullptr );
     if( currentProject_ != cp && liveMonitor_ ) liveMonitor_->projectAboutToChange();
     // EVERY ROOT'S SELECTION BELONGS TO THE PROJECT BEING LEFT. `selections_`
     // is keyed by arrangement NAME, outside the object tree, so without this
@@ -160,6 +165,7 @@ void SApplication::setCurrentProject( SProject *cp )
     // live here, and an audio-input one was disarmed by the load, so loading a
     // project still never opens the microphone.
     if( liveMonitor_ ) liveMonitor_->projectChanged();
+    if( keyAudition_ ) keyAudition_->projectChanged( cp );
     // THE METRONOME SWITCH IS A PLAN-REBUILD TRIGGER (proposal 21 L5, design
     // section 3). It is a project PROPERTY, so the only signal it raises is
     // propertyChanged; one connection here turns it into the same
@@ -1467,6 +1473,8 @@ SApplication::SApplication( int &argc, char **argv )
     // whose recorder SINKS it acquires, and destroyed before it.
     midiRecorder_.reset( new SMidiRecorder( this ) );
     samplerKeyTaps_.reset( new SSamplerKeyTaps( this ) );
+    // QBX-434: after the monitor and the MIDI-out pump it sends through.
+    keyAudition_ = new SKeyAudition( this );
     // QBX-274: a NassauDigital asset bounce over a live-owned (armed) track
     // waits for the disarm; the hook asks the monitor built above.
     ssamplerwiring::installLiveOwnership( this );
@@ -1653,6 +1661,9 @@ SApplication::~SApplication()
     // the input device, and both of those must happen before the speaker it
     // hands audio to is destroyed.
     samplerKeyTaps_.reset();
+    // QBX-434: before the monitor its holds live in.
+    delete keyAudition_;
+    keyAudition_ = nullptr;
     midiRecorder_.reset();
     audioRecorder_.reset();
     liveMonitor_.reset();

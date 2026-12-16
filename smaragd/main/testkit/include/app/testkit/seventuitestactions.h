@@ -490,4 +490,79 @@ private:
     bool    sameAsHead_ = false;
 };
 
+
+/**
+ * `piano-roll-key` - the piano roll's KEYBOARD AUDITION (QBX-434, eventui
+ * inv. 24), through REAL pointer events on the REAL key column.
+ *
+ *   clip     = ""        root-qualified clip the editor binds first (empty =
+ *                        what it holds). A different clip IS a clip switch.
+ *   phase    = "press"   press | move | release | tap | focus-out | close-editor
+ *                          press   a mouse press on `key`'s row of the key
+ *                                  column (or a touch point's press);
+ *                          move    the held pointer moves onto `key`'s row
+ *                                  (a glissando);
+ *                          release the pointer lets go;
+ *                          tap     press, pump the event loop `durationMs`,
+ *                                  release;
+ *                          focus-out  a real FocusOut event to the view;
+ *                          close-editor  the event editor dock is hidden
+ *                                  (SMainWindow's visibility handler).
+ *   key      = "60"
+ *   pointer  = "mouse"   "mouse", or a touch point id (0, 1, ...): each touch
+ *                        point holds its own key, so a chord is several.
+ *   durationMs = "0"     tap only.
+ *
+ * A press stamps the MIDI-in reference time (`smidiin::setLastInjectedHostNs`)
+ * so `assert-audio-onset afterMidiIn="1" fromMidiIn="1"` measures the key's
+ * onset from it. Not undoable, and drives nothing that is.
+ */
+class SPianoRollKeyAction : public SAction
+{
+public:
+    SPianoRollKeyAction() = default;
+
+    QString name() const override { return QStringLiteral( "piano-roll-key" ); }
+    QStringList knownAttributes() const override
+    { return { QStringLiteral( "clip" ), QStringLiteral( "phase" ),
+               QStringLiteral( "key" ), QStringLiteral( "pointer" ),
+               QStringLiteral( "durationMs" ) }; }
+    SApplyResult apply( SProject *project ) override;
+    void writeXml( QDomElement &elem ) const override;
+    bool readXml( const QDomElement &elem, int version ) override;
+
+private:
+    QString clip_;
+    QString phase_ = QStringLiteral( "press" );
+    int     key_ = 60;
+    QString pointer_ = QStringLiteral( "mouse" );
+    int     durationMs_ = 0;
+};
+
+/**
+ * `assert-audition` - SKeyAudition::describe() (QBX-434, shell inv. 101):
+ *
+ *   held=<0|1>|keys=<k;k…>|track=<edited>|consumer=<name|->|channel=<c>|
+ *   velocity=96|hold=<held tracks|->|live=<0|1>|out=<port:ch,…|->|
+ *   hint=<text|->|tailMs=<ms>|sent=<n>|
+ *
+ *   contains = "", absent = "". Not undoable.
+ */
+class SAssertAuditionAction : public SAction
+{
+public:
+    SAssertAuditionAction() = default;
+
+    QString name() const override { return QStringLiteral( "assert-audition" ); }
+    QStringList knownAttributes() const override
+    { return { QStringLiteral( "contains" ), QStringLiteral( "absent" ) }; }
+    SApplyResult apply( SProject *project ) override;
+    void writeXml( QDomElement &elem ) const override;
+    bool readXml( const QDomElement &elem, int version ) override;
+
+private:
+    QString contains_;
+    QString absent_;
+};
+
 #endif // _SEVENTUITESTACTIONS_H_

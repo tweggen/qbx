@@ -5393,3 +5393,128 @@ closure, asked per root with the same `monitorEffective`); a latent instrument
 delaying the backing during plain playback (inv. 97's own gates cover D for a
 live lane; none arms a latent MIDI lane on Auto and plays); a MIDI take while
 recording (unchanged: Auto was already live while recording).
+
+## inv. 101 — the piano roll's KEYBOARD AUDITION holds the edited track in the live lane for the gesture and its tail, never moves D, and never records (QBX-434)
+
+The author's decisions (2026-12-14, thinktank conventions
+`piano-roll-keyboard-audition-live-hold`, `piano-roll-audition-velocity-96`,
+`piano-roll-audition-channel-is-draw-channel`, and the three design points
+settled on the ticket): a press on the event editor's key column sounds the
+key on the instrument of the track that owns the EDITED clip (eventui
+inv. 24), at velocity 96 on the editor's draw channel, through a temporary
+LIVE HOLD - only a live-owned slot can take a note in real time; an unarmed
+track's instrument is rendered ~1.4 s ahead in the frozen graph.
+
+1. **ONE OWNER, `SKeyAudition`** (SApplication's, built after the live monitor
+   and the MIDI-out pump, destroyed before the monitor). It keeps every key
+   down per (view, pointer) - the mouse one key at a time, each touch point its
+   own - finds the target under PLAYBACK routing on each press
+   (`sliveplan::midiConsumerFor`: the edited track's slot-0 instrument or the
+   folder it bubbles to; `sliveplan::midiOutRouteFor`: every MIDI out on that
+   route, audible by the playback's own solo/mute rule, remapped to its
+   `midiOutChannel` or on the draw channel for "as authored") and sends the
+   MIDI outs NOW through the port's one scheduler (`SMidiOutPump::sendNow`,
+   enqueue() on the main thread, the pump's own producer). With neither it
+   emits `hint()` ("Nothing sounds: ..."), which the main window puts in the
+   status bar; the key still lights (eventui inv. 23/24).
+2. **THE HOLD IS AN ARM WITHOUT THE ARM.** A consumer with no live event
+   source is held: `SLiveMonitor::setAuditionHold()` adds the EDITED track to
+   `auditionHolds_` and raises `SApplication::liveLanesChanged()`, the one arm
+   trigger, so refresh() runs the ordinary arm protocol (retire, live-own,
+   exclusion, epoch, publish, reposition) and the disarm protocol at the end.
+   No arm flag, no record state, no arm indicator (`armLit=0`, `monLit=0`), no
+   undo step, no input device: `sliveplan::computeClosure()` turns each held
+   track into an `SLiveClosure::Audition` {edited, consumer}, the consumer
+   joins `sources` if it is not one already, and every member ONLY a hold put
+   in the closure is `heldOnly` - `hearsAudioInputOf` and `needsInput()` are
+   false for those, and refresh() opens no input for them. The consumer's
+   source has a PRIVATE sink from `auditionPool_` as its only sink (an
+   `auditionOnly` MidiLive entry: no port, no fan-out, no thru); a consumer
+   that is LIVE already (armed and monitored, or a MIDI input live under Auto,
+   inv. 100) gets the same private sink BESIDE its port's
+   (`twLiveEventSource::setSideSink`) and no hold at all. The main thread is
+   that ring's one producer, the pump its one consumer.
+3. **THE TAIL.** The hold ends `tailMs` after the LAST key on that track is
+   released: max(500 ms, the instrument's own `tailFrames()`), at most 4 s
+   (`SKeyAudition::kMinTailMs`/`kMaxTailMs`, decided here: the hand-back resets
+   the instance, so a hold ending inside a release would cut it; the test sine
+   and most instruments report 0). A press inside the tail keeps the hold.
+   Then the ordinary disarm, with its 250 ms tail. While held, the track's
+   sequenced material plays through the live lane exactly as an armed
+   track's does: the take-over is the arm path's hand-over (the frozen voice
+   cut at the hand-over block and the live slot's re-attack, at full level
+   within ~110 frames, as main's arm-track measured), and the hand-back is
+   the disarm with inv. 97 item 3's ring protocol (QBX-436/437, PR #547: the
+   disarm cut before the un-wire's bump, a tail that ends when the re-summed
+   page is served; gated there by `live_handback_no_doubling`,
+   `live_folder_child_flip` and `playback_test` "QBX-437"), so the track is
+   neither doubled nor dropped at either end - the author's rule
+   `live-handback-no-doubling-not-accepted`. Before #547 the hold's hand-back
+   doubled the track for one 1024-frame block (3/3 runs, and 3/3 with a 3 s
+   minimum hold, which therefore never shipped); on the merge
+   `piano_roll_audition_play` passes 5/5, unchanged. What remains at the
+   hand-back is a PHASE step: the frozen render resumes a sustained note at
+   its own phase, not the live voice's (0.13 - 0.16 on a 0.157 sine, at one
+   block boundary, 5/5) - the arm path's hand-over re-attack in reverse, not
+   a doubling or a drop, and `arm-track` shows the same step at its
+   disarm on the merge (0.158 for a 1.0 s arm, 0.025 for 2.5 s); level-based
+   gates do not see it.
+4. **A HOLD NEVER CHANGES D** (the author's decision on design point 1). A
+   `heldOnly` member is `twLiveTrackPlan::unaligned`: `computeLatency()` leaves
+   it out of its parent's `linLatency`, so it raises neither D nor any other
+   track's alignment, and aligns it at its parent's sum only when it is no
+   later than the rest (`alignDelay = lin - livePath`, else 0: it plays late
+   by its own chain, as under constrain). A plan that exists for holds alone
+   (no aligned source, no metronome) keeps D at 0, what it is with no plan
+   (`computeLatency( constrain, backingFixed )`, which does not report
+   `constrain`). `describePlan()` APPENDS ` auditionHeld=<names|->`.
+5. **IT NEVER RECORDS** (the author's decision on design point 2). The
+   private sink never passes a port's fan-out, which is what the MIDI
+   recorder reads (`SMidiInputHub::recorderSink`), so an audition works while
+   the transport records, on any track - the one being recorded into
+   included - and no auditioned note lands in a take.
+6. **EVERY EXIT RELEASES.** The view's exits are eventui inv. 24's. Here: a
+   track that leaves every root (checked on every `arrangementChanged`) drops
+   its keys and its hold at once; a document boundary (a project switch, or
+   `arrangementsCleared` for a load into the project) forgets every key - the
+   MIDI outs still get their note-offs - and every hold WITHOUT a rebuild
+   (`dropAuditionHold`), since the load's own rebuild hands the old tracks
+   back; `forgetLiveState()` clears the set too.
+
+Gates: `piano_roll_audition` (RUN_SERIAL, CAPTURE_SPEED=1: stopped - the hold
+on press, `auditionHeld=Keys`, D 0, no arm or monitor light, velocity 96 at the
+closed form 0.534498 after the press and silence after the release, the hold
+and the plan gone after the tail; a glissando and a three-finger chord on the
+instrument's own held-note table; MIDI out on channel 2 at 96 with no hold,
+and an instrument plus an "as authored" MIDI out on the draw channel; no
+target (the hint, the key still lit, no plan) and a child sounding on its
+folder's instrument; focus-out, a clip switch, the editor closing, the track
+removed and the project closed, each while held; an armed MIDI track taking
+the note with no hold; D 0 for a hold alone and D 2400 kept beside an armed
+2400 chain while a 46976 track is held, the armed track also selected),
+`piano_roll_audition_record` (a take with a computer-keyboard note, an
+audition on the track recorded into and a hold of another track: the take
+holds ONE note), `piano_roll_audition_play` (while playing: the clip's own
+note at one note's level in every 8000-frame window after the release,
+through the hand-back, and the two notes together while held).
+SABOTAGE (each arm built from its own saved bytes and run against
+`piano_roll_audition` and `piano_roll_audition_record`): **1** no release on a
+clip switch fails the first (key 62 still lit); **2** the hold never ends fails
+both (`hold=Keys` / `hold=Other` after the tail); **3** the audition sent to
+the ARM target fails both (`consumer=Armed`, `consumer=Rec`); **4** the hold
+counted in its parent's lin fails the first at G2 (`backingDelay=46976`);
+**5** the rejected design, the computer keyboard's port, fails the record case
+(the recorded track's live source holds two notes); **6** no release on
+focus-out fails the first; **7** the MIDI out ignoring `midiOutChannel` fails
+the first (`out=capture:0`); **8** no re-check when a track leaves fails the
+first (the removed track's key still held). The record case passes arms 1,
+4, 6, 7 and 8, which it does not exercise.
+**NOT GATED:** the phase step at the hand-back (item 3; the arm path's too),
+the QTouchEvent unpacking (the seam hands a touch point to its
+handler), the editor-kind switch (one kind is registered), the dock's
+`visibilityChanged` connection (the seam calls its handler), the status-bar
+text on screen, an instrument with a real `tailFrames()` (the test sine
+reports 0), the hand-back while stopped against a sustained note (stopped,
+the sequenced feed is masked), a hold inside an ARRANGEMENT root (the same
+closure, asked per root), Windows and macOS. Hand checks: a mouse glissando,
+a touch chord on a touchscreen, an audition while playing on a latent chain.

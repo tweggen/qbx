@@ -153,14 +153,6 @@ Known debt:
   back) starts `keyHeight_` at the 6 px default again, and the axis is
   whatever the arranger last pushed if linked. A per-view, persisted zoom
   setting is still later work.
-- **Nothing sounds.** The editor writes notes; hearing them needs the
-  instrument slot (proposal 37 P3b). `virtual-key` therefore inserts rather
-  than previews, and there is no note-preview-on-click. (Since then the
-  virtual keyboard plays, inv. 12, and the key column SHOWS what is held and
-  what sounds, inv. 23; a click on the piano roll's own keys still plays
-  nothing. That audition is QBX-434, filed and not built, and
-  `SPianoRollView::markAuditionKey()` is the hook it lights its key
-  through.)
 - The `SStepGridView` (tracker) and score kinds named in design §6.2 are not
   built; the registry exists so they are additions rather than surgery.
 
@@ -426,7 +418,7 @@ Known debt:
     A device port, the computer keyboard's `keyboard` port (the virtual
     keyboard plays through it, inv. 12) and the capture port are all ports;
     another track's input never lights a key here. `markAuditionKey()` is
-    the hook for QBX-434's audition (filed, not built): it holds a key
+    how the keyboard audition (inv. 24) lights its key: it holds a key
     LOCALLY, merged into the input shade, because an audition plays the
     instrument directly and never reaches the track's input port.
 
@@ -450,3 +442,56 @@ Known debt:
     `piano_roll_lit_keys.qxa`. Not gated: the pixels and the shades'
     readability (hand checks), and a HARDWARE port (the capture port stands
     in for it).
+
+24. **A press on the key column SOUNDS the key, on the instrument of the
+    track that owns the EDITED clip (QBX-434; the author's rules
+    piano-roll-keyboard-audition-live-hold, piano-roll-audition-velocity-96,
+    piano-roll-audition-channel-is-draw-channel).** Press is note-on,
+    release note-off, at velocity 96 on `drawChannel()` (0, the channel a
+    double-click draws on), through `SKeyAudition` (shell inv. 101), which
+    finds what the clip's notes play on under PLAYBACK routing: the slot-0
+    instrument `sliveplan::midiConsumerFor` names - the edited track's own,
+    or the folder it bubbles its events up to - and every MIDI out on the
+    same route, remapped to its `midiOutChannel`. Never the selection, never
+    the arm target, never the computer keyboard's port.
+
+    ONE KEY PER POINTER. The mouse drags along the column as a GLISSANDO -
+    note-off on the old key, then note-on on the new - and each touch point
+    holds its own key, so a chord is several fingers
+    (`WA_AcceptTouchEvents`; a TouchBegin with no point on the column is
+    ignored, so Qt synthesises the mouse events every other gesture here is
+    built on). Only the note-grid band's column plays; the velocity and CC
+    labels do not.
+
+    EVERY EXIT RELEASES, the virtual keyboard's rule (inv. 12):
+    `releaseAudition()` runs on mouse-up and touch end or cancel, on
+    focus-out, on hide, from `setClip()` for a DIFFERENT clip, from the
+    dock's kind switch, from `SMainWindow::onEventEditorVisibility(false)`
+    (the dock closed or tabbed away) and from the view's destructor; a track
+    removed from the project and a document boundary are SKeyAudition's own
+    (`keyReleased` takes the light down).
+
+    The key LIGHTS in the input shade through `markAuditionKey()` (inv. 23)
+    whether or not anything sounds; with nothing to sound it (no instrument
+    and no MIDI out on the route) the status bar says why
+    (`SKeyAudition::hint`, the author's decision on design point 3) and the
+    column stays usable.
+
+    Gates: `piano_roll_audition.qxa` (stopped: the hold, the light, velocity
+    96 at the closed form after the press and silence after the release, the
+    hold gone after the tail; a glissando and a three-finger chord; MIDI out
+    on channel 2 at 96 and an instrument plus a MIDI out; no target and a
+    folder instrument; focus-out, a clip switch, the editor closing, the
+    track deleted and the project closed, each while held; an armed track
+    taking the note with no hold; D unchanged by a hold),
+    `piano_roll_audition_play.qxa` (while playing),
+    `piano_roll_audition_record.qxa` (while recording). `piano-roll-key`
+    sends REAL mouse events; a touch point is handed to the handler the
+    QEvent::Touch* events reach, because a synthetic QTouchEvent needs a
+    registered touch device. Not gated: the QTouchEvent unpacking itself, the
+    editor-kind switch (one kind is registered, so `setKind` never switches
+    in a case), the dock's `visibilityChanged` connection (a headless run
+    never shows the dock; the seam calls the handler it is connected to),
+    and the status-bar text on screen - hand checks: a mouse glissando, a
+    touch chord on a touchscreen, an audition while playing on a latent
+    chain.

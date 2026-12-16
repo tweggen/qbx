@@ -161,6 +161,15 @@ public:
      */
     audio::MidiOutScheduler *thruSchedulerFor( const QString &portName );
 
+    /**
+     * Send one message to `portName` NOW (QBX-434, the piano roll's keyboard
+     * audition), through the port's one scheduler and its due-timed ring:
+     * enqueue() is main-thread single-producer and this is the main thread,
+     * the same producer as the sequenced feed. False when the port will not
+     * open or the ring refused it.
+     */
+    bool sendNow( const QString &portName, const std::uint8_t *bytes, std::size_t n );
+
 private slots:
     void tick();
 
