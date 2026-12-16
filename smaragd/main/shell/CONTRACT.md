@@ -5166,7 +5166,9 @@ verdict-keyed fade, frame by frame). Items (f)-(h), QBX-438:
 second armed and disarmed twice while the first stays live, then with the
 re-summed page held 800 ms across an arm and a disarm: every 8000-frame
 window of each channel at one note's level +-3 %, no silent run over 64
-frames, `split=` used, `holdTimeouts=0`), `live_flip_staying_folder` (the
+frames, `split=` used, `holdTimeouts=0`; and (C) the keyboard audition's
+hold of the second track, inv. 101, with the first one's channel asserted
+throughout), `live_flip_staying_folder` (the
 flipping member a folder whose child is armed), `live_flip_staying_latent`
 (the flipping member latent, D moving with constrain off, the alignment with
 it on), and `playback_test` "QBX-438" (the flux's split sum and fades, the
@@ -5520,6 +5522,11 @@ track's instrument is rendered ~1.4 s ahead in the frozen graph.
    a doubling or a drop, and `arm-track` shows the same step at its
    disarm on the merge (0.158 for a 1.0 s arm, 0.025 for 2.5 s); level-based
    gates do not see it.
+   A hold BESIDE another live top-level track is a top-level arrival and
+   departure for it (QBX-438): on #548's build the staying track lost 1024
+   frames at the hold's start and ~905 at its end (3/3); inv. 97 item 3
+   (g)/(h) - the flux layer and the page hold - keep it, gated by
+   `live_flip_staying_member` (C).
 4. **A HOLD NEVER CHANGES D** (the author's decision on design point 1). A
    `heldOnly` member is `twLiveTrackPlan::unaligned`: `computeLatency()` leaves
    it out of its parent's `linLatency`, so it raises neither D nor any other
