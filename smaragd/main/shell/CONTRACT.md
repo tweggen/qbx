@@ -5024,9 +5024,11 @@ race on freed memory, which a passing run cannot show).
        the track back) and fades in on the first span summed after any
        refusal. It used to fade out on the first entry CARRYING a disarm
        epoch, which silenced the departing track from the disarm until the
-       re-summed page landed. Left at the flip: the page takes the track back
-       hard while the ring fades over 2.5 ms (120 frames at 48 kHz), so the
-       track's level rises for those frames (one 128-frame slice at ~1.5x).
+       re-summed page landed. Since QBX-439 the page no longer takes the
+       track back hard on top of that fade: the engine crossfades it in over
+       the same frames ((i)). At an ARM the page still drops the track hard
+       while the ring fades in - a 120-frame dip of the arriving track,
+       QBX-444.
    (e) **THE TAIL ENDS ON EVIDENCE.** The monitor polls (`kDisarmPollMs`) the
        ring's `servedRootEpoch()` - the newest root epoch the RT has summed
        against - and finishes the disarm when it reaches T; the pump has
@@ -5083,13 +5085,51 @@ race on freed memory, which a passing run cannot show).
        entries) - and BOUNDED, kPageHoldMaxFrames (32768) per hold
        (`holdTimeouts=`): a hold that outlived its entries would freeze the
        backing.
-   LIMITS, recorded for the author: (1) the PHASE of a note held longer than
-   the instruments' 4 s pre-roll can STEP at a later page boundary after a
-   hand-back (measured 0.42 - 0.75 rad on the test sine, at 262144 or 327680,
-   in about half the runs; none after an insert or a note edit while
-   playing): during the tail the pump renders the departing instrument while
-   the freeze path re-freezes it, and a page frozen after the pump touched the
-   processor pre-rolls from 4 s back, short of the note's onset (QBX-439).
+   (i) **THE SEAM IS A CROSSFADE (QBX-439; the author's
+       `live-handback-seam-is-a-crossfade`).** The page that ends the tail
+       (epoch >= T) came in at full level in one frame while the ring faded
+       its copy out over 120 frames: the departing track DOUBLED for those
+       frames, and the sample after the seam jumped by the track's own value
+       there - measured on main be52a6ce 0.04 - 0.16 on a 0.157-amplitude
+       sine at every hand-back, the audition's included (inv. 101), its size
+       set by WHERE IN THE CYCLE the seam lands, not by the hold's length
+       (QBX-434's "short holds are worst" pair came out the other way round
+       when re-measured). It was a level transient, not a phase step: the two
+       copies were in phase. Now twSpeaker hands the engine the ring's disarm
+       epoch and fade length before every pull (`AudioEngine::setLiveSeam`),
+       and the frozen lane, having served a page OLDER than T, crossfades the
+       first page at least T in from the page it replaces at the same root
+       position (M8's `fadeOldPage_`/`blendFlipFade_`; `liveSeamFades()`):
+           out = old + t (new - old) + (1 - t) ring
+       - the old page plus the track exactly when the ring's copy and the
+       page's are the same material, a linear 2.5 ms crossfade when they
+       differ. No crossfade without an older page at that position, nor while
+       an M8 flip fade runs. Rejected: cutting the ring hard at the verdict
+       (exact on equal material, a step on unequal).
+   (j) **THE FREEZE PATH'S RUN SURVIVES THE TAIL (QBX-439; the author's
+       `freeze-run-replay-past-preroll-cap-accepted`).** Ownership is
+       released at the disarm, so the tail's pump blocks render the departing
+       instrument on the SAME instance between the freeze path's re-frozen
+       pages. Each such page was a reposition pre-rolled from max(held note,
+       P - 4 s): a note that began more than 4 s before the page was chased
+       at another position than on the run's previous page, a PHASE step at
+       the page boundary (measured on main: p0 = 70144 / 135680 at 262144 /
+       327680, 0.32 - 0.75 rad, in 16 of 21 baseline captures). A frozen page
+       that continues the freeze path's own run now REPLAYS that run from its
+       origin (plugins inv. 40, `resumeFrozenRun_nolock`) - the page the
+       uninterrupted run would have rendered. The cost, accepted: 214144 -
+       303680 discarded frames where the capped pre-roll was 192000, on 1 - 2
+       pages per hand-back.
+   LIMITS: (1) OPEN DEFECT, not an accepted limit - QBX-445: a hand-back
+   whose first re-frozen page starts more than 4 s after the LIVE run's
+   origin (the arm's own pre-roll, capped at 4 s) carries the note at another
+   phase than the ring's copy, and the pump block that repositions after
+   that page (the tail's interleave, (j)) chases at P - 4 s: a step in the
+   RING'S OWN copy, heard when it lands before the seam (a 1 s arm on a note
+   held 5.5 s: 0.206 at the seam on main, 0.087 with (i)/(j), 3 of 3 runs -
+   the step at the block's first frame, (i)'s ramp after it). QBX-444, the ARM's
+   mirror of (i)'s old seam: the page drops the track hard while the ring
+   fades in (a 120-frame dip).
    (2) When members STAY, a disarm publishes the plan without the departing
    ones at once ((e)); the departing track is then heard from the queued
    entries and its re-summed page only, and silent between them when the
@@ -5098,7 +5138,7 @@ race on freed memory, which a passing run cannot show).
    6 plain runs (main the same). Keeping the TAIL plan (the departing
    members as its flux) until the page is served was built and covered the
    held page, but the tail renders the departing processors alongside the
-   freeze path (E5, the overlap of (1)) and with the latent chain made the
+   freeze path (E5, the overlap (j) replays across) and with the latent chain made the
    pump late: the STAYING track lost 1024 frames in 3 of 4 runs. QBX-440,
    after QBX-439. (3) Not this protocol's, found with it (proposal 60 M10):
    a staying track whose alignment delay GROWS (another member's latent
@@ -5175,6 +5215,23 @@ it on), and `playback_test` "QBX-438" (the flux's split sum and fades, the
 cut's tag, an arm entry under a cut, `pageHoldFor()`'s cover and cap) and
 "QBX-438: the live page hold" (the engine keeps the page in hand while held,
 adopts the new one when released, and serves it softly with no older page).
+Items (i)/(j), QBX-439, FRAME BY FRAME with `assert-audio-continuity`'s sine
+predictor (`frequency`, `maxResidual="0.01"`; a steady sine reads ~6e-5, a
+120-frame crossfade between differing copies under ~0.003):
+`live_handback_phase` ((A) a 1.0 s and (B) a 2.5 s arm on a held E4, every
+frame from after the arm's seam to the note's end; (C) a 1 s arm on a note
+held 5.5 s, its later re-frozen pages past the cap - the tail and seam left
+out for QBX-445), the same windows on each capture of
+`live_handback_no_doubling` and on `piano_roll_audition_play` (inv. 101);
+all three failed 3 of 3 runs on main be52a6ce, every section, at the seam
+(0.04 - 0.21) and in 16 of 21 captures at a later page too. The crossfade's
+DIFFER half is unit level only: no hand-back a qxa reaches carries
+different material across the seam without QBX-445's step in the ring.
+`playback_test` "QBX-439: the live hand-back seam crossfade" (content that
+CHANGES across the seam: every sample the exact blend, one fade, none at the
+next page, an edit with no seam epoch adopted hard) and `plugins_test`
+"QBX-439 the freeze path's run across a pump tail" (the replay, its length,
+and each forget site a unit can reach ending the run).
 **The late take is gone (proposal 60 M11, QBX-415).** M10 merged ahead of M11
 with a KNOWN LIMIT the author accepted on 2026-12-12: with constrain off, a take
 recorded while monitoring through a latent chain landed D frames late, because
@@ -5196,9 +5253,14 @@ ring protocol: the tail's END ON EVIDENCE is told apart from a fixed tail
 only when the fixed tail is shorter than the hold (a 1000 ms fixed tail
 passes the 800 ms case); the `kDisarmTailMaxMs` cap is reached by no case;
 a Closure's tail (still the fixed `kDisarmTailMs`); the LIMITS above
-(QBX-439, QBX-440, QBX-441, QBX-442 - each case says which windows it leaves
-out for them); the 2.5 ms level rise or dip at the flip is inside the
-windows, not bounded. Of (g)/(h): a hold the engine could not keep
+(QBX-440, QBX-441, QBX-442, QBX-444, QBX-445 - each case says which windows
+it leaves out for them); of (i), a seam under RESAMPLING (the engine fades
+engine-rate frames, the ring device-rate ones) and a seam whose page is
+adopted mid-callback at a page boundary (the ring's verdict is per
+callback); of (j), the forget sites in `setRoutedOutBuses`,
+`setKeyChannels`, `rebuild_nolock` and the latency restart (no unit rig
+reaches them; the six one does are gated); the ARM's 120-frame dip
+(QBX-444) is inside the level windows and outside the residual ones. Of (g)/(h): a hold the engine could not keep
 (`holdMisses`) and a hold reaching its cap are reached by no case (unit
 level only); the both-epochs rule for an arm entry under a cut and the cut's
 flux tag are unit level only (a disarm before the arm's page lands, or two
@@ -5515,13 +5577,18 @@ track's instrument is rendered ~1.4 s ahead in the frozen graph.
    `live-handback-no-doubling-not-accepted`. Before #547 the hold's hand-back
    doubled the track for one 1024-frame block (3/3 runs, and 3/3 with a 3 s
    minimum hold, which therefore never shipped); on the merge
-   `piano_roll_audition_play` passes 5/5, unchanged. What remains at the
-   hand-back is a PHASE step: the frozen render resumes a sustained note at
-   its own phase, not the live voice's (0.13 - 0.16 on a 0.157 sine, at one
-   block boundary, 5/5) - the arm path's hand-over re-attack in reverse, not
-   a doubling or a drop, and `arm-track` shows the same step at its
-   disarm on the merge (0.158 for a 1.0 s arm, 0.025 for 2.5 s); level-based
-   gates do not see it.
+   `piano_roll_audition_play` passes 5/5, unchanged. What a level gate
+   could not see at the hand-back (QBX-439): a jump of 0.13 - 0.16 on the
+   0.157 sine at the seam, every run - not a phase step, as first read, but
+   the track doubled for the ring's 120-frame fade-out under a page that
+   took it back hard, the jump being the track's own sample at the seam (so
+   its size was where in the cycle the seam landed, `arm-track`'s 1.0 s /
+   2.5 s pair included) - and a phase step at a later page re-frozen with a
+   capped pre-roll. Both are inv. 97 item 3's, fixed there ((i) the seam's
+   crossfade, (j) the freeze path's run replay), and
+   `piano_roll_audition_play` asserts the sustained note frame by frame
+   through the hand-back. The hold's START keeps the arm's 120-frame dip
+   (QBX-444).
    A hold BESIDE another live top-level track is a top-level arrival and
    departure for it (QBX-438): on #548's build the staying track lost 1024
    frames at the hold's start and ~905 at its end (3/3); inv. 97 item 3
@@ -5564,7 +5631,9 @@ the note with no hold; D 0 for a hold alone and D 2400 kept beside an armed
 audition on the track recorded into and a hold of another track: the take
 holds ONE note), `piano_roll_audition_play` (while playing: the clip's own
 note at one note's level in every 8000-frame window after the release,
-through the hand-back, and the two notes together while held).
+through the hand-back, and the two notes together while held; and, QBX-439,
+the note as ONE sine frame by frame from after the release to its end -
+3 of 3 runs failed on main be52a6ce at the seam, 0.15 - 0.16).
 SABOTAGE (each arm built from its own saved bytes and run against
 `piano_roll_audition` and `piano_roll_audition_record`): **1** no release on a
 clip switch fails the first (key 62 still lit); **2** the hold never ends fails
@@ -5577,8 +5646,8 @@ focus-out fails the first; **7** the MIDI out ignoring `midiOutChannel` fails
 the first (`out=capture:0`); **8** no re-check when a track leaves fails the
 first (the removed track's key still held). The record case passes arms 1,
 4, 6, 7 and 8, which it does not exercise.
-**NOT GATED:** the phase step at the hand-back (item 3; the arm path's too),
-the QTouchEvent unpacking (the seam hands a touch point to its
+**NOT GATED:** the dip at the hold's start (the arm's, QBX-444), the
+QTouchEvent unpacking (the seam hands a touch point to its
 handler), the editor-kind switch (one kind is registered), the dock's
 `visibilityChanged` connection (the seam calls its handler), the status-bar
 text on screen, an instrument with a real `tailFrames()` (the test sine

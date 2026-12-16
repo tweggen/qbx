@@ -24,8 +24,14 @@
   1024-frame block (3/3 runs, and 3/3 with the hold stretched to 3 s), the
   race the arm path showed for an arm-track and a disarm 1.0 - 1.5 s apart.
   With #547's disarm cut it passes (5/5 on the merge, this case unchanged).
-  What a level band cannot see, and is left: the frozen render resumes the
-  sustained E4 at its own phase, a step of 0.13 - 0.16 at one block boundary.
+  What a level band cannot see (QBX-439): a jump of 0.13 at the hand-back
+  seam, every run - not a phase step but the E4 doubled for 120 frames (the
+  re-summed page brought it back in one frame while the ring faded its copy
+  out), the jump being the E4's own sample there - and a phase step of
+  0.32 - 0.43 rad at a later page (262144 / 327680, a re-frozen page
+  pre-rolled from P - 4 s). The sine-predictor window below sees both;
+  fixed by the engine's crossfade at the seam and the freeze path's run
+  replay (shell inv. 97 item 3 (i)).
 
   The windows are ABSOLUTE (capture frame N is project frame N: the transport
   starts the device, as in live_midi_on_top). D stays 0 through the hold.
@@ -61,6 +67,10 @@
     <wait-playhead position="336000" timeoutMs="30000"/>
     <toggle-playback play="0"/>
     <dump-playback-capture filename="play.wav" minFrames="330000"/>
+    <!-- QBX-439: frame by frame, the E4 is ONE sine from after the release
+         (the A4 stops hard at 144000+) through the hand-back to its end -->
+    <assert-audio-continuity filename="play.wav" channel="0" startFrame="150000" frameCount="185000"
+                             frequency="329.627557" maxResidual="0.01"/>
 
     <!-- the clip's onset, at 1.0 s -->
     <assert-audio-onset filename="play.wav" channel="0" threshold="0.05"

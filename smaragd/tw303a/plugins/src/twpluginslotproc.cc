@@ -151,6 +151,7 @@ void twPluginSlotProcessor::setRoutedOutBuses( std::uint32_t busMask )
         }
         resetInstances_nolock();
         haveLastEnd_ = false;
+        haveFrozenRun_ = false;   // QBX-439: the run is gone with it
     }
 
     // THE ROUTED MASK IS STATE (55 D7): the insert's pages were rendered with
@@ -283,6 +284,7 @@ void twPluginSlotProcessor::setKeyChannels( idx_t keyChannels )
         }
         resetInstances_nolock();
         haveLastEnd_ = false;
+        haveFrozenRun_ = false;   // QBX-439: the run is gone with it
     }
 
     // THE KEY IS STATE: the insert's pages were rendered with another key
@@ -535,6 +537,7 @@ void twPluginSlotProcessor::setEventSource( std::shared_ptr<const twEventSource>
     // invalidation walk instead.)
     if( isGenerator_ ) {
         haveLastEnd_ = false;
+        haveFrozenRun_ = false;   // QBX-439: the run is gone with it
         bumpParamEpoch_nolock();
     }
 }
@@ -573,6 +576,7 @@ void twPluginSlotProcessor::forgetContinuity()
 {
     std::lock_guard<std::mutex> lock( mutex_ );
     haveLastEnd_ = false;
+    haveFrozenRun_ = false;   // QBX-439: the run is gone with it
 }
 
 // ------------------------------------------------------------ live ownership
@@ -608,6 +612,7 @@ void twPluginSlotProcessor::setLiveOwned( bool owned )
     // owners render different position streams. The FIRST block of the new
     // owner is then one reposition, which is exactly what design D4 asks for.
     haveLastEnd_ = false;
+    haveFrozenRun_ = false;   // QBX-439: the run is gone with it
     if( !owned ) {
         // Ownership ends, the live source goes with it - never the feed, which
         // the app owns and re-applies on its own schedule.
@@ -734,6 +739,7 @@ void twPluginSlotProcessor::rebuild_nolock()
     mode_         = twPluginSlotMode::Transparent;
     state_        = twPluginSlotState::Active;
     haveLastEnd_  = false;
+    haveFrozenRun_ = false;   // QBX-439: the run is gone with it
     isGenerator_  = false;
     latency_.store( 0, std::memory_order_release );
     effectLatency_.store( 0, std::memory_order_release );
@@ -946,6 +952,7 @@ void twPluginSlotProcessor::rereadLatency_nolock( LatencyRead &r, bool restartFi
             if( p ) p->restart();
         resetInstances_nolock();
         haveLastEnd_ = false;
+        haveFrozenRun_ = false;   // QBX-439: the run is gone with it
         cacheEffectLatency_nolock();
         (void)takeRequests_nolock();   // the echoes of OUR restart
         r.restarted = true;
@@ -1049,6 +1056,7 @@ void twPluginSlotProcessor::resetInstances()
     std::lock_guard<std::mutex> lock( mutex_ );
     resetInstances_nolock();
     haveLastEnd_ = false;
+    haveFrozenRun_ = false;   // QBX-439: the run is gone with it
 }
 
 void twPluginSlotProcessor::resetInstances_nolock()
@@ -1348,9 +1356,9 @@ void twPluginSlotProcessor::chaseToEvents_nolock( const twEventState &chase,
 // arrives at P in the state a continuous run would have given it. A note held
 // longer than the four-second cap has converged by then, and the cap is what
 // bounds the cost. The caller has already reset(); this only rebuilds.
-void twPluginSlotProcessor::preRoll_nolock( offset_t pos, int sampleRate )
+offset_t twPluginSlotProcessor::preRoll_nolock( offset_t pos, int sampleRate )
 {
-    if( !events_ || pos <= 0 || instances_.empty() ) return;
+    if( !events_ || pos <= 0 || instances_.empty() ) return pos;
 
     const int rate = sampleRate > 0 ? sampleRate : preparedRate_;
 
@@ -1372,13 +1380,38 @@ void twPluginSlotProcessor::preRoll_nolock( offset_t pos, int sampleRate )
     if( rate > 0 )
         k = std::min<std::int64_t>( k, (std::int64_t)rate * kMaxPreRollSeconds );
     k = std::min<std::int64_t>( k, (std::int64_t)pos );   // never before frame 0
-    if( k <= 0 ) return;
+    if( k <= 0 ) return pos;
 
     const offset_t p0 = pos - (offset_t)k;
     preBlock_.clear();
     events_->collect( (std::int64_t)p0, k, preBlock_ );
     // No input to sum and no output to keep: `out` null IS "discard".
     runGenerator_nolock( nullptr, nullptr, (length_t)k, p0, preBlock_, true, sampleRate );
+    return p0;
+}
+
+void twPluginSlotProcessor::resumeFrozenRun_nolock( offset_t pos, int sampleRate )
+{
+    if( instances_.empty() ) return;
+    // The run's own pre-roll, exactly: the chase at the origin and the frames
+    // up to its first page, on the pre-roll's chunk grid.
+    if( events_ && frozenOrigin_ < frozenStart_ ) {
+        preBlock_.clear();
+        events_->collect( (std::int64_t)frozenOrigin_,
+                          (std::int64_t)( frozenStart_ - frozenOrigin_ ), preBlock_ );
+        runGenerator_nolock( nullptr, nullptr, (length_t)( frozenStart_ - frozenOrigin_ ),
+                             frozenOrigin_, preBlock_, true, sampleRate );
+    }
+    // ...then its pages, as one span: pages are whole multiples of a chunk,
+    // so the chunk grid from frozenStart_ is the one the pages ran on.
+    if( pos > frozenStart_ ) {
+        preBlock_.clear();
+        if( events_ )
+            events_->collect( (std::int64_t)frozenStart_,
+                              (std::int64_t)( pos - frozenStart_ ), preBlock_ );
+        runGenerator_nolock( nullptr, nullptr, (length_t)( pos - frozenStart_ ),
+                             frozenStart_, preBlock_, false, sampleRate );
+    }
 }
 
 void twPluginSlotProcessor::runGenerator_nolock( const sample_t *const *in,
@@ -1730,6 +1763,7 @@ void twPluginSlotProcessor::render( const sample_t *const *in, sample_t **out,
             p->prepare( (std::uint32_t)sampleRate, (std::uint32_t)kChunkFrames );
         preparedRate_ = sampleRate;
         haveLastEnd_  = false;
+        haveFrozenRun_ = false;   // QBX-439: the run is gone with it
         cacheEffectLatency_nolock();
     }
 
@@ -1752,6 +1786,7 @@ void twPluginSlotProcessor::render( const sample_t *const *in, sample_t **out,
             for( idx_t c = 0; c < nChannels_; ++c )
                 if( out[c] ) std::fill( out[c], out[c] + len, 0.0f );
             haveLastEnd_ = false;
+            haveFrozenRun_ = false;   // QBX-439: the run is gone with it
             return;
         }
 
@@ -1773,6 +1808,8 @@ void twPluginSlotProcessor::render( const sample_t *const *in, sample_t **out,
         // `startPos` and every call below is the one it always was (inv. 7).
         const offset_t mat = startPos - autoLag_;
         autoLag_ = 0;
+        // QBX-439: the pump's blocks are not the freeze path's run.
+        const bool liveThread = twRtThreadGuard::onLiveThread();
 
         // CONTINUITY (design D4). A page that does not start exactly where the
         // last one ended is a REPOSITION, not a continuation: reset all notes
@@ -1810,14 +1847,38 @@ void twPluginSlotProcessor::render( const sample_t *const *in, sample_t **out,
                      (long long)mat,
                      haveLastEnd_ ? (long long)lastEnd_ : -1LL );
             resetInstances_nolock();
-            // THE PRE-ROLL IS PART OF THE FEED (proposal 21 L1a, design D2).
-            // It chases and re-plays `events_`, so running it with the feed
-            // MASKED would put the sequenced material into the DSP by the back
-            // door and a stopped live lane would sound the arrangement's held
-            // notes — the exact thing the mask exists to prevent. With no feed
-            // there is nothing behind this position to rebuild.
-            if( !liveOwned_ || liveTx_.feedEnabled )
-                preRoll_nolock( mat, sampleRate );
+            // QBX-439: A FROZEN PAGE THAT CONTINUES THE FREEZE PATH'S OWN RUN
+            // is not a reposition of that run, even though another renderer
+            // moved lastEnd_ in between: the pump's disarm TAIL renders this
+            // processor between the freeze path's re-frozen pages (the
+            // ownership was released at the disarm, shell inv. 97 item 3).
+            // A fresh pre-roll there starts from max(held note, P - 4 s), so
+            // a note held longer than the cap came back at another PHASE on
+            // this page than on the run's previous one - measured as a step
+            // of 0.3 - 0.75 rad at 262144 / 327680 after a hand-back. So the
+            // run is REPLAYED from its own origin instead: the page is then
+            // exactly what the uninterrupted run would have rendered.
+            const bool resume = !liveThread && haveFrozenRun_ && mat == frozenEnd_;
+            if( resume ) {
+                resumeFrozenRun_nolock( mat, sampleRate );
+            } else {
+                // THE PRE-ROLL IS PART OF THE FEED (proposal 21 L1a, design D2).
+                // It chases and re-plays `events_`, so running it with the feed
+                // MASKED would put the sequenced material into the DSP by the back
+                // door and a stopped live lane would sound the arrangement's held
+                // notes — the exact thing the mask exists to prevent. With no feed
+                // there is nothing behind this position to rebuild.
+                offset_t origin = mat;
+                if( !liveOwned_ || liveTx_.feedEnabled )
+                    origin = preRoll_nolock( mat, sampleRate );
+                // A frozen page that repositions starts the freeze path's run;
+                // a pump block's leaves it where it was.
+                if( !liveThread ) {
+                    haveFrozenRun_ = true;
+                    frozenOrigin_  = origin;
+                    frozenStart_   = mat;
+                }
+            }
 
             // AND THE LIVE HALF, which the pre-roll above cannot rebuild.
             //
@@ -1846,6 +1907,11 @@ void twPluginSlotProcessor::render( const sample_t *const *in, sample_t **out,
             if( liveOwned_ && liveEvents_ )
                 liveEvents_->requestChase();
         }
+        // The freeze path's run follows its own pages only: its first page,
+        // and each page that starts where it ended. A pump block moves
+        // lastEnd_ and leaves the run where it was.
+        if( !liveThread && haveFrozenRun_ && ( mat == frozenEnd_ || mat == frozenStart_ ) )
+            frozenEnd_ = mat + (offset_t)len;
         lastEnd_     = mat + (offset_t)len;
         haveLastEnd_ = true;
 
@@ -1912,6 +1978,7 @@ void twPluginSlotProcessor::render( const sample_t *const *in, sample_t **out,
         // The legacy pull has no page identity, so it cannot claim continuity
         // with anything. Forget where we were rather than pretend.
         haveLastEnd_ = false;
+        haveFrozenRun_ = false;   // QBX-439: the run is gone with it
     }
 
     if( side ) auxBase_ = auxBaseStore_.data();

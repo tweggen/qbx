@@ -4462,6 +4462,98 @@ int main()
         engine.stopReadahead();
     }
 
+    // QBX-439: THE LIVE HAND-BACK SEAM in the engine (setLiveSeam). The
+    // re-summed page a disarm waits for (epoch >= the ring's disarm epoch T)
+    // is CROSSFADED in from the page it replaces at the same root position,
+    // over the frames the ring fades its copy out - the author's convention
+    // live-handback-seam-is-a-crossfade. The content here CHANGES across the
+    // seam (sign), which is the "differ" half: every sample of the fade must
+    // be exactly the linear blend old + t(new - old), then the new page; one
+    // seam is one fade, and a later page boundary is not another; with no
+    // seam epoch the adoption stays hard (QBX-438's test, and every edit).
+    {
+        printf("\n=== QBX-439: the live hand-back seam crossfade ===\n");
+        auto src = std::make_shared<AlignRampComponent>(env);
+        src->init();
+        audio::AudioEngine engine(src, (uint32_t)env.getSRate());
+        constexpr length_t BLOCK = 1024;
+        constexpr uint32_t FADE = 120;
+        std::vector<float> L(BLOCK), R(BLOCK);
+        engine.seekTo(1000);
+        engine.startReadahead();
+        bool got = false;
+        for (int i = 0; i < 500 && !got; ++i) {
+            if (pullLR(engine, L, R, BLOCK) == BLOCK) got = true;
+            else std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        CHECK(got, "QBX-439 seam: the engine plays");
+        src->sign.store(-1);
+        src->bumpContentEpoch();
+        const std::uint64_t t1 = src->contentEpochNow();
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));   // re-frozen by now
+        // The tail: the ring's queued entries hold the old page (QBX-438).
+        int oldHeld = 0;
+        for (int b = 0; b < 3; ++b) {
+            const uint64_t at = engine.currentPosition();
+            engine.setLiveHoldEpoch(t1);
+            engine.setLiveSeam(t1, FADE);
+            if (pullLR(engine, L, R, BLOCK) != BLOCK) break;
+            if (L[0] == rampVal((long long) at)) ++oldHeld;
+        }
+        CHECK(oldHeld == 3, "QBX-439 seam: the old page plays on while held");
+        const std::uint64_t fades0 = engine.liveSeamFades();
+        engine.setLiveHoldEpoch(0);
+        engine.setLiveSeam(t1, FADE);
+        const uint64_t at = engine.currentPosition();
+        const length_t n = pullLR(engine, L, R, BLOCK);
+        int bad = 0;
+        for (length_t i = 0; i < BLOCK && n == BLOCK; ++i) {
+            const long long p = (long long) at + (long long) i;
+            const float o  = rampVal(p);
+            const float nw = -rampVal(p);
+            float want = nw;
+            if ((uint32_t) i < FADE) { const float t = (float) i / (float) FADE;
+                                       want = o + t * (nw - o); }
+            if (L[i] != want) {
+                if (bad < 4) printf("     frame %lld: got %.6f want %.6f\n", p, L[i], want);
+                ++bad;
+            }
+        }
+        printf("     seam at %llu: %d bad sample(s), %llu seam fade(s)\n",
+               (unsigned long long) at, bad,
+               (unsigned long long) (engine.liveSeamFades() - fades0));
+        CHECK(n == BLOCK && bad == 0,
+              "QBX-439 seam: the re-summed page fades in over the ring's 120 frames - "
+              "every sample the exact blend old + t(new - old), then the new page");
+        CHECK(engine.liveSeamFades() == fades0 + 1, "QBX-439 seam: exactly one seam fade");
+        // On through the next page boundary: the new material, no second fade.
+        int later = 0;
+        for (int b = 0; b < 80; ++b) {
+            const uint64_t a2 = engine.currentPosition();
+            engine.setLiveSeam(t1, FADE);
+            if (pullLR(engine, L, R, BLOCK) != BLOCK) break;
+            for (length_t i = 0; i < BLOCK; ++i)
+                if (L[i] != -rampVal((long long) a2 + (long long) i)) { ++later; break; }
+        }
+        CHECK(later == 0 && engine.liveSeamFades() == fades0 + 1,
+              "QBX-439 seam: past the seam (and a page boundary) the new page plays, unfaded");
+        // An edit with NO seam epoch is adopted hard, as it always was.
+        src->sign.store(1);
+        src->bumpContentEpoch();
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        bool hard = false;
+        for (int b = 0; b < 20 && !hard; ++b) {
+            const uint64_t a3 = engine.currentPosition();
+            engine.setLiveSeam(0, FADE);
+            if (pullLR(engine, L, R, BLOCK) != BLOCK) break;
+            hard = L[0] == rampVal((long long) a3);
+        }
+        CHECK(hard && engine.liveSeamFades() == fades0 + 1,
+              "QBX-439 seam: with no seam epoch the page is adopted hard (an edit)");
+        engine.setLiveSeam(0, 0);
+        engine.stopReadahead();
+    }
+
     // PROPOSAL 60 M10 (QBX-414, D3): THE BACKING IS READ D LATE. The live
     // lane's backing delay makes the engine's read-ahead path(root) - D, which
     // is NEGATIVE over a dry mix: a root-read position below 0 is a LEAD-IN of

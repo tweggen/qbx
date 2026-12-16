@@ -258,6 +258,15 @@ private:
  *   maxStep       the largest |x[n] - x[n-1]|. A discontinuity that is not a
  *                 silence - two sources summed for a block, or a block served
  *                 twice - shows up here and nowhere else.
+ *   maxResidual   (with `frequency`, Hz; QBX-439) the largest SINE-PREDICTOR
+ *                 residual |x[n] - 2cos(w)x[n-1] + x[n-2]|, w = 2 pi f / rate.
+ *                 A steady sine of that frequency predicts itself exactly (the
+ *                 float floor is ~6e-5 at 0.16), so a PHASE step, a level step
+ *                 or a doubled block shows up at the frame it happens, however
+ *                 small - which an 8000-frame energy window and maxStep (one
+ *                 sample of a sine already moves by A*w) cannot see. A linear
+ *                 crossfade of N frames between two sines of that frequency
+ *                 stays near 2*|a - b|/N: the bound tells a ramp from a step.
  */
 class SAssertAudioContinuityAction : public SAction
 {
@@ -278,6 +287,8 @@ private:
     qint64  maxGapFrames_  = -1;     // < 0 == not checked
     double  maxStep_       = -1.0;   // < 0 == not checked
     double  silenceLevel_  = 0.001;
+    double  frequency_     = 0.0;    // Hz; > 0 with maxResidual (QBX-439)
+    double  maxResidual_   = -1.0;   // < 0 == not checked
 };
 
 /**

@@ -317,6 +317,27 @@ public:
     { return liveHoldMisses_.load( std::memory_order_relaxed ); }
 
     /**
+     * THE LIVE HAND-BACK SEAM (QBX-439, shell inv. 97 item 3 (i); the author's
+     * convention live-handback-seam-is-a-crossfade). Set by the RT callback
+     * before every pull: `epoch` is the live ring's disarm epoch T (0: none),
+     * `fadeFrames` the ring's own crossfade length. When the frozen lane, having
+     * served a page OLDER than T, ADOPTS one at least that new - the re-summed
+     * page that brings the departing track back while the ring fades its copy
+     * out over the same frames - the new page is CROSSFADED in from the page it
+     * replaces at the same root position (M8's fadeOldPage_/blendFlipFade_):
+     *     out = old + t (new - old) + (1 - t) ring
+     * which is the old page plus the track exactly when the ring's copy and the
+     * page's are the same material, and a linear 2.5 ms crossfade when they
+     * differ. Before, the page came in hard while the ring faded: the track
+     * doubled for those frames. No crossfade without an older page at that
+     * position, nor while an M8 flip fade runs. Pull thread only.
+     */
+    void setLiveSeam(std::uint64_t epoch, std::uint32_t fadeFrames)
+    { liveSeamEpoch_ = epoch; liveSeamFade_ = fadeFrames; }
+    std::uint64_t liveSeamFades() const
+    { return liveSeamFades_.load( std::memory_order_relaxed ); }
+
+    /**
      * THE START DIAGNOSTIC (QBX-397). What the RT's page lookup did last time,
      * and why the last pull came up short -- published by the pull thread as
      * plain codes (a relaxed store, nothing more), so the device callback can
@@ -595,6 +616,9 @@ private:
     uint64_t flipHoldEpoch_ = 0;     // RT: pages >= this are the NEW alignment
     uint64_t liveHoldEpoch_ = 0;     // RT: QBX-438, see setLiveHoldEpoch()
     std::atomic<uint64_t> liveHoldMisses_{0};
+    uint64_t liveSeamEpoch_ = 0;     // RT: QBX-439, see setLiveSeam()
+    uint32_t liveSeamFade_  = 0;
+    std::atomic<uint64_t> liveSeamFades_{0};
     std::shared_ptr<twOutputPage> fadeOldPage_;   // RT: the old stream's page
     std::size_t fadeOldOffset_ = 0;  // RT: frame in fadeOldPage_ of fade frame 0
     uint32_t fadeLen_ = 0;           // RT: N of the running crossfade

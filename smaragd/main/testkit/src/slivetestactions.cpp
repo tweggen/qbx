@@ -580,13 +580,18 @@ QStringList SAssertAudioContinuityAction::knownAttributes() const
     return { QStringLiteral( "filename" ),   QStringLiteral( "channel" ),
              QStringLiteral( "startFrame" ), QStringLiteral( "frameCount" ),
              QStringLiteral( "maxGapFrames" ), QStringLiteral( "maxStep" ),
-             QStringLiteral( "silenceLevel" ) };
+             QStringLiteral( "silenceLevel" ), QStringLiteral( "frequency" ),
+             QStringLiteral( "maxResidual" ) };
 }
 
 SApplyResult SAssertAudioContinuityAction::apply( SProject *project )
 {
     if( filename_.isEmpty() ) {
         qWarning() << "assert-audio-continuity: no filename given";
+        return { false, nullptr };
+    }
+    if( maxResidual_ >= 0.0 && !( frequency_ > 0.0 ) ) {
+        qWarning() << "assert-audio-continuity: maxResidual needs a frequency (Hz)";
         return { false, nullptr };
     }
     QString path;
@@ -624,7 +629,26 @@ SApplyResult SAssertAudioContinuityAction::apply( SProject *project )
         }
     }
 
+    // QBX-439: THE SINE PREDICTOR. x[n] = 2cos(w)x[n-1] - x[n-2] holds exactly
+    // for any sine of frequency w, whatever its phase and amplitude, so the
+    // residual is zero on a steady note and non-zero exactly where the
+    // waveform is not that sine's continuation.
+    double  worstRes   = 0.0;
+    qint64  worstResAt = -1;
+    if( maxResidual_ >= 0.0 && rate > 0 ) {
+        const double c = 2.0 * std::cos( 2.0 * 3.14159265358979323846 * frequency_ / (double) rate );
+        for( std::size_t i = 2; i < x.size(); ++i ) {
+            const double r = std::fabs( (double) x[i] - c * (double) x[i - 1] + (double) x[i - 2] );
+            if( r > worstRes ) { worstRes = r; worstResAt = startFrame_ + (qint64) i; }
+        }
+    }
+
     bool ok = true;
+    if( maxResidual_ >= 0.0 && worstRes > maxResidual_ ) {
+        qWarning() << "assert-audio-continuity: largest sine-predictor residual" << worstRes
+                   << "at" << worstResAt << "(" << frequency_ << "Hz ) exceeds" << maxResidual_;
+        ok = false;
+    }
     if( maxGapFrames_ >= 0 && worstGap > maxGapFrames_ ) {
         qWarning() << "assert-audio-continuity: longest silent run" << worstGap
                    << "frames at" << worstGapAt << "exceeds" << maxGapFrames_;
@@ -639,6 +663,9 @@ SApplyResult SAssertAudioContinuityAction::apply( SProject *project )
     qDebug() << "assert-audio-continuity: longest gap" << worstGap
              << "frames, largest step" << worstStep << "over" << (qint64) x.size()
              << "frames from" << startFrame_;
+    if( maxResidual_ >= 0.0 )
+        qDebug() << "assert-audio-continuity: largest sine-predictor residual" << worstRes
+                 << "at" << worstResAt;
     return { true, nullptr };
 }
 
@@ -652,6 +679,8 @@ void SAssertAudioContinuityAction::writeXml( QDomElement &elem ) const
     if( maxStep_ >= 0.0 )      elem.setAttribute( "maxStep", QString::number( maxStep_ ) );
     if( silenceLevel_ != 0.001 )
         elem.setAttribute( "silenceLevel", QString::number( silenceLevel_ ) );
+    if( frequency_ > 0.0 )     elem.setAttribute( "frequency", QString::number( frequency_, 'g', 10 ) );
+    if( maxResidual_ >= 0.0 )  elem.setAttribute( "maxResidual", QString::number( maxResidual_ ) );
 }
 
 bool SAssertAudioContinuityAction::readXml( const QDomElement &elem, int )
@@ -663,6 +692,8 @@ bool SAssertAudioContinuityAction::readXml( const QDomElement &elem, int )
     maxGapFrames_ = elem.attribute( "maxGapFrames", "-1" ).toLongLong();
     maxStep_      = elem.attribute( "maxStep", "-1" ).toDouble();
     silenceLevel_ = elem.attribute( "silenceLevel", "0.001" ).toDouble();
+    frequency_    = elem.attribute( "frequency", "0" ).toDouble();
+    maxResidual_  = elem.attribute( "maxResidual", "-1" ).toDouble();
     return true;
 }
 

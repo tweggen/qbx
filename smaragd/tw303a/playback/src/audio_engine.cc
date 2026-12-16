@@ -652,6 +652,36 @@ void AudioEngine::updateFrozenPage(uint64_t desiredPos, twComponent *root) {
             // found under (cf. twPluginInsert's upstream page read).
             page->startPosition == pageStartPos) {
             // Page is ready; switch to it
+            // QBX-439: THE LIVE HAND-BACK SEAM (setLiveSeam). The stream so far
+            // was an OLDER page than the disarm's epoch T and this one is at
+            // least T: it is the re-summed page bringing the departing track
+            // back while the ring fades its copy out - so it fades in from
+            // the page it replaces at this same root position, instead of
+            // coming in hard on top of the ring's fade.
+            if (liveSeamEpoch_ != 0 && liveSeamFade_ > 0 && fadeDone_ >= fadeLen_ &&
+                servedEpoch_.load(std::memory_order_relaxed) != 0 &&
+                servedEpoch_.load(std::memory_order_relaxed) < liveSeamEpoch_ &&
+                page->contentEpoch.load() >= liveSeamEpoch_) {
+                auto olderHere = [&](const std::shared_ptr<twOutputPage> &p) {
+                    return p && p->validAspects != 0 && p->startPosition == pageStartPos &&
+                           p->contentEpoch.load() < liveSeamEpoch_ &&
+                           twPageWidthUsable(p.get(), widthNow);
+                };
+                std::shared_ptr<twOutputPage> oldPage;
+                if (olderHere(currentFrozenPage_)) oldPage = currentFrozenPage_;
+                else {
+                    std::shared_ptr<twOutputPage> pred = std::atomic_load(&page->stalePredecessor);
+                    if (olderHere(pred)) oldPage = pred;
+                }
+                if (oldPage) {
+                    fadeOldPage_   = oldPage;
+                    fadeOldOffset_ = (std::size_t)(desiredPos - (uint64_t)pageStartPos);
+                    fadeLen_  = (uint32_t)std::min<uint64_t>(
+                        liveSeamFade_, (uint64_t)pageSize - fadeOldOffset_);
+                    fadeDone_ = 0;
+                    liveSeamFades_.fetch_add(1, std::memory_order_relaxed);
+                }
+            }
             prevFrozenPage_ = currentFrozenPage_;
             currentFrozenPage_ = page;
             notePageLookup(handed ? PageLookup::Handed : PageLookup::Found);

@@ -1,0 +1,120 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-439 (shell inv. 97 item 3 (i), plugins inv. 40): A HELD NOTE IS ONE
+  WAVEFORM THROUGH A HAND-BACK WHILE PLAYING - no step at the seam where the
+  re-summed page takes the track back from the ring, none at a later page
+  boundary. The author's rules handback-phase-step-is-a-defect and
+  live-handback-seam-is-a-crossfade.
+
+  Track 0 "Keys": the test sine (phase 0 at note-on, no envelope) with a MIDI
+  input (live under Auto when armed, shell inv. 100). Every section is played
+  from 0 and armed at 2.0 s; its capture is asserted frame by frame with
+  assert-audio-continuity's SINE PREDICTOR (|x[n] - 2cos(w)x[n-1] + x[n-2]|,
+  ~6e-5 on a steady sine; a 120-frame linear crossfade between two copies
+  that differ stays under ~0.003; a one-frame step does not):
+    (A) an E4 (329.63 Hz, velocity 20, amplitude 0.1575) from 1.0 s to 7.0 s,
+        disarmed 1.0 s after the arm - a1.wav;
+    (B) the same note, disarmed 2.5 s after the arm - a25.wav;
+    (C) an E4 from 0.5 s to 10.0 s, armed at 6.0 s and disarmed at 7.0 s -
+        long.wav: a note held LONGER than the 4 s pre-roll when it is handed
+        back, so every page re-frozen after the hand-back is past the cap
+        and only the freeze path's run replay keeps them in phase with each
+        other (393216, 458752).
+
+  MEASURED ON MAIN (be52a6ce), the case's own construction - every run:
+    AT THE SEAM: the re-summed page brought the E4 back at full level in one
+    frame while the ring faded its copy out over 120 frames, so the E4
+    doubled for those frames and jumped by its own sample at the seam
+    ((A) ~0.05, (B) ~0.15 - where in the cycle the seam landed, NOT the hold's
+    length: QBX-434's "short holds are worst" pair came out the other way
+    round here). AT A LATER PAGE (262144 / 327680): a phase step of 0.32 - 0.75 rad
+    (residual 0.05 - 0.11) - during the tail the pump rendered the instrument
+    between the freeze path's re-frozen pages, so each such page was a
+    reposition pre-rolled from P - 4 s (p0 = 70144 / 135680), after the
+    note's onset - in (C) at 393216 (and 458752) in every run.
+  FIXED: the engine crossfades the re-summed page in from the page it
+  replaces while the ring fades out (AudioEngine::setLiveSeam), and a
+  re-frozen page that continues the freeze path's own run REPLAYS it from
+  its origin (twPluginSlotProcessor::resumeFrozenRun_nolock).
+
+  WHAT EACH WINDOW LEAVES OUT, by name: the ARM's seam (the page drops the
+  track hard while the ring fades in: a 120-frame dip, QBX-444) - so (A)/(B)
+  start at 100000 and (C) at 292000; and in (C) the TAIL AND ITS SEAM,
+  [336000, 360000) - QBX-445, an open defect: the live run chased this note
+  at 6.0 - 4 s and the first re-frozen page at 327680 - 4 s, so the two
+  copies differ in phase across the seam, and the pump block that
+  repositions after that page chases at P - 4 s, a step in the ring's own
+  copy (measured with this fix: 0.087 at 338944, 3 of 3 runs, the step at
+  the block's first frame and the crossfade's ramp after it). The seam
+  crossfade's "differ" half - every sample the linear blend when the two
+  copies differ - is gated in playback_test "QBX-439: the live hand-back
+  seam crossfade"; no hand-back a qxa can reach carries different material
+  across the seam without QBX-445's step in the ring.
+
+  The windows are ABSOLUTE (capture frame N is project frame N: the transport
+  starts the device, as in live_midi_on_top). D stays 0.
+
+  Env (CMakeLists.txt): SMARAGD_CAPTURE_SPEED=1, RUN_SERIAL.
+-->
+<SActionScript version="1" name="live_handback_phase">
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+    <set-track-name trackPath="0" name="Keys"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <insert-midi-clip trackPath="0" timePos="0" duration="23040" name="KeysClip"/>
+    <add-note clip="0,0" tick="1920" dur="11520" key="64" velocity="20" channel="0"/>
+    <set-track-input trackPath="0" input="midi:capture:any"/>
+
+    <!-- ===== (A) disarm 1.0 s after the arm ============================== -->
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead position="96000" timeoutMs="30000"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-playhead position="144000" timeoutMs="30000"/>
+    <arm-track trackPath="0" armed="0"/>
+    <wait-playhead position="336000" timeoutMs="30000"/>
+    <toggle-playback play="0"/>
+    <dump-playback-capture filename="a1.wav" minFrames="330000"/>
+    <assert-audio-continuity filename="a1.wav" channel="0" startFrame="100000" frameCount="235000"
+                             frequency="329.627557" maxResidual="0.01"/>
+    <wait-ms ms="300"/>
+
+    <!-- ===== (B) disarm 2.5 s after the arm ============================== -->
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead position="96000" timeoutMs="30000"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-playhead position="216000" timeoutMs="30000"/>
+    <arm-track trackPath="0" armed="0"/>
+    <wait-playhead position="336000" timeoutMs="30000"/>
+    <toggle-playback play="0"/>
+    <dump-playback-capture filename="a25.wav" minFrames="330000"/>
+    <assert-audio-continuity filename="a25.wav" channel="0" startFrame="100000" frameCount="235000"
+                             frequency="329.627557" maxResidual="0.01"/>
+    <wait-ms ms="300"/>
+
+    <!-- ===== (C) a note held 5.5 s before a 1.0 s arm ==================== -->
+    <remove-note clip="0,0" tick="1920" key="64"/>
+    <add-note clip="0,0" tick="960" dur="18240" key="64" velocity="20" channel="0"/>
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead position="288000" timeoutMs="30000"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-playhead position="336000" timeoutMs="30000"/>
+    <arm-track trackPath="0" armed="0"/>
+    <wait-playhead position="480000" timeoutMs="30000"/>
+    <toggle-playback play="0"/>
+    <dump-playback-capture filename="long.wav" minFrames="470000"/>
+    <assert-audio-continuity filename="long.wav" channel="0" startFrame="292000" frameCount="44000"
+                             frequency="329.627557" maxResidual="0.01"/>
+    <!-- [336000, 360000) left out: QBX-445 (see the header) -->
+    <assert-audio-continuity filename="long.wav" channel="0" startFrame="360000" frameCount="118000"
+                             frequency="329.627557" maxResidual="0.01"/>
+    <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"/>
+  </actions>
+</SActionScript>
