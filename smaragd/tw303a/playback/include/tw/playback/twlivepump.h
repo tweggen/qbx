@@ -155,6 +155,16 @@ public:
     // playback start usually has, never counts here).
     std::uint64_t forcedLateCatchUpFrames() const
     { return forcedLateCatchUpFrames_.load( std::memory_order_relaxed ); }
+    // QBX-446: calls that met a TORN clock reading (twEnginePosition::torn)
+    // while playing with a position, and so rendered nothing and waited for
+    // the next wake instead (playback inv. 16). A genuinely invalid clock is
+    // not counted here: that is design D2's virtual counter, unchanged.
+    std::uint64_t tornReads()         const { return tornReads_.load( std::memory_order_relaxed ); }
+    // TEST SEAM (QBX-446): the next `n` clock reads taken while playing with a
+    // position come back TORN, as if the RT had been preempted mid-stamp each
+    // time. Safe from any thread; one atomic on the pump path.
+    void forceTornReadsForTest( std::int64_t n )
+    { tornReqForTest_.store( n, std::memory_order_release ); }
     // The position the last block was rendered at (diagnostics and tests).
     offset_t      lastPosition()      const { return lastPos_.load( std::memory_order_relaxed ); }
     void resetStats();
@@ -259,6 +269,8 @@ private:
     // forceLateForTest(): the request, and the clock frame the pump idles
     // until once it has been taken up (< 0 == not holding). Pump thread only.
     std::atomic<std::int64_t> lateReqForTest_{ 0 };
+    // forceTornReadsForTest(): torn readings still owed (QBX-446).
+    std::atomic<std::int64_t> tornReqForTest_{ 0 };
     offset_t          lateUntil_   = -1;
     bool              lateReleased_ = false;   // the hold ended on this call
     std::uint64_t     runId_ = 0;
@@ -282,6 +294,7 @@ private:
     std::atomic<std::uint64_t> resyncs_{ 0 };
     std::atomic<std::uint64_t> catchUpResyncFrames_{ 0 };
     std::atomic<std::uint64_t> forcedLateCatchUpFrames_{ 0 };
+    std::atomic<std::uint64_t> tornReads_{ 0 };
     std::atomic<offset_t>      lastPos_{ 0 };
 };
 

@@ -287,6 +287,16 @@ Invariants:
     buffer, and conflating them would put the live lane a buffer behind the
     arrangement.
 
+    AMENDED BY QBX-446 — A TORN READING IS NOT AN INVALID CLOCK. "No reading"
+    has two causes that mean opposite things: the clock is GONE (never
+    stamped, or `invalidate()`d when the engine is released) and the clock is
+    being stamped RIGHT NOW (every bounded attempt met the guard odd, i.e. the
+    RT was preempted between `stamp()`'s two guard stores). `read()` returns
+    `seq == 0` for both and sets `twEnginePosition::torn` only for the second,
+    which means "ask again". A reader must never take a torn reading for an
+    invalid clock: the pump did, and that was main's CI failure on be52a6ce
+    (inv. 16).
+
 15. THE PUMP NEVER RENDERS A PAGE AND NEVER ALLOCATES IN STEADY STATE. It marks
     itself `markLiveThread()` (RenderPolicy::Never), takes only a live-owned
     processor's own mutex_ and `getPageIfExists`'s try-lock, and pushes the
@@ -307,6 +317,26 @@ Invariants:
     TWO blocks; ZERO is a legal explicit value. `requiredRingDepth()` is
     `ceil(lead/block) + 2` and the pump warns once if the ring it was handed is
     shallower.
+
+    AMENDED BY QBX-446 — A TORN CLOCK READING SKIPS THE WAKE. While the plan
+    is playing and the pump has a position, a torn reading (inv. 14) renders
+    nothing: `renderOneBlock()` counts it in `tornReads()` and returns, and
+    `loop()` re-reads within its 1 ms idle wait (inv. 16a). It used to fall
+    through to design D2's virtual counter, the answer for a clock that is
+    GONE: one block rendered with no pace, past the lead into the ring's last
+    slot, and on the next real reading `nextPos > nextFrame + lead + block`,
+    i.e. the clock-moved-back branch — a reposition, the queued run dropped by
+    the RT (a block of silence) and every insert's continuity forgotten.
+    Measured on main's CI as `maxPending=6, repositions=1, catchUps=1` with one
+    RT block silent, and reproduced exactly by one forced torn read
+    (`forceTornReadsForTest()`, playback_test L1a T2s). An INVALIDATED clock
+    keeps D2 unchanged: unpaced, on the virtual counter, until the ring is
+    full (T2s "D2 control"). Without a position a torn reading still takes the
+    adoption path, which has no pace to lose. N torn readings in a row cost at
+    most the frames the lead could not cover — silence <= max(0, frames
+    consumed since the last good wake - lead) — and the first good wake is a
+    catch-up iff any; the pump never runs ahead on one. The occupancy bound
+    `<= ceil(lead/block) + 1` stays EXACT in both T2 and T2s.
 
 16a. THE PUMP'S IDLE WAIT MUST BE SHORTER THAN `lead - block` AT THE SMALLEST
     BLOCK, which is why it is a `PreciseWaiter` (devices inv. 24) of 1 ms and not
