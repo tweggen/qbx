@@ -34,13 +34,23 @@
   follows the verdict; the tail ends when the RT has SERVED the re-summed page
   (kDisarmTailMaxMs cap, `tailTimeouts=0` below).
 
-  WHAT IS LEFT AT THE FLIP, and inside these bands: the 2.5 ms crossfade
-  (the page brings the track back hard, the ring fades out over 120 frames:
-  ~0.16 rms over one 128-frame slice), and a PHASE STEP of the frozen E4 at a
-  later page boundary (262144 or 327680) in some runs - the tail renders the
-  departing instrument while the freeze path re-freezes it, a page frozen
-  after the pump touched it pre-rolls from 4 s back, and this note began
-  earlier than that (shell inv. 97 item 3, recorded for the author).
+  QBX-439: AND FRAME BY FRAME. Each capture's E4 is asserted to be ONE sine
+  from 100000 to 335000 with assert-audio-continuity's sine predictor
+  (|x[n] - 2cos(w)x[n-1] + x[n-2]| <= 0.01; a steady sine reads ~6e-5), which
+  the level windows cannot see. MEASURED ON MAIN (be52a6ce), every run:
+    - AT THE SEAM, 0.04 - 0.16: the re-summed page brought the E4 back at full
+      level in one frame while the ring faded its copy out over 120 frames -
+      the E4 doubled for those frames, the jump being the E4's own sample at
+      the seam (so its size is where in the cycle the seam lands);
+    - AT A LATER PAGE (262144 and/or 327680), 0.05 - 0.11, a phase step of
+      0.32 - 0.75 rad: during the tail the pump rendered the instrument
+      between the freeze path's re-frozen pages, and each such page
+      pre-rolled from P - 4 s (p0 = 70144 / 135680), after the E4's onset.
+  FIXED: the engine crossfades the page in hand into the re-summed one while
+  the ring fades out (exact on equal material), and a re-frozen page that
+  continues the freeze path's own run replays it from its origin (shell
+  inv. 97 item 3 (i), plugins inv. 40). The windows start at 100000: the
+  ARM's seam (96256 / 97280) still dips the E4 for 120 frames - QBX-444.
 
   The windows are ABSOLUTE (capture frame N is project frame N: the transport
   starts the device, as in live_midi_on_top). D stays 0.
@@ -71,6 +81,10 @@
     <wait-playhead position="336000" timeoutMs="30000"/>
     <toggle-playback play="0"/>
     <dump-playback-capture filename="live.wav" minFrames="330000"/>
+    <!-- QBX-439: frame by frame, the E4 is ONE sine from after the arm's seam to
+         its end - no step at the hand-back seam, none at a later page -->
+    <assert-audio-continuity filename="live.wav" channel="0" startFrame="100000" frameCount="235000"
+                             frequency="329.627557" maxResidual="0.01"/>
     <assert-audio-energy filename="live.wav" channel="0" startFrame="98000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
     <assert-audio-energy filename="live.wav" channel="0" startFrame="106000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
     <assert-audio-energy filename="live.wav" channel="0" startFrame="114000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
@@ -112,6 +126,10 @@
     <wait-playhead position="336000" timeoutMs="30000"/>
     <toggle-playback play="0"/>
     <dump-playback-capture filename="live15.wav" minFrames="330000"/>
+    <!-- QBX-439: frame by frame, the E4 is ONE sine from after the arm's seam to
+         its end - no step at the hand-back seam, none at a later page -->
+    <assert-audio-continuity filename="live15.wav" channel="0" startFrame="100000" frameCount="235000"
+                             frequency="329.627557" maxResidual="0.01"/>
     <assert-audio-energy filename="live15.wav" channel="0" startFrame="98000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
     <assert-audio-energy filename="live15.wav" channel="0" startFrame="106000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
     <assert-audio-energy filename="live15.wav" channel="0" startFrame="114000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
@@ -156,6 +174,10 @@
     <wait-playhead position="336000" timeoutMs="30000"/>
     <toggle-playback play="0"/>
     <dump-playback-capture filename="held.wav" minFrames="330000"/>
+    <!-- QBX-439: frame by frame, the E4 is ONE sine from after the arm's seam to
+         its end - no step at the hand-back seam, none at a later page -->
+    <assert-audio-continuity filename="held.wav" channel="0" startFrame="100000" frameCount="235000"
+                             frequency="329.627557" maxResidual="0.01"/>
     <assert-audio-energy filename="held.wav" channel="0" startFrame="98000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
     <assert-audio-energy filename="held.wav" channel="0" startFrame="106000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
     <assert-audio-energy filename="held.wav" channel="0" startFrame="114000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>

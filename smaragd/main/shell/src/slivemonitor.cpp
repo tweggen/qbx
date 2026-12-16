@@ -2639,6 +2639,9 @@ QString SLiveMonitor::describe() const
                  .arg( (qulonglong) r.split() ).arg( (qulonglong) r.holds() )
                  .arg( (qulonglong) r.holdTimeouts() )
                  .arg( eng ? (qulonglong) eng->liveHoldMisses() : 0ull );
+        // APPENDED (QBX-439): hand-back seams the engine crossfaded.
+        s += QStringLiteral( " seamFades=%1" )
+                 .arg( eng ? (qulonglong) eng->liveSeamFades() : 0ull );
     }
     return s;
 }

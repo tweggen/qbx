@@ -1302,6 +1302,9 @@ foreach(_liveinst live_instrument_play live_instrument_merge live_arm_loaded_ins
                   # (one-note level windows), and a flip of a live folder's
                   # child leaves no hole (assert-audio-continuity).
                   live_handback_no_doubling live_folder_child_flip
+                  # QBX-439: ...and a held note is ONE waveform through it, at
+                  # the seam and at every later page (sine-predictor windows).
+                  live_handback_phase
                   # QBX-438 (shell inv. 97 item 3 (g)/(h)): a flip of one
                   # top-level track drops and doubles no other live track
                   # (per-channel one-note windows, held pages, a folder, D

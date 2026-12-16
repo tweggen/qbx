@@ -605,7 +605,15 @@ private:
                                int sampleRate );
     // reset() + chase(P-K) + K discarded frames (D4). No-op when K works out
     // to zero (a page at position 0 has nothing behind it to rebuild).
-    void  preRoll_nolock( offset_t pos, int sampleRate );
+    // Returns where the DSP was chased (P - K), or `pos` when nothing was
+    // pre-rolled.
+    offset_t preRoll_nolock( offset_t pos, int sampleRate );
+    // QBX-439: rebuild the state the freeze path's own run had at `pos` (its
+    // frozenEnd_) by replaying it from its origin, output discarded: reset,
+    // chase at frozenOrigin_, [frozenOrigin_, frozenStart_) exactly as the
+    // run's pre-roll ran, then [frozenStart_, pos) on the pages' chunk grid.
+    // The caller has already reset().
+    void  resumeFrozenRun_nolock( offset_t pos, int sampleRate );
     // QBX-400: K for a positional effect page at startPos, under mutex_ (see
     // effectPreRollFrames()). `liveCatchUp` is the caller's own verdict.
     length_t effectPreRoll_nolock( offset_t startPos, int sampleRate,
@@ -667,6 +675,17 @@ private:
     // start exactly where the last one ended is a discontinuity and resets it.
     offset_t lastEnd_        = 0;
     bool     haveLastEnd_    = false;
+
+    // QBX-439: THE FREEZE PATH'S OWN RUN of a generator, beside lastEnd_
+    // (which every renderer moves). `frozenOrigin_` is where the run's DSP was
+    // reset and chased (its pre-roll's P - K, or its first page when nothing
+    // was pre-rolled), `frozenStart_` its first page, `frozenEnd_` the end of
+    // its last page. See resumeFrozenRun_nolock(). Cleared wherever
+    // haveLastEnd_ is, except by the run's own reposition.
+    offset_t frozenOrigin_   = 0;
+    offset_t frozenStart_    = 0;
+    offset_t frozenEnd_      = 0;
+    bool     haveFrozenRun_  = false;
 
     // QBX-400 / proposal 60 D7: see latencyFrames() and effectLatencyFrames().
     // Written under mutex_ on the main thread (and by a worker's rate-change

@@ -1307,6 +1307,12 @@ std::size_t twSpeaker::renderCallbackBody(float *out, std::size_t frames,
                     ? twlive::pageHoldFor(liveRing_, liveReader_, blockStart,
                                           blockStart + (std::int64_t) frames)
                     : 0);
+            // QBX-439: THE HAND-BACK SEAM. The re-summed page a disarm waits
+            // for (epoch >= the ring's disarm cut) is crossfaded in from the
+            // page it replaces, over the frames the ring fades its copy out.
+            engine->setLiveSeam(
+                (liveOn && !closureLive) ? liveRing_.disarmCutEpoch() : 0,
+                liveCrossfadeFrames_.load(std::memory_order_relaxed));
             outFrames = (std::size_t) engine->pullBlock(chans, pullCh, frames);
         }
         if (startDiag) {

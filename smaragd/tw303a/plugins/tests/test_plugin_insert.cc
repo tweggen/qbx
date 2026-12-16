@@ -1701,6 +1701,12 @@ public:
         for( std::uint32_t k = 0; k < events.count; ++k )
             if( events.events[k].kind == twEventKind::NoteOff )
                 noteOffAt_.push_back( ctx.position + events.events[k].time );
+        // QBX-439: and where each note-ON landed - a chase lands at the
+        // position the DSP was rebuilt from, which is a held note's PHASE
+        // origin on an oscillator that starts at note-on.
+        for( std::uint32_t k = 0; k < events.count; ++k )
+            if( events.events[k].kind == twEventKind::NoteOn )
+                noteOnAt_.push_back( ctx.position + events.events[k].time );
         // QBX-425: the parameter value CHASED at offset 0 of this call, so a
         // test can tell at which timeline position the lanes were evaluated.
         for( std::uint32_t k = 0; k < events.count; ++k )
@@ -1756,6 +1762,7 @@ public:
     std::uint32_t eventsSeen() const { return eventsSeen_; }
     std::int64_t  framesProcessed() const { return framesProcessed_; }
     const std::vector<std::int64_t> &noteOffAt() const { return noteOffAt_; }
+    const std::vector<std::int64_t> &noteOnAt() const { return noteOnAt_; }
     const twProcessContext &lastCtx() const { return lastCtx_; }
     double lastParamAt0() const { return lastParamAt0_; }
 
@@ -1763,7 +1770,7 @@ private:
     twPluginIoLayout io_{};
     double           lastParamAt0_ = -1.0;
     std::int64_t     framesProcessed_ = 0;
-    std::vector<std::int64_t> noteOffAt_;
+    std::vector<std::int64_t> noteOffAt_, noteOnAt_;
     std::uint32_t    rate_ = 48000, maxBlock_ = 4096, tail_ = 0;
     double           level_ = 0.0, lastOnVelocity_ = 0.0;
     int              notes_ = 0, calls_ = 0, resets_ = 0;
@@ -2193,6 +2200,125 @@ static int testLiveCatchUp()
                "...and a frozen effect still resets on a non-sequential page" );
     }
 
+    return gFailures;
+}
+
+// ===========================================================================
+// QBX-439: THE FREEZE PATH'S OWN RUN SURVIVES THE PUMP'S DISARM TAIL.
+//
+// During a disarm tail the pump renders the departing instrument (ownership
+// already released) BETWEEN the freeze path's re-frozen pages. Each such page
+// used to be a reposition with a fresh pre-roll from max(held note, P - 4 s):
+// a note held longer than the cap was chased at another position than on the
+// run's previous page - on an oscillator that starts at note-on, a PHASE step
+// at the page boundary (measured 0.32 - 0.75 rad in qxa.live_handback_phase).
+// Now a frozen page that continues the freeze path's own run REPLAYS the run
+// from its origin (resumeFrozenRun_nolock), and every place that forgets
+// continuity forgets the run too, so a new run is still a pure function of its
+// position (inv. 40).
+//
+// The pump's blocks run on a thread of their own (markLiveThread is sticky).
+// ===========================================================================
+static int testFrozenRunResume()
+{
+    std::cout << "=== QBX-439 the freeze path's run across a pump tail ===" << std::endl;
+
+    tw303aEnvironment env;
+    env.setSRate( 48000 );
+    const int rate = env.getSRate();
+    // A note held from 0 far past the 4 s cap. The run's first page at 262144
+    // is chased at 262144 - 192000 = 70144; a fresh page at 327680 would be
+    // chased at 135680.
+    const offset_t kRunOrigin = 262144 - 192000, kFresh = 327680 - 192000;
+
+    auto pumpBlock = [&]( GenRig &r, offset_t at, int blockRate ) {
+        std::thread t( [&] {
+            twRtThreadGuard::markLiveThread();
+            renderGen( *r.proc, 2, at, 1024, 0.0f, blockRate );
+        } );
+        t.join();
+    };
+    // The tail: a frozen page, a pump block, the next frozen page. `between`
+    // runs after the first page (a forget site, or nothing). Returns where the
+    // last page's DSP was chased.
+    auto tail = [&]( const char *what, const std::function<void( GenRig & )> &between,
+                     int blockRate, std::int64_t *replayed ) {
+        GenRig r = buildGenRig( env, 2, 2 );
+        r.feed->add( 0, 1000000, 60, 127.0 );
+        renderGen( *r.proc, 2, 262144, 65536, 0.0f, rate );
+        between( r );
+        pumpBlock( r, 300000, blockRate );
+        const std::int64_t f0 = r.gen->framesProcessed();
+        const std::size_t  n0 = r.gen->noteOnAt().size();
+        renderGen( *r.proc, 2, 327680, 65536, 0.0f, rate );
+        if( replayed ) *replayed = r.gen->framesProcessed() - f0 - 65536;
+        const std::int64_t at = r.gen->noteOnAt().size() > n0 ? r.gen->noteOnAt().back() : -1;
+        std::cout << "     " << what << ": the page at 327680 chased at " << at << std::endl;
+        return at;
+    };
+    auto nothing = []( GenRig & ) {};
+
+    std::int64_t replayed = -1;
+    const std::int64_t resumed = tail( "a pump block between two frozen pages", nothing,
+                                       rate, &replayed );
+    check( resumed == (std::int64_t)kRunOrigin,
+           "QBX-439: a frozen page that continues the freeze path's run after a pump "
+           "block is chased at the RUN'S origin (70144), not at P - 4 s" );
+    check( replayed == 327680 - kRunOrigin,
+           "...the run is replayed from its origin to the page, output discarded "
+           "(257536 frames), and nothing else" );
+
+    // A page that does NOT continue the run is a reposition as before.
+    {
+        GenRig r = buildGenRig( env, 2, 2 );
+        r.feed->add( 0, 1000000, 60, 127.0 );
+        renderGen( *r.proc, 2, 262144, 65536, 0.0f, rate );
+        pumpBlock( r, 300000, rate );
+        renderGen( *r.proc, 2, 393216, 65536, 0.0f, rate );
+        check( r.gen->noteOnAt().back() == 393216 - 192000,
+               "QBX-439: a frozen page that skips ahead of its run is a plain "
+               "reposition (P - 4 s)" );
+    }
+
+    // EVERY FORGET SITE ENDS THE RUN: after it, the next frozen page is a new
+    // run, pre-rolled fresh, never the old run replayed.
+    check( tail( "forgetContinuity() (the P3c run barrier)",
+                 []( GenRig &r ) { r.proc->forgetContinuity(); }, rate, nullptr )
+               == (std::int64_t)kFresh,
+           "QBX-439: forgetContinuity() ends the freeze path's run" );
+    check( tail( "setLiveOwned(true) then (false) (an arm and its hand-back)",
+                 []( GenRig &r ) { r.proc->setLiveOwned( true ); r.proc->setLiveOwned( false ); },
+                 rate, nullptr ) == (std::int64_t)kFresh,
+           "QBX-439: a change of ownership ends the freeze path's run" );
+    check( tail( "resetInstances() (the D7 seam)",
+                 []( GenRig &r ) { r.proc->resetInstances(); }, rate, nullptr )
+               == (std::int64_t)kFresh,
+           "QBX-439: resetInstances() ends the freeze path's run" );
+    check( tail( "setEventSource() (a new feed)",
+                 []( GenRig &r ) {
+                     // A new feed object holding the same note (the same object is a no-op).
+                     auto f = std::make_shared<MockEventSource>();
+                     f->add( 0, 1000000, 60, 127.0 );
+                     r.feed = f;
+                     r.proc->setEventSource( f );
+                 }, rate, nullptr )
+               == (std::int64_t)kFresh,
+           "QBX-439: a new event source ends the freeze path's run" );
+    check( tail( "a legacy (non-positional) pull",
+                 [&]( GenRig &r ) { renderGen( *r.proc, 2, 0, 1024, 0.0f, rate, false ); },
+                 rate, nullptr ) == (std::int64_t)kFresh,
+           "QBX-439: a legacy pull ends the freeze path's run" );
+    // The pump block itself at ANOTHER rate re-prepares the plugin: the run
+    // ends there, and the page (at that rate from then on) is a new run.
+    {
+        GenRig r = buildGenRig( env, 2, 2 );
+        r.feed->add( 0, 1000000, 60, 127.0 );
+        renderGen( *r.proc, 2, 262144, 65536, 0.0f, 44100 );
+        pumpBlock( r, 300000, rate );
+        renderGen( *r.proc, 2, 327680, 65536, 0.0f, rate );
+        check( r.gen->noteOnAt().back() == 327680 - 192000,
+               "QBX-439: a rate change (re-prepare) ends the freeze path's run" );
+    }
     return gFailures;
 }
 
@@ -4643,6 +4769,7 @@ int testPluginInsert()
     testEventAbi();
     testGeneratorSlot();
     testLiveCatchUp();
+    testFrozenRunResume();
     testNoteFeedFollowsMaterial();
     testAuxBuses();
     testSidechain();

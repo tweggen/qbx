@@ -754,6 +754,34 @@ Invariants:
    and forgetContinuity() do. That is exactly why the P3c run barrier has to
    call forgetContinuity() explicitly: a render whose first page starts where the
    previous run stopped would otherwise CONTINUE that run's voices.
+   AMENDED BY QBX-439 (2026-12-16): (b) holds only up to the cap. A note
+   held longer than 4 s is chased at P - 4 s, so on an oscillator that starts
+   at note-on (the test sine; and a free-running one is reset there) its
+   PHASE depends on where the run began - harmless while one run plays on,
+   a step when a run is cut mid-note and restarted. The live pump's disarm
+   TAIL does exactly that: ownership is already released, and its blocks
+   render the instrument between the freeze path's re-frozen pages, each of
+   which used to be a fresh reposition (shell inv. 97 item 3 (j)). So the
+   processor keeps the FREEZE PATH'S OWN RUN beside lastEnd_ (which every
+   renderer moves): its origin (the pre-roll's P - K, or its first page when
+   nothing was pre-rolled), its first page and the end of its last page,
+   moved only by renders that are not on the live thread. A frozen page that
+   starts at that end while lastEnd_ says otherwise CONTINUES the run, and is
+   rendered after a REPLAY of it (`resumeFrozenRun_nolock`): reset, the chase
+   at the origin, [origin, first page) exactly as the run's pre-roll ran,
+   then [first page, P) on the pages' 4096-frame chunk grid, all discarded -
+   the state the uninterrupted run had, past the 4 s cap (the author's
+   `freeze-run-replay-past-preroll-cap-accepted`: 214144 - 303680 frames
+   where the capped pre-roll was 192000, on 1 - 2 pages per hand-back). A
+   pump block never starts, moves or ends the run. EVERY place that forgets
+   continuity forgets the run with it (11 sites: forgetContinuity, ownership,
+   resetInstances, a new feed, a legacy pull, a rate change, rebuild, the
+   aux mask, the key width, the latency restart, the effect legacy pull), so
+   a NEW run is still a pure function of its position. Gated by plugins_test
+   "QBX-439 the freeze path's run across a pump tail" (the chase lands at
+   the run's origin, the replay is exactly origin..P, a page that skips its
+   run repositions as before, and six of the forget sites end the run) and
+   qxa.live_handback_phase (the phase at later pages).
 
 41. AN INSTRUMENT BYPASS IS SILENCE, NOT A SHORT CIRCUIT (proposal 37 P3b). An
    effect's bypass copies the input and skips process(). A generator's must NOT:
@@ -1177,7 +1205,9 @@ Known debt:
   P with a note held since 0 pays 2 x P frames of discarded DSP. Correct and
   deterministic — every page is a pure function of its position (invariant 40) —
   but it is O(P) per page rather than O(1), and it is the first thing to look at
-  if an instrument render is slow. The obvious fix (keep the pre-rolled state
+  if an instrument render is slow. QBX-439 adds a bounded case past the cap: a
+  frozen page that continues its run after a pump tail block replays the run
+  from its origin (inv. 40's amendment). The obvious fix (keep the pre-rolled state
   when the NEXT page turns out to be contiguous) is what lastEnd_ already does;
   what is missing is de-duplicating the double demand.
 - twProcessContext::playing is always true on the freeze path. A freeze
