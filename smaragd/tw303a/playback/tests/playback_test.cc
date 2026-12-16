@@ -3571,6 +3571,109 @@ int main()
         spk->closeLive();
     }
 
+    // --- QBX-439: THE HAND-BACK SEAM THROUGH THE REAL CALLBACK -----------
+    //
+    // Shell inv. 97 item 3 (i), the author's live-handback-seam-is-a-crossfade.
+    // A disarm tail: the ring's entries carry the disarm epoch T (they sum
+    // while the page in hand is older than T) and the ring's disarm cut names
+    // T. The frozen root is a constant 0.25 and the ring a constant 0.5: 0.75
+    // while the tail plays. Then the "re-summed" page lands - and it carries
+    // DIFFERENT material (-0.25, not 0.25 + the track): the differ half. The
+    // engine must fade the page in over the frames the ring fades out, so the
+    // output RAMPS from 0.75 to -0.25 (1/120 per frame), never steps:
+    //   the hard cut (the rejected alternative) and no fade at all step 1.0,
+    //   the ring's fade alone under a page that comes in hard steps 0.5.
+    {
+        printf("\n=== QBX-439: the hand-back seam through the real callback ===\n");
+#if defined(_WIN32)
+        _putenv((char *)"SMARAGD_AUDIO_BACKEND=capture");
+#else
+        setenv("SMARAGD_AUDIO_BACKEND", "capture", 1);
+#endif
+        auto tone = std::make_shared<ToneComponent>(env);
+        tone->init();
+        TestPlaybackContext ctx;
+        ctx.root = tone;
+        auto spk = std::make_shared<twSpeaker>(env);
+        spk->init();
+        spk->setPlaybackContext(&ctx);
+        auto *cap = dynamic_cast<audio::CaptureBackend *>(spk->getBackend());
+        const std::uint32_t rate = (std::uint32_t)env.getSRate();
+        CHECK(spk->openLive(rate, 1) == 0, "QBX-439 seam: openLive() succeeds");
+        const length_t BLOCK = (length_t)spk->getBackend()->getConfig().bufferFrames;
+        spk->setLiveCrossfadeMs(2.5);
+        const std::uint32_t N = spk->liveCrossfadeFrames();
+        spk->startOutput();
+        bool playing = false;
+        for (int i = 0; i < 1500 && !playing; ++i) {
+            if (spk->getOutputState() == OutputState::PLAYING) { playing = true; break; }
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        CHECK(playing, "QBX-439 seam: the frozen lane plays");
+
+        const std::uint64_t T = tone->contentEpochNow() + 1;
+        spk->liveRing().setDisarmCut(T, 0);
+        auto plan = std::make_shared<twLivePlan>();
+        plan->blockFrames      = BLOCK;
+        plan->sampleRate       = (int)rate;
+        plan->outputTrack      = 0;
+        plan->leadFrames       = 2 * BLOCK;
+        plan->flipEpochPrime   = T;
+        plan->transport.playing     = true;
+        plan->transport.feedEnabled = true;
+        {
+            twLiveTrackPlan t;
+            t.name     = "departing";
+            t.channels = 1;
+            t.input    = std::make_shared<ConstInput>(0.5f);
+            plan->tracks.push_back(std::move(t));
+        }
+        plan->finalize();
+        LiveGraphPump pump(spk->liveRing(), spk->engineClock());
+        pump.setPlan(plan);
+        pump.requestReposition();
+        pump.start();
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        const std::size_t before = cap->capturedFrames();
+        tone->amp.store(-0.25f);
+        tone->bumpContentEpoch();
+        CHECK(tone->contentEpochNow() == T, "QBX-439 seam: the re-summed page is epoch T");
+        std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        pump.stop();
+        const audio::CaptureBackend::CaptureBuffer rec = cap->capturedAudio();
+        const std::uint32_t nch = rec.channels ? rec.channels : 1;
+        const std::uint64_t seamFades =
+            spk->getAudioEngine() ? spk->getAudioEngine()->liveSeamFades() : 0;
+        spk->stopOutput();
+        spk->closeLive();
+
+        // From the last 0.75 before the seam to the first steady -0.25 after it.
+        std::size_t seam = 0, end = 0, tail = 0;
+        for (std::size_t i = before; i < rec.frames(); ++i) {
+            const float v = rec.samples[i * nch];
+            if (!seam && v < 0.7499f && i > before) seam = i;
+            if (seam && v > -0.2501f && v < -0.2499f) { end = i; break; }
+        }
+        for (std::size_t i = 0; i < seam; ++i)
+            if (rec.samples[i * nch] > 0.7499f && rec.samples[i * nch] < 0.7501f) ++tail;
+        float worst = 0.0f;
+        for (std::size_t i = (seam > 4 ? seam - 4 : 0); seam && i + 1 < rec.frames() && i < end + 4; ++i)
+            worst = std::max(worst, std::fabs(rec.samples[(i + 1) * nch] - rec.samples[i * nch]));
+        printf("     tail %llu frames at 0.75, seam at %llu, steady -0.25 at %llu (%llu frames), "
+               "largest step %.4f, %llu seam fade(s)\n",
+               (unsigned long long)tail, (unsigned long long)seam, (unsigned long long)end,
+               (unsigned long long)(end - seam), worst,
+               (unsigned long long)seamFades);
+        CHECK(tail > 4096 && seam > 0 && end > seam,
+              "QBX-439 seam: the tail played (page + ring) and the re-summed page took over");
+        CHECK(worst <= 2.0f / (float)N,
+              "QBX-439 seam: page and ring CROSSFADE across the seam - a ramp of 1/N per "
+              "frame, never a step, though the two carry different material");
+        CHECK(end - seam + 1 >= N - 2,
+              "QBX-439 seam: ...over the ring's whole fade");
+        CHECK(seamFades == 1, "QBX-439 seam: ...one engine seam fade");
+    }
+
     // --- T4: the rate scope ---------------------------------------------
     {
         printf("\n=== 21 L1a T4: the live lane refuses a rate mismatch ===\n");

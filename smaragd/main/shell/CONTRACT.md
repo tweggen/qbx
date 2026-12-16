@@ -5099,7 +5099,7 @@ race on freed memory, which a passing run cannot show).
        epoch and fade length before every pull (`AudioEngine::setLiveSeam`),
        and the frozen lane, having served a page OLDER than T, crossfades the
        first page at least T in from the page it replaces at the same root
-       position (M8's `fadeOldPage_`/`blendFlipFade_`; `liveSeamFades()`):
+       position (M8's `fadeOldPage_`/`blendFlipFade_`; `liveSeamFades()`, describe()'s APPENDED `seamFades=`):
            out = old + t (new - old) + (1 - t) ring
        - the old page plus the track exactly when the ring's copy and the
        page's are the same material, a linear 2.5 ms crossfade when they
