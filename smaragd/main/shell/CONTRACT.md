@@ -5258,7 +5258,8 @@ a Closure's tail (still the fixed `kDisarmTailMs`); the LIMITS above
 it leaves out for them); of (i), a seam under RESAMPLING (the engine fades
 engine-rate frames, the ring device-rate ones) and a seam whose page is
 adopted mid-callback at a page boundary (the ring's verdict is per
-callback); of (j), the forget sites in `setRoutedOutBuses`,
+callback), and its guard that no seam fade starts while an M8 flip fade runs
+(no case makes the two coincide); of (j), the forget sites in `setRoutedOutBuses`,
 `setKeyChannels`, `rebuild_nolock` and the latency restart (no unit rig
 reaches them; the six one does are gated); the ARM's 120-frame dip
 (QBX-444) is inside the level windows and outside the residual ones. Of (g)/(h): a hold the engine could not keep
