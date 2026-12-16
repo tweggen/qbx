@@ -224,6 +224,21 @@ Invariants:
     entry merely CARRYING a disarm epoch). The ring records the newest root
     epoch it was summed against (`servedRootEpoch()`), which is what ends the
     app's disarm tail (shell inv. 97 item 3).
+    AMENDED BY QBX-438 (2026-12-15): an entry may carry a FLUX layer (the
+    flipping members' share of it, `fluxWrite()`, `commit(..., fluxTag)`);
+    the gate's verdict and the crossfade then apply to the flux alone and a
+    refusal sums `full - flux` (`split()`). A cut gates a queued entry's
+    flux alone only when its tag is the cut's (`setDisarmCut(..., fluxTag)`),
+    the entry whole otherwise, and an arm entry under a cut is summed only
+    between its two epochs. THE PAGE HOLD: `setPageHold(epoch, beforeGen)`
+    and `twlive::pageHoldFor()`, asked by the RT before it pulls the root,
+    name the root epoch the frozen lane must stay below while the entries
+    about to be played are older than `beforeGen`; twSpeaker hands it to
+    `AudioEngine::setLiveHoldEpoch()`, which does not adopt a page that new
+    (it serves the page in hand or the proposal-16 stale fallback, and an M8
+    flip needing such pages waits) - softly: with no older page covering the
+    position it serves the new one (`liveHoldMisses()`). A hold is ignored
+    after kPageHoldMaxFrames of holding (`holdTimeouts()`).
     While STOPPED there is no root page and the ring is the only position
     authority: out = ring, consumed sequentially from the head. The PRODUCER
     keeps its half of that: stopped, `LiveGraphPump` does not sum any
@@ -366,6 +381,9 @@ Invariants:
     (`keptRepositions()`). Dropping the queued run left the RT nothing to play
     until the new plan's first block, a chase and pre-roll later - a whole
     device block of the live lane at exactly 0.
+    AMENDED BY QBX-438 (2026-12-15): the app asks it for a top-level arrival
+    too (it used `requestReposition()` there); the RT's page hold keeps the
+    root page the kept blocks were made for under them.
     A jump INSIDE the covered window needs none: the RT drops what it passed and
     streams on. The reposition is applied BEFORE the ring slot is claimed, so a
     full ring cannot lose it — which matters most in the case a reposition

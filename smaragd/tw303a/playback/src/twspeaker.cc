@@ -1297,6 +1297,16 @@ std::size_t twSpeaker::renderCallbackBody(float *out, std::size_t frames,
                       cbBuf_.begin() + (std::ptrdiff_t)(pullCh * frames), 0.0f);
             outFrames = 0;
         } else {
+            // QBX-438: THE PAGE HOLD. While the ring still plays entries
+            // queued before a flip (an arm's lack the arriving track, a
+            // disarm's hold the departing one whole), the frozen lane keeps
+            // the root page they were queued for; the flip's own entries are
+            // right over either page (their flux layer takes the gate).
+            engine->setLiveHoldEpoch(
+                (liveOn && !closureLive)
+                    ? twlive::pageHoldFor(liveRing_, liveReader_, blockStart,
+                                          blockStart + (std::int64_t) frames)
+                    : 0);
             outFrames = (std::size_t) engine->pullBlock(chans, pullCh, frames);
         }
         if (startDiag) {

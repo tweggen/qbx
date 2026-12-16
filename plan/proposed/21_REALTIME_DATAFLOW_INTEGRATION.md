@@ -669,3 +669,40 @@ protocol as built is shell inv. 97 item 3.
    per member; and the tail's render of the departing instrument, alongside
    the freeze path's, can step the phase of a note held past the 4 s
    pre-roll at a later page boundary (shell inv. 97 item 3, LIMITS).
+
+### 13.6 QBX-438 (2026-12-15): one entry, several members - the flux and the page hold
+
+Item 5 above was fixed. Measured on main a97fb16c with two top-level sines
+on the two channels, one staying live while the other is armed and
+disarmed while playing (`live_flip_staying_member`):
+
+1. **The arm's hole was not the gate.** The staying track was silent for
+   exactly 1024 frames at every arm, but the ring counters read right after
+   it said gated:0, dropped:3, starved:1: §13.5 item 4 had kept D2's "one
+   explicit reposition" for a TOP-LEVEL arrival, whose new run made the RT
+   drop the queued blocks and starve one while the pump pre-rolled. The
+   disarm's hole (905 frames) was the cut refusing entries that held the
+   staying track too; with the arm's re-summed page 800 ms late the
+   staying track was silent 810 ms.
+2. **The ticket's design, a flux layer plus a TWO-PHASE flip, was half
+   built.** The flux layer is: the flipping members' share of each entry,
+   which the gate takes alone (shell inv. 97 item 3 (g)). The two-phase flip
+   (un-wire only once the RT plays entries of the split plan) cannot serve
+   the arm: the pump may render the arriving track only once it owns it, and
+   owning it before the un-wire makes the root's freezes refuse it. What
+   serves both is the dual of the gate: the RT HOLDS the root page the
+   queued entries were made for until it reaches the flip's first entry
+   (item 3 (h), `AudioEngine::setLiveHoldEpoch`), so the page switches where
+   the ring does - and an arm can keep its queued run.
+3. **Costs**, none needing a choice: a second ring layer (one block per
+   slot: 32 KB at 2 x 1024 x 4); the pump sums the flipping members' output
+   once more per block, only while a plan carries a flux; the RT scans the
+   few queued entries before each pull; around a flip the frozen lane adopts
+   a new page up to a lead plus a block later than it could (an unrelated
+   edit landing then is heard that much later). No second render, no added
+   monitoring latency.
+4. **Not fixed, filed**: the departing track when members stay is not
+   rendered as a tail, so a late re-summed page leaves it silent (QBX-440;
+   keeping the tail was built and measured, and its overlap with the freeze
+   path made the pump late, dropping the STAYING track); and two proposal 60
+   M10 holes found on the way (QBX-441, QBX-442).

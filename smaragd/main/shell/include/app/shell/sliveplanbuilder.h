@@ -328,7 +328,22 @@ public:
         /** The plan this one replaces (the pump's), for the delay lines'
          *  sizing (twLivePlan::finalize). Null on a first plan. */
         const twLivePlan *previous = nullptr;
+        /**
+         * QBX-438: the TOP-LEVEL members this plan's flip moves (an arm's
+         * arriving ones, a disarm tail's departing ones). Under a linear
+         * master whose output sums more than these, their share of the output
+         * is written as the ring entry's flux layer (twLivePlan::fluxTracks),
+         * so the epoch gate keeps the members that stay. Empty: no flux, the
+         * gate applies to the whole entry.
+         */
+        std::vector<const STrack *> flux;
     };
+
+    /// QBX-438: the tag that NAMES a flux set (order-free; 0 only for an
+    /// empty set). The disarm cut compares it with a queued entry's, so the
+    /// cut gates that entry's flux alone only when the flux is the departing
+    /// members'.
+    static std::uint64_t fluxTagOf( const std::vector<const STrack *> &set );
 
     static std::shared_ptr<twLivePlan> build( const SLiveClosure &closure,
                                               const Params &params,

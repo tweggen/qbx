@@ -28,6 +28,11 @@ twLiveMixOutcome gateEpoch( const twLiveRingEntry &entry, const twLiveMixGate &g
         // keep filling the hole.
         if( gate.rootEpoch >= prime )
             return twLiveMixOutcome::EpochResummed;
+        // QBX-438: an ARM entry under a cut (a disarm before the arm's page
+        // landed) still holds a track the page older than its arm epoch HAS:
+        // it is right only between the two epochs.
+        if( entry.flipEpoch != 0 && gate.rootEpoch < entry.flipEpoch )
+            return twLiveMixOutcome::EpochNotYetFlipped;
     } else if( entry.flipEpoch != 0 ) {
         // ARM. Until a page at least as new as the wiring bump arrives, the
         // page in hand still CONTAINS the track; summing would double it.
@@ -88,6 +93,46 @@ void sumSpan( float *const *out, std::size_t outChannels, std::size_t dstOff,
             (std::size_t)N, (std::size_t)st.fadeDone + n );
 }
 
+// QBX-438: THE SPLIT SUM. `entry` has a flux layer and the gate's verdict
+// applies to the flux alone: the STEADY part (full - flux) is summed at unity,
+// the flux at `fluxOn` ? the fade's gain : (fading out ? the fade-out's gain
+// for its remaining frames : 0). Advances the crossfade exactly as sumSpan.
+void sumSplit( float *const *out, std::size_t outChannels, std::size_t dstOff,
+               const twLiveRingEntry &entry, std::size_t srcOff, std::size_t n,
+               twLiveMixState &st, bool fluxOn )
+{
+    if( n == 0 ) return;
+    const std::uint32_t N = st.fadeFrames;
+    for( std::size_t c = 0; c < outChannels; ++c ) {
+        float *dst = out[c];
+        if( !dst ) continue;
+        const float *src = entry.channel( c );
+        const float *fx  = entry.fluxChannel( c );
+        if( !src || !fx ) continue;
+        dst += dstOff;
+        src += srcOff;
+        fx  += srcOff;
+        std::uint32_t d = st.fadeDone;
+        for( std::size_t i = 0; i < n; ++i ) {
+            float g;
+            if( N == 0 ) g = fluxOn ? 1.0f : 0.0f;
+            else if( !fluxOn && !st.fadingOut ) g = 0.0f;
+            else {
+                const float t = ( d >= N ) ? 1.0f : ( (float)d / (float)N );
+                g = st.fadingOut ? ( 1.0f - t ) : t;
+                if( d < N ) ++d;
+            }
+            // (full - flux) + g * flux, written so g == 1 is the full entry.
+            dst[i] += src[i] - ( 1.0f - g ) * fx[i];
+        }
+    }
+    // An ARM refusal (flux off, not fading out) leaves the fade where the
+    // caller reset it, so the first summed span after it fades the flux IN.
+    if( N != 0 && ( fluxOn || st.fadingOut ) )
+        st.fadeDone = (std::uint32_t)std::min<std::size_t>(
+            (std::size_t)N, (std::size_t)st.fadeDone + n );
+}
+
 }  // namespace
 
 twLiveMixOutcome mixRing( float *const *out, std::size_t outChannels,
@@ -108,6 +153,52 @@ twLiveMixOutcome mixRing( float *const *out, std::size_t outChannels,
     return twLiveMixOutcome::Summed;
 }
 
+std::uint64_t pageHoldFor( twLiveMixRing &ring, twLiveMixReader &reader,
+                           std::int64_t from, std::int64_t to )
+{
+    static_assert( twLiveMixRing::kPageHoldRecords == 4,
+                   "twLiveMixReader keeps one counter per record" );
+    std::uint64_t serial[4] = { 0, 0, 0, 0 }, epoch[4] = { 0, 0, 0, 0 },
+                  before[4] = { 0, 0, 0, 0 };
+    bool any = false;
+    for( int i = 0; i < 4; ++i ) {
+        if( !ring.pageHoldRecord( i, serial[i], epoch[i], before[i] ) ) { serial[i] = 0; continue; }
+        if( reader.holdSerial[i] != serial[i] ) {
+            reader.holdSerial[i] = serial[i];
+            reader.holdFrames[i] = 0;
+        }
+        if( reader.holdFrames[i] >= twLiveMixRing::kPageHoldMaxFrames ) { serial[i] = 0; continue; }
+        any = true;
+    }
+    if( !any || to <= from ) return 0;
+
+    // Every entry the RT will play in [from, to): the head and what follows,
+    // of the current run (an abandoned run is dropped, never played).
+    bool applies[4] = { false, false, false, false };
+    std::uint64_t hold = 0;
+    const std::uint64_t run = ring.currentRun();
+    twLiveRingEntry e;
+    for( std::uint32_t k = 0; ring.peekAt( k, e ); ++k ) {
+        if( e.startPos < 0 || e.frames == 0 || e.runId != run ) continue;
+        if( e.startPos >= to ) break;
+        if( e.startPos + (std::int64_t)e.frames <= from ) continue;
+        for( int i = 0; i < 4; ++i ) {
+            if( serial[i] == 0 || e.planGen >= before[i] ) continue;
+            applies[i] = true;
+            if( hold == 0 || epoch[i] < hold ) hold = epoch[i];
+        }
+    }
+    bool timedOut = false;
+    for( int i = 0; i < 4; ++i ) {
+        if( !applies[i] ) continue;
+        reader.holdFrames[i] += (std::uint64_t)( to - from );
+        if( reader.holdFrames[i] >= twLiveMixRing::kPageHoldMaxFrames ) timedOut = true;
+    }
+    if( hold != 0 ) ring.noteHold( false );
+    if( timedOut )  ring.noteHold( true );
+    return hold;
+}
+
 void mixStream( float *const *out, std::size_t outChannels, std::size_t frames,
                 std::int64_t wantPos, const twLiveMixGate &gateIn,
                 twLiveMixRing &ring, twLiveMixReader &reader,
@@ -120,8 +211,9 @@ void mixStream( float *const *out, std::size_t outChannels, std::size_t frames,
     // that set one of its own (a unit test) keeps it.
     twLiveMixGate gate = gateIn;
     if( gate.cutEpoch == 0 ) {
-        gate.cutBeforeGen = ring.disarmCutBeforeGen();
         gate.cutEpoch     = ring.disarmCutEpoch();
+        gate.cutBeforeGen = ring.disarmCutBeforeGen();
+        gate.cutFluxTag   = ring.disarmCutFluxTag();
     }
     if( gate.haveRoot ) ring.noteServedRoot( gate.rootEpoch );
 
@@ -191,6 +283,36 @@ void mixStream( float *const *out, std::size_t outChannels, std::size_t frames,
         // keeps the one its epochs gave it.
         const std::size_t      n = std::min<std::size_t>( frames - done, entryLeft );
         const twLiveMixOutcome v = gateEpoch( e, gate );
+        // QBX-438: a flux layer takes the verdict alone - unless the entry is
+        // gated by a disarm CUT for members its flux does not hold (another
+        // flip's flux): then the cut gates it whole, as before.
+        bool split = e.flux != nullptr;
+        if( split && e.flipEpochPrime == 0 && gate.cutEpoch != 0 &&
+            e.planGen < gate.cutBeforeGen && e.fluxTag != gate.cutFluxTag )
+            split = false;
+        if( split ) {
+            if( v == twLiveMixOutcome::Summed ) {
+                if( st.fadingOut ) { st.fadingOut = false; st.fadeDone = 0; }
+                sumSplit( out, outChannels, done, e, reader.cursor, n, st, true );
+                ++stats.summed;
+            } else {
+                if( v == twLiveMixOutcome::EpochResummed ) {
+                    if( !st.fadingOut ) { st.fadingOut = true; st.fadeDone = 0; }
+                } else {
+                    st.fadingOut = false;
+                    st.fadeDone  = 0;
+                }
+                // The steady members, and the flux's fade-out if one is left.
+                sumSplit( out, outChannels, done, e, reader.cursor, n, st, false );
+                ++stats.gated;
+                ++stats.split;
+            }
+            stats.framesSummed += (std::uint32_t)n;
+            reader.cursor += (std::uint32_t)n;
+            done          += n;
+            if( reader.cursor >= e.frames ) { ring.pop(); reader.rewind(); }
+            continue;
+        }
         // THE CROSSFADE FOLLOWS THE VERDICT (QBX-437). Summed after anything
         // that was not summed fades IN; the first span the DISARM gate refuses
         // fades OUT (the re-summed page has just brought the track back in
@@ -244,14 +366,47 @@ void twLiveMixRing::reset( std::uint32_t channels, std::uint32_t framesPerEntry,
     depth_    = ( framesPerEntry == 0 ) ? 0 : depth;
 
     buf_.assign( (std::size_t)channels_ * frames_ * depth_, 0.0f );
+    fluxBuf_.assign( (std::size_t)channels_ * frames_ * depth_, 0.0f );
     slots_.assign( depth_, Slot{} );
     head_.store( 0, std::memory_order_relaxed );
     tail_.store( 0, std::memory_order_relaxed );
     run_.store( 0, std::memory_order_relaxed );
     cutEpoch_.store( 0, std::memory_order_relaxed );
     cutBeforeGen_.store( 0, std::memory_order_relaxed );
+    cutFluxTag_.store( 0, std::memory_order_relaxed );
     servedRoot_.store( 0, std::memory_order_relaxed );
+    clearPageHolds();
     resetStats();
+}
+
+void twLiveMixRing::setPageHold( std::uint64_t epoch, std::uint64_t beforeGen )
+{
+    if( epoch == 0 ) return;
+    const std::uint64_t serial = ++holdSerialNext_;
+    HoldRecord &r = holds_r_[serial % kPageHoldRecords];
+    r.serial.store( 0, std::memory_order_seq_cst );
+    r.epoch.store( epoch, std::memory_order_seq_cst );
+    r.beforeGen.store( beforeGen, std::memory_order_seq_cst );
+    r.serial.store( serial, std::memory_order_seq_cst );
+}
+
+void twLiveMixRing::clearPageHolds()
+{
+    for( HoldRecord &r : holds_r_ ) r.serial.store( 0, std::memory_order_seq_cst );
+}
+
+bool twLiveMixRing::pageHoldRecord( int i, std::uint64_t &serial, std::uint64_t &epoch,
+                                    std::uint64_t &beforeGen ) const
+{
+    if( i < 0 || i >= kPageHoldRecords ) return false;
+    const HoldRecord &r = holds_r_[i];
+    const std::uint64_t s0 = r.serial.load( std::memory_order_seq_cst );
+    if( s0 == 0 ) return false;
+    epoch     = r.epoch.load( std::memory_order_seq_cst );
+    beforeGen = r.beforeGen.load( std::memory_order_seq_cst );
+    if( r.serial.load( std::memory_order_seq_cst ) != s0 ) return false;
+    serial = s0;
+    return epoch != 0;
 }
 
 void twLiveMixRing::noteServedRoot( std::uint64_t epoch )
@@ -274,9 +429,18 @@ float *twLiveMixRing::beginWrite()
     return buf_.data() + idx * (std::size_t)channels_ * frames_;
 }
 
+float *twLiveMixRing::fluxWrite()
+{
+    if( depth_ == 0 ) return nullptr;
+    const std::uint64_t h = head_.load( std::memory_order_relaxed );
+    const std::size_t idx = (std::size_t)( h % depth_ );
+    return fluxBuf_.data() + idx * (std::size_t)channels_ * frames_;
+}
+
 void twLiveMixRing::commit( std::int64_t startPos, std::uint32_t frames,
                             std::uint64_t flipEpoch, std::uint64_t flipEpochPrime,
-                            bool playing, std::uint64_t planGen )
+                            bool playing, std::uint64_t planGen,
+                            std::uint64_t fluxTag )
 {
     if( depth_ == 0 ) return;
     const std::uint64_t h = head_.load( std::memory_order_relaxed );
@@ -288,6 +452,7 @@ void twLiveMixRing::commit( std::int64_t startPos, std::uint32_t frames,
     s.flipEpoch      = flipEpoch;
     s.flipEpochPrime = flipEpochPrime;
     s.planGen        = planGen;
+    s.fluxTag        = fluxTag;
     s.playing        = playing;
     // The release store is what publishes the SAMPLES written above, not just
     // the slot header.
@@ -297,8 +462,13 @@ void twLiveMixRing::commit( std::int64_t startPos, std::uint32_t frames,
 
 bool twLiveMixRing::peek( twLiveRingEntry &out ) const
 {
+    return peekAt( 0, out );
+}
+
+bool twLiveMixRing::peekAt( std::uint32_t i, twLiveRingEntry &out ) const
+{
     if( depth_ == 0 ) return false;
-    const std::uint64_t t = tail_.load( std::memory_order_relaxed );
+    const std::uint64_t t = tail_.load( std::memory_order_relaxed ) + i;
     const std::uint64_t h = head_.load( std::memory_order_acquire );
     if( t >= h ) return false;
 
@@ -309,11 +479,15 @@ bool twLiveMixRing::peek( twLiveRingEntry &out ) const
     out.flipEpoch      = s.flipEpoch;
     out.flipEpochPrime = s.flipEpochPrime;
     out.planGen        = s.planGen;
+    out.fluxTag        = s.fluxTag;
     out.frames         = s.frames;
     out.playing        = s.playing;
     out.channels       = channels_;
     out.stride         = frames_;
     out.data           = buf_.data() + idx * (std::size_t)channels_ * frames_;
+    out.flux           = s.fluxTag != 0
+                             ? fluxBuf_.data() + idx * (std::size_t)channels_ * frames_
+                             : nullptr;
     return true;
 }
 
@@ -339,6 +513,7 @@ void twLiveMixRing::noteStream( const twLiveStreamStats &s )
     if( s.notYet )  notYet_.fetch_add( s.notYet, std::memory_order_relaxed );
     if( s.gated )   gated_.fetch_add( s.gated, std::memory_order_relaxed );
     if( s.starved ) misses_.fetch_add( s.starved, std::memory_order_relaxed );
+    if( s.split )   split_.fetch_add( s.split, std::memory_order_relaxed );
     if( s.framesSummed )
         delivered_.fetch_add( s.framesSummed, std::memory_order_relaxed );
 }
@@ -365,4 +540,7 @@ void twLiveMixRing::resetStats()
     dropped_.store( 0, std::memory_order_relaxed );
     notYet_.store( 0, std::memory_order_relaxed );
     delivered_.store( 0, std::memory_order_relaxed );
+    split_.store( 0, std::memory_order_relaxed );
+    holds_.store( 0, std::memory_order_relaxed );
+    holdTimeouts_.store( 0, std::memory_order_relaxed );
 }

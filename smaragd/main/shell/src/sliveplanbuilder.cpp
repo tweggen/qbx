@@ -414,6 +414,18 @@ constexpr std::uint64_t kKeyArrangementTag = 0x1ull;
 
 }  // namespace
 
+std::uint64_t SLivePlanBuilder::fluxTagOf( const std::vector<const STrack *> &set )
+{
+    if( set.empty() ) return 0;
+    std::uint64_t tag = 0;
+    for( const STrack *t : set ) {
+        std::uint64_t k = (std::uint64_t)(std::uintptr_t) t;
+        k ^= k >> 33; k *= 0xff51afd7ed558ccdull; k ^= k >> 33;
+        tag += k | 1u;
+    }
+    return tag ? tag : 1;
+}
+
 std::shared_ptr<twLivePlan>
 SLivePlanBuilder::build( const SLiveClosure &closure, const Params &params,
                          const SourceFn &sourceFor )
@@ -638,6 +650,22 @@ SLivePlanBuilder::build( const SLiveClosure &closure, const Params &params,
         sum.liveChildren = outs;
         plan->outputTrack = (int) plan->tracks.size();
         plan->tracks.push_back( std::move( sum ) );
+    }
+
+    // QBX-438: THE FLUX - the flipping top-level members, only where their
+    // path to the output is a unity sum (a linear master: the "live sum" and
+    // "live output" nodes). finalize() drops the output itself.
+    if( plan->masterLinear && !params.flux.empty() ) {
+        std::vector<const STrack *> in;
+        for( const STrack *t : params.flux ) {
+            if( std::find( closure.topLevel.begin(), closure.topLevel.end(), t )
+                == closure.topLevel.end() ) continue;
+            auto it = indexOf.find( t );
+            if( it == indexOf.end() ) continue;
+            plan->fluxTracks.push_back( it->second );
+            in.push_back( t );
+        }
+        plan->fluxTag = fluxTagOf( in );
     }
 
     // PROPOSAL 60 M10: the live lane's latency (D3, D14), from the values the

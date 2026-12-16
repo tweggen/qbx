@@ -4989,10 +4989,10 @@ race on freed memory, which a passing run cannot show).
    is raised to the same epoch, so an entry built for the new D is never summed
    onto a root read at the old offset (trap T4). A change of D alone (constrain,
    a live member's latency) holds nothing: the next pull flips.
-   **THE ARM/DISARM PROTOCOL OF THE RING (QBX-436, QBX-437, 2026-12-15).** The
-   author's rule (`live-handback-no-doubling-not-accepted`): a flip while
-   playing neither doubles nor drops the track's own material, not for one
-   block. Over a LINEAR master the RT adds each ring entry to the root page
+   **THE ARM/DISARM PROTOCOL OF THE RING (QBX-436, QBX-437, QBX-438,
+   2026-12-15).** The author's rule (`live-handback-no-doubling-not-accepted`):
+   a flip while playing neither doubles nor drops any track's material, not
+   for one block. Over a LINEAR master the RT adds each ring entry to the root page
    it serves, so an entry must be summed exactly when that page lacks what
    the entry holds:
    (a) **THE GATES ARE FOR THE ROOT PAGE ONLY.** An arm gates its entries
@@ -5012,9 +5012,13 @@ race on freed memory, which a passing run cannot show).
        DOUBLED for one or two blocks (measured on main: rms 0.223 = 2 x 0.111
        over 1024 frames, 1.0 s after the arm). They cannot be re-stamped, so
        BEFORE the bump the monitor publishes `twLiveMixRing::setDisarmCut(T,
-       next plan generation)`: every entry of an older plan generation
-       (`twLivePlan::generation`, committed with each entry) is gated as a
-       disarm entry on T.
+       next plan generation, flux tag)`: every entry of an older plan
+       generation (`twLivePlan::generation`, committed with each entry) is
+       gated as a disarm entry on T - on its FLUX alone when that flux is the
+       departing members' (the tag, (g)), whole otherwise; an arm entry under
+       a cut is right only between its arm epoch and T. Since QBX-438 the cut
+       is the fallback: the PAGE HOLD (h) keeps those entries off the
+       re-summed page in the first place.
    (d) **THE CROSSFADE FOLLOWS THE VERDICT.** The ring fades out over the
        first span the disarm gate REFUSES (the re-summed page has just brought
        the track back) and fades in on the first span summed after any
@@ -5036,30 +5040,71 @@ race on freed memory, which a passing run cannot show).
        publication repositioned every staying processor for no reason (on
        main the staying track lost a block 250 ms after the disarm).
    (f) **A NEW PLAN ON THE PLAYING TIMELINE KEEPS THE QUEUED RUN**
-       (`LiveGraphPump::requestPlanReposition()`, inv. 12's amendment)
-       unless a TOP-LEVEL member joined: the queued blocks lack it, and a
-       root page that lacks it too can land inside them (measured: the
-       arriving track missing for 1024 frames when they were kept), so such
-       an arm starts over at the clock, as before.
+       (`LiveGraphPump::requestPlanReposition()`, inv. 12's amendment) -
+       a top-level ARRIVAL too since QBX-438. The queued blocks lack the
+       arriving member, so a root page that lacks it too must not be served
+       under them (measured with the run kept and nothing else: the arriving
+       track missing for 1024 frames): the page hold (h) sees to it. The new
+       run a top-level arrival used to open made the RT drop the queue and
+       starve one block while the pump pre-rolled: every live track but the
+       arriving one silent for exactly 1024 frames at every such arm
+       (measured on main a97fb16c: ring gated:0, dropped:3, starved:1).
+   (g) **THE FLUX LAYER (QBX-438).** One entry carries every live member's
+       sum, so a gate that keeps or refuses it whole cannot keep a member that
+       STAYS while another flips: on an arm the staying member was refused
+       with the arriving one until the re-summed page landed (main: 810 ms
+       with the page 800 ms late), on a disarm cut with the departing one
+       (main: 905 frames). So a plan whose flip moves only SOME top-level
+       members of a linear master (`publishPlan(..., flux)`: an arm's
+       arriving members, a disarm tail's departing ones) has the pump write a
+       second layer beside the sum: the flipping members' share of it
+       (`twLivePlan::fluxTracks`; the "live sum" is a unity sum, so the share
+       is exact). The gate's verdict and the crossfade apply to the flux
+       alone - a refusal sums `full - flux`, the members that stay
+       (`describe()`'s `split=`). A plan whose output IS the flipping member
+       (it is the only one) or that has no flip writes none, and the gate
+       takes the whole entry as before; under a Closure nothing is gated.
+       `describePlan()`'s `flux=` is the number of flux members.
+   (h) **THE PAGE HOLD (QBX-438).** The flux makes the entries a flip
+       produces right over either root page. The ones queued BEFORE it are
+       right only over the page they were queued for - an arm's lack the
+       arriving track, a disarm's hold the departing one whole. So the
+       monitor publishes `twLiveMixRing::setPageHold(epoch, beforeGen)` with
+       the cut's terms (before the bump, the first epoch the bump can
+       produce, the flip plan's generation), and the RT asks
+       `twlive::pageHoldFor()` before every pull of the root: while an entry
+       it is about to play is of an older generation, the engine does not
+       ADOPT a root page that new (`AudioEngine::setLiveHoldEpoch`): it keeps
+       the page in hand or the stale fallback (proposal 16), and a pending M8
+       flip that needs such pages waits too. The root page thereby switches
+       where the ring does, at the flip plan's first entry (`holds=`). The
+       hold is SOFT - with no older page covering the position the new one
+       is served rather than silence (`holdMisses=`, the cut then guards the
+       entries) - and BOUNDED, kPageHoldMaxFrames (32768) per hold
+       (`holdTimeouts=`): a hold that outlived its entries would freeze the
+       backing.
    LIMITS, recorded for the author: (1) the PHASE of a note held longer than
    the instruments' 4 s pre-roll can STEP at a later page boundary after a
    hand-back (measured 0.42 - 0.75 rad on the test sine, at 262144 or 327680,
    in about half the runs; none after an insert or a note edit while
    playing): during the tail the pump renders the departing instrument while
    the freeze path re-freezes it, and a page frozen after the pump touched the
-   processor pre-rolls from 4 s back, short of the note's onset. (2) A flip
-   of ONE top-level member while ANOTHER top-level member stays live is a
-   single ring entry for both, so the gate cannot keep one and refuse the
-   other: on the re-summed page's arrival the staying member is not heard
-   from the refused entries (up to a lead, on a disarm), and on an arm it is
-   not heard while the arm's entries wait for the new page. Measured with
-   two top-level sines, one armed throughout and the other armed and
-   disarmed while playing: the staying track lost 1024 frames at the arm
-   and ~905 at the disarm (3/3 runs; main: 1024 at the arm 1/2, 1024 at the
-   disarm and 1024 more 250 ms later), the arriving one 1024 at its arm
-   (1/3). Fixing it needs the flipping member's share of the ring carried
-   apart from the rest: QBX-438. The tickets' cases - one track, or a child
-   of a live folder - have no such member.
+   processor pre-rolls from 4 s back, short of the note's onset (QBX-439).
+   (2) When members STAY, a disarm publishes the plan without the departing
+   ones at once ((e)); the departing track is then heard from the queued
+   entries and its re-summed page only, and silent between them when the
+   page lands after the lead: measured ~37000 frames with the page held
+   800 ms, 1025 frames in 1 of 3 runs with a latent departing chain, none in
+   6 plain runs (main the same). Keeping the TAIL plan (the departing
+   members as its flux) until the page is served was built and covered the
+   held page, but the tail renders the departing processors alongside the
+   freeze path (E5, the overlap of (1)) and with the latent chain made the
+   pump late: the STAYING track lost 1024 frames in 3 of 4 runs. QBX-440,
+   after QBX-439. (3) Not this protocol's, found with it (proposal 60 M10):
+   a staying track whose alignment delay GROWS (another member's latent
+   arm) is silent for the difference the first time - the new line has no
+   history - QBX-441; a latent insert is silent for its latency on a
+   re-arm - QBX-442.
 4. **A REPUBLISH NEVER CANCELS A PENDING FLIP.** `twSpeaker::setLiveMasterClosure()`
    runs on every publication and used to re-sync the read-ahead as a
    seek-adopted target every time, which silently turned a pending running
@@ -5116,7 +5161,20 @@ window of the sustained note at one note's level +-3 %, `tailTimeouts=0`),
 while playing, constrain off, D moving: no silent run over 64 frames on the
 constant backing, `gate=0/0`), `live_folder_instrument_lag` (D)'s two
 continuity windows, and `playback_test` "QBX-437" (the disarm cut and the
-verdict-keyed fade, frame by frame).
+verdict-keyed fade, frame by frame). Items (f)-(h), QBX-438:
+`live_flip_staying_member` (two top-level sines on the two channels, the
+second armed and disarmed twice while the first stays live, then with the
+re-summed page held 800 ms across an arm and a disarm: every 8000-frame
+window of each channel at one note's level +-3 %, no silent run over 64
+frames, `split=` used, `holdTimeouts=0`; and (C) the keyboard audition's
+hold of the second track, inv. 101, with the first one's channel asserted
+throughout), `live_flip_staying_folder` (the
+flipping member a folder whose child is armed), `live_flip_staying_latent`
+(the flipping member latent, D moving with constrain off, the alignment with
+it on), and `playback_test` "QBX-438" (the flux's split sum and fades, the
+cut's tag, an arm entry under a cut, `pageHoldFor()`'s cover and cap) and
+"QBX-438: the live page hold" (the engine keeps the page in hand while held,
+adopts the new one when released, and serves it softly with no older page).
 **The late take is gone (proposal 60 M11, QBX-415).** M10 merged ahead of M11
 with a KNOWN LIMIT the author accepted on 2026-12-12: with constrain off, a take
 recorded while monitoring through a latent chain landed D frames late, because
@@ -5137,9 +5195,14 @@ stopped calling them would be seen by nothing; Windows and macOS. Of item 3's
 ring protocol: the tail's END ON EVIDENCE is told apart from a fixed tail
 only when the fixed tail is shorter than the hold (a 1000 ms fixed tail
 passes the 800 ms case); the `kDisarmTailMaxMs` cap is reached by no case;
-a Closure's tail (still the fixed `kDisarmTailMs`); the two LIMITS (the
-phase step, and a flip beside another live top-level member, QBX-438); the
-2.5 ms level rise or dip at the flip is inside the windows, not bounded.
+a Closure's tail (still the fixed `kDisarmTailMs`); the LIMITS above
+(QBX-439, QBX-440, QBX-441, QBX-442 - each case says which windows it leaves
+out for them); the 2.5 ms level rise or dip at the flip is inside the
+windows, not bounded. Of (g)/(h): a hold the engine could not keep
+(`holdMisses`) and a hold reaching its cap are reached by no case (unit
+level only); the both-epochs rule for an arm entry under a cut and the cut's
+flux tag are unit level only (a disarm before the arm's page lands, or two
+flips inside one lead).
 
 ## inv. 98 — CONSTRAIN DELAY COMPENSATION stops delaying the backing and nothing else; live paths stay aligned with each other through REAL delay lines (proposal 60 M10, D3, D14, D15; QBX-414)
 
@@ -5459,6 +5522,11 @@ track's instrument is rendered ~1.4 s ahead in the frozen graph.
    a doubling or a drop, and `arm-track` shows the same step at its
    disarm on the merge (0.158 for a 1.0 s arm, 0.025 for 2.5 s); level-based
    gates do not see it.
+   A hold BESIDE another live top-level track is a top-level arrival and
+   departure for it (QBX-438): on #548's build the staying track lost 1024
+   frames at the hold's start and ~905 at its end (3/3); inv. 97 item 3
+   (g)/(h) - the flux layer and the page hold - keep it, gated by
+   `live_flip_staying_member` (C).
 4. **A HOLD NEVER CHANGES D** (the author's decision on design point 1). A
    `heldOnly` member is `twLiveTrackPlan::unaligned`: `computeLatency()` leaves
    it out of its parent's `linLatency`, so it raises neither D nor any other

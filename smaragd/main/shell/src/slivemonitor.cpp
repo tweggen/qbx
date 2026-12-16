@@ -1105,7 +1105,8 @@ offset_t SLiveMonitor::countInRemainingFrames() const
 
 void SLiveMonitor::publishPlan( const SLiveClosure &closure,
                                 std::uint64_t flipEpoch,
-                                std::uint64_t flipEpochPrime )
+                                std::uint64_t flipEpochPrime,
+                                const std::vector<const STrack *> &flux )
 {
     std::shared_ptr<twSpeaker> spk = app_->getSpeaker();
     if( !spk ) return;
@@ -1133,6 +1134,7 @@ void SLiveMonitor::publishPlan( const SLiveClosure &closure,
     p.locator     = app_->getGlobalLocatorPos();
     p.flipEpoch      = flipEpoch;
     p.flipEpochPrime = flipEpochPrime;
+    p.flux           = flux;
     if( audio::AudioBackend *b = spk->getBackend() )
         p.blockFrames = (length_t) b->getConfig().bufferFrames;
     if( p.blockFrames <= 0 ) p.blockFrames = 1024;
@@ -1596,8 +1598,12 @@ bool SLiveMonitor::refreshPlan_()
         return std::find( c.topLevel.begin(), c.topLevel.end(), t ) != c.topLevel.end();
     };
     bool topLeaving = false, topArriving = false;
-    for( STrack *t : current_.topLevel ) if( !inTop( want, t ) ) topLeaving = true;
-    for( STrack *t : want.topLevel ) if( !inTop( current_, t ) ) topArriving = true;
+    // QBX-438: WHICH top-level members flip - the flux of the flip's plan.
+    std::vector<const STrack *> topLeavingSet, topArrivingSet;
+    for( STrack *t : current_.topLevel )
+        if( !inTop( want, t ) ) { topLeaving = true; topLeavingSet.push_back( t ); }
+    for( STrack *t : want.topLevel )
+        if( !inTop( current_, t ) ) { topArriving = true; topArrivingSet.push_back( t ); }
     // The ring is summed onto the root page only over a LINEAR master; under
     // a Closure the RT plays the ring alone and there is nothing to double.
     const std::shared_ptr<const twLivePlan> held = pump_ ? pump_->plan() : nullptr;
@@ -1637,10 +1643,25 @@ bool SLiveMonitor::refreshPlan_()
         // blocks (measured on main: rms 0.223 = 2 x 0.111 for 1024 frames).
         // T is the first epoch the un-wire can produce; published before the
         // bump, no page that new can be served before the RT sees the cut.
+        //
+        // QBX-438: and THE PAGE HOLD, on the same terms. Those queued entries
+        // are right over the page they were queued for (it lacks the departing
+        // track); the RT keeps that page until it reaches the first entry of a
+        // later plan - the tail, whose flux layer (the departing members
+        // alone) the gate takes, or, when members stay, the plan without the
+        // departing ones - so a member that STAYS is never cut with them. The
+        // cut stays as the fallback for a hold the engine could not keep (no
+        // older page covering the position): it gates a queued entry's flux
+        // when that flux is the departing members' (`fluxTag`), and the entry
+        // whole otherwise.
         const std::uint64_t flipPrime = topLeaving ? rootEpoch() + 1 : 0;
         if( flipPrime && linearNow ) {
-            if( std::shared_ptr<twSpeaker> spk = app_->getSpeaker() )
-                spk->liveRing().setDisarmCut( flipPrime, planGen_ + 1 );
+            if( std::shared_ptr<twSpeaker> spk = app_->getSpeaker() ) {
+                spk->liveRing().setDisarmCut( flipPrime, planGen_ + 1,
+                                              SLivePlanBuilder::fluxTagOf( topLeavingSet ) );
+                if( app_->isPlaying() )
+                    spk->liveRing().setPageHold( flipPrime, planGen_ + 1 );
+            }
         }
         applyExclusion( leaving );
 
@@ -1652,7 +1673,7 @@ bool SLiveMonitor::refreshPlan_()
         // moment the re-summed one lands (design D2).
         departing_   = current_;
         disarmEpoch_ = linearNow ? flipPrime : 0;
-        publishPlan( current_, 0, flipPrime );
+        publishPlan( current_, 0, flipPrime, topLeavingSet );
         tailPlanLive_ = true;
         // THE TAIL IS ONLY FOR A HAND-BACK THAT SOMEBODY IS LISTENING TO.
         // While the frozen lane is not PLAYING there is no root page being
@@ -1740,6 +1761,16 @@ bool SLiveMonitor::refreshPlan_()
         // collected by a freeze worker, which is the one reader it may not
         // have.
         for( STrack *t : arriving.ordered ) t->setLiveOwnedLane( true );
+        // QBX-438: THE PAGE HOLD for an arm, before the bump. The pump keeps
+        // what it has queued (step 7) - entries that LACK the arriving track,
+        // right only over a page that still HAS it - so the RT keeps that page
+        // until it reaches this plan's first entry. The first epoch the bump
+        // can produce, as for the disarm epoch: no page that new can be served
+        // before the hold is visible.
+        if( topArriving && linearNow && liveOpened_ && app_->isPlaying() ) {
+            if( std::shared_ptr<twSpeaker> spk = app_->getSpeaker() )
+                spk->liveRing().setPageHold( rootEpoch() + 1, planGen_ + 1 );
+        }
         applyExclusion( arriving );
     }
     // ...and only THEN the second event source (design D4): a live source
@@ -1784,12 +1815,19 @@ bool SLiveMonitor::refreshPlan_()
     //    queued blocks lack the arriving track, and the root page that lacks it
     //    too can land inside them (measured: the arriving track missing for
     //    1024 frames when they were kept).
-    publishPlan( current_, flipEpoch, 0 );
+    //
+    //    QBX-438: a top-level ARRIVAL keeps the queued run too, now: the page
+    //    hold above keeps the root page that still has the arriving track
+    //    under the queued entries that lack it, and this plan's entries carry
+    //    the arriving members as their FLUX, so the gate refuses only them on
+    //    that page and the members already live are summed throughout. The
+    //    new run it used to open made the RT drop the queue and starve a block
+    //    while the pump pre-rolled (measured on main: the staying track
+    //    silent for exactly 1024 frames at every arm, ring dropped:3
+    //    starved:1, gated:0).
+    publishPlan( current_, flipEpoch, 0, topArrivingSet );
     tailPlanLive_ = false;
-    if( pump_ ) {
-        if( topArriving ) pump_->requestReposition();
-        else              pump_->requestPlanReposition();
-    }
+    if( pump_ ) pump_->requestPlanReposition();
     requestLiveChase();
     if( !demandTimer_->isActive() ) demandTimer_->start();
     pumpDemands();
@@ -2590,6 +2628,18 @@ QString SLiveMonitor::describe() const
     s += QStringLiteral( " keptRepositions=%1 tailTimeouts=%2" )
              .arg( pump_ ? (qulonglong) pump_->keptRepositions() : 0ull )
              .arg( (qulonglong) tailTimeouts_ );
+    // APPENDED (QBX-438): refused ring spans whose STEADY layer was summed
+    // (the flux gated alone), RT callbacks that held the root page for a flip,
+    // holds dropped at their cap, and holds the engine could not keep (no
+    // older page covered the position).
+    if( std::shared_ptr<twSpeaker> spk = app_ ? app_->getSpeaker() : nullptr ) {
+        const twLiveMixRing &r = spk->liveRing();
+        audio::AudioEngine *eng = spk->getAudioEngine();
+        s += QStringLiteral( " split=%1 holds=%2 holdTimeouts=%3 holdMisses=%4" )
+                 .arg( (qulonglong) r.split() ).arg( (qulonglong) r.holds() )
+                 .arg( (qulonglong) r.holdTimeouts() )
+                 .arg( eng ? (qulonglong) eng->liveHoldMisses() : 0ull );
+    }
     return s;
 }
 
@@ -2726,6 +2776,10 @@ QString SLiveMonitor::describePlan() const
         if( tp.unaligned ) held << QString::fromStdString( tp.name );
     s += QStringLiteral( " auditionHeld=" )
          + ( held.isEmpty() ? QStringLiteral( "-" ) : held.join( ',' ) );
+    // QBX-438, APPENDED: the flux - the top-level members this plan's flip
+    // moves, written as the ring entry's own layer (0: the gate takes the
+    // whole entry).
+    s += QStringLiteral( " flux=%1" ).arg( plan->fluxTracks.size() );
     return s;
 }
 

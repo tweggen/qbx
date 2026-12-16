@@ -245,6 +245,14 @@ public:
     // pump commits it with each entry, so a disarm can gate the entries queued
     // before its tail plan (twLiveMixRing::setDisarmCut). 0 == unstamped.
     std::uint64_t generation     = 0;
+    // THE FLUX (QBX-438, twlivering.h): the top-level members this plan's
+    // flip moves (indices into `tracks`), whose share of the output the pump
+    // writes as the entry's flux layer so the gate applies to them alone.
+    // Only on a LINEAR master whose output is a unity sum of the members:
+    // empty otherwise, and then the gate applies to the whole entry. `fluxTag`
+    // names the set (non-zero iff `fluxTracks` is non-empty).
+    std::vector<int> fluxTracks;
+    std::uint64_t    fluxTag = 0;
 
     // The transport every live-owned processor is rendered under (design D2).
     audio::twLiveTransport transport;

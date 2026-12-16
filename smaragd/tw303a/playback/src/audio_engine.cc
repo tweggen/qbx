@@ -628,8 +628,21 @@ void AudioEngine::updateFrozenPage(uint64_t desiredPos, twComponent *root) {
         // Proposal 60 M8: while a running flip is pending, a page of the NEW
         // alignment is never adopted at the OLD offset; the old offset is
         // served from old pages until maybeFlipReadAhead_() moves.
-        auto heldBack = [this](const std::shared_ptr<twOutputPage> &p) {
+        // QBX-438: so is a page the live lane's flip has not reached yet
+        // (setLiveHoldEpoch) - SOFTLY, see the miss branch below.
+        auto flipHeld = [this](const std::shared_ptr<twOutputPage> &p) {
             return flipHoldEpoch_ != 0 && p && p->contentEpoch.load() >= flipHoldEpoch_;
+        };
+        auto heldBack = [this, &flipHeld](const std::shared_ptr<twOutputPage> &p) {
+            return flipHeld(p) ||
+                   ( liveHoldEpoch_ != 0 && p && p->contentEpoch.load() >= liveHoldEpoch_ );
+        };
+        // The fresh page, judged WITHOUT the live hold: what the miss branch
+        // adopts when nothing older covers the position.
+        auto freshUsable = [&](const std::shared_ptr<twOutputPage> &p) {
+            return p && p->validAspects != 0 && p->contentEpoch.load() >= epochNow &&
+                   !flipHeld(p) && twPageWidthUsable(p.get(), widthNow) &&
+                   p->startPosition == pageStartPos;
         };
         if (page && page->validAspects != 0 &&
             page->contentEpoch.load() >= epochNow &&
@@ -691,6 +704,14 @@ void AudioEngine::updateFrozenPage(uint64_t desiredPos, twComponent *root) {
                 TW_LOGW( "playback", "[AUDIO] Adopted STALE fallback page at %llu, awaiting re-freeze",
                         (unsigned long long)pageStartPos );
             }
+        } else if (liveHoldEpoch_ != 0 && freshUsable(page)) {
+            // QBX-438: the live hold refused the fresh page, and no older one
+            // covers the position: a hold is never worth a silent backing.
+            // The ring's gate still guards the entries (the disarm cut).
+            prevFrozenPage_ = currentFrozenPage_;
+            currentFrozenPage_ = page;
+            liveHoldMisses_.fetch_add(1, std::memory_order_relaxed);
+            notePageLookup(handed ? PageLookup::Handed : PageLookup::Found);
         } else {
             // Page not ready; check if within underrun threshold or too far behind
             int64_t gap = (int64_t)readaheadComputedUpTo_.load(std::memory_order_acquire) - (int64_t)pageStartPos;
@@ -892,6 +913,9 @@ void AudioEngine::maybeFlipReadAhead_(twComponent *root, uint64_t want) {
     const uint64_t fe = pendingFlipEpoch_.load(std::memory_order_relaxed);
     if (fe == kAdoptAtSeek || !root) { flipHoldEpoch_ = 0; return; }   // M6: a seek adopts it
     flipHoldEpoch_ = fe;
+    // QBX-438: the new alignment's pages are the live flip's too, and the
+    // ring still plays entries queued for the old ones: not yet.
+    if (liveHoldEpoch_ != 0 && fe >= liveHoldEpoch_) return;
 
     // Proposal 60 M10: SIGNED. The root-read position is currentPos_ less any
     // lead-in owed, and the new one may lie below 0 (the backing delayed past

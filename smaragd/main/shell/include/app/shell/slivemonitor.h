@@ -58,14 +58,20 @@ class MidiOutScheduler;
  *   3. wire the exclusion (isLiveOwnedLane + applyAudibility) and bump the
  *      render-chain epoch
  *   4. flipEpoch = the ROOT REWIRE's contentEpochNow(), read right after (3)
- *   5. build and publish the plan
- *   6. openLive() if this is the first lane, then requestReposition()
+ *   5. build and publish the plan, the arriving top-level members as its FLUX
+ *      (QBX-438: the gate refuses only them while the page still has them)
+ *   6. openLive() if this is the first lane, then requestPlanReposition():
+ *      the queued run is kept (QBX-436/438), and a top-level arrival's PAGE
+ *      HOLD - published before (3) - keeps the root page the queued blocks
+ *      were made for under them
  *
  * DISARM is the mirror (design D2's "the plan's last block carries flipEpoch'"):
  *   1. retireComponentNodes(closure), release ownership
  *   2. T = the root rewire's contentEpochNow() + 1, and the ring's DISARM CUT
  *      (T, the next plan generation): every entry already queued holds the
- *      departing track too, so it is gated like a tail entry (QBX-437)
+ *      departing track too, so it is gated like a tail entry (QBX-437) -
+ *      and the PAGE HOLD on the same terms (QBX-438), which keeps those
+ *      entries on the page they were made for, so the cut is the fallback
  *   3. un-wire, bump  -> the frozen sum wants the track back (epoch >= T)
  *   4. publish the TAIL plan - the departing members are still rendered - with
  *      flipEpochPrime = T, so the RT keeps summing the ring while the page it
@@ -461,8 +467,11 @@ private:
     // Every registered arrangement root that is a mixer, in name order.
     std::vector<std::pair<QString, SStdMixer *> > arrangementMixers() const;
     void applyExclusion( const SLiveClosure &affected );  // flags -> wiring
+    // QBX-438: `flux` = the top-level members this publication's flip moves
+    // (twLivePlan::fluxTracks); empty for any other publication.
     void publishPlan( const SLiveClosure &closure, std::uint64_t flipEpoch,
-                      std::uint64_t flipEpochPrime );
+                      std::uint64_t flipEpochPrime,
+                      const std::vector<const STrack *> &flux = {} );
     std::uint64_t rootEpoch() const;
     void retireClosureNodes( const SLiveClosure &closure );
     /**
