@@ -329,8 +329,10 @@ public:
      * which is the old page plus the track exactly when the ring's copy and the
      * page's are the same material, and a linear 2.5 ms crossfade when they
      * differ. Before, the page came in hard while the ring faded: the track
-     * doubled for those frames. No crossfade without an older page at that
-     * position, nor while an M8 flip fade runs. Pull thread only.
+     * doubled for those frames. Only the page IN HAND at that position is an
+     * old stream (a frozen page carries no stale predecessor), so a seam fades
+     * once and an edit's re-freeze afterwards is adopted hard; none while an
+     * M8 flip fade runs. Pull thread only.
      */
     void setLiveSeam(std::uint64_t epoch, std::uint32_t fadeFrames)
     { liveSeamEpoch_ = epoch; liveSeamFade_ = fadeFrames; }

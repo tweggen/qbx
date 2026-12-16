@@ -247,9 +247,10 @@ Invariants:
     the same root position over those frames - M8's `fadeOldPage_` /
     `blendFlipFade_`, counted by `liveSeamFades()` - while the ring fades its
     copy out over the same frames. The page used to come in hard on top of
-    the ring's fade-out: the departing track doubled for 120 frames. No seam
-    fade without an older page at that position, nor while an M8 flip fade
-    runs; an adoption outside a seam (an edit) stays hard. Shell inv. 97
+    the ring's fade-out: the departing track doubled for 120 frames. Only the
+    page in hand at that position is an old stream, so a seam fades once and
+    an edit's re-freeze afterwards stays hard; none while an M8 flip fade
+    runs. Shell inv. 97
     item 3 (i); playback_test "QBX-439: the live hand-back seam crossfade".
     While STOPPED there is no root page and the ring is the only position
     authority: out = ring, consumed sequentially from the head. The PRODUCER

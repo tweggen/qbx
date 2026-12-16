@@ -5103,8 +5103,9 @@ race on freed memory, which a passing run cannot show).
            out = old + t (new - old) + (1 - t) ring
        - the old page plus the track exactly when the ring's copy and the
        page's are the same material, a linear 2.5 ms crossfade when they
-       differ. No crossfade without an older page at that position, nor while
-       an M8 flip fade runs. Rejected: cutting the ring hard at the verdict
+       differ. It fades only from the page IN HAND at that position (a frozen
+       page carries no stale predecessor), so a seam fades once and an edit's
+       re-freeze afterwards is adopted hard; none while an M8 flip fade runs. Rejected: cutting the ring hard at the verdict
        (exact on equal material, a step on unequal).
    (j) **THE FREEZE PATH'S RUN SURVIVES THE TAIL (QBX-439; the author's
        `freeze-run-replay-past-preroll-cap-accepted`).** Ownership is

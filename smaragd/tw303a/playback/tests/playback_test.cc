@@ -4640,19 +4640,21 @@ int main()
         }
         CHECK(later == 0 && engine.liveSeamFades() == fades0 + 1,
               "QBX-439 seam: past the seam (and a page boundary) the new page plays, unfaded");
-        // An edit with NO seam epoch is adopted hard, as it always was.
+        // An EDIT after the seam - the disarm epoch still set, as the ring's
+        // cut stays until the next disarm - is adopted hard, as it always was:
+        // the page in hand is already at least T.
         src->sign.store(1);
         src->bumpContentEpoch();
         std::this_thread::sleep_for(std::chrono::milliseconds(300));
         bool hard = false;
         for (int b = 0; b < 20 && !hard; ++b) {
             const uint64_t a3 = engine.currentPosition();
-            engine.setLiveSeam(0, FADE);
+            engine.setLiveSeam(t1, FADE);
             if (pullLR(engine, L, R, BLOCK) != BLOCK) break;
             hard = L[0] == rampVal((long long) a3);
         }
         CHECK(hard && engine.liveSeamFades() == fades0 + 1,
-              "QBX-439 seam: with no seam epoch the page is adopted hard (an edit)");
+              "QBX-439 seam: an edit after the seam (T still set) is adopted hard, not faded");
         engine.setLiveSeam(0, 0);
         engine.stopReadahead();
     }
