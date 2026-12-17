@@ -662,18 +662,33 @@ void AudioEngine::updateFrozenPage(uint64_t desiredPos, twComponent *root) {
             // edit's re-freeze later (T still set) is adopted hard as always.
             // (A frozen page carries no stalePredecessor - freezing clears
             // it - so the page in hand is the only old stream there is.)
-            if (liveSeamEpoch_ != 0 && liveSeamFade_ > 0 && fadeDone_ >= fadeLen_ &&
-                page->contentEpoch.load() >= liveSeamEpoch_ &&
+            // QBX-444: THE ARM SEAM, the mirror (setLiveSeam's armEpoch A).
+            // The page in hand is older than A and still HAS the arriving
+            // track; this one lacks it while the ring brings it in - so it
+            // fades in from the page in hand by the same rule, and the caller
+            // fades the ring in over the same frames (liveArmSeamStarted()).
+            auto crosses = [&](uint64_t seam) {
+                return seam != 0 && page->contentEpoch.load() >= seam &&
+                       currentFrozenPage_->contentEpoch.load() < seam;
+            };
+            if (liveSeamFade_ > 0 && fadeDone_ >= fadeLen_ &&
                 currentFrozenPage_ && currentFrozenPage_->validAspects != 0 &&
                 currentFrozenPage_->startPosition == pageStartPos &&
-                currentFrozenPage_->contentEpoch.load() < liveSeamEpoch_ &&
                 twPageWidthUsable(currentFrozenPage_.get(), widthNow)) {
-                fadeOldPage_   = currentFrozenPage_;
-                fadeOldOffset_ = (std::size_t)(desiredPos - (uint64_t)pageStartPos);
-                fadeLen_  = (uint32_t)std::min<uint64_t>(
-                    liveSeamFade_, (uint64_t)pageSize - fadeOldOffset_);
-                fadeDone_ = 0;
-                liveSeamFades_.fetch_add(1, std::memory_order_relaxed);
+                const bool disarmSeam = crosses(liveSeamEpoch_);
+                const bool armSeam    = crosses(liveArmSeamEpoch_);
+                if (disarmSeam || armSeam) {
+                    fadeOldPage_   = currentFrozenPage_;
+                    fadeOldOffset_ = (std::size_t)(desiredPos - (uint64_t)pageStartPos);
+                    fadeLen_  = (uint32_t)std::min<uint64_t>(
+                        liveSeamFade_, (uint64_t)pageSize - fadeOldOffset_);
+                    fadeDone_ = 0;
+                }
+                if (disarmSeam) liveSeamFades_.fetch_add(1, std::memory_order_relaxed);
+                if (armSeam) {
+                    liveArmSeamStarted_ = true;
+                    liveArmSeamFades_.fetch_add(1, std::memory_order_relaxed);
+                }
             }
             prevFrozenPage_ = currentFrozenPage_;
             currentFrozenPage_ = page;

@@ -278,6 +278,13 @@ void mixStream( float *const *out, std::size_t outChannels, std::size_t frames,
 std::uint64_t pageHoldFor( twLiveMixRing &ring, twLiveMixReader &reader,
                            std::int64_t from, std::int64_t to );
 
+// THE ARM SEAM (QBX-444): the arm epoch the RT plays over [from, to) - the
+// newest `flipEpoch` of a current-run ARM entry (no disarm epoch of its own)
+// overlapping the range - or 0. Asked by the RT before it pulls the root and
+// handed to AudioEngine::setLiveSeam(), so the page that drops the arriving
+// track is crossfaded against the ring's fade-in rather than cut hard.
+std::uint64_t armSeamFor( const twLiveMixRing &ring, std::int64_t from, std::int64_t to );
+
 }  // namespace twlive
 
 class twLiveMixRing {

@@ -42,6 +42,21 @@
   rendered as a tail (QBX-440). Flip's channel is asserted up to that
   disarm.
 
+  QBX-444: AND FRAME BY FRAME THROUGH EVERY ARM (sine-predictor windows, one
+  per channel: Stay's E4 on 0, Flip's A4 on 1). MEASURED ON MAIN (902da469),
+  3 of 3 runs: Stay's own arm (the lane opens at 1 s) dipped Stay to 0 over
+  the ring's fade-in, 0.147 at 48128 in every capture; Flip's HELD arm in (B)
+  0.129 at 134144 / 0.039 at 135168 (2 of 3: where in the cycle it lands).
+  Flip's arms in (A) did not dip - the flip's first entries are summed at
+  full under the page hold, over a page cut hard: exact - and are gated
+  because the fix crossfades that page now and must fade the flux in with
+  it, or Flip doubles. FIXED: the arm's mirror of the hand-back crossfade
+  (shell inv. 97 item 3 (i)). LEFT OUT, not this ticket's: a step at each of
+  Flip's DISARMS in (A) on its channel (0.155 at 146433, 0.121 at 242688)
+  and a PHASE step of STAY at the second (0.152 at 242689: Stay's live voice
+  re-chased with its note held past the 4 s pre-roll) - QBX-449. Stay's
+  window in (A) ends before it.
+
   (C) THE KEYBOARD AUDITION (QBX-434, shell inv. 101): the piano roll's key
       column pressed on Flip's clip at 2 s (E5) and released at 3 s - Flip,
       not armed, is HELD in the live lane for the gesture and its tail, a
@@ -98,6 +113,16 @@
     <dump-playback-capture filename="flip.wav" minFrames="330000"/>
     <assert-audio-continuity filename="flip.wav" channel="0" startFrame="52000" frameCount="272000" maxGapFrames="64" maxStep="-1" silenceLevel="0.002"/>
     <assert-audio-continuity filename="flip.wav" channel="1" startFrame="52000" frameCount="272000" maxGapFrames="64" maxStep="-1" silenceLevel="0.002"/>
+    <!-- QBX-444: frame by frame through the ARMS - Stay's (the lane opens,
+         1 s), Flip's twice (a page hold, Flip the flux) - each a sine-predictor
+         window on its own channel. Left out: Flip's disarms (146432, 242688:
+         steps on #550's build with members staying, see the header). -->
+    <assert-audio-continuity filename="flip.wav" channel="0" startFrame="30000" frameCount="206000"
+                             frequency="329.627557" maxResidual="0.01"/>
+    <assert-audio-continuity filename="flip.wav" channel="1" startFrame="90000" frameCount="53000"
+                             frequency="440" maxResidual="0.01"/>
+    <assert-audio-continuity filename="flip.wav" channel="1" startFrame="150000" frameCount="89000"
+                             frequency="440" maxResidual="0.01"/>
     <assert-audio-energy filename="flip.wav" channel="0" startFrame="52000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
     <assert-audio-energy filename="flip.wav" channel="0" startFrame="60000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
     <assert-audio-energy filename="flip.wav" channel="0" startFrame="68000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
@@ -189,6 +214,12 @@
     <dump-playback-capture filename="held.wav" minFrames="330000"/>
     <assert-audio-continuity filename="held.wav" channel="0" startFrame="52000" frameCount="272000" maxGapFrames="64" maxStep="-1" silenceLevel="0.002"/>
     <assert-audio-continuity filename="held.wav" channel="1" startFrame="52000" frameCount="140000" maxGapFrames="64" maxStep="-1" silenceLevel="0.002"/>
+    <!-- QBX-444: frame by frame through Stay's arm and Flip's HELD arm (the
+         flux refused 800 ms, then faded in as the page that ends it lands) -->
+    <assert-audio-continuity filename="held.wav" channel="0" startFrame="30000" frameCount="264000"
+                             frequency="329.627557" maxResidual="0.01"/>
+    <assert-audio-continuity filename="held.wav" channel="1" startFrame="90000" frameCount="100000"
+                             frequency="440" maxResidual="0.01"/>
     <assert-audio-energy filename="held.wav" channel="0" startFrame="52000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
     <assert-audio-energy filename="held.wav" channel="0" startFrame="60000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
     <assert-audio-energy filename="held.wav" channel="0" startFrame="68000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
@@ -259,6 +290,9 @@
     <toggle-playback play="0"/>
     <dump-playback-capture filename="aud.wav" minFrames="330000"/>
     <assert-audio-continuity filename="aud.wav" channel="0" startFrame="52000" frameCount="272000" maxGapFrames="64" maxStep="-1" silenceLevel="0.002"/>
+    <!-- QBX-444: Stay frame by frame through its own arm and Flip's hold -->
+    <assert-audio-continuity filename="aud.wav" channel="0" startFrame="30000" frameCount="264000"
+                             frequency="329.627557" maxResidual="0.01"/>
     <assert-audio-energy filename="aud.wav" channel="0" startFrame="52000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
     <assert-audio-energy filename="aud.wav" channel="0" startFrame="60000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
     <assert-audio-energy filename="aud.wav" channel="0" startFrame="68000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>

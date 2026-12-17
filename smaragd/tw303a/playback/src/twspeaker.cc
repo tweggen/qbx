@@ -1310,10 +1310,28 @@ std::size_t twSpeaker::renderCallbackBody(float *out, std::size_t frames,
             // QBX-439: THE HAND-BACK SEAM. The re-summed page a disarm waits
             // for (epoch >= the ring's disarm cut) is crossfaded in from the
             // page it replaces, over the frames the ring fades its copy out.
+            // QBX-444: and the ARM seam, the mirror: the page that drops the
+            // arriving track (epoch >= the arm epoch of the entries this pull
+            // plays) is crossfaded in from the page in hand while the ring
+            // fades the track in - forced below, over the same frames.
             engine->setLiveSeam(
                 (liveOn && !closureLive) ? liveRing_.disarmCutEpoch() : 0,
-                liveCrossfadeFrames_.load(std::memory_order_relaxed));
+                liveCrossfadeFrames_.load(std::memory_order_relaxed),
+                (liveOn && !closureLive)
+                    ? twlive::armSeamFor(liveRing_, blockStart,
+                                         blockStart + (std::int64_t) frames)
+                    : 0);
             outFrames = (std::size_t) engine->pullBlock(chans, pullCh, frames);
+            // The engine began the arm seam's crossfade at this pull's first
+            // frame: the ring fades the arriving track IN from there, whatever
+            // it did before (a lane that opened at the flip starts from a
+            // fresh fade anyway; entries summed at full under a page hold -
+            // the members already live - would otherwise bring it in hard on
+            // top of the fading page: doubled).
+            if (engine->liveArmSeamStarted()) {
+                liveFade_.fadingOut = false;
+                liveFade_.fadeDone  = 0;
+            }
         }
         if (startDiag) {
             startDiagLookup_.store((std::uint8_t) engine->lastPageLookup(),

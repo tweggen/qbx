@@ -252,6 +252,18 @@ Invariants:
     an edit's re-freeze afterwards stays hard; none while an M8 flip fade
     runs. Shell inv. 97
     item 3 (i); playback_test "QBX-439: the live hand-back seam crossfade".
+    AMENDED BY QBX-444 (2026-12-17): THE ARM SEAM IS ITS MIRROR. The RT also
+    hands the engine the arm epoch of the entries the pull plays
+    (`twlive::armSeamFor`, `setLiveSeam`'s third argument). The page that
+    ends the arm (at least that new, the page in hand older) is faded in
+    from the page in hand by the same rule, the pull reports it
+    (`liveArmSeamStarted()`, counted by `liveArmSeamFades()`), and twSpeaker
+    restarts the ring's fade-in (`twLiveMixState`: not fading out, nothing
+    done) before the sum, so the ring fades the arriving track - the flux
+    alone in a split entry - IN over the same frames. It used to come in
+    hard under the ring's fade-in: the track dipped for 120 frames.
+    playback_test "QBX-444: the live arm seam crossfade" and "QBX-444: the
+    arm seam through the real callback".
     While STOPPED there is no root page and the ring is the only position
     authority: out = ring, consumed sequentially from the head. The PRODUCER
     keeps its half of that: stopped, `LiveGraphPump` does not sum any
