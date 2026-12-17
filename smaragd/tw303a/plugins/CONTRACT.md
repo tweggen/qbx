@@ -1748,50 +1748,78 @@ different views of the same type.
     view); `vst3_host_test` now polls a view-less `twVst3Editor`, which reads
     the handler exactly as one over a view does.
 
-    **SINCE QBX-435 THE MARK ALSO RE-FREEZES THE INSERT AND EVERYTHING ABOVE
-    IT.** A state change that is not a parameter can be AUDIBLE -- a preset
-    picked in the plugin's own browser, a mode it does not expose, a sample it
-    loads -- and the plugin's DSP follows it at once, so the pages frozen before
-    it kept the old sound: measured on main 902da469 with
-    `tw.test.clap.statelevel` (a saved Level that is not a parameter, 1 -> 2.5,
-    then `mark_dirty()`), a Play pass and a render after the mark both read
-    unity, and the slot was never invalidated. The host cannot tell an audible
-    mark from an inaudible one (NassauEQ's analyzer strip), and comparing state
-    blobs would add a save per mark and still miss a plugin that keeps its DSP
-    state out of its blob, so EVERY reported mark is answered as an edit:
-    `SPluginNativeEditor::onPoll()` calls `SPluginSlot::notifyPluginStateChanged()`,
-    which is `notifyPluginEdited()` -- the latency look, the processor's
-    parameter epoch, `invalidateAbove()` -- beside QBX-313's modified mark,
-    which stays. One route serves both formats: VST3 `setDirty` reaches the
-    same `stateDirty` field through `twVst3Editor::poll()`, whose copy of the
-    flag `vst3_host_test` now gates over a view-less editor.
-    THE COST, measured (`assert-plugin-latency`'s `rendered=`, frames
-    `render()` handed the plugin): one mark is ONE invalidation of the marking
-    slot, exactly what one knob edit costs. Stopped, it renders nothing by
-    itself; the next read re-renders what it reads (a 5 s render: 262144
-    frames on the marking insert and on the one above it, none on another
-    track). Playing, the readahead re-renders its window at once (327680
-    frames for a mark 1 s into a 5 s project). Marks coalesce into one per
-    editor poll, so the ceiling is the poll's ~30 per second -- the same
-    ceiling a knob dragged in the plugin's window already has. The worst plugin
-    there could be, one that marks on every poll (`tw.test.clap.dirty` under
-    `TW_TESTCLAP_DIRTY_EVERY_FLUSH=1`), cost 31 invalidations and about 6.5 M
-    re-rendered frames per second on one arithmetic-only insert; playback
-    started in 101 ms and played clean, and a chain too heavy to re-render at
-    that rate would starve as it would under a knob wiggled without pause.
-    NassauEQ marks only on an analyzer-strip click: one re-freeze per click.
-    VST3 `restartComponent( kParamValuesChanged )` ALONE IS NOT A MARK, and is
-    still dropped by the poll: JUCE's `updateHostDisplay()` raises it with its
-    default change report, Dexed sends it during setup (proposal 33 §4.1), and
-    such traffic can answer the host's own activation from outside inv. 53's
-    window -- re-freezing on it could re-open the reset loop that invariant
-    closed. A VST3 plugin that changes its sound through a preset and reports
-    only `kParamValuesChanged` therefore still leaves frozen pages stale; so
-    does a CLAP plugin that reports only `params.rescan( CLAP_PARAM_RESCAN_VALUES )`.
+    **SINCE QBX-435 A MARK MAY RE-FREEZE THE INSERT AND EVERYTHING ABOVE IT --
+    DEBOUNCED, AND ONLY IF THE STATE MOVED** (the author's review of #552,
+    convention `plugin-state-mark-debounced-and-compared`). A state change that
+    is not a parameter can be AUDIBLE -- a preset picked in the plugin's own
+    browser, a mode it does not expose, a sample it loads -- and the plugin's
+    DSP follows it at once, so the pages frozen before it kept the old sound:
+    measured on main 902da469 with `tw.test.clap.statelevel` (a saved Level
+    that is not a parameter, 1 -> 2.5, then `mark_dirty()`), a Play pass and a
+    render after the mark both read unity, and the slot was never invalidated.
+    `SPluginNativeEditor::onPoll()` now hands every drained mark to
+    `SPluginSlot::notePluginStateMark( ms )`, beside QBX-313's modified mark,
+    which stays IMMEDIATE:
+    - **The window.** A mark opens, or EXTENDS, the slot's single-shot window
+      of `plugins/stateMarkDebounceMs` (a per-user ROAMING preference, shell
+      inv. 81's look-and-feel group, on the Options dialog's Plugins page;
+      default 250 ms, 0..5000, 0 = compare on the next event-loop turn). It is
+      read at every mark, so a change applies to the next one. The window is
+      the SLOT's, so it runs on after the editor closes.
+    - **The compare.** When the window closes the slot fetches the plugin's
+      state through the project save's own read (`twPlugin::saveState()` of
+      bus 0's instance), hashes it once (FNV-1a 64 and the size), and calls
+      `notifyPluginEdited()` -- the latency look, the processor's epoch,
+      `invalidateAbove()` -- only if it differs from the BASELINE.
+    - **The baseline** is the state at the slot's last freeze or re-freeze,
+      whatever caused it: taken when a native editor opens (before the
+      plugin's GUI exists -- a mark can only come from that GUI -- and not
+      while a window is pending, whose change it might already hold), on
+      every `invalidateAbove()` (a knob, a reload, a bypass, a mark's own
+      re-freeze) and after `restoreState()`. An invalidation with no editor
+      open and no window pending DROPS the baseline instead of fetching (no
+      mark can follow it before an editor opens again), so a slot whose
+      plugin never marks never pays for a fetch; a compare with no valid
+      baseline re-freezes. So a UI-only mark (NassauEQ's analyzer strip), a
+      burst of marks, and a change undone inside the window re-freeze
+      nothing, and a mark after a knob compares against the knob's state.
+    THE COST, measured (`assert-plugin-latency`'s appended `rendered=`,
+    `marks=`, `compares=`, `stateRefreezes=`): the fetch and hash of the
+    fixtures' 24- and 40-byte CLAP blobs take 2-3 us; NassauDigital's state is
+    an 8-byte header by construction (the program and its samples live in the
+    model, proposal 56 A3), so the heaviest state reachable through this path
+    is no heavier. A third-party plugin that keeps megabytes in its chunk pays
+    one fetch per window, plus one per re-freeze while its editor is open (a
+    knob dragged in its window: up to the poll's ~30 per second) -- measure
+    such a plugin before calling that cheap. A REAL change re-freezes as one
+    knob edit does: one invalidation; stopped it renders nothing by itself
+    (the next 5 s render re-rendered 262144 frames on the marking insert and
+    the one above it, none on another track); playing, the readahead re-makes
+    its window at once. The worst plugin there could be, one that marks on
+    every poll and changes nothing (`tw.test.clap.dirtyloop`): re-freezing on
+    every mark cost 31 invalidations and about 6.5 M re-rendered frames per
+    second on one insert; debounced and compared it cost 127 marks over 4 s of
+    open window and playback, NO invalidation, no extra rendered frame, and
+    ONE compare after the window closed. The price of the debounce: a plugin
+    that marks at least once per window for as long as its editor is open
+    defers the compare -- and an audible change it made -- until it stops.
+    VST3 `setDirty` takes the same route: `twVst3Editor::poll()` copies it
+    into the same `stateDirty` field, which `vst3_host_test` gates over a
+    view-less editor. **Not covered (QBX-450):** VST3 `restartComponent(
+    kParamValuesChanged )` ALONE is not a mark and is still dropped by the
+    poll -- JUCE's `updateHostDisplay()` raises it with its default change
+    report, Dexed sends it during setup (proposal 33 §4.1), and such traffic
+    can answer the host's own activation from outside inv. 53's window -- and
+    CLAP `params.rescan( CLAP_PARAM_RESCAN_VALUES )` is recorded and never
+    consumed. A plugin that reports a preset change only those ways still
+    leaves frozen pages stale.
     Gated end to end by `qxa.plugin_state_edit_frozen_pages` (three
-    `tw.test.clap.statelevel` inserts, a mark each: stopped then Play, while
-    playing, stopped then render, all over pages frozen before the mark, and
-    one invalidation per mark).
+    `tw.test.clap.statelevel` inserts, a mark each -- stopped then Play, while
+    playing, stopped then render -- all over pages frozen before the mark, the
+    change heard after the window, one mark, one compare, one re-freeze each)
+    and `qxa.plugin_state_mark_debounce` (a UI-only mark, a change undone, a
+    burst, a knob inside the window, window 0, a 3 s window not heard before it
+    closes and heard after, the option as the Options page shows it).
 
 70. **AN OPEN EDITOR'S POLL FLUSHES A PROCESSING INSTANCE ON EVERY TICK, ASKED
     OR NOT (QBX-226).** A CLAP plugin asks for a flush only while it is NOT
