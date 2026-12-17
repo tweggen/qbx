@@ -530,6 +530,10 @@ bool SPluginNativeEditor::attachPlugin()
     audio::twPlugin *p = livePluginOf( slot_ );
     if( !p ) return false;
 
+    // QBX-435: the state the pages were frozen from, taken before the plugin's
+    // GUI exists - a mark can only come from that GUI.
+    if( slot_ ) slot_->captureStateBaselineAtOpen();
+
     editor_ = p->createEditor();
     if( !editor_ ) return false;
 
@@ -834,17 +838,19 @@ void SPluginNativeEditor::onPoll()
     // the close below, which returns: a mark made just before a plugin closed
     // its own window is still a change.
     //
-    // ...AND THE INSERT IS RE-FROZEN, with everything above it (QBX-435). The
-    // change may be audible - a preset picked in the plugin's own browser - and
-    // pages frozen before it would keep the old sound: the plugin's DSP moved
-    // and the host has no other way to hear of it. Whether it IS audible the
-    // host cannot tell, so every mark costs one invalidation, as a knob edit
-    // does; the marks of one poll are one (twEditorFeedback::stateDirty).
+    // ...AND THE SLOT IS TOLD, which may RE-FREEZE the insert and everything
+    // above it (QBX-435). The change may be audible - a preset picked in the
+    // plugin's own browser - and pages frozen before it would keep the old
+    // sound. Not on every mark (convention plugin-state-mark-debounced-and-
+    // compared): the mark opens or extends the slot's window, and when it
+    // closes the slot compares the plugin's state with the frozen one. The
+    // modified mark above never waits for it.
     if( fb.stateDirty ) {
         TW_LOGI( "pluginui", "native editor: plugin marked its state dirty; "
-                 "project modified, insert re-frozen" );
+                 "project modified, state compare scheduled" );
         SApplication::app().markProjectModified();
-        if( slot_ ) slot_->notifyPluginStateChanged();
+        if( slot_ )
+            slot_->notePluginStateMark( SSettings::instance().pluginStateMarkDebounceMs() );
     }
 
     if( fb.closeRequested ) {

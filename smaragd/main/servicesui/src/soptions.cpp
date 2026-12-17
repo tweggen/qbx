@@ -66,6 +66,9 @@ QVariant SOpt::def( const QString &key )
     // Empty = All. A format cannot be the default: which formats exist is a
     // property of the machine, and "au" would mean an empty browser on Linux.
     if( key == PluginBrowserFormat ) return QString();
+    // QBX-435: a quarter second coalesces a click's burst of marks (and a mark
+    // undone inside it) and is still heard as "at once" after the click.
+    if( key == PluginStateMarkDebounceMs ) return 250;
 
     // MIDI (proposal 37 P7b). Note-on chase is OFF by default for MIDI OUT -
     // see the key's comment; controller chase is not optional.

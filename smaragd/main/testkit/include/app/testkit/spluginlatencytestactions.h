@@ -63,6 +63,50 @@ private:
     QString absent_;
 };
 
+/**
+ * QBX-435: the Plugins page's per-user preference, through the REAL
+ * SOptionsDialog built off screen (the assert-/set-mixing-options pattern).
+ *
+ * `assert-plugin-options contains=""` -- a substring of
+ * SOptionsDialog::describePluginsPage() (`stateMarkDebounceMs=<n>`), so the
+ * page SHOWS what the INI holds. REQUIRED.
+ *
+ * `set-plugin-options stateMarkDebounceMs="<n>"` -- sets the spin box through
+ * SOptionsDialog::setPluginsControl() (a value outside its range is REFUSED
+ * and nothing is pressed) and presses OK, which writes only the controls that
+ * changed (servicesui inv. 15). Writes the per-user INI as set-option does.
+ * Not undoable.
+ */
+class SAssertPluginOptionsAction : public SAction
+{
+public:
+    SAssertPluginOptionsAction() {}
+    SApplyResult apply( SProject *project ) override;
+    QString name() const override { return QStringLiteral( "assert-plugin-options" ); }
+    void writeXml( QDomElement &elem ) const override;
+    bool readXml( const QDomElement &elem, int version ) override;
+    QStringList knownAttributes() const override
+    { return { QStringLiteral( "contains" ) }; }
+
+private:
+    QString contains_;
+};
+
+class SSetPluginOptionsAction : public SAction
+{
+public:
+    SSetPluginOptionsAction() {}
+    SApplyResult apply( SProject *project ) override;
+    QString name() const override { return QStringLiteral( "set-plugin-options" ); }
+    void writeXml( QDomElement &elem ) const override;
+    bool readXml( const QDomElement &elem, int version ) override;
+    QStringList knownAttributes() const override
+    { return { QStringLiteral( "stateMarkDebounceMs" ) }; }
+
+private:
+    QString stateMarkDebounceMs_;
+};
+
 class SPluginResetStormAction : public SAction
 {
 public:

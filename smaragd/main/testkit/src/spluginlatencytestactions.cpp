@@ -11,6 +11,9 @@
 #include "app/objects/track/spluginchain.h"
 #include "app/objects/track/spluginslot.h"
 #include "app/objects/track/strack.h"
+#include "app/servicesui/soptionsdialog.h"
+
+#include <QDialog>
 
 namespace {
 
@@ -150,6 +153,70 @@ static const bool s_reg_assert_plugin_latency = (
     SActionRegistry::instance().registerType(
         QStringLiteral( "assert-plugin-latency" ),
         []{ return new SAssertPluginLatencyAction; } ), true );
+
+// --- assert-plugin-options / set-plugin-options (QBX-435) --------------------
+
+SApplyResult SAssertPluginOptionsAction::apply( SProject * )
+{
+    SOptionsDialog dialog( nullptr );
+    const QString desc = dialog.describePluginsPage();
+    if( !desc.contains( contains_ ) ) {
+        qWarning().noquote() << "assert-plugin-options FAILED: got" << desc
+                             << "want contains" << contains_;
+        return { false, nullptr };
+    }
+    qInfo().noquote() << "assert-plugin-options OK" << desc;
+    return { true, nullptr };
+}
+
+void SAssertPluginOptionsAction::writeXml( QDomElement &elem ) const
+{
+    elem.setAttribute( "contains", contains_ );
+}
+
+bool SAssertPluginOptionsAction::readXml( const QDomElement &elem, int )
+{
+    contains_ = elem.attribute( "contains" );
+    return !contains_.isEmpty();
+}
+
+SApplyResult SSetPluginOptionsAction::apply( SProject * )
+{
+    SOptionsDialog dialog( nullptr );
+    const QString why =
+        dialog.setPluginsControl( QStringLiteral( "stateMarkDebounceMs" ), stateMarkDebounceMs_ );
+    if( !why.isEmpty() ) {
+        qWarning().noquote() << "set-plugin-options: refused -" << why;
+        return { false, nullptr };
+    }
+    const QString shown = dialog.describePluginsPage();
+    // The dialog's own OK, through a QDialog* (done() is a private override).
+    QDialog *base = &dialog;
+    base->accept();
+    qInfo().noquote() << "set-plugin-options: applied" << shown;
+    return { true, nullptr };
+}
+
+void SSetPluginOptionsAction::writeXml( QDomElement &elem ) const
+{
+    elem.setAttribute( "stateMarkDebounceMs", stateMarkDebounceMs_ );
+}
+
+bool SSetPluginOptionsAction::readXml( const QDomElement &elem, int )
+{
+    stateMarkDebounceMs_ = elem.attribute( "stateMarkDebounceMs" );
+    return !stateMarkDebounceMs_.isEmpty();
+}
+
+static const bool s_reg_assert_plugin_options = (
+    SActionRegistry::instance().registerType(
+        QStringLiteral( "assert-plugin-options" ),
+        []{ return new SAssertPluginOptionsAction; } ), true );
+
+static const bool s_reg_set_plugin_options = (
+    SActionRegistry::instance().registerType(
+        QStringLiteral( "set-plugin-options" ),
+        []{ return new SSetPluginOptionsAction; } ), true );
 
 static const bool s_reg_plugin_reset_storm = (
     SActionRegistry::instance().registerType(

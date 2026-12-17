@@ -11,7 +11,7 @@
  * It is written in C on purpose: a C DLL has no libstdc++/libgcc import, so it
  * loads regardless of where the test binary runs from or what is on PATH.
  *
- * EIGHTEEN entry points:
+ * TWENTY entry points:
  *
  *   tw.test.clap.gain         2 in / 2 out effect     (M1)
  *   tw.test.clap.stereoskew   2 in / 2 out effect     (M3)
@@ -25,9 +25,6 @@
  *   tw.test.clap.duck         stereo in + stereo SIDECHAIN in / stereo out (55 M3)
  *   tw.test.clap.splittail    split whose main out is a DECAYING ENVELOPE  (QBX-264)
  *   tw.test.clap.dirty        gui whose show() calls clap_host_state::mark_dirty (QBX-313)
- *                             (TW_TESTCLAP_DIRTY_EVERY_FLUSH=1: also from every
- *                             params.flush() while shown, i.e. on every editor
- *                             poll - QBX-435's worst-case cost measurement)
  *   tw.test.clap.sine.midi    the sine with a MIDI-1.0-only note input       (QBX-341)
  *   tw.test.clap.latency      gain + a RUNTIME latency, re-reported on every reset
  *                                                       (proposal 60 M1, QBX-406)
@@ -38,6 +35,11 @@
  *   tw.test.clap.statelevel   gui whose show() changes the SOUND through saved
  *                             state that is NOT a parameter, then calls
  *                             clap_host_state::mark_dirty               (QBX-435)
+ *   tw.test.clap.statetoggle  statelevel whose hide() puts Level back to 1 and
+ *                             marks again: a change undone        (QBX-435)
+ *   tw.test.clap.dirtyloop    dirty that ALSO marks from every params.flush()
+ *                             while shown, i.e. on every editor poll, with no
+ *                             change at all: the worst marker      (QBX-435)
  *
  * --- tw.test.clap.statelevel (QBX-435) ------------------------------------------
  *
@@ -288,6 +290,8 @@
 #define TW_TESTCLAP_WIDEN_ID   "tw.test.clap.widen"
 #define TW_TESTCLAP_GUIPROC_ID "tw.test.clap.guiproc"
 #define TW_TESTCLAP_STATELEVEL_ID "tw.test.clap.statelevel"
+#define TW_TESTCLAP_STATETOGGLE_ID "tw.test.clap.statetoggle"
+#define TW_TESTCLAP_DIRTYLOOP_ID  "tw.test.clap.dirtyloop"
 
 /* Which behaviour this instance has. tw.test.clap.gui and
  * tw.test.clap.restart share GAIN's, and are told apart by hasGui /
@@ -636,6 +640,32 @@ static const clap_plugin_descriptor_t s_desc_statelevel = {
    .features     = s_features,
 };
 
+static const clap_plugin_descriptor_t s_desc_statetoggle = {
+   .clap_version = CLAP_VERSION_INIT,
+   .id           = TW_TESTCLAP_STATETOGGLE_ID,
+   .name         = "Smaragd Test State Toggle",
+   .vendor       = "Smaragd",
+   .url          = "https://github.com/tweggen/qbx",
+   .manual_url   = "",
+   .support_url  = "",
+   .version      = "1.0.0",
+   .description  = "Test fixture: statelevel whose hide() undoes the level and marks again",
+   .features     = s_features,
+};
+
+static const clap_plugin_descriptor_t s_desc_dirtyloop = {
+   .clap_version = CLAP_VERSION_INIT,
+   .id           = TW_TESTCLAP_DIRTYLOOP_ID,
+   .name         = "Smaragd Test Dirty Loop",
+   .vendor       = "Smaragd",
+   .url          = "https://github.com/tweggen/qbx",
+   .manual_url   = "",
+   .support_url  = "",
+   .version      = "1.0.0",
+   .description  = "Test fixture: windowless GUI that marks its state dirty on every flush, changing nothing",
+   .features     = s_features,
+};
+
 static const clap_plugin_descriptor_t s_desc_arp = {
    .clap_version = CLAP_VERSION_INIT,
    .id           = TW_TESTCLAP_ARP_ID,
@@ -727,11 +757,13 @@ typedef struct {
     * parameter; show() moves it to 2.5 and calls mark_dirty(). See the
     * header. 1.0 for every other id, which leaves their output untouched. */
    int      stateLevelOnShow;
-   /* tw.test.clap.dirty with TW_TESTCLAP_DIRTY_EVERY_FLUSH=1 in the
-    * environment: ALSO mark the state dirty from every params.flush() while
-    * the GUI is shown - the worst plugin there could be, one that marks on
-    * every editor poll (QBX-435's cost measurement). */
+   /* tw.test.clap.dirtyloop: ALSO mark the state dirty from every
+    * params.flush() while the GUI is shown - the worst plugin there could be,
+    * one that marks on every editor poll and changes nothing (QBX-435). */
    int      marksDirtyEveryFlush;
+   /* tw.test.clap.statetoggle: hide() puts Level back to 1 and marks again,
+    * so a window of marks ends where it began (QBX-435). */
+   int      revertsOnHide;
    double   stateLevel;
    int      guiAttaches;
    int      guiCreated;
@@ -2260,6 +2292,16 @@ static bool tc_gui_hide( const clap_plugin_t *p )
 {
    tw_testclap_t *self = (tw_testclap_t *)p->plugin_data;
    self->guiShown = 0;
+   /* tw.test.clap.statetoggle: the change is undone, and said so (QBX-435). */
+   if( self->revertsOnHide ) {
+      self->stateLevel = 1.0;
+      if( self->host && self->host->get_extension ) {
+         const clap_host_state_t *hs =
+            (const clap_host_state_t *)self->host->get_extension( self->host, CLAP_EXT_STATE );
+         if( hs && hs->mark_dirty )
+            hs->mark_dirty( self->host );
+      }
+   }
    return true;
 }
 
@@ -2306,7 +2348,7 @@ static void tc_on_main_thread( const clap_plugin_t *p )
 static uint32_t tc_factory_count( const clap_plugin_factory_t *f )
 {
    (void)f;
-   return 18;
+   return 20;
 }
 
 static const clap_plugin_descriptor_t *
@@ -2331,6 +2373,8 @@ tc_factory_descriptor( const clap_plugin_factory_t *f, uint32_t index )
    if( index == 15 ) return &s_desc_widen;
    if( index == 16 ) return &s_desc_guiproc;
    if( index == 17 ) return &s_desc_statelevel;
+   if( index == 18 ) return &s_desc_statetoggle;
+   if( index == 19 ) return &s_desc_dirtyloop;
    return NULL;
 }
 
@@ -2380,6 +2424,10 @@ static const clap_plugin_t *tc_factory_create( const clap_plugin_factory_t *f,
                                                  { kind = TW_KIND_GAIN; desc = &s_desc_guiproc; }
    else if( !strcmp( id, TW_TESTCLAP_STATELEVEL_ID ) )
                                                  { kind = TW_KIND_GAIN; desc = &s_desc_statelevel; }
+   else if( !strcmp( id, TW_TESTCLAP_STATETOGGLE_ID ) )
+                                                 { kind = TW_KIND_GAIN; desc = &s_desc_statetoggle; }
+   else if( !strcmp( id, TW_TESTCLAP_DIRTYLOOP_ID ) )
+                                                 { kind = TW_KIND_GAIN; desc = &s_desc_dirtyloop; }
    else                                          { return NULL; }
 
    tw_testclap_t *self = (tw_testclap_t *)calloc( 1, sizeof( tw_testclap_t ) );
@@ -2397,14 +2445,12 @@ static const clap_plugin_t *tc_factory_create( const clap_plugin_factory_t *f,
    self->active     = 0;
    self->restartsOnReset = !strcmp( id, TW_TESTCLAP_RESTART_ID );
    self->zeroOnReattach = !strcmp( id, TW_TESTCLAP_REOPEN_ID );
-   self->marksDirtyOnShow = !strcmp( id, TW_TESTCLAP_DIRTY_ID );
+   self->marksDirtyEveryFlush = !strcmp( id, TW_TESTCLAP_DIRTYLOOP_ID );
+   self->marksDirtyOnShow = !strcmp( id, TW_TESTCLAP_DIRTY_ID ) || self->marksDirtyEveryFlush;
+   self->revertsOnHide = !strcmp( id, TW_TESTCLAP_STATETOGGLE_ID );
    self->flushOnlyIdle = !strcmp( id, TW_TESTCLAP_GUIPROC_ID );
-   self->stateLevelOnShow = !strcmp( id, TW_TESTCLAP_STATELEVEL_ID );
+   self->stateLevelOnShow = !strcmp( id, TW_TESTCLAP_STATELEVEL_ID ) || self->revertsOnHide;
    self->stateLevel = 1.0;
-   if( self->marksDirtyOnShow ) {
-      const char *every = getenv( "TW_TESTCLAP_DIRTY_EVERY_FLUSH" );
-      self->marksDirtyEveryFlush = every && every[0] == '1';
-   }
    self->hasGui     = !strcmp( id, TW_TESTCLAP_GUI_ID ) || self->restartsOnReset ||
                       self->zeroOnReattach || self->marksDirtyOnShow || self->flushOnlyIdle ||
                       self->stateLevelOnShow;

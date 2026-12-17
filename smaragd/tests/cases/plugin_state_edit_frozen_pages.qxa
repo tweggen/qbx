@@ -35,14 +35,28 @@
        and a Play pass and a render after the mark both read 0.0145722 - unity,
        the 2.5x lost over the frozen pages.
 
-       THE COST (assert-plugin-latency's invalidations= and rendered=): one
-       mark is ONE invalidation of the marking slot, like one knob edit, and
-       with the transport stopped it renders NOTHING by itself - the frames
-       are re-rendered when something next reads them. -->
+       DEBOUNCED AND COMPARED (the author's review of #552, convention
+       plugin-state-mark-debounced-and-compared): a mark opens the slot's
+       window (plugins/stateMarkDebounceMs, 250 ms by default; each section
+       waits 600 ms), and when it closes the plugin's state is hashed and
+       compared with the state the pages were frozen from. Here every mark
+       DID change the state, so each section asserts one mark, one compare,
+       one re-freeze (marks= compares= stateRefreezes=, appended to
+       assert-plugin-latency) and hears the change after the window. What is
+       NOT re-frozen - a UI-only mark, a burst, a change undone, the window
+       setting - is plugin_state_mark_debounce.qxa.
+
+       THE COST (invalidations= and rendered=): the re-freeze is ONE
+       invalidation of the marking slot, like one knob edit, and with the
+       transport stopped it renders NOTHING by itself - the frames are
+       re-rendered when something next reads them. -->
 
   <setup project="new"/>
 
   <actions>
+    <!-- The shipped window, spelled out so a run against a shared settings
+         dir is the same run (ctest gives every case its own). -->
+    <set-option key="plugins/stateMarkDebounceMs" value="250"/>
     <add-track index="-1"/>
     <add-sample trackIndex="0" filePath="../test_autosaw.wav" timePos="0"/>
     <set-track-volume trackPath="0" volume="-24"/>
@@ -73,13 +87,14 @@
     <assert-plugin-latency trackPath="0" slotIndex="1" contains="|rendered=262144|"/>
 
     <!-- ===== 1. The MIDDLE insert marks its state with the transport
-         STOPPED, then Play from the same place. The mark is one
-         invalidation and, stopped, renders nothing by itself. -->
+         STOPPED, then Play from the same place. After the window the mark is
+         one invalidation and, stopped, renders nothing by itself. -->
     <plugin-native-editor trackIndex="0" slotIndex="1" action="open" expectOpen="1"/>
-    <wait-ms ms="300"/>
+    <wait-ms ms="600"/>
     <assert-log contains="plugin marked its state dirty" minCount="1"/>
     <plugin-native-editor trackIndex="0" slotIndex="1" action="close" expectOpen="0"/>
     <assert-plugin-latency trackPath="0" slotIndex="1" contains="|invalidations=1|"/>
+    <assert-plugin-latency trackPath="0" slotIndex="1" contains="|marks=1|compares=1|stateRefreezes=1|"/>
     <assert-plugin-latency trackPath="0" slotIndex="1" contains="|rendered=262144|"/>
     <set-locator position="0"/>
     <toggle-playback play="1"/>
@@ -104,13 +119,15 @@
     <assert-audio-energy filename="sfp_play2.wav" startFrame="96000" frameCount="19200"
                          channel="0" minRms="0.0856" maxRms="0.0966"/>
     <assert-plugin-latency trackPath="0" slotIndex="0" contains="|invalidations=1|"/>
+    <assert-plugin-latency trackPath="0" slotIndex="0" contains="|marks=1|compares=1|stateRefreezes=1|"/>
 
     <!-- ===== 3. The LAST insert marks stopped, heard by a render: a render
          reads the same frozen pages playback does. -->
     <plugin-native-editor trackIndex="0" slotIndex="2" action="open" expectOpen="1"/>
-    <wait-ms ms="300"/>
+    <wait-ms ms="600"/>
     <plugin-native-editor trackIndex="0" slotIndex="2" action="close" expectOpen="0"/>
     <assert-plugin-latency trackPath="0" slotIndex="2" contains="|invalidations=1|"/>
+    <assert-plugin-latency trackPath="0" slotIndex="2" contains="|marks=1|compares=1|stateRefreezes=1|"/>
     <render filename="sfp_three.wav" format="wav" quality="10" durationSec="3"/>
     <assert-audio-energy filename="sfp_three.wav" startFrame="0" frameCount="144000"
                          channel="0" minRms="0.2141" maxRms="0.2415"/>
