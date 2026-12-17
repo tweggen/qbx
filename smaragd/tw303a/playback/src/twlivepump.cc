@@ -70,6 +70,7 @@ void LiveGraphPump::resetStats()
     resyncs_.store( 0, std::memory_order_relaxed );
     catchUpResyncFrames_.store( 0, std::memory_order_relaxed );
     forcedLateCatchUpFrames_.store( 0, std::memory_order_relaxed );
+    tornReads_.store( 0, std::memory_order_relaxed );
 }
 
 // --------------------------------------------------------------- the thread
@@ -299,7 +300,34 @@ bool LiveGraphPump::renderOneBlock()
     offset_t want       = havePos_ ? nextPos_ : plan->stoppedAnchor;
 
     if( playing ) {
-        const twEnginePosition p = clock_.read();
+        twEnginePosition p = clock_.read();
+        // TEST SEAM (QBX-446): this read comes back torn, as one taken while
+        // the RT was preempted between stamp()'s guard stores would.
+        if( havePos_ && tornReqForTest_.load( std::memory_order_relaxed ) > 0 ) {
+            std::int64_t k = tornReqForTest_.load( std::memory_order_acquire );
+            while( k > 0 && !tornReqForTest_.compare_exchange_weak(
+                                k, k - 1, std::memory_order_acq_rel ) ) {}
+            if( k > 0 ) {
+                p      = twEnginePosition{};
+                p.torn = true;
+            }
+        }
+        // A TORN READING IS "ASK AGAIN", NOT "NO CLOCK" (QBX-446). The RT is
+        // stamping right now, so the clock exists and is moving; rendering on
+        // the virtual counter here (design D2's answer to a clock that is
+        // GONE) is a block nobody paced. It used to be exactly that: one block
+        // past the lead and into the ring's last slot, and on the next real
+        // reading `nextPos > nf + lead + block`, which is the clock-moved-back
+        // branch - a reposition, the queued run dropped by the RT (a block of
+        // silence) and every insert's continuity forgotten. So skip this
+        // wake: nothing has been decided or consumed, the request flags are
+        // only read, and loop() re-reads within its 1 ms idle wait. Only with
+        // a position: without one there is no pace to lose, and the adoption
+        // path below is D2's as before.
+        if( p.torn && havePos_ ) {
+            tornReads_.fetch_add( 1, std::memory_order_relaxed );
+            return false;
+        }
         if( p.valid() ) {
             lastSeq_ = p.seq;
             offset_t nf = (offset_t)p.nextFrame;

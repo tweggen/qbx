@@ -67,6 +67,15 @@ struct twEnginePosition {
     std::int64_t  deliveredFrame = 0;
     std::int64_t  nextFrame      = 0;
     std::int64_t  hostNs         = 0;
+    // QBX-446: NO READING BECAUSE THE WRITER WAS MID-STAMP, not because there
+    // is no clock. Set only on an invalid reading (seq == 0), when every
+    // bounded attempt was torn by a stamp in progress -- the RT preempted
+    // between the guard's odd and even stores. It says "the clock is being
+    // stamped right now, ask again", which is the opposite of an invalidated
+    // or never-stamped clock ("there is no playhead to pace on"), and a reader
+    // must not take one for the other: the pump that did rendered a block past
+    // its lead and then repositioned (playback inv. 14, 16).
+    bool          torn           = false;
 
     bool valid() const { return seq != 0; }
 };
@@ -118,7 +127,8 @@ public:
 
     // Any thread. Returns an invalid reading (seq == 0) when nothing has been
     // published, when the clock has been invalidated, or when four consecutive
-    // attempts were torn by the writer.
+    // attempts were torn by the writer -- and only the last also sets `torn`
+    // (QBX-446), so a reader can tell "ask again" from "no clock".
     twEnginePosition read() const
     {
         twEnginePosition out;
@@ -139,6 +149,7 @@ public:
             out.hostNs         = h;
             return out;
         }
+        out.torn = true;   // every attempt met a stamp in progress
         return out;
     }
 

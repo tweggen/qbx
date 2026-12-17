@@ -716,6 +716,21 @@ zero would have failed. Worst threaded starvation was 4,498 of ~387,000 frames
 scheduled — compare with T2s in the same run, which must be clean. A non-zero
 `bad`, or any T2s failure, is a defect.
 
+**QBX-446 — the occupancy bound failed once on main's CI, and it was a
+defect, not load.** Run 49756263438 at be52a6ce read `maxPending=6,
+repositions=1, catchUps=1` with 480 frames (one RT block) silent. A late pump
+cannot produce that: a forward fall-behind becomes a reposition only past 4096
+frames, which would leave at least 4096 silent. The RT had been preempted
+inside `stamp()`, `read()` returned "no reading" after its four torn attempts,
+and the pump took it for an invalid clock and rendered one block with no pace —
+past its lead — which the next real reading saw as the clock moving back. The
+fix (playback inv. 14, 16) skips the wake on a torn reading; T2s now forces
+one and six torn reads through `forceTornReadsForTest()` and asserts the exact
+bound, and a D2 control keeps an invalidated clock on the virtual counter. The
+occupancy bound stays exact in both halves. **If it fails again:** a non-zero
+`repositions` with fewer than 4096 silent frames is the same class — a block
+rendered without the pace — not the scheduler.
+
 ## Running the comparison yourself
 
 ```bash

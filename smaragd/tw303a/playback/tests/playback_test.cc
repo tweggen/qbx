@@ -2975,12 +2975,27 @@ int main()
         std::uint32_t maxPending = 0;
 
         struct Window {
-            std::uint64_t repositions = 0, catchUps = 0;
+            std::uint64_t repositions = 0, catchUps = 0, tornReads = 0;
             std::size_t   bad = 0, summed = 0, silent = 0;
             std::uint32_t maxPending = 0;
         };
-        Window steady, fwdCont, backCont;
+        Window steady, fwdCont, backCont, torn1, tornRun;
         std::uint64_t seekFwd = 0, seekBack = 0, still = 0, requested = 0;
+
+        // TORN CLOCK READS (QBX-446). At block `tornAt` of a window the pump's
+        // next `tornN` clock reads come back torn (forceTornReadsForTest), as
+        // they do when the RT is preempted inside stamp(). `tornOnIdle` puts
+        // the single one on an EXTRA wake after the pump has already paced
+        // itself on this stamp: the wake whose pace would say "idle", which is
+        // the only one where a block rendered without the pace runs AHEAD.
+        int           tornAt = -1;
+        std::int64_t  tornN = 0;
+        bool          tornOnIdle = false;
+        std::uint32_t pendingBeforeTorn = 0;
+        // The D2 control (a GENUINELY invalid clock while playing).
+        std::uint64_t d2Blocks = 0, d2Repos = 0, d2Torn = 0;
+        std::uint32_t d2Pending = 0, d2Before = 0;
+        offset_t      d2First = 0, d2Last = 0;
 
         std::thread th([&] {
             auto wake = [&] { while (pump.renderOneBlock()) {} };
@@ -2988,7 +3003,13 @@ int main()
                 for (int i = 0; i < count; ++i) {
                     const std::size_t n = BLOCKS[i % 6];
                     clock.stamp(want - (std::int64_t)BLOCK, want, 0);
+                    if (i == tornAt && !tornOnIdle) pump.forceTornReadsForTest(tornN);
                     wake();
+                    if (i == tornAt && tornOnIdle) {
+                        pendingBeforeTorn = ring.pending();
+                        pump.forceTornReadsForTest(tornN);
+                        wake();
+                    }
                     maxPending = std::max(maxPending, ring.pending());
                     std::fill(out.begin(), out.begin() + (std::ptrdiff_t)n, 0.0f);
                     g.wantPos = want;
@@ -3018,6 +3039,7 @@ int main()
                 Window w;
                 w.repositions = pump.repositions();
                 w.catchUps    = pump.catchUps();
+                w.tornReads   = pump.tornReads();
                 w.bad = bad; w.summed = summedFrames; w.silent = silentFrames;
                 w.maxPending  = maxPending;
                 return w;
@@ -3025,6 +3047,15 @@ int main()
 
             runBlocks(40);                       // warm up: the adoption reposition
             steady = window(500);
+
+            // ONE torn read, on the idle wake of block 10.
+            tornAt = 10; tornN = 1; tornOnIdle = true;
+            torn1 = window(60);
+            // SIX in a row: the wakes of blocks 12..17 each meet one, so the
+            // pump renders nothing for a whole BLOCKS cycle.
+            tornAt = 12; tornN = 6; tornOnIdle = false;
+            tornRun = window(60);
+            tornAt = -1;
 
             pump.resetStats();
             want += 2000000;                     // far past the covered range
@@ -3046,6 +3077,25 @@ int main()
             pump.requestReposition();
             holdStill(20);
             requested = pump.repositions();
+
+            // THE D2 CONTROL. A clock that is GONE (twSpeaker::releaseEngine()
+            // invalidates it) is not a torn one: while the plan says playing,
+            // the pump goes on from its own position on the virtual counter,
+            // unpaced, until the ring is full - exactly as before QBX-446.
+            // First a few moving blocks, so the abandoned run above is drained
+            // and the ring has room again.
+            runBlocks(12);
+            pump.resetStats();
+            const std::uint64_t c0 = ring.committed();
+            d2First = pump.lastPosition() + (offset_t)BLOCK;
+            d2Before = ring.pending();
+            clock.invalidate();
+            wake();
+            d2Blocks  = ring.committed() - c0;
+            d2Last    = pump.lastPosition();
+            d2Repos   = pump.repositions();
+            d2Torn    = pump.tornReads();
+            d2Pending = ring.pending();
         });
         th.join();
 
@@ -3078,6 +3128,87 @@ int main()
               "L1a T2s control: a clock that does not move causes NO reposition");
         CHECK(requested == 1,
               "L1a T2s: requestReposition() forces exactly one, with no clock jump");
+
+        // --- QBX-446: a TORN clock read is "ask again", never "no clock" ----
+        // Main's CI (be52a6ce) failed T2's occupancy bound with maxPending=6,
+        // repositions=1, catchUps=1 and one RT block silent. The RT had been
+        // preempted inside stamp(); read() gave up after four torn attempts
+        // and returned "no reading", which the pump took for design D2's
+        // invalid clock: it rendered one block on its virtual counter, past
+        // its lead into the ring's last slot, and the next real reading put
+        // its position more than lead + block ahead of the clock - the
+        // clock-moved-back branch, a reposition. The RT dropped the whole
+        // abandoned run (the silent block) and the pump's first block after
+        // it landed behind the clock (the catch-up). On this stepped clock one
+        // forced torn read reproduces it exactly; the fix skips the wake.
+        //
+        // MEASURED (QBX-446, 12-core dev box): main's pump with the seam
+        //                         torn1                    tornRun
+        //   main (torn = invalid)  see the PR's table      see the PR's table
+        //   this pump              0/0, 0 silent, max 5    0 repositions, max 5
+        printf("     stepped torn x1 (idle wake, %u pending before): %zu summed, "
+               "%zu silent, %zu bad, maxPending=%u, repositions=%llu, catchUps=%llu, "
+               "tornReads=%llu\n",
+               (unsigned)pendingBeforeTorn, torn1.summed, torn1.silent, torn1.bad,
+               (unsigned)torn1.maxPending, (unsigned long long)torn1.repositions,
+               (unsigned long long)torn1.catchUps, (unsigned long long)torn1.tornReads);
+        CHECK(pendingBeforeTorn == DEPTH - 1,
+              "L1a T2s torn: precondition - the torn read meets a ring with ONE free "
+              "slot, the slot an unpaced block runs ahead into");
+        CHECK(torn1.tornReads == 1,
+              "L1a T2s torn: the seam's one torn read reached the pump (witness)");
+        CHECK(torn1.maxPending <= DEPTH - 1,
+              "L1a T2s torn: a torn clock read does not run the pump past its lead "
+              "(occupancy <= ceil(lead/block) + 1)");
+        CHECK(torn1.repositions == 0 && torn1.catchUps == 0,
+              "L1a T2s torn: ...nor reposition it, nor make it late");
+        CHECK(torn1.bad == 0 && torn1.silent == 0 && torn1.summed > 0,
+              "L1a T2s torn: ...and every frame is delivered, and right");
+
+        // SIX TORN READS IN A ROW: the pump renders nothing from the wake of
+        // block 11 (the last good one, paced to cover [want11, want11 + LEAD))
+        // until the wake of block 18. The RT meanwhile consumes blocks 11..17,
+        // so THE BOUND: silence <= max(0, n11 + ... + n17 - LEAD) - what the
+        // lead could not cover, and nothing past it - and the first good wake
+        // is behind by exactly the silent frames, which is a catch-up iff any
+        // (<= 4096, so never a reposition). Running ahead is impossible: a
+        // skipped wake renders nothing.
+        std::int64_t blind = 0;
+        for (int i = 11; i <= 17; ++i) blind += (std::int64_t)BLOCKS[i % 6];
+        const std::size_t silentBound = (std::size_t)std::max<std::int64_t>(0, blind - (std::int64_t)LEAD);
+        printf("     stepped torn x6 (blocks 12..17): %zu summed, %zu silent (bound %zu = "
+               "%lld blind - %lld lead), %zu bad, maxPending=%u, repositions=%llu, "
+               "catchUps=%llu, tornReads=%llu\n",
+               tornRun.summed, tornRun.silent, silentBound, (long long)blind,
+               (long long)LEAD, tornRun.bad, (unsigned)tornRun.maxPending,
+               (unsigned long long)tornRun.repositions,
+               (unsigned long long)tornRun.catchUps, (unsigned long long)tornRun.tornReads);
+        CHECK(tornRun.tornReads == 6,
+              "L1a T2s torn x6: all six torn reads reached the pump (witness)");
+        CHECK(tornRun.maxPending <= DEPTH - 1,
+              "L1a T2s torn x6: the pump never runs past its lead");
+        CHECK(tornRun.silent <= silentBound && tornRun.bad == 0 && tornRun.summed > 0,
+              "L1a T2s torn x6: silence is at most what the lead could not cover, "
+              "and every frame delivered is right");
+        CHECK(tornRun.repositions == 0 &&
+              tornRun.catchUps == (tornRun.silent > 0 ? 1u : 0u),
+              "L1a T2s torn x6: ...and the pump comes back with one catch-up iff it "
+              "fell behind, never a reposition");
+
+        printf("     stepped D2 control (clock invalidated while playing): %llu block(s) "
+               "on the virtual counter, %lld..%lld, ring %u/%u, repositions=%llu, "
+               "tornReads=%llu\n",
+               (unsigned long long)d2Blocks, (long long)d2First, (long long)d2Last,
+               (unsigned)d2Pending, (unsigned)DEPTH, (unsigned long long)d2Repos,
+               (unsigned long long)d2Torn);
+        CHECK(d2Before < DEPTH,
+              "L1a T2s D2 control: precondition - the ring has room when the clock goes");
+        CHECK(d2Blocks >= 1 && d2Pending == DEPTH &&
+              d2Last == d2First + (offset_t)(d2Blocks - 1) * (offset_t)BLOCK,
+              "L1a T2s D2 control: an INVALIDATED clock while playing still renders "
+              "on the virtual counter, contiguously, until the ring is full");
+        CHECK(d2Repos == 0 && d2Torn == 0,
+              "L1a T2s D2 control: ...without a reposition, and is not counted as torn");
     }
 
     // --- T2: the pump paced on the clock, threaded ---------------------
