@@ -922,6 +922,10 @@ const Fixture kFixtures[] = {
       " monitorArming='armed-only' masterSide='left'/>" },
     // QBX-136. Written only when given.
     { "set-mixing-options", "<set-mixing-options masterSide='left'/>" },
+    // QBX-435: the Plugins page's state-mark window.
+    { "assert-plugin-options",
+      "<assert-plugin-options contains='stateMarkDebounceMs=250'/>" },
+    { "set-plugin-options", "<set-plugin-options stateMarkDebounceMs='1000'/>" },
     { "assert-midi-options",
       "<assert-midi-options contains='backend=capture' absent='virtual=no'"
       " outputPorts='1' inputPorts='1'/>" },

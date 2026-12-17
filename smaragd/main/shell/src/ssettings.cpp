@@ -426,6 +426,13 @@ void SSettings::setPluginSearchPaths( const QStringList &dirs )
     setValue( SOpt::PluginSearchPaths, dirs );
 }
 
+int SSettings::pluginStateMarkDebounceMs() const
+{
+    const int ms = value( SOpt::PluginStateMarkDebounceMs,
+                          SOpt::def( SOpt::PluginStateMarkDebounceMs ) ).toInt();
+    return ms < 0 ? 0 : ms;
+}
+
 bool SSettings::pluginScanOnStartup() const
 {
     return value( SOpt::PluginScanOnStartup,

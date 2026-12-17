@@ -181,8 +181,10 @@ struct twEditorFeedback
     // (VST3 IComponentHandler2::setDirty(true), CLAP clap_host_state::
     // mark_dirty()): a NassauEQ analyzer mode, a plugin's own preset browser.
     // The host marks its project modified, with no undo step - the plugin owns
-    // that state and the host has nothing to put back (QBX-313). Coalesced:
-    // any number of marks since the previous poll are one.
+    // that state and the host has nothing to put back (QBX-313) - and re-freezes
+    // the insert and everything above it, since the change may be audible
+    // (QBX-435, plugins CONTRACT inv. 69). Coalesced: any number of marks since
+    // the previous poll are one.
     bool stateDirty = false;
 
     // Ordered, gesture-bracketed. May be empty. A Begin without an End is

@@ -6,11 +6,17 @@
 // poll, and NOT report one raised from inside a call the host made (setState:
 // a plugin answering a project load is not a modification).
 //
-// There is no headless route to a VST3 editor poll (twtestvst3.cpp's
-// createView returns nullptr), so the qxa case plugin_state_dirty_marks_
-// modified gates the end-to-end path through the CLAP fixture, and this gates
-// the VST3 handler that feeds twVst3Editor::poll()'s stateDirty.
+// There is no headless route to a VST3 editor poll from a real view
+// (twtestvst3.cpp's createView returns nullptr), so the qxa cases
+// plugin_state_dirty_marks_modified and plugin_state_edit_frozen_pages gate
+// the end-to-end path through the CLAP fixtures, and this gates the VST3 half
+// up to the format-neutral feedback: the handler, and (QBX-435) the editor's
+// poll() that copies setDirty into twEditorFeedback::stateDirty - the field
+// SPluginNativeEditor answers by marking the project modified AND re-freezing
+// the insert. A twVst3Editor over no view polls exactly as one over a view
+// does: poll() reads the handler and nothing else.
 
+#include "twvst3editor.h"
 #include "twvst3host.h"
 
 #include "pluginterfaces/vst/ivsteditcontroller.h"
@@ -99,6 +105,31 @@ int main()
            "requestOpenEditor says it is not implemented" );
     check( !handler.takeDirtyFlag() && !handler.takeEditFlag(),
            "...and none of them is reported as a change" );
+
+    // 6. THE EDITOR'S POLL carries the mark into the feedback the app acts on
+    // (QBX-435: mark the project modified AND re-freeze the insert), and it is
+    // the same one field CLAP's guiDrain() fills, so the app has one route.
+    {
+        audio::twVst3Editor editor( nullptr, &handler, {} );
+        check( editor.poll().empty(), "an editor poll with nothing pending reports nothing" );
+        h2->setDirty( true );
+        const audio::twEditorFeedback fb = editor.poll();
+        check( fb.stateDirty, "the editor's poll reports setDirty(true) as stateDirty" );
+        check( !fb.restartRequested && fb.edits.empty(),
+               "...and as nothing else: no restart, no parameter edit" );
+        check( !editor.poll().stateDirty, "...once: the next poll reports nothing" );
+
+        // kParamValuesChanged ALONE is not a state mark (QBX-435, plugins
+        // CONTRACT inv. 69): JUCE's updateHostDisplay() raises it with every
+        // default change report, Dexed during setup (proposal 33), and acting
+        // on it would re-freeze on traffic that answers the host's own calls.
+        Vst::IComponentHandler *ch = &handler;
+        ch->restartComponent( Vst::kParamValuesChanged );
+        const audio::twEditorFeedback fv = editor.poll();
+        check( !fv.stateDirty && !fv.restartRequested,
+               "restartComponent(kParamValuesChanged) alone is neither a state mark "
+               "nor a restart" );
+    }
 
     h2->release();
 

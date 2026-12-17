@@ -252,6 +252,14 @@ public:
     static std::uint64_t liveOwnedRefusals();
     static void          resetLiveOwnedCounters();   // tests only
 
+    // Frames render() has handed this slot's plugin(s) since construction,
+    // cumulative: every page the freeze path (or the pump) asked for, counted
+    // once past the live-ownership guard. Pre-roll and refused renders are not
+    // in it. A WITNESS of re-render cost (QBX-435): how many frames one
+    // invalidation of the slot made the engine render again. Any thread.
+    std::uint64_t renderedFrames() const
+    { return renderedFrames_.load( std::memory_order_relaxed ); }
+
     // THE SECOND EVENT SOURCE (design D2/D4). It is NOT a `setEventSource`
     // swap and NOT a member of the track's `eventFeed()`:
     //   - `STrack::syncInstrumentSlot()` re-applies the feed from adopt /
@@ -663,6 +671,9 @@ private:
     std::vector<sample_t *>       outPtrs_;
 
     std::atomic<bool> bypass_{ false };
+
+    // renderedFrames(): relaxed, a counter and nothing else.
+    std::atomic<std::uint64_t> renderedFrames_{ 0 };
 
     // --- automation (proposal 37 P5) ---------------------------------------
     std::map<std::uint32_t, std::shared_ptr<const twAutomationCurve> > paramCurves_;

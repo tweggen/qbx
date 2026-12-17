@@ -59,6 +59,7 @@ const Row kRows[] = {
     { SOpt::LogCapacity,             Exact,  Group::LookAndFeel },
     { SOpt::LogToFile,               Exact,  Group::LookAndFeel },
     { SOpt::PluginBrowserFormat,     Exact,  Group::LookAndFeel },
+    { SOpt::PluginStateMarkDebounceMs, Exact, Group::LookAndFeel },
 
     // --- the media browser's options ----------------------------------------
     { SOpt::MediaCategoryMask,       Exact,  Group::MediaBrowser },

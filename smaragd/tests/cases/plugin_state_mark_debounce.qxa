@@ -1,0 +1,155 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<SActionScript version="1" name="plugin_state_mark_debounce">
+
+  <!-- QBX-435: A PLUGIN'S STATE MARK IS DEBOUNCED AND COMPARED (the author's
+       review of #552, convention plugin-state-mark-debounced-and-compared).
+
+       A mark (CLAP mark_dirty, VST3 setDirty) marks the project modified at
+       once (QBX-313) and opens or EXTENDS the slot's window,
+       plugins/stateMarkDebounceMs (a per-user, roaming option on the Options
+       dialog's Plugins page; 250 ms, 0 = no window). When the window closes
+       the slot fetches the plugin's state - the project save's own path -
+       hashes it ONCE, and re-freezes the insert and everything above it only
+       when the hash differs from the BASELINE: the state at the slot's last
+       freeze or re-freeze, whatever caused it (an editor opening, a knob, a
+       load, a previous mark). plugin_state_edit_frozen_pages.qxa hears a real
+       change after the window; this case gates what must NOT re-freeze, and
+       the window itself. Counters: assert-plugin-latency's appended
+       marks= compares= stateRefreezes=, beside invalidations= and rendered=.
+
+       Tracks (no material except track 5; a gain plugin on an empty track
+       still renders, so rendered= moves only when a page is re-made):
+         0  tw.test.clap.dirty        a UI-only mark: bytes unchanged
+         1  tw.test.clap.statetoggle  Level 1 -> 2.5 on show, back to 1 on
+                                      hide: a change undone inside the window
+         2  tw.test.clap.dirtyloop    marks on EVERY editor poll, changing
+                                      nothing: a burst, and the worst marker
+         3  tw.test.clap.dirtyloop    a knob turned while it marks: the
+                                      baseline follows the knob's re-freeze
+         4  tw.test.clap.statelevel   window 0
+         5  tw.test.clap.statelevel   window 3000 ms, on material: not heard
+                                      before the window closes, heard after -->
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-sample trackIndex="5" filePath="../test_autosaw.wav" timePos="0"/>
+    <set-track-volume trackPath="5" volume="-24"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="clap" uid="tw.test.clap.dirty"
+                   name="Smaragd Test Dirty" vendor="Smaragd" path="twtestclap.clap" nIn="2" nOut="2"/>
+    <insert-plugin trackPath="1" slotIndex="0" format="clap" uid="tw.test.clap.statetoggle"
+                   name="Smaragd Test State Toggle" vendor="Smaragd" path="twtestclap.clap" nIn="2" nOut="2"/>
+    <insert-plugin trackPath="2" slotIndex="0" format="clap" uid="tw.test.clap.dirtyloop"
+                   name="Smaragd Test Dirty Loop" vendor="Smaragd" path="twtestclap.clap" nIn="2" nOut="2"/>
+    <insert-plugin trackPath="3" slotIndex="0" format="clap" uid="tw.test.clap.dirtyloop"
+                   name="Smaragd Test Dirty Loop" vendor="Smaragd" path="twtestclap.clap" nIn="2" nOut="2"/>
+    <insert-plugin trackPath="4" slotIndex="0" format="clap" uid="tw.test.clap.statelevel"
+                   name="Smaragd Test State Level" vendor="Smaragd" path="twtestclap.clap" nIn="2" nOut="2"/>
+    <insert-plugin trackPath="5" slotIndex="0" format="clap" uid="tw.test.clap.statelevel"
+                   name="Smaragd Test State Level" vendor="Smaragd" path="twtestclap.clap" nIn="2" nOut="2"/>
+
+    <!-- The shipped default, shown by the real Options page. -->
+    <set-option key="plugins/stateMarkDebounceMs" value="250"/>
+    <assert-plugin-options contains="stateMarkDebounceMs=250"/>
+
+    <!-- ===== Freeze everything. -->
+    <render filename="smd_base.wav" format="wav" quality="10" durationSec="5"/>
+    <assert-audio-energy filename="smd_base.wav" startFrame="0" frameCount="144000"
+                         channel="0" minRms="0.0137" maxRms="0.0155"/>
+    <assert-plugin-latency trackPath="0" slotIndex="0" contains="|invalidations=0|restarts=0|realigns=0|rendered=262144|"/>
+
+    <!-- ===== 1. A UI-ONLY mark (bytes unchanged) re-freezes nothing: one
+         mark, one compare, no re-freeze, no invalidation, and the next render
+         is served from the frozen pages (rendered= does not move). -->
+    <plugin-native-editor trackIndex="0" slotIndex="0" action="open" expectOpen="1"/>
+    <wait-ms ms="600"/>
+    <plugin-native-editor trackIndex="0" slotIndex="0" action="close" expectOpen="0"/>
+    <assert-plugin-latency trackPath="0" slotIndex="0"
+                           contains="|invalidations=0|restarts=0|realigns=0|rendered=262144|marks=1|compares=1|stateRefreezes=0|"/>
+    <render filename="smd_ui.wav" format="wav" quality="10" durationSec="5"/>
+    <assert-plugin-latency trackPath="0" slotIndex="0" contains="|invalidations=0|restarts=0|realigns=0|rendered=262144|"/>
+
+    <!-- A 1 s window for 2 and 3, so the close lands well inside it. -->
+    <set-plugin-options stateMarkDebounceMs="1000"/>
+    <assert-option key="plugins/stateMarkDebounceMs" value="1000"/>
+
+    <!-- ===== 2. A change UNDONE inside the window: show() moves Level to 2.5
+         and marks, hide() puts it back; the compare sees the frozen state. -->
+    <plugin-native-editor trackIndex="1" slotIndex="0" action="open" expectOpen="1"/>
+    <wait-ms ms="150"/>
+    <plugin-native-editor trackIndex="1" slotIndex="0" action="close" expectOpen="0"/>
+    <assert-plugin-latency trackPath="1" slotIndex="0" contains="|compares=0|stateRefreezes=0|"/>
+    <wait-ms ms="1300"/>
+    <assert-plugin-latency trackPath="1" slotIndex="0"
+                           contains="|invalidations=0|restarts=0|realigns=0|rendered=262144|marks=1|compares=1|stateRefreezes=0|"/>
+
+    <!-- ===== 3. A BURST: a plugin marking on every poll for 1.5 s, changing
+         nothing. The window keeps being extended, so nothing is compared while
+         it marks; after it stops, ONE compare and no re-freeze. -->
+    <plugin-native-editor trackIndex="2" slotIndex="0" action="open" expectOpen="1"/>
+    <wait-ms ms="1500"/>
+    <assert-log contains="plugin marked its state dirty" minCount="20"/>
+    <assert-plugin-latency trackPath="2" slotIndex="0" contains="|compares=0|stateRefreezes=0|"/>
+    <plugin-native-editor trackIndex="2" slotIndex="0" action="close" expectOpen="0"/>
+    <wait-ms ms="1300"/>
+    <assert-plugin-latency trackPath="2" slotIndex="0"
+                           contains="|invalidations=0|restarts=0|realigns=0|rendered=262144|"/>
+    <assert-plugin-latency trackPath="2" slotIndex="0" contains="|compares=1|stateRefreezes=0|"/>
+    <assert-plugin-latency trackPath="2" slotIndex="0" absent="|marks=1|"/>
+
+    <!-- ===== 4. THE BASELINE FOLLOWS A KNOB'S RE-FREEZE. While the plugin
+         marks, a host knob edit (Gain 1 -> 2) re-freezes the insert; the
+         state is then the knob's, so the window's compare finds nothing new.
+         Compared against the state at the editor's opening instead, it would
+         re-freeze a second time. -->
+    <plugin-native-editor trackIndex="3" slotIndex="0" action="open" expectOpen="1"/>
+    <wait-ms ms="200"/>
+    <set-plugin-param trackPath="3" slotIndex="0" paramId="0" value="2.0"/>
+    <wait-ms ms="200"/>
+    <plugin-native-editor trackIndex="3" slotIndex="0" action="close" expectOpen="0"/>
+    <wait-ms ms="1300"/>
+    <assert-plugin-latency trackPath="3" slotIndex="0" contains="|invalidations=1|"/>
+    <assert-plugin-latency trackPath="3" slotIndex="0" contains="|compares=1|stateRefreezes=0|"/>
+
+    <!-- ===== 5. WINDOW 0: compared as soon as the mark is drained (a 250 ms
+         window would not have closed yet). -->
+    <set-plugin-options stateMarkDebounceMs="0"/>
+    <assert-plugin-options contains="stateMarkDebounceMs=0"/>
+    <plugin-native-editor trackIndex="4" slotIndex="0" action="open" expectOpen="1"/>
+    <wait-ms ms="150"/>
+    <assert-plugin-latency trackPath="4" slotIndex="0" contains="|marks=1|compares=1|stateRefreezes=1|"/>
+    <plugin-native-editor trackIndex="4" slotIndex="0" action="close" expectOpen="0"/>
+
+    <!-- ===== 6. A LONG WINDOW delays the re-freeze: the change is NOT heard
+         before the window closes, and is heard after it. -->
+    <set-plugin-options stateMarkDebounceMs="3000"/>
+    <assert-option key="plugins/stateMarkDebounceMs" value="3000"/>
+    <assert-plugin-options contains="stateMarkDebounceMs=3000"/>
+    <plugin-native-editor trackIndex="5" slotIndex="0" action="open" expectOpen="1"/>
+    <wait-ms ms="300"/>
+    <plugin-native-editor trackIndex="5" slotIndex="0" action="close" expectOpen="0"/>
+    <render filename="smd_early.wav" format="wav" quality="10" durationSec="3"/>
+    <assert-plugin-latency trackPath="5" slotIndex="0" contains="|marks=1|compares=0|stateRefreezes=0|"/>
+    <assert-audio-energy filename="smd_early.wav" startFrame="0" frameCount="144000"
+                         channel="0" minRms="0.0137" maxRms="0.0155"/>
+    <wait-ms ms="3200"/>
+    <assert-plugin-latency trackPath="5" slotIndex="0" contains="|marks=1|compares=1|stateRefreezes=1|"/>
+    <render filename="smd_late.wav" format="wav" quality="10" durationSec="3"/>
+    <assert-audio-energy filename="smd_late.wav" startFrame="0" frameCount="144000"
+                         channel="0" minRms="0.0343" maxRms="0.0387"/>
+
+    <!-- Back to the shipped value, for a run against a shared settings dir. -->
+    <set-plugin-options stateMarkDebounceMs="250"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="6"/>
+  </assertions>
+
+</SActionScript>

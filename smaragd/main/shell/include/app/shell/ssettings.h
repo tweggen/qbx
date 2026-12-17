@@ -208,6 +208,9 @@ public:
     QStringList pluginSearchPaths() const;
     void        setPluginSearchPaths( const QStringList &dirs );
     bool        pluginScanOnStartup() const;
+    // SOpt::PluginStateMarkDebounceMs, clamped to >= 0 (QBX-435). Read on
+    // every mark, so a change in Options applies to the next mark.
+    int         pluginStateMarkDebounceMs() const;
     void        setPluginScanOnStartup( bool on );
 
     // The plugin browser's remembered Format filter (QBX-78): the RAW format

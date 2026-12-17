@@ -284,6 +284,32 @@ public:
     // path above it, without which the edit is inaudible.
     void notifyPluginEdited();
 
+    // The plugin says state it saves changed and no parameter did (CLAP
+    // clap_host_state::mark_dirty, VST3 IComponentHandler2::setDirty), drained
+    // by an open editor's poll (plugins CONTRACT inv. 69). DEBOUNCED AND
+    // COMPARED (QBX-435, convention plugin-state-mark-debounced-and-compared):
+    // the mark opens or EXTENDS this slot's window of `debounceMs`
+    // (SOpt::PluginStateMarkDebounceMs; 0 = the next event-loop turn); when it
+    // closes the plugin's state is fetched (the project save's own path) and
+    // hashed ONCE, and notifyPluginEdited() re-freezes this insert and
+    // everything above it only if the hash differs from the BASELINE: the
+    // state at the slot's last freeze or re-freeze, whatever caused it. So an
+    // inaudible mark (the NassauEQ analyzer strip), a burst of marks, or a
+    // change undone inside the window re-freezes nothing. Marking the project
+    // modified stays the editor's job, immediate (QBX-313). UI thread.
+    void notePluginStateMark( int debounceMs );
+    // The baseline taken when a native editor opens, BEFORE the plugin's GUI
+    // exists (the only way a mark can arrive is through an open window, so the
+    // state now is the state the pages were frozen from). Skipped while a
+    // window of marks is pending: the state then may hold the change that
+    // window has yet to compare. UI thread.
+    void captureStateBaselineAtOpen();
+    // QBX-435's counters, appended to describeLatency(): marks drained,
+    // comparisons run (one per closed window), re-freezes they caused.
+    quint64 stateMarkCount() const    { return stateMarks_; }
+    quint64 stateCompareCount() const { return stateCompares_; }
+    quint64 stateRefreezeCount() const { return stateRefreezes_; }
+
     // --- non-parameter state of a live instance (proposal 56 B3, §4.3) -------
     //
     // Both are GENERIC — neither names the sampler — and both exist because a
@@ -569,6 +595,29 @@ private:
     quint64      latChanges_     = 0;
     quint64      latRestarts_    = 0;
     quint64      invalidations_  = 0;
+    // --- QBX-435: the debounced, compared state mark ------------------------
+    // The window (single-shot, restarted by every mark); created on the first.
+    QTimer      *markTimer_      = nullptr;
+    // The state the frozen pages were made from, as a hash and a size. Valid
+    // only while it is known to be: an invalidation with no editor open and no
+    // window pending (nothing could mark then) drops it rather than fetching,
+    // so a slot whose plugin never marks never pays for a fetch; the next
+    // editor open takes it again. A compare with no valid baseline re-freezes.
+    bool         baselineValid_  = false;
+    quint64      baselineHash_   = 0;
+    std::size_t  baselineSize_   = 0;
+    quint64      stateMarks_     = 0;
+    quint64      stateCompares_  = 0;
+    quint64      stateRefreezes_ = 0;
+    // Fetch the plugin's state (saveState(), as a project save does) and hash
+    // it. False when there is no live Active instance. `us` is the wall time
+    // of the fetch plus the hash, for the cost log.
+    bool         fetchStateHash_( quint64 &hash, std::size_t &size, qint64 &us ) const;
+    void         takeStateBaseline_( const char *why );
+    // A freeze-changing event (invalidateAbove(), restoreState()): the pages
+    // are being made from the state NOW, so the baseline follows it.
+    void         baselineAfterRefreeze_( const char *why );
+    void         compareStateAfterMark_();
     quint64      latRealigns_    = 0;   // M8, see describeLatency()
 };
 

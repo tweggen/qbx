@@ -275,12 +275,16 @@ twEditorFeedback twVst3Editor::poll()
     // stale. Reporting only the second kind keeps a routine setup-time
     // kParamValuesChanged (measured on Dexed, §4.1) from making the host rebuild
     // its parameter list on every open.
+    // Nor is kParamValuesChanged alone a STATE mark (QBX-435, plugins CONTRACT
+    // inv. 69): JUCE raises it with every default updateHostDisplay(), and
+    // re-freezing on it could answer the host's own activations.
     const int32 flags = handler_->takeRestartFlags();
     if( flags & ~(int32)Vst::kParamValuesChanged )
         fb.restartRequested = true;
 
     // 4. IComponentHandler2::setDirty(true): saved state that is not a
-    // parameter changed (QBX-313). The host marks its project modified.
+    // parameter changed (QBX-313). The host marks its project modified and
+    // re-freezes the insert (QBX-435) - the same field CLAP's guiDrain() fills.
     fb.stateDirty = handler_->takeDirtyFlag();
 
     return fb;
