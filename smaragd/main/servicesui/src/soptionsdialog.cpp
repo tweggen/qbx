@@ -1264,6 +1264,30 @@ QString SOptionsDialog::setMixingControl( const QString &field,
     return QString();
 }
 
+QString SOptionsDialog::describePluginsPage() const
+{
+    return QStringLiteral( "stateMarkDebounceMs=" )
+         + ( pluginStateMarkDebounceMs_
+                 ? QString::number( pluginStateMarkDebounceMs_->value() )
+                 : QStringLiteral( "?" ) );
+}
+
+QString SOptionsDialog::setPluginsControl( const QString &field, const QString &value )
+{
+    if( field != QLatin1String( "stateMarkDebounceMs" ) || !pluginStateMarkDebounceMs_ )
+        return QStringLiteral( "no Plugins control named '%1'" ).arg( field );
+    bool ok = false;
+    const int v = value.toInt( &ok );
+    if( !ok || v < pluginStateMarkDebounceMs_->minimum() ||
+        v > pluginStateMarkDebounceMs_->maximum() )
+        return QStringLiteral( "%1 offers no '%2' (%3..%4)" )
+            .arg( field, value )
+            .arg( pluginStateMarkDebounceMs_->minimum() )
+            .arg( pluginStateMarkDebounceMs_->maximum() );
+    pluginStateMarkDebounceMs_->setValue( v );
+    return QString();
+}
+
 QString SOptionsDialog::describeMixingPage() const
 {
     // APPENDED, never inserted: assert-mixing-options matches substrings and
@@ -1768,6 +1792,26 @@ QWidget *SOptionsDialog::buildPluginsPage()
             .arg( QGuiApplication::applicationDisplayName() ) );
     v->addWidget( pluginScanOnStartup_ );
 
+    // QBX-435 (convention plugin-state-mark-debounced-and-compared).
+    {
+        QHBoxLayout *debRow = new QHBoxLayout;
+        pluginStateMarkDebounceMs_ = new QSpinBox;
+        pluginStateMarkDebounceMs_->setRange( 0, 5000 );
+        pluginStateMarkDebounceMs_->setSingleStep( 50 );
+        pluginStateMarkDebounceMs_->setSuffix( QStringLiteral( " ms" ) );
+        pluginStateMarkDebounceMs_->setSpecialValueText( QStringLiteral( "off" ) );  // at 0
+        pluginStateMarkDebounceMs_->setToolTip(
+            "When a plugin says its own state changed (a preset picked in its "
+            "window, an analyzer mode), wait this long after the last such "
+            "report, then re-render the plugin's track only if its state "
+            "really differs from what is already rendered. Off compares at "
+            "once. The project is marked modified immediately either way." );
+        debRow->addWidget( new QLabel( "Plugin state changes are compared after:" ) );
+        debRow->addWidget( pluginStateMarkDebounceMs_ );
+        debRow->addStretch();
+        v->addLayout( debRow );
+    }
+
     pluginRescanBtn_ = new QPushButton( "Rescan now" );
     pluginRescanBtn_->setToolTip(
         "Applies the list above and re-probes EVERY module, including ones whose "
@@ -1811,8 +1855,9 @@ void SOptionsDialog::loadPluginsPage()
     pluginDirs_->clear();
     pluginDirs_->addItems( s.pluginSearchPaths() );
     pluginScanOnStartup_->setChecked( s.pluginScanOnStartup() );
+    pluginStateMarkDebounceMs_->setValue( s.pluginStateMarkDebounceMs() );
     updatePluginScanStatus();
-    rememberShown( { pluginDirs_, pluginScanOnStartup_ } );
+    rememberShown( { pluginDirs_, pluginScanOnStartup_, pluginStateMarkDebounceMs_ } );
 }
 
 void SOptionsDialog::applyPluginsPage()
@@ -1824,6 +1869,9 @@ void SOptionsDialog::applyPluginsPage()
     SSettings &s = SSettings::instance();
     if( edited( pluginScanOnStartup_ ) )
         s.setPluginScanOnStartup( pluginScanOnStartup_->isChecked() );
+    // Written only when it changed (servicesui inv. 15), like every control.
+    if( edited( pluginStateMarkDebounceMs_ ) )
+        s.setValue( SOpt::PluginStateMarkDebounceMs, pluginStateMarkDebounceMs_->value() );
     if( !edited( pluginDirs_ ) ) return;
     s.setPluginSearchPaths( dirs );
 

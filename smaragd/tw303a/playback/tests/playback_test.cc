@@ -447,6 +447,44 @@ public:
     }
 };
 
+// WHAT THE RING HOLDS, AS THE RT WITH A ROOT PAGE SEES IT (QBX-447), for an RT
+// whose next pull is `want`:
+//   ahead      - entries not wholly behind `want`: what the RT can still PLAY,
+//                and so what measures how far ahead the pump runs, whichever
+//                run they belong to (an abandoned run's entries are counted
+//                ahead too, so a pump that runs ahead and then repositions
+//                cannot hide behind its new run);
+//   dead       - entries wholly behind `want`, which the RT drops unplayed: a
+//                block the pump committed after the RT had played past it;
+//   misordered - an entry starting before the end of the one before it in
+//                the SAME run. The pump commits a run in position order
+//                (catch-ups only jump forward), so this is exactly 0 whatever
+//                the scheduler does; it is what a consumer that skips what is
+//                behind it can no longer see on its own (a block committed
+//                twice, or out of order).
+struct RingOccupancy {
+    std::uint32_t raw = 0, ahead = 0, dead = 0, misordered = 0;
+};
+inline RingOccupancy ringOccupancy(const twLiveMixRing &ring, std::int64_t want)
+{
+    RingOccupancy o;
+    bool          havePrev = false;
+    std::uint64_t prevRun  = 0;
+    std::int64_t  prevEnd  = 0;
+    twLiveRingEntry e;
+    for (std::uint32_t i = 0; i < ring.depth() && ring.peekAt(i, e); ++i) {
+        const std::int64_t end = e.startPos + (std::int64_t)e.frames;
+        ++o.raw;
+        if (end <= want) ++o.dead;
+        else             ++o.ahead;
+        if (havePrev && e.runId == prevRun && e.startPos < prevEnd) ++o.misordered;
+        havePrev = true;
+        prevRun  = e.runId;
+        prevEnd  = end;
+    }
+    return o;
+}
+
 class ConstInput : public twLiveInputSource {
 public:
     explicit ConstInput(float v) : v_(v) {}
@@ -2968,18 +3006,25 @@ int main()
         const std::size_t BLOCKS[] = { 480, 1056, 33, 2048, 1024, 7 };
         std::vector<float> out(4096, 0.0f);
         float *outs[1] = { out.data() };
-        twLiveMixGate g; g.haveRoot = false;
+        // THE RT WITH A ROOT PAGE (QBX-447): while playing the engine's
+        // position is the authority, so an entry wholly behind it is dropped
+        // and a partly-behind one is read from the wanted frame on - what
+        // twSpeaker's callback does (haveRoot = a pull that produced frames).
+        // These two cases used to consume with haveRoot = false, i.e. in
+        // order, which is the STOPPED rule: an entry committed after the RT
+        // had played past it was then PLAYED, and every frame after it shifted.
+        twLiveMixGate g; g.haveRoot = true;
 
         std::int64_t want = 0;
         std::size_t  bad = 0, summedFrames = 0, silentFrames = 0;
-        std::uint32_t maxPending = 0;
+        std::uint32_t maxPending = 0, maxAhead = 0;
 
         struct Window {
-            std::uint64_t repositions = 0, catchUps = 0, tornReads = 0;
+            std::uint64_t repositions = 0, catchUps = 0, tornReads = 0, dropped = 0;
             std::size_t   bad = 0, summed = 0, silent = 0;
-            std::uint32_t maxPending = 0;
+            std::uint32_t maxPending = 0, maxAhead = 0;
         };
-        Window steady, fwdCont, backCont, torn1, tornRun;
+        Window steady, fwdCont, backCont, torn1, tornRun, late;
         std::uint64_t seekFwd = 0, seekBack = 0, still = 0, requested = 0;
 
         // TORN CLOCK READS (QBX-446). At block `tornAt` of a window the pump's
@@ -2997,31 +3042,55 @@ int main()
         std::uint32_t d2Pending = 0, d2Before = 0;
         offset_t      d2First = 0, d2Last = 0;
 
+        // ONE LATE COMMIT (QBX-447). From block `lateAt` of a window the next
+        // block the pump decides on is committed only after the RT has played
+        // past it (forceLateCommitForTest): inside the hook the RT plays on,
+        // the pump not woken, until it wants a frame beyond the entry.
+        int           lateAt = -1;
+        offset_t      latePos = -1;
+        std::int64_t  lateWant = -1;
+        std::uint64_t lateCommits = 0;
+
         std::thread th([&] {
             auto wake = [&] { while (pump.renderOneBlock()) {} };
+            // One RT block: the stream summed over [want, want + n), checked.
+            auto consume = [&](std::size_t n) {
+                std::fill(out.begin(), out.begin() + (std::ptrdiff_t)n, 0.0f);
+                g.wantPos = want;
+                twLiveStreamStats st;
+                twlive::mixStream(outs, 1, n, want, g, ring, reader, fade, st);
+                for (std::size_t k = 0; k < n; ++k) {
+                    const float expect = rampAt(want + (std::int64_t)k);
+                    if (out[k] == 0.0f)        ++silentFrames;
+                    else if (out[k] != expect) ++bad;
+                    else                       ++summedFrames;
+                }
+                want += (std::int64_t)n;
+            };
+            auto lateHook = [&](offset_t pos, length_t frames) {
+                latePos = pos;
+                for (int k = 0; want < (std::int64_t)(pos + frames); ++k) {
+                    consume(BLOCKS[k % 6]);
+                    clock.stamp(want - (std::int64_t)BLOCK, want, 0);
+                }
+                lateWant = want;
+            };
             auto runBlocks = [&](int count) {
                 for (int i = 0; i < count; ++i) {
                     const std::size_t n = BLOCKS[i % 6];
                     clock.stamp(want - (std::int64_t)BLOCK, want, 0);
                     if (i == tornAt && !tornOnIdle) pump.forceTornReadsForTest(tornN);
+                    if (i == lateAt) pump.forceLateCommitForTest(lateHook);
                     wake();
                     if (i == tornAt && tornOnIdle) {
                         pendingBeforeTorn = ring.pending();
                         pump.forceTornReadsForTest(tornN);
                         wake();
                     }
-                    maxPending = std::max(maxPending, ring.pending());
-                    std::fill(out.begin(), out.begin() + (std::ptrdiff_t)n, 0.0f);
-                    g.wantPos = want;
-                    twLiveStreamStats st;
-                    twlive::mixStream(outs, 1, n, want, g, ring, reader, fade, st);
-                    for (std::size_t k = 0; k < n; ++k) {
-                        const float expect = rampAt(want + (std::int64_t)k);
-                        if (out[k] == 0.0f)        ++silentFrames;
-                        else if (out[k] != expect) ++bad;
-                        else                       ++summedFrames;
-                    }
-                    want += (std::int64_t)n;
+                    const RingOccupancy occ = ringOccupancy(ring, want);
+                    maxPending = std::max(maxPending, occ.raw);
+                    maxAhead   = std::max(maxAhead, occ.ahead);
+                    consume(n);
                 }
             };
             // The RT standing still: stamping where it is, consuming nothing.
@@ -3034,14 +3103,17 @@ int main()
             auto window = [&](int count) {
                 pump.resetStats();
                 bad = summedFrames = silentFrames = 0;
-                maxPending = 0;
+                maxPending = maxAhead = 0;
+                const std::uint64_t dropped0 = ring.dropped();
                 runBlocks(count);
                 Window w;
                 w.repositions = pump.repositions();
                 w.catchUps    = pump.catchUps();
                 w.tornReads   = pump.tornReads();
+                w.dropped     = ring.dropped() - dropped0;
                 w.bad = bad; w.summed = summedFrames; w.silent = silentFrames;
                 w.maxPending  = maxPending;
+                w.maxAhead    = maxAhead;
                 return w;
             };
 
@@ -3056,6 +3128,13 @@ int main()
             tornAt = 12; tornN = 6; tornOnIdle = false;
             tornRun = window(60);
             tornAt = -1;
+
+            // ONE LATE COMMIT, from block 10's wake on (QBX-447).
+            const std::uint64_t lc0 = pump.lateCommitsForTest();
+            lateAt = 10;
+            late = window(60);
+            lateAt = -1;
+            lateCommits = pump.lateCommitsForTest() - lc0;
 
             pump.resetStats();
             want += 2000000;                     // far past the covered range
@@ -3195,6 +3274,47 @@ int main()
               "L1a T2s torn x6: ...and the pump comes back with one catch-up iff it "
               "fell behind, never a reposition");
 
+        // --- QBX-447: a LATE COMMIT is dropped, and the stream keeps its place
+        // A threaded T2 run under 24 spinners (QBX-446's load loop) read
+        // `0 summed frames, maxPending=6` once in 20: the pump had been
+        // descheduled between deciding a block and committing it, the RT had
+        // played past the block meanwhile, and the consumer - in order, the
+        // stopped rule - PLAYED the dead entry, so every later frame was one
+        // block off and the ring held one entry more than the pace. The RT
+        // with a root page drops it (twlivering.cc, "WHOLLY BEHIND"). Here the
+        // hook replays exactly that on the stepped clock: the RT plays on
+        // inside the pump's call until it wants a frame past the entry. So:
+        // the RT starves over [latePos, lateWant) and nowhere else, drops the
+        // one dead entry, and plays every frame after it at its own position;
+        // the pump's next wake is a catch-up iff the RT got past the entry's
+        // end, never a reposition, and it never runs past its lead.
+        printf("     stepped late commit (entry %lld..%lld, RT at %lld when it landed): "
+               "%zu summed, %zu silent, %zu bad, dropped %llu, maxPending=%u "
+               "(ahead of the RT %u), repositions=%llu, catchUps=%llu, lateCommits=%llu\n",
+               (long long)latePos, (long long)(latePos + BLOCK), (long long)lateWant,
+               late.summed, late.silent, late.bad, (unsigned long long)late.dropped,
+               (unsigned)late.maxPending, (unsigned)late.maxAhead,
+               (unsigned long long)late.repositions, (unsigned long long)late.catchUps,
+               (unsigned long long)lateCommits);
+        CHECK(lateCommits == 1 && latePos >= 0 && lateWant >= (std::int64_t)(latePos + BLOCK),
+              "L1a T2s late: precondition - the seam's one late commit landed wholly "
+              "behind the RT (a DEAD entry)");
+        CHECK(late.dropped == 1,
+              "L1a T2s late: the RT drops the dead entry, and nothing else");
+        CHECK(late.bad == 0 && late.summed > 0,
+              "L1a T2s late: ...and every frame it plays is the RIGHT frame - the "
+              "stream does not shift");
+        CHECK(late.silent == (std::size_t)(lateWant - (std::int64_t)latePos),
+              "L1a T2s late: silence is exactly the frames the RT passed while the "
+              "pump was off the CPU");
+        CHECK(late.repositions == 0 &&
+              late.catchUps == (lateWant > (std::int64_t)(latePos + BLOCK) ? 1u : 0u),
+              "L1a T2s late: the pump comes back with one catch-up iff the RT got past "
+              "the entry's end, never a reposition");
+        CHECK(late.maxPending <= DEPTH - 1 && late.maxAhead <= DEPTH - 1,
+              "L1a T2s late: the pump never runs past its lead, the dead entry "
+              "included (occupancy <= ceil(lead/block) + 1)");
+
         printf("     stepped D2 control (clock invalidated while playing): %llu block(s) "
                "on the virtual counter, %lld..%lld, ring %u/%u, repositions=%llu, "
                "tornReads=%llu\n",
@@ -3252,11 +3372,36 @@ int main()
         const std::size_t BLOCKS[] = { 480, 1056, 33, 2048, 1024, 7 };
         std::vector<float> out(4096, 0.0f);
         float *outs[1] = { out.data() };
-        twLiveMixGate g; g.haveRoot = false;
+        // The RT WITH A ROOT PAGE, as in T2s (QBX-447): the engine's position
+        // is the authority and an entry wholly behind it is dropped, which is
+        // what twSpeaker's callback does while the frozen lane plays.
+        twLiveMixGate g; g.haveRoot = true;
 
         std::int64_t want = 0;
+        // The RT's next pull, published for the late-commit hook below, which
+        // runs on the PUMP's thread.
+        std::atomic<std::int64_t> rtWant{ 0 };
         std::size_t  bad = 0, summedFrames = 0, silentFrames = 0;
-        std::uint32_t maxPending = 0;
+        // THE OCCUPANCY, sampled right before each RT read (ringOccupancy()).
+        // The exact bound is on the entries the RT can still PLAY: a dead one
+        // (committed after the RT played past it - the pump descheduled between
+        // deciding a block and committing it) is no lead at all, and the RT
+        // drops it on this very read. The raw count is reported beside it.
+        std::uint32_t maxPending = 0, maxAhead = 0, maxDead = 0;
+        std::size_t   deadSightings = 0, misordered = 0;
+        auto resetWindow = [&] {
+            bad = summedFrames = silentFrames = 0;
+            maxPending = maxAhead = maxDead = 0;
+            deadSightings = misordered = 0;
+        };
+        auto sampleOccupancy = [&] {
+            const RingOccupancy occ = ringOccupancy(ring, want);
+            maxPending = std::max(maxPending, occ.raw);
+            maxAhead   = std::max(maxAhead, occ.ahead);
+            maxDead    = std::max(maxDead, occ.dead);
+            if (occ.dead) ++deadSightings;
+            misordered += occ.misordered;
+        };
 
         // `realtime` paces the pretend RT at the rate a device would: a block of
         // n frames takes n/48 ms at 48 kHz. The fast 1 ms tick is a DELIBERATE
@@ -3273,7 +3418,7 @@ int main()
                 clock.stamp(want - (std::int64_t)BLOCK, want, 0);
                 std::this_thread::sleep_for(std::chrono::milliseconds(
                     realtime ? (long long)std::max<std::size_t>(1, n / 48) : 1LL));
-                maxPending = std::max(maxPending, ring.pending());
+                sampleOccupancy();
                 std::fill(out.begin(), out.begin() + (std::ptrdiff_t)n, 0.0f);
                 g.wantPos = want;
                 twLiveStreamStats st;
@@ -3285,6 +3430,7 @@ int main()
                     else                       ++summedFrames;
                 }
                 want += (std::int64_t)n;
+                rtWant.store(want, std::memory_order_release);
             }
         };
 
@@ -3302,24 +3448,43 @@ int main()
 
         runBlocks(40);                 // warm up: let the pump reach its lead
         pump.resetStats();
-        bad = summedFrames = silentFrames = 0;
-        maxPending = 0;
+        resetWindow();
+        std::uint64_t dropped0 = ring.dropped();
+        const auto steadyT0 = std::chrono::steady_clock::now();
         runBlocks(500);
+        const long long steadyMs = (long long)std::chrono::duration_cast<std::chrono::milliseconds>(
+                                       std::chrono::steady_clock::now() - steadyT0).count();
+        const std::uint64_t passesSteady = pump.loopPasses();
 
         const std::uint64_t reposSteady = pump.repositions();
         const std::uint64_t catchSteady = pump.catchUps();
         printf("     steady: %llu blocks, %llu summed frames, %llu silent, "
-               "maxPending=%u, repositions=%llu, catchUps=%llu\n",
+               "maxPending=%u (ahead of the RT %u, dead %u, dead seen in %zu blocks, "
+               "%llu dropped), repositions=%llu, catchUps=%llu, loop passes %llu in %lld ms\n",
                500ULL, (unsigned long long)summedFrames,
-               (unsigned long long)silentFrames, (unsigned)maxPending,
-               (unsigned long long)reposSteady, (unsigned long long)catchSteady);
+               (unsigned long long)silentFrames, (unsigned)maxPending, (unsigned)maxAhead,
+               (unsigned)maxDead, deadSightings,
+               (unsigned long long)(ring.dropped() - dropped0),
+               (unsigned long long)reposSteady, (unsigned long long)catchSteady,
+               (unsigned long long)passesSteady, steadyMs);
 
         CHECK(bad == 0,
               "L1a T2: every frame the stream delivered is the RIGHT frame "
               "(contiguous positions, no duplication)");
-        CHECK(maxPending <= DEPTH - 1,
+        // EXACT, and not load-sensitive (QBX-447): the pace bounds what the pump
+        // holds AHEAD of the RT however late it is woken - a block decided on an
+        // older stamp is only more conservative. What a late COMMIT adds is a
+        // dead entry behind the RT, which the RT drops on this read: QBX-446's
+        // load loop saw the raw count read ceil(lead/block) + 2 for exactly that
+        // reason. Entries are counted ahead whatever their run, so a pump that
+        // runs past its lead and then repositions (main before QBX-446, on a
+        // torn read) is still counted: the torn window below forces it.
+        CHECK(maxAhead <= DEPTH - 1,
               "L1a T2: the pump never runs further ahead than its lead "
-              "(occupancy <= ceil(lead/block) + 1)");
+              "(entries the RT can still play <= ceil(lead/block) + 1)");
+        CHECK(misordered == 0,
+              "L1a T2: the pump commits each run in position order (no block twice, "
+              "none out of order)");
         // Timing-dependent, so it is REPORTED and bounded loosely rather than
         // asserted tightly: this is a 1 ms tick against a 2 ms pump nap on a
         // machine that is also running a test suite.
@@ -3341,6 +3506,97 @@ int main()
         CHECK((reposSteady + catchSteady) * 20 < 500ULL,
               "L1a T2: the pump is late (a reposition or a catch-up) in under 5% "
               "of blocks (reported above; a loose bound on purpose)");
+        // A dead entry is a late commit, so it is bounded like lateness; the RT
+        // drops it unplayed (the late window below gates that).
+        CHECK(deadSightings * 20 < 500ULL,
+              "L1a T2: a dead entry (committed after the RT played past it) is seen "
+              "in under 5% of blocks (reported above; a loose bound on purpose)");
+        // THE IDLE WAIT WAITS (QBX-447). Each pass of loop() ends in a 1 ms wait,
+        // so passes cannot outrun the wall clock; a wait that returns at once
+        // spins hundreds of thousands of times in this window. It used to be
+        // caught only by an artifact of the in-order consumer (a reposition on
+        // a stale stamp made the requestReposition window bad), which the RT
+        // with a root page does not have. Loose: a starved pump makes fewer.
+        CHECK(passesSteady <= 4ULL * (unsigned long long)steadyMs + 100ULL,
+              "L1a T2: loop()'s idle wait waits (passes <= 4 per ms of the window; "
+              "reported above, a loose bound on purpose)");
+
+        // A TORN WINDOW, on the thread (QBX-446). Six torn ticks: the RT
+        // stamps, waits until the pump has covered its lead from that stamp,
+        // and only then forces one torn read, so it lands on an IDLE wake -
+        // the one wake where a block rendered without the pace runs AHEAD.
+        // The RT then holds its stamp for 3 ms (the pump wakes about three
+        // times) and samples. A torn read skips the wake, so nothing can run
+        // ahead; main before QBX-446 rendered that block, one past the lead
+        // and then repositioned with the ring full. T2s gates that exactly;
+        // this shows the occupancy above still sees it, whatever the run.
+        auto tornTick = [&] {
+            clock.stamp(want - (std::int64_t)BLOCK, want, 0);
+            for (int k = 0; k < 500 &&
+                            pump.lastPosition() + (offset_t)BLOCK < (offset_t)(want + LEAD); ++k)
+                std::this_thread::sleep_for(std::chrono::microseconds(100));
+            pump.forceTornReadsForTest(1);
+            std::this_thread::sleep_for(std::chrono::milliseconds(3));
+            sampleOccupancy();
+        };
+        pump.resetStats();
+        resetWindow();
+        for (int k = 0; k < 6; ++k) {
+            tornTick();
+            runBlocks(10);
+        }
+        const std::uint64_t tornThreaded = pump.tornReads();
+        printf("     torn window: %llu torn read(s) met, %zu summed, %zu silent, %zu bad, "
+               "maxPending=%u (ahead of the RT %u, dead %u), repositions=%llu, catchUps=%llu\n",
+               (unsigned long long)tornThreaded, summedFrames, silentFrames, bad,
+               (unsigned)maxPending, (unsigned)maxAhead, (unsigned)maxDead,
+               (unsigned long long)pump.repositions(), (unsigned long long)pump.catchUps());
+        CHECK(tornThreaded >= 1,
+              "L1a T2 torn: the forced torn reads reached the pump (witness)");
+        CHECK(maxAhead <= DEPTH - 1 && misordered == 0 && bad == 0,
+              "L1a T2 torn: a torn read never runs the pump past its lead, and every "
+              "frame is right");
+
+        // ONE LATE COMMIT, on the thread (QBX-447). The hook holds the pump on
+        // its own thread, between deciding a block and committing it, until the
+        // RT has played past the block: exactly QBX-446's 1-in-20 event under
+        // 24 spinners, and its forced 8 ms sleep. The RT must drop the dead
+        // entry and play every frame after it at its own position.
+        pump.resetStats();
+        resetWindow();
+        dropped0 = ring.dropped();
+        const std::uint64_t lateC0 = pump.lateCommitsForTest();
+        std::atomic<int> lateDone{ 0 };
+        offset_t     tLatePos  = -1;
+        std::int64_t tLateWant = -1;
+        pump.forceLateCommitForTest([&](offset_t pos, length_t frames) {
+            tLatePos = pos;
+            for (int k = 0; k < 20000 &&
+                            rtWant.load(std::memory_order_acquire) < (std::int64_t)(pos + frames); ++k)
+                std::this_thread::sleep_for(std::chrono::microseconds(100));
+            tLateWant = rtWant.load(std::memory_order_acquire);
+            lateDone.store(1, std::memory_order_release);
+        });
+        runBlocks(60);
+        for (int k = 0; k < 100 && !lateDone.load(std::memory_order_acquire); ++k) runBlocks(6);
+        const bool lateLanded = lateDone.load(std::memory_order_acquire) != 0;
+        const std::uint64_t lateDropped = ring.dropped() - dropped0;
+        printf("     late commit: entry %lld..%lld, RT at %lld when it landed; %zu summed, "
+               "%zu silent, %zu bad, dropped %llu, maxPending=%u (ahead of the RT %u, "
+               "dead %u), repositions=%llu, catchUps=%llu\n",
+               (long long)tLatePos, (long long)(tLatePos + BLOCK), (long long)tLateWant,
+               summedFrames, silentFrames, bad, (unsigned long long)lateDropped,
+               (unsigned)maxPending, (unsigned)maxAhead, (unsigned)maxDead,
+               (unsigned long long)pump.repositions(), (unsigned long long)pump.catchUps());
+        CHECK(lateLanded && pump.lateCommitsForTest() - lateC0 == 1 &&
+                  tLateWant >= (std::int64_t)(tLatePos + BLOCK),
+              "L1a T2 late: precondition - the late commit landed wholly behind the RT "
+              "(a DEAD entry)");
+        CHECK(lateDropped >= 1 && bad == 0 && summedFrames > 0,
+              "L1a T2 late: the RT drops the dead entry and every frame it plays is "
+              "the RIGHT frame - the stream does not shift");
+        CHECK(maxAhead <= DEPTH - 1 && misordered == 0,
+              "L1a T2 late: ...and the pump never runs past its lead");
 
         // ONE SEEK FORWARD, then ONE SEEK BACK, then the explicit request — on
         // the THREAD. Their exact counts ("exactly one reposition" each, and
@@ -3908,6 +4164,149 @@ int main()
               "QBX-444 arm seam: ...over the ring's whole fade");
         CHECK(armFades == 1 && disarmFades == 0,
               "QBX-444 arm seam: ...one engine ARM seam fade, no disarm one");
+    }
+
+    // --- QBX-447: A LATE COMMIT THROUGH THE REAL CALLBACK -----------------
+    //
+    // What the PRODUCT's RT does with an entry the pump commits after the RT
+    // has played past it (L1a T2/T2s model the consumer with a hand-built gate;
+    // this is twSpeaker's own). The frozen root is a constant 2.0, so a frame
+    // is "root page summed" (> 1.9) or not, and the live lane is the ramp, whose
+    // value names its position: rampPos - captureIndex (mod 1000) is the live
+    // lane's offset against the device, and it may move only where the engine
+    // clock stalls - by exactly the frames the frozen lane did not produce.
+    //   A: a late commit with a root page in hand. The RT starves that block,
+    //      DROPS the dead entry (twlivering.cc "WHOLLY BEHIND") and plays on at
+    //      the same offset.
+    //   B: a late commit and then a FULL frozen miss (forceFrozenMissesForTest).
+    //      twSpeaker's gate has no root that block (haveRoot = the pull produced
+    //      frames), so it reads the ring IN ORDER and plays the dead entry there
+    //      (measured, not asserted: one block of late live audio while the
+    //      frozen lane is silent and the clock stalls); the next block with a
+    //      root realigns by position.
+    // So every root-page frame carrying live audio is at the offset the stalls
+    // predict, through both. Measured (QBX-447, BLOCK 1024): A dropped +1,
+    // offset 976 before and after; B dropped +0, 976 -> 952 across the one
+    // stalled block, i.e. aligned.
+    {
+        printf("\n=== QBX-447: a late commit through the real callback ===\n");
+#if defined(_WIN32)
+        _putenv((char *)"SMARAGD_AUDIO_BACKEND=capture");
+#else
+        setenv("SMARAGD_AUDIO_BACKEND", "capture", 1);
+#endif
+        auto tone = std::make_shared<ToneComponent>(env);
+        tone->init();
+        tone->amp.store(2.0f);
+        TestPlaybackContext ctx;
+        ctx.root = tone;
+        auto spk = std::make_shared<twSpeaker>(env);
+        spk->init();
+        spk->setPlaybackContext(&ctx);
+        auto *cap = dynamic_cast<audio::CaptureBackend *>(spk->getBackend());
+        const std::uint32_t rate = (std::uint32_t)env.getSRate();
+        CHECK(spk->openLive(rate, 1) == 0, "QBX-447 callback: openLive() succeeds");
+        const length_t BLOCK = (length_t)spk->getBackend()->getConfig().bufferFrames;
+        spk->setLiveCrossfadeMs(0.0);
+        spk->startOutput();
+        bool playing = false;
+        for (int i = 0; i < 1500 && !playing; ++i) {
+            if (spk->getOutputState() == OutputState::PLAYING) { playing = true; break; }
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        CHECK(playing, "QBX-447 callback: the frozen lane plays");
+        const std::size_t from = cap->capturedFrames();
+
+        auto plan = std::make_shared<twLivePlan>();
+        plan->blockFrames = BLOCK;
+        plan->sampleRate  = (int)rate;
+        plan->outputTrack = 0;
+        plan->leadFrames  = 2 * BLOCK;
+        plan->transport.playing = true;
+        {
+            twLiveTrackPlan t;
+            t.name     = "ramp";
+            t.channels = 1;
+            t.input    = std::make_shared<RampInput>();
+            plan->tracks.push_back(std::move(t));
+        }
+        plan->finalize();
+        LiveGraphPump pump(spk->liveRing(), spk->engineClock());
+        pump.setPlan(plan);
+        pump.requestReposition();
+        pump.start();
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+
+        // The hook holds the pump, between deciding a block and committing it,
+        // until the engine clock's next frame is past the block.
+        std::atomic<long long> posA{ -1 }, nfA{ -1 }, posB{ -1 }, nfB{ -1 };
+        auto holdPast = [&](offset_t pos, length_t fr, std::atomic<long long> &nfOut) {
+            for (int k = 0; k < 20000; ++k) {
+                const twEnginePosition p = spk->engineClock().read();
+                if (p.valid() && p.nextFrame >= (std::int64_t)(pos + fr)) break;
+                std::this_thread::sleep_for(std::chrono::microseconds(100));
+            }
+            nfOut = (long long)spk->engineClock().read().nextFrame;
+        };
+        const std::uint64_t d0 = spk->liveRing().dropped();
+        pump.forceLateCommitForTest([&](offset_t pos, length_t fr) {
+            posA = (long long)pos;
+            holdPast(pos, fr, nfA);
+        });
+        std::this_thread::sleep_for(std::chrono::milliseconds(400));
+        const std::uint64_t d1 = spk->liveRing().dropped();
+        pump.forceLateCommitForTest([&](offset_t pos, length_t fr) {
+            posB = (long long)pos;
+            holdPast(pos, fr, nfB);
+            spk->forceFrozenMissesForTest(1);
+        });
+        std::this_thread::sleep_for(std::chrono::milliseconds(400));
+        const std::uint64_t d2 = spk->liveRing().dropped();
+        const std::uint64_t lateCommits = pump.lateCommitsForTest();
+        pump.stop();
+        const audio::CaptureBackend::CaptureBuffer rec = cap->capturedAudio();
+        const std::uint32_t nch = rec.channels ? rec.channels : 1;
+        spk->stopOutput();
+        spk->closeLive();
+
+        // Walk the recording. A frame without the root page is a frame the
+        // engine clock did not advance for, so the expected offset moves by one
+        // there; a root-page frame carrying live audio must be AT it.
+        long expected = -1;
+        std::size_t checked = 0, shifted = 0, stalled = 0;
+        long firstOff = -1, lastOff = -1;
+        for (std::size_t i = from; i < rec.frames(); ++i) {
+            const float v = rec.samples[i * nch];
+            if (!(v > 1.9f)) {
+                ++stalled;
+                if (expected >= 0) expected = (expected + 999) % 1000;
+                continue;
+            }
+            const float live = v - 2.0f;
+            if (std::fabs(live) < 1e-4f) continue;   // the live lane silent here
+            const long rp  = std::lround((live - 0.25f) / 0.0005f);
+            const long off = (((rp - (long)i) % 1000) + 1000) % 1000;
+            if (expected < 0) expected = firstOff = off;
+            ++checked;
+            if (off != expected) ++shifted;
+            lastOff = off;
+        }
+        printf("     BLOCK=%lld: A entry %lld, clock at %lld when it landed, dropped +%llu; "
+               "B entry %lld, clock at %lld, dropped +%llu; %zu live root-page frames "
+               "checked, %zu off their offset (first %ld, last %ld), %zu frames without "
+               "the root page\n",
+               (long long)BLOCK, posA.load(), nfA.load(), (unsigned long long)(d1 - d0),
+               posB.load(), nfB.load(), (unsigned long long)(d2 - d1), checked, shifted,
+               firstOff, lastOff, stalled);
+        CHECK(lateCommits == 2 && posA.load() >= 0 && nfA.load() >= posA.load() + (long long)BLOCK &&
+                  posB.load() >= 0 && nfB.load() >= posB.load() + (long long)BLOCK,
+              "QBX-447 callback: precondition - both late commits landed wholly behind "
+              "the engine clock (DEAD entries)");
+        CHECK(d1 - d0 >= 1,
+              "QBX-447 callback: with a root page the RT drops the dead entry");
+        CHECK(checked > 8192 && shifted == 0,
+              "QBX-447 callback: ...and the live lane never shifts against the engine - "
+              "not after the dead entry, and not after one played in a frozen miss");
     }
 
     // --- T4: the rate scope ---------------------------------------------

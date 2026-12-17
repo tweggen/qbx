@@ -530,6 +530,10 @@ bool SPluginNativeEditor::attachPlugin()
     audio::twPlugin *p = livePluginOf( slot_ );
     if( !p ) return false;
 
+    // QBX-435: the state the pages were frozen from, taken before the plugin's
+    // GUI exists - a mark can only come from that GUI.
+    if( slot_ ) slot_->captureStateBaselineAtOpen();
+
     editor_ = p->createEditor();
     if( !editor_ ) return false;
 
@@ -833,10 +837,20 @@ void SPluginNativeEditor::onPoll()
     // back (QBX-313, thinktank convention plugin-ui-state-marks-modified). Before
     // the close below, which returns: a mark made just before a plugin closed
     // its own window is still a change.
+    //
+    // ...AND THE SLOT IS TOLD, which may RE-FREEZE the insert and everything
+    // above it (QBX-435). The change may be audible - a preset picked in the
+    // plugin's own browser - and pages frozen before it would keep the old
+    // sound. Not on every mark (convention plugin-state-mark-debounced-and-
+    // compared): the mark opens or extends the slot's window, and when it
+    // closes the slot compares the plugin's state with the frozen one. The
+    // modified mark above never waits for it.
     if( fb.stateDirty ) {
         TW_LOGI( "pluginui", "native editor: plugin marked its state dirty; "
-                 "project modified" );
+                 "project modified, state compare scheduled" );
         SApplication::app().markProjectModified();
+        if( slot_ )
+            slot_->notePluginStateMark( SSettings::instance().pluginStateMarkDebounceMs() );
     }
 
     if( fb.closeRequested ) {

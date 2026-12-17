@@ -74,6 +74,16 @@ public:
     // spelling. Empty on success, otherwise why it was refused -- a value the
     // combo does not offer -- so a case cannot reach a state the mouse cannot.
     QString setMixingControl( const QString &field, const QString &value );
+    // Same house pattern for the Plugins page's per-user preference (QBX-435):
+    // `stateMarkDebounceMs=<n>`, what the spin box shows. Appended, never
+    // inserted.
+    QString describePluginsPage() const;
+    // A TEST SEAM for the Plugins page (QBX-435), setMixingControl()'s shape,
+    // used only by `set-plugin-options`: `field` is a describe field name
+    // (today only stateMarkDebounceMs) and `value` its INI spelling. Empty on
+    // success, otherwise why it was refused -- a value outside the spin box's
+    // range -- so a case cannot reach a state the mouse cannot.
+    QString setPluginsControl( const QString &field, const QString &value );
     // Same house pattern for the Recording page (QBX-192): the four per-user
     // plan-53 settings as the INI spells them, `recordModeShown=` (the label
     // the record-mode combo is showing, in plan 53's vocabulary), and the
@@ -304,6 +314,7 @@ private:
     QPushButton *pluginRemoveBtn_;
     QPushButton *pluginRescanBtn_;
     QCheckBox   *pluginScanOnStartup_;
+    QSpinBox    *pluginStateMarkDebounceMs_ = nullptr;   // QBX-435
     QLabel      *pluginStatusLabel_;
     QTimer      *pluginStatusTimer_;
 

@@ -264,6 +264,25 @@ Invariants:
     hard under the ring's fade-in: the track dipped for 120 frames.
     playback_test "QBX-444: the live arm seam crossfade" and "QBX-444: the
     arm seam through the real callback".
+    AMENDED BY QBX-447 (2026-12-17) - THE POSITION AUTHORITY IS DECIDED PER
+    BLOCK. twSpeaker's gate has a root (`haveRoot`, `wantPos = blockStart`)
+    exactly when this block's pull PRODUCED frames, not whenever the frozen
+    lane plays. With one, a DEAD entry - one the pump committed after the RT
+    had played past it, because it was descheduled between deciding the block
+    and committing it - is dropped as wholly behind: the RT starves that block
+    and the stream keeps its place. Without one the ring is read IN ORDER for
+    that block. That is the STOPPED case below, and also a FULL frozen miss
+    while playing (real or forced, under a Closure too). A dead entry at the
+    head is then PLAYED there: one block of late live audio while the frozen
+    lane is silent. Outside a Closure the clock stalls for that block; under a
+    Closure the block's own entry is dropped after it. The next block with a
+    root realigns by position, so the stream never shifts for good. Measured
+    through the real callback: playback_test "QBX-447: a late commit through
+    the real callback". The miss-block residual is QBX-448, an open design
+    question. A consumer that stands for the PLAYING RT therefore reads with
+    a root, as L1a T2 and T2s do. T2 used the stopped rule, so it played the
+    dead entry and every later frame shifted (QBX-446's load loop, 1 run in
+    20).
     While STOPPED there is no root page and the ring is the only position
     authority: out = ring, consumed sequentially from the head. The PRODUCER
     keeps its half of that: stopped, `LiveGraphPump` does not sum any
@@ -350,6 +369,24 @@ Invariants:
     catch-up iff any; the pump never runs ahead on one. The occupancy bound
     `<= ceil(lead/block) + 1` stays EXACT in both T2 and T2s.
 
+    AMENDED BY QBX-447 — WHAT THE OCCUPANCY BOUND COUNTS. A pump descheduled
+    between deciding a block and committing it, for longer than the RT takes
+    to play past the block, leaves a DEAD entry. The RT drops it on its next
+    read (inv. 13), and the pump's next wake catches up and renders a fresh
+    lead. So for one RT block the raw `pending()` can read
+    `ceil(lead/block) + 2` without the pump running ahead. The bound is a
+    claim about how far AHEAD the pump runs, so the threaded L1a T2 counts
+    the entries the RT can still PLAY: those not wholly behind its next pull,
+    whatever their run. A pump that runs past its lead and then repositions
+    is still counted, and the torn-read defect above still fails it (T2's
+    forced torn window). Dead entries are reported beside the count and
+    bounded loosely, like lateness. T2 also asserts, exactly, that the pump
+    commits each run in position order. A consumer that skips what is behind
+    it cannot see a block committed twice by itself. T2s keeps the exact
+    bound on the raw count, across a forced late commit too
+    (`forceLateCommitForTest()`, one-shot: the hook runs on the pump's thread
+    after the block is decided and its slot claimed, before the commit).
+
 16a. THE PUMP'S IDLE WAIT MUST BE SHORTER THAN `lead - block` AT THE SMALLEST
     BLOCK, which is why it is a `PreciseWaiter` (devices inv. 24) of 1 ms and not
     a sleep (QBX-214). The default lead is TWO blocks, so at ASIO's 256 frames
@@ -363,6 +400,13 @@ Invariants:
     derive a deadline from, which is why the wait is a fixed 1 ms rather than a
     deadline. The waiter is opened in `start()` and closed after the join in
     `stop()`, which wakes it first.
+    AMENDED BY QBX-447: THE WAIT HAS A GATE OF ITS OWN. `loopPasses()` counts
+    the passes of `loop()`'s fill-then-wait cycle. Each pass ends in the 1 ms
+    wait, so the threaded L1a T2 bounds the passes loosely by wall time: at
+    most 4 per ms, where an idle box measures about 0.93. A wait that returns
+    at once used to be caught only by an artifact of the in-order consumer: a
+    reposition onto a stale stamp turned the `requestReposition()` window bad.
+    The RT with a root page does not have that artifact (inv. 13).
 
 16b. A CLOCK STALL IS REPAID OUT OF THE INPUT BACKLOG (QBX-320, remedy 1 of
     three; author's decision 2026-11-28). Inv. 16 has a corollary nobody wrote

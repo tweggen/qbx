@@ -118,6 +118,16 @@ inline constexpr const char *PluginScanOnStartup = "plugins/scanOnStartup";
 // There is no options-page control: the combo in the browser IS the control,
 // and a second one would be a second authority over the same key.
 inline constexpr const char *PluginBrowserFormat = "plugins/browserFormat";
+// QBX-435 (convention plugin-state-mark-debounced-and-compared): how long a
+// plugin's "state changed, not a parameter" mark (CLAP mark_dirty, VST3
+// setDirty) waits before the host compares the plugin's state with the one its
+// frozen pages were made from. Each mark opens or EXTENDS the slot's window;
+// when it closes, the state is fetched and hashed once, and the insert is
+// re-frozen only if the hash moved. 0 = no window: compare as soon as the mark
+// is drained. Milliseconds, an int, default 250. A ROAMING work-style
+// preference (it decides when a change is heard, not what this machine has).
+// The project-modified mark (QBX-313) never waits for it.
+inline constexpr const char *PluginStateMarkDebounceMs = "plugins/stateMarkDebounceMs";
 
 // MIDI (proposal 37 D6 / P7b). All three are per-user and machine-local, which
 // is exactly why they are here and not in the project: a port NAME travels with

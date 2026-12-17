@@ -3713,6 +3713,7 @@ below `key/`.
 | `log/capacity` | exact | look-and-feel | log settings |
 | `log/toFile` | exact | look-and-feel | log settings |
 | `plugins/browserFormat` | exact | look-and-feel | the plugin browser's format filter, a preference (QBX-78) |
+| `plugins/stateMarkDebounceMs` | exact | look-and-feel | how long a plugin's state mark waits before the state compare, a work-style preference (QBX-435) |
 | `media/categoryMask` | exact | media-browser | media browser options |
 | `media/searchRecursive` | exact | media-browser | media browser options |
 | `audio/deviceId` | exact | machine | audio device |

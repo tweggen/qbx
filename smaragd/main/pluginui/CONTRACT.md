@@ -651,6 +651,24 @@ makes it modified with the undo stack's entry count unchanged
 (`assert-unsaved-changes undoEntries=`), and after a save the next mark
 modifies it again.
 
+**Since QBX-435 the same poll may also re-freeze the insert -- debounced, and
+only if the state moved** (the author's review of #552, convention
+`plugin-state-mark-debounced-and-compared`). A state change that is not a
+parameter can be audible (a preset picked in the plugin's own browser), and the
+pages frozen before it kept the old sound. So `onPoll()`, right after the
+modified mark (which stays immediate), calls `SPluginSlot::notePluginStateMark(
+SSettings::pluginStateMarkDebounceMs() )`: the mark opens or extends the slot's
+window, and when it closes the slot hashes the plugin's state and re-freezes
+only if it differs from the state its pages were frozen from.
+`attachPlugin()` asks the slot for that baseline BEFORE `createEditor()`, since
+a mark can only come from the GUI about to exist. The log line reads `native
+editor: plugin marked its state dirty; project modified, state compare
+scheduled`, so the older assertion on its first half still matches. The rule,
+the window option, the measured cost and what is still not covered (QBX-450:
+VST3 `kParamValuesChanged` alone, CLAP `params.rescan`) are
+`tw303a/plugins/CONTRACT.md` inv. 69. Gated by
+`qxa.plugin_state_edit_frozen_pages` and `qxa.plugin_state_mark_debounce`.
+
 ## The native editor window is never parented to the FX strip (fixed 2026-08-23)
 
 `SPluginNativeEditor`'s own header comment already said the window must not be

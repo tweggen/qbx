@@ -22,6 +22,7 @@
 #include <QTextStream>
 #include <QThread>
 #include <QTimer>
+#include <QElapsedTimer>
 
 namespace {
 
@@ -805,6 +806,109 @@ void SPluginSlot::notifyPluginEdited()
     emit paramsChanged();
 }
 
+// QBX-435: a mark the plugin made (CLAP mark_dirty, VST3 setDirty) is an edit
+// the host cannot see into. Before this the editor only marked the project
+// modified, and an audible state change (a preset picked in the plugin's own
+// browser) stayed inside the plugin over every page already frozen: measured on
+// main 902da469 with tw.test.clap.statelevel, a 2.5x level read unity through a
+// Play pass and a render after the mark. Re-freezing on EVERY mark was not
+// accepted (the author, convention plugin-state-mark-debounced-and-compared):
+// the mark is debounced, and the state compared with the frozen one.
+void SPluginSlot::notePluginStateMark( int debounceMs )
+{
+    ++stateMarks_;
+    if( debounceMs < 0 ) debounceMs = 0;
+    if( !markTimer_ ) {
+        markTimer_ = new QTimer( this );
+        markTimer_->setSingleShot( true );
+        connect( markTimer_, &QTimer::timeout, this, [this]() { compareStateAfterMark_(); } );
+    }
+    // Opens the window, or EXTENDS it: the compare runs once, debounceMs after
+    // the LAST mark.
+    markTimer_->start( debounceMs );
+}
+
+void SPluginSlot::compareStateAfterMark_()
+{
+    ++stateCompares_;
+    quint64 hash = 0;
+    std::size_t size = 0;
+    qint64 us = 0;
+    const bool got = fetchStateHash_( hash, size, us );
+    TW_LOGD( "plugins", "[slot] '%s': state compare after a mark: %zu bytes fetched and "
+             "hashed in %lld us", qPrintable( getSName() ), size, (long long)us );
+    if( got && baselineValid_ && hash == baselineHash_ && size == baselineSize_ ) {
+        TW_LOGD( "plugins", "[slot] '%s': the state the pages were frozen from is "
+                 "unchanged; nothing re-frozen (QBX-435)", qPrintable( getSName() ) );
+        return;
+    }
+    ++stateRefreezes_;
+    TW_LOGI( "plugins", "[slot] '%s': the plugin's state %s since the pages were frozen; "
+             "re-freezing the insert and everything above it (QBX-435)",
+             qPrintable( getSName() ),
+             !baselineValid_ ? "may have changed (no baseline)" : "changed" );
+    notifyPluginEdited();
+    // The pages are re-made from THIS state, whatever invalidateAbove() decided.
+    if( got ) {
+        baselineHash_  = hash;
+        baselineSize_  = size;
+        baselineValid_ = true;
+    }
+}
+
+bool SPluginSlot::fetchStateHash_( quint64 &hash, std::size_t &size, qint64 &us ) const
+{
+    hash = 0;
+    size = 0;
+    us   = 0;
+    if( !proc_ || getSlotState() != audio::twPluginSlotState::Active ) return false;
+    audio::twPlugin *p = proc_->plugin();
+    if( !p ) return false;
+    QElapsedTimer t;
+    t.start();
+    // The project save's own read (saveState() above): bus 0's instance.
+    const std::vector<std::uint8_t> state = p->saveState();
+    // FNV-1a, 64 bit: one pass, no allocation; size is compared beside it.
+    quint64 h = 1469598103934665603ull;
+    for( std::uint8_t b : state ) {
+        h ^= b;
+        h *= 1099511628211ull;
+    }
+    hash = h;
+    size = state.size();
+    us   = t.nsecsElapsed() / 1000;
+    return true;
+}
+
+void SPluginSlot::takeStateBaseline_( const char *why )
+{
+    quint64 hash = 0;
+    std::size_t size = 0;
+    qint64 us = 0;
+    baselineValid_ = fetchStateHash_( hash, size, us );
+    baselineHash_  = hash;
+    baselineSize_  = size;
+    TW_LOGD( "plugins", "[slot] '%s': state baseline (%s): %zu bytes in %lld us",
+             qPrintable( getSName() ), why, size, (long long)us );
+}
+
+void SPluginSlot::captureStateBaselineAtOpen()
+{
+    if( markTimer_ && markTimer_->isActive() ) return;
+    takeStateBaseline_( "editor opened" );
+}
+
+void SPluginSlot::baselineAfterRefreeze_( const char *why )
+{
+    // A mark can only arrive while an editor is open, or be pending from one;
+    // otherwise drop the baseline instead of paying for a fetch nobody may
+    // ever need. The next editor open takes it again.
+    if( editorOpen_ || ( markTimer_ && markTimer_->isActive() ) )
+        takeStateBaseline_( why );
+    else
+        baselineValid_ = false;
+}
+
 // Stale everything ABOVE this slot. See the audioInvalidated() comment in the
 // header for why SObject::invalidateRenderPath() cannot do this on its own: the
 // chain is not an SLink child of the track, so the root-down walk never finds a
@@ -814,6 +918,9 @@ void SPluginSlot::notifyPluginEdited()
 void SPluginSlot::invalidateAbove()
 {
     ++invalidations_;   // the D7 counter's witness: every rebuild, any cause
+    // QBX-435: the pages are re-made from the state as it is now -- a knob, a
+    // reload, a mark -- so a later mark compares against it.
+    baselineAfterRefreeze_( "re-freeze" );
     invalidateRenderPath();
     emit audioInvalidated();
 }
@@ -873,6 +980,8 @@ void SPluginSlot::restoreState( const std::vector<std::uint8_t> &state )
     proc_->bumpParamEpoch();
     // ...and it may set the latency (an oversampling factor, a lookahead).
     rereadLatencyAfterState( "state restored" );
+    // QBX-435: the pages are re-made from the restored state.
+    baselineAfterRefreeze_( "state restored" );
     emit paramsChanged();
 }
 
@@ -993,15 +1102,23 @@ void SPluginSlot::settleAfterHostEdit_()
 
 QString SPluginSlot::describeLatency() const
 {
+    // `rendered=` (QBX-435) is APPENDED: frames the processor's render() has
+    // handed the plugin, cumulative - what an invalidation costs, measured.
+    // `marks=`, `compares=`, `stateRefreezes=` (QBX-435) are APPENDED too.
     return QStringLiteral( "cached=%1|requests=%2|rereads=%3|changes=%4|invalidations=%5|"
-                           "restarts=%6|realigns=%7|" )
+                           "restarts=%6|realigns=%7|rendered=%8|marks=%9|compares=%10|"
+                           "stateRefreezes=%11|" )
         .arg( reportedLatencyFrames() )
         .arg( latRequests_ )
         .arg( latRereads_ )
         .arg( latChanges_ )
         .arg( invalidations_ )
         .arg( latRestarts_ )
-        .arg( latRealigns_ );
+        .arg( latRealigns_ )
+        .arg( proc_ ? (qulonglong)proc_->renderedFrames() : 0ull )
+        .arg( stateMarks_ )
+        .arg( stateCompares_ )
+        .arg( stateRefreezes_ );
 }
 
 void SPluginSlot::resetPluginInstances()
