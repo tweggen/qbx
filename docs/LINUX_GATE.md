@@ -693,11 +693,16 @@ every stamp fails it with 500 of 500.
 
 | assertion | load-sensitive? |
 |---|---|
-| `bad == 0` — every delivered frame is the right frame (steady, and after each seek) | no |
-| `maxPending <= DEPTH - 1` — never further ahead than the lead | no |
+| `bad == 0` — every delivered frame is the right frame (steady, torn window, late commit, and after each seek) | no |
+| entries the RT can still play `<= DEPTH - 1` — never further ahead than the lead (steady, torn window, late commit; QBX-447) | no |
+| each run committed in position order (QBX-447) | no |
+| torn window: the forced torn reads reached the pump (witness, `>= 1`) | no |
+| late commit: it landed wholly behind the RT and was dropped (witness) | no |
 | the pump thread joins | no |
 | **starvation** under 5% of frames | **yes** |
 | **late blocks** (repositions + catch-ups) under 5% of the 500 | **yes** |
+| **dead entries** seen in under 5% of the 500 (QBX-447) | **yes** |
+| **loop passes** at most 4 per ms of the steady window (QBX-447) | no: load only lowers it |
 | **after each seek** the 30 realtime blocks deliver at least one frame | **yes**, very weakly |
 
 The three load-sensitive ones are kept on purpose: they are the only gate on
@@ -730,6 +735,55 @@ bound, and a D2 control keeps an invalidated clock on the virtual counter. The
 occupancy bound stays exact in both halves. **If it fails again:** a non-zero
 `repositions` with fewer than 4096 silent frames is the same class — a block
 rendered without the pace — not the scheduler.
+
+**QBX-447: the threaded consumer modelled the STOPPED RT, so one late commit
+shifted the stream for good.** QBX-446's load loop (24 spinners, 12 cores)
+failed 1 run in 20 with the line `0 summed frames, 0 silent, maxPending=6,
+repositions=0, catchUps=0`, failing three checks: `bad`, occupancy and
+starvation. The pump had been descheduled between deciding a block and
+committing it, for longer than the RT took to play past the block. The entry
+was therefore DEAD when it landed. T2's consumer read with `haveRoot =
+false`, which is the stopped rule: it reads in order, so it played the dead
+entry, and every later frame was one block off.
+
+The product's RT does not do that. Measured through the real callback
+(`QBX-447: a late commit through the real callback`): with a root page in
+hand the RT drops the dead entry and keeps its offset. Without one (a FULL
+frozen miss in that very block) it plays the dead entry for that one block
+and realigns on the next. That residual is QBX-448, an open design question.
+
+So T2 and T2s now read with a root, as the playing RT does, and the exact
+occupancy bound counts the entries the RT can still play. Those are the
+entries not wholly behind its next pull, counted whatever their run. A dead
+entry is reported beside the count (`dead`, `dead seen in`, `dropped`), and
+the raw `maxPending` is printed too.
+
+Two new threaded windows force both events: a torn window, six torn reads
+each placed on an idle wake, and one late commit held by
+`forceLateCommitForTest()`. T2s gates the late commit exactly: one drop, the
+silence exactly the frames passed, and one catch-up iff the RT got past the
+entry. `loopPasses()` now bounds the idle wait by wall time. Before this, a
+wait that returned at once was caught only by an artifact of the in-order
+consumer.
+
+Sabotage, a rebuild per arm, each restored from saved bytes:
+
+| arm | caught by |
+|---|---|
+| the consumer reads in order again | T2s and T2 late windows, 3/3 |
+| QBX-446's torn read taken as invalid | T2s torn, T2 torn window |
+| ...the same, but still counted (isolates the occupancy check) | T2 torn window `ahead 6`, 3/3, and T2s |
+| the pump ignores its lead (`lead + 2 blocks`) | 37 checks |
+| the idle wait returns at once | loop passes (about 33 million in 540 ms) |
+| the idle wait is 30 ms | starvation |
+| twSpeaker's gate reads in order while playing | the callback case, and QBX-439 seam |
+| QBX-446's `warmlate` (one 8 ms late commit in T2's warm-up) | passes, as the ticket requires |
+
+LOAD_NUMBERS_TBD
+
+**If T2 fails now:** a line with `dead` > 0 and `bad == 0` is a late commit
+the RT dropped, which is fine. Any `bad`, an `ahead` above 5, or a
+`misordered` failure is a defect, whatever the load.
 
 ## Running the comparison yourself
 

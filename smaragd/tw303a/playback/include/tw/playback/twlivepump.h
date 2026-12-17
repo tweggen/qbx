@@ -8,6 +8,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -165,6 +166,27 @@ public:
     // time. Safe from any thread; one atomic on the pump path.
     void forceTornReadsForTest( std::int64_t n )
     { tornReqForTest_.store( n, std::memory_order_release ); }
+    // TEST SEAM (QBX-447): ONE LATE COMMIT. The next block the pump decides to
+    // render - past the pace, with any catch-up or reposition applied and its
+    // ring slot claimed - first calls `descheduled(pos, frames)` on the pump's
+    // own thread, and only then renders and commits it: what a pump the OS
+    // takes off the CPU between deciding a block and committing it does. A
+    // harness that plays the RT past [pos, pos + frames) inside the call gets
+    // a DEAD entry, committed after the RT played past it. One-shot; arm it
+    // only while no earlier one is pending (the call is not synchronised
+    // against a hook already running).
+    void forceLateCommitForTest( std::function<void( offset_t, length_t )> descheduled )
+    {
+        lateCommitHook_ = std::move( descheduled );
+        lateCommitArmed_.store( true, std::memory_order_release );
+    }
+    // How many armed late commits have fired (the seam's witness).
+    std::uint64_t lateCommitsForTest() const
+    { return lateCommits_.load( std::memory_order_relaxed ); }
+    // QBX-447: passes of loop()'s fill-then-wait cycle since resetStats(). Each
+    // pass ends in the 1 ms idle wait, so a gate can bound it by wall time: a
+    // pump whose wait returns at once spins here hundreds of times a ms.
+    std::uint64_t loopPasses()        const { return loopPasses_.load( std::memory_order_relaxed ); }
     // The position the last block was rendered at (diagnostics and tests).
     offset_t      lastPosition()      const { return lastPos_.load( std::memory_order_relaxed ); }
     void resetStats();
@@ -271,6 +293,11 @@ private:
     std::atomic<std::int64_t> lateReqForTest_{ 0 };
     // forceTornReadsForTest(): torn readings still owed (QBX-446).
     std::atomic<std::int64_t> tornReqForTest_{ 0 };
+    // forceLateCommitForTest(): the hook, armed once (QBX-447).
+    std::function<void( offset_t, length_t )> lateCommitHook_;
+    std::atomic<bool>          lateCommitArmed_{ false };
+    std::atomic<std::uint64_t> lateCommits_{ 0 };
+    std::atomic<std::uint64_t> loopPasses_{ 0 };
     offset_t          lateUntil_   = -1;
     bool              lateReleased_ = false;   // the hold ended on this call
     std::uint64_t     runId_ = 0;

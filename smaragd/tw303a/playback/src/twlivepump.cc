@@ -71,6 +71,7 @@ void LiveGraphPump::resetStats()
     catchUpResyncFrames_.store( 0, std::memory_order_relaxed );
     forcedLateCatchUpFrames_.store( 0, std::memory_order_relaxed );
     tornReads_.store( 0, std::memory_order_relaxed );
+    loopPasses_.store( 0, std::memory_order_relaxed );
 }
 
 // --------------------------------------------------------------- the thread
@@ -126,6 +127,7 @@ void LiveGraphPump::loop()
         }
         if( stopFlag_.load( std::memory_order_acquire ) ) break;
         (void)produced;
+        loopPasses_.fetch_add( 1, std::memory_order_relaxed );
         waiter_.waitUntil( audio::MidiOutScheduler::hostNowNs() + kIdleWaitNs );
     }
 
@@ -447,6 +449,15 @@ bool LiveGraphPump::renderOneBlock()
     if( !dest ) {
         ringFull_.fetch_add( 1, std::memory_order_relaxed );
         return false;   // the RT is not draining: DROP, never block or grow
+    }
+
+    // TEST SEAM (QBX-447): the block is decided and its slot claimed; a hook
+    // armed by forceLateCommitForTest() runs here, before the render and the
+    // commit, as the OS descheduling the pump at this point would.
+    if( lateCommitArmed_.load( std::memory_order_acquire ) &&
+        lateCommitArmed_.exchange( false, std::memory_order_acq_rel ) ) {
+        lateCommits_.fetch_add( 1, std::memory_order_relaxed );
+        if( lateCommitHook_ ) lateCommitHook_( nextPos_, block );
     }
 
     const offset_t pos = nextPos_;
