@@ -5273,8 +5273,8 @@ The arm's DIFFER half reaches a qxa, unlike the disarm's: in
 phases, and the seam reads ~0.0014 - the linear crossfade's ramp - where a
 hard cut steps.
 Every one of these cases failed 3 of 3 runs on main 902da469 at an arm's
-seam (0.088 - 0.157; the folder case 1 run, the same 0.147 at Stay's arm as
-its sibling). Left out, by name, in the two staying cases: the flipping
+seam (0.088 - 0.157; the folder case on the branch with the fix removed,
+3 of 3, 0.147 at Stay's arm as in its sibling). Left out, by name, in the two staying cases: the flipping
 member's DISARMS (a step on its channel) and Stay's phase step at the
 second one - QBX-449. `playback_test` "QBX-444: the live arm seam
 crossfade" (content that CHANGES across the seam: the exact blend, the
@@ -5316,7 +5316,10 @@ frame (a page adopted at the root position of the page in hand is the first
 batch's; a cycle wrap back into the same page mid-pull could break it, and
 no case makes the two coincide); an arm under resampling, as for (i); an
 arm of a metronome-only lane, whose whole entry (the click included) then
-fades in as after any refusal. Of (g)/(h): a hold the engine could not keep
+fades in as after any refusal; `armSeamFor` skipping an abandoned run's
+entries (as `pageHoldFor` does; no case has one queued at an arm). The
+ring's restart is gated by the staying cases alone (`playback_test` passes
+without it: its arms are refused first, so the ring fades on its own). Of (g)/(h): a hold the engine could not keep
 (`holdMisses`) and a hold reaching its cap are reached by no case (unit
 level only); the both-epochs rule for an arm entry under a cut and the cut's
 flux tag are unit level only (a disarm before the arm's page lands, or two

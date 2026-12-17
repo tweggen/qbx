@@ -209,7 +209,10 @@ std::uint64_t armSeamFor( const twLiveMixRing &ring, std::int64_t from, std::int
         if( e.startPos < 0 || e.frames == 0 || e.runId != run ) continue;
         if( e.startPos >= to ) break;
         if( e.startPos + (std::int64_t)e.frames <= from ) continue;
-        if( e.flipEpochPrime == 0 && e.flipEpoch > arm ) arm = e.flipEpoch;
+        // Any entry with an arm epoch, a disarm entry's too: whatever else
+        // gates it, it is summed only over pages at least that new, so the
+        // page crossing A is where the ring brings its material in.
+        if( e.flipEpoch > arm ) arm = e.flipEpoch;
     }
     return arm;
 }
