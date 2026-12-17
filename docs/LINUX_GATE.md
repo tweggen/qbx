@@ -779,7 +779,20 @@ Sabotage, a rebuild per arm, each restored from saved bytes:
 | twSpeaker's gate reads in order while playing | the callback case, and QBX-439 seam |
 | QBX-446's `warmlate` (one 8 ms late commit in T2's warm-up) | passes, as the ticket requires |
 
-LOAD_NUMBERS_TBD
+Load, final binary, 12-core dev box:
+
+- **Unpinned, 24 spinners: 35 of 35 green.** The threaded steady run was
+  clean in 33. Two runs took one reposition or one catch-up. The worst
+  starvation was 4,330 of 387,320 frames (1.1 %, against the 5 % bound).
+- **Pinned, test and 4 spinners on two cores: 35 of 35 green**, and every
+  steady run read 0/0.
+
+In all 70 runs, `ahead` never exceeded 5 and the forced late commit was
+always dropped with `bad == 0`. The RT was between 199 and 992 frames past
+the entry when it landed, and every time the pump came back with one
+catch-up and no reposition. The callback case never saw a frame off its
+offset. No natural dead entry was seen in the steady window. The event is
+rare, and the forced windows are what gate it.
 
 **If T2 fails now:** a line with `dead` > 0 and `bad == 0` is a late commit
 the RT dropped, which is fine. Any `bad`, an `ahead` above 5, or a
