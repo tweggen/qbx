@@ -11,7 +11,7 @@
  * It is written in C on purpose: a C DLL has no libstdc++/libgcc import, so it
  * loads regardless of where the test binary runs from or what is on PATH.
  *
- * SEVENTEEN entry points:
+ * EIGHTEEN entry points:
  *
  *   tw.test.clap.gain         2 in / 2 out effect     (M1)
  *   tw.test.clap.stereoskew   2 in / 2 out effect     (M3)
@@ -32,6 +32,26 @@
  *   tw.test.clap.widen        gain, 1 in / 2 out: MONO IN, STEREO OUT     (QBX-226)
  *   tw.test.clap.guiproc      gui whose knob asks for a flush only while it is
  *                             NOT processing, as iPlug2 does             (QBX-226)
+ *   tw.test.clap.statelevel   gui whose show() changes the SOUND through saved
+ *                             state that is NOT a parameter, then calls
+ *                             clap_host_state::mark_dirty               (QBX-435)
+ *
+ * --- tw.test.clap.statelevel (QBX-435) ------------------------------------------
+ *
+ * A preset chosen in a plugin's own browser, reduced to what a host can see. The
+ * gain effect (param 0 "Gain", out = in * gain) with one more multiplier, LEVEL,
+ * that is saved with the instance and is NOT a parameter: the host can neither
+ * read it nor automate it, and hears that it moved only through
+ * clap_host_state::mark_dirty(). show() moves Level from 1 to 2.5 at once - the
+ * DSP follows its own GUI, as a real plugin's does - and then marks the state
+ * dirty. It turns no knob and asks for no flush, so no parameter edit can stand
+ * in for what is measured:
+ *
+ *   out = in * gain * level          level: 1 (default) -> 2.5 on show()
+ *
+ * clap.state is 32 bytes for this id, always: Gain, Report, Clip and Level as
+ * little-endian doubles. A NEW id, so every other gain-shaped fixture's blob is
+ * byte-identical.
  *
  * --- tw.test.clap.monogain / tw.test.clap.widen (QBX-226) -----------------------
  *
@@ -264,6 +284,7 @@
 #define TW_TESTCLAP_MONOGAIN_ID "tw.test.clap.monogain"
 #define TW_TESTCLAP_WIDEN_ID   "tw.test.clap.widen"
 #define TW_TESTCLAP_GUIPROC_ID "tw.test.clap.guiproc"
+#define TW_TESTCLAP_STATELEVEL_ID "tw.test.clap.statelevel"
 
 /* Which behaviour this instance has. tw.test.clap.gui and
  * tw.test.clap.restart share GAIN's, and are told apart by hasGui /
@@ -598,6 +619,20 @@ static const clap_plugin_descriptor_t s_desc_guiproc = {
    .features     = s_features,
 };
 
+/* QBX-435: see the header. */
+static const clap_plugin_descriptor_t s_desc_statelevel = {
+   .clap_version = CLAP_VERSION_INIT,
+   .id           = TW_TESTCLAP_STATELEVEL_ID,
+   .name         = "Smaragd Test State Level",
+   .vendor       = "Smaragd",
+   .url          = "https://github.com/tweggen/qbx",
+   .manual_url   = "",
+   .support_url  = "",
+   .version      = "1.0.0",
+   .description  = "Test fixture: windowless GUI that changes a saved, non-parameter level and marks its state dirty",
+   .features     = s_features,
+};
+
 static const clap_plugin_descriptor_t s_desc_arp = {
    .clap_version = CLAP_VERSION_INIT,
    .id           = TW_TESTCLAP_ARP_ID,
@@ -685,6 +720,16 @@ typedef struct {
    /* tw.test.clap.dirty: show() calls clap_host_state::mark_dirty(). See the
     * descriptor. */
    int      marksDirtyOnShow;
+   /* tw.test.clap.statelevel (QBX-435): a saved output level that is NOT a
+    * parameter; show() moves it to 2.5 and calls mark_dirty(). See the
+    * header. 1.0 for every other id, which leaves their output untouched. */
+   int      stateLevelOnShow;
+   /* tw.test.clap.dirty with TW_TESTCLAP_DIRTY_EVERY_FLUSH=1 in the
+    * environment: ALSO mark the state dirty from every params.flush() while
+    * the GUI is shown - the worst plugin there could be, one that marks on
+    * every editor poll (QBX-435's cost measurement). */
+   int      marksDirtyEveryFlush;
+   double   stateLevel;
    int      guiAttaches;
    int      guiCreated;
    int      guiFloating;
@@ -954,6 +999,13 @@ static void tc_params_flush( const clap_plugin_t *p, const clap_input_events_t *
    tw_testclap_t *self = (tw_testclap_t *)p->plugin_data;
    tc_apply_events( self, in );
    tc_gui_emit_pending( self, out );
+   if( self->marksDirtyEveryFlush && self->guiShown && self->host &&
+       self->host->get_extension ) {
+      const clap_host_state_t *hs =
+         (const clap_host_state_t *)self->host->get_extension( self->host, CLAP_EXT_STATE );
+      if( hs && hs->mark_dirty )
+         hs->mark_dirty( self->host );
+   }
 }
 
 static const clap_plugin_params_t s_params = {
@@ -1159,6 +1211,15 @@ static bool tc_state_save( const clap_plugin_t *p, const clap_ostream_t *os )
       return tc_write_all( os, one, sizeof( one ) );
    }
 
+   if( self->stateLevelOnShow ) {
+      uint8_t four[32];
+      tc_put_double( four,      self->gain );
+      tc_put_double( four + 8,  self->report );
+      tc_put_double( four + 16, self->clip );
+      tc_put_double( four + 24, self->stateLevel );
+      return tc_write_all( os, four, sizeof( four ) );
+   }
+
    uint8_t buf[24];
    tc_put_double( buf,     self->gain );
    tc_put_double( buf + 8, self->report );
@@ -1227,6 +1288,21 @@ static bool tc_state_load( const clap_plugin_t *p, const clap_istream_t *is )
       self->skew = 0.0;
       if( extra == sizeof( more ) )
          memcpy( &self->skew, more, sizeof( double ) );
+      return true;
+   }
+
+   if( self->stateLevelOnShow ) {
+      uint8_t  four[32];
+      uint64_t got4 = 0;
+      while( got4 < sizeof( four ) ) {
+         int64_t k = is->read( is, four + got4, sizeof( four ) - got4 );
+         if( k <= 0 ) return false;
+         got4 += (uint64_t)k;
+      }
+      memcpy( &self->gain,       four,      sizeof( double ) );
+      memcpy( &self->report,     four + 8,  sizeof( double ) );
+      memcpy( &self->clip,       four + 16, sizeof( double ) );
+      memcpy( &self->stateLevel, four + 24, sizeof( double ) );
       return true;
    }
 
@@ -1498,7 +1574,10 @@ static void tc_render_effect( tw_testclap_t *self, const clap_audio_buffer_t *ib
                               uint32_t framesCount )
 {
    const int   report = self->report >= 0.5;
-   const float g      = (float)self->gain;
+   /* tw.test.clap.statelevel: the saved non-parameter level rides on the gain
+    * (QBX-435). Exactly 1 for every other id, so nothing else moves. */
+   const float g      = self->stateLevelOnShow ? (float)( self->gain * self->stateLevel )
+                                               : (float)self->gain;
    const float th     = (float)self->clip;
 
    for( uint32_t c = 0; c < ob->channel_count; ++c ) {
@@ -2123,6 +2202,21 @@ static bool tc_gui_show( const clap_plugin_t *p )
    if( self->restartsOnReset || self->zeroOnReattach )
       return true;
 
+   /* tw.test.clap.statelevel: the SOUND changes through saved state that is
+    * not a parameter - a preset picked in the plugin's own browser - and the
+    * host is told the only way CLAP has, mark_dirty() (QBX-435). The level is
+    * applied first, as a real plugin's DSP follows its own GUI at once. */
+   if( self->stateLevelOnShow ) {
+      self->stateLevel = 2.5;
+      if( self->host && self->host->get_extension ) {
+         const clap_host_state_t *hs =
+            (const clap_host_state_t *)self->host->get_extension( self->host, CLAP_EXT_STATE );
+         if( hs && hs->mark_dirty )
+            hs->mark_dirty( self->host );
+      }
+      return true;
+   }
+
    /* tw.test.clap.dirty: state the host saves changed, and no parameter did.
     * A host that does not vend clap.host-state cannot be told, which is what
     * the case built on this fixture sees on a host without the extension. */
@@ -2209,7 +2303,7 @@ static void tc_on_main_thread( const clap_plugin_t *p )
 static uint32_t tc_factory_count( const clap_plugin_factory_t *f )
 {
    (void)f;
-   return 17;
+   return 18;
 }
 
 static const clap_plugin_descriptor_t *
@@ -2233,6 +2327,7 @@ tc_factory_descriptor( const clap_plugin_factory_t *f, uint32_t index )
    if( index == 14 ) return &s_desc_monogain;
    if( index == 15 ) return &s_desc_widen;
    if( index == 16 ) return &s_desc_guiproc;
+   if( index == 17 ) return &s_desc_statelevel;
    return NULL;
 }
 
@@ -2280,6 +2375,8 @@ static const clap_plugin_t *tc_factory_create( const clap_plugin_factory_t *f,
    else if( !strcmp( id, TW_TESTCLAP_WIDEN_ID ) ) { kind = TW_KIND_GAIN; desc = &s_desc_widen; }
    else if( !strcmp( id, TW_TESTCLAP_GUIPROC_ID ) )
                                                  { kind = TW_KIND_GAIN; desc = &s_desc_guiproc; }
+   else if( !strcmp( id, TW_TESTCLAP_STATELEVEL_ID ) )
+                                                 { kind = TW_KIND_GAIN; desc = &s_desc_statelevel; }
    else                                          { return NULL; }
 
    tw_testclap_t *self = (tw_testclap_t *)calloc( 1, sizeof( tw_testclap_t ) );
@@ -2299,8 +2396,15 @@ static const clap_plugin_t *tc_factory_create( const clap_plugin_factory_t *f,
    self->zeroOnReattach = !strcmp( id, TW_TESTCLAP_REOPEN_ID );
    self->marksDirtyOnShow = !strcmp( id, TW_TESTCLAP_DIRTY_ID );
    self->flushOnlyIdle = !strcmp( id, TW_TESTCLAP_GUIPROC_ID );
+   self->stateLevelOnShow = !strcmp( id, TW_TESTCLAP_STATELEVEL_ID );
+   self->stateLevel = 1.0;
+   if( self->marksDirtyOnShow ) {
+      const char *every = getenv( "TW_TESTCLAP_DIRTY_EVERY_FLUSH" );
+      self->marksDirtyEveryFlush = every && every[0] == '1';
+   }
    self->hasGui     = !strcmp( id, TW_TESTCLAP_GUI_ID ) || self->restartsOnReset ||
-                      self->zeroOnReattach || self->marksDirtyOnShow || self->flushOnlyIdle;
+                      self->zeroOnReattach || self->marksDirtyOnShow || self->flushOnlyIdle ||
+                      self->stateLevelOnShow;
    self->guiScale   = 1.0;
    self->monoPorts  = !strcmp( id, TW_TESTCLAP_MONOSPLIT_ID ) ||
                       !strcmp( id, TW_TESTCLAP_MONOGAIN_ID );

@@ -1753,6 +1753,9 @@ void twPluginSlotProcessor::render( const sample_t *const *in, sample_t **out,
         return;
     }
 
+    // QBX-435's witness of re-render cost; see renderedFrames().
+    renderedFrames_.fetch_add( (std::uint64_t)len, std::memory_order_relaxed );
+
     ensureScratch_nolock();
 
     // The plugin was activated for a sample rate. A genuine project rate change

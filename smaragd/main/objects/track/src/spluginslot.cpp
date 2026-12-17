@@ -805,6 +805,20 @@ void SPluginSlot::notifyPluginEdited()
     emit paramsChanged();
 }
 
+// QBX-435: a mark the plugin made (CLAP mark_dirty, VST3 setDirty) is an edit
+// the host cannot see into. Before this the editor only marked the project
+// modified, and an audible state change (a preset picked in the plugin's own
+// browser) stayed inside the plugin over every page already frozen: measured on
+// main 902da469 with tw.test.clap.statelevel, a 2.5x level read unity through a
+// Play pass and a render after the mark. Every mark, audible or not, costs what
+// one knob edit costs (header); marks coalesce per editor poll.
+void SPluginSlot::notifyPluginStateChanged()
+{
+    TW_LOGD( "plugins", "[slot] '%s': the plugin marked its state dirty; re-freezing "
+             "the insert and everything above it (QBX-435)", qPrintable( getSName() ) );
+    notifyPluginEdited();
+}
+
 // Stale everything ABOVE this slot. See the audioInvalidated() comment in the
 // header for why SObject::invalidateRenderPath() cannot do this on its own: the
 // chain is not an SLink child of the track, so the root-down walk never finds a
@@ -993,15 +1007,18 @@ void SPluginSlot::settleAfterHostEdit_()
 
 QString SPluginSlot::describeLatency() const
 {
+    // `rendered=` (QBX-435) is APPENDED: frames the processor's render() has
+    // handed the plugin, cumulative - what an invalidation costs, measured.
     return QStringLiteral( "cached=%1|requests=%2|rereads=%3|changes=%4|invalidations=%5|"
-                           "restarts=%6|realigns=%7|" )
+                           "restarts=%6|realigns=%7|rendered=%8|" )
         .arg( reportedLatencyFrames() )
         .arg( latRequests_ )
         .arg( latRereads_ )
         .arg( latChanges_ )
         .arg( invalidations_ )
         .arg( latRestarts_ )
-        .arg( latRealigns_ );
+        .arg( latRealigns_ )
+        .arg( proc_ ? (qulonglong)proc_->renderedFrames() : 0ull );
 }
 
 void SPluginSlot::resetPluginInstances()

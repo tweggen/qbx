@@ -1,0 +1,125 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<SActionScript version="1" name="plugin_state_edit_frozen_pages">
+
+  <!-- QBX-435: A PLUGIN STATE CHANGE THAT IS NOT A PARAMETER (CLAP
+       clap_host_state::mark_dirty, VST3 IComponentHandler2::setDirty) IS
+       AUDIBLE OVER PAGES THAT ARE ALREADY FROZEN - stopped, after a restart,
+       and while playing - at every position in a chain of three.
+
+       THE DEFECT. A preset picked in a plugin's own browser, a mode it does
+       not expose as a parameter, a sample it loads: the plugin's DSP moves at
+       once and the host hears of it only through the format's "state dirty"
+       callback, drained by the editor's poll (plugins CONTRACT inv. 69). Until
+       this case the host answered that by marking the project modified
+       (QBX-313) and nothing else, so every page frozen before the change kept
+       the old sound. QBX-226 closed the same hole for a parameter edit; this
+       is the state twin, and it follows that case's shape
+       (plugin_gui_edit_frozen_pages): freeze everything first, then change
+       each insert over the frozen audio.
+
+       THE FIXTURE. tw.test.clap.statelevel is the gain effect with one more
+       multiplier, Level, saved with the instance and NOT a parameter. show() -
+       the verb opens the editor windowless - moves Level from 1 to 2.5 at once
+       and calls mark_dirty(); it turns no knob and asks for no flush, so no
+       parameter edit can stand in for the mark. Three instances in series;
+       each mark multiplies the level by exactly 2.5, the QBX-226 table:
+
+           0 marks   0.01457        2 marks   0.09108
+           1 mark    0.03643        3 marks   0.22769
+
+       ../test_autosaw.wav under a -24 dB fader; bands +/- 6 %.
+
+       MEASURED ON MAIN (902da469) with this fixture, three runs of three: the
+       mark was drained ("plugin marked its state dirty; project modified"),
+       the slot's invalidations stayed 0 and its rendered frames did not move,
+       and a Play pass and a render after the mark both read 0.0145722 - unity,
+       the 2.5x lost over the frozen pages.
+
+       THE COST (assert-plugin-latency's invalidations= and rendered=): one
+       mark is ONE invalidation of the marking slot, like one knob edit, and
+       with the transport stopped it renders NOTHING by itself - the frames
+       are re-rendered when something next reads them. -->
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+    <add-sample trackIndex="0" filePath="../test_autosaw.wav" timePos="0"/>
+    <set-track-volume trackPath="0" volume="-24"/>
+
+    <insert-plugin trackPath="0" slotIndex="0" format="clap" uid="tw.test.clap.statelevel"
+                   name="Smaragd Test State Level" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <insert-plugin trackPath="0" slotIndex="1" format="clap" uid="tw.test.clap.statelevel"
+                   name="Smaragd Test State Level" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <insert-plugin trackPath="0" slotIndex="2" format="clap" uid="tw.test.clap.statelevel"
+                   name="Smaragd Test State Level" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+
+    <!-- ===== Freeze everything: a render past the material, a playback pass. -->
+    <render filename="sfp_base.wav" format="wav" quality="10" durationSec="5"/>
+    <assert-audio-energy filename="sfp_base.wav" startFrame="0" frameCount="144000"
+                         channel="0" minRms="0.0137" maxRms="0.0155"/>
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead minAdvance="4096" timeoutMs="30000"/>
+    <wait-ms ms="1000"/>
+    <toggle-playback play="0"/>
+    <dump-playback-capture filename="sfp_play0.wav" minFrames="24000" stripLeadZeroBlocks="1"/>
+    <assert-audio-energy filename="sfp_play0.wav" startFrame="4800" frameCount="19200"
+                         channel="0" minRms="0.0137" maxRms="0.0155"/>
+    <assert-plugin-latency trackPath="0" slotIndex="1" contains="|invalidations=0|"/>
+    <assert-plugin-latency trackPath="0" slotIndex="1" contains="|rendered=262144|"/>
+
+    <!-- ===== 1. The MIDDLE insert marks its state with the transport
+         STOPPED, then Play from the same place. The mark is one
+         invalidation and, stopped, renders nothing by itself. -->
+    <plugin-native-editor trackIndex="0" slotIndex="1" action="open" expectOpen="1"/>
+    <wait-ms ms="300"/>
+    <assert-log contains="plugin marked its state dirty" minCount="1"/>
+    <plugin-native-editor trackIndex="0" slotIndex="1" action="close" expectOpen="0"/>
+    <assert-plugin-latency trackPath="0" slotIndex="1" contains="|invalidations=1|"/>
+    <assert-plugin-latency trackPath="0" slotIndex="1" contains="|rendered=262144|"/>
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead minAdvance="4096" timeoutMs="30000"/>
+    <wait-ms ms="1000"/>
+    <toggle-playback play="0"/>
+    <dump-playback-capture filename="sfp_play1.wav" minFrames="24000" stripLeadZeroBlocks="1"/>
+    <assert-audio-energy filename="sfp_play1.wav" startFrame="4800" frameCount="19200"
+                         channel="0" minRms="0.0343" maxRms="0.0387"/>
+
+    <!-- ===== 2. The FIRST insert marks WHILE PLAYING over frozen pages. The
+         window measured starts 1.5 s after the mark: what is heard then was
+         re-frozen after it. -->
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead minAdvance="4096" timeoutMs="30000"/>
+    <plugin-native-editor trackIndex="0" slotIndex="0" action="open" expectOpen="1"/>
+    <wait-ms ms="2500"/>
+    <toggle-playback play="0"/>
+    <plugin-native-editor trackIndex="0" slotIndex="0" action="close" expectOpen="0"/>
+    <dump-playback-capture filename="sfp_play2.wav" minFrames="96000" stripLeadZeroBlocks="1"/>
+    <assert-audio-energy filename="sfp_play2.wav" startFrame="96000" frameCount="19200"
+                         channel="0" minRms="0.0856" maxRms="0.0966"/>
+    <assert-plugin-latency trackPath="0" slotIndex="0" contains="|invalidations=1|"/>
+
+    <!-- ===== 3. The LAST insert marks stopped, heard by a render: a render
+         reads the same frozen pages playback does. -->
+    <plugin-native-editor trackIndex="0" slotIndex="2" action="open" expectOpen="1"/>
+    <wait-ms ms="300"/>
+    <plugin-native-editor trackIndex="0" slotIndex="2" action="close" expectOpen="0"/>
+    <assert-plugin-latency trackPath="0" slotIndex="2" contains="|invalidations=1|"/>
+    <render filename="sfp_three.wav" format="wav" quality="10" durationSec="3"/>
+    <assert-audio-energy filename="sfp_three.wav" startFrame="0" frameCount="144000"
+                         channel="0" minRms="0.2141" maxRms="0.2415"/>
+    <assert-audio-energy filename="sfp_three.wav" startFrame="0" frameCount="144000"
+                         channel="1" minRms="0.2141" maxRms="0.2415"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="1"/>
+  </assertions>
+
+</SActionScript>

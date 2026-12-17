@@ -284,6 +284,17 @@ public:
     // path above it, without which the edit is inaudible.
     void notifyPluginEdited();
 
+    // The plugin says state it saves changed and no parameter did (CLAP
+    // clap_host_state::mark_dirty, VST3 IComponentHandler2::setDirty), drained
+    // by an open editor's poll (plugins CONTRACT inv. 69). The host cannot
+    // tell an audible change (a preset picked in the plugin's own browser, a
+    // mode it does not expose, a sample it loaded) from an inaudible one (the
+    // NassauEQ analyzer strip), so EVERY mark is treated as an edit:
+    // notifyPluginEdited() re-freezes this insert and everything above it
+    // (QBX-435). Marking the project modified stays the editor's job (QBX-313).
+    // UI thread.
+    void notifyPluginStateChanged();
+
     // --- non-parameter state of a live instance (proposal 56 B3, §4.3) -------
     //
     // Both are GENERIC — neither names the sampler — and both exist because a
