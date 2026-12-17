@@ -25,6 +25,9 @@
  *   tw.test.clap.duck         stereo in + stereo SIDECHAIN in / stereo out (55 M3)
  *   tw.test.clap.splittail    split whose main out is a DECAYING ENVELOPE  (QBX-264)
  *   tw.test.clap.dirty        gui whose show() calls clap_host_state::mark_dirty (QBX-313)
+ *                             (TW_TESTCLAP_DIRTY_EVERY_FLUSH=1: also from every
+ *                             params.flush() while shown, i.e. on every editor
+ *                             poll - QBX-435's worst-case cost measurement)
  *   tw.test.clap.sine.midi    the sine with a MIDI-1.0-only note input       (QBX-341)
  *   tw.test.clap.latency      gain + a RUNTIME latency, re-reported on every reset
  *                                                       (proposal 60 M1, QBX-406)

@@ -651,6 +651,20 @@ makes it modified with the undo stack's entry count unchanged
 (`assert-unsaved-changes undoEntries=`), and after a save the next mark
 modifies it again.
 
+**Since QBX-435 the same poll also re-freezes the insert.** A state change that
+is not a parameter can be audible (a preset picked in the plugin's own browser),
+and the pages frozen before it kept the old sound. So `onPoll()` calls
+`SPluginSlot::notifyPluginStateChanged()` -- `notifyPluginEdited()`: the latency
+look, the processor's epoch, `invalidateAbove()` -- right after the modified
+mark, for every mark: the host cannot tell an audible one from the NassauEQ
+analyzer strip's. The log line reads `native editor: plugin marked its state
+dirty; project modified, insert re-frozen`, so the older assertion on its first
+half still matches. One mark costs one invalidation, as one knob edit does, and
+the marks of one poll are one. The rule, the measured cost and what is still
+not covered (VST3 `kParamValuesChanged` alone, CLAP `params.rescan`) are
+`tw303a/plugins/CONTRACT.md` inv. 69. Gated by
+`qxa.plugin_state_edit_frozen_pages`.
+
 ## The native editor window is never parented to the FX strip (fixed 2026-08-23)
 
 `SPluginNativeEditor`'s own header comment already said the window must not be
