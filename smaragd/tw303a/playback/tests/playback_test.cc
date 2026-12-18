@@ -2071,6 +2071,81 @@ int main()
                       "QBX-438: an abandoned run's entries hold nothing");
                 r.clearPageHolds();
             }
+
+            // (f) QBX-455: THE FLUX'S FADE DOES NOT LEAK INTO A WHOLE ENTRY.
+            //     The last entry of the old plan (generation 1, flux = the
+            //     departing member, tag 7) is under the disarm cut and the
+            //     re-summed page (201) is in hand: its flux fades out, the
+            //     steady member stays. The next entry is the disarm plan's
+            //     (generation 2): the departing member is gone, NO flux, the
+            //     steady member alone at 0.5 - summed whole. It must be at
+            //     full level from its first frame; main faded it in from 0
+            //     (0, 0.125, 0.25, 0.375) on the fade the flux left.
+            r.reset(1, 4, 8);
+            put(r, 0, 0, 0, 1, 7);
+            {
+                float *w = r.beginWrite();
+                for (int k = 0; k < 4; ++k) w[k] = 0.5f;
+                r.commit(4, 4, 0, 0, true, 2, 0);
+            }
+            r.setDisarmCut(201, 2, 7);
+            {
+                twLiveMixState fs; fs.fadeFrames = 4; fs.fadeDone = 4;
+                twLiveStreamStats sum;
+                std::uint32_t handoffs = 0;
+                o.assign(8, 0.0f);
+                twLiveMixReader rd;
+                for (int b = 0; b < 2; ++b) {
+                    float *outs[1] = { o.data() + b * 4 };
+                    twLiveMixGate g; g.wantPos = b * 4; g.haveRoot = true; g.rootEpoch = 201;
+                    twLiveStreamStats st;
+                    twlive::mixStream(outs, 1, 4, b * 4, g, r, rd, fs, st);
+                    sum.split += st.split; sum.gated += st.gated; sum.summed += st.summed;
+                    handoffs += st.fluxHandoffs;
+                }
+                const float w[8] = { 1.0f, 0.875f, 0.75f, 0.625f, 0.5f, 0.5f, 0.5f, 0.5f };
+                CHECK(same(o, w, "flux gated, then whole") && sum.split == 1 && sum.gated == 1 &&
+                      sum.summed == 1,
+                      "QBX-455: a whole entry after a gated split one keeps the steady member at "
+                      "full level on its first frame");
+                CHECK(handoffs == 1 && r.fluxHandoffs() == 1,
+                      "QBX-455: ...and the hand-off from the flux's fade is counted (fluxHandoffs)");
+            }
+            //     The same with the flux cut in the MIDDLE of its fade-out
+            //     (the split entry ends 2 frames into the ramp): the whole
+            //     entry still starts at unity, not on the flux's ramp.
+            r.reset(1, 4, 8);
+            put(r, 0, 0, 0, 1, 7);
+            {
+                float *w = r.beginWrite();
+                for (int k = 0; k < 4; ++k) w[k] = 0.5f;
+                r.commit(4, 4, 0, 0, true, 2, 0);
+            }
+            r.setDisarmCut(201, 2, 7);
+            {
+                twLiveMixState fs; fs.fadeFrames = 8; fs.fadeDone = 8;
+                o.assign(8, 0.0f);
+                twLiveMixReader rd;
+                float *outs[1] = { o.data() };
+                twLiveMixGate g; g.wantPos = 0; g.haveRoot = true; g.rootEpoch = 201;
+                twLiveStreamStats st;
+                twlive::mixStream(outs, 1, 8, 0, g, r, rd, fs, st);
+                const float w[8] = { 1.0f, 0.9375f, 0.875f, 0.8125f, 0.5f, 0.5f, 0.5f, 0.5f };
+                CHECK(same(o, w, "flux cut mid-fade, then whole"),
+                      "QBX-455: a whole entry after a flux fade-out cut mid-ramp starts at unity");
+            }
+            //     THE ARM SEAM STILL WINS (QBX-444): a fade-in restarted after
+            //     a split span (restartFadeIn) fades a whole entry in from 0.
+            r.reset(1, 4, 8);
+            put(r, 0, 0, 0, 1, 0);
+            {
+                twLiveMixState fs; fs.fadeFrames = 4; fs.fadeDone = 4; fs.fluxScope = true;
+                fs.restartFadeIn();
+                play(r, 1, 201, fs, o, nullptr);
+                const float w[4] = { 0.0f, 0.25f, 0.5f, 0.75f };
+                CHECK(same(o, w, "arm seam restart, whole"),
+                      "QBX-455: the arm seam's restart still fades a whole entry in after a split span");
+            }
         }
     }
 

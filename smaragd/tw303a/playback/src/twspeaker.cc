@@ -1329,8 +1329,9 @@ std::size_t twSpeaker::renderCallbackBody(float *out, std::size_t frames,
             // the members already live - would otherwise bring it in hard on
             // top of the fading page: doubled).
             if (engine->liveArmSeamStarted()) {
-                liveFade_.fadingOut = false;
-                liveFade_.fadeDone  = 0;
+                // QBX-455: restarting also drops the flux scope, so a whole
+                // entry fades in here as the seam needs, not at unity.
+                liveFade_.restartFadeIn();
             }
         }
         if (startDiag) {

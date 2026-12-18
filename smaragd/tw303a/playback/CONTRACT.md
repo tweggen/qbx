@@ -264,6 +264,37 @@ Invariants:
     hard under the ring's fade-in: the track dipped for 120 frames.
     playback_test "QBX-444: the live arm seam crossfade" and "QBX-444: the
     arm seam through the real callback".
+    AMENDED BY QBX-455 (2026-12-18): THE FLUX'S FADE STAYS THE FLUX'S. The
+    one crossfade state (`twLiveMixState`) fades whatever the verdict
+    applies to - the whole entry, or a split entry's flux alone - so it
+    records which (`fluxScope`, set by every split span). A WHOLE entry that
+    follows a split span starts FULLY IN (not fading out, the ramp done):
+    the steady members were at unity under the flux, and a whole entry is
+    steady members; its own verdict then fades it from there as before.
+    It used to start on the flux's fade: the disarm cut gated the departing
+    member's flux on the old plan's last entry (`fadingOut`), the disarm
+    plan's first entry - no flux, the departing member gone - was summed,
+    and "summed after a fade-out fades in" faded the STAYING members in
+    from exactly 0 over the fade (Stay in `live_flip_staying_member` at
+    147456, residual 0.152, 1 run in 12 on main; `ring=... gated:1 ...
+    split=1` in that run; confirmed through the counter below in 1 of 25
+    runs of both staying cases, at the second disarm: 0.0 at 243712, a
+    120-frame ramp, `split=1 fluxHandoffs=1`, every clean run 0).
+    Counted where it happens: `fluxHandoffs()`
+    (`twLiveStreamStats::fluxHandoffs`, describe()'s APPENDED
+    `fluxHandoffs=`) - whole spans that began on a flux fade left fading
+    out or unfinished. The arm seam's restart (QBX-444) is
+    `twLiveMixState::restartFadeIn()`, which drops the flux scope too, so a
+    whole entry still fades in at an arm seam. NOT COVERED: the flux's own
+    unfinished ramp at that boundary, which a whole entry cannot carry - a
+    departing member's fade-out cut short is its disarm seam (QBX-440 /
+    QBX-454: Flip's / Fold's channel at 146432 and 242688 stays without a
+    sine window), and an arriving member whose fade-in a whole entry cuts
+    short comes in at full from there (no case reaches it). Gates:
+    playback_test "QBX-455: a whole entry after a gated split one keeps the
+    steady member at full level on its first frame" (and the mid-ramp and
+    arm-seam variants); Stay's sine window in `live_flip_staying_member`
+    (A) and `live_flip_staying_folder`, looped.
     AMENDED BY QBX-447 (2026-12-17) - THE POSITION AUTHORITY IS DECIDED PER
     BLOCK. twSpeaker's gate has a root (`haveRoot`, `wantPos = blockStart`)
     exactly when this block's pull PRODUCED frames, not whenever the frozen
@@ -521,6 +552,7 @@ Invariants:
     the staying track fading in from 0 at the disarm plan's first block when
     the departing member's flux was gated on the entry before - the ring's
     fade state, not a processor's continuity (the phase is unchanged).
+    (Correction 2026-12-18: QBX-455 is fixed - inv. 13, AMENDED BY QBX-455.)
     Gates: `playback_test` "QBX-449: a kept plan reposition does not re-chase
     a kept run" (a kept processor not reset and no pre-roll; a lag shrunk by
     2048 reset; a `requestReposition()` resets both) and Stay's sine-predictor

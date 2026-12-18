@@ -70,6 +70,16 @@
   windows stop short of them. KNOWN INTERMITTENT, pre-existing (main's pump
   1 run in 12, inside main's own window): Stay faded in from 0 at 147456 when
   Flip's flux was gated on the entry before - QBX-455.
+  QBX-455 (playback inv. 13 as amended): FIXED. The ring's one crossfade
+  state carried the FLUX's fade (Flip's, gated by the disarm cut on the old
+  plan's last entry) into the disarm plan's first entry, which has no flux,
+  and faded Stay in from 0 over the fade. MEASURED on main's mixStream (with
+  the fluxHandoffs= seam), section (A) only, 25 runs of this case and
+  _folder: 1 failure, here, at the SECOND disarm - Stay exactly 0.0 at
+  243712, then a 120-frame ramp (residual 0.148 at 243713), describe()
+  `split=1 ... fluxHandoffs=1`; every clean run fluxHandoffs=0. A whole
+  entry after a split span now starts at unity. Stay's window above is the
+  gate (it is intermittent; playback_test "QBX-455" is the deterministic one).
 
   (C) THE KEYBOARD AUDITION (QBX-434, shell inv. 101): the piano roll's key
       column pressed on Flip's clip at 2 s (E5) and released at 3 s - Flip,

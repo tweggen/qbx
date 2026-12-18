@@ -2809,6 +2809,10 @@ QString SLiveMonitor::describe() const
         // APPENDED (QBX-444): arm seams the engine crossfaded.
         s += QStringLiteral( " armSeamFades=%1" )
                  .arg( eng ? (qulonglong) eng->liveArmSeamFades() : 0ull );
+        // APPENDED (QBX-455): whole ring spans that followed a FLUX fade left
+        // unfinished or fading out - where the staying members used to fade
+        // in from 0 at another member's disarm. They start at unity now.
+        s += QStringLiteral( " fluxHandoffs=%1" ).arg( (qulonglong) r.fluxHandoffs() );
     }
     // APPENDED (QBX-443, shell inv. 102): processors a kept reposition chased
     // EARLY (at adoption), and the chase misses left - kept-reposition chases

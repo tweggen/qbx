@@ -5183,6 +5183,16 @@ race on freed memory, which a passing run cannot show).
    reposition no longer re-chases a live processor whose mapping did not
    change); the departing track's seam is not, and the two staying cases
    name its windows as uncovered.
+   AMENDED BY QBX-455 (2026-12-18): the STAYING track also faded in from
+   exactly 0 over the ring's fade at the first block of a disarm plan, 1 run
+   in 12 (Stay at 147456 or 243712 in the two staying cases): the departing
+   member's flux, gated by the cut on the old plan's last entry, left the
+   ring's one fade state fading out, and the disarm plan's first entry - no
+   flux - was summed on it. A whole entry after a split one now starts at
+   unity (playback inv. 13 as amended); describe()'s APPENDED
+   `fluxHandoffs=` counts the boundaries where the old rule would have
+   faded (1 in a run that reaches such a boundary, 0 in most - a timing
+   condition, so no case asserts its value).
 4. **A REPUBLISH NEVER CANCELS A PENDING FLIP.** `twSpeaker::setLiveMasterClosure()`
    runs on every publication and used to re-sync the read-ahead as a
    seek-adopted target every time, which silently turned a pending running
