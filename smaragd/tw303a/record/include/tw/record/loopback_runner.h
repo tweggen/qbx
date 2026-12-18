@@ -106,6 +106,14 @@ struct LoopbackRun {
 // them; it does not own them, because the app's are already open and
 // re-opening a device to measure it would measure a different device state
 // than the one being calibrated.
+//
+// IT LEAVES NO RENDER CALLBACK BEHIND (QBX-456, record CONTRACT inv. 12): the
+// refusals before the run install none, and every return after the install —
+// success and each error — leaves `backend` holding a NULL callback. The
+// callback it installs owns its state rather than pointing into this call's
+// stack. A callback left installed on a SHARED
+// device (ASIO) ran at the speaker's next Play after the measurement had
+// returned — a crash on the driver thread.
 LoopbackRun runLoopback(AudioBackend *backend, AudioInput *input,
                         const LoopbackRunParams &params);
 

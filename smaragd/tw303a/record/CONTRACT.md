@@ -135,6 +135,22 @@ Invariants:
 11. The session's playhead publication is unchanged: `startLocatorFrames` plus
    the growing source's frontier, i.e. PROJECT-rate frames captured so far.
 
+12. **`runLoopback()` LEAVES NO RENDER CALLBACK BEHIND.** AMENDED BY QBX-456
+   (2026-12-18): the refusals before the run install none, and every return
+   after the install — success and each error — leaves the backend holding a
+   NULL callback (an RAII guard, so a new early return cannot forget it). The
+   callback it installs OWNS the run's state (probe, output counter, emitted
+   flag) through a `shared_ptr` rather than capturing stack locals by
+   reference, so a copy that outlives the run (WinMultiBackend keeps one to
+   carry across a route change) refers to nothing that has died. Before this
+   the lambda captured three locals by reference and was never removed; on
+   ASIO the device is shared with the speaker (devices CONTRACT inv. 31), so
+   the next Play after "Measure round trip" ran it against a dead frame and
+   crashed on the driver thread. Gated by `loopback_runner_test` (a
+   deterministic fake duplex device): every path, and a retained copy that
+   still emits the probe at the frame the run's own state puts it after the
+   run returned.
+
 How to test: `ctest -R record_bridge_test` — the growing source as a data
 structure, then the whole fan-out over a paced `FileAudioInput`
 (`SMARAGD_AUDIO_INPUT_BACKEND=file:<wav>`): pages == WAV == the input file

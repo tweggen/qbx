@@ -230,7 +230,10 @@ QStringList SAssertFrozenLaneAction::knownAttributes() const
              QStringLiteral( "minForcedLateCatchUpFrames" ),
              QStringLiteral( "minRerootHandoffs" ),
              QStringLiteral( "minSupersededRootDemands" ),
-             QStringLiteral( "maxInputDiscardExcessFrames" ) };
+             QStringLiteral( "maxInputDiscardExcessFrames" ),
+             QStringLiteral( "minEarlyChases" ),
+             QStringLiteral( "minChaseMisses" ), QStringLiteral( "maxChaseMisses" ),
+             QStringLiteral( "maxChaseMissFrames" ) };
 }
 
 SApplyResult SAssertFrozenLaneAction::apply( SProject * )
@@ -257,6 +260,9 @@ SApplyResult SAssertFrozenLaneAction::apply( SProject * )
     // shows as a positive excess.
     const qint64 inDisc = lm ? (qint64) lm->inputDiscardedFrames() : 0;
     const qint64 excess = inDisc - ( resync + cuRes );
+    const qint64 early  = lm ? (qint64) lm->pumpEarlyChases() : 0;     // QBX-443
+    const qint64 cmiss  = lm ? (qint64) lm->pumpChaseMisses() : 0;
+    const qint64 cmissF = lm ? (qint64) lm->pumpChaseMissFrames() : 0;
     // Fields APPENDED (QBX-323, QBX-325, QBX-336), never inserted: assertions
     // match substrings.
     const QString desc = QStringLiteral( "stallFrames=%1 discardedMissFrames=%2 "
@@ -267,7 +273,10 @@ SApplyResult SAssertFrozenLaneAction::apply( SProject * )
                              .arg( cups ).arg( cuRes ).arg( forced ).arg( hand )
                          + QStringLiteral( " supersededRootDemands=%1" ).arg( supd )
                          + QStringLiteral( " inputDiscardFrames=%1 inputDiscardExcessFrames=%2" )
-                               .arg( inDisc ).arg( excess );
+                               .arg( inDisc ).arg( excess )
+                         // APPENDED (QBX-443, shell inv. 102).
+                         + QStringLiteral( " earlyChases=%1 chaseMisses=%2 chaseMissFrames=%3" )
+                               .arg( early ).arg( cmiss ).arg( cmissF );
     bool ok = true;
     auto check = [&]( const char *what, qint64 v, qint64 lo, qint64 hi ) {
         if( lo >= 0 && v < lo ) {
@@ -290,6 +299,9 @@ SApplyResult SAssertFrozenLaneAction::apply( SProject * )
     check( "rerootHandoffs", hand, minHandoffs_, -1 );
     check( "supersededRootDemands", supd, minSuperseded_, -1 );
     check( "inputDiscardExcessFrames", excess, -1, maxInputDiscardExcess_ );
+    check( "earlyChases", early, minEarlyChases_, -1 );
+    check( "chaseMisses", cmiss, minChaseMisses_, maxChaseMisses_ );
+    check( "chaseMissFrames", cmissF, -1, maxChaseMissFrames_ );
     if( !ok ) return { false, nullptr };
     qDebug() << "assert-frozen-lane: OK -" << desc;
     return { true, nullptr };
@@ -312,6 +324,10 @@ void SAssertFrozenLaneAction::writeXml( QDomElement &elem ) const
     put( "minRerootHandoffs", minHandoffs_ );
     put( "minSupersededRootDemands", minSuperseded_ );
     put( "maxInputDiscardExcessFrames", maxInputDiscardExcess_ );
+    put( "minEarlyChases", minEarlyChases_ );
+    put( "minChaseMisses", minChaseMisses_ );
+    put( "maxChaseMisses", maxChaseMisses_ );
+    put( "maxChaseMissFrames", maxChaseMissFrames_ );
 }
 
 bool SAssertFrozenLaneAction::readXml( const QDomElement &elem, int )
@@ -332,6 +348,10 @@ bool SAssertFrozenLaneAction::readXml( const QDomElement &elem, int )
     minHandoffs_      = get( "minRerootHandoffs" );
     minSuperseded_    = get( "minSupersededRootDemands" );
     maxInputDiscardExcess_ = get( "maxInputDiscardExcessFrames" );
+    minEarlyChases_     = get( "minEarlyChases" );
+    minChaseMisses_     = get( "minChaseMisses" );
+    maxChaseMisses_     = get( "maxChaseMisses" );
+    maxChaseMissFrames_ = get( "maxChaseMissFrames" );
     return true;
 }
 
@@ -364,6 +384,35 @@ bool SInjectPumpLateAction::readXml( const QDomElement &elem, int )
     bool ok = false;
     frames_ = elem.attribute( "frames", "1024" ).toLongLong( &ok );
     return ok && frames_ > 0;
+}
+
+// --- inject-slow-chase (QBX-443 test seam) -----------------------------------
+
+QStringList SInjectSlowChaseAction::knownAttributes() const
+{
+    return { QStringLiteral( "ms" ), QStringLiteral( "count" ) };
+}
+
+SApplyResult SInjectSlowChaseAction::apply( SProject * )
+{
+    SLiveMonitor::delayLiveChasesForTest( ms_, count_ );
+    qWarning() << "inject-slow-chase: TEST FAULT - the next" << count_
+               << "live instrument chase(s) on the pump thread sleep" << ms_ << "ms first";
+    return { true, nullptr };
+}
+
+void SInjectSlowChaseAction::writeXml( QDomElement &elem ) const
+{
+    elem.setAttribute( "ms", QString::number( ms_ ) );
+    if( count_ != 1 ) elem.setAttribute( "count", QString::number( count_ ) );
+}
+
+bool SInjectSlowChaseAction::readXml( const QDomElement &elem, int )
+{
+    bool ok = false;
+    ms_    = elem.attribute( "ms", "0" ).toInt( &ok );
+    count_ = elem.attribute( "count", "1" ).toInt();
+    return ok && ms_ >= 0 && count_ >= 0;
 }
 
 // --- inject-frozen-miss (QBX-320 test seam) ---------------------------------
@@ -651,7 +700,7 @@ QStringList SAssertAudioContinuityAction::knownAttributes() const
              QStringLiteral( "startFrame" ), QStringLiteral( "frameCount" ),
              QStringLiteral( "maxGapFrames" ), QStringLiteral( "maxStep" ),
              QStringLiteral( "silenceLevel" ), QStringLiteral( "frequency" ),
-             QStringLiteral( "maxResidual" ) };
+             QStringLiteral( "maxResidual" ), QStringLiteral( "chaseMissGaps" ) };
 }
 
 SApplyResult SAssertAudioContinuityAction::apply( SProject *project )
@@ -685,12 +734,19 @@ SApplyResult SAssertAudioContinuityAction::apply( SProject *project )
     qint64 gap = 0, worstGap = 0, worstGapAt = -1;
     double worstStep = 0.0;
     qint64 worstStepAt = -1;
+    // QBX-443: every run longer than maxGapFrames, for chaseMissGaps.
+    QList<QPair<qint64, qint64> > longGaps;   // (start, length)
+    auto closeGap = [&]( qint64 endIdx ) {
+        if( maxGapFrames_ >= 0 && gap > maxGapFrames_ )
+            longGaps.append( qMakePair( startFrame_ + endIdx - gap, gap ) );
+    };
     for( std::size_t i = 0; i < x.size(); ++i ) {
         const double a = std::fabs( (double) x[i] );
         if( a < silenceLevel_ ) {
             ++gap;
             if( gap > worstGap ) { worstGap = gap; worstGapAt = startFrame_ + (qint64) i - gap + 1; }
         } else {
+            closeGap( (qint64) i );
             gap = 0;
         }
         if( i > 0 ) {
@@ -719,7 +775,34 @@ SApplyResult SAssertAudioContinuityAction::apply( SProject *project )
                    << "at" << worstResAt << "(" << frequency_ << "Hz ) exceeds" << maxResidual_;
         ok = false;
     }
-    if( maxGapFrames_ >= 0 && worstGap > maxGapFrames_ ) {
+    closeGap( (qint64) x.size() );
+    if( chaseMissGaps_ && maxGapFrames_ >= 0 ) {
+        // QBX-443 (shell inv. 102): a long run is a COUNTED chase miss or a
+        // failure. The pump's account is the bound: no more runs than misses,
+        // and no more silence than the frames it says the RT went without.
+        SLiveMonitor *lm = SApplication::app().liveMonitor();
+        const qint64 misses = lm ? (qint64) lm->pumpChaseMisses() : 0;
+        const qint64 frames = lm ? (qint64) lm->pumpChaseMissFrames() : 0;
+        qint64 total = 0;
+        QStringList runs;
+        for( const QPair<qint64, qint64> &g : longGaps ) {
+            total += g.second;
+            runs << QStringLiteral( "%1@%2" ).arg( g.second ).arg( g.first );
+        }
+        const qint64 allowed = frames + (qint64) longGaps.size() * maxGapFrames_;
+        const QString acct = QStringLiteral( "runs over %1: %2 [%3], %4 frames; pump "
+                                             "chaseMisses=%5 chaseMissFrames=%6" )
+                                 .arg( maxGapFrames_ ).arg( longGaps.size() )
+                                 .arg( runs.join( ' ' ) ).arg( total )
+                                 .arg( misses ).arg( frames );
+        if( (qint64) longGaps.size() > misses || total > allowed ) {
+            qWarning() << "assert-audio-continuity: silent runs the pump did NOT count as"
+                          " chase misses -" << acct;
+            ok = false;
+        } else {
+            qDebug() << "assert-audio-continuity: chase-miss account -" << acct;
+        }
+    } else if( maxGapFrames_ >= 0 && worstGap > maxGapFrames_ ) {
         qWarning() << "assert-audio-continuity: longest silent run" << worstGap
                    << "frames at" << worstGapAt << "exceeds" << maxGapFrames_;
         ok = false;
@@ -751,6 +834,7 @@ void SAssertAudioContinuityAction::writeXml( QDomElement &elem ) const
         elem.setAttribute( "silenceLevel", QString::number( silenceLevel_ ) );
     if( frequency_ > 0.0 )     elem.setAttribute( "frequency", QString::number( frequency_, 'g', 10 ) );
     if( maxResidual_ >= 0.0 )  elem.setAttribute( "maxResidual", QString::number( maxResidual_ ) );
+    if( chaseMissGaps_ )       elem.setAttribute( "chaseMissGaps", "1" );
 }
 
 bool SAssertAudioContinuityAction::readXml( const QDomElement &elem, int )
@@ -764,6 +848,7 @@ bool SAssertAudioContinuityAction::readXml( const QDomElement &elem, int )
     silenceLevel_ = elem.attribute( "silenceLevel", "0.001" ).toDouble();
     frequency_    = elem.attribute( "frequency", "0" ).toDouble();
     maxResidual_  = elem.attribute( "maxResidual", "-1" ).toDouble();
+    chaseMissGaps_ = elem.attribute( "chaseMissGaps", "0" ).toInt() != 0;
     return true;
 }
 
@@ -1539,6 +1624,9 @@ static const bool s_reg_live_test_actions = (
     SActionRegistry::instance().registerType(
         QStringLiteral( "inject-pump-late" ),
         []{ return new SInjectPumpLateAction; } ),
+    SActionRegistry::instance().registerType(
+        QStringLiteral( "inject-slow-chase" ),
+        []{ return new SInjectSlowChaseAction; } ),
     SActionRegistry::instance().registerType(
         QStringLiteral( "set-reroot-stale" ),
         []{ return new SSetRerootStaleAction; } ),

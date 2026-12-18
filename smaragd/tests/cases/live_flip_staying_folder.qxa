@@ -31,6 +31,9 @@
   channel 1 (146432 and 242688); channel 1's sine windows stop short of them.
   KNOWN INTERMITTENT, pre-existing: Stay faded in from 0 at 147456 when the
   folder's flux was gated on the entry before - QBX-455.
+  QBX-455 (playback inv. 13 as amended): FIXED - a whole ring entry after a
+  split one starts at unity instead of on the flux's fade (measurements in
+  live_flip_staying_member's header). Stay's window above is the gate.
   Env (CMakeLists.txt): SMARAGD_CAPTURE_SPEED=1, RUN_SERIAL.
 -->
 <SActionScript version="1" name="live_flip_staying_folder">

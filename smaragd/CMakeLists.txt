@@ -1316,6 +1316,9 @@ foreach(_liveinst live_instrument_play live_instrument_merge live_arm_loaded_ins
                   # (one-note level windows), and a flip of a live folder's
                   # child leaves no hole (assert-audio-continuity).
                   live_handback_no_doubling live_folder_child_flip
+                  # QBX-443 (shell inv. 102): a forced slow chase at a flip is
+                  # a COUNTED chase miss, its hole the counted frames.
+                  live_flip_chase_miss
                   # QBX-439: ...and a held note is ONE waveform through it, at
                   # the seam and at every later page (sine-predictor windows).
                   live_handback_phase

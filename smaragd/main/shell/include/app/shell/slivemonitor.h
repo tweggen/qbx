@@ -337,6 +337,22 @@ public:
     /// TEST SEAM (QBX-323): LiveGraphPump::forceLateForTest(). False without
     /// a pump.
     bool forcePumpLateForTest( qint64 frames );
+    /// QBX-443 (shell inv. 102): the pump's early chases and what is left of
+    /// the problem they address - kept reposition chases whose first block
+    /// still reached the ring after the RT had played past it, and the frames
+    /// the RT played without the pump's entry because of them
+    /// (LiveGraphPump::earlyChases(), chaseMisses(), chaseMissFrames()); 0
+    /// without a pump. Cumulative over the pump's life.
+    std::uint64_t pumpEarlyChases() const;
+    std::uint64_t pumpChaseMisses() const;
+    std::uint64_t pumpChaseMissFrames() const;
+    /// The pump's block length, for turning those frames into blocks; 0
+    /// without a pump or a plan.
+    qint64 pumpBlockFrames() const;
+    /// TEST SEAM (QBX-443): the next `count` live chases of a live-owned
+    /// instrument on the pump thread each sleep `ms` first
+    /// (twPluginSlotProcessor::delayLiveChasesForTest) - a chase that slow.
+    static void delayLiveChasesForTest( int ms, int count );
     /**
      * TEST SEAM (QBX-451): force the window in which a freeze worker reaches
      * a processor the NEXT arm takes. The project's revalidator is paused now,
@@ -498,9 +514,13 @@ private:
     void applyExclusion( const SLiveClosure &affected );  // flags -> wiring
     // QBX-438: `flux` = the top-level members this publication's flip moves
     // (twLivePlan::fluxTracks); empty for any other publication.
+    // QBX-443: `keptReposition` hands the pump the plan TOGETHER with its
+    // kept plan reposition (LiveGraphPump::setPlan(plan, true)), so the pump
+    // that adopts it chases early in that same call.
     void publishPlan( const SLiveClosure &closure, std::uint64_t flipEpoch,
                       std::uint64_t flipEpochPrime,
-                      const std::vector<const STrack *> &flux = {} );
+                      const std::vector<const STrack *> &flux = {},
+                      bool keptReposition = false );
     std::uint64_t rootEpoch() const;
     void retireClosureNodes( const SLiveClosure &closure );
     /**

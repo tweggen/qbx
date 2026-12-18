@@ -264,6 +264,37 @@ Invariants:
     hard under the ring's fade-in: the track dipped for 120 frames.
     playback_test "QBX-444: the live arm seam crossfade" and "QBX-444: the
     arm seam through the real callback".
+    AMENDED BY QBX-455 (2026-12-18): THE FLUX'S FADE STAYS THE FLUX'S. The
+    one crossfade state (`twLiveMixState`) fades whatever the verdict
+    applies to - the whole entry, or a split entry's flux alone - so it
+    records which (`fluxScope`, set by every split span). A WHOLE entry that
+    follows a split span starts FULLY IN (not fading out, the ramp done):
+    the steady members were at unity under the flux, and a whole entry is
+    steady members; its own verdict then fades it from there as before.
+    It used to start on the flux's fade: the disarm cut gated the departing
+    member's flux on the old plan's last entry (`fadingOut`), the disarm
+    plan's first entry - no flux, the departing member gone - was summed,
+    and "summed after a fade-out fades in" faded the STAYING members in
+    from exactly 0 over the fade (Stay in `live_flip_staying_member` at
+    147456, residual 0.152, 1 run in 12 on main; `ring=... gated:1 ...
+    split=1` in that run; confirmed through the counter below in 1 of 25
+    runs of both staying cases, at the second disarm: 0.0 at 243712, a
+    120-frame ramp, `split=1 fluxHandoffs=1`, every clean run 0).
+    Counted where it happens: `fluxHandoffs()`
+    (`twLiveStreamStats::fluxHandoffs`, describe()'s APPENDED
+    `fluxHandoffs=`) - whole spans that began on a flux fade left fading
+    out or unfinished. The arm seam's restart (QBX-444) is
+    `twLiveMixState::restartFadeIn()`, which drops the flux scope too, so a
+    whole entry still fades in at an arm seam. NOT COVERED: the flux's own
+    unfinished ramp at that boundary, which a whole entry cannot carry - a
+    departing member's fade-out cut short is its disarm seam (QBX-440 /
+    QBX-454: Flip's / Fold's channel at 146432 and 242688 stays without a
+    sine window), and an arriving member whose fade-in a whole entry cuts
+    short comes in at full from there (no case reaches it). Gates:
+    playback_test "QBX-455: a whole entry after a gated split one keeps the
+    steady member at full level on its first frame" (and the mid-ramp and
+    arm-seam variants); Stay's sine window in `live_flip_staying_member`
+    (A) and `live_flip_staying_folder`, looped.
     AMENDED BY QBX-447 (2026-12-17) - THE POSITION AUTHORITY IS DECIDED PER
     BLOCK. twSpeaker's gate has a root (`haveRoot`, `wantPos = blockStart`)
     exactly when this block's pull PRODUCED frames, not whenever the frozen
@@ -521,11 +552,56 @@ Invariants:
     the staying track fading in from 0 at the disarm plan's first block when
     the departing member's flux was gated on the entry before - the ring's
     fade state, not a processor's continuity (the phase is unchanged).
+    (Correction 2026-12-18: QBX-455 is fixed - inv. 13, AMENDED BY QBX-455.)
     Gates: `playback_test` "QBX-449: a kept plan reposition does not re-chase
     a kept run" (a kept processor not reset and no pre-roll; a lag shrunk by
     2048 reset; a `requestReposition()` resets both) and Stay's sine-predictor
     window through both disarms in `live_flip_staying_member` (A) and
     `live_flip_staying_folder`.
+    AMENDED BY QBX-443 (2026-12-18, the author's decision
+    `live-flip-chase-early-missed-block-is-a-bound`): a processor a kept
+    reposition DOES re-chase (its mapping changed: a flip that moves D moves
+    a folder instrument's lag 0 <-> 4800) is CHASED WHEN THE PLAN IS
+    ADOPTED, not by its next block. `applyReposition()` calls
+    `twPluginSlotProcessor::chaseLive(want, rate, insertLin[k])` (plugins
+    inv. 45a as amended): the same reset, chase, pre-roll and live
+    `requestChase()` the block would have made at its material position,
+    with continuity set there, so the block renders only its own frames
+    (bit-identical; `earlyChases()`). A processor `chaseLive()` declines (an
+    effect, one not live-owned) forgets continuity as before. The kept
+    reposition is decided in the call that adopts the plan, a lead (2048
+    frames at 1024) plus up to a block ahead of the clock, where the
+    block's own chase had at most one lead less a block of wake granularity
+    (~42 ms): a reposition-block render took 25 - 33 ms quiet and up to
+    48 ms loaded (QBX-443's measurement on main b3f6a602), and the 48 ms one
+    reached the ring after the RT had played past it - one or two device
+    blocks of the whole live lane at exactly 0. To make "at adoption" exact
+    the app publishes the plan and its kept reposition TOGETHER
+    (`setPlan(plan, keptReposition = true)` stores the request before the
+    generation moves), so no block is rendered under the new plan before
+    the request is seen. WHAT IS LEFT IS COUNTED, NOT HIDDEN: a kept
+    reposition that chased anything opens an account at `want`; the first
+    block committed with the clock not past its start closes it, and if
+    that block starts after `want` (a dead block before it, or positions a
+    catch-up or the pump's own fall-behind skipped) the RT went without
+    `pos - want` frames: ONE `chaseMisses()`, those frames in
+    `chaseMissFrames()`. A seek, a wrap, a transport edge or a request
+    closes it uncounted; the pump's fall-behind keeps it open, so a chase
+    that made the pump late beyond a catch-up is still that chase's miss.
+    The clock is read after the render and before the commit, so a dead
+    block is never counted in time (the RT reaching `pos` between that read
+    and the commit is the one race not seen). Not solved here, QBX-453: a
+    chase so slow that the pump falls behind past `kLiveCatchUpMaxFrames`
+    repositions every processor and chases again in the block (counted as
+    one miss while it lasts). Gates: `playback_test` "QBX-443: a kept
+    reposition chases early; a late chase is counted" (a chase taking 1536
+    frames of clock misses nothing early and one block at the block; one
+    taking 2560 is one counted miss of 512 and no second chase; `chaseLive()`
+    then the block is bit-identical to the block's own chase),
+    `live_flip_chase_miss` (a forced 100 ms chase is one counted miss and
+    the hole is exactly that account) and `live_folder_child_flip`'s
+    continuity window under `chaseMissGaps` with `chaseMisses` bounded
+    (shell inv. 102).
     A jump INSIDE the covered window needs none: the RT drops what it passed and
     streams on. The reposition is applied BEFORE the ring slot is claimed, so a
     full ring cannot lose it — which matters most in the case a reposition

@@ -466,17 +466,53 @@ int AsioDevice::setBufferSize(std::uint32_t frames)
     return createBuffers_((long) snapped);
 }
 
-void AsioDevice::setRenderCallback(RenderCallback cb)
+// --- whose render callback runs (QBX-456) ----------------------------------
+//
+// The device's callback is a FUNCTION of the output facades registered on it
+// (shared_output.h, devices CONTRACT inv. 25 as AMENDED BY QBX-456), never
+// "whatever was installed last": that is what let a closed loopback
+// measurement's stack lambda run at the speaker's next Play. Each of these
+// updates the registry and installs the selection only if it changed.
+
+void AsioDevice::setOutputCallback(const void *owner, RenderCallback cb)
 {
     std::lock_guard<std::mutex> lk(stateMutex_);
-    // The callback thread reads callback_ without a lock, so attach/detach is
-    // published through callbackValid_ and the stream must be stopped for a
-    // SWAP. Attaching before the first start (the normal case) is safe by
-    // construction.
-    callbackValid_.store(false, std::memory_order_release);
+    slot_.set(owner, std::move(cb));
+    slot_.reconcile([this](const RenderCallback &c) { installCallback_(c); });
+}
+
+void AsioDevice::setOutputStarted(const void *owner, bool started)
+{
+    std::lock_guard<std::mutex> lk(stateMutex_);
+    slot_.setStarted(owner, started);
+    slot_.reconcile([this](const RenderCallback &c) { installCallback_(c); });
+}
+
+void AsioDevice::removeOutput(const void *owner)
+{
+    std::lock_guard<std::mutex> lk(stateMutex_);
+    slot_.remove(owner);
+    slot_.reconcile([this](const RenderCallback &c) { installCallback_(c); });
+}
+
+void AsioDevice::installCallback_(const RenderCallback &cb)
+{
+    // stateMutex_ is held. The callback thread reads callback_ without a lock,
+    // so a swap is published through callbackValid_: closed, the in-flight
+    // callback drained, swapped, reopened. A callback that starts after the
+    // close sees callbackValid_ false and never reads callback_. The shared
+    // facade rule makes the common swaps happen with the stream STOPPED (a
+    // facade is marked started before startRef, and leaves after stopRef);
+    // the gate is what keeps the rarer one — a facade starting or stopping
+    // while another holds the device — safe too.
+    //
+    // SEQ_CST on both sides (here and in render_): this is a store-then-load
+    // handshake against render_'s increment-then-load, and with only
+    // release/acquire each side may read the other's stale value.
+    callbackValid_.store(false, std::memory_order_seq_cst);
     fenceCallbacks_();
-    callback_ = std::move(cb);
-    callbackValid_.store(callback_ != nullptr, std::memory_order_release);
+    callback_ = cb;
+    callbackValid_.store(callback_ != nullptr, std::memory_order_seq_cst);
 }
 
 // --- the driver's control panel (Phase 5) -----------------------------------
@@ -675,7 +711,7 @@ void AsioDevice::fenceCallbacks_()
     // The spin is capped and logs rather than hanging: a stuck driver must not
     // take the UI thread with it.
     for (int i = 0; i < 2000; ++i) {
-        if (inCallback_.load(std::memory_order_acquire) == 0) return;
+        if (inCallback_.load(std::memory_order_seq_cst) == 0) return;
         Sleep(1);
     }
     TW_LOGW("devices", "AsioDevice: a callback was still in flight 2 s after stop()");
@@ -755,7 +791,7 @@ void AsioDevice::render_(long index)
         return;
     }
 
-    inCallback_.fetch_add(1, std::memory_order_acq_rel);
+    inCallback_.fetch_add(1, std::memory_order_seq_cst);
     callbacks_.fetch_add(1, std::memory_order_relaxed);
 
     const std::size_t ch     = outBufs_.size();
@@ -767,7 +803,7 @@ void AsioDevice::render_(long index)
     }
 
     std::size_t produced = 0;
-    if (callbackValid_.load(std::memory_order_acquire) && callback_) {
+    if (callbackValid_.load(std::memory_order_seq_cst) && callback_) {
         produced = callback_(scratch_.data(), frames, (std::uint32_t) ch);
         if (produced > frames) produced = frames;
     }

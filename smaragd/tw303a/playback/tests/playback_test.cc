@@ -2071,6 +2071,81 @@ int main()
                       "QBX-438: an abandoned run's entries hold nothing");
                 r.clearPageHolds();
             }
+
+            // (f) QBX-455: THE FLUX'S FADE DOES NOT LEAK INTO A WHOLE ENTRY.
+            //     The last entry of the old plan (generation 1, flux = the
+            //     departing member, tag 7) is under the disarm cut and the
+            //     re-summed page (201) is in hand: its flux fades out, the
+            //     steady member stays. The next entry is the disarm plan's
+            //     (generation 2): the departing member is gone, NO flux, the
+            //     steady member alone at 0.5 - summed whole. It must be at
+            //     full level from its first frame; main faded it in from 0
+            //     (0, 0.125, 0.25, 0.375) on the fade the flux left.
+            r.reset(1, 4, 8);
+            put(r, 0, 0, 0, 1, 7);
+            {
+                float *w = r.beginWrite();
+                for (int k = 0; k < 4; ++k) w[k] = 0.5f;
+                r.commit(4, 4, 0, 0, true, 2, 0);
+            }
+            r.setDisarmCut(201, 2, 7);
+            {
+                twLiveMixState fs; fs.fadeFrames = 4; fs.fadeDone = 4;
+                twLiveStreamStats sum;
+                std::uint32_t handoffs = 0;
+                o.assign(8, 0.0f);
+                twLiveMixReader rd;
+                for (int b = 0; b < 2; ++b) {
+                    float *outs[1] = { o.data() + b * 4 };
+                    twLiveMixGate g; g.wantPos = b * 4; g.haveRoot = true; g.rootEpoch = 201;
+                    twLiveStreamStats st;
+                    twlive::mixStream(outs, 1, 4, b * 4, g, r, rd, fs, st);
+                    sum.split += st.split; sum.gated += st.gated; sum.summed += st.summed;
+                    handoffs += st.fluxHandoffs;
+                }
+                const float w[8] = { 1.0f, 0.875f, 0.75f, 0.625f, 0.5f, 0.5f, 0.5f, 0.5f };
+                CHECK(same(o, w, "flux gated, then whole") && sum.split == 1 && sum.gated == 1 &&
+                      sum.summed == 1,
+                      "QBX-455: a whole entry after a gated split one keeps the steady member at "
+                      "full level on its first frame");
+                CHECK(handoffs == 1 && r.fluxHandoffs() == 1,
+                      "QBX-455: ...and the hand-off from the flux's fade is counted (fluxHandoffs)");
+            }
+            //     The same with the flux cut in the MIDDLE of its fade-out
+            //     (the split entry ends 2 frames into the ramp): the whole
+            //     entry still starts at unity, not on the flux's ramp.
+            r.reset(1, 4, 8);
+            put(r, 0, 0, 0, 1, 7);
+            {
+                float *w = r.beginWrite();
+                for (int k = 0; k < 4; ++k) w[k] = 0.5f;
+                r.commit(4, 4, 0, 0, true, 2, 0);
+            }
+            r.setDisarmCut(201, 2, 7);
+            {
+                twLiveMixState fs; fs.fadeFrames = 8; fs.fadeDone = 8;
+                o.assign(8, 0.0f);
+                twLiveMixReader rd;
+                float *outs[1] = { o.data() };
+                twLiveMixGate g; g.wantPos = 0; g.haveRoot = true; g.rootEpoch = 201;
+                twLiveStreamStats st;
+                twlive::mixStream(outs, 1, 8, 0, g, r, rd, fs, st);
+                const float w[8] = { 1.0f, 0.9375f, 0.875f, 0.8125f, 0.5f, 0.5f, 0.5f, 0.5f };
+                CHECK(same(o, w, "flux cut mid-fade, then whole"),
+                      "QBX-455: a whole entry after a flux fade-out cut mid-ramp starts at unity");
+            }
+            //     THE ARM SEAM STILL WINS (QBX-444): a fade-in restarted after
+            //     a split span (restartFadeIn) fades a whole entry in from 0.
+            r.reset(1, 4, 8);
+            put(r, 0, 0, 0, 1, 0);
+            {
+                twLiveMixState fs; fs.fadeFrames = 4; fs.fadeDone = 4; fs.fluxScope = true;
+                fs.restartFadeIn();
+                play(r, 1, 201, fs, o, nullptr);
+                const float w[4] = { 0.0f, 0.25f, 0.5f, 0.75f };
+                CHECK(same(o, w, "arm seam restart, whole"),
+                      "QBX-455: the arm seam's restart still fades a whole entry in after a split span");
+            }
         }
     }
 
@@ -6717,6 +6792,212 @@ int main()
                   "QBX-449: ...and it resets every processor, as before");
         });
         th.join();
+    }
+
+    // ==================================================================
+    // QBX-443 (the author's decision `live-flip-chase-early-missed-block-
+    // is-a-bound`; inv. 17 as amended): A KEPT REPOSITION THAT CHANGES A
+    // PROCESSOR'S MAPPING CHASES IT WHEN THE PLAN IS ADOPTED, NOT IN THE
+    // BLOCK THE PACE RENDERS ONE BLOCK BEFORE THE CLOCK; a chase still too
+    // slow for that is COUNTED (chaseMisses / chaseMissFrames).
+    //
+    // A SLOW CHASE, DETERMINISTICALLY: the processor's live-chase hook
+    // stamps the engine clock forward by X frames from inside the chase, so
+    // the chase "took" X frames of device time whatever the box does. With
+    // the lead of 2 x 1024 the pump idles with its queue ending exactly a
+    // lead (2048) ahead of the clock; adopting there, an early chase has
+    // 2048 frames before the RT needs its block, while the chase the block
+    // makes has 1024 (the block is rendered once the clock is one block
+    // nearer). So:
+    //   (A) X = 1536: early, NO miss - the chase is done at adoption (the
+    //       pre-roll is counted before any block is rendered) and the first
+    //       block reaches the ring with the clock short of it. On main
+    //       (the chase at the block) this is a dead block: ONE miss of 1024.
+    //   (B) X = 2560, more than any early slack: one miss of 512 frames
+    //       (a catch-up skipped the chased position), counted, and the
+    //       processor is NOT chased again for its own chase's lateness (its
+    //       catch-up rule takes the 512, QBX-453's road stays closed here).
+    //   (C) chaseLive() then the block renders bit-identically to the chase
+    //       render() makes at the block: same output, resets and frames.
+    // Sabotage arms: the chase left to the block (applyReposition()
+    // forgetting instead of chaseLive) fails (A); the miss not counted in
+    // settleChaseAccount() fails (B).
+    // ==================================================================
+    {
+        printf("\n=== QBX-443: a kept reposition chases early; a late chase is counted ===\n");
+
+        const length_t BLOCK = 1024;
+        auto makeGen = [&](CountingGen *&gen) {
+            CountingGen **slot = new CountingGen *(nullptr);
+            auto proc = std::make_shared<twPluginSlotProcessor>(
+                env,
+                [slot]() -> std::unique_ptr<twPlugin> {
+                    CountingGen *g = new CountingGen();
+                    *slot = g;
+                    return std::unique_ptr<twPlugin>(g);
+                },
+                twPluginIoLayout{ 0, 2 });
+            proc->setChannelCount(2);
+            gen = *slot;
+            delete slot;
+            proc->setEventSource(std::make_shared<OneNoteSource>(0, 100000000, 60, 1));
+            proc->setLiveOwned(true);
+            return proc;
+        };
+        auto makePlan = [&](const std::shared_ptr<twPluginSlotProcessor> &proc,
+                            std::uint32_t lagLin) {
+            auto plan = std::make_shared<twLivePlan>();
+            plan->blockFrames = BLOCK;
+            plan->sampleRate  = (int)env.getSRate();
+            plan->transport.playing = true;
+            twLiveTrackPlan out;
+            out.name     = "out";
+            out.channels = 2;
+            twLiveTrackPlan f;
+            f.name     = "fold";
+            f.channels = 2;
+            f.inserts.push_back(proc);
+            f.insertLin.push_back(lagLin);   // D 0 <-> 4800: beyond a catch-up
+            f.parent = 1;
+            out.liveChildren = { 0 };
+            plan->tracks.push_back(std::move(f));
+            plan->tracks.push_back(std::move(out));
+            plan->outputTrack = 1;
+            return plan;
+        };
+
+        struct Outcome {
+            std::uint64_t early = 0, misses = 0, missFrames = 0, blocksAtAdopt = 0;
+            int           resets = 0;
+            std::int64_t  preFrames = 0;   // frames the gen ran at adoption, no block
+            std::int64_t  firstPos = -1;   // the first entry after the flip
+            std::int64_t  clockAtFirst = -1;
+        };
+        // One run: establish at lag 0, then a KEPT republish at lag 4800 with
+        // the chase taking X frames of clock.
+        auto run = [&](std::int64_t X) {
+            Outcome o;
+            CountingGen *gen = nullptr;
+            auto proc = makeGen(gen);
+            auto p1 = makePlan(proc, 0);
+            auto p2 = makePlan(proc, 4800);
+            if (!p1->finalize() || !p2->finalize()) return o;
+            twLiveMixRing ring;
+            ring.reset(2, (std::uint32_t)BLOCK, p1->requiredRingDepth());
+            twEngineClock clock;
+            LiveGraphPump pump(ring, clock);
+            pump.setPlan(p1);
+            std::thread th([&] {
+                auto drain = [&] { twLiveRingEntry e; while (ring.peek(e)) ring.pop(); };
+                std::int64_t nf = 480000;           // 10 s in: the chase pre-rolls 4 s
+                clock.stamp(nf - BLOCK, nf, 0);
+                while (pump.renderOneBlock()) {}
+                drain();
+                for (int i = 0; i < 4; ++i) {
+                    nf += BLOCK;
+                    clock.stamp(nf - BLOCK, nf, 0);
+                    while (pump.renderOneBlock()) {}
+                    drain();
+                }
+                const std::int64_t queueEnd = pump.lastPosition() + BLOCK;
+                // The slow chase: the clock moves X while it runs.
+                proc->setLiveChaseHookForTest([&](offset_t) {
+                    nf += X;
+                    clock.stamp(nf - BLOCK, nf, 0);
+                });
+                pump.resetStats();
+                const int          resets0 = gen ? gen->resets() : -1;
+                const std::int64_t frames0 = gen ? gen->frames() : -1;
+
+                // THE FLIP: the plan and its kept reposition together.
+                const std::int64_t nfBefore = nf;
+                pump.setPlan(p2, /*keptReposition=*/true);
+                (void)pump.renderOneBlock();        // adoption: the pace says idle
+                o.blocksAtAdopt = pump.blocks();
+                o.preFrames = gen ? gen->frames() - frames0 : -1;
+                // Play on: the clock at least one block further (the block the
+                // pace renders), then as the RT would, block by block.
+                if (nf < nfBefore + BLOCK) { nf = nfBefore + BLOCK; clock.stamp(nf - BLOCK, nf, 0); }
+                for (int i = 0; i < 6; ++i) {
+                    while (pump.renderOneBlock()) {}
+                    twLiveRingEntry e;
+                    while (ring.peek(e)) {
+                        if (o.firstPos < 0 && e.startPos >= queueEnd) {
+                            o.firstPos = e.startPos;
+                            o.clockAtFirst = nf;
+                        }
+                        ring.pop();
+                    }
+                    nf += BLOCK;
+                    clock.stamp(nf - BLOCK, nf, 0);
+                }
+                proc->setLiveChaseHookForTest(nullptr);
+                o.early      = pump.earlyChases();
+                o.misses     = pump.chaseMisses();
+                o.missFrames = pump.chaseMissFrames();
+                o.resets     = gen ? gen->resets() - resets0 : -1;
+            });
+            th.join();
+            return o;
+        };
+
+        const Outcome a = run(1536);
+        printf("  (A) X=1536: early=%llu blocksAtAdopt=%llu preFrames=%lld misses=%llu "
+               "missFrames=%llu resets=%d\n",
+               (unsigned long long)a.early, (unsigned long long)a.blocksAtAdopt,
+               (long long)a.preFrames, (unsigned long long)a.misses,
+               (unsigned long long)a.missFrames, a.resets);
+        CHECK(a.early == 1 && a.blocksAtAdopt == 0 && a.preFrames >= 4096,
+              "QBX-443 (A): the kept reposition CHASES at adoption - reset + pre-roll "
+              "with no block rendered");
+        CHECK(a.misses == 0 && a.missFrames == 0 && a.resets == 1,
+              "QBX-443 (A): a chase of 1536 frames (more than the 1024 the block's own "
+              "chase has) misses NOTHING and is not repeated");
+
+        const Outcome b = run(2560);
+        printf("  (B) X=2560: early=%llu misses=%llu missFrames=%llu resets=%d\n",
+               (unsigned long long)b.early, (unsigned long long)b.misses,
+               (unsigned long long)b.missFrames, b.resets);
+        CHECK(b.early == 1 && b.misses == 1 && b.missFrames == 512,
+              "QBX-443 (B): a chase slower than the early slack is ONE counted miss of "
+              "the 512 frames the RT went without");
+        CHECK(b.resets == 1,
+              "QBX-443 (B): ...and its own lateness does not chase it again (a catch-up)");
+
+        // (C) bit-identity: chaseLive() + the block == the block's own chase.
+        {
+            CountingGen *g1 = nullptr, *g2 = nullptr;
+            auto e1 = makeGen(g1);
+            auto e2 = makeGen(g2);
+            bool same = true, chased = false;
+            std::thread th([&] {
+                twRtThreadGuard::markLiveThread();
+                std::vector<float> o1(2 * BLOCK), o2(2 * BLOCK);
+                float *p1[2] = { o1.data(), o1.data() + BLOCK };
+                float *p2[2] = { o2.data(), o2.data() + BLOCK };
+                const int rate = (int)env.getSRate();
+                offset_t pos = 480000;
+                for (int i = 0; i < 3; ++i, pos += BLOCK) {
+                    e1->render(nullptr, p1, BLOCK, pos, true, rate);
+                    e2->render(nullptr, p2, BLOCK, pos, true, rate);
+                }
+                pos += BLOCK;   // the flip: lag 4800 from here
+                chased = e1->chaseLive(pos, rate, 4800);
+                e2->forgetContinuity();
+                for (int i = 0; i < 3; ++i, pos += BLOCK) {
+                    e1->render(nullptr, p1, BLOCK, pos, true, rate, nullptr, nullptr, 0,
+                               nullptr, 0, 4800);
+                    e2->render(nullptr, p2, BLOCK, pos, true, rate, nullptr, nullptr, 0,
+                               nullptr, 0, 4800);
+                    if (o1 != o2) same = false;
+                }
+            });
+            th.join();
+            CHECK(chased && same && g1 && g2 && g1->resets() == g2->resets() &&
+                      g1->frames() == g2->frames(),
+                  "QBX-443 (C): chaseLive() then the block renders exactly what the "
+                  "block's own chase renders (output, resets, frames)");
+        }
     }
 
     printf(failures ? "\n%d FAILURE(S)\n" : "\nall playback tests passed\n",

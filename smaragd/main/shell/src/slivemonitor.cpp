@@ -1125,7 +1125,8 @@ offset_t SLiveMonitor::countInRemainingFrames() const
 void SLiveMonitor::publishPlan( const SLiveClosure &closure,
                                 std::uint64_t flipEpoch,
                                 std::uint64_t flipEpochPrime,
-                                const std::vector<const STrack *> &flux )
+                                const std::vector<const STrack *> &flux,
+                                bool keptReposition )
 {
     std::shared_ptr<twSpeaker> spk = app_->getSpeaker();
     if( !spk ) return;
@@ -1252,7 +1253,7 @@ void SLiveMonitor::publishPlan( const SLiveClosure &closure,
             setMasterLaneOwned( rootMix, true );
         }
     }
-    pump_->setPlan( plan );
+    pump_->setPlan( plan, keptReposition );
     pump_->start();
     publishedSignature_ = planSignature();
     ++plansPublished_;
@@ -1863,9 +1864,12 @@ bool SLiveMonitor::refreshPlan_()
     //    while the pump pre-rolled (measured on main: the staying track
     //    silent for exactly 1024 frames at every arm, ring dropped:3
     //    starved:1, gated:0).
-    publishPlan( current_, flipEpoch, 0, topArrivingSet );
+    //    QBX-443: the plan and its kept reposition reach the pump TOGETHER
+    //    (publishPlan's keptReposition), so the pump that adopts the plan
+    //    chases a processor whose mapping moved right there, a lead ahead of
+    //    the clock, and never meets the plan in a block before the request.
+    publishPlan( current_, flipEpoch, 0, topArrivingSet, /*keptReposition=*/true );
     tailPlanLive_ = false;
-    if( pump_ ) pump_->requestPlanReposition();
     requestLiveChase();
     if( !demandTimer_->isActive() ) demandTimer_->start();
     pumpDemands();
@@ -2017,8 +2021,7 @@ void SLiveMonitor::finishDisarm()
         // The departing members are back in the root page (that is what
         // ended the tail), the staying ones never were: no gate (QBX-436),
         // and the queued run is kept.
-        publishPlan( current_, 0, 0 );
-        if( pump_ ) pump_->requestPlanReposition();
+        publishPlan( current_, 0, 0, {}, /*keptReposition=*/true );   // QBX-443
         requestLiveChase();
     }
     // ...and when the rebuild that started the tail already published the
@@ -2592,6 +2595,32 @@ bool SLiveMonitor::forcePumpLateForTest( qint64 frames )
     return true;
 }
 
+std::uint64_t SLiveMonitor::pumpEarlyChases() const
+{
+    return pump_ ? pump_->earlyChases() : 0;
+}
+
+std::uint64_t SLiveMonitor::pumpChaseMisses() const
+{
+    return pump_ ? pump_->chaseMisses() : 0;
+}
+
+std::uint64_t SLiveMonitor::pumpChaseMissFrames() const
+{
+    return pump_ ? pump_->chaseMissFrames() : 0;
+}
+
+qint64 SLiveMonitor::pumpBlockFrames() const
+{
+    std::shared_ptr<const twLivePlan> plan = pump_ ? pump_->plan() : nullptr;
+    return plan ? (qint64)plan->blockFrames : 0;
+}
+
+void SLiveMonitor::delayLiveChasesForTest( int ms, int count )
+{
+    audio::twPluginSlotProcessor::delayLiveChasesForTest( ms, count );
+}
+
 // --- TEST SEAM (QBX-451): the arm's freeze window ---------------------------
 
 namespace {
@@ -2780,7 +2809,19 @@ QString SLiveMonitor::describe() const
         // APPENDED (QBX-444): arm seams the engine crossfaded.
         s += QStringLiteral( " armSeamFades=%1" )
                  .arg( eng ? (qulonglong) eng->liveArmSeamFades() : 0ull );
+        // APPENDED (QBX-455): whole ring spans that followed a FLUX fade left
+        // unfinished or fading out - where the staying members used to fade
+        // in from 0 at another member's disarm. They start at unity now.
+        s += QStringLiteral( " fluxHandoffs=%1" ).arg( (qulonglong) r.fluxHandoffs() );
     }
+    // APPENDED (QBX-443, shell inv. 102): processors a kept reposition chased
+    // EARLY (at adoption), and the chase misses left - kept-reposition chases
+    // whose first block reached the ring after the RT played past it, with
+    // the frames the RT went without.
+    s += QStringLiteral( " earlyChases=%1 chaseMisses=%2 chaseMissFrames=%3" )
+             .arg( (qulonglong) pumpEarlyChases() )
+             .arg( (qulonglong) pumpChaseMisses() )
+             .arg( (qulonglong) pumpChaseMissFrames() );
     return s;
 }
 

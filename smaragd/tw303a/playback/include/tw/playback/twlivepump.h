@@ -67,7 +67,8 @@
 // continuity, so a generator resets, chases and pre-rolls at the new position -
 // EXCEPT, on a KEPT plan reposition (requestPlanReposition(), the run kept), a
 // processor whose MAPPING did not change (QBX-449, playback inv. 17): see
-// applyReposition().
+// applyReposition(); and one whose mapping DID change is chased there and
+// then, at adoption, rather than by its next block (QBX-443, chaseLive()).
 // The counter is a gate: a contiguous run must produce exactly one (the first),
 // and each seek exactly one more.
 //
@@ -86,7 +87,15 @@ public:
     // Publish a plan. Lock-free for the pump: it adopts the new one at the top
     // of its next block and drops its reference to the old one there, which is
     // what "the old plan is released after the pump's next block" means.
-    void setPlan( std::shared_ptr<const twLivePlan> plan );
+    //
+    // QBX-443: `keptReposition` publishes the plan WITH its
+    // requestPlanReposition(), set before the generation moves, so the pump
+    // that adopts the plan sees the request in the same call and makes the
+    // kept reposition's early chase there. Two calls left a window in which
+    // the pump adopted the plan and rendered a block before the request
+    // arrived - and that block's processor met its moved lag by its own
+    // continuity rule, at the block, chasing late.
+    void setPlan( std::shared_ptr<const twLivePlan> plan, bool keptReposition = false );
     std::shared_ptr<const twLivePlan> plan() const;
 
     // The thread. start() is idempotent; stop() joins.
@@ -103,8 +112,9 @@ public:
     // arm, a disarm or a re-derived member while the transport runs. It
     // lands at the end of what is already QUEUED, and the queued run is KEPT
     // (QBX-449: and so is every processor's own run whose mapping did not
-    // change - only a processor that is new or whose lag moved forgets
-    // continuity and chases there; applyReposition()): it is
+    // change - only a processor that is new or whose lag moved is
+    // repositioned there, and QBX-443: chased right away, at adoption, by
+    // applyReposition(), not by its next block): it is
     // the same timeline, rendered, and the RT is playing it. Abandoning it
     // (a new run from the clock's next frame) left the RT nothing to play
     // until the new plan's first block - a pre-roll later - and dropped a
@@ -131,6 +141,19 @@ public:
     // mapping unchanged, so no forgetContinuity() and no re-chase), summed
     // over the kept repositions. Cumulative, like keptRepositions().
     std::uint64_t keptContinuities()  const { return keptContinuities_.load( std::memory_order_relaxed ); }
+    // QBX-443 (the author's decision `live-flip-chase-early-missed-block-is-a-
+    // bound`): processors a kept reposition CHASED EARLY - at adoption, a lead
+    // ahead of the clock, through twPluginSlotProcessor::chaseLive() - rather
+    // than leaving the chase to their next block.
+    std::uint64_t earlyChases()       const { return earlyChases_.load( std::memory_order_relaxed ); }
+    // ...and what is left of the problem, COUNTED: kept reposition chases whose
+    // first block still reached the ring after the RT had played past the
+    // chased position (a dead commit, or positions a catch-up or the pump's
+    // own fall-behind skipped), and the frames the RT played without the
+    // pump's entry because of them. The accepted limit under overload, which
+    // a gate bounds rather than hides (shell inv. 102).
+    std::uint64_t chaseMisses()       const { return chaseMisses_.load( std::memory_order_relaxed ); }
+    std::uint64_t chaseMissFrames()   const { return chaseMissFrames_.load( std::memory_order_relaxed ); }
     // QBX-214: late wake-ups that were absorbed as a CATCH-UP (a forward jump
     // of at most twPluginSlotProcessor::kLiveCatchUpMaxFrames while playing)
     // rather than a reposition. Counted apart so repositions() still means
@@ -208,8 +231,16 @@ private:
     // (QBX-449, keptMapping()). Pump thread only.
     // keepsTimeline (QBX-428): the reposition lands on the timeline the RT is
     // already playing, so a positional move survives it; false ends it.
+    // QBX-443: on a kept run a processor whose mapping changed is CHASED here
+    // (twPluginSlotProcessor::chaseLive()), not left to its next block, and
+    // the miss account is opened. fellBehind: the reposition is the pump's
+    // own fall-behind (no request), which keeps an open account open.
     void applyReposition( const twLivePlan &plan, offset_t want,
-                          bool keepsTimeline, bool keepRun = false );
+                          bool keepsTimeline, bool keepRun = false,
+                          bool fellBehind = false );
+    // QBX-443: close the open miss account at the block about to be committed
+    // at `pos`, if the clock has not played past it. Pump thread only.
+    void settleChaseAccount( offset_t pos, length_t block, bool playing );
     // Everything below runs on the pump thread (or the harness's caller).
     void renderTrack( const twLivePlan &plan, int index, length_t frames, offset_t pos );
     // Sum one frozen input's page at `pos` into `dst` (planar, `channels` x
@@ -312,6 +343,10 @@ private:
     std::uint64_t lastSeq_    = 0;
     std::atomic<bool> repositionReq_{ false };
     std::atomic<bool> planRepositionReq_{ false };   // QBX-436
+    // QBX-443: the open miss account - a kept reposition chased at chaseAt_
+    // and no block has reached the ring in time since. Pump thread only.
+    bool              chasePending_ = false;
+    offset_t          chaseAt_      = 0;
     // The clock's stall counter as last seen, and the input frames still owed
     // to a resync (QBX-320). Re-anchored at start(), so a stall from before
     // this run of the pump -- a different arm, a different input backlog --
@@ -349,6 +384,9 @@ private:
     std::atomic<std::uint64_t> repositions_{ 0 };
     std::atomic<std::uint64_t> keptRepositions_{ 0 };
     std::atomic<std::uint64_t> keptContinuities_{ 0 };
+    std::atomic<std::uint64_t> earlyChases_{ 0 };       // QBX-443
+    std::atomic<std::uint64_t> chaseMisses_{ 0 };       // QBX-443
+    std::atomic<std::uint64_t> chaseMissFrames_{ 0 };   // QBX-443
     std::atomic<std::uint64_t> catchUps_{ 0 };
     std::atomic<std::uint64_t> frozenMisses_{ 0 };
     std::atomic<std::uint64_t> shortfalls_{ 0 };

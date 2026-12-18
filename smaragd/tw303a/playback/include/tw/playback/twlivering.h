@@ -184,6 +184,9 @@ struct twLiveStreamStats {
     std::uint32_t summed       = 0;  // entries (or parts of them) summed
     std::uint32_t starved      = 0;  // the ring ran empty inside the range
     std::uint32_t split        = 0;  // QBX-438: refused spans whose STEADY layer was summed
+    // QBX-455: whole (non-split) spans that began on a fade the FLUX layer
+    // left unfinished or fading out (see twLiveMixState::fluxScope).
+    std::uint32_t fluxHandoffs = 0;
     std::uint32_t framesSummed = 0;
     std::uint32_t framesSilent = 0;  // gap + starvation frames
 };
@@ -194,6 +197,16 @@ struct twLiveMixState {
     std::uint32_t fadeFrames = 0;   // ramp length (2-3 ms at the device rate)
     std::uint32_t fadeDone   = 0;   // frames of the ramp already applied
     bool          fadingOut  = false;
+    // QBX-455: the fade above is the FLUX layer's (the last span summed was a
+    // split one, QBX-438), not the whole entry's. In a split span the steady
+    // members are at unity whatever the flux does, so a whole entry that
+    // follows starts at unity - never on the flux's fade, which faded the
+    // staying members in from 0 at another member's disarm.
+    bool          fluxScope  = false;
+
+    // Restart the fade-in of whatever the next span brings in (the arm seam,
+    // QBX-444): the whole entry, or a split entry's flux.
+    void restartFadeIn() { fadingOut = false; fadeDone = 0; fluxScope = false; }
 };
 
 // THE CONSUMER'S CURSOR. Consumer-private state, deliberately NOT inside the
@@ -394,6 +407,9 @@ public:
     // gated alone), callbacks the RT held the frozen lane for a flip, and page
     // holds dropped at kPageHoldMaxFrames.
     std::uint64_t split()        const { return split_.load( std::memory_order_relaxed ); }
+    // QBX-455: whole spans that followed a flux fade left unfinished or
+    // fading out (twLiveStreamStats::fluxHandoffs), cumulative.
+    std::uint64_t fluxHandoffs() const { return fluxHandoffs_.load( std::memory_order_relaxed ); }
     std::uint64_t holds()        const { return holds_.load( std::memory_order_relaxed ); }
     std::uint64_t holdTimeouts() const { return holdTimeouts_.load( std::memory_order_relaxed ); }
     void noteHold( bool timedOut )
@@ -462,6 +478,7 @@ private:
     std::atomic<std::uint64_t> notYet_{ 0 };
     std::atomic<std::uint64_t> delivered_{ 0 };
     std::atomic<std::uint64_t> split_{ 0 };
+    std::atomic<std::uint64_t> fluxHandoffs_{ 0 };   // QBX-455
     std::atomic<std::uint64_t> holds_{ 0 };
     std::atomic<std::uint64_t> holdTimeouts_{ 0 };
 };
