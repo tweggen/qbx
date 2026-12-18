@@ -325,11 +325,30 @@ void mixStream( float *const *out, std::size_t outChannels, std::size_t frames,
                 ++stats.gated;
                 ++stats.split;
             }
+            st.fluxScope = true;   // QBX-455: the fade is the flux's now
             stats.framesSummed += (std::uint32_t)n;
             reader.cursor += (std::uint32_t)n;
             done          += n;
             if( reader.cursor >= e.frames ) { ring.pop(); reader.rewind(); }
             continue;
+        }
+        // QBX-455: A WHOLE ENTRY AFTER A SPLIT ONE. The fade in hand is the
+        // flux layer's; the steady members were at unity under it, and a
+        // whole entry IS steady members (and whatever its own verdict brings
+        // in or takes out, faded below from unity). So it starts fully in.
+        // It used to start on the flux's fade: a flux gated by the disarm
+        // cut on the old plan's last entry left `fadingOut`, the disarm
+        // plan's first entry (no flux - the departing member is gone) was
+        // summed, and "summed after a fade-out fades in" faded the STAYING
+        // members in from 0 (`live_flip_staying_member`, 1 run in 12).
+        // What is lost is only the flux's own unfinished ramp, which a
+        // whole entry cannot carry - the departing member's seam (QBX-440).
+        if( st.fluxScope ) {
+            st.fluxScope = false;
+            if( st.fadeFrames != 0 && ( st.fadingOut || st.fadeDone < st.fadeFrames ) )
+                ++stats.fluxHandoffs;
+            st.fadingOut = false;
+            st.fadeDone  = st.fadeFrames;
         }
         // THE CROSSFADE FOLLOWS THE VERDICT (QBX-437). Summed after anything
         // that was not summed fades IN; the first span the DISARM gate refuses
@@ -532,6 +551,7 @@ void twLiveMixRing::noteStream( const twLiveStreamStats &s )
     if( s.gated )   gated_.fetch_add( s.gated, std::memory_order_relaxed );
     if( s.starved ) misses_.fetch_add( s.starved, std::memory_order_relaxed );
     if( s.split )   split_.fetch_add( s.split, std::memory_order_relaxed );
+    if( s.fluxHandoffs ) fluxHandoffs_.fetch_add( s.fluxHandoffs, std::memory_order_relaxed );
     if( s.framesSummed )
         delivered_.fetch_add( s.framesSummed, std::memory_order_relaxed );
 }
@@ -559,6 +579,7 @@ void twLiveMixRing::resetStats()
     notYet_.store( 0, std::memory_order_relaxed );
     delivered_.store( 0, std::memory_order_relaxed );
     split_.store( 0, std::memory_order_relaxed );
+    fluxHandoffs_.store( 0, std::memory_order_relaxed );
     holds_.store( 0, std::memory_order_relaxed );
     holdTimeouts_.store( 0, std::memory_order_relaxed );
 }
