@@ -35,7 +35,7 @@
        cannot pass step 3's claim by accident on a wider fixture).
     5. Two devices: refused before anything runs, with the button's reason.
     6. Remembered per device, a MACHINE fact (shell inv. 81): Cancel wrote
-       nothing; OK with input 9 writes index 8; a reopened page shows input
+       nothing (the key cleared first, so a re-run starts from nothing); OK with input 9 writes index 8; a reopened page shows input
        9 and measures on it with the picker untouched.
     7. OK writes only what changed (servicesui inv. 15): a stored input this
        device cannot show (20 of 16) shows input 1 and survives an untouched
@@ -48,8 +48,15 @@
 -->
 <SActionScript version="1" name="loopback_input_channel">
   <actions>
-    <!-- 1. the picker follows the selected input -->
-    <set-audio-options outputDevice="capture" inputDevice="capture"
+    <!-- The two keys an OK below writes, snapshotted and put back at exit
+         (the case's own INI under CTest; the developer's when run by hand),
+         and the loopback key cleared: a previous run left 20 there. -->
+    <set-option key="audio/inputDeviceId" value="default" restoreAtExit="1"/>
+    <set-option key="audio/loopbackInputChannel/capture" value="" restoreAtExit="1"/>
+
+    <!-- 1. the picker follows the selected input; the output combo already
+         names `capture`, so the OK steps below leave it alone -->
+    <set-audio-options inputDevice="capture"
         contains="output=capture|input=capture|inputChannels=16|loopbackInputs=16|loopbackInput=1|measured=none"/>
 
     <!-- 2. input 1: the probe is not there -->
@@ -72,15 +79,14 @@
 
     <!-- 6. remembered per device, on OK only -->
     <assert-option key="audio/loopbackInputChannel/capture" value=""/>
-    <set-audio-options outputDevice="capture" inputDevice="capture"
-        loopbackInput="9" press="ok"/>
+    <set-audio-options inputDevice="capture" loopbackInput="9" press="ok"/>
     <assert-option key="audio/loopbackInputChannel/capture" value="8"/>
     <set-audio-options outputDevice="capture" inputDevice="capture" measure="1"
         contains="|loopbackInput=9|measured=found|measuredInput=9|requestedMask=0x100|roundTripFrames=480|"/>
 
     <!-- 7. an untouched OK does not write the fallback over what is stored -->
     <set-option key="audio/loopbackInputChannel/capture" value="20"/>
-    <set-audio-options outputDevice="capture" inputDevice="capture"
+    <set-audio-options inputDevice="capture"
         contains="|loopbackInputs=16|loopbackInput=1|" press="ok"/>
     <assert-option key="audio/loopbackInputChannel/capture" value="20"/>
 
