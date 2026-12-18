@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstring>
 
+#include <QPointer>
 #include <QStringList>
 #include <QTimer>
 
@@ -95,6 +96,21 @@ STrack::MonitorMode SLiveMonitor::defaultMonitorMode()
     return STrack::MonitorMode::Auto;
 }
 
+// QBX-451's test seam (setArmInterleaveForTest). Complete before the
+// destructor, which disarms one left armed.
+struct SLiveMonitor::ArmInterleaveSeam {
+    bool             armed  = false;
+    bool             replan = false;
+    QPointer<STrack> track;
+    offset_t         pos    = 0;
+    std::shared_ptr<CaptureRevalidator::GraphDemand> demand;
+    // The witness, read and reset by armInterleaveReportForTest().
+    int           fired       = 0;
+    bool          completed   = false;
+    int           notProduced = -1;
+    std::uint64_t refusals    = 0;
+};
+
 SLiveMonitor::SLiveMonitor( SApplication *app )
     : QObject( app ), app_( app )
 {
@@ -122,6 +138,7 @@ SLiveMonitor::~SLiveMonitor()
     // the log sink is alive, is the same discipline SMidiOutPump's scheduler
     // threads follow -- a join during static destruction is the deadlock this
     // project has already paid for once.
+    armInterleaveReportForTest( nullptr );   // a seam left armed resumes the graph
     stopPump();
     detachLiveEvents( current_ );
     detachLiveEvents( departing_ );
@@ -245,6 +262,7 @@ void SLiveMonitor::retireClosureNodes( const SLiveClosure &closure )
     // arrangement's node (QBX-286), so its queued nodes go the same way.
     for( const SLiveClosure::Arrangement &a : closure.arrangements )
         retireMasterLaneNodes( a.mixer );
+    armInterleaveAfterDrain_();   // QBX-451 test seam; nothing unless armed
 }
 
 void SLiveMonitor::retireMasterLaneNodes( SStdMixer *mixer )
@@ -429,6 +447,7 @@ void SLiveMonitor::acquireOwned_( const std::vector<WantedProc> &want )
         w->proc->setLiveOwned( true );
         owned_.push_back( { w->proc, w->proc.get() } );
     }
+    armInterleaveAfterOwn_();     // QBX-451 test seam; nothing unless armed
 }
 
 void SLiveMonitor::setClosureOwned( const SLiveClosure &closure, bool owned )
@@ -1753,13 +1772,28 @@ bool SLiveMonitor::refreshPlan_()
     }
 
     if( !arriving.ordered.empty() || !arriving.arrangements.empty() ) {
-        // 1. drain, 2. own, 3. wire + bump, 4. read the epoch.
-        retireClosureNodes( arriving );
-        setClosureOwned( arriving, true );
-        // ...and only THEN the second event source (design D4): a live source
-        // installed on a processor the freeze path still owns would be
-        // collected by a freeze worker, which is the one reader it may not
-        // have.
+        // 1. wire + bump, 2. drain, 3. own, 4. read the epoch (below).
+        //
+        // QBX-451: THE EXCLUSION FIRST, the mirror of inv. 13's disarm (shell
+        // inv. 104). Drained and owned before it, a freeze still reached the
+        // chain through the ROOT: the drain releases a dropped node's
+        // dependents to run with that input unbound (schedule inv. 10), and
+        // the root mixer's node for a page in flight then pulled the
+        // arriving top-level member through the legacy fallback - into a
+        // slot the arm had just taken, answered with silence and counted
+        // (live_folder_child_flip under load, `liveOwnedRefusals 1`). The
+        // drain also completes the readahead's demand, so a re-demand inside
+        // the window planned the chain afresh. With the plugs nulled first a
+        // released node reads nothing of the member and planPage() skips it.
+        //
+        // The asset captures are still asked BEFORE anything flips (QBX-283):
+        // the exclusion's per-member invalidate is what sets a build off, so
+        // the hold has to be in place before it, as it was when the
+        // ownership's own ask came first. setClosureOwned() asks again.
+        if( !arriving.ordered.empty() ) {
+            std::vector<SObject *> asked( arriving.ordered.begin(), arriving.ordered.end() );
+            SCut::recheckLiveHoldEverywhere( asked );
+        }
         for( STrack *t : arriving.ordered ) t->setLiveOwnedLane( true );
         // QBX-438: THE PAGE HOLD for an arm, before the bump. The pump keeps
         // what it has queued (step 7) - entries that LACK the arriving track,
@@ -1772,6 +1806,10 @@ bool SLiveMonitor::refreshPlan_()
                 spk->liveRing().setPageHold( rootEpoch() + 1, planGen_ + 1 );
         }
         applyExclusion( arriving );
+        // ...then the drain, then the ownership: from here on no plan holds
+        // the chain, so what the drain lets go of cannot reach it.
+        retireClosureNodes( arriving );
+        setClosureOwned( arriving, true );
     }
     // ...and only THEN the second event source (design D4): a live source
     // installed on a processor the freeze path still owns would be collected
@@ -2552,6 +2590,103 @@ bool SLiveMonitor::forcePumpLateForTest( qint64 frames )
     if( !pump_ ) return false;
     pump_->forceLateForTest( (std::int64_t)frames );
     return true;
+}
+
+// --- TEST SEAM (QBX-451): the arm's freeze window ---------------------------
+
+namespace {
+CaptureRevalidator *currentRevalidator( SApplication *app )
+{
+    SProject *p = app ? app->getCurrentProject() : nullptr;
+    return p ? p->getRevalidator() : nullptr;
+}
+}  // namespace
+
+void SLiveMonitor::armInterleaveDemand_()
+{
+    // Stale the track's render path over the one page FIRST, so every chain
+    // from the root down to the track has to be rendered there: a current
+    // page is a cache hit, and the case would pass without reaching a slot.
+    ArmInterleaveSeam &s = *armInterleave_;
+    CaptureRevalidator *sched = currentRevalidator( app_ );
+    SStdMixer *mix = rootMixer();
+    const std::shared_ptr<twRewire> root = mix ? mix->masterRewireComponent()
+                                               : std::shared_ptr<twRewire>();
+    if( !sched || !root ) return;
+    if( s.track )
+        s.track->invalidateRenderPathRange(
+            s.pos, s.pos + (offset_t)twOutputPage::FRAME_CAPACITY );
+    s.demand = sched->requestGraphPages( root, s.pos, 1, 9 );
+}
+
+bool SLiveMonitor::setArmInterleaveForTest( STrack *track, qint64 pagePos, bool replan )
+{
+    CaptureRevalidator *sched = currentRevalidator( app_ );
+    if( !sched || !track || !rootMixer() || pagePos < 0 ) return false;
+    if( !armInterleave_ ) armInterleave_ = std::make_unique<ArmInterleaveSeam>();
+    ArmInterleaveSeam &s = *armInterleave_;
+    if( s.armed ) return false;
+    const offset_t cap = (offset_t)twOutputPage::FRAME_CAPACITY;
+    s.armed       = true;
+    s.replan      = replan;
+    s.track       = track;
+    s.pos         = ( (offset_t)pagePos / cap ) * cap;
+    s.demand.reset();
+    s.completed   = false;
+    s.notProduced = -1;
+    s.refusals    = 0;
+    // Nothing the demand plans may run before the arm has taken its
+    // processors: that is the whole window.
+    sched->pause();
+    if( !replan ) armInterleaveDemand_();
+    TW_LOGW( "shell", "[LIVE] TEST SEAM (QBX-451): armed - revalidator paused, root page %lld "
+             "demanded %s the next arm's drain; it resumes once the arm owns its processors",
+             (long long)s.pos, replan ? "right AFTER" : "BEFORE" );
+    return true;
+}
+
+void SLiveMonitor::armInterleaveAfterDrain_()
+{
+    if( !armInterleave_ || !armInterleave_->armed || !armInterleave_->replan ) return;
+    if( !armInterleave_->demand ) armInterleaveDemand_();
+}
+
+void SLiveMonitor::armInterleaveAfterOwn_()
+{
+    if( !armInterleave_ || !armInterleave_->armed ) return;
+    ArmInterleaveSeam &s = *armInterleave_;
+    s.armed = false;
+    const std::uint64_t before = liveOwnedRefusals();
+    if( CaptureRevalidator *sched = currentRevalidator( app_ ) ) sched->resume();
+    s.completed   = s.demand && s.demand->waitFor( std::chrono::milliseconds( 2000 ) );
+    s.notProduced = s.demand ? s.demand->notProduced() : -1;
+    s.refusals    = liveOwnedRefusals() - before;
+    ++s.fired;
+    TW_LOGW( "shell", "[LIVE] TEST SEAM (QBX-451): fired - root page %lld %s, notProduced=%d, "
+             "liveOwnedRefusals while it ran=%llu",
+             (long long)s.pos, s.completed ? "completed" : "NOT completed",
+             s.notProduced, (unsigned long long)s.refusals );
+}
+
+QString SLiveMonitor::armInterleaveReportForTest( int *fired )
+{
+    if( !armInterleave_ ) {
+        if( fired ) *fired = 0;
+        return QStringLiteral( "fired=0 completed=0 notProduced=-1 refusals=0" );
+    }
+    ArmInterleaveSeam &s = *armInterleave_;
+    // THE SAFETY: an armed seam whose arm never came would leave the
+    // revalidator paused for the rest of the run.
+    if( s.armed ) {
+        s.armed = false;
+        if( CaptureRevalidator *sched = currentRevalidator( app_ ) ) sched->resume();
+    }
+    const QString out = QStringLiteral( "fired=%1 completed=%2 notProduced=%3 refusals=%4" )
+                            .arg( s.fired ).arg( s.completed ? 1 : 0 ).arg( s.notProduced )
+                            .arg( (qulonglong)s.refusals );
+    if( fired ) *fired = s.fired;
+    s.fired = 0;
+    return out;
 }
 
 QString SLiveMonitor::describe() const
