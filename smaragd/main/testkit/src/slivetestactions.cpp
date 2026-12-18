@@ -447,6 +447,76 @@ bool SInjectFrozenMissAction::readXml( const QDomElement &elem, int )
     return ok && blocks_ >= 0;
 }
 
+// --- set-arm-interleave (QBX-451 test seam) --------------------------------
+
+QStringList SSetArmInterleaveAction::knownAttributes() const
+{
+    return { QStringLiteral( "trackPath" ), QStringLiteral( "position" ),
+             QStringLiteral( "mode" ), QStringLiteral( "expect" ) };
+}
+
+SApplyResult SSetArmInterleaveAction::apply( SProject *project )
+{
+    SLiveMonitor *lm = SApplication::app().liveMonitor();
+    if( !lm ) {
+        qWarning() << "set-arm-interleave: no live monitor";
+        return { false, nullptr };
+    }
+    if( expectFired_ ) {
+        int fired = 0;
+        const QString report = lm->armInterleaveReportForTest( &fired );
+        if( fired < 1 || !report.contains( QStringLiteral( " completed=1 " ) ) ) {
+            qWarning() << "set-arm-interleave FAILED: no armed interleave fired and completed"
+                       << "since the last expect - no arm reached the window -" << report;
+            return { false, nullptr };
+        }
+        qDebug() << "set-arm-interleave: OK -" << report;
+        return { true, nullptr };
+    }
+    STrack *track = nullptr;
+    if( project ) {
+        SObject *mixer = splacements::rootNamed( project, pathRoot_ );
+        track = dynamic_cast<STrack *>( splacements::laneAt( mixer, trackPath_ ) );
+    }
+    if( !track ) {
+        qWarning() << "set-arm-interleave: no track at" << qualifiedToString( pathRoot_, trackPath_ );
+        return { false, nullptr };
+    }
+    if( !lm->setArmInterleaveForTest( track, position_, replan_ ) ) {
+        qWarning() << "set-arm-interleave: refused (no revalidator or root, or already armed)";
+        return { false, nullptr };
+    }
+    qWarning() << "set-arm-interleave: TEST FAULT armed - the root page at" << position_
+               << ( replan_ ? "is demanded right after the next arm's drain"
+                            : "was demanded before the next arm's drain" )
+               << "and runs once that arm owns its processors";
+    return { true, nullptr };
+}
+
+void SSetArmInterleaveAction::writeXml( QDomElement &elem ) const
+{
+    if( expectFired_ ) {
+        elem.setAttribute( "expect", "fired" );
+        return;
+    }
+    elem.setAttribute( "trackPath", qualifiedToString( pathRoot_, trackPath_ ) );
+    elem.setAttribute( "position", QString::number( position_ ) );
+    elem.setAttribute( "mode", replan_ ? "replan" : "dependent" );
+}
+
+bool SSetArmInterleaveAction::readXml( const QDomElement &elem, int )
+{
+    expectFired_ = elem.attribute( "expect" ) == QLatin1String( "fired" );
+    if( expectFired_ ) return true;
+    trackPath_ = parseInto( pathRoot_, elem.attribute( "trackPath" ) );
+    bool ok = false;
+    position_ = elem.attribute( "position", "393216" ).toLongLong( &ok );
+    const QString mode = elem.attribute( "mode", "dependent" );
+    if( mode != QLatin1String( "dependent" ) && mode != QLatin1String( "replan" ) ) return false;
+    replan_ = mode == QLatin1String( "replan" );
+    return ok && position_ >= 0;
+}
+
 // --- set-reroot-cache-hold (QBX-325 test seam) ------------------------------
 
 QStringList SSetRerootCacheHoldAction::knownAttributes() const
@@ -1569,6 +1639,9 @@ static const bool s_reg_live_test_actions = (
     SActionRegistry::instance().registerType(
         QStringLiteral( "set-reroot-master-edit" ),
         []{ return new SSetRerootMasterEditAction; } ),
+    SActionRegistry::instance().registerType(
+        QStringLiteral( "set-arm-interleave" ),
+        []{ return new SSetArmInterleaveAction; } ),
     SActionRegistry::instance().registerType(
         QStringLiteral( "assert-audio-onset" ),
         []{ return new SAssertAudioOnsetAction; } ),

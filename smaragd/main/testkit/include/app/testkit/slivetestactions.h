@@ -228,6 +228,37 @@ private:
 };
 
 /**
+ * `set-arm-interleave` - TEST SEAM (QBX-451): the window in which a freeze
+ * worker reaches a processor the NEXT arm takes, forced on every run
+ * (SLiveMonitor::setArmInterleaveForTest). The revalidator is paused, the
+ * track at `trackPath` is staled over the page at `position` and the ROOT
+ * page there is demanded - before the arm (`mode="dependent"`: its drain
+ * releases the root's node) or right after the arm's drain (`mode="replan"`);
+ * the revalidator resumes right after the arm took its processors, and the
+ * arm waits for the demand. `expect="fired"` arms nothing and FAILS unless an
+ * armed interleave has fired and its demand completed since the last expect
+ * - the witness that the window was really reached - and disarms one left
+ * armed (resuming the revalidator).
+ */
+class SSetArmInterleaveAction : public SAction
+{
+public:
+    SSetArmInterleaveAction() = default;
+    QString name() const override
+    { return QStringLiteral( "set-arm-interleave" ); }
+    QStringList knownAttributes() const override;
+    SApplyResult apply( SProject *project ) override;
+    void writeXml( QDomElement &elem ) const override;
+    bool readXml( const QDomElement &elem, int version ) override;
+
+private:
+    QList<int> trackPath_;
+    qint64 position_ = 393216;
+    bool replan_ = false;
+    bool expectFired_ = false;
+};
+
+/**
  * `set-reroot-stale` - TEST SEAM (QBX-320): the next re-root below the master
  * finds the new root's pages stale (one content-epoch bump before the
  * warm-up), so the warm-up is exercised on every run.
