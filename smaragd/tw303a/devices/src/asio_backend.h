@@ -16,6 +16,7 @@
 #include "tw/devices/audio_backend.h"
 
 #include "asio_device.h"
+#include "shared_output.h"
 
 #include <memory>
 #include <mutex>
@@ -53,9 +54,12 @@ public:
 
 private:
     mutable std::mutex           mutex_;
-    std::shared_ptr<AsioDevice>  device_;
-    RenderCallback               pendingCallback_;
-    bool                         startedHere_ = false;
+    // The shared device, this facade's callback and whether THIS facade holds
+    // a start reference. Open/close/start/stop/setRenderCallback are its
+    // attach/detach/start/stop/setCallback, so the rule of whose callback the
+    // shared device runs (QBX-456) is the SDK-free code shared_output_test
+    // gates, not a copy of it written here.
+    SharedDeviceOutput<AsioDevice> out_;
     std::string                  error_;
 };
 

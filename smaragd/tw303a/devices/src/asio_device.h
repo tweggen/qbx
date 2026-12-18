@@ -35,6 +35,7 @@
 #include "tw/devices/audio_backend.h"
 
 #include "asio_convert.h"
+#include "shared_output.h"
 
 #include "tw/devices/audio_ring.h"
 
@@ -98,7 +99,14 @@ public:
     // down, and doing that under a running recording would lose the take.
     int setBufferSize(std::uint32_t frames);
 
-    void setRenderCallback(RenderCallback cb);
+    // WHOSE render callback runs (QBX-456): the output facades register
+    // theirs under an owner token and the device installs the one
+    // `SharedRenderSlot` selects — see shared_output.h for the rule. There is
+    // deliberately no plain setRenderCallback(): "the last one installed" is
+    // what let a closed facade's lambda run at another facade's start.
+    void setOutputCallback(const void *owner, RenderCallback cb);
+    void setOutputStarted(const void *owner, bool started);
+    void removeOutput(const void *owner);
 
     // The driver's own control panel (Phase 5). BLOCKS until the user closes
     // it, and must be called from a thread with a message pump. Afterwards the
@@ -240,11 +248,13 @@ private:
     // else touches it while the stream runs.
     std::vector<float> scratch_;
 
-    // The callback reads this without a lock, so it is swapped only while the
-    // stream is stopped (setRenderCallback asserts that by taking stateMutex_
-    // and the start refcount being observed atomically).
+    // The callback reads this without a lock; it is swapped only by
+    // installCallback_ (stateMutex_ held), behind the callbackValid_ gate.
+    // WHICH callback is installed is slot_'s decision (QBX-456).
     RenderCallback callback_;
     std::atomic<bool> callbackValid_{false};
+    SharedRenderSlot slot_;
+    void installCallback_(const RenderCallback &cb);
 
     mutable std::mutex   stateMutex_;
     std::atomic<int>     started_{0};

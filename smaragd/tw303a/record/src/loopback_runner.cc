@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstring>
+#include <memory>
 #include <thread>
 
 namespace audio {
@@ -51,19 +52,43 @@ LoopbackRun runLoopback(AudioBackend *backend, AudioInput *input,
         return run;
     }
 
-    const std::vector<float> probe = loopbackProbe(64, params.probeAmplitude);
+    // THE RUN'S STATE IS OWNED BY THE CALLBACK (QBX-456), not by this stack
+    // frame. The render callback runs on the driver's thread, and on ASIO the
+    // device it is installed on is SHARED with every other facade (devices
+    // CONTRACT inv. 25/31) — the speaker's included. Before QBX-456 the lambda
+    // captured `probe`, `outFrames` and `emitted` by reference and was never
+    // removed, so after this function returned the speaker's next Play ran it
+    // against a dead stack frame: SIGSEGV on the driver thread at the probe
+    // write. Owning the state through a shared_ptr means a copy of the
+    // callback that outlives the run (WinMultiBackend keeps one to carry
+    // across a route change) refers to nothing that has died.
+    struct State {
+        std::vector<float>         probe;
+        std::atomic<std::uint64_t> outFrames{0};
+        std::atomic<bool>          emitted{false};
+    };
+    const auto state = std::make_shared<State>();
+    state->probe     = loopbackProbe(64, params.probeAmplitude);
+    const std::size_t probeLen = state->probe.size();
+
+    // ...AND THE CALLBACK DOES NOT OUTLIVE THE RUN on the backend: cleared on
+    // EVERY exit from here on, the early error returns included. The caller
+    // closes the device afterwards, but a callback left installed until then
+    // is one the next start on a shared device can still pick up.
+    struct ClearCallback {
+        AudioBackend *backend;
+        ~ClearCallback() { backend->setRenderCallback(nullptr); }
+    } clearOnExit{backend};
 
     // The render callback's whole job: silence, then the probe exactly once at
     // a known output-frame position. Nothing here allocates or locks — it runs
     // on the driver's thread under the usual RT rules.
-    std::atomic<std::uint64_t> outFrames{0};
-    std::atomic<bool>          emitted{false};
     const std::uint64_t emitAt = params.emitAtFrame;
 
     backend->setRenderCallback(
-        [&probe, &outFrames, &emitted, emitAt](float *out, std::size_t frames,
-                                               std::uint32_t ch) -> std::size_t {
-            const std::uint64_t base = outFrames.load(std::memory_order_relaxed);
+        [state, emitAt](float *out, std::size_t frames, std::uint32_t ch) -> std::size_t {
+            const std::vector<float> &probe = state->probe;
+            const std::uint64_t base = state->outFrames.load(std::memory_order_relaxed);
             std::fill_n(out, frames * ch, 0.0f);
 
             // The probe may straddle a block boundary; write whatever part of
@@ -76,9 +101,9 @@ LoopbackRun runLoopback(AudioBackend *backend, AudioInput *input,
                 for (std::uint32_t c = 0; c < ch; ++c) out[f * ch + c] = probe[i];
             }
             if (base + frames > emitAt + probe.size())
-                emitted.store(true, std::memory_order_relaxed);
+                state->emitted.store(true, std::memory_order_relaxed);
 
-            outFrames.store(base + frames, std::memory_order_relaxed);
+            state->outFrames.store(base + frames, std::memory_order_relaxed);
             return frames;
         });
 
@@ -121,11 +146,11 @@ LoopbackRun runLoopback(AudioBackend *backend, AudioInput *input,
     run.framesCaptured = got;
     run.ran            = true;
 
-    if (!emitted.load(std::memory_order_relaxed)) {
+    if (!state->emitted.load(std::memory_order_relaxed)) {
         run.error = "the probe was never emitted — the output stream did not run";
         return run;
     }
-    if (got < params.emitAtFrame + probe.size()) {
+    if (got < params.emitAtFrame + probeLen) {
         run.error = "the capture is shorter than the point the probe was emitted at";
         return run;
     }
