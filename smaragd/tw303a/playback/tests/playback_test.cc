@@ -561,6 +561,34 @@ private:
     std::atomic<std::int64_t> frames_{ 0 };
 };
 
+// QBX-453: A HEAVY INSTRUMENT, DETERMINISTICALLY. A CountingGen with a
+// configurable PER-FRAME COST that is CHARGED to a virtual device clock rather
+// than burned on the CPU: every frame it processes - a block's, a pre-roll's,
+// a catch-up's gap - hands `frames / speed` frames of device time to `charge`
+// (`speed` = how many times faster than realtime the instrument renders; the
+// QBX-445 report's prototype synth was ~27x). Its output is 0.25 per held
+// note, so a sum with a CountingGen (0.5) tells which of the two sounds.
+class HeavyGen : public CountingGen {
+public:
+    HeavyGen(std::function<void(double)> charge, double speed)
+        : charge_(std::move(charge)), speed_(speed) {}
+    using CountingGen::process;
+    void process(const float *const *in, float *const *const *outBuses,
+                 std::uint32_t nframes, const audio::twEventList &events,
+                 audio::twEventOut &eo, const audio::twProcessContext &ctx) override
+    {
+        CountingGen::process(in, outBuses, nframes, events, eo, ctx);
+        float *const *out = outBuses ? outBuses[0] : nullptr;
+        if (out)
+            for (std::uint32_t c = 0; c < 2; ++c)
+                if (out[c]) for (std::uint32_t i = 0; i < nframes; ++i) out[c][i] *= 0.5f;
+        if (charge_ && speed_ > 0.0) charge_((double)nframes / speed_);
+    }
+private:
+    std::function<void(double)> charge_;
+    double                      speed_;
+};
+
 // One note, as a twEventSource. Enough to tell "this source reached the
 // instrument" from "it did not", which is the whole of the stopped-transport
 // feed gate.
@@ -6997,6 +7025,339 @@ int main()
                       g1->frames() == g2->frames(),
                   "QBX-443 (C): chaseLive() then the block renders exactly what the "
                   "block's own chase renders (output, resets, frames)");
+        }
+    }
+
+    // ==================================================================
+    // QBX-453 (playback inv. 17 / plugins inv. 45a as amended): THE PUMP
+    // NEVER REPOSITIONS A PROCESSOR BECAUSE ITS OWN CHASE MADE IT LATE, and
+    // an arm on a heavy instrument sounds within a bounded time.
+    //
+    // THE FIXTURE: HeavyGen charges every frame it renders to a VIRTUAL
+    // device clock (`speed` x realtime), and a simulated RT pulls one device
+    // block from the ring (twlive::mixStream) every time that clock crosses
+    // a block boundary - from inside the pump's own render, exactly when the
+    // cost is paid - then stamps the engine clock. An idle pump waits for the
+    // next boundary. Nothing depends on the box: the same numbers every run.
+    // A note held since 0, 10 s in, so a chase pre-rolls the 4 s cap.
+    //   (1) speed 20, an ARM onto a playing pump (a kept reposition, chased
+    //       at adoption): the chase costs 9600 frames of clock, more than the
+    //       queue's lead (up to a lead plus a block, 3072) plus
+    //       kLiveCatchUpMaxFrames. (At 27x, 7111 frames, the kept arm lands
+    //       4039 behind - just inside the bound - and main survives it; the
+    //       FIRST arm, (2), has no lead to spend and loops at 27x.) On main
+    //       the next block is a
+    //       fall-behind reposition, every processor forgotten and chased
+    //       again in the block, which is as late again: the loop of the
+    //       report - the heavy track never sounds and the staying one is
+    //       silenced with it. Fixed: ONE reposition, ONE reset of the heavy
+    //       generator, none of the staying one, an excused catch-up, both
+    //       audible within the chase's cost plus a few blocks, ONE counted
+    //       chase miss; then a genuine lateness (forceLateForTest, nothing
+    //       chased) past the bound still repositions.
+    //   (2) speed 27, the FIRST arm (a fresh pump: the chase is in the block
+    //       at the clock): one reposition, one reset, audible in bound.
+    //   (3) speed 4: the catch-up after the chase is itself late past the
+    //       bound (~48000 frames of gap cost ~12000) - excused as the pump's
+    //       own work too; converges, one reset, audible in bound.
+    //   (4) speed 0.8, an instrument slower than realtime: every catch-up
+    //       costs more than the gap it closes, so excused gaps would grow
+    //       for ever; past the 4 s cap the pump repositions as before (the
+    //       cap bounds what one catch-up renders).
+    // Sabotage arms (each from its own saved bytes): no excuse (main) fails
+    // (1)-(3); catchUpLive() not called (the slot's own 4096 bound then
+    // re-chases) fails the reset counts; the excuse not renewed by a catch-up
+    // fails (3) only; the bound dropped (every lateness excused, not only
+    // what came before the work ended) fails (1)'s genuine-lateness check;
+    // the cap removed fails (4).
+    // ==================================================================
+    {
+        printf("\n=== QBX-453: a heavy instrument's own chase never makes the pump re-chase it ===\n");
+
+        const length_t BLOCK = 1024;
+        const int      rate  = (int)env.getSRate();
+        const std::int64_t preRoll = (std::int64_t)rate * twPluginSlotProcessor::kMaxPreRollSeconds;
+
+        struct Sim {
+            twEngineClock &clock;
+            twLiveMixRing &ring;
+            length_t       B;
+            double         t      = 0.0;   // virtual device time, frames
+            std::int64_t   played = 0;     // the next block the RT pulls
+            std::int64_t   from   = -1;    // record blocks from here
+            twLiveMixReader rd;
+            twLiveMixState  st;
+            std::vector<float> o0, o1;
+            std::int64_t firstHeavy = -1;  // first block the heavy track is heard
+            bool         heavyHeld  = true;
+            std::int64_t stayDark   = 0;   // frames with the staying track unheard
+            std::int64_t heavyDark  = 0;   // frames after firstHeavy without it
+            std::uint64_t silent    = 0;
+            bool         stayInPlan = true;
+            Sim(twEngineClock &c, twLiveMixRing &r, length_t b)
+                : clock(c), ring(r), B(b), o0((std::size_t)b), o1((std::size_t)b) {}
+            void start(std::int64_t nf)
+            {
+                played = nf;
+                t      = (double)( nf - B );
+                clock.stamp(nf - B, nf, 0);
+            }
+            void pull(std::int64_t p)
+            {
+                std::fill(o0.begin(), o0.end(), 0.0f);
+                std::fill(o1.begin(), o1.end(), 0.0f);
+                float *outs[2] = { o0.data(), o1.data() };
+                twLiveMixGate g; g.wantPos = p; g.haveRoot = true;
+                twLiveStreamStats stats;
+                twlive::mixStream(outs, 2, (std::size_t)B, p, g, ring, rd, st, stats);
+                if (from < 0 || p < from) return;
+                silent += stats.framesSilent;
+                const float v = o0[(std::size_t)B - 1];
+                const bool heavy = std::fabs(v - 0.25f) < 0.01f || std::fabs(v - 0.75f) < 0.01f;
+                const bool stay  = v > 0.49f;
+                if (heavy && firstHeavy < 0) firstHeavy = p;
+                if (firstHeavy >= 0 && !heavy) { heavyHeld = false; heavyDark += B; }
+                if (stayInPlan && !stay) stayDark += B;
+            }
+            void advance(double dt)
+            {
+                t += dt;
+                while (t >= (double)played) {
+                    pull(played);
+                    clock.stamp(played, played + B, 0);
+                    played += B;
+                }
+            }
+            void idle() { advance((double)played - t); }
+        };
+
+        struct Outcome {
+            std::uint64_t repositions = 0, kept = 0, catchUps = 0, excused = 0,
+                          excusedFrames = 0, misses = 0, missFrames = 0, early = 0;
+            int           heavyResets = -1, stayResets = -1;
+            std::int64_t  heardAfter = -1;   // frames from the arm to the heavy track heard
+            bool          heavyHeld = false;
+            std::int64_t  stayDark = 0, heavyDark = 0;
+            std::uint64_t silent = 0;
+            std::uint64_t repositionsAfterLate = 0, excusedAfterLate = 0;
+        };
+
+        auto liveTrack = [&](const std::shared_ptr<twPluginSlotProcessor> &proc, const char *name) {
+            twLiveTrackPlan f;
+            f.name     = name;
+            f.channels = 2;
+            f.inserts.push_back(proc);
+            f.insertLin.push_back(0);
+            return f;
+        };
+        auto makePlan = [&](std::vector<twLiveTrackPlan> members) {
+            auto plan = std::make_shared<twLivePlan>();
+            plan->blockFrames = BLOCK;
+            plan->sampleRate  = rate;
+            plan->transport.playing = true;
+            twLiveTrackPlan out;
+            out.name     = "out";
+            out.channels = 2;
+            const int outIndex = (int)members.size();
+            for (std::size_t i = 0; i < members.size(); ++i) {
+                members[i].parent = outIndex;
+                out.liveChildren.push_back((int)i);
+                plan->tracks.push_back(std::move(members[i]));
+            }
+            plan->tracks.push_back(std::move(out));
+            plan->outputTrack = outIndex;
+            return plan;
+        };
+
+        // `firstArm`: a fresh pump adopts the heavy track's plan at the clock;
+        // otherwise a staying light track plays first and the heavy one is
+        // armed onto it (setPlan(..., keptReposition = true), as the app does).
+        // `lateAfter` > 0: once the heavy track has played that long, force a
+        // GENUINE lateness of 8192 frames (nothing chased).
+        auto run = [&](double speed, bool firstArm, std::int64_t simFrames,
+                       std::int64_t lateAfter) {
+            Outcome o;
+            twEngineClock clock;
+            twLiveMixRing ring;
+            Sim sim(clock, ring, BLOCK);
+            sim.stayInPlan = !firstArm;
+
+            CountingGen **staySlot = new CountingGen *(nullptr);
+            auto stay = std::make_shared<twPluginSlotProcessor>(
+                env,
+                [staySlot]() -> std::unique_ptr<twPlugin> {
+                    CountingGen *g = new CountingGen();
+                    *staySlot = g;
+                    return std::unique_ptr<twPlugin>(g);
+                },
+                twPluginIoLayout{ 0, 2 });
+            stay->setChannelCount(2);
+            CountingGen *stayGen = *staySlot;
+            delete staySlot;
+            stay->setEventSource(std::make_shared<OneNoteSource>(0, 100000000, 60, 1));
+            stay->setLiveOwned(true);
+
+            HeavyGen **heavySlot = new HeavyGen *(nullptr);
+            Sim *simp = &sim;
+            auto heavy = std::make_shared<twPluginSlotProcessor>(
+                env,
+                [heavySlot, simp, speed]() -> std::unique_ptr<twPlugin> {
+                    HeavyGen *g = new HeavyGen([simp](double dt) { simp->advance(dt); }, speed);
+                    *heavySlot = g;
+                    return std::unique_ptr<twPlugin>(g);
+                },
+                twPluginIoLayout{ 0, 2 });
+            heavy->setChannelCount(2);
+            HeavyGen *heavyGen = *heavySlot;
+            delete heavySlot;
+            heavy->setEventSource(std::make_shared<OneNoteSource>(0, 100000000, 64, 2));
+            heavy->setLiveOwned(true);
+
+            std::vector<twLiveTrackPlan> m1, m2;
+            m1.push_back(liveTrack(stay, "stay"));
+            if (!firstArm) m2.push_back(liveTrack(stay, "stay"));
+            m2.push_back(liveTrack(heavy, "heavy"));
+            auto p1 = makePlan(std::move(m1));
+            auto p2 = makePlan(std::move(m2));
+            if (!p1->finalize() || !p2->finalize()) return o;
+            ring.reset(2, (std::uint32_t)BLOCK, p2->requiredRingDepth());
+            LiveGraphPump pump(ring, clock);
+
+            std::thread th([&] {
+                const std::int64_t nf = 480000;   // 10 s in: a chase pre-rolls the 4 s cap
+                sim.start(nf);
+                int guard = 0;
+                auto step = [&] {
+                    if (!pump.renderOneBlock()) sim.idle();
+                    ++guard;
+                };
+                if (!firstArm) {
+                    pump.setPlan(p1);
+                    while (sim.played < nf + 8 * BLOCK && guard < 100000) step();
+                }
+                const std::int64_t armAt = sim.played;
+                sim.from = armAt;
+                pump.resetStats();
+                const int hr0 = heavyGen ? heavyGen->resets() : 0;
+                const int sr0 = stayGen ? stayGen->resets() : 0;
+                if (firstArm) pump.setPlan(p2);
+                else          pump.setPlan(p2, /*keptReposition=*/true);
+                bool lateForced = false;
+                std::uint64_t repAtLate = 0, excAtLate = 0;
+                // What the ARM phase did, snapshotted when the genuine
+                // lateness is forced (or at the end): the lateness after it
+                // repositions and chases, as it must.
+                auto snapshot = [&] {
+                    o.repositions   = pump.repositions();
+                    o.kept          = pump.keptRepositions();
+                    o.catchUps      = pump.catchUps();
+                    o.excused       = pump.excusedCatchUps();
+                    o.excusedFrames = pump.excusedCatchUpFrames();
+                    o.misses        = pump.chaseMisses();
+                    o.missFrames    = pump.chaseMissFrames();
+                    o.early         = pump.earlyChases();
+                    o.heavyResets   = heavyGen ? heavyGen->resets() - hr0 : -1;
+                    o.stayResets    = stayGen ? stayGen->resets() - sr0 : -1;
+                    o.heardAfter    = sim.firstHeavy >= 0 ? sim.firstHeavy - armAt : -1;
+                    o.heavyHeld     = sim.firstHeavy >= 0 && sim.heavyHeld;
+                    o.stayDark      = sim.stayDark;
+                    o.heavyDark     = sim.heavyDark;
+                    o.silent        = sim.silent;
+                };
+                while (sim.played < armAt + simFrames && guard < 2000000) {
+                    if (lateAfter > 0 && !lateForced && sim.firstHeavy >= 0 &&
+                        sim.played >= sim.firstHeavy + lateAfter) {
+                        lateForced = true;
+                        snapshot();
+                        repAtLate = pump.repositions();
+                        excAtLate = pump.excusedCatchUps();
+                        pump.forceLateForTest(8192);
+                    }
+                    step();
+                }
+                if (!lateForced) snapshot();
+                if (lateForced) {
+                    o.repositionsAfterLate = pump.repositions() - repAtLate;
+                    o.excusedAfterLate     = pump.excusedCatchUps() - excAtLate;
+                }
+            });
+            th.join();
+            return o;
+        };
+        auto show = [&](const char *tag, const Outcome &o) {
+            printf("  %s: repositions=%llu kept=%llu catchUps=%llu excused=%llu excusedFrames=%llu "
+                   "early=%llu misses=%llu missFrames=%llu heavyResets=%d stayResets=%d "
+                   "heardAfter=%lld heavyHeld=%d heavyDark=%lld stayDark=%lld silent=%llu "
+                   "afterLate: repositions=%llu excused=%llu\n",
+                   tag, (unsigned long long)o.repositions, (unsigned long long)o.kept,
+                   (unsigned long long)o.catchUps, (unsigned long long)o.excused,
+                   (unsigned long long)o.excusedFrames, (unsigned long long)o.early,
+                   (unsigned long long)o.misses, (unsigned long long)o.missFrames,
+                   o.heavyResets, o.stayResets, (long long)o.heardAfter, (int)o.heavyHeld,
+                   (long long)o.heavyDark, (long long)o.stayDark, (unsigned long long)o.silent,
+                   (unsigned long long)o.repositionsAfterLate,
+                   (unsigned long long)o.excusedAfterLate);
+        };
+
+        // The bound "sounds within": the chase's own cost and what its
+        // catch-ups cost after it (a geometric series), plus a few blocks.
+        auto soundsBy = [&](double speed) {
+            const double chase = (double)preRoll / speed;
+            return (std::int64_t)( chase * speed / ( speed - 1.0 ) ) + 6 * (std::int64_t)BLOCK;
+        };
+
+        // (1) speed 20, an arm onto a playing pump.
+        {
+            const Outcome a = run(20.0, false, 3 * rate, rate / 2);
+            show("(1) speed 20, arm", a);
+            CHECK(a.heavyResets == 1 && a.stayResets == 0,
+                  "QBX-453 (1): the heavy instrument is chased ONCE, the staying one never "
+                  "(no reposition because the pump's own chase made it late)");
+            CHECK(a.excused >= 1 && a.excusedFrames > (std::uint64_t)twPluginSlotProcessor::kLiveCatchUpMaxFrames,
+                  "QBX-453 (1): ...the lateness past kLiveCatchUpMaxFrames is an EXCUSED catch-up");
+            CHECK(a.heardAfter >= 0 && a.heardAfter <= soundsBy(20.0) && a.heavyHeld,
+                  "QBX-453 (1): the armed heavy track SOUNDS within the chase's cost plus a few "
+                  "blocks, and stays sounding");
+            CHECK(a.stayDark <= soundsBy(20.0),
+                  "QBX-453 (1): the staying track goes without only for the chase's miss");
+            CHECK(a.misses == 1 && a.missFrames <= (std::uint64_t)soundsBy(20.0),
+                  "QBX-453 (1): the RT's loss is ONE counted chase miss (QBX-443's account)");
+            CHECK(a.repositions == 1 && a.kept == 1,
+                  "QBX-453 (1): ONE reposition (the arm's kept one) until the forced lateness");
+            CHECK(a.repositionsAfterLate == 1,
+                  "QBX-453 (1): a GENUINE lateness past the bound (nothing chased) still "
+                  "repositions - the excuse is the pump's own work only - and that "
+                  "reposition's own chase is not chased again");
+        }
+        // (2) speed 27, the first arm (a fresh pump).
+        {
+            const Outcome b = run(27.0, true, 3 * rate, 0);
+            show("(2) speed 27, first arm", b);
+            CHECK(b.repositions == 1 && b.heavyResets == 1,
+                  "QBX-453 (2): a fresh pump's in-block chase is not repeated (one reposition, "
+                  "one reset)");
+            CHECK(b.heardAfter >= 0 && b.heardAfter <= soundsBy(27.0) && b.heavyHeld,
+                  "QBX-453 (2): ...and the heavy track sounds within the bound");
+        }
+        // (3) speed 4: the catch-up after the chase is late past the bound too.
+        {
+            const Outcome c = run(4.0, false, 4 * rate, 0);
+            show("(3) speed 4, arm", c);
+            CHECK(c.repositions == 1 && c.heavyResets == 1 && c.stayResets == 0,
+                  "QBX-453 (3): one reposition, one chase, however many catch-ups follow");
+            CHECK(c.excused >= 2,
+                  "QBX-453 (3): the catch-up's own lateness is excused as well (chained)");
+            CHECK(c.heardAfter >= 0 && c.heardAfter <= soundsBy(4.0) && c.heavyHeld,
+                  "QBX-453 (3): ...and the heavy track sounds within the bound");
+        }
+        // (4) speed 0.8: slower than realtime, nothing to excuse past the cap.
+        {
+            const Outcome d = run(0.8, false, 14 * rate, 0);
+            show("(4) speed 0.8, arm", d);
+            CHECK(d.repositions >= 2,
+                  "QBX-453 (4): past the 4 s cap a fall-behind is not excused; the pump "
+                  "repositions as before (an instrument that slow cannot play live), so no "
+                  "catch-up grows without bound");
         }
     }
 

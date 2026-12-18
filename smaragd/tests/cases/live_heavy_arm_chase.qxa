@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-453 (playback inv. 17 / plugins inv. 45a / shell inv. 102 as amended):
+  AN ARM WHOSE CHASE IS SLOWER THAN A LEAD PLUS kLiveCatchUpMaxFrames SOUNDS,
+  AND THE PUMP DOES NOT CHASE AGAIN BECAUSE ITS OWN CHASE MADE IT LATE.
+
+  Two top-level MIDI tracks, each with the test sine and one long note held
+  from 0.5 s: Stay (hard LEFT) armed at 1 s, so the live lane plays it; then
+  Heavy (hard RIGHT) armed at 4.5 s over its held note. That arm is a kept
+  plan reposition: Heavy is new to the pump's run, so it is chased at
+  adoption (chaseLive). inject-slow-chase makes every live chase sleep 250 ms
+  - a heavy instrument's 4 s pre-roll (the QBX-445 report's ~27x synth took
+  140 - 158 ms) - which is past a lead plus a catch-up (4096 frames, 85 ms).
+
+  On main the pump took the next block for a fall-behind reposition, forgot
+  EVERY processor (Stay's continuity too) and chased them all again in the
+  block, 250 ms each, and was as late again - the loop of the report: Heavy
+  never sounded and Stay fell silent with it, until the injected chases ran
+  out. Fixed: the catch-up bound counts from where the chase ended, so the
+  lateness is ONE excused catch-up (every processor caught up through
+  catchUpLive()), Heavy sounds within the chase plus a few blocks, Stay goes
+  without only for the counted chase miss, and nothing is chased again.
+
+  Env (CMakeLists.txt): SMARAGD_CAPTURE_SPEED=1, RUN_SERIAL; no audio input
+  backend (both armed tracks are MIDI instrument tracks).
+-->
+<SActionScript version="1" name="live_heavy_arm_chase">
+
+  <setup project="new"/>
+
+  <actions>
+    <set-option key="transport/constrainDelayCompensation" value="false"
+                restoreAtExit="1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <set-track-name trackPath="0" name="Stay"/>
+    <set-track-name trackPath="1" name="Heavy"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <insert-plugin trackPath="1" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <insert-midi-clip trackPath="0" timePos="0" duration="19200" name="StayClip"/>
+    <add-note clip="0,0" tick="960" dur="17280" key="64" velocity="100" channel="0"/>
+    <insert-midi-clip trackPath="1" timePos="0" duration="19200" name="HeavyClip"/>
+    <add-note clip="1,0" tick="960" dur="17280" key="69" velocity="100" channel="0"/>
+    <set-track-pan trackPath="0" pan="-1"/>
+    <set-track-pan trackPath="1" pan="1"/>
+    <set-track-input trackPath="0" input="midi:capture:any"/>
+    <set-monitor-mode trackPath="0" mode="on"/>
+    <set-track-input trackPath="1" input="midi:capture:any"/>
+    <set-monitor-mode trackPath="1" mode="on"/>
+
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead position="48000" timeoutMs="30000"/>
+    <arm-track trackPath="0" armed="1"/>
+
+    <!-- THE HEAVY ARM: every live chase from here sleeps 250 ms. -->
+    <wait-playhead position="216000" timeoutMs="30000"/>
+    <inject-slow-chase ms="250" count="40"/>
+    <arm-track trackPath="1" armed="1"/>
+    <wait-playhead position="384000" timeoutMs="30000"/>
+    <toggle-playback play="0"/>
+    <inject-slow-chase ms="0" count="0"/>
+    <dump-playback-capture filename="heavy.wav" minFrames="380000"/>
+
+    <!-- COUNTED: one excused catch-up, and the RT's loss ONE chase miss
+         (10240 frames measured on a quiet box). The pump's repositions are
+         3 here, measured (Heavy's kept one among them);
+         main's loop had 9 by this point and climbing, one per 500 ms (two
+         250 ms chases a reposition). 5 leaves a loaded runner room for a
+         genuine late wake-up of its own. -->
+    <assert-frozen-lane minExcusedCatchUps="1" maxChaseMisses="1"
+                        maxPumpRepositions="5"/>
+    <!-- Heavy SOUNDS from 0.75 s after its arm on, without a hole. -->
+    <assert-audio-continuity filename="heavy.wav" channel="1"
+                             startFrame="252000" frameCount="128000"
+                             maxGapFrames="64" maxStep="-1"
+                             silenceLevel="0.002"/>
+    <!-- Stay goes without only for that counted miss. -->
+    <assert-audio-continuity filename="heavy.wav" channel="0"
+                             startFrame="120000" frameCount="260000"
+                             maxGapFrames="64" maxStep="-1"
+                             silenceLevel="0.002" chaseMissGaps="1"/>
+    <arm-track trackPath="1" armed="0"/>
+    <arm-track trackPath="0" armed="0"/>
+    <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="2"/>
+  </assertions>
+
+</SActionScript>

@@ -78,6 +78,8 @@ void LiveGraphPump::resetStats()
     earlyChases_.store( 0, std::memory_order_relaxed );
     chaseMisses_.store( 0, std::memory_order_relaxed );
     chaseMissFrames_.store( 0, std::memory_order_relaxed );
+    excusedCatchUps_.store( 0, std::memory_order_relaxed );
+    excusedCatchUpFrames_.store( 0, std::memory_order_relaxed );
 }
 
 // --------------------------------------------------------------- the thread
@@ -256,6 +258,34 @@ void LiveGraphPump::applyReposition( const twLivePlan &plan, offset_t want,
     } else if( chasePending_ && !fellBehind ) {
         chasePending_ = false;
     }
+    // QBX-453: the chases above were the pump's own work; the clock they
+    // cost is excused (noteOwnWorkEnded(), renderOneBlock()'s catch-up).
+    if( chased ) noteOwnWorkEnded( plan.transport.playing );
+}
+
+// QBX-453 (playback inv. 17 as amended): THE PUMP'S OWN LATENESS IS NOT A
+// SEEK. A chase is reset + chase + up to 4 s of pre-roll on this thread; on a
+// heavy instrument (~27x realtime) that alone is ~150 ms, so the next block's
+// start lay past kLiveCatchUpMaxFrames behind the clock, the pump took that
+// for a fall-behind reposition, forgot every processor, chased again in the
+// block - and was that late again: 29 consecutive 4 s pre-rolls, the armed
+// track never sounding and every staying one silenced with it. So the
+// catch-up bound counts from where the pump's own DISCARDED work ended - a
+// chase at adoption, a reposition's block (its chases), a catch-up (its gap
+// render): the clock is read right after it, and a fall-behind whose part
+// past that point is within the bound is a catch-up of the whole gap
+// (renderOneBlock()). Lateness from anything else - the OS descheduling the
+// pump, a seek - still counts in full. Torn twice, invalid, or stopped: no
+// excuse.
+void LiveGraphPump::noteOwnWorkEnded( bool playing )
+{
+    ownWorkValid_ = false;
+    if( !playing ) return;
+    twEnginePosition p = clock_.read();
+    if( p.torn ) p = clock_.read();
+    if( !p.valid() ) return;
+    ownWorkEnd_   = p.nextFrame < 0 ? 0 : (offset_t)p.nextFrame;
+    ownWorkValid_ = true;
 }
 
 
@@ -437,6 +467,9 @@ bool LiveGraphPump::renderOneBlock()
 
     bool     reposition = forced || !havePos_ || ( havePos_ && playing != wasPlaying_ );
     bool     catchUp    = false;
+    // QBX-453: the catch-up is past kLiveCatchUpMaxFrames, excused because
+    // the pump's own discarded work made it that late (noteOwnWorkEnded()).
+    bool     excusedCatchUp = false;
     // QBX-443: the clock past the queue by more than a catch-up, nothing
     // requested - a reposition the pump's own lateness made (applyReposition()
     // keeps an open miss account across it).
@@ -519,8 +552,23 @@ bool LiveGraphPump::renderOneBlock()
                 if( forced && playing == wasPlaying_ &&
                     nf - nextPos_ <= (offset_t)audio::twPluginSlotProcessor::kLiveCatchUpMaxFrames )
                     keepsTimeline = true;
-                if( !reposition &&
-                    nf - nextPos_ <= (offset_t)audio::twPluginSlotProcessor::kLiveCatchUpMaxFrames ) {
+                // QBX-453: THE BOUND COUNTS FROM WHERE THE PUMP'S OWN WORK
+                // ENDED (noteOwnWorkEnded()). Lateness the last chase or
+                // catch-up cost is not a reason to chase again; only what
+                // came after it is held to the bound. The whole gap is still
+                // capped at the 4 s pre-roll ceiling: beyond it a reposition
+                // costs less than rendering the gap (an instrument that slow
+                // cannot play live either way).
+                const offset_t lateBy = nf - nextPos_;
+                const offset_t K      = (offset_t)audio::twPluginSlotProcessor::kLiveCatchUpMaxFrames;
+                const offset_t cap    = plan->sampleRate > 0
+                    ? (offset_t)plan->sampleRate *
+                          (offset_t)audio::twPluginSlotProcessor::kMaxPreRollSeconds
+                    : K;
+                if( !reposition && lateBy > K && lateBy <= cap && ownWorkValid_ &&
+                    nf - std::max( nextPos_, ownWorkEnd_ ) <= K )
+                    excusedCatchUp = true;
+                if( !reposition && ( lateBy <= K || excusedCatchUp ) ) {
                     catchUp = true;
                     if( fromSeam )
                         forcedLateCatchUpFrames_.fetch_add( (std::uint64_t)( nf - nextPos_ ),
@@ -588,6 +636,27 @@ bool LiveGraphPump::renderOneBlock()
         // input stays exactly that much deeper, and everything monitored from
         // it that much later, until disarm: inv. 16b's latency class, reached
         // without any clock stall. Paid below with the stall debt.
+        //
+        // QBX-453: AN EXCUSED CATCH-UP is past the processors' own bound
+        // (plugins inv. 45a), so each is caught up HERE, through
+        // catchUpLive() - a generator renders the gap discarded, an effect
+        // carries on - and the block then continues every run. A processor
+        // that declines (no continuity, a gap that is not its run's) is left
+        // to render()'s own rule, as before.
+        if( excusedCatchUp ) {
+            const length_t gap = (length_t)( want - nextPos_ );
+            for( const twLiveTrackPlan &t : plan->tracks )
+                for( std::size_t k = 0; k < t.inserts.size(); ++k )
+                    if( t.inserts[k] )
+                        (void)t.inserts[k]->catchUpLive( want, plan->sampleRate,
+                                                         insertLag( t, k ), gap );
+            excusedCatchUps_.fetch_add( 1, std::memory_order_relaxed );
+            excusedCatchUpFrames_.fetch_add( (std::uint64_t)gap, std::memory_order_relaxed );
+            TW_LOGW( "playback", "[live] EXCUSED CATCH-UP over %lld frames to %lld: the "
+                     "pump's own chase / catch-up made it late (the bound counts from "
+                     "%lld); no reposition, no second chase",
+                     (long long)gap, (long long)want, (long long)ownWorkEnd_ );
+        }
         catchUpDebt_ += (std::uint64_t)( want - nextPos_ );
         nextPos_ = want;
         catchUps_.fetch_add( 1, std::memory_order_relaxed );
@@ -702,6 +771,13 @@ bool LiveGraphPump::renderOneBlock()
             }
         }
     }
+    // QBX-453: a block that repositioned or caught up did discarded work of
+    // its processors (the chase in render(), the gap) - where the clock
+    // stands now is where that work ended. A block that did neither needs
+    // nothing: it is rendered only with the pump not behind, so its end is
+    // past every clock reading taken before it and the excuse (counted from
+    // max(nextPos_, ownWorkEnd_)) no longer reaches anything.
+    if( reposition || catchUp ) noteOwnWorkEnded( playing );
     // QBX-443: THE MISS ACCOUNT, settled by the first block that reaches the
     // ring IN TIME after a kept reposition's chase (applyReposition()).
     if( chasePending_ ) settleChaseAccount( pos, block, playing );

@@ -5826,6 +5826,52 @@ EFFECT is not chased early (a forgotten effect's reset costs nothing worth
 moving); a plain reposition (start, seek, wrap) renders its block at the
 clock's next frame, so there is no earlier moment to chase it; Windows and
 macOS.
+(Correction 2026-12-18: the first of those LIMITS is solved - AMENDED BY
+QBX-453 below.)
+
+AMENDED BY QBX-453 (2026-12-18): **A CHASE THAT MAKES THE PUMP LATE PAST A
+CATCH-UP IS NOT CHASED AGAIN.** The pump's catch-up bound counts from where
+its own chase or catch-up ended (playback inv. 17 and plugins inv. 45a as
+amended by QBX-453): the lateness that work cost is one EXCUSED catch-up of
+the whole gap, every processor caught up through `catchUpLive()`, and only
+lateness after it is held to `kLiveCatchUpMaxFrames`. An arm on a heavy
+instrument therefore sounds after its one chase and a catch-up, the staying
+members keep their runs, and the RT's loss is the one counted chase miss of
+item 3. Reported in `SLiveMonitor::describe()` (APPENDED: `
+excusedCatchUps=`) and `assert-frozen-lane` (APPENDED: `excusedCatchUps=`
+`pumpRepositions=`, bounded by `minExcusedCatchUps` / `maxPumpRepositions`).
+Gate: `live_heavy_arm_chase` - Stay (test sine, hard left) armed and
+playing, then Heavy (test sine, hard right) armed at 4.5 s over its held
+note with `inject-slow-chase ms="250" count="40"`, every live chase as slow as
+a heavy instrument's 4 s pre-roll: `assert-frozen-lane minExcusedCatchUps="1"
+maxChaseMisses="1" maxPumpRepositions="5"`, Heavy's channel without a hole
+from 0.75 s after its arm, and Stay's under `chaseMissGaps`. MEASURED (quiet
+box, 3 runs alike): one excused catch-up of 10240 frames, one chase miss of
+10240, `pumpRepositions=3`. Main 586653e6 (the pump and slot sources at
+main's bytes) fails all three assertions; with the excuse sabotaged the pump
+had repositioned 9 times by the stop, one every 500 ms (Stay and Heavy each
+chased again, 250 ms apiece), `excusedCatchUps=0`, and both continuity
+windows failed.
+SABOTAGE (each arm from its own saved bytes, rebuilt, restored with `cmp`,
+rebuilt): **S1** no excuse (main's decision) fails `playback_test` QBX-453
+(1)-(3) (20x arm: 16 repositions, Heavy reset 16 times and Stay 15, never
+heard; 27x first arm: 21 repositions; 4x: 4) and `live_heavy_arm_chase`
+(`excusedCatchUps 0 below 1`, both continuity windows); **S2** the excuse
+without `catchUpLive()` fails (1)-(3) - the pump catches up but every slot's
+own 4096 bound re-chases (20x: 15 excused catch-ups, Heavy reset 16 times,
+never heard) - and `live_heavy_arm_chase` (an excused catch-up of 24576
+frames every 500 ms, both continuity windows); **S3** the excuse not renewed
+by a catch-up's block fails (3) alone (4x: 4 repositions, never heard);
+**S4** the bound dropped (every lateness excused) fails (1)'s genuine
+lateness (`forceLateForTest(8192)`: 0 repositions where 1 is due); **S5** the
+4 s cap removed fails (4) (0.8x: catch-ups of 493568 frames, one
+reposition). S3 - S5 pass `live_heavy_arm_chase`, whose sine is light: they
+are `playback_test`'s claims.
+NOT GATED / LIMITS: the chase is still synchronous on the pump thread, so the
+whole live lane (staying tracks and live input included) goes without for
+its duration - the counted miss; a requested reposition arriving while the
+pump is still behind past the bound (a second arm inside the chase) is not
+kept and forgets every processor, as before; Windows and macOS.
 
 ## inv. 104 — an ARM wires its exclusion BEFORE it drains and takes the processors, the mirror of inv. 13's disarm (QBX-451)
 

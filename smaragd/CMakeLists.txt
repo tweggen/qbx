@@ -1305,6 +1305,9 @@ foreach(_liveinst live_instrument_play live_instrument_merge live_arm_loaded_ins
                   # QBX-443 (shell inv. 102): a forced slow chase at a flip is
                   # a COUNTED chase miss, its hole the counted frames.
                   live_flip_chase_miss
+                  # QBX-453: a heavy arm (every chase slow) sounds, and the
+                  # pump does not re-chase for its own chase's lateness.
+                  live_heavy_arm_chase
                   # QBX-439: ...and a held note is ONE waveform through it, at
                   # the seam and at every later page (sine-predictor windows).
                   live_handback_phase

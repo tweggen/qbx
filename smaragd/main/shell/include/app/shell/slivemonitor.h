@@ -346,6 +346,13 @@ public:
     std::uint64_t pumpEarlyChases() const;
     std::uint64_t pumpChaseMisses() const;
     std::uint64_t pumpChaseMissFrames() const;
+    /// QBX-453: the pump's EXCUSED catch-ups - falls-behind past
+    /// kLiveCatchUpMaxFrames that its own chase or catch-up had made, caught
+    /// up instead of repositioned (LiveGraphPump::excusedCatchUps()) - and
+    /// its repositions (LiveGraphPump::repositions()); 0 without a pump.
+    /// Cumulative over the pump's life.
+    std::uint64_t pumpExcusedCatchUps() const;
+    std::uint64_t pumpRepositions() const;
     /// The pump's block length, for turning those frames into blocks; 0
     /// without a pump or a plan.
     qint64 pumpBlockFrames() const;

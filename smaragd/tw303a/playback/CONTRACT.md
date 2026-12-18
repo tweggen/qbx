@@ -593,7 +593,8 @@ Invariants:
     and the commit is the one race not seen). Not solved here, QBX-453: a
     chase so slow that the pump falls behind past `kLiveCatchUpMaxFrames`
     repositions every processor and chases again in the block (counted as
-    one miss while it lasts). Gates: `playback_test` "QBX-443: a kept
+    one miss while it lasts). (Correction 2026-12-18: solved - AMENDED BY
+    QBX-453 below.) Gates: `playback_test` "QBX-443: a kept
     reposition chases early; a late chase is counted" (a chase taking 1536
     frames of clock misses nothing early and one block at the block; one
     taking 2560 is one counted miss of 512 and no second chase; `chaseLive()`
@@ -602,6 +603,63 @@ Invariants:
     the hole is exactly that account) and `live_folder_child_flip`'s
     continuity window under `chaseMissGaps` with `chaseMisses` bounded
     (shell inv. 102).
+    AMENDED BY QBX-453 (2026-12-18): THE PUMP NEVER REPOSITIONS A PROCESSOR
+    BECAUSE ITS OWN WORK MADE IT LATE. A chase is reset + chase + up to 4 s
+    of pre-roll on the pump thread; on a heavy instrument (the QBX-445
+    report's prototype synth, ~27x realtime: 4 s in 140 - 158 ms) that alone
+    put the next block's start past `kLiveCatchUpMaxFrames` behind the
+    clock, the pump took it for a fall-behind REPOSITION, forgot every
+    processor (the staying ones too), chased them again in the block - and
+    was as late again: 29 consecutive 4 s pre-rolls, ring misses 190, the
+    armed track never sounding. So the catch-up bound COUNTS FROM WHERE THE
+    PUMP'S OWN DISCARDED WORK ENDED. `noteOwnWorkEnded()` reads the clock
+    right after that work - the chases of a kept reposition at adoption
+    (`applyReposition()`), a block that repositioned (its processors' chase
+    in `render()`) or caught up (their gap render) - and a fall-behind with
+    `nextFrame - max(nextPos, ownWorkEnd) <= kLiveCatchUpMaxFrames` is a
+    catch-up of the WHOLE gap however long (`excusedCatchUps()`,
+    `excusedCatchUpFrames()`, a `[live] EXCUSED CATCH-UP` warning), capped
+    at the 4 s pre-roll ceiling (`rate * kMaxPreRollSeconds`): past it a
+    reposition renders less than the gap would, and an instrument that slow
+    cannot play live either way. Each processor is caught up there through
+    `twPluginSlotProcessor::catchUpLive()` (plugins inv. 45a as amended):
+    the gap rendered discarded, no reset, no chase, continuity at the
+    block - the slot's own 4096 bound would otherwise re-chase it by itself.
+    A catch-up's own block renews the excuse, so the catch-up after a chase
+    that is itself late past the bound (a slower instrument: at 4x the 4 s
+    chase leaves a 48000-frame gap that costs 12000) is excused too and the
+    run converges geometrically for anything faster than realtime. Lateness
+    from anything else - the OS descheduling the pump, a seek without a
+    request - is held to the bound exactly as before: the excuse is a clock
+    reading, and a block is rendered without catching up only with the pump
+    not behind, so it is past every earlier reading. What the RT goes
+    without is QBX-443's account: ONE counted chase miss (the miss account
+    stays open across the catch-up). NOT COVERED: a REQUESTED reposition
+    that arrives while the pump is still behind past the bound (a second
+    arm inside the chase) is not kept (`keepRun` needs the clock inside
+    what was rendered) and forgets every processor, as before; the chase
+    itself is still synchronous on the pump thread, so the whole live lane
+    goes without for its duration (the accepted bound of
+    `live-flip-chase-early-missed-block-is-a-bound`). Gates: `playback_test`
+    "QBX-453: a heavy instrument's own chase never makes the pump re-chase
+    it" (deterministic: HeavyGen charges each rendered frame to a virtual
+    device clock and a simulated RT pulls through `mixStream()` at every
+    block boundary), `live_heavy_arm_chase` (shell inv. 102 as amended).
+    MEASURED (playback_test, virtual clock, identical every run): on main
+    586653e6 the FIRST arm of a 27x instrument repositioned 21 times in 3 s
+    (21 resets, never heard, 137216 frames of the RT silent); a 20x arm
+    onto a playing pump looped the same way, and a 4x arm repositioned 4
+    times in 4 s and was never heard (the staying track reset 3 times,
+    176128 frames dark). Fixed: the 27x first arm is one reposition, one
+    reset, one excused catch-up of 5120 and heard 6144 frames after the
+    arm; the 20x arm one kept reposition, one excused catch-up of 6144,
+    heard after 9216, the staying track never reset and dark only for the
+    one counted chase miss (8192); the 4x arm one reposition, one reset,
+    two chained excused catch-ups (51200 frames), heard after 58368. (At
+    27x a kept arm lands 4039 frames behind - inside the bound - so main
+    survives it in this fixture: the queue's lead is spent first.) An
+    instrument at 0.8x repositions as before (3 in 14 s): past the cap.
+    Sabotage arms and the qxa's numbers: shell inv. 102 as amended.
     A jump INSIDE the covered window needs none: the RT drops what it passed and
     streams on. The reposition is applied BEFORE the ring slot is claimed, so a
     full ring cannot lose it — which matters most in the case a reposition

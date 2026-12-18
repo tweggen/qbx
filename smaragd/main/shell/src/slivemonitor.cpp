@@ -2610,6 +2610,16 @@ std::uint64_t SLiveMonitor::pumpChaseMissFrames() const
     return pump_ ? pump_->chaseMissFrames() : 0;
 }
 
+std::uint64_t SLiveMonitor::pumpExcusedCatchUps() const
+{
+    return pump_ ? pump_->excusedCatchUps() : 0;
+}
+
+std::uint64_t SLiveMonitor::pumpRepositions() const
+{
+    return pump_ ? pump_->repositions() : 0;
+}
+
 qint64 SLiveMonitor::pumpBlockFrames() const
 {
     std::shared_ptr<const twLivePlan> plan = pump_ ? pump_->plan() : nullptr;
@@ -2822,6 +2832,9 @@ QString SLiveMonitor::describe() const
              .arg( (qulonglong) pumpEarlyChases() )
              .arg( (qulonglong) pumpChaseMisses() )
              .arg( (qulonglong) pumpChaseMissFrames() );
+    // APPENDED (QBX-453): catch-ups past the bound that the pump's own chase
+    // or catch-up made it late for - excused, not repositioned.
+    s += QStringLiteral( " excusedCatchUps=%1" ).arg( (qulonglong) pumpExcusedCatchUps() );
     return s;
 }
 

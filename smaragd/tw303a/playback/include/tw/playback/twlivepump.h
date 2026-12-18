@@ -160,6 +160,16 @@ public:
     // "the pump abandoned its run", and so a gate can still see the pump being
     // late after lateness stopped costing an instrument its voices.
     std::uint64_t catchUps()          const { return catchUps_.load( std::memory_order_relaxed ); }
+    // QBX-453: the catch-ups (counted in catchUps() too) of a fall-behind
+    // LARGER than kLiveCatchUpMaxFrames that the pump EXCUSED because its own
+    // discarded work - a chase, a reposition's block, a catch-up - made it
+    // that late: the bound counts from where that work ended (playback inv.
+    // 17 as amended), and every processor was caught up through
+    // twPluginSlotProcessor::catchUpLive() instead of repositioned and
+    // chased again. And the frames those catch-ups skipped, summed.
+    std::uint64_t excusedCatchUps()   const { return excusedCatchUps_.load( std::memory_order_relaxed ); }
+    std::uint64_t excusedCatchUpFrames() const
+    { return excusedCatchUpFrames_.load( std::memory_order_relaxed ); }
     std::uint64_t frozenInputMisses() const { return frozenMisses_.load( std::memory_order_relaxed ); }
     std::uint64_t inputShortfalls()   const { return shortfalls_.load( std::memory_order_relaxed ); }
     std::uint64_t ringFull()          const { return ringFull_.load( std::memory_order_relaxed ); }
@@ -238,6 +248,10 @@ private:
     void applyReposition( const twLivePlan &plan, offset_t want,
                           bool keepsTimeline, bool keepRun = false,
                           bool fellBehind = false );
+    // QBX-453: after a call whose processors did DISCARDED work (a chase, a
+    // reposition's block, a catch-up), remember where the clock stood when
+    // it ended: lateness up to there is the pump's own, and is excused.
+    void noteOwnWorkEnded( bool playing );
     // QBX-443: close the open miss account at the block about to be committed
     // at `pos`, if the clock has not played past it. Pump thread only.
     void settleChaseAccount( offset_t pos, length_t block, bool playing );
@@ -347,6 +361,11 @@ private:
     // and no block has reached the ring in time since. Pump thread only.
     bool              chasePending_ = false;
     offset_t          chaseAt_      = 0;
+    // QBX-453: the clock's next frame when the pump's own discarded work
+    // last ended (noteOwnWorkEnded()); invalid before the first such work,
+    // stopped, or after an unreadable clock. Pump thread only.
+    bool              ownWorkValid_ = false;
+    offset_t          ownWorkEnd_   = 0;
     // The clock's stall counter as last seen, and the input frames still owed
     // to a resync (QBX-320). Re-anchored at start(), so a stall from before
     // this run of the pump -- a different arm, a different input backlog --
@@ -388,6 +407,8 @@ private:
     std::atomic<std::uint64_t> chaseMisses_{ 0 };       // QBX-443
     std::atomic<std::uint64_t> chaseMissFrames_{ 0 };   // QBX-443
     std::atomic<std::uint64_t> catchUps_{ 0 };
+    std::atomic<std::uint64_t> excusedCatchUps_{ 0 };       // QBX-453
+    std::atomic<std::uint64_t> excusedCatchUpFrames_{ 0 };  // QBX-453
     std::atomic<std::uint64_t> frozenMisses_{ 0 };
     std::atomic<std::uint64_t> shortfalls_{ 0 };
     std::atomic<std::uint64_t> ringFull_{ 0 };
