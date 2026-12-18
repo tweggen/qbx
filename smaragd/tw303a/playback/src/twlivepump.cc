@@ -168,9 +168,57 @@ void LiveGraphPump::applyReposition( const twLivePlan &plan, offset_t want,
     // plan's first block came back from its chase and pre-roll.
     if( keepRun ) keptRepositions_.fetch_add( 1, std::memory_order_relaxed );
     else          ring_.setRun( ++runId_ );
+    // QBX-449 (kept-live-run-is-not-re-chased; playback inv. 17 as amended):
+    // ON A KEPT RUN, A PROCESSOR WHOSE MAPPING DID NOT CHANGE KEEPS ITS OWN
+    // RUN TOO. The pump goes on from the end of the queue, so such a
+    // processor's next block starts exactly where its last one ended - the
+    // same timeline, the same material position. Forgetting it there (as
+    // QBX-436 did, for every processor) re-chased every staying instrument
+    // at every arm or disarm of ANOTHER member: up to a 4 s pre-roll each, in
+    // the one block before the clock (11 - 48 ms of a ~42 ms lead, QBX-443's
+    // starved ring), and a note held past the 4 s cap came back at another
+    // PHASE (QBX-449's 0.152 step on the staying track). Only a processor the
+    // pump did not render under the last plan, or whose lag or feed moved,
+    // is repositioned: its material position moved, so its continuity is
+    // forgotten and it chases at `want` as before. A lag change the slot's
+    // own rule would take for a live catch-up (a lag shrinking by at most
+    // kLiveCatchUpMaxFrames) is therefore still a reposition. A seek, a wrap,
+    // a transport edge or requestReposition() (no keepRun) forgets every one.
     for( const twLiveTrackPlan &t : plan.tracks )
-        for( const std::shared_ptr<audio::twPluginSlotProcessor> &sp : t.inserts )
-            if( sp ) sp->forgetContinuity();
+        for( std::size_t k = 0; k < t.inserts.size(); ++k ) {
+            const std::shared_ptr<audio::twPluginSlotProcessor> &sp = t.inserts[k];
+            if( !sp ) continue;
+            if( keepRun && keptMapping( plan, t, k ) ) {
+                keptContinuities_.fetch_add( 1, std::memory_order_relaxed );
+                continue;
+            }
+            sp->forgetContinuity();
+        }
+}
+
+namespace {
+// What the pump hands insert `k` of `t` that decides WHERE on the timeline its
+// material is and what its chase rebuilds: the lag (QBX-426's insertLin) and
+// whether the sequenced feed reaches it (the transport applied on adoption).
+std::uint32_t insertLag( const twLiveTrackPlan &t, std::size_t k )
+{
+    return k < t.insertLin.size() ? t.insertLin[k] : 0u;
+}
+bool insertFeed( const twLivePlan &plan, const twLiveTrackPlan &t )
+{
+    return plan.transport.feedEnabled && t.sequenced;
+}
+}  // namespace
+
+bool LiveGraphPump::keptMapping( const twLivePlan &plan, const twLiveTrackPlan &t,
+                                 std::size_t k ) const
+{
+    if( !haveRenderedMap_ ) return false;
+    const audio::twPluginSlotProcessor *p = t.inserts[k].get();
+    for( const RenderedMapping &m : renderedMap_ )
+        if( m.key == p && !m.proc.expired() )
+            return m.lag == insertLag( t, k ) && m.feed == insertFeed( plan, t );
+    return false;   // not rendered under the last plan: new to the pump's run
 }
 
 // ---------------------------------------------------------------- one block
@@ -222,6 +270,17 @@ bool LiveGraphPump::renderOneBlock()
                                    : 0u, 0.0f );
         if( held_ && prev.get() != held_.get() ) carryLatencyState( prev.get(), *held_ );
         prev.reset();
+        // QBX-449: the mapping each processor will be rendered with under
+        // this plan, swapped into renderedMap_ by the first block rendered
+        // with it (below). Allocated here, on adoption.
+        adoptedMap_.clear();
+        if( held_ )
+            for( const twLiveTrackPlan &t : held_->tracks )
+                for( std::size_t k = 0; k < t.inserts.size(); ++k )
+                    if( t.inserts[k] )
+                        adoptedMap_.push_back( { t.inserts[k].get(), t.inserts[k],
+                                                 insertLag( t, k ),
+                                                 insertFeed( *held_, t ) } );
 
         // THE RING MUST BE DEEP ENOUGH FOR THE PLAN's LEAD. Warned rather than
         // clamped: the ring is sized by openLive() and the lead by the plan
@@ -461,6 +520,14 @@ bool LiveGraphPump::renderOneBlock()
     }
 
     const offset_t pos = nextPos_;
+
+    // QBX-449: this block is rendered under the held plan, so from here the
+    // processors' runs continue ITS mapping. A swap, never an allocation.
+    if( !haveRenderedMap_ || renderedMapGen_ != heldGen_ ) {
+        renderedMap_.swap( adoptedMap_ );
+        renderedMapGen_  = heldGen_;
+        haveRenderedMap_ = true;
+    }
 
     // --- resync the live input after a clock stall (QBX-320) ----------------
     // THE CLASS, not the trigger. While the clock stood still the pump, which

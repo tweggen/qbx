@@ -54,8 +54,22 @@
   (shell inv. 97 item 3 (i)). LEFT OUT, not this ticket's: a step at each of
   Flip's DISARMS in (A) on its channel (0.155 at 146433, 0.121 at 242688)
   and a PHASE step of STAY at the second (0.152 at 242689: Stay's live voice
-  re-chased with its note held past the 4 s pre-roll) - QBX-449. Stay's
-  window in (A) ends before it.
+  re-chased with its note held past the 4 s pre-roll) - QBX-449.
+
+  QBX-449 (kept-live-run-is-not-re-chased, playback inv. 17): STAY'S window
+  in (A) now runs through BOTH of Flip's disarms and both arms, to 320000.
+  MEASURED ON MAIN (b3f6a602) with that window, 3 of 3 runs: residual
+  0.152027 at 242689 (Flip's second disarm; Stay's note 4.55 s old, past the
+  4 s pre-roll cap) - every arm and disarm re-chased Stay's live processor
+  (LiveGraphPump::applyReposition forgot every processor's continuity),
+  invisible while the note was younger than the cap. FIXED: a kept plan
+  reposition leaves a processor whose mapping (processor, lag, feed) did
+  not change on its own run. STILL LEFT OUT, by name, for QBX-440: Flip's
+  own DISARM seams on channel 1 (146432 and 242688 - no tail to crossfade
+  when members stay, shell inv. 97 item 3 LIMITS (2)/(4)); channel 1's sine
+  windows stop short of them. KNOWN INTERMITTENT, pre-existing (main's pump
+  1 run in 12, inside main's own window): Stay faded in from 0 at 147456 when
+  Flip's flux was gated on the entry before - QBX-455.
 
   (C) THE KEYBOARD AUDITION (QBX-434, shell inv. 101): the piano roll's key
       column pressed on Flip's clip at 2 s (E5) and released at 3 s - Flip,
@@ -115,9 +129,10 @@
     <assert-audio-continuity filename="flip.wav" channel="1" startFrame="52000" frameCount="272000" maxGapFrames="64" maxStep="-1" silenceLevel="0.002"/>
     <!-- QBX-444: frame by frame through the ARMS - Stay's (the lane opens,
          1 s), Flip's twice (a page hold, Flip the flux) - each a sine-predictor
-         window on its own channel. Left out: Flip's disarms (146432, 242688:
-         steps on #550's build with members staying, see the header). -->
-    <assert-audio-continuity filename="flip.wav" channel="0" startFrame="30000" frameCount="206000"
+         window on its own channel - and Stay's through Flip's two disarms
+         as well (QBX-449). Left out, for QBX-440: Flip's own disarms on
+         channel 1 (146432, 242688; see the header). -->
+    <assert-audio-continuity filename="flip.wav" channel="0" startFrame="30000" frameCount="290000"
                              frequency="329.627557" maxResidual="0.01"/>
     <assert-audio-continuity filename="flip.wav" channel="1" startFrame="90000" frameCount="53000"
                              frequency="440" maxResidual="0.01"/>

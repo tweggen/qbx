@@ -64,7 +64,10 @@
 //
 // A jump INSIDE the covered window needs none: the RT drops the entries it has
 // passed and streams on. A reposition tells the plan's processors to forget
-// continuity, so a generator resets, chases and pre-rolls at the new position.
+// continuity, so a generator resets, chases and pre-rolls at the new position -
+// EXCEPT, on a KEPT plan reposition (requestPlanReposition(), the run kept), a
+// processor whose MAPPING did not change (QBX-449, playback inv. 17): see
+// applyReposition().
 // The counter is a gate: a contiguous run must produce exactly one (the first),
 // and each seek exactly one more.
 //
@@ -97,9 +100,11 @@ public:
     // safe from any thread.
     void requestReposition() { repositionReq_.store( true, std::memory_order_release ); }
     // THE SAME, FOR A NEW PLAN ON THE TIMELINE ALREADY PLAYING (QBX-436): an
-    // arm, a disarm or a re-derived member while the transport runs. The
-    // processors forget continuity and chase as for any reposition, but at
-    // the end of what is already QUEUED, and the queued run is KEPT: it is
+    // arm, a disarm or a re-derived member while the transport runs. It
+    // lands at the end of what is already QUEUED, and the queued run is KEPT
+    // (QBX-449: and so is every processor's own run whose mapping did not
+    // change - only a processor that is new or whose lag moved forgets
+    // continuity and chases there; applyReposition()): it is
     // the same timeline, rendered, and the RT is playing it. Abandoning it
     // (a new run from the clock's next frame) left the RT nothing to play
     // until the new plan's first block - a pre-roll later - and dropped a
@@ -122,6 +127,10 @@ public:
     // QBX-436: the repositions that KEPT the queued run (requestPlanReposition()
     // on the timeline already playing). Counted inside repositions() too.
     std::uint64_t keptRepositions()   const { return keptRepositions_.load( std::memory_order_relaxed ); }
+    // QBX-449: processors a KEPT reposition left their continuity (their
+    // mapping unchanged, so no forgetContinuity() and no re-chase), summed
+    // over the kept repositions. Cumulative, like keptRepositions().
+    std::uint64_t keptContinuities()  const { return keptContinuities_.load( std::memory_order_relaxed ); }
     // QBX-214: late wake-ups that were absorbed as a CATCH-UP (a forward jump
     // of at most twPluginSlotProcessor::kLiveCatchUpMaxFrames while playing)
     // rather than a reposition. Counted apart so repositions() still means
@@ -195,7 +204,8 @@ private:
     void loop();
     // Apply ONE reposition: move the position, clear the request, count it,
     // open a new RUN on the ring, and tell the plan's processors to forget
-    // continuity. Pump thread only.
+    // continuity - on a kept run (keepRun) only those whose mapping changed
+    // (QBX-449, keptMapping()). Pump thread only.
     // keepsTimeline (QBX-428): the reposition lands on the timeline the RT is
     // already playing, so a positional move survives it; false ends it.
     void applyReposition( const twLivePlan &plan, offset_t want,
@@ -217,6 +227,13 @@ private:
     // and arm the crossfades for each line whose tap and each frozen input
     // whose read offset the new plan moved (D12).
     void carryLatencyState( const twLivePlan *prev, const twLivePlan &next );
+    // QBX-449: true when insert `k` of `t` was rendered by THIS pump under
+    // the plan it last rendered a block with, with the same MAPPING: the
+    // same processor (not a new one at the same address), the same lag
+    // (insertLin, the material's position against the block's) and the same
+    // feed (whether the sequenced feed reaches it). Pump thread only.
+    bool keptMapping( const twLivePlan &plan, const twLiveTrackPlan &t,
+                      std::size_t k ) const;
 
     twLiveMixRing       &ring_;
     const twEngineClock &clock_;
@@ -269,6 +286,24 @@ private:
     // Two planar scratch blocks for that blend and for feeding a bypass
     // line with an insert's input; allocated on adoption.
     std::vector<float>         fadeScratch_;
+    // QBX-449: THE MAPPING EACH PROCESSOR WAS LAST RENDERED WITH. Built for
+    // the plan on adoption (adoptedMap_, allocated there) and swapped into
+    // renderedMap_ when the first block is rendered under that plan, so
+    // renderedMap_ always describes what the processors' own runs continue -
+    // however many plans were adopted in between without a block. A kept
+    // reposition compares the plan against it (keptMapping()). The weak
+    // handle tells a processor that died, and whose address a new one took,
+    // from the one that was rendered (SLiveMonitor::isOwned_'s idiom).
+    struct RenderedMapping {
+        const audio::twPluginSlotProcessor           *key  = nullptr;
+        std::weak_ptr<audio::twPluginSlotProcessor>   proc;
+        std::uint32_t                                 lag  = 0;
+        bool                                          feed = true;
+    };
+    std::vector<RenderedMapping> adoptedMap_;
+    std::vector<RenderedMapping> renderedMap_;
+    std::uint64_t                renderedMapGen_ = 0;   // the plan gen it was built for
+    bool                         haveRenderedMap_ = false;
 
     offset_t      nextPos_   = 0;
     bool          havePos_   = false;
@@ -313,6 +348,7 @@ private:
     std::atomic<std::uint64_t> blocks_{ 0 };
     std::atomic<std::uint64_t> repositions_{ 0 };
     std::atomic<std::uint64_t> keptRepositions_{ 0 };
+    std::atomic<std::uint64_t> keptContinuities_{ 0 };
     std::atomic<std::uint64_t> catchUps_{ 0 };
     std::atomic<std::uint64_t> frozenMisses_{ 0 };
     std::atomic<std::uint64_t> shortfalls_{ 0 };

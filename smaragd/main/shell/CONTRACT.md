@@ -5167,9 +5167,13 @@ race on freed memory, which a passing run cannot show).
    history - QBX-441; a latent insert is silent for its latency on a
    re-arm - QBX-442. (4) Found by QBX-444's windows: with members STAYING,
    the departing track steps at its disarm seam (0.155 / 0.121, no tail to
-   crossfade, (e)) and at the second disarm of a pair the STAYING track's
-   live voice steps in phase (0.152: re-chased with its note held past the
-   4 s pre-roll) - QBX-449, an open defect.
+   crossfade, (e)) - left to QBX-440 with (2) - and at the second disarm of
+   a pair the STAYING track's live voice stepped in phase (0.152: re-chased
+   with its note held past the 4 s pre-roll). The staying track's step is
+   FIXED by QBX-449 (2026-12-18, playback inv. 17 as amended: a kept plan
+   reposition no longer re-chases a live processor whose mapping did not
+   change); the departing track's seam is not, and the two staying cases
+   name its windows as uncovered.
 4. **A REPUBLISH NEVER CANCELS A PENDING FLIP.** `twSpeaker::setLiveMasterClosure()`
    runs on every publication and used to re-sync the read-ahead as a
    seek-adopted target every time, which silently turned a pending running
@@ -5278,8 +5282,9 @@ hard cut steps.
 Every one of these cases failed 3 of 3 runs on main 902da469 at an arm's
 seam (0.088 - 0.157; the folder case on the branch with the fix removed,
 3 of 3, 0.147 at Stay's arm as in its sibling). Left out, by name, in the two staying cases: the flipping
-member's DISARMS (a step on its channel) and Stay's phase step at the
-second one - QBX-449. `playback_test` "QBX-444: the live arm seam
+member's DISARMS (a step on its channel) - QBX-440. Stay's window runs
+through both disarms since QBX-449 (main b3f6a602: 0.152027 at 242689, 3 of
+3 runs in each case). `playback_test` "QBX-444: the live arm seam
 crossfade" (content that CHANGES across the seam: the exact blend, the
 report, one ARM fade counted apart, none past the seam, a disarm seam never
 reported as an arm one) and "QBX-444: the arm seam through the real
@@ -5306,8 +5311,8 @@ ring protocol: the tail's END ON EVIDENCE is told apart from a fixed tail
 only when the fixed tail is shorter than the hold (a 1000 ms fixed tail
 passes the 800 ms case); the `kDisarmTailMaxMs` cap is reached by no case;
 a Closure's tail (still the fixed `kDisarmTailMs`); the LIMITS above
-(QBX-440, QBX-441, QBX-442, QBX-445, QBX-449 - each case says which windows
-it leaves out for them); of (i), a seam under RESAMPLING (the engine fades
+(QBX-440, QBX-441, QBX-442, QBX-445 - each case says which windows it
+leaves out for them); of (i), a seam under RESAMPLING (the engine fades
 engine-rate frames, the ring device-rate ones) and a seam whose page is
 adopted mid-callback at a page boundary (the ring's verdict is per
 callback), and its guard that no seam fade starts while an M8 flip fade runs

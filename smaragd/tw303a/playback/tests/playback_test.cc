@@ -6576,6 +6576,149 @@ int main()
         }
     }
 
+    // ==================================================================
+    // QBX-449 (kept-live-run-is-not-re-chased; amends inv. 17's QBX-436
+    // wording): a KEPT plan reposition (requestPlanReposition() on the
+    // timeline already playing - an arm, a disarm, a flip of another member)
+    // leaves a processor whose MAPPING did not change alone: no
+    // forgetContinuity(), so no reset, no chase and no pre-roll. Only a
+    // processor whose mapping changed - here its lag, insertLin, moved - or
+    // which the pump did not render under the plan before is repositioned.
+    //
+    // Two CountingGens, each with a note held over the whole test:
+    //   Stay  insertLin 0 in both plans                  -> KEPT
+    //   Lag   insertLin 2048 -> 0 (a lag that SHRINKS by less than
+    //         kLiveCatchUpMaxFrames: the material moves 2048 frames FORWARD,
+    //         which the slot's own continuity rule would take for a live
+    //         catch-up - so only the pump's mapping test repositions it)
+    //                                                    -> repositioned
+    // and then a plain requestReposition() (a seek's), which still forgets
+    // every processor. Sabotage arms: forgetContinuity() for every processor
+    // again (Stay resets: the first check fails); "kept" without the lag
+    // test (Lag catches up instead of resetting: the second fails).
+    // ==================================================================
+    {
+        printf("\n=== QBX-449: a kept plan reposition does not re-chase a kept run ===\n");
+
+        const length_t BLOCK = 1024;
+        auto makeGen = [&](CountingGen *&gen) {
+            CountingGen **slot = new CountingGen *(nullptr);
+            auto proc = std::make_shared<twPluginSlotProcessor>(
+                env,
+                [slot]() -> std::unique_ptr<twPlugin> {
+                    CountingGen *g = new CountingGen();
+                    *slot = g;
+                    return std::unique_ptr<twPlugin>(g);
+                },
+                twPluginIoLayout{ 0, 2 });
+            proc->setChannelCount(2);
+            gen = *slot;
+            delete slot;
+            proc->setEventSource(std::make_shared<OneNoteSource>(0, 100000000, 60, 1));
+            proc->setLiveOwned(true);
+            return proc;
+        };
+        CountingGen *stayGen = nullptr, *lagGen = nullptr;
+        auto stay = makeGen(stayGen);
+        auto lag  = makeGen(lagGen);
+
+        auto makePlan = [&](std::uint32_t lagLin) {
+            auto plan = std::make_shared<twLivePlan>();
+            plan->blockFrames = BLOCK;
+            plan->sampleRate  = (int)env.getSRate();
+            plan->transport.playing = true;
+            twLiveTrackPlan out;
+            out.name     = "out";
+            out.channels = 2;
+            twLiveTrackPlan s;
+            s.name     = "stay";
+            s.channels = 2;
+            s.inserts.push_back(stay);
+            s.insertLin.push_back(0);
+            s.parent = 2;
+            twLiveTrackPlan l;
+            l.name     = "lag";
+            l.channels = 2;
+            l.inserts.push_back(lag);
+            l.insertLin.push_back(lagLin);
+            l.parent = 2;
+            out.liveChildren = { 0, 1 };
+            plan->tracks.push_back(std::move(s));
+            plan->tracks.push_back(std::move(l));
+            plan->tracks.push_back(std::move(out));
+            plan->outputTrack = 2;
+            return plan;
+        };
+        auto p1 = makePlan(2048);
+        auto p2 = makePlan(0);
+        CHECK(p1->finalize() && p2->finalize(), "QBX-449: the plans finalize");
+
+        twLiveMixRing ring;
+        ring.reset(2, (std::uint32_t)BLOCK, p1->requiredRingDepth());
+        twEngineClock clock;
+        LiveGraphPump pump(ring, clock);
+        pump.setPlan(p1);
+
+        std::thread th([&] {
+            auto drain = [&] { twLiveRingEntry e; while (ring.peek(e)) ring.pop(); };
+            const std::int64_t base = 480000;    // 10 s in: a re-chase pre-rolls 4 s
+            clock.stamp(base - BLOCK, base, 0);
+            while (pump.renderOneBlock()) {}     // the first reposition + the lead
+            drain();
+            // Play on a few blocks, so both runs are well established.
+            std::int64_t nf = base;
+            for (int i = 0; i < 4; ++i) {
+                nf += BLOCK;
+                clock.stamp(nf - BLOCK, nf, 0);
+                while (pump.renderOneBlock()) {}
+                drain();
+            }
+            pump.resetStats();
+            const std::uint64_t kept0     = pump.keptRepositions();
+            const std::uint64_t keptCont0 = pump.keptContinuities();
+            const int          stayResets0 = stayGen ? stayGen->resets() : -1;
+            const int          lagResets0  = lagGen  ? lagGen->resets()  : -1;
+            const std::int64_t stayFrames0 = stayGen ? stayGen->frames() : -1;
+
+            // THE REPUBLISH: the same Stay, Lag's lag shrunk by 2048.
+            pump.setPlan(p2);
+            pump.requestPlanReposition();
+            nf += BLOCK;
+            clock.stamp(nf - BLOCK, nf, 0);
+            int rendered = 0;
+            while (pump.renderOneBlock()) ++rendered;
+            drain();
+
+            CHECK(pump.keptRepositions() - kept0 == 1 && pump.repositions() == 1,
+                  "QBX-449: the republish is ONE kept reposition");
+            CHECK(stayGen && stayGen->resets() == stayResets0,
+                  "QBX-449: the processor whose mapping did not change is NOT reset "
+                  "(no forgetContinuity, no re-chase)");
+            CHECK(stayGen && stayGen->frames() - stayFrames0 == (std::int64_t)rendered * BLOCK,
+                  "QBX-449: ...it rendered its blocks and no pre-roll");
+            CHECK(pump.keptContinuities() - keptCont0 == 1,
+                  "QBX-449: ...and the pump counts it as the one kept continuity");
+            CHECK(lagGen && lagGen->resets() == lagResets0 + 1,
+                  "QBX-449: the processor whose LAG changed (by less than a catch-up) "
+                  "IS repositioned: reset + chase + pre-roll");
+
+            // A SEEK'S REPOSITION still forgets every processor.
+            pump.resetStats();
+            pump.requestReposition();
+            nf += BLOCK;
+            clock.stamp(nf - BLOCK, nf, 0);
+            while (pump.renderOneBlock()) {}
+            drain();
+            CHECK(pump.repositions() == 1 && pump.keptRepositions() - kept0 == 1 &&
+                  pump.keptContinuities() - keptCont0 == 1,
+                  "QBX-449: requestReposition() is a plain reposition, nothing kept");
+            CHECK(stayGen && stayGen->resets() == stayResets0 + 1 &&
+                  lagGen && lagGen->resets() == lagResets0 + 2,
+                  "QBX-449: ...and it resets every processor, as before");
+        });
+        th.join();
+    }
+
     printf(failures ? "\n%d FAILURE(S)\n" : "\nall playback tests passed\n",
            failures);
     return failures ? 1 : 0;
