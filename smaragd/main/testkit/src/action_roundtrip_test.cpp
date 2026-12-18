@@ -1237,6 +1237,9 @@ const Fixture kFixtures[] = {
     { "send-strip-set",
       "<send-strip-set trackPath='1' lane='Reverb' control='level'"
       " value='-6'/>" },
+    // QBX-451: the non-default mode, so `mode` is gated as written back.
+    { "set-arm-interleave",
+      "<set-arm-interleave trackPath='0,1' position='393216' mode='replan'/>" },
 };
 
 const char *fixtureFor(const QString &verb)
@@ -1540,6 +1543,12 @@ const LaneRow kLaneRows[] = {
     // system lane it finds no NassauDigital instance and rejects on that.
     { "sampler-test-install",  Accept,
       "a test verb aimed at a NassauDigital slot, which a system lane cannot hold" },
+    // QBX-451: a test seam that stales one page of the lane's render path and
+    // demands the root page there; the ARM it waits for is arm-track's, which
+    // refuses a system lane (AC5.2), so on one the seam simply never fires and
+    // its `expect="fired"` fails.
+    { "set-arm-interleave",     Accept,
+      "a test seam; the arm it waits for refuses a system lane itself" },
     // Proposal 56 Q1, the same reasoning as sampler-test-install: each
     // addresses a NassauDigital slot's PROGRAM, and a system lane cannot hold
     // the instrument (master_refuses_instrument), so the shell's resolver

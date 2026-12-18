@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-451 (shell inv. 104): AN ARM WIRES THE EXCLUSION BEFORE IT DRAINS, SO NO
+  FREEZE REACHES A PROCESSOR IT HAS JUST TAKEN.
+
+  The folder Fold (0) carries tw.test.clap.gain in slot 0 and holds two lanes:
+    Back  (0,0): test_autosaw.wav at 0 - frozen material, a frozen input of
+                 the live Fold once Plain is armed;
+    Plain (0,1): tw.test.clap.sine, armed for MIDI (silent), monitor on.
+  Arming Plain makes Fold a TOP-LEVEL ARRIVAL whose gain the pump then renders
+  (live-owned): the root page holds Fold until the arm nulls its plug, so a
+  freeze of a root page renders Fold's gain.
+
+  Under load, live_folder_child_flip failed twice with `liveOwnedRefusals 1`
+  (QBX-451): at the FIRST arm a readahead root page that was in flight had its
+  Fold rewire node DROPPED by the arm's drain, the drain RELEASED the root
+  mixer's node to run with that input unbound (schedule inv. 10), and its
+  legacy pull rendered Fold - through Plain's slot, which the arm had already
+  taken: the exclusion was wired AFTER the ownership, so the root still read
+  Fold. `set-arm-interleave` forces both shapes of that window, on every run:
+
+    dependent - the root page at `position` is demanded BEFORE the arm with
+                the revalidator paused, so the drain finds its nodes queued
+                and releases the root's node (the sighting);
+    replan    - the root page is demanded right AFTER the arm's drain (a
+                readahead pass re-demanding inside the arm, which the drain
+                itself invites: it completes the pass's demand).
+
+  Either way the revalidator resumes right after the arm takes Plain's slot,
+  and the arm waits for that demand before it goes on. MEASURED with main's
+  arm order (4c888ad8: drain -> own -> exclude, the seam added): 3 of 3 runs
+  fail BOTH sections with exactly 1 refusal while the forced demand ran (the
+  sighting's count). With the order exclude -> drain -> own (design 21
+  section 5, the order the master lane's re-root already had) the root no
+  longer reads Fold: 0 and 0. Fold needs its gain: with only Plain's idle
+  sine, main's order passes (a child instrument with no events is not
+  rendered by the pull), so the sightings' refused slot was the folder's own.
+
+  Env (CMakeLists.txt): SMARAGD_CAPTURE_SPEED=1, RUN_SERIAL; no audio input
+  backend (Plain is a MIDI instrument track).
+-->
+<SActionScript version="1" name="live_arm_inflight_freeze">
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-sample trackPath="1" filePath="../test_autosaw.wav" timePos="0"/>
+    <add-sample trackPath="1" filePath="../test_autosaw.wav" timePos="192000"/>
+    <add-sample trackPath="1" filePath="../test_autosaw.wav" timePos="384000"/>
+    <!-- After these, top level is Fold (0); it holds 0,0 and 0,1. -->
+    <reparent-track source="1" destParent="0" destIndex="-1"/>
+    <reparent-track source="1" destParent="0" destIndex="-1"/>
+    <set-track-name trackPath="0" name="Fold"/>
+    <set-track-name trackPath="0,0" name="Back"/>
+    <set-track-name trackPath="0,1" name="Plain"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="clap"
+                   uid="tw.test.clap.gain" name="Test Gain" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <insert-plugin trackPath="0,1" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <set-track-input trackPath="0,1" input="midi:capture:any"/>
+    <set-monitor-mode trackPath="0,1" mode="on"/>
+
+    <!-- 1. DEPENDENT: the drain releases an in-flight root page's node. -->
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead position="48000" timeoutMs="30000"/>
+    <set-arm-interleave trackPath="0,1" position="393216" mode="dependent"/>
+    <arm-track trackPath="0,1" armed="1"/>
+    <set-arm-interleave expect="fired"/>
+    <wait-ms ms="300"/>
+    <assert-live-plan contains="[Fold live=Plain frozen=Back]"/>
+    <toggle-playback play="0"/>
+    <arm-track trackPath="0,1" armed="0"/>
+    <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"/>
+
+    <!-- 2. REPLAN: a root demand issued between the drain and the ownership. -->
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead position="48000" timeoutMs="30000"/>
+    <set-arm-interleave trackPath="0,1" position="393216" mode="replan"/>
+    <arm-track trackPath="0,1" armed="1"/>
+    <set-arm-interleave expect="fired"/>
+    <wait-ms ms="300"/>
+    <assert-live-plan contains="[Fold live=Plain frozen=Back]"/>
+    <toggle-playback play="0"/>
+    <arm-track trackPath="0,1" armed="0"/>
+    <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="1"/>
+  </assertions>
+
+</SActionScript>
