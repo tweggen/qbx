@@ -358,6 +358,13 @@ public:
         // into a running stream is a short hole, never a click).
         std::uint64_t run       = 0;
         std::uint64_t validFrom = 0;
+        // QBX-452: how many of the ring's newest frames were really written
+        // into the stream - the history carried in at adoption plus every
+        // block written since, saturating at `cap`. The line keeps it ITSELF
+        // and carries it on: a plan adopted and replaced with no block
+        // between (the pump adopts at the top of renderOneBlock and may then
+        // idle) still holds what it was handed, which `run` does not know.
+        std::uint64_t history   = 0;
         float        *buf     = nullptr;   // planar, channels * cap
     };
     std::size_t delayLineCount() const { return scratch_.lines.size(); }
@@ -374,6 +381,8 @@ public:
                               length_t frames );
     // Carry `from`'s history into `to` (the newest frames, as many as fit) and
     // arm the crossfade when the tap moved. Pump thread, at plan adoption.
+    // The history `to` can read is `from->history` (QBX-452), never the
+    // frames `from` ran since its own adoption.
     // `from` null: the stream ran undelayed before (no line), so tap 0 is the
     // old tap and the new line has no history to read.
     static void carryDelayLine( const DelayLine *from, DelayLine &to,

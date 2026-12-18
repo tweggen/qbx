@@ -1262,6 +1262,11 @@ M6 closes that. As built:
   undelayed stream, is silent for the delay and fades in. A frozen input whose
   read offset moved is read at both offsets for the same crossfade. Plan
   tracks carry a `key` (the STrack's address, a fixed tag per synthetic node).
+  *Correction (QBX-452, 2026-12-18):* the carried history was capped at the
+  old line's frames run since ITS adoption, so a plan adopted and replaced
+  with no block between dropped it and the line read silence for its delay.
+  A line now counts its history itself (carried, grown per written block,
+  capped at its capacity); playback CONTRACT item 7's QBX-452 amendment.
 - **Constrain** is `SOpt::ConstrainDelayCompensation` =
   `transport/constrainDelayCompensation`, default off, a `Group::Recording`
   row in `sprefgroups.cpp` and in shell inv. 81's table; an Options -> Audio

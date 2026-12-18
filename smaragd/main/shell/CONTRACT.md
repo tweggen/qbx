@@ -5236,7 +5236,9 @@ hold of the second track, inv. 101, with the first one's channel asserted
 throughout), `live_flip_staying_folder` (the
 flipping member a folder whose child is armed), `live_flip_staying_latent`
 (the flipping member latent, D moving with constrain off, the alignment with
-it on), and `playback_test` "QBX-438" (the flux's split sum and fades, the
+it on; and (C), QBX-452, a third latent member keeping the staying track
+aligned on both sides of the disarm, playback CONTRACT item 7's QBX-452
+amendment), and `playback_test` "QBX-438" (the flux's split sum and fades, the
 cut's tag, an arm entry under a cut, `pageHoldFor()`'s cover and cap) and
 "QBX-438: the live page hold" (the engine keeps the page in hand while held,
 adopts the new one when released, and serves it softly with no older page).
