@@ -426,6 +426,12 @@ Phase 6 splits it into narrow context interfaces.
     block came back from its chase and pre-roll - measured as one or two
     1024-frame blocks of the WHOLE live lane at exactly 0, `ring=` showing
     `dropped`/`starved`, never `gated`.
+    AMENDED BY QBX-451 (2026-12-18): the ARM is now ask the asset captures →
+    wire the exclusion + invalidate PER MEMBER → `retireComponentNodes` →
+    `setLiveOwned(true)` → `flipEpoch` → ... as above - the exclusion BEFORE
+    the drain and the ownership, inv. 104 (design 21 section 5's own order, and
+    the order the master lane's re-root always had). Drained and owned first, a
+    root page in flight at the arm reached the slot the arm had just taken.
 
 13. **DISARM RELEASES OWNERSHIP BEFORE THE RE-WIRE, and the other order is a
     bug that looks like the right one.** `setLiveOwned(false)` runs while the
@@ -913,6 +919,9 @@ than guessed at. The trim floor already distinguishes the two cases
     `attachLiveEvents` → wire the exclusion → `flipEpoch` → publish →
     `requestReposition()` + `requestLiveChase()`. Installing the source BEFORE
     ownership would let a freeze worker collect the ring.
+    AMENDED BY QBX-451 (2026-12-18): wire the exclusion → `retireComponentNodes`
+    → `setLiveOwned(true)` → `attachLiveEvents` → `flipEpoch` → ... (inv. 12's
+    amendment, inv. 104). The source still goes on only after the ownership.
 
     DISARM order (the mirror, and inv. 13's rule holds unchanged):
     `detachLiveEvents` (all-notes-off flush → `setLiveEventSource(nullptr)` →
@@ -5724,3 +5733,79 @@ reports 0), the hand-back while stopped against a sustained note (stopped,
 the sequenced feed is masked), a hold inside an ARRANGEMENT root (the same
 closure, asked per root), Windows and macOS. Hand checks: a mouse glissando,
 a touch chord on a touchscreen, an audition while playing on a latent chain.
+
+## inv. 104 — an ARM wires its exclusion BEFORE it drains and takes the processors, the mirror of inv. 13's disarm (QBX-451)
+
+`SLiveMonitor::refreshPlan_()`'s arriving block runs, in this order: ask the
+asset captures about the arriving tracks (QBX-283) → `setLiveOwnedLane(true)`
+→ the arm's PAGE HOLD (QBX-438) → `applyExclusion()` (the plugs nulled, every
+member invalidated) → `retireClosureNodes()` → `setClosureOwned(true)` (which
+asks the captures again, drains the holders again and only then calls
+`setLiveOwned(true)`). Until QBX-451 the drain and the ownership came FIRST
+and the exclusion last, the order inv. 12 recorded.
+
+1. **WHY THE OLD ORDER LEAKED.** `retireComponentNodes()` drops the queued
+   nodes of the named components, waits for running ones, and RELEASES a
+   dropped node's dependents to run with that input unbound (schedule inv. 10).
+   A released dependent's legacy fallback renders the retired component itself
+   (schedule_test R-4, pinned by QBX-451). So a readahead root page in flight
+   at the arm - the root mixer's node waiting on the arriving folder's rewire -
+   ran after the drain, pulled the folder through the legacy path and reached
+   the folder's insert, which the arm had just made live-owned: one render
+   answered with silence and counted. Seen twice by QBX-443 under load in
+   `live_folder_child_flip` (`liveOwnedRefusals 1`), each time in the same
+   millisecond as the first arm, with `[SCHED] incomplete plan: a render of
+   twMixer@196608 read twRewire@196608`; on main 4c888ad8 the same
+   arm-instant miss showed in 4 of 30 loaded runs (missPages 4-6) without a
+   refusal, the dependent having run before the ownership. And the drain
+   completes the readahead's demand, so a re-demand inside the window planned
+   the folder's chain afresh (the `replan` shape below, also measured on main
+   as refusals outside the seam's own window).
+2. **WHY THIS ORDER HOLDS.** Once the plugs are nulled a released node reads
+   nothing of the member and `planPage()` skips a nulled plug (inv. 13), so
+   neither a released dependent nor a demand issued after the exclusion can
+   reach the chain; the drain then removes only what was planned before it,
+   and the ownership comes last. It is design 21 section 5's own order ("the
+   exclusion wiring precedes the drain") and the order the master lane's
+   re-root has always used (`retireMasterLaneNodes` "between the re-rooting and
+   the ownership"). The live event source still goes on only after the
+   ownership (inv. 20).
+3. **WHAT DID NOT MOVE.** The page hold is still taken before the bump; the
+   asset captures are still asked before anything flips (a first ask now
+   precedes the exclusion, because the exclusion's invalidate is what sets a
+   capture build off); `flipEpoch` is still read after all of it; the disarm
+   (inv. 13) is unchanged and was already the mirror of this.
+
+GATE: `live_arm_inflight_freeze` - a folder Fold with tw.test.clap.gain in
+slot 0, a frozen lane Back and an armed MIDI child Plain (tw.test.clap.sine),
+armed while playing, twice: `set-arm-interleave mode="dependent"` (the root
+page at 393216 demanded with the revalidator paused before the arm, so the
+drain finds its nodes queued and releases the root's node) and
+`mode="replan"` (the root page demanded right after the arm's drain); either
+way the revalidator resumes right after the processors are owned and the arm
+waits for the demand. `expect="fired"` is the witness (fired and completed),
+`assert-render-policy liveOwnedRefusals="0"` the claim.
+MEASURED: on main's order (4c888ad8's arriving block, the seam added) 3 of 3
+runs fail BOTH sections, exactly 1 refusal while each forced demand ran -
+the sighting's count; with this order 0 in 3 of 3, and 0 in 15 runs under a
+concurrent `ctest -j6` and ten spinners (load 15-22), where
+`live_folder_child_flip` also counted 0 refusals and missPages=0 in 15 of 15
+(main, same regime, load 11-17: missPages 4-6 at the arm instant in 4 of 30,
+0 refusals - the dependent ran before the ownership). SABOTAGE (each arm built
+from its own saved bytes): **1** main's order (drain -> own -> exclude) fails
+both sections 3/3; **2** drain -> exclude -> own PASSES 3/3, and that is the
+invariant's exact shape rather than a hole: `acquireOwned_()` drains the
+holders AGAIN right before the hand-over, so the drain that matters - the
+last one before the ownership - already follows the exclusion; **3** this
+order with no drain at all fails 3/3 (2 refusals in the dependent section -
+the nodes planned before the exclusion run after the ownership, Fold's gain
+and Plain's sine both; the replan section never reaches a drain, so its
+`expect="fired"` fails): the exclusion stops new plans, the
+drain removes the ones made before it, and neither alone suffices.
+NOT GATED: the folder's idle instrument case (a child's instrument with no
+events is not rendered by the pull at all - with only Plain's sine and no
+insert on Fold, main's order passes the seam 3/3, which is why the case gives
+Fold an insert); an arm inside an ARRANGEMENT root (the same arriving block);
+an audio-input arm (the same block, no headless input backend in the case);
+Windows and macOS. The natural sightings were under load and are not
+reproducible on demand; the load loop below is evidence, not a gate.

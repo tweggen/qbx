@@ -53,11 +53,20 @@ class MidiOutScheduler;
  * sequence happens here, once, with the pump and the speaker in reach.
  *
  * ARM (main thread, in exactly this order):
- *   1. retireComponentNodes(closure)  - no in-flight freeze holds the chain
- *   2. setLiveOwned(true) on every processor in the closure
- *   3. wire the exclusion (isLiveOwnedLane + applyAudibility) and bump the
- *      render-chain epoch
- *   4. flipEpoch = the ROOT REWIRE's contentEpochNow(), read right after (3)
+ *   1. wire the exclusion (isLiveOwnedLane + applyAudibility) and bump the
+ *      render-chain epoch - no plan made from here on contains the chain
+ *   2. retireComponentNodes(closure)  - no in-flight freeze holds the chain
+ *   3. setLiveOwned(true) on every processor in the closure
+ *   4. flipEpoch = the ROOT REWIRE's contentEpochNow(), read after (1)-(3)
+ *   QBX-451: (1) BEFORE (2) and (3), the mirror of the disarm's "ownership
+ *   is released while the exclusion is still applied" (shell inv. 13, 104).
+ *   The drain RELEASES a dropped node's dependents to run with that input
+ *   unbound, and their legacy pull renders it: wired after the ownership, a
+ *   root page in flight at the arm reached the slot the arm had just taken
+ *   (`liveOwnedRefusals`). And the drain completes the readahead's demand, so
+ *   a re-demand inside the window planned the chain afresh. Excluded first,
+ *   neither reaches it: a released node reads a nulled plug and planPage()
+ *   skips one. The master lane's re-root has always been in this order.
  *   5. build and publish the plan, the arriving top-level members as its FLUX
  *      (QBX-438: the gate refuses only them while the page still has them)
  *   6. openLive() if this is the first lane, then requestPlanReposition():
@@ -328,6 +337,26 @@ public:
     /// TEST SEAM (QBX-323): LiveGraphPump::forceLateForTest(). False without
     /// a pump.
     bool forcePumpLateForTest( qint64 frames );
+    /**
+     * TEST SEAM (QBX-451): force the window in which a freeze worker reaches
+     * a processor the NEXT arm takes. The project's revalidator is paused now,
+     * `track`'s render path is staled over the page at `pagePos` (so no cache
+     * hit stops the render short of it) and the ROOT page there is demanded -
+     * now (`replan` false: the arm's drain finds its nodes queued and releases
+     * the root's node, the QBX-451 sighting), or right AFTER the arm's drain
+     * (`replan` true: a readahead pass re-demanding inside the arm). Either
+     * way the revalidator resumes right after the arm has taken its
+     * processors, and the arm waits for that demand (bounded, 2 s) before it
+     * goes on. One-shot. False without a revalidator, a root or `track`, or
+     * while one is already armed.
+     */
+    bool setArmInterleaveForTest( STrack *track, qint64 pagePos, bool replan );
+    /// ...and its witness: "fired=<n> completed=<0|1> notProduced=<n>
+    /// refusals=<n>" for the interleaves fired since the last call (`fired`
+    /// receives n), `refusals` being the liveOwnedRefusals counted while the
+    /// last one's demand ran. Also the seam's SAFETY: one still armed is
+    /// disarmed and the revalidator resumed.
+    QString armInterleaveReportForTest( int *fired );
     /**
      * THE PUBLISHED PLAN, read back off the pump (QBX-307).
      *
@@ -754,6 +783,15 @@ private:
     std::vector<std::uintptr_t> appliedDerivation_;
     bool                        appliedPlaying_   = false;
     bool                        appliedRecording_ = false;
+    // QBX-451's test seam (setArmInterleaveForTest). The "after the drain"
+    // hook ends retireClosureNodes() (its FIRST call of an arm, wherever the
+    // arm sequence puts it), the "after the ownership" one follows the
+    // hand-over in acquireOwned_(), so both move with the step they follow.
+    struct ArmInterleaveSeam;
+    std::unique_ptr<ArmInterleaveSeam> armInterleave_;
+    void armInterleaveDemand_();
+    void armInterleaveAfterDrain_();
+    void armInterleaveAfterOwn_();
 };
 
 #endif // _SLIVEMONITOR_H_
