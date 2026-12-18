@@ -116,6 +116,14 @@ public:
     double recordingOffsetMs( const QString &deviceName ) const;
     void   setRecordingOffsetMs( const QString &deviceName, double ms );
 
+    // Per-DEVICE: which input the loopback cable returns on, as the channel
+    // INDEX (0 = input 1; bit n == input n, the recording-mask convention),
+    // for the Options page's "Measure with a loopback cable" (QBX-457). A
+    // MACHINE fact -- it is where a cable is plugged on this rig -- so it never
+    // roams (shell inv. 81). -1 when never stored; the page then shows input 1.
+    int  loopbackInputChannel( const QString &deviceId ) const;
+    void setLoopbackInputChannel( const QString &deviceId, int channel );
+
     // The same correction for a MIDI INPUT port, keyed by port name. A
     // controller with its own buffering, or a MIDI-over-USB hub, arrives late
     // by an amount only measurement can find.

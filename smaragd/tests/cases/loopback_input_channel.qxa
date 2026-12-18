@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-457, shell inv. 106. THE LOOPBACK MEASUREMENT LISTENS ON THE INPUT THE
+  USER CHOSE. Before it, Options -> Audio -> "Measure with a loopback cable..."
+  listened on input 1 whatever the interface had, so a cable patched into
+  input 9 of a 16-input interface could not be measured at all.
+
+  Env, set on the CTest entry (smaragd/CMakeLists.txt):
+    SMARAGD_AUDIO_INPUT_BACKEND=file:../test_loopback16.wav
+    SMARAGD_AUDIO_INPUT_DEVICE_ID=capture
+    SMARAGD_CAPTURE_SPEED=1
+
+  ONE DUPLEX TEST DEVICE. The measurement refuses two devices (their start
+  skew is not a latency), so the file input is LISTED under the id the
+  capture output lists, `capture`, and the case selects it in both combos as
+  a user selects one ASIO driver for both.
+
+  THE FIXTURE. test_loopback16.wav: 48 kHz, 16 channels, 16-bit, 24576
+  frames (looping), silent on every channel but INPUT 9 (index 8), which
+  carries loopbackProbe(64, 0.5) at frame 24480. The runner emits at output
+  frame 24000 and reads 96000 input frames, so the first copy is the
+  arrival: roundTripFrames=480 on input 9, and nothing at all on any other
+  input: refused (peak 0), the off-by-one neighbours included. Made by a
+  20-line script: int16(round(v * 32767)) of each probe sample at frame
+  24480 + i, channel 8; zeros elsewhere.
+
+  WHAT EACH STEP GATES.
+    1. The picker is sized from the SELECTED input's channel count (16),
+       and shows input 1 when nothing is stored.
+    2. Input 1 (the default, what main always used): refused. requestedMask
+       is the very value handed to requestChannels(): 0x1.
+    3. Input 9: found, 480 frames, and ONLY input 9 requested (0x100): a
+       16-input open stays one input.
+    4. Input 10: refused (the neighbour, so an index that is off by one
+       cannot pass step 3's claim by accident on a wider fixture).
+    5. Two devices: refused before anything runs, with the button's reason.
+    6. Remembered per device, a MACHINE fact (shell inv. 81): Cancel wrote
+       nothing; OK with input 9 writes index 8; a reopened page shows input
+       9 and measures on it with the picker untouched.
+    7. OK writes only what changed (servicesui inv. 15): a stored input this
+       device cannot show (20 of 16) shows input 1 and survives an untouched
+       OK.
+    8. An input whose count the page does not know (System default) offers
+       input 1 alone; a picker cannot reach an input it does not offer.
+
+  Sabotage (QBX-457 PR): the dialog's chosen channel replaced by main's
+  `inputChannel = 0; inputChannelMask = 1` fails steps 3 and 6.
+-->
+<SActionScript version="1" name="loopback_input_channel">
+  <actions>
+    <!-- 1. the picker follows the selected input -->
+    <set-audio-options outputDevice="capture" inputDevice="capture"
+        contains="output=capture|input=capture|inputChannels=16|loopbackInputs=16|loopbackInput=1|measured=none"/>
+
+    <!-- 2. input 1: the probe is not there -->
+    <set-audio-options outputDevice="capture" inputDevice="capture" measure="1"
+        contains="|measured=refused|measuredInput=1|requestedMask=0x1|"/>
+
+    <!-- 3. input 9: found, on input 9 alone -->
+    <set-audio-options outputDevice="capture" inputDevice="capture"
+        loopbackInput="9" measure="1"
+        contains="|loopbackInput=9|measured=found|measuredInput=9|requestedMask=0x100|roundTripFrames=480|why="/>
+
+    <!-- 4. input 10, the neighbour: nothing -->
+    <set-audio-options outputDevice="capture" inputDevice="capture"
+        loopbackInput="10" measure="1"
+        contains="|measured=refused|measuredInput=10|requestedMask=0x200|"/>
+
+    <!-- 5. two devices: the button's refusal, and nothing ran -->
+    <set-audio-options outputDevice="capture-b" inputDevice="capture"
+        loopbackInput="9" measure="1" expectReject="true"/>
+
+    <!-- 6. remembered per device, on OK only -->
+    <assert-option key="audio/loopbackInputChannel/capture" value=""/>
+    <set-audio-options outputDevice="capture" inputDevice="capture"
+        loopbackInput="9" press="ok"/>
+    <assert-option key="audio/loopbackInputChannel/capture" value="8"/>
+    <set-audio-options outputDevice="capture" inputDevice="capture" measure="1"
+        contains="|loopbackInput=9|measured=found|measuredInput=9|requestedMask=0x100|roundTripFrames=480|"/>
+
+    <!-- 7. an untouched OK does not write the fallback over what is stored -->
+    <set-option key="audio/loopbackInputChannel/capture" value="20"/>
+    <set-audio-options outputDevice="capture" inputDevice="capture"
+        contains="|loopbackInputs=16|loopbackInput=1|" press="ok"/>
+    <assert-option key="audio/loopbackInputChannel/capture" value="20"/>
+
+    <!-- 8. an unknown count offers input 1 alone, and nothing beyond it -->
+    <set-audio-options inputDevice="default"
+        contains="|input=default|inputChannels=0|loopbackInputs=1|loopbackInput=1|"/>
+    <set-audio-options inputDevice="default" loopbackInput="2" expectReject="true"/>
+    <set-audio-options outputDevice="capture" inputDevice="capture"
+        loopbackInput="17" expectReject="true"/>
+  </actions>
+</SActionScript>

@@ -135,6 +135,33 @@ bool readWav(const std::string &path, WavData &out, std::string &err)
     return true;
 }
 
+// The channel count the file's `fmt ` chunk declares, without decoding it: 0
+// when the file cannot be read or has no fmt chunk in its first 64 KB. What
+// listDevices() reports before openDevice() (QBX-457) -- a device picker is
+// sized from the list, and a never-opened file input used to report the
+// config's placeholder 2 whatever the file held.
+std::uint32_t peekWavChannels(const std::string &path)
+{
+    std::FILE *f = twFopenUtf8(path, "rb");
+    if (!f) return 0;
+    std::vector<unsigned char> buf(64 * 1024);
+    const std::size_t got = std::fread(buf.data(), 1, buf.size(), f);
+    std::fclose(f);
+    if (got < 12 || std::memcmp(buf.data(), "RIFF", 4) != 0 ||
+        std::memcmp(buf.data() + 8, "WAVE", 4) != 0)
+        return 0;
+    std::size_t p = 12;
+    while (p + 8 <= got) {
+        const char *id = (const char *)&buf[p];
+        const std::uint32_t sz = rdU32(&buf[p + 4]);
+        const std::size_t body = p + 8;
+        if (std::memcmp(id, "fmt ", 4) == 0)
+            return (sz >= 16 && body + 4 <= got) ? rdU16(&buf[body + 2]) : 0;
+        p = body + sz + (sz & 1);
+    }
+    return 0;
+}
+
 }  // namespace
 
 FileAudioInput::FileAudioInput(std::string path) : path_(std::move(path))
@@ -358,7 +385,11 @@ AudioInputStats FileAudioInput::stats() const
 
 std::vector<AudioInputDeviceInfo> FileAudioInput::listDevices() const
 {
-    return {{"file", "File input (" + path_ + ")", config_.channels}};
+    // The file's own width (QBX-457): the decoded one once open, the header's
+    // before -- never the config's placeholder, which a picker would offer.
+    std::uint32_t channels = open_ ? config_.channels : peekWavChannels(path_);
+    if (channels == 0) channels = config_.channels;
+    return {{deviceId_, "File input (" + path_ + ")", channels}};
 }
 
 }  // namespace audio

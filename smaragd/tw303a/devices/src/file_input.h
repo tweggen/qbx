@@ -52,6 +52,14 @@ public:
     void setLoop(bool loop) { loop_ = loop; }
     bool loop() const { return loop_; }
 
+    // The id listDevices() names this device by: "file" unless a case sets
+    // another (SMARAGD_AUDIO_INPUT_DEVICE_ID, QBX-457). openDevice() accepts
+    // any id, as before; this only changes what a PICKER sees, so a case can
+    // give the input the id the capture OUTPUT backend lists ("capture") and
+    // drive what needs ONE device selected for both directions -- the Options
+    // page's loopback measurement -- through the real dialog.
+    void setDeviceId(std::string id) { deviceId_ = std::move(id); }
+
     // What getLatencyFrames() will report. Purely declarative — the file
     // backend has no latency of its own; this is how a case supplies one.
     void setReportedLatencyFrames(std::uint32_t frames);
@@ -100,6 +108,7 @@ private:
     void captureThreadMain();
 
     std::string        path_;
+    std::string        deviceId_ = "file";
     std::string        lastError_;
     AudioInputConfig   config_;
 

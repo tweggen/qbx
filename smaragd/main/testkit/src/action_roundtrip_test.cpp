@@ -922,6 +922,12 @@ const Fixture kFixtures[] = {
       " monitorArming='armed-only' masterSide='left'/>" },
     // QBX-136. Written only when given.
     { "set-mixing-options", "<set-mixing-options masterSide='left'/>" },
+    // QBX-457: the loopback measurement's input. measure and press are
+    // written only when not their defaults.
+    { "set-audio-options",
+      "<set-audio-options outputDevice='capture' inputDevice='capture'"
+      " loopbackInput='9' measure='1' contains='measured=found'"
+      " absent='measured=refused' press='ok'/>" },
     // QBX-435: the Plugins page's state-mark window.
     { "assert-plugin-options",
       "<assert-plugin-options contains='stateMarkDebounceMs=250'/>" },

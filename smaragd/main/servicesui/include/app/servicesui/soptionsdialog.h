@@ -124,6 +124,31 @@ public:
     // REFUSED (returns why) rather than clicked, since QAbstractButton::click()
     // fires whatever the enabled state. Empty string on success.
     QString pressVaultButton( const QString &button );
+    // Same house pattern for the Audio page's loopback measurement (QBX-457,
+    // shell inv. 106): `output=` and `input=` (the ids the two combos name),
+    // `inputChannels=` (the selected input's channel count as the page knows
+    // it, 0 = unknown), `loopbackInputs=` (how many inputs the picker
+    // offers), `loopbackInput=` (the one it shows, 1-based), then the last
+    // measurement this dialog ran: `measured=none|found|refused|error`, and
+    // for a run `measuredInput=` (1-based), `requestedMask=0x<hex>` (the mask
+    // handed to requestChannels()), `roundTripFrames=` and `why=` (the
+    // runner's or the open's reason, empty on a find). Never parsed by
+    // production code; fields are appended, never inserted.
+    QString describeAudioPage() const;
+    // A TEST SEAM for the Audio page (QBX-457), setMixingControl()'s shape,
+    // used only by `set-audio-options`: `field` is `outputDevice` or
+    // `inputDevice` (a device id a combo offers) or `loopbackInput` (1-based,
+    // one the picker offers). Empty on success, otherwise why it was refused,
+    // so a case cannot pick a device or an input the mouse cannot.
+    QString setAudioControl( const QString &field, const QString &value );
+    // A TEST SEAM: "Measure with a loopback cable..." pressed, with its
+    // confirmation answered OK (the case says the cable is in) and the offer
+    // that follows a find answered No (the offset spin box is not touched).
+    // The SAME refusals as the button (two devices, a running transport) are
+    // returned as the reason and nothing runs; otherwise the measurement runs
+    // on the selected devices and input, exactly as the button's does, and
+    // its outcome lands in describeAudioPage(). Empty when it ran.
+    QString pressMeasureLoopback();
 
 private slots:
     void apply();             // write all pages to SSettings (no close)
@@ -200,6 +225,16 @@ private:
     void applyMidiPage();
     void applyPluginsPage();
     void applyMixingPage();
+    // The loopback picker follows the selected INPUT device (QBX-457): one
+    // entry per input it has (input 1 alone when the count is unknown), the
+    // input stored for that device shown -- or input 1 when none is stored or
+    // the device no longer has it -- and remembered as SHOWN, so a device
+    // switch is not an edit (servicesui inv. 15).
+    void fillLoopbackInputs();
+    // Why the loopback measurement may not run now (two devices, a running
+    // transport), as the sentence the user is shown; empty when it may. One
+    // check for the button and for pressMeasureLoopback().
+    QString loopbackRefusal() const;
 
     // OK writes only what the user CHANGED (QBX-365, servicesui inv. 15).
     // Each load*Page() ends by remembering what its setting controls show
@@ -264,6 +299,12 @@ private:
     // endpoint's settings live in the Windows sound control panel.
     QPushButton *driverPanelBtn_ = nullptr;
     QPushButton *measureLoopbackBtn_ = nullptr;
+    // WHICH INPUT the loopback cable returns on (QBX-457): items "Input n",
+    // data the channel index n-1. Stored per input device on OK when edited
+    // (`audio/loopbackInputChannel/<device>`, a machine fact, shell inv. 81).
+    QComboBox *loopbackInput_ = nullptr;
+    // The last measurement's outcome, as describeAudioPage() reports it.
+    QString lastLoopback_ = QStringLiteral( "measured=none" );
     QLabel *outputLatencyLabel_;     // Output latency display
     QLabel *inputLatencyLabel_;      // Input latency display
 

@@ -214,6 +214,20 @@ void SSettings::setRecordingOffsetMs( const QString &deviceName, double ms )
     setValue( "audio/recordingOffsetMs/" + deviceName, ms );
 }
 
+int SSettings::loopbackInputChannel( const QString &deviceId ) const
+{
+    if( deviceId.isEmpty() ) return -1;
+    bool ok = false;
+    const int ch = value( "audio/loopbackInputChannel/" + deviceId, -1 ).toInt( &ok );
+    return ok ? ch : -1;
+}
+
+void SSettings::setLoopbackInputChannel( const QString &deviceId, int channel )
+{
+    if( deviceId.isEmpty() ) return;
+    setValue( "audio/loopbackInputChannel/" + deviceId, channel );
+}
+
 double SSettings::midiInputOffsetMs( const QString &port ) const
 {
     if( port.isEmpty() ) return 0.0;

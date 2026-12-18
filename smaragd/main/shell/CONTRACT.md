@@ -3722,6 +3722,7 @@ below `key/`.
 | `audio/inputLatency` | prefix | machine | per device |
 | `audio/inputDeviceChannels` | prefix | machine | per device |
 | `audio/recordingOffsetMs` | prefix | machine | per device calibration |
+| `audio/loopbackInputChannel` | prefix | machine | which input the loopback cable is plugged into, per device (QBX-457, inv. 106) |
 | `midi/inputOffsetMs` | prefix | machine | per MIDI port calibration |
 | `midi/portId` | prefix | machine | MIDI ports |
 | `midi/inputPortId` | prefix | machine | MIDI ports |

@@ -87,6 +87,8 @@ std::unique_ptr<AudioInput> createAudioInput(const std::string &backend)
         }
         auto in = std::make_unique<FileAudioInput>(path);
         in->setLoop(envFlag("SMARAGD_AUDIO_INPUT_LOOP", true));
+        const std::string devId = envString("SMARAGD_AUDIO_INPUT_DEVICE_ID");
+        if (!devId.empty()) in->setDeviceId(devId);
         const std::string lat = envString("SMARAGD_AUDIO_INPUT_LATENCY_FRAMES");
         if (!lat.empty())
             in->setReportedLatencyFrames((std::uint32_t)std::strtoul(lat.c_str(),
