@@ -754,6 +754,16 @@ int main()
               "the retired input shows up as a bound-set MISS, not as a wait");
         CHECK(reval.graphStats().nodeRetries == 0,
               "and a miss alone costs no retry");
+        // QBX-451: "covered for content" means the legacy fallback RENDERS the
+        // retired input, on a worker, after the retirement returned. So the
+        // retirement protects a component only from consumers whose edge is
+        // already cut: the live arm wires its exclusion BEFORE the drain
+        // (shell inv. 104), or a released consumer pulls the chain the arm is
+        // about to own. Pinned here so a reader of R-5's "nothing executes
+        // after the call" does not take it for more than it says.
+        CHECK(src->renders() == 2,
+              "the released dependent's legacy pull rendered the RETIRED input "
+              "(once per page): retirement does not cut a consumer's edge");
     }
 
     // R-5: 100 randomized interleavings. The retirement lands at an arbitrary

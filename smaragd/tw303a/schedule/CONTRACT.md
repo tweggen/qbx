@@ -109,6 +109,20 @@ Invariants:
    expansionMutex_, so no expansion can add a node for a retiring component
    while it walks (design §5 says the exclusion wiring precedes the drain; this
    makes "should not arrive" into "cannot").
+   AMENDED BY QBX-451 (2026-12-18): "the legacy fallback already covers for
+   content" means a released dependent RENDERS the retired component itself,
+   through the legacy pull, on a worker, after the call returned (pinned in
+   schedule_test R-4: `src->renders() == 2`). R-5's "nothing of that component
+   executes after the call returns" holds for its NODES only. So the retirement
+   protects a component from exactly the consumers whose edge is already cut,
+   and design §5's order - the exclusion BEFORE the drain - is a precondition
+   of the caller, not a nicety: the live arm ran drain -> own -> exclude, and a
+   root page in flight at the arm pulled the arriving folder through a slot the
+   arm had just taken (live_folder_child_flip under load, `liveOwnedRefusals
+   1`, two sightings; shell inv. 104). The same holds for a demand issued
+   between the drain and the cut: the drain completes the readahead's demand,
+   which invites exactly that re-demand. The scheduler is unchanged; the
+   caller cuts first.
 
 11. **shutdown() IS A TEARDOWN, NOT A DRAIN — and the OWNER quiesces before it
    destroys anything the pool can reach.** shutdown() drops all three queues,
