@@ -333,11 +333,31 @@ public:
      * old stream (a frozen page carries no stale predecessor), so a seam fades
      * once and an edit's re-freeze afterwards is adopted hard; none while an
      * M8 flip fade runs. Pull thread only.
+     *
+     * THE ARM SEAM (QBX-444) is the mirror: `armEpoch` is the arm epoch A of
+     * the ring entries the coming pull plays (0: none). The page that ENDS a
+     * held arm (epoch >= A) drops the arriving track while the ring brings it
+     * in, so it is crossfaded in from the page in hand at that position by the
+     * same rule, and the pull reports it (liveArmSeamStarted()) so the caller
+     * fades the ring IN over the same frames:
+     *     out = old + t (new - old) + t ring
+     * It used to come in hard while the ring faded in: a dip of the arriving
+     * track over the ring's fade. Counted apart, liveArmSeamFades().
      */
-    void setLiveSeam(std::uint64_t epoch, std::uint32_t fadeFrames)
-    { liveSeamEpoch_ = epoch; liveSeamFade_ = fadeFrames; }
+    void setLiveSeam(std::uint64_t epoch, std::uint32_t fadeFrames,
+                     std::uint64_t armEpoch = 0)
+    {
+        liveSeamEpoch_ = epoch; liveSeamFade_ = fadeFrames;
+        liveArmSeamEpoch_ = armEpoch; liveArmSeamStarted_ = false;
+    }
     std::uint64_t liveSeamFades() const
     { return liveSeamFades_.load( std::memory_order_relaxed ); }
+    // QBX-444: whether the LAST pull began an arm seam's crossfade (it begins
+    // at that pull's first frame: a page adopted at the root position of the
+    // page in hand is the first batch's). Pull thread only, like setLiveSeam.
+    bool liveArmSeamStarted() const { return liveArmSeamStarted_; }
+    std::uint64_t liveArmSeamFades() const
+    { return liveArmSeamFades_.load( std::memory_order_relaxed ); }
 
     /**
      * THE START DIAGNOSTIC (QBX-397). What the RT's page lookup did last time,
@@ -621,6 +641,9 @@ private:
     uint64_t liveSeamEpoch_ = 0;     // RT: QBX-439, see setLiveSeam()
     uint32_t liveSeamFade_  = 0;
     std::atomic<uint64_t> liveSeamFades_{0};
+    uint64_t liveArmSeamEpoch_ = 0;  // RT: QBX-444, see setLiveSeam()
+    bool liveArmSeamStarted_ = false;
+    std::atomic<uint64_t> liveArmSeamFades_{0};
     std::shared_ptr<twOutputPage> fadeOldPage_;   // RT: the old stream's page
     std::size_t fadeOldOffset_ = 0;  // RT: frame in fadeOldPage_ of fade frame 0
     uint32_t fadeLen_ = 0;           // RT: N of the running crossfade

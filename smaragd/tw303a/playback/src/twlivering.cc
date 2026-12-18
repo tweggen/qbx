@@ -199,6 +199,24 @@ std::uint64_t pageHoldFor( twLiveMixRing &ring, twLiveMixReader &reader,
     return hold;
 }
 
+std::uint64_t armSeamFor( const twLiveMixRing &ring, std::int64_t from, std::int64_t to )
+{
+    std::uint64_t arm = 0;
+    if( to <= from ) return 0;
+    const std::uint64_t run = ring.currentRun();
+    twLiveRingEntry e;
+    for( std::uint32_t k = 0; ring.peekAt( k, e ); ++k ) {
+        if( e.startPos < 0 || e.frames == 0 || e.runId != run ) continue;
+        if( e.startPos >= to ) break;
+        if( e.startPos + (std::int64_t)e.frames <= from ) continue;
+        // Any entry with an arm epoch, a disarm entry's too: whatever else
+        // gates it, it is summed only over pages at least that new, so the
+        // page crossing A is where the ring brings its material in.
+        if( e.flipEpoch > arm ) arm = e.flipEpoch;
+    }
+    return arm;
+}
+
 void mixStream( float *const *out, std::size_t outChannels, std::size_t frames,
                 std::int64_t wantPos, const twLiveMixGate &gateIn,
                 twLiveMixRing &ring, twLiveMixReader &reader,

@@ -49,8 +49,12 @@
   FIXED: the engine crossfades the page in hand into the re-summed one while
   the ring fades out (exact on equal material), and a re-frozen page that
   continues the freeze path's own run replays it from its origin (shell
-  inv. 97 item 3 (i), plugins inv. 40). The windows start at 100000: the
-  ARM's seam (96256 / 97280) still dips the E4 for 120 frames - QBX-444.
+  inv. 97 item 3 (i), plugins inv. 40).
+  QBX-444: the windows start at 90000, BEFORE the arm. MEASURED ON MAIN
+  (902da469), 3 of 3 runs, every capture: residual 0.150 at 96256 - the page
+  dropped the E4 in one frame at the arm's flip block while the ring faded it
+  in over 120 frames, a dip to 0. FIXED: the engine crossfades the page from
+  the one in hand while the ring fades in (shell inv. 97 item 3 (i)).
 
   The windows are ABSOLUTE (capture frame N is project frame N: the transport
   starts the device, as in live_midi_on_top). D stays 0.
@@ -81,9 +85,10 @@
     <wait-playhead position="336000" timeoutMs="30000"/>
     <toggle-playback play="0"/>
     <dump-playback-capture filename="live.wav" minFrames="330000"/>
-    <!-- QBX-439: frame by frame, the E4 is ONE sine from after the arm's seam to
-         its end - no step at the hand-back seam, none at a later page -->
-    <assert-audio-continuity filename="live.wav" channel="0" startFrame="100000" frameCount="235000"
+    <!-- QBX-439/444: frame by frame, the E4 is ONE sine from before the arm to
+         its end - no step at the arm's seam (QBX-444), none at the hand-back
+         seam, none at a later page -->
+    <assert-audio-continuity filename="live.wav" channel="0" startFrame="90000" frameCount="245000"
                              frequency="329.627557" maxResidual="0.01"/>
     <assert-audio-energy filename="live.wav" channel="0" startFrame="98000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
     <assert-audio-energy filename="live.wav" channel="0" startFrame="106000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
@@ -126,9 +131,10 @@
     <wait-playhead position="336000" timeoutMs="30000"/>
     <toggle-playback play="0"/>
     <dump-playback-capture filename="live15.wav" minFrames="330000"/>
-    <!-- QBX-439: frame by frame, the E4 is ONE sine from after the arm's seam to
-         its end - no step at the hand-back seam, none at a later page -->
-    <assert-audio-continuity filename="live15.wav" channel="0" startFrame="100000" frameCount="235000"
+    <!-- QBX-439/444: frame by frame, the E4 is ONE sine from before the arm to
+         its end - no step at the arm's seam (QBX-444), none at the hand-back
+         seam, none at a later page -->
+    <assert-audio-continuity filename="live15.wav" channel="0" startFrame="90000" frameCount="245000"
                              frequency="329.627557" maxResidual="0.01"/>
     <assert-audio-energy filename="live15.wav" channel="0" startFrame="98000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
     <assert-audio-energy filename="live15.wav" channel="0" startFrame="106000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
@@ -174,9 +180,10 @@
     <wait-playhead position="336000" timeoutMs="30000"/>
     <toggle-playback play="0"/>
     <dump-playback-capture filename="held.wav" minFrames="330000"/>
-    <!-- QBX-439: frame by frame, the E4 is ONE sine from after the arm's seam to
-         its end - no step at the hand-back seam, none at a later page -->
-    <assert-audio-continuity filename="held.wav" channel="0" startFrame="100000" frameCount="235000"
+    <!-- QBX-439/444: frame by frame, the E4 is ONE sine from before the arm to
+         its end - no step at the arm's seam (QBX-444), none at the hand-back
+         seam, none at a later page -->
+    <assert-audio-continuity filename="held.wav" channel="0" startFrame="90000" frameCount="245000"
                              frequency="329.627557" maxResidual="0.01"/>
     <assert-audio-energy filename="held.wav" channel="0" startFrame="98000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
     <assert-audio-energy filename="held.wav" channel="0" startFrame="106000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>

@@ -4061,6 +4061,111 @@ int main()
         CHECK(seamFades == 1, "QBX-439 seam: ...one engine seam fade");
     }
 
+    // --- QBX-444: THE ARM SEAM THROUGH THE REAL CALLBACK ------------------
+    //
+    // Shell inv. 97 item 3 (i), the mirror of the block above. An arm while
+    // playing: the ring's entries carry the arm epoch A (refused while the
+    // page in hand is older - it still HAS the arriving track). The frozen
+    // root is a constant 0.25 and the ring a constant 0.5: 0.25 while held.
+    // Then the page that ends the arm lands, with DIFFERENT material (-0.5,
+    // not 0.25 less the track): the engine must fade it in from the page in
+    // hand over the frames the ring fades in, so the output RAMPS from 0.25
+    // to 0.0 (0.25/120 per frame), never steps: the page cut hard under the
+    // ring's fade-in (main before QBX-444, and the rejected alternative)
+    // steps 0.75, as does no fade at all.
+    {
+        printf("\n=== QBX-444: the arm seam through the real callback ===\n");
+#if defined(_WIN32)
+        _putenv((char *)"SMARAGD_AUDIO_BACKEND=capture");
+#else
+        setenv("SMARAGD_AUDIO_BACKEND", "capture", 1);
+#endif
+        auto tone = std::make_shared<ToneComponent>(env);
+        tone->init();
+        TestPlaybackContext ctx;
+        ctx.root = tone;
+        auto spk = std::make_shared<twSpeaker>(env);
+        spk->init();
+        spk->setPlaybackContext(&ctx);
+        auto *cap = dynamic_cast<audio::CaptureBackend *>(spk->getBackend());
+        const std::uint32_t rate = (std::uint32_t)env.getSRate();
+        CHECK(spk->openLive(rate, 1) == 0, "QBX-444 arm seam: openLive() succeeds");
+        const length_t BLOCK = (length_t)spk->getBackend()->getConfig().bufferFrames;
+        spk->setLiveCrossfadeMs(2.5);
+        const std::uint32_t N = spk->liveCrossfadeFrames();
+        spk->startOutput();
+        bool playing = false;
+        for (int i = 0; i < 1500 && !playing; ++i) {
+            if (spk->getOutputState() == OutputState::PLAYING) { playing = true; break; }
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        CHECK(playing, "QBX-444 arm seam: the frozen lane plays");
+
+        const std::uint64_t A = tone->contentEpochNow() + 1;
+        auto plan = std::make_shared<twLivePlan>();
+        plan->blockFrames      = BLOCK;
+        plan->sampleRate       = (int)rate;
+        plan->outputTrack      = 0;
+        plan->leadFrames       = 2 * BLOCK;
+        plan->flipEpoch        = A;
+        plan->transport.playing     = true;
+        plan->transport.feedEnabled = true;
+        {
+            twLiveTrackPlan t;
+            t.name     = "arriving";
+            t.channels = 1;
+            t.input    = std::make_shared<ConstInput>(0.5f);
+            plan->tracks.push_back(std::move(t));
+        }
+        plan->finalize();
+        LiveGraphPump pump(spk->liveRing(), spk->engineClock());
+        pump.setPlan(plan);
+        pump.requestReposition();
+        pump.start();
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        const std::size_t before = cap->capturedFrames();
+        tone->amp.store(-0.5f);
+        tone->bumpContentEpoch();
+        CHECK(tone->contentEpochNow() == A, "QBX-444 arm seam: the page that ends the arm is epoch A");
+        std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        pump.stop();
+        const audio::CaptureBackend::CaptureBuffer rec = cap->capturedAudio();
+        const std::uint32_t nch = rec.channels ? rec.channels : 1;
+        const std::uint64_t armFades =
+            spk->getAudioEngine() ? spk->getAudioEngine()->liveArmSeamFades() : 0;
+        const std::uint64_t disarmFades =
+            spk->getAudioEngine() ? spk->getAudioEngine()->liveSeamFades() : 0;
+        spk->stopOutput();
+        spk->closeLive();
+
+        // From the last 0.25 before the seam to the first steady 0.0 after it.
+        std::size_t seam = 0, end = 0, held = 0;
+        for (std::size_t i = before; i < rec.frames(); ++i) {
+            const float v = rec.samples[i * nch];
+            if (!seam && v < 0.2499f && i > before) seam = i;
+            if (seam && v > -0.0001f && v < 0.0001f) { end = i; break; }
+        }
+        for (std::size_t i = 0; i < seam; ++i)
+            if (rec.samples[i * nch] > 0.2499f && rec.samples[i * nch] < 0.2501f) ++held;
+        float worst = 0.0f;
+        for (std::size_t i = (seam > 4 ? seam - 4 : 0); seam && i + 1 < rec.frames() && i < end + 4; ++i)
+            worst = std::max(worst, std::fabs(rec.samples[(i + 1) * nch] - rec.samples[i * nch]));
+        printf("     held %llu frames at 0.25, seam at %llu, steady 0.0 at %llu (%llu frames), "
+               "largest step %.4f, %llu arm seam fade(s), %llu disarm seam fade(s)\n",
+               (unsigned long long)held, (unsigned long long)seam, (unsigned long long)end,
+               (unsigned long long)(end - seam), worst,
+               (unsigned long long)armFades, (unsigned long long)disarmFades);
+        CHECK(held > 4096 && seam > 0 && end > seam,
+              "QBX-444 arm seam: the ring was refused over the page in hand, then the new page took over");
+        CHECK(worst <= 0.5f / (float)N,
+              "QBX-444 arm seam: page and ring CROSSFADE across the seam - a ramp of 0.25/N per "
+              "frame, never a step, though the two carry different material");
+        CHECK(end - seam + 1 >= N - 2,
+              "QBX-444 arm seam: ...over the ring's whole fade");
+        CHECK(armFades == 1 && disarmFades == 0,
+              "QBX-444 arm seam: ...one engine ARM seam fade, no disarm one");
+    }
+
     // --- QBX-447: A LATE COMMIT THROUGH THE REAL CALLBACK -----------------
     //
     // What the PRODUCT's RT does with an entry the pump commits after the RT
@@ -5185,6 +5290,108 @@ int main()
         }
         CHECK(hard && engine.liveSeamFades() == fades0 + 1,
               "QBX-439 seam: an edit after the seam (T still set) is adopted hard, not faded");
+        engine.setLiveSeam(0, 0);
+        engine.stopReadahead();
+    }
+
+    // QBX-444: THE ARM SEAM in the engine, the mirror (setLiveSeam's armEpoch).
+    // The page that ends a held arm (epoch >= the arm epoch A of the entries
+    // the pull plays) drops the arriving track while the ring fades it in, so
+    // it is crossfaded in from the page in hand by the same rule, and the pull
+    // REPORTS it (liveArmSeamStarted) so the caller fades the ring in over the
+    // same frames. The content changes across the seam (the differ half):
+    // every sample of the fade the exact blend old + t(new - old). Counted
+    // apart from the disarm's seams; a disarm epoch alone reports no arm seam.
+    {
+        printf("\n=== QBX-444: the live arm seam crossfade ===\n");
+        auto src = std::make_shared<AlignRampComponent>(env);
+        src->init();
+        audio::AudioEngine engine(src, (uint32_t)env.getSRate());
+        constexpr length_t BLOCK = 1024;
+        constexpr uint32_t FADE = 120;
+        std::vector<float> L(BLOCK), R(BLOCK);
+        engine.seekTo(1000);
+        engine.startReadahead();
+        bool got = false;
+        for (int i = 0; i < 500 && !got; ++i) {
+            if (pullLR(engine, L, R, BLOCK) == BLOCK) got = true;
+            else std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        CHECK(got, "QBX-444 arm seam: the engine plays");
+        src->sign.store(-1);
+        src->bumpContentEpoch();
+        const std::uint64_t a1 = src->contentEpochNow();
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));   // re-frozen by now
+        // The queued entries lack the arriving track: the page in hand (which
+        // has it) is held until the arm's own entries are reached (QBX-438).
+        int oldHeld = 0;
+        for (int b = 0; b < 3; ++b) {
+            const uint64_t at = engine.currentPosition();
+            engine.setLiveHoldEpoch(a1);
+            engine.setLiveSeam(0, FADE, a1);
+            if (pullLR(engine, L, R, BLOCK) != BLOCK) break;
+            if (L[0] == rampVal((long long) at) && !engine.liveArmSeamStarted()) ++oldHeld;
+        }
+        CHECK(oldHeld == 3, "QBX-444 arm seam: the old page plays on while held, no seam reported");
+        const std::uint64_t arms0 = engine.liveArmSeamFades();
+        const std::uint64_t disarms0 = engine.liveSeamFades();
+        engine.setLiveHoldEpoch(0);
+        engine.setLiveSeam(0, FADE, a1);
+        const uint64_t at = engine.currentPosition();
+        const length_t n = pullLR(engine, L, R, BLOCK);
+        const bool started = engine.liveArmSeamStarted();
+        int bad = 0;
+        for (length_t i = 0; i < BLOCK && n == BLOCK; ++i) {
+            const long long p = (long long) at + (long long) i;
+            const float o  = rampVal(p);
+            const float nw = -rampVal(p);
+            float want = nw;
+            if ((uint32_t) i < FADE) { const float t = (float) i / (float) FADE;
+                                       want = o + t * (nw - o); }
+            if (L[i] != want) {
+                if (bad < 4) printf("     frame %lld: got %.6f want %.6f\n", p, L[i], want);
+                ++bad;
+            }
+        }
+        printf("     arm seam at %llu: %d bad sample(s), started=%d, %llu arm seam fade(s), "
+               "%llu disarm seam fade(s)\n",
+               (unsigned long long) at, bad, (int) started,
+               (unsigned long long) (engine.liveArmSeamFades() - arms0),
+               (unsigned long long) (engine.liveSeamFades() - disarms0));
+        CHECK(n == BLOCK && bad == 0,
+              "QBX-444 arm seam: the page that ends the arm fades in over the ring's 120 "
+              "frames - every sample the exact blend old + t(new - old), then the new page");
+        CHECK(started, "QBX-444 arm seam: ...and the pull reports it, for the ring's fade-in");
+        CHECK(engine.liveArmSeamFades() == arms0 + 1 && engine.liveSeamFades() == disarms0,
+              "QBX-444 arm seam: exactly one ARM seam fade, counted apart from the disarm's");
+        // On through a page boundary: the new material, no second fade, no report.
+        int later = 0, reported = 0;
+        for (int b = 0; b < 80; ++b) {
+            const uint64_t a2 = engine.currentPosition();
+            engine.setLiveSeam(0, FADE, a1);
+            if (pullLR(engine, L, R, BLOCK) != BLOCK) break;
+            if (engine.liveArmSeamStarted()) ++reported;
+            for (length_t i = 0; i < BLOCK; ++i)
+                if (L[i] != -rampVal((long long) a2 + (long long) i)) { ++later; break; }
+        }
+        CHECK(later == 0 && reported == 0 && engine.liveArmSeamFades() == arms0 + 1,
+              "QBX-444 arm seam: past the seam (and a page boundary) the new page plays, unfaded");
+        // A DISARM seam (epoch T, no arm epoch) fades as QBX-439 has it and
+        // reports no arm seam: the ring then fades OUT, on its own verdict.
+        src->sign.store(1);
+        src->bumpContentEpoch();
+        const std::uint64_t t1 = src->contentEpochNow();
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        bool disarmFaded = false, armReported = false;
+        for (int b = 0; b < 20 && !disarmFaded; ++b) {
+            engine.setLiveSeam(t1, FADE, a1);
+            if (pullLR(engine, L, R, BLOCK) != BLOCK) break;
+            armReported = armReported || engine.liveArmSeamStarted();
+            disarmFaded = engine.liveSeamFades() == disarms0 + 1;
+        }
+        CHECK(disarmFaded && !armReported && engine.liveArmSeamFades() == arms0 + 1,
+              "QBX-444 arm seam: a disarm seam is faded and counted as one, never reported "
+              "as an arm seam");
         engine.setLiveSeam(0, 0);
         engine.stopReadahead();
     }

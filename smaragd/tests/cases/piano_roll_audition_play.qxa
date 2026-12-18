@@ -15,8 +15,8 @@
   MEASURED (QBX-434, idle box). The hold's START is the arm path's hand-over,
   as on main for an arm while playing (measured on main 620cee6f: the frozen
   voice cut at the hand-over block and the live slot's re-attack of the same
-  note, at full level within ~110 frames), so no E4 window covers the press's
-  own second. The E4 windows tile everything after the release at one note's
+  note, at full level within ~110 frames), so no E4 LEVEL window covers the
+  press's own second (the predictor window below does, QBX-444). The E4 windows tile everything after the release at one note's
   level +-3 %: a doubled E4 reads twice that, a dropped one 0, and either over
   more than ~250 frames of an 8000-frame window leaves the band.
 
@@ -32,6 +32,13 @@
   pre-rolled from P - 4 s). The sine-predictor window below sees both;
   fixed by the engine's crossfade at the seam and the freeze path's run
   replay (shell inv. 97 item 3 (i)).
+
+  QBX-444: THE HOLD'S START IS NOW ASSERTED FRAME BY FRAME. MEASURED ON MAIN
+  (902da469), 4 of 4 runs: the arm's seam dipped the E4 to 0 over the ring's
+  120-frame fade-in - the page dropped it in one frame (0.088 at 97281,
+  0.110 at 96257). FIXED with the arm's mirror of the hand-back crossfade
+  (shell inv. 97 item 3 (i)); the window runs from before the press to the
+  release.
 
   The windows are ABSOLUTE (capture frame N is project frame N: the transport
   starts the device, as in live_midi_on_top). D stays 0 through the hold.
@@ -67,6 +74,14 @@
     <wait-playhead position="336000" timeoutMs="30000"/>
     <toggle-playback play="0"/>
     <dump-playback-capture filename="play.wav" minFrames="330000"/>
+    <!-- QBX-444: frame by frame, the E4 is ONE sine through the hold's START
+         (the arm's seam, 96256 / 97280 / 102400 run to run), the auditioned
+         A4 coming in with the ring's fade-in on top of it, up to the release
+         (the A4 stops hard at 144000+). The A4's share of the E4 predictor's
+         residual stays under ~0.008: ~0.0011 steady, plus a one-frame kink of
+         at most A4/120 where the fade ends (measured 0.004 - 0.005) -->
+    <assert-audio-continuity filename="play.wav" channel="0" startFrame="90000" frameCount="54000"
+                             frequency="329.627557" maxResidual="0.01"/>
     <!-- QBX-439: frame by frame, the E4 is ONE sine from after the release
          (the A4 stops hard at 144000+) through the hand-back to its end -->
     <assert-audio-continuity filename="play.wav" channel="0" startFrame="150000" frameCount="185000"

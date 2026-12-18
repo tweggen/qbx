@@ -19,7 +19,11 @@
         long.wav: a note held LONGER than the 4 s pre-roll when it is handed
         back, so every page re-frozen after the hand-back is past the cap
         and only the freeze path's run replay keeps them in phase with each
-        other (393216, 458752).
+        other (393216, 458752);
+    (D) the E4 of (A)/(B), armed at 2.0 s, disarmed at 2.5 s, RE-ARMED at
+        3.5 s and disarmed at 4.0 s in one play - rearm.wav.
+  Every arm here opens the lane (it closes after each disarm), so the ring's
+  first entry fades in from a fresh fade.
 
   MEASURED ON MAIN (be52a6ce), the case's own construction - every run:
     AT THE SEAM: the re-summed page brought the E4 back at full level in one
@@ -37,9 +41,17 @@
   re-frozen page that continues the freeze path's own run REPLAYS it from
   its origin (twPluginSlotProcessor::resumeFrozenRun_nolock).
 
-  WHAT EACH WINDOW LEAVES OUT, by name: the ARM's seam (the page drops the
-  track hard while the ring fades in: a 120-frame dip, QBX-444) - so (A)/(B)
-  start at 100000 and (C) at 292000; and in (C) the TAIL AND ITS SEAM,
+  QBX-444: THE ARM'S SEAM, the mirror. MEASURED ON MAIN (902da469), every
+  section, 3 of 3 runs: the root page dropped the E4 in one frame at the flip
+  block while the ring faded it IN over 120 frames - the E4 dipped to 0 at
+  the seam and came back over the fade, residual 0.110 at 96257 ((A)/(B)/(D)),
+  0.134 / 0.148 at the re-arm (168960 / 169984) and 0.156 / 0.157 in (C)
+  (288768 / 289792). FIXED: the engine crossfades that page in from the page
+  in hand and the ring fades in over the same frames (AudioEngine::setLiveSeam's
+  arm epoch, shell inv. 97 item 3 (i)). The windows start BEFORE the arm.
+
+  WHAT EACH WINDOW LEAVES OUT, by name: the note's onset, and in (C) the
+  TAIL AND ITS SEAM,
   [336000, 360000) - QBX-445, an open defect: the live run chased this note
   at 6.0 - 4 s and the first re-frozen page at 327680 - 4 s, so the two
   copies differ in phase across the seam, and the pump block that
@@ -80,7 +92,7 @@
     <wait-playhead position="336000" timeoutMs="30000"/>
     <toggle-playback play="0"/>
     <dump-playback-capture filename="a1.wav" minFrames="330000"/>
-    <assert-audio-continuity filename="a1.wav" channel="0" startFrame="100000" frameCount="235000"
+    <assert-audio-continuity filename="a1.wav" channel="0" startFrame="90000" frameCount="245000"
                              frequency="329.627557" maxResidual="0.01"/>
     <wait-ms ms="300"/>
 
@@ -94,7 +106,7 @@
     <wait-playhead position="336000" timeoutMs="30000"/>
     <toggle-playback play="0"/>
     <dump-playback-capture filename="a25.wav" minFrames="330000"/>
-    <assert-audio-continuity filename="a25.wav" channel="0" startFrame="100000" frameCount="235000"
+    <assert-audio-continuity filename="a25.wav" channel="0" startFrame="90000" frameCount="245000"
                              frequency="329.627557" maxResidual="0.01"/>
     <wait-ms ms="300"/>
 
@@ -110,10 +122,30 @@
     <wait-playhead position="480000" timeoutMs="30000"/>
     <toggle-playback play="0"/>
     <dump-playback-capture filename="long.wav" minFrames="470000"/>
-    <assert-audio-continuity filename="long.wav" channel="0" startFrame="292000" frameCount="44000"
+    <assert-audio-continuity filename="long.wav" channel="0" startFrame="280000" frameCount="56000"
                              frequency="329.627557" maxResidual="0.01"/>
     <!-- [336000, 360000) left out: QBX-445 (see the header) -->
     <assert-audio-continuity filename="long.wav" channel="0" startFrame="360000" frameCount="118000"
+                             frequency="329.627557" maxResidual="0.01"/>
+    <wait-ms ms="300"/>
+
+    <!-- ===== (D) arm, disarm, RE-ARM, disarm in one play ================= -->
+    <remove-note clip="0,0" tick="960" key="64"/>
+    <add-note clip="0,0" tick="1920" dur="11520" key="64" velocity="20" channel="0"/>
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead position="96000" timeoutMs="30000"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-playhead position="120000" timeoutMs="30000"/>
+    <arm-track trackPath="0" armed="0"/>
+    <wait-playhead position="168000" timeoutMs="30000"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-playhead position="192000" timeoutMs="30000"/>
+    <arm-track trackPath="0" armed="0"/>
+    <wait-playhead position="336000" timeoutMs="30000"/>
+    <toggle-playback play="0"/>
+    <dump-playback-capture filename="rearm.wav" minFrames="330000"/>
+    <assert-audio-continuity filename="rearm.wav" channel="0" startFrame="56000" frameCount="279000"
                              frequency="329.627557" maxResidual="0.01"/>
     <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"/>
   </actions>

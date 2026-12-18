@@ -12,6 +12,16 @@
   MEASURED ON MAIN (a97fb16c), 2 runs: Stay silent for 1024 frames at the arms
   (96256+1024, 192512+1024) and 905-1929 at the disarms (144504+1929,
   241784+905); Fold silent for 1024 frames at the second arm (192512+1024).
+  QBX-444: AND FRAME BY FRAME THROUGH EVERY ARM (sine-predictor windows, one
+  per channel). MEASURED ON MAIN (902da469): Stay's own arm (the lane opens
+  at 1 s) dipped Stay to 0 over the ring's fade-in, 0.147 at 48128; the
+  folder's arms did not dip (the flip's first entries are summed at full
+  under the page hold, the page cut hard: exact) - they are gated because
+  the fix crossfades that page now and must fade the flux in with it, or
+  the folder doubles. LEFT OUT, not this ticket's: a step at each of the
+  folder's DISARMS on its channel (0.155 at 146433, 0.121 at 242688) and a
+  PHASE step of STAY at the second (0.152 at 242689: Stay's live render
+  re-chased with its note held past the 4 s pre-roll) - QBX-449.
   Env (CMakeLists.txt): SMARAGD_CAPTURE_SPEED=1, RUN_SERIAL.
 -->
 <SActionScript version="1" name="live_flip_staying_folder">
@@ -63,6 +73,16 @@
     <dump-playback-capture filename="fold.wav" minFrames="330000"/>
     <assert-audio-continuity filename="fold.wav" channel="0" startFrame="52000" frameCount="272000" maxGapFrames="64" maxStep="-1" silenceLevel="0.002"/>
     <assert-audio-continuity filename="fold.wav" channel="1" startFrame="52000" frameCount="272000" maxGapFrames="64" maxStep="-1" silenceLevel="0.002"/>
+    <!-- QBX-444: frame by frame through the ARMS - Stay's (the lane opens) and
+         the folder's twice (C armed: Fold joins as the flux, under a page
+         hold). Left out: the folder's disarms (146432, 242688), see the
+         header. -->
+    <assert-audio-continuity filename="fold.wav" channel="0" startFrame="30000" frameCount="206000"
+                             frequency="329.627557" maxResidual="0.01"/>
+    <assert-audio-continuity filename="fold.wav" channel="1" startFrame="90000" frameCount="53000"
+                             frequency="440" maxResidual="0.01"/>
+    <assert-audio-continuity filename="fold.wav" channel="1" startFrame="150000" frameCount="89000"
+                             frequency="440" maxResidual="0.01"/>
     <assert-audio-energy filename="fold.wav" channel="0" startFrame="52000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
     <assert-audio-energy filename="fold.wav" channel="0" startFrame="60000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
     <assert-audio-energy filename="fold.wav" channel="0" startFrame="68000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
