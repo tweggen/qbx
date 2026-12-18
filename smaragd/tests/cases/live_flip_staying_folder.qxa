@@ -22,6 +22,15 @@
   folder's DISARMS on its channel (0.155 at 146433, 0.121 at 242688) and a
   PHASE step of STAY at the second (0.152 at 242689: Stay's live render
   re-chased with its note held past the 4 s pre-roll) - QBX-449.
+  QBX-449 (kept-live-run-is-not-re-chased, playback inv. 17): STAY'S window
+  now runs through BOTH of the folder's disarms and both arms, to 320000.
+  MEASURED ON MAIN (b3f6a602) with that window, 3 of 3 runs: residual
+  0.152027 at 242689, as in live_flip_staying_member. FIXED: a kept plan
+  reposition no longer re-chases a processor whose mapping did not change.
+  STILL LEFT OUT, by name, for QBX-440: the folder's own DISARM seams on
+  channel 1 (146432 and 242688); channel 1's sine windows stop short of them.
+  KNOWN INTERMITTENT, pre-existing: Stay faded in from 0 at 147456 when the
+  folder's flux was gated on the entry before - QBX-455.
   Env (CMakeLists.txt): SMARAGD_CAPTURE_SPEED=1, RUN_SERIAL.
 -->
 <SActionScript version="1" name="live_flip_staying_folder">
@@ -75,9 +84,10 @@
     <assert-audio-continuity filename="fold.wav" channel="1" startFrame="52000" frameCount="272000" maxGapFrames="64" maxStep="-1" silenceLevel="0.002"/>
     <!-- QBX-444: frame by frame through the ARMS - Stay's (the lane opens) and
          the folder's twice (C armed: Fold joins as the flux, under a page
-         hold). Left out: the folder's disarms (146432, 242688), see the
-         header. -->
-    <assert-audio-continuity filename="fold.wav" channel="0" startFrame="30000" frameCount="206000"
+         hold) - and Stay's through the folder's two disarms as well
+         (QBX-449). Left out, for QBX-440: the folder's own disarms on
+         channel 1 (146432, 242688; see the header). -->
+    <assert-audio-continuity filename="fold.wav" channel="0" startFrame="30000" frameCount="290000"
                              frequency="329.627557" maxResidual="0.01"/>
     <assert-audio-continuity filename="fold.wav" channel="1" startFrame="90000" frameCount="53000"
                              frequency="440" maxResidual="0.01"/>

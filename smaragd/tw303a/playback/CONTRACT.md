@@ -483,6 +483,49 @@ Invariants:
     AMENDED BY QBX-438 (2026-12-15): the app asks it for a top-level arrival
     too (it used `requestReposition()` there); the RT's page hold keeps the
     root page the kept blocks were made for under them.
+    AMENDED BY QBX-449 (2026-12-18, the author's rule
+    `kept-live-run-is-not-re-chased`): on a kept run the processors do NOT
+    all `forgetContinuity()` and chase. A processor whose MAPPING is
+    unchanged keeps its own run - its next block starts exactly where its
+    last one ended, the same timeline at the same material position - and
+    is counted in `keptContinuities()`. Its mapping is what the pump hands it
+    that places its material: the same processor (address and a live weak
+    handle, so a new one at a dead one's address is new), the same lag
+    (`insertLin[k]`, QBX-426) and the same feed (the plan's `feedEnabled`
+    and the track's `sequenced`), compared against the mapping it was LAST
+    RENDERED with (`renderedMap_`, swapped in by the first block rendered
+    under each adopted plan, so plans adopted without a block in between do
+    not count). Only a processor that is new to the pump's run, or whose lag
+    or feed moved, forgets continuity and chases at the end of the queue as
+    QBX-436 said: its material position moved. That includes a lag that
+    shrinks by at most `kLiveCatchUpMaxFrames`, which the slot's own rule
+    (plugins inv. 45a) would otherwise take for a live catch-up; a lag
+    change past that bound, or backwards, the slot would reposition by
+    itself anyway (`mat = startPos - autoLag_ != lastEnd_`). A seek, a wrap,
+    a transport edge and `requestReposition()` keep nothing and forget every
+    processor, as before. The re-chase it replaces cost every staying
+    instrument up to a 4 s pre-roll at every arm or disarm of ANOTHER member,
+    in the one block before the clock (11 - 48 ms of a ~42 ms lead: QBX-443's
+    starved ring and dropped block), and a staying note held past the 4 s cap
+    came back at another PHASE (QBX-449: 0.152 at 242689 on Stay's channel in
+    `live_flip_staying_member` / `_folder` on main b3f6a602). A plan adopted
+    by the pump and rendered one block BEFORE its `requestPlanReposition()`
+    arrives (the two are separate atomics) is that processor's last-rendered
+    mapping already: a processor whose lag moved then met the move in that
+    block through its own continuity rule (a reposition, or within the
+    catch-up bound a catch-up), and the kept reposition leaves it there.
+    NOT COVERED, left to QBX-440: the DEPARTING member's own disarm seam when
+    members stay (shell inv. 97 item 3 LIMITS (2)/(4)) - Flip's / Fold's
+    channel in those two cases at 146432 and 242688 has no sine window. Nor
+    QBX-455, found by this gate and pre-existing (main's pump 1 run in 12):
+    the staying track fading in from 0 at the disarm plan's first block when
+    the departing member's flux was gated on the entry before - the ring's
+    fade state, not a processor's continuity (the phase is unchanged).
+    Gates: `playback_test` "QBX-449: a kept plan reposition does not re-chase
+    a kept run" (a kept processor not reset and no pre-roll; a lag shrunk by
+    2048 reset; a `requestReposition()` resets both) and Stay's sine-predictor
+    window through both disarms in `live_flip_staying_member` (A) and
+    `live_flip_staying_folder`.
     A jump INSIDE the covered window needs none: the RT drops what it passed and
     streams on. The reposition is applied BEFORE the ring slot is claimed, so a
     full ring cannot lose it — which matters most in the case a reposition
