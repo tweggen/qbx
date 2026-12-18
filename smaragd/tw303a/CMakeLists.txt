@@ -1389,6 +1389,13 @@ set_tests_properties(devices_input_test PROPERTIES RUN_SERIAL TRUE)
 # wall-clock and opens no device.
 tw_module_test(multi_backend_test           devices/tests/multi_backend_test.cc         tw_devices)
 target_include_directories(multi_backend_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/devices/src)
+# QBX-456: WHOSE render callback a shared output device runs. AsioDevice and
+# AsioBackend are Windows-only, but their choice of callback and their facade
+# lifecycle are the SDK-free devices/src/shared_output.h, which this drives over
+# a fake device modelling AsioDevice's one callback and start refcount. Opens
+# no device and measures nothing wall-clock: NOT RUN_SERIAL.
+tw_module_test(shared_output_test           devices/tests/shared_output_test.cc         tw_devices)
+target_include_directories(shared_output_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/devices/src)
 # The CAPTURE BRIDGE gate (proposal 21 L3a): twGrowingCaptureSource as a data
 # structure, then the whole fan-out end to end over a paced FileAudioInput —
 # pages == WAV == the input file SAMPLE-EXACT at 2 and 6 channels, a
@@ -1404,6 +1411,10 @@ tw_module_test(record_bridge_test           record/tests/record_bridge_test.cc  
 # (a cable between an output and an input) is Windows-manual by nature and is
 # not what this gates.
 tw_module_test(loopback_test                record/tests/loopback_test.cc               tw_record)
+# QBX-456: runLoopback leaves no render callback behind on any return, and the
+# callback it installs owns its state. A deterministic fake duplex device (no
+# threads, no clock), so it runs everywhere and is NOT RUN_SERIAL.
+tw_module_test(loopback_runner_test         record/tests/loopback_runner_test.cc        tw_record)
 target_include_directories(record_bridge_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/devices/src)
 set_tests_properties(record_bridge_test PROPERTIES RUN_SERIAL TRUE TIMEOUT 300
     ENVIRONMENT "TW_RECORD_TEST_DIR=${CMAKE_CURRENT_BINARY_DIR}/record-test")

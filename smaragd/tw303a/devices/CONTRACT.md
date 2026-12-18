@@ -300,6 +300,34 @@ Invariants:
     runs does not restart the driver, a recording alone runs it with the
     output half emitting silence, and closing one facade leaves the other's
     stream untouched.
+    AMENDED BY QBX-456 (2026-12-18): **WHOSE RENDER CALLBACK THE SHARED DEVICE
+    RUNS is decided by the facades registered on it, never "whatever was
+    installed last".** The device has one callback; each output facade
+    registers its own under an owner token, and the device installs the one
+    `SharedRenderSlot` (`devices/src/shared_output.h`) selects: (1) the most
+    recently STARTED facade's — a started facade with no callback runs
+    silence, never another's; (2) with none started, the most recent non-null
+    setter's, which keeps a full-duplex loopback run's callback live from the
+    device's first block when its input starts the driver; (3) a facade that
+    clears its callback or closes takes it with it. A facade is marked started
+    BEFORE its start reference and unmarked AFTER its stop, so a start from
+    refcount 0 swaps the callback with the stream stopped; a swap while
+    another facade holds the device goes through `AsioDevice`'s gated install
+    (callbackValid_ closed, in-flight callback fenced, swapped, reopened —
+    seq_cst on both sides). Before this, `AsioBackend` re-applied its callback
+    only at `openDevice()`, so the Options dialog's fresh backend left "Measure
+    round trip"'s stack lambda on the device the speaker held open, and the
+    next Play ran it: SIGSEGV on the driver thread (the author, US-16x08).
+    `AsioBackend`'s open/close/start/stop/setRenderCallback ARE
+    `SharedDeviceOutput<AsioDevice>`'s attach/detach/start/stop/setCallback, so
+    the rule is gated headlessly by `shared_output_test` over a fake device;
+    `AsioDevice`'s three forwarding calls and its gated install are not
+    compiled by CI and are a Windows hand check. WASAPI, ALSA and CoreAudio
+    own one device and one callback per facade and are not affected.
+    Pre-existing and unchanged: with no output facade started, rule (2) means
+    a stopped facade's callback may still run while an INPUT alone holds the
+    driver, so inv. 3's "nothing forthcoming after stopOutput" holds on ASIO
+    only once the input lets go too.
 32. **THE INPUT CHANNEL SET IS DEMAND-DRIVEN AND GROW-ONLY.** ASIO fixes the
     set at `createBuffers` time and changing it needs the driver STOPPED, so
     `requestChannels(mask)` (new on `AudioInput`, a no-op everywhere else)
@@ -381,7 +409,9 @@ is the only way Phase 2's backend can be exercised at all — run it on BOTH an
 that matters most. `multi_backend_test` (ctest, ALL platforms) covers the
 parts that were deliberately written SDK-free so they could be covered: id
 routing incl. the bare fallback, the buffer-size granularity walk, and the
-de-interleaved converters incl. packed Int24. The CAPTURE backend is
+de-interleaved converters incl. packed Int24. `shared_output_test` (ctest,
+ALL platforms, QBX-456) covers whose callback a shared ASIO device runs
+(inv. 31 as amended) over a fake device. The CAPTURE backend is
 what makes the playback path assertable at all — it is the headless default, so
 every qxa case with a <toggle-playback> runs through it, and
 playback_start_after_edit_position decodes its recording position by position.
