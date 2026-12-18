@@ -265,6 +265,7 @@ void twLivePlan::runDelayLine( DelayLine &line, float *const *io, idx_t channels
     }
     line.write = ( line.write + n ) % cap;
     line.run  += n;
+    line.history = std::min<std::uint64_t>( (std::uint64_t)cap, line.history + n );
     if( line.fadeDone < line.fadeLen )
         line.fadeDone = (std::uint32_t)std::min<std::size_t>( line.fadeLen, line.fadeDone + n );
 }
@@ -291,10 +292,14 @@ void twLivePlan::carryDelayLine( const DelayLine *from, DelayLine &to,
                 if( ++w == to.cap ) w = 0;
             }
         }
-        h = (std::size_t)std::min<std::uint64_t>( h, from->run );
+        // QBX-452: only what `from` really holds, which it counts itself. Its
+        // `run` counts frames since ITS adoption: a plan adopted and replaced
+        // with no block between had run 0 and threw the history away.
+        h = (std::size_t)std::min<std::uint64_t>( h, from->history );
     }
-    to.write = 0;
-    to.run   = 0;
+    to.write   = 0;
+    to.run     = 0;
+    to.history = h;
     // With no line before, the stream ran UNDELAYED: tap 0 is the old tap.
     const std::uint32_t oldDelay = from ? from->delay : 0u;
     to.validFrom = to.delay > h ? (std::uint64_t)( to.delay - h ) : 0u;

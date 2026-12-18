@@ -24,6 +24,25 @@
   Flip's channel at its disarms is QBX-440's (with the latent chain its
   re-summed page can land after the queued lead: 1025 frames in 1 of 3
   runs).
+
+  (C) QBX-452 - grow.wav: Third (no clip, so silent; tw.test.clap.latency
+  4800, armed with Stay) keeps Stay aligned by 4800, and Flip goes to 9600,
+  so Stay's alignment line has a delay on BOTH sides of Flip's disarm (9600
+  -> 4800). A disarm republishes, and the pump can adopt two plans with no
+  block between (it adopts at the top of renderOneBlock and may then idle);
+  twLivePlan::carryDelayLine capped the carried history at the old line's
+  frames run since ITS adoption, so the second carry dropped it and Stay was
+  silent for its delay. MEASURED ON MAIN b3f6a602: 242807+4687 at Flip's
+  second disarm in 1 of 4 runs (the QBX-441 design report: 146551+4683 at
+  the first); with the cap restored on the fix, this case failed 2 of 12
+  (242807+4687, 146551+4683), the fix 0 of 8. playback_test "QBX-452" is
+  the deterministic gate. Gated: Stay (left) from 108000 to the end, through both of
+  Flip's disarms and its second arm; Flip (right) over its first arm.
+  NOT GATED, left to QBX-441: Stay silent 50295+4683 at Third's arm (a new
+  line) and 98422+3660 at Flip's first arm (the line grows past its
+  history), every run; left to QBX-442: Flip's channel silent 194671+9489
+  at its second arm. Sections (A)/(B) do not reach the defect: Stay's line
+  goes to delay 0 at the disarm there, which reads no history.
   Env (CMakeLists.txt): SMARAGD_CAPTURE_SPEED=1, RUN_SERIAL.
 -->
 <SActionScript version="1" name="live_flip_staying_latent">
@@ -182,6 +201,93 @@
     <arm-track trackPath="0" armed="0"/>
     <wait-ms ms="300"/>
 
+    <!-- ===== (C) QBX-452: Stay ALIGNED THROUGH Flip's disarm ======
+         Third (silent: no clip, 4800) keeps Stay aligned by 4800; Flip goes
+         to 9600, so its arm grows Stay's line to 9600 and its disarm takes it
+         back to 4800 - a line with a delay on both sides of the disarm, which
+         is the plan republished back to back. -->
+    <set-option key="transport/constrainDelayCompensation" value="false"/>
+    <add-track index="-1"/>
+    <set-track-name trackPath="2" name="Third"/>
+    <insert-plugin trackPath="2" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <insert-plugin trackPath="2" slotIndex="1" format="clap"
+                   uid="tw.test.clap.latency" name="Smaragd Test Latency" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <set-plugin-param trackPath="2" slotIndex="1" paramId="1" value="4800"/>
+    <set-track-input trackPath="2" input="midi:capture:any"/>
+    <set-plugin-param trackPath="1" slotIndex="1" paramId="1" value="9600"/>
+    <assert-plugin-latency trackPath="1" slotIndex="1" contains="cached=9600|"/>
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead position="48000" timeoutMs="30000"/>
+    <arm-track trackPath="2" armed="1"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-playhead position="96000" timeoutMs="30000"/>
+    <assert-live-plan contains=" backingDelay=4800 "/>
+    <assert-live-plan contains=" lat=Stay:0/0/4800/"/>
+    <arm-track trackPath="1" armed="1"/>
+    <wait-ms ms="200"/>
+    <assert-live-plan contains=" backingDelay=9600 "/>
+    <assert-live-plan contains=" lat=Stay:0/0/9600/"/>
+    <wait-playhead position="144000" timeoutMs="30000"/>
+    <arm-track trackPath="1" armed="0"/>
+    <wait-ms ms="200"/>
+    <assert-live-plan contains=" lat=Stay:0/0/4800/"/>
+    <wait-playhead position="192000" timeoutMs="30000"/>
+    <arm-track trackPath="1" armed="1"/>
+    <wait-playhead position="240000" timeoutMs="30000"/>
+    <arm-track trackPath="1" armed="0"/>
+    <wait-ms ms="200"/>
+    <assert-live-plan contains=" lat=Stay:0/0/4800/"/>
+    <wait-playhead position="336000" timeoutMs="30000"/>
+    <toggle-playback play="0"/>
+    <dump-playback-capture filename="grow.wav" minFrames="330000"/>
+    <assert-audio-continuity filename="grow.wav" channel="0" startFrame="108000" frameCount="216000" maxGapFrames="64" maxStep="-1" silenceLevel="0.002"/>
+    <assert-audio-continuity filename="grow.wav" channel="1" startFrame="52000" frameCount="88000" maxGapFrames="64" maxStep="-1" silenceLevel="0.002"/>
+    <assert-audio-energy filename="grow.wav" channel="0" startFrame="108000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="grow.wav" channel="0" startFrame="116000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="grow.wav" channel="0" startFrame="124000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="grow.wav" channel="0" startFrame="132000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="grow.wav" channel="0" startFrame="140000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="grow.wav" channel="0" startFrame="148000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="grow.wav" channel="0" startFrame="156000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="grow.wav" channel="0" startFrame="164000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="grow.wav" channel="0" startFrame="172000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="grow.wav" channel="0" startFrame="180000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="grow.wav" channel="0" startFrame="188000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="grow.wav" channel="0" startFrame="196000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="grow.wav" channel="0" startFrame="204000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="grow.wav" channel="0" startFrame="212000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="grow.wav" channel="0" startFrame="220000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="grow.wav" channel="0" startFrame="228000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="grow.wav" channel="0" startFrame="236000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="grow.wav" channel="0" startFrame="244000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="grow.wav" channel="0" startFrame="252000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="grow.wav" channel="0" startFrame="260000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="grow.wav" channel="0" startFrame="268000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="grow.wav" channel="0" startFrame="276000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="grow.wav" channel="0" startFrame="284000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="grow.wav" channel="0" startFrame="292000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="grow.wav" channel="0" startFrame="300000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="grow.wav" channel="0" startFrame="308000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="grow.wav" channel="0" startFrame="316000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="grow.wav" channel="1" startFrame="52000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="grow.wav" channel="1" startFrame="60000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="grow.wav" channel="1" startFrame="68000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="grow.wav" channel="1" startFrame="76000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="grow.wav" channel="1" startFrame="84000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="grow.wav" channel="1" startFrame="92000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="grow.wav" channel="1" startFrame="100000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="grow.wav" channel="1" startFrame="108000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="grow.wav" channel="1" startFrame="116000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="grow.wav" channel="1" startFrame="124000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="grow.wav" channel="1" startFrame="132000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <arm-track trackPath="0" armed="0"/>
+    <arm-track trackPath="2" armed="0"/>
+    <wait-ms ms="300"/>
+
     <!-- The split was used, no hold ran into its cap, every tail ended on
          the served page. -->
     <assert-input-meter trackPath="0" contains=" tailTimeouts=0 split="/>
@@ -190,7 +296,7 @@
   </actions>
 
   <assertions>
-    <assert-track-count equals="2"/>
+    <assert-track-count equals="3"/>
   </assertions>
 
 </SActionScript>

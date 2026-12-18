@@ -1236,6 +1236,23 @@ seam, the engine's API (docs/contracts/POSITION_DOMAINS.md):
    item 5; gates `live_metronome_d_change`, `playback_test` "QBX-428"). With
    D = 0 this is M8 byte for byte.
 
+   AMENDED BY QBX-452 (2026-12-18): A DELAY LINE COUNTS ITS OWN HISTORY. The
+   live pump's delay lines (`twLivePlan::DelayLine`, the alignment line of a
+   delayed live track and the D13 bypass line of a latent insert) are carried
+   from plan to plan at adoption (`carryDelayLine`), and how much of the
+   carried ring is real stream is the line's own `history`: what it was
+   handed, plus every block written since, saturating at its capacity. It is
+   NEVER derived from `run`, the frames run since the line's own adoption:
+   the pump adopts at the top of `renderOneBlock()` and may then idle (a full
+   ring, the pace), so a plan can be adopted and replaced with no block
+   between, and a cap at `run` threw away the history the first carry had
+   just put in. Measured on main b3f6a602: a staying track aligned on both
+   sides of a latent member's disarm (another latent member keeping it
+   aligned) was silent for its delay, 242807+4687, in 1 of 4 runs. The gap a
+   line has when it is NEW or GROWS past its history is not this rule's
+   (QBX-441). Gates: `playback_test` "QBX-452" (A -> B -> C with no block on
+   B, and with one) and `live_flip_staying_latent` (C).
+
 Gates: `latency_playback_aligned`, `latency_record_over_latent_mix`, and for
 M8 `latency_runtime_change_playback` (byte-identical to a dry control across a
 shrink, a grow, fifty same-value re-reports and a lone latent track) and

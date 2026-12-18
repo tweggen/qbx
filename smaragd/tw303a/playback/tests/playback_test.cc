@@ -5612,6 +5612,61 @@ int main()
             }
             CHECK(bad == 0, "M10: a new line with no history fades out, is silent, then fades in");
         }
+        // QBX-452: TWO PLANS ADOPTED BACK TO BACK. The pump adopts a plan at
+        // the top of renderOneBlock and may return without rendering (a full
+        // ring, an idle pace); the next call adopts the next plan, carrying
+        // from a line that was never run. The history it was handed is still
+        // history: the line counts it itself, never derives it from the
+        // frames run since adoption. A -> B -> C with no block on B continues
+        // the stream exactly; so does one with a single block on B (the count
+        // grows by what was written, not reset to it); and a line that has
+        // written fewer frames than its delay reports exactly those, so the
+        // count never claims frames it does not hold.
+        {
+            std::vector<float> s0, s1, s2;
+            twLivePlan::DelayLine a = line(s0, 300), b = line(s1, 300), c = line(s2, 300);
+            for (long long k = 0; k < 6; ++k) feed(a, k * BLOCK);
+            twLivePlan::carryDelayLine(&a, b, 64);
+            twLivePlan::carryDelayLine(&b, c, 64);   // no runDelayLine on b
+            int bad = 0;
+            for (long long k = 6; k < 10; ++k) {
+                const std::vector<float> out = feed(c, k * BLOCK);
+                for (length_t i = 0; i < BLOCK; ++i)
+                    if (out[(std::size_t)i] != rampVal(k * BLOCK + i - 300)) ++bad;
+            }
+            printf("  back-to-back carry A->B->C (300): %d of %d frames off the stream, "
+                   "C validFrom=%llu\n", bad, (int)(4 * BLOCK),
+                   (unsigned long long)c.validFrom);
+            CHECK(bad == 0 && c.validFrom == 0,
+                  "QBX-452: a history carried into a plan adopted back to back survives the next carry");
+        }
+        {
+            std::vector<float> s0, s1, s2;
+            twLivePlan::DelayLine a = line(s0, 700), b = line(s1, 700), c = line(s2, 700);
+            for (long long k = 0; k < 8; ++k) feed(a, k * BLOCK);
+            twLivePlan::carryDelayLine(&a, b, 64);
+            feed(b, 8 * BLOCK);                       // ONE block on b (256 < 700)
+            twLivePlan::carryDelayLine(&b, c, 64);
+            int bad = 0;
+            for (long long k = 9; k < 13; ++k) {
+                const std::vector<float> out = feed(c, k * BLOCK);
+                for (length_t i = 0; i < BLOCK; ++i)
+                    if (out[(std::size_t)i] != rampVal(k * BLOCK + i - 700)) ++bad;
+            }
+            printf("  carry A->B, one block, B->C (700): %d frames off, C validFrom=%llu\n",
+                   bad, (unsigned long long)c.validFrom);
+            CHECK(bad == 0 && c.validFrom == 0,
+                  "QBX-452: a carried history grows by each written block, not reset to it");
+        }
+        {
+            std::vector<float> s1, s2;
+            twLivePlan::DelayLine b = line(s1, 400), c = line(s2, 400);
+            twLivePlan::carryDelayLine(nullptr, b, 64);
+            feed(b, 0);                               // 256 frames written, of 400
+            twLivePlan::carryDelayLine(&b, c, 64);
+            CHECK(c.history == (std::uint64_t) BLOCK && c.validFrom == 400u - (std::uint64_t) BLOCK,
+                  "QBX-452: a line's history counts only the frames really written into it");
+        }
     }
 
     // PROPOSAL 60 M10, TRAP T4: AN ARM CHANGES THE WIRING AND D TOGETHER, AND
