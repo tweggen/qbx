@@ -526,6 +526,50 @@ Invariants:
     2048 reset; a `requestReposition()` resets both) and Stay's sine-predictor
     window through both disarms in `live_flip_staying_member` (A) and
     `live_flip_staying_folder`.
+    AMENDED BY QBX-443 (2026-12-18, the author's decision
+    `live-flip-chase-early-missed-block-is-a-bound`): a processor a kept
+    reposition DOES re-chase (its mapping changed: a flip that moves D moves
+    a folder instrument's lag 0 <-> 4800) is CHASED WHEN THE PLAN IS
+    ADOPTED, not by its next block. `applyReposition()` calls
+    `twPluginSlotProcessor::chaseLive(want, rate, insertLin[k])` (plugins
+    inv. 45a as amended): the same reset, chase, pre-roll and live
+    `requestChase()` the block would have made at its material position,
+    with continuity set there, so the block renders only its own frames
+    (bit-identical; `earlyChases()`). A processor `chaseLive()` declines (an
+    effect, one not live-owned) forgets continuity as before. The kept
+    reposition is decided in the call that adopts the plan, a lead (2048
+    frames at 1024) plus up to a block ahead of the clock, where the
+    block's own chase had at most one lead less a block of wake granularity
+    (~42 ms): a reposition-block render took 25 - 33 ms quiet and up to
+    48 ms loaded (QBX-443's measurement on main b3f6a602), and the 48 ms one
+    reached the ring after the RT had played past it - one or two device
+    blocks of the whole live lane at exactly 0. To make "at adoption" exact
+    the app publishes the plan and its kept reposition TOGETHER
+    (`setPlan(plan, keptReposition = true)` stores the request before the
+    generation moves), so no block is rendered under the new plan before
+    the request is seen. WHAT IS LEFT IS COUNTED, NOT HIDDEN: a kept
+    reposition that chased anything opens an account at `want`; the first
+    block committed with the clock not past its start closes it, and if
+    that block starts after `want` (a dead block before it, or positions a
+    catch-up or the pump's own fall-behind skipped) the RT went without
+    `pos - want` frames: ONE `chaseMisses()`, those frames in
+    `chaseMissFrames()`. A seek, a wrap, a transport edge or a request
+    closes it uncounted; the pump's fall-behind keeps it open, so a chase
+    that made the pump late beyond a catch-up is still that chase's miss.
+    The clock is read after the render and before the commit, so a dead
+    block is never counted in time (the RT reaching `pos` between that read
+    and the commit is the one race not seen). Not solved here, QBX-453: a
+    chase so slow that the pump falls behind past `kLiveCatchUpMaxFrames`
+    repositions every processor and chases again in the block (counted as
+    one miss while it lasts). Gates: `playback_test` "QBX-443: a kept
+    reposition chases early; a late chase is counted" (a chase taking 1536
+    frames of clock misses nothing early and one block at the block; one
+    taking 2560 is one counted miss of 512 and no second chase; `chaseLive()`
+    then the block is bit-identical to the block's own chase),
+    `live_flip_chase_miss` (a forced 100 ms chase is one counted miss and
+    the hole is exactly that account) and `live_folder_child_flip`'s
+    continuity window under `chaseMissGaps` with `chaseMisses` bounded
+    (shell inv. 102).
     A jump INSIDE the covered window needs none: the RT drops what it passed and
     streams on. The reposition is applied BEFORE the ring slot is claimed, so a
     full ring cannot lose it — which matters most in the case a reposition

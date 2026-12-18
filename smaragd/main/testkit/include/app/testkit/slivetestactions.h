@@ -104,6 +104,32 @@ private:
     qint64 minHandoffs_ = -1;   // QBX-325
     qint64 minSuperseded_ = -1; // QBX-336
     qint64 maxInputDiscardExcess_ = -1; // QBX-401
+    // QBX-443 (shell inv. 102): the pump's early chases and chase misses.
+    qint64 minEarlyChases_ = -1;
+    qint64 minChaseMisses_ = -1, maxChaseMisses_ = -1;
+    qint64 maxChaseMissFrames_ = -1;
+};
+
+/**
+ * `inject-slow-chase` - TEST SEAM (QBX-443): the next `count` live chases of
+ * a live-owned instrument on the pump thread each sleep `ms` first
+ * (twPluginSlotProcessor::delayLiveChasesForTest): a chase that slow on the
+ * box, wall-clock. `ms="0"` (or count 0) clears it.
+ */
+class SInjectSlowChaseAction : public SAction
+{
+public:
+    SInjectSlowChaseAction() = default;
+    QString name() const override
+    { return QStringLiteral( "inject-slow-chase" ); }
+    QStringList knownAttributes() const override;
+    SApplyResult apply( SProject *project ) override;
+    void writeXml( QDomElement &elem ) const override;
+    bool readXml( const QDomElement &elem, int version ) override;
+
+private:
+    int ms_    = 0;
+    int count_ = 1;
 };
 
 /**
@@ -267,6 +293,13 @@ private:
  *                 sample of a sine already moves by A*w) cannot see. A linear
  *                 crossfade of N frames between two sines of that frequency
  *                 stays near 2*|a - b|/N: the bound tells a ramp from a step.
+ *   chaseMissGaps (QBX-443, shell inv. 102) "1": a silent run longer than
+ *                 maxGapFrames is tolerated only as a COUNTED chase miss of
+ *                 the live pump - there may be at most chaseMisses() such
+ *                 runs, together at most chaseMissFrames() long plus
+ *                 maxGapFrames each. A hole the pump did not count fails as
+ *                 before; one it did is the accepted bound, and the case
+ *                 bounds the counter itself (assert-frozen-lane).
  */
 class SAssertAudioContinuityAction : public SAction
 {
@@ -289,6 +322,7 @@ private:
     double  silenceLevel_  = 0.001;
     double  frequency_     = 0.0;    // Hz; > 0 with maxResidual (QBX-439)
     double  maxResidual_   = -1.0;   // < 0 == not checked
+    bool    chaseMissGaps_ = false;  // QBX-443
 };
 
 /**

@@ -1,0 +1,122 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-443 (shell inv. 102; the author's decision
+  `live-flip-chase-early-missed-block-is-a-bound`): A CHASE STILL TOO SLOW
+  FOR THE EARLY CHASE IS A COUNTED MISS, AND THE HOLE IT LEAVES IS THAT MISS.
+
+  live_folder_child_flip's construction (Fold with NassauDigital, Back a
+  constant sawtooth hard LEFT read by the pump as a frozen input, Late's
+  latent chain moving D 0 -> 4800, Plain armed first so Fold is live), with
+  ONE flip: Late armed at 4.5 s while playing. The kept plan reposition that
+  arm makes re-chases Fold's instrument (its lag moves 0 -> 4800) and Late's,
+  at adoption (LiveGraphPump::applyReposition -> chaseLive). inject-slow-chase
+  makes the first of those chases sleep 100 ms - past the early slack - so
+  the block it was for reaches the ring after the RT played past it.
+
+  The claims: the pump counts it (chaseMisses=1, its frames within the
+  catch-up bound plus a block), and the silent run on Back's channel is
+  accounted for by that count (assert-audio-continuity chaseMissGaps) - with
+  the count not incremented the run is a failure, as it is without the
+  attribute. live_folder_child_flip bounds the same counter on the
+  unforced flips.
+
+  Env (CMakeLists.txt): SMARAGD_CAPTURE_SPEED=1, RUN_SERIAL; no audio input
+  backend (both armed tracks are MIDI instrument tracks).
+-->
+<SActionScript version="1" name="live_flip_chase_miss">
+
+  <setup project="new"/>
+
+  <actions>
+    <set-option key="transport/constrainDelayCompensation" value="false"
+                restoreAtExit="1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-sample trackPath="1" filePath="../test_autosaw.wav" timePos="96000"/>
+    <add-sample trackPath="1" filePath="../test_autosaw.wav" timePos="288000"/>
+    <insert-midi-clip trackPath="2" timePos="0" duration="23040" name="Hits"/>
+    <add-note clip="2,0" tick="6720" dur="7680" key="60" velocity="127" channel="0"/>
+    <add-note clip="2,0" tick="12480" dur="7680" key="60" velocity="127" channel="0"/>
+    <!-- After these, top level is Fold (0); it holds 0,0 .. 0,3. -->
+    <reparent-track source="1" destParent="0" destIndex="-1"/>
+    <reparent-track source="1" destParent="0" destIndex="-1"/>
+    <reparent-track source="1" destParent="0" destIndex="-1"/>
+    <reparent-track source="1" destParent="0" destIndex="-1"/>
+    <set-track-name trackPath="0" name="Fold"/>
+    <set-track-name trackPath="0,0" name="Back"/>
+    <set-track-name trackPath="0,1" name="Notes"/>
+    <set-track-name trackPath="0,2" name="Late"/>
+    <set-track-name trackPath="0,3" name="Plain"/>
+    <set-track-pan trackPath="0,0" pan="-1"/>
+
+    <insert-plugin trackPath="0" slotIndex="0"
+                   format="tw" uid="tw.native.nassaudigital"
+                   name="NassauDigital" vendor="Nassau"
+                   path="" nIn="0" nOut="2"/>
+    <add-zone trackPath="0" slotIndex="0" keyLo="0" keyHi="127" rootKey="60" mode="oneshot">
+      <layer src="file:../test_autosaw.wav"/>
+    </add-zone>
+    <insert-plugin trackPath="0,2" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <insert-plugin trackPath="0,2" slotIndex="1" format="clap"
+                   uid="tw.test.clap.latency" name="Smaragd Test Latency" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <set-plugin-param trackPath="0,2" slotIndex="1" paramId="1" value="4800"/>
+    <assert-plugin-latency trackPath="0,2" slotIndex="1" contains="cached=4800|"/>
+    <insert-plugin trackPath="0,3" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <set-track-input trackPath="0,2" input="midi:capture:any"/>
+    <set-monitor-mode trackPath="0,2" mode="on"/>
+    <set-track-input trackPath="0,3" input="midi:capture:any"/>
+    <set-monitor-mode trackPath="0,3" mode="on"/>
+
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead position="48000" timeoutMs="30000"/>
+    <arm-track trackPath="0,3" armed="1"/>
+    <wait-ms ms="300"/>
+    <assert-live-plan contains=" backingDelay=0 liveLatency=0 constrain=0 "/>
+
+    <!-- THE SLOW CHASE: Late's arm moves D 0 -> 4800, so Fold's instrument
+         (and Late's own) are chased at the kept reposition. The first of
+         those chases sleeps 100 ms: more than the early chase's slack (a
+         lead plus up to a block, 43 - 64 ms at 1024 frames), less than that
+         plus a catch-up (4096 frames, 85 ms), so the pump catches up and
+         the RT goes without for the difference - ONE counted chase miss. -->
+    <wait-playhead position="216000" timeoutMs="30000"/>
+    <inject-slow-chase ms="100" count="1"/>
+    <arm-track trackPath="0,2" armed="1"/>
+    <wait-ms ms="300"/>
+    <assert-live-plan contains=" backingDelay=4800 liveLatency=4800 constrain=0 "/>
+    <wait-playhead position="300000" timeoutMs="30000"/>
+    <toggle-playback play="0"/>
+    <dump-playback-capture filename="miss.wav" minFrames="295000"/>
+
+    <!-- COUNTED: the pump chased early (Fold and Late) and missed ONCE. Its
+         frames are the RT's loss: 3072 measured on a quiet box; bounded at
+         8192, twice the catch-up bound, so a loaded runner whose pump falls
+         behind past a catch-up (and chases again, QBX-453) still reads as
+         this one miss and not as a failure of the count. -->
+    <assert-frozen-lane minEarlyChases="2" minChaseMisses="1" maxChaseMisses="1"
+                        maxChaseMissFrames="8192"/>
+    <!-- ...and the hole on Back's channel IS that miss: a silent run the pump
+         did not count fails here. -->
+    <assert-audio-continuity filename="miss.wav" channel="0"
+                             startFrame="120000" frameCount="170000"
+                             maxGapFrames="64" maxStep="-1"
+                             silenceLevel="0.002" chaseMissGaps="1"/>
+    <arm-track trackPath="0,2" armed="0"/>
+    <arm-track trackPath="0,3" armed="0"/>
+    <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="1"/>
+  </assertions>
+
+</SActionScript>

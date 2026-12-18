@@ -5724,3 +5724,86 @@ reports 0), the hand-back while stopped against a sustained note (stopped,
 the sequenced feed is masked), a hold inside an ARRANGEMENT root (the same
 closure, asked per root), Windows and macOS. Hand checks: a mouse glissando,
 a touch chord on a touchscreen, an audition while playing on a latent chain.
+
+## inv. 102 — a flip that moves a live processor's mapping CHASES IT WHEN THE PLAN IS ADOPTED, and a chase still too slow for that is a COUNTED, BOUNDED miss, never an unexplained hole (QBX-443)
+
+The author's decision (2026-12-18, thinktank convention
+`live-flip-chase-early-missed-block-is-a-bound`): where a flip changes a live
+processor's mapping (a folder instrument's lag, when the flip moves D) the
+re-chase is unavoidable; it is rendered as soon as the new plan is adopted,
+not when the clock is one block away, and a block still missed beyond that
+under overload is an accepted limit - counted, reported and gated as a bound,
+never hidden and never a loosened silence check without a counter.
+
+1. **THE PLAN AND ITS KEPT REPOSITION REACH THE PUMP TOGETHER.** An arm, a
+   top-level arrival and the end of a disarm tail publish with
+   `publishPlan(..., keptReposition = true)`, which hands the pump
+   `setPlan(plan, true)`: the request is stored before the plan's generation
+   moves, so the pump call that adopts the plan makes the kept reposition
+   (playback inv. 17) in that same call. Two separate calls (as before) left a
+   window in which a block was rendered under the new plan first, and that
+   block met the moved lag by the processor's own continuity rule - at the
+   block.
+2. **THE CHASE IS MADE AT ADOPTION.** The kept reposition calls
+   `twPluginSlotProcessor::chaseLive()` for every processor whose mapping
+   changed (playback inv. 17 and plugins inv. 45a as amended by QBX-443): the
+   reset, chase, pre-roll and live `requestChase()` the block would have made,
+   at the block's material position, a lead plus up to a block ahead of the
+   clock; the block itself then renders only its frames, bit-identically.
+3. **WHAT IS LEFT IS COUNTED AND REPORTED.** `LiveGraphPump::chaseMisses()` /
+   `chaseMissFrames()` (and `earlyChases()`): a kept-reposition chase whose
+   first block reached the ring after the RT had played past the chased
+   position is one miss, with the frames the RT went without. Reported in
+   `SLiveMonitor::describe()` (APPENDED: ` earlyChases= chaseMisses=
+   chaseMissFrames=`) and `assert-frozen-lane` (`minEarlyChases`,
+   `minChaseMisses`/`maxChaseMisses`, `maxChaseMissFrames`), and logged as a
+   WARNING (`[live] CHASE MISS`).
+4. **A HOLE IS ACCEPTED ONLY AS THAT COUNT.** `assert-audio-continuity
+   chaseMissGaps="1"` tolerates a silent run longer than `maxGapFrames` only
+   while there are no more such runs than counted misses and no more silence
+   than the counted frames (plus `maxGapFrames` a run); any other run fails as
+   it always did. The flip cases bound the counter itself.
+
+MEASURED (L1 regime: a concurrent `ctest -j6` plus 10 CPU spinners on 12
+cores, the regime QBX-443's report used): `live_folder_child_flip`, 35 runs a binary: main 4c888ad8 (QBX-449
+merged, so the staying tracks are no longer re-chased) holed 4 runs - every
+time 1024 frames at 434176, the second disarm's first block, the ring
+`starved:1 dropped:1`; with the early chase 1 run had a hole, a counted miss
+of 3072 frames at 434176 whose silent run was exactly that account
+(`3072@434176`), and no other run missed. `live_flip_staying_folder` held no
+chase hole on either binary (0 of 35 since QBX-449); its one ~1026-frame run
+on the DEPARTING Fold's channel at a disarm, 1 of 35 on BOTH binaries with
+`earlyChases=0`, is inv. 97 item 3 LIMITS (2), QBX-440's.
+
+Gates: `playback_test` "QBX-443: a kept reposition chases early; a late chase
+is counted" (deterministic: the chase's duration is stamped onto the engine
+clock from the processor's chase hook - 1536 frames misses nothing early and
+one block at the block, 2560 is one counted miss of 512 frames and no second
+chase, and `chaseLive()` then the block is bit-identical to the block's own
+chase); `live_flip_chase_miss` (`inject-slow-chase` makes the arm's first
+chase sleep 100 ms: one counted miss, and the silent run on Back's channel is
+exactly that account); `live_folder_child_flip` (the continuity window under `chaseMissGaps`, `minEarlyChases="6"` - Fold at
+all four flips, Late's sine at both arms - and at most ONE miss of at most
+`kLiveCatchUpMaxFrames` plus a block, 5120 frames, a run: beyond that the pump
+falls behind and repositions, QBX-453).
+SABOTAGE (each arm from its own saved bytes, rebuilt, restored and rebuilt):
+**1** the chase left to the block (`applyReposition()` forgetting instead of
+`chaseLive()`, i.e. main's behaviour) fails `playback_test` (A) - at a chase
+of 1536 frames ONE miss of 1024 (`early=0 misses=1 missFrames=1024`) where
+the early chase has none - and (B) (a miss of 1536 instead of 512), and fails
+`live_flip_chase_miss` and `live_folder_child_flip` (`earlyChases 0 below
+2` / `below 6`); **2** the miss not counted (`settleChaseAccount()` without
+its two increments) fails `playback_test` (B) and `live_flip_chase_miss`
+twice - `chaseMisses 0 below 1`, and the continuity window's `silent runs the
+pump did NOT count as chase misses - runs over 64: 1 [3072@218112]` -
+while `live_folder_child_flip` passes it (no miss on a quiet box: its bound
+is a load claim, the forced case is the count's gate).
+**NOT GATED / LIMITS:** a chase so slow that the pump falls behind by more
+than `kLiveCatchUpMaxFrames` repositions every processor and chases again in
+the block (QBX-453; counted here as one miss for as long as it lasts); the RT
+reaching a block's start in the microseconds between the pump's clock read
+and its commit is not counted (the entry is then an instant late); an
+EFFECT is not chased early (a forgotten effect's reset costs nothing worth
+moving); a plain reposition (start, seek, wrap) renders its block at the
+clock's next frame, so there is no earlier moment to chase it; Windows and
+macOS.

@@ -1304,6 +1304,21 @@ Known debt:
     ≥ 4096-frame pre-roll, which is dearer than the block and so made the next
     wake-up late too. Gated in plugins_test (`testLiveCatchUp`, on a thread of
     its own because `markLiveThread()` is sticky) and playback_test QBX-214 T5.
+    AMENDED BY QBX-443 (2026-12-18): `chaseLive(startPos, rate, lag)` is the
+    generator's reposition made AHEAD of its block, by the pump that adopts a
+    kept plan reposition (playback inv. 17 as amended). Under the lock, for a
+    live-owned generator on the live thread at the prepared rate only: reset,
+    pre-roll (inv. 40, at `mat = startPos - lag`, through the same
+    `repositionGenerator_nolock()` render()'s discontinuous page uses, so the
+    two cannot drift), the live source's `requestChase()`, then `lastEnd_ =
+    mat` - the block at `startPos` then continues the run and renders only its
+    frames, bit-identically to the chase render() would have made there.
+    Anything else returns false untouched (the caller forgets continuity). A
+    block that arrives LATER than `mat` because the chase itself made the pump
+    late is within this rule's bound a catch-up, not a second chase. Test
+    seams at the chase's end (live thread, live-owned only):
+    `setLiveChaseHookForTest()` (per processor; a harness stamps the clock
+    there) and `delayLiveChasesForTest(ms, count)` (process-wide sleep).
 
 46. **THE PROCESSOR HOLDS TWO EVENT SOURCES.** `events_` is THE FEED
     (`setEventSource`, owned by `STrack::syncInstrumentSlot()`, also read by
