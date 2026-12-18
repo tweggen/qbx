@@ -224,6 +224,39 @@ public:
     // run's voices instead of chasing them. Reached through SPluginSlot.
     void forgetContinuity();
 
+    // CHASE EARLY (QBX-443, the author's decision
+    // `live-flip-chase-early-missed-block-is-a-bound`; plugins inv. 45a as
+    // amended).
+    // What forgetContinuity() makes the NEXT block do, done NOW: for a
+    // LIVE-OWNED GENERATOR on the pump thread, reset + chase + pre-roll to the
+    // material position of the block at `startPos` (startPos - `lag`, the
+    // block's insertLin, exactly as render() places it: plugins inv. 40 and
+    // D10), re-state the live source's held notes, and set continuity there -
+    // so the block at `startPos`, when it comes, renders only its own frames.
+    // The pump calls it when it ADOPTS a kept plan reposition that changed
+    // this processor's mapping (playback inv. 17), a lead ahead of the clock,
+    // instead of leaving the chase to the block one block ahead of it.
+    // Returns false and does NOTHING for anything else - an effect, a slot
+    // not live-owned, a call off the pump thread, a sample rate the slot is
+    // not prepared for, no instance - and the caller then forgets continuity
+    // as before. Bit-identical to the chase render() would have made at the
+    // block: the same reset, the same pre-roll span and events, the same
+    // requestChase(), only earlier.
+    bool chaseLive( offset_t startPos, int sampleRate, std::uint32_t lag = 0 );
+
+    // TEST SEAMS for a SLOW CHASE (QBX-443). Both act at the one place a
+    // live-owned generator's reposition chase ends on the pump thread - in
+    // chaseLive() and in render()'s own reposition branch alike - after the
+    // pre-roll and before the block (if any) is rendered.
+    //   * the HOOK (per processor) is called with the chased material
+    //     position: a harness that stamps the engine clock forward inside it
+    //     gets a chase that took exactly that long, deterministically. Set
+    //     it while nothing renders the processor.
+    //   * the DELAY (process-wide) makes the next `count` such chases sleep
+    //     `ms` first: a chase that slow on a real box, for a qxa.
+    void setLiveChaseHookForTest( std::function<void( offset_t )> hook );
+    static void delayLiveChasesForTest( int ms, int count );
+
     // --- live ownership (proposal 21 L1a, design D2/D4) ---------------------
     //
     // THE OWNERSHIP GUARD. While a slot is live-owned its processor belongs to
@@ -616,6 +649,11 @@ private:
     // Returns where the DSP was chased (P - K), or `pos` when nothing was
     // pre-rolled.
     offset_t preRoll_nolock( offset_t pos, int sampleRate );
+    // A GENERATOR'S REPOSITION at material position `mat` (plugins inv. 40):
+    // reset, then the freeze path's resume (QBX-439) or the pre-roll, then the
+    // live source's chase. render()'s reposition branch and chaseLive()
+    // (QBX-443) are this one body, so the two cannot drift.
+    void  repositionGenerator_nolock( offset_t mat, int sampleRate, bool liveThread );
     // QBX-439: rebuild the state the freeze path's own run had at `pos` (its
     // frozenEnd_) by replaying it from its origin, output discarded: reset,
     // chase at frozenOrigin_, [frozenOrigin_, frozenStart_) exactly as the
@@ -776,6 +814,8 @@ private:
     // The live half of the feed (proposal 21 L1a). Swapped under mutex_ like
     // events_, collected only while liveOwned_.
     std::shared_ptr<const twEventSource> liveEvents_;
+    // setLiveChaseHookForTest() (QBX-443). Empty outside the harness.
+    std::function<void( offset_t )>      liveChaseHook_;
     twEventBlock                         liveBlock_;   // per-call scratch
     bool                                 liveOwned_ = false;
     twLiveTransport                      liveTx_;

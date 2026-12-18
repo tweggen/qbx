@@ -7,8 +7,10 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstring>
 #include <limits>
+#include <thread>
 
 namespace audio {
 
@@ -1390,6 +1392,133 @@ offset_t twPluginSlotProcessor::preRoll_nolock( offset_t pos, int sampleRate )
     return p0;
 }
 
+namespace {
+// delayLiveChasesForTest() (QBX-443): process-wide, like the refusal counter.
+std::atomic<int> g_liveChaseDelayMs{ 0 };
+std::atomic<int> g_liveChaseDelayCount{ 0 };
+}  // namespace
+
+void twPluginSlotProcessor::setLiveChaseHookForTest( std::function<void( offset_t )> hook )
+{
+    std::lock_guard<std::mutex> lock( mutex_ );
+    liveChaseHook_ = std::move( hook );
+}
+
+void twPluginSlotProcessor::delayLiveChasesForTest( int ms, int count )
+{
+    g_liveChaseDelayMs.store( ms, std::memory_order_release );
+    g_liveChaseDelayCount.store( count, std::memory_order_release );
+}
+
+// CHASE EARLY (QBX-443; plugins inv. 45a as amended). Exactly render()'s
+// reposition of a live-owned generator at the block's material position,
+// without the block:
+// the same reset, the same pre-roll, the same live chase, and continuity set
+// where the block will start - so render() at startPos finds `mat == lastEnd_`
+// and renders only its frames. Nothing here for anything render() would not
+// reposition the same way: an effect (a forgotten effect resets at its next
+// page, which costs nothing worth moving), a slot the pump does not own, a
+// call off the pump thread, an unprepared rate (render() re-prepares and
+// forgets continuity itself) - the caller forgets continuity instead.
+bool twPluginSlotProcessor::chaseLive( offset_t startPos, int sampleRate, std::uint32_t lag )
+{
+    std::lock_guard<std::mutex> lock( mutex_ );
+    if( !isGenerator_ || !liveOwned_ || instances_.empty() ) return false;
+    if( !twRtThreadGuard::onLiveThread() ) return false;
+    if( sampleRate > 0 && sampleRate != preparedRate_ ) return false;
+    ensureScratch_nolock();
+    const offset_t mat = startPos - (offset_t)lag;
+    TW_LOGD( "plugins", "[slot] live chase EARLY to %lld (block at %lld, lag %u); "
+             "reset + chase + pre-roll", (long long)mat, (long long)startPos, (unsigned)lag );
+    repositionGenerator_nolock( mat, sampleRate, /*liveThread=*/true );
+    haveFrozenRun_ = false;   // what forgetContinuity() would have cleared
+    lastEnd_       = mat;
+    haveLastEnd_   = true;
+    return true;
+}
+
+// THE GENERATOR'S REPOSITION (plugins inv. 40), one body for render()'s
+// discontinuous page and for chaseLive() (QBX-443, inv. 45a as amended).
+void twPluginSlotProcessor::repositionGenerator_nolock( offset_t mat, int sampleRate,
+                                                        bool liveThread )
+{
+    resetInstances_nolock();
+    // QBX-439: A FROZEN PAGE THAT CONTINUES THE FREEZE PATH'S OWN RUN
+    // is not a reposition of that run, even though another renderer
+    // moved lastEnd_ in between: the pump's disarm TAIL renders this
+    // processor between the freeze path's re-frozen pages (the
+    // ownership was released at the disarm, shell inv. 97 item 3).
+    // A fresh pre-roll there starts from max(held note, P - 4 s), so
+    // a note held longer than the cap came back at another PHASE on
+    // this page than on the run's previous one - measured as a step
+    // of 0.3 - 0.75 rad at 262144 / 327680 after a hand-back. So the
+    // run is REPLAYED from its own origin instead: the page is then
+    // exactly what the uninterrupted run would have rendered.
+    const bool resume = !liveThread && haveFrozenRun_ && mat == frozenEnd_;
+    if( resume ) {
+        resumeFrozenRun_nolock( mat, sampleRate );
+    } else {
+        // THE PRE-ROLL IS PART OF THE FEED (proposal 21 L1a, design D2).
+        // It chases and re-plays `events_`, so running it with the feed
+        // MASKED would put the sequenced material into the DSP by the back
+        // door and a stopped live lane would sound the arrangement's held
+        // notes — the exact thing the mask exists to prevent. With no feed
+        // there is nothing behind this position to rebuild.
+        offset_t origin = mat;
+        if( !liveOwned_ || liveTx_.feedEnabled )
+            origin = preRoll_nolock( mat, sampleRate );
+        // A frozen page that repositions starts the freeze path's run;
+        // a pump block's leaves it where it was.
+        if( !liveThread ) {
+            haveFrozenRun_ = true;
+            frozenOrigin_  = origin;
+            frozenStart_   = mat;
+        }
+    }
+
+    // AND THE LIVE HALF, which the pre-roll above cannot rebuild.
+    //
+    // resetInstances_nolock() has just silenced EVERY voice, including
+    // the note the performer is holding down right now. The pre-roll
+    // restores what the SEQUENCED feed was sounding, because it can:
+    // that material is a function of position. A live note is not. It
+    // exists only in the live source's own held table, so unless the
+    // source is asked to re-state it, the key stays down and the sound
+    // is gone until the user lifts and presses again.
+    //
+    // Heard as: while RECORDING, every note played on a MIDI keyboard
+    // is cut off a block or two after it starts. Only while the
+    // transport runs, because a STOPPED pump runs a virtual counter that
+    // never repositions, while a running one follows the engine clock.
+    // (QBX-214: the "often" was not load. On Windows the pump's idle nap
+    // overslept to the 15.6 ms tick, past an ASIO lead of 10.7 ms, so it
+    // was EVERY wake-up; and a small fall-behind is now a catch-up that
+    // resets nothing, so this path is left to real seeks.)
+    //
+    // requestChase() makes the next collect emit the held notes as
+    // note-ons at offset 0, which is the SAME mechanism design D4 uses
+    // at live start. It is asked of the live source ALONE: re-issuing
+    // the merged chase here would double every sequenced note the
+    // pre-roll just rebuilt.
+    if( liveOwned_ && liveEvents_ )
+        liveEvents_->requestChase();
+
+    // TEST SEAMS (QBX-443): a chase that takes this long. Only a LIVE chase -
+    // a live-owned slot on the pump thread - so no frozen page ever waits.
+    if( liveThread && liveOwned_ ) {
+        if( g_liveChaseDelayCount.load( std::memory_order_relaxed ) > 0 ) {
+            int n = g_liveChaseDelayCount.load( std::memory_order_acquire );
+            while( n > 0 && !g_liveChaseDelayCount.compare_exchange_weak(
+                                n, n - 1, std::memory_order_acq_rel ) ) {}
+            if( n > 0 ) {
+                const int ms = g_liveChaseDelayMs.load( std::memory_order_acquire );
+                if( ms > 0 ) std::this_thread::sleep_for( std::chrono::milliseconds( ms ) );
+            }
+        }
+        if( liveChaseHook_ ) liveChaseHook_( mat );
+    }
+}
+
 void twPluginSlotProcessor::resumeFrozenRun_nolock( offset_t pos, int sampleRate )
 {
     if( instances_.empty() ) return;
@@ -1849,66 +1978,7 @@ void twPluginSlotProcessor::render( const sample_t *const *in, sample_t **out,
                      "reset + chase + pre-roll",
                      (long long)mat,
                      haveLastEnd_ ? (long long)lastEnd_ : -1LL );
-            resetInstances_nolock();
-            // QBX-439: A FROZEN PAGE THAT CONTINUES THE FREEZE PATH'S OWN RUN
-            // is not a reposition of that run, even though another renderer
-            // moved lastEnd_ in between: the pump's disarm TAIL renders this
-            // processor between the freeze path's re-frozen pages (the
-            // ownership was released at the disarm, shell inv. 97 item 3).
-            // A fresh pre-roll there starts from max(held note, P - 4 s), so
-            // a note held longer than the cap came back at another PHASE on
-            // this page than on the run's previous one - measured as a step
-            // of 0.3 - 0.75 rad at 262144 / 327680 after a hand-back. So the
-            // run is REPLAYED from its own origin instead: the page is then
-            // exactly what the uninterrupted run would have rendered.
-            const bool resume = !liveThread && haveFrozenRun_ && mat == frozenEnd_;
-            if( resume ) {
-                resumeFrozenRun_nolock( mat, sampleRate );
-            } else {
-                // THE PRE-ROLL IS PART OF THE FEED (proposal 21 L1a, design D2).
-                // It chases and re-plays `events_`, so running it with the feed
-                // MASKED would put the sequenced material into the DSP by the back
-                // door and a stopped live lane would sound the arrangement's held
-                // notes — the exact thing the mask exists to prevent. With no feed
-                // there is nothing behind this position to rebuild.
-                offset_t origin = mat;
-                if( !liveOwned_ || liveTx_.feedEnabled )
-                    origin = preRoll_nolock( mat, sampleRate );
-                // A frozen page that repositions starts the freeze path's run;
-                // a pump block's leaves it where it was.
-                if( !liveThread ) {
-                    haveFrozenRun_ = true;
-                    frozenOrigin_  = origin;
-                    frozenStart_   = mat;
-                }
-            }
-
-            // AND THE LIVE HALF, which the pre-roll above cannot rebuild.
-            //
-            // resetInstances_nolock() has just silenced EVERY voice, including
-            // the note the performer is holding down right now. The pre-roll
-            // restores what the SEQUENCED feed was sounding, because it can:
-            // that material is a function of position. A live note is not. It
-            // exists only in the live source's own held table, so unless the
-            // source is asked to re-state it, the key stays down and the sound
-            // is gone until the user lifts and presses again.
-            //
-            // Heard as: while RECORDING, every note played on a MIDI keyboard
-            // is cut off a block or two after it starts. Only while the
-            // transport runs, because a STOPPED pump runs a virtual counter that
-            // never repositions, while a running one follows the engine clock.
-            // (QBX-214: the "often" was not load. On Windows the pump's idle nap
-            // overslept to the 15.6 ms tick, past an ASIO lead of 10.7 ms, so it
-            // was EVERY wake-up; and a small fall-behind is now a catch-up that
-            // resets nothing, so this path is left to real seeks.)
-            //
-            // requestChase() makes the next collect emit the held notes as
-            // note-ons at offset 0, which is the SAME mechanism design D4 uses
-            // at live start. It is asked of the live source ALONE: re-issuing
-            // the merged chase here would double every sequenced note the
-            // pre-roll just rebuilt.
-            if( liveOwned_ && liveEvents_ )
-                liveEvents_->requestChase();
+            repositionGenerator_nolock( mat, sampleRate, liveThread );
         }
         // The freeze path's run follows its own pages only: its first page,
         // and each page that starts where it ended. A pump block moves

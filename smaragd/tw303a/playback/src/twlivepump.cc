@@ -43,12 +43,15 @@ LiveGraphPump::~LiveGraphPump()
     stop();
 }
 
-void LiveGraphPump::setPlan( std::shared_ptr<const twLivePlan> plan )
+void LiveGraphPump::setPlan( std::shared_ptr<const twLivePlan> plan, bool keptReposition )
 {
     {
         std::lock_guard<std::mutex> lock( planMutex_ );
         plan_ = std::move( plan );
     }
+    // QBX-443: BEFORE the generation: the pump acquires planGen_ first and the
+    // request after it, so the call that adopts this plan sees the request.
+    if( keptReposition ) planRepositionReq_.store( true, std::memory_order_release );
     planGen_.fetch_add( 1, std::memory_order_release );
 }
 
@@ -72,6 +75,9 @@ void LiveGraphPump::resetStats()
     forcedLateCatchUpFrames_.store( 0, std::memory_order_relaxed );
     tornReads_.store( 0, std::memory_order_relaxed );
     loopPasses_.store( 0, std::memory_order_relaxed );
+    earlyChases_.store( 0, std::memory_order_relaxed );
+    chaseMisses_.store( 0, std::memory_order_relaxed );
+    chaseMissFrames_.store( 0, std::memory_order_relaxed );
 }
 
 // --------------------------------------------------------------- the thread
@@ -136,6 +142,20 @@ void LiveGraphPump::loop()
 #endif
 }
 
+namespace {
+// What the pump hands insert `k` of `t` that decides WHERE on the timeline its
+// material is and what its chase rebuilds: the lag (QBX-426's insertLin) and
+// whether the sequenced feed reaches it (the transport applied on adoption).
+std::uint32_t insertLag( const twLiveTrackPlan &t, std::size_t k )
+{
+    return k < t.insertLin.size() ? t.insertLin[k] : 0u;
+}
+bool insertFeed( const twLivePlan &plan, const twLiveTrackPlan &t )
+{
+    return plan.transport.feedEnabled && t.sequenced;
+}
+}  // namespace
+
 // ONE EXPLICIT REPOSITION, THROUGH THE PLAN (design D2/D4) -- never through the
 // app, which is not on this thread and does not know when a block boundary is.
 // A generator then resets, chases and pre-rolls on its next render; an effect
@@ -146,7 +166,7 @@ void LiveGraphPump::loop()
 // hold it forever -- so the run id is bumped here and the consumer drops the
 // stale entries on its next call, which is what unblocks the producer.
 void LiveGraphPump::applyReposition( const twLivePlan &plan, offset_t want,
-                                     bool keepsTimeline, bool keepRun )
+                                     bool keepsTimeline, bool keepRun, bool fellBehind )
 {
     nextPos_    = want;
     blockIndex_ = 0;
@@ -184,6 +204,25 @@ void LiveGraphPump::applyReposition( const twLivePlan &plan, offset_t want,
     // own rule would take for a live catch-up (a lag shrinking by at most
     // kLiveCatchUpMaxFrames) is therefore still a reposition. A seek, a wrap,
     // a transport edge or requestReposition() (no keepRun) forgets every one.
+    //
+    // QBX-443 (the author's decision `live-flip-chase-early-missed-block-is-
+    // a-bound`; inv. 17 as amended): ON A KEPT RUN THE CHASE IS MADE NOW, NOT
+    // BY THE BLOCK. A processor whose mapping changed must be re-chased - its
+    // material position moved (a flip that moves D moves a folder
+    // instrument's lag 0 <-> 4800) - and forgetContinuity() left that chase
+    // to the block at `want`, which the pace renders only once the clock is
+    // within one lead of it (~42 ms at 1024 frames), the reset + chase + up
+    // to 4 s of pre-roll included: 25 - 48 ms measured, and on a loaded box
+    // the block came back after the RT had played past it - one or two
+    // device blocks of the whole live lane at exactly 0. chaseLive() runs
+    // that same chase HERE, where the kept plan is adopted: the position is
+    // already known (`want`, the end of the queue) and the clock is a whole
+    // lead plus up to a block behind it, so the chase has that much more
+    // time and the block itself only renders its frames. A processor
+    // chaseLive() declines (an effect, nothing owned) forgets continuity as
+    // before. A chase still too slow for that is counted, never hidden
+    // (chaseMisses(), settleChaseAccount()).
+    bool chased = false;
     for( const twLiveTrackPlan &t : plan.tracks )
         for( std::size_t k = 0; k < t.inserts.size(); ++k ) {
             const std::shared_ptr<audio::twPluginSlotProcessor> &sp = t.inserts[k];
@@ -192,23 +231,33 @@ void LiveGraphPump::applyReposition( const twLivePlan &plan, offset_t want,
                 keptContinuities_.fetch_add( 1, std::memory_order_relaxed );
                 continue;
             }
+            if( keepRun ) {
+                chased = true;
+                if( sp->chaseLive( want, plan.sampleRate, insertLag( t, k ) ) ) {
+                    earlyChases_.fetch_add( 1, std::memory_order_relaxed );
+                    continue;
+                }
+            }
             sp->forgetContinuity();
         }
+    // THE MISS ACCOUNT (QBX-443). A kept reposition that re-chased anything
+    // opens one, at `want`, unless one is open already (two flips inside one
+    // block: the earlier position is where the RT may first go without).
+    // Any other reposition while one is open: a FALL-BEHIND (no request, the
+    // clock past the queue by more than a catch-up - the chase made the pump
+    // that late, QBX-453's road) keeps it open, so the frames it costs are
+    // the chase's; a seek, a wrap, a transport edge or a request starts
+    // positions that have nothing to do with it, and closes it uncounted.
+    if( keepRun ) {
+        if( chased && !chasePending_ ) {
+            chasePending_ = true;
+            chaseAt_      = want;
+        }
+    } else if( chasePending_ && !fellBehind ) {
+        chasePending_ = false;
+    }
 }
 
-namespace {
-// What the pump hands insert `k` of `t` that decides WHERE on the timeline its
-// material is and what its chase rebuilds: the lag (QBX-426's insertLin) and
-// whether the sequenced feed reaches it (the transport applied on adoption).
-std::uint32_t insertLag( const twLiveTrackPlan &t, std::size_t k )
-{
-    return k < t.insertLin.size() ? t.insertLin[k] : 0u;
-}
-bool insertFeed( const twLivePlan &plan, const twLiveTrackPlan &t )
-{
-    return plan.transport.feedEnabled && t.sequenced;
-}
-}  // namespace
 
 bool LiveGraphPump::keptMapping( const twLivePlan &plan, const twLiveTrackPlan &t,
                                  std::size_t k ) const
@@ -219,6 +268,40 @@ bool LiveGraphPump::keptMapping( const twLivePlan &plan, const twLiveTrackPlan &
         if( m.key == p && !m.proc.expired() )
             return m.lag == insertLag( t, k ) && m.feed == insertFeed( plan, t );
     return false;   // not rendered under the last plan: new to the pump's run
+}
+
+// QBX-443: THE MISS ACCOUNT OF A CHASE. The RT has played past a block's
+// start once the clock's next frame is beyond it, so a block committed with
+// `nextFrame > pos` is DEAD (the consumer drops it: the RT went without), and
+// so is every position a catch-up or a fall-behind reposition skipped. The
+// account opened at chaseAt_ closes at the first block committed with the
+// clock not past its start: the frames [chaseAt_, pos) were played without
+// the pump's entry, and if there are any, that is ONE chase miss of that many
+// frames (chaseMisses(), chaseMissFrames()). Read with the clock AFTER the
+// render and before the commit, so a dead block is never counted as in time;
+// the RT reaching `pos` in the few microseconds between this read and the
+// commit is the one race it does not see (it then counts nothing, the entry
+// having been there an instant late). A torn or invalid reading settles
+// nothing: the next commit asks again. Stopped, nothing is due.
+void LiveGraphPump::settleChaseAccount( offset_t pos, length_t block, bool playing )
+{
+    if( !playing ) {
+        chasePending_ = false;
+        return;
+    }
+    twEnginePosition p = clock_.read();
+    if( p.torn ) p = clock_.read();
+    if( !p.valid() ) return;
+    if( (offset_t)p.nextFrame > pos ) return;   // dead: the next block decides
+    chasePending_ = false;
+    if( pos > chaseAt_ ) {
+        chaseMisses_.fetch_add( 1, std::memory_order_relaxed );
+        chaseMissFrames_.fetch_add( (std::uint64_t)( pos - chaseAt_ ), std::memory_order_relaxed );
+        TW_LOGW( "playback", "[live] CHASE MISS: the chase at %lld reached the ring only "
+                 "at %lld (%lld frames, %lld blocks, the RT went without)",
+                 (long long)chaseAt_, (long long)pos, (long long)( pos - chaseAt_ ),
+                 (long long)( ( pos - chaseAt_ + (offset_t)block - 1 ) / (offset_t)block ) );
+    }
 }
 
 // ---------------------------------------------------------------- one block
@@ -354,6 +437,10 @@ bool LiveGraphPump::renderOneBlock()
 
     bool     reposition = forced || !havePos_ || ( havePos_ && playing != wasPlaying_ );
     bool     catchUp    = false;
+    // QBX-443: the clock past the queue by more than a catch-up, nothing
+    // requested - a reposition the pump's own lateness made (applyReposition()
+    // keeps an open miss account across it).
+    bool     fellBehind = false;
     // QBX-428: the reposition lands on the timeline the RT is playing (an
     // explicit request with the clock inside, or just behind, what we
     // rendered) -- see applyReposition().
@@ -438,8 +525,10 @@ bool LiveGraphPump::renderOneBlock()
                     if( fromSeam )
                         forcedLateCatchUpFrames_.fetch_add( (std::uint64_t)( nf - nextPos_ ),
                                                             std::memory_order_relaxed );
-                } else
+                } else {
+                    if( !reposition ) fellBehind = true;
                     reposition = true;
+                }
                 want = nf;
             } else if( nextPos_ > nf + lead + (offset_t)block ) {
                 // THE CLOCK MOVED BACK: a seek back or a loop wrap. What we
@@ -465,7 +554,7 @@ bool LiveGraphPump::renderOneBlock()
                 // rendering this block: the RT is ahead of us and the next
                 // call must not count the same jump twice.
                 if( reposition ) {
-                    applyReposition( *plan, want, keepsTimeline, keepRun );
+                    applyReposition( *plan, want, keepsTimeline, keepRun, fellBehind );
                     havePos_    = true;
                     wasPlaying_ = playing;
                 }
@@ -486,7 +575,7 @@ bool LiveGraphPump::renderOneBlock()
     // creates: the ring is full of the run we are abandoning, and the run bump
     // inside applyReposition() is what tells the consumer to throw it away and
     // let the producer back in.
-    if( reposition ) applyReposition( *plan, want, keepsTimeline, keepRun );
+    if( reposition ) applyReposition( *plan, want, keepsTimeline, keepRun, fellBehind );
     else if( catchUp ) {
         // No new RUN: everything still queued is behind `want`, and the
         // consumer drops wholly-behind entries itself (twlivering.cc). No
@@ -613,6 +702,9 @@ bool LiveGraphPump::renderOneBlock()
             }
         }
     }
+    // QBX-443: THE MISS ACCOUNT, settled by the first block that reaches the
+    // ring IN TIME after a kept reposition's chase (applyReposition()).
+    if( chasePending_ ) settleChaseAccount( pos, block, playing );
     ring_.commit( (std::int64_t)pos, (std::uint32_t)n, plan->flipEpoch,
                   plan->flipEpochPrime, playing, plan->generation, fluxTag );
 
