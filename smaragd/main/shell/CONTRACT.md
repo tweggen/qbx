@@ -6058,6 +6058,18 @@ Audio -> "Measure with a loopback cable..." hard-coded `inputChannel = 0` /
    stream is `n + 1` wide, bit n == input n, only opened inputs are
    converted), so a 16-input open stays cheap. `loopback_runner` is
    unchanged: it already validated `inputChannel < channels`.
+   AMENDED BY QBX-462 (2026-12-19): ...but it NAMED the input by its 0-based
+   index ("the input has no channel 8" for the picker's "Input 9"). Every
+   runner message that names an input now names it FROM 1, as the picker
+   does: "the input device has no input 9 (it opened inputs 1 to 8)", and a
+   refused run "no probe found on input 9 — check the cable, that it is
+   plugged into input 9, ...". The dialog shows `run.error` as it is, in the
+   warning and in `describeAudioPage()`'s `why=`, so the runner is the one
+   place the wording lives. Gated by `loopback_runner_test` (2b: the
+   missing-input text at index 7 and at the boundary index == width, index
+   width-1 still measuring, the no-cable text) and by this case's steps 2
+   and 4 (`why=no probe found on input 1 ` / `input 10 `). Watched failing
+   on main: all three runner checks and both case steps.
 3. **REMEMBERED PER INPUT DEVICE, AS A MACHINE FACT.** Where a cable is
    plugged is this rig's physical patching, so the choice is stored as
    `audio/loopbackInputChannel/<input device id>` (the channel INDEX, 0 =
