@@ -18,6 +18,11 @@
 //      the run (WinMultiBackend keeps one to carry across a route change)
 //      still emits the probe at the right frame afterwards, which a lambda
 //      pointing into the dead stack frame cannot do.
+//
+// And one about WORDING (QBX-462): every error that names an input names it
+// as the Options dialog's picker does, FROM 1 ("Input 9"), never as the
+// 0-based channel index the runner is handed. Before it, picking "Input 9"
+// on a device without it said "no channel 8".
 
 #include "tw/record/loopback_runner.h"
 
@@ -227,6 +232,59 @@ void testRefusals()
     }
 }
 
+// --- 2b. the wording names inputs from 1 (QBX-462) -----------------------------
+
+void expectError(const LoopbackRun &run, const std::string &want, const char *what)
+{
+    char m[512];
+    std::snprintf(m, sizeof m, "%s: error is '%s' (got '%s')", what, want.c_str(),
+                  run.error.c_str());
+    CHECK(run.error == want, m);
+}
+
+void testWording()
+{
+    printf("\n--- 2b. an input is named from 1, as the picker names it ---\n");
+    {
+        // Channel index 7 is the picker's "Input 8"; the fake opened 2.
+        Rig r;
+        LoopbackRunParams p = params();
+        p.inputChannel = 7;
+        expectError(runLoopback(&r.be, &r.in, p),
+                    "the input device has no input 8 (it opened inputs 1 to 2)",
+                    "index 7 on a 2-input device");
+    }
+    {
+        // The boundary: index 2 == the width is the first one refused, and it
+        // is "Input 3" -- an off-by-one in either direction changes the text.
+        Rig r;
+        LoopbackRunParams p = params();
+        p.inputChannel = kInCh;
+        expectError(runLoopback(&r.be, &r.in, p),
+                    "the input device has no input 3 (it opened inputs 1 to 2)",
+                    "index 2 (the width) on a 2-input device");
+    }
+    {
+        // ...and index 1, "Input 2", is not refused at all.
+        Rig r;
+        LoopbackRunParams p = params();
+        p.inputChannel = kInCh - 1;
+        const LoopbackRun run = runLoopback(&r.be, &r.in, p);
+        CHECK(run.result.found && run.error.empty(), "index 1 (Input 2) measures");
+    }
+    {
+        // No cable: the refusal names the input it listened on, from 1.
+        Rig r;
+        r.d.cable = false;
+        LoopbackRunParams p = params();
+        p.inputChannel = 1;
+        expectError(runLoopback(&r.be, &r.in, p),
+                    "no probe found on input 2 \xE2\x80\x94 check the cable, that it "
+                    "is plugged into input 2, and that the output is not muted",
+                    "no cable, listening on index 1");
+    }
+}
+
 // --- 3. each error after the install ------------------------------------------
 
 void testErrorsAfterInstall()
@@ -313,6 +371,7 @@ int main()
 {
     testSuccess();
     testRefusals();
+    testWording();
     testErrorsAfterInstall();
     testCallbackOwnsState();
 

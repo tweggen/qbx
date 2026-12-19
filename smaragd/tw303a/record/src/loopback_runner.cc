@@ -12,6 +12,20 @@
 
 namespace audio {
 
+namespace {
+
+// AN INPUT IS NAMED FROM 1 in every message (QBX-462), as the Options
+// dialog's picker names it ("Input 9") and as a user reads the socket.
+// `LoopbackRunParams::inputChannel` stays a 0-based INDEX; only the words
+// count from 1. Before this, picking "Input 9" on a device without it said
+// "no channel 8".
+std::string inputName(std::uint32_t channelIndex)
+{
+    return "input " + std::to_string((unsigned long long) channelIndex + 1);
+}
+
+}  // namespace
+
 LoopbackRun runLoopback(AudioBackend *backend, AudioInput *input,
                         const LoopbackRunParams &params)
 {
@@ -48,7 +62,11 @@ LoopbackRun runLoopback(AudioBackend *backend, AudioInput *input,
     }
     const std::uint32_t inCh = inCfg.channels;
     if (inCh == 0 || params.inputChannel >= inCh) {
-        run.error = "the input has no channel " + std::to_string(params.inputChannel);
+        run.error = "the input device has no " + inputName(params.inputChannel) + " (it opened " +
+                    (inCh == 0   ? std::string("no inputs")
+                     : inCh == 1 ? std::string("input 1 only")
+                                 : "inputs 1 to " + std::to_string(inCh)) +
+                    ")";
         return run;
     }
 
@@ -170,8 +188,9 @@ LoopbackRun runLoopback(AudioBackend *backend, AudioInput *input,
                 run.suggestedOffsetMs(), run.result.peakAmplitude,
                 run.result.peakToNoise);
     } else {
-        run.error = "no probe found in the capture — check the cable, the input "
-                    "channel, and that the output is not muted";
+        const std::string in = inputName(params.inputChannel);
+        run.error = "no probe found on " + in + " — check the cable, that it is plugged "
+                    "into " + in + ", and that the output is not muted";
         TW_LOGW("record",
                 "loopback: %s (peak %.4f against a %.4f floor for a %.2f probe, "
                 "peak/noise %.1f)",

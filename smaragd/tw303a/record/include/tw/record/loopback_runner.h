@@ -51,7 +51,9 @@ struct LoopbackRunParams {
     std::string inputDeviceId  = "default";
 
     // Which input carries the returning signal, as a channel INDEX (not a
-    // mask): the cable goes into exactly one socket.
+    // mask): the cable goes into exactly one socket. 0-based here; every
+    // message the run returns names it FROM 1, as the Options picker does
+    // ("input 9" for index 8, QBX-462).
     std::uint32_t inputChannel = 0;
     // Which input channels the device must open, as a mask (proposal 35
     // Phase 3 semantics: bit n == input n). Defaults to the one being read.
