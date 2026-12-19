@@ -2505,6 +2505,15 @@ bool SStdMixerView::tkClickMonitorSpeaker( STrack *t, const QString &button,
     return false;      // no head: the lane is hidden, or in a collapsed folder
 }
 
+bool SStdMixerView::tkPickArmMenu( STrack *t, const QString &path )
+{
+    if( !t ) return false;
+    for( SSMVMixerControl *mc : *controlArray_ ) {
+        if( mc && &mc->getTrack() == t ) return mc->tkPickArmMenu( path );
+    }
+    return false;      // no head: the lane is hidden, or in a collapsed folder
+}
+
 QString SStdMixerView::tkDescribeMonitorMenu( STrack *t, const QString &which )
 {
     if( !t ) return QString();

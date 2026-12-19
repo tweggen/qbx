@@ -424,6 +424,8 @@ const Fixture kFixtures[] = {
       "<track-head-toggle trackPath='1,0' control='solo' on='0'/>" },
     { "click-monitor-speaker",
       "<click-monitor-speaker trackPath='1,0' button='right' item='Auto (tape machine)'/>" },
+    { "pick-arm-menu",
+      "<pick-arm-menu trackPath='1,0' item='Input device &gt; None'/>" },
     { "assert-monitor-menu",
       "<assert-monitor-menu trackPath='1,0' menu='arm' contains='On=0' absent='Loud'"
       " sameAs='speaker'/>" },
@@ -1785,6 +1787,10 @@ const LaneRow kLaneRows[] = {
     { "click-monitor-speaker", NotApplicable,
       "drives the head's monitor speaker, which a system lane's head does not "
       "have; the verb it submits, set-monitor-mode, is Refused above" },
+    { "pick-arm-menu",  NotApplicable,
+      "drives the head's R-button menu, which a system lane's head does not "
+      "have (QBX-396); the verbs it submits, set-track-input and "
+      "set-monitor-mode, are Refused above" },
     { "assert-monitor-menu", Accept, "read-only" },
     { "drag-track",     NotApplicable,
       "the UI gesture for move-track / reparent-track, both of which are Refused "

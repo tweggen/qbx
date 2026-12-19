@@ -193,6 +193,9 @@ public:
     bool clickMonitorSpeaker( const QString &trackPath, const QString &button,
                               const QString &item );
     QString describeMonitorMenu( const QString &trackPath, const QString &which );
+    // ...and one item of the head's ARM-button right-click menu, by its label
+    // path ("Input device > <device> > Mono > 2"), QBX-465.
+    bool pickArmMenu( const QString &trackPath, const QString &path );
     // ...and a grip-drag of a head onto a lane row (nest) or onto its top
     // boundary (reorder / pop out), which is the only route to the multi-track
     // move arithmetic in endTrackDrag.
