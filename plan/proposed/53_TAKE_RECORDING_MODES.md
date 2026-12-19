@@ -691,6 +691,24 @@ through `STrack::trackChildDurationChanged`. New:
   the take (the QBX-146 rule: refuse rather than destroy; the user removes
   the take first). The refusal applies to `resize-clip` ONLY, never to
   `split-clip`.
+
+  > **Correction (QBX-466): "mirror for the left edge" was never built, and
+  > the live drag never used the column at all.** `resize-clip`'s direct
+  > branch ran the RIGHT-edge clamp for a left-edge move and then shifted
+  > every take's anchor by the active take's delta: right for a column of
+  > full-extent takes (every loop recording), wrong for a take that began
+  > later (its window slid with the edge), wrong for the comp map (its
+  > boundaries stayed put in COLUMN frames, so moved on the timeline), and its
+  > undo of a clipping trim was inexact. Worse, the arranger's LIVE edge drag
+  > edited the ACTIVE take alone while moving the column's link, so every
+  > other lane slid along under the pointer and the column was briefly longer
+  > than itself — the author's report. Now ONE function,
+  > `STakeStack::moveColumnEdges`, serves the live drag and the commit; the
+  > refusal tests the same extent rule; the inverse restores the exact prior
+  > geometry. An extension reveals each lane's own prior material (convention
+  > extended-take-lane-shows-prior-material; a silence option is a
+  > follow-up). cut/CONTRACT inv. 9; gates `take_column_edge_move`,
+  > `take_lanes_edge_drag`.
 - **`remove-take`** (today `SRemoveTakeAction::apply` → `STakeStack::removeTake`)
   must (i) renumber the comp map — neither touches `compMap_` today, so
   removing take 0 of a comped column leaves every segment pointing one take

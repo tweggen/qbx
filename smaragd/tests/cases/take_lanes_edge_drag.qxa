@@ -1,0 +1,254 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  DRAGGING A LOOP-RECORDED COLUMN'S EDGE: NO LANE MOVES, ACTIVE OR NOT, LIVE OR
+  COMMITTED (QBX-466, the author's report, by hand in the GUI).
+
+  The report: a cycle recording of two passes, lane 1 active, drag the parent
+  clip's START edge left. Lane 1 stays put and is extended; lane 2 MOVES, its
+  start following the pointer. With lane 2 active, the mirror image. The rule
+  (cut/CONTRACT inv. 9): trimming or extending an edge changes EVERY lane's
+  window identically and no lane's material moves, and an extension reveals
+  each lane's OWN material from before its old start (convention
+  extended-take-lane-shows-prior-material); MOVING the clip moves every lane
+  by the same absolute amount.
+
+  THE FIXTURE IS WHAT THE RECORDER LAYS DOWN: one place-recording per pass at
+  the cycle start, each a cycle further into ONE file (saudiorecorder.cpp's
+  cycle plan), which place-recording's planner turns into ONE direct column of
+  full-extent takes, the last pass active:
+
+    column at 96000, 98304 long; take 0 anchor 65536, take 1 anchor 163840.
+
+  test_position.wav encodes each 4096-frame block's index, so
+  assert-source-position names the SOURCE frame a rendered window plays; every
+  anchor and every probe is a block multiple relative to the column.
+
+  THE DRAG IS THE REAL ONE (drag-clip-edge through the arranger's mouse
+  handlers) and it is HELD (`phase="press-move"`) so the LIVE state is read
+  before the release commits it: the model the painter draws from, and each
+  take lane's envelope through `assert-envelope take=`, the exact call a take
+  lane paints with. The clip starts on a PIXEL BOUNDARY (96000 = 2 s) on
+  purpose: a start between two pixels puts the synthesized press one pixel
+  left of the clip, on empty lane, and the drag never arms. The left-edge
+  drop lands exactly on 48000; the column then runs 48000..194304 (146304)
+  and each anchor moved 48000 earlier: 17536 and 115840.
+
+  The EXTENSION's envelope is compared with a REFERENCE: a plain clip of the
+  same file windowed exactly where that lane's window now is (track 1, then
+  removed again), so "the preview shows that lane's own prior material" is a
+  byte comparison, not a guess at probe values.
+
+  MEASURED ON main (with QBX-466's phase seam only), every one a failure here:
+    - A, LIVE, lane 1 active: extents=[0-146304;0-98304] duration=98304 — the
+      active take's window grew past a column that did not, and take 1's
+      anchor stayed 163840 while the link moved to 48000, so lane 2 slid
+      48000 frames earlier under the pointer;
+    - B, LIVE, lane 2 active: the mirror image (take 0 stayed 65536);
+    - C, LIVE, the right edge: the active take alone grew to 144000;
+    - E, LIVE, on the ramp: take 1's lane drew its old span from the wrong
+      source ("was min -50 max 50, now min -63 max 62") and its extension
+      from another place than its own prior material; the ACTIVE lane's
+      extension matched its reference, so the active lane's picture was
+      wrong only in where the column ended. The lane PIXEL spans (E) were
+      watched failing by the sabotage that restores main's live path, since
+      they were written after this measurement.
+    - the RELEASE committed the right geometry for a full-extent column
+      (resize-clip already shifted every anchor by one delta), so what moved
+      was the live drag, which only this held phase reaches. The rules a
+      COMMIT broke on main (partial takes, comp boundaries, exact undo, the
+      refusal) are take_column_edge_move's.
+-->
+<SActionScript version="1" name="take_lanes_edge_drag">
+
+  <setup project="new"/>
+
+  <actions>
+    <snap-to-grid-disable/>
+    <add-track index="-1"/>
+    <place-recording trackPath="0" filePath="../test_position.wav"
+                     timePos="96000" srcOffset="65536" length="98304"
+                     extent="98304"/>
+    <place-recording trackPath="0" filePath="../test_position.wav"
+                     timePos="96000" srcOffset="163840" length="98304"
+                     extent="98304"/>
+    <assert-take-column clip="0,0" shape="direct" takes="2" activeTake="1"
+                        extents="0-98304;0-98304" duration="98304"/>
+
+    <set-lane-view toggleTakesRow="0"/>
+
+    <!-- ===== A: LANE 1 ACTIVE, the START edge dragged left and HELD ===== -->
+    <select-take clip="0,0" take="0"/>
+    <drag-clip-edge track="0" clip="0" edge="start" toTime="48000"
+                    phase="press-move"/>
+    <!-- LIVE: both lanes' windows grew identically, and neither lane's
+         material moved (each anchor moved exactly as far as the edge)... -->
+    <assert-take-column clip="0,0" extents="0-146304;0-146304" duration="146304"/>
+    <assert-clip-window clip="0,0" take="0" startTime="48000" startOffset="17536"/>
+    <assert-clip-window clip="0,0" take="1" startTime="48000" startOffset="115840"/>
+    <drag-clip-edge track="0" clip="0" edge="start" toTime="0" phase="release"/>
+
+    <!-- COMMITTED: the geometry the drag showed... -->
+    <assert-take-column clip="0,0" extents="0-146304;0-146304" duration="146304"/>
+    <assert-clip-window clip="0,0" take="0" startTime="48000" startOffset="17536"/>
+    <assert-clip-window clip="0,0" take="1" startTime="48000" startOffset="115840"/>
+    <!-- ...and PLAYED the same: lane 1 plays its prior material in the
+         extension (87808 -> 57344) and its old material where it was
+         (104192 -> 73728); lane 2, selected, likewise (155648, 172032 — its
+         extension is the previous pass's tail, which is what that file holds
+         there). -->
+    <render filename="tled_a0.wav" format="wav" quality="10" durationSec="5"/>
+    <assert-source-position filename="tled_a0.wav" startFrame="87808"
+                            frameCount="2048" expectSourceFrame="57344"
+                            tolerance="0"/>
+    <assert-source-position filename="tled_a0.wav" startFrame="104192"
+                            frameCount="2048" expectSourceFrame="73728"
+                            tolerance="0"/>
+    <select-take clip="0,0" take="1"/>
+    <render filename="tled_a1.wav" format="wav" quality="10" durationSec="5"/>
+    <assert-source-position filename="tled_a1.wav" startFrame="87808"
+                            frameCount="2048" expectSourceFrame="155648"
+                            tolerance="0"/>
+    <assert-source-position filename="tled_a1.wav" startFrame="104192"
+                            frameCount="2048" expectSourceFrame="172032"
+                            tolerance="0"/>
+    <!-- ONE undo (after the select-take's own) restores every lane. -->
+    <undo/>
+    <undo/>
+    <assert-take-column clip="0,0" extents="0-98304;0-98304" duration="98304"
+                        activeTake="0"/>
+    <assert-clip-window clip="0,0" take="0" startTime="96000" startOffset="65536"/>
+    <assert-clip-window clip="0,0" take="1" startTime="96000" startOffset="163840"/>
+
+    <!-- ===== B: LANE 2 ACTIVE, the same drag: the mirror case ===== -->
+    <select-take clip="0,0" take="1"/>
+    <drag-clip-edge track="0" clip="0" edge="start" toTime="48000"
+                    phase="press-move"/>
+    <assert-take-column clip="0,0" extents="0-146304;0-146304" duration="146304"/>
+    <assert-clip-window clip="0,0" take="0" startTime="48000" startOffset="17536"/>
+    <assert-clip-window clip="0,0" take="1" startTime="48000" startOffset="115840"/>
+    <drag-clip-edge track="0" clip="0" edge="start" toTime="0" phase="release"/>
+    <assert-take-column clip="0,0" extents="0-146304;0-146304" duration="146304"/>
+    <assert-clip-window clip="0,0" take="0" startOffset="17536"/>
+    <assert-clip-window clip="0,0" take="1" startOffset="115840"/>
+    <undo/>
+    <assert-take-column clip="0,0" extents="0-98304;0-98304" duration="98304"/>
+    <assert-clip-window clip="0,0" take="0" startTime="96000" startOffset="65536"/>
+    <assert-clip-window clip="0,0" take="1" startTime="96000" startOffset="163840"/>
+
+    <!-- ===== C: the RIGHT edge, held: every lane grows, not the active one
+         alone. ===== -->
+    <drag-clip-edge track="0" clip="0" edge="end" toTime="240000"
+                    phase="press-move"/>
+    <assert-take-column clip="0,0" extents="0-144000;0-144000" duration="144000"/>
+    <assert-clip-window clip="0,0" take="0" startTime="96000" startOffset="65536"/>
+    <assert-clip-window clip="0,0" take="1" startTime="96000" startOffset="163840"/>
+    <drag-clip-edge track="0" clip="0" edge="end" toTime="0" phase="release"/>
+    <assert-take-column clip="0,0" extents="0-144000;0-144000" duration="144000"/>
+    <undo/>
+    <assert-take-column clip="0,0" extents="0-98304;0-98304" duration="98304"/>
+
+    <!-- ===== D: a MOVE carries every lane by the same absolute amount. The
+         body is grabbed mid-clip; the drop lands 48000 later. ===== -->
+    <drag-clip-edge track="0" clip="0" edge="body" toTime="192000"/>
+    <assert-take-column clip="0,0" extents="0-98304;0-98304" duration="98304"/>
+    <assert-clip-window clip="0,0" take="0" startTime="144000" startOffset="65536"/>
+    <assert-clip-window clip="0,0" take="1" startTime="144000" startOffset="163840"/>
+    <render filename="tled_move1.wav" format="wav" quality="10" durationSec="6"/>
+    <assert-source-position filename="tled_move1.wav" startFrame="152192"
+                            frameCount="2048" expectSourceFrame="172032"
+                            tolerance="0"/>
+    <select-take clip="0,0" take="0"/>
+    <render filename="tled_move0.wav" format="wav" quality="10" durationSec="6"/>
+    <assert-source-position filename="tled_move0.wav" startFrame="152192"
+                            frameCount="2048" expectSourceFrame="73728"
+                            tolerance="0"/>
+
+    <!-- ===== E: WHAT THE TAKE LANES DRAW, live and committed. =====
+         test_position.wav is constant in amplitude, so its envelope is the
+         same wherever a lane's material sits; test_sawtooth.wav RAMPS over
+         its 4 s, so an envelope names the source position it was drawn
+         from. The same loop fixture on it: a column at 96000, 48000 long,
+         take 0 anchor 48000, take 1 anchor 96000. -->
+    <set-lane-view toggleTakesRow="0"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <place-recording trackPath="2" filePath="../test_sawtooth.wav"
+                     timePos="96000" srcOffset="48000" length="48000"
+                     extent="48000"/>
+    <place-recording trackPath="2" filePath="../test_sawtooth.wav"
+                     timePos="96000" srcOffset="96000" length="48000"
+                     extent="48000"/>
+    <assert-take-column clip="2,0" shape="direct" takes="2" activeTake="1"
+                        extents="0-48000;0-48000" duration="48000"/>
+    <!-- THE REFERENCES: a plain clip of the same file windowed exactly where
+         each lane's EXTENDED window will be, its envelope over the
+         extension 72000..96000 (then removed again). -->
+    <add-sample trackPath="1" filePath="../test_sawtooth.wav" timePos="0"/>
+    <resize-clip clip="1,0" startTime="72000" srcStart="24000" duration="72000"/>
+    <assert-envelope clip="1,0" start="72000" length="24000" width="48"
+                     snapshot="ref0_ext"/>
+    <resize-clip clip="1,0" startTime="72000" srcStart="72000" duration="72000"/>
+    <assert-envelope clip="1,0" start="72000" length="24000" width="48"
+                     snapshot="ref1_ext"/>
+    <undo count="3"/>
+    <!-- What each lane draws over the column's own span before the drag. -->
+    <assert-envelope clip="2,0" take="0" start="96000" length="48000"
+                     width="64" snapshot="t0_span"/>
+    <assert-envelope clip="2,0" take="1" start="96000" length="48000"
+                     width="64" snapshot="t1_span"/>
+
+    <!-- 240 frames a pixel, take lanes shown: the PIXEL gate on the lanes
+         (assert-take-lane), beside the envelope one. -->
+    <set-lane-view secondWidth="200"/>
+    <set-lane-view toggleTakesRow="2"/>
+    <select-take clip="2,0" take="0"/>
+    <drag-clip-edge track="2" clip="0" edge="start" toTime="72000"
+                    phase="press-move"/>
+    <!-- LIVE, ON SCREEN: both take lanes now span 72000..144000, pixels
+         300..599 (take 0's first column or so is the ramp's quiet start). -->
+    <assert-take-lane trackPath="2" takeRow="0" grabWidth="1400" grabHeight="400"
+                      spanFirst="301" spanLast="599"
+                      spanTolerance="3"/>
+    <assert-take-lane trackPath="2" takeRow="1" grabWidth="1400" grabHeight="400"
+                      spanFirst="300" spanLast="599"
+                      spanTolerance="3"/>
+    <assert-take-column clip="2,0" extents="0-72000;0-72000" duration="72000"/>
+    <assert-clip-window clip="2,0" take="0" startTime="72000" startOffset="24000"/>
+    <assert-clip-window clip="2,0" take="1" startTime="72000" startOffset="72000"/>
+    <!-- LIVE: the old span drawn exactly as before on BOTH lanes, and each
+         lane's extension drawn from its own prior material. -->
+    <assert-envelope clip="2,0" take="0" start="96000" length="48000"
+                     width="64" compareTo="t0_span"/>
+    <assert-envelope clip="2,0" take="1" start="96000" length="48000"
+                     width="64" compareTo="t1_span"/>
+    <assert-envelope clip="2,0" take="0" start="72000" length="24000"
+                     width="48" compareTo="ref0_ext"/>
+    <assert-envelope clip="2,0" take="1" start="72000" length="24000"
+                     width="48" compareTo="ref1_ext"/>
+    <!-- ...and the clip's own picture (the comp result, lane 1) too. -->
+    <assert-envelope clip="2,0" start="72000" length="24000"
+                     width="48" compareTo="ref0_ext"/>
+    <drag-clip-edge track="2" clip="0" edge="start" toTime="0" phase="release"/>
+    <!-- COMMITTED: drawn the same as the drag showed it. -->
+    <assert-take-column clip="2,0" extents="0-72000;0-72000" duration="72000"/>
+    <assert-envelope clip="2,0" take="0" start="96000" length="48000"
+                     width="64" compareTo="t0_span"/>
+    <assert-envelope clip="2,0" take="1" start="96000" length="48000"
+                     width="64" compareTo="t1_span"/>
+    <assert-envelope clip="2,0" take="0" start="72000" length="24000"
+                     width="48" compareTo="ref0_ext"/>
+    <assert-envelope clip="2,0" take="1" start="72000" length="24000"
+                     width="48" compareTo="ref1_ext"/>
+    <assert-envelope clip="2,0" start="72000" length="24000"
+                     width="48" compareTo="ref0_ext"/>
+    <undo/>
+    <assert-take-column clip="2,0" extents="0-48000;0-48000" duration="48000"/>
+    <assert-envelope clip="2,0" take="1" start="96000" length="48000"
+                     width="64" compareTo="t1_span"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="3"/>
+  </assertions>
+
+</SActionScript>

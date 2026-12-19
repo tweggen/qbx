@@ -36,6 +36,13 @@
  *           alt on the body = slip, ctrl on a border = time-stretch, ctrl on
  *           the body = duplicate.
  *
+ * - phase: "" = press, move and release (default); "press-move" = press and
+ *           move and leave the drag HELD, so a case can assert what the LIVE
+ *           drag shows before anything is committed; "release" = let go of
+ *           the held drag where its move left the pointer (every other
+ *           attribute is ignored; REJECTED when no drag is held). QBX-466,
+ *           drag-note's and drag-range's spelling.
+ *
  * Limit: the drop lands on a pixel boundary, so the resulting time is quantised
  * to the view's current zoom; assert on ranges, not exact frame counts.
  */
@@ -53,6 +60,7 @@ public:
 private:
     int      track_     = 0;
     int      clip_      = 0;
+    int      phase_     = 0;   // 0 = all, 1 = press-move, 2 = release
     int      grabWhere_ = 1;   // 0 = start edge, 1 = end edge, 2 = body
     offset_t toTime_    = 0;
     bool     upperHalf_ = false;
