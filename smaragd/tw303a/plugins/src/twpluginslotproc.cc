@@ -1437,6 +1437,54 @@ bool twPluginSlotProcessor::chaseLive( offset_t startPos, int sampleRate, std::u
     return true;
 }
 
+// THE GENERATOR'S LIVE CATCH-UP (plugins inv. 45a), one body for render()'s
+// own catch-up and for catchUpLive() (QBX-453): the gap [lastEnd_, mat)
+// rendered with the feed's events at their real offsets and the output
+// discarded - the DSP state a continuous run reaches. The caller has decided
+// it is a catch-up (mat > lastEnd_, within its bound) and moves lastEnd_.
+void twPluginSlotProcessor::catchUpGenerator_nolock( offset_t mat, int sampleRate )
+{
+    const length_t gap = (length_t)( mat - lastEnd_ );
+    TW_LOGD( "plugins", "[slot] live catch-up over %lld frames to %lld (no reset)",
+             (long long)gap, (long long)mat );
+    gapBlock_.clear();
+    if( events_ && liveTx_.feedEnabled )
+        events_->collect( (std::int64_t)lastEnd_, (std::int64_t)gap, gapBlock_ );
+    runGenerator_nolock( nullptr, nullptr, gap, lastEnd_, gapBlock_, false, sampleRate );
+}
+
+// CATCH UP NOW (QBX-453; plugins inv. 45a as amended). What render()'s own
+// live catch-up does at the block, for a gap the PUMP has excused beyond
+// kLiveCatchUpMaxFrames because its own chase (or the catch-up after it) made
+// it that late (playback inv. 17 as amended): a generator renders the gap
+// discarded, an effect carries on, and continuity is set at the block's
+// material position - so the block at `startPos` then continues the run and
+// renders only its own frames. Declines (false, untouched) for a slot not
+// live-owned, a call off the pump thread, an unprepared rate, no continuity,
+// or a gap that is not forward and within `maxGap`: render()'s own rule then
+// decides at the block, as it always did.
+bool twPluginSlotProcessor::catchUpLive( offset_t startPos, int sampleRate,
+                                         std::uint32_t lag, length_t maxGap )
+{
+    std::lock_guard<std::mutex> lock( mutex_ );
+    if( !liveOwned_ || instances_.empty() || !haveLastEnd_ ) return false;
+    if( !twRtThreadGuard::onLiveThread() ) return false;
+    if( sampleRate > 0 && sampleRate != preparedRate_ ) return false;
+    // render() places a generator on its material (startPos - lag, D10) and
+    // an effect on the block's position.
+    const offset_t at = isGenerator_ ? startPos - (offset_t)lag : startPos;
+    if( at <= lastEnd_ || at - lastEnd_ > (offset_t)maxGap ) return false;
+    if( isGenerator_ ) {
+        ensureScratch_nolock();
+        catchUpGenerator_nolock( at, sampleRate );
+    } else {
+        TW_LOGD( "plugins", "[slot] live catch-up (effect) over %lld frames to %lld",
+                 (long long)( at - lastEnd_ ), (long long)at );
+    }
+    lastEnd_ = at;
+    return true;
+}
+
 // THE GENERATOR'S REPOSITION (plugins inv. 40), one body for render()'s
 // discontinuous page and for chaseLive() (QBX-443, inv. 45a as amended).
 void twPluginSlotProcessor::repositionGenerator_nolock( offset_t mat, int sampleRate,
@@ -1966,13 +2014,7 @@ void twPluginSlotProcessor::render( const sample_t *const *in, sample_t **out,
         const bool liveCatchUp = liveOwned_ && haveLastEnd_ && mat > lastEnd_ &&
                                  mat - lastEnd_ <= (offset_t)kLiveCatchUpMaxFrames;
         if( liveCatchUp ) {
-            const length_t gap = (length_t)( mat - lastEnd_ );
-            TW_LOGD( "plugins", "[slot] live catch-up over %lld frames to %lld (no reset)",
-                     (long long)gap, (long long)mat );
-            gapBlock_.clear();
-            if( events_ && liveTx_.feedEnabled )
-                events_->collect( (std::int64_t)lastEnd_, (std::int64_t)gap, gapBlock_ );
-            runGenerator_nolock( nullptr, nullptr, gap, lastEnd_, gapBlock_, false, sampleRate );
+            catchUpGenerator_nolock( mat, sampleRate );
         } else if( !haveLastEnd_ || mat != lastEnd_ ) {
             TW_LOGD( "plugins", "[slot] instrument reposition to %lld (expected %lld); "
                      "reset + chase + pre-roll",

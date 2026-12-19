@@ -233,7 +233,8 @@ QStringList SAssertFrozenLaneAction::knownAttributes() const
              QStringLiteral( "maxInputDiscardExcessFrames" ),
              QStringLiteral( "minEarlyChases" ),
              QStringLiteral( "minChaseMisses" ), QStringLiteral( "maxChaseMisses" ),
-             QStringLiteral( "maxChaseMissFrames" ) };
+             QStringLiteral( "maxChaseMissFrames" ),
+             QStringLiteral( "minExcusedCatchUps" ), QStringLiteral( "maxPumpRepositions" ) };
 }
 
 SApplyResult SAssertFrozenLaneAction::apply( SProject * )
@@ -263,6 +264,8 @@ SApplyResult SAssertFrozenLaneAction::apply( SProject * )
     const qint64 early  = lm ? (qint64) lm->pumpEarlyChases() : 0;     // QBX-443
     const qint64 cmiss  = lm ? (qint64) lm->pumpChaseMisses() : 0;
     const qint64 cmissF = lm ? (qint64) lm->pumpChaseMissFrames() : 0;
+    const qint64 excCu  = lm ? (qint64) lm->pumpExcusedCatchUps() : 0;   // QBX-453
+    const qint64 reps   = lm ? (qint64) lm->pumpRepositions() : 0;
     // Fields APPENDED (QBX-323, QBX-325, QBX-336), never inserted: assertions
     // match substrings.
     const QString desc = QStringLiteral( "stallFrames=%1 discardedMissFrames=%2 "
@@ -276,7 +279,10 @@ SApplyResult SAssertFrozenLaneAction::apply( SProject * )
                                .arg( inDisc ).arg( excess )
                          // APPENDED (QBX-443, shell inv. 102).
                          + QStringLiteral( " earlyChases=%1 chaseMisses=%2 chaseMissFrames=%3" )
-                               .arg( early ).arg( cmiss ).arg( cmissF );
+                               .arg( early ).arg( cmiss ).arg( cmissF )
+                         // APPENDED (QBX-453).
+                         + QStringLiteral( " excusedCatchUps=%1 pumpRepositions=%2" )
+                               .arg( excCu ).arg( reps );
     bool ok = true;
     auto check = [&]( const char *what, qint64 v, qint64 lo, qint64 hi ) {
         if( lo >= 0 && v < lo ) {
@@ -302,6 +308,8 @@ SApplyResult SAssertFrozenLaneAction::apply( SProject * )
     check( "earlyChases", early, minEarlyChases_, -1 );
     check( "chaseMisses", cmiss, minChaseMisses_, maxChaseMisses_ );
     check( "chaseMissFrames", cmissF, -1, maxChaseMissFrames_ );
+    check( "excusedCatchUps", excCu, minExcusedCatchUps_, -1 );
+    check( "pumpRepositions", reps, -1, maxPumpRepositions_ );
     if( !ok ) return { false, nullptr };
     qDebug() << "assert-frozen-lane: OK -" << desc;
     return { true, nullptr };
@@ -328,6 +336,8 @@ void SAssertFrozenLaneAction::writeXml( QDomElement &elem ) const
     put( "minChaseMisses", minChaseMisses_ );
     put( "maxChaseMisses", maxChaseMisses_ );
     put( "maxChaseMissFrames", maxChaseMissFrames_ );
+    put( "minExcusedCatchUps", minExcusedCatchUps_ );
+    put( "maxPumpRepositions", maxPumpRepositions_ );
 }
 
 bool SAssertFrozenLaneAction::readXml( const QDomElement &elem, int )
@@ -352,6 +362,8 @@ bool SAssertFrozenLaneAction::readXml( const QDomElement &elem, int )
     minChaseMisses_     = get( "minChaseMisses" );
     maxChaseMisses_     = get( "maxChaseMisses" );
     maxChaseMissFrames_ = get( "maxChaseMissFrames" );
+    minExcusedCatchUps_ = get( "minExcusedCatchUps" );
+    maxPumpRepositions_ = get( "maxPumpRepositions" );
     return true;
 }
 

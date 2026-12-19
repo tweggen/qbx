@@ -244,6 +244,20 @@ public:
     // requestChase(), only earlier.
     bool chaseLive( offset_t startPos, int sampleRate, std::uint32_t lag = 0 );
 
+    // CATCH UP NOW (QBX-453; plugins inv. 45a as amended). The live
+    // catch-up render() makes by itself for a gap of at most
+    // kLiveCatchUpMaxFrames, made for a LARGER gap the pump has excused: one
+    // its own chase (or the catch-up that followed it) made it late by
+    // (playback inv. 17 as amended). For a LIVE-OWNED slot on the pump thread
+    // whose continuity ends 0 < gap <= `maxGap` before the block at
+    // `startPos` (a generator on its material, startPos - `lag`): a generator
+    // renders the gap with its output discarded, an effect carries on, and
+    // continuity is set there - so the block renders only its own frames and
+    // nothing is reset or chased again. Returns false and does NOTHING
+    // otherwise; render()'s own rule then decides at the block.
+    bool catchUpLive( offset_t startPos, int sampleRate, std::uint32_t lag,
+                      length_t maxGap );
+
     // TEST SEAMS for a SLOW CHASE (QBX-443). Both act at the one place a
     // live-owned generator's reposition chase ends on the pump thread - in
     // chaseLive() and in render()'s own reposition branch alike - after the
@@ -608,6 +622,9 @@ private:
     // they carry depends on where the chunk IS.
     void  runChunked_nolock( const sample_t *const *in, sample_t **out, length_t len,
                              offset_t startPos, bool positional );
+    // A live-owned generator's catch-up over [lastEnd_, mat), output
+    // discarded (inv. 45a); render() and catchUpLive() share it (QBX-453).
+    void  catchUpGenerator_nolock( offset_t mat, int sampleRate );
 
     // Fill autoEvents_ with this chunk's ParamValue events, times relative to
     // the chunk: the value AT the chunk start ("chase" — pages render out of

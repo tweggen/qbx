@@ -1319,6 +1319,24 @@ Known debt:
     seams at the chase's end (live thread, live-owned only):
     `setLiveChaseHookForTest()` (per processor; a harness stamps the clock
     there) and `delayLiveChasesForTest(ms, count)` (process-wide sleep).
+    AMENDED BY QBX-453 (2026-12-18): the catch-up's bound is the SLOT'S
+    default, not the last word. `catchUpLive(startPos, rate, lag, maxGap)`
+    is this rule's catch-up made AHEAD of the block, for a gap past
+    `kLiveCatchUpMaxFrames` that the PUMP has excused because its own chase
+    or catch-up made it that late (playback inv. 17 as amended by QBX-453):
+    under the lock, for a live-owned slot on the live thread at the prepared
+    rate with continuity, and a gap `0 < at - lastEnd_ <= maxGap` (`at` is
+    the generator's material `startPos - lag`, an effect's `startPos`), a
+    generator renders the gap through the same `catchUpGenerator_nolock()`
+    render()'s own catch-up uses (output discarded, the feed's events at
+    their real offsets, no reset, no chase), an effect carries on, and
+    `lastEnd_ = at` - so the block continues the run and renders only its
+    frames. Anything else returns false untouched and render()'s own rule
+    decides at the block, as before. Without it the pump's excuse would not
+    reach the slot: render() would take the larger gap for a reposition and
+    reset + chase + pre-roll by itself - QBX-453's loop one layer down
+    (sabotage arm S2: the heavy generator reset on every block, playback_test
+    QBX-453 (1)-(3)).
 
 46. **THE PROCESSOR HOLDS TWO EVENT SOURCES.** `events_` is THE FEED
     (`setEventSource`, owned by `STrack::syncInstrumentSlot()`, also read by

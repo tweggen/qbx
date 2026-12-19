@@ -108,6 +108,9 @@ private:
     qint64 minEarlyChases_ = -1;
     qint64 minChaseMisses_ = -1, maxChaseMisses_ = -1;
     qint64 maxChaseMissFrames_ = -1;
+    // QBX-453: excused catch-ups, and the pump's repositions bounded.
+    qint64 minExcusedCatchUps_ = -1;
+    qint64 maxPumpRepositions_ = -1;
 };
 
 /**
