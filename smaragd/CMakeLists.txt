@@ -1058,6 +1058,20 @@ if(TEST qxa.record_rate_input_readout)
         ENVIRONMENT "SMARAGD_RENDER_TIMEOUT_MS=180000;SMARAGD_CAPTURE_SPEED=1;SMARAGD_AUDIO_INPUT_BACKEND=file:../test_position.wav;SMARAGD_AUDIO_INPUT_LATENCY_FRAMES=1001")
 endif()
 
+# THE LOOPBACK MEASUREMENT LISTENS ON THE CHOSEN INPUT (QBX-457, shell inv.
+# 106). The Options page's "Measure with a loopback cable..." runs headless
+# through the REAL dialog on ONE duplex test device: the capture output
+# (listed as `capture`) and a file input that SMARAGD_AUDIO_INPUT_DEVICE_ID
+# lists under the same id, replaying test_loopback16.wav -- 16 inputs, silent
+# but for the probe on INPUT 9 alone, 480 frames after the runner's emit
+# frame. Found on 9, refused on 1 and on 10. Real time (the runner's 2 s pass,
+# both sides paced), so the capture speed is spelled out; not RUN_SERIAL,
+# because found/refused is decided by the file's bytes, not by timing.
+if(TEST qxa.loopback_input_channel)
+    set_tests_properties(qxa.loopback_input_channel PROPERTIES
+        ENVIRONMENT "SMARAGD_RENDER_TIMEOUT_MS=180000;SMARAGD_CAPTURE_SPEED=1;SMARAGD_AUDIO_INPUT_BACKEND=file:../test_loopback16.wav;SMARAGD_AUDIO_INPUT_DEVICE_ID=capture")
+endif()
+
 # THE PASS-WIDE SNAP (plan 53 §3.5, QBX-171). Same real-time shape as the
 # block above and the same reasons -- RUN_SERIAL, SMARAGD_CAPTURE_SPEED=1
 # spelled out -- but a DIFFERENT input fixture: test_sawtooth.wav is stereo,

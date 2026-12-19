@@ -34,9 +34,12 @@
 #include <QApplication>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QSignalBlocker>
 #include <QSpinBox>
 #include <QStringList>
 #include <QTimer>
+#include <cstdint>
+#include <memory>
 
 #include "tw/plugins/twpluginsearchpaths.h"
 
@@ -345,9 +348,30 @@ QWidget *SOptionsDialog::buildAudioPage()
         "difference between the real round trip and what the driver claims.\n\n"
         "Needs a cable from an output to the input, and ONE device selected for "
         "both directions." );
-    form->addRow( QString(), measureLoopbackBtn_ );
+    // WHICH INPUT THE CABLE COMES BACK ON (QBX-457). It used to be input 1,
+    // always, so a cable in input 9 of a 16-input interface could not be
+    // measured at all. A combo BESIDE the button rather than a picker inside
+    // the confirmation: the choice is visible before the press, it sits on
+    // the row it belongs to, the question keeps being a plain message box,
+    // and a re-measure after a buffer change is one click. The probe is still
+    // played on every output; only the listening side is chosen.
+    loopbackInput_ = new QComboBox;
+    loopbackInput_->setToolTip(
+        "The input the loopback cable is plugged into. The click is played on "
+        "every output and listened for on this input only." );
+    QWidget *loopbackRow = new QWidget;
+    QHBoxLayout *loopbackLayout = new QHBoxLayout( loopbackRow );
+    loopbackLayout->setContentsMargins( 0, 0, 0, 0 );
+    loopbackLayout->addWidget( loopbackInput_ );
+    loopbackLayout->addWidget( measureLoopbackBtn_ );
+    loopbackLayout->addStretch( 1 );
+    form->addRow( "Loopback cable into:", loopbackRow );
     connect( measureLoopbackBtn_, &QPushButton::clicked,
              this, &SOptionsDialog::onMeasureLoopback );
+    // Connected AFTER onAudioInputDeviceSelected, so a device whose channel
+    // count that slot has just probed is filled with the count it found.
+    connect( audioInputDevice_, QOverload<int>::of( &QComboBox::currentIndexChanged ),
+             this, [this]( int ) { fillLoopbackInputs(); } );
 
     // TRANSPORT POLISH (proposal 21 L5). Three per-USER knobs, on the Audio
     // page because that is where the transport's other timing numbers already
@@ -755,6 +779,8 @@ void SOptionsDialog::loadAudioPage()
     if( curIn.isEmpty() ) curIn = "default";
     int j = audioInputDevice_->findData( curIn );
     if( j >= 0 ) audioInputDevice_->setCurrentIndex( j );
+    // setCurrentIndex() is silent when the index does not move.
+    fillLoopbackInputs();
     if( recordingOffsetMs_ )
         recordingOffsetMs_->setValue(
             (int) SSettings::instance().recordingOffsetMs( curIn ) );
@@ -852,10 +878,87 @@ void SOptionsDialog::loadAudioPage()
     // a reload shows is what the device or the settings hold, not an edit.
     rememberShown( { audioDevice_, audioInputDevice_, recordingOffsetMs_,
                      metronomeLevel_, countInBars_, preRollBars_,
-                     constrainDelayComp_, bufferSizeCombo_ } );
+                     constrainDelayComp_, bufferSizeCombo_, loopbackInput_ } );
 }
 
-void SOptionsDialog::onMeasureLoopback()
+namespace {
+
+// ONE PASS on the selected devices, listening on input `channel` (QBX-457):
+// what the button runs and what pressMeasureLoopback() runs. FRESH device
+// objects rather than the app's. On ASIO the registry hands back the same
+// underlying driver anyway (proposal 35), so this measures the device the
+// user actually selected without disturbing whatever the speaker is holding.
+//
+// ONLY THE CHOSEN INPUT IS REQUESTED: `requestChannels( 1 << channel )`, so a
+// 16-input interface opens one input for the run rather than sixteen (the
+// stream stays `channel + 1` wide, bit n == input n, devices'
+// asio_channels.h, but only the requested input is converted). `*listened`
+// and `*mask` are the very values handed to the runner and to
+// requestChannels(), for describeAudioPage().
+audio::LoopbackRun runLoopbackOn( const QString &outId, const QString &inId,
+                                  std::uint32_t channel, std::uint32_t *listened,
+                                  std::uint64_t *mask, QString *openError )
+{
+    audio::LoopbackRun r;
+    std::unique_ptr<audio::AudioBackend> be = audio::createAudioBackend();
+    std::unique_ptr<audio::AudioInput>   in = audio::createAudioInput();
+    if( !be || !in ) {
+        *openError = QStringLiteral( "No audio backend is available." );
+        return r;
+    }
+
+    audio::LoopbackRunParams p;
+    p.outputDeviceId   = outId.toStdString();
+    p.inputDeviceId    = inId.toStdString();
+    p.inputChannel     = channel;
+    p.inputChannelMask = std::uint64_t( 1 ) << channel;
+    // What describeAudioPage() reports is what the RUN was given, not what
+    // the picker shows.
+    *listened = p.inputChannel;
+    *mask     = p.inputChannelMask;
+    TW_LOGI( "record", "loopback: listening on input %u of '%s' (requested mask 0x%llx)",
+             channel + 1, p.inputDeviceId.c_str(),
+             (unsigned long long) p.inputChannelMask );
+
+    in->requestChannels( p.inputChannelMask );
+    if( in->openDevice( p.inputDeviceId, 0 ) != 0 ) {
+        *openError = QString( "The input device would not open:\n%1" )
+                         .arg( QString::fromUtf8( in->errorMessage() ) );
+        return r;
+    }
+    if( be->openDevice( p.outputDeviceId, 0 ) != 0 ) {
+        in->closeDevice();
+        *openError = QStringLiteral( "The output device would not open." );
+        return r;
+    }
+
+    r = audio::runLoopback( be.get(), in.get(), p );
+
+    be->closeDevice();
+    in->closeDevice();
+    return r;
+}
+
+// describeAudioPage()'s account of one pass.
+QString describeLoopbackRun( const audio::LoopbackRun &r, std::uint32_t channel,
+                             std::uint64_t mask, const QString &openError )
+{
+    if( !openError.isEmpty() )
+        return QStringLiteral( "measured=error|why=%1" )
+                   .arg( QString( openError ).replace( QLatin1Char( '\n' ),
+                                                       QLatin1Char( ' ' ) ) );
+    return QStringLiteral( "measured=%1|measuredInput=%2|requestedMask=0x%3"
+                           "|roundTripFrames=%4|why=%5" )
+        .arg( r.result.found ? QStringLiteral( "found" ) : QStringLiteral( "refused" ) )
+        .arg( channel + 1 )
+        .arg( QString::number( (qulonglong) mask, 16 ) )
+        .arg( (qlonglong) r.result.roundTripFrames )
+        .arg( QString::fromStdString( r.error ) );
+}
+
+}  // namespace
+
+QString SOptionsDialog::loopbackRefusal() const
 {
     const QString outId = audioDevice_->currentData().toString();
     const QString inId  = audioInputDevice_->currentData().toString();
@@ -868,9 +971,8 @@ void SOptionsDialog::onMeasureLoopback()
     // construction; two separate endpoints do not. The runner refuses it as
     // well — this check exists only so the refusal arrives as a sentence
     // rather than as a failed run.
-    if( outId.isEmpty() || outId != inId ) {
-        QMessageBox::information(
-            this, "Measure round trip",
+    if( outId.isEmpty() || outId != inId )
+        return QStringLiteral(
             "This measurement needs ONE device selected for BOTH the output and "
             "the input.\n\n"
             "It counts frames from each stream's own start, so two separately "
@@ -878,64 +980,81 @@ void SOptionsDialog::onMeasureLoopback()
             "as if it were latency. A full-duplex ASIO driver serves both "
             "directions from one callback, which is what makes the two counts "
             "comparable." );
-        return;
-    }
 
     // Not while the transport owns the devices: the run starts and stops them.
-    if( SApplication::app().isPlaying() || SApplication::app().isRecordingActive() ) {
-        QMessageBox::information( this, "Measure round trip",
-                                  "Stop playback and recording first — the measurement "
-                                  "needs to start and stop the device itself." );
+    if( SApplication::app().isPlaying() || SApplication::app().isRecordingActive() )
+        return QStringLiteral( "Stop playback and recording first — the measurement "
+                               "needs to start and stop the device itself." );
+    return QString();
+}
+
+void SOptionsDialog::fillLoopbackInputs()
+{
+    if( !loopbackInput_ || !audioInputDevice_ ) return;
+    const int idx = audioInputDevice_->currentIndex();
+    const QString id = audioInputDevice_->currentData().toString();
+    // The count the input combo already knows (listDevices(), or the probe
+    // onAudioInputDeviceSelected ran). Unknown -- "System default", an ASIO
+    // driver that would not open -- offers input 1, what the measurement
+    // always listened on. 64 at most: the channel MASK is 64 bits wide.
+    uint32_t n = idx >= 0 ? audioInputDevice_->itemData( idx, Qt::UserRole + 1 ).toUInt()
+                          : 0u;
+    if( n == 0 ) n = 1;
+    if( n > 64 ) n = 64;
+    int want = SSettings::instance().loopbackInputChannel( id );
+    if( want < 0 || want >= (int) n ) want = 0;
+
+    const QSignalBlocker block( loopbackInput_ );
+    loopbackInput_->clear();
+    for( uint32_t c = 0; c < n; ++c )
+        loopbackInput_->addItem( QStringLiteral( "Input %1" ).arg( c + 1 ), (int) c );
+    loopbackInput_->setCurrentIndex( want );
+    // What a device switch shows is what the settings hold for that device,
+    // not an edit: OK must not write input 1 over a stored input this device
+    // cannot show today (servicesui inv. 15).
+    rememberShown( { loopbackInput_ } );
+}
+
+void SOptionsDialog::onMeasureLoopback()
+{
+    const QString refusal = loopbackRefusal();
+    if( !refusal.isEmpty() ) {
+        QMessageBox::information( this, "Measure round trip", refusal );
         return;
     }
 
+    const std::uint32_t channel =
+        loopbackInput_ ? (std::uint32_t) qMax( 0, loopbackInput_->currentData().toInt() ) : 0u;
     if( QMessageBox::question(
             this, "Measure round trip",
-            "Connect a cable from an OUTPUT of this device to the INPUT you record "
-            "from, then continue.\n\n"
-            "A short click will be played. The app will be unresponsive for about "
-            "three seconds.\n\n"
-            "Nothing is changed without your say-so: the result is shown first.",
+            QString( "Connect a cable from an OUTPUT of this device to INPUT %1, "
+                     "then continue.\n\n"
+                     "A short click will be played. The app will be unresponsive "
+                     "for about three seconds.\n\n"
+                     "Nothing is changed without your say-so: the result is shown "
+                     "first." ).arg( channel + 1 ),
             QMessageBox::Ok | QMessageBox::Cancel ) != QMessageBox::Ok )
         return;
-
-    // FRESH device objects rather than the app's. On ASIO the registry hands
-    // back the same underlying driver anyway (proposal 35), so this measures
-    // the device the user actually selected without disturbing whatever the
-    // speaker is holding.
-    std::unique_ptr<audio::AudioBackend> be = audio::createAudioBackend();
-    std::unique_ptr<audio::AudioInput>   in = audio::createAudioInput();
-    if( !be || !in ) return;
-
-    audio::LoopbackRunParams p;
-    p.outputDeviceId   = outId.toStdString();
-    p.inputDeviceId    = inId.toStdString();
-    p.inputChannel     = 0;
-    p.inputChannelMask = 1;
-
-    in->requestChannels( p.inputChannelMask );
-    if( in->openDevice( p.inputDeviceId, 0 ) != 0 ) {
-        QMessageBox::warning( this, "Measure round trip",
-                              QString( "The input device would not open:\n%1" )
-                                  .arg( QString::fromUtf8( in->errorMessage() ) ) );
-        return;
-    }
-    if( be->openDevice( p.outputDeviceId, 0 ) != 0 ) {
-        QMessageBox::warning( this, "Measure round trip",
-                              "The output device would not open." );
-        return;
-    }
 
     // The run BLOCKS for the capture window plus the driver's start-up (~0.5 s
     // on the hardware this was built against). A wait cursor is the honest
     // signal; a progress dialog would not repaint anyway, because nothing
     // returns to the event loop until the pass is done.
+    QString openError;
+    std::uint64_t mask = 0;
+    std::uint32_t listened = channel;
     QApplication::setOverrideCursor( Qt::WaitCursor );
-    const audio::LoopbackRun r = audio::runLoopback( be.get(), in.get(), p );
+    const audio::LoopbackRun r =
+        runLoopbackOn( audioDevice_->currentData().toString(),
+                       audioInputDevice_->currentData().toString(), channel, &listened,
+                       &mask, &openError );
     QApplication::restoreOverrideCursor();
+    lastLoopback_ = describeLoopbackRun( r, listened, mask, openError );
 
-    be->closeDevice();
-    in->closeDevice();
+    if( !openError.isEmpty() ) {
+        QMessageBox::warning( this, "Measure round trip", openError );
+        return;
+    }
 
     if( !r.result.found ) {
         QString why = QString::fromStdString( r.error );
@@ -1099,6 +1218,13 @@ void SOptionsDialog::applyAudioPage()
         SSettings::instance().setRecordingOffsetMs(
             inId, (double) recordingOffsetMs_->value() );
     }
+    // QBX-457: the loopback input, stored for the device the combo NOW names
+    // (as the offset above is) and only when the picker was changed. A device
+    // switch re-fills the picker with that device's stored input and is not
+    // an edit (fillLoopbackInputs).
+    if( !inId.isEmpty() && loopbackInput_ && edited( loopbackInput_ ) )
+        SSettings::instance().setLoopbackInputChannel(
+            inId, loopbackInput_->currentData().toInt() );
     if( !inId.isEmpty() && inputEdited ) {
         const bool moved = SSettings::instance().audioInputDeviceId() != inId;
         SSettings::instance().setAudioInputDeviceId( inId );
@@ -1652,6 +1778,61 @@ QString SOptionsDialog::pressVaultButton( const QString &button )
 }
 
 // ---------------------------------------------------------------- Log page
+
+QString SOptionsDialog::describeAudioPage() const
+{
+    const int idx = audioInputDevice_ ? audioInputDevice_->currentIndex() : -1;
+    const uint32_t inChannels =
+        idx >= 0 ? audioInputDevice_->itemData( idx, Qt::UserRole + 1 ).toUInt() : 0u;
+    return QStringLiteral( "output=%1|input=%2|inputChannels=%3|loopbackInputs=%4"
+                           "|loopbackInput=%5|%6" )
+        .arg( audioDevice_ ? audioDevice_->currentData().toString() : QString() )
+        .arg( audioInputDevice_ ? audioInputDevice_->currentData().toString() : QString() )
+        .arg( inChannels )
+        .arg( loopbackInput_ ? loopbackInput_->count() : 0 )
+        .arg( loopbackInput_ ? loopbackInput_->currentData().toInt() + 1 : 0 )
+        .arg( lastLoopback_ );
+}
+
+QString SOptionsDialog::setAudioControl( const QString &field, const QString &value )
+{
+    if( field == QLatin1String( "outputDevice" ) || field == QLatin1String( "inputDevice" ) ) {
+        QComboBox *combo = ( field == QLatin1String( "outputDevice" ) ) ? audioDevice_
+                                                                        : audioInputDevice_;
+        const int i = combo ? combo->findData( value ) : -1;
+        if( i < 0 )
+            return QStringLiteral( "the %1 combo does not offer '%2'" ).arg( field, value );
+        combo->setCurrentIndex( i );
+        return QString();
+    }
+    if( field == QLatin1String( "loopbackInput" ) ) {
+        bool ok = false;
+        const int n = value.toInt( &ok );
+        if( !loopbackInput_ || !ok || n < 1 || n > loopbackInput_->count() )
+            return QStringLiteral( "the loopback picker offers inputs 1..%1, not '%2'" )
+                .arg( loopbackInput_ ? loopbackInput_->count() : 0 ).arg( value );
+        loopbackInput_->setCurrentIndex( n - 1 );
+        return QString();
+    }
+    return QStringLiteral( "no Audio page control '%1'" ).arg( field );
+}
+
+QString SOptionsDialog::pressMeasureLoopback()
+{
+    const QString refusal = loopbackRefusal();
+    if( !refusal.isEmpty() ) return refusal;
+    const std::uint32_t channel =
+        loopbackInput_ ? (std::uint32_t) qMax( 0, loopbackInput_->currentData().toInt() ) : 0u;
+    QString openError;
+    std::uint64_t mask = 0;
+    std::uint32_t listened = channel;
+    const audio::LoopbackRun r =
+        runLoopbackOn( audioDevice_->currentData().toString(),
+                       audioInputDevice_->currentData().toString(), channel, &listened,
+                       &mask, &openError );
+    lastLoopback_ = describeLoopbackRun( r, listened, mask, openError );
+    return QString();
+}
 
 QWidget *SOptionsDialog::buildLogPage()
 {

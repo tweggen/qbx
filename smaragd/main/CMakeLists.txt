@@ -659,6 +659,7 @@ set(APP_UI_FILES
     testkit/include/app/testkit/sdetailpanetestactions.h
     testkit/include/app/testkit/suifonttestactions.h
     testkit/include/app/testkit/smixertestactions.h
+    testkit/include/app/testkit/saudiooptionstestactions.h
     testkit/include/app/testkit/sassertrecordmodeaction.h
     testkit/include/app/testkit/sasserttakecolumnaction.h
     testkit/include/app/testkit/sassertclipmixaction.h
@@ -747,6 +748,7 @@ set(APP_UI_FILES
     testkit/src/sdetailpanetestactions.cpp
     testkit/src/suifonttestactions.cpp
     testkit/src/smixertestactions.cpp
+    testkit/src/saudiooptionstestactions.cpp
     testkit/src/sassertrecordmodeaction.cpp
     testkit/src/sasserttakecolumnaction.cpp
     testkit/src/sassertclipmixaction.cpp

@@ -3731,6 +3731,7 @@ below `key/`.
 | `audio/inputLatency` | prefix | machine | per device |
 | `audio/inputDeviceChannels` | prefix | machine | per device |
 | `audio/recordingOffsetMs` | prefix | machine | per device calibration |
+| `audio/loopbackInputChannel` | prefix | machine | which input the loopback cable is plugged into, per device (QBX-457, inv. 106) |
 | `midi/inputOffsetMs` | prefix | machine | per MIDI port calibration |
 | `midi/portId` | prefix | machine | MIDI ports |
 | `midi/inputPortId` | prefix | machine | MIDI ports |
@@ -5902,3 +5903,60 @@ Fold an insert); an arm inside an ARRANGEMENT root (the same arriving block);
 an audio-input arm (the same block, no headless input backend in the case);
 Windows and macOS. The natural sightings were under load and are not
 reproducible on demand; the load loop below is evidence, not a gate.
+
+## inv. 106 — the loopback measurement LISTENS ON THE INPUT THE USER CHOSE, requests that input alone, and remembers it per input device as a MACHINE fact (QBX-457)
+
+The author's request (2026-12-18): a 16-input interface with the loopback
+cable in input 9, the socket in reach, could not be measured - Options ->
+Audio -> "Measure with a loopback cable..." hard-coded `inputChannel = 0` /
+`inputChannelMask = 1`.
+
+1. **THE PICKER IS BESIDE THE BUTTON** ("Loopback cable into: [Input n]
+   [Measure with a loopback cable...]"), not inside the confirmation: the
+   choice is visible before the press, the confirmation stays a plain
+   question (now naming the input), and a re-measure after a buffer change is
+   one click. It offers one entry per input of the SELECTED input device, as
+   the input combo knows the count (`listDevices()`, or the probe
+   `onAudioInputDeviceSelected()` runs for an ASIO entry), at most 64 (the
+   channel mask's width), and input 1 alone when the count is unknown
+   ("System default", a driver that would not open) - what the measurement
+   always listened on. The probe is still played on every output.
+2. **ONLY THE CHOSEN INPUT IS REQUESTED.** The run hands the device
+   `requestChannels( 1 << n )` and the runner `inputChannel = n`; on ASIO a
+   fresh driver then opens that one input (devices `asio_channels.h`: the
+   stream is `n + 1` wide, bit n == input n, only opened inputs are
+   converted), so a 16-input open stays cheap. `loopback_runner` is
+   unchanged: it already validated `inputChannel < channels`.
+3. **REMEMBERED PER INPUT DEVICE, AS A MACHINE FACT.** Where a cable is
+   plugged is this rig's physical patching, so the choice is stored as
+   `audio/loopbackInputChannel/<input device id>` (the channel INDEX, 0 =
+   input 1), classified `machine` in inv. 81's table, and never roams. It is
+   written on OK only when the picker was changed (servicesui inv. 15),
+   against the device the input combo names at OK, like the recording
+   offset. A device switch re-fills the picker with THAT device's stored
+   input and remembers it as shown, so the switch is not an edit; a stored
+   input the device does not have (today) shows input 1 and is NOT written
+   back by an untouched OK.
+4. **HEADLESS, ONE DUPLEX TEST DEVICE.** The measurement refuses two devices
+   (their start skew is not a latency), so the case lists the file input under
+   the capture output's id (`SMARAGD_AUDIO_INPUT_DEVICE_ID=capture`, devices
+   inv. 23) and selects it in both combos; the file input now lists its WAV's
+   own channel count before it is opened.
+
+Gate: `loopback_input_channel` (`set-audio-options` on the real off-screen
+dialog; test_loopback16.wav: 16 inputs, silent but for the probe on input 9,
+480 frames after the emit): the picker sized 16 and showing input 1; input 1
+refused (`requestedMask=0x1`); input 9 found, `roundTripFrames=480`,
+`requestedMask=0x100`; input 10 refused; two devices refused before anything
+runs; Cancel writes nothing, OK writes index 8, a reopened page shows input 9
+and finds it untouched; a stored 20 (of 16) shows input 1 and survives an
+untouched OK; "System default" offers input 1 alone; inputs 2 (of 1) and 17
+(of 16) refused by the seam.
+SABOTAGE: each arm built from its own saved bytes, the case run on it. **A** main's `inputChannel = 0; inputChannelMask = 1` in place of the chosen input ("the chosen channel ignored") fails input 9 found, input 10 and the reopened page's find - input 1 alone still passes, as it does on main; **B** the chosen input with main's mask 0x1 fails the same three on `requestedMask`; **C** a picker of one input whatever the device has fails the picker's size and every step that picks above input 1; **D** the apply writing the picker untouched fails only the stored 20 (overwritten with 0); **E** the file input listing its placeholder 2 channels fails the same steps as C (`inputChannels=2`); **F** the picker not reading the stored input fails only the reopened page.
+**NOT GATED:** the ASIO path itself (not compiled by CI; the file backend's
+`requestChannels()` is a no-op, so "one input opened" is gated as the mask
+HANDED to it, not as the driver's open set), a device switch re-remembering
+the picker (a switch shows the new device's stored input; writing it back
+would write the same value, which no case can tell from no write), the
+dialog on screen and its message boxes. Hand check (author, Windows/ASIO):
+patch the cable into input 9, choose Input 9, measure.

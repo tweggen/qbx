@@ -212,7 +212,9 @@ Invariants:
     files byte-identical, the unknown solo scope kept; one Recording control
     changed and OK through `set-recording-options press="ok"`: one group
     write, only `recording.json` differs). **Not gated:** the pages other
-    than Mixing and Recording one by one (pass 12's untouched OK runs every
+    than Mixing, Recording and the Audio page's loopback picker one by one
+    (the picker: `loopback_input_channel`, a stored input the device cannot
+    show surviving an untouched OK, shell inv. 106; pass 12's untouched OK runs every
     page's apply, but only roaming keys reach the vault files it compares;
     the machine keys' INI writes are not compared), the Audio page's device
     and buffer side effects (headless has no real device), and the dialog on

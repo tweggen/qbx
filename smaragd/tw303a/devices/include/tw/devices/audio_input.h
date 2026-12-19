@@ -181,10 +181,14 @@ public:
 // Unknown values warn and fall back to the platform, never to a null pointer.
 // Read per call — unlike the output backend there is no single mint point.
 //
-// Two companion variables shape the file backend, so a case can express them
+// Three companion variables shape the file backend, so a case can express them
 // without a second env grammar inside the path:
 //   SMARAGD_AUDIO_INPUT_LOOP=0|1              (default 1: loop at end)
 //   SMARAGD_AUDIO_INPUT_LATENCY_FRAMES=<n>    reported inputLatencyFrames
+//   SMARAGD_AUDIO_INPUT_DEVICE_ID=<id>        the id listDevices() names it by
+//                                             (default "file"; QBX-457: "capture"
+//                                             pairs it with the capture output as
+//                                             ONE duplex device)
 std::unique_ptr<AudioInput> createAudioInput();
 
 // The same selection, explicitly. `backend` empty == read the environment.

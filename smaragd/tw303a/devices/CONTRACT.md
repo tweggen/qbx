@@ -233,7 +233,13 @@ Invariants:
     with outliers past 3 ms). It also keeps a per-block PUSH-TIME log, the file
     backend's analogue of inv. 9's block log and for the same reason: pacing is
     a wall-clock property, so the only way to hold it to a number is to record
-    when delivery actually happened.
+    when delivery actually happened. Before it is opened, listDevices() reports
+    the WAV header's channel count, not the config's placeholder 2 (QBX-457: a
+    picker is sized from the list), and SMARAGD_AUDIO_INPUT_DEVICE_ID renames
+    the id it lists (default `file`): `capture` pairs it with the capture
+    output as ONE duplex device, which is what lets the Options page's loopback
+    measurement -- it refuses two devices -- run headless through the real
+    dialog. openDevice() accepts any id either way.
 24. PreciseWaiter (tw/devices/precise_waiter.h) is MidiOutScheduler's wait,
     extracted for the second paced thread. The scheduler still owns its copy: it
     is on the MIDI timing gate, and re-pointing a green measured path at a new

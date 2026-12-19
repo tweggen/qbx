@@ -73,6 +73,7 @@ const Row kRows[] = {
     { "audio/inputLatency",          Prefix, Group::Machine },
     { "audio/inputDeviceChannels",   Prefix, Group::Machine },
     { "audio/recordingOffsetMs",     Prefix, Group::Machine },
+    { "audio/loopbackInputChannel",  Prefix, Group::Machine },
     { "midi/inputOffsetMs",          Prefix, Group::Machine },
     { "midi/portId",                 Prefix, Group::Machine },
     { "midi/inputPortId",            Prefix, Group::Machine },
