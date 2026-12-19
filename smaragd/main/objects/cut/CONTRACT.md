@@ -13,6 +13,10 @@ App edges: per tools/check_layering.py.
 Invariants (normative detail: CLIP_MODEL.md, POSITION_DOMAINS.md):
 1. Audio threads read via getSnapshot() only; window params change under
    mutex() then invalidate (drag path queues events, applies after).
+   getSnapshot()'s try-lock FALLBACK reads `lastGoodSnapshot_` under
+   `lastGoodMutex_`, and buildSnapshot_nolock() writes it under the same
+   lock, nested inside mutex(); never a lock-free copy (QBX-463, section
+   "The try-lock fallback is guarded too" below).
 2. mapTimelineToComponentPos mirrors seekTo exactly: both consume the ONE
    shared map, SCut::clipToReaderMap (proposal 18 Phase 4) — identity for
    looping, +startOffset otherwise (NO stretch scaling, see invariant 4).
@@ -2297,4 +2301,33 @@ was not observable.
 session or twSpeaker makes (over their own root) emits nothing: an
 arrangement's path is published by `SProject::publishLatency()`, which an
 offline render now runs first (shell CONTRACT) and every edit requests.
+
+## The try-lock fallback is guarded too (QBX-463)
+
+`getSnapshot()` takes `mutex()` with a try-lock and, when that fails, returns
+`lastGoodSnapshot_`. It fails exactly when another thread holds `mutex()`, and
+that thread may be inside `buildSnapshot_nolock()`, ASSIGNING
+`lastGoodSnapshot_`. Until QBX-463 the fallback copied it with no lock at all,
+so it could copy a half-assigned `SCutSnapshot`: the warp-anchor vector torn
+between two buffers, and the reader state's three `shared_ptr`s torn between
+two control blocks (a refcount bumped on one the writer had just released).
+
+It corrupted the heap in `qxa.sampler_routing_cycle_link`: the sampler's
+`checkLinks_()` asks `windowStep()` (a fallback reader) of every linked asset
+cut after every action, while the revalidator rebuilds those cuts' captures
+(`getSnapshotBlocking()`, a writer). Measured: one CI SEGV after 2.26 s with
+no log (a torn vector copying until an unmapped page), and locally, at
+`ulimit -s 1024`, glibc "smallbin double linked list corrupted" and a SEGV
+in 2 of about 1,800 runs (none in 1,200 at the default stack); a
+ThreadSanitizer build reported the pair on its first run.
+
+`lastGoodMutex_` is held only for the struct copy on either side. The writer
+takes it inside `mutex()`; nothing takes the two in the other order, so the
+fallback still cannot wait on an edit, only on a copy.
+
+Gate: `scut_snapshot_race_test` (a writer alternates two self-consistent
+grain states and publishes each through `getSnapshotBlocking()`; the reader
+hammers `getSnapshot()` and every copy must be one whole state). Unfixed, and
+with either half of the guard removed: 10 of 10 runs abort on glibc heap
+corruption. Fixed: 0 torn in about a million reads per run.
 
