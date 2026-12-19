@@ -798,6 +798,51 @@ rare, and the forced windows are what gate it.
 the RT dropped, which is fine. Any `bad`, an `ahead` above 5, or a
 `misordered` failure is a defect, whatever the load.
 
+## `qxa.sampler_routing_cycle_link` — SEGFAULT, one mechanism FIXED by QBX-463; a second race in the same window open; not excluded
+
+**The sighting.** PR #564 (a strings-only change), run `50475811120`, job
+`155746828521`, 2026-12-19: `SegFault 2.55 sec`, 867 of 868 others passed. The
+console log is written synchronously (TwLog tees and flushes every record), so
+it is complete: the last record is section E's routing pass after
+`insert-plugin` on `Gate2`, two revalidator workers rebuilding the `GateA`
+capture, then **2.26 s with no record at all** and the SEGV. A passing run takes
+1.95 s and logs about 170 more lines after that point. No other CI job in the
+last 100 runs failed this case.
+
+**The mechanism (QBX-463).** `SCut::getSnapshot()`'s try-lock fallback copied
+`lastGoodSnapshot_` with no lock while a worker holding the cut's `mutex()`
+assigned it in `buildSnapshot_nolock()`. The sampler's `checkLinks_()` calls
+`windowStep()` (a fallback reader) on every linked asset cut after every action,
+and this case keeps three asset captures rebuilding. A torn vector copy runs
+until it meets an unmapped page, which is what 2.26 s of silence before a SEGV
+looks like. ThreadSanitizer reported the pair on its first run; the fix and its
+gate (`scut_snapshot_race_test`, 10 of 10 aborts unfixed) are in
+`smaragd/main/objects/cut/CONTRACT.md`, section "The try-lock fallback is
+guarded too".
+
+**Measured** on a 12-core box at `main` `62a9f730`, exit code recorded
+(139 SEGV, 134 abort), private config dirs per run:
+
+| regime | runs | crashes |
+|---|---|---|
+| `QT_HASH_SEED` 1..200, 6 at a time | 200 | 0 |
+| 12 at a time + 24 spinners | 200 | 0 |
+| poisoned heap (`perturb=65:tcache_count=0`) + the same load | 200 | 0 |
+| 4 at a time alongside `ctest -R sampler -j6` x8 (704 tests) | 200 | 0 |
+| `taskset` 2 CPUs, 4 at a time, with and without 4 spinners | 400 | 0 |
+| ASan build, 8 at a time + 12 spinners | 200 | 0 |
+| `ulimit -s 1024`, 8-10 at a time (incl. 800 with a backtrace preload, 300 under gdb), plus 40 at `ulimit -s 256` | 1,780 | **2**, both in the first 240 (one glibc "smallbin double linked list corrupted", one SEGV) |
+
+So the case alone almost never shows it; the unit gate is what reproduces it.
+
+**Still open, same window.** The same TSan run, with the fix in place, still
+reports `twComponent::setInput()` assigning a plug with no lock
+(`STrack::wireAsReturnTrack()`, every routing pass) while a capture worker
+dereferences it in `twRewire::seekTo_nolock()`, and a worker/worker race on a
+capture page's payload in `CaptureRevalidator::dispatchRecomputation`. Either
+could crash this case too. **A SEGV here is therefore not proof that QBX-463
+regressed**: read where the log stops, and check for a ticket on those two.
+
 ## Running the comparison yourself
 
 ```bash

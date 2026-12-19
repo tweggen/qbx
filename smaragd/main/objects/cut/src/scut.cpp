@@ -42,7 +42,13 @@ SCutSnapshot SCut::buildSnapshot_nolock() const
     snap.reader = currentReader_;  // consistent with builtXxx_ under mutex()
 
     // Update the last good snapshot for fallback use when lock fails on next call.
-    lastGoodSnapshot_ = snap;
+    // Under lastGoodMutex_ as well as mutex() (QBX-463): getSnapshot()'s
+    // fallback copies it WITHOUT mutex() -- that is the whole point of the
+    // fallback -- so mutex() alone does not keep the two apart.
+    {
+        std::lock_guard<std::mutex> guard( lastGoodMutex_ );
+        lastGoodSnapshot_ = snap;
+    }
     return snap;
 }
 
@@ -54,6 +60,20 @@ SCutSnapshot SCut::getSnapshot() const
     if (!lock.try_lock()) {
         // Could not acquire lock: return last good snapshot (safe for RT audio;
         // proposal 16 serves the stale-but-consistent reader during an edit).
+        //
+        // QBX-463: the try-lock fails exactly when another thread holds
+        // mutex(), and that thread may be inside buildSnapshot_nolock(),
+        // ASSIGNING lastGoodSnapshot_. A copy taken with no lock then reads a
+        // half-assigned SCutSnapshot: its warp-anchor vector and the reader
+        // state's three shared_ptrs are torn (a refcount bumped on a control
+        // block the writer has just released). That corrupted the heap in
+        // sampler_routing_cycle_link, where checkLinks_() asks windowStep()
+        // of asset cuts after every action while the revalidator rebuilds
+        // their captures. lastGoodMutex_ is held only for a struct copy on
+        // either side and nests INSIDE mutex() on the writer's side, never
+        // the other way round, so the fallback still cannot deadlock against
+        // an edit.
+        std::lock_guard<std::mutex> guard( lastGoodMutex_ );
         return lastGoodSnapshot_;
     }
     return buildSnapshot_nolock();

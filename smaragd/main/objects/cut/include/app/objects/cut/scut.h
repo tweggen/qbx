@@ -894,6 +894,11 @@ private:
 
     // Last good snapshot: returned when lock acquisition fails to prevent returning
     // uninitialized data. Updated whenever getSnapshot() successfully acquires the lock.
+    // Read and written ONLY under lastGoodMutex_ (QBX-463): the fallback that
+    // reads it is the path that does NOT hold mutex(), so mutex() cannot guard
+    // it. The writer (buildSnapshot_nolock) takes lastGoodMutex_ inside mutex();
+    // nothing takes them in the other order.
+    mutable std::mutex lastGoodMutex_;
     mutable SCutSnapshot lastGoodSnapshot_{};
 };
 
