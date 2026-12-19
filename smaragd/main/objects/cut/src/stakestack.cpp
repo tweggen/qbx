@@ -528,6 +528,190 @@ void STakeStack::setDurationAll( length_t duration )
     applyColumnLength_( duration, false, 0, Fraction( 1 ) );
 }
 
+// --- a COLUMN EDGE MOVE (QBX-466) -------------------------------------------
+
+STakeStack::ColumnGeometry STakeStack::columnGeometry() const
+{
+    ColumnGeometry g;
+    g.duration  = duration_;
+    g.map       = compMap_;
+    g.compTicks = compTicks_;
+    for( int i = 0; i < childCount(); ++i ) {
+        TakeGeometry t;
+        SLink *lk = childAt( i );
+        if( SClipWindow *w = takeAt( i ) ) {
+            t.len     = w->durationBlocking();
+            t.anchor  = w->contentAnchorExact();
+            t.loop    = w->loopLength();
+            t.stretch = w->stretchOrRate();
+        }
+        t.tStart = lk ? lk->getStartTime() : 0;
+        g.takes.push_back( t );
+    }
+    return g;
+}
+
+bool STakeStack::restoreColumnGeometry( const ColumnGeometry &g )
+{
+    if( (int) g.takes.size() != childCount() ) {
+        qWarning( "STakeStack::restoreColumnGeometry: %d take(s) recorded, "
+                  "%d now -- nothing restored", (int) g.takes.size(),
+                  childCount() );
+        return false;
+    }
+    forwardSuppressed_ = true;
+    for( int i = 0; i < childCount(); ++i ) {
+        SLink *lk = childAt( i );
+        SClipWindow *w = takeAt( i );
+        if( !lk || !w ) continue;
+        const TakeGeometry &t = g.takes[ (size_t) i ];
+        lk->setStartTime( t.tStart );
+        w->setWindowExact( t.anchor, t.len, t.loop, t.stretch );
+    }
+    forwardSuppressed_ = false;
+    duration_ = g.duration;
+    // VERBATIM, ticks included: re-deriving the ticks from the frames would
+    // feed the conversion's rounding back into the musical anchor (the same
+    // reason rederiveMusicalPositions puts them back by hand).
+    compMap_   = g.map;
+    compTicks_ = g.compTicks;
+    refreshPartial_();
+    compInputsChanged_();
+    emit durationChanged( duration_ );
+    return true;
+}
+
+bool STakeStack::edgeMovedExtent( const ColumnGeometry &from, int index,
+                                  offset_t shift, length_t newDur,
+                                  offset_t *ns, offset_t *ne )
+{
+    if( index < 0 || index >= (int) from.takes.size() ) return false;
+    const TakeGeometry &t = from.takes[ (size_t) index ];
+    const offset_t a = t.tStart;
+    const offset_t e = t.tStart + (offset_t) t.len;
+    const offset_t newEnd = shift + (offset_t) newDur;
+    // The LEFT edge: a take that began at the column's start was clamped BY
+    // it and follows it; one that began later keeps its start unless the
+    // new start passes it.
+    *ns = ( a == 0 ) ? shift : std::max( a, shift );
+    // The RIGHT edge: `applyColumnLength_`'s rule, in the same frames.
+    *ne = ( e == (offset_t) from.duration ) ? newEnd : std::min( e, newEnd );
+    return *ne > *ns;
+}
+
+// How far a window's anchor moves, in its CONTENT's units, for `x` timeline
+// frames: through the window's own map (`timelineToSourceExact`, an audio
+// cut's stretch, an event clip's ticks and rate), measured from its CURRENT
+// anchor so the answer does not depend on where a live drag has left it. A
+// negative distance is the mirror of the positive one: the event conversion
+// is a LENGTH and takes no negative frames.
+static Fraction anchorDeltaOf( const SClipWindow &w, offset_t x )
+{
+    if( x == 0 ) return Fraction( 0 );
+    const Fraction a = w.contentAnchorExact();
+    if( x > 0 ) return w.timelineToSourceExact( Fraction( (int64_t) x ) ) - a;
+    return a - w.timelineToSourceExact( Fraction( (int64_t) -x ) );
+}
+
+Fraction STakeStack::edgeAnchorDelta( offset_t shift ) const
+{
+    const int ref = activeTake_ >= 0 ? activeTake_ : 0;
+    const SClipWindow *w = takeAt( ref );
+    return w ? anchorDeltaOf( *w, shift ) : Fraction( 0 );
+}
+
+void STakeStack::moveColumnEdges( const ColumnGeometry &from, offset_t shift,
+                                  const Fraction *edgeAnchorDeltaIn,
+                                  length_t newDur, length_t loopLength,
+                                  const Fraction &stretch )
+{
+    const Fraction edgeAnchorDelta = edgeAnchorDeltaIn ? *edgeAnchorDeltaIn
+                                                       : this->edgeAnchorDelta( shift );
+    if( newDur < 1 ) newDur = 1;
+    if( (int) from.takes.size() != childCount() ) {
+        qWarning( "STakeStack::moveColumnEdges: geometry of %d take(s) for "
+                  "%d -- nothing moved", (int) from.takes.size(), childCount() );
+        return;
+    }
+    // Every take's anchor below is computed BEFORE any window is written,
+    // because the clipped ones are measured through their own window's map.
+    std::vector<Fraction> anchors( from.takes.size() );
+    std::vector<offset_t> starts( from.takes.size() ), ends( from.takes.size() );
+    for( int i = 0; i < childCount(); ++i ) {
+        const TakeGeometry &t = from.takes[ (size_t) i ];
+        offset_t ns = 0, ne = 0;
+        if( !edgeMovedExtent( from, i, shift, newDur, &ns, &ne ) ) {
+            // The model's floor, as in applyColumnLength_: resize-clip
+            // refuses this before it gets here, a direct caller cannot.
+            const offset_t newEnd = shift + (offset_t) newDur;
+            if( ns >= newEnd ) ns = newEnd - 1;
+            if( ns < shift ) ns = shift;
+            ne = ns + 1;
+            qWarning( "STakeStack: take %d clamped to one frame -- the edge "
+                      "move leaves it no material (resize-clip refuses this).",
+                      i );
+        }
+        // THE MATERIAL STAYS PUT: the anchor moves by exactly as much as the
+        // extent's start moved. A take that FOLLOWED the edge takes the edge's
+        // own delta (the commit's exact Fraction, the same one for every
+        // follower, so the lanes stay aligned with each other); one the trim
+        // CLIPPED is measured through its own window; one that kept its start
+        // keeps its anchor.
+        Fraction anchor = t.anchor;
+        if( t.tStart == 0 && ns == shift ) anchor = anchor + edgeAnchorDelta;
+        else if( ns != t.tStart ) {
+            const SClipWindow *w = takeAt( i );
+            if( w ) anchor = anchor + anchorDeltaOf( *w, ns - t.tStart );
+        }
+        anchors[ (size_t) i ] = anchor;
+        starts[ (size_t) i ] = ns;
+        ends[ (size_t) i ] = ne;
+    }
+
+    forwardSuppressed_ = true;
+    for( int i = 0; i < childCount(); ++i ) {
+        SLink *lk = childAt( i );
+        SClipWindow *w = takeAt( i );
+        if( !lk || !w ) continue;
+        const offset_t ns = starts[ (size_t) i ], ne = ends[ (size_t) i ];
+        lk->setStartTime( ns - shift );
+        w->setWindowExact( anchors[ (size_t) i ], (length_t) ( ne - ns ),
+                           loopLength, stretch );
+    }
+    forwardSuppressed_ = false;
+    duration_ = newDur;
+
+    // THE COMP MAP MOVES WITH THE MATERIAL (column frames shift by -shift).
+    // The segment sounding at the new start is pinned to 0, so an extension
+    // is answered by whatever sounded at the old start, and the boundaries a
+    // trim passes collapse into it.
+    const std::vector<twCompSegment> &old = from.map.segments();
+    if( !old.empty() && shift != 0 ) {
+        std::vector<twCompSegment> segs;
+        bool havePinned = false;
+        twCompSegment pinned;
+        for( size_t k = 0; k < old.size(); ++k ) {
+            twCompSegment s = old[ k ];
+            const int64_t p = ( k == 0 && s.at == 0 ) ? 0 : s.at - (int64_t) shift;
+            if( p <= 0 ) {
+                pinned = s; pinned.at = 0; pinned.xfade = 0; havePinned = true;
+            } else {
+                s.at = p;
+                segs.push_back( s );
+            }
+        }
+        if( havePinned ) segs.insert( segs.begin(), pinned );
+        compMap_ = twCompMap( std::move( segs ) ).normalized();
+        syncCompTicks_();
+    } else {
+        compMap_   = from.map;
+        compTicks_ = from.compTicks;
+    }
+    refreshPartial_();
+    compInputsChanged_();
+    emit durationChanged( duration_ );
+}
+
 void STakeStack::setDuration( length_t duration )
 {
     setDurationAll( duration );

@@ -1,9 +1,11 @@
 #ifndef SRESIZECLIPACTION_H
 #define SRESIZECLIPACTION_H
 
+#include <memory>
 #include <vector>
 
 #include "app/actions/saction.h"
+#include "app/objects/cut/stakestack.h"
 #include "tw/core/twfraction.h"
 #include "tw/core/twwarpmap.h"
 #include "tw/graph/tw303aenv.h"
@@ -16,8 +18,11 @@
 // round-trips on undo/redo). The clip is addressed by track-path + link index.
 //
 // Take stacks (proposal 17): duration/loopLength/stretch write through to
-// EVERY take (length ops affect all lanes); startOffset — the slip — applies
-// to ONE take only, selected by `take` (-1 = the active take).
+// EVERY take (length ops affect all lanes). With `take` >= 0 the slip applies
+// to that ONE take. With no take named, a DIRECT column's edit is an EDGE MOVE
+// (QBX-466, STakeStack::moveColumnEdges): `srcStart` minus the active take's
+// anchor is how far the edge moved over the material, every lane's window
+// changes identically and no lane's material moves.
 class SResizeClipAction : public SAction {
 public:
     SResizeClipAction() = default;
@@ -31,6 +36,16 @@ public:
     void setWarpAnchors( const std::vector<twWarpAnchor> &a ) {
         setAnchors_ = true;
         anchors_    = a;
+    }
+
+    // QBX-466: an INVERSE-ONLY payload. A column edge move is not reversible
+    // by the rule alone (a trim clips takes and collapses comp segments that
+    // an extend cannot know to bring back), so the edge move hands its
+    // inverse the column's exact prior geometry, which that inverse restores
+    // verbatim. Never serialized: only the action that consumed the
+    // information can hand it back (split-clip's TakeRestore, same reason).
+    void setColumnRestore( const STakeStack::ColumnGeometry &g ) {
+        columnRestore_ = std::make_shared<STakeStack::ColumnGeometry>( g );
     }
 
     QString name() const override { return QStringLiteral("resize-clip"); }
@@ -53,6 +68,8 @@ private:
     // W1 warp anchors (see setWarpAnchors()).
     bool                      setAnchors_ = false;
     std::vector<twWarpAnchor> anchors_;
+    // QBX-466 (see setColumnRestore()).
+    std::shared_ptr<STakeStack::ColumnGeometry> columnRestore_;
 };
 
 #endif // SRESIZECLIPACTION_H

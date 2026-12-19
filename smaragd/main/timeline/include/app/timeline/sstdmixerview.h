@@ -12,6 +12,7 @@
 #include "app/model/sobjectrenderer.h"
 // Complete type for the QPointer<STrack> selection anchor below.
 #include "app/objects/track/strack.h"
+#include "app/objects/cut/stakestack.h"
 //#include <qptrvector.h>
 #include <qtoolbutton.h>
 #include <QVector>
@@ -586,6 +587,14 @@ private:
     length_t clipLoopLen0_ = 0;   // original loop length (revert snapshot)
     length_t clipLoopSeg_  = 0;   // loop segment captured during a loop drag
     Fraction clipStretch0_ = Fraction(1);
+    // QBX-466: a border drag on a DIRECT take column moves the COLUMN's edges,
+    // live, through the same STakeStack::moveColumnEdges the release commits
+    // with, computed every move from the geometry captured at the press.
+    // `clipDragColumn_` is set at the press only for a plain border drag (no
+    // stretch / loop gesture) on such a column; the release restores
+    // `clipColumnGeom0_` before it submits.
+    QPointer<STakeStack> clipDragColumn_;
+    STakeStack::ColumnGeometry clipColumnGeom0_;
     // Which clip-edit gesture this drag is: Alt-body = slip, Ctrl-border = stretch,
     // right-upper edge = loop. (Resize/extend/trim use lastClickedStart_/End_.)
     bool clipDragIsSlip_ = false;
@@ -808,8 +817,11 @@ public:
     // QBX-147/148: SMVActualView::tkDescribeFadeHandles for the clipIdx-th
     // clip of row `rowIdx` (the same clip numbering as dragClipEdge).
     QString describeFadeHandles( int rowIdx, int clipIdx );
+    // `phase`: 0 = press, move and release; 1 = press and move, leaving the
+    // drag HELD; 2 = release a held drag where its move left it (QBX-466).
     bool dragClipEdge( int rowIdx, int clipIdx, int grabWhere, offset_t dropTime,
-                       bool upperHalf, Qt::KeyboardModifiers mods = Qt::NoModifier );
+                       bool upperHalf, Qt::KeyboardModifiers mods = Qt::NoModifier,
+                       int phase = 0 );
 
     // TEST ENTRY POINT: drive a real double-click on a clip through the
     // arranger's own mouse handlers (drag-clip-edge's twin). Lands on the
@@ -1386,6 +1398,12 @@ private:
     QScrollBar *qScrollVert_;
     QScrollBar *qScrollHoriz_;   
     SMVActualView *qContent_;
+    // A drag-clip-edge `phase="press-move"` left held (QBX-466): where its
+    // last move put the pointer, so `phase="release"` lets go right there.
+    bool heldClipDrag_ = false;
+    int  heldClipDragX_ = 0;
+    int  heldClipDragY_ = 0;
+    Qt::KeyboardModifiers heldClipDragMods_ = Qt::NoModifier;
     QToolButton *qHZoomIn_, *qHZoomOut_;
     QToolButton *qVZoomIn_, *qVZoomOut_;
     QToolButton *qZoomTotal_;

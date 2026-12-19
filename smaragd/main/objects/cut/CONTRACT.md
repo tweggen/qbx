@@ -98,6 +98,22 @@ Invariants (normative detail: CLIP_MODEL.md, POSITION_DOMAINS.md):
    duration-invariant: a pitch edit changes no window value, no position
    map and no clip edge. Every entry point clamps to
    SCut::PITCH_CENTS_LIMIT (+/-2400).
+9. A TAKE COLUMN'S EDGE MOVE CHANGES EVERY LANE'S WINDOW IDENTICALLY AND
+   MOVES NO LANE'S MATERIAL (QBX-466). Trimming or extending either edge of
+   a DIRECT column (`resize-clip` with no take named) goes through ONE
+   function, `STakeStack::moveColumnEdges`: a take that started at the
+   column's start follows the left edge (anchor moved with it, so an extend
+   reveals that take's OWN source from before its old start and silence only
+   where its recording holds none — convention
+   extended-take-lane-shows-prior-material); a take that started later keeps
+   its start unless the trim passes it; the right edge is the existing clamp;
+   comp boundaries keep their TIMELINE positions. The arranger's live edge
+   drag writes the same function every mouse move from the geometry it
+   captured at the press, so the preview IS what the release commits and
+   plays. One undo restores the column exactly (the inverse carries the prior
+   geometry, an inverse-only payload). MOVING the clip moves only its link,
+   so every lane moves by the same absolute amount. Gates:
+   take_column_edge_move.qxa, take_lanes_edge_drag.qxa.
 
 Gesture-driven quantities are clamped BEFORE they size an allocation.
 cutDuration goes NEGATIVE mid-drag (right edge dragged past the left one) and

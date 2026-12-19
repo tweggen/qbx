@@ -218,14 +218,16 @@ static ClipEditTarget clipEditTargetOf( SLink *lk )
     return t;
 }
 
-// NO EXTENT WRITE-THROUGH DURING THE DRAG, deliberately. On a direct column
-// the gesture edits the ACTIVE take, and `STakeStack::getDuration()` delegates
-// to exactly that take — so the column's drawn extent (and every take ROW's,
-// which `drawTakeLane` sizes from the LINK's object) follows live with no
-// second write. `stakestack.h` invariant 1 is restored at the RELEASE, by
-// `SResizeClipAction`'s `applyWindowAll`, which is the one place length ops on
-// a column live. Writing through per mouse-move would put the inactive takes
-// ahead of the revert the release performs before it submits.
+// A BORDER DRAG ON A DIRECT COLUMN MOVES THE COLUMN'S EDGES, LIVE (QBX-466).
+// It used to edit the ACTIVE take alone, on the reasoning that the column's
+// length delegated to that take — which stopped being true when the column
+// got a length of its own (plan 53 invariant 1'): the link moved, the active
+// take grew, the column did not, and every OTHER lane slid along under the
+// pointer while the painters drew a column longer than itself. Now the press
+// captures `STakeStack::columnGeometry()`, every move writes
+// `STakeStack::moveColumnEdges` from it (the function `resize-clip` commits
+// with), and the release restores the capture before it submits, so the
+// preview is the commit and the inverse sees the pre-drag column.
 
 // The wheel response AT 100 % SENSITIVITY. SOpt::WheelSensitivityPct scales all
 // four together (see loadWheelConfig); these stay the reference point, so the
@@ -3233,6 +3235,42 @@ void SMVActualView::mouseReleaseEvent( QMouseEvent *ev )
         // does. `cut` stays only for the two things that are audio-specific --
         // draining the queued window-param events, and the take-slip revert's
         // exact-Fraction anchor setter.
+        // QBX-466: a border drag on a DIRECT take column moved the COLUMN's
+        // edges live (STakeStack::moveColumnEdges). Read back what it
+        // reached, put the column back exactly as the press found it, and
+        // commit the same edit as ONE `resize-clip` with no take named, whose
+        // direct branch runs that same function — so what the drag showed is
+        // what lands, and one undo restores every lane.
+        if( clipDragColumn_ && clipDragTakeIndex_ < 0
+            && ( lastClickedStart_ || lastClickedEnd_ )
+            && !clipDragIsSlip_ && !clipDragIsStretch_ && !clipDragIsLoop_
+            && !clipDragIsLoopMarker_ && !clipDragIsLoopStart_ ) {
+            STakeStack *column = clipDragColumn_;
+            const offset_t newStart = lastClickSLink_->getStartTime();
+            const length_t newDur   = column->getDurationBlocking();
+            if( newStart != clipDragStart0_ || newDur != lastClickDuration_ ) {
+                column->restoreColumnGeometry( clipColumnGeom0_ );
+                lastClickSLink_->setStartTime( clipDragStart0_ );
+                // The anchor the action measures the edge by: the REFERENCE
+                // take's (the one clipSrcStart0_ was read from), moved by
+                // exactly as far as the left edge moved, in its own units.
+                const Fraction newAnchor = clipSrcStart0_
+                    + column->edgeAnchorDelta( newStart - clipDragStart0_ );
+                QList<int> clipPath = strackpath::pathOf( smv_.getModel(), lastClickTrack_ );
+                clipPath.append( lastClickTrack_->indexOfChild( lastClickSLink_ ) );
+                stimeline::submitActive(
+                    new SResizeClipAction( clipPath, newStart, newAnchor, newDur,
+                                           clipLoopLen0_, clipStretch0_, -1 ) );
+                update();
+            }
+            clipDragColumn_ = nullptr;
+            clipDragArmed_ = false;
+            clipDragIsSlip_ = clipDragIsStretch_ = clipDragIsLoop_ = false;
+            clipDragIsLoopMarker_ = clipDragIsLoopStart_ = false;
+            clipDragTakeIndex_ = -1;
+            return;
+        }
+        clipDragColumn_ = nullptr;
         SCut *cut = nullptr;
         SClipWindow *win = nullptr;
         if( clipDragTakeIndex_ >= 0 ) {
@@ -4548,7 +4586,24 @@ void SMVActualView::mouseMoveEvent( QMouseEvent *ev )
                 // 8 s clip and its end snapped from 8 s back to the 4 s of
                 // sample behind it. Over-length clips are legitimate (see the
                 // right-edge branch and "Remove loop").
-                if( rDur >= SMV_CUT_MIN_TIME ) {
+                if( rDur >= SMV_CUT_MIN_TIME && clipDragColumn_ ) {
+                    // QBX-466: A DIRECT TAKE COLUMN MOVES ITS EDGE, NOT ITS
+                    // ACTIVE TAKE. Every lane's window changes identically and
+                    // no lane's material moves, through the SAME function the
+                    // release commits with (`resize-clip` ->
+                    // STakeStack::moveColumnEdges), computed from the press's
+                    // geometry so the moves never accumulate rounding. Before
+                    // this the drag edited the active take alone and every
+                    // OTHER lane slid along under the pointer.
+                    QRect oldRect = getSLinkVisibRect( lastClickTrackIdx_, *lastClickSLink_ );
+                    clipDragColumn_->moveColumnEdges(
+                        clipColumnGeom0_, (offset_t) shift, nullptr, rDur,
+                        clipLoopLen0_, clipStretch0_ );
+                    lastClickSLink_->setStartTime( rStart );
+                    smv_.getModel()->getProject().notifyArrangementChanged();
+                    update( oldRect );
+                    update( getSLinkVisibRect( lastClickTrackIdx_, *lastClickSLink_ ) );
+                } else if( rDur >= SMV_CUT_MIN_TIME ) {
                     QRect oldRect = getSLinkVisibRect( lastClickTrackIdx_, *lastClickSLink_ );
                     if( cut ) {
                     cut->setStartOffset( rCutStart );
@@ -4583,6 +4638,17 @@ void SMVActualView::mouseMoveEvent( QMouseEvent *ev )
                 length_t rDur = (length_t) rEnd - (length_t) clipDragStart0_;
                 if( rDur < SMV_CUT_MIN_TIME ) rDur = SMV_CUT_MIN_TIME;
                 QRect oldRect = getSLinkVisibRect( lastClickTrackIdx_, *lastClickSLink_ );
+                if( clipDragColumn_ ) {
+                    // QBX-466: the COLUMN's right edge, every lane at once,
+                    // through the function the release commits with (see the
+                    // left edge above).
+                    if( (length_t) rDur != clipDragColumn_->getDuration() ) {
+                        clipDragColumn_->moveColumnEdges(
+                            clipColumnGeom0_, 0, nullptr, rDur,
+                            clipLoopLen0_, clipStretch0_ );
+                        smv_.getModel()->getProject().notifyArrangementChanged();
+                    }
+                } else
                 // Only rebuild if duration actually changed (not clamped to same value)
                 if( rDur != ( cut ? cut->getDuration() : tgt.win->duration() ) ) {
                     if( cut ) {
@@ -5349,6 +5415,17 @@ void SMVActualView::mousePressEvent( QMouseEvent *ev )
                             clipSrcStart0_     = Fraction(0);
                             clipLoopLen0_      = 0;
                             clipStretch0_      = Fraction(1);
+                        }
+                        // QBX-466: a plain BORDER drag on a direct take
+                        // column edits the COLUMN, not its active take.
+                        clipDragColumn_ = nullptr;
+                        if( t0.column && t0.win
+                            && ( lastClickedStart_ || lastClickedEnd_ )
+                            && !clipDragIsStretch_ && !clipDragIsLoop_
+                            && !clipDragIsLoopStart_ && !clipDragIsFade_
+                            && !clipDragIsLoopMarker_ && !clipDragIsSlip_ ) {
+                            clipDragColumn_  = t0.column;
+                            clipColumnGeom0_ = t0.column->columnGeometry();
                         }
                     }
                     switch( modifiers & (Qt::ShiftModifier) ) {
@@ -6369,22 +6446,44 @@ bool SStdMixerView::grabPointFor( int rowIdx, int clipIdx, int grabWhere,
 
 bool SStdMixerView::dragClipEdge( int rowIdx, int clipIdx, int grabWhere,
                                   offset_t dropTime, bool upperHalf,
-                                  Qt::KeyboardModifiers mods )
+                                  Qt::KeyboardModifiers mods, int phase )
 {
+    auto sendAt = [&]( QEvent::Type type, int x, int y,
+                       Qt::MouseButton button, Qt::MouseButtons buttons,
+                       Qt::KeyboardModifiers m ) {
+        QPointF local( x, y );
+        QMouseEvent ev( type, local, qContent_->mapToGlobal( QPointF( x, y ) ),
+                        button, buttons, m );
+        QApplication::sendEvent( qContent_, &ev );
+    };
+    // QBX-466: phase 2 lets go of a drag a phase-1 call left HELD, where its
+    // last move left the pointer. Nothing about the clip is consulted: the
+    // gesture already owns it, exactly as a hand still holding the button.
+    if( phase == 2 ) {
+        if( !heldClipDrag_ || !qContent_ ) return false;
+        heldClipDrag_ = false;
+        sendAt( QEvent::MouseButtonRelease, heldClipDragX_, heldClipDragY_,
+                Qt::LeftButton, Qt::NoButton, heldClipDragMods_ );
+        return true;
+    }
+    if( heldClipDrag_ ) return false;   // a held drag must be released first
     QPoint g, d;
     if( !grabPointFor( rowIdx, clipIdx, grabWhere, dropTime, upperHalf, g, d ) )
         return false;
     const int x0 = g.x(), x1 = d.x(), y = g.y();
-    auto send = [&]( QEvent::Type type, int x,
-                     Qt::MouseButton button, Qt::MouseButtons buttons ) {
-        QPointF local( x, y );
-        QMouseEvent ev( type, local, qContent_->mapToGlobal( QPointF( x, y ) ),
-                        button, buttons, mods );
-        QApplication::sendEvent( qContent_, &ev );
-    };
-    send( QEvent::MouseButtonPress,   x0, Qt::LeftButton, Qt::LeftButton );
-    send( QEvent::MouseMove,          x1, Qt::NoButton,   Qt::LeftButton );
-    send( QEvent::MouseButtonRelease, x1, Qt::LeftButton, Qt::NoButton );
+    sendAt( QEvent::MouseButtonPress, x0, y, Qt::LeftButton, Qt::LeftButton, mods );
+    sendAt( QEvent::MouseMove,        x1, y, Qt::NoButton,   Qt::LeftButton, mods );
+    if( phase == 1 ) {
+        // QBX-466: press and move, and leave the drag HELD, so a case can
+        // assert what the LIVE drag shows (the take lanes, their envelopes,
+        // the model the painter reads) before the release commits it.
+        heldClipDrag_     = true;
+        heldClipDragX_    = x1;
+        heldClipDragY_    = y;
+        heldClipDragMods_ = mods;
+        return true;
+    }
+    sendAt( QEvent::MouseButtonRelease, x1, y, Qt::LeftButton, Qt::NoButton, mods );
     return true;
 }
 
