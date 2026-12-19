@@ -844,6 +844,134 @@ int main()
     }
 
     // ------------------------------------------------------------------
+    // QBX-464: A BUSY PAGE CACHE AT A PAGE CROSSING IS NOT A MISS.
+    //
+    // The RT looks a page up with the cache's TRY-lock (getPageIfExists): a
+    // lookup that finds the lock held by another thread (the readahead, a
+    // revalidator worker installing a page) returns nothing. Inside a page that
+    // costs nothing - the held page still covers the position - but at the
+    // CROSSING into the next page there is nothing held, and the pull came up
+    // short: the frozen lane went silent for the rest of the block and the
+    // engine clock stalled (playback inv. 16b/21), so the live lane after it
+    // landed that many frames late. Main CI at b06b7ac9 measured exactly that
+    // in live_folder_instrument_lag: `Page MISSING wants=262144` while the
+    // readahead had computed to 458752, a 768-frame short pull, and the onset
+    // difference across it 52800 + 768.
+    //
+    // The fix: the pull thread looks the NEXT page up ahead of the crossing
+    // (the last quarter of the held page), and a crossing whose own lookup
+    // finds the lock busy runs the SAME adoption ladder on the page it saw there
+    // a moment ago - current, stale fallback, held back or not exactly as if
+    // the lookup had returned it. The lock is made genuinely unavailable here
+    // (CacheLockForTests on another thread), never hoped for.
+    {
+        auto src = std::make_shared<ToneComponent>(env);
+        src->init();
+        audio::AudioEngine engine(src, (uint32_t)env.getSRate());
+        engine.startReadahead();
+
+        constexpr length_t BLOCK = 1024;
+        const uint64_t CAP = (uint64_t)twOutputPage::FRAME_CAPACITY;
+        std::vector<float> L(BLOCK), R(BLOCK);
+
+        bool audible = false;
+        for (int i = 0; i < 500 && !audible; ++i) {
+            length_t n = pullLR(engine, L, R, BLOCK);
+            if (n == BLOCK && L[0] == 0.25f) { audible = true; break; }
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        CHECK(audible, "QBX-464: playback starts");
+
+        // Pages 1 and 2 frozen and current before the walk, so the look-ahead
+        // has something to see on its way to each crossing.
+        auto pageReady = [&](uint64_t at) {
+            for (int i = 0; i < 500; ++i) {
+                for (const std::shared_ptr<twOutputPage> &p :
+                     src->getPagesInRange((offset_t)at, (offset_t)at + 1))
+                    if (p && p->validAspects != 0 && p->startPosition == (offset_t)at &&
+                        p->contentEpoch.load() >= src->contentEpochNow())
+                        return true;
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+            return false;
+        };
+        CHECK(pageReady(CAP) && pageReady(2 * CAP), "QBX-464: pages 1 and 2 are frozen ahead");
+
+        // Off the block grid by 256, so the crossing block straddles the
+        // boundary: 768 frames of the held page, 256 of the next.
+        (void)pullLR(engine, L, R, 256);
+        // Walk to the block that crosses `boundary`; every walked pull is whole.
+        auto walkTo = [&](uint64_t boundary) {
+            bool whole = true;
+            for (int i = 0; i < 200 && engine.currentPosition() + BLOCK <= boundary; ++i)
+                if (pullLR(engine, L, R, BLOCK) != BLOCK) whole = false;
+            return whole && engine.currentPosition() < boundary &&
+                   engine.currentPosition() + BLOCK > boundary;
+        };
+        // The cache lock, held for real by another thread for one pull.
+        auto pullWithCacheHeld = [&](length_t n) {
+            std::atomic<bool> held{false}, release{false};
+            std::thread holder([&] {
+                twComponent::CacheLockForTests lk(*src);
+                held.store(true);
+                while (!release.load())
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            });
+            while (!held.load()) std::this_thread::yield();
+            const length_t got = pullLR(engine, L, R, n);
+            release.store(true);
+            holder.join();
+            return got;
+        };
+
+        // (A) the next page is current: the crossing is served whole, and the
+        // clock moves by the whole block.
+        CHECK(walkTo(CAP), "QBX-464 (A): walked to the block crossing page 1");
+        const uint64_t servedBefore = audio::AudioEngine::busyCrossingsServed();
+        uint64_t before = engine.currentPosition();
+        length_t got = pullWithCacheHeld(BLOCK);
+        char msgA[192];
+        std::snprintf(msgA, sizeof(msgA),
+                      "QBX-464 (A): a busy cache lock at a page crossing serves the whole "
+                      "block (got %lld of %lld, clock +%lld)",
+                      (long long)got, (long long)BLOCK,
+                      (long long)(engine.currentPosition() - before));
+        CHECK(got == BLOCK && engine.currentPosition() == before + (uint64_t)BLOCK &&
+                  L[BLOCK - 1] == 0.25f, msgA);
+        CHECK(engine.lastPageLookup() == audio::AudioEngine::PageLookup::Found &&
+                  audio::AudioEngine::busyCrossingsServed() == servedBefore + 1,
+              "QBX-464 (A): ...through the adoption ladder as a current page, and counted");
+
+        // (B) an EDIT after the look-ahead saw page 2 (its re-freeze slowed
+        // down): at a busy crossing the page seen there is STALE, and it is
+        // served as proposal 16's stale fallback - pre-edit audio rather than
+        // silence, retried every batch - exactly as a lookup that returned it.
+        CHECK(walkTo(2 * CAP), "QBX-464 (B): walked to the block crossing page 2");
+        src->renderDelayMs.store(300);
+        src->amp.store(0.5f);
+        src->bumpContentEpoch();
+        before = engine.currentPosition();
+        got = pullWithCacheHeld(BLOCK);
+        CHECK(got == BLOCK && engine.currentPosition() == before + (uint64_t)BLOCK &&
+                  L[BLOCK - 1] == 0.25f,
+              "QBX-464 (B): a busy crossing onto a page gone stale serves the pre-edit audio whole");
+        CHECK(engine.lastPageLookup() == audio::AudioEngine::PageLookup::StaleFallback,
+              "QBX-464 (B): ...as the stale fallback, not as a current page");
+        src->renderDelayMs.store(0);
+        bool freshHeard = false, dropout = false;
+        for (int i = 0; i < 500 && !freshHeard && !dropout; ++i) {
+            const length_t g = pullLR(engine, L, R, BLOCK);
+            if (g != BLOCK) { dropout = true; break; }
+            if (L[0] == 0.5f) freshHeard = true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        CHECK(!dropout && freshHeard,
+              "QBX-464 (B): the re-frozen page replaces it with no dropout");
+
+        engine.stopReadahead();
+    }
+
+    // ------------------------------------------------------------------
     // AC B4.5 (proposal 36), THE RT HALF: a stale page of the WRONG WIDTH must
     // be a MISS on the audio thread, never audio.
     //

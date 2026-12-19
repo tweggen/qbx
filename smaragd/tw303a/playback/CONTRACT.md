@@ -892,6 +892,52 @@ Invariants:
     inputs (a folder's unarmed children: read with the pump's try-lock, a miss
     silence and counted, `frozenMisses()` on the tail).
 
+23. A BUSY PAGE CACHE AT A PAGE CROSSING IS NOT A MISS (QBX-464). The RT's
+    page lookup (`updateFrozenPage()`) is `twComponent::getPageIfExists()`, a
+    TRY-lock on the root's state mutex, which every demand worker installing a
+    page and the readahead walking the cache take too - most often exactly
+    while a re-freeze runs (an arm, an edit, a read-ahead flip). Inside a page
+    a busy lookup costs nothing: the held page covers the position. At the
+    CROSSING into the next page nothing is held, and the pull came up short:
+    the frozen lane silent for the rest of the block and, outside a Closure,
+    the engine clock stalled (inv. 21's clock half), so the live lane after it
+    played that many frames late (inv. 16b repays the input backlog, never the
+    gap). Main CI at b06b7ac9 measured it in `live_folder_instrument_lag`'s
+    constrain-on section: `Page MISSING wants=262144` while the readahead had
+    computed to 458752, the block [261888, 262912) short by 768, and the onset
+    difference measured across the stall 52800 + 768.
+    So the pull thread LOOKS AHEAD: in the last quarter of the held page
+    (steady state, `heldStillCovers`) it looks the next page up with the same
+    try-lock until it holds a valid one (`nextFrozenPage_`, with its root and
+    generation), and again whenever that one has gone stale or been
+    repurposed; a busy attempt keeps what it had. A crossing whose OWN lookup
+    finds the lock busy takes that page in place of nothing and feeds it to
+    the SAME adoption ladder a lookup result goes through - the fast path when
+    it is current, proposal 16's stale fallback when an edit made it stale,
+    the flip hold and the live hold (QBX-438) exactly as for a looked-up page
+    - so it is served as the lookup would have served it. Only when busy: a
+    lookup that ran is the authority on what the cache holds. Root changes,
+    seeks and read-ahead flips drop it, and a page from another root, another
+    start or another generation is never used. Counted process-wide:
+    `AudioEngine::busyCrossingsServed()` (printed by `assert-frozen-lane`,
+    APPENDED field `busyCrossingsServed=`). The same failure at a RE-ROOT's
+    first blocks is property 8's handoff (QBX-325); this is the steady-state
+    half.
+    Gates: `playback_test` "QBX-464" (the lock made genuinely unavailable by
+    `CacheLockForTests` on another thread for the crossing pull): (A) the next
+    page current - the crossing served whole, the clock +1024, as a current
+    page and counted; (B) an edit after the look-ahead saw the page (its
+    re-freeze slowed down) - served whole with the pre-edit audio as the
+    STALE fallback, never as a current page, and the re-frozen page replaces
+    it with no dropout. End to end: `live_folder_instrument_lag`, exact bounds
+    kept.
+    NOT COVERED: a crossing while the held page is itself stale (an edit
+    whose re-freeze has not reached the playhead) looks nothing up ahead and
+    misses on a busy lock as before; a cache lock held across the whole last
+    quarter of a page (no attempt succeeds) misses as before; a lookup inside
+    a page whose held page was dropped (a seek, a flip, a generation change)
+    has no look-ahead.
+
 How to test: manual GUI playback (scripted toggle-playback segfaults under
 the runner — pre-existing, see the headless-testing notes); the render path
 shares the graph but not this module.
