@@ -58,6 +58,50 @@ bool twLivePlan::finalize( const twLivePlan *previous )
         else if( fluxTag == 0 ) fluxTag = 1;
     }
 
+    // QBX-454: THE TAIL'S MASK - every tail track and everything below it
+    // (its live children, recursively), and the one track that sums the tail
+    // tracks. The pump sums the worker's buffer there, so the tail tracks must
+    // share it; a plan whose do not (or whose tail tracks are bogus) keeps no
+    // tail and renders as any other plan.
+    tailMask.assign( tracks.size(), 0 );
+    tailParent = -1;
+    if( !tailTracks.empty() ) {
+        std::vector<int> parentOf( tracks.size(), -1 );
+        for( std::size_t i = 0; i < tracks.size(); ++i )
+            for( int child : tracks[i].liveChildren )
+                if( child >= 0 && child < (int)tracks.size() ) parentOf[(std::size_t)child] = (int)i;
+        bool ok = true;
+        bool first = true;
+        for( int tt : tailTracks ) {
+            if( tt < 0 || tt >= (int)tracks.size() ) { ok = false; break; }
+            const int p = parentOf[(std::size_t)tt];
+            if( first ) { tailParent = p; first = false; }
+            else if( p != tailParent ) { ok = false; break; }
+            if( p < 0 && tt != outputTrack ) { ok = false; break; }
+        }
+        if( ok ) {
+            std::vector<int> stack( tailTracks.begin(), tailTracks.end() );
+            while( !stack.empty() ) {
+                const int i = stack.back();
+                stack.pop_back();
+                if( tailMask[(std::size_t)i] ) continue;
+                tailMask[(std::size_t)i] = 1;
+                for( int child : tracks[(std::size_t)i].liveChildren )
+                    if( child >= 0 && child < (int)tracks.size() ) stack.push_back( child );
+            }
+            // The parent itself is the pump's (it sums the others too).
+            if( tailParent >= 0 && tailMask[(std::size_t)tailParent] ) ok = false;
+        }
+        if( !ok ) {
+            TW_LOGW( "playback", "[live] the plan's tail tracks do not share one parent "
+                     "outside the tail; no pre-rendered tail" );
+            tailTracks.clear();
+            tail.reset();
+            tailMask.assign( tracks.size(), 0 );
+            tailParent = -1;
+        }
+    }
+
     // Two planar blocks per track: the insert chain ping-pongs between them,
     // because twPluginSlotProcessor::render() forbids `in` and `out` aliasing.
     std::size_t total = 0;

@@ -114,6 +114,30 @@ private:
 };
 
 /**
+ * `set-live-tail-cap` - TEST SEAM (QBX-454): every hand-back tail built from
+ * now on caps its pre-rendered buffer at `frames` (twLiveTail::setCapForTest)
+ * instead of the 4 s tail cap; `frames="0"` restores it. A buffer shorter than
+ * the re-summed page's latency forces the end-of-buffer fade (the departing
+ * track goes out under a fade, then is silent until its page) - the run-out
+ * the fallback exists for. Process-wide; restored at exit when
+ * `restoreAtExit="1"`.
+ */
+class SSetLiveTailCapAction : public SAction
+{
+public:
+    SSetLiveTailCapAction() = default;
+    QString name() const override
+    { return QStringLiteral( "set-live-tail-cap" ); }
+    QStringList knownAttributes() const override;
+    SApplyResult apply( SProject *project ) override;
+    void writeXml( QDomElement &elem ) const override;
+    bool readXml( const QDomElement &elem, int version ) override;
+
+private:
+    qint64 frames_ = 0;
+};
+
+/**
  * `inject-slow-chase` - TEST SEAM (QBX-443): the next `count` live chases of
  * a live-owned instrument on the pump thread each sleep `ms` first
  * (twPluginSlotProcessor::delayLiveChasesForTest): a chase that slow on the
@@ -403,6 +427,11 @@ private:
     // checked.
     qint64 maxDepthDrops_  = -1;
     qint64 minPlanDepth_   = -1;
+    // QBX-454: the hand-back's reader (-1 = not asked).
+    qint64 maxLiveReleasedRenders_ = -1;
+    qint64 minTailPlayedFrames_    = -1;
+    qint64 maxTailRunOuts_         = -1;
+    qint64 minTailRunOuts_         = -1;
 };
 
 /**

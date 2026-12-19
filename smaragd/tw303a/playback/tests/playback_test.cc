@@ -7361,6 +7361,457 @@ int main()
         }
     }
 
+    // ==================================================================
+    // QBX-454 (design S; playback inv. 22): THE HAND-BACK TAIL IS PRE-RENDERED
+    // by the pump's worker, and the pump never renders a departing member
+    // after it handed it off.
+    //
+    // THE FIXTURE (synchronous, deterministic): the pump is driven with
+    // renderOneBlock() on this thread, the worker with
+    // stepTailWorkerForTest() on this thread too, and a simulated RT pulls
+    // one device block through twlive::mixStream() each time a virtual
+    // device clock crosses a block boundary (QBX-453's harness). Stay is a
+    // CountingGen (0.5 while its note is held); the departing member is a
+    // VoiceGen (0.25 + 0.001 * (age % 97): a frame out of place, a voice
+    // re-attacked or doubled is a different sample) or, in (5), QBX-453's
+    // HeavyGen at 27x realtime, whose cost is charged to the clock only when
+    // the PUMP renders it (the worker and the freeze path run beside the
+    // device, not on its critical path). Played from 10 s in, the notes held
+    // from 0, so any chase pre-rolls the 4 s cap.
+    //   (1) the tail is the live run's own continuation: the RT's output
+    //       through the hand-back is bit-identical to a run in which the pump
+    //       renders the departing member throughout, and the pump renders it
+    //       on no block after the hand-off (the worker does);
+    //   (2) the buffer capped short (twLiveTail::setCapForTest): its end is a
+    //       linear fade to the staying member alone - never a step;
+    //   (3) the worker falling behind: the pump waits while the RT has a
+    //       block queued, then plays what there is with its last block faded
+    //       out (the run-out fallback) - Stay never goes without;
+    //   (4) a seek forward INTO the buffer's range cancels the tail: none of
+    //       it is played at the new position and the worker stops;
+    //   (5) a 27x departing instrument released to a freeze path that renders
+    //       it between the pump's blocks: the staying track is never dark,
+    //       never reset, and the pump never re-chases the released member.
+    // ==================================================================
+    {
+        printf("\n=== QBX-454: the hand-back tail is pre-rendered by the pump's worker ===\n");
+
+        const length_t     BLOCK = 1024;
+        const int          rate  = (int)env.getSRate();
+        const std::int64_t NF    = 480000;
+
+        struct Sim {
+            twEngineClock &clock;
+            twLiveMixRing &ring;
+            length_t       B;
+            double         t      = 0.0;
+            std::int64_t   played = 0;
+            std::int64_t   from   = -1;   // record from this block on
+            bool           charge = true; // HeavyGen's cost advances the clock
+            twLiveMixReader rd;
+            twLiveMixState  st;
+            std::vector<float> o0, o1, rec;
+            Sim(twEngineClock &c, twLiveMixRing &r, length_t b)
+                : clock(c), ring(r), B(b), o0((std::size_t)b), o1((std::size_t)b) {}
+            void start(std::int64_t nf)
+            {
+                played = nf;
+                t      = (double)( nf - B );
+                clock.stamp(nf - B, nf, 0);
+            }
+            void pull(std::int64_t p)
+            {
+                std::fill(o0.begin(), o0.end(), 0.0f);
+                std::fill(o1.begin(), o1.end(), 0.0f);
+                float *outs[2] = { o0.data(), o1.data() };
+                twLiveMixGate g; g.wantPos = p; g.haveRoot = true;
+                twLiveStreamStats stats;
+                twlive::mixStream(outs, 2, (std::size_t)B, p, g, ring, rd, st, stats);
+                if (from >= 0 && p >= from) rec.insert(rec.end(), o0.begin(), o0.end());
+            }
+            void tick()
+            {
+                pull(played);
+                clock.stamp(played, played + B, 0);
+                played += B;
+            }
+            void advance(double dt)
+            {
+                if (!charge) return;
+                t += dt;
+                while (t >= (double)played) tick();
+            }
+            void idle() { t = (double)played; tick(); }
+        };
+
+        struct Opt {
+            double      heavy      = 0.0;  // > 0: the departing member is a HeavyGen at that speed
+            bool        flat       = false;// the departing member is a constant 0.25 (HeavyGen, no cost)
+            bool        tail       = true; // false: the reference (the pump renders it throughout)
+            int         workerStep = 64;   // worker blocks per sim step (0: never after the first `workerFirst`)
+            int         workerFirst = 64;  // worker blocks right after the hand-off
+            length_t    cap        = 0;    // twLiveTail::setCapForTest
+            std::int64_t seekFwd   = 0;    // > 0: seek forward by this much 6 blocks after the disarm
+            bool        freeze     = false;// release the member and render it from a freeze thread
+            int         afterBlocks = 160; // sim blocks after the disarm
+        };
+        struct Out {
+            std::vector<float> rec;
+            std::int64_t  disarmAt = -1, handoffAt = -1, seekAt = -1;
+            std::uint64_t pumpFramesOnD = 0, workerBlocks = 0, waits = 0,
+                          runOutFades = 0, starved = 0, cancels = 0, handoffs = 0,
+                          repositions = 0, catchUps = 0, played = 0, written = 0,
+                          writtenAtSeek = 0, writtenAfter = 0, released = 0, capFramesSeen = 0;
+            int           stayResets = -1, dResetsInPump = -1;
+            bool          complete = false, cancelled = false, capEnd = false;
+        };
+
+        auto run = [&](const Opt &o) {
+            Out out;
+            twLiveTail::setCapForTest(o.cap);
+            twEngineClock clock;
+            twLiveMixRing ring;
+            Sim sim(clock, ring, BLOCK);
+            Sim *simp = &sim;
+            bool inPump = false;
+            bool *inPumpP = &inPump;
+
+            CountingGen **staySlot = new CountingGen *(nullptr);
+            auto stay = std::make_shared<twPluginSlotProcessor>(
+                env, [staySlot]() -> std::unique_ptr<twPlugin> {
+                    CountingGen *g = new CountingGen(); *staySlot = g;
+                    return std::unique_ptr<twPlugin>(g); },
+                twPluginIoLayout{ 0, 2 });
+            stay->setChannelCount(2);
+            CountingGen *stayGen = *staySlot; delete staySlot;
+            stay->setEventSource(std::make_shared<OneNoteSource>(0, 100000000, 60, 1));
+            stay->setLiveOwned(true);
+
+            // The departing member, counting what the PUMP renders of it.
+            std::atomic<std::int64_t> pumpFrames{ 0 };
+            std::atomic<int>          pumpResets{ 0 };
+            std::atomic<std::int64_t> *pumpFramesP = &pumpFrames;
+            std::atomic<int>          *pumpResetsP = &pumpResets;
+            struct CountedVoice : VoiceGen {
+                std::atomic<std::int64_t> *pf; std::atomic<int> *pr; bool *inPump;
+                void reset() override { if (*inPump) pr->fetch_add(1); VoiceGen::reset(); }
+                using VoiceGen::process;
+                void process(const float *const *in, float *const *const *ob, std::uint32_t n,
+                             const audio::twEventList &ev, audio::twEventOut &eo,
+                             const audio::twProcessContext &ctx) override
+                {
+                    if (*inPump) pf->fetch_add((std::int64_t)n);
+                    VoiceGen::process(in, ob, n, ev, eo, ctx);
+                }
+            };
+            struct CountedHeavy : HeavyGen {
+                std::atomic<std::int64_t> *pf; std::atomic<int> *pr; bool *inPump;
+                CountedHeavy(std::function<void(double)> c, double sp) : HeavyGen(std::move(c), sp) {}
+                void reset() override { if (*inPump) pr->fetch_add(1); HeavyGen::reset(); }
+                using HeavyGen::process;
+                void process(const float *const *in, float *const *const *ob, std::uint32_t n,
+                             const audio::twEventList &ev, audio::twEventOut &eo,
+                             const audio::twProcessContext &ctx) override
+                {
+                    if (*inPump) pf->fetch_add((std::int64_t)n);
+                    HeavyGen::process(in, ob, n, ev, eo, ctx);
+                }
+            };
+            const double heavy = o.heavy;
+            const bool   flat  = o.flat;
+            auto dep = std::make_shared<twPluginSlotProcessor>(
+                env, [=]() -> std::unique_ptr<twPlugin> {
+                    if (heavy > 0.0 || flat) {
+                        auto *g = new CountedHeavy([simp, inPumpP](double dt) {
+                            if (*inPumpP) simp->advance(dt); }, heavy);
+                        g->pf = pumpFramesP; g->pr = pumpResetsP; g->inPump = inPumpP;
+                        return std::unique_ptr<twPlugin>(g);
+                    }
+                    auto *g = new CountedVoice();
+                    g->pf = pumpFramesP; g->pr = pumpResetsP; g->inPump = inPumpP;
+                    return std::unique_ptr<twPlugin>(g); },
+                twPluginIoLayout{ 0, 2 });
+            dep->setChannelCount(2);
+            dep->setEventSource(std::make_shared<OneNoteSource>(0, 100000000, 64, 2));
+            dep->setLiveOwned(true);
+
+            auto track = [&](const std::shared_ptr<twPluginSlotProcessor> &p, const char *nm) {
+                twLiveTrackPlan f; f.name = nm; f.channels = 2;
+                f.inserts.push_back(p); f.insertLin.push_back(0);
+                return f;
+            };
+            auto makePlan = [&](bool withDep, bool withTail) {
+                auto plan = std::make_shared<twLivePlan>();
+                plan->blockFrames = BLOCK;
+                plan->sampleRate  = rate;
+                plan->transport.playing = true;
+                plan->tracks.push_back(track(stay, "stay"));
+                if (withDep) plan->tracks.push_back(track(dep, "dep"));
+                twLiveTrackPlan sum; sum.name = "live sum"; sum.channels = 2;
+                for (int i = 0; i < (int)plan->tracks.size(); ++i) sum.liveChildren.push_back(i);
+                plan->tracks.push_back(std::move(sum));
+                plan->outputTrack = (int)plan->tracks.size() - 1;
+                if (withDep && withTail) {
+                    plan->fluxTracks = { 1 };
+                    plan->fluxTag    = 7;
+                    plan->tailTracks = { 1 };
+                }
+                return plan;
+            };
+            auto p1 = makePlan(true, false);
+            auto p2 = makePlan(true, o.tail);
+            auto p3 = makePlan(true, o.tail);   // the republish after the release
+            auto p4 = makePlan(false, false);   // the re-summed page served
+            if (!p1->finalize() || !p2->finalize(p1.get()) || !p3->finalize(p2.get()) ||
+                !p4->finalize(p3.get()))
+                return out;
+            std::shared_ptr<twLiveTail> tail;
+            if (o.tail) {
+                tail = std::make_shared<twLiveTail>(2, (length_t)rate * 4, 120, false, (length_t)rate);
+                p2->tail = tail;
+                p3->tail = tail;
+            }
+            ring.reset(2, (std::uint32_t)BLOCK, p1->requiredRingDepth());
+            LiveGraphPump pump(ring, clock);
+            const std::uint64_t released0 = twPluginSlotProcessor::liveReleasedRenders();
+
+            sim.start(NF);
+            int guard = 0;
+            auto pumpStep = [&] {
+                inPump = true;
+                const bool r = pump.renderOneBlock();
+                inPump = false;
+                if (!r) sim.idle();
+                ++guard;
+            };
+            pump.setPlan(p1);
+            while (sim.played < NF + 16 * BLOCK && guard < 100000) pumpStep();
+
+            out.disarmAt = sim.played;
+            sim.from     = sim.played;
+            const int sr0 = stayGen ? stayGen->resets() : 0;
+            // What the pump renders of the departing member from the hand-off
+            // plan's adoption on (nothing is rendered between setPlan() and
+            // the adoption at the top of the next block).
+            const std::int64_t pf0 = pumpFrames.load();
+            const int          pr0 = pumpResets.load();
+            pump.resetStats();
+            pump.setPlan(p2);
+            bool released = false, freezeDone = false, served = false, seeked = false;
+            std::int64_t completeAt = -1;
+            while (sim.played < out.disarmAt + (std::int64_t)o.afterBlocks * BLOCK && guard < 200000) {
+                pumpStep();
+                if (tail && out.handoffAt < 0 && tail->state() != twLiveTail::State::Pending) {
+                    out.handoffAt = tail->startPos();
+                    sim.charge = false;
+                    pump.stepTailWorkerForTest(o.workerFirst);
+                    sim.charge = true;
+                } else if (tail && tail->state() == twLiveTail::State::Running && o.workerStep > 0) {
+                    sim.charge = false;
+                    pump.stepTailWorkerForTest(o.workerStep);
+                    sim.charge = true;
+                }
+                // (4) a seek forward into the buffer's range.
+                if (o.seekFwd > 0 && !seeked && sim.played >= out.disarmAt + 6 * BLOCK) {
+                    seeked = true;
+                    out.writtenAtSeek = tail ? (std::uint64_t)tail->written() : 0;
+                    out.seekAt = sim.played + o.seekFwd;
+                    sim.start(sim.played + o.seekFwd);
+                    pump.requestReposition();
+                }
+                // The monitor's half, emulated: the worker done, the member
+                // is released and the tail plan republished; a freeze path
+                // then renders it between the pump's blocks; later its
+                // re-summed page is "served" and the plan drops it.
+                if (o.freeze && tail && !released && tail->finished()) {
+                    released = true;
+                    completeAt = sim.played;
+                    dep->setLiveOwned(false);
+                    pump.setPlan(p3);
+                }
+                if (o.freeze && released && !freezeDone && sim.played >= completeAt + 4 * BLOCK) {
+                    freezeDone = true;
+                    // Two re-frozen pages, from a NON-live thread, ahead of the
+                    // clock - each a reposition of the released member.
+                    std::thread fz([&] {
+                        std::vector<float> l(4096), r(4096);
+                        float *outs[2] = { l.data(), r.data() };
+                        const offset_t pg = ( ( sim.played / 65536 ) + 1 ) * 65536;
+                        dep->render(nullptr, outs, 4096, pg, true, rate);
+                        dep->render(nullptr, outs, 4096, pg + 65536, true, rate);
+                    });
+                    fz.join();
+                }
+                if (o.freeze && freezeDone && !served && sim.played >= completeAt + 40 * BLOCK) {
+                    served = true;
+                    pump.setPlan(p4);
+                }
+            }
+            out.rec          = sim.rec;
+            out.pumpFramesOnD = (std::uint64_t)( pumpFrames.load() - pf0 );
+            out.dResetsInPump = pumpResets.load() - pr0;
+            out.stayResets   = stayGen ? stayGen->resets() - sr0 : -1;
+            out.repositions  = pump.repositions();
+            out.catchUps     = pump.catchUps();
+            out.handoffs     = pump.tailHandoffs();
+            out.cancels      = pump.tailCancels();
+            out.workerBlocks = pump.tailWorkerBlocks();
+            out.released     = twPluginSlotProcessor::liveReleasedRenders() - released0;
+            if (tail) {
+                out.waits       = tail->waits();
+                out.runOutFades = tail->runOutFades();
+                out.starved     = tail->starved();
+                out.played      = tail->framesPlayed();
+                out.written     = (std::uint64_t)tail->written();
+                out.capFramesSeen = (std::uint64_t)tail->capFrames();
+                out.complete    = tail->state() == twLiveTail::State::Complete;
+                out.cancelled   = tail->state() == twLiveTail::State::Cancelled;
+                out.capEnd      = tail->cappedEnd();
+                pump.stepTailWorkerForTest(8);   // a cancelled worker renders nothing more
+                out.writtenAfter = (std::uint64_t)tail->written();
+            }
+            twLiveTail::setCapForTest(0);
+            return out;
+        };
+        auto show = [&](const char *tag, const Out &o) {
+            printf("  %s: disarm=%lld handoff=%lld pumpFramesOnD=%llu dResetsInPump=%d "
+                   "workerBlocks=%llu played=%llu written=%llu waits=%llu runOutFades=%llu "
+                   "starved=%llu cancels=%llu repositions=%llu catchUps=%llu stayResets=%d "
+                   "complete=%d cancelled=%d capEnd=%d released=%llu\n",
+                   tag, (long long)o.disarmAt, (long long)o.handoffAt,
+                   (unsigned long long)o.pumpFramesOnD, o.dResetsInPump,
+                   (unsigned long long)o.workerBlocks, (unsigned long long)o.played,
+                   (unsigned long long)o.written, (unsigned long long)o.waits,
+                   (unsigned long long)o.runOutFades, (unsigned long long)o.starved,
+                   (unsigned long long)o.cancels, (unsigned long long)o.repositions,
+                   (unsigned long long)o.catchUps, o.stayResets, (int)o.complete,
+                   (int)o.cancelled, (int)o.capEnd, (unsigned long long)o.released);
+        };
+        // The largest frame-to-frame step of the RT's output over [a, b).
+        auto maxStep = [](const std::vector<float> &v, std::size_t a, std::size_t b) {
+            float m = 0.0f;
+            for (std::size_t i = std::max<std::size_t>(a, 1); i < b && i < v.size(); ++i)
+                m = std::max(m, std::fabs(v[i] - v[i - 1]));
+            return m;
+        };
+
+        // (1) bit-identical to the pump's own run; no pump render of it after the hand-off.
+        {
+            Opt ref; ref.tail = false; ref.afterBlocks = 120;
+            Opt tl;  tl.afterBlocks = 120;
+            const Out r = run(ref);
+            const Out t = run(tl);
+            show("(1) reference", r);
+            show("(1) tail     ", t);
+            std::size_t diff = 0, firstDiff = (std::size_t)-1;
+            const std::size_t n = std::min(r.rec.size(), t.rec.size());
+            for (std::size_t i = 0; i < n; ++i)
+                if (r.rec[i] != t.rec[i]) { if (firstDiff == (std::size_t)-1) firstDiff = i; ++diff; }
+            printf("  (1) %zu frames compared, %zu differ (first at +%lld)\n", n,
+                   diff, firstDiff == (std::size_t)-1 ? -1LL : (long long)firstDiff);
+            CHECK(t.handoffs == 1 && t.handoffAt >= t.disarmAt && t.workerBlocks > 0,
+                  "QBX-454 (1): the departing member is handed to the worker at the hand-off "
+                  "plan's adoption, and the worker renders it");
+            CHECK(n >= (std::size_t)( 100 * BLOCK ) && diff == 0,
+                  "QBX-454 (1): the RT's output through the hand-back is BIT-IDENTICAL to the "
+                  "pump rendering the departing member itself - the tail is the live run's "
+                  "own continuation");
+            CHECK(t.pumpFramesOnD == 0 && t.dResetsInPump == 0,
+                  "QBX-454 (1): the pump renders the departing member on NO block after the "
+                  "hand-off (the reader: its frames are the worker's)");
+            CHECK(t.played >= (std::uint64_t)( 100 * BLOCK ) && t.runOutFades == 0 && t.starved == 0,
+                  "QBX-454 (1): ...and plays the worker's buffer in its place, with no run-out");
+            CHECK(r.pumpFramesOnD > 0,
+                  "QBX-454 (1): (the reference's pump does render it - the counter counts)");
+        }
+        // (2) the buffer capped short: its end fades to the staying member alone.
+        {
+            Opt c; c.cap = 8 * BLOCK; c.afterBlocks = 40; c.flat = true;
+            const Out t = run(c);
+            show("(2) cap 8 blocks", t);
+            const std::size_t endAt = (std::size_t)( t.handoffAt - t.disarmAt ) + 8 * (std::size_t)BLOCK;
+            bool tailAfterIsStay = endAt + 4 * BLOCK <= t.rec.size();
+            for (std::size_t i = endAt; tailAfterIsStay && i < endAt + 4 * BLOCK; ++i)
+                if (std::fabs(t.rec[i] - 0.5f) > 1e-6f) tailAfterIsStay = false;
+            const float stepAtEnd = maxStep(t.rec, endAt - 200, endAt + 200);
+            printf("  (2) after the buffer: Stay alone=%d; largest step over the fade %.6f\n",
+                   (int)tailAfterIsStay, stepAtEnd);
+            CHECK(t.complete && t.capEnd && t.runOutFades == 0 && t.starved == 0,
+                  "QBX-454 (2): a buffer that reaches its cap completes, faded by the worker");
+            CHECK(tailAfterIsStay && stepAtEnd < 0.01f,
+                  "QBX-454 (2): its end is a FADE to the staying member alone (largest step "
+                  "under 0.01 where a cut steps 0.25), never a step");
+        }
+        // (3) the worker falls behind: the pump waits while it may, then fades out.
+        {
+            Opt b; b.workerFirst = 3; b.workerStep = 0; b.afterBlocks = 40; b.flat = true;
+            const Out t = run(b);
+            show("(3) worker behind", t);
+            const std::size_t runOutAt = (std::size_t)( t.handoffAt - t.disarmAt ) + 3 * (std::size_t)BLOCK;
+            bool stayAlways = true;
+            for (std::size_t i = 0; i < t.rec.size(); ++i)
+                if (t.rec[i] < 0.49f) { stayAlways = false; break; }
+            const float stepAtEnd = maxStep(t.rec, runOutAt - 2 * BLOCK, runOutAt + 2 * BLOCK);
+            printf("  (3) Stay always heard=%d; largest step around the run-out %.6f\n",
+                   (int)stayAlways, stepAtEnd);
+            CHECK(t.waits > 0,
+                  "QBX-454 (3): the pump WAITS for the worker while the RT has a block queued");
+            CHECK(t.runOutFades == 1 && t.starved == 0 && t.cancelled,
+                  "QBX-454 (3): ...then plays the last published block FADED OUT (the run-out "
+                  "fallback) and cancels the tail");
+            CHECK(stayAlways && stepAtEnd < 0.01f,
+                  "QBX-454 (3): the staying member never goes without, and the departing one "
+                  "goes out under the fade (largest step under 0.01)");
+        }
+        // (4) a seek forward into the buffer's range cancels it.
+        {
+            // The worker well ahead of the seek's target (40 blocks at the
+            // hand-off) but still rendering (one block per step after it).
+            Opt k; k.seekFwd = 20 * BLOCK; k.afterBlocks = 60; k.workerFirst = 40; k.workerStep = 1;
+            const Out t = run(k);
+            show("(4) seek", t);
+            // After the seek the departing member is not heard: Stay alone.
+            const std::size_t seekRec = (std::size_t)( 6 * BLOCK ) + 2 * (std::size_t)BLOCK;
+            bool noTailAfter = true;
+            std::size_t nAfter = 0;
+            for (std::size_t i = seekRec + 4 * BLOCK; i < t.rec.size(); ++i) {
+                ++nAfter;
+                if (t.rec[i] > 0.51f) { noTailAfter = false; break; }
+            }
+            printf("  (4) frames checked after the seek %zu, departing member silent=%d; "
+                   "written at the seek %llu, after %llu\n", nAfter, (int)noTailAfter,
+                   (unsigned long long)t.writtenAtSeek, (unsigned long long)t.writtenAfter);
+            CHECK(t.cancelled && t.cancels >= 1,
+                  "QBX-454 (4): a seek cancels the tail");
+            CHECK(nAfter > (std::size_t)( 8 * BLOCK ) && noTailAfter,
+                  "QBX-454 (4): none of the buffer is played at the new position (it was "
+                  "rendered for the timeline left)");
+            CHECK(t.writtenAtSeek >= (std::uint64_t)( 30 * BLOCK ) && t.writtenAtSeek < t.capFramesSeen &&
+                  t.writtenAfter == t.written && t.written <= t.writtenAtSeek + BLOCK,
+                  "QBX-454 (4): ...and the worker, still rendering at the seek with the new "
+                  "position inside what it had rendered, renders nothing more of it");
+        }
+        // (5) a heavy departing instrument handed to a freeze path that renders it.
+        {
+            Opt h; h.heavy = 27.0; h.freeze = true; h.afterBlocks = 160;
+            const Out t = run(h);
+            show("(5) heavy 27x + freeze path", t);
+            bool stayAlways = true;
+            std::int64_t stayDark = 0;
+            for (std::size_t i = 0; i + BLOCK <= t.rec.size(); i += BLOCK)
+                if (t.rec[i + BLOCK - 1] < 0.49f) { stayAlways = false; stayDark += BLOCK; }
+            printf("  (5) Stay dark %lld frames\n", (long long)stayDark);
+            CHECK(t.pumpFramesOnD == 0 && t.dResetsInPump == 0 && t.released == 0,
+                  "QBX-454 (5): the pump never renders (nor re-chases) the departing heavy "
+                  "instrument after the hand-off, released or not");
+            CHECK(stayAlways && t.stayResets == 0 && t.repositions == 0,
+                  "QBX-454 (5): the staying track is never dark, never reset, and the pump "
+                  "never repositions, while the freeze path re-freezes the departing one");
+            CHECK(t.complete && t.runOutFades == 0 && t.starved == 0,
+                  "QBX-454 (5): the worker's tail completed and played without a run-out");
+        }
+    }
+
     printf(failures ? "\n%d FAILURE(S)\n" : "\nall playback tests passed\n",
            failures);
     return failures ? 1 : 0;

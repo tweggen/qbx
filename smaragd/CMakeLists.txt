@@ -1325,6 +1325,9 @@ foreach(_liveinst live_instrument_play live_instrument_merge live_arm_loaded_ins
                   # QBX-439: ...and a held note is ONE waveform through it, at
                   # the seam and at every later page (sine-predictor windows).
                   live_handback_phase
+                  # QBX-454: ...through a 30 s arm too (QBX-445's H3): the tail
+                  # is pre-rendered, so no thread re-chases the instrument.
+                  live_handback_long_hold
                   # QBX-438 (shell inv. 97 item 3 (g)/(h)): a flip of one
                   # top-level track drops and doubles no other live track
                   # (per-channel one-note windows, held pages, a folder, D

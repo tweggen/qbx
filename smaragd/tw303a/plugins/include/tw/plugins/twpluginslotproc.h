@@ -297,6 +297,12 @@ public:
     // Process-wide, for the exit assertion and the log — the same discipline
     // twRtThreadGuard's counters use, and for the same reason.
     static std::uint64_t liveOwnedRefusals();
+    // QBX-454 (plugins inv. 71): renders by a LIVE thread (the pump, its tail
+    // worker) of a processor that is NOT live-owned - one the freeze path may
+    // render at the same time. Counted (once logged), not refused. A live
+    // hand-back while playing makes none: the departing members are rendered
+    // on the tail worker while still owned, and by no live thread after.
+    static std::uint64_t liveReleasedRenders();
     static void          resetLiveOwnedCounters();   // tests only
 
     // Frames render() has handed this slot's plugin(s) since construction,
@@ -835,6 +841,7 @@ private:
     std::function<void( offset_t )>      liveChaseHook_;
     twEventBlock                         liveBlock_;   // per-call scratch
     bool                                 liveOwned_ = false;
+    bool                                 loggedReleasedRender_ = false;   // QBX-454
     twLiveTransport                      liveTx_;
     // An atomic MIRROR of liveOwned_ so liveOwned() is a lock-free read from
     // the app while the pump holds mutex_ for a block. mutex_ remains the

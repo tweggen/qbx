@@ -398,6 +398,33 @@ bool SInjectPumpLateAction::readXml( const QDomElement &elem, int )
     return ok && frames_ > 0;
 }
 
+// --- set-live-tail-cap (QBX-454 test seam) -----------------------------------
+
+QStringList SSetLiveTailCapAction::knownAttributes() const
+{
+    return { QStringLiteral( "frames" ) };
+}
+
+SApplyResult SSetLiveTailCapAction::apply( SProject * )
+{
+    SLiveMonitor::setTailCapForTest( frames_ );
+    qWarning() << "set-live-tail-cap: TEST FAULT - hand-back tails built from now on cap their"
+                  " pre-rendered buffer at" << frames_ << "frames (0 = the 4 s tail cap)";
+    return { true, nullptr };
+}
+
+void SSetLiveTailCapAction::writeXml( QDomElement &elem ) const
+{
+    elem.setAttribute( "frames", QString::number( frames_ ) );
+}
+
+bool SSetLiveTailCapAction::readXml( const QDomElement &elem, int )
+{
+    bool ok = false;
+    frames_ = elem.attribute( "frames", "0" ).toLongLong( &ok );
+    return ok && frames_ >= 0;
+}
+
 // --- inject-slow-chase (QBX-443 test seam) -----------------------------------
 
 QStringList SInjectSlowChaseAction::knownAttributes() const
@@ -874,7 +901,11 @@ QStringList SAssertRenderPolicyAction::knownAttributes() const
              QStringLiteral( "maxNodeRetries" ),
              QStringLiteral( "maxMissPages" ),
              QStringLiteral( "maxDepthDrops" ),
-             QStringLiteral( "minPlanDepth" ) };
+             QStringLiteral( "minPlanDepth" ),
+             QStringLiteral( "liveReleasedRenders" ),
+             QStringLiteral( "minTailPlayedFrames" ),
+             QStringLiteral( "tailRunOuts" ),
+             QStringLiteral( "minTailRunOuts" ) };
 }
 
 SApplyResult SAssertRenderPolicyAction::apply( SProject *project )
@@ -941,6 +972,41 @@ SApplyResult SAssertRenderPolicyAction::apply( SProject *project )
                       " nothing about it";
         ok = false;
     }
+    // QBX-454 (plugins inv. 71, playback inv. 22): the hand-back's READER.
+    // liveReleasedRenders - a live thread (the pump, its tail worker)
+    // rendering a processor that is not live-owned: the old tail did that on
+    // every block between the freeze path's pages. minTailPlayedFrames - the
+    // pump played the worker's pre-rendered buffer at all (a tail that never
+    // reached the ring passes a level window by luck of the page's timing).
+    const qint64 released = (qint64) SLiveMonitor::liveReleasedRenders();
+    const qint64 played   = (qint64) SLiveMonitor::tailFramesPlayedTotal();
+    const qint64 runOuts  = (qint64) SLiveMonitor::tailRunOutsTotal();
+    qDebug() << "assert-render-policy: liveReleasedRenders" << released
+             << "tailPlayedFrames" << played << "tailRunOuts" << runOuts;
+    if( maxLiveReleasedRenders_ >= 0 && released > maxLiveReleasedRenders_ ) {
+        qWarning() << "assert-render-policy: liveReleasedRenders" << released
+                   << "exceeds" << maxLiveReleasedRenders_
+                   << "- a live thread rendered a processor it does not own (the freeze"
+                      " path's to render)";
+        ok = false;
+    }
+    if( minTailPlayedFrames_ >= 0 && played < minTailPlayedFrames_ ) {
+        qWarning() << "assert-render-policy: tailPlayedFrames" << played
+                   << "is below the required minimum" << minTailPlayedFrames_
+                   << "- the pump never played a pre-rendered hand-back tail";
+        ok = false;
+    }
+    if( maxTailRunOuts_ >= 0 && runOuts > maxTailRunOuts_ ) {
+        qWarning() << "assert-render-policy: tailRunOuts" << runOuts
+                   << "exceeds" << maxTailRunOuts_
+                   << "- the pump reached the end of a tail before the worker had rendered it";
+        ok = false;
+    }
+    if( minTailRunOuts_ >= 0 && runOuts < minTailRunOuts_ ) {
+        qWarning() << "assert-render-policy: tailRunOuts" << runOuts
+                   << "is below the required minimum" << minTailRunOuts_;
+        ok = false;
+    }
     if( !ok ) return { false, nullptr };
     qDebug() << "assert-render-policy: liveThreadRefusals" << liveThread
              << "( <=" << maxLiveThreadRefusals_ << "), liveOwnedRefusals"
@@ -964,6 +1030,14 @@ void SAssertRenderPolicyAction::writeXml( QDomElement &elem ) const
         elem.setAttribute( "maxDepthDrops", QString::number( maxDepthDrops_ ) );
     if( minPlanDepth_ >= 0 )
         elem.setAttribute( "minPlanDepth", QString::number( minPlanDepth_ ) );
+    if( maxLiveReleasedRenders_ >= 0 )
+        elem.setAttribute( "liveReleasedRenders", QString::number( maxLiveReleasedRenders_ ) );
+    if( minTailPlayedFrames_ >= 0 )
+        elem.setAttribute( "minTailPlayedFrames", QString::number( minTailPlayedFrames_ ) );
+    if( maxTailRunOuts_ >= 0 )
+        elem.setAttribute( "tailRunOuts", QString::number( maxTailRunOuts_ ) );
+    if( minTailRunOuts_ >= 0 )
+        elem.setAttribute( "minTailRunOuts", QString::number( minTailRunOuts_ ) );
 }
 
 bool SAssertRenderPolicyAction::readXml( const QDomElement &elem, int )
@@ -975,6 +1049,10 @@ bool SAssertRenderPolicyAction::readXml( const QDomElement &elem, int )
     maxMissPages_          = elem.attribute( "maxMissPages", "-1" ).toLongLong();
     maxDepthDrops_         = elem.attribute( "maxDepthDrops", "-1" ).toLongLong();
     minPlanDepth_          = elem.attribute( "minPlanDepth", "-1" ).toLongLong();
+    maxLiveReleasedRenders_ = elem.attribute( "liveReleasedRenders", "-1" ).toLongLong();
+    minTailPlayedFrames_   = elem.attribute( "minTailPlayedFrames", "-1" ).toLongLong();
+    maxTailRunOuts_        = elem.attribute( "tailRunOuts", "-1" ).toLongLong();
+    minTailRunOuts_        = elem.attribute( "minTailRunOuts", "-1" ).toLongLong();
     return true;
 }
 
@@ -1639,6 +1717,9 @@ static const bool s_reg_live_test_actions = (
     SActionRegistry::instance().registerType(
         QStringLiteral( "inject-slow-chase" ),
         []{ return new SInjectSlowChaseAction; } ),
+    SActionRegistry::instance().registerType(
+        QStringLiteral( "set-live-tail-cap" ),
+        []{ return new SSetLiveTailCapAction; } ),
     SActionRegistry::instance().registerType(
         QStringLiteral( "set-reroot-stale" ),
         []{ return new SSetRerootStaleAction; } ),

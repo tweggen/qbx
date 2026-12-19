@@ -17,6 +17,7 @@
 class twComponent;
 class twMixer;
 class twRewire;
+class twLiveTail;
 
 // THE LIVE PLAN (proposal 21 L1a, design D1).
 //
@@ -253,6 +254,28 @@ public:
     // names the set (non-zero iff `fluxTracks` is non-empty).
     std::vector<int> fluxTracks;
     std::uint64_t    fluxTag = 0;
+
+    // --- QBX-454 (design S, playback inv. 22): THE PRE-RENDERED TAIL --------
+    //
+    // A hand-back plan (a disarm while playing) names the DEPARTING top-level
+    // members in `tailTracks` and carries the `tail` they are rendered into.
+    // The pump renders none of them, nor anything below them: at its first
+    // block under this plan it hands them to its TAIL WORKER (twlivetail.h),
+    // which renders them ahead of the clock into the tail's buffer while they
+    // are still live-owned, and the pump sums that buffer where it would have
+    // summed them (at `tailParent`) and writes it as the flux. So the freeze
+    // path, once the monitor releases them, has the instances to itself.
+    // Empty for every other plan, which then renders as it always did.
+    std::vector<int>            tailTracks;
+    std::shared_ptr<twLiveTail> tail;
+    // Filled by finalize() from tailTracks: 1 for every track the worker
+    // renders (the tail tracks and their live children, recursively), and the
+    // one track that sums the tail tracks (-1 when a tail track IS the
+    // output). A plan whose tail tracks do not share one parent drops the tail.
+    std::vector<std::uint8_t>   tailMask;
+    int                         tailParent = -1;
+    bool masked( int i ) const
+    { return i >= 0 && (std::size_t)i < tailMask.size() && tailMask[(std::size_t)i] != 0; }
 
     // The transport every live-owned processor is rendered under (design D2).
     audio::twLiveTransport transport;

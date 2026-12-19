@@ -66,6 +66,11 @@
   <setup project="new"/>
 
   <actions>
+    <!-- QBX-454: the pump's tail worker is a raw std::thread that renders the
+         departing member: it must be Qt-free (twQtFreeScope, THREADING.md
+         rule 1). The watch counts its scopes (one per pump start) and any
+         QObject born inside them. -->
+    <watch-qt-free/>
     <add-track index="-1"/>
     <set-track-name trackPath="0" name="Keys"/>
     <insert-plugin trackPath="0" slotIndex="0" format="clap" uid="tw.test.clap.sine"
@@ -216,9 +221,50 @@
     <assert-audio-energy filename="held.wav" channel="0" startFrame="322000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
     <wait-ms ms="300"/>
 
-    <!-- Every tail ended on the served page, none on the cap. -->
+    <!-- QBX-454 (shell inv. 97 item 3 (k)): A SEEK ENDS A HAND-BACK. Disarmed
+         at 3.0 s and located to 4.0 s at once, while the tail is still being
+         pre-rendered: the tail is CANCELLED (counted below) and the member
+         handed back there and then, so its re-frozen page brings it back at
+         the new position - every window from 1/3 s after the seek at one
+         note's level. -->
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead position="96000" timeoutMs="30000"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-playhead position="144000" timeoutMs="30000"/>
+    <arm-track trackPath="0" armed="0"/>
+    <set-locator position="192000"/>
+    <wait-playhead position="296000" timeoutMs="30000"/>
+    <toggle-playback play="0"/>
+    <dump-playback-capture filename="seek.wav" minFrames="240000"/>
+    <!-- The capture is DEVICE time: the seek lands at capture ~144000, so
+         capture frame N >= 152000 is project frame N + 48000. -->
+    <assert-audio-energy filename="seek.wav" channel="0" startFrame="160000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="seek.wav" channel="0" startFrame="168000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="seek.wav" channel="0" startFrame="176000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="seek.wav" channel="0" startFrame="184000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="seek.wav" channel="0" startFrame="192000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="seek.wav" channel="0" startFrame="200000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="seek.wav" channel="0" startFrame="208000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="seek.wav" channel="0" startFrame="216000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="seek.wav" channel="0" startFrame="224000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="seek.wav" channel="0" startFrame="232000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <wait-ms ms="300"/>
+
+    <!-- Every tail ended on the served page, none on the cap; the one the
+         seek cancelled is counted as such. -->
     <assert-input-meter trackPath="0" contains=" tailTimeouts=0"/>
-    <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"/>
+    <assert-input-meter trackPath="0" contains=" tailPreRenders=4 tailCompletes=3 tailCancels=1 "/>
+    <assert-input-meter trackPath="0" contains=" tailReleasedRenders=0"/>
+    <!-- QBX-454 (plugins inv. 71, playback inv. 22): THE READER. No live
+         thread rendered a processor it did not own during a hand-back
+         (tailReleasedRenders, inv. 71's count from each tail's pre-render
+         to its end) - the old tail rendered the released departing member
+         between the freeze path's pages - and the pump played the worker's
+         pre-rendered tail. -->
+    <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"
+                          minTailPlayedFrames="1024"/>
+    <assert-qt-free maxViolations="0" minScopes="3"/>
   </actions>
 
   <assertions>

@@ -592,6 +592,10 @@ namespace {
 // `assert-render-policy` bounds at exit, and a per-processor number would tell
 // a suite nothing about the run.
 std::atomic<std::uint64_t> g_liveOwnedRefusals{ 0 };
+// QBX-454 (plugins inv. 71): renders by a LIVE thread of a processor that is
+// NOT live-owned - the pump (or its tail worker) rendering what the freeze
+// path may be rendering too. The hand-back's old tail did exactly that.
+std::atomic<std::uint64_t> g_liveReleasedRenders{ 0 };
 }  // namespace
 
 std::uint64_t twPluginSlotProcessor::liveOwnedRefusals()
@@ -599,9 +603,15 @@ std::uint64_t twPluginSlotProcessor::liveOwnedRefusals()
     return g_liveOwnedRefusals.load( std::memory_order_relaxed );
 }
 
+std::uint64_t twPluginSlotProcessor::liveReleasedRenders()
+{
+    return g_liveReleasedRenders.load( std::memory_order_relaxed );
+}
+
 void twPluginSlotProcessor::resetLiveOwnedCounters()
 {
     g_liveOwnedRefusals.store( 0, std::memory_order_relaxed );
+    g_liveReleasedRenders.store( 0, std::memory_order_relaxed );
 }
 
 void twPluginSlotProcessor::setLiveOwned( bool owned )
@@ -1928,6 +1938,21 @@ void twPluginSlotProcessor::render( const sample_t *const *in, sample_t **out,
             for( idx_t c = 0; c < nChannels_; ++c )
                 if( out[c] ) std::fill( out[c], out[c] + len, 0.0f );
         return;
+    }
+
+    // QBX-454 (plugins inv. 71): the converse, COUNTED, not refused - a
+    // live thread rendering a processor nobody handed it. Rendering goes on
+    // (refusing would be a hole where the old tail used to play), but the
+    // count is the reader's gate: a hand-back renders the departing members
+    // on the tail worker while they are still owned, and nothing afterwards.
+    if( !liveOwned_ && twRtThreadGuard::onLiveThread() ) {
+        g_liveReleasedRenders.fetch_add( 1, std::memory_order_relaxed );
+        if( !loggedReleasedRender_ ) {
+            loggedReleasedRender_ = true;
+            TW_LOGW( "plugins", "[slot] render() at %lld on a processor that is NOT live-owned, "
+                     "from a live thread (the pump or its tail worker) - counted "
+                     "(plugins inv. 71)", (long long)startPos );
+        }
     }
 
     // QBX-435's witness of re-render cost; see renderedFrames().

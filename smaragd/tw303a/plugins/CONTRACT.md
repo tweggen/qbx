@@ -1275,6 +1275,17 @@ Known debt:
     owner is one reposition by construction. Handing ownership back also drops
     the live event source and resets the transport.
 
+    AMENDED BY QBX-454 (2026-12-19): "the pump" is any LIVE thread, and since
+    design S there are two per lane - the `LiveGraphPump` and its TAIL WORKER
+    (playback inv. 22), which renders a hand-back's departing members ahead of
+    the clock while they are STILL live-owned, so the freeze path cannot touch
+    them. The guard needs no change (both threads are `markLiveThread()`ed);
+    what keeps one position stream per processor is the pump's partition, not
+    this guard: the pump hands the worker a member at a block boundary and
+    renders nothing of it from there, and the monitor releases it only once
+    the worker has let go. The converse - a live thread rendering a processor
+    it does NOT own - is invariant 71.
+
 45a. **A LIVE-OWNED SLOT A LITTLE LATE CATCHES UP; IT DOES NOT REPOSITION**
     (QBX-214). While `liveOwned_`, a block that starts `0 < startPos - lastEnd_
     <= kLiveCatchUpMaxFrames` (= `kMinPreRollFrames`, 4096) after the last one
@@ -1880,3 +1891,27 @@ different views of the same type.
     and end to end by `qxa.plugin_gui_edit_frozen_pages` (three such inserts,
     a knob each: stopped then Play, while playing, and stopped then render, all
     over pages frozen before the knob).
+
+71. **A LIVE THREAD RENDERING A PROCESSOR IT DOES NOT OWN IS COUNTED (QBX-454).**
+    `render()` reached on a live thread (`twRtThreadGuard::onLiveThread()`:
+    the pump or its tail worker) while the slot is NOT live-owned bumps the
+    process-wide `liveReleasedRenders()` (one log line per slot) and renders as
+    before - refusing would be a hole where the old tail used to play. It is
+    the READER of the author's `handback-tail-is-pre-rendered-no-second-
+    renderer`: before design S the disarm released the departing members and
+    the pump went on rendering them as the tail on every block between the
+    freeze path's pages (each a reposition there: QBX-445's ring-side step,
+    QBX-440's late blocks). Now the tail worker renders them while they are
+    still owned and nothing live touches them after the release, so a
+    top-level hand-back while playing counts 0. The monitor sums it over the
+    hand-backs alone (from each tail's pre-render to its end: describe()'s
+    `tailReleasedRenders=`), and the hand-back cases assert that 0 (shell inv.
+    97 item 3 (k)); the sabotage that makes the pump render the tail as before
+    counts it. `assert-render-policy liveReleasedRenders=` bounds the raw
+    process-wide count. NOT a product-wide zero, and not asserted as one: a disarm
+    that hands back AT ONCE (a folder's child while the folder stays live, a
+    pass that also arms, a stopped transport) still releases before the pump
+    has adopted the plan without the member, so the pump may render it for up
+    to one block - the window the pre-rendered tail closes for the top-level
+    hand-back only. Counted with `liveOwnedRefusals()` by
+    `resetLiveOwnedCounters()`.

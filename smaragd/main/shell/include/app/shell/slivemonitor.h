@@ -27,6 +27,7 @@ class SApplication;
 class SStdMixer;
 class STrack;
 class LiveGraphPump;
+class twLiveTail;
 
 namespace audio {
 class AudioInput;
@@ -94,12 +95,16 @@ class MidiOutScheduler;
  * for, and the arm's gate likewise applies only to a top-level member that
  * joins (QBX-436).
  *
- * Step 5's window is the one place where a freeze worker and the pump can both
- * reach a processor. That is not an oversight: zero overlap and zero gap cannot
- * both be had, the design chose zero gap (the epoch gate plus a crossfade), and
- * the ownership guard exists precisely so the overlap costs a counted silence
- * (`liveOwnedRefusals`) rather than a corrupted voice. The second bump is what
- * makes it self-healing.
+ * Step 5's window was the one place where a freeze worker and the pump could
+ * both reach a processor: the tail rendered released processors between the
+ * freeze path's pages. QBX-454 (design S; shell inv. 97 item 3 (k), playback
+ * inv. 22) closes it for a top-level hand-back while playing: steps 1-4 wait
+ * until the pump's TAIL WORKER has rendered the departing members ahead into
+ * a buffer while they were still owned (stage PreRender), the tail plan then
+ * plays that buffer and renders none of them (stage Handback), and members
+ * that stay keep the tail plan too. Any other disarm still hands back at once,
+ * where up to one pump block may meet a released processor (plugins inv. 71
+ * counts it).
  *
  * THREADING. Everything here is the main thread. The pump is the only thread
  * that touches the ring, and nothing in this class does - design section 4.
@@ -315,6 +320,15 @@ public:
     /// may not include `tw/plugins`, and one accessor beats widening a
     /// module boundary for a counter.
     static std::uint64_t liveOwnedRefusals();
+    /// QBX-454 (plugins inv. 71): twPluginSlotProcessor::liveReleasedRenders()
+    /// - renders by a live thread of a processor it does not own.
+    static std::uint64_t liveReleasedRenders();
+    /// QBX-454: process-wide totals over every pre-rendered hand-back tail
+    /// (twLiveTail): frames the pumps played out of them, and run-outs.
+    static std::uint64_t tailFramesPlayedTotal();
+    static std::uint64_t tailRunOutsTotal();
+    /// TEST SEAM (QBX-454): twLiveTail::setCapForTest().
+    static void setTailCapForTest( qint64 frames );
     /// How many openLive() calls the speaker refused for a rate mismatch.
     std::uint64_t rateRefusals() const;
     /// Human-readable state for the head tooltip and the testkit.
@@ -524,10 +538,15 @@ private:
     // QBX-443: `keptReposition` hands the pump the plan TOGETHER with its
     // kept plan reposition (LiveGraphPump::setPlan(plan, true)), so the pump
     // that adopts it chases early in that same call.
+    // QBX-454: `tail` - None for an ordinary plan; NewTail builds a hand-back
+    // plan whose `flux` members (the departing ones) the pump's tail worker
+    // renders, and makes tail_ for it; KeepTail republishes one with tail_.
+    enum class TailMode { None, NewTail, KeepTail };
     void publishPlan( const SLiveClosure &closure, std::uint64_t flipEpoch,
                       std::uint64_t flipEpochPrime,
                       const std::vector<const STrack *> &flux = {},
-                      bool keptReposition = false );
+                      bool keptReposition = false,
+                      TailMode tail = TailMode::None );
     std::uint64_t rootEpoch() const;
     void retireClosureNodes( const SLiveClosure &closure );
     /**
@@ -776,6 +795,41 @@ private:
     qint64        disarmStartedMs_ = 0;
     quint64       tailTimeouts_ = 0;
     void checkDisarmTail_();
+
+    // QBX-454 (design S, playback inv. 22, shell inv. 97 item 3 (k)): THE
+    // PRE-RENDERED TAIL of a hand-back while playing. PreRender: the departing
+    // members are still live-owned and wired out, the pump's tail worker
+    // renders them ahead into tail_, the pump plays it; nothing is released
+    // yet. Handback: the worker is done (or cancelled), the members were
+    // released, cut, held and un-wired as a disarm always did, and the tail
+    // plays on until the re-summed page is served (or its buffer ends).
+    enum class TailStage { None, PreRender, Handback };
+    TailStage                   tailStage_ = TailStage::None;
+    std::shared_ptr<twLiveTail> tail_;
+    SLiveClosure                tailLeaving_;     // what the deferred release hands back
+    std::vector<const STrack *> tailLeavingTop_;  // the departing top-level members
+    qint64                      tailStartedMs_ = 0;
+    // Cumulative over the monitor's life (describe()'s APPENDED tail fields).
+    quint64 tailPreRenders_ = 0, tailCompletes_ = 0, tailCancels_ = 0, tailRunOuts_ = 0;
+    quint64 tailFramesRendered_ = 0, tailFramesPlayed_ = 0, tailWaits_ = 0;
+    // plugins inv. 71's counter (liveReleasedRenders) over the hand-backs
+    // only: its value when the tail in flight began, and the renders of
+    // released processors by a live thread summed over every hand-back from
+    // its pre-render to its end - the reader's gate, which a disarm that
+    // hands back at once (stopped, a folder's child) cannot pollute.
+    std::uint64_t tailReleasedAtStart_ = 0;
+    quint64       tailReleasedRenders_ = 0;
+    // The worker is done (or never started): release, cut, hold, un-wire -
+    // the disarm's own hand-back, deferred until no thread renders the
+    // departing members - and, `republish`, the tail plan again carrying the
+    // disarm epoch (the pump keeps playing the buffer).
+    void completePreRender_( bool republish );
+    // The tail-aware publication for a republish while a tail is in flight
+    // (a fader move, a transport edge): the tail plan again, never one that
+    // drops the departing members mid-tail.
+    void publishWithTail_();
+    // Fold the finished tail's counters into the cumulative ones.
+    void foldTailStats_();
     // QBX-437: every plan handed to the pump gets the next generation, which
     // the ring entries carry (twLivePlan::generation).
     std::uint64_t planGen_ = 0;

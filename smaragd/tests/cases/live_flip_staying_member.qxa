@@ -36,11 +36,13 @@
   queued entries were made for until it reaches the flip's own (the PAGE
   HOLD, holds=), so an arm KEEPS the queued run.
 
-  NOT GATED HERE, recorded (shell inv. 97 item 3, LIMITS): in (B) Flip itself
-  is silent from its held DISARM until its re-summed page lands (~37000
-  frames; main the same): with members staying, the departing one is not
-  rendered as a tail (QBX-440). Flip's channel is asserted up to that
-  disarm.
+  QBX-440 / QBX-454: in (B) Flip itself was silent from its held DISARM
+  until its re-summed page landed (MEASURED ON MAIN 230a8b20: 37890 frames at
+  194560, residual 0.0415): with members staying, the departing one was not
+  rendered as a tail. FIXED by design S (shell inv. 97 item 3 (k)): its tail
+  is pre-rendered by the pump's tail worker and played until the page is
+  served. Flip's channel is asserted THROUGH the held disarm now (gap, level
+  and sine windows to the note's end).
 
   QBX-444: AND FRAME BY FRAME THROUGH EVERY ARM (sine-predictor windows, one
   per channel: Stay's E4 on 0, Flip's A4 on 1). MEASURED ON MAIN (902da469),
@@ -64,10 +66,10 @@
   (LiveGraphPump::applyReposition forgot every processor's continuity),
   invisible while the note was younger than the cap. FIXED: a kept plan
   reposition leaves a processor whose mapping (processor, lag, feed) did
-  not change on its own run. STILL LEFT OUT, by name, for QBX-440: Flip's
-  own DISARM seams on channel 1 (146432 and 242688 - no tail to crossfade
-  when members stay, shell inv. 97 item 3 LIMITS (2)/(4)); channel 1's sine
-  windows stop short of them. KNOWN INTERMITTENT, pre-existing (main's pump
+  not change on its own run. Flip's own DISARM seams on channel 1 (146432
+  and 242688; MEASURED ON MAIN 230a8b20: 0.155 at 146433 - no tail when
+  members stayed) are asserted since QBX-454: one sine window per channel
+  through every arm and disarm. KNOWN INTERMITTENT, pre-existing (main's pump
   1 run in 12, inside main's own window): Stay faded in from 0 at 147456 when
   Flip's flux was gated on the entry before - QBX-455.
   QBX-455 (playback inv. 13 as amended): FIXED. The ring's one crossfade
@@ -140,13 +142,10 @@
     <!-- QBX-444: frame by frame through the ARMS - Stay's (the lane opens,
          1 s), Flip's twice (a page hold, Flip the flux) - each a sine-predictor
          window on its own channel - and Stay's through Flip's two disarms
-         as well (QBX-449). Left out, for QBX-440: Flip's own disarms on
-         channel 1 (146432, 242688; see the header). -->
+         as well (QBX-449), and (QBX-454) Flip's through its own disarms. -->
     <assert-audio-continuity filename="flip.wav" channel="0" startFrame="30000" frameCount="290000"
                              frequency="329.627557" maxResidual="0.01"/>
-    <assert-audio-continuity filename="flip.wav" channel="1" startFrame="90000" frameCount="53000"
-                             frequency="440" maxResidual="0.01"/>
-    <assert-audio-continuity filename="flip.wav" channel="1" startFrame="150000" frameCount="89000"
+    <assert-audio-continuity filename="flip.wav" channel="1" startFrame="90000" frameCount="230000"
                              frequency="440" maxResidual="0.01"/>
     <assert-audio-energy filename="flip.wav" channel="0" startFrame="52000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
     <assert-audio-energy filename="flip.wav" channel="0" startFrame="60000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
@@ -238,12 +237,12 @@
     <toggle-playback play="0"/>
     <dump-playback-capture filename="held.wav" minFrames="330000"/>
     <assert-audio-continuity filename="held.wav" channel="0" startFrame="52000" frameCount="272000" maxGapFrames="64" maxStep="-1" silenceLevel="0.002"/>
-    <assert-audio-continuity filename="held.wav" channel="1" startFrame="52000" frameCount="140000" maxGapFrames="64" maxStep="-1" silenceLevel="0.002"/>
+    <assert-audio-continuity filename="held.wav" channel="1" startFrame="52000" frameCount="272000" maxGapFrames="64" maxStep="-1" silenceLevel="0.002"/>
     <!-- QBX-444: frame by frame through Stay's arm and Flip's HELD arm (the
          flux refused 800 ms, then faded in as the page that ends it lands) -->
     <assert-audio-continuity filename="held.wav" channel="0" startFrame="30000" frameCount="264000"
                              frequency="329.627557" maxResidual="0.01"/>
-    <assert-audio-continuity filename="held.wav" channel="1" startFrame="90000" frameCount="100000"
+    <assert-audio-continuity filename="held.wav" channel="1" startFrame="90000" frameCount="230000"
                              frequency="440" maxResidual="0.01"/>
     <assert-audio-energy filename="held.wav" channel="0" startFrame="52000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
     <assert-audio-energy filename="held.wav" channel="0" startFrame="60000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
@@ -296,6 +295,23 @@
     <assert-audio-energy filename="held.wav" channel="1" startFrame="164000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
     <assert-audio-energy filename="held.wav" channel="1" startFrame="172000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
     <assert-audio-energy filename="held.wav" channel="1" startFrame="180000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="held.wav" channel="1" startFrame="188000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="held.wav" channel="1" startFrame="196000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="held.wav" channel="1" startFrame="204000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="held.wav" channel="1" startFrame="212000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="held.wav" channel="1" startFrame="220000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="held.wav" channel="1" startFrame="228000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="held.wav" channel="1" startFrame="236000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="held.wav" channel="1" startFrame="244000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="held.wav" channel="1" startFrame="252000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="held.wav" channel="1" startFrame="260000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="held.wav" channel="1" startFrame="268000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="held.wav" channel="1" startFrame="276000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="held.wav" channel="1" startFrame="284000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="held.wav" channel="1" startFrame="292000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="held.wav" channel="1" startFrame="300000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="held.wav" channel="1" startFrame="308000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="held.wav" channel="1" startFrame="316000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
     <arm-track trackPath="0" armed="0"/>
     <wait-ms ms="300"/>
 
@@ -359,7 +375,16 @@
          the served page. -->
     <assert-input-meter trackPath="0" contains=" tailTimeouts=0 split="/>
     <assert-input-meter trackPath="0" contains=" holdTimeouts=0 "/>
-    <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"/>
+    <assert-input-meter trackPath="0" contains=" tailPreRenders=4 tailCompletes=4 tailCancels=0 "/>
+    <assert-input-meter trackPath="0" contains=" tailReleasedRenders=0"/>
+    <!-- QBX-454 (plugins inv. 71, playback inv. 22): THE READER. No live
+         thread rendered a processor it did not own during a hand-back
+         (tailReleasedRenders, inv. 71's count from each tail's pre-render
+         to its end) - the old tail rendered the released departing member
+         between the freeze path's pages - and the pump played the worker's
+         pre-rendered tail. -->
+    <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"
+                          minTailPlayedFrames="1024"/>
   </actions>
 
   <assertions>

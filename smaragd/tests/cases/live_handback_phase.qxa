@@ -21,7 +21,10 @@
         and only the freeze path's run replay keeps them in phase with each
         other (393216, 458752);
     (D) the E4 of (A)/(B), armed at 2.0 s, disarmed at 2.5 s, RE-ARMED at
-        3.5 s and disarmed at 4.0 s in one play - rearm.wav.
+        3.5 s and disarmed at 4.0 s in one play - rearm.wav;
+    (E) QBX-445's H2 (QBX-454): an E4 from 0.5 s to 10.0 s, armed at 2.0 s
+        (the note 1.5 s old) and disarmed at 7.0 s, a 5 s arm - h2.wav.
+        (H3, a 30 s arm, is live_handback_long_hold.)
   Every arm here opens the lane (it closes after each disarm), so the ring's
   first entry fades in from a fresh fade.
 
@@ -50,18 +53,19 @@
   in hand and the ring fades in over the same frames (AudioEngine::setLiveSeam's
   arm epoch, shell inv. 97 item 3 (i)). The windows start BEFORE the arm.
 
-  WHAT EACH WINDOW LEAVES OUT, by name: the note's onset, and in (C) the
-  TAIL AND ITS SEAM,
-  [336000, 360000) - QBX-445, an open defect: the live run chased this note
-  at 6.0 - 4 s and the first re-frozen page at 327680 - 4 s, so the two
-  copies differ in phase across the seam, and the pump block that
-  repositions after that page chases at P - 4 s, a step in the ring's own
-  copy (measured with this fix: 0.087 at 338944, 3 of 3 runs, the step at
-  the block's first frame and the crossfade's ramp after it). The seam
-  crossfade's "differ" half - every sample the linear blend when the two
-  copies differ - is gated in playback_test "QBX-439: the live hand-back
-  seam crossfade"; no hand-back a qxa can reach carries different material
-  across the seam without QBX-445's step in the ring.
+  WHAT EACH WINDOW LEAVES OUT, by name: the note's onset. QBX-454 (design
+  S, shell inv. 97 item 3 (k)): (C)'s TAIL AND ITS SEAM, [336000, 360000),
+  left out for QBX-445 until now, are asserted - one window over the whole
+  hand-back - and so is (E). MEASURED ON MAIN 230a8b20: (C) 0.0868 at
+  338944, (E) 0.150 at 338945 - the step in the RING'S OWN copy, at the
+  pump's tail block that re-pre-rolled the released instrument after the
+  freeze path's page had moved its run. FIXED: the tail is pre-rendered by
+  the pump's tail worker while the instrument is still live-owned; nothing
+  renders it between the freeze path's pages. What is left of QBX-445 is the
+  seam's DIFFER half in (C) (the live run and the first re-frozen page chase
+  the note from different capped points), which the engine's crossfade
+  blends under 0.01; the bounded replay that would make them equal is
+  QBX-445's.
 
   The windows are ABSOLUTE (capture frame N is project frame N: the transport
   starts the device, as in live_midi_on_top). D stays 0.
@@ -122,10 +126,7 @@
     <wait-playhead position="480000" timeoutMs="30000"/>
     <toggle-playback play="0"/>
     <dump-playback-capture filename="long.wav" minFrames="470000"/>
-    <assert-audio-continuity filename="long.wav" channel="0" startFrame="280000" frameCount="56000"
-                             frequency="329.627557" maxResidual="0.01"/>
-    <!-- [336000, 360000) left out: QBX-445 (see the header) -->
-    <assert-audio-continuity filename="long.wav" channel="0" startFrame="360000" frameCount="118000"
+    <assert-audio-continuity filename="long.wav" channel="0" startFrame="280000" frameCount="198000"
                              frequency="329.627557" maxResidual="0.01"/>
     <wait-ms ms="300"/>
 
@@ -147,6 +148,31 @@
     <dump-playback-capture filename="rearm.wav" minFrames="330000"/>
     <assert-audio-continuity filename="rearm.wav" channel="0" startFrame="56000" frameCount="279000"
                              frequency="329.627557" maxResidual="0.01"/>
-    <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"/>
+    <wait-ms ms="300"/>
+
+    <!-- ===== (E) QBX-445's H2: a 5.0 s arm on a note 1.5 s old =========== -->
+    <remove-note clip="0,0" tick="1920" key="64"/>
+    <add-note clip="0,0" tick="960" dur="18240" key="64" velocity="20" channel="0"/>
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead position="96000" timeoutMs="30000"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-playhead position="336000" timeoutMs="30000"/>
+    <arm-track trackPath="0" armed="0"/>
+    <wait-playhead position="480000" timeoutMs="30000"/>
+    <toggle-playback play="0"/>
+    <dump-playback-capture filename="h2.wav" minFrames="470000"/>
+    <assert-audio-continuity filename="h2.wav" channel="0" startFrame="56000" frameCount="422000"
+                             frequency="329.627557" maxResidual="0.01"/>
+    <assert-input-meter trackPath="0" contains=" tailPreRenders=6 tailCompletes=6 tailCancels=0 "/>
+    <assert-input-meter trackPath="0" contains=" tailReleasedRenders=0"/>
+    <!-- QBX-454 (plugins inv. 71, playback inv. 22): THE READER. No live
+         thread rendered a processor it did not own during a hand-back
+         (tailReleasedRenders, inv. 71's count from each tail's pre-render
+         to its end) - the old tail rendered the released departing member
+         between the freeze path's pages - and the pump played the worker's
+         pre-rendered tail. -->
+    <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"
+                          minTailPlayedFrames="1024"/>
   </actions>
 </SActionScript>

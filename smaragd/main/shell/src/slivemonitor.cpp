@@ -36,6 +36,7 @@
 #include "tw/devices/midi_out_scheduler.h"
 #include "tw/playback/twliveeventclock.h"
 #include "tw/playback/twlivepump.h"
+#include "tw/playback/twlivetail.h"
 #include "tw/playback/twspeaker.h"
 #include "tw/plugins/twpluginslotproc.h"
 #include "tw/schedule/capture_revalidator.h"
@@ -490,7 +491,16 @@ void SLiveMonitor::setClosureOwned( const SLiveClosure &closure, bool owned )
 
 void SLiveMonitor::syncOwned_( const SLiveClosure &closure )
 {
-    const std::vector<WantedProc> want = wantOwned_( closure.ordered, closure.arrangements );
+    std::vector<WantedProc> want = wantOwned_( closure.ordered, closure.arrangements );
+    // QBX-454: a hand-back's departing members stay OWNED while their tail is
+    // pre-rendered - the tail worker renders them, and only a live-owned
+    // processor is safe from the freeze path. completePreRender_() releases
+    // them once the worker is done.
+    if( tailStage_ == TailStage::PreRender ) {
+        const std::vector<WantedProc> keep = wantOwned_( tailLeaving_.ordered,
+                                                         tailLeaving_.arrangements );
+        want.insert( want.end(), keep.begin(), keep.end() );
+    }
     if( releaseOwnedExcept_( want ) ) SCut::recheckLiveHoldEverywhere();
     acquireOwned_( want );
 }
@@ -1126,7 +1136,8 @@ void SLiveMonitor::publishPlan( const SLiveClosure &closure,
                                 std::uint64_t flipEpoch,
                                 std::uint64_t flipEpochPrime,
                                 const std::vector<const STrack *> &flux,
-                                bool keptReposition )
+                                bool keptReposition,
+                                TailMode tailMode )
 {
     std::shared_ptr<twSpeaker> spk = app_->getSpeaker();
     if( !spk ) return;
@@ -1155,6 +1166,8 @@ void SLiveMonitor::publishPlan( const SLiveClosure &closure,
     p.flipEpoch      = flipEpoch;
     p.flipEpochPrime = flipEpochPrime;
     p.flux           = flux;
+    // QBX-454: the departing members of a hand-back are the tail's.
+    if( tailMode != TailMode::None ) p.tail = flux;
     if( audio::AudioBackend *b = spk->getBackend() )
         p.blockFrames = (length_t) b->getConfig().bufferFrames;
     if( p.blockFrames <= 0 ) p.blockFrames = 1024;
@@ -1195,6 +1208,32 @@ void SLiveMonitor::publishPlan( const SLiveClosure &closure,
         };
 
     std::shared_ptr<twLivePlan> plan = SLivePlanBuilder::build( closure, p, fn );
+    // QBX-454: THE TAIL. A new hand-back makes its buffer here, on the main
+    // thread, at the width of the sum the pump plays it into (the departing
+    // members' parent, or the output when one of them IS the output): the
+    // 4 s tail cap (twPluginSlotProcessor::kMaxPreRollSeconds, the shell's
+    // kDisarmTailMaxMs), ~1.5 MB for a stereo project whatever the number of
+    // departing members (it holds their sum). It may end early on silence
+    // only when nothing it renders is fed by events (no instrument): a held
+    // or sequenced note is never "silent for good".
+    if( plan && tailMode != TailMode::None ) {
+        if( plan->tailTracks.empty() ) {
+            if( tailMode == TailMode::NewTail ) tail_.reset();
+        } else if( tailMode == TailMode::NewTail ) {
+            const int at = plan->tailParent >= 0 ? plan->tailParent : plan->outputTrack;
+            const idx_t ch = ( at >= 0 && at < (int)plan->tracks.size() )
+                                 ? plan->tracks[(std::size_t)at].channels : p.width;
+            bool anyGenerator = false;
+            for( const WantedProc &w : wantOwned_( tailLeaving_.ordered, {} ) )
+                if( w.proc && w.proc->isGenerator() ) anyGenerator = true;
+            tail_ = std::make_shared<twLiveTail>(
+                ch, (length_t)p.sampleRate * (length_t)audio::twPluginSlotProcessor::kMaxPreRollSeconds,
+                p.fadeFrames, !anyGenerator, (length_t)p.sampleRate );
+            plan->tail = tail_;
+        } else if( tail_ ) {
+            plan->tail = tail_;
+        }
+    }
     // QBX-437: the generation the ring entries carry, which the disarm cut
     // compares against. Every publication, built or not, takes a number, so
     // a cut taken as "everything published so far" is exactly that.
@@ -1590,7 +1629,11 @@ bool SLiveMonitor::refreshPlan_()
             current_.auditions = want.auditions;
             syncOwned_( current_ );
             attachLiveEvents( current_ );
-            publishPlan( current_, rootEpoch(), 0 );
+            // QBX-454: a tail in flight keeps the tail plan (a fader move or a
+            // transport edge republishes it; a stop's reposition cancels the
+            // tail in the pump, and checkDisarmTail_ finishes the hand-back).
+            if( tailStage_ != TailStage::None ) publishWithTail_();
+            else publishPlan( current_, rootEpoch(), 0 );
         }
         return true;
     }
@@ -1629,6 +1672,22 @@ bool SLiveMonitor::refreshPlan_()
     const std::shared_ptr<const twLivePlan> held = pump_ ? pump_->plan() : nullptr;
     const bool linearNow = !held || held->masterLinear;
 
+    // QBX-454: does anything ARRIVE in this pass (computed again below, as the
+    // arm half's `arriving`)? A hand-back's pre-rendered tail is only for a
+    // pass that only takes members away; and a tail still in flight is
+    // finished FIRST when something arrives - an arriving member may be a
+    // departing one (a re-arm), whose processors the tail worker may still
+    // be rendering.
+    bool arrivingNow = false;
+    for( STrack *t : want.ordered )
+        if( !current_.contains( t ) ) arrivingNow = true;
+    for( const SLiveClosure::Arrangement &a : want.arrangements )
+        if( !holdsMixer( current_, a.mixer ) ) arrivingNow = true;
+    if( arrivingNow && tailStage_ != TailStage::None && disarmTimer_->isActive() ) {
+        disarmTimer_->stop();
+        finishDisarm();
+    }
+
     bool tailNow = false;
     if( !leaving.ordered.empty() ) {
         // A second disarm while a tail is in flight finishes the first one
@@ -1642,6 +1701,49 @@ bool SLiveMonitor::refreshPlan_()
         // because setLiveOwned(false) drops it anyway and the flush would then
         // have nowhere to land.
         detachLiveEvents( leaving );
+    }
+
+    // QBX-454 (design S; the author's handback-tail-is-pre-rendered-no-
+    // second-renderer; shell inv. 97 item 3 (k)): A HAND-BACK WHILE PLAYING
+    // PRE-RENDERS THE DEPARTING MEMBERS' TAIL. They stay live-owned and wired
+    // out; the tail plan names them as its tail, so the pump hands them to
+    // its worker at its next block and plays what the worker renders ahead.
+    // The release, the cut, the page hold and the un-wire below are DEFERRED
+    // to completePreRender_(), once the worker is done (checkDisarmTail_):
+    // from then on the freeze path has the instances to itself - no pump
+    // tail block between its pages (QBX-445's ring-side step, QBX-439 (j)'s
+    // resumes) and no re-pre-roll on the live thread (QBX-440's starved
+    // staying track). When members STAY they get the tail too (QBX-440): the
+    // tail plan stays published until the re-summed page is served.
+    // Only for a top-level member of a linear master (the root page takes it
+    // back), while playing, with a running pump, and in a pass that takes
+    // members away only; otherwise the disarm hands back at once, as before.
+    const bool preRender = !leaving.ordered.empty() && topLeaving && linearNow &&
+                           !arrivingNow && app_->isPlaying() && liveOpened_ &&
+                           pump_ && pump_->running();
+    if( preRender ) {
+        departing_      = current_;
+        tailLeaving_    = leaving;
+        tailLeavingTop_ = topLeavingSet;
+        tailStage_      = TailStage::PreRender;
+        disarmEpoch_    = 0;   // read when the members are un-wired
+        tailReleasedAtStart_ = audio::twPluginSlotProcessor::liveReleasedRenders();
+        publishPlan( current_, 0, 0, topLeavingSet, false, TailMode::NewTail );
+        if( tail_ ) {
+            ++tailPreRenders_;
+            tailPlanLive_  = true;
+            tailStartedMs_ = std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now().time_since_epoch() ).count();
+            TW_LOGI( "shell", "[LIVE] disarm while playing: %d departing member(s) pre-rendered "
+                     "by the pump's tail worker; the hand-back follows when it is done",
+                     (int)topLeavingSet.size() );
+        } else {
+            // No tail could be built for this plan (the departing members do
+            // not share one sum): hand back at once, as a disarm always did.
+            completePreRender_( /*republish=*/true );
+            tailPlanLive_ = true;
+        }
+    } else if( !leaving.ordered.empty() ) {
         // OWNERSHIP IS RELEASED BEFORE THE RE-WIRE, and that order is the
         // whole correctness of the hand-back.
         //
@@ -1868,8 +1970,17 @@ bool SLiveMonitor::refreshPlan_()
     //    (publishPlan's keptReposition), so the pump that adopts the plan
     //    chases a processor whose mapping moved right there, a lead ahead of
     //    the clock, and never meets the plan in a block before the request.
-    publishPlan( current_, flipEpoch, 0, topArrivingSet, /*keptReposition=*/true );
-    tailPlanLive_ = false;
+    // QBX-454: while a hand-back's tail is in flight (this pass started it, or
+    // a shape-only change came through here with nothing arriving - an
+    // arrival finished it above), the plan the pump holds is the TAIL plan
+    // and stays so: a plan without the departing members would cut their
+    // tail and hand the pump a run the worker may still be rendering.
+    if( tailStage_ != TailStage::None ) {
+        if( !preRender ) publishWithTail_();
+    } else {
+        publishPlan( current_, flipEpoch, 0, topArrivingSet, /*keptReposition=*/true );
+        tailPlanLive_ = false;
+    }
     requestLiveChase();
     if( !demandTimer_->isActive() ) demandTimer_->start();
     pumpDemands();
@@ -1975,6 +2086,32 @@ void SLiveMonitor::checkDisarmTail_()
     if( departing_.empty() ) { disarmTimer_->stop(); return; }
     const qint64 now = std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now().time_since_epoch() ).count();
+    // QBX-454: THE PRE-RENDER STAGE ends when the worker lets go of the
+    // departing members - its buffer complete (the cap, or silence), or the
+    // tail cancelled (a seek, a wrap or a transport edge in the pump, a
+    // run-out). Then the hand-back proper (completePreRender_()) and the
+    // wait for the re-summed page below. Stopped: the whole hand-back ends.
+    if( tailStage_ == TailStage::PreRender ) {
+        if( !app_ || !app_->isPlaying() ) {
+            disarmTimer_->stop();
+            finishDisarm();
+            return;
+        }
+        if( !tail_ || tail_->finished() ) {
+            completePreRender_( /*republish=*/true );
+            return;
+        }
+        if( now - tailStartedMs_ >= kDisarmTailMaxMs ) {
+            // The worker never finished (its pump never adopted the tail plan,
+            // or a renderer slower than realtime): hand back anyway.
+            ++tailTimeouts_;
+            TW_LOGW( "shell", "[LIVE] disarm tail: the pre-render did not finish in %d ms - "
+                     "handing back anyway", kDisarmTailMaxMs );
+            tail_->cancel();
+            completePreRender_( /*republish=*/true );
+        }
+        return;
+    }
     const qint64 elapsed = now - disarmStartedMs_;
     bool done = false;
     if( disarmEpoch_ == 0 ) {
@@ -2003,10 +2140,80 @@ void SLiveMonitor::checkDisarmTail_()
     finishDisarm();
 }
 
+void SLiveMonitor::completePreRender_( bool republish )
+{
+    if( tailStage_ != TailStage::PreRender ) return;
+    // THE WORKER LETS GO FIRST. Done already when it finished; otherwise the
+    // tail is cancelled and the worker's block in flight (one block) awaited,
+    // so that from the release below no live thread renders these members.
+    if( tail_ ) {
+        if( !tail_->finished() ) tail_->cancel();
+        if( !tail_->waitIdle( 2000 ) )
+            TW_LOGW( "shell", "[LIVE] disarm tail: the tail worker did not let go in 2 s; "
+                     "handing back anyway" );
+    }
+    const SLiveClosure leaving = tailLeaving_;
+    // THE HAND-BACK, in the disarm's own order (inv. 97 item 3 (b), (c), (h)):
+    // ownership released while the exclusion still holds, the disarm epoch
+    // read before the re-wire, the cut and the page hold published before its
+    // bump, then the un-wire. Exactly what the disarm did at once before
+    // QBX-454 - only later, when nothing renders the members any more.
+    setClosureOwned( leaving, false );
+    for( STrack *t : leaving.ordered ) t->setLiveOwnedLane( false );
+    const std::uint64_t flipPrime = rootEpoch() + 1;
+    if( std::shared_ptr<twSpeaker> spk = app_ ? app_->getSpeaker() : nullptr ) {
+        spk->liveRing().setDisarmCut( flipPrime, planGen_ + 1,
+                                      SLivePlanBuilder::fluxTagOf( tailLeavingTop_ ) );
+        if( app_->isPlaying() ) spk->liveRing().setPageHold( flipPrime, planGen_ + 1 );
+    }
+    applyExclusion( leaving );
+    disarmEpoch_ = flipPrime;
+    tailStage_   = TailStage::Handback;
+    disarmStartedMs_ = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch() ).count();
+    if( tail_ )
+        TW_LOGI( "shell", "[LIVE] disarm tail: pre-render %s (%llu frames rendered, %llu played "
+                 "so far); departing members handed back at epoch %llu",
+                 tail_->state() == twLiveTail::State::Complete ? "complete" : "cancelled",
+                 (unsigned long long)tail_->framesRendered(),
+                 (unsigned long long)tail_->framesPlayed(), (unsigned long long)flipPrime );
+    // The tail plan again, carrying the disarm epoch: its entries are summed
+    // while the served root page still lacks the departing members and
+    // refused from the re-summed one on (D2); the buffer plays on.
+    if( republish ) publishWithTail_();
+}
+
+void SLiveMonitor::publishWithTail_()
+{
+    if( departing_.empty() ) return;
+    publishPlan( departing_, 0, disarmEpoch_, tailLeavingTop_, false,
+                 tail_ ? TailMode::KeepTail : TailMode::None );
+}
+
+void SLiveMonitor::foldTailStats_()
+{
+    if( !tail_ ) return;
+    tailFramesRendered_ += tail_->framesRendered();
+    tailFramesPlayed_   += tail_->framesPlayed();
+    tailWaits_          += tail_->waits();
+    tailRunOuts_        += tail_->runOutFades() + tail_->starved();
+    if( tail_->state() == twLiveTail::State::Complete ) ++tailCompletes_;
+    else                                                ++tailCancels_;
+}
+
 void SLiveMonitor::finishDisarm()
 {
     const HeardScope heard( this );   // QBX-143: monitoredInputsChanged
     if( departing_.empty() ) return;
+    // QBX-454: a hand-back still pre-rendering is handed back now (the worker
+    // cancelled and awaited first); then the tail is over.
+    if( tailStage_ == TailStage::PreRender ) completePreRender_( /*republish=*/false );
+    if( tailStage_ != TailStage::None )
+        tailReleasedRenders_ += audio::twPluginSlotProcessor::liveReleasedRenders() - tailReleasedAtStart_;
+    foldTailStats_();
+    tailStage_ = TailStage::None;
+    tailLeaving_ = SLiveClosure();
+    tailLeavingTop_.clear();
     SLiveClosure gone;
     for( STrack *t : departing_.ordered )
         if( !current_.contains( t ) ) gone.ordered.push_back( t );
@@ -2029,6 +2236,9 @@ void SLiveMonitor::finishDisarm()
     // second publication repositioned every staying processor for nothing
     // (main: the staying track lost a block 250 ms after a disarm).
     tailPlanLive_ = false;
+    // QBX-454: the plan without the tail is published (or the pump stopped),
+    // so nothing plays it any more.
+    tail_.reset();
     detachLiveEvents( gone );          // idempotent
     setClosureOwned( gone, false );   // idempotent; the belt to the braces above
 
@@ -2066,6 +2276,15 @@ void SLiveMonitor::transportChanged()
 void SLiveMonitor::seeked()
 {
     const HeardScope heard( this );   // QBX-143: monitoredInputsChanged
+    // QBX-454: A SEEK ENDS A HAND-BACK. Its tail was rendered for the timeline
+    // being left (the pump cancels it at the reposition as well); the
+    // departing members are handed back now and come back with their pages
+    // at the new position, as every track does after a seek.
+    if( tailStage_ != TailStage::None && disarmTimer_->isActive() ) {
+        if( tail_ ) tail_->cancel();
+        disarmTimer_->stop();
+        finishDisarm();
+    }
     if( !pump_ ) return;
     // A seek changes the position the pump must render at, and while STOPPED it
     // also changes the anchor and the automation hold -- both live in the plan.
@@ -2166,8 +2385,13 @@ void SLiveMonitor::projectAboutToChange()
 
 void SLiveMonitor::forgetLiveState()
 {
-    stopPump();
+    stopPump();   // joins the tail worker too (QBX-454)
     disarmTimer_->stop();
+    foldTailStats_();
+    tail_.reset();
+    tailStage_ = TailStage::None;
+    tailLeaving_ = SLiveClosure();
+    tailLeavingTop_.clear();
     demandTimer_->stop();
     demands_.clear();
 
@@ -2556,6 +2780,26 @@ std::uint64_t SLiveMonitor::liveOwnedRefusals()
     return audio::twPluginSlotProcessor::liveOwnedRefusals();
 }
 
+std::uint64_t SLiveMonitor::liveReleasedRenders()
+{
+    return audio::twPluginSlotProcessor::liveReleasedRenders();
+}
+
+std::uint64_t SLiveMonitor::tailFramesPlayedTotal()
+{
+    return twLiveTail::totalFramesPlayed();
+}
+
+std::uint64_t SLiveMonitor::tailRunOutsTotal()
+{
+    return twLiveTail::totalRunOuts();
+}
+
+void SLiveMonitor::setTailCapForTest( qint64 frames )
+{
+    twLiveTail::setCapForTest( (length_t)( frames < 0 ? 0 : frames ) );
+}
+
 std::uint64_t SLiveMonitor::rateRefusals() const
 {
     std::shared_ptr<twSpeaker> spk = app_ ? app_->getSpeaker()
@@ -2835,6 +3079,34 @@ QString SLiveMonitor::describe() const
     // APPENDED (QBX-453): catch-ups past the bound that the pump's own chase
     // or catch-up made it late for - excused, not repositioned.
     s += QStringLiteral( " excusedCatchUps=%1" ).arg( (qulonglong) pumpExcusedCatchUps() );
+    // APPENDED (QBX-454): hand-backs whose tail was PRE-RENDERED by the pump's
+    // tail worker, how many of those buffers completed (cap or silence) and
+    // how many were cancelled (a seek, a wrap, a transport edge, a run-out),
+    // the pump's run-outs (the worker behind with no slack left), and the
+    // frames rendered by the worker and played by the pump - the tail in
+    // flight included.
+    {
+        quint64 rendered = tailFramesRendered_, played = tailFramesPlayed_,
+                runOuts = tailRunOuts_, waits = tailWaits_, released = tailReleasedRenders_;
+        if( tail_ ) {
+            rendered += tail_->framesRendered();
+            played   += tail_->framesPlayed();
+            runOuts  += tail_->runOutFades() + tail_->starved();
+            waits    += tail_->waits();
+        }
+        if( tailStage_ != TailStage::None )
+            released += audio::twPluginSlotProcessor::liveReleasedRenders() - tailReleasedAtStart_;
+        s += QStringLiteral( " tailPreRenders=%1 tailCompletes=%2 tailCancels=%3 tailRunOuts=%4"
+                             " tailRendered=%5 tailPlayed=%6 tailWaits=%7" )
+                 .arg( (qulonglong) tailPreRenders_ ).arg( (qulonglong) tailCompletes_ )
+                 .arg( (qulonglong) tailCancels_ ).arg( (qulonglong) runOuts )
+                 .arg( (qulonglong) rendered ).arg( (qulonglong) played )
+                 .arg( (qulonglong) waits );
+        // ...and, APPENDED after them, plugins inv. 71's count over the
+        // hand-backs alone: renders of a released processor by a live thread
+        // between a tail's pre-render and its end. 0 is the author's rule.
+        s += QStringLiteral( " tailReleasedRenders=%1" ).arg( (qulonglong) released );
+    }
     return s;
 }
 

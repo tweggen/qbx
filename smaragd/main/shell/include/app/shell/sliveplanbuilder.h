@@ -337,6 +337,14 @@ public:
          * gate applies to the whole entry.
          */
         std::vector<const STrack *> flux;
+        /**
+         * QBX-454 (design S, playback inv. 22): the DEPARTING top-level
+         * members of a hand-back while playing, which the pump's tail worker
+         * renders (twLivePlan::tailTracks). The pump renders none of them nor
+         * anything below them; it plays the tail's buffer in their place. The
+         * caller attaches the twLiveTail to the built plan. Empty: no tail.
+         */
+        std::vector<const STrack *> tail;
     };
 
     /// QBX-438: the tag that NAMES a flux set (order-free; 0 only for an
