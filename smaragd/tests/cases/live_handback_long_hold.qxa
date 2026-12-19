@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-454 (design S; shell inv. 97 item 3, playback inv. 22): QBX-445's H3 -
+  a 30 s arm on a held note, then a disarm while playing. The note is ONE
+  waveform through the whole hand-back: the arm's seam, 30 s of live run,
+  the disarm's pre-rendered tail and the seam where the re-summed page takes
+  the track back - every frame asserted with assert-audio-continuity's sine
+  predictor (~6e-5 on a steady sine, a 120-frame crossfade between two copies
+  that differ stays under ~0.003, a one-frame step does not).
+
+  Track 0 "Keys": the test sine (phase 0 at note-on, no envelope) with a MIDI
+  input (live under Auto when armed). An E4 (329.63 Hz, velocity 20) from
+  0.5 s to 36.0 s; played from 0, armed at 2.0 s (the note 1.5 s old) and
+  disarmed at 32.0 s, so the live run began 30 s - 7.5 times the 4 s pre-roll
+  cap - before the first page re-frozen after the hand-back. The live run
+  and that page carry the note at different phases (they chase from
+  different capped points): the engine's seam crossfade blends them (the
+  author's long-hold-handback-crossfade-plus-bounded-replay; the bounded
+  replay that would make them equal is QBX-445).
+
+  MEASURED ON MAIN 230a8b20 (the QBX-445 report's H3 on b3f6a602: 0.160): the
+  step was in the RING's own copy, at the pump's tail block that re-pre-rolled
+  the released instrument after the freeze path's page had moved its run.
+  FIXED by QBX-454: the departing member's tail is rendered ahead by the pump's
+  worker while it is still live-owned, and the pump plays that buffer; no
+  thread renders the instrument between the freeze path's pages.
+
+  The window is ABSOLUTE (capture frame N is project frame N). D stays 0.
+  Env (CMakeLists.txt): SMARAGD_CAPTURE_SPEED=1, RUN_SERIAL.
+-->
+<SActionScript version="1" name="live_handback_long_hold">
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+    <set-track-name trackPath="0" name="Keys"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <insert-midi-clip trackPath="0" timePos="0" duration="72000" name="KeysClip"/>
+    <add-note clip="0,0" tick="960" dur="68160" key="64" velocity="20" channel="0"/>
+    <set-track-input trackPath="0" input="midi:capture:any"/>
+
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead position="96000" timeoutMs="30000"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-playhead position="1536000" timeoutMs="60000"/>
+    <arm-track trackPath="0" armed="0"/>
+    <wait-playhead position="1728000" timeoutMs="30000"/>
+    <toggle-playback play="0"/>
+    <dump-playback-capture filename="h3.wav" minFrames="1720000"/>
+    <assert-audio-continuity filename="h3.wav" channel="0" startFrame="56000" frameCount="1662000"
+                             frequency="329.627557" maxResidual="0.01"/>
+    <wait-ms ms="300"/>
+    <assert-input-meter trackPath="0" contains=" tailTimeouts=0"/>
+    <assert-input-meter trackPath="0" contains=" tailPreRenders=1 tailCompletes=1 tailCancels=0 "/>
+    <!-- QBX-454 (plugins inv. 71, playback inv. 22): THE READER. No live
+         thread rendered a processor it did not own - the old tail rendered
+         the released departing member between the freeze path's pages - and
+         the pump played the worker's pre-rendered tail. -->
+    <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"
+                          liveReleasedRenders="0" minTailPlayedFrames="1024"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="1"/>
+  </assertions>
+
+</SActionScript>

@@ -668,6 +668,17 @@ SLivePlanBuilder::build( const SLiveClosure &closure, const Params &params,
         plan->fluxTag = fluxTagOf( in );
     }
 
+    // QBX-454: THE TAIL TRACKS - departing TOP-LEVEL members only (they share
+    // the output's sum, which is where the pump plays the tail's buffer).
+    // finalize() derives the mask and drops a set that does not share it.
+    for( const STrack *t : params.tail ) {
+        if( std::find( closure.topLevel.begin(), closure.topLevel.end(), t )
+            == closure.topLevel.end() ) continue;
+        auto it = indexOf.find( t );
+        if( it == indexOf.end() ) continue;
+        plan->tailTracks.push_back( it->second );
+    }
+
     // PROPOSAL 60 M10: the live lane's latency (D3, D14), from the values the
     // graph published -- each insert's cached latency, each frozen root's
     // path -- and then the delay lines it needs, sized against the plan the

@@ -794,6 +794,104 @@ Invariants:
     it. Gates: `qxa.closure_miss_keeps_clock` (a forced miss under a Closure:
     no gap, `stallFrames` 0) and `playback_test`'s advanceWithoutAudio case.
 
+22. THE HAND-BACK TAIL IS PRE-RENDERED BY THE PUMP'S WORKER, AND THE PUMP
+    NEVER RENDERS A DEPARTING MEMBER AFTER IT HANDED IT OFF (QBX-454, design S;
+    the author's `handback-tail-is-pre-rendered-no-second-renderer`). During a
+    disarm while playing the departing members used to be rendered by the pump
+    as the tail on the very instances the freeze path was re-freezing: each
+    freeze render moved the generator's run, the pump's next tail block
+    repositioned and pre-rolled up to 4 s ON THE LIVE THREAD - a phase step in
+    the ring's own copy (QBX-445: 0.087 / 0.150 / 0.160 at the ring-side block)
+    and late blocks that starved every live track (QBX-440: the staying track
+    lost 1024 - 2049 frames under a latent departing chain; with a ~27x
+    instrument the staying track went dark to the end).
+    A HAND-BACK PLAN names the departing top-level members in
+    `twLivePlan::tailTracks` and carries their `twLiveTail` (twlivetail.h).
+    `finalize()` derives `tailMask` (those tracks and everything below them)
+    and `tailParent` (the one track that sums them; -1 when one of them IS the
+    output) and drops a tail whose tracks do not share it.
+      HAND-OFF. On the call that ADOPTS such a plan, before the pace
+      (`decideTail()`), a PENDING tail is handed to the pump's TAIL WORKER at
+      the position the pump renders next (`want` after a kept reposition or a
+      catch-up) - a lead before that block is due. Not playing, or a
+      reposition that leaves the timeline (a seek, a wrap, a transport edge, a
+      request), and it is cancelled instead. From that call on the pump
+      renders NO masked track: they are skipped by the block, by
+      `applyReposition()` (kept, chased, forgotten: none of it), by an excused
+      catch-up, by the transport application, by the kept-mapping map, and -
+      once the tail runs - by `carryLatencyState()` (their delay lines and
+      frozen inputs are the worker's, in the plan it was handed off with; at
+      the hand-off plan itself they ARE carried, so the worker continues them).
+      THE WORKER (`twLiveTailWorker`): one raw std::thread per pump, started
+      and joined with it; `markLiveThread()` (it renders processors that are
+      still live-owned, plugins inv. 45, and a freeze from it would answer
+      silence) and Qt-free (`twQtFreeScope`, THREADING.md rule 1). It renders
+      the masked tracks with `twlive::renderLiveTrack()` - the pump's own
+      render, lifted into twliverender.h with its per-thread state
+      (`twLiveRenderState`) so the two cannot drift - block by block from the
+      hand-off, ahead of the clock, and sums the tail tracks into the tail's
+      buffer at the parent's width with the parent's channel clamp. Per-track
+      state (the plan's scratch, its delay lines) is partitioned by the mask:
+      no track is rendered by both threads. It NEVER pulls an input (a device
+      stream is the pump's alone): a departing monitored input ends at the
+      hand-off and its chain rings out on silence. The buffer is allocated on
+      the main thread: the 4 s tail cap (kMaxPreRollSeconds) rounded down to
+      whole blocks, at the sum's width - ~1.5 MB for stereo whatever the
+      number of departing members. It ends at the cap with its last
+      `fadeFrames` faded out, or earlier once silent for 1 s when nothing it
+      renders is a generator (the monitor decides; a held or sequenced note is
+      never silent for good). The job posted to it is the tail and the plan
+      (the worker holds the plan; the plan holds the tail; no cycle survives
+      the job).
+      PLAYING IT. The pump sums the tail's block at `tailParent` where the
+      masked children were summed (the same unity sum, the same clamp), writes
+      it as the FLUX (once, for every masked flux track), and a masked output
+      publishes it itself. It commits a tail block only with the NEXT block
+      published too (or the tail complete); while the RT still has a whole
+      block queued before the block due (`pos - nextFrame >= block`) a block
+      not yet there is WAITED for (`waits()`), never rendered without, so the
+      staying members lose nothing. Past that: THE RUN-OUT FALLBACK - the
+      block it has is played with its last `fadeFrames` faded out, the tail is
+      cancelled and counted (`runOutFades()`; `starved()` when not even that
+      block was there: the one hard edge, reachable only at the first block).
+      CANCELLATION. A seek, a loop wrap, a transport edge or
+      `requestReposition()` cancels a pending or running tail: none of it is
+      played from there and the worker stops at its next block. A kept
+      reposition (a republish on the same timeline) and a catch-up keep it.
+      A plan that drops a tail the worker still renders cancels it and waits
+      for the worker's block in flight (a backstop: the monitor never
+      publishes one before the worker is done, shell inv. 97 item 3 (k)).
+      COUNTED: `tailHandoffs()`, `tailCancels()`, `tailWorkerBlocks()`; per
+      tail `framesRendered/Played()`, `waits()`, `runOutFades()`, `starved()`;
+      process-wide `twLiveTail::totalFramesPlayed()` / `totalRunOuts()`
+      (assert-render-policy's `minTailPlayedFrames`, `tailRunOuts`).
+      BUILT TO BE REUSED (QBX-460, `live-heavy-chase-off-critical-path`): an
+      arriving track's chase off the pump's critical path is the same shape
+      run the other way - a job the pump posts at a block boundary, rendered
+      ahead into a buffer the pump plays, the processors handed back.
+    Gates: `playback_test` "QBX-454" (deterministic, the worker stepped on the
+    test thread, QBX-453's virtual device clock): (1) the RT's output through
+    the hand-back BIT-IDENTICAL to the pump rendering the departing member
+    itself (122880 frames, 0 differ) and the pump rendering it on no block
+    after the hand-off (0 frames, 0 resets); (2) a buffer capped at 8 blocks
+    ends in the worker's fade to the staying member alone (largest step
+    0.0021 where a cut steps 0.25); (3) a worker that stops after 3 blocks:
+    the pump waits (2 wakes), then fades out its last block (one run-out, the
+    staying member never dark, largest step 0.0021); (4) a seek forward into
+    the rendered range cancels the tail - nothing of it played at the new
+    position, the worker's `written` frozen; (5) a 27x departing instrument
+    released to a freeze path that renders it twice between the pump's
+    blocks: the staying track never dark, never reset, no reposition, and the
+    pump renders the heavy one never. End to end: shell inv. 97 item 3 (k).
+    NOT COVERED: a departing member whose input is a device stream renders
+    silence for its input from the hand-off (a monitored input ends there)
+    - no case monitors an audio input through a disarm while playing; a
+    worker slower than the pump's slack at the FIRST block (`starved`) is
+    counted, not faded; the early silence end is unit-untested (no case has a
+    generator-free departing member) and so is a departing member with frozen
+    inputs (a folder's unarmed children: read with the pump's try-lock, a miss
+    silence and counted, `frozenMisses()` on the tail).
+
 How to test: manual GUI playback (scripted toggle-playback segfaults under
 the runner — pre-existing, see the headless-testing notes); the render path
 shares the graph but not this module.

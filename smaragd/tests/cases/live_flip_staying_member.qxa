@@ -144,9 +144,7 @@
          channel 1 (146432, 242688; see the header). -->
     <assert-audio-continuity filename="flip.wav" channel="0" startFrame="30000" frameCount="290000"
                              frequency="329.627557" maxResidual="0.01"/>
-    <assert-audio-continuity filename="flip.wav" channel="1" startFrame="90000" frameCount="53000"
-                             frequency="440" maxResidual="0.01"/>
-    <assert-audio-continuity filename="flip.wav" channel="1" startFrame="150000" frameCount="89000"
+    <assert-audio-continuity filename="flip.wav" channel="1" startFrame="90000" frameCount="230000"
                              frequency="440" maxResidual="0.01"/>
     <assert-audio-energy filename="flip.wav" channel="0" startFrame="52000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
     <assert-audio-energy filename="flip.wav" channel="0" startFrame="60000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
@@ -238,12 +236,12 @@
     <toggle-playback play="0"/>
     <dump-playback-capture filename="held.wav" minFrames="330000"/>
     <assert-audio-continuity filename="held.wav" channel="0" startFrame="52000" frameCount="272000" maxGapFrames="64" maxStep="-1" silenceLevel="0.002"/>
-    <assert-audio-continuity filename="held.wav" channel="1" startFrame="52000" frameCount="140000" maxGapFrames="64" maxStep="-1" silenceLevel="0.002"/>
+    <assert-audio-continuity filename="held.wav" channel="1" startFrame="52000" frameCount="272000" maxGapFrames="64" maxStep="-1" silenceLevel="0.002"/>
     <!-- QBX-444: frame by frame through Stay's arm and Flip's HELD arm (the
          flux refused 800 ms, then faded in as the page that ends it lands) -->
     <assert-audio-continuity filename="held.wav" channel="0" startFrame="30000" frameCount="264000"
                              frequency="329.627557" maxResidual="0.01"/>
-    <assert-audio-continuity filename="held.wav" channel="1" startFrame="90000" frameCount="100000"
+    <assert-audio-continuity filename="held.wav" channel="1" startFrame="90000" frameCount="230000"
                              frequency="440" maxResidual="0.01"/>
     <assert-audio-energy filename="held.wav" channel="0" startFrame="52000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
     <assert-audio-energy filename="held.wav" channel="0" startFrame="60000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
@@ -296,6 +294,23 @@
     <assert-audio-energy filename="held.wav" channel="1" startFrame="164000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
     <assert-audio-energy filename="held.wav" channel="1" startFrame="172000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
     <assert-audio-energy filename="held.wav" channel="1" startFrame="180000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="held.wav" channel="1" startFrame="188000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="held.wav" channel="1" startFrame="196000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="held.wav" channel="1" startFrame="204000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="held.wav" channel="1" startFrame="212000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="held.wav" channel="1" startFrame="220000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="held.wav" channel="1" startFrame="228000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="held.wav" channel="1" startFrame="236000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="held.wav" channel="1" startFrame="244000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="held.wav" channel="1" startFrame="252000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="held.wav" channel="1" startFrame="260000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="held.wav" channel="1" startFrame="268000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="held.wav" channel="1" startFrame="276000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="held.wav" channel="1" startFrame="284000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="held.wav" channel="1" startFrame="292000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="held.wav" channel="1" startFrame="300000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="held.wav" channel="1" startFrame="308000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="held.wav" channel="1" startFrame="316000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
     <arm-track trackPath="0" armed="0"/>
     <wait-ms ms="300"/>
 
@@ -359,7 +374,13 @@
          the served page. -->
     <assert-input-meter trackPath="0" contains=" tailTimeouts=0 split="/>
     <assert-input-meter trackPath="0" contains=" holdTimeouts=0 "/>
-    <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"/>
+    <assert-input-meter trackPath="0" contains=" tailPreRenders=4 tailCompletes=4 tailCancels=0 "/>
+    <!-- QBX-454 (plugins inv. 71, playback inv. 22): THE READER. No live
+         thread rendered a processor it did not own - the old tail rendered
+         the released departing member between the freeze path's pages - and
+         the pump played the worker's pre-rendered tail. -->
+    <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"
+                          liveReleasedRenders="0" minTailPlayedFrames="1024"/>
   </actions>
 
   <assertions>

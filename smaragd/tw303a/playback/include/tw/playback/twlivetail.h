@@ -1,0 +1,219 @@
+#ifndef _TW_LIVE_TAIL_H_
+#define _TW_LIVE_TAIL_H_
+
+#include "tw/core/twtypes.h"
+#include "tw/devices/precise_waiter.h"
+#include "tw/playback/twliverender.h"
+
+#include <atomic>
+#include <cstdint>
+#include <memory>
+#include <mutex>
+#include <thread>
+#include <vector>
+
+class twLivePlan;
+
+// THE PRE-RENDERED HAND-BACK TAIL (QBX-454, design S; playback inv. 22; the
+// author's handback-tail-is-pre-rendered-no-second-renderer).
+//
+// During a disarm while playing, the departing members used to be rendered by
+// the pump as the tail WHILE the freeze path re-froze the same instances: each
+// freeze render moved the generator's run, the pump's next tail block
+// repositioned and pre-rolled up to 4 s on the live thread - a phase step in
+// the ring's own copy (QBX-445) and late blocks (the staying track starved,
+// QBX-440). Design S: at the disarm, while the departing processors are STILL
+// live-owned, the pump hands them to its tail worker at a block boundary; the
+// worker renders them ahead of the clock into this buffer - up to the 4 s tail
+// cap, or until their output is silent when nothing in them is fed by events -
+// and the pump plays the buffer where it would have summed them, rendering
+// nothing on them. When the worker is done the monitor releases them and the
+// freeze path has them to itself.
+//
+// One tail per hand-back. Built on the MAIN thread (the buffer is allocated
+// there), handed off by the PUMP (handOff(), at a plan adoption), rendered by
+// the WORKER, played by the pump, and polled by the monitor (finished()).
+//
+//   Pending  -> Running    the pump handed it off at `startPos()`
+//   Pending  -> Cancelled  handed off never: not playing, or a seek at once
+//   Running  -> Complete   the worker reached the cap, or silence
+//   any      -> Cancelled  cancel(): the timeline it was rendered for is gone
+//                          (a seek, a loop wrap, a transport edge), the pump
+//                          ran out of it before its end, or the monitor
+//                          finished the hand-back early. The pump stops
+//                          playing it at once and the worker lets go.
+class twLiveTail {
+public:
+    enum class State : int { Pending = 0, Running = 1, Complete = 2, Cancelled = 3 };
+
+    // `capFrames` is rounded up to whole blocks of the plan the tail is handed
+    // off with; `fadeFrames` is the fade the worker puts on the buffer's end
+    // when it stops at the cap (and the pump on its run-out fallback);
+    // `mayEndOnSilence`: nothing the tail renders is fed by events, so once its
+    // output has been silent for `silentFrames` (and the monitored input has
+    // ended) nothing will come back.
+    twLiveTail( idx_t channels, length_t capFrames, std::uint32_t fadeFrames,
+                bool mayEndOnSilence, length_t silentFrames );
+    ~twLiveTail();
+
+    twLiveTail( const twLiveTail & )            = delete;
+    twLiveTail &operator=( const twLiveTail & ) = delete;
+
+    State    state() const { return (State)state_.load( std::memory_order_acquire ); }
+    // Done with the processors and with rendering: Complete or Cancelled.
+    bool     finished() const
+    { const State s = state(); return s == State::Complete || s == State::Cancelled; }
+    offset_t startPos() const  { return start_.load( std::memory_order_acquire ); }
+    // Frames of the buffer the worker has published, from startPos(). Acquire:
+    // every frame below it may be read.
+    length_t written() const   { return written_.load( std::memory_order_acquire ); }
+    length_t capFrames() const { return cap_; }
+    idx_t    channels() const  { return channels_; }
+    std::uint32_t fadeFrames() const { return fade_; }
+    // Planar, capFrames() frames per channel.
+    const float *data( idx_t c ) const
+    { return buf_.empty() ? nullptr : buf_.data() + (std::size_t)c * (std::size_t)cap_; }
+
+    // ANY THREAD. See the state table above.
+    void cancel();
+    // MAIN THREAD: wait until the worker has let go - not inside a block of
+    // this tail and never going to start one. True when it has.
+    bool waitIdle( int timeoutMs ) const;
+
+    // --- counters (written by the pump and the worker, read by anyone) ------
+    std::uint64_t framesRendered() const { return framesRendered_.load( std::memory_order_relaxed ); }
+    std::uint64_t framesPlayed()   const { return framesPlayed_.load( std::memory_order_relaxed ); }
+    std::uint64_t blocksPlayed()   const { return blocksPlayed_.load( std::memory_order_relaxed ); }
+    // Pump wakes that rendered nothing because the next tail block was not
+    // there yet and the RT still had a block queued: waiting for the worker.
+    std::uint64_t waits()          const { return waits_.load( std::memory_order_relaxed ); }
+    // The pump reached the end of what the worker had published before the
+    // buffer was complete, with no slack left: it faded out the last block it
+    // had (the run-out fallback) - or, with none at all, went without.
+    std::uint64_t runOutFades()    const { return runOutFades_.load( std::memory_order_relaxed ); }
+    std::uint64_t starved()        const { return starved_.load( std::memory_order_relaxed ); }
+    bool          endedOnSilence() const { return silenceEnd_.load( std::memory_order_relaxed ); }
+    bool          cappedEnd()      const { return capEnd_.load( std::memory_order_relaxed ); }
+    std::uint64_t frozenMisses()   const { return frozenMisses_.load( std::memory_order_relaxed ); }
+
+    // PROCESS-WIDE totals over every tail (assert-render-policy reads them,
+    // like the ownership counters): frames the workers rendered into tails,
+    // frames the pumps played out of them, run-outs (faded or starved).
+    static std::uint64_t totalFramesRendered();
+    static std::uint64_t totalFramesPlayed();
+    static std::uint64_t totalRunOuts();
+    static void          resetTotalsForTest();
+
+    // TEST SEAM (process-wide): every tail BUILT afterwards caps its buffer at
+    // `frames` (0 = off), so a run-out before the re-summed page lands can be
+    // forced. A qxa sets it through `set-live-tail-cap`.
+    static void     setCapForTest( length_t frames );
+    static length_t capForTest();
+
+private:
+    friend class LiveGraphPump;
+    friend class twLiveTailWorker;
+
+    // PUMP THREAD, at the adoption of a plan carrying this tail: the departing
+    // tracks' run continues at `start` on the worker. `plan` is the plan the
+    // pump adopted (the worker renders its masked tracks: their scratch and
+    // delay lines are the worker's from here, and the worker holds the plan
+    // until it lets go - see twLiveTailWorker::post()); `from` is the pump's
+    // render state for that plan, whose masked frozen inputs the worker
+    // carries on. Allocates the worker's state (a plan adoption). False when
+    // not Pending.
+    bool handOff( offset_t start, const twLivePlan &plan, const twLiveRenderState &from );
+    // WORKER THREAD: render the next block of `plan` (the one handed off).
+    // False when there is nothing more to do (finished, or not Running).
+    bool renderBlock( const twLivePlan &plan );
+
+    // The pump's own bookkeeping, pump thread only.
+    void notePlayed( length_t frames );
+    void noteWait()   { waits_.fetch_add( 1, std::memory_order_relaxed ); }
+    void noteRunOut( bool faded );
+
+    const idx_t         channels_;
+    length_t            cap_;
+    const std::uint32_t fade_;
+    const bool          mayEndOnSilence_;
+    const length_t      silentFrames_;
+    std::vector<float>  buf_;
+
+    std::atomic<int>      state_{ (int)State::Pending };
+    std::atomic<offset_t> start_{ 0 };
+    std::atomic<length_t> written_{ 0 };
+    // The worker is inside renderBlock() (see waitIdle()).
+    mutable std::atomic<bool> busy_{ false };
+
+    // Worker-owned while Running (set by handOff() before the state moves).
+    // The PLAN is not held here: the plan holds the tail, so the worker holds
+    // the plan beside its job and no cycle can outlive either.
+    twLiveRenderState                 rs_;
+    length_t                          silentRun_ = 0;
+
+    std::atomic<std::uint64_t> framesRendered_{ 0 };
+    std::atomic<std::uint64_t> framesPlayed_{ 0 };
+    std::atomic<std::uint64_t> blocksPlayed_{ 0 };
+    std::atomic<std::uint64_t> waits_{ 0 };
+    std::atomic<std::uint64_t> runOutFades_{ 0 };
+    std::atomic<std::uint64_t> starved_{ 0 };
+    std::atomic<std::uint64_t> frozenMisses_{ 0 };
+    std::atomic<std::uint64_t> shortfalls_{ 0 };
+    std::atomic<bool>          silenceEnd_{ false };
+    std::atomic<bool>          capEnd_{ false };
+};
+
+// THE PUMP'S TAIL WORKER. One raw std::thread per pump, started and joined
+// with it; Qt-free (twQtFreeScope) and marked a LIVE thread
+// (twRtThreadGuard::markLiveThread), because it renders live-owned processors
+// - which is why only processors the pump has handed it (a tail's masked
+// tracks) are ever rendered here, and never one the pump renders.
+//
+// Built to be reused: QBX-460 (an arriving track's chase off the pump's
+// critical path) is the same shape run the other way - a job the pump posts,
+// rendered here ahead of the clock into a buffer the pump plays, with the
+// processors handed back at a block boundary. A job is anything with
+// renderBlock()/finished(); today that is a twLiveTail.
+class twLiveTailWorker {
+public:
+    twLiveTailWorker() = default;
+    ~twLiveTailWorker() { stop(); }
+
+    twLiveTailWorker( const twLiveTailWorker & )            = delete;
+    twLiveTailWorker &operator=( const twLiveTailWorker & ) = delete;
+
+    void start();
+    // Joins. A job still running is CANCELLED first (its processors go back to
+    // whoever releases them; the pump stopping means the lane is closing).
+    void stop();
+    bool running() const { return running_.load( std::memory_order_acquire ); }
+
+    // PUMP THREAD: run `job` next, rendering `plan` (the plan it was handed off
+    // with, held until the worker lets go of the job). A job it replaces that
+    // is not finished is cancelled. A bounded lock and a wake; no allocation.
+    void post( std::shared_ptr<twLiveTail> job, std::shared_ptr<const twLivePlan> plan );
+
+    // TEST SEAM: render up to `blocks` blocks of the posted job on the CALLING
+    // thread (marked live for the duration, as the worker's own thread is).
+    // For a deterministic harness that drives the pump with renderOneBlock()
+    // and no threads. Returns the blocks rendered.
+    int stepForTest( int blocks );
+
+    // Blocks rendered over the worker's life (all jobs), for a gate.
+    std::uint64_t blocksRendered() const { return blocks_.load( std::memory_order_relaxed ); }
+
+private:
+    void loop();
+    bool step();
+
+    std::mutex                        m_;
+    std::shared_ptr<twLiveTail>       job_;       // guarded by m_
+    std::shared_ptr<const twLivePlan> jobPlan_;   // guarded by m_
+    std::thread                 thread_;
+    std::atomic<bool>           running_{ false };
+    std::atomic<bool>           stopFlag_{ false };
+    audio::PreciseWaiter        waiter_;
+    std::atomic<std::uint64_t>  blocks_{ 0 };
+};
+
+#endif  // _TW_LIVE_TAIL_H_

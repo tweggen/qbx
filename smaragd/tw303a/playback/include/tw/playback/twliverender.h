@@ -1,0 +1,104 @@
+#ifndef _TW_LIVE_RENDER_H_
+#define _TW_LIVE_RENDER_H_
+
+#include "tw/core/twtypes.h"
+#include "tw/playback/twliveplan.h"
+
+#include <atomic>
+#include <cstdint>
+#include <memory>
+#include <vector>
+
+class twComponent;
+class twOutputPage;
+
+// ONE TRACK OF A LIVE PLAN, BLOCK-WISE (proposal 21 L1a design D1; QBX-454).
+//
+// This is the render LiveGraphPump has always made for every plan track - the
+// source, the live children, the frozen inputs, the inserts, the fader, the
+// channel map and the alignment line - lifted out of the pump so that the one
+// other thread allowed to render a live-owned processor, the pump's TAIL
+// WORKER (twlivetail.h, playback inv. 22), renders the departing members of a
+// hand-back with exactly the same code. Two copies would drift; the tail is
+// only right if it is the live run's own continuation, sample for sample.
+//
+// The per-THREAD state of that render lives in twLiveRenderState: the pointer
+// arrays, the retained frozen pages, the read-offset crossfades, the
+// positional moves and a blend scratch. The per-TRACK state - the plan's
+// scratch blocks and its delay lines - lives in the plan and is partitioned by
+// track: the pump renders the tracks the plan's tailMask leaves to it, the
+// worker the masked ones, and no track is ever rendered by both.
+
+// QBX-428: a POSITIONAL input (the metronome) whose read offset an adopted plan
+// moved is pulled through pullAcrossMove() from the first block rendered with
+// the new offset (`at`) until the next reposition. Keyed by the plan track's key.
+struct twLivePositionalMove {
+    std::uint64_t key   = 0;
+    std::int64_t  from  = 0;
+    std::int64_t  to    = 0;
+    offset_t      at    = 0;
+    bool          begun = false;   // `at` is set
+};
+
+struct twLiveRenderState {
+    // One retained page per frozen input of the plan, flattened [track][input]
+    // - "keep the previous page like twLevelProbe" (design D1).
+    std::vector<std::shared_ptr<twOutputPage> > heldPages;
+    std::vector<std::size_t>                    pageBase;
+    // Which of a track's two scratch buffers holds its RESULT, per track.
+    std::vector<int>                            resultBuf;
+    // Pointer arrays handed to render()/pull(), sized for the widest track.
+    std::vector<const float *>                  inPtrs;
+    std::vector<float *>                        outPtrs;
+    // PROPOSAL 60 M10: a frozen input whose read offset the adopted plan moved
+    // is read at BOTH offsets for the plan's fadeFrames and blended (D12).
+    // Flattened like heldPages; fadeDone >= the plan's fadeFrames = none.
+    std::vector<std::int64_t>                   fadeFromOffset;
+    std::vector<std::uint32_t>                  fadeDone;
+    std::vector<twLivePositionalMove>           posMoves;
+    // Two planar scratch blocks (widest x block) for that blend and for
+    // feeding a bypass line with an insert's input.
+    std::vector<float>                          fadeScratch;
+
+    // THE PUMP renders the tracks the plan's tailMask does NOT name, skips a
+    // masked live child of a track it renders and sums `tailBlock` at the
+    // plan's tailParent in its place. THE TAIL WORKER renders only masked
+    // tracks, whose live children are masked too, and never pulls an input:
+    // a device stream is the pump's alone (twLiveInputSource::pull), and a
+    // departing track's monitored input ends at the hand-back.
+    bool pump = true;
+
+    // Counters, owned by the caller (may be null).
+    std::atomic<std::uint64_t> *frozenMisses = nullptr;
+    std::atomic<std::uint64_t> *shortfalls   = nullptr;
+
+    // Size every vector for `plan` (null: empty). ALLOCATES: on plan
+    // adoption (the pump) or on the main thread (the tail worker's copy).
+    void adopt( const twLivePlan *plan );
+};
+
+namespace twlive {
+
+// Render track `index` of `plan` for [pos, pos + frames) into its scratch and
+// record the result buffer in rs.resultBuf. `tailBlock` (planar, `tailCh`
+// channels, `frames` each; null = silence) is what the pump sums at
+// plan.tailParent in place of the masked children. Pump or tail worker thread;
+// no allocation.
+void renderLiveTrack( twLiveRenderState &rs, const twLivePlan &plan, int index,
+                      length_t frames, offset_t pos,
+                      const float *const *tailBlock = nullptr, idx_t tailCh = 0 );
+
+// Sum one frozen input's page at `pos` into `dst` (planar, `channels` x
+// `frames`). Returns false on a miss - silence for that input this block.
+// `pos` is the READ position (the block's position plus the input's
+// frozenOffset), and may be below 0 (silence there). `keep` false reads
+// without the per-input retained page: the old offset of a crossfade must not
+// evict the page the new one keeps.
+bool sumFrozenInput( twLiveRenderState &rs, int trackIndex, std::size_t inputIndex,
+                     const std::shared_ptr<twComponent> &comp, float *dst,
+                     std::size_t stride, idx_t channels, length_t frames, offset_t pos,
+                     bool keep = true );
+
+}  // namespace twlive
+
+#endif  // _TW_LIVE_RENDER_H_

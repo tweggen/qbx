@@ -94,6 +94,8 @@ void LiveGraphPump::start()
     lateUntil_   = -1;
     lateReleased_ = false;
     waiter_.open();
+    // QBX-454: the tail worker lives and dies with the pump.
+    tailWorker_.start();
     running_.store( true, std::memory_order_release );
     thread_ = std::thread( [this] { loop(); } );
 }
@@ -108,6 +110,9 @@ void LiveGraphPump::stop()
     if( thread_.joinable() ) thread_.join();
     running_.store( false, std::memory_order_release );
     waiter_.close();
+    // QBX-454: after the pump, so nothing posts to it any more; a tail still
+    // rendering is cancelled (the lane is closing).
+    tailWorker_.stop();
 }
 
 void LiveGraphPump::loop()
@@ -181,7 +186,7 @@ void LiveGraphPump::applyReposition( const twLivePlan &plan, offset_t want,
     // playing (an arm publishes and repositions, with the clock inside what
     // we rendered) is NOT a seek: what was heard before `want` was the old
     // plan's, so a move adopted with it begins at `want`. No deallocation.
-    if( !keepsTimeline ) posMoves_.clear();
+    if( !keepsTimeline ) rs_.posMoves.clear();
     repositions_.fetch_add( 1, std::memory_order_relaxed );
     // QBX-436: a new plan on the timeline already playing KEEPS what is
     // queued - the same frames of the same timeline, which the RT is playing
@@ -224,8 +229,14 @@ void LiveGraphPump::applyReposition( const twLivePlan &plan, offset_t want,
     // chaseLive() declines (an effect, nothing owned) forgets continuity as
     // before. A chase still too slow for that is counted, never hidden
     // (chaseMisses(), settleChaseAccount()).
+    //
+    // QBX-454: a track the plan's TAIL WORKER renders is not the pump's: its
+    // processors are neither kept, chased nor forgotten here (the worker owns
+    // their run; a seek cancels the tail - decideTail()).
     bool chased = false;
-    for( const twLiveTrackPlan &t : plan.tracks )
+    for( std::size_t ti = 0; ti < plan.tracks.size(); ++ti ) {
+        if( plan.masked( (int)ti ) ) continue;
+        const twLiveTrackPlan &t = plan.tracks[ti];
         for( std::size_t k = 0; k < t.inserts.size(); ++k ) {
             const std::shared_ptr<audio::twPluginSlotProcessor> &sp = t.inserts[k];
             if( !sp ) continue;
@@ -242,6 +253,7 @@ void LiveGraphPump::applyReposition( const twLivePlan &plan, offset_t want,
             }
             sp->forgetContinuity();
         }
+    }
     // THE MISS ACCOUNT (QBX-443). A kept reposition that re-chased anything
     // opens one, at `want`, unless one is open already (two flips inside one
     // block: the earlier position is where the RT may first go without).
@@ -361,39 +373,54 @@ bool LiveGraphPump::renderOneBlock()
         heldGen_ = gen;
 
         // Per-plan state. Allocated ON ADOPTION, never inside a block.
-        heldPages_.clear();
-        pageBase_.clear();
-        resultBuf_.clear();
-        std::size_t nPages = 0, widest = 0;
-        if( held_ ) {
-            pageBase_.reserve( held_->tracks.size() );
-            resultBuf_.assign( held_->tracks.size(), 0 );
-            for( const twLiveTrackPlan &t : held_->tracks ) {
-                pageBase_.push_back( nPages );
-                nPages += t.frozenInputs.size();
-                widest = std::max( widest, (std::size_t)t.channels );
+        rs_.frozenMisses = &frozenMisses_;
+        rs_.shortfalls   = &shortfalls_;
+        rs_.pump         = true;
+        rs_.adopt( held_.get() );
+        // QBX-454: THE TAIL this plan carries. A plan that drops a tail the
+        // worker is still rendering cancels it and lets the worker go first
+        // (the monitor never publishes one before the worker is done; this
+        // is the backstop), so no processor is ever rendered by both.
+        {
+            std::shared_ptr<twLiveTail> next = held_ ? held_->tail : nullptr;
+            if( tailLive_ && tailLive_ != next ) {
+                if( !tailLive_->finished() ) {
+                    tailLive_->cancel();
+                    tailCancels_.fetch_add( 1, std::memory_order_relaxed );
+                }
+                for( int spin = 0; spin < 50000 && tailLive_->busy_.load(); ++spin )
+                    std::this_thread::yield();
             }
+            if( tailLive_ != next ) tailExhausted_ = false;
+            tailLive_ = std::move( next );
+            const std::size_t tch = tailLive_ ? (std::size_t)tailLive_->channels() : 0u;
+            tailScratch_.assign( tch * (std::size_t)std::max<length_t>( held_ ? held_->blockFrames : 0, 0 ),
+                                 0.0f );
+            tailPtrs_.assign( tch, nullptr );
         }
-        heldPages_.assign( nPages, nullptr );
-        inPtrs_.assign( widest, nullptr );
-        outPtrs_.assign( widest, nullptr );
-        fadeFromOffset_.assign( nPages, 0 );
-        fadeDone_.assign( nPages, held_ ? held_->fadeFrames : 0u );
-        fadeScratch_.assign( held_ ? 2u * widest * (std::size_t)std::max<length_t>( held_->blockFrames, 0 )
-                                   : 0u, 0.0f );
-        if( held_ && prev.get() != held_.get() ) carryLatencyState( prev.get(), *held_ );
+        // The masked tracks' lines and frozen inputs are the worker's once it
+        // runs: a plan republished with the same tail carries only the rest.
+        // At the hand-off plan itself (the tail still Pending) everything is
+        // carried - the worker continues the departing tracks' lines from
+        // where the previous plan left them.
+        const bool skipMasked = tailLive_ && tailLive_->state() != twLiveTail::State::Pending;
+        if( held_ && prev.get() != held_.get() ) carryLatencyState( prev.get(), *held_, skipMasked );
         prev.reset();
         // QBX-449: the mapping each processor will be rendered with under
         // this plan, swapped into renderedMap_ by the first block rendered
-        // with it (below). Allocated here, on adoption.
+        // with it (below). Allocated here, on adoption. QBX-454: not the
+        // masked tracks' - the pump does not render them.
         adoptedMap_.clear();
         if( held_ )
-            for( const twLiveTrackPlan &t : held_->tracks )
+            for( std::size_t ti = 0; ti < held_->tracks.size(); ++ti ) {
+                if( held_->masked( (int)ti ) ) continue;
+                const twLiveTrackPlan &t = held_->tracks[ti];
                 for( std::size_t k = 0; k < t.inserts.size(); ++k )
                     if( t.inserts[k] )
                         adoptedMap_.push_back( { t.inserts[k].get(), t.inserts[k],
                                                  insertLag( t, k ),
                                                  insertFeed( *held_, t ) } );
+            }
 
         // THE RING MUST BE DEEP ENOUGH FOR THE PLAN's LEAD. Warned rather than
         // clamped: the ring is sized by openLive() and the lead by the plan
@@ -415,8 +442,13 @@ bool LiveGraphPump::renderOneBlock()
         // whether the transport is running, which they otherwise could for one
         // block after every rebuild. One bounded lock per processor, on a plan
         // swap, never inside a block.
+        // QBX-454: not on a masked track's processors - they are the worker's
+        // (still under the transport they had: a hand-back plan is published
+        // on the transport it hands back on), or already released.
         if( held_ )
-            for( const twLiveTrackPlan &t : held_->tracks ) {
+            for( std::size_t ti = 0; ti < held_->tracks.size(); ++ti ) {
+                if( held_->masked( (int)ti ) ) continue;
+                const twLiveTrackPlan &t = held_->tracks[ti];
                 audio::twLiveTransport tx = held_->transport;
                 if( !t.sequenced ) {   // QBX-286: an arrangement's track
                     tx.feedEnabled      = false;
@@ -594,6 +626,12 @@ bool LiveGraphPump::renderOneBlock()
 
             lateReleased_ = false;
 
+            // QBX-454: THE TAIL, decided BEFORE the pace, so a tail is handed
+            // to the worker on the call that adopts its plan - a lead before
+            // its first block is due - and one whose timeline this reposition
+            // leaves is cancelled before anything is rendered on it.
+            decideTail( playing, reposition, keepRun, catchUp, want );
+
             // THE PACE. Everything inside [nf, nf + lead) is covered; anything
             // beyond it is latency the user pays for nothing. Idle instead.
             const offset_t after = reposition ? want : nextPos_;
@@ -608,6 +646,34 @@ bool LiveGraphPump::renderOneBlock()
                 }
                 return false;
             }
+
+            // QBX-454: WAIT FOR THE WORKER WHILE THERE IS SLACK. The block
+            // about to be rendered plays the tail's buffer, and the pump
+            // commits a tail block only with the NEXT one published too (so
+            // that, when the worker falls behind, the block it does commit can
+            // be faded out - the run-out fallback, tailBlockAt()). While the
+            // RT still has a whole block queued before this one, a block not
+            // there yet is waited for (the loop's 1 ms idle wait), never
+            // rendered without; past that, the block is rendered with what
+            // there is. The staying members lose nothing: the wait never
+            // reaches into the block the RT needs next.
+            if( tailLive_ && !tailExhausted_ &&
+                tailLive_->state() == twLiveTail::State::Running ) {
+                const offset_t bpos  = ( reposition || catchUp ) ? want : nextPos_;
+                const offset_t X     = tailLive_->startPos();
+                const offset_t end   = X + (offset_t)tailLive_->capFrames();
+                const offset_t have  = X + (offset_t)tailLive_->written();
+                const offset_t need  = std::min<offset_t>( bpos + 2 * (offset_t)block, end );
+                if( bpos >= X && bpos < end && have < need && bpos - nf >= (offset_t)block ) {
+                    tailLive_->noteWait();
+                    if( reposition ) {
+                        applyReposition( *plan, want, keepsTimeline, keepRun, fellBehind );
+                        havePos_    = true;
+                        wasPlaying_ = playing;
+                    }
+                    return false;
+                }
+            }
         } else if( !havePos_ ) {
             // The device has not published yet (twSpeaker defers the start
             // until the readahead is primed). Start from the locator; the first
@@ -617,6 +683,9 @@ bool LiveGraphPump::renderOneBlock()
     } else if( reposition ) {
         want = plan->stoppedAnchor;
     }
+    // QBX-454: stopped (no tail plays) or the playing branch above did not
+    // decide (no clock reading yet): decided here. Idempotent.
+    decideTail( playing, reposition, keepRun, catchUp, want );
 
     // THE REPOSITION IS APPLIED BEFORE THE RING SLOT IS CLAIMED, so a full ring
     // cannot lose it. That matters most in exactly the case a reposition
@@ -645,11 +714,16 @@ bool LiveGraphPump::renderOneBlock()
         // to render()'s own rule, as before.
         if( excusedCatchUp ) {
             const length_t gap = (length_t)( want - nextPos_ );
-            for( const twLiveTrackPlan &t : plan->tracks )
+            // QBX-454: not the tail worker's tracks (it renders ahead; their
+            // run is not behind).
+            for( std::size_t ti = 0; ti < plan->tracks.size(); ++ti ) {
+                if( plan->masked( (int)ti ) ) continue;
+                const twLiveTrackPlan &t = plan->tracks[ti];
                 for( std::size_t k = 0; k < t.inserts.size(); ++k )
                     if( t.inserts[k] )
                         (void)t.inserts[k]->catchUpLive( want, plan->sampleRate,
                                                          insertLag( t, k ), gap );
+            }
             excusedCatchUps_.fetch_add( 1, std::memory_order_relaxed );
             excusedCatchUpFrames_.fetch_add( (std::uint64_t)gap, std::memory_order_relaxed );
             TW_LOGW( "playback", "[live] EXCUSED CATCH-UP over %lld frames to %lld: the "
@@ -726,13 +800,26 @@ bool LiveGraphPump::renderOneBlock()
         }
     }
 
+    // --- QBX-454: the tail's block at this position (the worker's buffer) ---
+    const float *const *tailBlk = tailBlockAt( pos, block, /*runOut=*/true );
+    const idx_t         tailCh  = tailLive_ ? tailLive_->channels() : 0;
+
     // --- the closure, children first ---------------------------------------
-    for( std::size_t i = 0; i < plan->tracks.size(); ++i )
-        renderTrack( *plan, (int)i, block, pos );
+    // QBX-454: never a track the tail worker renders; its parent sums the
+    // tail's block in its place (twlive::renderLiveTrack).
+    for( std::size_t i = 0; i < plan->tracks.size(); ++i ) {
+        if( plan->masked( (int)i ) ) continue;
+        twlive::renderLiveTrack( rs_, *plan, (int)i, block, pos, tailBlk, tailCh );
+    }
 
     // --- publish ------------------------------------------------------------
     const twLiveTrackPlan &top = plan->tracks[(std::size_t)plan->outputTrack];
-    const float *src = plan->scratch( plan->outputTrack, resultBuf_[(std::size_t)plan->outputTrack] );
+    // QBX-454: a plan whose OUTPUT is the departing member (it was the only
+    // one) publishes the tail's block itself - or silence once it is over.
+    const bool topMasked = plan->masked( plan->outputTrack );
+    const float *src = topMasked ? nullptr
+                                 : plan->scratch( plan->outputTrack,
+                                                  rs_.resultBuf[(std::size_t)plan->outputTrack] );
     const std::size_t stride = plan->scratchStride();
     const std::uint32_t ringCh    = ring_.channels();
     const std::size_t   ringFrames = (std::size_t)ring_.framesPerEntry();
@@ -742,8 +829,17 @@ bool LiveGraphPump::renderOneBlock()
     const std::size_t   n = std::min<std::size_t>( (std::size_t)block, ringFrames );
     for( std::uint32_t c = 0; c < ringCh; ++c ) {
         const idx_t sc = ( (idx_t)c < top.channels ) ? (idx_t)c : (idx_t)( top.channels - 1 );
-        const float *s = src + (std::size_t)sc * stride;
         float       *d = dest + (std::size_t)c * ringFrames;
+        if( topMasked ) {
+            if( tailBlk && tailCh > 0 ) {
+                const float *s = tailBlk[(std::size_t)( sc < tailCh ? sc : tailCh - 1 )];
+                std::copy( s, s + n, d );
+            } else {
+                std::fill( d, d + n, 0.0f );
+            }
+            continue;
+        }
+        const float *s = src + (std::size_t)sc * stride;
         std::copy( s, s + n, d );
     }
     // QBX-438: THE FLUX LAYER - the flipping members' share of what was just
@@ -760,9 +856,20 @@ bool LiveGraphPump::renderOneBlock()
                 const idx_t tc = ( (idx_t)c < top.channels ) ? (idx_t)c : (idx_t)( top.channels - 1 );
                 float *d = fx + (std::size_t)c * ringFrames;
                 std::fill( d, d + n, 0.0f );
+                bool tailAdded = false;
                 for( int f : plan->fluxTracks ) {
+                    // QBX-454: the departing members ARE the tail's block,
+                    // already summed at the parent's width: added once.
+                    if( plan->masked( f ) ) {
+                        if( !tailAdded && tailBlk && tailCh > 0 ) {
+                            const float *s = tailBlk[(std::size_t)( tc < tailCh ? tc : tailCh - 1 )];
+                            for( std::size_t i = 0; i < n; ++i ) d[i] += s[i];
+                        }
+                        tailAdded = true;
+                        continue;
+                    }
                     const twLiveTrackPlan &ft = plan->tracks[(std::size_t)f];
-                    const float *fs = plan->scratch( f, resultBuf_[(std::size_t)f] );
+                    const float *fs = plan->scratch( f, rs_.resultBuf[(std::size_t)f] );
                     if( !fs ) continue;
                     const idx_t mc = ( tc < ft.channels ) ? tc : (idx_t)( ft.channels - 1 );
                     const float *s = fs + (std::size_t)mc * stride;
@@ -793,210 +900,17 @@ bool LiveGraphPump::renderOneBlock()
     return true;
 }
 
-void LiveGraphPump::renderTrack( const twLivePlan &plan, int index, length_t frames,
-                                 offset_t pos )
-{
-    const twLiveTrackPlan &t = plan.tracks[(std::size_t)index];
-    const idx_t       nch    = t.channels;
-    const std::size_t stride = plan.scratchStride();
-
-    int    cur = 0;
-    float *sig = plan.scratch( index, cur );
-    if( !sig ) return;
-
-    // 1. THE SOURCE. Zeroed first so every path below is a SUM and a missing
-    //    input is silence rather than the previous block's audio.
-    std::fill( sig, sig + (std::size_t)nch * stride, 0.0f );
-    for( idx_t c = 0; c < nch; ++c ) outPtrs_[(std::size_t)c] = sig + (std::size_t)c * stride;
-
-    if( t.input ) {
-        // PROPOSAL 60 M10: a POSITIONAL source (the metronome) is pulled where
-        // its sound leaves the plan D late (twLiveTrackPlan::inputOffset); a
-        // stream ignores the position. QBX-428: across a MOVED offset (a
-        // change of D) the source is told where the read was and where the
-        // move began, so it can keep each beat once and whole.
-        PositionalMove *mv = nullptr;
-        if( t.positional && t.key != 0 )
-            for( PositionalMove &m : posMoves_ )
-                if( m.key == t.key ) { mv = &m; break; }
-        std::size_t got;
-        if( mv ) {
-            if( !mv->begun ) { mv->at = pos; mv->begun = true; }
-            got = t.input->pullAcrossMove( outPtrs_.data(), (std::size_t)nch,
-                                           (std::size_t)frames, pos, mv->to, mv->from, mv->at );
-        } else {
-            const offset_t at = t.positional ? pos + (offset_t)t.inputOffset : pos;
-            got = t.input->pull( outPtrs_.data(), (std::size_t)nch, (std::size_t)frames, at );
-        }
-        if( got < (std::size_t)frames )
-            shortfalls_.fetch_add( 1, std::memory_order_relaxed );
-    }
-
-    // A folder's LIVE children, already rendered (the plan is topologically
-    // ordered and finalize() proved it), each already through its own
-    // alignment line (proposal 60 M10, step 5 below).
-    for( int child : t.liveChildren ) {
-        const twLiveTrackPlan &c0 = plan.tracks[(std::size_t)child];
-        const float *csrc = plan.scratch( child, resultBuf_[(std::size_t)child] );
-        if( !csrc ) continue;
-        for( idx_t c = 0; c < nch; ++c ) {
-            const idx_t sc = ( c < c0.channels ) ? c : (idx_t)( c0.channels - 1 );
-            const float *s = csrc + (std::size_t)sc * stride;
-            float       *d = sig + (std::size_t)c * stride;
-            for( length_t i = 0; i < frames; ++i ) d[i] += s[i];
-        }
-    }
-
-    // A folder's UNARMED children, out of their FROZEN ROOT PAGES, by position.
-    //
-    // ONLY WHILE PLAYING (design D2: stopped => no root page, nothing sequenced
-    // sounds). Stopped, `pos` is the virtual counter from plan.stoppedAnchor and
-    // the RT outputs `out = ring`, so summing these here is the ARRANGEMENT
-    // PLAYING ON AFTER STOP - the folder's unarmed children, and under Closure
-    // every unarmed top-level track. The plan keeps the list either way: it is
-    // what SLiveMonitor::pumpDemands warms at the locator, so the start of play
-    // finds the pages already there.
-    //
-    // PROPOSAL 60 M10: each is read at pos + frozenOffsets[k], so its material
-    // leaves the plan D late, aligned with the live children (D3); a read
-    // offset the adopted plan moved is crossfaded from the old one (D12).
-    if( plan.transport.playing ) {
-        const std::uint32_t N = plan.fadeFrames;
-        for( std::size_t k = 0; k < t.frozenInputs.size(); ++k ) {
-            const offset_t x = k < t.frozenOffsets.size() ? (offset_t)t.frozenOffsets[k] : 0;
-            const std::size_t slot = pageBase_[(std::size_t)index] + k;
-            bool ok = true;
-            if( slot < fadeDone_.size() && fadeDone_[slot] < N &&
-                fadeScratch_.size() >= 2u * (std::size_t)nch * stride ) {
-                float *nb = fadeScratch_.data();
-                float *ob = nb + (std::size_t)nch * stride;
-                std::fill( nb, nb + 2u * (std::size_t)nch * stride, 0.0f );
-                ok = sumFrozenInput( index, k, t.frozenInputs[k], nb, stride, nch, frames, pos + x );
-                (void)sumFrozenInput( index, k, t.frozenInputs[k], ob, stride, nch, frames,
-                                      pos + (offset_t)fadeFromOffset_[slot], false );
-                const std::uint32_t d0 = fadeDone_[slot];
-                for( idx_t c = 0; c < nch; ++c ) {
-                    const float *ns = nb + (std::size_t)c * stride;
-                    const float *os = ob + (std::size_t)c * stride;
-                    float       *d  = sig + (std::size_t)c * stride;
-                    for( length_t i = 0; i < frames; ++i ) {
-                        float v = ns[i];
-                        if( d0 + (std::uint32_t)i < N ) {
-                            // o + t(n - o): equal reads blend to exactly the read.
-                            const float tt = (float)( d0 + (std::uint32_t)i ) / (float)N;
-                            v = os[i] + tt * ( ns[i] - os[i] );
-                        }
-                        d[i] += v;
-                    }
-                }
-                fadeDone_[slot] = (std::uint32_t)std::min<std::uint64_t>( N, (std::uint64_t)d0 + (std::uint64_t)frames );
-            } else {
-                ok = sumFrozenInput( index, k, t.frozenInputs[k], sig, stride, nch, frames, pos + x );
-            }
-            if( !ok ) frozenMisses_.fetch_add( 1, std::memory_order_relaxed );
-        }
-    }
-
-    // 2. THE INSERTS, block-wise, in slot order. Every call is `positional`, so
-    //    the processor's own continuity check is the reposition mechanism.
-    //
-    //    PROPOSAL 60 M10 / D13: A BYPASSED LATENT INSERT KEEPS ITS LATENCY here
-    //    too. The processor's bypass is an UNDELAYED copy, so a latent insert's
-    //    line is fed its input on every block and, while the slot is bypassed,
-    //    its output is that input `latency` frames back: a bypass toggle moves
-    //    no live path and re-aligns nothing (proposal 60 inv. 8).
-    for( std::size_t si = 0; si < t.inserts.size(); ++si ) {
-        const std::shared_ptr<audio::twPluginSlotProcessor> &s = t.inserts[si];
-        if( !s ) continue;
-        const float *const *in = nullptr;
-        float *dst = plan.scratch( index, 1 - cur );
-        if( !dst ) break;
-        for( idx_t c = 0; c < nch; ++c ) {
-            inPtrs_[(std::size_t)c]  = sig + (std::size_t)c * stride;
-            outPtrs_[(std::size_t)c] = dst + (std::size_t)c * stride;
-        }
-        in = inPtrs_.data();
-        // QBX-426 (proposal 60 D10): the slot's Lin, so its parameter lanes
-        // are built at pos - Lin, on the material it is processing -- the
-        // frozen insert's render(..., automationLag) (M4). 0 for a plan that
-        // never ran computeLatency(), and for every slot with no latent
-        // insert in front of it: the pre-QBX-426 call.
-        const std::uint32_t lag = si < t.insertLin.size() ? t.insertLin[si] : 0u;
-        s->render( in, outPtrs_.data(), frames, pos, /*positional=*/true, plan.sampleRate,
-                   nullptr, nullptr, 0, nullptr, 0, lag );
-        if( twLivePlan::DelayLine *bl = plan.findDelayLine( index, (int)si ) ) {
-            if( s->bypassDelayFrames() > 0 ) {
-                // The copy the bypass made IS the input: delay it in place.
-                twLivePlan::runDelayLine( *bl, outPtrs_.data(), nch, frames );
-            } else if( fadeScratch_.size() >= (std::size_t)nch * stride ) {
-                // Keep the line's history: feed it the input, drop its output.
-                float *tmp = fadeScratch_.data();
-                for( idx_t c = 0; c < nch; ++c ) {
-                    std::copy( sig + (std::size_t)c * stride,
-                               sig + (std::size_t)c * stride + (std::size_t)frames,
-                               tmp + (std::size_t)c * stride );
-                    outPtrs_[(std::size_t)c] = tmp + (std::size_t)c * stride;
-                }
-                twLivePlan::runDelayLine( *bl, outPtrs_.data(), nch, frames );
-            }
-        }
-        cur = 1 - cur;
-        sig = dst;
-    }
-
-    // 3. THE FADER — the same twGainStage arithmetic a frozen page gets, over
-    //    the Envelope the plan snapshotted. In place: applyGain allows it.
-    //
-    //    QBX-426 (proposal 60 D10, M5's rule): evaluated at the MATERIAL's
-    //    position, pos - faderLin (the track's live path), as the frozen gain
-    //    stage evaluates at P - Lin: a volume, mute or pan step lands on the
-    //    frame of material it was written for, behind a latent chain too.
-    const offset_t curvePos = pos - (offset_t)t.faderLin;
-    for( idx_t c = 0; c < nch; ++c ) {
-        float *ch = sig + (std::size_t)c * stride;
-        // Channel and width are REQUIRED (proposal 49 T5): the plan's pan is
-        // per channel, and this is the call that would otherwise have panned
-        // both channels with channel 0's gain.
-        twGainStage::applyGain( ch, ch, frames, curvePos, t.gain, c, nch );
-    }
-
-    // 4. THE CHANNEL MAP. Empty is the identity, which is every track today, so
-    //    the common case copies nothing.
-    if( !t.channelMap.empty() ) {
-        float *dst = plan.scratch( index, 1 - cur );
-        if( dst ) {
-            for( idx_t c = 0; c < nch; ++c ) {
-                idx_t sc = ( c < (idx_t)t.channelMap.size() ) ? t.channelMap[(std::size_t)c] : c;
-                if( sc < 0 ) sc = 0;
-                if( sc > nch - 1 ) sc = (idx_t)( nch - 1 );
-                const float *s = sig + (std::size_t)sc * stride;
-                std::copy( s, s + (std::size_t)frames, dst + (std::size_t)c * stride );
-            }
-            cur = 1 - cur;
-        }
-    }
-
-    // 5. PROPOSAL 60 M10: THE ALIGNMENT LINE (D3, D14). A track whose live
-    //    path is shorter than its parent's latest live child is delayed by the
-    //    difference before the parent sums it, with constrain on or off.
-    if( twLivePlan::DelayLine *al = plan.findDelayLine( index, -1 ) ) {
-        float *res = plan.scratch( index, cur );
-        if( res ) {
-            for( idx_t c = 0; c < nch; ++c ) outPtrs_[(std::size_t)c] = res + (std::size_t)c * stride;
-            twLivePlan::runDelayLine( *al, outPtrs_.data(), nch, frames );
-        }
-    }
-
-    resultBuf_[(std::size_t)index] = cur;
-}
-
-void LiveGraphPump::carryLatencyState( const twLivePlan *prev, const twLivePlan &next )
+void LiveGraphPump::carryLatencyState( const twLivePlan *prev, const twLivePlan &next,
+                                       bool skipMasked )
 {
     // Delay lines, by (track key, slot): the newest history the new line can
-    // hold, and a crossfade when the tap moved.
+    // hold, and a crossfade when the tap moved. QBX-454: a masked track's
+    // line, once its tail runs, is the worker's (in the plan it was handed
+    // off with) and is neither read nor written here.
     for( std::size_t i = 0; i < next.delayLineCount(); ++i ) {
         twLivePlan::DelayLine *to = next.delayLine( i );
         if( !to ) continue;
+        if( skipMasked && next.masked( to->track ) ) continue;
         const twLivePlan::DelayLine *from = nullptr;
         if( prev && to->key != 0 )
             for( std::size_t j = 0; j < prev->delayLineCount() && !from; ++j ) {
@@ -1009,7 +923,7 @@ void LiveGraphPump::carryLatencyState( const twLivePlan *prev, const twLivePlan 
     // offset starts a move from the old one; an unmoved offset keeps the move
     // already running toward it; anything else has none.
     {
-        std::vector<PositionalMove> moves;
+        std::vector<twLivePositionalMove> moves;
         if( prev )
             for( const twLiveTrackPlan &t : next.tracks ) {
                 if( !t.positional || t.key == 0 ) continue;
@@ -1018,36 +932,37 @@ void LiveGraphPump::carryLatencyState( const twLivePlan *prev, const twLivePlan 
                     if( o.key == t.key ) { pt = &o; break; }
                 if( !pt || !pt->positional ) continue;
                 if( pt->inputOffset != t.inputOffset ) {
-                    PositionalMove m;
+                    twLivePositionalMove m;
                     m.key  = t.key;
                     m.from = pt->inputOffset;
                     m.to   = t.inputOffset;
                     moves.push_back( m );
                     continue;
                 }
-                for( const PositionalMove &m : posMoves_ )
+                for( const twLivePositionalMove &m : rs_.posMoves )
                     if( m.key == t.key && m.to == t.inputOffset ) { moves.push_back( m ); break; }
             }
-        posMoves_.swap( moves );
+        rs_.posMoves.swap( moves );
     }
     // Frozen read offsets, by (track key, component).
     if( !prev ) return;
     for( std::size_t ti = 0; ti < next.tracks.size(); ++ti ) {
         const twLiveTrackPlan &t = next.tracks[ti];
         if( t.key == 0 ) continue;
+        if( skipMasked && next.masked( (int)ti ) ) continue;
         const twLiveTrackPlan *pt = nullptr;
         for( const twLiveTrackPlan &o : prev->tracks )
             if( o.key == t.key ) { pt = &o; break; }
         if( !pt ) continue;
         for( std::size_t k = 0; k < t.frozenInputs.size(); ++k ) {
-            const std::size_t slot = pageBase_[ti] + k;
+            const std::size_t slot = rs_.pageBase[ti] + k;
             for( std::size_t pk = 0; pk < pt->frozenInputs.size(); ++pk ) {
                 if( pt->frozenInputs[pk] != t.frozenInputs[k] ) continue;
                 const std::int64_t was = pk < pt->frozenOffsets.size() ? pt->frozenOffsets[pk] : 0;
                 const std::int64_t now = k < t.frozenOffsets.size() ? t.frozenOffsets[k] : 0;
-                if( was != now && slot < fadeDone_.size() ) {
-                    fadeFromOffset_[slot] = was;
-                    fadeDone_[slot]       = 0;
+                if( was != now && slot < rs_.fadeDone.size() ) {
+                    rs_.fadeFromOffset[slot] = was;
+                    rs_.fadeDone[slot]       = 0;
                 }
                 break;
             }
@@ -1055,64 +970,113 @@ void LiveGraphPump::carryLatencyState( const twLivePlan *prev, const twLivePlan 
     }
 }
 
-bool LiveGraphPump::sumFrozenInput( int trackIndex, std::size_t inputIndex,
-                                    const std::shared_ptr<twComponent> &comp,
-                                    float *dst, std::size_t stride, idx_t channels,
-                                    length_t frames, offset_t pos, bool keep )
+
+// QBX-454 (design S, playback inv. 22): THE TAIL DECISION, at the top of a block.
+//
+// A plan carrying a PENDING tail is handed to the worker HERE, on the call that
+// adopts it: the departing tracks' run continues at the position the pump
+// would render next (`want` after a kept reposition or a catch-up), and from
+// this call on the pump renders none of them. Handed off only while playing
+// and on the timeline the RT is already playing: not playing, or a reposition
+// that leaves the timeline (a seek, a wrap, a transport edge, a request), and
+// the tail is cancelled instead - there is nothing to continue.
+//
+// A tail already RUNNING (or complete) belongs to the timeline it was rendered
+// for: the same reposition cancels it, and the pump plays none of it from
+// there (the worker stops at its next block). A kept reposition (a republish
+// on the same timeline) and a catch-up keep it: the timeline goes on.
+void LiveGraphPump::decideTail( bool playing, bool reposition, bool keepRun, bool catchUp,
+                                offset_t want )
 {
-    if( !comp || !dst ) return false;
-
-    const std::size_t slot    = pageBase_[(std::size_t)trackIndex] + inputIndex;
-    bool              complete = true;
-    length_t          done     = 0;
-
-    // PROPOSAL 60 M10: a read position below 0 is silence (the backing read
-    // D late, before the timeline's start), and complete: nothing is missing.
-    if( pos < 0 ) {
-        done = (length_t)std::min<offset_t>( (offset_t)frames, -pos );
-        if( done >= frames ) return true;
+    if( !tailLive_ || !held_ ) return;
+    const twLiveTail::State st = tailLive_->state();
+    if( st == twLiveTail::State::Cancelled ) return;
+    const bool leaves = !playing || ( reposition && !keepRun );
+    if( st == twLiveTail::State::Pending ) {
+        if( leaves || held_->tailTracks.empty() ) {
+            tailLive_->cancel();
+            tailCancels_.fetch_add( 1, std::memory_order_relaxed );
+            TW_LOGI( "playback", "[live] tail: not handed off (%s); cancelled",
+                     !playing ? "not playing" : "the timeline moves" );
+            return;
+        }
+        const offset_t at = ( reposition || catchUp ) ? want : nextPos_;
+        if( tailLive_->handOff( at, *held_, rs_ ) ) {
+            tailWorker_.post( tailLive_, held_ );
+            tailHandoffs_.fetch_add( 1, std::memory_order_relaxed );
+            TW_LOGI( "playback", "[live] tail: %zu departing track(s) handed to the worker at %lld "
+                     "(%lld frames at most); the pump renders none of them from here",
+                     held_->tailTracks.size(), (long long)at,
+                     (long long)tailLive_->capFrames() );
+        }
+        return;
     }
-    std::shared_ptr<twOutputPage> scratchKept;
-
-    while( done < frames ) {
-        const offset_t p    = pos + done;
-        const offset_t page = ( p < 0 ) ? 0
-                                        : ( p / (offset_t)twOutputPage::FRAME_CAPACITY )
-                                              * (offset_t)twOutputPage::FRAME_CAPACITY;
-        const length_t take = std::min<length_t>(
-            frames - done,
-            (length_t)( twOutputPage::FRAME_CAPACITY - (std::size_t)( p - page ) ) );
-
-        // TRY-LOCK ONLY. A blocking read here would put the pump behind a
-        // readahead worker holding the cache; a miss is silence for this input
-        // this block, which reads as a dropout and is counted.
-        std::shared_ptr<twOutputPage> pg = comp->getPageIfExists( page );
-        if( pg && pg->getValidAspects() == 0 ) pg.reset();   // allocated, not frozen
-        std::shared_ptr<twOutputPage> &kept = keep ? heldPages_[slot] : scratchKept;
-        if( !pg && kept && kept->startPosition == page ) {
-            // Keep the previous page, exactly as twLevelProbe does: a page that
-            // is momentarily locked has not stopped existing.
-            pg = kept;
-        }
-        if( pg ) kept = pg;
-
-        if( !pg ) {
-            complete = false;
-            done += take;
-            continue;
-        }
-
-        const std::size_t off   = (std::size_t)( p - pg->startPosition );
-        const std::size_t avail = ( pg->validFrames > off ) ? ( pg->validFrames - off ) : 0;
-        const length_t    n     = std::min<length_t>( take, (length_t)avail );
-        if( n < take ) complete = false;
-
-        for( idx_t c = 0; c < channels; ++c ) {
-            const float *s = pg->channelPtr( twPageClampChannel( *pg, c ) ) + off;
-            float       *d = dst + (std::size_t)c * stride + (std::size_t)done;
-            for( length_t i = 0; i < n; ++i ) d[i] += s[i];
-        }
-        done += take;
+    if( leaves ) {
+        tailLive_->cancel();
+        tailCancels_.fetch_add( 1, std::memory_order_relaxed );
+        TW_LOGI( "playback", "[live] tail: cancelled at a reposition that leaves its timeline "
+                 "(want %lld)", (long long)want );
     }
-    return complete;
+}
+
+// QBX-454: the block of the tail the pump plays at [pos, pos + frames), copied
+// into tailScratch_ (the tail's width; zero where there is nothing), or null
+// when the tail has nothing for it.
+//
+// THE RUN-OUT FALLBACK. The pump commits a tail block only with the NEXT block
+// published as well (or the tail complete: the worker faded its end at the cap
+// itself). A block rendered without - the worker fell behind and the slack is
+// spent (renderOneBlock() waits while there is some) - is the LAST one played:
+// it is faded out over its final fadeFrames, the tail is cancelled (the worker
+// stops; the monitor releases the processors) and the departing members are
+// silent until the re-summed page brings them back, under the engine's seam
+// crossfade. Never silence without a fade, except when the worker has not
+// published even this block (counted: starved).
+const float *const *LiveGraphPump::tailBlockAt( offset_t pos, length_t frames, bool runOut )
+{
+    if( !tailLive_ || tailExhausted_ || tailPtrs_.empty() ) return nullptr;
+    const twLiveTail::State st = tailLive_->state();
+    if( st != twLiveTail::State::Running && st != twLiveTail::State::Complete ) return nullptr;
+    const offset_t X   = tailLive_->startPos();
+    const length_t w   = tailLive_->written();
+    const length_t cap = tailLive_->capFrames();
+    if( pos < X ) return nullptr;
+    const offset_t off = pos - X;
+    if( off >= (offset_t)cap ) {
+        tailExhausted_ = true;
+        return nullptr;
+    }
+    const length_t avail = (length_t)std::max<offset_t>(
+        0, std::min<offset_t>( (offset_t)frames, (offset_t)w - off ) );
+    bool fadeOut = false;
+    if( st == twLiveTail::State::Running && runOut ) {
+        const offset_t need = std::min<offset_t>( off + 2 * (offset_t)frames, (offset_t)cap );
+        if( (offset_t)w < need ) {
+            fadeOut = avail > 0;
+            tailExhausted_ = true;
+            tailLive_->noteRunOut( fadeOut );
+            tailLive_->cancel();
+            tailCancels_.fetch_add( 1, std::memory_order_relaxed );
+            TW_LOGW( "playback", "[live] tail RUN-OUT at %lld: the worker had published %lld of "
+                     "%lld frames; %s", (long long)pos, (long long)w, (long long)cap,
+                     fadeOut ? "the last block fades out" : "nothing for this block (starved)" );
+        }
+    }
+    const idx_t       ch = tailLive_->channels();
+    const std::size_t fr = (std::size_t)frames;
+    for( idx_t c = 0; c < ch; ++c ) {
+        float       *d = tailScratch_.data() + (std::size_t)c * fr;
+        const float *s = tailLive_->data( c );
+        if( avail > 0 && s ) std::copy( s + off, s + off + avail, d );
+        std::fill( d + avail, d + fr, 0.0f );
+        if( fadeOut ) {
+            const length_t f = std::min<length_t>( (length_t)tailLive_->fadeFrames(), avail );
+            for( length_t i = 0; i < f; ++i )
+                d[avail - f + i] *= (float)( f - 1 - i ) / (float)( f > 0 ? f : 1 );
+        }
+        tailPtrs_[(std::size_t)c] = d;
+    }
+    if( avail <= 0 ) return nullptr;
+    tailLive_->notePlayed( avail );
+    return tailPtrs_.data();
 }

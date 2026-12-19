@@ -5194,6 +5194,71 @@ race on freed memory, which a passing run cannot show).
    `fluxHandoffs=` counts the boundaries where the old rule would have
    faded (1 in a run that reaches such a boundary, 0 in most - a timing
    condition, so no case asserts its value).
+   (k) **THE DEPARTING MEMBERS' TAIL IS PRE-RENDERED (QBX-454, 2026-12-19;
+       the author's `handback-tail-is-pre-rendered-no-second-renderer`).**
+       A disarm while playing that takes a TOP-LEVEL member out of a linear
+       master, in a pass that arms nothing, no longer releases, cuts and
+       un-wires at once. It publishes the TAIL PLAN with the departing
+       members as its TAIL (`publishPlan(..., TailMode::NewTail)`,
+       `twLivePlan::tailTracks`): they stay live-owned and wired out, the
+       pump hands them to its tail worker at its next block and plays what
+       the worker renders ahead of the clock (playback inv. 22). When the
+       worker is done - its buffer complete (the 4 s cap: 191488 frames in
+       ~20 - 30 ms for the test sine) or cancelled - `checkDisarmTail_()`
+       makes the hand-back (`completePreRender_()`) in (b)/(c)/(h)'s order:
+       release, T read before the re-wire, cut and page hold, un-wire - and
+       republishes the tail plan carrying T, so the buffer plays on, summed
+       while the served page lacks the members and refused from the
+       re-summed one on, under (i)'s crossfade, and (e)'s evidence ends it.
+       From the release the freeze path has the instances to itself: no pump
+       block between its pages (so a hand-back no longer reaches (j)'s
+       resumes) and no re-pre-roll on the live thread.
+       WHEN MEMBERS STAY they get the tail too (QBX-440): the tail plan stays
+       published through both stages, and the tail's end republishes the plan
+       without them (a kept reposition, which since QBX-449 re-chases nothing
+       whose mapping is unchanged; a D that the departing member held moves
+       there, not at the disarm). This corrects (e)'s "publishes the plan
+       without the departing ones at once". A republish during the tail (a
+       fader move, a transport edge) republishes the tail plan
+       (`publishWithTail_()`), never one without the members; an ARRIVAL in a
+       later pass finishes the tail first (a re-arm may name a member the
+       worker renders); a seek ends the hand-back at once (`seeked()`: the
+       tail cancelled, the members handed back, their pages bring them back
+       at the new position as every track's do); a stop ends it at the next
+       poll; a tail the pump never hands off, or a worker that does not finish
+       within kDisarmTailMaxMs, is handed back anyway (`tailTimeouts`). Any
+       other disarm (stopped, a folder's child, an arrangement's member, a
+       pass that also arms, under a Closure) hands back at once, as before.
+       The departing members stay owned while their tail is rendered: the
+       owned-set sync keeps them (`syncOwned_`).
+       `describe()`'s APPENDED `tailPreRenders= tailCompletes= tailCancels=
+       tailRunOuts= tailRendered= tailPlayed= tailWaits=`. THE COST, per
+       hand-back: one render of the departing chain over the cap off the live
+       thread (the report's model: ~150 ms at 27x, ~570 ms at 7x) and the
+       re-summed page that much later; ~1.5 MB (the buffer holds the members'
+       sum at the master's width). A buffer that runs out before the page
+       lands ends in a fade (the worker fades its end at the cap; the pump
+       fades its last block on a run-out) and the members are silent until
+       the page fades them in: `set-live-tail-cap` forces it.
+       MEASURED ON MAIN 230a8b20, the cases' own construction, then FIXED:
+       `live_flip_staying_member` (A) Flip's channel through both disarms
+       0.155 at 146433; (B) Flip silent 37890 frames at its held disarm
+       (residual 0.0415); `live_flip_staying_folder` Fold's channel 0.155 at
+       146433; `live_handback_phase` (C) the whole hand-back 0.0868 at 338944
+       and (E), QBX-445's H2 (a 5 s arm on a note 1.5 s old), 0.150 at
+       338945; `live_handback_long_hold` (H3, a 30 s arm) 0.147 at 1538048.
+       All clean on the fix (loops: the PR). LIMITS (1)'s ring-side step,
+       (2) and (4)'s departing-seam half are fixed by it (corrections below).
+   (Corrections 2026-12-19, QBX-454: LIMITS (1) - the RING-SIDE step is
+   fixed: nothing renders the released instrument between the freeze path's
+   pages, so the ring's copy is the live run's own continuation up to the
+   seam. What remains of QBX-445 is the seam's DIFFER half for a note held
+   past the 4 s cap (the live run and the re-frozen page chase it from
+   different capped points), which (i)'s crossfade blends - under 0.01 in
+   (C), (E) and H3; the bounded replay that would make the copies equal is
+   QBX-445's. (2) is FIXED: members that stay get the tail ((k)). (4)'s
+   departing-seam half is FIXED with it: Flip's and Fold's channels are now
+   asserted through every disarm.)
 4. **A REPUBLISH NEVER CANCELS A PENDING FLIP.** `twSpeaker::setLiveMasterClosure()`
    runs on every publication and used to re-sync the read-ahead as a
    seek-adopted target every time, which silently turned a pending running
@@ -5310,6 +5375,20 @@ report, one ARM fade counted apart, none past the seam, a disarm seam never
 reported as an arm one) and "QBX-444: the arm seam through the real
 callback" (a ramp of 0.25/N where the page cut hard under the ring's
 fade-in steps 0.75).
+The pre-rendered tail (item 3 (k), QBX-454), with the same predictor: the
+staying cases now assert the flipping member's channel THROUGH every disarm
+(`live_flip_staying_member` (A) and (B) - (B) also by the gap and level
+windows through its held disarm, QBX-440's criterion - and
+`live_flip_staying_folder`), `live_flip_staying_latent` asserts Flip's channel
+(gap and level) through both disarms in all three sections, `live_handback_phase`
+(C) covers the whole hand-back and its new (E) is QBX-445's H2, and
+`live_handback_long_hold` is H3; each ends with the reader -
+`assert-render-policy liveReleasedRenders="0" minTailPlayedFrames="1024"`
+(plugins inv. 71: no live thread rendered a released processor; the pump
+played the worker's buffer) and `tailPreRenders=N tailCompletes=N
+tailCancels=0` - and `live_handback_no_doubling` checks the worker is Qt-free
+(`assert-qt-free`). `playback_test` "QBX-454" is the deterministic half
+(playback inv. 22), including the heavy-instrument fixture.
 **The late take is gone (proposal 60 M11, QBX-415).** M10 merged ahead of M11
 with a KNOWN LIMIT the author accepted on 2026-12-12: with constrain off, a take
 recorded while monitoring through a latent chain landed D frames late, because

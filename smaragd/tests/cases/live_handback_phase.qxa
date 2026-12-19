@@ -122,10 +122,7 @@
     <wait-playhead position="480000" timeoutMs="30000"/>
     <toggle-playback play="0"/>
     <dump-playback-capture filename="long.wav" minFrames="470000"/>
-    <assert-audio-continuity filename="long.wav" channel="0" startFrame="280000" frameCount="56000"
-                             frequency="329.627557" maxResidual="0.01"/>
-    <!-- [336000, 360000) left out: QBX-445 (see the header) -->
-    <assert-audio-continuity filename="long.wav" channel="0" startFrame="360000" frameCount="118000"
+    <assert-audio-continuity filename="long.wav" channel="0" startFrame="280000" frameCount="198000"
                              frequency="329.627557" maxResidual="0.01"/>
     <wait-ms ms="300"/>
 
@@ -147,6 +144,28 @@
     <dump-playback-capture filename="rearm.wav" minFrames="330000"/>
     <assert-audio-continuity filename="rearm.wav" channel="0" startFrame="56000" frameCount="279000"
                              frequency="329.627557" maxResidual="0.01"/>
-    <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"/>
+    <wait-ms ms="300"/>
+
+    <!-- ===== (E) QBX-445's H2: a 5.0 s arm on a note 1.5 s old =========== -->
+    <remove-note clip="0,0" tick="1920" key="64"/>
+    <add-note clip="0,0" tick="960" dur="18240" key="64" velocity="20" channel="0"/>
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead position="96000" timeoutMs="30000"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-playhead position="336000" timeoutMs="30000"/>
+    <arm-track trackPath="0" armed="0"/>
+    <wait-playhead position="480000" timeoutMs="30000"/>
+    <toggle-playback play="0"/>
+    <dump-playback-capture filename="h2.wav" minFrames="470000"/>
+    <assert-audio-continuity filename="h2.wav" channel="0" startFrame="56000" frameCount="422000"
+                             frequency="329.627557" maxResidual="0.01"/>
+    <assert-input-meter trackPath="0" contains=" tailPreRenders=6 tailCompletes=6 tailCancels=0 "/>
+    <!-- QBX-454 (plugins inv. 71, playback inv. 22): THE READER. No live
+         thread rendered a processor it did not own - the old tail rendered
+         the released departing member between the freeze path's pages - and
+         the pump played the worker's pre-rendered tail. -->
+    <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"
+                          liveReleasedRenders="0" minTailPlayedFrames="1024"/>
   </actions>
 </SActionScript>

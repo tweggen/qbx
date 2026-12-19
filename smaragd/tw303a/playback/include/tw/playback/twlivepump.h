@@ -4,6 +4,8 @@
 #include "tw/playback/twliveclock.h"
 #include "tw/playback/twliveplan.h"
 #include "tw/playback/twlivering.h"
+#include "tw/playback/twliverender.h"
+#include "tw/playback/twlivetail.h"
 #include "tw/devices/precise_waiter.h"
 
 #include <atomic>
@@ -233,6 +235,20 @@ public:
     offset_t      lastPosition()      const { return lastPos_.load( std::memory_order_relaxed ); }
     void resetStats();
 
+    // --- QBX-454 (design S, playback inv. 22): THE PRE-RENDERED TAIL ---------
+    // Tails handed to the worker (a plan carrying one adopted while playing),
+    // and tails the pump cancelled: a seek, a wrap or a transport edge while
+    // one was pending or running, or a run-out before its end.
+    std::uint64_t tailHandoffs()      const { return tailHandoffs_.load( std::memory_order_relaxed ); }
+    std::uint64_t tailCancels()       const { return tailCancels_.load( std::memory_order_relaxed ); }
+    // Blocks the tail worker rendered (every tail of this pump).
+    std::uint64_t tailWorkerBlocks()  const { return tailWorker_.blocksRendered(); }
+    // TEST SEAM: a synchronous harness (renderOneBlock() on its own thread,
+    // the pump's thread never started) has no worker thread either; this runs
+    // up to `blocks` blocks of the posted tail on the calling thread. Returns
+    // the blocks rendered.
+    int  stepTailWorkerForTest( int blocks ) { return tailWorker_.stepForTest( blocks ); }
+
 private:
     void loop();
     // Apply ONE reposition: move the position, clear the request, count it,
@@ -255,23 +271,19 @@ private:
     // QBX-443: close the open miss account at the block about to be committed
     // at `pos`, if the clock has not played past it. Pump thread only.
     void settleChaseAccount( offset_t pos, length_t block, bool playing );
-    // Everything below runs on the pump thread (or the harness's caller).
-    void renderTrack( const twLivePlan &plan, int index, length_t frames, offset_t pos );
-    // Sum one frozen input's page at `pos` into `dst` (planar, `channels` x
-    // `frames`). Returns false on a miss — silence for that input this block.
-    //
-    // PROPOSAL 60 M10: `pos` is the READ position (the block's position plus
-    // the input's frozenOffset), and may be below 0 (silence there). `keep`
-    // false reads without the per-input retained page: the old offset of a
-    // crossfade must not evict the page the new one keeps.
-    bool sumFrozenInput( int trackIndex, std::size_t inputIndex,
-                         const std::shared_ptr<twComponent> &comp,
-                         float *dst, std::size_t stride, idx_t channels,
-                         length_t frames, offset_t pos, bool keep = true );
     // M10, at plan adoption: carry every delay line's history out of `prev`
     // and arm the crossfades for each line whose tap and each frozen input
-    // whose read offset the new plan moved (D12).
-    void carryLatencyState( const twLivePlan *prev, const twLivePlan &next );
+    // whose read offset the new plan moved (D12). QBX-454: `skipMasked` leaves
+    // the tracks the plan's tail worker is rendering alone - their lines and
+    // frozen inputs are the worker's.
+    void carryLatencyState( const twLivePlan *prev, const twLivePlan &next,
+                            bool skipMasked = false );
+    // QBX-454: the tail decision at the top of a block (hand off a pending
+    // tail, cancel one whose timeline this reposition leaves), and the block
+    // of it the pump plays at `pos` (filled into tailScratch_; null = none).
+    void decideTail( bool playing, bool reposition, bool keepRun, bool catchUp,
+                     offset_t want );
+    const float *const *tailBlockAt( offset_t pos, length_t frames, bool runOut );
     // QBX-449: true when insert `k` of `t` was rendered by THIS pump under
     // the plan it last rendered a block with, with the same MAPPING: the
     // same processor (not a new one at the same address), the same lag
@@ -294,43 +306,23 @@ private:
     // The pump's own copy of the plan and the position state that goes with it.
     std::shared_ptr<const twLivePlan> held_;
     std::uint64_t                     heldGen_ = 0;
-    // One retained page per frozen input of the held plan, flattened
-    // [track][input] — "keep the previous page like twLevelProbe" (design D1).
-    std::vector<std::shared_ptr<twOutputPage> > heldPages_;
-    std::vector<std::size_t>                    pageBase_;
-    // Which of a track's two scratch buffers holds its RESULT, per track. The
-    // insert chain and the channel map ping-pong, so "the last one written" is
-    // not a constant.
-    std::vector<int>                            resultBuf_;
-    // Pointer arrays handed to render()/pull(). Members so a block allocates
-    // nothing once the plan is adopted.
-    std::vector<const float *> inPtrs_;
-    std::vector<float *>       outPtrs_;
-    // PROPOSAL 60 M10: a frozen input whose read offset the adopted plan moved
-    // is read at BOTH offsets for the plan's fadeFrames and blended (D12).
-    // Flattened like heldPages_; fadeDone_ >= the plan's fadeFrames = none.
-    std::vector<std::int64_t>  fadeFromOffset_;
-    std::vector<std::uint32_t> fadeDone_;
-    // QBX-428: a POSITIONAL input (the metronome) whose read offset an
-    // adopted plan moved is pulled through pullAcrossMove() from the first
-    // block rendered with the new offset (`at`, set by that block) until the
-    // next reposition. Keyed by the plan track's key, and CARRIED across a
-    // republish that leaves the offset where it is (a fader move rebuilds the
-    // plan as readily as an arm), so the seam is not lost to an unrelated
-    // rebuild. Rebuilt on adoption, cleared by a reposition that does not keep
-    // the timeline (applyReposition()), never
-    // allocated inside a block.
-    struct PositionalMove {
-        std::uint64_t key   = 0;
-        std::int64_t  from  = 0;
-        std::int64_t  to    = 0;
-        offset_t      at    = 0;
-        bool          begun = false;   // `at` is set
-    };
-    std::vector<PositionalMove> posMoves_;
-    // Two planar scratch blocks for that blend and for feeding a bypass
-    // line with an insert's input; allocated on adoption.
-    std::vector<float>         fadeScratch_;
+    // THE PER-THREAD RENDER STATE of the held plan (twliverender.h): the
+    // retained frozen pages, the result buffer per track, the pointer arrays,
+    // the frozen read-offset crossfades, the positional moves (QBX-428: keyed
+    // by the plan track's key, CARRIED across a republish that leaves the
+    // offset where it is, cleared by a reposition that does not keep the
+    // timeline) and a blend scratch. Allocated on adoption, never in a block.
+    twLiveRenderState rs_;
+    // QBX-454: the tail the held plan carries (shared with its worker and the
+    // monitor), the block of it the pump plays (planar, the tail's width x
+    // the plan's block) with its pointer array, and whether this pump ran out
+    // of it (then it plays none of it any more). The worker, started and
+    // joined with the pump.
+    std::shared_ptr<twLiveTail>   tailLive_;
+    std::vector<float>            tailScratch_;
+    std::vector<const float *>    tailPtrs_;
+    bool                          tailExhausted_ = false;
+    twLiveTailWorker              tailWorker_;
     // QBX-449: THE MAPPING EACH PROCESSOR WAS LAST RENDERED WITH. Built for
     // the plan on adoption (adoptedMap_, allocated there) and swapped into
     // renderedMap_ when the first block is rendered under that plan, so
@@ -417,6 +409,8 @@ private:
     std::atomic<std::uint64_t> catchUpResyncFrames_{ 0 };
     std::atomic<std::uint64_t> forcedLateCatchUpFrames_{ 0 };
     std::atomic<std::uint64_t> tornReads_{ 0 };
+    std::atomic<std::uint64_t> tailHandoffs_{ 0 };   // QBX-454
+    std::atomic<std::uint64_t> tailCancels_{ 0 };    // QBX-454
     std::atomic<offset_t>      lastPos_{ 0 };
 };
 
