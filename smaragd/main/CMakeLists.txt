@@ -1483,6 +1483,20 @@ add_test(NAME preview_container_test COMMAND preview_container_test)
 set_tests_properties(preview_container_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+# QBX-463: SCut::getSnapshot()'s try-lock FALLBACK copies lastGoodSnapshot_
+# under its own lock, never while another thread (holding mutex()) assigns it.
+# A writer alternates two self-consistent grain states and publishes each with
+# getSnapshotBlocking(); the reader hammers getSnapshot() and counts torn
+# copies. A race, so it is a count over many rounds (objects/cut CONTRACT inv. 1).
+add_executable(scut_snapshot_race_test testkit/src/scut_snapshot_race_test.cpp)
+target_link_libraries(scut_snapshot_race_test
+    PRIVATE
+        app_ui app_objects app_core app_model
+)
+add_test(NAME scut_snapshot_race_test COMMAND scut_snapshot_race_test)
+set_tests_properties(scut_snapshot_race_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 # The COLLECT SEAM (proposal 39 M1): SObjectRenderer::collectEnvelope() hands
 # out exactly the probes the renderer DRAWS - through the link-start fold, a
 # cut's slip, and loop tiling, each repetition into its own pixel span. The
