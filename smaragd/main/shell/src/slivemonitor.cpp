@@ -1727,6 +1727,7 @@ bool SLiveMonitor::refreshPlan_()
         tailLeavingTop_ = topLeavingSet;
         tailStage_      = TailStage::PreRender;
         disarmEpoch_    = 0;   // read when the members are un-wired
+        tailReleasedAtStart_ = audio::twPluginSlotProcessor::liveReleasedRenders();
         publishPlan( current_, 0, 0, topLeavingSet, false, TailMode::NewTail );
         if( tail_ ) {
             ++tailPreRenders_;
@@ -2207,6 +2208,8 @@ void SLiveMonitor::finishDisarm()
     // QBX-454: a hand-back still pre-rendering is handed back now (the worker
     // cancelled and awaited first); then the tail is over.
     if( tailStage_ == TailStage::PreRender ) completePreRender_( /*republish=*/false );
+    if( tailStage_ != TailStage::None )
+        tailReleasedRenders_ += audio::twPluginSlotProcessor::liveReleasedRenders() - tailReleasedAtStart_;
     foldTailStats_();
     tailStage_ = TailStage::None;
     tailLeaving_ = SLiveClosure();
@@ -3084,19 +3087,25 @@ QString SLiveMonitor::describe() const
     // flight included.
     {
         quint64 rendered = tailFramesRendered_, played = tailFramesPlayed_,
-                runOuts = tailRunOuts_, waits = tailWaits_;
+                runOuts = tailRunOuts_, waits = tailWaits_, released = tailReleasedRenders_;
         if( tail_ ) {
             rendered += tail_->framesRendered();
             played   += tail_->framesPlayed();
             runOuts  += tail_->runOutFades() + tail_->starved();
             waits    += tail_->waits();
         }
+        if( tailStage_ != TailStage::None )
+            released += audio::twPluginSlotProcessor::liveReleasedRenders() - tailReleasedAtStart_;
         s += QStringLiteral( " tailPreRenders=%1 tailCompletes=%2 tailCancels=%3 tailRunOuts=%4"
                              " tailRendered=%5 tailPlayed=%6 tailWaits=%7" )
                  .arg( (qulonglong) tailPreRenders_ ).arg( (qulonglong) tailCompletes_ )
                  .arg( (qulonglong) tailCancels_ ).arg( (qulonglong) runOuts )
                  .arg( (qulonglong) rendered ).arg( (qulonglong) played )
                  .arg( (qulonglong) waits );
+        // ...and, APPENDED after them, plugins inv. 71's count over the
+        // hand-backs alone: renders of a released processor by a live thread
+        // between a tail's pre-render and its end. 0 is the author's rule.
+        s += QStringLiteral( " tailReleasedRenders=%1" ).arg( (qulonglong) released );
     }
     return s;
 }

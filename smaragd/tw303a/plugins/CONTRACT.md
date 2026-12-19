@@ -1903,10 +1903,12 @@ different views of the same type.
     freeze path's pages (each a reposition there: QBX-445's ring-side step,
     QBX-440's late blocks). Now the tail worker renders them while they are
     still owned and nothing live touches them after the release, so a
-    top-level hand-back while playing counts 0. `assert-render-policy
-    liveReleasedRenders="0"` gates it in the hand-back cases (shell inv. 97
-    item 3 (k)); the sabotage that makes the pump render the tail as before
-    counts it. NOT a product-wide zero, and not asserted as one: a disarm
+    top-level hand-back while playing counts 0. The monitor sums it over the
+    hand-backs alone (from each tail's pre-render to its end: describe()'s
+    `tailReleasedRenders=`), and the hand-back cases assert that 0 (shell inv.
+    97 item 3 (k)); the sabotage that makes the pump render the tail as before
+    counts it. `assert-render-policy liveReleasedRenders=` bounds the raw
+    process-wide count. NOT a product-wide zero, and not asserted as one: a disarm
     that hands back AT ONCE (a folder's child while the folder stays live, a
     pass that also arms, a stopped transport) still releases before the pump
     has adopted the plan without the member, so the pump may render it for up

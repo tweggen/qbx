@@ -20,10 +20,14 @@
   reads silence for its delay (twLivePlan::carryDelayLine); the windows on
   Stay start after it. (2) Flip's own channel is silent for ~4680 frames at
   its SECOND arm (its latent insert starts empty). Flip's channel is
-  asserted over its first arm only. Filed: (1) QBX-441, (2) QBX-442; and
-  Flip's channel at its disarms is QBX-440's (with the latent chain its
-  re-summed page can land after the queued lead: 1025 frames in 1 of 3
-  runs).
+  asserted over its first arm only. Filed: (1) QBX-441, (2) QBX-442.
+  QBX-454 (design S, closing QBX-440): Flip's channel is asserted THROUGH both
+  disarms (gap and level windows, its second arm's QBX-442 hole left out:
+  [190000, 206000)) in all three sections, and Stay's windows stand under the
+  latent departing chain. With the old tail plan kept for members that stay
+  (the sabotage that renders the tail on the pump) STAY lost 1024 - 2048
+  frames at the second disarm in every section (243712+1024, 244736+1024,
+  245760+2048) - QBX-440's staying-track exposure.
 
   (C) QBX-452 - grow.wav: Third (no clip, so silent; tw.test.clap.latency
   4800, armed with Stay) keeps Stay aligned by 4800, and Flip goes to 9600,
@@ -356,12 +360,15 @@
     <assert-input-meter trackPath="0" contains=" tailTimeouts=0 split="/>
     <assert-input-meter trackPath="0" contains=" holdTimeouts=0 "/>
     <assert-input-meter trackPath="0" contains=" tailPreRenders=6 tailCompletes=6 tailCancels=0 "/>
+    <assert-input-meter trackPath="0" contains=" tailReleasedRenders=0"/>
     <!-- QBX-454 (plugins inv. 71, playback inv. 22): THE READER. No live
-         thread rendered a processor it did not own - the old tail rendered
-         the released departing member between the freeze path's pages - and
-         the pump played the worker's pre-rendered tail. -->
+         thread rendered a processor it did not own during a hand-back
+         (tailReleasedRenders, inv. 71's count from each tail's pre-render
+         to its end) - the old tail rendered the released departing member
+         between the freeze path's pages - and the pump played the worker's
+         pre-rendered tail. -->
     <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"
-                          liveReleasedRenders="0" minTailPlayedFrames="1024"/>
+                          minTailPlayedFrames="1024"/>
   </actions>
 
   <assertions>

@@ -95,12 +95,16 @@ class MidiOutScheduler;
  * for, and the arm's gate likewise applies only to a top-level member that
  * joins (QBX-436).
  *
- * Step 5's window is the one place where a freeze worker and the pump can both
- * reach a processor. That is not an oversight: zero overlap and zero gap cannot
- * both be had, the design chose zero gap (the epoch gate plus a crossfade), and
- * the ownership guard exists precisely so the overlap costs a counted silence
- * (`liveOwnedRefusals`) rather than a corrupted voice. The second bump is what
- * makes it self-healing.
+ * Step 5's window was the one place where a freeze worker and the pump could
+ * both reach a processor: the tail rendered released processors between the
+ * freeze path's pages. QBX-454 (design S; shell inv. 97 item 3 (k), playback
+ * inv. 22) closes it for a top-level hand-back while playing: steps 1-4 wait
+ * until the pump's TAIL WORKER has rendered the departing members ahead into
+ * a buffer while they were still owned (stage PreRender), the tail plan then
+ * plays that buffer and renders none of them (stage Handback), and members
+ * that stay keep the tail plan too. Any other disarm still hands back at once,
+ * where up to one pump block may meet a released processor (plugins inv. 71
+ * counts it).
  *
  * THREADING. Everything here is the main thread. The pump is the only thread
  * that touches the ring, and nothing in this class does - design section 4.
@@ -808,6 +812,13 @@ private:
     // Cumulative over the monitor's life (describe()'s APPENDED tail fields).
     quint64 tailPreRenders_ = 0, tailCompletes_ = 0, tailCancels_ = 0, tailRunOuts_ = 0;
     quint64 tailFramesRendered_ = 0, tailFramesPlayed_ = 0, tailWaits_ = 0;
+    // plugins inv. 71's counter (liveReleasedRenders) over the hand-backs
+    // only: its value when the tail in flight began, and the renders of
+    // released processors by a live thread summed over every hand-back from
+    // its pre-render to its end - the reader's gate, which a disarm that
+    // hands back at once (stopped, a folder's child) cannot pollute.
+    std::uint64_t tailReleasedAtStart_ = 0;
+    quint64       tailReleasedRenders_ = 0;
     // The worker is done (or never started): release, cut, hold, un-wire -
     // the disarm's own hand-back, deferred until no thread renders the
     // departing members - and, `republish`, the tail plan again carrying the

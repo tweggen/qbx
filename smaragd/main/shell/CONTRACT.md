@@ -5232,7 +5232,11 @@ race on freed memory, which a passing run cannot show).
        The departing members stay owned while their tail is rendered: the
        owned-set sync keeps them (`syncOwned_`).
        `describe()`'s APPENDED `tailPreRenders= tailCompletes= tailCancels=
-       tailRunOuts= tailRendered= tailPlayed= tailWaits=`. THE COST, per
+       tailRunOuts= tailRendered= tailPlayed= tailWaits=` and, after them,
+       `tailReleasedRenders=` - plugins inv. 71's count of live-thread renders
+       of a released processor, summed from each tail's pre-render to its end
+       (0: the author's rule; a disarm that hands back at once, outside a
+       tail, is not counted there). THE COST, per
        hand-back: one render of the departing chain over the cap off the live
        thread (the report's model: ~150 ms at 27x, ~570 ms at 7x) and the
        re-summed page that much later; ~1.5 MB (the buffer holds the members'
@@ -5383,11 +5387,13 @@ windows through its held disarm, QBX-440's criterion - and
 (gap and level) through both disarms in all three sections, `live_handback_phase`
 (C) covers the whole hand-back and its new (E) is QBX-445's H2, and
 `live_handback_long_hold` is H3; each ends with the reader -
-`assert-render-policy liveReleasedRenders="0" minTailPlayedFrames="1024"`
-(plugins inv. 71: no live thread rendered a released processor; the pump
-played the worker's buffer) and `tailPreRenders=N tailCompletes=N
-tailCancels=0` - and `live_handback_no_doubling` checks the worker is Qt-free
-(`assert-qt-free`). `playback_test` "QBX-454" is the deterministic half
+`tailReleasedRenders=0` (plugins inv. 71: no live thread rendered a released
+processor during a hand-back), `assert-render-policy
+minTailPlayedFrames="1024"` (the pump played the worker's buffer) and
+`tailPreRenders=N tailCompletes=N tailCancels=0` - and
+`live_handback_no_doubling` checks the worker is Qt-free (`assert-qt-free`)
+and that a seek during the tail cancels it and hands the member back (its
+page brings it back at the new position). `playback_test` "QBX-454" is the deterministic half
 (playback inv. 22), including the heavy-instrument fixture.
 **The late take is gone (proposal 60 M11, QBX-415).** M10 merged ahead of M11
 with a KNOWN LIMIT the author accepted on 2026-12-12: with constrain off, a take

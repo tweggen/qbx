@@ -255,12 +255,15 @@
          seek cancelled is counted as such. -->
     <assert-input-meter trackPath="0" contains=" tailTimeouts=0"/>
     <assert-input-meter trackPath="0" contains=" tailPreRenders=4 tailCompletes=3 tailCancels=1 "/>
+    <assert-input-meter trackPath="0" contains=" tailReleasedRenders=0"/>
     <!-- QBX-454 (plugins inv. 71, playback inv. 22): THE READER. No live
-         thread rendered a processor it did not own - the old tail rendered
-         the released departing member between the freeze path's pages - and
-         the pump played the worker's pre-rendered tail. -->
+         thread rendered a processor it did not own during a hand-back
+         (tailReleasedRenders, inv. 71's count from each tail's pre-render
+         to its end) - the old tail rendered the released departing member
+         between the freeze path's pages - and the pump played the worker's
+         pre-rendered tail. -->
     <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"
-                          liveReleasedRenders="0" minTailPlayedFrames="1024"/>
+                          minTailPlayedFrames="1024"/>
     <assert-qt-free maxViolations="0" minScopes="3"/>
   </actions>
 

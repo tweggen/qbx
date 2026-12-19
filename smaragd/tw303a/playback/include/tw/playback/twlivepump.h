@@ -21,7 +21,10 @@
 // One std::thread per active live lane. Once per device block it walks the
 // plan, renders every live-owned track through its own processors, sums the
 // closure, and pushes ONE position-stamped entry into the live ring. It is the
-// only thread allowed to call `render()` on a live-owned processor.
+// only thread allowed to call `render()` on a live-owned processor - with one
+// exception it controls itself (QBX-454, playback inv. 22): its TAIL WORKER
+// renders the departing members of a hand-back that the pump handed it at a
+// block boundary, and the pump renders none of those from then on.
 //
 // WHAT IT MAY DO (threading contract, design §4): take a live-owned processor's
 // own `mutex_` (bounded — that processor is not being rendered by anybody
