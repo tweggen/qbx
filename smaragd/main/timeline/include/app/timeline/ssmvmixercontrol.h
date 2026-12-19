@@ -283,6 +283,14 @@ public:
     bool tkClickMonitor();
     QString tkDescribeMonitorMenu( const QString &which );
     bool tkPickMonitorMenu( const QString &which, const QString &label );
+    // TEST ENTRY POINT for the ARM button's right-click menu (QBX-465). It
+    // builds that menu through buildChannelMenu_ -- the builder the gesture
+    // uses -- walks `path` (item labels separated by '>', e.g.
+    // "Input device > File input (...) > Mono > 2") and TRIGGERS the leaf, so
+    // the input pick runs exactly the code a user's click runs (the verb, the
+    // recording channels, the second verb, one macro). False when any step of
+    // the path is missing, disabled or not a submenu where one is needed.
+    bool tkPickArmMenu( const QString &path );
 
 private slots:
     // Proposal 34: one metering tick. Reads this track's frozen page at the

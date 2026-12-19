@@ -6103,3 +6103,97 @@ the picker (a switch shows the new device's stored input; writing it back
 would write the same value, which no case can tell from no write), the
 dialog on screen and its message boxes. Hand check (author, Windows/ASIO):
 patch the cable into input 9, choose Input 9, measure.
+
+## inv. 107 — an input picked, changed or added on an ARMED track is HEARD: the live lane asks the device for every channel a track listens on before it opens it, and a channel set the device defers (ASIO, its driver held running) is landed by re-opening the lane (QBX-465)
+
+The author's report (2026-12-19, Windows, ASIO, an audio input): new track,
+arm, monitor Auto or On, play - nothing, correctly, no input is chosen; choose
+an input, play - STILL nothing. Choosing the input before arming worked.
+
+1. **THE LIVE LANE ASKS FOR THE CHANNELS A TRACK LISTENS ON, NOT ONLY THE ONES
+   IT RECORDS.** `ensureInput()` hands the device the union of the track's
+   recording channels (`SObject::recordingChannels_`) and the mask of its
+   `audio:<device>:<mask>` (what `SLiveAudioInputSource` reads; mask 0 means
+   input 1). It asked for the recording channels alone, and the two are
+   written by different code: the input verb writes the mask, the head's menu
+   writes the recording channels - AFTER its first `set-track-input`, which on
+   an armed track has already made it live. So the device opened on input 1
+   (the default recording channel) for a track listening on input 3, and the
+   bare verb (no recording channels at all) did the same for good.
+2. **A DEFERRED CHANNEL SET IS LANDED, NOT WAITED FOR.** On ASIO the input and
+   the live output are one refcounted driver (devices inv. 31), and the input
+   set changes only while it is stopped (devices inv. 32): the head's second
+   verb, a channel changed while monitored, or a second armed track on another
+   input asks for a wider set while the live output runs the driver, and the
+   device defers it to "the next start" - which never comes while the lane
+   monitors. `CaptureBridge::inputChannelsDeferred()` says so (the device's
+   own `requestChannels() == 1`, asked again after the open), and
+   `reconcileInputChannels_()` then re-opens BOTH ends - pump stopped, master
+   closure ended, `closeLive()`, the bridge closed, the input opened with the
+   whole set, `openLive()`, republished with a reposition and a chase -
+   inv. 96's device re-open, for the input. The closure, its ownership and its
+   exclusion stay. At once while the transport is stopped (asked at the end of
+   every `refresh()` and on the demand tick); while the frozen lane holds the
+   device (playing, recording, a count-in) it waits for the stop, under
+   inv. 96's take-in-progress safety, and a take's bridge hold defers it to
+   the stop that ends the take. ONE re-open per set: a set still deferred
+   after it (another application holds the driver) is logged and left, never
+   retried every 40 ms; the guard clears when a re-open lands or the device
+   is let go.
+3. **WHAT IS NOT A CHANGE.** A re-open happens only for a set the device
+   DEFERRED - never on a backend that opens every channel (WASAPI, ALSA,
+   CoreAudio, the file input by default), so this costs Linux and macOS
+   nothing. The monitored signal gaps for the re-open (about one device open,
+   stopped only); that is the price inv. 96 already pays for an output device
+   switch while armed.
+4. **`describe()` REPORTS IT**, appended: ` inMask=0x<hex> inPending=<0|1>
+   inReopens=<n>` - the set asked for, whether the device deferred it, and the
+   re-opens made this project.
+
+Gate: `live_input_after_arm` (RUN_SERIAL, wall clock), on the shared-driver
+emulation (`SMARAGD_AUDIO_INPUT_DEMAND_CHANNELS=1`, devices inv. 32's
+amendment: the file input and the capture output share one emulated ASIO
+driver) and `test_channels4.wav` (480 Hz, inputs at rms 0.5 / 0.25 / 0.125 /
+0.0625, so a two-sided band names the input heard). Through the head's own
+menu builder (`pick-arm-menu`, `track-head-toggle`): A the author's steps with
+monitor On, input 3: not live and "NOT MONITORED: it has no input selected"
+before the pick, then `inMask=0x5 inPending=0 inReopens=0`, input peak and
+rms 0.125 in the capture; B the same with monitor Auto; C the bare verbs
+(`arm-track`, `set-monitor-mode`, `set-track-input audio:file:4`); D input
+before arm (`inMask=0x4`); E input 2 monitored, then input 4: the re-open
+logged, `inMask=0xa inPending=0 inReopens=1`, rms 0.0625; F a second armed
+track picking input 3 while input 2 is heard: `inMask=0x7`, one re-open,
+rms 0.375 (the two inputs' sum); G the MIDI sibling.
+WATCHED FAILING ON MAIN 62a9f730 (the same case and emulation, main's
+shell and record bytes): input peak 0 and the band missed in A, B, C, E and
+F; D and G pass, as D did by hand; every describe assertion fails (the
+fields are new).
+SABOTAGE (each arm built from the harness's own saved bytes, restored and
+rebuilt after): **S1** item 1 reverted (the recording channels
+alone) fails C's peak and band (the bare verb is never asked again, so nothing
+re-opens) and the describe assertions of A, B and F, whose audio item 2 then
+rescues with a re-open (`inReopens=1` where none is due); **S2** item 2's
+re-open made a no-op fails E and F (peak, band, the log line, `inPending=1`);
+**S3** the bridge dropping the device's deferral answer fails the same E and
+F; **S5** main with the emulation OFF passes every audio assertion - the
+defect was invisible to the suite until the backend deferred.
+**NOT GATED:** the ASIO driver itself (not compiled on Linux, and no CI job
+has ASIO hardware); the emulation is the gate's model of devices inv. 31/32,
+so a driver that behaves otherwise is a hand check. The re-open while PLAYING
+landing at the stop (no case plays here; inv. 96's same guard is gated by
+`live_output_device_switch`). The one-retry guard (a set still deferred after
+a re-open needs a second holder of the driver, which the emulation does not
+model). A device CHANGE while armed on ASIO (one driver at a time; outside
+this ticket). The head menu's undo (its recording channels are a direct model
+write, so an undo of "Set track input" restores the input and not the
+recording channels - recorded, not changed here). MIDI and keyboard inputs
+are siblings, not subjects: an input picked after the arm goes through the
+same `set-track-input` -> `liveLanesChanged()` re-derivation and no device
+channel set is involved (section G gates the MIDI case: live, its source on
+the instrument, no reason shown - green on main too).
+HAND CHECKS (author, Windows, ASIO): the report's steps exactly - a new
+track, arm, monitor On (and again with Auto), play the instrument into an
+input other than input 1 (silence), pick that input from the arm button's
+right-click menu, play: heard at once, no re-arm. Then, still armed and
+monitored, pick another input: heard after a short gap. Then arm a second
+track on a third input while the first is monitored: both heard.

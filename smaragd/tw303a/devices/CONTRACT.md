@@ -345,6 +345,24 @@ Invariants:
     change already uses. Nobody having asked means INPUT 0 ALONE, matching
     `SObject::DEFAULT_RECORDING_CHANNELS`, so a pro interface's sixteen inputs
     are not opened merely because it has sixteen.
+    AMENDED BY QBX-465 (2026-12-19): "applied at the next start" is NEVER for
+    a monitored input - the live lane's output runs the same driver (inv. 31)
+    for as long as it monitors - so a consumer must ask for every channel it
+    will read BEFORE the first open, and must not take an open device as an
+    answer. `requestChannels()` returning 1 is the only place the deferral is
+    said, so `CaptureBridge` asks again after the open and keeps that answer
+    (`inputChannelsDeferred()`); the shell re-opens both ends for it (shell
+    CONTRACT inv. 107). THE RULE HAS A HEADLESS TWIN:
+    `SMARAGD_AUDIO_INPUT_DEMAND_CHANNELS=1` makes `FileAudioInput` and
+    `CaptureBackend` share one process-wide emulated driver
+    (`src/shared_driver_emulation.h`) - input 0 alone when nobody asked, a set
+    changed only while neither runs it (a request otherwise returns 1 and
+    lands at the next driver start), released when both let go, and every
+    channel outside the open set delivered SILENT, as inv. 33's unconverted
+    channels are. Off by default, where `FileAudioInput::requestChannels()`
+    stays the no-op it was. Before it, no backend in the suite deferred
+    anything, so a defect of the form "asked for the channel too late" was
+    green on Linux and silent on Windows (`live_input_after_arm`).
 33. **THE CAPTURE STREAM IS NOT COMPACTED: bit n is input n, everywhere.**
     Opening inputs {0, 5} yields a SIX-channel stream whose channels 1-4 are
     silent, not a two-channel one. Compacting would be the memory-efficient

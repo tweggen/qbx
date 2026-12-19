@@ -402,6 +402,34 @@ private:
     QString item_;
 };
 
+// pick-arm-menu -- one item of the track head's ARM-button right-click menu
+// (QBX-465): the input device and channel picker, and its Monitor submenu.
+//
+//   trackPath = "0"   index-path; the lane must have a HEAD with an R button
+//   item      = ""    the label path, steps separated by '>', e.g.
+//                     "Input device > File input (../test_autosaw.wav) > Mono > 2"
+//                     or "Input device > None" or "Monitor > On"
+//
+// The menu is built by the head's own builder and the leaf is TRIGGERED, so
+// the pick runs the code a user's click runs: for a device channel that is
+// set-track-input, the head's recording channels and set-track-input again,
+// in one macro. Not undoable itself (`<undo/>` reverses what it pushed).
+// REFUSED when the lane has no head or R button, or any step is missing,
+// disabled or of the wrong kind.
+class SPickArmMenuAction : public SAction {
+public:
+    QString name() const override { return QStringLiteral( "pick-arm-menu" ); }
+    QStringList knownAttributes() const override
+    { return { QStringLiteral( "trackPath" ), QStringLiteral( "item" ) }; }
+    SApplyResult apply( SProject *project ) override;
+    void writeXml( QDomElement &elem ) const override;
+    bool readXml( const QDomElement &elem, int version ) override;
+
+private:
+    QString trackPath_ = QStringLiteral( "0" );
+    QString item_;
+};
+
 // assert-monitor-menu -- the Monitor menu of a lane's LIVE head (QBX-143).
 //
 //   trackPath = "0"

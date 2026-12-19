@@ -8,6 +8,8 @@
 
 #include "tw/core/twsyslog.h"
 
+#include "shared_driver_emulation.h"
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -123,6 +125,7 @@ int CaptureBackend::startOutput()
     }
 
     running_.store(true, std::memory_order_relaxed);
+    if (shareddriver::enabled()) shareddriver::outputStarted();   // QBX-465
     pumpRunning_.store(true, std::memory_order_relaxed);
     pump_ = std::thread([this] { pumpLoop(); });
     return 0;
@@ -132,7 +135,8 @@ int CaptureBackend::stopOutput()
 {
     pumpRunning_.store(false, std::memory_order_relaxed);
     if (pump_.joinable()) pump_.join();
-    running_.store(false, std::memory_order_relaxed);
+    const bool was = running_.exchange(false, std::memory_order_relaxed);
+    if (was && shareddriver::enabled()) shareddriver::outputStopped();   // QBX-465
     return 0;
 }
 

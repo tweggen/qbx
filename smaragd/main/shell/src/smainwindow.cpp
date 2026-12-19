@@ -4975,6 +4975,15 @@ bool SMainWindow::clickMonitorSpeaker( const QString &trackPath,
     return v->tkClickMonitorSpeaker( track, button, item );
 }
 
+bool SMainWindow::pickArmMenu( const QString &trackPath, const QString &path )
+{
+    SStdMixerView *v = ensureArranger_();
+    if( !v ) return false;
+    STrack *track = trackAtPath_( trackPath );
+    if( !track ) return false;
+    return v->tkPickArmMenu( track, path );
+}
+
 QString SMainWindow::describeMonitorMenu( const QString &trackPath, const QString &which )
 {
     SStdMixerView *v = ensureArranger_();

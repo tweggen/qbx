@@ -1744,6 +1744,36 @@ bool SSMVMixerControl::tkPickMonitorMenu( const QString &which, const QString &l
     return false;
 }
 
+bool SSMVMixerControl::tkPickArmMenu( const QString &path )
+{
+    if( !qArm_ || liveInputRefused_ ) return false;   // no R, no menu (QBX-396)
+    QStringList steps;
+    for( const QString &s : path.split( QLatin1Char( '>' ) ) )
+        if( !s.trimmed().isEmpty() ) steps << s.trimmed();
+    if( steps.isEmpty() ) return false;
+    QMenu holder;
+    if( !buildChannelMenu_( holder ) ) return false;
+    QMenu *m = &holder;
+    for( int i = 0; i < steps.size(); ++i ) {
+        QAction *hit = nullptr;
+        for( QAction *a : m->actions() ) {
+            const QString label = a->menu() ? a->menu()->title() : a->text();
+            if( !a->isSeparator() && label == steps[i] ) { hit = a; break; }
+        }
+        if( !hit || !hit->isEnabled() ) return false;
+        const bool leaf = ( i + 1 == steps.size() );
+        if( !leaf ) {
+            if( !hit->menu() ) return false;
+            m = hit->menu();
+            continue;
+        }
+        if( hit->menu() ) return false;
+        hit->trigger();
+        return true;
+    }
+    return false;
+}
+
 bool SSMVMixerControl::tkClickToggle( const QString &which, bool on )
 {
     QPushButton *b = nullptr;

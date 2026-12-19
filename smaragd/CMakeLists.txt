@@ -1224,6 +1224,17 @@ if(TEST qxa.live_rederive_audio)
         RUN_SERIAL TRUE
         ENVIRONMENT "SMARAGD_RENDER_TIMEOUT_MS=180000;SMARAGD_CAPTURE_SPEED=1;SMARAGD_AUDIO_INPUT_BACKEND=file:../test_autosaw.wav")
 endif()
+# QBX-465 (shell inv. 107): an input picked AFTER the arm is heard, and a
+# channel changed while monitored is heard, on a driver that opens only the
+# input channels asked for and changes that set only while it is stopped --
+# ASIO's rule, emulated by SMARAGD_AUDIO_INPUT_DEMAND_CHANNELS for the file
+# input and the capture output (devices inv. 32). The 4-channel 480 Hz fixture
+# tells the channels apart by level; wall-clock windows, so RUN_SERIAL.
+if(TEST qxa.live_input_after_arm)
+    set_tests_properties(qxa.live_input_after_arm PROPERTIES
+        RUN_SERIAL TRUE
+        ENVIRONMENT "SMARAGD_RENDER_TIMEOUT_MS=180000;SMARAGD_CAPTURE_SPEED=1;SMARAGD_AUDIO_INPUT_BACKEND=file:../test_channels4.wav;SMARAGD_AUDIO_INPUT_DEMAND_CHANNELS=1")
+endif()
 # QBX-431 (shell inv. 100): an armed MIDI-input track under Auto/Default is
 # live while PLAYING, its live notes on top of its sequenced ones (wall-clock
 # live instrument windows, live_instrument_merge's construction), Off silences

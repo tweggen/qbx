@@ -106,6 +106,14 @@ bool CaptureBridge::start( const CaptureBridgeParams &params )
             return false;
         }
     }
+    // QBX-465: ASK AGAIN, NOW THAT IT IS OPEN, AND KEEP THE ANSWER. The request
+    // above is stored by a device that is not open yet and applied inside
+    // openDevice(), whose result says nothing about it: an ASIO device whose
+    // driver the OUTPUT already runs defers the new set to the next driver
+    // start, and the channel never reaches the stream. requestChannels() is
+    // grow-only and idempotent, and its 1 is the only place that is said.
+    inputChannelsDeferred_ = params.inputChannelMask
+                             && input_->requestChannels( params.inputChannelMask ) == 1;
 
     writerFactory_ = params.writerFactory;
 
