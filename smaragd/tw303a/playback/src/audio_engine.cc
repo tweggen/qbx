@@ -123,6 +123,8 @@ length_t AudioEngine::pullBlock(float* const* outChannels, std::size_t nChannels
     if (root != rtHeldRoot_) {
         currentFrozenPage_ = nullptr;
         prevFrozenPage_ = nullptr;
+        nextFrozenPage_ = nullptr;   // QBX-464: another root's page
+        nextFrozenRoot_ = nullptr;
         pageFrameOffset_ = 0;
         cachedPageValidFrames_ = 0;
         rtHeldRoot_ = root;
@@ -147,6 +149,7 @@ length_t AudioEngine::pullBlock(float* const* outChannels, std::size_t nChannels
                         + readAhead_.load(std::memory_order_relaxed));
         currentFrozenPage_ = nullptr;
         prevFrozenPage_ = nullptr;
+        nextFrozenPage_ = nullptr;   // QBX-464
         pageFrameOffset_ = 0;
         cachedPageValidFrames_ = 0;
         resetResamplers();
@@ -625,6 +628,29 @@ void AudioEngine::updateFrozenPage(uint64_t desiredPos, twComponent *root) {
         }();
         bool lockBusy = false;
         if (!handed) page = root->getPageIfExists(pageStartPos, lockBusy);
+        // QBX-464 (playback inv. 23): A BUSY LOCK AT A CROSSING IS NOT A MISS.
+        // The lookup above is a try-lock, and a demand worker installing a
+        // page or the readahead walking the cache holds that lock often while
+        // a re-freeze runs. Inside a page that costs nothing (the held page
+        // covers the position); at the crossing into the next page nothing is
+        // held, and the pull came up short - silence for the rest of the
+        // block and a stalled clock, which shifts the live lane after it
+        // (QBX-464: a 768-frame stall in live_folder_instrument_lag's
+        // constrain-on onset). So the pull looks the next page up ahead of
+        // the crossing (the steady-state branch below), and a crossing whose
+        // own lookup is busy takes THAT page instead of nothing. It goes
+        // through the same ladder a lookup result does - the fast path, the
+        // stale fallback, the holds - so it is served exactly as if the
+        // lookup had returned it. Only when busy: a lookup that ran is the
+        // authority on what the cache holds now.
+        bool fromLookAhead = false;
+        if (!handed && !page && lockBusy && nextFrozenPage_ &&
+            nextFrozenRoot_ == root &&
+            nextFrozenPage_->startPosition == pageStartPos &&
+            nextFrozenPage_->generation.load() == nextFrozenGen_) {
+            page = nextFrozenPage_;
+            fromLookAhead = true;
+        }
         // Proposal 60 M8: while a running flip is pending, a page of the NEW
         // alignment is never adopted at the OLD offset; the old offset is
         // served from old pages until maybeFlipReadAhead_() moves.
@@ -764,8 +790,11 @@ void AudioEngine::updateFrozenPage(uint64_t desiredPos, twComponent *root) {
             } else {
                 // Gap is large or negative: serious issue
                 if (gapLogCounter++ % 10 == 0 || gap < 0) {
-                    TW_LOGW( "playback", "[AUDIO] Page MISSING: playback wants=%llu, readahead computed=%llu, gap=%lld frames (%.2f sec at 48k) ***SILENCE***",
-                            pageStartPos, readaheadComputedUpTo_.load(std::memory_order_acquire), gap, (double)gap / 48000.0 );
+                    TW_LOGW( "playback", "[AUDIO] Page MISSING: playback wants=%llu, readahead computed=%llu, gap=%lld frames (%.2f sec at 48k) ***SILENCE*** (%s; page epoch %lld, now %llu, held %d)",
+                            pageStartPos, readaheadComputedUpTo_.load(std::memory_order_acquire), gap, (double)gap / 48000.0,
+                            lockBusy ? "MISS-lock-busy" : page ? "MISS-not-current" : "MISS-absent",
+                            page ? (long long)page->contentEpoch.load() : -1LL,
+                            (unsigned long long)epochNow, page ? (int)heldBack(page) : -1 );
                 }
             }
 
@@ -776,8 +805,33 @@ void AudioEngine::updateFrozenPage(uint64_t desiredPos, twComponent *root) {
             pageFrameOffset_ = 0;
             readaheadCv_.notify_one();
         }
+        if (fromLookAhead && currentFrozenPage_ && currentFrozenPage_.get() == page.get())
+            busyCrossingsServed_.fetch_add(1, std::memory_order_relaxed);
     } else {
         notePageLookup(PageLookup::Held);
+        // QBX-464: THE LOOK-AHEAD. In the last quarter of the held page, look
+        // the next one up (the same try-lock) until a valid page is in hand,
+        // and again whenever it has gone stale or been repurposed. A busy
+        // attempt keeps what was there; a stale page is kept until a valid
+        // newer one is seen (it is still the stale fallback proposal 16 would
+        // serve). No allocation: a shared_ptr copy, as every lookup is.
+        const offset_t nextStart = pageStartPos + (offset_t) pageSize;
+        if ((offset_t) desiredPos + (offset_t) (pageSize / 4) >= nextStart) {
+            const bool have = nextFrozenPage_ && nextFrozenRoot_ == root &&
+                nextFrozenPage_->startPosition == nextStart &&
+                nextFrozenPage_->generation.load() == nextFrozenGen_ &&
+                nextFrozenPage_->validAspects != 0 &&
+                nextFrozenPage_->contentEpoch.load() >= epochNow;
+            if (!have) {
+                bool busy = false;
+                std::shared_ptr<twOutputPage> p = root->getPageIfExists(nextStart, busy);
+                if (p && p->validAspects != 0 && p->startPosition == nextStart) {
+                    nextFrozenGen_  = p->generation.load();
+                    nextFrozenPage_ = std::move(p);
+                    nextFrozenRoot_ = root;
+                }
+            }
+        }
     }
 
     // ONE tail, reached by every branch: the cursor is DERIVED from the page we
@@ -827,6 +881,7 @@ void AudioEngine::seekTo(uint64_t offsetSamples) {
     setRootReadPos_((int64_t) offsetSamples + readAhead_.load(std::memory_order_relaxed));
     currentFrozenPage_ = nullptr;  // Clear frozen page cache
     prevFrozenPage_ = nullptr;
+    nextFrozenPage_ = nullptr;     // QBX-464
     pageFrameOffset_ = 0;
 
     // Reset read-ahead state chain on seek (may skip pages)
@@ -1027,6 +1082,7 @@ void AudioEngine::maybeFlipReadAhead_(twComponent *root, uint64_t want) {
     // The cursor is re-derived from the new position by updateFrozenPage().
     currentFrozenPage_ = nullptr;
     prevFrozenPage_ = nullptr;
+    nextFrozenPage_ = nullptr;   // QBX-464
     pageFrameOffset_ = 0;
     cachedPageValidFrames_ = 0;
     flipHoldEpoch_ = 0;
@@ -1091,6 +1147,7 @@ void AudioEngine::configureResampling(uint32_t inRate, uint32_t outRate) {
 }
 
 std::atomic<std::uint64_t> AudioEngine::rerootHandoffsAdopted_{0};
+std::atomic<std::uint64_t> AudioEngine::busyCrossingsServed_{0};
 std::atomic<std::uint64_t> AudioEngine::supersededRootDemands_{0};
 
 const std::shared_ptr<twOutputPage> *

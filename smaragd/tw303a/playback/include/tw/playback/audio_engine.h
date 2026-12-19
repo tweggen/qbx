@@ -459,6 +459,14 @@ public:
     static std::uint64_t rerootHandoffsAdopted()
     { return rerootHandoffsAdopted_.load(std::memory_order_relaxed); }
 
+    /// QBX-464: process-wide count of page CROSSINGS whose own lookup found
+    /// the cache's try-lock busy and that were served from the page the pull
+    /// had looked up ahead of the crossing (nextFrozenPage_) instead of
+    /// coming up short. Cumulative; the witness that the look-ahead, not a
+    /// lucky lookup, carried a crossing. See the playback CONTRACT inv. 23.
+    static std::uint64_t busyCrossingsServed()
+    { return busyCrossingsServed_.load(std::memory_order_relaxed); }
+
     /// QBX-336: process-wide count of readahead demands REFUSED because the
     /// root the pass had copied was no longer the published one by the time
     /// the scheduler would have planned it (CONTRACT "The frozen lane
@@ -549,6 +557,7 @@ private:
     std::atomic<twComponent *>    handoffRoot_{nullptr};
     std::atomic<bool>             handoffReady_{false};
     static std::atomic<std::uint64_t> rerootHandoffsAdopted_;
+    static std::atomic<std::uint64_t> busyCrossingsServed_;   // QBX-464
     static std::atomic<std::uint64_t> supersededRootDemands_;
     // Pull thread only: set by a root change and by a seek, cleared once the
     // playhead reaches a page the handoff does not hold.
@@ -573,6 +582,14 @@ private:
     // Maintains sequential frozen pages for state continuity during playback
     std::shared_ptr<twOutputPage> currentFrozenPage_;
     std::shared_ptr<twOutputPage> prevFrozenPage_;  // For state resumption
+    // QBX-464 (playback inv. 23): THE NEXT PAGE, looked up by the pull thread
+    // ahead of the crossing into it (the last quarter of the held page), with
+    // the root it came from and its generation then. Pull thread only. Used
+    // ONLY when the crossing's own lookup finds the cache's try-lock busy, and
+    // then fed to the same adoption ladder a lookup result goes through.
+    std::shared_ptr<twOutputPage> nextFrozenPage_;
+    const twComponent *nextFrozenRoot_ = nullptr;
+    uint64_t nextFrozenGen_ = 0;
     uint64_t currentPageStartPos_;
     size_t pageFrameOffset_;  // Current offset within page's sample buffer
     uint64_t currentPageGeneration_{0};  // Track page generation to detect invalidation

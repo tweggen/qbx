@@ -64,6 +64,23 @@
   gated since QBX-436 (live_folder_child_flip, and the two continuity
   windows of (D) below).
 
+  AMENDED BY QBX-464 (2026-12-19): "both lanes leave the same pump block, so
+  the difference carries no scheduling jitter" holds for two onsets in ONE
+  block. Here L (Back, ~240000) and R (the instrument, ~288000 + lag) are
+  ~48000 - 52800 frames apart, and anything that stalls the engine clock
+  BETWEEN them lands in R - L whole: a short frozen pull stalls the clock
+  (playback inv. 16b/21) and the live lane after it plays that many frames
+  later. Main CI at b06b7ac9 measured it in (C): `Page MISSING wants=262144`
+  with the readahead at 458752 - the RT's page lookup is a try-lock, and
+  with constrain on the block [261888, 262912) crosses page 262144 (the play
+  starts at 96000 with 1024-frame blocks) - a 768-frame short pull, and
+  R - L = 52800 + 768 = 53568. The bounds stay EXACT: the stall is a product
+  glitch (silence and a 16 ms hold in the playback), and since QBX-464 a
+  crossing whose lookup finds the lock busy is served from the page the pull
+  looked up ahead of it (playback inv. 23). `assert-frozen-lane` after each
+  dump prints the cumulative `stallFrames` and `busyCrossingsServed`, so a
+  red onset names a stall at once.
+
   Env (CMakeLists.txt): SMARAGD_CAPTURE_SPEED=1, RUN_SERIAL; no audio input
   backend (both armed tracks are MIDI instrument tracks).
 -->
@@ -148,6 +165,8 @@
     <wait-ms ms="200"/>
     <toggle-playback play="0"/>
     <dump-playback-capture filename="lfi_off.wav" minFrames="230000"/>
+    <!-- QBX-464: printed, not bounded - the stalls so far (cumulative). -->
+    <assert-frozen-lane/>
     <!-- The hit on its material: the frozen render's 48000 (the sabotage
          measured 43200, the hit 4800 early). -->
     <assert-audio-onset filename="lfi_off.wav" channel="1" refChannel="0" startFrame="100000"
@@ -169,6 +188,7 @@
     <wait-ms ms="200"/>
     <toggle-playback play="0"/>
     <dump-playback-capture filename="lfi_on.wav" minFrames="230000"/>
+    <assert-frozen-lane/>
     <assert-audio-onset filename="lfi_on.wav" channel="1" refChannel="0" startFrame="100000"
                         minFrame="52800" maxFrame="52800"/>
     <arm-track trackPath="0,2" armed="0"/>
@@ -200,6 +220,7 @@
     <wait-playhead position="800000" timeoutMs="30000"/>
     <toggle-playback play="0"/>
     <dump-playback-capture filename="lfi_flip.wav" minFrames="600000"/>
+    <assert-frozen-lane/>
     <!-- Pair 1, before the arm (lag 0, D 0), and pair 2, after it (lag 4800,
          D 4800): both on the frozen render's 48000. -->
     <assert-audio-onset filename="lfi_flip.wav" channel="1" refChannel="0" startFrame="100000"
