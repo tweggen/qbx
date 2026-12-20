@@ -332,6 +332,16 @@ public:
     // run and were refilled from the pump's history of their input (see
     // render()'s `liveHistory`). Process-wide, reset with the two above.
     static std::uint64_t liveRefills();
+    // QBX-476 (plugins inv. 73): renders that came back unrendered with
+    // render()'s `preRollWanted` set - a restart reset the run between the
+    // caller's effectPreRollFrames() and its render(). Process-wide, never
+    // reset; read as a delta.
+    static std::uint64_t preRollRetries();
+    // QBX-476 (plugins inv. 73 (c)): restarts the latency poll (or a state
+    // re-read) honoured, every slot, process-wide, never reset. The live
+    // pump's chain pre-roll compares it across its renders: a restart in
+    // between emptied a processor it had already pre-rolled.
+    static std::uint64_t restartsHonoured();
     static void          resetLiveOwnedCounters();   // tests only
 
     // Frames render() has handed this slot's plugin(s) since construction,
@@ -528,13 +538,24 @@ public:
     // history, K the effect pre-roll's formula. Null - every frozen caller,
     // and the pump's own chain pre-roll at an arrival or a seek - resets
     // alone.
+    //
+    // `preRollWanted` (QBX-476, plugins inv. 73): non-null from a caller
+    // that can gather the effect pre-roll's input itself (twPluginInsert).
+    // When this page, decided under the lock, needs a pre-roll that preIn /
+    // preLen do not hold - a restart honoured between the caller's
+    // effectPreRollFrames() and this call reset the run - nothing is
+    // rendered or changed: `out` is zeroed, *preRollWanted is the length to
+    // gather, and the caller calls again with it (passing null then, so a
+    // second race renders without, as before). Otherwise *preRollWanted is
+    // 0 and the page is rendered. Null - the default - never defers.
     void render( const sample_t *const *in, sample_t **out, length_t len,
                  offset_t startPos, bool positional, int sampleRate,
                  std::shared_ptr<twOutputPage> *auxOut = nullptr,
                  const sample_t *const *key = nullptr, idx_t keyCh = 0,
                  const sample_t *const *preIn = nullptr, length_t preLen = 0,
                  std::uint32_t automationLag = 0,
-                 const twLiveInputHistory *liveHistory = nullptr );
+                 const twLiveInputHistory *liveHistory = nullptr,
+                 length_t *preRollWanted = nullptr );
 
     // --- the effect pre-roll (QBX-400, plugins inv. 40) ---------------------
     //
@@ -662,6 +683,9 @@ private:
     void  rebuild_nolock();
     void  ensureScratch_nolock();
     void  resetInstances_nolock();
+    // QBX-476 (plugins inv. 73): resetInstances_nolock() unless nothing has
+    // run through the instances since the last reset (instancesClean_).
+    void  resetInstancesIfUsed_nolock();
     // `startPos` and `positional` are what let an automated EFFECT place its
     // parameter events: a chunk's events are chunk-relative, but which values
     // they carry depends on where the chunk IS.
@@ -790,6 +814,10 @@ private:
     // start exactly where the last one ended is a discontinuity and resets it.
     offset_t lastEnd_        = 0;
     bool     haveLastEnd_    = false;
+    // QBX-476: true from a reset of the instances until the next process()
+    // through them (runChunked_nolock / runGenerator_nolock). False at
+    // construction: a fresh instance's state is the plugin's, not ours.
+    bool     instancesClean_ = false;
 
     // QBX-439: THE FREEZE PATH'S OWN RUN of a generator, beside lastEnd_
     // (which every renderer moves). `frozenOrigin_` is where the run's DSP was

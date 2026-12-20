@@ -407,12 +407,44 @@ void LiveGraphPump::runPreRoll( const twLivePlan &plan, offset_t from, offset_t 
     for( char m : preMask_ ) if( m ) ++tracks;
     TW_LOGD( "playback", "[live] chain pre-roll of %llu track(s) over [%lld, %lld)",
              (unsigned long long)tracks, (long long)from, (long long)to );
-    for( offset_t p = from; p < to; ) {
-        const length_t n = (length_t)std::min<offset_t>( (offset_t)block, to - p );
-        for( std::size_t ti = 0; ti < plan.tracks.size(); ++ti )
-            if( preMask_[ti] )
-                twlive::renderLiveTrack( rs_, plan, (int)ti, n, p, nullptr, 0, &preMask_ );
-        p += (offset_t)n;
+    // QBX-476 (plugins inv. 73 (c), playback inv. 25): A RESTART INSIDE THE
+    // PRE-ROLL RUNS IT AGAIN. The pre-roll is many renders, and the latency
+    // poll may honour a restart between two of them (the slot's lock is
+    // free there): it empties a latent effect the earlier blocks had
+    // filled, and the later blocks give it only the rest - in the pre-roll
+    // no input history is handed (renderLiveTrack), so nothing refills it -
+    // and the track then played that many frames of silence at `want`
+    // (live_flip_staying_latent: Flip 2953 frames at 98423, its arm). So the
+    // restart count is read across it; when it moved, the set forgets
+    // continuity, its bypass lines forget the timeline they were just fed
+    // (the second pass feeds it again), and the whole pre-roll runs again -
+    // twice at most, then it stands, counted. The count is process-wide:
+    // a restart of any slot reruns it, which costs a discarded render.
+    for( int pass = 0; ; ++pass ) {
+        const std::uint64_t restarts0 = audio::twPluginSlotProcessor::restartsHonoured();
+        for( offset_t p = from; p < to; ) {
+            const length_t n = (length_t)std::min<offset_t>( (offset_t)block, to - p );
+            for( std::size_t ti = 0; ti < plan.tracks.size(); ++ti )
+                if( preMask_[ti] )
+                    twlive::renderLiveTrack( rs_, plan, (int)ti, n, p, nullptr, 0, &preMask_ );
+            p += (offset_t)n;
+        }
+        if( audio::twPluginSlotProcessor::restartsHonoured() == restarts0 || pass >= 2 )
+            break;
+        preRollReruns_.fetch_add( 1, std::memory_order_relaxed );
+        TW_LOGD( "playback", "[live] a restart landed inside the chain pre-roll over "
+                 "[%lld, %lld); running it again", (long long)from, (long long)to );
+        for( std::size_t ti = 0; ti < plan.tracks.size(); ++ti ) {
+            if( ti >= preMask_.size() || !preMask_[ti] ) continue;
+            for( const std::shared_ptr<audio::twPluginSlotProcessor> &sp : plan.tracks[ti].inserts )
+                if( sp ) sp->forgetContinuity();
+        }
+        for( std::size_t i = 0; i < plan.delayLineCount(); ++i ) {
+            twLivePlan::DelayLine *l = plan.delayLine( i );
+            if( l && l->slot >= 0 && l->track >= 0 && (std::size_t)l->track < preMask_.size() &&
+                preMask_[(std::size_t)l->track] )
+                l->timeline = 0;
+        }
     }
     preRolls_.fetch_add( 1, std::memory_order_relaxed );
     preRollTracks_.fetch_add( tracks, std::memory_order_relaxed );
