@@ -144,13 +144,18 @@ int runCacheChild( const QString &root, const QString &src, int n )
 
 }   // namespace
 
-int main( int argc, char **argv )
+// This test's main(): run as `smaragd --unit-test media_cache_test` (QBX-471),
+// registered by smaragd_unit_test() in main/CMakeLists.txt.
+int smaragdUnitTest_media_cache_test( int argc, char **argv )
 {
     QCoreApplication app( argc, argv );
 
+    // Run from the smaragd binary (QBX-471), so the command line is
+    // `smaragd --unit-test media_cache_test [--cache-child root src n]`: the
+    // test's own arguments start at index 3.
     const QStringList args = app.arguments();
-    if( args.size() >= 5 && args.at( 1 ) == QLatin1String( "--cache-child" ) )
-        return runCacheChild( args.at( 2 ), args.at( 3 ), args.at( 4 ).toInt() );
+    if( args.size() >= 7 && args.at( 3 ) == QLatin1String( "--cache-child" ) )
+        return runCacheChild( args.at( 4 ), args.at( 5 ), args.at( 6 ).toInt() );
 
     tw::TwLog::instance().setCapacity( 8192 );
 
@@ -454,7 +459,9 @@ int main( int argc, char **argv )
         for( int i = 0; i < 4; ++i ) {
             auto *p = new QProcess;
             p->start( QCoreApplication::applicationFilePath(),
-                      { QStringLiteral( "--cache-child" ), root, src,
+                      { QStringLiteral( "--unit-test" ),
+                        QStringLiteral( "media_cache_test" ),
+                        QStringLiteral( "--cache-child" ), root, src,
                         QStringLiteral( "6" ) } );
             kids.push_back( p );
         }

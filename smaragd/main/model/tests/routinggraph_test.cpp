@@ -72,7 +72,9 @@ static void acceptedShape( const char *name, const std::initializer_list<Edge> &
     check( g.accept( next ), std::string( name ) + ": the edge is ACCEPTED" );
 }
 
-int main()
+// This test's main(): run as `smaragd --unit-test routinggraph_test` (QBX-471),
+// registered by smaragd_unit_test() in main/CMakeLists.txt.
+int smaragdUnitTest_routinggraph_test( int /*argc*/, char ** /*argv*/ )
 {
     std::printf( "=== sroute::Graph: the cycle shapes of proposal 55 D7 ===\n" );
 

@@ -25,7 +25,9 @@ void check( bool ok, const QString &what )
 
 } // namespace
 
-int main()
+// This test's main(): run as `smaragd --unit-test panscale_test` (QBX-471),
+// registered by smaragd_unit_test() in main/CMakeLists.txt.
+int smaragdUnitTest_panscale_test( int /*argc*/, char ** /*argv*/ )
 {
     // --- tick <-> value round trip, EXACT over the whole travel ---------------
     {

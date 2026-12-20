@@ -210,7 +210,9 @@ void testStartFailureCarriesTheReason( const std::shared_ptr<twComponent> &root,
 
 }  // namespace
 
-int main( int argc, char **argv )
+// This test's main(): run as `smaragd --unit-test render_progress_dialog_test` (QBX-471),
+// registered by smaragd_unit_test() in main/CMakeLists.txt.
+int smaragdUnitTest_render_progress_dialog_test( int argc, char **argv )
 {
     QApplication app( argc, argv );
 

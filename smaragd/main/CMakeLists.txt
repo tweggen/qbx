@@ -1209,23 +1209,44 @@ if(SMARAGD_WINDOWS AND DEFINED VCPKG_INSTALLED_DIR)
     endif()
 endif()
 
-# Action round-trip test (Phase 0 of action scripts): verify all actions
-# can serialize and deserialize without loss. Links the app object library —
-# no more recompiling every app source into the test binary.
-add_executable(action_roundtrip_test
-    testkit/src/action_roundtrip_test.cpp
-)
+# THE UNIT TESTS LIVE IN THE SMARAGD BINARY (QBX-471; the author's decision,
+# convention `unit-tests-live-in-the-smaragd-binary`). Each test that needs the
+# app layers used to be its own executable linking all four OBJECT libraries,
+# i.e. a full copy of the app: ~320 MB apiece on Linux RelWithDebInfo, ~450 MB
+# on Windows, 34 of them. Now each test's main() is a function
+# smaragdUnitTest_<name>(argc, argv), compiled into smaragd, and ctest runs it
+# as `smaragd --unit-test <name>` -- still one process per test, under the
+# SAME ctest name and properties as before. main.cpp dispatches before it does
+# anything else (no message handler, no SApplication, no settings path), so a
+# test meets the process its own main() used to: it builds its own
+# QApplication/QCoreApplication, or none.
+#
+#   smaragd_unit_test(<name> <source>)   -- compile <source> into smaragd and
+#                                           register smaragdUnitTest_<name>
+#
+# The name table is GENERATED at the end of this file from these calls, so a
+# test cannot be compiled in without being runnable, or registered without
+# being compiled. Release builds contain the tests too, on purpose: there is
+# no option that strips them. A new test that needs the app layers is added
+# here, never as a new add_executable. Engine-only tests (tw303a, and
+# utf8_audio_path_test below, which links only tw_sinks/tw_analysis) stay
+# separate executables: they are small and do not copy the app.
+set(SMARAGD_UNIT_TESTS "")
+set(SMARAGD_UNIT_TEST_SOURCES "")
+macro(smaragd_unit_test _name _src)
+    list(APPEND SMARAGD_UNIT_TESTS ${_name})
+    list(APPEND SMARAGD_UNIT_TEST_SOURCES ${_src})
+endmacro()
 
-target_link_libraries(action_roundtrip_test
-    PRIVATE
-        app_ui app_objects app_core app_model
-)
+# Action round-trip test (Phase 0 of action scripts): verify all actions
+# can serialize and deserialize without loss.
+smaragd_unit_test(action_roundtrip_test testkit/src/action_roundtrip_test.cpp)
 
 # It was BUILT but never registered, so `ctest` never ran it: three milestones
 # of new action verbs went in without the round-trip audit ever gating anything
 # (proposal 08 M5). It needs a QApplication for the widget-owning verbs' static
 # registrars, and offscreen so it never touches a display.
-add_test(NAME action_roundtrip_test COMMAND action_roundtrip_test)
+add_test(NAME action_roundtrip_test COMMAND smaragd --unit-test action_roundtrip_test)
 set_tests_properties(action_roundtrip_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
@@ -1241,7 +1262,7 @@ set_tests_properties(action_roundtrip_test PROPERTIES
 # library is caught by this variant and by nothing else in the suite. Linux
 # only: the tunable is glibc's.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    add_test(NAME poisoned_heap.action_roundtrip_test COMMAND action_roundtrip_test)
+    add_test(NAME poisoned_heap.action_roundtrip_test COMMAND smaragd --unit-test action_roundtrip_test)
     set_tests_properties(poisoned_heap.action_roundtrip_test PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;GLIBC_TUNABLES=glibc.malloc.perturb=65:glibc.malloc.tcache_count=0")
 endif()
@@ -1250,12 +1271,8 @@ endif()
 # arithmetic over app_model, so it needs no project, no audio and no display —
 # but it links all four layers because app_model is an OBJECT library whose
 # static registrars pull in the rest.
-add_executable(filepathref_test testkit/src/filepathref_test.cpp)
-target_link_libraries(filepathref_test
-    PRIVATE
-        app_ui app_objects app_core app_model
-)
-add_test(NAME filepathref_test COMMAND filepathref_test)
+smaragd_unit_test(filepathref_test testkit/src/filepathref_test.cpp)
+add_test(NAME filepathref_test COMMAND smaragd --unit-test filepathref_test)
 set_tests_properties(filepathref_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
@@ -1264,12 +1281,8 @@ set_tests_properties(filepathref_test PROPERTIES
 # arithmetic over app_ui — no project, no audio and no display — but it links
 # all four layers for the same reason filepathref_test does (app_model is an
 # OBJECT library whose static registrars pull in the rest).
-add_executable(mediabrowser_size_test testkit/src/mediabrowser_size_test.cpp)
-target_link_libraries(mediabrowser_size_test
-    PRIVATE
-        app_ui app_objects app_core app_model
-)
-add_test(NAME mediabrowser_size_test COMMAND mediabrowser_size_test)
+smaragd_unit_test(mediabrowser_size_test testkit/src/mediabrowser_size_test.cpp)
+add_test(NAME mediabrowser_size_test COMMAND smaragd --unit-test mediabrowser_size_test)
 set_tests_properties(mediabrowser_size_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
@@ -1280,13 +1293,8 @@ set_tests_properties(mediabrowser_size_test PROPERTIES
 # unplugging a monitor, so the clamp is a pure function of (rect, screens) and
 # this pins it. Needs a QGuiApplication for QScreen, hence offscreen; links all
 # four layers for the reason mediabrowser_size_test does.
-add_executable(plugin_editor_geometry_test
-    pluginui/tests/plugin_editor_geometry_test.cpp)
-target_link_libraries(plugin_editor_geometry_test
-    PRIVATE
-        app_ui app_objects app_core app_model
-)
-add_test(NAME plugin_editor_geometry_test COMMAND plugin_editor_geometry_test)
+smaragd_unit_test(plugin_editor_geometry_test pluginui/tests/plugin_editor_geometry_test.cpp)
+add_test(NAME plugin_editor_geometry_test COMMAND smaragd --unit-test plugin_editor_geometry_test)
 set_tests_properties(plugin_editor_geometry_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
@@ -1300,12 +1308,8 @@ set_tests_properties(plugin_editor_geometry_test PROPERTIES
 # binary needs no RUN_SERIAL and is safe under `ctest -j4`.
 # QBX-101: the dB tick scale on SLevelMeter, read off the PAINTED image of a
 # real meter (a describe() of the computed positions cannot see a paint bug).
-add_executable(levelmeter_ticks_test timeline/tests/levelmeter_ticks_test.cpp)
-target_link_libraries(levelmeter_ticks_test
-    PRIVATE
-        app_ui app_objects app_core app_model
-)
-add_test(NAME levelmeter_ticks_test COMMAND levelmeter_ticks_test)
+smaragd_unit_test(levelmeter_ticks_test timeline/tests/levelmeter_ticks_test.cpp)
+add_test(NAME levelmeter_ticks_test COMMAND smaragd --unit-test levelmeter_ticks_test)
 set_tests_properties(levelmeter_ticks_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
@@ -1313,12 +1317,8 @@ set_tests_properties(levelmeter_ticks_test PROPERTIES
 # -- tick <-> value round trip, text, clamps. Header-only arithmetic plus a
 # QString, but it reaches the header through app_ui's include directories like
 # every other timeline test.
-add_executable(panscale_test timeline/tests/panscale_test.cpp)
-target_link_libraries(panscale_test
-    PRIVATE
-        app_ui app_objects app_core app_model
-)
-add_test(NAME panscale_test COMMAND panscale_test)
+smaragd_unit_test(panscale_test timeline/tests/panscale_test.cpp)
+add_test(NAME panscale_test COMMAND smaragd --unit-test panscale_test)
 set_tests_properties(panscale_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
@@ -1326,24 +1326,16 @@ set_tests_properties(panscale_test PROPERTIES
 # -- every letter >= 4.5:1 on its face in every state (hover, pressed and all
 # six automation modes included), and the sheet a button carries reads back
 # (SStateButton::painted, the head's `ink=` seam) as exactly that table.
-add_executable(statebutton_ink_test timeline/tests/statebutton_ink_test.cpp)
-target_link_libraries(statebutton_ink_test
-    PRIVATE
-        app_ui app_objects app_core app_model
-)
-add_test(NAME statebutton_ink_test COMMAND statebutton_ink_test)
+smaragd_unit_test(statebutton_ink_test timeline/tests/statebutton_ink_test.cpp)
+add_test(NAME statebutton_ink_test COMMAND smaragd --unit-test statebutton_ink_test)
 set_tests_properties(statebutton_ink_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 # QBX-237: follow-the-playhead's ONE decision, app/timeline/sfollowplayhead.h.
 # Header-only and pure; each of its conditions is checked inside the region
 # every other condition allows, so a case can fail for that condition alone.
-add_executable(followplayhead_test timeline/tests/followplayhead_test.cpp)
-target_link_libraries(followplayhead_test
-    PRIVATE
-        app_ui app_objects app_core app_model
-)
-add_test(NAME followplayhead_test COMMAND followplayhead_test)
+smaragd_unit_test(followplayhead_test timeline/tests/followplayhead_test.cpp)
+add_test(NAME followplayhead_test COMMAND smaragd --unit-test followplayhead_test)
 set_tests_properties(followplayhead_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
@@ -1354,12 +1346,8 @@ set_tests_properties(followplayhead_test PROPERTIES
 # Measured -- with the regex replaced by the substring "track", every case in
 # the suite still passed. A loose test offers to bin a file the user named, so
 # the cases are mostly negative.
-add_executable(recordingfiles_test model/tests/recordingfiles_test.cpp)
-target_link_libraries(recordingfiles_test
-    PRIVATE
-        app_ui app_objects app_core app_model
-)
-add_test(NAME recordingfiles_test COMMAND recordingfiles_test)
+smaragd_unit_test(recordingfiles_test model/tests/recordingfiles_test.cpp)
+add_test(NAME recordingfiles_test COMMAND smaragd --unit-test recordingfiles_test)
 set_tests_properties(recordingfiles_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
@@ -1368,12 +1356,8 @@ set_tests_properties(recordingfiles_test PROPERTIES
 # INVENTED names (the author's legal rule: no name from a real pack). The .qxa
 # gate (sampler_drum_map) maps one generated folder; this covers every role the
 # vocabulary claims and every ambiguity rule, which no one folder can.
-add_executable(drumkitmap_test objects/sampler/tests/drumkitmap_test.cpp)
-target_link_libraries(drumkitmap_test
-    PRIVATE
-        app_ui app_objects app_core app_model
-)
-add_test(NAME drumkitmap_test COMMAND drumkitmap_test)
+smaragd_unit_test(drumkitmap_test objects/sampler/tests/drumkitmap_test.cpp)
+add_test(NAME drumkitmap_test COMMAND smaragd --unit-test drumkitmap_test)
 set_tests_properties(drumkitmap_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
@@ -1381,24 +1365,16 @@ set_tests_properties(drumkitmap_test PROPERTIES
 # family rules over SYNTHESISED hits (drumsynth.h; no third-party sound), the
 # held-out accuracy and confusion matrix the PR states, and the planner's
 # threshold: a name that classifies is never overridden by its sound.
-add_executable(drumaudio_test objects/sampler/tests/drumaudio_test.cpp)
-target_link_libraries(drumaudio_test
-    PRIVATE
-        app_ui app_objects app_core app_model
-)
-add_test(NAME drumaudio_test COMMAND drumaudio_test)
+smaragd_unit_test(drumaudio_test objects/sampler/tests/drumaudio_test.cpp)
+add_test(NAME drumaudio_test COMMAND smaragd --unit-test drumaudio_test)
 set_tests_properties(drumaudio_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 # The routing graph (proposal 55 D7, M0 AC0.3): a pure graph over opaque node
 # identities, driven over synthetic graphs with all four edge kinds -- aux and
 # key as stub edges, since no model carries them before M2 and M4.
-add_executable(routinggraph_test model/tests/routinggraph_test.cpp)
-target_link_libraries(routinggraph_test
-    PRIVATE
-        app_ui app_objects app_core app_model
-)
-add_test(NAME routinggraph_test COMMAND routinggraph_test)
+smaragd_unit_test(routinggraph_test model/tests/routinggraph_test.cpp)
+add_test(NAME routinggraph_test COMMAND smaragd --unit-test routinggraph_test)
 set_tests_properties(routinggraph_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
@@ -1410,24 +1386,16 @@ set_tests_properties(routinggraph_test PROPERTIES
 # and unpinned objects. No verb can schedule the pin/zero/unpin race, and a .qxa
 # cannot separate the drain from the runner's processEvents(), so the gate
 # drives it by hand.
-add_executable(reval_rearm_test testkit/src/reval_rearm_test.cpp)
-target_link_libraries(reval_rearm_test
-    PRIVATE
-        app_ui app_objects app_core app_model
-)
-add_test(NAME reval_rearm_test COMMAND reval_rearm_test)
+smaragd_unit_test(reval_rearm_test testkit/src/reval_rearm_test.cpp)
+add_test(NAME reval_rearm_test COMMAND smaragd --unit-test reval_rearm_test)
 set_tests_properties(reval_rearm_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 # The stale-INI plugin search-path merge (fix/mac-vst3-loading). A pure
 # function over two string lists, so it needs no QSettings and no platform --
 # the test states the macOS/Windows default shapes itself.
-add_executable(plugin_search_paths_test shell/tests/plugin_search_paths_test.cpp)
-target_link_libraries(plugin_search_paths_test
-    PRIVATE
-        app_ui app_objects app_core app_model
-)
-add_test(NAME plugin_search_paths_test COMMAND plugin_search_paths_test)
+smaragd_unit_test(plugin_search_paths_test shell/tests/plugin_search_paths_test.cpp)
+add_test(NAME plugin_search_paths_test COMMAND smaragd --unit-test plugin_search_paths_test)
 set_tests_properties(plugin_search_paths_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
@@ -1435,21 +1403,13 @@ set_tests_properties(plugin_search_paths_test PROPERTIES
 # app/shell/swindowgeometry.h, judged against blobs Qt itself writes and
 # restores on never-shown widgets; the SMainWindow call sites are gated by
 # window_layout_fullscreen.qxa.
-add_executable(window_geometry_test shell/tests/window_geometry_test.cpp)
-target_link_libraries(window_geometry_test
-    PRIVATE
-        app_ui app_objects app_core app_model
-)
-add_test(NAME window_geometry_test COMMAND window_geometry_test)
+smaragd_unit_test(window_geometry_test shell/tests/window_geometry_test.cpp)
+add_test(NAME window_geometry_test COMMAND smaragd --unit-test window_geometry_test)
 set_tests_properties(window_geometry_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
-add_executable(secret_store_test shell/tests/secret_store_test.cpp)
-target_link_libraries(secret_store_test
-    PRIVATE
-        app_ui app_objects app_core app_model
-)
-add_test(NAME secret_store_test COMMAND secret_store_test)
+smaragd_unit_test(secret_store_test shell/tests/secret_store_test.cpp)
+add_test(NAME secret_store_test COMMAND smaragd --unit-test secret_store_test)
 set_tests_properties(secret_store_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
@@ -1465,21 +1425,13 @@ set_tests_properties(secret_store_test PROPERTIES
 # differ in exactly one field -- a script cannot construct an SFeelFlowUiData,
 # only reach a pose through a real analysis, which would make the comparison
 # depend on the analysis rather than on the branch.
-add_executable(feelflow_pose_test testkit/src/feelflow_pose_test.cpp)
-target_link_libraries(feelflow_pose_test
-    PRIVATE
-        app_ui app_objects app_core app_model
-)
-add_test(NAME feelflow_pose_test COMMAND feelflow_pose_test)
+smaragd_unit_test(feelflow_pose_test testkit/src/feelflow_pose_test.cpp)
+add_test(NAME feelflow_pose_test COMMAND smaragd --unit-test feelflow_pose_test)
 set_tests_properties(feelflow_pose_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
-add_executable(preview_container_test testkit/src/preview_container_test.cpp)
-target_link_libraries(preview_container_test
-    PRIVATE
-        app_ui app_objects app_core app_model
-)
-add_test(NAME preview_container_test COMMAND preview_container_test)
+smaragd_unit_test(preview_container_test testkit/src/preview_container_test.cpp)
+add_test(NAME preview_container_test COMMAND smaragd --unit-test preview_container_test)
 set_tests_properties(preview_container_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
@@ -1488,12 +1440,8 @@ set_tests_properties(preview_container_test PROPERTIES
 # A writer alternates two self-consistent grain states and publishes each with
 # getSnapshotBlocking(); the reader hammers getSnapshot() and counts torn
 # copies. A race, so it is a count over many rounds (objects/cut CONTRACT inv. 1).
-add_executable(scut_snapshot_race_test testkit/src/scut_snapshot_race_test.cpp)
-target_link_libraries(scut_snapshot_race_test
-    PRIVATE
-        app_ui app_objects app_core app_model
-)
-add_test(NAME scut_snapshot_race_test COMMAND scut_snapshot_race_test)
+smaragd_unit_test(scut_snapshot_race_test testkit/src/scut_snapshot_race_test.cpp)
+add_test(NAME scut_snapshot_race_test COMMAND smaragd --unit-test scut_snapshot_race_test)
 set_tests_properties(scut_snapshot_race_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
@@ -1510,12 +1458,8 @@ set_tests_properties(scut_snapshot_race_test PROPERTIES
 # one has to live here rather than in a .qxa, because the collect half never
 # carried the volume multiply and a script reading through collectEnvelope
 # cannot see it - only the pixels can.
-add_executable(preview_envelope_test testkit/src/preview_envelope_test.cpp)
-target_link_libraries(preview_envelope_test
-    PRIVATE
-        app_ui app_objects app_core app_model
-)
-add_test(NAME preview_envelope_test COMMAND preview_envelope_test)
+smaragd_unit_test(preview_envelope_test testkit/src/preview_envelope_test.cpp)
+add_test(NAME preview_envelope_test COMMAND smaragd --unit-test preview_envelope_test)
 set_tests_properties(preview_envelope_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 # The project's CHANNEL COUNT as project data (proposal 36 M1): the default,
@@ -1529,21 +1473,13 @@ set_tests_properties(preview_envelope_test PROPERTIES
 # is a reference). Q0.q2: 2 -> 1 project channels rebuilds the plugin, and the
 # render after it is exactly the GenFold of the render before (the slot's
 # instance initializer, invariant 4).
-add_executable(sampler_slot_test testkit/src/sampler_slot_test.cpp)
-target_link_libraries(sampler_slot_test
-    PRIVATE
-        app_ui app_objects app_core app_model
-)
-add_test(NAME sampler_slot_test COMMAND sampler_slot_test)
+smaragd_unit_test(sampler_slot_test testkit/src/sampler_slot_test.cpp)
+add_test(NAME sampler_slot_test COMMAND smaragd --unit-test sampler_slot_test)
 set_tests_properties(sampler_slot_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
-add_executable(project_channels_test testkit/src/project_channels_test.cpp)
-target_link_libraries(project_channels_test
-    PRIVATE
-        app_ui app_objects app_core app_model
-)
-add_test(NAME project_channels_test COMMAND project_channels_test)
+smaragd_unit_test(project_channels_test testkit/src/project_channels_test.cpp)
+add_test(NAME project_channels_test COMMAND smaragd --unit-test project_channels_test)
 set_tests_properties(project_channels_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
@@ -1553,12 +1489,8 @@ set_tests_properties(project_channels_test PROPERTIES
 # monitor) after the render thread had started; this renders a real SProject's
 # root to a temp WAV under the dialog and checks the caller's callback still
 # fires and the dialog ends on "Close". Same shape as project_channels_test.
-add_executable(render_progress_dialog_test testkit/src/render_progress_dialog_test.cpp)
-target_link_libraries(render_progress_dialog_test
-    PRIVATE
-        app_ui app_objects app_core app_model
-)
-add_test(NAME render_progress_dialog_test COMMAND render_progress_dialog_test)
+smaragd_unit_test(render_progress_dialog_test testkit/src/render_progress_dialog_test.cpp)
+add_test(NAME render_progress_dialog_test COMMAND smaragd --unit-test render_progress_dialog_test)
 set_tests_properties(render_progress_dialog_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
@@ -1569,12 +1501,8 @@ set_tests_properties(render_progress_dialog_test PROPERTIES
 # RenderSession whose writer fails after its first write (the QBX-145 seam,
 # RenderSession::setWriterFactory), and asserts the rejection and its warning.
 # Same shape as render_progress_dialog_test.
-add_executable(render_action_test testkit/src/render_action_test.cpp)
-target_link_libraries(render_action_test
-    PRIVATE
-        app_ui app_objects app_core app_model
-)
-add_test(NAME render_action_test COMMAND render_action_test)
+smaragd_unit_test(render_action_test testkit/src/render_action_test.cpp)
+add_test(NAME render_action_test COMMAND smaragd --unit-test render_action_test)
 set_tests_properties(render_action_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
@@ -1582,12 +1510,8 @@ set_tests_properties(render_action_test PROPERTIES
 # and resolves a relative entry against the project's directory, never the
 # process's working directory; resolvedOutputPath() is what Browse... opens on.
 # Same shape as render_progress_dialog_test.
-add_executable(render_dialog_test testkit/src/render_dialog_test.cpp)
-target_link_libraries(render_dialog_test
-    PRIVATE
-        app_ui app_objects app_core app_model
-)
-add_test(NAME render_dialog_test COMMAND render_dialog_test)
+smaragd_unit_test(render_dialog_test testkit/src/render_dialog_test.cpp)
+add_test(NAME render_dialog_test COMMAND smaragd --unit-test render_dialog_test)
 set_tests_properties(render_dialog_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
@@ -1595,12 +1519,8 @@ set_tests_properties(render_dialog_test PROPERTIES
 # two channels, an MPEG rate, an encoder in libsndfile) and otherwise greys it
 # out with the probe's reason as the tooltip. One dialog per project shape;
 # the radios are found by object name. Same shape as render_dialog_test.
-add_executable(render_dialog_mp3_test testkit/src/render_dialog_mp3_test.cpp)
-target_link_libraries(render_dialog_mp3_test
-    PRIVATE
-        app_ui app_objects app_core app_model
-)
-add_test(NAME render_dialog_mp3_test COMMAND render_dialog_mp3_test)
+smaragd_unit_test(render_dialog_mp3_test testkit/src/render_dialog_mp3_test.cpp)
+add_test(NAME render_dialog_mp3_test COMMAND smaragd --unit-test render_dialog_mp3_test)
 set_tests_properties(render_dialog_mp3_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
@@ -1618,12 +1538,8 @@ add_test(NAME utf8_audio_path_test COMMAND utf8_audio_path_test)
 # .qxa because the dialog is MODAL: a --test-case run never opens one (it would
 # hang), so a scripted run can reach the GESTURE but never the widget. Same
 # split render_dialog_test makes.
-add_executable(cleanup_takes_dialog_test testkit/src/cleanup_takes_dialog_test.cpp)
-target_link_libraries(cleanup_takes_dialog_test
-    PRIVATE
-        app_ui app_objects app_core app_model
-)
-add_test(NAME cleanup_takes_dialog_test COMMAND cleanup_takes_dialog_test)
+smaragd_unit_test(cleanup_takes_dialog_test testkit/src/cleanup_takes_dialog_test.cpp)
+add_test(NAME cleanup_takes_dialog_test COMMAND smaragd --unit-test cleanup_takes_dialog_test)
 set_tests_properties(cleanup_takes_dialog_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
@@ -1631,12 +1547,8 @@ set_tests_properties(cleanup_takes_dialog_test PROPERTIES
 # reason: a modal is never opened by a --test-case run, so the widget's own
 # surface (one box per row, all off, Cancel default, OK disabled until a tick)
 # is reachable only by constructing it.
-add_executable(purge_unused_clips_dialog_test testkit/src/purge_unused_clips_dialog_test.cpp)
-target_link_libraries(purge_unused_clips_dialog_test
-    PRIVATE
-        app_ui app_objects app_core app_model
-)
-add_test(NAME purge_unused_clips_dialog_test COMMAND purge_unused_clips_dialog_test)
+smaragd_unit_test(purge_unused_clips_dialog_test testkit/src/purge_unused_clips_dialog_test.cpp)
+add_test(NAME purge_unused_clips_dialog_test COMMAND smaragd --unit-test purge_unused_clips_dialog_test)
 set_tests_properties(purge_unused_clips_dialog_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
@@ -1651,21 +1563,13 @@ set_tests_properties(purge_unused_clips_dialog_test PROPERTIES
 # rule. AC0.2 (the arranger's order is unchanged) and AC0.4 (D3a's "no visible
 # lane sorts LAST" is PRESERVED) -- the latter over a multi-selection spanning
 # a COLLAPSED folder, which nothing in the qxa suite covers.
-add_executable(laneorder_test testkit/src/laneorder_test.cpp)
-target_link_libraries(laneorder_test
-    PRIVATE
-        app_ui app_objects app_core app_model
-)
-add_test(NAME laneorder_test COMMAND laneorder_test)
+smaragd_unit_test(laneorder_test testkit/src/laneorder_test.cpp)
+add_test(NAME laneorder_test COMMAND smaragd --unit-test laneorder_test)
 set_tests_properties(laneorder_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
-add_executable(fragment_test testkit/src/fragment_test.cpp)
-target_link_libraries(fragment_test
-    PRIVATE
-        app_ui app_objects app_core app_model
-)
-add_test(NAME fragment_test COMMAND fragment_test)
+smaragd_unit_test(fragment_test testkit/src/fragment_test.cpp)
+add_test(NAME fragment_test COMMAND smaragd --unit-test fragment_test)
 set_tests_properties(fragment_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
@@ -1674,16 +1578,14 @@ set_tests_properties(fragment_test PROPERTIES
 # Three of its twelve ACs are greps over main/media's own sources (no
 # std::thread, no widget include, the CONTRACT states its invariants), which is
 # why the test is told where both trees are rather than guessing from argv[0].
-add_executable(media_source_test media/tests/media_source_test.cpp)
-target_link_libraries(media_source_test
-    PRIVATE
-        app_ui app_objects app_core app_model
+smaragd_unit_test(media_source_test media/tests/media_source_test.cpp)
+# Its two defines are scoped to its own translation unit (QBX-471): it is
+# compiled into smaragd now, and no other source of the app may see them.
+set_source_files_properties(media/tests/media_source_test.cpp PROPERTIES
+    COMPILE_DEFINITIONS
+        "SMEDIA_FIXTURE_DIR=\"${CMAKE_SOURCE_DIR}/tests/media\";SMEDIA_MODULE_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/media\""
 )
-target_compile_definitions(media_source_test PRIVATE
-    SMEDIA_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/media"
-    SMEDIA_MODULE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/media"
-)
-add_test(NAME media_source_test COMMAND media_source_test)
+add_test(NAME media_source_test COMMAND smaragd --unit-test media_source_test)
 set_tests_properties(media_source_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
@@ -1694,12 +1596,8 @@ set_tests_properties(media_source_test PROPERTIES
 # decompressor".
 # It lives in testkit/src because the generated-zip writer is the testkit's
 # (app/media may not include app/testkit).
-add_executable(media_archive_test testkit/src/media_archive_test.cpp)
-target_link_libraries(media_archive_test
-    PRIVATE
-        app_ui app_objects app_core app_model
-)
-add_test(NAME media_archive_test COMMAND media_archive_test)
+smaragd_unit_test(media_archive_test testkit/src/media_archive_test.cpp)
+add_test(NAME media_archive_test COMMAND smaragd --unit-test media_archive_test)
 set_tests_properties(media_archive_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
@@ -1710,12 +1608,8 @@ set_tests_properties(media_archive_test PROPERTIES
 # times (`--cache-child`) so that "two processes fetching one key leave one
 # intact file" is a real two-process claim rather than two serialised writes on
 # one thread. Same shape as qxa.instrument_render_determinism_xproc.
-add_executable(media_cache_test media/tests/media_cache_test.cpp)
-target_link_libraries(media_cache_test
-    PRIVATE
-        app_ui app_objects app_core app_model
-)
-add_test(NAME media_cache_test COMMAND media_cache_test)
+smaragd_unit_test(media_cache_test media/tests/media_cache_test.cpp)
+add_test(NAME media_cache_test COMMAND smaragd --unit-test media_cache_test)
 set_tests_properties(media_cache_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
     TIMEOUT 300)
@@ -1731,18 +1625,56 @@ set_tests_properties(media_cache_test PROPERTIES
 # links testkit already; this test reaches it through an explicit extra
 # include dir since swebdavstub.h is not part of testkit's public
 # include/app/testkit/ API.
-add_executable(webdav_source_test media/tests/webdav_source_test.cpp)
-target_include_directories(webdav_source_test PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/testkit/src
+smaragd_unit_test(webdav_source_test media/tests/webdav_source_test.cpp)
+# The extra include dir and the defines are scoped to this one translation
+# unit (QBX-471), not to smaragd: no other source of the app may reach
+# testkit/src's private headers by a bare name.
+set_source_files_properties(media/tests/webdav_source_test.cpp PROPERTIES
+    INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/testkit/src"
+    COMPILE_DEFINITIONS
+        "SMEDIA_MODULE_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/media\";SWEBDAV_TESTKIT_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/testkit/src\""
 )
-target_link_libraries(webdav_source_test
-    PRIVATE
-        app_ui app_objects app_core app_model
-)
-target_compile_definitions(webdav_source_test PRIVATE
-    SMEDIA_MODULE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/media"
-    SWEBDAV_TESTKIT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/testkit/src"
-)
-add_test(NAME webdav_source_test COMMAND webdav_source_test)
+add_test(NAME webdav_source_test COMMAND smaragd --unit-test webdav_source_test)
 set_tests_properties(webdav_source_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# The --unit-test name table (QBX-471), generated from the smaragd_unit_test()
+# calls above. Written through configure_file(COPYONLY) so an unchanged list
+# does not touch the file and does not relink smaragd on a re-configure.
+set(_smaragd_ut_sorted ${SMARAGD_UNIT_TESTS})
+list(SORT _smaragd_ut_sorted)
+set(_smaragd_ut_decls "")
+set(_smaragd_ut_rows "")
+foreach(_n IN LISTS _smaragd_ut_sorted)
+    string(APPEND _smaragd_ut_decls "int smaragdUnitTest_${_n}( int argc, char **argv );\n")
+    string(APPEND _smaragd_ut_rows "    { \"${_n}\", &smaragdUnitTest_${_n} },\n")
+endforeach()
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/sunittests_table.cpp.tmp"
+"// GENERATED by smaragd/main/CMakeLists.txt from its smaragd_unit_test() calls
+// (QBX-471). Do not edit.
+#include \"sunittests.h\"
+
+${_smaragd_ut_decls}
+const SUnitTest kSUnitTests[] = {
+${_smaragd_ut_rows}    { nullptr, nullptr }
+};
+")
+configure_file("${CMAKE_CURRENT_BINARY_DIR}/sunittests_table.cpp.tmp"
+               "${CMAKE_CURRENT_BINARY_DIR}/sunittests_table.cpp" COPYONLY)
+set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/sunittests_table.cpp"
+    PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/shell/src")
+target_sources(smaragd PRIVATE
+    ${SMARAGD_UNIT_TEST_SOURCES}
+    "${CMAKE_CURRENT_BINARY_DIR}/sunittests_table.cpp")
+
+# A build directory from before QBX-471 still holds the old per-test
+# executables (~450 MB each on Windows), and nothing would ever remove them:
+# they are no longer outputs of any target. Delete them once, at configure,
+# by their exact names in the runtime output directory and nowhere else.
+foreach(_n IN LISTS SMARAGD_UNIT_TESTS)
+    set(_stale "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${_n}${CMAKE_EXECUTABLE_SUFFIX}")
+    if(EXISTS "${_stale}" AND NOT IS_DIRECTORY "${_stale}")
+        message(STATUS "QBX-471: removing the stale unit-test executable ${_stale}")
+        file(REMOVE "${_stale}")
+    endif()
+endforeach()

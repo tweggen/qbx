@@ -94,7 +94,9 @@ bool anyContains( const QStringList &l, const QString &a, const QString &b )
 
 }   // namespace
 
-int main( int argc, char **argv )
+// This test's main(): run as `smaragd --unit-test media_archive_test` (QBX-471),
+// registered by smaragd_unit_test() in main/CMakeLists.txt.
+int smaragdUnitTest_media_archive_test( int argc, char **argv )
 {
     QCoreApplication app( argc, argv );
     tw::TwLog::instance().setCapacity( 8192 );

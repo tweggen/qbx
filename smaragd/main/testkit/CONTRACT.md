@@ -439,8 +439,10 @@ Automation UI gestures (proposal 37 P6):
 How to test:
   cd smaragd/tests/cases
   ../../build/bin/smaragd.exe --test-case <case>.qxa --test-output-dir <dir>
-  ../../build/bin/action_roundtrip_test.exe   # 2 pre-existing assert-action
-                                              # serialization failures
+  ../../build/bin/smaragd.exe --unit-test action_roundtrip_test
+                                    # the C++ unit tests live in smaragd
+                                    # itself since QBX-471; --unit-test --list
+                                    # names them
 
 Known debt: screenshots need the window (not truly headless on all
 platforms). The older "scripted toggle-playback segfaults" note is retired: two

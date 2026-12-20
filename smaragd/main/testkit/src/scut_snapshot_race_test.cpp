@@ -105,7 +105,9 @@ bool consistent( const SCutSnapshot &s )
 
 }  // namespace
 
-int main( int argc, char **argv )
+// This test's main(): run as `smaragd --unit-test scut_snapshot_race_test` (QBX-471),
+// registered by smaragd_unit_test() in main/CMakeLists.txt.
+int smaragdUnitTest_scut_snapshot_race_test( int argc, char **argv )
 {
     QApplication app( argc, argv );
 

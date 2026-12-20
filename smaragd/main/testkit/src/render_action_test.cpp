@@ -302,7 +302,9 @@ void testNoFile( StubAppContext &ctx, SProject *project )
 
 }  // namespace
 
-int main( int argc, char **argv )
+// This test's main(): run as `smaragd --unit-test render_action_test` (QBX-471),
+// registered by smaragd_unit_test() in main/CMakeLists.txt.
+int smaragdUnitTest_render_action_test( int argc, char **argv )
 {
     qInstallMessageHandler( captureMessages );
     QApplication app( argc, argv );

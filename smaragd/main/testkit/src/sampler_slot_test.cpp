@@ -150,7 +150,9 @@ std::shared_ptr<const audio::twSamplerSample> sineSample( std::int64_t frames, s
 
 }  // namespace
 
-int main( int argc, char **argv )
+// This test's main(): run as `smaragd --unit-test sampler_slot_test` (QBX-471),
+// registered by smaragd_unit_test() in main/CMakeLists.txt.
+int smaragdUnitTest_sampler_slot_test( int argc, char **argv )
 {
     QApplication app( argc, argv );
     StubAppContext ctx;

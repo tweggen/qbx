@@ -63,7 +63,9 @@ static void checkContains( const QString &haystack, const QString &needle,
     check( ok, what );
 }
 
-int main( int argc, char **argv )
+// This test's main(): run as `smaragd --unit-test cleanup_takes_dialog_test` (QBX-471),
+// registered by smaragd_unit_test() in main/CMakeLists.txt.
+int smaragdUnitTest_cleanup_takes_dialog_test( int argc, char **argv )
 {
     QApplication app( argc, argv );
     std::printf( "=== SCleanupTakesDialog ===\n" );

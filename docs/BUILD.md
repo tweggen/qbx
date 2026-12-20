@@ -28,6 +28,18 @@ checks the installed copy afterwards (QBX-404). `ci/uninstall.sh` removes it
 with the rest. On Linux, ctest's `install.ships_plugin_probe` installs into a
 scratch `HOME` and checks that the installed app scans out of process.
 
+**The C++ unit tests that need the app layers are inside `smaragd` itself**
+(QBX-471): run one as `smaragd --unit-test <name>` (from `build/bin/`; on
+macOS `smaragd.app/Contents/MacOS/smaragd`), list them with
+`smaragd --unit-test --list`. ctest runs each in its own process under the
+name it always had (`ctest -R fragment_test`). They used to be separate
+executables, each a full copy of the app (~320 MB on Linux RelWithDebInfo,
+~450 MB on Windows, 34 of them); release builds contain them too, on purpose.
+A new such test is added with `smaragd_unit_test()` in
+`smaragd/main/CMakeLists.txt`, never as its own `add_executable`. Engine-only
+tests (everything in `tw303a/`, and `utf8_audio_path_test`) stay separate
+executables, since they do not copy the app.
+
 These replace the `./build.sh` and `./rebuild.sh` that used to sit at the repo
 root; `--clean` is what `rebuild.sh` was. Every repo in the Nassau suite now
 answers to the same verbs, which is the reason for the move. `_env.sh` stays at

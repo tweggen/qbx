@@ -93,7 +93,9 @@ static QString layersText( const PlanZone *z )
     return s.join( QStringLiteral( "; " ) );
 }
 
-int main()
+// This test's main(): run as `smaragd --unit-test drumkitmap_test` (QBX-471),
+// registered by smaragd_unit_test() in main/CMakeLists.txt.
+int smaragdUnitTest_drumkitmap_test( int /*argc*/, char ** /*argv*/ )
 {
     // ================================================================ tokens
     std::printf( "=== tokens ===\n" );

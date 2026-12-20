@@ -1274,8 +1274,6 @@ void writeTo(SAction *action, QDomDocument &doc, QDomElement &elem)
     doc.appendChild(elem);
 }
 
-}  // namespace
-
 bool testActionRoundTrip(const QString &actionName, QString &error)
 {
     SActionRegistry &registry = SActionRegistry::instance();
@@ -1899,9 +1897,13 @@ bool isLaneAddressed(SActionRegistry &registry, const QString &verb)
     return false;
 }
 
+}  // namespace
+
 // Audit all registered actions for round-trip correctness.
 // Exit code: 0 = all pass, 1 = any failure.
-int main()
+// This test's main(): run as `smaragd --unit-test action_roundtrip_test` (QBX-471),
+// registered by smaragd_unit_test() in main/CMakeLists.txt.
+int smaragdUnitTest_action_roundtrip_test( int /*argc*/, char ** /*argv*/ )
 {
     SActionRegistry &registry = SActionRegistry::instance();
     QStringList names = registry.knownNames();

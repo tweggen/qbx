@@ -311,7 +311,9 @@ std::vector<preview_t> collectThrough( SObjectRenderer &rndr, SLink &lk,
 
 }  // namespace
 
-int main( int argc, char **argv )
+// This test's main(): run as `smaragd --unit-test preview_envelope_test` (QBX-471),
+// registered by smaragd_unit_test() in main/CMakeLists.txt.
+int smaragdUnitTest_preview_envelope_test( int argc, char **argv )
 {
     QApplication app( argc, argv );
 

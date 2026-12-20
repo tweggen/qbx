@@ -433,7 +433,9 @@ static void endToEnd()
     for( const QString &l : p.report ) std::printf( "  %s\n", l.toLocal8Bit().constData() );
 }
 
-int main()
+// This test's main(): run as `smaragd --unit-test drumaudio_test` (QBX-471),
+// registered by smaragd_unit_test() in main/CMakeLists.txt.
+int smaragdUnitTest_drumaudio_test( int /*argc*/, char ** /*argv*/ )
 {
     accuracy();
     features();
