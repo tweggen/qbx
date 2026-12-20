@@ -74,7 +74,10 @@
   pre-roll, and the page at 262144 rendered without one. The deterministic
   gates are plugins_test QBX-400 (its QBX-476 block) and playback_test
   QBX-442 (the QBX-476 step after (2): the restart, refill, restart loop that
-  ran every 100 ms while a latent effect was live).
+  ran every 100 ms while a latent effect was live). Under load the first fix
+  then showed a third face of the same restart (1 run in 14): Flip silent
+  2953 frames at 98423, its first arm, a restart honoured inside the pump's
+  chain pre-roll; playback_test QBX-476 gates it (playback inv. 25).
   Env (CMakeLists.txt): SMARAGD_CAPTURE_SPEED=1, RUN_SERIAL.
 -->
 <SActionScript version="1" name="live_flip_staying_latent">

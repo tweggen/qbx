@@ -181,6 +181,9 @@ public:
     std::uint64_t preRolls()          const { return preRolls_.load( std::memory_order_relaxed ); }
     std::uint64_t preRollTracks()     const { return preRollTracks_.load( std::memory_order_relaxed ); }
     std::uint64_t preRollFrames()     const { return preRollFrames_.load( std::memory_order_relaxed ); }
+    // QBX-476 (playback inv. 25): chain pre-rolls run again because a slot
+    // restart was honoured while they rendered.
+    std::uint64_t preRollReruns()     const { return preRollReruns_.load( std::memory_order_relaxed ); }
     std::uint64_t frozenInputMisses() const { return frozenMisses_.load( std::memory_order_relaxed ); }
     std::uint64_t inputShortfalls()   const { return shortfalls_.load( std::memory_order_relaxed ); }
     std::uint64_t ringFull()          const { return ringFull_.load( std::memory_order_relaxed ); }
@@ -435,6 +438,7 @@ private:
     std::atomic<std::uint64_t> preRolls_{ 0 };       // QBX-442
     std::atomic<std::uint64_t> preRollTracks_{ 0 };  // QBX-442
     std::atomic<std::uint64_t> preRollFrames_{ 0 };  // QBX-442
+    std::atomic<std::uint64_t> preRollReruns_{ 0 };  // QBX-476
     std::atomic<offset_t>      lastPos_{ 0 };
 };
 

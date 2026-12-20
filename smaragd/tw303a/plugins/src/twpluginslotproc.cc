@@ -603,7 +603,15 @@ std::atomic<std::uint64_t> g_liveRefills{ 0 };
 // gather a pre-roll their run's reset (a restart) made necessary after it
 // was asked.
 std::atomic<std::uint64_t> g_preRollRetries{ 0 };
+// QBX-476 (plugins inv. 73 (c)): restarts honoured, every slot - the live
+// pump's chain pre-roll reads it before and after, and runs again across one.
+std::atomic<std::uint64_t> g_restartsHonoured{ 0 };
 }  // namespace
+
+std::uint64_t twPluginSlotProcessor::restartsHonoured()
+{
+    return g_restartsHonoured.load( std::memory_order_acquire );
+}
 
 std::uint64_t twPluginSlotProcessor::liveRefills()
 {
@@ -987,6 +995,7 @@ void twPluginSlotProcessor::rereadLatency_nolock( LatencyRead &r, bool restartFi
         cacheEffectLatency_nolock();
         (void)takeRequests_nolock();   // the echoes of OUR restart
         r.restarted = true;
+        g_restartsHonoured.fetch_add( 1, std::memory_order_acq_rel );   // QBX-476
     }
     r.now     = latency_.load( std::memory_order_acquire );
     r.changed = r.now != r.before;

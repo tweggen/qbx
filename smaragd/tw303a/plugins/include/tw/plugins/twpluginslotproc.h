@@ -337,6 +337,11 @@ public:
     // caller's effectPreRollFrames() and its render(). Process-wide, never
     // reset; read as a delta.
     static std::uint64_t preRollRetries();
+    // QBX-476 (plugins inv. 73 (c)): restarts the latency poll (or a state
+    // re-read) honoured, every slot, process-wide, never reset. The live
+    // pump's chain pre-roll compares it across its renders: a restart in
+    // between emptied a processor it had already pre-rolled.
+    static std::uint64_t restartsHonoured();
     static void          resetLiveOwnedCounters();   // tests only
 
     // Frames render() has handed this slot's plugin(s) since construction,

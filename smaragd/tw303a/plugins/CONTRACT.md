@@ -1978,3 +1978,6 @@ different views of the same type.
     frames wanted, 0 handed)". Gates: `test_plugin_insert` "QBX-400"
     (QBX-476 block, a restart landing inside the upstream render) and
     `playback_test` "QBX-442" (the QBX-476 step after (2)).
+    (c) **THE LIVE PUMP'S CHAIN PRE-ROLL IS RUN AGAIN ACROSS A RESTART**
+    (playback inv. 25): `restartsHonoured()` counts every restart honoured,
+    process-wide, and the pump compares it across its pre-roll.
