@@ -24,6 +24,8 @@
 #include "tw/pages/tw_page_accounting.h"
 
 #include <atomic>
+#include <chrono>
+#include <mutex>
 #include <cstdio>
 #include <memory>
 #include <string>
@@ -78,6 +80,29 @@ public:
     idx_t getNOutputs() const override { return 1; }
     const char *getInputName(idx_t) const override { return nullptr; }
     const char *getOutputName(idx_t) const override { return "out"; }
+};
+
+// A one-input consumer, for the slot-publication gate (QBX-470). It never
+// renders; it only exposes what a worker does with its input slot: lock
+// mutex(), copy the plug, unlock.
+class SinkComponent : public twComponent {
+public:
+    explicit SinkComponent(tw303aEnvironment &e) : twComponent(e) {}
+    void reset() override {}
+    void createOutputLatches() override {
+        pOutputLatches_[0] =
+            std::make_shared<twStreamingLatch>(shared_from_this(), 0, 0);
+    }
+    idx_t getNInputs() const override { return 1; }
+    idx_t getNOutputs() const override { return 1; }
+    const char *getInputName(idx_t) const override { return "in"; }
+    const char *getOutputName(idx_t) const override { return "out"; }
+
+    std::mutex &testMutex() { return mutex(); }
+    std::shared_ptr<twLatchOutput> snapshotPlug() {
+        std::lock_guard<std::mutex> l(mutex());
+        return pInputPlugs_.empty() ? nullptr : pInputPlugs_[0];
+    }
 };
 
 int main()
@@ -297,6 +322,66 @@ int main()
               "the RT thread does not touch the live counter");
 
         twRtThreadGuard::resetLiveCounters();
+    }
+
+
+    // --- QBX-470: setInput() PUBLISHES THE SLOT UNDER mutex() --------------
+    //
+    // Every worker that reads an input slot (fetchInputPage, seekInputStreams,
+    // twRewire::seekTo_nolock, ...) copies the plug under mutex(). The writer
+    // did not take it: STrack::wireAsReturnTrack re-pointed the return's
+    // rewire on every routing pass while a capture worker read that slot, and
+    // ThreadSanitizer saw a torn shared_ptr and a plug freed under its reader.
+    // Graph CONTRACT invariant 14.
+    //
+    // Deterministic, not a stress test: another thread HOLDS the consumer's
+    // mutex() (as a reader mid-snapshot would), and setInput() must not
+    // complete until it lets go. The broken build completes at once.
+    {
+        tw303aEnvironment env;
+        auto p1 = std::make_shared<BareComponent>(env);   p1->init();
+        auto p2 = std::make_shared<BareComponent>(env);   p2->init();
+        auto c  = std::make_shared<SinkComponent>(env);   c->init();
+
+        c->setInput(0, p1->linkOutput(0));
+        std::shared_ptr<twLatchOutput> before = c->snapshotPlug();
+        CHECK(before && twProducerOf(before.get()) == p1,
+              "QBX-470: the consumer is wired to p1");
+
+        std::atomic<bool> held{false}, release{false}, done{false};
+        std::thread holder([&] {
+            std::lock_guard<std::mutex> l(c->testMutex());
+            held.store(true);
+            while (!release.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        });
+        while (!held.load()) std::this_thread::yield();
+
+        std::thread writer([&] {
+            c->setInput(0, p2->linkOutput(0));
+            done.store(true);
+        });
+        // Generous for the broken build (which finishes in microseconds), and
+        // harmless for the fixed one, which waits as long as the lock is held.
+        for (int i = 0; i < 300 && !done.load(); ++i)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        CHECK(!done.load(),
+              "QBX-470: setInput() waits for the consumer's mutex() before it "
+              "writes the slot (a reader holding it is never written under)");
+
+        release.store(true);
+        holder.join();
+        writer.join();
+        CHECK(done.load(), "QBX-470: ...and completes once the lock is free");
+
+        std::shared_ptr<twLatchOutput> after = c->snapshotPlug();
+        CHECK(after && twProducerOf(after.get()) == p2,
+              "QBX-470: the slot now names p2");
+        // The snapshot a reader took before the rewire still owns its plug:
+        // the old plug is detached from p1's latch but freed only when the
+        // last reader lets go.
+        CHECK(before.use_count() == 1 && twProducerOf(before.get()) == p1,
+              "QBX-470: a reader's earlier snapshot keeps the old plug alive "
+              "(sole owner now), still naming p1");
     }
 
     if (failures == 0) { printf("all graph tests passed\n"); return 0; }

@@ -167,6 +167,24 @@ Invariants:
     advance the reader's stream offset — a wide consumer is inside
     freezePage_nolock, which has already seekInputStreams()ed, and a page is the
     unit there.
+14. AN INPUT SLOT IS WRITTEN UNDER mutex(), AND ONLY THE SLOT (QBX-470).
+    Topology is a main-thread job (sub-contract 4), but pInputPlugs_ is READ
+    by workers, every one of which copies the plug under mutex() and releases
+    it before calling the producer (fetchInputPage, seekInputStreams, planPage,
+    latencyInputs, twRewire/twMixer::seekTo_nolock, the inserts' and the gain
+    stage's pulls). setInput() is the writer and publishes the slot under the
+    same mutex(): it resolves the new plug (sharedOutput) before the lock,
+    swaps the slot inside it, and detaches the old plug from its latch
+    (deleteOutput) and drops it after, so no consumer mutex is ever held
+    across a call into a producer (plugins CONTRACT invariant 13), and a plug
+    a worker has already copied lives until that worker lets go. It was
+    unlocked until QBX-470, while STrack::wireAsReturnTrack re-points a
+    return's whole chain on every routing pass: ThreadSanitizer saw a torn
+    shared_ptr and a plug freed under twRewire::seekTo_nolock and
+    seekInputStreams. A caller of setInput() must not hold that component's
+    mutex() (it is not recursive); none does. A new reader of pInputPlugs_
+    off the main thread copies under mutex(), as the rest do. Gate:
+    graph_test "QBX-470: setInput() waits for the consumer's mutex()".
 
 Threading: THREADING.md rules 2-3; one mutex per component, _nolock suffix
 convention.

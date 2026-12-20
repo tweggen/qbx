@@ -19,8 +19,9 @@ struct CapturePageData;
  * Locking contract (unchanged from the SObject-based implementation):
  * the *_nolock methods require revalMutex() to be held by the caller;
  * revalRecompute*() are called with NO object lock held (they may run for
- * tens of milliseconds) but with the destination page's lock held by the
- * worker.
+ * tens of milliseconds) and NO page lock either: the destination page is
+ * exclusive to the one worker holding the object's claim (revalClaim_nolock,
+ * QBX-470), so nobody else reads or writes it until it is swapped in.
  */
 class IRevalidatable {
 public:
@@ -114,10 +115,56 @@ public:
     /** Attempts in the current streak. For tests and triage only. */
     int prepAttempts() const { return prepAttempts_.load(); }
 
+    // --- ONE REVALIDATION IN FLIGHT PER OBJECT (QBX-470) --------------------
+    //
+    // The two-page model promises that nextPage is EXCLUSIVE to the worker
+    // building it ("not yet visible to readers"). The revalidator holds a pin
+    // per JOB, though, and nothing stopped two workers dequeuing two jobs for
+    // one object: both passed revalNeeded_nolock, both took the SAME parked
+    // nextPage, and both wrote it outside every lock. The first to finish
+    // published it as currentPage, so the second was then memcpy'ing into the
+    // page readers were locking and reading, and its own swap published a
+    // NULL nextPage. ThreadSanitizer, qxa.sampler_routing_cycle_link.
+    //
+    // So a worker CLAIMS the object before it touches nextPage. A job that
+    // finds the object claimed does not wait and does not compute: it leaves
+    // its aspects here and the claim holder runs them after its own, before it
+    // releases the claim (never by re-queueing, which would land a job for an
+    // object retireObject() has already drained). Schedule CONTRACT
+    // invariant 14. All three are revalMutex()-guarded and only the
+    // revalidator calls them.
+
+    /** Claim the object for one worker. False if another worker holds it;
+     *  `aspects` are then deferred to that worker. Caller holds revalMutex(). */
+    bool revalClaim_nolock(uint32_t aspects)
+    {
+        if (revalInFlight_) { revalDeferred_ |= aspects; return false; }
+        revalInFlight_ = true;
+        return true;
+    }
+
+    /** The claim holder takes what other jobs left for it (and keeps the
+     *  claim). Caller holds revalMutex() and the claim. */
+    uint32_t revalTakeDeferred_nolock()
+    {
+        const uint32_t d = revalDeferred_;
+        revalDeferred_ = 0;
+        return d;
+    }
+
+    /** Release the claim. Caller holds revalMutex(). */
+    void revalRelease_nolock() { revalInFlight_ = false; }
+
+    /** For tests: is a worker building this object's nextPage now? */
+    bool revalInFlight_nolock() const { return revalInFlight_; }
+
 private:
-    // Atomic because several workers may dispatch for one object: the
-    // revalidator holds a ref per job, not a per-object lock, and
-    // dispatchRecomputation runs outside CS1.
+    bool     revalInFlight_ = false;   // guarded by revalMutex()
+    uint32_t revalDeferred_ = 0;       // guarded by revalMutex()
+
+    // Atomic: a preview prep runs outside CS1. (Since QBX-470 only the claim
+    // holder dispatches for an object, but these stay atomic so a reader on
+    // another thread, a test included, never races the count.)
     std::atomic<int>  prepAttempts_{0};
     std::atomic<bool> prepStuckReported_{false};
 };

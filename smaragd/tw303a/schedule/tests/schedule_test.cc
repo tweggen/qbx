@@ -216,6 +216,56 @@ static bool waitDemand(const std::shared_ptr<CaptureRevalidator::GraphDemand> &d
     return d->done();
 }
 
+// --- QBX-470: one revalidation in flight per object -------------------------
+// Mirrors SObject's two-page model (swap publishes next_ as current_ and
+// clears next_). Metadata blocks on a gate so a second job for the SAME object
+// can be dequeued while the first is mid-recompute; every recompute records
+// how many recomputes are running on this object and which page it writes.
+class ClaimReval : public IRevalidatable {
+public:
+    mutable std::mutex m_;
+    std::shared_ptr<CapturePageData> next_, current_;
+    std::atomic<int>  refs_{0};
+    std::atomic<uint32_t> computed_{0};
+    std::atomic<int>  running_{0}, maxRunning_{0};
+    std::atomic<int>  metaRuns_{0}, exportRuns_{0};
+    std::atomic<bool> metaEntered_{false}, exportEntered_{false}, gateOpen_{false};
+    std::atomic<CapturePageData *> metaPage_{nullptr}, exportPage_{nullptr};
+
+    std::mutex& revalMutex() const override { return m_; }
+    void revalAddRef() override { ++refs_; }
+    void revalRemoveRef() override { --refs_; }
+    bool revalNeeded_nolock(uint32_t a) const override { return (computed_.load() & a) != a; }
+    std::shared_ptr<CapturePageData> revalGetNextPage_nolock() const override { return next_; }
+    void revalSetNextPage_nolock(std::shared_ptr<CapturePageData> p) override { next_ = p; }
+    void revalSwapPages_nolock() override { current_ = next_; next_ = nullptr; }
+    std::shared_ptr<twComponent> revalRootComponent() override { return nullptr; }
+    void enter() {
+        const int r = ++running_;
+        int m = maxRunning_.load();
+        while (r > m && !maxRunning_.compare_exchange_weak(m, r)) {}
+    }
+    void revalRecomputeMetadata(CapturePageData &page) override {
+        enter();
+        metaPage_.store(&page);
+        metaEntered_.store(true);
+        const auto deadline = std::chrono::steady_clock::now() + 5s;
+        while (!gateOpen_.load() && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(1ms);
+        ++metaRuns_;
+        computed_.fetch_or(Metadata);
+        --running_;
+    }
+    void revalRecomputeExport(CapturePageData &page) override {
+        enter();
+        exportPage_.store(&page);
+        exportEntered_.store(true);
+        ++exportRuns_;
+        computed_.fetch_or(Export);
+        --running_;
+    }
+};
+
 int main()
 {
     // ---- Test 1: retireObject() DRAINS an in-flight job -------------------
@@ -907,6 +957,60 @@ int main()
               "after a convergence the next retries are silent again");
         CHECK(stuck.notePrepRetry(),
               "a SECOND stuck streak reports again (the flag was reset too)");
+    }
+
+
+    // ---- QBX-470: a second job for a CLAIMED object does not compute ------
+    // Two jobs, two aspects, one object, four workers. Before QBX-470 the
+    // second worker passed revalNeeded, took the SAME parked nextPage and
+    // wrote it while the first was still writing it (and after the first had
+    // published it as currentPage). Now it defers its aspect to the claim
+    // holder and unpins, and the holder runs it after its own. Schedule
+    // CONTRACT invariant 14. Deterministic: the first recompute is HELD on a
+    // gate until the second job has visibly gone one way or the other.
+    {
+        CapturePagePool pool(16);
+        CaptureRevalidator reval(&pool, 4);
+        ClaimReval o;
+
+        reval.scheduleRevalidation(&o, Metadata, 5);
+        const auto t0 = std::chrono::steady_clock::now();
+        while (!o.metaEntered_.load() && std::chrono::steady_clock::now() - t0 < 5s)
+            std::this_thread::sleep_for(1ms);
+        CHECK(o.metaEntered_.load(), "QBX-470: the first job is mid-recompute (held)");
+
+        reval.scheduleRevalidation(&o, Export, 2);
+        // Either the second job unpins without computing (fixed: refs back to
+        // the first job's one) or it starts its own recompute (broken).
+        const auto t1 = std::chrono::steady_clock::now();
+        while (o.refs_.load() != 1 && !o.exportEntered_.load() &&
+               std::chrono::steady_clock::now() - t1 < 5s)
+            std::this_thread::sleep_for(1ms);
+        CHECK(!o.exportEntered_.load() && o.refs_.load() == 1,
+              "QBX-470: the second job for a claimed object deferred and unpinned "
+              "instead of recomputing beside the first");
+
+        o.gateOpen_.store(true);
+        const auto t2 = std::chrono::steady_clock::now();
+        while ((o.refs_.load() != 0 || o.exportRuns_.load() == 0) &&
+               std::chrono::steady_clock::now() - t2 < 5s)
+            std::this_thread::sleep_for(1ms);
+        CHECK(o.metaRuns_.load() == 1 && o.exportRuns_.load() == 1,
+              "QBX-470: the claim holder ran the deferred aspect after its own, "
+              "each exactly once");
+        CHECK(o.maxRunning_.load() == 1,
+              "QBX-470: never two recomputes on one object at once");
+        CHECK(o.metaPage_.load() != nullptr && o.exportPage_.load() != nullptr &&
+              o.metaPage_.load() != o.exportPage_.load(),
+              "QBX-470: the deferred round built a fresh nextPage (the first was "
+              "published), never the published page");
+        {
+            std::lock_guard<std::mutex> l(o.m_);
+            CHECK(!o.revalInFlight_nolock() && o.current_ &&
+                  (o.current_->validAspects & Export) == Export,
+                  "QBX-470: the claim is released and the last round is published");
+        }
+        CHECK(o.refs_.load() == 0, "QBX-470: every pin was balanced");
     }
 
     if (failures == 0) { printf("all schedule tests passed\n"); return 0; }

@@ -798,7 +798,7 @@ rare, and the forced windows are what gate it.
 the RT dropped, which is fine. Any `bad`, an `ahead` above 5, or a
 `misordered` failure is a defect, whatever the load.
 
-## `qxa.sampler_routing_cycle_link` — SEGFAULT, one mechanism FIXED by QBX-463; a second race in the same window open; not excluded
+## `qxa.sampler_routing_cycle_link` — SEGFAULT, three mechanisms FIXED (QBX-463, QBX-470); not excluded
 
 **The sighting.** PR #564 (a strings-only change), run `50475811120`, job
 `155746828521`, 2026-12-19: `SegFault 2.55 sec`, 867 of 868 others passed. The
@@ -835,13 +835,20 @@ guarded too".
 
 So the case alone almost never shows it; the unit gate is what reproduces it.
 
-**Still open, same window.** The same TSan run, with the fix in place, still
-reports `twComponent::setInput()` assigning a plug with no lock
-(`STrack::wireAsReturnTrack()`, every routing pass) while a capture worker
-dereferences it in `twRewire::seekTo_nolock()`, and a worker/worker race on a
-capture page's payload in `CaptureRevalidator::dispatchRecomputation`. Either
-could crash this case too. **A SEGV here is therefore not proof that QBX-463
-regressed**: read where the log stops, and check for a ticket on those two.
+**The other two, same window (QBX-470).** The same TSan run, with the QBX-463
+fix in place, still reported `twComponent::setInput()` assigning a plug with
+no lock (`STrack::wireAsReturnTrack()`, every routing pass) while a capture
+worker dereferenced it in `twRewire::seekTo_nolock()` and
+`seekInputStreams()` (one report shows the old plug FREED under that reader),
+and a worker/worker race on a capture page's payload in
+`CaptureRevalidator::dispatchRecomputation`, where two jobs for one object
+shared one `nextPage`. Both are fixed: the slot is published under the
+component's `mutex()` (`smaragd/tw303a/graph/CONTRACT.md` invariant 14,
+gate in `graph_test`) and the revalidator runs one job per object at a time
+(`smaragd/tw303a/schedule/CONTRACT.md` invariant 14, gate in
+`schedule_test`). A TSan run of the case after QBX-470 reports neither. A SEGV
+here now is a new mechanism: read where the log stops before blaming any of
+the three.
 
 ## Running the comparison yourself
 

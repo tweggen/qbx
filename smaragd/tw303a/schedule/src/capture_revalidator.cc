@@ -806,70 +806,110 @@ void CaptureRevalidator::processRevalidationJob(const CaptureRevalidationJob& jo
     assert(job.object);
     assert(job.aspects != 0);
 
+    IRevalidatable *const object = job.object;
     std::shared_ptr<CapturePageData> nextPage;
+    uint32_t aspects = job.aspects;
 
-    // === CRITICAL SECTION 1: Check state and allocate page ===
+    // === CRITICAL SECTION 1: Check state, CLAIM, and allocate page ===
     {
-        std::unique_lock<std::mutex> lock(job.object->revalMutex());
+        std::unique_lock<std::mutex> lock(object->revalMutex());
 
         // Check if object still needs revalidation (state may have changed while queued)
         // _nolock: we hold the lock (std::lock_guard above)
-        if (!job.object->revalNeeded_nolock(job.aspects)) {
+        if (!object->revalNeeded_nolock(aspects)) {
             // Balance the revalAddRef() from scheduleRevalidation() on EVERY exit
             // path (this early-out used to leak a ref, over-holding the object).
             lock.unlock();
-            job.object->revalRemoveRef();
+            object->revalRemoveRef();
+            return;
+        }
+
+        // ONE WORKER PER OBJECT (schedule CONTRACT invariant 14, QBX-470).
+        // nextPage is the claim holder's alone; a second worker writing it is
+        // the race this closes. Our aspects ride on the holder's claim, which
+        // runs them before it lets go -- so nothing is lost and nothing waits.
+        if (!object->revalClaim_nolock(aspects)) {
+            lock.unlock();
+            object->revalRemoveRef();
             return;
         }
 
         // Get or allocate nextPage (under lock)
-        nextPage = job.object->revalGetNextPage_nolock();
+        nextPage = object->revalGetNextPage_nolock();
         if (!nextPage) {
             nextPage = pagePool_->allocatePage();
             if (!nextPage) {
                 // Pool exhausted: re-queue at lowest priority and skip for now
-                scheduleRevalidation(job.object, job.aspects, 0);
+                // (with anything deferred to us, which the re-queued job now
+                // carries).
+                aspects |= object->revalTakeDeferred_nolock();
+                object->revalRelease_nolock();
+                scheduleRevalidation(object, aspects, 0);
                 // Unlock before removing reference.
                 lock.unlock();
-                job.object->revalRemoveRef();
+                object->revalRemoveRef();
                 return;
             }
-            job.object->revalSetNextPage_nolock(nextPage);
+            object->revalSetNextPage_nolock(nextPage);
         }
     }  // Release lock before potentially long-running recomputation
 
-    // === REVALIDATE (blocking, OUTSIDE locks) ===
-    // This may take 10-100ms depending on aspect complexity
-    // No locks held, so UI/audio threads can proceed
-    // Dispatch to the object's virtual recomputation methods
-    uint32_t succeeded = dispatchRecomputation(job.object, job.aspects, *nextPage);
+    // Rounds: our own aspects first, then whatever other jobs deferred to us
+    // while we computed. Every round holds the claim, so every round's
+    // nextPage is ours alone.
+    for (;;) {
+        // === REVALIDATE (blocking, OUTSIDE locks) ===
+        // This may take 10-100ms depending on aspect complexity
+        // No locks held, so UI/audio threads can proceed
+        // Dispatch to the object's virtual recomputation methods
+        const uint32_t succeeded = dispatchRecomputation(object, aspects, *nextPage);
 
-    if (succeeded == 0) {
-        job.object->revalRemoveRef();
+        if (succeeded != 0) {
+            // === CRITICAL SECTION 2: Atomic swap and mark valid ===
+            std::lock_guard<std::mutex> objectLock(object->revalMutex());
+            object->revalSwapPages_nolock();
 
-        // Nothing recomputed (e.g. preview source not materializable yet).
-        // Keep the current page as-is; nextPage stays parked on the object for
-        // the retry that the next getCapture() schedules.
-        return;
+            // Now currentPage is nextPage. Update its metadata while holding page lock
+            // to prevent concurrent reads from seeing torn updates.
+            std::lock_guard<std::mutex> pageLock(nextPage->pageMutex);
+            nextPage->validAspects |= succeeded;
+            nextPage->generation++;
+        }
+        // else: nothing recomputed (e.g. preview source not materializable
+        // yet). Keep the current page as-is; nextPage stays parked on the
+        // object for the retry that the next getCapture() schedules.
+
+        if (succeeded != 0) {
+            // Phase 5e.6: notify the object (no locks held) so it can queue a UI
+            // repaint — without this, a preview that lands while the app is idle
+            // stays invisible until some unrelated repaint happens.
+            object->revalCompleted(succeeded);
+        }
+
+        // === CRITICAL SECTION 3: next round, or release the claim ===
+        std::unique_lock<std::mutex> lock(object->revalMutex());
+        aspects = object->revalTakeDeferred_nolock();
+        if (aspects == 0 || !object->revalNeeded_nolock(aspects)) {
+            object->revalRelease_nolock();
+            break;
+        }
+        nextPage = object->revalGetNextPage_nolock();
+        if (!nextPage) {
+            nextPage = pagePool_->allocatePage();
+            if (!nextPage) {
+                // Pool exhausted: the deferred aspects go back on the queue,
+                // as a fresh job would (invariant 2). Taken while this job is
+                // still counted in flight for the object, which is what keeps
+                // it inside retireObject()'s drain.
+                object->revalRelease_nolock();
+                scheduleRevalidation(object, aspects, 0);
+                break;
+            }
+            object->revalSetNextPage_nolock(nextPage);
+        }
     }
 
-    // === CRITICAL SECTION 2: Atomic swap and mark valid ===
-    {
-        std::lock_guard<std::mutex> objectLock(job.object->revalMutex());
-        job.object->revalSwapPages_nolock();
-
-        // Now currentPage is nextPage. Update its metadata while holding page lock
-        // to prevent concurrent reads from seeing torn updates.
-        std::lock_guard<std::mutex> pageLock(nextPage->pageMutex);
-        nextPage->validAspects |= succeeded;
-        nextPage->generation++;
-    }
-
-    // Phase 5e.6: notify the object (no locks held) so it can queue a UI
-    // repaint — without this, a preview that lands while the app is idle
-    // stays invisible until some unrelated repaint happens.
-    job.object->revalCompleted(succeeded);
-    job.object->revalRemoveRef();
+    object->revalRemoveRef();
 }
 
 uint32_t CaptureRevalidator::dispatchRecomputation(IRevalidatable* object, uint32_t aspects, CapturePageData& page) {
