@@ -239,6 +239,12 @@ private:
     void gatherDelayed_( idx_t port, offset_t from, length_t frames, idx_t nCh,
                          sample_t *dst, std::size_t stride );
 
+    // The effect pre-roll's input (QBX-400): port 0's [inPos - preLen,
+    // inPos), nCh channels, into preGather_; returns prePtrs_. Called before
+    // the page's own read, and again after it when the processor asks for a
+    // pre-roll a restart made necessary in between (QBX-476).
+    const sample_t *const *gatherPreRoll_( offset_t inPos, length_t preLen, idx_t nCh );
+
     // The per-channel input gather, zero-padded past the upstream page's valid
     // frames. Sized on demand; touched only from the render, which
     // freezePage_nolock has already serialized on cursorMutex_ (this component
