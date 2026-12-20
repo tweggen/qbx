@@ -24,13 +24,17 @@ SCAN = [os.path.join("smaragd", "tw303a"), os.path.join("smaragd", "main")]
 
 # Paths where writing to a standard stream IS the program's job, not logging.
 ALLOW_FILES = {
-    # The TAP output the qxa harness parses, plus argument errors that must
-    # reach a caller who has not configured logging yet.
+    # The TAP output the qxa harness parses, `--unit-test --list`, plus
+    # argument errors that must reach a caller who has not configured logging
+    # yet.
     os.path.join("smaragd", "main", "shell", "src", "main.cpp"),
     # The sink's own console tee has to reach stderr by definition.
     os.path.join("smaragd", "tw303a", "core", "src", "twlog.cc"),
-    # A standalone test driver that lives outside a tests/ directory; its
-    # PASS/FAIL lines are the program's output, not diagnostics.
+    # Unit-test drivers that live outside a tests/ directory; their PASS/FAIL
+    # lines are the program's output, not diagnostics. All but
+    # utf8_audio_path_test are compiled into smaragd and run as
+    # `smaragd --unit-test <name>` since QBX-471: the output is still the
+    # test's own, written before main.cpp has set up any logging.
     os.path.join("smaragd", "main", "testkit", "src", "action_roundtrip_test.cpp"),
     os.path.join("smaragd", "main", "testkit", "src", "cleanup_takes_dialog_test.cpp"),
     os.path.join("smaragd", "main", "testkit", "src", "purge_unused_clips_dialog_test.cpp"),

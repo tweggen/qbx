@@ -36,7 +36,9 @@ static const QStringList kMacDefaults = {
     "/Users/x/Library/Audio/Plug-Ins/VST3",
 };
 
-int main( int argc, char **argv )
+// This test's main(): run as `smaragd --unit-test plugin_search_paths_test` (QBX-471),
+// registered by smaragd_unit_test() in main/CMakeLists.txt.
+int smaragdUnitTest_plugin_search_paths_test( int argc, char **argv )
 {
     QCoreApplication app( argc, argv );
     using namespace spluginpaths;

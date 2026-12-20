@@ -228,7 +228,9 @@ preview_t expectedProbe( offset_t windowStart, offset_t skip, double gain = 1.0 
 
 } // namespace
 
-int main( int argc, char **argv )
+// This test's main(): run as `smaragd --unit-test preview_container_test` (QBX-471),
+// registered by smaragd_unit_test() in main/CMakeLists.txt.
+int smaragdUnitTest_preview_container_test( int argc, char **argv )
 {
     QApplication app( argc, argv );
 

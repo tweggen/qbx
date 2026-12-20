@@ -349,7 +349,9 @@ void testTrackIgnoresLegacyBusCount( SProject &project )
 
 }  // namespace
 
-int main( int argc, char **argv )
+// This test's main(): run as `smaragd --unit-test project_channels_test` (QBX-471),
+// registered by smaragd_unit_test() in main/CMakeLists.txt.
+int smaragdUnitTest_project_channels_test( int argc, char **argv )
 {
     // QApplication (offscreen) for the app object libraries' static registrars,
     // like action_roundtrip_test and preview_container_test.

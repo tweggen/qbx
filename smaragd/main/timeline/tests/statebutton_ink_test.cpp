@@ -60,7 +60,9 @@ bool same( const SStateButton::Ink &a, const SStateButton::Ink &b )
 
 } // namespace
 
-int main( int argc, char **argv )
+// This test's main(): run as `smaragd --unit-test statebutton_ink_test` (QBX-471),
+// registered by smaragd_unit_test() in main/CMakeLists.txt.
+int smaragdUnitTest_statebutton_ink_test( int argc, char **argv )
 {
     QApplication app( argc, argv );   // a QPushButton needs one; offscreen
 

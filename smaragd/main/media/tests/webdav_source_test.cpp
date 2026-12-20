@@ -275,7 +275,9 @@ struct SourceRecorder
 
 } // namespace
 
-int main( int argc, char **argv )
+// This test's main(): run as `smaragd --unit-test webdav_source_test` (QBX-471),
+// registered by smaragd_unit_test() in main/CMakeLists.txt.
+int smaragdUnitTest_webdav_source_test( int argc, char **argv )
 {
     QCoreApplication app( argc, argv );
 

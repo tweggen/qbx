@@ -35,7 +35,9 @@ static void check( bool cond, const char *what )
     }
 }
 
-int main( int argc, char **argv )
+// This test's main(): run as `smaragd --unit-test purge_unused_clips_dialog_test` (QBX-471),
+// registered by smaragd_unit_test() in main/CMakeLists.txt.
+int smaragdUnitTest_purge_unused_clips_dialog_test( int argc, char **argv )
 {
     QApplication app( argc, argv );
     std::printf( "=== SPurgeUnusedClipsDialog ===\n" );

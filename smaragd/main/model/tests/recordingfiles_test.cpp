@@ -54,7 +54,9 @@ static void no( const char *name )
                .toLocal8Bit().constData() );
 }
 
-int main()
+// This test's main(): run as `smaragd --unit-test recordingfiles_test` (QBX-471),
+// registered by smaragd_unit_test() in main/CMakeLists.txt.
+int smaragdUnitTest_recordingfiles_test( int /*argc*/, char ** /*argv*/ )
 {
     std::printf( "=== srecfiles::isCaptureName ===\n" );
 

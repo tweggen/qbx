@@ -48,7 +48,9 @@ QString show( const QRect &r )
 
 }  // namespace
 
-int main( int argc, char **argv )
+// This test's main(): run as `smaragd --unit-test plugin_editor_geometry_test` (QBX-471),
+// registered by smaragd_unit_test() in main/CMakeLists.txt.
+int smaragdUnitTest_plugin_editor_geometry_test( int argc, char **argv )
 {
     QGuiApplication app( argc, argv );
 

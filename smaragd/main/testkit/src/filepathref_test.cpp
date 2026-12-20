@@ -51,7 +51,9 @@ void checkRoundTrip( const QString &what, const QString &file,
 
 } // namespace
 
-int main()
+// This test's main(): run as `smaragd --unit-test filepathref_test` (QBX-471),
+// registered by smaragd_unit_test() in main/CMakeLists.txt.
+int smaragdUnitTest_filepathref_test( int /*argc*/, char ** /*argv*/ )
 {
     const QString home = QDir::cleanPath( QDir::homePath() );
     const QString root = QDir::cleanPath( QDir::rootPath() );

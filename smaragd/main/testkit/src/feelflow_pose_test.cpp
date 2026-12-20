@@ -55,7 +55,9 @@ static SFeelFlowUiData makeSnapshot( size_t nHops )
     return ui;
 }
 
-int main( int argc, char **argv )
+// This test's main(): run as `smaragd --unit-test feelflow_pose_test` (QBX-471),
+// registered by smaragd_unit_test() in main/CMakeLists.txt.
+int smaragdUnitTest_feelflow_pose_test( int argc, char **argv )
 {
     QApplication app( argc, argv );
 

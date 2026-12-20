@@ -18,6 +18,7 @@
 #include "app/theme/stheme.h"
 #include "tw/core/twlog.h"
 #include "tw/plugins/twplugindescriptor.h"
+#include "sunittests.h"
 #include <iostream>
 #include <cstdlib>
 #include <cstring>
@@ -137,8 +138,51 @@ extern "C" {
 __attribute__((used)) const char smaragd_nassau_stamp[] = SMARAGD_STAMP;
 }
 
+// `--unit-test <name> [args...]` runs one of the C++ unit tests compiled into
+// this binary (QBX-471) and returns its exit code; `--unit-test --list` prints
+// their names, one per line. ctest runs each as its own process, under the name
+// it always had.
+//
+// Called as the FIRST thing in main(), before the message handler, the log
+// console, SMARAGD_CONFIG_DIR, test mode or SApplication: each test used to be
+// its own executable whose main() set up exactly what it needed (its own
+// QApplication, QCoreApplication or none at all), and it must meet the same
+// bare process here. In particular nothing here constructs a Q*Application, so
+// a test that builds its own never meets a second one. argv is handed over
+// unchanged rather than shifted: on Windows QCoreApplication::arguments()
+// re-reads the real (UTF-16) command line only while argc/argv match it.
+//
+// Only argv[1] is looked at, so `--unit-test` anywhere else on a normal command
+// line means nothing. Windows: with the default console subsystem
+// (SMARAGD_WIN_CONSOLE=ON, the same thing --test-case's TAP output relies on)
+// stdout and the exit code reach ctest as they did from a test executable.
+static int smaragdRunUnitTest( int argc, char *argv[] )
+{
+    const char *name = argc >= 3 ? argv[2] : nullptr;
+    if( !name || !*name ) {
+        std::cerr << "--unit-test: no test named; usage: --unit-test <name> [args...]"
+                     " or --unit-test --list\n";
+        return 2;
+    }
+    if( std::strcmp( name, "--list" ) == 0 ) {
+        for( const SUnitTest *t = kSUnitTests; t->name; ++t )
+            std::cout << t->name << '\n';
+        return 0;
+    }
+    for( const SUnitTest *t = kSUnitTests; t->name; ++t ) {
+        if( std::strcmp( name, t->name ) == 0 )
+            return t->run( argc, argv );
+    }
+    std::cerr << "--unit-test: no unit test named '" << name
+              << "' is compiled into this binary (--unit-test --list names them)\n";
+    return 2;
+}
+
 int main( int argc, char *argv[] )
 {
+    if( argc >= 2 && std::strcmp( argv[1], "--unit-test" ) == 0 )
+        return smaragdRunUnitTest( argc, argv );
+
     // The log sink comes up FIRST, before QApplication, so nothing in startup is
     // lost. The ring and the console tee are live immediately; the rotating file
     // is attached further down, once the config directory is known.

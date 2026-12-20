@@ -49,7 +49,9 @@ std::string why( const sfollow::Decision &d ) { return sfollow::whyName( d.why )
 
 }  // namespace
 
-int main()
+// This test's main(): run as `smaragd --unit-test followplayhead_test` (QBX-471),
+// registered by smaragd_unit_test() in main/CMakeLists.txt.
+int smaragdUnitTest_followplayhead_test( int /*argc*/, char ** /*argv*/ )
 {
     // --- the control: everything allows, so it pages ------------------------
     {

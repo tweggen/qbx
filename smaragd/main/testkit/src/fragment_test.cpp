@@ -563,7 +563,9 @@ static void testPackSelectionPartition()
            "groupByLane: an empty path contributes no group" );
 }
 
-int main( int argc, char **argv )
+// This test's main(): run as `smaragd --unit-test fragment_test` (QBX-471),
+// registered by smaragd_unit_test() in main/CMakeLists.txt.
+int smaragdUnitTest_fragment_test( int argc, char **argv )
 {
     // QApplication (offscreen) for the app object libraries' static
     // registrars, like project_channels_test / action_roundtrip_test.

@@ -193,7 +193,9 @@ void testNonAsciiProjectDir( const QString &tmp )
 
 }  // namespace
 
-int main( int argc, char **argv )
+// This test's main(): run as `smaragd --unit-test render_dialog_test` (QBX-471),
+// registered by smaragd_unit_test() in main/CMakeLists.txt.
+int smaragdUnitTest_render_dialog_test( int argc, char **argv )
 {
     QApplication app( argc, argv );
 

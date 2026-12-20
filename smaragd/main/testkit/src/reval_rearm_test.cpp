@@ -117,7 +117,9 @@ public:
 
 }  // namespace
 
-int main( int argc, char **argv )
+// This test's main(): run as `smaragd --unit-test reval_rearm_test` (QBX-471),
+// registered by smaragd_unit_test() in main/CMakeLists.txt.
+int smaragdUnitTest_reval_rearm_test( int argc, char **argv )
 {
     std::setvbuf( stdout, nullptr, _IONBF, 0 );   // a crash must not eat the log
     QApplication app( argc, argv );
