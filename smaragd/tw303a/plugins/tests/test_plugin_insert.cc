@@ -176,6 +176,7 @@ public:
     length_t renderPageWide( twOutputPage &page, length_t frames,
                              const sample_t *, length_t ) override
     {
+        if( onRender ) onRender( pos_ );   // QBX-476: what lands mid-render
         length_t n = frames;
         if( n > (length_t)page.channelFrames() ) n = (length_t)page.channelFrames();
         const idx_t nCh = (idx_t)page.channels();
@@ -201,6 +202,11 @@ public:
     {
         return (float)( c + 1 ) * (float)( ( p % 17 ) + 1 ) * 0.01f;
     }
+
+    // QBX-476: called with the page's position as each page is rendered -
+    // while the insert downstream is between its pre-roll question and its
+    // processor's render (a restart the latency poll honours lands there).
+    std::function<void( offset_t )> onRender;
 
 private:
     idx_t    channels_;
@@ -4197,6 +4203,48 @@ static int testEffectPreRoll()
         check( firstDelayMismatch( p0, *d.rig.source, 0, 1000, 0 ) < 0 &&
                d.mock->sinceReset_ == (std::uint64_t)N,
                "page 0 is not pre-rolled; its first 1000 frames are the empty line" );
+
+        // QBX-476 (plugins inv. 73): A RESTART WHILE THE INSERT GATHERS ITS
+        // INPUT. A run is started at 7N; page 8N continues it, so the insert
+        // asks for no pre-roll. While it renders the upstream page the
+        // latency poll honours a restart (here: the reset and forgotten run
+        // it ends in), which empties the line. Before QBX-476 the page
+        // rendered without a pre-roll and started with 1000 frames of
+        // silence (live_flip_staying_latent: 9600 at 262144). Now the
+        // processor hands the page back, the insert gathers [P - 1000, P)
+        // and renders it again.
+        {
+            check( firstDelayMismatch( freezeInsert( d.rig.insert, 7 * N, rate ),
+                                       *d.rig.source, 7 * N, 1000, 0 ) < 0 &&
+                   d.rig.proc->effectPreRollFrames( 8 * N, rate ) == 0,
+                   "QBX-476: a run at 7N, so page 8N continues it (no pre-roll asked)" );
+            const std::uint64_t retries0 = twPluginSlotProcessor::preRollRetries();
+            const int resets0 = d.mock->resets_;
+            bool fired = false;
+            d.rig.source->onRender = [&]( offset_t at ) {
+                if( at == 8 * N && !fired ) { fired = true; d.rig.proc->resetInstances(); }
+            };
+            auto p8 = freezeInsert( d.rig.insert, 8 * N, rate );
+            d.rig.source->onRender = nullptr;
+            check( fired, "QBX-476: the restart landed while the insert rendered its input" );
+            bad = firstDelayMismatch( p8, *d.rig.source, 8 * N, 1000, 0 );
+            if( bad >= 0 ) std::cerr << "    first mismatch at frame " << bad << std::endl;
+            check( bad < 0, "QBX-476: a page whose run a restart reset after the insert asked "
+                            "for no pre-roll has NO silent head (pre-rolled after all)" );
+            if( twPluginSlotProcessor::preRollRetries() != retries0 + 1 )
+                std::cerr << "    deferred renders: "
+                          << ( twPluginSlotProcessor::preRollRetries() - retries0 ) << std::endl;
+            check( twPluginSlotProcessor::preRollRetries() == retries0 + 1,
+                   "QBX-476: ...by exactly one deferred render, counted" );
+            check( d.mock->resets_ == resets0 + 1 &&
+                   d.mock->sinceReset_ == 1000u + (std::uint64_t)N,
+                   "QBX-476: ...the restart's reset alone (not a second one), then 1000 "
+                   "frames of pre-roll and the page" );
+            auto p9 = freezeInsert( d.rig.insert, 9 * N, rate );
+            check( firstDelayMismatch( p9, *d.rig.source, 9 * N, 1000, 0 ) < 0 &&
+                   twPluginSlotProcessor::preRollRetries() == retries0 + 1,
+                   "QBX-476: ...and the next page carries on, with no deferral" );
+        }
 
         // A length decided before a racing render moved lastEnd_ is ignored:
         // the page renders as it always did (reset, no pre-roll).
