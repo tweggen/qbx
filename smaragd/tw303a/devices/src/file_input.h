@@ -108,8 +108,34 @@ public:
     const char *errorMessage() const override { return lastError_.c_str(); }
     const char *backendName() const override { return "file"; }
 
+    // THE PACER'S CLOCK (QBX-473). The capture thread runs its loop on the
+    // real one: MidiOutScheduler::hostNowNs() and this device's PreciseWaiter.
+    // A test hands a FAKE one to runPacerForTest() to hold the loop's own
+    // arithmetic to the 2 ms claim deterministically: the schedule is the
+    // absolute grid t0 + (i+1) * period, a late wake moves no later due time,
+    // and every stamp is the clock's reading at delivery. What only the REAL
+    // clock can show - that the wait actually waits - stays with the threaded
+    // run (devices_input_test (b)).
+    struct PacerClock {
+        virtual ~PacerClock() = default;
+        virtual std::int64_t nowNs() = 0;
+        virtual void waitUntil(std::int64_t deadlineNs) = 0;
+    };
+
+    // TEST SEAM (QBX-473): run the capture loop - the same one the capture
+    // thread runs - on the CALLING thread against `clock`, anchored at `t0`,
+    // until the file is played out (setLoop(false)) or `maxBlocks` were
+    // delivered. Fills the ring and the block log as a capture does. Refused
+    // (-1) unless the device is open and not capturing; returns the number of
+    // blocks delivered.
+    long long runPacerForTest(PacerClock &clock, std::int64_t t0,
+                              std::uint64_t maxBlocks);
+
 private:
     void captureThreadMain();
+    // The loop itself, shared by the thread and the test seam.
+    void paceLoop_(PacerClock &clock, std::int64_t t0, std::uint64_t maxBlocks);
+    void resetCaptureState_();
 
     std::string        path_;
     std::string        deviceId_ = "file";

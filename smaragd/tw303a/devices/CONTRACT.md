@@ -233,7 +233,11 @@ Invariants:
     with outliers past 3 ms). It also keeps a per-block PUSH-TIME log, the file
     backend's analogue of inv. 9's block log and for the same reason: pacing is
     a wall-clock property, so the only way to hold it to a number is to record
-    when delivery actually happened. Before it is opened, listDevices() reports
+    when delivery actually happened. The capture loop runs on a PacerClock
+    (QBX-473): the thread's is the host clock and the PreciseWaiter, and
+    runPacerForTest() runs the same loop on a caller's fake one, so the
+    schedule's arithmetic is gated without a scheduler in the number. Before
+    it is opened, listDevices() reports
     the WAV header's channel count, not the config's placeholder 2 (QBX-457: a
     picker is sized from the list), and SMARAGD_AUDIO_INPUT_DEVICE_ID renames
     the id it lists (default `file`): `capture` pairs it with the capture
@@ -445,22 +449,36 @@ the ring under a producer three times the consumer's pop size (the tail-drop
 regression, at the level the fix lives), FileAudioInput replaying a 2 s
 position-coded WAV it generates itself — every frame exactly once, in order,
 sample-exact against the file, every block DELIVERED within 2 ms of its paced
-due time (MEASURED 0.68-0.91 ms max over six runs on this repo's idle box) and
-observed by a polling consumer within 15 ms (measured 1.1-1.9 ms) — the capture
-MIDI input's injection order and stamps, the backend selection including
-`null`, and (QBX-399) a `file:` input whose WAV sits under a non-ASCII
-directory ("qbx399_ä_日本/in_é.wav") opening and decoding block by block --
-which on Linux passes with a bare fopen too; its failing arm is Windows-only.
-The two numbers are separate ON PURPOSE. The device's own schedule is what this
-module promises and is held to 2 ms; what a polling reader SEES additionally
-contains the ring hop and the reader thread's own scheduling, and a desktop
-deschedules an ordinary thread for a few milliseconds now and then — measured at
-3.4 ms once in five runs taken straight after a full ctest sweep, while the
-device-side number stayed inside 2 ms. Asserting the consumer's number tightly
-would gate the machine rather than the code. (The capture thread runs at MMCSS
-"Pro Audio", like the WASAPI render thread; without it the device-side jitter is
-roughly double.) Like devices_midi_test this measures the MACHINE as much as the
-code.
+due time, and observed by a polling consumer within 15 ms (measured 1.1-1.9 ms)
+— the capture MIDI input's injection order and stamps, the backend selection
+including `null`, and (QBX-399) a `file:` input whose WAV sits under a
+non-ASCII directory ("qbx399_ä_日本/in_é.wav") opening and decoding block by
+block -- which on Linux passes with a bare fopen too; its failing arm is
+Windows-only.
+THE 2 ms CLAIM IS HELD TWICE (QBX-473). Exactly, on a FAKE clock: section (a1)
+runs the capture loop itself (FileAudioInput::runPacerForTest, the loop the
+thread runs, inv. 23) on a clock whose waits wake at their deadline plus a
+scripted lateness, and requires every wait at exactly t0 + (i+1) * period (an
+absolute grid no late wake moves), every stamp equal to the delivery instant,
+and every block the clock wakes on time within 2 ms — the pacer adds nothing of
+its own. As a distribution, on the REAL clock: 95% of the blocks within 2 ms
+and every block within one period (no block later than the next one's due
+time). The real-clock MAXIMUM is the scheduler's number, not the code's: on
+Linux the capture thread has no real-time promotion, CI measured 2.593 ms once
+(main, 2026-12-19), and on a 12-core box under ten CPU spinners 28 of 200 runs
+had one block past 2 ms (worst 8.07 ms) while every run's 95th percentile stayed
+at or under 0.77 ms (median 0.067). What only the real clock can show — that the
+wait actually waits — is the threaded run's: a wait that returns at once, or
+overshoots by 6 ms, fails it, while the fake-clock section passes (sabotaged,
+QBX-473). The 15 ms consumer number is separate ON PURPOSE: what a polling
+reader SEES additionally contains the ring hop and the reader thread's own
+scheduling, and a desktop deschedules an ordinary thread for a few milliseconds
+now and then — measured at 3.4 ms once in five runs taken straight after a full
+ctest sweep, while the device-side number stayed inside 2 ms. (The capture
+thread runs at MMCSS "Pro Audio" on Windows, like the WASAPI render thread, and
+under the time-constraint policy on macOS; without it the device-side jitter is
+roughly double.) Like devices_midi_test the threaded half measures the MACHINE
+as much as the code.
 
 devices_midi_test (ctest, RUN_SERIAL) is the MIDI gate: a capture round trip
 through the scheduler that reports the measured max |sent − due| and asserts

@@ -46,6 +46,7 @@
 #include "file_input.h"          // PRIVATE to the module (src/), see CMakeLists
 #include "tw/devices/precise_waiter.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -322,6 +323,103 @@ int main()
                       "position code, not just a tone)");
             }
 
+            // ---- (a1) THE PACER ON A FAKE CLOCK (QBX-473) ---------------
+            // The 2 ms claim, held DETERMINISTICALLY: the capture loop itself
+            // (runPacerForTest runs the very loop the thread runs) on a clock
+            // that wakes each wait exactly at its deadline plus a scripted
+            // lateness. So the pacer adds no error of its own; a late wake -
+            // the scheduler's, which the threaded run below cannot tell from
+            // the code's - delays ITS block only, because the grid is absolute
+            // (t0 + (i+1) * period); and the log stamps the clock's reading at
+            // delivery, not the due time, so a late block is never hidden.
+            {
+                struct FakeClock final : audio::FileAudioInput::PacerClock {
+                    audio::FileAudioInput *dev = nullptr;
+                    std::int64_t now = 0;
+                    std::vector<std::int64_t> deadlines;   // what the loop asked
+                    std::vector<std::int64_t> lateness;    // scripted, per wait
+                    std::vector<float> got;                // drained per wait
+                    std::int64_t nowNs() override { return now; }
+                    void waitUntil(std::int64_t d) override {
+                        // Drain what the previous block pushed, as a consumer
+                        // would, so the ring never limits a whole-file run.
+                        std::vector<float> c(audio::FileAudioInput::kBlockFrames);
+                        for (std::int32_t n; (n = dev->read(c.data(), c.size())) > 0;)
+                            got.insert(got.end(), c.begin(), c.begin() + n);
+                        const std::size_t k = deadlines.size();
+                        deadlines.push_back(d);
+                        if (d > now) now = d;
+                        if (k < lateness.size()) now += lateness[k];
+                    }
+                };
+                const std::int64_t T0 = 1'000'000'000LL;   // any anchor
+                const std::int64_t P =
+                    (std::int64_t)((double)audio::FileAudioInput::kBlockFrames
+                                   * 1e9 / (double)rate);
+                // Pacer blocks, not the fixture's position-code blocks: 96.
+                const int nb0 = (int)(in->fileFrames() / audio::FileAudioInput::kBlockFrames);
+                FakeClock fc;
+                fc.dev = in;
+                fc.lateness.assign((std::size_t)nb0, 0);
+                fc.lateness[5]  = 5'000'000;    // 5 ms: past the bound
+                fc.lateness[12] = 1'900'000;    // 1.9 ms: inside it
+                fc.lateness[13] = 30'000'000;   // more than a period (21.3 ms) late
+                const long long nb = in->runPacerForTest(fc, T0, (std::uint64_t)nb0 + 8);
+                { // the last block's frames
+                    std::vector<float> c(audio::FileAudioInput::kBlockFrames);
+                    for (std::int32_t n; (n = in->read(c.data(), c.size())) > 0;)
+                        fc.got.insert(fc.got.end(), c.begin(), c.begin() + n);
+                }
+                std::vector<std::int64_t> stamps;
+                const std::size_t ns = in->blockLog(stamps);
+                bool gridOk = fc.deadlines.size() == (std::size_t)nb0;
+                for (std::size_t i = 0; gridOk && i < fc.deadlines.size(); ++i)
+                    gridOk = fc.deadlines[i] == T0 + (std::int64_t)(i + 1) * P;
+                // What a device on this clock delivers: block i at its due
+                // time or, if the previous wake overran it, at once - plus its
+                // own wake's lateness. Block 14 is the catch-up after block
+                // 13's 30 ms (more than a period) and block 15 is back on the
+                // grid: one late wake costs at most the blocks it overran.
+                bool stampsOk = ns == (std::size_t)nb0;
+                int within = 0, firstBadStamp = -1;
+                std::int64_t expect = T0, expectAtBad = 0;
+                for (std::size_t i = 0; stampsOk && i < ns; ++i) {
+                    const std::int64_t due = T0 + (std::int64_t)(i + 1) * P;
+                    expect = std::max(expect, due) + fc.lateness[i];
+                    const std::int64_t err = stamps[i] - due;
+                    if (stamps[i] != expect && firstBadStamp < 0) {
+                        firstBadStamp = (int)i; expectAtBad = expect;
+                    }
+                    if (err >= 0 && err <= 2'000'000) ++within;
+                }
+                if (firstBadStamp >= 0)
+                    std::printf("     fake clock: block %d stamped %+.3f ms from due, "
+                                "expected %+.3f ms\n", firstBadStamp,
+                                (double)(stamps[(std::size_t)firstBadStamp] - T0
+                                         - (std::int64_t)(firstBadStamp + 1) * P) / 1e6,
+                                (double)(expectAtBad - T0
+                                         - (std::int64_t)(firstBadStamp + 1) * P) / 1e6);
+                std::printf("     fake clock: %lld blocks, %zu waits, %d of %zu within "
+                            "2 ms of due\n", nb, fc.deadlines.size(), within, ns);
+                CHECK(nb == nb0,
+                      "fake clock: the capture loop delivers the file's blocks and stops "
+                      "at its end");
+                CHECK(gridOk,
+                      "fake clock: block i is waited for at EXACTLY t0 + (i+1) * period "
+                      "- an absolute grid, unmoved by the late wakes before it");
+                CHECK(stampsOk && firstBadStamp < 0,
+                      "fake clock: every block is stamped at its delivery - its due time "
+                      "plus the wake's own lateness, nothing of the pacer's");
+                CHECK(within == nb0 - 3,
+                      "fake clock: every block the clock wakes on time is DELIVERED within "
+                      "2 ms of its paced due time; only the two woken late, and the one "
+                      "the 30 ms wake overran, are not");
+                bool same = fc.got.size() == in->fileFrames();
+                for (std::size_t i = 0; same && i < fc.got.size(); ++i)
+                    same = fc.got[i] == in->fileSamples()[i];
+                CHECK(same, "fake clock: the frames delivered are the file's, in order");
+            }
+
             const std::size_t total = in->fileFrames();
             const std::size_t blockFrames = audio::FileAudioInput::kBlockFrames;
             const std::int64_t period =
@@ -418,16 +516,47 @@ int main()
                 const std::int64_t a = err < 0 ? -err : err;
                 if (a > maxSeen) { maxSeen = a; worstSeen = i; }
             }
+            std::vector<std::int64_t> errs;
+            for (std::size_t i = 0; i < nPushed; ++i) {
+                const std::int64_t e = pushed[i] - (t0 + (std::int64_t)(i + 1) * period);
+                errs.push_back(e < 0 ? -e : e);
+            }
+            std::sort(errs.begin(), errs.end());
+            auto pct = [&](double q) -> std::int64_t {
+                if (errs.empty()) return 0;
+                std::size_t k = (std::size_t)(q * (double)(errs.size() - 1) + 0.5);
+                return errs[k];
+            };
+            const std::int64_t p50 = pct(0.50), p95 = pct(0.95), p99 = pct(0.99);
             std::printf("     paced delivery: %zu blocks, period %.3f ms; "
                         "max |pushed - due| = %.3f ms (block %zu); "
                         "max |consumer saw - due| = %.3f ms (block %zu)\n",
                         nPushed, (double)period / 1e6,
                         (double)maxErr / 1e6, worst,
                         (double)maxSeen / 1e6, worstSeen);
+            std::printf("     PACEDIST p50 %.3f p95 %.3f p99 %.3f max %.3f ms\n",
+                        (double)p50 / 1e6, (double)p95 / 1e6, (double)p99 / 1e6,
+                        (double)maxErr / 1e6);
             CHECK(nPushed == arrival.size(),
                   "the device logged exactly the blocks the consumer received");
-            CHECK(maxErr <= 2000000,
-                  "every block was DELIVERED within 2 ms of its paced due time");
+            // The 2 ms claim on the REAL clock, which also measures the box
+            // (QBX-473). Its exact form is gated on the fake clock above; here
+            // it is held as a distribution, because the capture thread has no
+            // real-time promotion on Linux and a shared runner deschedules it
+            // now and then (2.593 ms once on CI; on a 12-core box under ten
+            // spinners, 28 of 200 runs had one block past 2 ms, the worst
+            // 8.07 ms, while no run's 95th percentile passed 0.77 ms):
+            //   * 95% of the blocks within 2 ms - a broken or overshooting
+            //     wait moves them all, not one;
+            //   * every block within one period of its due time - never
+            //     later than the next block's due time, so the cadence holds
+            //     even through the worst hiccup.
+            CHECK(p95 <= 2000000,
+                  "95% of the blocks were DELIVERED within 2 ms of their paced due "
+                  "time (the threaded run: the exact claim is the fake clock's)");
+            CHECK(maxErr < period,
+                  "and every block within one period (21.3 ms) of it - no block later "
+                  "than the next one's due time");
             CHECK(maxSeen <= 15000000,
                   "and a polling consumer saw each one within 15 ms of it "
                   "(the ring hop plus the reader's own scheduling)");
