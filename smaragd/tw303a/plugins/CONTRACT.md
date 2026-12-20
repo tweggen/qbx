@@ -1921,7 +1921,8 @@ different views of the same type.
     branch, a live-owned slot with no continuity (`setLiveOwned()`, a restart
     honoured by the latency poll - deactivate + activate + reset -, a
     re-prepare, the pump's `forgetContinuity()`) resets its instances - it
-    never carries on from whatever its buffer held - and, when the caller
+    never carries on from whatever its buffer held; after a restart, whose
+    own reset stands, not a second time (inv. 73 (a)) - and, when the caller
     hands a `twLiveInputHistory`, pre-rolls the effect over min(K, frames())
     frames of it, K = `effectPreRollLength()` (inv. 40's formula), the output
     discarded, chunk by chunk (`refillEffect_nolock()`). The history is read
@@ -1939,3 +1940,41 @@ different views of the same type.
     4800 frames each time. Counted: `liveRefills()` (process-wide, reset by
     `resetLiveOwnedCounters()`). Gates: `playback_test` "QBX-442" (2),
     `live_latent_rearm_siblings` (A).
+
+73. **A RESTART NEVER LEAVES A LATENT EFFECT EMPTY MID-RUN, AND NEVER LOOPS
+    (QBX-476).** Two halves of one rule, both about the restart the latency
+    poll honours (proposal 60 D7, `rereadLatency_nolock()`: deactivate + activate
+    + reset, continuity forgotten), which may land between any two renders.
+    (a) **A RESET OF CLEAN INSTANCES IS NOT REPEATED.** `instancesClean_` is
+    true from `resetInstances_nolock()` until the next process() through the
+    instances (`runChunked_nolock()` / `runGenerator_nolock()`), false after
+    a rebuild or a re-prepare. The resets a FRESH RUN makes - the effect
+    pre-roll's (inv. 40), the live refill's (inv. 72), the generator's
+    reposition - go through `resetInstancesIfUsed_nolock()`, so the run
+    after a restart is not reset a second time. That second reset was
+    outside the restart's echo drain, and an iPlug2-style plugin (and
+    `tw.test.clap.latency`) asks for a restart on every reset: restart ->
+    fresh run -> reset -> request -> restart, at every poll, for as long as
+    an effect was live (every ~100 ms; the pump refilled it each time). The
+    reset a DISCONTINUITY makes (a page that does not start where the last
+    one ended) is unchanged, and so is the convention
+    `clap-request-restart-honoured-echoes-ignored`: that reset's re-report
+    is still answered by one restart.
+    (b) **A PRE-ROLL DECIDED BEFORE A RESTART IS ASKED FOR AGAIN.** The
+    insert asks `effectPreRollFrames()` before it gathers its input, then
+    renders the upstream page (an instrument's whole page) and only then
+    calls `render()`; a restart in that window empties the effect and makes
+    the page a fresh run with no pre-roll input - rendered without one, the
+    page began with `latency` frames of silence. `render()`'s
+    `preRollWanted` (passed by `twPluginInsert`) hands such a page back
+    unrendered and unchanged (no reset, no continuity, `renderedFrames()`
+    not counted, `out` zeroed) with the length it needs; the insert gathers
+    it (the window's pages are in the plan, inv. 40) and renders again,
+    passing null, so a second race renders without, as before. Counted:
+    `preRollRetries()` (process-wide, a delta). Measured before, on main
+    2b5c952f: `live_flip_staying_latent` (C) failed 1 in 12 quiet runs with
+    Flip's channel silent 9600 frames at 257344 - the page at 262144 read
+    4800 ahead, rendered after a restart with "no pre-roll input (9600
+    frames wanted, 0 handed)". Gates: `test_plugin_insert` "QBX-400"
+    (QBX-476 block, a restart landing inside the upstream render) and
+    `playback_test` "QBX-442" (the QBX-476 step after (2)).

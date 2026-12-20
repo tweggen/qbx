@@ -67,6 +67,14 @@
   leave a sine residual of 0.064 (148480) and 0.090 (244736), on main and
   on the fix alike (a 4800-frame jump of a 440 Hz sine is phase-exact, so
   this is not the jump itself); the windows stop short of them.
+  QBX-476 (plugins inv. 73): (C) failed 1 in 12 quiet runs on main 2b5c952f
+  with Flip's channel silent 9600 frames at 257344: after Flip's second
+  disarm, a restart the latency poll honoured while the insert rendered its
+  upstream page emptied the effect after the insert had asked for no
+  pre-roll, and the page at 262144 rendered without one. The deterministic
+  gates are plugins_test QBX-400 (its QBX-476 block) and playback_test
+  QBX-442 (the QBX-476 step after (2): the restart, refill, restart loop that
+  ran every 100 ms while a latent effect was live).
   Env (CMakeLists.txt): SMARAGD_CAPTURE_SPEED=1, RUN_SERIAL.
 -->
 <SActionScript version="1" name="live_flip_staying_latent">

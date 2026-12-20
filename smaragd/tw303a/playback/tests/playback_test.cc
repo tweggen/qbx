@@ -7126,6 +7126,29 @@ int main()
             CHECK(twPluginSlotProcessor::liveRefills() > refills0,
                   "QBX-442 (2): ...counted as a live refill");
 
+            // QBX-476 (plugins inv. 73): (2) IS ONE RESTART, NOT A LOOP. The
+            // refill used to reset the instances the restart had just reset;
+            // the fixture asks for a restart on every reset, the poll honoured
+            // it, the run was forgotten again, and the next block reset and
+            // refilled again - a restart at every poll for as long as the
+            // track was live (every ~100 ms in live_flip_staying_latent).
+            {
+                int again = 0;
+                const std::uint64_t refills1 = twPluginSlotProcessor::liveRefills();
+                for (int i = 0; i < 6; ++i) {
+                    play(2, true);
+                    if (lat->pollLatency(false).restarted) ++again;
+                }
+                if (again)
+                    printf("     %d of 6 polls after the restart restarted the effect again\n",
+                           again);
+                CHECK(again == 0, "QBX-476: after a restart's refill no poll restarts the live "
+                                  "latent effect again (the refill does not reset it twice)");
+                CHECK(twPluginSlotProcessor::liveRefills() == refills1,
+                      "QBX-476: ...and no further refill");
+                CHECK(report("after the restart"), "QBX-476: ...the chain plays on exactly");
+            }
+
             // (3) A SEEK BACK while playing.
             pump.requestReposition();
             nf = NS + 8000;
