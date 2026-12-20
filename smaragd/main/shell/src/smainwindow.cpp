@@ -4631,11 +4631,12 @@ QString SMainWindow::describeFadeHandles( int rowIdx, int clipIdx, int w, int h 
 
 bool SMainWindow::dragClipEdge( int rowIdx, int clipIdx, int grabWhere,
                                 offset_t dropTime, bool upperHalf,
-                                Qt::KeyboardModifiers mods )
+                                Qt::KeyboardModifiers mods, int phase )
 {
     SStdMixerView *v = ensureArranger_();
     if( !v ) return false;
-    return v->dragClipEdge( rowIdx, clipIdx, grabWhere, dropTime, upperHalf, mods );
+    return v->dragClipEdge( rowIdx, clipIdx, grabWhere, dropTime, upperHalf,
+                            mods, phase );
 }
 
 bool SMainWindow::doubleClickClip( int rowIdx, int clipIdx )

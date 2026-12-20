@@ -1,0 +1,209 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  A TAKE COLUMN'S EDGE MOVE CHANGES EVERY LANE'S WINDOW IDENTICALLY, AND NO
+  LANE'S MATERIAL MOVES (QBX-466, STakeStack::moveColumnEdges).
+
+  `resize-clip` with no take named, the verb the arranger's edge drag commits
+  through, on a direct column of THREE lanes with a comp map across them, so
+  every rule of the edge move is exact here (no pixel quantisation; the drag
+  itself is take_lanes_edge_drag's):
+
+    take 0 — full extent, anchor 32768 (a loop pass, as place-recording lays
+             one down: one file, a pass a cycle further into it per take)
+    take 1 — full extent, anchor 131072 (the next pass), ACTIVE
+    take 2 — PARTIAL [40960, 73728), anchor 262144 (a take that began LATER)
+    comp   — 0:0 ; 24576:1 ; 49152:2 ; 65536:0
+
+  test_position.wav encodes every 4096-frame block's own index, so
+  assert-source-position names the SOURCE frame a rendered window carries:
+  "the material did not move" is a number, not an energy band. Every anchor
+  and every probed timeline frame below is a block multiple so a 2048-frame
+  window lies inside one block.
+
+  THE RULE (stakestack.h, "a COLUMN EDGE MOVE"): a take that STARTED at the
+  column's start follows the left edge (its anchor moves with it, so it grows
+  into, or gives up, its own material before the old start, the convention
+  extended-take-lane-shows-prior-material); a take that started LATER keeps
+  its start unless the trim passes it; the right edge is the existing clamp;
+  comp boundaries keep their TIMELINE positions. One undo restores the column
+  EXACTLY, because a trim clips takes and collapses boundaries an extend cannot
+  know to bring back.
+
+  MEASURED ON main (with QBX-466's seam only), each a failure here (a qxa run
+  goes on past a failed assertion, so main's later sections ran on the column
+  its earlier undo had already left wrong):
+    - ONE, a left trim of 32768: take 2 came out 40960-65536 with its anchor
+      +32768 (294912): its window slid with the edge, so its material moved
+      32768 frames later; the comp map stayed 0:0;24576:1;49152:2;65536:0 in
+      COLUMN frames, i.e. every boundary moved 32768 later on the timeline;
+      the three probes decoded 73728 / 86016 / 204800 where the untrimmed
+      column plays 172032 / 274432 / 106496;
+    - and its UNDO gave take 2 the column's end (40960-98304) instead of its
+      own (73728): after the trim it "reached the old end", so the extend
+      grew it;
+    - TWO, a left extend of 16384: take 2's anchor moved -16384 (245760), its
+      material 16384 frames earlier, and the map stayed in column frames;
+    - THREE, the right trim's undo: the same wrong growth as ONE's;
+    - FOUR, a left trim to column 65536 was REFUSED ("the new length 32768
+      would leave take 2 ... with no material") although take 2 keeps
+      65536..73728: the refusal tested a take's START against the new
+      LENGTH, which is only right while the left edge stays.
+  Section FIVE (an event column) passes on main too; see its comment.
+-->
+<SActionScript version="1" name="take_column_edge_move">
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+    <place-recording trackPath="0" filePath="../test_position.wav"
+                     timePos="106496" srcOffset="32768" length="98304"
+                     extent="98304"/>
+    <place-recording trackPath="0" filePath="../test_position.wav"
+                     timePos="106496" srcOffset="131072" length="98304"
+                     extent="98304"/>
+    <add-take clip="0,0" filePath="../test_position.wav" startOffset="262144"
+              index="-1" activate="0" at="40960" length="32768"/>
+    <set-comp-segment clip="0,0" at="0" take="0"/>
+    <set-comp-segment clip="0,0" at="24576" take="1"/>
+    <set-comp-segment clip="0,0" at="49152" take="2"/>
+    <set-comp-segment clip="0,0" at="65536" take="0"/>
+    <assert-take-column clip="0,0" shape="direct" takes="3" activeTake="1"
+                        extents="0-98304;0-98304;40960-73728" duration="98304"
+                        comp="0:0;24576:1;49152:2;65536:0"/>
+    <assert-clip-window clip="0,0" take="0" startTime="106496" startOffset="32768"/>
+    <assert-clip-window clip="0,0" take="1" startOffset="131072"/>
+    <assert-clip-window clip="0,0" take="2" startOffset="262144"/>
+
+    <!-- ONE: a LEFT TRIM of 32768 (the active take's anchor names the edge).
+         Takes 0 and 1 follow it; take 2 keeps its start (column 40960 is now
+         8192); the boundary at 24576 is passed, so take 1 sounds from the new
+         start; the others keep their timeline positions. -->
+    <resize-clip clip="0,0" startTime="139264" srcStart="163840" duration="65536"/>
+    <assert-take-column clip="0,0" duration="65536"
+                        extents="0-65536;0-65536;8192-40960"
+                        comp="0:1;16384:2;32768:0"/>
+    <assert-clip-window clip="0,0" take="0" startTime="139264" startOffset="65536"/>
+    <assert-clip-window clip="0,0" take="1" startOffset="163840"/>
+    <assert-clip-window clip="0,0" take="2" startOffset="262144"/>
+    <!-- What PLAYS, at three timeline frames, is what played there before
+         the trim: take 1 at 147456, take 2 at 159744, take 0 at 180224. -->
+    <render filename="tcem_trim.wav" format="wav" quality="10" durationSec="5"/>
+    <assert-source-position filename="tcem_trim.wav" startFrame="147456"
+                            frameCount="2048" expectSourceFrame="172032"
+                            tolerance="0"/>
+    <assert-source-position filename="tcem_trim.wav" startFrame="159744"
+                            frameCount="2048" expectSourceFrame="274432"
+                            tolerance="0"/>
+    <assert-source-position filename="tcem_trim.wav" startFrame="180224"
+                            frameCount="2048" expectSourceFrame="106496"
+                            tolerance="0"/>
+    <!-- ...and one undo puts back EVERYTHING, the passed boundary included. -->
+    <undo/>
+    <assert-take-column clip="0,0" duration="98304"
+                        extents="0-98304;0-98304;40960-73728"
+                        comp="0:0;24576:1;49152:2;65536:0"/>
+    <assert-clip-window clip="0,0" take="0" startTime="106496" startOffset="32768"/>
+    <assert-clip-window clip="0,0" take="1" startOffset="131072"/>
+    <assert-clip-window clip="0,0" take="2" startOffset="262144"/>
+    <redo/>
+    <assert-take-column clip="0,0" duration="65536"
+                        extents="0-65536;0-65536;8192-40960"
+                        comp="0:1;16384:2;32768:0"/>
+    <undo/>
+
+    <!-- TWO: a LEFT EXTEND of 16384. The lanes that began at the start reveal
+         their OWN material from before it (take 0: source 16384..32768, the
+         recording's head); take 2 and every boundary stay put on the
+         timeline, and the segment that sounded at the old start answers the
+         extension. -->
+    <resize-clip clip="0,0" startTime="90112" srcStart="114688" duration="114688"/>
+    <assert-take-column clip="0,0" duration="114688"
+                        extents="0-114688;0-114688;57344-90112"
+                        comp="0:0;40960:1;65536:2;81920:0"/>
+    <assert-clip-window clip="0,0" take="0" startTime="90112" startOffset="16384"/>
+    <assert-clip-window clip="0,0" take="1" startOffset="114688"/>
+    <assert-clip-window clip="0,0" take="2" startOffset="262144"/>
+    <render filename="tcem_extend.wav" format="wav" quality="10" durationSec="5"/>
+    <!-- the extension: take 0's prior material -->
+    <assert-source-position filename="tcem_extend.wav" startFrame="94208"
+                            frameCount="2048" expectSourceFrame="20480"
+                            tolerance="0"/>
+    <!-- unmoved: take 1 at 147456, take 2 at 159744 -->
+    <assert-source-position filename="tcem_extend.wav" startFrame="147456"
+                            frameCount="2048" expectSourceFrame="172032"
+                            tolerance="0"/>
+    <assert-source-position filename="tcem_extend.wav" startFrame="159744"
+                            frameCount="2048" expectSourceFrame="274432"
+                            tolerance="0"/>
+    <undo/>
+    <assert-take-column clip="0,0" duration="98304"
+                        extents="0-98304;0-98304;40960-73728"
+                        comp="0:0;24576:1;49152:2;65536:0"/>
+    <assert-clip-window clip="0,0" take="0" startTime="106496" startOffset="32768"/>
+    <assert-clip-window clip="0,0" take="2" startOffset="262144"/>
+
+    <!-- THREE: the RIGHT edge. A trim into take 2 clips it, and the undo
+         gives it back its own end, not the column's. -->
+    <resize-clip clip="0,0" startTime="106496" srcStart="131072" duration="57344"/>
+    <assert-take-column clip="0,0" duration="57344"
+                        extents="0-57344;0-57344;40960-57344"/>
+    <undo/>
+    <assert-take-column clip="0,0" duration="98304"
+                        extents="0-98304;0-98304;40960-73728"
+                        comp="0:0;24576:1;49152:2;65536:0"/>
+
+    <!-- FOUR: a left trim to column 65536 leaves every take material (take 2
+         keeps 65536..73728, clipped and measured through its own window), so
+         it is NOT refused... -->
+    <resize-clip clip="0,0" startTime="172032" srcStart="196608" duration="32768"/>
+    <assert-take-column clip="0,0" duration="32768"
+                        extents="0-32768;0-32768;0-8192"/>
+    <assert-clip-window clip="0,0" take="0" startOffset="98304"/>
+    <assert-clip-window clip="0,0" take="2" startOffset="286720"/>
+    <undo/>
+    <!-- ...while one to column 81920 passes take 2's END and IS refused,
+         before anything moves. -->
+    <resize-clip clip="0,0" startTime="188416" srcStart="212992" duration="16384"
+                 expectReject="true"/>
+    <assert-log contains="resize-clip: REFUSED" minCount="1"/>
+    <assert-take-column clip="0,0" duration="98304"
+                        extents="0-98304;0-98304;40960-73728"
+                        comp="0:0;24576:1;49152:2;65536:0"/>
+    <assert-clip-window clip="0,0" take="0" startTime="106496" startOffset="32768"/>
+
+    <!-- FIVE: an EVENT column follows the same rule (its anchor is in TICKS:
+         the reference take's 0 becomes -1920, one second at 120 bpm). Two
+         full-extent takes over one bar at 96000, take 0's note at its start,
+         take 1's a beat in; a left extend of one second moves neither. This
+         section passes on main too (the old uniform anchor shift was right
+         for full-extent event takes); it gates that the edge move did not
+         break them. -->
+    <add-track index="-1"/>
+    <insert-midi-clip trackPath="1" timePos="96000" duration="3840" name="Part"/>
+    <add-note clip="1,0" tick="0" dur="480" key="60" velocity="100" channel="0"/>
+    <add-midi-take clip="1,0" name="Take B">
+      <n tick="960" dur="480" key="72" velocity="100" channel="0"/>
+    </add-midi-take>
+    <select-take clip="1,0" take="0"/>
+    <assert-take-column clip="1,0" shape="direct" takes="2" activeTake="0"
+                        extents="0-96000;0-96000" duration="96000"/>
+    <resize-clip clip="1,0" startTime="48000" srcStart="-1920" duration="144000"/>
+    <assert-take-column clip="1,0" extents="0-144000;0-144000" duration="144000"/>
+    <assert-midi-events scope="feed" trackPath="1" kind="noteon" count="1"/>
+    <assert-midi-events scope="feed" trackPath="1" kind="noteon" at="96000"
+                        key="60" count="1"/>
+    <select-take clip="1,0" take="1"/>
+    <assert-midi-events scope="feed" trackPath="1" kind="noteon" at="120000"
+                        key="72" count="1"/>
+    <undo/>
+    <undo/>
+    <assert-take-column clip="1,0" extents="0-96000;0-96000" duration="96000"/>
+    <assert-clip-window clip="1,0" startTime="96000"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="2"/>
+  </assertions>
+
+</SActionScript>

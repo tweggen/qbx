@@ -111,7 +111,8 @@ public:
     // what is visible.
     QString describeFadeHandles( int rowIdx, int clipIdx, int w, int h );
     bool dragClipEdge( int rowIdx, int clipIdx, int grabWhere, offset_t dropTime,
-                       bool upperHalf, Qt::KeyboardModifiers mods = Qt::NoModifier );
+                       bool upperHalf, Qt::KeyboardModifiers mods = Qt::NoModifier,
+                       int phase = 0 );
 
     // TEST ENTRY POINT: arranger lane geometry — move the view (zoom / scroll /
     // per-track lane height / take lanes), then check that the track heads

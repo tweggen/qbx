@@ -401,6 +401,69 @@ public:
 
     /** Set the column's duration, clamping every take's extent into it. */
     void setDurationAll( length_t duration );
+
+    // --- a COLUMN EDGE MOVE (QBX-466) -------------------------------------
+    //
+    // TRIMMING OR EXTENDING AN EDGE CHANGES EVERY LANE'S WINDOW IDENTICALLY,
+    // AND NO LANE'S MATERIAL MOVES ON THE TIMELINE. The column's window moves
+    // from [0, duration_) to [shift, shift + newDur) in its OWN (old) frames;
+    // every take keeps its material exactly where it was:
+    //   - a take that STARTED at the old start follows the left edge (its
+    //     extent grows into, or gives up, the material before it, and its
+    //     anchor moves by `edgeAnchorDelta`, which is what the edge moved by
+    //     in the source domain);
+    //   - a take that started LATER keeps its own start (its early edge is a
+    //     comp decision, the mirror of the right-edge rule), unless the trim
+    //     passes it, when it is clipped to the new start;
+    //   - the right edge is `setDurationAll`'s clamp, unchanged;
+    //   - the COMP MAP moves with the material: every boundary keeps its
+    //     timeline position, the segment that sounded at the old start also
+    //     sounds over an extension, and segments a trim passes collapse into
+    //     the one sounding at the new start.
+    // An extension reveals each take's OWN source from before its old start
+    // (and silence where its recording holds nothing), the convention
+    // extended-take-lane-shows-prior-material.
+    //
+    // ONE FUNCTION FOR THE LIVE DRAG AND THE COMMIT: the arranger's edge drag
+    // writes this every mouse move from the geometry it captured at the press,
+    // and `resize-clip` writes it at the release, so the preview IS what plays.
+    // Before QBX-466 the live drag moved the active take alone, so every
+    // other lane slid along under the pointer.
+    struct TakeGeometry {
+        offset_t tStart  = 0;
+        length_t len     = 0;
+        Fraction anchor  = Fraction( 0 );
+        length_t loop    = 0;
+        Fraction stretch = Fraction( 1 );
+    };
+    struct ColumnGeometry {
+        length_t                  duration = 0;
+        twCompMap                 map;
+        std::vector<Fraction>     compTicks;
+        std::vector<TakeGeometry> takes;
+    };
+    /** Everything an edge move changes, for an exact restore. */
+    ColumnGeometry columnGeometry() const;
+    /** Put back a columnGeometry() verbatim; false (and nothing changed)
+     *  when the take count no longer matches. */
+    bool restoreColumnGeometry( const ColumnGeometry &g );
+    /** Where take `index` of `from` lands, in OLD column frames, under an
+     *  edge move to [shift, shift + newDur). False when it would be EMPTY
+     *  (what `resize-clip` refuses); `*ns`/`*ne` are then unclamped. */
+    static bool edgeMovedExtent( const ColumnGeometry &from, int index,
+                                 offset_t shift, length_t newDur,
+                                 offset_t *ns, offset_t *ne );
+    /** How far the REFERENCE take's anchor (the active take's, else take
+     *  0's) moves, in the CONTENT's own units, when the left edge moves
+     *  `shift` timeline frames: frames for audio, ticks for events. */
+    Fraction edgeAnchorDelta( offset_t shift ) const;
+    /** Apply an edge move computed FROM `from` (normally columnGeometry();
+     *  the live drag passes the geometry it captured at the press). Takes
+     *  that follow the left edge move their anchor by `*edgeAnchorDelta`, or
+     *  by edgeAnchorDelta( shift ) when it is null. */
+    void moveColumnEdges( const ColumnGeometry &from, offset_t shift,
+                          const Fraction *edgeAnchorDelta, length_t newDur,
+                          length_t loopLength, const Fraction &stretch );
     /** Set duration/loop/stretch on every take. Slip offsets are rescaled
      *  by newStretch/oldStretch (offsets live in the stretched OUTPUT
      *  domain — see CLIP_MODEL.md invariant 4). Extents clamp as above. */

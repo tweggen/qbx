@@ -86,6 +86,40 @@ SApplyResult SResizeClipAction::apply( SProject *project )
     STakeStack *column = directStack ? directStack
                        : ( take_ >= 0 ? stakes::columnOfLink( link ) : nullptr );
     if( column ) {
+        // THE REFERENCE TAKE: the one `srcStart_` is the anchor OF. A named
+        // take for a slip; otherwise the active take — and, for a column with
+        // no active take, take 0, so a column edge move still has an anchor
+        // to measure the edge by (QBX-466; before it, such a column moved its
+        // link and left every take's material to slide with it).
+        int t = ( take_ >= 0 ) ? take_ : column->activeTakeIndex();
+        if( t < 0 && take_ < 0 && directStack ) t = 0;
+        SClipWindow *takeWin = column->takeAt( t );  // may be null (no active take)
+        const Fraction refAnchor = takeWin ? takeWin->contentAnchorExact()
+                                           : Fraction( 0 );
+        // A COLUMN EDGE MOVE (QBX-466): how far the column's window moves
+        // over its own material, in column frames. The anchor delta is what
+        // the edge moved by in the SOURCE domain, so a pure move of the clip
+        // (start changed, anchor not) is 0 here — the takes ride along with
+        // the link — and a trim/extend is the edge's own distance.
+        //
+        // In TIMELINE frames: an audio anchor is in source frames, so the
+        // stretch converts it exactly; an event anchor is in TICKS, which this
+        // module cannot convert back (objects/midi owns the tempo map's
+        // window), and there the edge has moved exactly as far as the start
+        // did — a gesture that moves the anchor of an event column without
+        // moving its start (a whole-column slip) has no surface.
+        const bool edgeMove = directStack && take_ < 0;
+        const Fraction edgeDelta = srcStart_ - refAnchor;
+        offset_t edgeShift = 0;
+        if( edgeMove && edgeDelta != Fraction( 0 ) ) {
+            if( column->contentKind() == SContentKind::Event )
+                edgeShift = startTime_ - link->getStartTime();
+            else
+                edgeShift = (offset_t) ( edgeDelta
+                    * ( stretch_ > Fraction( 0 ) ? stretch_ : Fraction( 1 ) ) )
+                        .floorToInt();
+        }
+
         // THE EMPTY-REFUSAL (plan 53 §4.1 / A0b). A trim that would leave a
         // take with NO MATERIAL AT ALL is refused outright, before anything is
         // mutated, so the refusal costs no rollback.
@@ -104,18 +138,29 @@ SApplyResult SResizeClipAction::apply( SProject *project )
         // the COLUMN's length (`applyWindowAll` below). On the wrapped shape it
         // is the WRAPPER's window — a window INTO the column, which leaves
         // every take's extent untouched, so there is nothing to refuse.
-        if( directStack ) {
-            // The length the column will actually get: `applyColumnLength_`
-            // floors it at one frame, and refusing against a different number
-            // than the model will use is how a refusal and a clamp come to
-            // disagree about the same edit.
-            const offset_t newDur = duration_ < 1 ? 1 : (offset_t) duration_;
+        if( directStack && !columnRestore_ ) {
+            // The length the column will actually get: the model floors it at
+            // one frame, and refusing against a different number than the
+            // model will use is how a refusal and a clamp come to disagree
+            // about the same edit.
+            //
+            // THE SAME EXTENT RULE THE MOVE APPLIES (QBX-466), so a LEFT trim
+            // that passes a take's end is refused exactly as a right trim that
+            // passes its start always was. A named-take slip moves no edge
+            // (shift 0), which is the test this used to be.
+            const length_t newDur = duration_ < 1 ? 1 : duration_;
+            const STakeStack::ColumnGeometry g0 = column->columnGeometry();
             for( int i = 0; i < column->nTakes(); ++i ) {
-                if( column->takeExtentStart( i ) < newDur ) continue;
-                qWarning( "resize-clip: REFUSED — the new length %lld would "
-                          "leave take %d (extent %lld..%lld) with no material. "
-                          "Trim the take or remove it first (plan 53 A0b).",
-                          (long long) newDur, i,
+                offset_t ns = 0, ne = 0;
+                if( STakeStack::edgeMovedExtent( g0, i, edgeShift, newDur,
+                                                 &ns, &ne ) )
+                    continue;
+                qWarning( "resize-clip: REFUSED — the new window %lld..%lld "
+                          "(column frames) would leave take %d (extent "
+                          "%lld..%lld) with no material. Trim the take or "
+                          "remove it first (plan 53 A0b).",
+                          (long long) edgeShift,
+                          (long long) ( edgeShift + (offset_t) newDur ), i,
                           (long long) column->takeExtentStart( i ),
                           (long long) column->takeExtentEnd( i ) );
                 return SApplyResult::refused(
@@ -124,8 +169,6 @@ SApplyResult SResizeClipAction::apply( SProject *project )
                                     "or remove that take first." ) );
             }
         }
-        int t = ( take_ >= 0 ) ? take_ : column->activeTakeIndex();
-        SClipWindow *takeWin = column->takeAt( t );  // may be null (no active take)
         // Warp anchors are audio-only (cut/CONTRACT invariant 4), so this is
         // the one place the take's concrete type still matters.
         SCut *takeCut = takeWin ? dynamic_cast<SCut*>( &takeWin->asObject() )
@@ -138,7 +181,7 @@ SApplyResult SResizeClipAction::apply( SProject *project )
                                            : SClipWindow::of( &link->getSObject() );
 
         offset_t oldStart  = link->getStartTime();
-        Fraction oldAnchor = takeWin ? takeWin->contentAnchorExact() : Fraction(0);
+        Fraction oldAnchor = refAnchor;
         // Blocking (P19): a stale oldDur would bake a wrong window into the
         // inverse action (edit path, bounded block). Read from the object the
         // geometry will be WRITTEN to, so the inverse restores what it changed.
@@ -154,6 +197,7 @@ SApplyResult SResizeClipAction::apply( SProject *project )
             takeCut ? takeCut->getGrainParams().warpAnchors
                     : std::vector<twWarpAnchor>();
 
+        std::shared_ptr<STakeStack::ColumnGeometry> columnBefore;
         link->setStartTime( startTime_ );
         if( wrapWin ) {
             // WRAPPED: the placement's geometry is the WRAPPER's window and the
@@ -172,65 +216,48 @@ SApplyResult SResizeClipAction::apply( SProject *project )
                 takeWin->setWindowExact( srcStart_, takeWin->durationBlocking(),
                                          takeWin->loopLength(),
                                          takeWin->stretchOrRate() );
-        } else {
-            // DIRECT: length / loop / stretch write through to every take.
-            // Since invariant 1' (plan 53 §4.1) the write-through CLAMPS
-            // extents rather than overwriting them, and for a full-extent
-            // column that is exactly what it always did.
+        } else if( take_ >= 0 ) {
+            // DIRECT, A NAMED TAKE: length / loop / stretch write through to
+            // every take (the write-through CLAMPS extents, plan 53 §4.1), and
+            // the anchor is that take's alone. This is the take-lane slip, and
+            // moving the others would be the opposite of what it means.
+            //
+            // ITS OWN EXTENT LENGTH, NOT THE COLUMN'S (plan 53 §4.1 / A0b).
+            // `applyWindowAll` has just clamped every take's extent correctly
+            // under 1', so writing `duration_` here would undo that clamp for
+            // the one take this edit names. A slip moves the ANCHOR; the
+            // extent is not its business.
             column->applyWindowAll( duration_, loopLength_, stretch_ );
-            if( takeWin && take_ >= 0 ) {
-                // A NAMED take: the anchor is that take's alone. This is the
-                // take-lane slip, and moving the others would be the opposite
-                // of what it means.
-                //
-                // ITS OWN EXTENT LENGTH, NOT THE COLUMN'S (plan 53 §4.1 /
-                // A0b). `applyWindowAll` above has just clamped every take's
-                // extent correctly under 1', so writing `duration_` here would
-                // undo that clamp for the one take this edit names — a
-                // take-lane slip would silently stretch a partial take to the
-                // full column. A slip moves the ANCHOR; the extent is not its
-                // business.
+            if( takeWin )
                 takeWin->setWindowExact( srcStart_, takeWin->durationBlocking(),
                                          loopLength_, stretch_ );
-            } else if( takeWin ) {
-                // NO take named — an edit to the COLUMN, i.e. a left-edge trim
-                // from the arranger. Every take shifts by the SAME delta, so
-                // the takes stay ALIGNED WITH EACH OTHER (proposal 42 M3).
-                //
-                // The anchor used to go to the active take alone while the
-                // extent went to all of them, which desynced the column on
-                // every left-edge move. Measured, trimming a column's left
-                // edge 12000 frames later: the inactive take's anchor stayed
-                // at 0 while the active take's moved 24000 -> 12000 — the two
-                // moving in OPPOSITE directions, 24000 frames apart, so
-                // switching takes afterwards gave different material at the
-                // same instant. That is exactly the operation comping needs
-                // when a boundary is moved.
-                //
-                // EACH TAKE KEEPS ITS OWN EXTENT LENGTH (plan 53 §4.1 / A0b,
-                // the second item A0a handed over by name).
-                //
-                // This loop used to write `duration_` onto EVERY take, which
-                // was invariant 1 still speaking after `applyWindowAll` had
-                // already clamped every extent correctly under 1' — so a
-                // left-edge trim of a comped column would silently stretch
-                // every partial take back over the whole of it, undoing the
-                // comp. It was unreachable while nothing a user could touch
-                // made a partial take; A0b is the row that makes them
-                // reachable, so it is also the row that fixes it.
-                //
-                // What a left-edge move actually is: every take shifts by the
-                // SAME anchor delta, so they stay ALIGNED WITH EACH OTHER
-                // (proposal 42 M3). The LENGTH is `applyWindowAll`'s business
-                // and has already happened; reading it back per take is what
-                // makes this a pure anchor write.
-                const Fraction delta = srcStart_ - oldAnchor;
-                for( int i = 0; i < column->nTakes(); ++i )
-                    if( SClipWindow *tw = column->takeAt( i ) )
-                        tw->setWindowExact( tw->contentAnchorExact() + delta,
-                                            tw->durationBlocking(),
-                                            loopLength_, stretch_ );
-            }
+        } else {
+            // DIRECT, NO TAKE NAMED — an edit to the COLUMN: a trim or an
+            // extend of either edge, from the arranger's edge drag, the clip
+            // properties panel or a script. QBX-466: EVERY LANE'S WINDOW
+            // CHANGES IDENTICALLY AND NO LANE'S MATERIAL MOVES —
+            // `STakeStack::moveColumnEdges`, the SAME function the live drag
+            // writes every mouse move, so what the drag showed is what lands.
+            //
+            // What this branch did before: `applyWindowAll` (the right-edge
+            // clamp, with no idea the LEFT edge had moved) and then every
+            // take's anchor shifted by the active take's delta. For a column
+            // of full-extent takes — every loop recording — that was already
+            // the right answer; for a take that began LATER than the column
+            // it slid that take's window along with the edge, and it left the
+            // comp map's boundaries where they were in COLUMN frames, i.e.
+            // moved every one of them on the timeline by the trim.
+            //
+            // THE INVERSE RESTORES EXACTLY (setColumnRestore): a trim clips
+            // takes and collapses comp segments, which the opposite extend
+            // cannot know to bring back.
+            columnBefore = std::make_shared<STakeStack::ColumnGeometry>(
+                column->columnGeometry() );
+            if( columnRestore_ )
+                column->restoreColumnGeometry( *columnRestore_ );
+            else
+                column->moveColumnEdges( *columnBefore, edgeShift, &edgeDelta,
+                                         duration_, loopLength_, stretch_ );
         }
         if( setAnchors_ && takeCut ) takeCut->setWarpAnchors( anchors_ );
         // NO publishColumnChange() here, deliberately: both branches above
@@ -244,6 +271,7 @@ SApplyResult SResizeClipAction::apply( SProject *project )
             clipPath_, oldStart, oldAnchor, oldDur, oldLoop, oldStretch,
             take_ );
         if( setAnchors_ ) inverse->setWarpAnchors( oldAnchors );
+        if( columnBefore ) inverse->columnRestore_ = columnBefore;
         return {true, inverse};
     }
 

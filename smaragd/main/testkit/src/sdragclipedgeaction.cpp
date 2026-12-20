@@ -26,9 +26,13 @@ SApplyResult SDragClipEdgeAction::apply( SProject * /*project*/ )
         qWarning() << "SDragClipEdgeAction: no main window";
         return {false, nullptr};
     }
-    if( !win->dragClipEdge( track_, clip_, grabWhere_, toTime_, upperHalf_, mods_ ) ) {
-        qWarning() << "SDragClipEdgeAction: no clip at track" << track_
-                   << "index" << clip_;
+    if( !win->dragClipEdge( track_, clip_, grabWhere_, toTime_, upperHalf_, mods_,
+                            phase_ ) ) {
+        if( phase_ == 2 )
+            qWarning() << "SDragClipEdgeAction: phase=release but no drag is held";
+        else if( phase_ == 0 || phase_ == 1 )
+            qWarning() << "SDragClipEdgeAction: no clip at track" << track_
+                       << "index" << clip_ << "(or a drag is still held)";
         return {false, nullptr};
     }
     // The drag submits its own SResizeClipAction on release; undoing that is
@@ -53,12 +57,24 @@ void SDragClipEdgeAction::writeXml( QDomElement &elem ) const
     if( mods_ & Qt::AltModifier )     mods << "alt";
     if( mods_ & Qt::ShiftModifier )   mods << "shift";
     if( !mods.isEmpty() ) elem.setAttribute( "modifiers", mods.join( "+" ) );
+    if( phase_ == 1 ) elem.setAttribute( "phase", "press-move" );
+    else if( phase_ == 2 ) elem.setAttribute( "phase", "release" );
 }
 
 bool SDragClipEdgeAction::readXml( const QDomElement &elem, int /*version*/ )
 {
     track_ = elem.attribute( "track", "0" ).toInt();
     clip_  = elem.attribute( "clip", "0" ).toInt();
+
+    const QString phase = elem.attribute( "phase", "" );
+    if( phase.isEmpty() )                   phase_ = 0;
+    else if( phase == "press-move" )        phase_ = 1;
+    else if( phase == "release" )           phase_ = 2;
+    else {
+        qWarning() << "SDragClipEdgeAction::readXml: phase must be empty,"
+                      " press-move or release, got" << phase;
+        return false;
+    }
 
     QString edge = elem.attribute( "edge", "end" );
     if( edge == "end" )       grabWhere_ = 1;
