@@ -599,11 +599,28 @@ std::atomic<std::uint64_t> g_liveReleasedRenders{ 0 };
 // QBX-442 (plugins inv. 72): live latent effects refilled from the pump's
 // history of their input at a fresh run.
 std::atomic<std::uint64_t> g_liveRefills{ 0 };
+// QBX-476 (plugins inv. 73): frozen renders handed back to their caller to
+// gather a pre-roll their run's reset (a restart) made necessary after it
+// was asked.
+std::atomic<std::uint64_t> g_preRollRetries{ 0 };
+// QBX-476 (plugins inv. 73 (c)): restarts honoured, every slot - the live
+// pump's chain pre-roll reads it before and after, and runs again across one.
+std::atomic<std::uint64_t> g_restartsHonoured{ 0 };
 }  // namespace
+
+std::uint64_t twPluginSlotProcessor::restartsHonoured()
+{
+    return g_restartsHonoured.load( std::memory_order_acquire );
+}
 
 std::uint64_t twPluginSlotProcessor::liveRefills()
 {
     return g_liveRefills.load( std::memory_order_relaxed );
+}
+
+std::uint64_t twPluginSlotProcessor::preRollRetries()
+{
+    return g_preRollRetries.load( std::memory_order_relaxed );
 }
 
 std::uint64_t twPluginSlotProcessor::liveOwnedRefusals()
@@ -750,6 +767,7 @@ std::vector<twPlugin *> twPluginSlotProcessor::plugins() const
 void twPluginSlotProcessor::rebuild_nolock()
 {
     instances_.clear();
+    instancesClean_ = false;   // QBX-476: new instances were never reset by us
     auxLayout_.clear();
     auxChannels_  = 0;
     appliedMask_  = 0;
@@ -977,6 +995,7 @@ void twPluginSlotProcessor::rereadLatency_nolock( LatencyRead &r, bool restartFi
         cacheEffectLatency_nolock();
         (void)takeRequests_nolock();   // the echoes of OUR restart
         r.restarted = true;
+        g_restartsHonoured.fetch_add( 1, std::memory_order_acq_rel );   // QBX-476
     }
     r.now     = latency_.load( std::memory_order_acquire );
     r.changed = r.now != r.before;
@@ -1084,6 +1103,23 @@ void twPluginSlotProcessor::resetInstances_nolock()
 {
     for( const std::unique_ptr<twPlugin> &p : instances_ )
         if( p ) p->reset();
+    instancesClean_ = true;
+}
+
+// QBX-476 (plugins inv. 73): A RESET OF INSTANCES THAT ARE ALREADY CLEAN IS
+// NOT REPEATED. A restart (request_restart honoured) ends in a reset and
+// forgets continuity, so the next render starts a fresh run and resets AGAIN
+// -- a second reset of a plugin nothing has processed since. An iPlug2-style
+// plugin (and tw.test.clap.latency) asks for a restart on EVERY reset, and
+// that second reset is outside the restart's echo drain, so it was answered:
+// restart -> fresh run -> reset -> request -> restart, once per latency poll,
+// for as long as the effect was live (every ~100 ms, the live pump refilling
+// it each time), and on the freeze path once more per page run. The fresh
+// run's reset is skipped when nothing has run through the instances since
+// the last one, which is exactly the state that reset would produce.
+void twPluginSlotProcessor::resetInstancesIfUsed_nolock()
+{
+    if( !instancesClean_ ) resetInstances_nolock();
 }
 
 // ------------------------------------------------------------- the DSP core
@@ -1097,6 +1133,7 @@ void twPluginSlotProcessor::runChunked_nolock( const sample_t *const *in,
                                                offset_t startPos, bool positional )
 {
     if( len <= 0 || !in || !out ) return;
+    instancesClean_ = false;   // QBX-476: the instances now hold this run
 
     if( mode_ == twPluginSlotMode::Transparent || instances_.empty() ||
         bypass_.load( std::memory_order_acquire ) ) {
@@ -1509,7 +1546,7 @@ bool twPluginSlotProcessor::catchUpLive( offset_t startPos, int sampleRate,
 void twPluginSlotProcessor::repositionGenerator_nolock( offset_t mat, int sampleRate,
                                                         bool liveThread )
 {
-    resetInstances_nolock();
+    resetInstancesIfUsed_nolock();   // QBX-476: not again right after a restart
     // QBX-439: A FROZEN PAGE THAT CONTINUES THE FREEZE PATH'S OWN RUN
     // is not a reposition of that run, even though another renderer
     // moved lastEnd_ in between: the pump's disarm TAIL renders this
@@ -1617,6 +1654,7 @@ void twPluginSlotProcessor::runGenerator_nolock( const sample_t *const *in,
                                                  bool injectChase, int sampleRate )
 {
     if( len <= 0 || instances_.empty() ) return;
+    instancesClean_ = false;   // QBX-476: the instance now holds this run
 
     twPlugin   *plug = instances_[0].get();
     const idx_t nOut = (idx_t)plug->ioLayout().audioOutputs;
@@ -1920,9 +1958,11 @@ void twPluginSlotProcessor::render( const sample_t *const *in, sample_t **out,
                                     const sample_t *const *key, idx_t keyCh,
                                     const sample_t *const *preIn, length_t preLen,
                                     std::uint32_t automationLag,
-                                    const twLiveInputHistory *liveHistory )
+                                    const twLiveInputHistory *liveHistory,
+                                    length_t *preRollWanted )
 {
     if( auxOut ) auxOut->reset();
+    if( preRollWanted ) *preRollWanted = 0;
     if( len <= 0 ) return;
 
     std::lock_guard<std::mutex> lock( mutex_ );
@@ -1996,9 +2036,6 @@ void twPluginSlotProcessor::render( const sample_t *const *in, sample_t **out,
         }
     }
 
-    // QBX-435's witness of re-render cost; see renderedFrames().
-    renderedFrames_.fetch_add( (std::uint64_t)len, std::memory_order_relaxed );
-
     ensureScratch_nolock();
 
     // The plugin was activated for a sample rate. A genuine project rate change
@@ -2008,10 +2045,48 @@ void twPluginSlotProcessor::render( const sample_t *const *in, sample_t **out,
         for( const std::unique_ptr<twPlugin> &p : instances_ )
             p->prepare( (std::uint32_t)sampleRate, (std::uint32_t)kChunkFrames );
         preparedRate_ = sampleRate;
+        instancesClean_ = false;   // QBX-476: a re-prepare is not our reset
         haveLastEnd_  = false;
         haveFrozenRun_ = false;   // QBX-439: the run is gone with it
         cacheEffectLatency_nolock();
     }
+
+    // QBX-476 (plugins inv. 73): A PRE-ROLL DECIDED BEFORE A RESTART IS ASKED
+    // FOR AGAIN, NOT SKIPPED. The insert asks effectPreRollFrames() before it
+    // gathers its input, and only then calls here: a page that continues the
+    // run gets no pre-roll input. The gather renders the upstream page (an
+    // instrument's whole page), and a restart the latency poll honours in
+    // that window -- it only needs this lock, which nobody holds then --
+    // empties the effect and forgets the run. The page is then a fresh run
+    // with no input to pre-roll from, and rendered without one it started
+    // with `latency` frames of silence (live_flip_staying_latent: 9600 at
+    // 262144, heard at 257344). A caller that can gather passes
+    // preRollWanted: the page is not rendered, *preRollWanted says how much
+    // to gather, and the caller renders again with it. Nothing has changed
+    // here yet - no reset, no continuity, no counter - so the second call
+    // decides afresh. Null (the live pump, a direct caller, the insert's
+    // own second call) renders as before.
+    if( preRollWanted && positional && !isGenerator_ ) {
+        const bool liveCatchUp = liveOwned_ && haveLastEnd_ && startPos > lastEnd_ &&
+                                 startPos - lastEnd_ <= (offset_t)kLiveCatchUpMaxFrames;
+        const length_t k = effectPreRoll_nolock( startPos, sampleRate, liveCatchUp );
+        if( k > 0 && !( preIn && preLen == k ) ) {
+            *preRollWanted = k;
+            g_preRollRetries.fetch_add( 1, std::memory_order_relaxed );
+            TW_LOGD( "plugins", "[slot] latent effect at %lld needs a pre-roll of %lld frames "
+                     "it was not handed (%lld; its run was reset since it was asked); "
+                     "asking the caller to gather it", (long long)startPos, (long long)k,
+                     (long long)preLen );
+            if( out )
+                for( idx_t c = 0; c < nChannels_; ++c )
+                    if( out[c] ) std::fill( out[c], out[c] + len, 0.0f );
+            return;
+        }
+    }
+
+    // QBX-435's witness of re-render cost; see renderedFrames(). Counted past
+    // the QBX-476 deferral above, which renders nothing.
+    renderedFrames_.fetch_add( (std::uint64_t)len, std::memory_order_relaxed );
 
     // ---------------------------------------------------------- instruments
     //
@@ -2146,7 +2221,9 @@ void twPluginSlotProcessor::render( const sample_t *const *in, sample_t **out,
                      (long long)startPos, (long long)lastEnd_ );
             resetInstances_nolock();
         } else if( preRoll ) {
-            resetInstances_nolock();   // a fresh page: the pre-roll starts clean
+            // A fresh page: the pre-roll starts clean (QBX-476: a restart
+            // has just reset it - not again).
+            resetInstancesIfUsed_nolock();
         }
         if( preRoll ) {
             TW_LOGD( "plugins", "[slot] latent effect pre-roll of %lld frames to %lld",
@@ -2170,7 +2247,7 @@ void twPluginSlotProcessor::render( const sample_t *const *in, sample_t **out,
         // chain before P itself (playback inv. 24) and hands nothing here.
         if( liveOwned_ && !haveLastEnd_ && mode_ != twPluginSlotMode::Transparent &&
             !instances_.empty() && !bypass_.load( std::memory_order_acquire ) ) {
-            resetInstances_nolock();
+            resetInstancesIfUsed_nolock();   // QBX-476: a restart's reset stands
             length_t kr = effectPreRollLength( effectLatency_.load( std::memory_order_acquire ),
                                                startPos,
                                                sampleRate > 0 ? sampleRate : preparedRate_ );

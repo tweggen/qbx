@@ -7126,6 +7126,29 @@ int main()
             CHECK(twPluginSlotProcessor::liveRefills() > refills0,
                   "QBX-442 (2): ...counted as a live refill");
 
+            // QBX-476 (plugins inv. 73): (2) IS ONE RESTART, NOT A LOOP. The
+            // refill used to reset the instances the restart had just reset;
+            // the fixture asks for a restart on every reset, the poll honoured
+            // it, the run was forgotten again, and the next block reset and
+            // refilled again - a restart at every poll for as long as the
+            // track was live (every ~100 ms in live_flip_staying_latent).
+            {
+                int again = 0;
+                const std::uint64_t refills1 = twPluginSlotProcessor::liveRefills();
+                for (int i = 0; i < 6; ++i) {
+                    play(2, true);
+                    if (lat->pollLatency(false).restarted) ++again;
+                }
+                if (again)
+                    printf("     %d of 6 polls after the restart restarted the effect again\n",
+                           again);
+                CHECK(again == 0, "QBX-476: after a restart's refill no poll restarts the live "
+                                  "latent effect again (the refill does not reset it twice)");
+                CHECK(twPluginSlotProcessor::liveRefills() == refills1,
+                      "QBX-476: ...and no further refill");
+                CHECK(report("after the restart"), "QBX-476: ...the chain plays on exactly");
+            }
+
             // (3) A SEEK BACK while playing.
             pump.requestReposition();
             nf = NS + 8000;
@@ -7162,6 +7185,167 @@ int main()
             play(8, true);
             CHECK(report("seek to 0"), "QBX-442 (5): after a seek to 0 the chain starts fresh "
                                        "(silence, not the old timeline's material)");
+        });
+        th.join();
+    }
+
+    // ==================================================================
+    // QBX-476 (playback inv. 25, plugins inv. 73 (c)): A RESTART INSIDE THE
+    // CHAIN PRE-ROLL RUNS IT AGAIN. Flip (a VoiceGen with one note, then
+    // tw.test.clap.latency at 1000) arrives into a running plan, so its chain
+    // is pre-rolled over [want - 1000, want) - four 256-frame blocks. From
+    // inside the SECOND block (the event source's collect, under the
+    // generator's lock; the effect's is free) the effect is reset and the
+    // latency poll honours the restart the fixture then asks for, as the
+    // main thread's poll may. Before the fix the effect kept only the last
+    // three blocks of the pre-roll and Flip was silent for the first 256
+    // frames at `want` (under load in live_flip_staying_latent: 2953 at
+    // 98423). Sabotage (QBX-476's PR): no rerun fails it.
+    // ==================================================================
+    {
+        printf("\n=== QBX-476: a restart inside the chain pre-roll runs it again ===\n");
+        const length_t BLOCK = 256;
+        const offset_t L     = 1000;
+        const std::int64_t NS = 300000;
+        const int rate = (int)env.getSRate();
+
+        twPluginDescriptor dLat;
+        dLat.format = "clap";
+        dLat.uid    = "tw.test.clap.latency";
+        dLat.path   = TW_TESTCLAP_PATH;
+        dLat.name   = "Smaragd Test Latency";
+        auto lat = std::make_shared<twPluginSlotProcessor>(
+            env, [dLat] { return pluginRegistry().instantiate(dLat); },
+            twPluginIoLayout{ 2, 2 });
+        lat->setChannelCount(2);
+        CHECK(lat->latencyFrames() == (std::uint32_t)L, "QBX-476: the fixture reports 1000");
+
+        // The note source, with a hook on the collects of BLOCK frames (the
+        // pump's blocks; the generator's own chase pre-roll collects other
+        // lengths) once armed.
+        struct HookSource : public twEventSource {
+            OneNoteSource inner{ 300000, 100000000, 69, 69 };
+            mutable std::vector<std::int64_t> seen;
+            bool armed = false;
+            std::function<void()> hook;
+            void collect(std::int64_t startPos, std::int64_t len, twEventBlock &out) const override
+            {
+                if (armed && len == 256) {
+                    seen.push_back(startPos);
+                    if (seen.size() == 2 && hook) hook();
+                }
+                inner.collect(startPos, len, out);
+            }
+        };
+        auto src = std::make_shared<HookSource>();
+
+        auto gen = std::make_shared<twPluginSlotProcessor>(
+            env, []() -> std::unique_ptr<twPlugin> { return std::unique_ptr<twPlugin>(new VoiceGen()); },
+            twPluginIoLayout{ 0, 2 });
+        gen->setChannelCount(2);
+        gen->setEventSource(src);
+
+        auto stay = std::make_shared<twPluginSlotProcessor>(
+            env, []() -> std::unique_ptr<twPlugin> { return std::unique_ptr<twPlugin>(new CountingGen()); },
+            twPluginIoLayout{ 0, 2 });
+        stay->setChannelCount(2);
+        stay->setLiveOwned(true);
+
+        auto makePlan = [&](bool withFlip) {
+            auto plan = std::make_shared<twLivePlan>();
+            plan->blockFrames = BLOCK;
+            plan->sampleRate  = rate;
+            plan->transport.playing     = true;
+            plan->transport.feedEnabled = true;
+            twLiveTrackPlan s;
+            s.name = "stay"; s.key = 0x4761; s.channels = 2;
+            s.inserts.push_back(stay);
+            plan->tracks.push_back(std::move(s));
+            twLiveTrackPlan out;
+            out.name = "out"; out.key = 0x4763; out.channels = 2;
+            out.liveChildren.push_back(0);
+            if (withFlip) {
+                twLiveTrackPlan f;
+                f.name = "flip"; f.key = 0x4762; f.channels = 2;
+                f.inserts.push_back(gen);
+                f.inserts.push_back(lat);
+                plan->tracks.push_back(std::move(f));
+                out.liveChildren.push_back(1);
+            }
+            plan->tracks.push_back(std::move(out));
+            plan->outputTrack = (int)plan->tracks.size() - 1;
+            plan->computeLatency(false);
+            return plan;
+        };
+        auto p1 = makePlan(false);
+        auto p2 = makePlan(true);
+        CHECK(p1->finalize() && p2->finalize(), "QBX-476: the plans finalize");
+        auto expect = [&](offset_t x) -> float {
+            return ( x - L >= NS ) ? VoiceGen::voiceAt(x - L - NS) : 0.0f;
+        };
+
+        twLiveMixRing ring;
+        ring.reset(2, (std::uint32_t)BLOCK, p2->requiredRingDepth());
+        twEngineClock clock;
+        LiveGraphPump pump(ring, clock);
+        pump.setPlan(p1);
+
+        bool restarted = false;
+        std::thread th([&] {
+            std::size_t entries = 0, bad = 0;
+            offset_t firstBad = -1;
+            float gotB = 0, wantB = 0;
+            std::int64_t nf = NS + 20000;
+            auto play = [&](int blocks, bool check) {
+                for (int i = 0; i < blocks; ++i) {
+                    nf += BLOCK;
+                    clock.stamp(nf - BLOCK, nf, 0);
+                    while (pump.renderOneBlock()) {}
+                    twLiveRingEntry e;
+                    while (ring.peek(e)) {
+                        if (check) {
+                            ++entries;
+                            for (std::uint32_t k = 0; k < e.frames; ++k) {
+                                const offset_t x = e.startPos + (offset_t)k;
+                                const float w = expect(x);
+                                for (std::size_t c = 0; c < 2; ++c)
+                                    if (std::fabs(e.channel(c)[k] - w) > 1e-6f) {
+                                        if (!bad) { firstBad = x; gotB = e.channel(c)[k]; wantB = w; }
+                                        ++bad;
+                                    }
+                            }
+                        }
+                        ring.pop();
+                    }
+                }
+            };
+            clock.stamp(nf - BLOCK, nf, 0);
+            while (pump.renderOneBlock()) {}
+            play(16, false);
+
+            const std::uint64_t reruns0 = pump.preRollReruns();
+            src->hook = [&] {
+                lat->resetInstances();   // the fixture now asks for a restart
+                restarted = lat->pollLatency(false).restarted;
+            };
+            src->armed = true;
+            gen->setLiveOwned(true);
+            lat->setLiveOwned(true);
+            pump.setPlan(p2, /*keptReposition=*/true);
+            play(24, true);
+            src->armed = false;
+            src->hook = nullptr;
+            CHECK(src->seen.size() >= 2 && src->seen[1] == src->seen[0] + BLOCK,
+                  "QBX-476: the hook fired in the pre-roll's second block");
+            CHECK(restarted, "QBX-476: ...where the slot honoured the fixture's restart");
+            if (bad)
+                printf("     %zu bad sample(s) in %zu entries, the first at %lld: %g (want %g)\n",
+                       bad, entries, (long long)firstBad, (double)gotB, (double)wantB);
+            CHECK(entries > 0 && bad == 0,
+                  "QBX-476: the arriving latent chain still plays its material from its first "
+                  "frame (no silence where the restart emptied the effect)");
+            CHECK(pump.preRollReruns() == reruns0 + 1,
+                  "QBX-476: ...because the pre-roll ran again, once, counted");
         });
         th.join();
     }

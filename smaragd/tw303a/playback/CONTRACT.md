@@ -1002,6 +1002,29 @@ Invariants:
     pre-roll runs on the pump thread, so a heavy chain lengthens the arm's
     discarded work (QBX-460 moves it off the critical path).
 
+25. A RESTART INSIDE A CHAIN PRE-ROLL RUNS THE PRE-ROLL AGAIN (QBX-476;
+    plugins inv. 73 (c)). inv. 24's pre-roll is many renders, and the slot's
+    lock is free between them, so the latency poll may honour a restart
+    there (a request the arm's or the freeze path's own reset raised -
+    `tw.test.clap.latency` and iPlug2 plugins ask on every reset). The
+    restart empties a latent effect the earlier blocks had filled; the later
+    blocks hand no input history (inv. 24), so nothing refills it, and the
+    track played the lost frames as silence at `want`. Measured before, on
+    the QBX-476 branch's first fix, under load: `live_flip_staying_latent`
+    (C) Flip silent 2953 frames at 98423 (its first arm; a restart 3 ms
+    after the pre-roll of [88704, 98304) began), 1 run in 14. So
+    `runPreRoll()` reads `twPluginSlotProcessor::restartsHonoured()` (every
+    slot, process-wide) before and after the pass; when it moved, the set's
+    processors forget continuity, the set's insert bypass lines zero their
+    `timeline` (the second pass feeds them again; an alignment line's
+    history is left alone) and the pass runs again - two reruns at most,
+    then it stands. A restart of an unrelated slot reruns it too: a
+    discarded render, the accepted cost. A restart AFTER the pre-roll and
+    before the first block is refilled from the bypass line the pre-roll
+    fed (plugins inv. 72). Counted: `LiveGraphPump::preRollReruns()`. Gate:
+    `playback_test` "QBX-476" (a restart honoured from inside the second
+    pre-roll block, closed-form material from `want` on).
+
 How to test: manual GUI playback (scripted toggle-playback segfaults under
 the runner — pre-existing, see the headless-testing notes); the render path
 shares the graph but not this module.

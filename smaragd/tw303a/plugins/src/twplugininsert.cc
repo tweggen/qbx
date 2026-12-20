@@ -207,37 +207,7 @@ length_t twPluginInsert::renderCore_( sample_t **outCh, idx_t nCh,
 
     const sample_t *const *preIn = nullptr;
     length_t preLen = positional ? proc_->effectPreRollFrames( startPos, env.getSRate() ) : 0;
-    if( preLen > 0 ) {
-        const std::size_t preStride = (std::size_t)preLen;
-        if( preGather_.size() < (std::size_t)nCh * preStride )
-            preGather_.resize( (std::size_t)nCh * preStride );
-        if( (idx_t)prePtrs_.size() < nCh ) prePtrs_.resize( (std::size_t)nCh );
-        for( idx_t c = 0; c < nCh; ++c )
-            prePtrs_[c] = preGather_.data() + (std::size_t)c * preStride;
-
-        const offset_t cap = (offset_t)twOutputPage::FRAME_CAPACITY;
-        const offset_t p0  = inPos - (offset_t)preLen;
-        for( offset_t ps = twFloorAlign( p0, cap ); ps < inPos; ps += cap ) {
-            const offset_t a = std::max<offset_t>( ps, p0 );
-            const offset_t b = std::min<offset_t>( ps + cap, inPos );
-            // Before the timeline (an aligned read can reach it): silence.
-            std::shared_ptr<twOutputPage> pg = ps >= 0 ? fetchInputPage( 0, ps ) : nullptr;
-            const bool ok = pg && pg->validAspects != 0 && pg->startPosition == ps;
-            const offset_t v = ok ? std::min<offset_t>( b, ps + (offset_t)pg->validFrames ) : a;
-            for( idx_t c = 0; c < nCh; ++c ) {
-                sample_t *dst = preGather_.data() + (std::size_t)c * preStride
-                              + (std::size_t)( a - p0 );
-                if( v > a ) {
-                    const sample_t *s = pg->channelPtr( twPageClampChannel( *pg, c ) )
-                                      + (std::size_t)( a - ps );
-                    std::copy( s, s + ( v - a ), dst );
-                }
-                if( b > std::max( v, a ) )
-                    std::fill( dst + ( std::max( v, a ) - a ), dst + ( b - a ), 0.0f );
-            }
-        }
-        preIn = prePtrs_.data();
-    }
+    if( preLen > 0 ) preIn = gatherPreRoll_( inPos, preLen, nCh );
 
     // D13 (proposal 60 M4): A BYPASSED PLUGIN KEEPS ITS LATENCY. The processor
     // copies input to output while bypassed, so handing it the upstream from
@@ -315,10 +285,63 @@ length_t twPluginInsert::renderCore_( sample_t **outCh, idx_t nCh,
 
     // D10 (M4): the parameter lanes at P - Lin. Lin is published by the
     // latency walk on the main thread; 0 behind no latency (inv. 7).
+    const std::uint32_t lag =
+        positional ? inputLatency_.load( std::memory_order_acquire ) : 0u;
+    // QBX-476 (plugins inv. 73): THE PRE-ROLL IS ASKED FOR AGAIN WHEN A
+    // RESTART RESET THE RUN IN BETWEEN. preLen was decided above, before the
+    // gather; rendering the upstream page here takes long enough for the
+    // latency poll to honour a restart, which empties the effect and makes
+    // this page a fresh run. The processor then renders nothing and says how
+    // much it wants; it is gathered (the window's pages are in the plan, so
+    // already rendered) and the page rendered again. A second race renders
+    // without, as before (the null on the second call).
+    length_t wanted = 0;
     proc_->render( inPtrs_.data(), outCh, frames, startPos, positional,
-                   env.getSRate(), aux, key, keyCh, preIn, preLen,
-                   positional ? inputLatency_.load( std::memory_order_acquire ) : 0u );
+                   env.getSRate(), aux, key, keyCh, preIn, preLen, lag, nullptr,
+                   positional ? &wanted : nullptr );
+    if( wanted > 0 ) {
+        preIn = gatherPreRoll_( inPos, wanted, nCh );
+        proc_->render( inPtrs_.data(), outCh, frames, startPos, positional,
+                       env.getSRate(), aux, key, keyCh, preIn, wanted, lag );
+    }
     return frames;
+}
+
+// The effect pre-roll's input (QBX-400, plugins inv. 40): the upstream's
+// [inPos - preLen, inPos), every channel, silence where a page cannot be had
+// or before the timeline. Into preGather_; returns prePtrs_.
+const sample_t *const *twPluginInsert::gatherPreRoll_( offset_t inPos, length_t preLen,
+                                                        idx_t nCh )
+{
+    const std::size_t preStride = (std::size_t)preLen;
+    if( preGather_.size() < (std::size_t)nCh * preStride )
+        preGather_.resize( (std::size_t)nCh * preStride );
+    if( (idx_t)prePtrs_.size() < nCh ) prePtrs_.resize( (std::size_t)nCh );
+    for( idx_t c = 0; c < nCh; ++c )
+        prePtrs_[c] = preGather_.data() + (std::size_t)c * preStride;
+
+    const offset_t cap = (offset_t)twOutputPage::FRAME_CAPACITY;
+    const offset_t p0  = inPos - (offset_t)preLen;
+    for( offset_t ps = twFloorAlign( p0, cap ); ps < inPos; ps += cap ) {
+        const offset_t a = std::max<offset_t>( ps, p0 );
+        const offset_t b = std::min<offset_t>( ps + cap, inPos );
+        // Before the timeline (an aligned read can reach it): silence.
+        std::shared_ptr<twOutputPage> pg = ps >= 0 ? fetchInputPage( 0, ps ) : nullptr;
+        const bool ok = pg && pg->validAspects != 0 && pg->startPosition == ps;
+        const offset_t v = ok ? std::min<offset_t>( b, ps + (offset_t)pg->validFrames ) : a;
+        for( idx_t c = 0; c < nCh; ++c ) {
+            sample_t *dst = preGather_.data() + (std::size_t)c * preStride
+                          + (std::size_t)( a - p0 );
+            if( v > a ) {
+                const sample_t *s = pg->channelPtr( twPageClampChannel( *pg, c ) )
+                                  + (std::size_t)( a - ps );
+                std::copy( s, s + ( v - a ), dst );
+            }
+            if( b > std::max( v, a ) )
+                std::fill( dst + ( std::max( v, a ) - a ), dst + ( b - a ), 0.0f );
+        }
+    }
+    return prePtrs_.data();
 }
 
 void twPluginInsert::gatherDelayed_( idx_t port, offset_t from, length_t frames, idx_t nCh,
