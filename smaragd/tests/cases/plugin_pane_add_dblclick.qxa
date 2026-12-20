@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-467: A DOUBLE-CLICK BELOW THE PLUGIN LIST OPENS THE ADD DIALOG.
+
+  The author's report: double-clicking in the Track Detail dock's plugin pane,
+  in the empty space below the list of plugins, should open the add plugin
+  dialog, as "+ Add Effect" does.
+
+  THE GESTURE IS REAL. track-detail-add-gesture builds the REAL Track Detail
+  panel off screen at the given size, finds the empty space between the last
+  row and the Add buttons, and sends a real press, release and double-click
+  to whichever widget is under that point, so Qt's own propagation decides
+  who answers (SPluginEffectStrip::driveDoubleClickBelowRows). The browser
+  the gesture opens is BUILT (its kind filter, its rows) and never shown: a
+  modal exec() would hang a headless run.
+
+  WATCHED FAILING with SPluginEffectStrip::mouseDoubleClickEvent made a no-op
+  (the sabotage arm in the PR): every dblclick-below step reads opened=0.
+
+  NOT GATED: the mixer's compact mount (the mixer strip owns the strip's empty
+  space there, and the double-click is deliberately left to it), and the
+  dialog actually appearing on screen.
+-->
+<SActionScript version="1" name="plugin_pane_add_dblclick">
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+
+    <!-- 1. An EMPTY chain: the whole rows area is "below the list". -->
+    <track-detail-add-gesture trackPath="0" gesture="dblclick-below"
+                              panelWidth="320" panelHeight="400"
+                              expectOpened="1" kind="effects"/>
+
+    <!-- 2. With rows: the space under the last row. -->
+    <insert-plugin trackPath="1" slotIndex="0"
+                   format="clap" uid="tw.test.clap.gain"
+                   name="Smaragd Test Gain" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <insert-plugin trackPath="1" slotIndex="1"
+                   format="clap" uid="tw.test.clap.stereoskew"
+                   name="Smaragd Test Stereo Skew" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <assert-plugin-strip trackPath="1" slotCount="2"/>
+    <track-detail-add-gesture trackPath="1" gesture="dblclick-below"
+                              panelWidth="420" panelHeight="500"
+                              expectOpened="1" kind="effects"/>
+
+    <!-- 3. The same in a NARROW dock (QBX-469's width): the empty space is
+         still there and still answers. -->
+    <track-detail-add-gesture trackPath="1" gesture="dblclick-below"
+                              panelWidth="200" panelHeight="500"
+                              expectOpened="1" kind="effects"/>
+
+    <!-- 4. The gesture opens a browser and submits nothing: the chain still
+         holds its two plugins. -->
+    <assert-plugin-strip trackPath="1" slotCount="2"/>
+  </actions>
+</SActionScript>

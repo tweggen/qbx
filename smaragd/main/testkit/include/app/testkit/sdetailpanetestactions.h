@@ -105,4 +105,37 @@ private:
     QString absent_;
 };
 
+/**
+ * `track-detail-add-gesture` — QBX-467/468. Drives ONE add gesture on the
+ * REAL Track Detail panel built off screen at (`panelWidth`, `panelHeight`)
+ * for `trackPath` (SMainWindow::driveTrackDetailAddGesture): `gesture` is
+ * `dblclick-below` (a real double-click in the empty space under the FX
+ * strip's rows), `effect-button` or `instrument-button`. The plugin browser
+ * the gesture opens is BUILT and never shown. Asserts `expectOpened` (1: a
+ * browser opened; 0: the gesture was made and opened nothing) and, when
+ * given, `kind` (`effects` | `instruments` | `all`: the browser's DEFAULT
+ * plugin type, describeBrowser()'s `kind=`). REJECTED when the gesture
+ * could not be made at all -- a hidden button, no empty space below the rows
+ * -- so `expectReject="true"` asserts that a button is not offered. A
+ * gesture that opens a browser submits nothing, so it has nothing to undo.
+ */
+class STrackDetailAddGestureAction : public SAction
+{
+public:
+    STrackDetailAddGestureAction() {}
+    SApplyResult apply( SProject *project ) override;
+    QString name() const override
+    { return QStringLiteral( "track-detail-add-gesture" ); }
+    void writeXml( QDomElement &elem ) const override;
+    bool readXml( const QDomElement &elem, int version ) override;
+
+private:
+    QString trackPath_ = QStringLiteral( "0" );
+    QString gesture_   = QStringLiteral( "dblclick-below" );
+    int panelWidth_    = 320;
+    int panelHeight_   = 400;
+    int expectOpened_  = 1;
+    QString kind_;
+};
+
 #endif // _SDETAILPANETESTACTIONS_H_

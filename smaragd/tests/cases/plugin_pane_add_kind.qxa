@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-468: THE ADD DIALOG OPENS ON EFFECTS WHERE AN INSTRUMENT CANNOT GO.
+
+  The author's report: adding a plugin on the master lane, or on a track that
+  already holds an instrument, should open the browser with the plugin type
+  effect/insert, not instrument.
+
+  WHAT MAIN DID. "+ Add Effect" already opened the browser on Effects
+  everywhere, and "+ Add Instrument" on Instruments. But "+ Add Instrument"
+  was OFFERED ON THE MASTER, where insert-plugin refuses every instrument
+  (proposal 45 AC5.3 / D6), so on the master the add row offered a gesture
+  that opened on Instruments and could only end in a refusal; in a dock
+  narrower than a plugin row it was the only Add button left in view
+  (QBX-469). It is now hidden there, as it already was on a track that holds
+  an instrument (timeline CONTRACT inv. 70: no control whose only outcome is a
+  refusal), and every add gesture the dock still offers on those lanes opens
+  on Effects.
+
+  WATCHED FAILING with the system-lane test removed from
+  SPluginEffectStrip::addInstrumentEnabled() (master steps: addInstrument=1,
+  instrument-button made), and with "+ Add Effect" opened on All (every
+  kind="effects" step).
+
+  NOT GATED: the instrument path through an arrangement's own master (the
+  same refusesSystemLaneVerbs() answer), and the dialog on screen.
+-->
+<SActionScript version="1" name="plugin_pane_add_kind">
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+
+    <!-- 1. THE MASTER LANE: no Add Instrument, and every add gesture opens
+         on Effects. -->
+    <assert-track-detail-layout trackPath="$master" panelWidth="420" panelHeight="400"
+                                maxCrushed="0" maxOverlap="0"
+                                contains="|addEffect=1|addInstrument=0"/>
+    <track-detail-add-gesture trackPath="$master" gesture="effect-button"
+                              panelWidth="420" panelHeight="400"
+                              expectOpened="1" kind="effects"/>
+    <track-detail-add-gesture trackPath="$master" gesture="dblclick-below"
+                              panelWidth="420" panelHeight="400"
+                              expectOpened="1" kind="effects"/>
+    <track-detail-add-gesture trackPath="$master" gesture="instrument-button"
+                              panelWidth="420" panelHeight="400"
+                              expectReject="true"/>
+
+    <!-- 2. A TRACK THAT HOLDS AN INSTRUMENT: the same. -->
+    <insert-plugin trackPath="0" slotIndex="0" format="clap"
+                   uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <assert-plugin-strip trackPath="0" slotCount="1" slotIndex="0"
+                         contains="kind=instrument"/>
+    <assert-track-detail-layout trackPath="0" panelWidth="420" panelHeight="400"
+                                maxCrushed="0" maxOverlap="0"
+                                contains="|addEffect=1|addInstrument=0"/>
+    <track-detail-add-gesture trackPath="0" gesture="effect-button"
+                              panelWidth="420" panelHeight="400"
+                              expectOpened="1" kind="effects"/>
+    <track-detail-add-gesture trackPath="0" gesture="dblclick-below"
+                              panelWidth="420" panelHeight="400"
+                              expectOpened="1" kind="effects"/>
+    <track-detail-add-gesture trackPath="0" gesture="instrument-button"
+                              panelWidth="420" panelHeight="400"
+                              expectReject="true"/>
+
+    <!-- 3. AN EMPTY TRACK keeps both buttons and their kinds: Add Effect on
+         Effects, Add Instrument on Instruments. -->
+    <assert-track-detail-layout trackPath="1" panelWidth="420" panelHeight="400"
+                                maxCrushed="0" maxOverlap="0"
+                                contains="|addEffect=1|addInstrument=1"/>
+    <track-detail-add-gesture trackPath="1" gesture="effect-button"
+                              panelWidth="420" panelHeight="400"
+                              expectOpened="1" kind="effects"/>
+    <track-detail-add-gesture trackPath="1" gesture="instrument-button"
+                              panelWidth="420" panelHeight="400"
+                              expectOpened="1" kind="instruments"/>
+    <track-detail-add-gesture trackPath="1" gesture="dblclick-below"
+                              panelWidth="420" panelHeight="400"
+                              expectOpened="1" kind="effects"/>
+  </actions>
+</SActionScript>

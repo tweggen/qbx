@@ -5723,11 +5723,64 @@ QString SMainWindow::describeTrackDetailLayout( const QString &trackPath,
         scrollNeeded = sa->widget()
                     && sa->widget()->height() > sa->viewport()->height();
 
-    return QStringLiteral( "w=%1|h=%2|crushed=%3|overlap=%4|scrollNeeded=%5|worst=%6" )
+    // QBX-469: is "+ Add Effect" in VIEW -- shown, and wholly inside the
+    // scroll viewport at the scroll position the panel opens with? Geometry
+    // read off the settled layout, mapped through the real widget tree, so a
+    // button pushed past the viewport's right edge by a wide row reads 0.
+    int addEffect = 0, addInstrument = 0;
+    if( QScrollArea *sa = panel.findChild<QScrollArea *>() ) {
+        QWidget *vp = sa->viewport();
+        if( QPushButton *b = panel.findChild<QPushButton *>(
+                QStringLiteral( "addEffectBtn" ) ) ) {
+            const QRect inVp( b->mapTo( vp, QPoint( 0, 0 ) ), b->size() );
+            addEffect = ( b->isVisibleTo( &panel ) && vp->rect().contains( inVp ) )
+                            ? 1 : 0;
+        }
+        if( QPushButton *b = panel.findChild<QPushButton *>(
+                QStringLiteral( "addInstrumentBtn" ) ) )
+            addInstrument = b->isVisibleTo( &panel ) ? 1 : 0;
+    }
+
+    return QStringLiteral( "w=%1|h=%2|crushed=%3|overlap=%4|scrollNeeded=%5|worst=%6"
+                           "|addEffect=%7|addInstrument=%8" )
         .arg( panel.width() ).arg( panel.height() )
         .arg( st.crushed ).arg( st.overlap )
         .arg( scrollNeeded ? 1 : 0 )
-        .arg( st.worst.isEmpty() ? QStringLiteral( "-" ) : st.worst );
+        .arg( st.worst.isEmpty() ? QStringLiteral( "-" ) : st.worst )
+        .arg( addEffect ).arg( addInstrument );
+}
+
+QString SMainWindow::driveTrackDetailAddGesture( const QString &trackPath,
+                                                 const QString &gesture,
+                                                 int w, int h )
+{
+    SProject *proj = SApplication::app().getCurrentProject();
+    if( !proj ) return QString();
+    STrack *track = seamTrack( proj, trackPath );
+    if( !track ) return QString();
+
+    // The REAL panel, as describeTrackDetailLayout builds it: the gesture
+    // lands on the strip the dock mounts, at the geometry the dock gives it.
+    STrackDetailPanel panel( nullptr );
+    panel.setTrack( track );
+    sSettleLayout( &panel, w > 0 ? w : 320, h > 0 ? h : 400 );
+    SPluginEffectStrip *strip = panel.findChild<SPluginEffectStrip *>();
+    if( !strip ) return QStringLiteral( "refused" );
+
+    QString opened;
+    strip->setAddDialogCaptureForTest( &opened );
+    bool made = false;
+    if( gesture == QLatin1String( "dblclick-below" ) )
+        made = strip->driveDoubleClickBelowRows();
+    else if( gesture == QLatin1String( "effect-button" ) )
+        made = strip->driveAddButton( QStringLiteral( "effect" ) );
+    else if( gesture == QLatin1String( "instrument-button" ) )
+        made = strip->driveAddButton( QStringLiteral( "instrument" ) );
+    strip->setAddDialogCaptureForTest( nullptr );
+
+    if( !made ) return QStringLiteral( "refused" );
+    if( opened.isEmpty() ) return QStringLiteral( "opened=0" );
+    return QStringLiteral( "opened=1|" ) + opened;
 }
 
 QString SMainWindow::describeTrackDetailSections( const QString &trackPath )

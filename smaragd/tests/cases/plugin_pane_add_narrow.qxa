@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-469: "+ ADD EFFECT" STAYS IN VIEW IN A NARROW DOCK.
+
+  The author's report: the Add effect button is invisible when the pane is
+  narrower than the right edge of a configured plugin's Edit button.
+
+  WHY. A plugin row's layout minimum (name, Bypass, Edit, Remove) is the FX
+  strip's minimum width, so a Track Detail dock narrower than a row scrolls
+  sideways, and the Add buttons sat at the RIGHT end of the strip behind a
+  leading stretch: outside the viewport, past the rows' own right edge. They
+  now start at the LEFT edge, "+ Add Effect" first (it is offered on every
+  lane; Add Instrument hides once there is one, and on the master).
+
+  THE MEASUREMENT. assert-track-detail-layout's addEffect= is 1 when the
+  button is shown AND its rectangle lies wholly inside the panel's scroll
+  viewport as the panel opens; a button pushed past the right edge reads 0.
+
+  WATCHED FAILING on main's add row (leading stretch, Instrument first): the
+  narrow steps read addEffect=0.
+
+  NOT GATED: the row's own Remove button, which still scrolls out of view in a
+  dock narrower than the row (the row is left as it was; its context menu
+  carries Remove), and the dock's real resize by a user, which is a splitter
+  drag no headless run can make: the panel is built at each width instead.
+-->
+<SActionScript version="1" name="plugin_pane_add_narrow">
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+
+    <!-- A configured effect on track 0: its row is wider than the narrow
+         docks below. -->
+    <insert-plugin trackPath="0" slotIndex="0"
+                   format="clap" uid="tw.test.clap.gain"
+                   name="Smaragd Test Gain" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+
+    <!-- 1. Wide: in view before and after the fix. -->
+    <assert-track-detail-layout trackPath="0" panelWidth="700" panelHeight="400"
+                                maxCrushed="0" maxOverlap="0"
+                                contains="|addEffect=1|addInstrument=1"/>
+
+    <!-- 2. Narrower than the row: in view, nothing crushed. -->
+    <assert-track-detail-layout trackPath="0" panelWidth="320" panelHeight="400"
+                                maxCrushed="0" maxOverlap="0"
+                                contains="|addEffect=1|"/>
+    <assert-track-detail-layout trackPath="0" panelWidth="240" panelHeight="400"
+                                maxCrushed="0" maxOverlap="0"
+                                contains="|addEffect=1|"/>
+    <assert-track-detail-layout trackPath="0" panelWidth="160" panelHeight="400"
+                                maxCrushed="0" maxOverlap="0"
+                                contains="|addEffect=1|"/>
+
+    <!-- 3. ...and the button in view is the real one: its click opens the
+         browser on Effects at that width. -->
+    <track-detail-add-gesture trackPath="0" gesture="effect-button"
+                              panelWidth="160" panelHeight="400"
+                              expectOpened="1" kind="effects"/>
+
+    <!-- 4. A track with an instrument and an effect (Add Instrument hidden):
+         the same at the narrowest width. -->
+    <insert-plugin trackPath="1" slotIndex="0" format="clap"
+                   uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <insert-plugin trackPath="1" slotIndex="1"
+                   format="clap" uid="tw.test.clap.gain"
+                   name="Smaragd Test Gain" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <assert-track-detail-layout trackPath="1" panelWidth="160" panelHeight="400"
+                                maxCrushed="0" maxOverlap="0"
+                                contains="|addEffect=1|addInstrument=0"/>
+  </actions>
+</SActionScript>
