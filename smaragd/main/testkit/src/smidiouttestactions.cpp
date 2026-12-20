@@ -608,7 +608,8 @@ bool SAssertRecordingOptionsAction::readXml( const QDomElement &elem, int )
 namespace {
 const char *const kRecordingFields[] = {
     "autoFadeMs", "recordMode", "locatorAfterRecord", "expandOnLanding",
-    "defaultMonitorMode" };   // QBX-141
+    "defaultMonitorMode",     // QBX-141
+    "extendReveals" };        // QBX-472
 }
 
 QStringList SSetRecordingOptionsAction::knownAttributes() const

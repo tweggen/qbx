@@ -1521,6 +1521,20 @@ QWidget *SOptionsDialog::buildRecordingPage()
         "and the status bar says so." );
     form->addRow( "Expand take lanes on landing:", expandOnLanding_ );
 
+    // QBX-472. Read at each edit, never pushed: changing it changes no take
+    // that is already trimmed or extended (shell inv. 110).
+    extendReveals_ = new QComboBox;
+    extendReveals_->addItem( "Each lane's own earlier material", "material" );
+    extendReveals_->addItem( "Silence", "silence" );
+    extendReveals_->setToolTip(
+        "What you see and hear when you drag a take group's edge outward. "
+        "Earlier material shows what each lane's recording holds just before "
+        "(or after) it, as far as the recording goes. Silence keeps each lane "
+        "to what was recorded for it, so the new region stays empty. It "
+        "applies to the edits you make from now on; takes you have already "
+        "edited keep what they show." );
+    form->addRow( "Extending a take group reveals:", extendReveals_ );
+
     // QBX-141. The one LIVE control on this page: a track whose monitor mode
     // is Default follows it at once, armed or not (shell inv. 99).
     defaultMonitorMode_ = new QComboBox;
@@ -1537,7 +1551,7 @@ QWidget *SOptionsDialog::buildRecordingPage()
     form->addRow( "Default track monitoring:", defaultMonitorMode_ );
 
     for( QComboBox *c : { recordMode_, locatorAfterRecord_, expandOnLanding_,
-                          defaultMonitorMode_ } )
+                          extendReveals_, defaultMonitorMode_ } )
         c->setProperty( kOffered, c->count() );
 
     loadRecordingPage();
@@ -1558,11 +1572,14 @@ void SOptionsDialog::loadRecordingPage()
     selectOrKeep( expandOnLanding_,
         s.value( SOpt::TakesExpandOnLanding,
                  SOpt::def( SOpt::TakesExpandOnLanding ) ).toString() );
+    selectOrKeep( extendReveals_,
+        s.value( SOpt::TakesExtendReveals,
+                 SOpt::def( SOpt::TakesExtendReveals ) ).toString() );
     selectOrKeep( defaultMonitorMode_,
         s.value( SOpt::DefaultMonitorMode,
                  SOpt::def( SOpt::DefaultMonitorMode ) ).toString() );
     rememberShown( { autoFadeMs_, recordMode_, locatorAfterRecord_,
-                     expandOnLanding_, defaultMonitorMode_ } );
+                     expandOnLanding_, extendReveals_, defaultMonitorMode_ } );
 }
 
 void SOptionsDialog::applyRecordingPage()
@@ -1585,6 +1602,9 @@ void SOptionsDialog::applyRecordingPage()
     if( edited( expandOnLanding_ ) )
         s.setValue( SOpt::TakesExpandOnLanding,
                     expandOnLanding_->currentData().toString() );
+    if( edited( extendReveals_ ) )
+        s.setValue( SOpt::TakesExtendReveals,
+                    extendReveals_->currentData().toString() );
     if( edited( defaultMonitorMode_ ) )
         s.setValue( SOpt::DefaultMonitorMode,
                     defaultMonitorMode_->currentData().toString() );
@@ -1606,6 +1626,7 @@ QString SOptionsDialog::setRecordingControl( const QString &field,
     if( field == QLatin1String( "recordMode" ) )         combo = recordMode_;
     if( field == QLatin1String( "locatorAfterRecord" ) ) combo = locatorAfterRecord_;
     if( field == QLatin1String( "expandOnLanding" ) )    combo = expandOnLanding_;
+    if( field == QLatin1String( "extendReveals" ) )      combo = extendReveals_;
     if( field == QLatin1String( "defaultMonitorMode" ) ) combo = defaultMonitorMode_;
     if( !combo ) return QStringLiteral( "no Recording control named '%1'" ).arg( field );
     const int i = combo->findData( value );
@@ -1642,7 +1663,9 @@ QString SOptionsDialog::describeRecordingPage() const
          + QStringLiteral( "|stackIndex=" )
          + QString::number( recordingPage_ ? stack_->indexOf( recordingPage_ ) : -1 )
          // QBX-141, APPENDED LAST.
-         + QStringLiteral( "|defaultMonitorMode=" ) + data( defaultMonitorMode_ );
+         + QStringLiteral( "|defaultMonitorMode=" ) + data( defaultMonitorMode_ )
+         // QBX-472, APPENDED LAST.
+         + QStringLiteral( "|extendReveals=" ) + data( extendReveals_ );
 }
 
 // ------------------------------------------------------------ Vault page

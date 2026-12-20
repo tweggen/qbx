@@ -70,6 +70,7 @@
 #include "app/objects/track/spluginslot.h"
 #include "app/objects/track/strackpath.h"
 #include "app/objects/cut/saddsampleaction.h"
+#include "app/objects/cut/stakestack.h"
 #include "app/media/smediacache.h"
 #include "app/media/smediadrop.h"
 #include "app/model/splacements.h"
@@ -94,6 +95,22 @@ SProject *SApplication::getCurrentProject() const
  * rather than as the other mode: a hand-edited INI must not silently change
  * what the user hears.
  */
+/**
+ * QBX-472 (shell inv. 110): what an edge move on a take column shows in the
+ * region it reveals, the per-user `takes/extendReveals`. `app/objects/cut`
+ * may not read SSettings, so it asks through this reader, AT THE EDIT (the
+ * press of an edge drag, the first apply of a resize-clip); nothing is pushed
+ * and nothing already edited changes when the option does. Anything but
+ * `silence` reads as the default, prior material: a hand-edited INI must not
+ * silently turn a lane's material into silence.
+ */
+static bool takeRevealSilencePreferred()
+{
+    return SSettings::instance()
+        .value( SOpt::TakesExtendReveals, SOpt::def( SOpt::TakesExtendReveals ) )
+        .toString() == QLatin1String( "silence" );
+}
+
 void SApplication::pushSoloScope()
 {
     if( !currentProject_ ) return;
@@ -1488,6 +1505,9 @@ SApplication::SApplication( int &argc, char **argv )
     t3Speaker_->setPlaybackContext( this );   // app services; we outlive the speaker
     t3Speaker_->init();
     actionHistory_ = new SActionHistory( this );
+
+    // QBX-472: the reader the take column asks at an edge move.
+    STakeStack::setRevealSilencePolicy( &takeRevealSilencePreferred );
 
     // THE SOLO SCOPE FOLLOWS THE OPTION, LIVE (QBX-256). One connection for
     // the whole app: the value is per-user, the rule that consumes it is in

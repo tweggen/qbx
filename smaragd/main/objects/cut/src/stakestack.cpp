@@ -122,6 +122,12 @@ SLink *STakeStack::insertTake( SClipWindow &window, int atIndex,
     // take 0 used to answer for it before duration_ existed.
     if( tStart + (offset_t) len > (offset_t) duration_ )
         duration_ = (length_t) ( tStart + (offset_t) len );
+    // THE TAKE'S RECORDED RANGE (QBX-472): what it shows as it ENTERS the
+    // column, in its own source units. The loader overwrites it from
+    // `<recorded>` where the file says more.
+    recorded_[ lk ] = RecordedRange{
+        window.contentAnchorExact(),
+        window.timelineToSourceExact( Fraction( (int64_t) len ) ) };
     QObject::connect( &obj, SIGNAL( durationChanged( length_t ) ),
                       this, SLOT( onTakeCutChanged( length_t ) ) );
     // Its EVENTS too (QBX-189): a note edit on a take changes nothing a
@@ -282,6 +288,7 @@ void STakeStack::removeTake( int index )
         QObject::disconnect( take, SIGNAL( eventsChanged( offset_t ) ),
                              this, SLOT( onTakeEventsChanged( offset_t ) ) );
     }
+    recorded_.erase( lk );                     // QBX-472
     delete lk;                                 // refcount release → deleteLater
     if( activeTake_ == index ) {
         activeTake_ = -1;
@@ -620,10 +627,95 @@ Fraction STakeStack::edgeAnchorDelta( offset_t shift ) const
     return w ? anchorDeltaOf( *w, shift ) : Fraction( 0 );
 }
 
+// --- silence in a revealed region (QBX-472) ---------------------------------
+
+namespace { STakeStack::RevealPolicy s_revealPolicy = nullptr; }
+
+void STakeStack::setRevealSilencePolicy( RevealPolicy p ) { s_revealPolicy = p; }
+
+bool STakeStack::revealSilencePreferred()
+{
+    return s_revealPolicy ? s_revealPolicy() : false;
+}
+
+STakeStack::RecordedRange STakeStack::currentSourceRange_( int i ) const
+{
+    RecordedRange r;
+    if( const SClipWindow *w = takeAt( i ) ) {
+        r.from = w->contentAnchorExact();
+        r.to   = w->timelineToSourceExact(
+            Fraction( (int64_t) w->durationBlocking() ) );
+    }
+    return r;
+}
+
+bool STakeStack::takeRecordedRange( int index, RecordedRange *out ) const
+{
+    if( index < 0 || index >= childCount() ) return false;
+    const auto it = recorded_.find( childAt( index ) );
+    // A take that never went through insertTake has no entry: its current
+    // extent is the best statement of what it holds.
+    *out = ( it != recorded_.end() ) ? it->second : currentSourceRange_( index );
+    return true;
+}
+
+void STakeStack::setTakeRecordedRange( int index, const RecordedRange &r )
+{
+    if( index < 0 || index >= childCount() ) return;
+    recorded_[ childAt( index ) ] = r;
+}
+
+bool STakeStack::revealedExtent( const ColumnGeometry &from, int index,
+                                 offset_t shift, length_t newDur,
+                                 bool revealSilence,
+                                 offset_t *ns, offset_t *ne ) const
+{
+    const bool ok = edgeMovedExtent( from, index, shift, newDur, ns, ne );
+    if( !revealSilence || index < 0 || index >= (int) from.takes.size() )
+        return ok;
+    const SClipWindow *w = takeAt( index );
+    RecordedRange rec;
+    if( !w || !takeRecordedRange( index, &rec ) ) return ok;
+    const TakeGeometry &t = from.takes[ (size_t) index ];
+    const offset_t a = t.tStart;
+    const offset_t e = t.tStart + (offset_t) t.len;
+    // The source take `index` shows at column frame a + x, through its own
+    // window's map (the same measure the move gives its anchor), so where
+    // the clamp lands and what the anchor says there cannot disagree.
+    // Monotone in x, so the bounds are found by bisection: exact for an
+    // audio cut's stretch, and as exact as the anchor for an event take.
+    const auto srcAt = [&]( offset_t x ) { return t.anchor + anchorDeltaOf( *w, x ); };
+    if( *ns < a ) {
+        // GROWING LEFT: the earliest x in [ns - a, 0] still inside the
+        // recording. A start already before the recording (an earlier
+        // reveal) keeps its start: an extend never shrinks a lane.
+        offset_t lo = *ns - a, hi = 0;
+        if( srcAt( lo ) < rec.from ) {
+            while( hi - lo > 1 ) {
+                const offset_t mid = lo + ( hi - lo ) / 2;
+                if( srcAt( mid ) >= rec.from ) hi = mid; else lo = mid;
+            }
+            *ns = a + hi;
+        }
+    }
+    if( *ne > e ) {
+        // GROWING RIGHT: the latest end x in [len, ne - a] still inside it.
+        offset_t lo = (offset_t) t.len, hi = *ne - a;
+        if( srcAt( hi ) > rec.to ) {
+            while( hi - lo > 1 ) {
+                const offset_t mid = lo + ( hi - lo ) / 2;
+                if( srcAt( mid ) <= rec.to ) lo = mid; else hi = mid;
+            }
+            *ne = a + lo;
+        }
+    }
+    return *ne > *ns;
+}
+
 void STakeStack::moveColumnEdges( const ColumnGeometry &from, offset_t shift,
                                   const Fraction *edgeAnchorDeltaIn,
                                   length_t newDur, length_t loopLength,
-                                  const Fraction &stretch )
+                                  const Fraction &stretch, bool revealSilence )
 {
     const Fraction edgeAnchorDelta = edgeAnchorDeltaIn ? *edgeAnchorDeltaIn
                                                        : this->edgeAnchorDelta( shift );
@@ -640,7 +732,7 @@ void STakeStack::moveColumnEdges( const ColumnGeometry &from, offset_t shift,
     for( int i = 0; i < childCount(); ++i ) {
         const TakeGeometry &t = from.takes[ (size_t) i ];
         offset_t ns = 0, ne = 0;
-        if( !edgeMovedExtent( from, i, shift, newDur, &ns, &ne ) ) {
+        if( !revealedExtent( from, i, shift, newDur, revealSilence, &ns, &ne ) ) {
             // The model's floor, as in applyColumnLength_: resize-clip
             // refuses this before it gets here, a direct caller cannot.
             const offset_t newEnd = shift + (offset_t) newDur;
@@ -1551,14 +1643,32 @@ int STakeStack::serializeInlineChildren( QTextStream &o )
     // Written only when non-empty, exactly like `<automation>`: an empty map
     // is the degenerate "activeTake_ everywhere", so every file written before
     // proposal 43 -- and every golden -- re-serializes byte-unchanged.
-    if( compMap_.empty() ) return 0;
-    o << "<comp>\n";
-    for( const twCompSegment &s : compMap_.segments() ) {
-        o << "<seg at='" << (qlonglong) s.at << "' take='" << s.take << "'";
-        if( s.xfade != 0 ) o << " xfade='" << (qlonglong) s.xfade << "'";
-        o << "/>\n";
+    if( !compMap_.empty() ) {
+        o << "<comp>\n";
+        for( const twCompSegment &s : compMap_.segments() ) {
+            o << "<seg at='" << (qlonglong) s.at << "' take='" << s.take << "'";
+            if( s.xfade != 0 ) o << " xfade='" << (qlonglong) s.xfade << "'";
+            o << "/>\n";
+        }
+        o << "</comp>\n";
     }
-    o << "</comp>\n";
+    // THE RECORDED RANGES (QBX-472), only the ones that say more than the
+    // take's current extent: the loader captures exactly that extent when it
+    // inserts the take, so an absent entry reads back the same answer, and an
+    // untouched column -- every file and golden written before -- writes no
+    // `<recorded>` at all.
+    bool opened = false;
+    for( int i = 0; i < childCount(); ++i ) {
+        const auto it = recorded_.find( childAt( i ) );
+        if( it == recorded_.end() ) continue;
+        const RecordedRange cur = currentSourceRange_( i );
+        if( it->second.from == cur.from && it->second.to == cur.to ) continue;
+        if( !opened ) { o << "<recorded>\n"; opened = true; }
+        o << "<take i='" << i << "' from='"
+          << QString::fromStdString( it->second.from.toString() ) << "' to='"
+          << QString::fromStdString( it->second.to.toString() ) << "'/>\n";
+    }
+    if( opened ) o << "</recorded>\n";
     return 0;
 }
 
@@ -1583,6 +1693,18 @@ int STakeStack::readPostChildrenAttributes( QDomElement &element )
         }
         compMap_ = twCompMap( std::move( segs ) ).normalized();
         syncCompTicks_();
+    }
+
+    // QBX-472: a take whose recorded range differs from its extent.
+    const QDomElement recEl = element.firstChildElement( "recorded" );
+    for( QDomElement e = recEl.firstChildElement( "take" ); !e.isNull();
+         e = e.nextSiblingElement( "take" ) ) {
+        const int i = e.attribute( "i", "-1" ).toInt();
+        if( i < 0 || i >= childCount() ) continue;
+        RecordedRange r;
+        r.from = parseFractionOrDouble( e.attribute( "from", "0" ).toStdString() );
+        r.to   = parseFractionOrDouble( e.attribute( "to", "0" ).toStdString() );
+        setTakeRecordedRange( i, r );
     }
 
     int at = element.attribute( "activeTake", "-1" ).toInt();

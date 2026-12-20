@@ -20,6 +20,7 @@ const Row kRows[] = {
     { SOpt::MidiRecordCatchRangeMs,  Exact,  Group::Recording },
     { SOpt::LocatorAfterRecord,      Exact,  Group::Recording },
     { SOpt::TakesExpandOnLanding,    Exact,  Group::Recording },
+    { SOpt::TakesExtendReveals,      Exact,  Group::Recording },
     { SOpt::AutoFadeMs,              Exact,  Group::Recording },
     { SOpt::MetronomeLevel,          Exact,  Group::Recording },
     { SOpt::ClickWhileRecording,     Exact,  Group::Recording },

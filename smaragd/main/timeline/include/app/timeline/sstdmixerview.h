@@ -595,6 +595,10 @@ private:
     // `clipColumnGeom0_` before it submits.
     QPointer<STakeStack> clipDragColumn_;
     STakeStack::ColumnGeometry clipColumnGeom0_;
+    // QBX-472: silence or prior material in what this drag reveals, the
+    // user's choice read ONCE at the press, so the preview and the commit
+    // cannot read two different answers.
+    bool clipRevealSilence_ = false;
     // Which clip-edit gesture this drag is: Alt-body = slip, Ctrl-border = stretch,
     // right-upper edge = loop. (Resize/extend/trim use lastClickedStart_/End_.)
     bool clipDragIsSlip_ = false;

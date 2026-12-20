@@ -48,6 +48,14 @@ public:
         columnRestore_ = std::make_shared<STakeStack::ColumnGeometry>( g );
     }
 
+    // QBX-472 (cut inv. 10): what a COLUMN EDGE MOVE shows in the region it
+    // reveals. Unset = the user's preference (STakeStack::
+    // revealSilencePreferred), read at the first apply and PINNED, so a redo,
+    // an edit-group fan-out and a recorded script all repeat the edit that
+    // was made, whatever the option says later. `reveal="material"|"silence"`.
+    enum class Reveal { Unset, Material, Silence };
+    void setReveal( Reveal r ) { reveal_ = r; }
+
     QString name() const override { return QStringLiteral("resize-clip"); }
     SApplyResult apply( SProject *project ) override;
     void writeXml( QDomElement &elem ) const override;
@@ -70,6 +78,8 @@ private:
     std::vector<twWarpAnchor> anchors_;
     // QBX-466 (see setColumnRestore()).
     std::shared_ptr<STakeStack::ColumnGeometry> columnRestore_;
+    // QBX-472 (see setReveal()).
+    Reveal reveal_ = Reveal::Unset;
 };
 
 #endif // SRESIZECLIPACTION_H

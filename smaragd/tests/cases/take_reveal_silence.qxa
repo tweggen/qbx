@@ -1,0 +1,236 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  SILENCE IN THE REGION AN EDGE MOVE REVEALS (QBX-472, cut inv. 10, shell
+  inv. 110). THIS CASE OWNS THE `takes/extendReveals` INI KEY.
+
+  By default extending a take group's edge reveals each lane's own prior
+  material (QBX-466, inv. 9, take_column_edge_move and take_lanes_edge_drag).
+  With the per-user option `takes/extendReveals` = silence (convention
+  take-lane-reveal-silence-is-per-user) no lane grows past the source range it
+  was RECORDED over: the revealed column frames are covered by no take of
+  that lane, which plays as silence and draws as no material, and inside the
+  recorded range a lane's own material comes back (a trim, then an extend).
+
+  THE FIXTURE IS A LOOP RECORDING, the case the stored range exists for: one
+  file, a pass a cycle further into it per take, so the source just before
+  pass 2's start IS pass 1's tail and only the stored range can tell it was
+  not recorded for pass 2. Column at 96000, 98304 long; take 0 anchor 65536,
+  take 1 anchor 163840 (active). test_position.wav is a constant-RMS (0.354)
+  sine whose frequency names each 4096-frame block, so a silent window is a
+  number (maxRms) and assert-source-position names the source a window plays.
+
+  EVERY SILENCE CLAIM HAS ITS CONTROL: section B makes the same edit with
+  reveal="material" and renders the same window with full energy, so the
+  silence of A is not a page that was never read.
+
+  The preference is READ AT THE EDIT (the first apply of a resize-clip with
+  no `reveal`, the press of an edge drag) and pinned: switching the option
+  afterwards changes no take that is already edited (A2).
+-->
+<SActionScript version="1" name="take_reveal_silence">
+
+  <setup project="new"/>
+
+  <actions>
+    <set-option key="takes/extendReveals" value="silence" restoreAtExit="1"/>
+    <snap-to-grid-disable/>
+    <add-track index="-1"/>
+    <place-recording trackPath="0" filePath="../test_position.wav"
+                     timePos="96000" srcOffset="65536" length="98304"
+                     extent="98304"/>
+    <place-recording trackPath="0" filePath="../test_position.wav"
+                     timePos="96000" srcOffset="163840" length="98304"
+                     extent="98304"/>
+    <assert-take-column clip="0,0" shape="direct" takes="2" activeTake="1"
+                        extents="0-98304;0-98304" duration="98304"/>
+
+    <!-- ===== A: a LEFT EXTEND of 16384 by script, the preference silence.
+         Neither lane grows: both start where their recordings did (column
+         16384, timeline 96000), their anchors unchanged. ===== -->
+    <resize-clip clip="0,0" startTime="79616" srcStart="147456" duration="114688"/>
+    <assert-take-column clip="0,0" duration="114688"
+                        extents="16384-114688;16384-114688"/>
+    <assert-clip-window clip="0,0" take="0" startTime="79616" startOffset="65536"/>
+    <assert-clip-window clip="0,0" take="1" startOffset="163840"/>
+    <!-- DRAWN: no material in the revealed region on either take lane, nor
+         in the clip's own picture (the comp result)... -->
+    <assert-envelope clip="0,0" take="0" start="79616" length="16384"
+                     width="64" expectEmpty="true"/>
+    <assert-envelope clip="0,0" take="1" start="79616" length="16384"
+                     width="64" expectEmpty="true"/>
+    <assert-envelope clip="0,0" start="79616" length="16384"
+                     width="64" expectEmpty="true"/>
+    <!-- ...and HEARD: silence over the whole revealed region, the lane's own
+         material right after it. -->
+    <render filename="trs_a.wav" format="wav" quality="10" durationSec="5"/>
+    <assert-audio-energy filename="trs_a.wav" startFrame="79616"
+                         frameCount="16384" minRms="0" maxRms="0.0001"/>
+    <assert-source-position filename="trs_a.wav" startFrame="100096"
+                            frameCount="2048" expectSourceFrame="167936"
+                            tolerance="0"/>
+    <!-- A2: switching the option afterwards changes nothing already edited. -->
+    <set-option key="takes/extendReveals" value="material"/>
+    <assert-take-column clip="0,0" duration="114688"
+                        extents="16384-114688;16384-114688"/>
+    <render filename="trs_a2.wav" format="wav" quality="10" durationSec="5"/>
+    <assert-audio-energy filename="trs_a2.wav" startFrame="79616"
+                         frameCount="16384" minRms="0" maxRms="0.0001"/>
+    <set-option key="takes/extendReveals" value="silence"/>
+    <!-- One undo restores the column exactly. -->
+    <undo/>
+    <assert-take-column clip="0,0" extents="0-98304;0-98304" duration="98304"/>
+    <assert-clip-window clip="0,0" take="0" startTime="96000" startOffset="65536"/>
+    <assert-clip-window clip="0,0" take="1" startOffset="163840"/>
+
+    <!-- ===== B: THE CONTROL. The same edit, reveal="material" named: the
+         QBX-466 default, prior material over the same window, at full
+         energy. ===== -->
+    <resize-clip clip="0,0" startTime="79616" srcStart="147456" duration="114688"
+                 reveal="material"/>
+    <assert-take-column clip="0,0" duration="114688"
+                        extents="0-114688;0-114688"/>
+    <assert-clip-window clip="0,0" take="0" startOffset="49152"/>
+    <render filename="trs_b.wav" format="wav" quality="10" durationSec="5"/>
+    <assert-audio-energy filename="trs_b.wav" startFrame="79616"
+                         frameCount="16384" minRms="0.3" maxRms="0.4"/>
+    <assert-source-position filename="trs_b.wav" startFrame="83968"
+                            frameCount="2048" expectSourceFrame="151552"
+                            tolerance="0"/>
+    <undo/>
+    <assert-take-column clip="0,0" extents="0-98304;0-98304" duration="98304"/>
+
+    <!-- ===== C: a TRIM, then an EXTEND past the old start. The trimmed
+         32768 frames were recorded for these takes and come back; the 16384
+         before them were not and stay silent. ===== -->
+    <resize-clip clip="0,0" startTime="128768" srcStart="196608" duration="65536"/>
+    <assert-take-column clip="0,0" duration="65536" extents="0-65536;0-65536"/>
+    <assert-clip-window clip="0,0" take="0" startOffset="98304"/>
+    <resize-clip clip="0,0" startTime="79616" srcStart="147456" duration="114688"/>
+    <assert-take-column clip="0,0" duration="114688"
+                        extents="16384-114688;16384-114688"/>
+    <assert-clip-window clip="0,0" take="0" startTime="79616" startOffset="65536"/>
+    <assert-clip-window clip="0,0" take="1" startOffset="163840"/>
+    <render filename="trs_c.wav" format="wav" quality="10" durationSec="5"/>
+    <assert-audio-energy filename="trs_c.wav" startFrame="79616"
+                         frameCount="16384" minRms="0" maxRms="0.0001"/>
+    <assert-source-position filename="trs_c.wav" startFrame="100096"
+                            frameCount="2048" expectSourceFrame="167936"
+                            tolerance="0"/>
+    <undo/>
+    <undo/>
+    <assert-take-column clip="0,0" extents="0-98304;0-98304" duration="98304"/>
+    <assert-clip-window clip="0,0" take="0" startTime="96000" startOffset="65536"/>
+
+    <!-- ===== D: the RIGHT edge, 24000 further: neither lane grows past
+         its recording's end; the column does. ===== -->
+    <resize-clip clip="0,0" startTime="96000" srcStart="163840" duration="122304"/>
+    <assert-take-column clip="0,0" duration="122304" extents="0-98304;0-98304"/>
+    <render filename="trs_d.wav" format="wav" quality="10" durationSec="6"/>
+    <assert-audio-energy filename="trs_d.wav" startFrame="194304"
+                         frameCount="24000" minRms="0" maxRms="0.0001"/>
+    <assert-source-position filename="trs_d.wav" startFrame="186112"
+                            frameCount="2048" expectSourceFrame="253952"
+                            tolerance="0"/>
+    <undo/>
+    <assert-take-column clip="0,0" extents="0-98304;0-98304" duration="98304"/>
+
+    <!-- ===== F: THE DRAG, the real one, HELD so the live picture is read
+         before the release. The preference is read at the press; the
+         preview and the commit are one function. 240 frames a pixel. ===== -->
+    <set-lane-view toggleTakesRow="0"/>
+    <set-lane-view secondWidth="200"/>
+    <drag-clip-edge track="0" clip="0" edge="start" toTime="48000"
+                    phase="press-move"/>
+    <assert-take-column clip="0,0" extents="48000-146304;48000-146304"
+                        duration="146304"/>
+    <assert-clip-window clip="0,0" take="0" startTime="48000" startOffset="65536"/>
+    <assert-clip-window clip="0,0" take="1" startOffset="163840"/>
+    <!-- LIVE, ON SCREEN: each take lane still begins at 96000 (pixel 400). -->
+    <assert-take-lane trackPath="0" takeRow="0" grabWidth="1400" grabHeight="400"
+                      spanFirst="400" spanLast="809" spanTolerance="3"/>
+    <assert-take-lane trackPath="0" takeRow="1" grabWidth="1400" grabHeight="400"
+                      spanFirst="400" spanLast="809" spanTolerance="3"/>
+    <assert-envelope clip="0,0" take="0" start="48000" length="48000"
+                     width="64" expectEmpty="true"/>
+    <assert-envelope clip="0,0" take="1" start="48000" length="48000"
+                     width="64" expectEmpty="true"/>
+    <assert-envelope clip="0,0" start="48000" length="48000"
+                     width="64" expectEmpty="true"/>
+    <drag-clip-edge track="0" clip="0" edge="start" toTime="0" phase="release"/>
+    <!-- COMMITTED: what the drag showed, drawn and played. -->
+    <assert-take-column clip="0,0" extents="48000-146304;48000-146304"
+                        duration="146304"/>
+    <assert-take-lane trackPath="0" takeRow="1" grabWidth="1400" grabHeight="400"
+                      spanFirst="400" spanLast="809" spanTolerance="3"/>
+    <assert-envelope clip="0,0" start="48000" length="48000"
+                     width="64" expectEmpty="true"/>
+    <render filename="trs_f.wav" format="wav" quality="10" durationSec="5"/>
+    <assert-audio-energy filename="trs_f.wav" startFrame="48000"
+                         frameCount="48000" minRms="0" maxRms="0.0001"/>
+    <assert-source-position filename="trs_f.wav" startFrame="100096"
+                            frameCount="2048" expectSourceFrame="167936"
+                            tolerance="0"/>
+    <undo/>
+    <assert-take-column clip="0,0" extents="0-98304;0-98304" duration="98304"/>
+    <assert-clip-window clip="0,0" take="0" startTime="96000" startOffset="65536"/>
+    <set-lane-view toggleTakesRow="0"/>
+
+    <!-- ===== G: an EVENT column follows the same rule (its anchor is in
+         ticks): a left extend of one second grows neither take. ===== -->
+    <add-track index="-1"/>
+    <insert-midi-clip trackPath="1" timePos="96000" duration="3840" name="Part"/>
+    <add-note clip="1,0" tick="0" dur="480" key="60" velocity="100" channel="0"/>
+    <add-midi-take clip="1,0" name="Take B">
+      <n tick="960" dur="480" key="72" velocity="100" channel="0"/>
+    </add-midi-take>
+    <select-take clip="1,0" take="0"/>
+    <assert-take-column clip="1,0" shape="direct" takes="2" activeTake="0"
+                        extents="0-96000;0-96000" duration="96000"/>
+    <resize-clip clip="1,0" startTime="48000" srcStart="-1920" duration="144000"/>
+    <assert-take-column clip="1,0" extents="48000-144000;48000-144000"
+                        duration="144000"/>
+    <assert-midi-events scope="feed" trackPath="1" kind="noteon" at="96000"
+                        key="60" count="1"/>
+    <undo/>
+    <assert-take-column clip="1,0" extents="0-96000;0-96000" duration="96000"/>
+    <remove-track trackPath="1"/>
+
+    <!-- ===== E: THE RECORDED RANGE SURVIVES THE FILE. An untouched column
+         writes no recorded element; a trimmed one does, and after a reload
+         the extend still brings back exactly the recorded material. ===== -->
+    <save-project path="../../build/test-output/take_reveal_silence/trs.qxp"/>
+    <assert-file-contains path="../../build/test-output/take_reveal_silence/trs.qxp"
+                          text="&lt;recorded" absent="true"/>
+    <resize-clip clip="0,0" startTime="128768" srcStart="196608" duration="65536"/>
+    <save-project path="../../build/test-output/take_reveal_silence/trs.qxp"/>
+    <assert-file-contains path="../../build/test-output/take_reveal_silence/trs.qxp"
+                          text="&lt;recorded"/>
+    <load-project path="../../build/test-output/take_reveal_silence/trs.qxp"/>
+    <assert-take-column clip="0,0" duration="65536" extents="0-65536;0-65536"/>
+    <resize-clip clip="0,0" startTime="79616" srcStart="147456" duration="114688"/>
+    <assert-take-column clip="0,0" duration="114688"
+                        extents="16384-114688;16384-114688"/>
+    <assert-clip-window clip="0,0" take="0" startTime="79616" startOffset="65536"/>
+    <render filename="trs_e.wav" format="wav" quality="10" durationSec="5"/>
+    <assert-audio-energy filename="trs_e.wav" startFrame="79616"
+                         frameCount="16384" minRms="0" maxRms="0.0001"/>
+    <assert-source-position filename="trs_e.wav" startFrame="100096"
+                            frameCount="2048" expectSourceFrame="167936"
+                            tolerance="0"/>
+
+    <!-- ===== H: THE OPTIONS PAGE writes the key, and a fresh page reads it
+         back; restoreAtExit puts the developer's own value back. ===== -->
+    <set-recording-options extendReveals="material"/>
+    <assert-settings-file contains="extendReveals=material"/>
+    <assert-recording-options contains="|extendReveals=material"/>
+    <set-recording-options extendReveals="silence"/>
+    <assert-settings-file contains="extendReveals=silence"/>
+    <assert-recording-options contains="|extendReveals=silence"/>
+    <set-recording-options extendReveals="nothing" expectReject="true"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="1"/>
+  </assertions>
+
+</SActionScript>
