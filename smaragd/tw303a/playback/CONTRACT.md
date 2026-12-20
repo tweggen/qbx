@@ -974,7 +974,11 @@ Invariants:
     refilled from the bypass line instead (plugins inv. 72), and its
     generators chased early as before. A seek, a wrap or a transport edge
     zeroes every bypass line's `timeline` count first, so no refill reads
-    another timeline's frames as this one's input. Counted:
+    another timeline's frames as this one's input. That guard bites only for
+    a track left OUT of the pre-roll set after such a reposition (a parent
+    whose live child is masked by a hand-back tail): every track in the set
+    has fed its line at least the refill's length by its first block, and a
+    sabotage that skips the zeroing passes every gate below. Counted:
     `LiveGraphPump::preRolls()`, `preRollTracks()`, `preRollFrames()`.
     The latent ARM SEAM the pre-roll exposed is fixed with it: a latent
     track's arm moves the root's path latency, so the read-ahead FLIPS where

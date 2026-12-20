@@ -7155,14 +7155,13 @@ int main()
                                     "(no stale ring, no silence)");
 
             // (5) A SEEK TO FRAME 0: there is nothing before 0 to pre-roll, so
-            // the chain is not pre-rolled and the effect starts fresh there -
-            // and must NOT refill from the bypass line, whose frames are the
-            // timeline the seek left (the note's material near NS). Silence.
+            // the chain starts fresh there and plays silence until the note -
+            // never the old timeline's material out of the effect's buffer.
             pump.requestReposition();
             nf = -(std::int64_t)BLOCK;
             play(8, true);
-            CHECK(report("seek to 0"), "QBX-442 (5): after a seek to 0 the effect does not read "
-                                       "the old timeline's input back (DelayLine::timeline)");
+            CHECK(report("seek to 0"), "QBX-442 (5): after a seek to 0 the chain starts fresh "
+                                       "(silence, not the old timeline's material)");
         });
         th.join();
     }

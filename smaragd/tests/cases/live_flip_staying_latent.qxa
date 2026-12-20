@@ -19,8 +19,9 @@
   delay line for the first time, and a line inserted into a running stream
   reads silence for its delay (twLivePlan::carryDelayLine); the windows on
   Stay start after it. (2) Flip's own channel is silent for ~4680 frames at
-  its SECOND arm (its latent insert starts empty). Flip's channel is
-  asserted over its first arm only. Filed: (1) QBX-441, (2) QBX-442.
+  its SECOND arm (its latent insert starts empty). Flip's channel was
+  asserted over its first arm only. Filed: (1) QBX-441, (2) QBX-442 (now
+  gated, see below).
   QBX-454 (design S, closing QBX-440): Flip's channel is asserted THROUGH both
   disarms (gap and level windows, its second arm's QBX-442 hole left out:
   [190000, 206000)) in all three sections, and Stay's windows stand under the
@@ -47,6 +48,25 @@
   history), every run; left to QBX-442: Flip's channel silent 194671+9489
   at its second arm. Sections (A)/(B) do not reach the defect: Stay's line
   goes to delay 0 at the disarm there, which reads no history.
+
+  QBX-442 (playback inv. 24, plugins inv. 72): Flip's channel (right) is now
+  asserted THROUGH its second arm in every section, one gap window from
+  52000 to the end (maxGapFrames 64), sine-predictor windows (440 Hz,
+  maxResidual 0.01) over both arms and level windows after the second; and
+  (D) - growc.wav - runs (C) with constrain ON (D stays 0, Flip at 9600).
+  MEASURED ON MAIN (23c0b08d, this case): Flip silent 194671+4689 at its
+  second arm in (A) and (B), 194671+9489 in (C) and (D); at its FIRST arm
+  Flip played the last frozen page's material for its latency and then
+  stepped (residual 0.123 at 103104, 107904 at 9600). The pump never
+  pre-rolled a live-owned effect, and the freeze path's resets (the fixture
+  asks for a restart on each) left the re-armed insert empty. With the
+  chain pre-roll alone the latent ARM SEAM doubled Flip for one crossfade
+  (0.297 against 0.157 at 98304, residual 0.108): the read-ahead flip the
+  arm causes did not report the seam, fixed in the same change.
+  NOT GATED, out of QBX-442: with D moving (constrain off), Flip's DISARMS
+  leave a sine residual of 0.064 (148480) and 0.090 (244736), on main and
+  on the fix alike (a 4800-frame jump of a 440 Hz sine is phase-exact, so
+  this is not the jump itself); the windows stop short of them.
   Env (CMakeLists.txt): SMARAGD_CAPTURE_SPEED=1, RUN_SERIAL.
 -->
 <SActionScript version="1" name="live_flip_staying_latent">
