@@ -128,8 +128,10 @@
     <!-- NO HOLE: Back (left) sounds without a break from 2.5 s through all
          four flips to 9.7 s. Main: runs of exactly 1024 zero frames.
          QBX-443 (shell inv. 102): every flip here moves D, so Fold's
-         instrument is re-chased at each of them - at ADOPTION now (6 early
-         chases: Fold at all four, Late's sine at both arms). A hole is
+         instrument is re-chased at each of them - at ADOPTION now (4 early
+         chases: Fold at all four; Late's chain ARRIVES at both arms, so it
+         is pre-rolled at adoption instead, QBX-442 playback inv. 24, 2
+         pre-rolled tracks). A hole is
          accepted only as a COUNTED chase miss (chaseMissGaps), and the
          count is bounded (assert-frozen-lane): at most ONE miss a run, of
          at most a catch-up (4096) plus a block - beyond that the pump falls
@@ -139,7 +141,7 @@
          the second disarm's first block, every time); with the early chase
          1 run in 35 had a hole - one COUNTED miss of 3072 frames at 434176,
          the run exactly that account - and the rest neither. -->
-    <assert-frozen-lane minEarlyChases="6" maxChaseMisses="1"
+    <assert-frozen-lane minEarlyChases="4" minPreRollTracks="2" maxChaseMisses="1"
                         maxChaseMissFrames="5120"/>
     <assert-audio-continuity filename="flip.wav" channel="0"
                              startFrame="120000" frameCount="345000"
