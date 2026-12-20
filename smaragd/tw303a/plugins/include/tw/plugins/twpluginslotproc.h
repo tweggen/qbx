@@ -104,6 +104,31 @@ struct twLiveTransport {
     offset_t holdAutomationAt = -1;
 };
 
+// THE LIVE REFILL'S INPUT (QBX-442, plugins inv. 72). A LIVE-OWNED latent
+// effect that starts a fresh run while its track goes on being rendered - a
+// plugin restart (CLAP request_restart: deactivate + activate + reset), a
+// re-prepare, a kept plan reposition that moved its mapping - has an empty
+// delay buffer, and would answer silence for its latency. The pump keeps the
+// insert's INPUT anyway (the D13 bypass line, proposal 60 M10), so it hands
+// render() a view of it: the newest frames() frames the insert was fed,
+// ending exactly at the block's start, read back from there. render() reads
+// it under the slot's own lock, only when it decides the refill itself, so a
+// restart between the pump's decision and the render cannot slip through.
+// Pump (and tail worker) thread; no allocation; never retained.
+class twLiveInputHistory {
+public:
+    // How many frames before the block's start are held, for this timeline
+    // (0 after a seek: what the line holds belongs to another position).
+    virtual length_t frames() const = 0;
+    // Copy the `n` frames that begin `back` frames before the block's start
+    // (n <= back <= frames()) into `dst`, `channels` planar buffers; a
+    // channel the history does not have is written as silence.
+    virtual void read( sample_t *const *dst, idx_t channels, length_t back,
+                       length_t n ) const = 0;
+protected:
+    ~twLiveInputHistory() = default;
+};
+
 // The stateful core of one plugin slot: it owns the twPlugin instance(s), the
 // bypass flag, the prepare() state, the block chunking and the channel-mismatch
 // mapping.
@@ -303,6 +328,10 @@ public:
     // hand-back while playing makes none: the departing members are rendered
     // on the tail worker while still owned, and by no live thread after.
     static std::uint64_t liveReleasedRenders();
+    // QBX-442 (plugins inv. 72): live latent effects that started a fresh
+    // run and were refilled from the pump's history of their input (see
+    // render()'s `liveHistory`). Process-wide, reset with the two above.
+    static std::uint64_t liveRefills();
     static void          resetLiveOwnedCounters();   // tests only
 
     // Frames render() has handed this slot's plugin(s) since construction,
@@ -490,12 +519,22 @@ public:
     // (twLiveTrackPlan::insertLin, QBX-426). 0 -- the default, and every
     // slot with no latency in front of it -- is the pre-M4 evaluation. The
     // stopped-transport hold ignores it.
+    //
+    // `liveHistory` (QBX-442, plugins inv. 72): the live pump's view of this
+    // insert's past input. Read only by a LIVE-OWNED latent effect whose run
+    // starts fresh on this block (no continuity: a restart, a re-prepare, a
+    // reposition the pump made): it is reset - never continued from whatever
+    // its buffer held - and pre-rolled over min(K, frames()) frames of the
+    // history, K the effect pre-roll's formula. Null - every frozen caller,
+    // and the pump's own chain pre-roll at an arrival or a seek - resets
+    // alone.
     void render( const sample_t *const *in, sample_t **out, length_t len,
                  offset_t startPos, bool positional, int sampleRate,
                  std::shared_ptr<twOutputPage> *auxOut = nullptr,
                  const sample_t *const *key = nullptr, idx_t keyCh = 0,
                  const sample_t *const *preIn = nullptr, length_t preLen = 0,
-                 std::uint32_t automationLag = 0 );
+                 std::uint32_t automationLag = 0,
+                 const twLiveInputHistory *liveHistory = nullptr );
 
     // --- the effect pre-roll (QBX-400, plugins inv. 40) ---------------------
     //
@@ -691,6 +730,10 @@ private:
     // output DISCARDED. The caller has already reset().
     void  preRollEffect_nolock( const sample_t *const *preIn, length_t k,
                                 offset_t p0 );
+    // QBX-442: the same, over `k` frames read chunk by chunk out of `hist`
+    // (the frames ending at `startPos`). The caller has already reset().
+    void  refillEffect_nolock( const twLiveInputHistory &hist, length_t k,
+                               offset_t startPos );
     // Re-read latency_ (and effectLatency_) from the instances. Called after
     // every prepare(), and by the D7 re-read on a real change.
     void  cacheEffectLatency_nolock();
@@ -768,6 +811,9 @@ private:
     std::vector<std::vector<sample_t>> preDiscard_;
     std::vector<const sample_t *>      preInPtrs_;
     std::vector<sample_t *>            preOutPtrs_;
+    // QBX-442: one chunk of the live refill's input, read out of the history.
+    std::vector<std::vector<sample_t>> refillIn_;
+    std::vector<sample_t *>            refillInPtrs_;
 
     // "Unsupported" is logged once per slot, not once per page.
     bool     loggedUnsupported_ = false;

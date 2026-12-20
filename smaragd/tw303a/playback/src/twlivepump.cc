@@ -80,6 +80,9 @@ void LiveGraphPump::resetStats()
     chaseMissFrames_.store( 0, std::memory_order_relaxed );
     excusedCatchUps_.store( 0, std::memory_order_relaxed );
     excusedCatchUpFrames_.store( 0, std::memory_order_relaxed );
+    preRolls_.store( 0, std::memory_order_relaxed );
+    preRollTracks_.store( 0, std::memory_order_relaxed );
+    preRollFrames_.store( 0, std::memory_order_relaxed );
 }
 
 // --------------------------------------------------------------- the thread
@@ -233,13 +236,36 @@ void LiveGraphPump::applyReposition( const twLivePlan &plan, offset_t want,
     // QBX-454: a track the plan's TAIL WORKER renders is not the pump's: its
     // processors are neither kept, chased nor forgotten here (the worker owns
     // their run; a seek cancels the tail - decideTail()).
+    //
+    // QBX-442 (playback inv. 24; the author's `live-latent-effect-is-pre-
+    // rolled-at-arm`): A TRACK WHOSE CHAIN STARTS OVER HERE IS PRE-ROLLED, so
+    // no latent processor of it - and not its alignment line - starts on
+    // silence or on stale state at `want`. Which tracks, and how far:
+    // decidePreRoll(). Their processors are forgotten (not chased early: the
+    // pre-roll's first block repositions them, at its own position) and the
+    // chain is rendered over [want - K, want) right here, output discarded.
+    // A seek, a wrap or a transport edge first tells every bypass line that
+    // what it holds is another timeline's (DelayLine::timeline), so the live
+    // refill (plugins inv. 72) never reads it back as this one's input.
+    if( !keepRun )
+        for( std::size_t i = 0; i < plan.delayLineCount(); ++i ) {
+            twLivePlan::DelayLine *l = plan.delayLine( i );
+            if( l && !plan.masked( l->track ) ) l->timeline = 0;
+        }
+    const offset_t preK = decidePreRoll( plan, keepRun, want );
     bool chased = false;
     for( std::size_t ti = 0; ti < plan.tracks.size(); ++ti ) {
         if( plan.masked( (int)ti ) ) continue;
         const twLiveTrackPlan &t = plan.tracks[ti];
+        const bool preRolled = preK > 0 && ti < preMask_.size() && preMask_[ti];
         for( std::size_t k = 0; k < t.inserts.size(); ++k ) {
             const std::shared_ptr<audio::twPluginSlotProcessor> &sp = t.inserts[k];
             if( !sp ) continue;
+            if( preRolled ) {
+                chased = true;
+                sp->forgetContinuity();
+                continue;
+            }
             if( keepRun && keptMapping( plan, t, k ) ) {
                 keptContinuities_.fetch_add( 1, std::memory_order_relaxed );
                 continue;
@@ -254,6 +280,7 @@ void LiveGraphPump::applyReposition( const twLivePlan &plan, offset_t want,
             sp->forgetContinuity();
         }
     }
+    if( preK > 0 ) runPreRoll( plan, want - preK, want );
     // THE MISS ACCOUNT (QBX-443). A kept reposition that re-chased anything
     // opens one, at `want`, unless one is open already (two flips inside one
     // block: the earlier position is where the RT may first go without).
@@ -300,6 +327,105 @@ void LiveGraphPump::noteOwnWorkEnded( bool playing )
     ownWorkValid_ = true;
 }
 
+
+// QBX-442 (playback inv. 24): WHICH TRACKS THE CHAIN PRE-ROLL RENDERS, AND
+// HOW FAR BACK. A track whose chain starts over at `want` with nothing to
+// carry on from: after a reposition that leaves the timeline (no keepRun)
+// every track the pump renders; on a kept run (an arm or a disarm of ANOTHER
+// member while playing) a track the pump did not render under the last plan
+// at all - none of its processors is in renderedMap_ (an arrival; a track
+// that merely moved its mapping keeps its line's history, and its effects are
+// refilled from it, plugins inv. 72). Each needs its own latency plus its
+// alignment line's delay (the author's formula), plus its parent's need when
+// the parent starts over too (what it feeds must be there when the parent's
+// window opens). A track with no such need is not rendered; a parent whose
+// live child does not start over (a member that stays, or the tail worker's)
+// is not either - rendering it early would sum that child's stale scratch.
+// K is the largest need, capped at kMaxPreRollSeconds and at `want` (nothing
+// before frame 0). Fills preMask_; returns K (0 = no pre-roll). No allocation.
+offset_t LiveGraphPump::decidePreRoll( const twLivePlan &plan, bool keepRun, offset_t want )
+{
+    const std::size_t n = plan.tracks.size();
+    if( preMask_.size() != n || preW_.size() != n ) return 0;
+    std::fill( preMask_.begin(), preMask_.end(), 0 );
+    for( std::size_t ti = 0; ti < n; ++ti ) {
+        if( plan.masked( (int)ti ) ) continue;
+        const twLiveTrackPlan &t = plan.tracks[ti];
+        bool fresh = !keepRun;
+        if( keepRun ) {
+            bool any = false, before = false;
+            for( const std::shared_ptr<audio::twPluginSlotProcessor> &sp : t.inserts ) {
+                if( !sp ) continue;
+                any = true;
+                if( renderedBefore( sp.get() ) ) before = true;
+            }
+            fresh = any && !before;
+        }
+        preMask_[ti] = fresh ? 1 : 0;
+    }
+    // Needs, parents first (they come later in the topological vector).
+    for( std::size_t r = n; r-- > 0; ) {
+        preW_[r] = 0;
+        if( !preMask_[r] ) continue;
+        const twLiveTrackPlan &t = plan.tracks[r];
+        std::int64_t v = (std::int64_t)t.ownLatency + (std::int64_t)t.alignDelay;
+        if( t.parent > (int)r && t.parent < (int)n && preMask_[(std::size_t)t.parent] )
+            v += preW_[(std::size_t)t.parent];
+        preW_[r] = v;
+    }
+    std::int64_t K = 0;
+    for( std::size_t i = 0; i < n; ++i ) {
+        if( !preMask_[i] ) continue;
+        if( preW_[i] <= 0 ) { preMask_[i] = 0; continue; }
+        const twLiveTrackPlan &t = plan.tracks[i];
+        for( int c : t.liveChildren )
+            if( c < 0 || c >= (int)n || plan.masked( c ) || !preMask_[(std::size_t)c] ) {
+                preMask_[i] = 0;
+                break;
+            }
+        if( preMask_[i] ) K = std::max( K, preW_[i] );
+    }
+    if( K <= 0 ) return 0;
+    if( plan.sampleRate > 0 )
+        K = std::min<std::int64_t>( K, (std::int64_t)plan.sampleRate *
+                                           audio::twPluginSlotProcessor::kMaxPreRollSeconds );
+    K = std::min<std::int64_t>( K, (std::int64_t)want );
+    return K > 0 ? (offset_t)K : 0;
+}
+
+// QBX-442: render the pre-roll set's chains over [from, to), block by block,
+// children first, the output discarded (twlive::renderLiveTrack's preRoll
+// mode). Their processors' first render there is their reposition - a
+// generator resets, chases and pre-rolls at `from` - and every later one
+// continues it, so at `to` each insert, each bypass line and each alignment
+// line holds exactly what an uninterrupted run would. Pump thread.
+void LiveGraphPump::runPreRoll( const twLivePlan &plan, offset_t from, offset_t to )
+{
+    const length_t block = plan.blockFrames;
+    if( block <= 0 || from >= to ) return;
+    std::uint64_t tracks = 0;
+    for( char m : preMask_ ) if( m ) ++tracks;
+    TW_LOGD( "playback", "[live] chain pre-roll of %llu track(s) over [%lld, %lld)",
+             (unsigned long long)tracks, (long long)from, (long long)to );
+    for( offset_t p = from; p < to; ) {
+        const length_t n = (length_t)std::min<offset_t>( (offset_t)block, to - p );
+        for( std::size_t ti = 0; ti < plan.tracks.size(); ++ti )
+            if( preMask_[ti] )
+                twlive::renderLiveTrack( rs_, plan, (int)ti, n, p, nullptr, 0, &preMask_ );
+        p += (offset_t)n;
+    }
+    preRolls_.fetch_add( 1, std::memory_order_relaxed );
+    preRollTracks_.fetch_add( tracks, std::memory_order_relaxed );
+    preRollFrames_.fetch_add( (std::uint64_t)( to - from ), std::memory_order_relaxed );
+}
+
+bool LiveGraphPump::renderedBefore( const audio::twPluginSlotProcessor *p ) const
+{
+    if( !haveRenderedMap_ ) return false;
+    for( const RenderedMapping &m : renderedMap_ )
+        if( m.key == p && !m.proc.expired() ) return true;
+    return false;
+}
 
 bool LiveGraphPump::keptMapping( const twLivePlan &plan, const twLiveTrackPlan &t,
                                  std::size_t k ) const
@@ -411,6 +537,9 @@ bool LiveGraphPump::renderOneBlock()
         // with it (below). Allocated here, on adoption. QBX-454: not the
         // masked tracks' - the pump does not render them.
         adoptedMap_.clear();
+        // QBX-442: the chain pre-roll's per-track scratch (applyReposition()).
+        preMask_.assign( held_ ? held_->tracks.size() : 0u, 0 );
+        preW_.assign( held_ ? held_->tracks.size() : 0u, 0 );
         if( held_ )
             for( std::size_t ti = 0; ti < held_->tracks.size(); ++ti ) {
                 if( held_->masked( (int)ti ) ) continue;

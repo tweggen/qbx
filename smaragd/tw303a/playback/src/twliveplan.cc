@@ -310,6 +310,7 @@ void twLivePlan::runDelayLine( DelayLine &line, float *const *io, idx_t channels
     line.write = ( line.write + n ) % cap;
     line.run  += n;
     line.history = std::min<std::uint64_t>( (std::uint64_t)cap, line.history + n );
+    line.timeline = std::min<std::uint64_t>( (std::uint64_t)cap, line.timeline + n );
     if( line.fadeDone < line.fadeLen )
         line.fadeDone = (std::uint32_t)std::min<std::size_t>( line.fadeLen, line.fadeDone + n );
 }
@@ -344,6 +345,8 @@ void twLivePlan::carryDelayLine( const DelayLine *from, DelayLine &to,
     to.write   = 0;
     to.run     = 0;
     to.history = h;
+    // QBX-442: the part of it that is this timeline's, carried the same way.
+    to.timeline = from ? std::min<std::uint64_t>( (std::uint64_t)h, from->timeline ) : 0u;
     // With no line before, the stream ran UNDELAYED: tap 0 is the old tap.
     const std::uint32_t oldDelay = from ? from->delay : 0u;
     to.validFrom = to.delay > h ? (std::uint64_t)( to.delay - h ) : 0u;

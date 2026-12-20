@@ -175,6 +175,12 @@ public:
     std::uint64_t excusedCatchUps()   const { return excusedCatchUps_.load( std::memory_order_relaxed ); }
     std::uint64_t excusedCatchUpFrames() const
     { return excusedCatchUpFrames_.load( std::memory_order_relaxed ); }
+    // QBX-442 (playback inv. 24): chain pre-rolls (applyReposition() rendered
+    // the chains that start over before `want`), the tracks they rendered and
+    // the frames they covered, summed.
+    std::uint64_t preRolls()          const { return preRolls_.load( std::memory_order_relaxed ); }
+    std::uint64_t preRollTracks()     const { return preRollTracks_.load( std::memory_order_relaxed ); }
+    std::uint64_t preRollFrames()     const { return preRollFrames_.load( std::memory_order_relaxed ); }
     std::uint64_t frozenInputMisses() const { return frozenMisses_.load( std::memory_order_relaxed ); }
     std::uint64_t inputShortfalls()   const { return shortfalls_.load( std::memory_order_relaxed ); }
     std::uint64_t ringFull()          const { return ringFull_.load( std::memory_order_relaxed ); }
@@ -294,6 +300,14 @@ private:
     // feed (whether the sequenced feed reaches it). Pump thread only.
     bool keptMapping( const twLivePlan &plan, const twLiveTrackPlan &t,
                       std::size_t k ) const;
+    // QBX-442: `p` was rendered by this pump under the plan it last rendered
+    // a block with (whatever its mapping). Pump thread only.
+    bool renderedBefore( const audio::twPluginSlotProcessor *p ) const;
+    // QBX-442 (playback inv. 24): the chain pre-roll of a reposition - which
+    // tracks start over at `want` and how far back they need rendering
+    // (fills preMask_, returns K; 0 = none), and the render itself.
+    offset_t decidePreRoll( const twLivePlan &plan, bool keepRun, offset_t want );
+    void     runPreRoll( const twLivePlan &plan, offset_t from, offset_t to );
 
     twLiveMixRing       &ring_;
     const twEngineClock &clock_;
@@ -344,6 +358,10 @@ private:
     std::vector<RenderedMapping> renderedMap_;
     std::uint64_t                renderedMapGen_ = 0;   // the plan gen it was built for
     bool                         haveRenderedMap_ = false;
+    // QBX-442: the chain pre-roll's set (per plan track, 1 = rendered) and
+    // each track's need in frames. Allocated on adoption.
+    std::vector<char>            preMask_;
+    std::vector<std::int64_t>    preW_;
 
     offset_t      nextPos_   = 0;
     bool          havePos_   = false;
@@ -414,6 +432,9 @@ private:
     std::atomic<std::uint64_t> tornReads_{ 0 };
     std::atomic<std::uint64_t> tailHandoffs_{ 0 };   // QBX-454
     std::atomic<std::uint64_t> tailCancels_{ 0 };    // QBX-454
+    std::atomic<std::uint64_t> preRolls_{ 0 };       // QBX-442
+    std::atomic<std::uint64_t> preRollTracks_{ 0 };  // QBX-442
+    std::atomic<std::uint64_t> preRollFrames_{ 0 };  // QBX-442
     std::atomic<offset_t>      lastPos_{ 0 };
 };
 

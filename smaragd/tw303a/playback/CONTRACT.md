@@ -938,6 +938,66 @@ Invariants:
     a page whose held page was dropped (a seek, a flip, a generation change)
     has no look-ahead.
 
+24. A CHAIN THAT STARTS OVER IS PRE-ROLLED BEFORE ITS FIRST BLOCK (QBX-442;
+    the author's `live-latent-effect-is-pre-rolled-at-arm`). A live latent
+    effect never starts on silence or on stale state. Before the fix the pump
+    never pre-rolled a live-owned effect (plugins inv. 40's pre-roll is the
+    freeze path's: `effectPreRoll_nolock()` answers 0 for a live-owned slot),
+    and a run with no continuity carried on from whatever the plugin's buffer
+    held: at an arm the tail of the last FROZEN page the freeze path rendered,
+    seconds away (Flip played 4800 frames of other material, then stepped:
+    residual 0.123 at 103104), and at a RE-ARM an emptied ring (the freeze
+    path's out-of-order pages reset the fixture, which asks for a restart on
+    every reset, and the slot's latency poll honours it): Flip silent
+    194671+4689 (+9489 at 9600), every run.
+    So `applyReposition()` decides, at every reposition, which tracks START
+    OVER at `want` (`decidePreRoll()`): after one that leaves the timeline (a
+    seek, a wrap, a transport edge, a request: no keepRun) every track the
+    pump renders; on a kept run (an arm or disarm of another member while
+    playing) a track none of whose processors the pump rendered under the
+    plan before (`renderedBefore()`: an arrival). Each needs own latency +
+    alignDelay, plus its parent's need when the parent starts over too; K is
+    the largest need, capped at kMaxPreRollSeconds and at `want`. A track
+    with no need is not rendered, nor a parent whose live child does not
+    start over (it would sum that child's stale scratch). The set's
+    processors are forgotten - not chased early: the pre-roll's first block
+    is their reposition, a generator chasing at `want - K` - and their chains
+    are rendered over [want - K, want) right there (`runPreRoll()`,
+    `twlive::renderLiveTrack`'s preRoll mode: no input pulled, live children
+    only from the set, frozen inputs read plainly with no page retained, no
+    crossfade advanced and no miss counted, no insert handed its history),
+    the output discarded. At `want` every insert, bypass line and alignment
+    line of the set then holds what an uninterrupted run would. It is the
+    pump's own discarded work (inv. 17's excuse, QBX-453) and opens the miss
+    account like a chase (QBX-443). A track that only MOVED its mapping on a
+    kept run is not in the set: its chain kept rendering, so its effects are
+    refilled from the bypass line instead (plugins inv. 72), and its
+    generators chased early as before. A seek, a wrap or a transport edge
+    zeroes every bypass line's `timeline` count first, so no refill reads
+    another timeline's frames as this one's input. Counted:
+    `LiveGraphPump::preRolls()`, `preRollTracks()`, `preRollFrames()`.
+    The latent ARM SEAM the pre-roll exposed is fixed with it: a latent
+    track's arm moves the root's path latency, so the read-ahead FLIPS where
+    the page that drops the track lands, and the flip's fade (old page with
+    the track into the new alignment's without it) is the arm seam - but the
+    pull did not report it (the flip clears the page in hand, which the
+    adoption branch's seam test needs), the ring did not restart its fade-in
+    and the arriving track doubled for one crossfade (0.297 against 0.157).
+    `maybeFlipReadAhead_()` now reports it (`liveArmSeamStarted()`) when the
+    flip carries the page across the arm epoch.
+    Gates: `playback_test` "QBX-442" (closed-form material through an arm, a
+    restart while live, a seek back and a re-arm after a foreign render);
+    `live_flip_staying_latent` (Flip's channel through its second arm, gap,
+    level and sine windows, constrain off and on, 4800 and 9600);
+    `live_latent_rearm_siblings` (a restart while live, a re-arm inside the
+    hand-back tail, a seek while armed, a track inside a folder).
+    NOT COVERED: an audio-input track's latent effect at an arrival is
+    pre-rolled on SILENCE (the device stream before the arm is not kept);
+    a positional source is not pulled in a pre-roll; a parent left out of the
+    set (a staying child) starts as before, with its effects refilled; the
+    pre-roll runs on the pump thread, so a heavy chain lengthens the arm's
+    discarded work (QBX-460 moves it off the critical path).
+
 How to test: manual GUI playback (scripted toggle-playback segfaults under
 the runner — pre-existing, see the headless-testing notes); the render path
 shares the graph but not this module.
