@@ -218,21 +218,36 @@ SPluginEffectStrip::SPluginEffectStrip(STrack *track, QWidget *parent)
     pluginsLayout_->setSpacing(4);
     mainLayout->addLayout(pluginsLayout_, 1);  // Stretch factor 1
 
-    // Add button
+    // The Add buttons: LEFT-ALIGNED, "+ Add Effect" FIRST (QBX-469).
+    //
+    // They used to sit at the RIGHT end of the row, behind a leading stretch,
+    // with "+ Add Instrument" before "+ Add Effect". A plugin row's layout
+    // minimum (name, Bypass, Edit, Remove: ~380 px) is the strip's minimum
+    // width, so in a Track Detail dock narrower than that the panel's scroll
+    // area scrolls horizontally -- and a right-aligned button lives at the
+    // far end of a strip wider than the dock, outside the viewport until the
+    // user scrolls sideways, which nothing on screen invites. Starting at
+    // the left edge, under the row names, the button is in view at any dock
+    // width it fits in at all; Effect goes first because it is offered on
+    // EVERY track (Add Instrument hides once there is one, and on the
+    // master), so it is the one that must never be the button pushed out.
     QHBoxLayout *addLayout = new QHBoxLayout();
-    addLayout->addStretch();
-    addInstrumentBtn_ = new QPushButton("+ Add Instrument");
+    addEffectBtn_ = new QPushButton("+ Add Effect", this);
+    addEffectBtn_->setObjectName(QStringLiteral("addEffectBtn"));
+    addEffectBtn_->setMaximumWidth(200);
+    addLayout->addWidget(addEffectBtn_);
+    addInstrumentBtn_ = new QPushButton("+ Add Instrument", this);
+    addInstrumentBtn_->setObjectName(QStringLiteral("addInstrumentBtn"));
     addInstrumentBtn_->setMaximumWidth(200);
     addInstrumentBtn_->setToolTip(
         tr("Insert an instrument in slot 0. A track has at most one, and it is "
            "what sounds the track's MIDI clips."));
     addLayout->addWidget(addInstrumentBtn_);
-    QPushButton *addBtn = new QPushButton("+ Add Effect");
-    addBtn->setMaximumWidth(200);
-    addLayout->addWidget(addBtn);
+    addLayout->addStretch();
     mainLayout->addLayout(addLayout);
 
-    connect(addBtn, &QPushButton::clicked, this, &SPluginEffectStrip::onAddPluginClicked);
+    connect(addEffectBtn_, &QPushButton::clicked, this,
+            &SPluginEffectStrip::onAddPluginClicked);
     connect(addInstrumentBtn_, &QPushButton::clicked, this,
             &SPluginEffectStrip::onAddInstrumentClicked);
 
@@ -610,6 +625,11 @@ void SPluginEffectStrip::rebuildUI()
 
 bool SPluginEffectStrip::addInstrumentEnabled() const
 {
+    // NOT ON A SYSTEM LANE (QBX-468): insert-plugin refuses an instrument on
+    // the master (proposal 45 AC5.3 / D6), and refusesSystemLaneVerbs() is
+    // the one test that refusal makes -- asked, never a lane list of our own
+    // (timeline CONTRACT inv. 70).
+    if (track_ && splacements::refusesSystemLaneVerbs(track_)) return false;
     if (!pluginChain_ || pluginChain_->getSlotCount() <= 0) return true;
     SPluginSlot *first = pluginChain_->getSlotAt(0);
     return !(first && first->isInstrument());
@@ -1228,31 +1248,113 @@ bool SPluginEffectStrip::ensureGenericEditorForTest(int slotIndex)
 
 void SPluginEffectStrip::onAddInstrumentClicked()
 {
-    SPluginBrowserDialog browser(this, SPluginBrowserDialog::Kind::Instruments);
+    openAddDialog_((int) SPluginBrowserDialog::Kind::Instruments);
+}
+
+void SPluginEffectStrip::onAddPluginClicked()
+{
+    openAddDialog_((int) SPluginBrowserDialog::Kind::Effects);
+}
+
+// THE ONE ADD ROUTE (QBX-467/468) -- see the header.
+void SPluginEffectStrip::openAddDialog_(int kind)
+{
+    SPluginBrowserDialog browser(this, (SPluginBrowserDialog::Kind) kind);
+    if (addCapture_) {
+        // The test sink: the REAL dialog, built and filtered, never shown.
+        *addCapture_ = browser.describeBrowser();
+        return;
+    }
     if (browser.exec() != QDialog::Accepted) return;
     const auto *descriptor = browser.selectedPlugin();
     if (!descriptor) return;
     const QString trackPath = trackPathString();
     if (trackPath.isEmpty()) return;
-    // slotIndex 0 is what the caller MEANS; the action enforces it regardless
-    // (an instrument descriptor always lands at 0, and a second is refused).
+    // Slot 0 for an instrument is what the caller MEANS; the action enforces
+    // it regardless (an instrument always lands at 0, and a second is
+    // refused). An effect is appended.
+    const int slotIndex = descriptor->isInstrument
+                              ? 0
+                              : (pluginChain_ ? pluginChain_->getSlotCount() : 0);
     SApplication::app().submitAction(
-        new SInsertPluginAction(trackPath, 0, *descriptor));
+        new SInsertPluginAction(trackPath, slotIndex, *descriptor));
 }
 
-void SPluginEffectStrip::onAddPluginClicked()
+int SPluginEffectStrip::rowsBottom_() const
 {
-    SPluginBrowserDialog browser(this, SPluginBrowserDialog::Kind::Effects);
-    if (browser.exec() == QDialog::Accepted) {
-        const auto *descriptor = browser.selectedPlugin();
-        if (descriptor) {
-            const QString trackPath = trackPathString();
-            if (trackPath.isEmpty()) return;
-            int slotIndex = pluginChain_ ? pluginChain_->getSlotCount() : 0;
-            SApplication::app().submitAction(
-                new SInsertPluginAction(trackPath, slotIndex, *descriptor));
-        }
+    // The last WIDGET in the rows' layout -- a row, or the chain-latency
+    // footer -- ends the list; the trailing stretch is not part of it.
+    int bottom = pluginsLayout_->geometry().top();
+    for (int i = 0; i < pluginsLayout_->count(); ++i) {
+        QLayoutItem *it = pluginsLayout_->itemAt(i);
+        if (it && it->widget() && !it->widget()->isHidden())
+            bottom = qMax(bottom, it->widget()->geometry().bottom());
     }
+    return bottom;
+}
+
+void SPluginEffectStrip::mouseDoubleClickEvent(QMouseEvent *ev)
+{
+    // QBX-467: the empty space BELOW the list is "add a plugin here". Not in
+    // the compact mixer mount (the mixer strip owns that space), not over a
+    // row (rows open their editor through the event filter, and a double-
+    // click that reaches here from inside a row was left unhandled by it on
+    // purpose), and only BELOW the list -- the gap between two rows is not
+    // "below".
+    if (compact_ || ev->button() != Qt::LeftButton
+        || rowIndexAt(ev->position().toPoint()) >= 0
+        || ev->position().toPoint().y() <= rowsBottom_()) {
+        QWidget::mouseDoubleClickEvent(ev);
+        return;
+    }
+    ev->accept();
+    openAddDialog_((int) SPluginBrowserDialog::Kind::Effects);
+}
+
+bool SPluginEffectStrip::driveDoubleClickBelowRows()
+{
+    if (!addEffectBtn_) return false;
+    const int top = rowsBottom_() + 1;
+    const int bottom = addEffectBtn_->geometry().top() - 1;
+    if (bottom - top < 4) return false;
+    const QPoint inStrip(width() / 2, (top + bottom) / 2);
+    // To the DEEPEST widget at that point, as the window system would: if a
+    // child covered the "empty" space, it -- not this strip -- would get the
+    // click, and Qt's propagation would decide from there.
+    QWidget *target = childAt(inStrip);
+    if (!target) target = this;
+    const QPointF local = target->mapFrom(this, inStrip);
+    const QPointF global = mapToGlobal(inStrip);
+    QMouseEvent press(QEvent::MouseButtonPress, local, global, Qt::LeftButton,
+                      Qt::LeftButton, Qt::NoModifier);
+    QMouseEvent release(QEvent::MouseButtonRelease, local, global, Qt::LeftButton,
+                        Qt::NoButton, Qt::NoModifier);
+    QMouseEvent dbl(QEvent::MouseButtonDblClick, local, global, Qt::LeftButton,
+                    Qt::LeftButton, Qt::NoModifier);
+    QMouseEvent release2(QEvent::MouseButtonRelease, local, global,
+                         Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(target, &press);
+    QCoreApplication::sendEvent(target, &release);
+    QCoreApplication::sendEvent(target, &dbl);
+    QCoreApplication::sendEvent(target, &release2);
+    return true;
+}
+
+bool SPluginEffectStrip::driveAddButton(const QString &which)
+{
+    QPushButton *b = which == QLatin1String("effect")       ? addEffectBtn_
+                     : which == QLatin1String("instrument") ? addInstrumentBtn_
+                                                            : nullptr;
+    if (!b || !b->isVisibleTo(this) || !b->isEnabled()) return false;
+    const QPointF c(b->width() / 2.0, b->height() / 2.0);
+    const QPointF g = b->mapToGlobal(c.toPoint());
+    QMouseEvent press(QEvent::MouseButtonPress, c, g, Qt::LeftButton,
+                      Qt::LeftButton, Qt::NoModifier);
+    QMouseEvent release(QEvent::MouseButtonRelease, c, g, Qt::LeftButton,
+                        Qt::NoButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(b, &press);
+    QCoreApplication::sendEvent(b, &release);
+    return true;
 }
 
 void SPluginEffectStrip::onRemovePluginClicked(int slotIndex)

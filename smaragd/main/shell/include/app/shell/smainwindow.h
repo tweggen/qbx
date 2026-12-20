@@ -531,7 +531,26 @@ public:
     // duly laid them out on top of each other. Here rather than in the testkit
     // for the standing reason: testkit may not include app/timeline (testkit
     // CONTRACT inv. 5). Empty string when the path names no track.
+    //
+    // Since QBX-468/469 two fields are APPENDED: `addEffect=0|1` -- 1 when the
+    // FX strip's "+ Add Effect" button is shown AND lies wholly inside the
+    // panel's scroll viewport as the panel opens (no sideways scroll), which
+    // is what "visible at this dock width" means -- and `addInstrument=0|1`,
+    // whether "+ Add Instrument" is shown at all.
     QString describeTrackDetailLayout( const QString &trackPath, int w, int h );
+
+    /// QBX-467/468: drive one ADD gesture on the REAL Track Detail panel,
+    /// built off screen at w x h for `trackPath`: `dblclick-below` (a real
+    /// double-click in the empty space under the FX strip's rows,
+    /// SPluginEffectStrip::driveDoubleClickBelowRows), `effect-button` or
+    /// `instrument-button` (a real press/release). The browser the gesture
+    /// opens is BUILT and never shown (SPluginEffectStrip's test sink).
+    /// Returns "" when the path names no track, `refused` when the gesture
+    /// could not be made (a hidden button, no empty space), `opened=0` when
+    /// it was made and opened nothing, else `opened=1|` + the browser's
+    /// describeBrowser() (whose `kind=` is the default plugin type).
+    QString driveTrackDetailAddGesture( const QString &trackPath,
+                                        const QString &gesture, int w, int h );
 
     /// QBX-102 test seams, here for the same reason as the one above (testkit
     /// may not include app/timeline, app/mixerui or app/mediabrowser).

@@ -146,6 +146,24 @@ Invariants:
     gesture seam is `driveRowDrag()`: the real press and move to the real
     row, then real drag events to the target, with only `QDrag::exec()` (a
     modal loop, a hang headless) replaced by a capture of its payload.
+12. **Every add gesture takes ONE route, and the Add row stays in view
+    (QBX-467/468/469).** "+ Add Effect", a double-click in the empty space
+    BELOW the rows (the Track Detail mount only: in the compact mixer mount
+    that space is the mixer strip's, as its context menu is) and "+ Add
+    Instrument" all open the browser through `openAddDialog_()`: Effects for
+    the first two, Instruments for the third. Where the chosen plugin lands
+    is the DESCRIPTOR's decision (an instrument to slot 0, which
+    `insert-plugin` enforces; an effect appended), never the gesture's.
+    "+ Add Instrument" is offered only where an instrument can go: not once
+    the track holds one, and not on a SYSTEM lane, asked of
+    `splacements::refusesSystemLaneVerbs()` (timeline inv. 70's rule), so on
+    the master and on an instrument track every add gesture offered opens on
+    Effects. The Add row is LEFT-aligned with "+ Add Effect" first: a
+    plugin row's minimum width is the strip's, so a dock narrower than a row
+    scrolls sideways, and a right-aligned button sat outside the viewport.
+    The test seam is `setAddDialogCaptureForTest()`: the browser is built and
+    described instead of exec()'d, with `driveDoubleClickBelowRows()` and
+    `driveAddButton()` making the real gestures.
 
 How to test:
 - `qxa.plugin_bypass_and_param` — a bypass toggle and a parameter edit each
@@ -197,6 +215,14 @@ How to test:
   follows, a key that travels and is copied, an instrument moved and DEEP-copied
   (the copy's program edited, the original's unchanged), undo of each, and every
   refusal by its own text.
+- `qxa.plugin_pane_add_dblclick`, `qxa.plugin_pane_add_kind`,
+  `qxa.plugin_pane_add_narrow` — invariant 12, on the REAL Track Detail panel
+  (`track-detail-add-gesture`, `assert-track-detail-layout`'s `addEffect=` /
+  `addInstrument=`): the double-click below an empty and a filled list opens
+  the browser on Effects; on the master and on an instrument track there is no
+  Add Instrument and every gesture opens on Effects, while an empty track keeps
+  both kinds; "+ Add Effect" lies inside the viewport at 320, 240 and 160 px
+  with a row wider than that. Each watched failing under its sabotage.
 - Still manual: that the strip and the editor LOOK right, the real `QDrag`
   (its pixmap, the cursor, the platform's modifier for copy reaching the drop),
   the browser dialog, and `QMenu::exec()` itself — including the one
@@ -278,8 +304,9 @@ about an instrument is DERIVED from `slot->getDescriptor().isInstrument` and
 - The FX strip has "+ Add Instrument" beside "+ Add Effect". It opens the
   browser on Instruments and submits the SAME `insert-plugin` action, which is
   what puts the slot at index 0 and refuses a second one; the button HIDES
-  itself once the track has an instrument, because an affordance that can only
-  fail is worse than none (`addInstrumentEnabled()`).
+  itself once the track has an instrument, and on a system lane (QBX-468),
+  because an affordance that can only fail is worse than none
+  (`addInstrumentEnabled()`, invariant 12).
 - The instrument's row is row 0 because it IS slot 0. It carries an ACCENT
   BORDER (never a background fill — no row sets one, because a colour written
   here is a colour the theme cannot reach, and the near-white fill this row

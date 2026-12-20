@@ -156,6 +156,68 @@ bool SAssertTrackDetailDockAction::readXml( const QDomElement &elem, int )
     return true;
 }
 
+SApplyResult STrackDetailAddGestureAction::apply( SProject * )
+{
+    SMainWindow *win = mainWindow();
+    if( !win ) {
+        qWarning() << "track-detail-add-gesture: no main window";
+        return { false, nullptr };
+    }
+    const QString desc = win->driveTrackDetailAddGesture(
+        trackPath_, gesture_, panelWidth_, panelHeight_ );
+    if( desc.isEmpty() ) {
+        qWarning() << "track-detail-add-gesture: no track at" << trackPath_;
+        return { false, nullptr };
+    }
+    if( desc == QLatin1String( "refused" ) ) {
+        qWarning() << "track-detail-add-gesture:" << gesture_
+                   << "could not be made on" << trackPath_
+                   << "(hidden button, or no empty space below the rows)";
+        return { false, nullptr };
+    }
+    const bool opened = desc.startsWith( QLatin1String( "opened=1" ) );
+    if( opened != ( expectOpened_ != 0 ) ) {
+        qWarning() << "track-detail-add-gesture FAILED:" << gesture_
+                   << ( opened ? "opened a browser" : "opened nothing" )
+                   << "-- expected the opposite;" << desc;
+        return { false, nullptr };
+    }
+    if( !kind_.isEmpty()
+        && !desc.contains( QStringLiteral( "|kind=%1|" ).arg( kind_ ) ) ) {
+        qWarning() << "track-detail-add-gesture FAILED: expected kind="
+                   << kind_ << "in" << desc;
+        return { false, nullptr };
+    }
+    qDebug() << "track-detail-add-gesture: OK -" << gesture_ << desc;
+    return { true, nullptr };
+}
+
+void STrackDetailAddGestureAction::writeXml( QDomElement &elem ) const
+{
+    elem.setAttribute( "trackPath", trackPath_ );
+    elem.setAttribute( "gesture", gesture_ );
+    elem.setAttribute( "panelWidth", panelWidth_ );
+    elem.setAttribute( "panelHeight", panelHeight_ );
+    elem.setAttribute( "expectOpened", expectOpened_ );
+    if( !kind_.isEmpty() ) elem.setAttribute( "kind", kind_ );
+}
+
+bool STrackDetailAddGestureAction::readXml( const QDomElement &elem, int )
+{
+    trackPath_    = elem.attribute( "trackPath", "0" );
+    gesture_      = elem.attribute( "gesture", "dblclick-below" );
+    panelWidth_   = elem.attribute( "panelWidth", "320" ).toInt();
+    panelHeight_  = elem.attribute( "panelHeight", "400" ).toInt();
+    expectOpened_ = elem.attribute( "expectOpened", "1" ).toInt();
+    kind_         = elem.attribute( "kind" );
+    return true;
+}
+
+static const bool s_reg_track_detail_add_gesture = (
+    SActionRegistry::instance().registerType(
+        QStringLiteral( "track-detail-add-gesture" ),
+        []{ return new STrackDetailAddGestureAction; } ), true );
+
 static const bool s_reg_assert_track_detail_dock = (
     SActionRegistry::instance().registerType(
         QStringLiteral( "assert-track-detail-dock" ),

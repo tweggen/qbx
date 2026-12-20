@@ -20,6 +20,7 @@ class QPushButton;
 class QLabel;
 class QDragMoveEvent;
 class QDropEvent;
+class QMouseEvent;
 class QMimeData;
 
 // FX strip widget for a track. Shows the ordered list of plugins with:
@@ -240,8 +241,40 @@ public:
     std::uint32_t chainLatencyFrames() const;
 
     // Is there an "Add Instrument" affordance right now? It is hidden once the
-    // track has an instrument, because a second one is refused.
+    // track has an instrument, because a second one is refused, and on a
+    // SYSTEM LANE (the master), where insert-plugin refuses any instrument
+    // (QBX-468; timeline CONTRACT inv. 70's rule: no control whose only
+    // outcome is a refusal). Until QBX-468 it was offered on the master, and
+    // it was the one add gesture there that opened the browser on
+    // Instruments.
     bool addInstrumentEnabled() const;
+
+    // THE ADD GESTURES (QBX-467/468). "+ Add Effect", a double-click in the
+    // empty space BELOW the rows (Track Detail mount only) and "+ Add
+    // Instrument" all open the plugin browser through ONE function,
+    // openAddDialog_(), with the kind each gesture means: Effects for the
+    // first two, Instruments for the third. Where the chosen plugin lands is
+    // decided by the DESCRIPTOR (an instrument goes to slot 0, enforced by
+    // insert-plugin; an effect is appended), never by which gesture opened
+    // the browser.
+    //
+    // FOR THE TESTKIT: while a sink is set, an add gesture BUILDS the real
+    // browser and writes its describeBrowser() into the sink instead of
+    // exec()ing it -- a modal exec() is a hang headless. The sink is cleared
+    // by passing nullptr; it must not outlive the QString it points at.
+    void setAddDialogCaptureForTest( QString *sink ) { addCapture_ = sink; }
+
+    // A REAL double-click delivered where a user would make it: in the empty
+    // space between the last row (or the chain-latency footer) and the Add
+    // buttons, sent to whichever widget is under that point so Qt's own
+    // propagation decides who answers it. Returns false when there is no such
+    // space (the strip has not been laid out, or the rows fill it).
+    bool driveDoubleClickBelowRows();
+
+    // A real press/release on "+ Add Effect" (`effect`) or "+ Add Instrument"
+    // (`instrument`). Refused (false) when the button is hidden or greyed --
+    // a user cannot click it either.
+    bool driveAddButton( const QString &which );
 
     // Drive the parameter editor for `slotIndex` the way a user drag does, WITHOUT
     // showing a window (a qxa run on Windows uses the real platform plugin, and a
@@ -297,6 +330,12 @@ protected:
     void dropEvent( QDropEvent *event ) override;
     // Double-click on a row container opens that row's parameter editor.
     bool eventFilter( QObject *watched, QEvent *event ) override;
+    /// A double-click in the empty space BELOW the rows opens the add
+    /// dialog, as "+ Add Effect" does (QBX-467). Over a row it is the row's
+    /// (the event filter above handles it first); in the compact mixer mount
+    /// it is left to the mount, which owns the strip's empty space there, as
+    /// it does the empty space's context menu.
+    void mouseDoubleClickEvent( QMouseEvent *ev ) override;
     /// The per-row menu (QBX-201). Handled HERE rather than on each row
     /// widget because Qt propagates an unaccepted context-menu event up the
     /// parent chain, translating its position as it goes: one handler on the
@@ -324,6 +363,13 @@ private:
     };
 
     void rebuildUI();
+    /// The one route every add gesture takes (QBX-467/468): build the
+    /// browser on `kind`, exec it (or hand it to the test sink) and submit
+    /// insert-plugin for the chosen descriptor.
+    void openAddDialog_( int kind );
+    /// The y (strip coordinates) where the rows' area ends: the bottom of the
+    /// last row or footer, or the top of the rows' area when there are none.
+    int  rowsBottom_() const;
     /// Which row a point in THIS widget's coordinates is over, or -1.
     int  rowIndexAt( const QPoint &pos ) const;
     /// Fill `menu` with one row's commands. The one builder behind
@@ -355,6 +401,7 @@ private:
     QPushButton  *addInstrumentBtn_ = nullptr;
     QPushButton  *addEffectBtn_ = nullptr;
     bool          compact_ = false;
+    QString      *addCapture_ = nullptr;   // the test sink, see above
     std::vector<PluginWidget> pluginWidgets_;
     // The press a drag may grow out of (QBX-225): its row and global position.
     int    pressRow_ = -1;
