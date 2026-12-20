@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<SActionScript version="1" name="plugin_param_values_rescan_no_livelock">
+
+  <!-- QBX-450: A VALUES REPORT THAT ANSWERS THE HOST'S OWN CALL IS NOT
+       REPORTED, so it cannot reopen plugins CONTRACT inv. 53's livelock
+       (plugins CONTRACT inv. 75).
+
+       The shape of the livelock (plugin_restart_no_livelock.qxa): a page
+       frozen out of order resets the instance; a plugin that answers every
+       reset with a report; the report staling the render path; every page
+       re-frozen out of order, which resets the instance again. Here the
+       report is clap_host_params::rescan(CLAP_PARAM_RESCAN_VALUES), and
+       tw.test.clap.rescanreset sends one from activate(), reset() and state
+       load, always, with its window open so the poll would drain it.
+       twClapPlugin holds a per-thread host-call window over prepare(),
+       deactivate(), restart(), reset(), loadState() and saveState(), and a
+       rescan from inside it is logged and dropped.
+
+       WHAT IS ASSERTED: across a second of playback with a reset provoked,
+       NO values report reached the slot (valueReports=0) and the slot was
+       invalidated exactly once (the parameter edit that provokes the reset);
+       and the fixture was SEEN rescanning inside the window, so the case
+       cannot pass on a plugin gone quiet. Sabotage arm B (no window) fails
+       valueReports=0; arm A+B (no window AND a re-freeze on every report)
+       fails invalidations=1. -->
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+    <add-sample trackIndex="0" filePath="../test_sawtooth.wav" timePos="0"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="clap" uid="tw.test.clap.rescanreset"
+                   name="Smaragd Test Rescan Reset" vendor="Smaragd" path="twtestclap.clap" nIn="2" nOut="2"/>
+    <assert-plugin-editor-kind trackIndex="0" slotIndex="0" expect="native"/>
+    <set-option key="plugins/stateMarkDebounceMs" value="0"/>
+
+    <plugin-native-editor trackIndex="0" slotIndex="0" action="open" expectOpen="1"/>
+    <wait-ms ms="300"/>
+
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead position="48000" minAdvance="4096" timeoutMs="30000"/>
+    <!-- A parameter edit stales the insert's pages; the readahead re-freezes
+         from the playhead's page, which is not where the slot left off, so it
+         resets the instance and the fixture rescans. -->
+    <set-plugin-param trackPath="0" slotIndex="0" paramId="0" value="0.9"/>
+    <wait-ms ms="1000"/>
+    <assert-log contains="inside a host-initiated call; not reported" minCount="1"/>
+    <assert-plugin-latency trackPath="0" slotIndex="0" contains="|invalidations=1|"/>
+    <assert-plugin-latency trackPath="0" slotIndex="0" contains="|valueReports=0|"/>
+    <toggle-playback play="0"/>
+    <plugin-native-editor trackIndex="0" slotIndex="0" action="close" expectOpen="0"/>
+    <set-option key="plugins/stateMarkDebounceMs" value="250"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="1"/>
+  </assertions>
+
+</SActionScript>

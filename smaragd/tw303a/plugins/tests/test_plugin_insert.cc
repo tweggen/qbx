@@ -950,6 +950,102 @@ static void testClapEditorFlushWhileProcessing()
     ed.reset();
 }
 
+// QBX-450 (plugins CONTRACT inv. 75): clap_host_params::rescan(VALUES) is a
+// values report. Raised from the plugin's own GUI it reaches the editor's poll
+// as paramValuesChanged, with the mirror RE-READ (getParam() shows the value
+// the plugin moved by itself); raised from inside a call the host made -- its
+// activation, reset, restart, state load or save -- it answers the host and is
+// not reported at all (the inv. 53 livelock shape). Before QBX-450 the rescan
+// was recorded and never consumed: nothing reported, getParam() stayed 1.0.
+static void testClapParamsRescanValues()
+{
+    std::cout << "=== CLAP params.rescan(VALUES) (QBX-450) ===" << std::endl;
+
+    tw303aEnvironment env;
+    auto             &registry = pluginRegistry();
+
+    auto make = [&]( const char *uid ) {
+        twPluginDescriptor d;
+        d.format = "clap";
+        d.uid    = uid;
+        d.path   = TW_TESTCLAP_PATH;
+        d.name   = uid;
+        return registry.instantiate( d );
+    };
+    twEditorHandle h;
+    h.handle = reinterpret_cast<void *>( (std::uintptr_t)0x1234 );
+
+    // 1. From the plugin's GUI: reported once, with the mirror re-read.
+    {
+        std::unique_ptr<twPlugin> plugin = make( "tw.test.clap.rescanlevel" );
+        if( !check( plugin != nullptr, "the module exports tw.test.clap.rescanlevel" ) )
+            return;
+        plugin->prepare( 48000, twPluginInsert::kChunkFrames );
+        std::unique_ptr<twPluginEditor> ed = plugin->createEditor();
+        if( !check( ed != nullptr, "createEditor() yields one" ) )
+            return;
+        h.api = ed->api();
+        check( nearly( plugin->getParam( 0 ), 1.0 ), "Gain reads 1.0 before the window opens" );
+        if( !check( ed->attach( h ), "attach(); show() moves Gain to 2.5 and rescans VALUES" ) )
+            return;
+        const twEditorFeedback fb = ed->poll();
+        check( fb.paramValuesChanged, "the poll reports paramValuesChanged" );
+        check( !fb.stateDirty && !fb.restartRequested && fb.edits.empty(),
+               "...and nothing else: no mark, no restart, no edit" );
+        check( nearly( plugin->getParam( 0 ), 2.5 ),
+               "the mirror was RE-READ: getParam() shows the plugin's own 2.5" );
+        check( !ed->poll().paramValuesChanged, "...once: the next poll reports nothing" );
+        ed->detach();
+        ed.reset();
+    }
+
+    // 2. From inside the host's own calls: never reported.
+    {
+        std::unique_ptr<twPlugin> plugin = make( "tw.test.clap.rescanreset" );
+        if( !check( plugin != nullptr, "the module exports tw.test.clap.rescanreset" ) )
+            return;
+        plugin->prepare( 48000, twPluginInsert::kChunkFrames );   // activate() rescans
+        std::unique_ptr<twPluginEditor> ed = plugin->createEditor();
+        if( !check( ed != nullptr, "createEditor() yields one" ) )
+            return;
+        h.api = ed->api();
+        if( !check( ed->attach( h ), "attach() (show() changes nothing)" ) )
+            return;
+        check( !ed->poll().paramValuesChanged,
+               "a rescan answering prepare()'s activate() is not reported" );
+        plugin->reset();
+        check( !ed->poll().paramValuesChanged, "...nor one answering reset()" );
+        plugin->restart();
+        check( !ed->poll().paramValuesChanged, "...nor one answering restart()" );
+        const std::vector<std::uint8_t> st = plugin->saveState();
+        check( plugin->loadState( st ), "the state loads back" );
+        check( !ed->poll().paramValuesChanged, "...nor one answering loadState()" );
+        ed->detach();
+        ed.reset();
+    }
+
+    // 3. From every flush (the editor's poll): reported on every poll, which
+    //    is the app's debounce-and-compare's problem, not a restart's.
+    {
+        std::unique_ptr<twPlugin> plugin = make( "tw.test.clap.rescanloop" );
+        if( !check( plugin != nullptr, "the module exports tw.test.clap.rescanloop" ) )
+            return;
+        plugin->prepare( 48000, twPluginInsert::kChunkFrames );
+        std::unique_ptr<twPluginEditor> ed = plugin->createEditor();
+        if( !check( ed != nullptr, "createEditor() yields one" ) )
+            return;
+        h.api = ed->api();
+        if( !check( ed->attach( h ), "attach()" ) )
+            return;
+        int reported = 0;
+        for( int i = 0; i < 5; ++i )
+            if( ed->poll().paramValuesChanged ) ++reported;
+        check( reported == 5, "a rescan from each poll's own flush is reported on each poll" );
+        ed->detach();
+        ed.reset();
+    }
+}
+
 static int testClapBackend()
 {
     std::cout << "=== CLAP backend (" << TW_TESTCLAP_PATH << ") ===" << std::endl;
@@ -4825,6 +4921,7 @@ int testPluginInsert()
     testClapBackend();
     testClapEditor();
     testClapEditorFlushWhileProcessing();
+    testClapParamsRescanValues();
     testRoutedOutReset();
     testEffectPreRoll();
     testOwnLatency();

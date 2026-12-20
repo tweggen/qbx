@@ -817,6 +817,25 @@ void SPluginSlot::notifyPluginEdited()
 void SPluginSlot::notePluginStateMark( int debounceMs )
 {
     ++stateMarks_;
+    armStateCompare_( debounceMs );
+}
+
+// QBX-450: a values report (VST3 kParamValuesChanged, CLAP params.rescan(
+// VALUES)) is the other way a plugin says a preset it loaded itself changed its
+// sound, and it used to be dropped: measured on main with tw.test.clap.
+// rescanlevel (Gain 1 -> 2.5 inside the plugin, then rescan(VALUES)), a render
+// after it read unity. JUCE sends one with every default updateHostDisplay()
+// and Dexed during setup, so it is not re-frozen on outright: the author chose
+// (2026-12-19) the state mark's own debounce and compare, so traffic that
+// changed nothing re-freezes nothing.
+void SPluginSlot::notePluginValuesChanged( int debounceMs )
+{
+    ++valueReports_;
+    armStateCompare_( debounceMs );
+}
+
+void SPluginSlot::armStateCompare_( int debounceMs )
+{
     if( debounceMs < 0 ) debounceMs = 0;
     if( !markTimer_ ) {
         markTimer_ = new QTimer( this );
@@ -1104,10 +1123,11 @@ QString SPluginSlot::describeLatency() const
 {
     // `rendered=` (QBX-435) is APPENDED: frames the processor's render() has
     // handed the plugin, cumulative - what an invalidation costs, measured.
-    // `marks=`, `compares=`, `stateRefreezes=` (QBX-435) are APPENDED too.
+    // `marks=`, `compares=`, `stateRefreezes=` (QBX-435) are APPENDED too, and
+    // so is `valueReports=` (QBX-450).
     return QStringLiteral( "cached=%1|requests=%2|rereads=%3|changes=%4|invalidations=%5|"
                            "restarts=%6|realigns=%7|rendered=%8|marks=%9|compares=%10|"
-                           "stateRefreezes=%11|" )
+                           "stateRefreezes=%11|valueReports=%12|" )
         .arg( reportedLatencyFrames() )
         .arg( latRequests_ )
         .arg( latRereads_ )
@@ -1118,7 +1138,8 @@ QString SPluginSlot::describeLatency() const
         .arg( proc_ ? (qulonglong)proc_->renderedFrames() : 0ull )
         .arg( stateMarks_ )
         .arg( stateCompares_ )
-        .arg( stateRefreezes_ );
+        .arg( stateRefreezes_ )
+        .arg( valueReports_ );
 }
 
 void SPluginSlot::resetPluginInstances()
