@@ -187,6 +187,18 @@ struct twEditorFeedback
     // the previous poll are one.
     bool stateDirty = false;
 
+    // The plugin says its parameter VALUES changed under the host - a preset it
+    // loaded itself - without one out-event per parameter (VST3
+    // restartComponent(kParamValuesChanged), CLAP clap_host_params::rescan(
+    // CLAP_PARAM_RESCAN_VALUES or _ALL)). Never raised by a report that answers
+    // a call the host itself made (activation, reset, restart, state load:
+    // plugins CONTRACT inv. 53's window, and the CLAP twin of it). The host
+    // takes the same debounced state compare as stateDirty and re-freezes only
+    // if the plugin's state moved (QBX-450, plugins CONTRACT inv. 75); it does
+    // NOT mark the project modified. A CLAP backend has already re-read its
+    // parameter mirror when this is set. Coalesced like stateDirty.
+    bool paramValuesChanged = false;
+
     // Ordered, gesture-bracketed. May be empty. A Begin without an End is
     // legal and normal — the user is still holding the control.
     std::vector<twEditorParamEdit> edits;
@@ -194,7 +206,7 @@ struct twEditorFeedback
     bool empty() const
     {
         return !resized && !restartRequested && !closeRequested && !stateDirty &&
-               edits.empty();
+               !paramValuesChanged && edits.empty();
     }
 };
 

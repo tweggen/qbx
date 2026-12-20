@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<SActionScript version="1" name="plugin_param_values_rescan">
+
+  <!-- QBX-450: A PLUGIN'S VALUES REPORT IS HEARD, DEBOUNCED AND COMPARED
+       (plugins CONTRACT inv. 75; the author, 2026-12-19).
+
+       The other standard way a plugin says a preset it loaded itself changed
+       its sound is not a state mark but "re-read my parameter values": CLAP
+       clap_host_params::rescan(CLAP_PARAM_RESCAN_VALUES), VST3
+       restartComponent(kParamValuesChanged). Before this it was recorded and
+       never consumed, so the frozen pages kept the old sound. It now takes
+       the state mark's own route (plugin_state_mark_debounce.qxa): the editor
+       poll hands it to the slot, which opens or extends the window of
+       plugins/stateMarkDebounceMs, then compares the plugin's state with the
+       baseline and re-freezes only if it moved. It does NOT mark the project
+       modified. Counters: assert-plugin-latency's appended valueReports=,
+       beside marks= compares= stateRefreezes= invalidations= rendered=.
+
+       Tracks:
+         0  tw.test.clap.rescanlevel  on material: show() moves Gain 1 -> 2.5
+                                      INSIDE the plugin and says so only by
+                                      rescan(VALUES)
+         1  tw.test.clap.rescanloop   no material: rescan(VALUES) on every
+                                      editor poll, changing nothing
+
+       Watched failing with the editor ignoring the report (sabotage arm C,
+       the app's behaviour on main): the render after the window read unity.
+       The livelock half (a report answering the host's own reset) is
+       plugin_param_values_rescan_no_livelock.qxa. -->
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-sample trackIndex="0" filePath="../test_autosaw.wav" timePos="0"/>
+    <set-track-volume trackPath="0" volume="-24"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="clap" uid="tw.test.clap.rescanlevel"
+                   name="Smaragd Test Rescan Level" vendor="Smaragd" path="twtestclap.clap" nIn="2" nOut="2"/>
+    <insert-plugin trackPath="1" slotIndex="0" format="clap" uid="tw.test.clap.rescanloop"
+                   name="Smaragd Test Rescan Loop" vendor="Smaragd" path="twtestclap.clap" nIn="2" nOut="2"/>
+    <assert-plugin-editor-kind trackIndex="0" slotIndex="0" expect="native"/>
+
+    <set-option key="plugins/stateMarkDebounceMs" value="250"/>
+
+    <!-- ===== Freeze everything: unity. -->
+    <render filename="pvr_base.wav" format="wav" quality="10" durationSec="5"/>
+    <assert-audio-energy filename="pvr_base.wav" startFrame="0" frameCount="144000"
+                         channel="0" minRms="0.0137" maxRms="0.0155"/>
+    <assert-plugin-latency trackPath="0" slotIndex="0"
+                           contains="|invalidations=0|restarts=0|realigns=0|rendered=262144|marks=0|compares=0|stateRefreezes=0|valueReports=0|"/>
+    <assert-plugin-latency trackPath="1" slotIndex="0"
+                           contains="|invalidations=0|restarts=0|realigns=0|rendered=262144|marks=0|compares=0|stateRefreezes=0|valueReports=0|"/>
+
+    <!-- ===== 1. THE GATE: a values-only change is HEARD after the window.
+         One report, one compare, one re-freeze; no state mark. -->
+    <plugin-native-editor trackIndex="0" slotIndex="0" action="open" expectOpen="1"/>
+    <wait-ms ms="600"/>
+    <assert-log contains="plugin reported its parameter values changed" minCount="1"/>
+    <plugin-native-editor trackIndex="0" slotIndex="0" action="close" expectOpen="0"/>
+    <assert-plugin-latency trackPath="0" slotIndex="0"
+                           contains="|invalidations=1|restarts=0|realigns=0|rendered=262144|marks=0|compares=1|stateRefreezes=1|valueReports=1|"/>
+    <render filename="pvr_after.wav" format="wav" quality="10" durationSec="5"/>
+    <assert-audio-energy filename="pvr_after.wav" startFrame="0" frameCount="144000"
+                         channel="0" minRms="0.0343" maxRms="0.0387"/>
+
+    <!-- ===== 2. A REPORT THAT CHANGED NOTHING RE-FREEZES NOTHING, however
+         often it comes: a plugin rescanning on every poll for 1.5 s keeps
+         extending the window (no compare while it reports), then ONE compare
+         finds the frozen state, and the next render is served from the frozen
+         pages (rendered= does not move). Re-freezing on every report is
+         sabotage arm A, and fails here. -->
+    <plugin-native-editor trackIndex="1" slotIndex="0" action="open" expectOpen="1"/>
+    <wait-ms ms="1500"/>
+    <assert-log contains="plugin reported its parameter values changed" minCount="20"/>
+    <assert-plugin-latency trackPath="1" slotIndex="0" contains="|compares=0|stateRefreezes=0|"/>
+    <plugin-native-editor trackIndex="1" slotIndex="0" action="close" expectOpen="0"/>
+    <wait-ms ms="600"/>
+    <assert-plugin-latency trackPath="1" slotIndex="0"
+                           contains="|invalidations=0|restarts=0|realigns=0|rendered=262144|marks=0|compares=1|stateRefreezes=0|"/>
+    <assert-plugin-latency trackPath="1" slotIndex="0" absent="|valueReports=0|"/>
+    <assert-plugin-latency trackPath="1" slotIndex="0" absent="|valueReports=1|"/>
+    <render filename="pvr_loop.wav" format="wav" quality="10" durationSec="5"/>
+    <assert-plugin-latency trackPath="1" slotIndex="0" contains="|invalidations=0|restarts=0|realigns=0|rendered=262144|"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="2"/>
+  </assertions>
+
+</SActionScript>

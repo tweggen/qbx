@@ -1849,14 +1849,10 @@ different views of the same type.
     defers the compare -- and an audible change it made -- until it stops.
     VST3 `setDirty` takes the same route: `twVst3Editor::poll()` copies it
     into the same `stateDirty` field, which `vst3_host_test` gates over a
-    view-less editor. **Not covered (QBX-450):** VST3 `restartComponent(
-    kParamValuesChanged )` ALONE is not a mark and is still dropped by the
-    poll -- JUCE's `updateHostDisplay()` raises it with its default change
-    report, Dexed sends it during setup (proposal 33 §4.1), and such traffic
-    can answer the host's own activation from outside inv. 53's window -- and
-    CLAP `params.rescan( CLAP_PARAM_RESCAN_VALUES )` is recorded and never
-    consumed. A plugin that reports a preset change only those ways still
-    leaves frozen pages stale.
+    view-less editor. VST3 `restartComponent( kParamValuesChanged )` alone
+    and CLAP `params.rescan( CLAP_PARAM_RESCAN_VALUES )` are not marks; since
+    QBX-450 they take the same window and compare by a field of their own
+    (inv. 75).
     Gated end to end by `qxa.plugin_state_edit_frozen_pages` (three
     `tw.test.clap.statelevel` inserts, a mark each -- stopped then Play, while
     playing, stopped then render -- all over pages frozen before the mark, the
@@ -1981,3 +1977,70 @@ different views of the same type.
     (c) **THE LIVE PUMP'S CHAIN PRE-ROLL IS RUN AGAIN ACROSS A RESTART**
     (playback inv. 25): `restartsHonoured()` counts every restart honoured,
     process-wide, and the pump compares it across its pre-roll.
+
+75. **A VALUES REPORT IS A PRESET THE PLUGIN LOADED ITSELF: DEBOUNCED,
+    COMPARED, AND NEVER AN ECHO OF THE HOST'S OWN CALL (QBX-450).** The other
+    standard way a plugin says its sound changed under the host is "re-read
+    my parameter values": VST3 `restartComponent( kParamValuesChanged )`
+    (alone or beside other flags), CLAP `clap_host_params::rescan(
+    CLAP_PARAM_RESCAN_VALUES )` (or `_ALL`). Before QBX-450 the first was
+    dropped by `twVst3Editor::poll()` and the second recorded and never
+    consumed, so a preset reported only that way left the frozen pages on the
+    old sound (measured with `tw.test.clap.rescanlevel`, Gain 1 -> 2.5 inside
+    the plugin and then `rescan(VALUES)`: a render after it read unity).
+    The author's decision (2026-12-19) is #552's route, not a re-freeze on
+    every report:
+    - **The backends report it on `twEditorFeedback::paramValuesChanged`**,
+      drained by the editor poll like `stateDirty` (kept until a window
+      opens). The CLAP backend RE-READS its parameter mirror when it drains
+      one (after the poll's flush, so a host edit still queued reaches the
+      plugin first), as the spec asks: `getParam()`, the slider list and a
+      later full resync (`resyncAll_`) would otherwise carry the pre-preset
+      values. The VST3 backend's mirror is NOT re-read on this report (not
+      in QBX-450's scope; `twVst3Editor` has no route to it): its
+      `getParam()` may show a pre-preset value until the next edit, while
+      the state compare and the re-freeze are format-neutral.
+    - **Never from the host's own call.** A report raised on the thread that
+      is inside a call the host made is not recorded: VST3 through inv. 53's
+      `twVst3HostCallScope` (prepare, deactivate, reset, restart, state load);
+      CLAP through `twClapPlugin`'s own per-thread window over `prepare()`,
+      `deactivate()`, `restart()`, `reset()`, `loadState()` and `saveState()`
+      (the last so the slot's own compare, which reads the state, cannot feed
+      itself). The CLAP drop is logged (`params.rescan(0x..) inside a
+      host-initiated call; not reported`, debug). This is inv. 53's livelock
+      shape again: `reset()` runs at every out-of-order page, and a plugin
+      answering it with a report that re-froze the slot would re-provoke it.
+      INFO- or TEXT-only rescans change no sound and are not reported.
+    - **The app takes the state mark's window and compare**
+      (`SPluginNativeEditor::onPoll()` -> `SPluginSlot::
+      notePluginValuesChanged()`): the same `plugins/stateMarkDebounceMs`
+      window, opened or extended by a report or a mark, and one compare of
+      the plugin's state against the same baseline when it closes; only a
+      real difference re-freezes the insert and everything above it. So
+      routine traffic re-freezes nothing -- JUCE's default
+      `updateHostDisplay()` (its change details default to "program changed",
+      which its VST3 wrapper sends as `kParamValuesChanged`), Dexed's setup
+      report, a plugin that reports on every flush -- and a report the plugin
+      DEFERS past the host's call (iPlug2-style), which no window can
+      recognise, costs one compare. Counted on `describeLatency()`'s appended
+      `valueReports=`. It does NOT mark the project modified (unlike a state
+      mark, QBX-313), and writes no automation.
+    - **Measured senders** (source, not binaries; no JUCE or Dexed plugin is
+      installed on the measuring machine): iPlug2, so every Nassau plugin,
+      sends neither -- its VST3 half raises only `kParamTitlesChanged` and
+      `kLatencyChanged`, its CLAP half never calls `params.rescan`. The
+      Steinberg SDK samples (mda DX10/JX10/Piano/EPiano, programchange) send
+      `kParamValuesChanged` from `setParamNormalized()` of their program
+      parameter -- also when the HOST sets it, outside any host-call window:
+      the host edit has already re-frozen and re-taken the baseline, so the
+      compare finds nothing new, except on a VST3 plugin whose processor state
+      catches up only at its next `process()` (one extra re-freeze per such
+      edit, bounded: nothing re-raises the report).
+    Gates: `vst3_host_test` (the VST3 poll reports it, once; not from inside a
+    host-call scope; beside another flag it is both), `plugins_test`
+    "QBX-450" (CLAP: reported with the mirror re-read; not from activate,
+    reset, restart or state load; once per poll from a flush),
+    `qxa.plugin_param_values_rescan` (heard after the window, one compare, one
+    re-freeze; a report on every poll re-freezes nothing) and
+    `qxa.plugin_param_values_rescan_no_livelock` (a report answering every
+    reset during playback never reaches the slot; one invalidation).
