@@ -113,11 +113,12 @@ void CaptureRevalidator::shutdown() {
     // hand (SMARAGD_LOG_LEVEL=debug), and it costs nothing when filtered.
     TW_LOGD( "schedule",
              "[SCHED] graph stats: nodesExecuted=%llu nodeRetries=%llu "
-             "missPages=%llu selfStale=%llu",
+             "missPages=%llu selfStale=%llu retiredRefetchSkips=%llu",
              (unsigned long long)statNodesExecuted_.load(),
              (unsigned long long)statNodeRetries_.load(),
              (unsigned long long)statMissPages_.load(),
-             (unsigned long long)statSelfStale_.load() );
+             (unsigned long long)statSelfStale_.load(),
+             (unsigned long long)statRetiredRefetchSkips_.load() );
 }
 
 size_t CaptureRevalidator::jobsQueued() const {
@@ -133,7 +134,53 @@ CaptureRevalidator::GraphStats CaptureRevalidator::graphStats() const {
     s.selfStale     = statSelfStale_.load();
     s.depthDrops    = statDepthDrops_.load();
     s.maxDepth      = statMaxDepth_.load();
+    s.retiredRefetchSkips = statRetiredRefetchSkips_.load();
     return s;
+}
+
+// --- QBX-477's test seam ------------------------------------------------------
+
+void CaptureRevalidator::setVerifyHoldForTest(const std::vector<const twComponent *> &deps,
+                                              offset_t pageStart) {
+    std::lock_guard<std::mutex> l(verifyHoldM_);
+    verifyHoldDeps_     = deps;
+    verifyHoldPage_     = pageStart;
+    verifyHoldReached_  = false;
+    verifyHoldReleased_ = false;
+    verifyHoldArmed_.store(!deps.empty(), std::memory_order_release);
+}
+
+bool CaptureRevalidator::waitVerifyHoldReachedForTest(std::chrono::milliseconds timeout) {
+    std::unique_lock<std::mutex> l(verifyHoldM_);
+    return verifyHoldCv_.wait_for(l, timeout, [this]() { return verifyHoldReached_; });
+}
+
+void CaptureRevalidator::releaseVerifyHoldForTest() {
+    {
+        std::lock_guard<std::mutex> l(verifyHoldM_);
+        verifyHoldArmed_.store(false, std::memory_order_release);
+        verifyHoldReleased_ = true;
+    }
+    verifyHoldCv_.notify_all();
+}
+
+void CaptureRevalidator::verifyHoldForTest_(const std::shared_ptr<PageNode> &node) {
+    std::unique_lock<std::mutex> l(verifyHoldM_);
+    if (!verifyHoldArmed_.load(std::memory_order_relaxed) || verifyHoldReached_ ||
+        node->pageStart != verifyHoldPage_)
+        return;
+    bool match = false;
+    for (auto &d : node->deps)
+        for (const twComponent *c : verifyHoldDeps_)
+            if (d && d->component.get() == c && d->result) match = true;
+    if (!match) return;
+    verifyHoldReached_ = true;
+    verifyHoldCv_.notify_all();
+    TW_LOGW("schedule", "[SCHED] TEST SEAM (QBX-477): holding a node at %lld after its "
+            "first render, before verify-at-publish", (long long)node->pageStart);
+    // The safety: a seam nobody releases must not hold a worker for good.
+    verifyHoldCv_.wait_for(l, std::chrono::seconds(5),
+                           [this]() { return verifyHoldReleased_; });
 }
 
 void CaptureRevalidator::workerLoop() {
@@ -415,17 +462,43 @@ void CaptureRevalidator::retireComponentNodes(const twComponent *const *comps,
             n->demands.clear();
         }
 
+        // 2b. QBX-477 (inv. 17): mark the retired deps of every OTHER node
+        //     still in flight. A node already past its first render can find
+        //     a dep stale at verify-at-publish (the arm's own exclusion bumps
+        //     the member's epoch) and its retry re-renders the deps through the
+        //     legacy pull - a render of a retired component, on a worker, after
+        //     this call returned, outside any node of it, so neither step 1
+        //     nor step 3 saw it (live_flip_staying_latent under load: Stay's
+        //     slot at 131072, `liveOwnedRefusals 1`). Marked, the retry keeps
+        //     the page the dep already produced. Under queueLock_, as the retry
+        //     reads the mark, so a retry either reads it or is counted in
+        //     retryRefetches_ before it and waited for below.
+        for (auto &kv : graphNodes_) {
+            const std::shared_ptr<PageNode> &n = kv.second;
+            if (inSet(kv.first.first) || n->state == PageNode::Dropped) continue;
+            for (auto &d : n->deps) {
+                const twComponent *dc = d ? d->component.get() : nullptr;
+                if (dc && inSet(dc) &&
+                    std::find(n->retiredDeps.begin(), n->retiredDeps.end(), dc) ==
+                        n->retiredDeps.end())
+                    n->retiredDeps.push_back(dc);
+            }
+        }
+
         // 3. Wait for the RUNNING ones. Bounded by one page render: a worker
         //    finishing a graph node re-takes queueLock_ in completeGraphNode()
         //    (which erases it from graphNodes_) and then notifies idleCv_ from
         //    workerLoop(), so this predicate is re-evaluated at every
         //    completion. No new node of the set can appear — expansionMutex_ is
-        //    held above.
+        //    held above. QBX-477: and for a retry re-rendering one of them
+        //    that started before step 2b (it notifies idleCv_ when it ends).
         idleCv_.wait(lock, [this, &inSet]() {
             for (auto &kv : graphNodes_) {
                 if (inSet(kv.first.first) && kv.second->state == PageNode::Running)
                     return false;
             }
+            for (auto &kv : retryRefetches_)
+                if (kv.second > 0 && inSet(kv.first)) return false;
             return true;
         });
     }
@@ -633,6 +706,9 @@ void CaptureRevalidator::processGraphNode(const std::shared_ptr<PageNode> &node)
     std::shared_ptr<twOutputPage> page =
         node->component->freezePageWithInputs(node->pageStart, inputs, prev);
 
+    // QBX-477's test seam: nothing unless armed (setVerifyHoldForTest).
+    if (verifyHoldArmed_.load(std::memory_order_acquire)) verifyHoldForTest_(node);
+
     // Verify-at-publish, part 1: are the deps' pages still current? One bounded
     // retry with freshly frozen deps; content correctness holds regardless
     // (the stage-2 legacy fallback inside the render), the retry improves cache
@@ -744,10 +820,32 @@ void CaptureRevalidator::processGraphNode(const std::shared_ptr<PageNode> &node)
             // nothing to refresh, and re-requesting a retired component from a
             // worker is exactly what retirement exists to prevent.
             if (!d->result) continue;
+            // QBX-477 (inv. 17): nor one that HAS a result but was retired
+            // since - it keeps the page it produced. Asked and counted under
+            // queueLock_, the lock retireComponentNodes() marks under, so the
+            // retirement either marked it first or waits for this re-render.
+            const twComponent *dc = d->component.get();
+            {
+                std::lock_guard<std::mutex> lock(queueLock_);
+                if (std::find(node->retiredDeps.begin(), node->retiredDeps.end(),
+                              dc) != node->retiredDeps.end()) {
+                    statRetiredRefetchSkips_.fetch_add(1, std::memory_order_relaxed);
+                    fresh.bind(dc, d->pageStart, d->result);
+                    continue;
+                }
+                ++retryRefetches_[dc];
+            }
             auto p = d->component->requestPage(
                 d->pageStart, nullptr, 0,
                 (length_t)twOutputPage::FRAME_CAPACITY, 0, nullptr);
-            if (p) fresh.bind(d->component.get(), d->pageStart, p);
+            {
+                std::lock_guard<std::mutex> lock(queueLock_);
+                auto it = retryRefetches_.find(dc);
+                if (it != retryRefetches_.end() && --it->second <= 0)
+                    retryRefetches_.erase(it);
+            }
+            idleCv_.notify_all();   // a retirement may be waiting on it
+            if (p) fresh.bind(dc, d->pageStart, p);
         }
         page = node->component->freezePageWithInputs(node->pageStart, fresh, prev);
     }

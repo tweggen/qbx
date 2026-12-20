@@ -102,6 +102,7 @@ STrack::MonitorMode SLiveMonitor::defaultMonitorMode()
 struct SLiveMonitor::ArmInterleaveSeam {
     bool             armed  = false;
     bool             replan = false;
+    bool             retry  = false;   // QBX-477: a verify hold, no pause
     QPointer<STrack> track;
     offset_t         pos    = 0;
     std::shared_ptr<CaptureRevalidator::GraphDemand> demand;
@@ -110,6 +111,7 @@ struct SLiveMonitor::ArmInterleaveSeam {
     bool          completed   = false;
     int           notProduced = -1;
     std::uint64_t refusals    = 0;
+    std::int64_t  skips       = -1;  // QBX-477: retiredRefetchSkips while it ran
 };
 
 SLiveMonitor::SLiveMonitor( SApplication *app )
@@ -3012,15 +3014,48 @@ void SLiveMonitor::armInterleaveDemand_()
     s.demand = sched->requestGraphPages( root, s.pos, 1, 9 );
 }
 
-bool SLiveMonitor::setArmInterleaveForTest( STrack *track, qint64 pagePos, bool replan )
+bool SLiveMonitor::setArmInterleaveForTest( STrack *track, qint64 pagePos, int mode )
 {
     CaptureRevalidator *sched = currentRevalidator( app_ );
     if( !sched || !track || !rootMixer() || pagePos < 0 ) return false;
     if( !armInterleave_ ) armInterleave_ = std::make_unique<ArmInterleaveSeam>();
     ArmInterleaveSeam &s = *armInterleave_;
     if( s.armed ) return false;
+    const bool replan = mode == ArmInterleaveReplan;
     const offset_t cap = (offset_t)twOutputPage::FRAME_CAPACITY;
+    if( mode == ArmInterleaveRetry ) {
+        // QBX-477: hold the node that CONSUMES the track after its first
+        // render: one whose dep is the track's OUTPUT (its root component).
+        // Only a consumer outside the track names that; a node of the track's
+        // own chain would be in the arm's retire set, which waits for it.
+        std::vector<const twComponent *> deps;
+        if( track->getRootComponent() ) deps.push_back( track->getRootComponent().get() );
+        s.armed       = true;
+        s.replan      = false;
+        s.retry       = true;
+        s.track       = track;
+        s.pos         = ( (offset_t)pagePos / cap ) * cap;
+        s.demand.reset();
+        s.completed   = false;
+        s.notProduced = -1;
+        s.refusals    = 0;
+        sched->setVerifyHoldForTest( deps, s.pos );
+        armInterleaveDemand_();
+        if( !sched->waitVerifyHoldReachedForTest( std::chrono::milliseconds( 2000 ) ) ) {
+            sched->releaseVerifyHoldForTest();
+            s.armed = false;
+            s.retry = false;
+            TW_LOGW( "shell", "[LIVE] TEST SEAM (QBX-477): no node consuming the track's chain "
+                     "at %lld reached its verify within 2 s - not armed", (long long)s.pos );
+            return false;
+        }
+        TW_LOGW( "shell", "[LIVE] TEST SEAM (QBX-477): armed - a node consuming the track at "
+                 "root page %lld is held before its verify-at-publish; released once the next "
+                 "arm owns its processors", (long long)s.pos );
+        return true;
+    }
     s.armed       = true;
+    s.retry       = false;
     s.replan      = replan;
     s.track       = track;
     s.pos         = ( (offset_t)pagePos / cap ) * cap;
@@ -3050,33 +3085,45 @@ void SLiveMonitor::armInterleaveAfterOwn_()
     ArmInterleaveSeam &s = *armInterleave_;
     s.armed = false;
     const std::uint64_t before = liveOwnedRefusals();
-    if( CaptureRevalidator *sched = currentRevalidator( app_ ) ) sched->resume();
+    CaptureRevalidator *sched = currentRevalidator( app_ );
+    const std::uint64_t skipsBefore = sched ? sched->graphStats().retiredRefetchSkips : 0;
+    if( sched ) {
+        if( s.retry ) sched->releaseVerifyHoldForTest();
+        else          sched->resume();
+    }
     s.completed   = s.demand && s.demand->waitFor( std::chrono::milliseconds( 2000 ) );
     s.notProduced = s.demand ? s.demand->notProduced() : -1;
     s.refusals    = liveOwnedRefusals() - before;
+    s.skips       = sched ? (std::int64_t)( sched->graphStats().retiredRefetchSkips - skipsBefore )
+                          : -1;
     ++s.fired;
-    TW_LOGW( "shell", "[LIVE] TEST SEAM (QBX-451): fired - root page %lld %s, notProduced=%d, "
-             "liveOwnedRefusals while it ran=%llu",
+    TW_LOGW( "shell", "[LIVE] TEST SEAM (QBX-451/477): fired - root page %lld %s, notProduced=%d, "
+             "liveOwnedRefusals while it ran=%llu, retired deps kept by a retry=%lld",
              (long long)s.pos, s.completed ? "completed" : "NOT completed",
-             s.notProduced, (unsigned long long)s.refusals );
+             s.notProduced, (unsigned long long)s.refusals, (long long)s.skips );
 }
 
 QString SLiveMonitor::armInterleaveReportForTest( int *fired )
 {
     if( !armInterleave_ ) {
         if( fired ) *fired = 0;
-        return QStringLiteral( "fired=0 completed=0 notProduced=-1 refusals=0" );
+        return QStringLiteral( "fired=0 completed=0 notProduced=-1 refusals=0 retry=0 skips=-1" );
     }
     ArmInterleaveSeam &s = *armInterleave_;
     // THE SAFETY: an armed seam whose arm never came would leave the
     // revalidator paused for the rest of the run.
     if( s.armed ) {
         s.armed = false;
-        if( CaptureRevalidator *sched = currentRevalidator( app_ ) ) sched->resume();
+        if( CaptureRevalidator *sched = currentRevalidator( app_ ) ) {
+            if( s.retry ) sched->releaseVerifyHoldForTest();
+            else          sched->resume();
+        }
     }
-    const QString out = QStringLiteral( "fired=%1 completed=%2 notProduced=%3 refusals=%4" )
+    const QString out = QStringLiteral( "fired=%1 completed=%2 notProduced=%3 refusals=%4 "
+                                        "retry=%5 skips=%6" )
                             .arg( s.fired ).arg( s.completed ? 1 : 0 ).arg( s.notProduced )
-                            .arg( (qulonglong)s.refusals );
+                            .arg( (qulonglong)s.refusals ).arg( s.retry ? 1 : 0 )
+                            .arg( (qlonglong)s.skips );
     if( fired ) *fired = s.fired;
     s.fired = 0;
     return out;

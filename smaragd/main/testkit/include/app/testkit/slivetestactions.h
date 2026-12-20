@@ -267,6 +267,10 @@ private:
  * armed interleave has fired and its demand completed since the last expect
  * - the witness that the window was really reached - and disarms one left
  * armed (resuming the revalidator).
+ * QBX-477 `mode="retry"`: no pause; the root page is demanded at once and
+ * the node consuming the track is held after its first render, before
+ * verify-at-publish, until the arm owns its processors (the action fails if
+ * no such node is held within 2 s).
  */
 class SSetArmInterleaveAction : public SAction
 {
@@ -282,7 +286,7 @@ public:
 private:
     QList<int> trackPath_;
     qint64 position_ = 393216;
-    bool replan_ = false;
+    int mode_ = 0;   // SLiveMonitor::ArmInterleaveMode
     bool expectFired_ = false;
 };
 

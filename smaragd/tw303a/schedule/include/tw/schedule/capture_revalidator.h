@@ -173,6 +173,10 @@ public:
         // the deepest level any expansion reached (the root is depth 0).
         uint64_t depthDrops    = 0;
         uint64_t maxDepth      = 0;
+        // QBX-477 (inv. 17): verify-at-publish retries that did NOT re-render
+        // a dep because retireComponentNodes() retired its component while the
+        // node was in flight (the dep kept the page it had produced).
+        uint64_t retiredRefetchSkips = 0;
     };
     GraphStats graphStats() const;
 
@@ -346,7 +350,11 @@ public:
      *    FRESH (expandNode_ calls planPage again) rather than adopting the
      *    node that was just retired;
      *  - nodes of every other component are untouched: their queue positions,
-     *    dependency counters and demands are exactly as they were.
+     *    dependency counters and demands are exactly as they were - except
+     *    (QBX-477, inv. 17) that a dep of theirs in the set is marked
+     *    retired, so a verify-at-publish retry keeps that dep's page instead
+     *    of re-rendering it, and a retry ALREADY re-rendering one is waited
+     *    for like a running node.
      *
      * Why not pause(): pause() drains ALL in-flight work including import-time
      * analysis jobs (tens of seconds) and stops the graph everywhere, which
@@ -360,6 +368,21 @@ public:
      */
     void retireComponentNodes(const twComponent *const *comps, size_t count);
     void retireComponentNodes(const std::vector<const twComponent *> &comps);
+
+    /**
+     * QBX-477's TEST SEAM (inv. 17). Holds the first graph node at `pageStart`
+     * that has a dep on one of `deps` right after its FIRST render - before
+     * verify-at-publish asks whether its deps went stale - until
+     * releaseVerifyHoldForTest() (or 5 s, the safety). That is the window in
+     * which a live arm's exclusion stales the dep and its retirement takes the
+     * dep's component: the node then reaches its retry with the component
+     * retired. waitVerifyHoldReachedForTest() says whether a node is held.
+     * `deps` is compared, never dereferenced. Nothing happens unless armed.
+     */
+    void setVerifyHoldForTest(const std::vector<const twComponent *> &deps,
+                              offset_t pageStart);
+    bool waitVerifyHoldReachedForTest(std::chrono::milliseconds timeout);
+    void releaseVerifyHoldForTest();
 
     /**
      * RAII guard: pause() on construction (drains in-flight jobs), resume() on
@@ -412,6 +435,17 @@ private:
     std::atomic<uint64_t> statSelfStale_{0};
     std::atomic<uint64_t> statDepthDrops_{0};   // see GraphStats::depthDrops
     std::atomic<uint64_t> statMaxDepth_{0};
+    std::atomic<uint64_t> statRetiredRefetchSkips_{0};
+
+    // QBX-477's test seam (setVerifyHoldForTest). verifyHoldArmed_ is the
+    // fast path every node reads; the rest is guarded by verifyHoldM_.
+    std::atomic<bool> verifyHoldArmed_{false};
+    std::mutex verifyHoldM_;
+    std::condition_variable verifyHoldCv_;
+    std::vector<const twComponent *> verifyHoldDeps_;
+    offset_t verifyHoldPage_ = 0;
+    bool verifyHoldReached_  = false;
+    bool verifyHoldReleased_ = false;
 
     // Shutdown coordination
     std::atomic<bool> shutdown_{false};
@@ -439,6 +473,12 @@ private:
     // queueLock_, so an in-flight job's pool-exhaustion re-queue cannot land
     // after the retirement dropped the queue (QBX-474, inv. 16).
     std::unordered_map<IRevalidatable*, int> retiringObjects_;
+
+    // QBX-477 (inv. 17): verify-at-publish retries that are re-rendering a dep
+    // component right now, by component. retireComponentNodes() waits for the
+    // ones of its set as it waits for their RUNNING nodes: a retry re-renders a
+    // component outside that component's own node. Guarded by queueLock_.
+    std::unordered_map<const twComponent *, int> retryRefetches_;
 
     // --- Dataflow stage 3 scheduler state (all guarded by queueLock_ unless
     //     noted) -----------------------------------------------------------
@@ -472,6 +512,12 @@ private:
         std::shared_ptr<PageNode> predecessor;            // state-chain edge
         std::vector<std::weak_ptr<PageNode>> dependents;  // notify on Done
         std::vector<std::shared_ptr<GraphDemand>> demands;
+        // QBX-477 (inv. 17): deps of this node whose component a
+        // retireComponentNodes() retired while this node was in flight. The
+        // verify-at-publish retry re-renders its deps through the legacy pull,
+        // and a dep in this list is NOT re-requested: it keeps the page it
+        // already produced. Written and read under queueLock_.
+        std::vector<const twComponent *> retiredDeps;
     };
     using NodeKey = std::pair<const twComponent *, uint64_t>;
     std::map<NodeKey, std::shared_ptr<PageNode>> graphNodes_;  // in-flight only
@@ -486,6 +532,7 @@ private:
                                           offset_t pageStart, int priority,
                                           int depth);
     void processGraphNode(const std::shared_ptr<PageNode> &node);
+    void verifyHoldForTest_(const std::shared_ptr<PageNode> &node);
     void completeGraphNode(const std::shared_ptr<PageNode> &node,
                            std::shared_ptr<twOutputPage> page);
 

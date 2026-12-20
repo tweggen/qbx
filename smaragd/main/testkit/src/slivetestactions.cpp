@@ -519,6 +519,16 @@ SApplyResult SSetArmInterleaveAction::apply( SProject *project )
                        << "since the last expect - no arm reached the window -" << report;
             return { false, nullptr };
         }
+        // QBX-477: a retry hold's witness is that the node's retry really met
+        // the retired dep - otherwise the window was not reached and a pass
+        // would prove nothing.
+        if( report.contains( QStringLiteral( " retry=1 " ) )
+            && ( report.contains( QStringLiteral( " skips=0" ) )
+                 || report.contains( QStringLiteral( " skips=-1" ) ) ) ) {
+            qWarning() << "set-arm-interleave FAILED: the held node's retry kept no retired dep"
+                       << "(schedule inv. 17) -" << report;
+            return { false, nullptr };
+        }
         qDebug() << "set-arm-interleave: OK -" << report;
         return { true, nullptr };
     }
@@ -531,13 +541,17 @@ SApplyResult SSetArmInterleaveAction::apply( SProject *project )
         qWarning() << "set-arm-interleave: no track at" << qualifiedToString( pathRoot_, trackPath_ );
         return { false, nullptr };
     }
-    if( !lm->setArmInterleaveForTest( track, position_, replan_ ) ) {
-        qWarning() << "set-arm-interleave: refused (no revalidator or root, or already armed)";
+    if( !lm->setArmInterleaveForTest( track, position_, mode_ ) ) {
+        qWarning() << "set-arm-interleave: refused (no revalidator or root, already armed, "
+                      "or mode retry found no node to hold)";
         return { false, nullptr };
     }
     qWarning() << "set-arm-interleave: TEST FAULT armed - the root page at" << position_
-               << ( replan_ ? "is demanded right after the next arm's drain"
-                            : "was demanded before the next arm's drain" )
+               << ( mode_ == SLiveMonitor::ArmInterleaveReplan
+                        ? "is demanded right after the next arm's drain"
+                        : mode_ == SLiveMonitor::ArmInterleaveRetry
+                              ? "has a node held before its verify-at-publish"
+                              : "was demanded before the next arm's drain" )
                << "and runs once that arm owns its processors";
     return { true, nullptr };
 }
@@ -550,7 +564,9 @@ void SSetArmInterleaveAction::writeXml( QDomElement &elem ) const
     }
     elem.setAttribute( "trackPath", qualifiedToString( pathRoot_, trackPath_ ) );
     elem.setAttribute( "position", QString::number( position_ ) );
-    elem.setAttribute( "mode", replan_ ? "replan" : "dependent" );
+    elem.setAttribute( "mode", mode_ == SLiveMonitor::ArmInterleaveReplan  ? "replan"
+                             : mode_ == SLiveMonitor::ArmInterleaveRetry ? "retry"
+                                                                         : "dependent" );
 }
 
 bool SSetArmInterleaveAction::readXml( const QDomElement &elem, int )
@@ -561,8 +577,10 @@ bool SSetArmInterleaveAction::readXml( const QDomElement &elem, int )
     bool ok = false;
     position_ = elem.attribute( "position", "393216" ).toLongLong( &ok );
     const QString mode = elem.attribute( "mode", "dependent" );
-    if( mode != QLatin1String( "dependent" ) && mode != QLatin1String( "replan" ) ) return false;
-    replan_ = mode == QLatin1String( "replan" );
+    if( mode == QLatin1String( "dependent" ) )   mode_ = SLiveMonitor::ArmInterleaveDependent;
+    else if( mode == QLatin1String( "replan" ) ) mode_ = SLiveMonitor::ArmInterleaveReplan;
+    else if( mode == QLatin1String( "retry" ) )  mode_ = SLiveMonitor::ArmInterleaveRetry;
+    else return false;
     return ok && position_ >= 0;
 }
 

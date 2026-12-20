@@ -391,8 +391,19 @@ public:
      * processors, and the arm waits for that demand (bounded, 2 s) before it
      * goes on. One-shot. False without a revalidator, a root or `track`, or
      * while one is already armed.
+     *
+     * QBX-477 adds `ArmInterleaveRetry`: the revalidator is NOT paused. The
+     * root page is demanded now and the node that has `track`'s chain as a
+     * dep is HELD right after its first render, before verify-at-publish
+     * (CaptureRevalidator::setVerifyHoldForTest); this call waits (2 s) until
+     * it is held and is false if none is. The arm's exclusion then stales the
+     * dep and its drain retires it; the hold is released right after the arm
+     * took its processors, so the node's retry meets a retired dep (schedule
+     * inv. 17), and the arm waits for the demand.
      */
-    bool setArmInterleaveForTest( STrack *track, qint64 pagePos, bool replan );
+    enum ArmInterleaveMode { ArmInterleaveDependent = 0, ArmInterleaveReplan = 1,
+                             ArmInterleaveRetry = 2 };
+    bool setArmInterleaveForTest( STrack *track, qint64 pagePos, int mode );
     /// ...and its witness: "fired=<n> completed=<0|1> notProduced=<n>
     /// refusals=<n>" for the interleaves fired since the last call (`fired`
     /// receives n), `refusals` being the liveOwnedRefusals counted while the
