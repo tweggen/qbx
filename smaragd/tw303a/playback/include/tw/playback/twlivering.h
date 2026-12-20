@@ -227,6 +227,14 @@ struct twLiveMixGate {
     std::int64_t  wantPos   = 0;      // the PROJECT frame being delivered
     std::uint64_t rootEpoch = 0;      // contentEpoch of the root page served
     bool          haveRoot  = false;  // false while STOPPED: out = ring alone
+    // QBX-448: the ENGINE's position is the authority for this block although
+    // no root page was served - a full frozen miss while the frozen lane plays
+    // under a Closure (the miss advances the clock there). The stream is read
+    // BY POSITION from `wantPos` (what is wholly behind it is dropped, never
+    // played late) while the epoch gate, which needs a root page, stays off as
+    // it does without one. Implied by `haveRoot`; false outside a Closure,
+    // where a full miss keeps the in-order read (CONTRACT inv. 27).
+    bool          enginePos = false;
     // THE DISARM CUT (QBX-437, see the header): an entry with no disarm epoch
     // of its own whose planGen is below `cutBeforeGen` is gated as a disarm
     // entry on `cutEpoch`. 0 == no cut. mixStream() fills both from the ring.
