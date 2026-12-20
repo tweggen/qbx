@@ -2036,6 +2036,51 @@ int main()
             }
         }
 
+        // (6b) QBX-448: THE ENGINE'S POSITION WITHOUT A ROOT PAGE (a full
+        //      frozen miss under a Closure, playback inv. 27). A dead entry at
+        //      the head (0..4, the RT already past it) and the block's own
+        //      entry (4..8, carrying an ARM epoch a root page would refuse).
+        //      `enginePos` reads by position: the dead entry is dropped, the
+        //      right one played - and summed, since without a root page the
+        //      epoch gate stays off. The in-order read (neither flag) plays
+        //      the dead entry in its place, the stopped rule.
+        {
+            auto fill = [](twLiveMixRing &r) {
+                r.reset(1, 4, 4);
+                float *w0 = r.beginWrite();
+                for (int i = 0; i < 4; ++i) w0[i] = 1.0f;   // dead
+                r.commit(0, 4, 0, 0, true);
+                float *w1 = r.beginWrite();
+                for (int i = 0; i < 4; ++i) w1[i] = 2.0f;   // the right block
+                r.commit(4, 4, 500, 0, true);
+            };
+            twLiveMixRing r;
+            fill(r);
+            std::vector<float> o(4, 0.0f);
+            float *outs[1] = { o.data() };
+            twLiveMixReader   rd;
+            twLiveMixState    fs;
+            twLiveMixGate     g; g.wantPos = 4; g.haveRoot = false; g.enginePos = true;
+            twLiveStreamStats st;
+            twlive::mixStream(outs, 1, 4, 4, g, r, rd, fs, st);
+            twLiveRingEntry got;
+            CHECK(st.dropped == 1 && st.summed == 1 && st.framesSummed == 4 &&
+                      o[0] == 2.0f && o[3] == 2.0f && !r.peek(got),
+                  "QBX-448 ring: with the engine's position and no root page the dead "
+                  "head entry is DROPPED and the block's own entry plays, ungated");
+
+            twLiveMixRing r2;
+            fill(r2);
+            std::fill(o.begin(), o.end(), 0.0f);
+            twLiveMixReader rd2;
+            twLiveMixState  fs2;
+            twLiveMixGate   g2; g2.wantPos = 4; g2.haveRoot = false;
+            twlive::mixStream(outs, 1, 4, 4, g2, r2, rd2, fs2, st);
+            CHECK(st.dropped == 0 && o[0] == 1.0f && r2.peek(got) && got.startPos == 4,
+                  "QBX-448 ring: control - the in-order read (no authority) plays the "
+                  "dead entry there and keeps the right one");
+        }
+
         // (7) QBX-437: THE DISARM CUT and THE VERDICT-KEYED FADE, frame by
         //     frame. Two entries of the PREVIOUS plan (generation 1, an arm
         //     gate at 100 and no disarm epoch: queued before the pump adopted
@@ -4585,6 +4630,176 @@ int main()
         CHECK(checked > 8192 && shifted == 0,
               "QBX-447 callback: ...and the live lane never shifts against the engine - "
               "not after the dead entry, and not after one played in a frozen miss");
+    }
+
+    // --- QBX-448: A FULL MISS AFTER A LATE COMMIT, WITH AND WITHOUT A CLOSURE --
+    //
+    // playback inv. 27 (author, 2026-12-19). The setup is QBX-447's B: the
+    // pump is held between deciding a block and committing it until the RT
+    // has played past it (a DEAD entry), and the very next RT block is a FULL
+    // frozen miss (forceFrozenMissesForTest). The live lane is the ramp, whose
+    // value names its position.
+    //   no Closure: the clock STALLS for the miss, and the ring is read IN
+    //      ORDER that block - the dead entry is played during the stall (one
+    //      block of live audio with no root page, at the dead entry's own
+    //      frames), and the next root block realigns. Kept as it was.
+    //   Closure:    the miss advances the clock (remedy 3), and the engine
+    //      stays the position authority: the dead entry is DROPPED and every
+    //      live frame is at the one offset. Before QBX-448 the dead entry was
+    //      played in place of the block's own entry: 1 block at the wrong
+    //      offset (BLOCK mod 1000 frames late).
+    {
+        printf("\n=== QBX-448: a full miss after a late commit, with and without a Closure ===\n");
+#if defined(_WIN32)
+        _putenv((char *)"SMARAGD_AUDIO_BACKEND=capture");
+#else
+        setenv("SMARAGD_AUDIO_BACKEND", "capture", 1);
+#endif
+        struct Result {
+            long long pos = -1, nf = -1;
+            std::uint64_t dropped = 0, lateCommits = 0, discarded = 0;
+            length_t block = 0;
+            std::size_t checked = 0, shifted = 0;
+            // no Closure only: live frames heard WITHOUT the root page, and
+            // how many of them are not the dead entry's own frames in order.
+            std::size_t noRootLive = 0, noRootWrong = 0;
+            long firstOff = -1, lastOff = -1;
+        };
+        auto runCase = [&](bool closure) {
+            Result r;
+            auto tone = std::make_shared<ToneComponent>(env);
+            tone->init();
+            tone->amp.store(2.0f);
+            TestPlaybackContext ctx;
+            ctx.root = tone;
+            auto spk = std::make_shared<twSpeaker>(env);
+            spk->init();
+            spk->setPlaybackContext(&ctx);
+            auto *cap = dynamic_cast<audio::CaptureBackend *>(spk->getBackend());
+            const std::uint32_t rate = (std::uint32_t)env.getSRate();
+            CHECK(spk->openLive(rate, 1) == 0, "QBX-448 callback: openLive() succeeds");
+            const length_t BLOCK = (length_t)spk->getBackend()->getConfig().bufferFrames;
+            r.block = BLOCK;
+            spk->setLiveCrossfadeMs(0.0);
+            if (closure) spk->setLiveMasterClosure(true);
+            spk->startOutput();
+            bool playing = false;
+            for (int i = 0; i < 1500 && !playing; ++i) {
+                if (spk->getOutputState() == OutputState::PLAYING) { playing = true; break; }
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+            CHECK(playing, "QBX-448 callback: the frozen lane plays");
+
+            auto plan = std::make_shared<twLivePlan>();
+            plan->blockFrames = BLOCK;
+            plan->sampleRate  = (int)rate;
+            plan->outputTrack = 0;
+            plan->leadFrames  = 2 * BLOCK;
+            plan->transport.playing = true;
+            {
+                twLiveTrackPlan t;
+                t.name     = "ramp";
+                t.channels = 1;
+                t.input    = std::make_shared<RampInput>();
+                plan->tracks.push_back(std::move(t));
+            }
+            plan->finalize();
+            LiveGraphPump pump(spk->liveRing(), spk->engineClock());
+            pump.setPlan(plan);
+            pump.requestReposition();
+            pump.start();
+            std::this_thread::sleep_for(std::chrono::milliseconds(300));
+            const std::size_t from = cap->capturedFrames();
+
+            std::atomic<long long> posB{ -1 }, nfB{ -1 };
+            const std::uint64_t d0 = spk->liveRing().dropped();
+            const std::uint64_t x0 = spk->frozenDiscardedMissFrames();
+            pump.forceLateCommitForTest([&](offset_t pos, length_t fr) {
+                posB = (long long)pos;
+                for (int k = 0; k < 20000; ++k) {
+                    const twEnginePosition p = spk->engineClock().read();
+                    if (p.valid() && p.nextFrame >= (std::int64_t)(pos + fr)) break;
+                    std::this_thread::sleep_for(std::chrono::microseconds(100));
+                }
+                nfB = (long long)spk->engineClock().read().nextFrame;
+                spk->forceFrozenMissesForTest(1);
+            });
+            std::this_thread::sleep_for(std::chrono::milliseconds(500));
+            r.dropped     = spk->liveRing().dropped() - d0;
+            r.discarded   = spk->frozenDiscardedMissFrames() - x0;
+            r.lateCommits = pump.lateCommitsForTest();
+            r.pos = posB.load();
+            r.nf  = nfB.load();
+            pump.stop();
+            const audio::CaptureBackend::CaptureBuffer rec = cap->capturedAudio();
+            const std::uint32_t nch = rec.channels ? rec.channels : 1;
+            spk->stopOutput();
+            if (closure) spk->setLiveMasterClosure(false);
+            spk->closeLive();
+
+            // Without a Closure a frame without the root page is one the
+            // clock did not advance for (the expected offset moves by one);
+            // under a Closure the root is never heard and the clock never
+            // stalls, so every live frame is at one offset.
+            long expected = -1;
+            long deadNext = -1;   // the dead entry's next ramp index, in order
+            for (std::size_t i = from; i < rec.frames(); ++i) {
+                const float v = rec.samples[i * nch];
+                const bool root = !closure && v > 1.9f;
+                if (!closure && !root) {
+                    if (expected >= 0) expected = (expected + 999) % 1000;
+                    if (std::fabs(v) > 1e-4f) {
+                        const long rp = std::lround((v - 0.25f) / 0.0005f);
+                        if (deadNext < 0) deadNext = (long)(((r.pos % 1000) + 1000) % 1000);
+                        if (rp != deadNext) ++r.noRootWrong;
+                        deadNext = (deadNext + 1) % 1000;
+                        ++r.noRootLive;
+                    }
+                    continue;
+                }
+                const float live = root ? v - 2.0f : v;
+                if (std::fabs(live) < 1e-4f) continue;
+                const long rp  = std::lround((live - 0.25f) / 0.0005f);
+                const long off = (((rp - (long)i) % 1000) + 1000) % 1000;
+                if (expected < 0) expected = r.firstOff = off;
+                ++r.checked;
+                if (off != expected) ++r.shifted;
+                r.lastOff = off;
+            }
+            printf("     %s, BLOCK=%lld: dead entry %lld, clock at %lld when it landed, "
+                   "dropped +%llu, %llu miss frame(s) advanced without audio; %zu live "
+                   "frames checked, %zu off their offset (first %ld, last %ld); %zu live "
+                   "frames without the root page, %zu not the dead entry's\n",
+                   closure ? "Closure" : "no Closure", (long long)BLOCK, r.pos, r.nf,
+                   (unsigned long long)r.dropped, (unsigned long long)r.discarded,
+                   r.checked, r.shifted, r.firstOff, r.lastOff, r.noRootLive, r.noRootWrong);
+            return r;
+        };
+
+        const Result lin = runCase(false);
+        CHECK(lin.lateCommits == 1 && lin.pos >= 0 &&
+                  lin.nf >= lin.pos + (long long)lin.block && lin.discarded == 0,
+              "QBX-448 no Closure: precondition - a DEAD entry, and the miss stalled the clock");
+        CHECK(lin.noRootLive == (std::size_t)lin.block && lin.noRootWrong == 0 &&
+                  lin.dropped == 0,
+              "QBX-448 no Closure: the full miss reads the ring IN ORDER - the dead entry "
+              "is played during the stall, whole and in order, and not dropped (kept)");
+        CHECK(lin.checked > 8192 && lin.shifted == 0,
+              "QBX-448 no Closure: ...and the next root block realigns: no root-page "
+              "frame off its offset");
+
+        const Result clos = runCase(true);
+        CHECK(clos.lateCommits == 1 && clos.pos >= 0 &&
+                  clos.nf >= clos.pos + (long long)clos.block &&
+                  clos.discarded == (std::uint64_t)clos.block,
+              "QBX-448 Closure: precondition - a DEAD entry, and the full miss advanced "
+              "the clock without audio (remedy 3)");
+        // `dropped` alone cannot tell the two apart: before QBX-448 the block's
+        // own entry was dropped after the dead one played. The offset does.
+        CHECK(clos.dropped >= 1 && clos.checked > 8192 && clos.shifted == 0,
+              "QBX-448 Closure: the engine stays the position authority in the miss "
+              "block - the dead entry is DROPPED, and no live frame is off the one "
+              "offset (never played in place of the block's own entry)");
     }
 
     // --- T4: the rate scope ---------------------------------------------
