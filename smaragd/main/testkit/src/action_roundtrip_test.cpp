@@ -763,6 +763,10 @@ const Fixture kFixtures[] = {
       " contains='scrollNeeded=1'/>" },
     { "double-click-control",
       "<double-click-control control='clip-volume' trackPath='0,1'/>" },
+    // QBX-467/468: an add gesture on the real Track Detail panel.
+    { "track-detail-add-gesture",
+      "<track-detail-add-gesture trackPath='$master' gesture='effect-button'"
+      " panelWidth='300' panelHeight='420' expectOpened='1' kind='effects'/>" },
 
     // --- QBX-102: the named UI fonts and the Track Detail sections ----------
     { "assert-ui-fonts",
@@ -1637,6 +1641,9 @@ const LaneRow kLaneRows[] = {
     { "assert-mixer-layout",       Accept, "read-only" },
     { "assert-mixer-pane",         Accept, "read-only" },
     { "assert-track-detail-layout", Accept, "read-only" },
+    // QBX-468 asks it of the master on purpose: what the add row offers
+    // there. It opens a browser that is never shown and submits nothing.
+    { "track-detail-add-gesture",  Accept, "read-only: opens a browser it never shows, submits nothing" },
     { "assert-ui-fonts",           Accept, "read-only" },
     { "assert-track-detail-sections", Accept, "read-only" },
     { "assert-track-head",         Accept, "read-only" },
