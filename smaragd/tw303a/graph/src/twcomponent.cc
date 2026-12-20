@@ -282,7 +282,29 @@ twLatchOutput * twComponent::linkOutput( idx_t idx )
 
 void twComponent::setInput( idx_t idx, twLatchOutput *newOutput )
 {
-    // Guard: bounds check to prevent array overflow
+    // TOPOLOGY is a main-thread job (CONTRACT sub-contract 4), but the SLOT is
+    // read by workers: every render, plan, latency walk and seek snapshots
+    // pInputPlugs_ under mutex() and releases it before calling the producer
+    // (fetchInputPage, seekInputStreams, twRewire/twMixer::seekTo_nolock,
+    // twPluginInsert::pullInputStreaming, ...). So the slot is WRITTEN under
+    // mutex() too, and only the slot: the latch bookkeeping (sharedOutput,
+    // deleteOutput) runs with no component lock held, so this never holds a
+    // consumer's mutex across a call into its producer (plugins CONTRACT
+    // invariant 13), and the old plug is released only after the lock is
+    // dropped. Graph CONTRACT invariant 14 (QBX-470).
+    //
+    // Before QBX-470 the assignment below ran with no lock at all, while a
+    // capture worker inside twRewire::seekTo_nolock dereferenced the same
+    // slot under the rewire's mutex: a torn shared_ptr, and a plug freed under
+    // a reader that had just loaded its raw pointer. STrack::wireAsReturnTrack
+    // re-points every hop on every routing pass, so the window opened on every
+    // edit (ThreadSanitizer, qxa.sampler_routing_cycle_link).
+    //
+    // Caller must NOT hold mutex(): it is not recursive.
+
+    // Guard: bounds check to prevent array overflow. Both sizes are written
+    // only on the main thread (allocPlugs, setNPlugs_nolock), so reading them
+    // here, on the same thread, needs no lock.
     if( idx < 0 || idx >= getNInputs() ) {
         TW_LOGE( "graph", "twComponent::setInput(): idx=%d out of range [0, %d)", (int)idx, (int)getNInputs() );
         return;
@@ -294,41 +316,18 @@ void twComponent::setInput( idx_t idx, twLatchOutput *newOutput )
         return;
     }
 
-    // Avoid unnecessary reconnection: if input is already set to the same output, do nothing
+    // Avoid unnecessary reconnection: if input is already set to the same
+    // output, do nothing. The main thread is the only writer, so this read
+    // cannot race a write.
     if( pInputPlugs_[idx].get() == newOutput ) {
         return;
     }
 
-    if( pInputPlugs_[idx] ) {
-        twLatchOutput* oldPlug = pInputPlugs_[idx].get();
-        twLatch* parentLatch = oldPlug->latchOrNull();
-        if( parentLatch == nullptr ) {
-            // ORPHANED: the producing latch died with its component while we
-            // still held its plug (QBX-155). There is no list to erase from --
-            // ~twLatch already cleared it -- so drop our own reference and
-            // carry on with the rewire. Returning here instead would leave the
-            // dead plug installed, which is how a consumer kept reading a
-            // freed producer.
-            //
-            // This branch used to be unreachable: the back-reference was a
-            // `twLatch &`, so the null test could never fire and the call below
-            // wrote into freed memory.
-            TW_LOGD( "graph",
-                     "twComponent::setInput(): input %d held an ORPHANED plug "
-                     "(its latch is gone); dropping it. QBX-155.", (int)idx );
-            pInputPlugs_[idx] = nullptr;
-            if( !newOutput ) --inputsSet_;
-        } else {
-            parentLatch->deleteOutput( oldPlug );
-            pInputPlugs_[idx] = nullptr;
-            if( !newOutput ) --inputsSet_;
-        }
-    } else {
-        if( newOutput ) ++inputsSet_;
-    }
-    // Share ownership of the plug with the producing latch. Holding a real
-    // shared_ptr (not a no-op wrapper) means an audio-thread snapshot of this
-    // plug keeps it alive across a concurrent deleteOutput/disconnect.
+    // Resolve what will be installed BEFORE taking the lock: these calls go
+    // into the producer's latch.
+    std::shared_ptr<twLatchOutput> installed;
+    std::shared_ptr<twComponent>   parentComp;
+    bool refused = false;
     if( newOutput ) {
         // A plug being INSTALLED must have a live latch: it came from a
         // component that is wiring itself up. An orphaned one would be a bug
@@ -338,28 +337,61 @@ void twComponent::setInput( idx_t idx, twLatchOutput *newOutput )
             TW_LOGE( "graph",
                      "twComponent::setInput(): refusing an ORPHANED plug for "
                      "input %d -- its latch is gone. QBX-155.", (int)idx );
-            pInputPlugs_[idx] = nullptr;
+            refused = true;
+        } else {
+            // Share ownership of the plug with the producing latch. Holding a
+            // real shared_ptr (not a no-op wrapper) means a worker's snapshot
+            // of this plug keeps it alive across a concurrent disconnect.
+            installed = producer->sharedOutput( newOutput );
+            // Auto-detect and track parent component for safe teardown.
+            parentComp = producer->getComponent();
+        }
+    }
+
+    // THE PUBLICATION: one short critical section, nothing called out of it.
+    std::shared_ptr<twLatchOutput> oldPlug;
+    {
+        std::lock_guard<std::mutex> lock( mutex() );
+        oldPlug = std::move( pInputPlugs_[idx] );
+        pInputPlugs_[idx] = installed;
+        // The counter keeps its historical arithmetic (set->unset and
+        // unset->set only), which SStdMixer reads.
+        if( oldPlug && !newOutput )      --inputsSet_;
+        else if( !oldPlug && newOutput ) ++inputsSet_;
+        if( newOutput && !refused ) {
+            // Track the parent as a weak_ptr (non-owning): the parent owns us,
+            // so a strong ref would form a cycle. .lock() in teardown lets
+            // child->teardown() call parent->removeInput(idx) safely when the
+            // parent is still alive.
+            parentComponent_ = parentComp;
+            myInputIndex_ = idx;
+        } else {
+            // Clear parent tracking when input is disconnected (or refused).
             parentComponent_.reset();
             myInputIndex_ = -1;
-            return;
         }
-        pInputPlugs_[idx] = producer->sharedOutput( newOutput );
-
-        // Auto-detect and track parent component for safe teardown
-        // Extract parent from the latch that owns this output
-        std::shared_ptr<twComponent> parentComp = producer->getComponent();
-
-        // Track the parent as a weak_ptr (non-owning): the parent owns us, so a
-        // strong ref would form a cycle. .lock() in teardown lets child->teardown()
-        // call parent->removeInput(idx) safely when the parent is still alive.
-        parentComponent_ = parentComp;
-        myInputIndex_ = idx;
-    } else {
-        pInputPlugs_[idx] = nullptr;
-        // Clear parent tracking when input is disconnected
-        parentComponent_.reset();
-        myInputIndex_ = -1;
     }
+
+    // Detach the old plug from its latch, outside the lock. A worker that
+    // snapshotted it before the swap holds its own shared_ptr, so the object
+    // lives until that worker lets go; dropping `oldPlug` here frees it only
+    // if nobody does.
+    if( oldPlug ) {
+        if( twLatch* parentLatch = oldPlug->latchOrNull() ) {
+            parentLatch->deleteOutput( oldPlug.get() );
+        } else {
+            // ORPHANED: the producing latch died with its component while we
+            // still held its plug (QBX-155). There is no list to erase from --
+            // ~twLatch already cleared it -- so dropping our reference is all
+            // there is to do. Leaving the dead plug installed instead is how a
+            // consumer kept reading a freed producer.
+            TW_LOGD( "graph",
+                     "twComponent::setInput(): input %d held an ORPHANED plug "
+                     "(its latch is gone); dropping it. QBX-155.", (int)idx );
+        }
+        oldPlug.reset();
+    }
+    if( refused ) return;
 
     // Rewiring changes what THIS component produces; its cached/held pages
     // are stale. Scoped (proposal 15): callers that rewire mid-graph are

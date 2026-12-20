@@ -58,13 +58,24 @@ length_t twPluginChain::calcOutputTo( IOVector& dest, idx_t port )
     // thread a reported error, and the RT path reads ready pages with the
     // proposal-16 stale fallback instead. If that ever changes, this lock
     // becomes a priority-inversion hazard on the audio thread and must go.
+    // The input plug is snapshotted under mutex() FIRST and on its own, as
+    // every other reader of pInputPlugs_ does: setInput() publishes the slot
+    // under mutex() (graph CONTRACT invariant 14, QBX-470), and taking it
+    // inside pluginsMutex_ would add a pluginsMutex_ -> mutex() order nothing
+    // else has.
+    std::shared_ptr<twLatchOutput> inPlug;
+    {
+        std::lock_guard<std::mutex> plugLock( mutex() );
+        if( port >= 0 && port < (idx_t)pInputPlugs_.size() ) inPlug = pInputPlugs_[port];
+    }
+
     std::lock_guard<std::mutex> lock( pluginsMutex_ );
 
     if( plugins_.empty() ) {
         // No plugins: passthrough from input via IOVector
-        if( port < (idx_t)pInputPlugs_.size() && pInputPlugs_[port] ) {
+        if( inPlug ) {
             std::vector<sample_t> buffer(dest.length());
-            auto *input = static_cast<twLatchStreamingOutput *>(pInputPlugs_[port].get());
+            auto *input = static_cast<twLatchStreamingOutput *>(inPlug.get());
             length_t len = input->readStreamingData( buffer.data(), dest.length() );
             return dest.copyFrom(IOVector::CreateFromBuffer(buffer.data(), len), 0, len);
         }

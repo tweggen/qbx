@@ -188,6 +188,21 @@ Invariants:
     depth 0), and `assert-render-policy maxDepthDrops= minPlanDepth=` asserts
     both. Measured in M4: the deepest case in the suite reaches the depth
     recorded in proposal 55 "M4 as built" with no drop.
+14. **ONE REVALIDATION IN FLIGHT PER OBJECT** (QBX-470). nextPage is the
+    building worker's alone (invariant 1's two-page model), but pins are per
+    JOB, so two jobs for one object could run on two workers, take the SAME
+    parked nextPage and write it outside every lock -- the first to finish
+    published it, the second went on memcpy'ing into the page readers lock,
+    and its own swap published a null nextPage. So `processRevalidationJob`
+    CLAIMS the object under revalMutex (`IRevalidatable::revalClaim_nolock`)
+    before it touches nextPage. A job that finds the object claimed neither
+    waits nor computes: it leaves its aspects with the claim and unpins, and
+    the holder runs them in further rounds (each on a nextPage of its own,
+    each published) before it releases the claim. Deferred aspects are never
+    re-queued from inside a job (except on pool exhaustion, invariant 2),
+    because a job re-queued there can land after `retireObject()` dropped
+    the object's queue. Gate: schedule_test "QBX-470: the second job for a
+    claimed object deferred".
 
 How to test: `ctest -R schedule_test` (retireObject and retireComponentNodes lifetime/retirement — including 100
 randomized interleavings of a retirement against a running demand — the
