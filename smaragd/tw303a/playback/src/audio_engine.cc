@@ -1074,6 +1074,22 @@ void AudioEngine::maybeFlipReadAhead_(twComponent *root, uint64_t want) {
     }
     fadeLen_  = n;
     fadeDone_ = 0;
+    // QBX-442: A FLIP THAT CARRIES THE PAGE ACROSS AN ARM IS THE ARM SEAM. A
+    // latent track's arm moves the root's path latency (the track leaves the
+    // root) and so the read-ahead, and the flip lands where the page that
+    // drops the arriving track does: the old page (it still HAS the track)
+    // fades into the new alignment's (it lacks it). That is QBX-444's seam,
+    // made by this fade rather than by the adoption branch, which never sees
+    // it (the flip clears the page in hand) - so the pull did not report it,
+    // the ring did not restart its fade-in, and the arriving track was summed
+    // at full on top of the fading old page: doubled for one crossfade
+    // (measured 0.297 against 0.157, live_flip_staying_latent). Reported the
+    // same way, so the caller fades the ring in over these same frames.
+    if (liveArmSeamEpoch_ != 0 && liveSeamFade_ > 0 && fe >= liveArmSeamEpoch_ &&
+        fadeOldPage_ && fadeOldPage_->contentEpoch.load() < liveArmSeamEpoch_) {
+        liveArmSeamStarted_ = true;
+        liveArmSeamFades_.fetch_add(1, std::memory_order_relaxed);
+    }
     // Adopt exactly the target this flip was computed for (pendingReadAhead_
     // may have moved again since; the next batch flips again if so).
     readAhead_.store(pra, std::memory_order_release);

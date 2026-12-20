@@ -234,7 +234,8 @@ QStringList SAssertFrozenLaneAction::knownAttributes() const
              QStringLiteral( "minEarlyChases" ),
              QStringLiteral( "minChaseMisses" ), QStringLiteral( "maxChaseMisses" ),
              QStringLiteral( "maxChaseMissFrames" ),
-             QStringLiteral( "minExcusedCatchUps" ), QStringLiteral( "maxPumpRepositions" ) };
+             QStringLiteral( "minExcusedCatchUps" ), QStringLiteral( "maxPumpRepositions" ),
+             QStringLiteral( "minPreRollTracks" ) };
 }
 
 SApplyResult SAssertFrozenLaneAction::apply( SProject * )
@@ -267,6 +268,7 @@ SApplyResult SAssertFrozenLaneAction::apply( SProject * )
     const qint64 excCu  = lm ? (qint64) lm->pumpExcusedCatchUps() : 0;   // QBX-453
     const qint64 reps   = lm ? (qint64) lm->pumpRepositions() : 0;
     const qint64 busyX  = (qint64) audio::AudioEngine::busyCrossingsServed();   // QBX-464
+    const qint64 preT   = lm ? (qint64) lm->pumpPreRollTracks() : 0;   // QBX-442
     // Fields APPENDED (QBX-323, QBX-325, QBX-336), never inserted: assertions
     // match substrings.
     const QString desc = QStringLiteral( "stallFrames=%1 discardedMissFrames=%2 "
@@ -285,7 +287,9 @@ SApplyResult SAssertFrozenLaneAction::apply( SProject * )
                          + QStringLiteral( " excusedCatchUps=%1 pumpRepositions=%2" )
                                .arg( excCu ).arg( reps )
                          // APPENDED (QBX-464, playback inv. 23).
-                         + QStringLiteral( " busyCrossingsServed=%1" ).arg( busyX );
+                         + QStringLiteral( " busyCrossingsServed=%1" ).arg( busyX )
+                         // APPENDED (QBX-442, playback inv. 24).
+                         + QStringLiteral( " preRollTracks=%1" ).arg( preT );
     bool ok = true;
     auto check = [&]( const char *what, qint64 v, qint64 lo, qint64 hi ) {
         if( lo >= 0 && v < lo ) {
@@ -313,6 +317,7 @@ SApplyResult SAssertFrozenLaneAction::apply( SProject * )
     check( "chaseMissFrames", cmissF, -1, maxChaseMissFrames_ );
     check( "excusedCatchUps", excCu, minExcusedCatchUps_, -1 );
     check( "pumpRepositions", reps, -1, maxPumpRepositions_ );
+    check( "preRollTracks", preT, minPreRollTracks_, -1 );
     if( !ok ) return { false, nullptr };
     qDebug() << "assert-frozen-lane: OK -" << desc;
     return { true, nullptr };
@@ -341,6 +346,7 @@ void SAssertFrozenLaneAction::writeXml( QDomElement &elem ) const
     put( "maxChaseMissFrames", maxChaseMissFrames_ );
     put( "minExcusedCatchUps", minExcusedCatchUps_ );
     put( "maxPumpRepositions", maxPumpRepositions_ );
+    put( "minPreRollTracks", minPreRollTracks_ );
 }
 
 bool SAssertFrozenLaneAction::readXml( const QDomElement &elem, int )
@@ -367,6 +373,7 @@ bool SAssertFrozenLaneAction::readXml( const QDomElement &elem, int )
     maxChaseMissFrames_ = get( "maxChaseMissFrames" );
     minExcusedCatchUps_ = get( "minExcusedCatchUps" );
     maxPumpRepositions_ = get( "maxPumpRepositions" );
+    minPreRollTracks_   = get( "minPreRollTracks" );
     return true;
 }
 

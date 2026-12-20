@@ -6951,6 +6951,222 @@ int main()
     }
 
     // ==================================================================
+    // QBX-442 (playback inv. 24, plugins inv. 72; the author's
+    // `live-latent-effect-is-pre-rolled-at-arm`): A LIVE LATENT EFFECT NEVER
+    // STARTS ON SILENCE OR ON STALE STATE.
+    //
+    // Flip: a VoiceGen with one note from NS, then tw.test.clap.latency at
+    // its default 1000. Stay: a CountingGen with no note (silent), live from
+    // the start, so Flip's arms are KEPT plan repositions. Flip's output at
+    // every frame x is known in closed form - voiceAt(x - L - NS) from
+    // NS + L, 0 before - and every ring entry after each event must equal it:
+    //   (1) THE ARM: Flip arrives (a fresh latency ring); the chain is
+    //       pre-rolled over [P - L, P) at adoption.
+    //   (2) A RESTART WHILE LIVE: the plugin is reset (which makes the fixture
+    //       ask for a restart) and the slot's latency poll honours it - the
+    //       ring empty mid-stream, no reposition; the slot refills it from the
+    //       bypass line (the insert's input history).
+    //   (3) A SEEK BACK: every chain starts over at the new position; the
+    //       bypass line's history is the old timeline's and is not read.
+    //   (4) A RE-ARM after the slot was released and rendered elsewhere (the
+    //       freeze path's out-of-order page leaves other material in its ring).
+    // Sabotage (QBX-442's PR): no chain pre-roll fails (1), (3), (4); no
+    // refill fails (2).
+    // ==================================================================
+    {
+        printf("\n=== QBX-442: a live latent effect never starts on silence or stale state ===\n");
+        const length_t BLOCK = 1024;
+        const offset_t L     = 1000;
+        const std::int64_t NS = 300000;
+        const int rate = (int)env.getSRate();
+
+        twPluginDescriptor dLat;
+        dLat.format = "clap";
+        dLat.uid    = "tw.test.clap.latency";
+        dLat.path   = TW_TESTCLAP_PATH;
+        dLat.name   = "Smaragd Test Latency";
+        auto lat = std::make_shared<twPluginSlotProcessor>(
+            env, [dLat] { return pluginRegistry().instantiate(dLat); },
+            twPluginIoLayout{ 2, 2 });
+        lat->setChannelCount(2);
+        CHECK(lat->latencyFrames() == (std::uint32_t)L, "QBX-442: the fixture reports 1000");
+
+        VoiceGen **vslot = new VoiceGen *(nullptr);
+        auto gen = std::make_shared<twPluginSlotProcessor>(
+            env,
+            [vslot]() -> std::unique_ptr<twPlugin> {
+                VoiceGen *v = new VoiceGen();
+                *vslot = v;
+                return std::unique_ptr<twPlugin>(v);
+            },
+            twPluginIoLayout{ 0, 2 });
+        gen->setChannelCount(2);
+        delete vslot;
+        gen->setEventSource(std::make_shared<OneNoteSource>(NS, 100000000, 69, 69));
+
+        CountingGen *cslot = nullptr;
+        CountingGen **cs = new CountingGen *(nullptr);
+        auto stay = std::make_shared<twPluginSlotProcessor>(
+            env,
+            [cs]() -> std::unique_ptr<twPlugin> {
+                CountingGen *g = new CountingGen();
+                *cs = g;
+                return std::unique_ptr<twPlugin>(g);
+            },
+            twPluginIoLayout{ 0, 2 });
+        stay->setChannelCount(2);
+        cslot = *cs;
+        delete cs;
+        (void)cslot;
+        stay->setLiveOwned(true);
+
+        auto makePlan = [&](bool withFlip) {
+            auto plan = std::make_shared<twLivePlan>();
+            plan->blockFrames = BLOCK;
+            plan->sampleRate  = rate;
+            plan->transport.playing     = true;
+            plan->transport.feedEnabled = true;
+            twLiveTrackPlan s;
+            s.name = "stay"; s.key = 0x4421; s.channels = 2;
+            s.inserts.push_back(stay);
+            plan->tracks.push_back(std::move(s));
+            twLiveTrackPlan out;
+            out.name = "out"; out.key = 0x4423; out.channels = 2;
+            out.liveChildren.push_back(0);
+            if (withFlip) {
+                twLiveTrackPlan f;
+                f.name = "flip"; f.key = 0x4422; f.channels = 2;
+                f.inserts.push_back(gen);
+                f.inserts.push_back(lat);
+                plan->tracks.push_back(std::move(f));
+                out.liveChildren.push_back(1);
+            }
+            plan->tracks.push_back(std::move(out));
+            plan->outputTrack = (int)plan->tracks.size() - 1;
+            plan->computeLatency(false);
+            return plan;
+        };
+        auto p1 = makePlan(false);
+        auto p2 = makePlan(true);
+        CHECK(p1->finalize() && p2->finalize(), "QBX-442: the plans finalize");
+        CHECK(p2->tracks[1].ownLatency == (std::uint32_t)L && p2->tracks[0].alignDelay == (std::uint32_t)L,
+              "QBX-442: Flip's path is the latency, Stay is aligned to it");
+        auto expect = [&](offset_t x) -> float {
+            return ( x - L >= NS ) ? VoiceGen::voiceAt(x - L - NS) : 0.0f;
+        };
+
+        twLiveMixRing ring;
+        ring.reset(2, (std::uint32_t)BLOCK, p2->requiredRingDepth());
+        twEngineClock clock;
+        LiveGraphPump pump(ring, clock);
+        pump.setPlan(p1);
+
+        struct Phase { std::size_t entries = 0, bad = 0; offset_t firstBad = -1; float got = 0, want = 0; };
+        std::thread th([&] {
+            Phase ph;
+            auto drain = [&] {
+                twLiveRingEntry e;
+                while (ring.peek(e)) {
+                    ++ph.entries;
+                    for (std::uint32_t i = 0; i < e.frames; ++i) {
+                        const offset_t x = e.startPos + (offset_t)i;
+                        const float w = expect(x);
+                        for (std::size_t c = 0; c < 2; ++c) {
+                            const float g = e.channel(c)[i];
+                            if (std::fabs(g - w) > 1e-6f) {
+                                if (!ph.bad) { ph.firstBad = x; ph.got = g; ph.want = w; }
+                                ++ph.bad;
+                            }
+                        }
+                    }
+                    ring.pop();
+                }
+            };
+            auto quiet = [&] { twLiveRingEntry e; while (ring.peek(e)) ring.pop(); };
+            std::int64_t nf = NS + 20000;
+            auto play = [&](int blocks, bool check) {
+                for (int i = 0; i < blocks; ++i) {
+                    nf += BLOCK;
+                    clock.stamp(nf - BLOCK, nf, 0);
+                    while (pump.renderOneBlock()) {}
+                    if (check) drain(); else quiet();
+                }
+            };
+            auto report = [&](const char *what) {
+                if (ph.bad)
+                    printf("     %s: %zu bad sample(s) in %zu entries, the first at %lld: %g (want %g)\n",
+                           what, ph.bad, ph.entries, (long long)ph.firstBad, (double)ph.got,
+                           (double)ph.want);
+                const bool ok = ph.entries > 0 && ph.bad == 0;
+                ph = Phase{};
+                return ok;
+            };
+            clock.stamp(nf - BLOCK, nf, 0);
+            while (pump.renderOneBlock()) {}
+            quiet();
+            play(8, false);
+
+            // (1) THE ARM.
+            gen->setLiveOwned(true);
+            lat->setLiveOwned(true);
+            pump.setPlan(p2, /*keptReposition=*/true);
+            play(12, true);
+            CHECK(report("arm"), "QBX-442 (1): the arriving latent chain plays its material from "
+                                 "its first frame (pre-rolled at the arm, no silence)");
+            CHECK(pump.preRolls() >= 1, "QBX-442 (1): ...one chain pre-roll counted");
+
+            // (2) A RESTART WHILE LIVE, between two blocks.
+            const std::uint64_t refills0 = twPluginSlotProcessor::liveRefills();
+            lat->resetInstances();   // the fixture now asks for a restart
+            const twPluginSlotProcessor::LatencyRead r = lat->pollLatency(false);
+            CHECK(r.restarted, "QBX-442 (2): the slot honoured the fixture's restart");
+            play(12, true);
+            CHECK(report("restart"), "QBX-442 (2): a restart of the live latent effect leaves no "
+                                     "hole (refilled from its input history)");
+            CHECK(twPluginSlotProcessor::liveRefills() > refills0,
+                  "QBX-442 (2): ...counted as a live refill");
+
+            // (3) A SEEK BACK while playing.
+            pump.requestReposition();
+            nf = NS + 8000;
+            play(12, true);
+            CHECK(report("seek"), "QBX-442 (3): after a seek the chain plays the new position's "
+                                  "material from its first frame, not the old timeline's");
+
+            // (4) DISARM, RELEASE, A FOREIGN RENDER, RE-ARM.
+            pump.setPlan(p1, true);
+            play(4, false);
+            gen->setLiveOwned(false);
+            lat->setLiveOwned(false);
+            {
+                std::vector<float> a((std::size_t)BLOCK, 0.9f), b((std::size_t)BLOCK, 0.9f);
+                std::vector<float> o0((std::size_t)BLOCK), o1((std::size_t)BLOCK);
+                const float *in[2] = { a.data(), b.data() };
+                float *out[2] = { o0.data(), o1.data() };
+                for (int k = 0; k < 4; ++k)
+                    lat->render(in, out, BLOCK, 900000 + (offset_t)k * BLOCK, true, rate);
+            }
+            play(4, false);
+            gen->setLiveOwned(true);
+            lat->setLiveOwned(true);
+            pump.setPlan(p2, true);
+            play(12, true);
+            CHECK(report("re-arm"), "QBX-442 (4): a re-arm plays the material from its first frame "
+                                    "(no stale ring, no silence)");
+
+            // (5) A SEEK TO FRAME 0: there is nothing before 0 to pre-roll, so
+            // the chain starts fresh there and plays silence until the note -
+            // never the old timeline's material out of the effect's buffer.
+            pump.requestReposition();
+            nf = -(std::int64_t)BLOCK;
+            play(8, true);
+            CHECK(report("seek to 0"), "QBX-442 (5): after a seek to 0 the chain starts fresh "
+                                       "(silence, not the old timeline's material)");
+        });
+        th.join();
+    }
+
+    // ==================================================================
     // QBX-443 (the author's decision `live-flip-chase-early-missed-block-
     // is-a-bound`; inv. 17 as amended): A KEPT REPOSITION THAT CHANGES A
     // PROCESSOR'S MAPPING CHASES IT WHEN THE PLAN IS ADOPTED, NOT IN THE

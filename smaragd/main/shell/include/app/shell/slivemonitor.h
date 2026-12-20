@@ -360,6 +360,11 @@ public:
     std::uint64_t pumpEarlyChases() const;
     std::uint64_t pumpChaseMisses() const;
     std::uint64_t pumpChaseMissFrames() const;
+    /// QBX-442 (playback inv. 24): the tracks the pump PRE-ROLLED because they
+    /// started over (an arrival, or every track after a seek) - which an
+    /// arriving track's chase now is (LiveGraphPump::preRollTracks()); 0
+    /// without a pump. Cumulative over the pump's life.
+    std::uint64_t pumpPreRollTracks() const;
     /// QBX-453: the pump's EXCUSED catch-ups - falls-behind past
     /// kLiveCatchUpMaxFrames that its own chase or catch-up had made, caught
     /// up instead of repositioned (LiveGraphPump::excusedCatchUps()) - and

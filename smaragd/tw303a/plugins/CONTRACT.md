@@ -1915,3 +1915,27 @@ different views of the same type.
     to one block - the window the pre-rendered tail closes for the top-level
     hand-back only. Counted with `liveOwnedRefusals()` by
     `resetLiveOwnedCounters()`.
+
+72. **A LIVE-OWNED EFFECT STARTING A FRESH RUN IS RESET, AND A LATENT ONE IS
+    REFILLED FROM ITS OWN INPUT (QBX-442).** In `render()`'s positional effect
+    branch, a live-owned slot with no continuity (`setLiveOwned()`, a restart
+    honoured by the latency poll - deactivate + activate + reset -, a
+    re-prepare, the pump's `forgetContinuity()`) resets its instances - it
+    never carries on from whatever its buffer held - and, when the caller
+    hands a `twLiveInputHistory`, pre-rolls the effect over min(K, frames())
+    frames of it, K = `effectPreRollLength()` (inv. 40's formula), the output
+    discarded, chunk by chunk (`refillEffect_nolock()`). The history is read
+    under the slot's own lock, only when the slot itself decides the refill,
+    so a restart between the pump's decision and the render cannot slip
+    through. The pump hands the insert's D13 BYPASS LINE (proposal 60 M10:
+    fed the insert's input on every block), and only the frames of the
+    current timeline (`DelayLine::timeline`, zeroed at a seek: playback inv.
+    24); never in its chain pre-roll, whose positions are not the line's
+    newest. A frozen caller hands none, and its render is unchanged: the
+    branch is gated on `liveOwned_`. A zero-latency live effect is reset
+    there too (it used to continue the last frozen page's state).
+    Measured before: a same-value Latency re-report while Flip was LIVE made
+    the poll restart the live-owned processor and Flip was silent exactly
+    4800 frames each time. Counted: `liveRefills()` (process-wide, reset by
+    `resetLiveOwnedCounters()`). Gates: `playback_test` "QBX-442" (2),
+    `live_latent_rearm_siblings` (A).

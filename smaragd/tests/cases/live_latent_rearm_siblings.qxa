@@ -1,0 +1,166 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-442 (playback inv. 24, plugins inv. 72): A LIVE LATENT EFFECT NEVER
+  STARTS ON SILENCE OR ON STALE STATE - the siblings of
+  live_flip_staying_latent's second arm. Stay (0): the test sine, E4 at
+  velocity 20, hard LEFT, armed at 1 s in every section. Flip (1): the test
+  sine, A4 at velocity 20, through tw.test.clap.latency at 4800, hard RIGHT.
+  Constrain off. Flip's channel (right) is gated by gap and sine-predictor
+  windows; Stay's is not (QBX-441 owns its alignment line).
+
+  (A) restart.wav - A RESTART WHILE LIVE, NO REPOSITION. Flip armed at 2 s and
+      kept; at 3 s and 4 s its Latency is set to the value it has, which the
+      fixture answers with request_restart (it re-reports on every value, as
+      iPlug2 does), and the slot honours it on the LIVE-OWNED processor:
+      deactivate + activate + reset empty its ring mid-stream. The fix refills
+      it from the pump's history of its input (the D13 bypass line).
+  (B) tail.wav - A RE-ARM INSIDE THE HAND-BACK TAIL. Flip armed at 2 s,
+      disarmed at 3 s, armed again at 3.5 s, while the tail worker may still
+      be rendering the 4 s tail of its departure.
+  (C) seek.wav - A SEEK WHILE ARMED. Flip armed at 2 s; at 3 s the locator is
+      set back to 1 s while playing. The chain is pre-rolled at the seek's
+      position, not continued from the timeline the seek left.
+  (D) fold.wav - A TRACK INSIDE A FOLDER. As (B) of live_flip_staying_latent
+      with the latent sine C inside the folder Fold (right): C armed at 2 s,
+      disarmed at 3 s, armed again at 4 s.
+
+  MEASURED ON MAIN (23c0b08d), Flip's channel: (A) silent 145408+4800 and
+  194560+4800, exactly the latency, at each same-value re-report; (B)
+  silent 98423+4681 at the first arm and 171127+4681 at the re-arm inside
+  the tail; (C) silent 98423+4681 at the arm, then residual 0.171 / 0.204
+  at 149184 / 150208 after the seek (the old timeline's material out of the
+  insert); (D) silent 98423+4681 and 194671+4689 at both arms. On the fix:
+  no silent run anywhere, residual below 0.0002 inside every window. The
+  fix's three parts each fail this case when sabotaged (no chain pre-roll;
+  no refill; no arm-seam report at the read-ahead flip).
+  NOT GATED: Flip's disarm at 3 s (sine residual 0.064 at 148480, on main
+  and on the fix alike: see live_flip_staying_latent), and the seek's own
+  crossfade at 144384 (residual 0.020; a locate cuts the stream there).
+  Env (CMakeLists.txt): SMARAGD_CAPTURE_SPEED=1, RUN_SERIAL.
+-->
+<SActionScript version="1" name="live_latent_rearm_siblings">
+
+  <setup project="new"/>
+
+  <actions>
+    <set-option key="transport/constrainDelayCompensation" value="false"
+                restoreAtExit="1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <set-track-name trackPath="0" name="Stay"/>
+    <set-track-name trackPath="1" name="Flip"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <insert-plugin trackPath="1" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <insert-plugin trackPath="1" slotIndex="1" format="clap"
+                   uid="tw.test.clap.latency" name="Smaragd Test Latency" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <set-plugin-param trackPath="1" slotIndex="1" paramId="1" value="4800"/>
+    <assert-plugin-latency trackPath="1" slotIndex="1" contains="cached=4800|"/>
+    <insert-midi-clip trackPath="0" timePos="0" duration="15360" name="StayClip"/>
+    <add-note clip="0,0" tick="960" dur="12480" key="64" velocity="20" channel="0"/>
+    <insert-midi-clip trackPath="1" timePos="0" duration="15360" name="FlipClip"/>
+    <add-note clip="1,0" tick="960" dur="12480" key="69" velocity="20" channel="0"/>
+    <set-track-pan trackPath="0" pan="-1"/>
+    <set-track-pan trackPath="1" pan="1"/>
+    <set-track-input trackPath="0" input="midi:capture:any"/>
+    <set-track-input trackPath="1" input="midi:capture:any"/>
+
+    <!-- ===== (A) a restart while live ================================ -->
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead position="48000" timeoutMs="30000"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-playhead position="96000" timeoutMs="30000"/>
+    <arm-track trackPath="1" armed="1"/>
+    <wait-playhead position="144000" timeoutMs="30000"/>
+    <set-plugin-param trackPath="1" slotIndex="1" paramId="1" value="4800"/>
+    <wait-playhead position="192000" timeoutMs="30000"/>
+    <set-plugin-param trackPath="1" slotIndex="1" paramId="1" value="4800"/>
+    <wait-playhead position="264000" timeoutMs="30000"/>
+    <toggle-playback play="0"/>
+    <arm-track trackPath="1" armed="0"/>
+    <arm-track trackPath="0" armed="0"/>
+    <wait-ms ms="300"/>
+    <dump-playback-capture filename="restart.wav" minFrames="260000"/>
+    <assert-audio-continuity filename="restart.wav" channel="1" startFrame="52000" frameCount="200000" maxGapFrames="64" maxStep="-1" silenceLevel="0.002"/>
+    <assert-audio-continuity filename="restart.wav" channel="1" startFrame="90000" frameCount="160000" maxGapFrames="-1" maxStep="-1"
+                             frequency="440" maxResidual="0.01"/>
+
+    <!-- ===== (B) a re-arm inside the hand-back tail ================== -->
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead position="48000" timeoutMs="30000"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-playhead position="96000" timeoutMs="30000"/>
+    <arm-track trackPath="1" armed="1"/>
+    <wait-playhead position="144000" timeoutMs="30000"/>
+    <arm-track trackPath="1" armed="0"/>
+    <wait-playhead position="168000" timeoutMs="30000"/>
+    <arm-track trackPath="1" armed="1"/>
+    <wait-playhead position="264000" timeoutMs="30000"/>
+    <toggle-playback play="0"/>
+    <arm-track trackPath="1" armed="0"/>
+    <arm-track trackPath="0" armed="0"/>
+    <wait-ms ms="300"/>
+    <dump-playback-capture filename="tail.wav" minFrames="260000"/>
+    <assert-audio-continuity filename="tail.wav" channel="1" startFrame="52000" frameCount="200000" maxGapFrames="64" maxStep="-1" silenceLevel="0.002"/>
+    <assert-audio-continuity filename="tail.wav" channel="1" startFrame="160000" frameCount="90000" maxGapFrames="-1" maxStep="-1"
+                             frequency="440" maxResidual="0.01"/>
+
+    <!-- ===== (C) a seek while armed ================================== -->
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead position="48000" timeoutMs="30000"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-playhead position="96000" timeoutMs="30000"/>
+    <arm-track trackPath="1" armed="1"/>
+    <wait-playhead position="144000" timeoutMs="30000"/>
+    <set-locator position="48000"/>
+    <wait-ms ms="2000"/>
+    <toggle-playback play="0"/>
+    <arm-track trackPath="1" armed="0"/>
+    <arm-track trackPath="0" armed="0"/>
+    <wait-ms ms="300"/>
+    <dump-playback-capture filename="seek.wav" minFrames="200000"/>
+    <assert-audio-continuity filename="seek.wav" channel="1" startFrame="52000" frameCount="148000" maxGapFrames="64" maxStep="-1" silenceLevel="0.002"/>
+    <assert-audio-continuity filename="seek.wav" channel="1" startFrame="90000" frameCount="50000" maxGapFrames="-1" maxStep="-1"
+                             frequency="440" maxResidual="0.01"/>
+    <assert-audio-continuity filename="seek.wav" channel="1" startFrame="146000" frameCount="50000" maxGapFrames="-1" maxStep="-1"
+                             frequency="440" maxResidual="0.01"/>
+
+    <!-- ===== (D) a track inside a folder ============================= -->
+    <add-track index="-1"/>
+    <reparent-track source="1" destParent="2" destIndex="-1"/>
+    <set-track-name trackPath="1" name="Fold"/>
+    <set-track-pan trackPath="1" pan="1"/>
+    <set-track-pan trackPath="1,0" pan="0"/>
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead position="48000" timeoutMs="30000"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-playhead position="96000" timeoutMs="30000"/>
+    <arm-track trackPath="1,0" armed="1"/>
+    <wait-playhead position="144000" timeoutMs="30000"/>
+    <arm-track trackPath="1,0" armed="0"/>
+    <wait-playhead position="192000" timeoutMs="30000"/>
+    <arm-track trackPath="1,0" armed="1"/>
+    <wait-playhead position="264000" timeoutMs="30000"/>
+    <toggle-playback play="0"/>
+    <arm-track trackPath="1,0" armed="0"/>
+    <arm-track trackPath="0" armed="0"/>
+    <wait-ms ms="300"/>
+    <dump-playback-capture filename="fold.wav" minFrames="260000"/>
+    <assert-audio-continuity filename="fold.wav" channel="1" startFrame="52000" frameCount="200000" maxGapFrames="64" maxStep="-1" silenceLevel="0.002"/>
+    <assert-audio-continuity filename="fold.wav" channel="1" startFrame="186000" frameCount="24000" maxGapFrames="-1" maxStep="-1"
+                             frequency="440" maxResidual="0.01"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="2"/>
+  </assertions>
+
+</SActionScript>

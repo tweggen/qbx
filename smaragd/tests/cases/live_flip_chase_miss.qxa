@@ -97,12 +97,14 @@
     <toggle-playback play="0"/>
     <dump-playback-capture filename="miss.wav" minFrames="295000"/>
 
-    <!-- COUNTED: the pump chased early (Fold and Late) and missed ONCE. Its
+    <!-- COUNTED: the pump chased Fold's instrument early and missed ONCE
+         (QBX-442, playback inv. 24: Late ARRIVES, so its chain is pre-rolled
+         at adoption, counted in preRollTracks, not chased early). Its
          frames are the RT's loss: 3072 measured on a quiet box; bounded at
          8192, twice the catch-up bound, so a loaded runner whose pump falls
          behind past a catch-up (and chases again, QBX-453) still reads as
          this one miss and not as a failure of the count. -->
-    <assert-frozen-lane minEarlyChases="2" minChaseMisses="1" maxChaseMisses="1"
+    <assert-frozen-lane minEarlyChases="1" minPreRollTracks="1" minChaseMisses="1" maxChaseMisses="1"
                         maxChaseMissFrames="8192"/>
     <!-- ...and the hole on Back's channel IS that miss: a silent run the pump
          did not count fails here. -->

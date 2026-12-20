@@ -596,7 +596,15 @@ std::atomic<std::uint64_t> g_liveOwnedRefusals{ 0 };
 // NOT live-owned - the pump (or its tail worker) rendering what the freeze
 // path may be rendering too. The hand-back's old tail did exactly that.
 std::atomic<std::uint64_t> g_liveReleasedRenders{ 0 };
+// QBX-442 (plugins inv. 72): live latent effects refilled from the pump's
+// history of their input at a fresh run.
+std::atomic<std::uint64_t> g_liveRefills{ 0 };
 }  // namespace
+
+std::uint64_t twPluginSlotProcessor::liveRefills()
+{
+    return g_liveRefills.load( std::memory_order_relaxed );
+}
 
 std::uint64_t twPluginSlotProcessor::liveOwnedRefusals()
 {
@@ -612,6 +620,7 @@ void twPluginSlotProcessor::resetLiveOwnedCounters()
 {
     g_liveOwnedRefusals.store( 0, std::memory_order_relaxed );
     g_liveReleasedRenders.store( 0, std::memory_order_relaxed );
+    g_liveRefills.store( 0, std::memory_order_relaxed );
 }
 
 void twPluginSlotProcessor::setLiveOwned( bool owned )
@@ -1871,6 +1880,37 @@ void twPluginSlotProcessor::preRollEffect_nolock( const sample_t *const *preIn,
     }
 }
 
+// QBX-442 (plugins inv. 72): preRollEffect_nolock() with its input read out
+// of the pump's history of this insert, one chunk at a time, so the refill
+// needs a chunk of scratch however long K is.
+void twPluginSlotProcessor::refillEffect_nolock( const twLiveInputHistory &hist,
+                                                 length_t k, offset_t startPos )
+{
+    if( preDiscard_.size() < (std::size_t)nChannels_ )
+        preDiscard_.resize( (std::size_t)nChannels_ );
+    for( std::vector<sample_t> &b : preDiscard_ )
+        if( b.size() < (std::size_t)kChunkFrames ) b.resize( (std::size_t)kChunkFrames );
+    if( refillIn_.size() < (std::size_t)nChannels_ )
+        refillIn_.resize( (std::size_t)nChannels_ );
+    for( std::vector<sample_t> &b : refillIn_ )
+        if( b.size() < (std::size_t)kChunkFrames ) b.resize( (std::size_t)kChunkFrames );
+    refillInPtrs_.resize( (std::size_t)nChannels_ );
+    preInPtrs_.resize( (std::size_t)nChannels_ );
+    preOutPtrs_.resize( (std::size_t)nChannels_ );
+    for( idx_t c = 0; c < nChannels_; ++c ) {
+        refillInPtrs_[(std::size_t)c] = refillIn_[(std::size_t)c].data();
+        preInPtrs_[(std::size_t)c]    = refillIn_[(std::size_t)c].data();
+        preOutPtrs_[(std::size_t)c]   = preDiscard_[(std::size_t)c].data();
+    }
+    const offset_t p0 = startPos - (offset_t)k;
+    for( length_t off = 0; off < k; off += kChunkFrames ) {
+        const length_t n = std::min<length_t>( kChunkFrames, k - off );
+        hist.read( refillInPtrs_.data(), nChannels_, k - off, n );
+        runChunked_nolock( preInPtrs_.data(), preOutPtrs_.data(), n,
+                           p0 + (offset_t)off, true );
+    }
+}
+
 // ---------------------------------------------------------------- the render
 
 void twPluginSlotProcessor::render( const sample_t *const *in, sample_t **out,
@@ -1879,7 +1919,8 @@ void twPluginSlotProcessor::render( const sample_t *const *in, sample_t **out,
                                     std::shared_ptr<twOutputPage> *auxOut,
                                     const sample_t *const *key, idx_t keyCh,
                                     const sample_t *const *preIn, length_t preLen,
-                                    std::uint32_t automationLag )
+                                    std::uint32_t automationLag,
+                                    const twLiveInputHistory *liveHistory )
 {
     if( auxOut ) auxOut->reset();
     if( len <= 0 ) return;
@@ -2111,6 +2152,38 @@ void twPluginSlotProcessor::render( const sample_t *const *in, sample_t **out,
             TW_LOGD( "plugins", "[slot] latent effect pre-roll of %lld frames to %lld",
                      (long long)k, (long long)startPos );
             preRollEffect_nolock( preIn, k, startPos - (offset_t)k );
+        }
+        // QBX-442 (plugins inv. 72): A LIVE-OWNED EFFECT STARTING A FRESH RUN
+        // IS RESET, AND A LATENT ONE REFILLED. effectPreRoll_nolock() is 0
+        // for a live-owned slot (the pump hands no preIn), and a run with no
+        // continuity - setLiveOwned(), a restart (request_restart honoured:
+        // deactivate + activate + reset), a re-prepare, the pump's own
+        // forgetContinuity() - took neither branch above: the effect carried
+        // on from whatever its buffer held. At an arm that was the tail of
+        // the last FROZEN page the freeze path rendered, seconds away (a
+        // step at P + latency); after a restart, an emptied ring (silence for
+        // the latency, mid-stream). So it is reset here, and a latent one is
+        // pre-rolled over its own past input when the pump holds it
+        // (twLiveInputHistory, the D13 bypass line): the insert then answers
+        // at P what an uninterrupted run would have. Where the pump holds
+        // none for this timeline (an arrival, a seek) it pre-rolls the whole
+        // chain before P itself (playback inv. 24) and hands nothing here.
+        if( liveOwned_ && !haveLastEnd_ && mode_ != twPluginSlotMode::Transparent &&
+            !instances_.empty() && !bypass_.load( std::memory_order_acquire ) ) {
+            resetInstances_nolock();
+            length_t kr = effectPreRollLength( effectLatency_.load( std::memory_order_acquire ),
+                                               startPos,
+                                               sampleRate > 0 ? sampleRate : preparedRate_ );
+            if( kr > 0 && liveHistory )
+                kr = std::min<length_t>( kr, liveHistory->frames() );
+            else
+                kr = 0;
+            if( kr > 0 ) {
+                TW_LOGD( "plugins", "[slot] live latent effect refilled from its input "
+                         "history: %lld frames to %lld", (long long)kr, (long long)startPos );
+                refillEffect_nolock( *liveHistory, kr, startPos );
+                g_liveRefills.fetch_add( 1, std::memory_order_relaxed );
+            }
         }
         lastEnd_     = startPos + (offset_t)len;
         haveLastEnd_ = true;

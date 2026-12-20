@@ -84,9 +84,21 @@ namespace twlive {
 // channels, `frames` each; null = silence) is what the pump sums at
 // plan.tailParent in place of the masked children. Pump or tail worker thread;
 // no allocation.
+//
+// `preRoll` (QBX-442, playback inv. 24): non-null renders the track as part
+// of the pump's CHAIN PRE-ROLL before an arrival or a reposition - output
+// discarded by the caller, so no counter moves for it: no input is pulled
+// (a device stream is consumed only by the blocks the RT plays; the pre-roll
+// runs on silence there), a live child is summed only if it is pre-rolled too
+// ((*preRoll)[child] != 0; its scratch holds this pre-roll block), the frozen
+// inputs are read without retaining a page, without the read-offset crossfade
+// and without counting a miss, and no insert is handed its input history.
+// Everything stateful the block would touch - the inserts' runs, the bypass
+// and alignment lines - is advanced exactly as a block at `pos` would.
 void renderLiveTrack( twLiveRenderState &rs, const twLivePlan &plan, int index,
                       length_t frames, offset_t pos,
-                      const float *const *tailBlock = nullptr, idx_t tailCh = 0 );
+                      const float *const *tailBlock = nullptr, idx_t tailCh = 0,
+                      const std::vector<char> *preRoll = nullptr );
 
 // Sum one frozen input's page at `pos` into `dst` (planar, `channels` x
 // `frames`). Returns false on a miss - silence for that input this block.

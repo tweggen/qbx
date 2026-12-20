@@ -19,8 +19,9 @@
   delay line for the first time, and a line inserted into a running stream
   reads silence for its delay (twLivePlan::carryDelayLine); the windows on
   Stay start after it. (2) Flip's own channel is silent for ~4680 frames at
-  its SECOND arm (its latent insert starts empty). Flip's channel is
-  asserted over its first arm only. Filed: (1) QBX-441, (2) QBX-442.
+  its SECOND arm (its latent insert starts empty). Flip's channel was
+  asserted over its first arm only. Filed: (1) QBX-441, (2) QBX-442 (now
+  gated, see below).
   QBX-454 (design S, closing QBX-440): Flip's channel is asserted THROUGH both
   disarms (gap and level windows, its second arm's QBX-442 hole left out:
   [190000, 206000)) in all three sections, and Stay's windows stand under the
@@ -47,6 +48,25 @@
   history), every run; left to QBX-442: Flip's channel silent 194671+9489
   at its second arm. Sections (A)/(B) do not reach the defect: Stay's line
   goes to delay 0 at the disarm there, which reads no history.
+
+  QBX-442 (playback inv. 24, plugins inv. 72): Flip's channel (right) is now
+  asserted THROUGH its second arm in every section, one gap window from
+  52000 to the end (maxGapFrames 64), sine-predictor windows (440 Hz,
+  maxResidual 0.01) over both arms and level windows after the second; and
+  (D) - growc.wav - runs (C) with constrain ON (D stays 0, Flip at 9600).
+  MEASURED ON MAIN (23c0b08d, this case): Flip silent 194671+4689 at its
+  second arm in (A) and (B), 194671+9489 in (C) and (D); at its FIRST arm
+  Flip played the last frozen page's material for its latency and then
+  stepped (residual 0.123 at 103104, 107904 at 9600). The pump never
+  pre-rolled a live-owned effect, and the freeze path's resets (the fixture
+  asks for a restart on each) left the re-armed insert empty. With the
+  chain pre-roll alone the latent ARM SEAM doubled Flip for one crossfade
+  (0.297 against 0.157 at 98304, residual 0.108): the read-ahead flip the
+  arm causes did not report the seam, fixed in the same change.
+  NOT GATED, out of QBX-442: with D moving (constrain off), Flip's DISARMS
+  leave a sine residual of 0.064 (148480) and 0.090 (244736), on main and
+  on the fix alike (a 4800-frame jump of a 440 Hz sine is phase-exact, so
+  this is not the jump itself); the windows stop short of them.
   Env (CMakeLists.txt): SMARAGD_CAPTURE_SPEED=1, RUN_SERIAL.
 -->
 <SActionScript version="1" name="live_flip_staying_latent">
@@ -100,8 +120,11 @@
     <toggle-playback play="0"/>
     <dump-playback-capture filename="lat.wav" minFrames="330000"/>
     <assert-audio-continuity filename="lat.wav" channel="0" startFrame="108000" frameCount="216000" maxGapFrames="64" maxStep="-1" silenceLevel="0.002"/>
-    <assert-audio-continuity filename="lat.wav" channel="1" startFrame="52000" frameCount="138000" maxGapFrames="64" maxStep="-1" silenceLevel="0.002"/>
-    <assert-audio-continuity filename="lat.wav" channel="1" startFrame="206000" frameCount="118000" maxGapFrames="64" maxStep="-1" silenceLevel="0.002"/>
+    <assert-audio-continuity filename="lat.wav" channel="1" startFrame="52000" frameCount="272000" maxGapFrames="64" maxStep="-1" silenceLevel="0.002"/>
+    <assert-audio-continuity filename="lat.wav" channel="1" startFrame="90000" frameCount="24000" maxGapFrames="-1" maxStep="-1"
+                             frequency="440" maxResidual="0.01"/>
+    <assert-audio-continuity filename="lat.wav" channel="1" startFrame="186000" frameCount="24000" maxGapFrames="-1" maxStep="-1"
+                             frequency="440" maxResidual="0.01"/>
     <assert-audio-energy filename="lat.wav" channel="0" startFrame="108000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
     <assert-audio-energy filename="lat.wav" channel="0" startFrame="116000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
     <assert-audio-energy filename="lat.wav" channel="0" startFrame="124000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
@@ -146,6 +169,9 @@
     <assert-audio-energy filename="lat.wav" channel="1" startFrame="164000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
     <assert-audio-energy filename="lat.wav" channel="1" startFrame="172000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
     <assert-audio-energy filename="lat.wav" channel="1" startFrame="180000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="lat.wav" channel="1" startFrame="188000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="lat.wav" channel="1" startFrame="196000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="lat.wav" channel="1" startFrame="200000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
     <assert-audio-energy filename="lat.wav" channel="1" startFrame="208000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
     <assert-audio-energy filename="lat.wav" channel="1" startFrame="216000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
     <assert-audio-energy filename="lat.wav" channel="1" startFrame="224000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
@@ -184,8 +210,11 @@
     <toggle-playback play="0"/>
     <dump-playback-capture filename="latc.wav" minFrames="330000"/>
     <assert-audio-continuity filename="latc.wav" channel="0" startFrame="108000" frameCount="216000" maxGapFrames="64" maxStep="-1" silenceLevel="0.002"/>
-    <assert-audio-continuity filename="latc.wav" channel="1" startFrame="52000" frameCount="138000" maxGapFrames="64" maxStep="-1" silenceLevel="0.002"/>
-    <assert-audio-continuity filename="latc.wav" channel="1" startFrame="206000" frameCount="118000" maxGapFrames="64" maxStep="-1" silenceLevel="0.002"/>
+    <assert-audio-continuity filename="latc.wav" channel="1" startFrame="52000" frameCount="272000" maxGapFrames="64" maxStep="-1" silenceLevel="0.002"/>
+    <assert-audio-continuity filename="latc.wav" channel="1" startFrame="90000" frameCount="24000" maxGapFrames="-1" maxStep="-1"
+                             frequency="440" maxResidual="0.01"/>
+    <assert-audio-continuity filename="latc.wav" channel="1" startFrame="186000" frameCount="24000" maxGapFrames="-1" maxStep="-1"
+                             frequency="440" maxResidual="0.01"/>
     <assert-audio-energy filename="latc.wav" channel="0" startFrame="108000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
     <assert-audio-energy filename="latc.wav" channel="0" startFrame="116000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
     <assert-audio-energy filename="latc.wav" channel="0" startFrame="124000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
@@ -230,6 +259,9 @@
     <assert-audio-energy filename="latc.wav" channel="1" startFrame="164000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
     <assert-audio-energy filename="latc.wav" channel="1" startFrame="172000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
     <assert-audio-energy filename="latc.wav" channel="1" startFrame="180000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="latc.wav" channel="1" startFrame="188000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="latc.wav" channel="1" startFrame="196000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="latc.wav" channel="1" startFrame="200000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
     <assert-audio-energy filename="latc.wav" channel="1" startFrame="208000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
     <assert-audio-energy filename="latc.wav" channel="1" startFrame="216000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
     <assert-audio-energy filename="latc.wav" channel="1" startFrame="224000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
@@ -291,8 +323,11 @@
     <toggle-playback play="0"/>
     <dump-playback-capture filename="grow.wav" minFrames="330000"/>
     <assert-audio-continuity filename="grow.wav" channel="0" startFrame="108000" frameCount="216000" maxGapFrames="64" maxStep="-1" silenceLevel="0.002"/>
-    <assert-audio-continuity filename="grow.wav" channel="1" startFrame="52000" frameCount="138000" maxGapFrames="64" maxStep="-1" silenceLevel="0.002"/>
-    <assert-audio-continuity filename="grow.wav" channel="1" startFrame="206000" frameCount="118000" maxGapFrames="64" maxStep="-1" silenceLevel="0.002"/>
+    <assert-audio-continuity filename="grow.wav" channel="1" startFrame="52000" frameCount="272000" maxGapFrames="64" maxStep="-1" silenceLevel="0.002"/>
+    <assert-audio-continuity filename="grow.wav" channel="1" startFrame="90000" frameCount="24000" maxGapFrames="-1" maxStep="-1"
+                             frequency="440" maxResidual="0.01"/>
+    <assert-audio-continuity filename="grow.wav" channel="1" startFrame="186000" frameCount="24000" maxGapFrames="-1" maxStep="-1"
+                             frequency="440" maxResidual="0.01"/>
     <assert-audio-energy filename="grow.wav" channel="0" startFrame="108000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
     <assert-audio-energy filename="grow.wav" channel="0" startFrame="116000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
     <assert-audio-energy filename="grow.wav" channel="0" startFrame="124000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
@@ -337,6 +372,9 @@
     <assert-audio-energy filename="grow.wav" channel="1" startFrame="164000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
     <assert-audio-energy filename="grow.wav" channel="1" startFrame="172000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
     <assert-audio-energy filename="grow.wav" channel="1" startFrame="180000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="grow.wav" channel="1" startFrame="188000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="grow.wav" channel="1" startFrame="196000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="grow.wav" channel="1" startFrame="200000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
     <assert-audio-energy filename="grow.wav" channel="1" startFrame="208000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
     <assert-audio-energy filename="grow.wav" channel="1" startFrame="216000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
     <assert-audio-energy filename="grow.wav" channel="1" startFrame="224000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
@@ -355,11 +393,111 @@
     <arm-track trackPath="2" armed="0"/>
     <wait-ms ms="300"/>
 
+    <!-- ===== (D) QBX-442: (C) with constrain ON - D stays 0, Flip at 9600,
+         Stay aligned by 9600 / 4800 as in (C). Flip's channel through both
+         arms, its second one included. -->
+    <set-option key="transport/constrainDelayCompensation" value="true"/>
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead position="48000" timeoutMs="30000"/>
+    <arm-track trackPath="2" armed="1"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-playhead position="96000" timeoutMs="30000"/>
+    <assert-live-plan contains=" backingDelay=0 "/>
+    <assert-live-plan contains=" lat=Stay:0/0/4800/"/>
+    <arm-track trackPath="1" armed="1"/>
+    <wait-ms ms="200"/>
+    <assert-live-plan contains=" backingDelay=0 "/>
+    <assert-live-plan contains=" lat=Stay:0/0/9600/"/>
+    <wait-playhead position="144000" timeoutMs="30000"/>
+    <arm-track trackPath="1" armed="0"/>
+    <wait-ms ms="200"/>
+    <assert-live-plan contains=" lat=Stay:0/0/4800/"/>
+    <wait-playhead position="192000" timeoutMs="30000"/>
+    <arm-track trackPath="1" armed="1"/>
+    <wait-playhead position="240000" timeoutMs="30000"/>
+    <arm-track trackPath="1" armed="0"/>
+    <wait-ms ms="200"/>
+    <assert-live-plan contains=" lat=Stay:0/0/4800/"/>
+    <wait-playhead position="336000" timeoutMs="30000"/>
+    <toggle-playback play="0"/>
+    <dump-playback-capture filename="growc.wav" minFrames="330000"/>
+    <assert-audio-continuity filename="growc.wav" channel="0" startFrame="108000" frameCount="216000" maxGapFrames="64" maxStep="-1" silenceLevel="0.002"/>
+    <assert-audio-continuity filename="growc.wav" channel="1" startFrame="52000" frameCount="272000" maxGapFrames="64" maxStep="-1" silenceLevel="0.002"/>
+    <assert-audio-continuity filename="growc.wav" channel="1" startFrame="90000" frameCount="24000" maxGapFrames="-1" maxStep="-1"
+                             frequency="440" maxResidual="0.01"/>
+    <assert-audio-continuity filename="growc.wav" channel="1" startFrame="186000" frameCount="24000" maxGapFrames="-1" maxStep="-1"
+                             frequency="440" maxResidual="0.01"/>
+    <assert-audio-energy filename="growc.wav" channel="0" startFrame="108000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="growc.wav" channel="0" startFrame="116000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="growc.wav" channel="0" startFrame="124000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="growc.wav" channel="0" startFrame="132000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="growc.wav" channel="0" startFrame="140000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="growc.wav" channel="0" startFrame="148000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="growc.wav" channel="0" startFrame="156000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="growc.wav" channel="0" startFrame="164000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="growc.wav" channel="0" startFrame="172000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="growc.wav" channel="0" startFrame="180000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="growc.wav" channel="0" startFrame="188000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="growc.wav" channel="0" startFrame="196000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="growc.wav" channel="0" startFrame="204000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="growc.wav" channel="0" startFrame="212000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="growc.wav" channel="0" startFrame="220000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="growc.wav" channel="0" startFrame="228000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="growc.wav" channel="0" startFrame="236000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="growc.wav" channel="0" startFrame="244000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="growc.wav" channel="0" startFrame="252000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="growc.wav" channel="0" startFrame="260000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="growc.wav" channel="0" startFrame="268000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="growc.wav" channel="0" startFrame="276000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="growc.wav" channel="0" startFrame="284000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="growc.wav" channel="0" startFrame="292000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="growc.wav" channel="0" startFrame="300000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="growc.wav" channel="0" startFrame="308000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="growc.wav" channel="0" startFrame="316000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="growc.wav" channel="1" startFrame="52000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="growc.wav" channel="1" startFrame="60000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="growc.wav" channel="1" startFrame="68000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="growc.wav" channel="1" startFrame="76000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="growc.wav" channel="1" startFrame="84000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="growc.wav" channel="1" startFrame="92000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="growc.wav" channel="1" startFrame="100000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="growc.wav" channel="1" startFrame="108000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="growc.wav" channel="1" startFrame="116000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="growc.wav" channel="1" startFrame="124000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="growc.wav" channel="1" startFrame="132000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="growc.wav" channel="1" startFrame="140000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="growc.wav" channel="1" startFrame="148000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="growc.wav" channel="1" startFrame="156000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="growc.wav" channel="1" startFrame="164000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="growc.wav" channel="1" startFrame="172000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="growc.wav" channel="1" startFrame="180000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="growc.wav" channel="1" startFrame="188000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="growc.wav" channel="1" startFrame="196000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="growc.wav" channel="1" startFrame="200000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="growc.wav" channel="1" startFrame="208000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="growc.wav" channel="1" startFrame="216000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="growc.wav" channel="1" startFrame="224000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="growc.wav" channel="1" startFrame="232000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="growc.wav" channel="1" startFrame="240000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="growc.wav" channel="1" startFrame="248000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="growc.wav" channel="1" startFrame="256000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="growc.wav" channel="1" startFrame="264000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="growc.wav" channel="1" startFrame="272000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="growc.wav" channel="1" startFrame="280000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="growc.wav" channel="1" startFrame="288000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="growc.wav" channel="1" startFrame="296000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="growc.wav" channel="1" startFrame="304000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <assert-audio-energy filename="growc.wav" channel="1" startFrame="312000" frameCount="8000" minRms="0.108" maxRms="0.11468"/>
+    <arm-track trackPath="0" armed="0"/>
+    <arm-track trackPath="2" armed="0"/>
+    <wait-ms ms="300"/>
+
     <!-- The split was used, no hold ran into its cap, every tail ended on
          the served page. -->
     <assert-input-meter trackPath="0" contains=" tailTimeouts=0 split="/>
     <assert-input-meter trackPath="0" contains=" holdTimeouts=0 "/>
-    <assert-input-meter trackPath="0" contains=" tailPreRenders=6 tailCompletes=6 tailCancels=0 "/>
+    <assert-input-meter trackPath="0" contains=" tailPreRenders=8 tailCompletes=8 tailCancels=0 "/>
     <assert-input-meter trackPath="0" contains=" tailReleasedRenders=0"/>
     <!-- QBX-454 (plugins inv. 71, playback inv. 22): THE READER. No live
          thread rendered a processor it did not own during a hand-back

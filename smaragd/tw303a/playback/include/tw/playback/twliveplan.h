@@ -388,6 +388,13 @@ public:
         // between (the pump adopts at the top of renderOneBlock and may then
         // idle) still holds what it was handed, which `run` does not know.
         std::uint64_t history   = 0;
+        // QBX-442 (playback inv. 24): how many of those newest frames belong
+        // to the timeline being rendered NOW - `history`, but zeroed at every
+        // reposition that leaves the timeline (a seek, a wrap, a transport
+        // edge), carried like it. What a bypass line holds is the insert's
+        // own input, which the live refill reads back (twLiveInputHistory);
+        // frames of a timeline that no longer exists are not that input.
+        std::uint64_t timeline  = 0;
         float        *buf     = nullptr;   // planar, channels * cap
     };
     std::size_t delayLineCount() const { return scratch_.lines.size(); }

@@ -2959,6 +2959,11 @@ std::uint64_t SLiveMonitor::pumpChaseMissFrames() const
     return pump_ ? pump_->chaseMissFrames() : 0;
 }
 
+std::uint64_t SLiveMonitor::pumpPreRollTracks() const
+{
+    return pump_ ? pump_->preRollTracks() : 0;
+}
+
 std::uint64_t SLiveMonitor::pumpExcusedCatchUps() const
 {
     return pump_ ? pump_->excusedCatchUps() : 0;

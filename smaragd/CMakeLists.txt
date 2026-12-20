@@ -1345,6 +1345,10 @@ foreach(_liveinst live_instrument_play live_instrument_merge live_arm_loaded_ins
                   # moving).
                   live_flip_staying_member live_flip_staying_folder
                   live_flip_staying_latent
+                  # QBX-442 (playback inv. 24, plugins inv. 72): a live latent
+                  # effect never starts on silence or stale state - a restart
+                  # while live, a re-arm inside the tail, a seek, a folder.
+                  live_latent_rearm_siblings
                   # QBX-451 (shell inv. 104): an arm wires its exclusion
                   # before it drains, so no freeze reaches what it takes
                   # (set-arm-interleave forces both windows).
