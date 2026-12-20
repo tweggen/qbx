@@ -52,8 +52,10 @@
 #include <algorithm>
 #include <atomic>
 #include <cstring>
+#include <functional>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace audio {
@@ -386,7 +388,63 @@ private:
     // Set by clap_host_state::mark_dirty(); taken by guiDrain(). A mark made
     // while no window is open stays set until one is: late, but not lost.
     std::atomic<bool> stateDirty_{ false };
+    // Set by clap_host_params::rescan( VALUES or ALL ) from OUTSIDE a call the
+    // host made (QBX-450, plugins CONTRACT inv. 75); taken by guiDrain(),
+    // which re-reads the mirror and reports twEditorFeedback::
+    // paramValuesChanged. Kept until a window opens, like stateDirty_.
+    std::atomic<bool> paramValuesRescan_{ false };
     std::atomic<bool> processRequested_{ false };
+
+    // --- reports the HOST provoked (QBX-450, the CLAP twin of inv. 53) -------
+    //
+    // A values rescan raised from inside a call we are making right now -- our
+    // activate() (prepare(), restart()), reset(), deactivate(), or a state load
+    // or save -- answers US, and a re-freeze on it re-provokes the same call
+    // for as long as anything freezes pages: reset() runs on every
+    // out-of-order page. The window is per THREAD, as twVst3ComponentHandler's
+    // is, so a genuine rescan from the plugin's own GUI while a freeze worker
+    // is inside reset() is still recorded. Depth counts because the calls nest
+    // (restart() -> deactivate() + prepare() -> deactivate()). Only the thread
+    // in the window writes the depth. NOT the whole answer either: a report the
+    // plugin defers past the call arrives outside the window, and only the
+    // state compare (SPluginSlot) makes that one harmless.
+    std::atomic<std::uint64_t> hostCallThread_{ 0 };
+    int                        hostCallDepth_ = 0;
+    static std::uint64_t       thisThreadKey_()
+    {
+        // +1 so the key is never 0, which means "nobody is inside a host call".
+        return (std::uint64_t)std::hash<std::thread::id>{}( std::this_thread::get_id() ) + 1u;
+    }
+    void enterHostCall_() const
+    {
+        twClapPlugin *self = const_cast<twClapPlugin *>( this );
+        const std::uint64_t me = thisThreadKey_();
+        if( self->hostCallThread_.load( std::memory_order_acquire ) == me ) {
+            ++self->hostCallDepth_;
+            return;
+        }
+        self->hostCallDepth_ = 1;
+        self->hostCallThread_.store( me, std::memory_order_release );
+    }
+    void leaveHostCall_() const
+    {
+        twClapPlugin *self = const_cast<twClapPlugin *>( this );
+        if( self->hostCallThread_.load( std::memory_order_acquire ) != thisThreadKey_() ) return;
+        if( self->hostCallDepth_ > 0 ) --self->hostCallDepth_;
+        if( self->hostCallDepth_ == 0 ) self->hostCallThread_.store( 0, std::memory_order_release );
+    }
+    bool inHostCallHere_() const
+    {
+        const std::uint64_t owner = hostCallThread_.load( std::memory_order_acquire );
+        return owner != 0 && owner == thisThreadKey_();
+    }
+    struct HostCallScope {
+        explicit HostCallScope( const twClapPlugin *p ) : p_( p ) { p_->enterHostCall_(); }
+        ~HostCallScope() { p_->leaveHostCall_(); }
+        HostCallScope( const HostCallScope & )            = delete;
+        HostCallScope &operator=( const HostCallScope & ) = delete;
+        const twClapPlugin *p_;
+    };
     std::atomic<bool> callbackRequested_{ false };
 
     // --- native editor (proposal 33 M6) ------------------------------------
@@ -510,10 +568,24 @@ void twClapPlugin::hostNotePortsRescan( const clap_host_t *h, std::uint32_t )
         ( (twClapPlugin *)h->host_data )->restartRequested_.store( true, std::memory_order_release );
 }
 
-void twClapPlugin::hostParamsRescan( const clap_host_t *h, clap_param_rescan_flags )
+void twClapPlugin::hostParamsRescan( const clap_host_t *h, clap_param_rescan_flags flags )
 {
-    if( h && h->host_data )
-        ( (twClapPlugin *)h->host_data )->callbackRequested_.store( true, std::memory_order_release );
+    if( !h || !h->host_data )
+        return;
+    twClapPlugin *self = (twClapPlugin *)h->host_data;
+    self->callbackRequested_.store( true, std::memory_order_release );
+    // QBX-450: "re-read the values" (ALL implies it) may be a preset the plugin
+    // loaded itself, so it is RECORDED for the editor's poll -- unless it
+    // answers a call we are making on this thread (the inv. 53 shape: reset()
+    // runs on every out-of-order page). INFO and TEXT alone change no sound.
+    if( !( flags & ( CLAP_PARAM_RESCAN_VALUES | CLAP_PARAM_RESCAN_ALL ) ) )
+        return;
+    if( self->inHostCallHere_() ) {
+        TW_LOGD( "plugins", "[clap] params.rescan(0x%x) inside a host-initiated call; "
+                 "not reported", (unsigned)flags );
+        return;
+    }
+    self->paramValuesRescan_.store( true, std::memory_order_release );
 }
 
 void twClapPlugin::hostParamsClear( const clap_host_t *, clap_id, clap_param_clear_flags )
@@ -1124,6 +1196,9 @@ void twClapPlugin::prepare( std::uint32_t sampleRate, std::uint32_t maxBlock )
         preparedMax_.load( std::memory_order_relaxed ) == maxBlock )
         return;   // idempotent: the steady-state call is a comparison
 
+    // A plugin answering the activation is answering us (QBX-450).
+    HostCallScope hostCall( this );
+
     deactivate();
 
     if( !plugin_->activate || !plugin_->activate( plugin_, (double)sampleRate, 1, maxBlock ) ) {
@@ -1199,6 +1274,7 @@ void twClapPlugin::deactivate()
 {
     if( !plugin_ )
         return;
+    HostCallScope hostCall( this );   // nests inside prepare()'s (QBX-450)
     const bool wasActive = active_.exchange( false, std::memory_order_acq_rel );
     if( processing_.exchange( false, std::memory_order_acq_rel ) && plugin_->stop_processing )
         plugin_->stop_processing( plugin_ );
@@ -1217,6 +1293,9 @@ void twClapPlugin::restart()
 {
     if( !plugin_ )
         return;
+    // Both halves, as one window: a report from the deactivate or the
+    // re-activation answers this restart (QBX-450).
+    HostCallScope hostCall( this );
     std::uint32_t rate = 0, maxBlock = 0;
     {
         std::lock_guard<std::mutex> lock( hostMutex_ );
@@ -1231,6 +1310,9 @@ void twClapPlugin::restart()
 
 void twClapPlugin::reset()
 {
+    // Runs on a freeze worker at every out-of-order page: a plugin answering it
+    // is answering us, and acting on that is inv. 53's livelock (QBX-450).
+    HostCallScope hostCall( this );
     if( plugin_ && plugin_->reset )
         plugin_->reset( plugin_ );
 }
@@ -1421,13 +1503,27 @@ twEditorFeedback twClapPlugin::guiDrain( bool &guiWasDestroyed )
     // tw.test.clap.guiproc: unity gain through a render, a playback pass and a
     // second render after a knob set 2.5).
     const bool asked = guiFlushWanted_.exchange( false, std::memory_order_acq_rel );
-    if( ( asked || processing_.load( std::memory_order_acquire ) ) &&
+    // QBX-450: taken UNDER the lock, so a values rescan raised by the flush
+    // below (or before it) is re-read here, after our own queued edits have
+    // reached the plugin -- a mirror re-read ahead of them would overwrite a
+    // host edit with the plugin's older value.
+    const bool rescan = paramValuesRescan_.exchange( false, std::memory_order_acq_rel );
+    if( ( asked || rescan || processing_.load( std::memory_order_acquire ) ) &&
         extParams_ && extParams_->flush ) {
         // Our own pending host->plugin edits ride along; they would otherwise
         // wait for a render too. drainEditsIntoEvents() fills events_/
         // eventPtrs_, which process() also uses — hence the same lock.
         drainEditsIntoEvents();
         extParams_->flush( plugin_, &inEvents_, &outEvents_ );
+    }
+
+    // "Re-read the values" (QBX-450, plugins CONTRACT inv. 75): what the spec
+    // asks of the host, and what keeps getParam(), the slider list and a
+    // later full resync (resyncAll_) from pushing the pre-preset values back.
+    // A rescan the flush itself raised is taken too.
+    if( rescan || paramValuesRescan_.exchange( false, std::memory_order_acq_rel ) ) {
+        refreshMirror();
+        fb.paramValuesChanged = true;
     }
 
     fb.edits.swap( guiEdits_ );
@@ -1967,6 +2063,11 @@ std::vector<std::uint8_t> twClapPlugin::saveState() const
     if( !plugin_ || !extState_ || !extState_->save )
         return blob;   // header only: a plugin without clap.state has no state
 
+    // The flush and the save are ours: a values report from inside them answers
+    // the host's own read -- the project save, or SPluginSlot's state compare,
+    // which must not feed itself (QBX-450).
+    HostCallScope hostCall( this );
+
     // Edits still queued for the next process() first, or the chunk is the
     // value from before them (QBX-332, flushQueuedEdits()). Logically const:
     // afterwards the plugin says what getParam() already reported.
@@ -2013,6 +2114,11 @@ bool twClapPlugin::loadState( const std::vector<std::uint8_t> &blob )
                  uid_.c_str(), (unsigned long long)payload );
         return false;
     }
+
+    // A plugin legitimately says "my values changed" over a state load; the
+    // host asked for this one, re-reads the mirror below and has staled what
+    // it had to (QBX-450).
+    HostCallScope hostCall( this );
 
     struct Cursor {
         const std::uint8_t *data;

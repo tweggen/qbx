@@ -853,6 +853,20 @@ void SPluginNativeEditor::onPoll()
             slot_->notePluginStateMark( SSettings::instance().pluginStateMarkDebounceMs() );
     }
 
+    // The plugin says its parameter VALUES changed under us (VST3
+    // restartComponent(kParamValuesChanged), CLAP params.rescan(VALUES)): a
+    // preset it loaded itself, possibly audible (QBX-450). The backend never
+    // raises it for a report answering our own activation, reset, restart or
+    // state load. Same window and compare as a mark (the author, 2026-12-19),
+    // so routine traffic re-freezes nothing; NOT a project-modified mark -
+    // JUCE sends this on every default change report.
+    if( fb.paramValuesChanged ) {
+        TW_LOGI( "pluginui", "native editor: plugin reported its parameter values "
+                 "changed; state compare scheduled" );
+        if( slot_ )
+            slot_->notePluginValuesChanged( SSettings::instance().pluginStateMarkDebounceMs() );
+    }
+
     if( fb.closeRequested ) {
         close();
         return;

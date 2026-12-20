@@ -298,6 +298,17 @@ public:
     // change undone inside the window re-freezes nothing. Marking the project
     // modified stays the editor's job, immediate (QBX-313). UI thread.
     void notePluginStateMark( int debounceMs );
+    // The plugin says its parameter VALUES changed under the host (VST3
+    // restartComponent(kParamValuesChanged), CLAP params.rescan(VALUES)),
+    // drained by an open editor's poll and never raised by a report answering
+    // the host's own activation, reset, restart or state load (QBX-450,
+    // plugins CONTRACT inv. 75; the author, 2026-12-19). It takes EXACTLY the
+    // route of a state mark - the same window, extended by either, and the
+    // same compare against the same baseline - so a no-op report (JUCE's
+    // default updateHostDisplay(), Dexed's setup traffic) re-freezes nothing
+    // and a preset the plugin loaded is heard. Counted on its own
+    // (valueReports=); it does NOT mark the project modified. UI thread.
+    void notePluginValuesChanged( int debounceMs );
     // The baseline taken when a native editor opens, BEFORE the plugin's GUI
     // exists (the only way a mark can arrive is through an open window, so the
     // state now is the state the pages were frozen from). Skipped while a
@@ -309,6 +320,7 @@ public:
     quint64 stateMarkCount() const    { return stateMarks_; }
     quint64 stateCompareCount() const { return stateCompares_; }
     quint64 stateRefreezeCount() const { return stateRefreezes_; }
+    quint64 valueReportCount() const   { return valueReports_; }
 
     // --- non-parameter state of a live instance (proposal 56 B3, §4.3) -------
     //
@@ -609,6 +621,9 @@ private:
     quint64      stateMarks_     = 0;
     quint64      stateCompares_  = 0;
     quint64      stateRefreezes_ = 0;
+    quint64      valueReports_   = 0;   // QBX-450
+    // Opens or extends the window (both routes).
+    void         armStateCompare_( int debounceMs );
     // Fetch the plugin's state (saveState(), as a project save does) and hash
     // it. False when there is no live Active instance. `us` is the wall time
     // of the fetch plus the hash, for the cost log.

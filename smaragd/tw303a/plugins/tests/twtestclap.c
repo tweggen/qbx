@@ -40,6 +40,15 @@
  *   tw.test.clap.dirtyloop    dirty that ALSO marks from every params.flush()
  *                             while shown, i.e. on every editor poll, with no
  *                             change at all: the worst marker      (QBX-435)
+ *   tw.test.clap.rescanlevel  gui whose show() moves the Gain parameter to 2.5
+ *                             INSIDE the plugin and says so only through
+ *                             clap_host_params::rescan(VALUES)     (QBX-450)
+ *   tw.test.clap.rescanloop   gui that calls rescan(VALUES) from every
+ *                             params.flush() while shown, changing nothing:
+ *                             the worst rescanner                  (QBX-450)
+ *   tw.test.clap.rescanreset  gui that calls rescan(VALUES) from activate(),
+ *                             reset() and state load, always - a values
+ *                             report ANSWERING the host's own calls (QBX-450)
  *
  * --- tw.test.clap.statelevel (QBX-435) ------------------------------------------
  *
@@ -57,6 +66,24 @@
  * clap.state is 32 bytes for this id, always: Gain, Report, Clip and Level as
  * little-endian doubles. A NEW id, so every other gain-shaped fixture's blob is
  * byte-identical.
+ *
+ * --- tw.test.clap.rescanlevel / rescanloop / rescanreset (QBX-450) --------------
+ *
+ * A preset change a plugin reports the OTHER standard ways: not mark_dirty()
+ * but clap_host_params::rescan(CLAP_PARAM_RESCAN_VALUES) ("re-read every
+ * value"), which is what JUCE-style wrappers send for a program change. All
+ * three are the gain effect with the gain blob (no new state layout):
+ *
+ *   rescanlevel   show(): Gain 1 -> 2.5 set INSIDE the plugin - no out-event,
+ *                 no request_flush - then rescan(VALUES). The host can hear
+ *                 of it only through the rescan, and getParam() shows it only
+ *                 if the host re-read the values.
+ *   rescanloop    rescan(VALUES) from every params.flush() while shown, i.e.
+ *                 on every editor poll, with nothing changed.
+ *   rescanreset   rescan(VALUES) from activate(), reset() and state load,
+ *                 unconditionally - iPlug2's latency re-report habit applied
+ *                 to values. Each answers a call the HOST made (plugins
+ *                 CONTRACT inv. 53's livelock shape); show() changes nothing.
  *
  * --- tw.test.clap.monogain / tw.test.clap.widen (QBX-226) -----------------------
  *
@@ -292,6 +319,9 @@
 #define TW_TESTCLAP_STATELEVEL_ID "tw.test.clap.statelevel"
 #define TW_TESTCLAP_STATETOGGLE_ID "tw.test.clap.statetoggle"
 #define TW_TESTCLAP_DIRTYLOOP_ID  "tw.test.clap.dirtyloop"
+#define TW_TESTCLAP_RESCANLEVEL_ID "tw.test.clap.rescanlevel"
+#define TW_TESTCLAP_RESCANLOOP_ID  "tw.test.clap.rescanloop"
+#define TW_TESTCLAP_RESCANRESET_ID "tw.test.clap.rescanreset"
 
 /* Which behaviour this instance has. tw.test.clap.gui and
  * tw.test.clap.restart share GAIN's, and are told apart by hasGui /
@@ -666,6 +696,46 @@ static const clap_plugin_descriptor_t s_desc_dirtyloop = {
    .features     = s_features,
 };
 
+/* QBX-450: see the header. */
+static const clap_plugin_descriptor_t s_desc_rescanlevel = {
+   .clap_version = CLAP_VERSION_INIT,
+   .id           = TW_TESTCLAP_RESCANLEVEL_ID,
+   .name         = "Smaragd Test Rescan Level",
+   .vendor       = "Smaragd",
+   .url          = "https://github.com/tweggen/qbx",
+   .manual_url   = "",
+   .support_url  = "",
+   .version      = "1.0.0",
+   .description  = "Test fixture: windowless GUI that moves Gain internally and reports it only by params rescan(VALUES)",
+   .features     = s_features,
+};
+
+static const clap_plugin_descriptor_t s_desc_rescanloop = {
+   .clap_version = CLAP_VERSION_INIT,
+   .id           = TW_TESTCLAP_RESCANLOOP_ID,
+   .name         = "Smaragd Test Rescan Loop",
+   .vendor       = "Smaragd",
+   .url          = "https://github.com/tweggen/qbx",
+   .manual_url   = "",
+   .support_url  = "",
+   .version      = "1.0.0",
+   .description  = "Test fixture: windowless GUI that calls params rescan(VALUES) on every flush, changing nothing",
+   .features     = s_features,
+};
+
+static const clap_plugin_descriptor_t s_desc_rescanreset = {
+   .clap_version = CLAP_VERSION_INIT,
+   .id           = TW_TESTCLAP_RESCANRESET_ID,
+   .name         = "Smaragd Test Rescan Reset",
+   .vendor       = "Smaragd",
+   .url          = "https://github.com/tweggen/qbx",
+   .manual_url   = "",
+   .support_url  = "",
+   .version      = "1.0.0",
+   .description  = "Test fixture: windowless GUI that calls params rescan(VALUES) from activate, reset and state load",
+   .features     = s_features,
+};
+
 static const clap_plugin_descriptor_t s_desc_arp = {
    .clap_version = CLAP_VERSION_INIT,
    .id           = TW_TESTCLAP_ARP_ID,
@@ -764,6 +834,13 @@ typedef struct {
    /* tw.test.clap.statetoggle: hide() puts Level back to 1 and marks again,
     * so a window of marks ends where it began (QBX-435). */
    int      revertsOnHide;
+   /* QBX-450: see the header. rescanLevelOnShow: show() moves Gain to 2.5
+    * internally and calls rescan(VALUES). rescanEveryFlush: rescan(VALUES)
+    * from every params.flush() while shown. rescanOnHostCall: rescan(VALUES)
+    * from activate(), reset() and state load. */
+   int      rescanLevelOnShow;
+   int      rescanEveryFlush;
+   int      rescanOnHostCall;
    double   stateLevel;
    int      guiAttaches;
    int      guiCreated;
@@ -1028,12 +1105,26 @@ static void tc_gui_emit_pending( tw_testclap_t *self, const clap_output_events_t
    out->try_push( out, &g.header );
 }
 
+/* clap_host_params::rescan(CLAP_PARAM_RESCAN_VALUES), if the host vends it
+ * (QBX-450). */
+static void tc_rescan_values( tw_testclap_t *self )
+{
+   if( !self->host || !self->host->get_extension )
+      return;
+   const clap_host_params_t *hp =
+      (const clap_host_params_t *)self->host->get_extension( self->host, CLAP_EXT_PARAMS );
+   if( hp && hp->rescan )
+      hp->rescan( self->host, CLAP_PARAM_RESCAN_VALUES );
+}
+
 static void tc_params_flush( const clap_plugin_t *p, const clap_input_events_t *in,
                              const clap_output_events_t *out )
 {
    tw_testclap_t *self = (tw_testclap_t *)p->plugin_data;
    tc_apply_events( self, in );
    tc_gui_emit_pending( self, out );
+   if( self->rescanEveryFlush && self->guiShown )
+      tc_rescan_values( self );
    if( self->marksDirtyEveryFlush && self->guiShown && self->host &&
        self->host->get_extension ) {
       const clap_host_state_t *hs =
@@ -1270,7 +1361,7 @@ static bool tc_state_save( const clap_plugin_t *p, const clap_ostream_t *os )
    return tc_write_all( os, buf, n );
 }
 
-static bool tc_state_load( const clap_plugin_t *p, const clap_istream_t *is )
+static bool tc_state_load_blob( const clap_plugin_t *p, const clap_istream_t *is )
 {
    tw_testclap_t *self = (tw_testclap_t *)p->plugin_data;
 
@@ -1366,6 +1457,17 @@ static bool tc_state_load( const clap_plugin_t *p, const clap_istream_t *is )
    if( got == sizeof( extra ) )
       memcpy( &self->clip, extra, sizeof( double ) );
    return true;
+}
+
+static bool tc_state_load( const clap_plugin_t *p, const clap_istream_t *is )
+{
+   tw_testclap_t *self = (tw_testclap_t *)p->plugin_data;
+   const bool     ok   = tc_state_load_blob( p, is );
+   /* tw.test.clap.rescanreset: "my values changed" in answer to the host's
+    * own load (QBX-450). */
+   if( ok && self->rescanOnHostCall )
+      tc_rescan_values( self );
+   return ok;
 }
 
 static const clap_plugin_state_t s_state = {
@@ -1539,6 +1641,8 @@ static bool tc_activate( const clap_plugin_t *p, double sample_rate,
    self->sampleRate = sample_rate > 0.0 ? sample_rate : 48000.0;
    self->active     = 1;
    tc_request_restart_if_asked( self );
+   if( self->rescanOnHostCall )
+      tc_rescan_values( self );   /* QBX-450: answers the host's activate() */
 
    /* tw.test.clap.latency: activation is where CLAP lets a plugin say its
     * latency changed, so it says so on every one, like iPlug2's OnReset(). A
@@ -1590,6 +1694,8 @@ static void tc_reset( const clap_plugin_t *p )
       if( self->latBuf[c] )
          memset( self->latBuf[c], 0, (size_t)self->latency * sizeof( float ) );
    tc_request_restart_if_asked( self );
+   if( self->rescanOnHostCall )
+      tc_rescan_values( self );   /* QBX-450: answers the host's reset() */
 
    /* tw.test.clap.latency: an empty line, and the re-report every reset makes
     * (the restart livelock's trigger, trap T1). */
@@ -2237,6 +2343,18 @@ static bool tc_gui_show( const clap_plugin_t *p )
    if( self->restartsOnReset || self->zeroOnReattach )
       return true;
 
+   /* tw.test.clap.rescanlevel: a preset picked in the plugin's own browser
+    * moves a PARAMETER inside the plugin, and the host is told only "re-read
+    * the values" (QBX-450): no out-event, no request_flush. */
+   if( self->rescanLevelOnShow ) {
+      self->gain = 2.5;
+      tc_rescan_values( self );
+      return true;
+   }
+   /* rescanloop / rescanreset: show() changes nothing. */
+   if( self->rescanEveryFlush || self->rescanOnHostCall )
+      return true;
+
    /* tw.test.clap.statelevel: the SOUND changes through saved state that is
     * not a parameter - a preset picked in the plugin's own browser - and the
     * host is told the only way CLAP has, mark_dirty() (QBX-435). The level is
@@ -2348,7 +2466,7 @@ static void tc_on_main_thread( const clap_plugin_t *p )
 static uint32_t tc_factory_count( const clap_plugin_factory_t *f )
 {
    (void)f;
-   return 20;
+   return 23;
 }
 
 static const clap_plugin_descriptor_t *
@@ -2375,6 +2493,9 @@ tc_factory_descriptor( const clap_plugin_factory_t *f, uint32_t index )
    if( index == 17 ) return &s_desc_statelevel;
    if( index == 18 ) return &s_desc_statetoggle;
    if( index == 19 ) return &s_desc_dirtyloop;
+   if( index == 20 ) return &s_desc_rescanlevel;
+   if( index == 21 ) return &s_desc_rescanloop;
+   if( index == 22 ) return &s_desc_rescanreset;
    return NULL;
 }
 
@@ -2428,6 +2549,12 @@ static const clap_plugin_t *tc_factory_create( const clap_plugin_factory_t *f,
                                                  { kind = TW_KIND_GAIN; desc = &s_desc_statetoggle; }
    else if( !strcmp( id, TW_TESTCLAP_DIRTYLOOP_ID ) )
                                                  { kind = TW_KIND_GAIN; desc = &s_desc_dirtyloop; }
+   else if( !strcmp( id, TW_TESTCLAP_RESCANLEVEL_ID ) )
+                                                 { kind = TW_KIND_GAIN; desc = &s_desc_rescanlevel; }
+   else if( !strcmp( id, TW_TESTCLAP_RESCANLOOP_ID ) )
+                                                 { kind = TW_KIND_GAIN; desc = &s_desc_rescanloop; }
+   else if( !strcmp( id, TW_TESTCLAP_RESCANRESET_ID ) )
+                                                 { kind = TW_KIND_GAIN; desc = &s_desc_rescanreset; }
    else                                          { return NULL; }
 
    tw_testclap_t *self = (tw_testclap_t *)calloc( 1, sizeof( tw_testclap_t ) );
@@ -2451,9 +2578,13 @@ static const clap_plugin_t *tc_factory_create( const clap_plugin_factory_t *f,
    self->flushOnlyIdle = !strcmp( id, TW_TESTCLAP_GUIPROC_ID );
    self->stateLevelOnShow = !strcmp( id, TW_TESTCLAP_STATELEVEL_ID ) || self->revertsOnHide;
    self->stateLevel = 1.0;
+   self->rescanLevelOnShow = !strcmp( id, TW_TESTCLAP_RESCANLEVEL_ID );
+   self->rescanEveryFlush  = !strcmp( id, TW_TESTCLAP_RESCANLOOP_ID );
+   self->rescanOnHostCall  = !strcmp( id, TW_TESTCLAP_RESCANRESET_ID );
    self->hasGui     = !strcmp( id, TW_TESTCLAP_GUI_ID ) || self->restartsOnReset ||
                       self->zeroOnReattach || self->marksDirtyOnShow || self->flushOnlyIdle ||
-                      self->stateLevelOnShow;
+                      self->stateLevelOnShow || self->rescanLevelOnShow ||
+                      self->rescanEveryFlush || self->rescanOnHostCall;
    self->guiScale   = 1.0;
    self->monoPorts  = !strcmp( id, TW_TESTCLAP_MONOSPLIT_ID ) ||
                       !strcmp( id, TW_TESTCLAP_MONOGAIN_ID );

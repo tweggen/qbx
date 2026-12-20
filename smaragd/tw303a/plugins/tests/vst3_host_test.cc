@@ -120,15 +120,36 @@ int main()
         check( !editor.poll().stateDirty, "...once: the next poll reports nothing" );
 
         // kParamValuesChanged ALONE is not a state mark (QBX-435, plugins
-        // CONTRACT inv. 69): JUCE's updateHostDisplay() raises it with every
-        // default change report, Dexed during setup (proposal 33), and acting
-        // on it would re-freeze on traffic that answers the host's own calls.
+        // CONTRACT inv. 69) and not a restart; since QBX-450 (inv. 75) it is
+        // reported on a field of its own, which the app hands to the slot's
+        // debounced state compare - a preset the plugin loaded itself.
         Vst::IComponentHandler *ch = &handler;
         ch->restartComponent( Vst::kParamValuesChanged );
         const audio::twEditorFeedback fv = editor.poll();
         check( !fv.stateDirty && !fv.restartRequested,
                "restartComponent(kParamValuesChanged) alone is neither a state mark "
                "nor a restart" );
+        check( fv.paramValuesChanged,
+               "...but it IS reported as paramValuesChanged (QBX-450)" );
+        check( !editor.poll().paramValuesChanged, "...once: the next poll reports nothing" );
+
+        // Raised from inside a call the host made (its activation, reset,
+        // restart or state load) it answers US and must not reach the app: a
+        // re-freeze on it would re-provoke the reset (inv. 53's livelock).
+        {
+            audio::twVst3HostCallScope scope( &handler );
+            ch->restartComponent( Vst::kParamValuesChanged );
+        }
+        check( !editor.poll().paramValuesChanged,
+               "kParamValuesChanged from inside a host-initiated call is not reported" );
+
+        // Beside another flag it is still a values report, and the other
+        // flag is still a restart.
+        ch->restartComponent( Vst::kParamValuesChanged | Vst::kParamTitlesChanged );
+        const audio::twEditorFeedback fb2 = editor.poll();
+        check( fb2.paramValuesChanged && fb2.restartRequested,
+               "kParamValuesChanged | kParamTitlesChanged: a values report AND a restart" );
+        check( !fb2.empty(), "a feedback carrying only a values report is not empty" );
     }
 
     h2->release();
