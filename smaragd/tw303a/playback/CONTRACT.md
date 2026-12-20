@@ -309,8 +309,10 @@ Invariants:
     Closure the block's own entry is dropped after it. The next block with a
     root realigns by position, so the stream never shifts for good. Measured
     through the real callback: playback_test "QBX-447: a late commit through
-    the real callback". The miss-block residual is QBX-448, an open design
-    question. A consumer that stands for the PLAYING RT therefore reads with
+    the real callback". AMENDED BY QBX-448 (2026-12-20, inv. 27): under a
+    Closure a full miss keeps the engine as the authority (`enginePos`), so
+    the dead entry is dropped there too; the in-order read on a full miss is
+    the NO-Closure case alone. A consumer that stands for the PLAYING RT therefore reads with
     a root, as L1a T2 and T2s do. T2 used the stopped rule, so it played the
     dead entry and every later frame shifted (QBX-446's load loop, 1 run in
     20).
@@ -1024,6 +1026,32 @@ Invariants:
     fed (plugins inv. 72). Counted: `LiveGraphPump::preRollReruns()`. Gate:
     `playback_test` "QBX-476" (a restart honoured from inside the second
     pre-roll block, closed-form material from `want` on).
+
+27. A FULL FROZEN MISS UNDER A CLOSURE READS THE RING BY POSITION (QBX-448;
+    author, 2026-12-19; amends inv. 13's QBX-447 paragraph). In a callback
+    where the frozen lane PLAYS under a Closure but the pull produced nothing
+    (a real or forced full miss), the engine stays the live lane's position
+    authority: twSpeaker hands `mixStream` `wantPos = blockStart` with
+    `twLiveMixGate::enginePos` set and `haveRoot` clear. Remedy 3
+    (`advanceWithoutAudio`) advanced the clock for the miss, so `blockStart`
+    is the right block, and the ring - the whole master under a Closure -
+    plays it; a DEAD entry at its head (one the pump committed after the RT
+    had played past it, QBX-447) is dropped as wholly behind, never played
+    late in the right block's place. The epoch gate stays OFF in that block,
+    as it is whenever no root page was served (`gateEpoch` keys on
+    `haveRoot`, which has no page epoch to compare). Measured before, through
+    the real callback: the miss block played the dead entry and the block's
+    own entry, already in the ring, was then dropped - one block of audio
+    BLOCK frames late where the right one was available. OUTSIDE a Closure
+    the in-order read is kept on purpose: the clock STALLED for the miss, so
+    by position the block would play [blockStart, +frames) now and leave a
+    gap after it, whereas in order it plays the head during the stall and the
+    next root block realigns (no lasting shift). Gates: `playback_test`
+    "QBX-448 ring" (the pure consumer, with and without `enginePos`) and
+    "QBX-448: a full miss after a late commit, with and without a Closure"
+    (the real callback: Closure - the dead entry dropped, every live frame at
+    one offset; no Closure - the dead entry played whole and in order during
+    the stall, root-page frames aligned).
 
 How to test: manual GUI playback (scripted toggle-playback segfaults under
 the runner — pre-existing, see the headless-testing notes); the render path

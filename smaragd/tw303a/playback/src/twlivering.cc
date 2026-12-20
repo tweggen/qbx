@@ -270,8 +270,11 @@ void mixStream( float *const *out, std::size_t outChannels, std::size_t frames,
         // makes a reposition while stopped cost nothing: the first entry of the
         // new run is played from its frame 0 instead of being measured against
         // the abandoned run's last position (which would skip or gap it).
-        const std::int64_t want      = gate.haveRoot ? wantPos + (std::int64_t)done
-                                                     : entryPos;
+        // QBX-448: a full frozen miss under a Closure keeps the engine as the
+        // authority (`enginePos`) without a root page: by position, as above.
+        const std::int64_t want      = ( gate.haveRoot || gate.enginePos )
+                                           ? wantPos + (std::int64_t)done
+                                           : entryPos;
 
         if( entryPos + (std::int64_t)entryLeft <= want ) {
             // WHOLLY BEHIND: the RT has moved past it (a seek forward, or a
