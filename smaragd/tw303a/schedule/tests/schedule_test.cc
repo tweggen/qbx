@@ -266,6 +266,55 @@ public:
     }
 };
 
+// --- QBX-474: a pool-exhaustion re-queue racing retireObject() --------------
+// Like ClaimReval, plus a gate inside revalNeeded_nolock (the FIRST check a
+// job makes, under revalMutex, before it claims and allocates) so a job can be
+// held in flight at the top of CRITICAL SECTION 1, and a count of every
+// revalNeeded_nolock call: each one is a job dequeued and run against this
+// object, so a count that moves after retireObject() returned is a job that
+// touched a retired object.
+class RequeueReval : public IRevalidatable {
+public:
+    mutable std::mutex m_;
+    std::shared_ptr<CapturePageData> next_, current_;
+    std::atomic<int>  refs_{0};
+    std::atomic<uint32_t> computed_{0};
+    mutable std::atomic<int>  needCalls_{0};
+    mutable std::atomic<bool> holdNeed_{false}, needEntered_{false};
+    std::atomic<bool> needGate_{false};
+    std::atomic<bool> metaEntered_{false}, metaGate_{false};
+    std::atomic<int>  exportRuns_{0};
+
+    std::mutex& revalMutex() const override { return m_; }
+    void revalAddRef() override { ++refs_; }
+    void revalRemoveRef() override { --refs_; }
+    bool revalNeeded_nolock(uint32_t a) const override {
+        ++needCalls_;
+        if (holdNeed_.exchange(false)) {          // hold the first call only
+            needEntered_.store(true);
+            const auto deadline = std::chrono::steady_clock::now() + 5s;
+            while (!needGate_.load() && std::chrono::steady_clock::now() < deadline)
+                std::this_thread::sleep_for(1ms);
+        }
+        return (computed_.load() & a) != a;
+    }
+    std::shared_ptr<CapturePageData> revalGetNextPage_nolock() const override { return next_; }
+    void revalSetNextPage_nolock(std::shared_ptr<CapturePageData> p) override { next_ = p; }
+    void revalSwapPages_nolock() override { current_ = next_; next_ = nullptr; }
+    std::shared_ptr<twComponent> revalRootComponent() override { return nullptr; }
+    void revalRecomputeMetadata(CapturePageData &) override {
+        metaEntered_.store(true);
+        const auto deadline = std::chrono::steady_clock::now() + 5s;
+        while (!metaGate_.load() && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(1ms);
+        computed_.fetch_or(Metadata);
+    }
+    void revalRecomputeExport(CapturePageData &) override {
+        ++exportRuns_;
+        computed_.fetch_or(Export);
+    }
+};
+
 int main()
 {
     // ---- Test 1: retireObject() DRAINS an in-flight job -------------------
@@ -1011,6 +1060,101 @@ int main()
                   "QBX-470: the claim is released and the last round is published");
         }
         CHECK(o.refs_.load() == 0, "QBX-470: every pin was balanced");
+    }
+
+    // ---- QBX-474: a re-queue on pool exhaustion never outlives a retirement --
+    // retireObject() drops the object's queue ONCE and then waits for its
+    // in-flight job. That job, finding the page pool exhausted, re-queues the
+    // object (inv. 2) -- after the drop. Before QBX-474 the re-queued job
+    // stayed queued past the retirement: a borrowed pointer to a destroyed
+    // object, dequeued later (a use-after-free; here, with the pool still
+    // exhausted, a job spinning dequeue -> re-queue on the retired object).
+    // Schedule CONTRACT invariant 16. Both re-queue sites, each held on a gate
+    // until the retirement is visibly waiting for it. The object outlives the
+    // revalidator here (declared first), so the broken case stays observable
+    // instead of crashing.
+    //
+    // Site 1: CRITICAL SECTION 1 (the job's own first allocation).
+    {
+        RequeueReval o;
+        CapturePagePool pool(1);
+        CaptureRevalidator reval(&pool, 4);
+        auto hold = pool.allocatePage();          // the pool is now exhausted
+        CHECK(hold && !pool.allocatePage(), "QBX-474/CS1: the page pool is exhausted");
+
+        o.holdNeed_.store(true);
+        reval.scheduleRevalidation(&o, Metadata, 5);
+        CHECK(waitFor([&] { return o.needEntered_.load(); }),
+              "QBX-474/CS1: the job is in flight (held before it allocates)");
+
+        std::atomic<bool> retired{false};
+        std::thread t([&] { reval.retireObject(&o); retired.store(true); });
+        CHECK(waitFor([&] { return reval.retirementsInProgress() == 1; }),
+              "QBX-474/CS1: the retirement dropped the queue and waits for the job");
+        CHECK(!retired.load(), "QBX-474/CS1: ...and has not returned");
+
+        o.needGate_.store(true);                  // the job allocates, fails, re-queues
+        t.join();
+        const int calls = o.needCalls_.load();
+        std::this_thread::sleep_for(50ms);        // a queued job would run in here
+        CHECK(o.needCalls_.load() == calls && reval.jobsQueued() == 0,
+              "QBX-474/CS1: no job for the object is queued or run after "
+              "retireObject() returned");
+        CHECK(o.refs_.load() == 0,
+              "QBX-474/CS1: the refused re-queue took no pin (every pin balanced)");
+        CHECK(reval.retirementsInProgress() == 0,
+              "QBX-474/CS1: the retiring mark does not outlive the call");
+        o.computed_.fetch_or(Metadata);           // stop a broken build's spinner
+    }
+
+    // Site 2: CRITICAL SECTION 3 (a claim holder's deferred round, QBX-470).
+    {
+        RequeueReval o;
+        CapturePagePool pool(1);                  // the first round takes the only page
+        CaptureRevalidator reval(&pool, 4);
+
+        reval.scheduleRevalidation(&o, Metadata, 5);
+        CHECK(waitFor([&] { return o.metaEntered_.load(); }),
+              "QBX-474/CS3: the claim holder is mid-recompute (held)");
+        reval.scheduleRevalidation(&o, Export, 2);  // defers to the holder
+        CHECK(waitFor([&] { return o.refs_.load() == 1; }),
+              "QBX-474/CS3: the second job deferred its aspect and unpinned");
+
+        std::atomic<bool> retired{false};
+        std::thread t([&] { reval.retireObject(&o); retired.store(true); });
+        CHECK(waitFor([&] { return reval.retirementsInProgress() == 1; }),
+              "QBX-474/CS3: the retirement dropped the queue and waits for the holder");
+        CHECK(!retired.load(), "QBX-474/CS3: ...and has not returned");
+
+        // The holder publishes Metadata (its page becomes current_, so the pool
+        // stays exhausted), takes the deferred Export, fails to allocate and
+        // re-queues it.
+        o.metaGate_.store(true);
+        t.join();
+        const int calls = o.needCalls_.load();
+        std::this_thread::sleep_for(50ms);
+        CHECK(o.needCalls_.load() == calls && reval.jobsQueued() == 0,
+              "QBX-474/CS3: no job for the object is queued or run after "
+              "retireObject() returned");
+        CHECK(o.refs_.load() == 0 && o.exportRuns_.load() == 0,
+              "QBX-474/CS3: the deferred aspect was refused, not run, and took no pin");
+        {
+            std::lock_guard<std::mutex> l(o.m_);
+            CHECK(!o.revalInFlight_nolock(), "QBX-474/CS3: the claim was released");
+        }
+        o.computed_.fetch_or(Export);             // stop a broken build's spinner
+    }
+
+    // A retirement ends: the same address schedules normally again (a new
+    // object may reuse it), so the mark is per call, not a tombstone.
+    {
+        RequeueReval o;
+        CapturePagePool pool(4);
+        CaptureRevalidator reval(&pool, 2);
+        reval.retireObject(&o);
+        reval.scheduleRevalidation(&o, Export, 2);
+        CHECK(waitFor([&] { return o.exportRuns_.load() == 1 && o.refs_.load() == 0; }),
+              "QBX-474: an address whose retirement has returned schedules normally");
     }
 
     if (failures == 0) { printf("all schedule tests passed\n"); return 0; }
