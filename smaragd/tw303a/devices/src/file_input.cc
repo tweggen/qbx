@@ -363,14 +363,7 @@ int FileAudioInput::startCapture()
     if (!open_) { lastError_ = "file input: device not open"; return -1; }
     if (running_.load(std::memory_order_acquire)) return 0;
 
-    ring_.clear();
-    ring_.resetStats();
-    blocksDelivered_.store(0, std::memory_order_relaxed);
-    wakeups_.store(0, std::memory_order_relaxed);
-    atEnd_.store(false, std::memory_order_relaxed);
-
-    blockLog_.assign(kMaxBlockLog, 0);
-    blockLogCount_.store(0, std::memory_order_release);
+    resetCaptureState_();
 
     waiter_.open();
     // The schedule is anchored HERE, on the control-plane call, not inside the
@@ -425,19 +418,64 @@ void FileAudioInput::captureThreadMain()
                                            500'000.0, 2'000'000.0 );
 #endif
 
+    // The real clock: the steady host clock CaptureBackend stamps with, and
+    // this device's high-resolution waitable timer (inv. 13). The loop itself
+    // is paceLoop_(), which a test also drives on a fake clock (QBX-473).
+    struct RealClock final : PacerClock {
+        explicit RealClock(PreciseWaiter &w) : waiter(w) {}
+        PreciseWaiter &waiter;
+        std::int64_t nowNs() override { return MidiOutScheduler::hostNowNs(); }
+        void waitUntil(std::int64_t deadlineNs) override { waiter.waitUntil(deadlineNs); }
+    } clock(waiter_);
+    paceLoop_(clock, startHostNs_.load(std::memory_order_acquire),
+              ~std::uint64_t(0));
+
+#if defined(_WIN32)
+    if (mmcss) AvRevertMmThreadCharacteristics(mmcss);
+#endif
+}
+
+void FileAudioInput::resetCaptureState_()
+{
+    ring_.clear();
+    ring_.resetStats();
+    blocksDelivered_.store(0, std::memory_order_relaxed);
+    wakeups_.store(0, std::memory_order_relaxed);
+    atEnd_.store(false, std::memory_order_relaxed);
+
+    blockLog_.assign(kMaxBlockLog, 0);
+    blockLogCount_.store(0, std::memory_order_release);
+}
+
+long long FileAudioInput::runPacerForTest(PacerClock &clock, std::int64_t t0,
+                                          std::uint64_t maxBlocks)
+{
+    if (!open_ || thread_.joinable() || running_.load(std::memory_order_acquire))
+        return -1;
+    resetCaptureState_();
+    running_.store(true, std::memory_order_release);
+    paceLoop_(clock, t0, maxBlocks);
+    running_.store(false, std::memory_order_release);
+    return (long long) blocksDelivered_.load(std::memory_order_relaxed);
+}
+
+void FileAudioInput::paceLoop_(PacerClock &clock, std::int64_t t0,
+                               std::uint64_t maxBlocks)
+{
     const std::int64_t period =
         (std::int64_t)((double)kBlockFrames * 1e9 / (double)config_.sampleRate);
-    const std::int64_t t0 = startHostNs_.load(std::memory_order_acquire);
 
     std::size_t cursor = 0;                       // frame index into the file
     std::uint64_t block = 0;
     std::vector<float> scratch(kBlockFrames * config_.channels, 0.0f);
 
-    while (running_.load(std::memory_order_acquire)) {
+    while (running_.load(std::memory_order_acquire) && block < maxBlocks) {
         // Block i is DUE one period after the previous one: a device hands over
         // audio it has already recorded, so nothing can arrive at t0 itself.
+        // The grid is ABSOLUTE: a late wake delays its own block only, never
+        // the ones after it (QBX-473 gates this on a fake clock).
         const std::int64_t due = t0 + (std::int64_t)(block + 1) * period;
-        waiter_.waitUntil(due);
+        clock.waitUntil(due);
         if (!running_.load(std::memory_order_acquire)) break;
 
         if (fileFrames_ == 0) break;
@@ -472,7 +510,7 @@ void FileAudioInput::captureThreadMain()
         if (filled > 0) {
             // Stamp BEFORE the push: the push is the delivery, and a stamp
             // taken after it would fold the memcpy into the pacing number.
-            const std::int64_t at = MidiOutScheduler::hostNowNs();
+            const std::int64_t at = clock.nowNs();
             const std::size_t n = blockLogCount_.load(std::memory_order_relaxed);
             if (n < kMaxBlockLog) {
                 blockLog_[n] = at;
@@ -492,10 +530,6 @@ void FileAudioInput::captureThreadMain()
             break;
         }
     }
-
-#if defined(_WIN32)
-    if (mmcss) AvRevertMmThreadCharacteristics(mmcss);
-#endif
 }
 
 std::size_t FileAudioInput::blockLog(std::vector<std::int64_t> &out) const

@@ -18,7 +18,8 @@
   `set-readahead-hold hold="1"` parks the readahead right after its next root
   copy, before the master insert is made; the insert stales the rewire's
   pages; the flip happens on SLiveMonitor's edit tick while it is parked (the
-  assert-log is the witness that it did); `hold="0"` lets the pass go on with
+  assert-log, reading every action since the hold, is the witness that it
+  did); `hold="0"` lets the pass go on with
   the OLD root. The demand is now refused at expansion, under the scheduler's
   expansion lock, because the root it names is no longer the published one:
   `minSupersededRootDemands="1"` is the witness that the refusal, and not a
@@ -60,8 +61,15 @@
                    path="twtestclap.clap" nIn="2" nOut="2"/>
     <set-plugin-param trackPath="$master" slotIndex="0" paramId="0" value="2.0"/>
 
+    <!-- THE WITNESS spans every action since the hold (QBX-461): the flip
+         comes on SLiveMonitor's edit tick, which may fire inside the master
+         insert-plugin or set-plugin-param as well as during the wait, and an
+         assert-log without since reads only the wait's window. The master is
+         a linear identity until the insert, so no earlier flip can match;
+         maxCount pins it to the one flip. -->
     <wait-ms ms="400"/>
-    <assert-log level="warn" contains="the RT pops the ring only" minCount="1"/>
+    <assert-log level="warn" contains="the RT pops the ring only"
+                since="set-readahead-hold" minCount="1" maxCount="1"/>
 
     <!-- The parked pass goes on with the OLD root. -->
     <set-readahead-hold hold="0"/>

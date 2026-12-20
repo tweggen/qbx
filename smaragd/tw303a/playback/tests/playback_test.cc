@@ -269,6 +269,53 @@ public:
     const char *getOutputName(idx_t) const override { return "alignramp"; }
 };
 
+// QBX-459: SETTLE THE FROZEN LANE BEFORE A SEAM IS PULLED. The live-seam cases
+// (QBX-439, QBX-444) bump the root's content epoch and then assert what ONE
+// given pull does with the re-frozen page. Two things must hold for that pull
+// to be the seam, and a wall-clock sleep ("re-frozen by now", 300 ms) made
+// both only likely:
+//   * every root page the case will read, from the playhead over `span`
+//     frames, is frozen at content epoch >= `epoch`, and the readahead's
+//     frontier is past them - under load the re-freeze took longer than the
+//     sleep and the pull served the page in hand (QBX-453's sighting: "1023
+//     bad sample(s), started=0");
+//   * nothing else holds the root's cache lock while the case pulls: the
+//     pull's lookup only TRY-locks it, and a busy lock rightly serves the
+//     page in hand one block longer - the product's answer, but a moved seam
+//     for an assertion about one pull. The readahead is the only other user
+//     here (no scheduler), so it is PARKED (QBX-336's test seam, which holds
+//     no graph lock) until the caller releases it.
+// Bounded at `timeoutMs`; false if either did not happen.
+static bool settleRefrozen(audio::AudioEngine &engine, twComponent &root,
+                           std::uint64_t epoch, uint64_t span,
+                           int timeoutMs = 30000)
+{
+    const uint64_t pageSize = twOutputPage::FRAME_CAPACITY;
+    const auto deadline = std::chrono::steady_clock::now() +
+                          std::chrono::milliseconds(timeoutMs);
+    for (;;) {
+        const uint64_t from = engine.rootReadPosition();
+        const uint64_t to = from + span;
+        bool ok = engine.probeStartPage().frontier >= to;
+        for (uint64_t ps = from - from % pageSize; ok && ps < to; ps += pageSize) {
+            bool found = false;
+            for (const auto &pg : root.getPagesInRange((offset_t) ps, (offset_t) (ps + pageSize)))
+                if (pg && (uint64_t) pg->startPosition == ps && pg->validAspects != 0 &&
+                    pg->contentEpoch.load() >= epoch) { found = true; break; }
+            ok = found;
+        }
+        if (ok) return engine.holdReadaheadPassForTest(timeoutMs);
+        if (std::chrono::steady_clock::now() > deadline) {
+            printf("     settleRefrozen: epoch %llu not frozen over [%llu, %llu) "
+                   "(frontier %llu) within %d ms\n", (unsigned long long) epoch,
+                   (unsigned long long) from, (unsigned long long) to,
+                   (unsigned long long) engine.probeStartPage().frontier, timeoutMs);
+            return false;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+}
+
 // A source whose OUTPUT NAMES ITS OWN POSITION: it renders the integer-cycle
 // tone staircase of tw/core/position_code.h as a function of the ABSOLUTE frame
 // index it is being asked for, exactly as the on-disk fixture encodes source
@@ -5459,7 +5506,9 @@ int main()
         src->sign.store(-1);
         src->bumpContentEpoch();
         const std::uint64_t t1 = src->contentEpochNow();
-        std::this_thread::sleep_for(std::chrono::milliseconds(300));   // re-frozen by now
+        // Re-frozen over every block pulled below, readahead parked (QBX-459).
+        CHECK(settleRefrozen(engine, *src, t1, 90 * BLOCK),
+              "QBX-439 seam: the root is re-frozen ahead of the playhead, readahead parked");
         // The tail: the ring's queued entries hold the old page (QBX-438).
         int oldHeld = 0;
         for (int b = 0; b < 3; ++b) {
@@ -5509,9 +5558,11 @@ int main()
         // An EDIT after the seam - the disarm epoch still set, as the ring's
         // cut stays until the next disarm - is adopted hard, as it always was:
         // the page in hand is already at least T.
+        engine.releaseReadaheadPassForTest();
         src->sign.store(1);
         src->bumpContentEpoch();
-        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        CHECK(settleRefrozen(engine, *src, src->contentEpochNow(), 24 * BLOCK),
+              "QBX-439 seam: re-frozen for the edit, readahead parked");
         bool hard = false;
         for (int b = 0; b < 20 && !hard; ++b) {
             const uint64_t a3 = engine.currentPosition();
@@ -5521,6 +5572,7 @@ int main()
         }
         CHECK(hard && engine.liveSeamFades() == fades0 + 1,
               "QBX-439 seam: an edit after the seam (T still set) is adopted hard, not faded");
+        engine.releaseReadaheadPassForTest();
         engine.setLiveSeam(0, 0);
         engine.stopReadahead();
     }
@@ -5552,7 +5604,10 @@ int main()
         src->sign.store(-1);
         src->bumpContentEpoch();
         const std::uint64_t a1 = src->contentEpochNow();
-        std::this_thread::sleep_for(std::chrono::milliseconds(300));   // re-frozen by now
+        // Re-frozen over every block pulled below (3 held + the seam + 80),
+        // and the readahead parked while they are pulled (QBX-459).
+        CHECK(settleRefrozen(engine, *src, a1, 90 * BLOCK),
+              "QBX-444 arm seam: the root is re-frozen ahead of the playhead, readahead parked");
         // The queued entries lack the arriving track: the page in hand (which
         // has it) is held until the arm's own entries are reached (QBX-438).
         int oldHeld = 0;
@@ -5609,10 +5664,12 @@ int main()
               "QBX-444 arm seam: past the seam (and a page boundary) the new page plays, unfaded");
         // A DISARM seam (epoch T, no arm epoch) fades as QBX-439 has it and
         // reports no arm seam: the ring then fades OUT, on its own verdict.
+        engine.releaseReadaheadPassForTest();
         src->sign.store(1);
         src->bumpContentEpoch();
         const std::uint64_t t1 = src->contentEpochNow();
-        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        CHECK(settleRefrozen(engine, *src, t1, 24 * BLOCK),
+              "QBX-444 arm seam: re-frozen for the disarm seam, readahead parked");
         bool disarmFaded = false, armReported = false;
         for (int b = 0; b < 20 && !disarmFaded; ++b) {
             engine.setLiveSeam(t1, FADE, a1);
@@ -5623,6 +5680,7 @@ int main()
         CHECK(disarmFaded && !armReported && engine.liveArmSeamFades() == arms0 + 1,
               "QBX-444 arm seam: a disarm seam is faded and counted as one, never reported "
               "as an arm seam");
+        engine.releaseReadaheadPassForTest();
         engine.setLiveSeam(0, 0);
         engine.stopReadahead();
     }
