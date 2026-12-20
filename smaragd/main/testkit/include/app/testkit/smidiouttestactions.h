@@ -283,7 +283,8 @@ private:
 //
 // Attributes, each optional but at least one required, in the INI's own
 // vocabulary: autoFadeMs (0..100), recordMode (new-take | overdub | replace),
-// locatorAfterRecord (return | stay), expandOnLanding (never | landing |
+// locatorAfterRecord (return | stay), extendReveals (material | silence,
+// QBX-472), expandOnLanding (never | landing |
 // armed). It writes the developer's real smaragd.ini exactly as set-option
 // does, so the same rule holds: only the case that OWNS a key may set it.
 //

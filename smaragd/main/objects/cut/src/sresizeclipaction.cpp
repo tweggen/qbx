@@ -51,10 +51,16 @@ SApplyResult SResizeClipAction::apply( SProject *project )
             // The paths above are relative to pathRoot_; the composite
             // carries it so its children resolve there too (QBX-245).
             composite.setPathRoot( pathRoot_ );
+            // QBX-472: every member reveals the same way, decided once.
+            if( reveal_ == Reveal::Unset )
+                reveal_ = STakeStack::revealSilencePreferred() ? Reveal::Silence
+                                                               : Reveal::Material;
             for( const QList<int> &p : targets ) {
-                composite.append( new SResizeClipAction(
+                SResizeClipAction *member = new SResizeClipAction(
                     p, startTime_, srcStart_, duration_, loopLength_,
-                    stretch_, t, false ) );
+                    stretch_, t, false );
+                member->setReveal( reveal_ );
+                composite.append( member );
             }
             return composite.apply( project );
         }
@@ -110,6 +116,12 @@ SApplyResult SResizeClipAction::apply( SProject *project )
         // moving its start (a whole-column slip) has no surface.
         const bool edgeMove = directStack && take_ < 0;
         const Fraction edgeDelta = srcStart_ - refAnchor;
+        // QBX-472: silence or prior material in what the move reveals, the
+        // user's choice READ HERE, at the edit, and pinned (see setReveal).
+        if( edgeMove && reveal_ == Reveal::Unset )
+            reveal_ = STakeStack::revealSilencePreferred() ? Reveal::Silence
+                                                           : Reveal::Material;
+        const bool revealSilence = edgeMove && reveal_ == Reveal::Silence;
         offset_t edgeShift = 0;
         if( edgeMove && edgeDelta != Fraction( 0 ) ) {
             if( column->contentKind() == SContentKind::Event )
@@ -152,8 +164,8 @@ SApplyResult SResizeClipAction::apply( SProject *project )
             const STakeStack::ColumnGeometry g0 = column->columnGeometry();
             for( int i = 0; i < column->nTakes(); ++i ) {
                 offset_t ns = 0, ne = 0;
-                if( STakeStack::edgeMovedExtent( g0, i, edgeShift, newDur,
-                                                 &ns, &ne ) )
+                if( column->revealedExtent( g0, i, edgeShift, newDur,
+                                            revealSilence, &ns, &ne ) )
                     continue;
                 qWarning( "resize-clip: REFUSED — the new window %lld..%lld "
                           "(column frames) would leave take %d (extent "
@@ -257,7 +269,8 @@ SApplyResult SResizeClipAction::apply( SProject *project )
                 column->restoreColumnGeometry( *columnRestore_ );
             else
                 column->moveColumnEdges( *columnBefore, edgeShift, &edgeDelta,
-                                         duration_, loopLength_, stretch_ );
+                                         duration_, loopLength_, stretch_,
+                                         revealSilence );
         }
         if( setAnchors_ && takeCut ) takeCut->setWarpAnchors( anchors_ );
         // NO publishColumnChange() here, deliberately: both branches above
@@ -331,6 +344,8 @@ void SResizeClipAction::writeXml( QDomElement &elem ) const
     elem.setAttribute( "stretch", QString::fromStdString( stretch_.toString() ) );
     elem.setAttribute( "take", take_ );
     elem.setAttribute( "broadcast", broadcast_ ? 1 : 0 );
+    if( reveal_ == Reveal::Material ) elem.setAttribute( "reveal", "material" );
+    if( reveal_ == Reveal::Silence )  elem.setAttribute( "reveal", "silence" );
     if( setAnchors_ ) {
         QStringList toks;
         for( const twWarpAnchor &a : anchors_ )
@@ -358,6 +373,16 @@ bool SResizeClipAction::readXml( const QDomElement &elem, int /*version*/ )
     }
     take_        = elem.attribute( "take", "-1" ).toInt();
     broadcast_   = elem.attribute( "broadcast", "1" ).toInt() != 0;
+    // QBX-472: absent = the user's preference at the first apply.
+    const QString reveal = elem.attribute( "reveal" );
+    if( reveal.isEmpty() )                    reveal_ = Reveal::Unset;
+    else if( reveal == QLatin1String( "material" ) ) reveal_ = Reveal::Material;
+    else if( reveal == QLatin1String( "silence" ) )  reveal_ = Reveal::Silence;
+    else {
+        qWarning( "resize-clip: reveal must be material or silence, not '%s'",
+                  qPrintable( reveal ) );
+        return false;
+    }
     // W1: attribute PRESENT (even empty) = replace the anchor list.
     if( elem.hasAttribute( "warpAnchors" ) ) {
         std::vector<twWarpAnchor> parsed;

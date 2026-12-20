@@ -8,6 +8,7 @@
 #include "tw/core/twfraction.h"
 
 #include <atomic>
+#include <map>
 #include <memory>
 #include <mutex>
 
@@ -463,7 +464,57 @@ public:
      *  by edgeAnchorDelta( shift ) when it is null. */
     void moveColumnEdges( const ColumnGeometry &from, offset_t shift,
                           const Fraction *edgeAnchorDelta, length_t newDur,
-                          length_t loopLength, const Fraction &stretch );
+                          length_t loopLength, const Fraction &stretch,
+                          bool revealSilence = false );
+
+    // --- SILENCE IN A REVEALED REGION (QBX-472, cut inv. 10) --------------
+    //
+    // THE ALTERNATIVE TO extended-take-lane-shows-prior-material, chosen per
+    // user (convention take-lane-reveal-silence-is-per-user; the Options
+    // key `takes/extendReveals`). With `revealSilence` an edge move never
+    // grows a take's extent past the source range that take was RECORDED
+    // over: a follower of the left edge stops where its recording began, one
+    // of the right edge where it ended, and the column frames in between are
+    // covered by no take of that lane, which invariant 1' already plays as
+    // silence and the painters already draw as no material. So preview and
+    // playback agree by construction: there is no second reading of "silent".
+    // Inside the recorded range the take's own material comes back, which is
+    // what a trim followed by an extend needs.
+    //
+    // THE RECORDED RANGE is stored, because nothing else can tell it: in a
+    // loop recording every pass shares one file, so the source just before
+    // pass 2's start is pass 1's tail, and neither the window nor the file
+    // says which frames were recorded FOR this take. It is captured when the
+    // take ENTERS the column (`insertTake`, the one funnel: a recording, an
+    // add-take, a split, a load), in the take's own source units (frames for
+    // audio, ticks for events), so a slip or a stretch does not move it.
+    // Serialized only where it says more than the current extent does
+    // (`<recorded>`), so an untouched column writes exactly what it always
+    // wrote. An edge move does not change it, so the edge move's undo needs
+    // nothing new.
+    //
+    // READ AT THE EDIT, NEVER LATER: the preference picks what ONE edit
+    // writes into the extents, and toggling it changes no existing take.
+    struct RecordedRange {
+        Fraction from = Fraction( 0 );
+        Fraction to   = Fraction( 0 );
+    };
+    /** Take `index`'s recorded source range; false when there is no take. */
+    bool takeRecordedRange( int index, RecordedRange *out ) const;
+    /** Overwrite take `index`'s recorded range (the loader). */
+    void setTakeRecordedRange( int index, const RecordedRange &r );
+    /** `edgeMovedExtent`, and with `revealSilence` clamped to the take's
+     *  recorded range wherever the move would GROW its extent. */
+    bool revealedExtent( const ColumnGeometry &from, int index,
+                         offset_t shift, length_t newDur, bool revealSilence,
+                         offset_t *ns, offset_t *ne ) const;
+    /** THE USER'S CHOICE, asked at the edit (`resize-clip` with no `reveal`
+     *  named, the arranger's edge drag at its press). The shell installs the
+     *  reader (this module cannot see the settings); none = prior material,
+     *  the default. */
+    using RevealPolicy = bool (*)();
+    static void setRevealSilencePolicy( RevealPolicy p );
+    static bool revealSilencePreferred();
     /** Set duration/loop/stretch on every take. Slip offsets are rescaled
      *  by newStretch/oldStretch (offsets live in the stretched OUTPUT
      *  domain — see CLIP_MODEL.md invariant 4). Extents clamp as above. */
@@ -627,6 +678,13 @@ private:
      * byte-identically.
      */
     length_t duration_ = 0;
+
+    /** QBX-472: each take's RECORDED source range, keyed by its link (the
+     *  take list reorders, a key does not). Written by insertTake, dropped by
+     *  removeTake, overwritten by the loader. */
+    std::map<const SLink *, RecordedRange> recorded_;
+    /** The source range take `i`'s CURRENT extent shows. */
+    RecordedRange currentSourceRange_( int i ) const;
 
     /** Cache behind hasPartialTake(); recomputed by refreshPartial_(). */
     bool hasPartial_ = false;

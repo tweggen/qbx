@@ -208,6 +208,16 @@ inline constexpr const char *MidiRecordCatchRangeMs = "midi/recordCatchRangeMs";
 inline constexpr const char *LocatorAfterRecord   = "transport/locatorAfterRecord";
 inline constexpr const char *TakesExpandOnLanding = "takes/expandOnLanding";
 
+// QBX-472 (shell inv. 110, cut inv. 10). What extending a take group's edge
+// shows in the region it reveals: `material` (default) = each lane's own
+// source from before (or after) its old extent, convention
+// extended-take-lane-shows-prior-material; `silence` = no lane grows past
+// what it was recorded over. Per-user and roaming, not per project and not a
+// drag modifier (convention take-lane-reveal-silence-is-per-user): it is how
+// this person likes to edit. READ AT THE EDIT, so it changes no take that is
+// already edited.
+inline constexpr const char *TakesExtendReveals   = "takes/extendReveals";
+
 // THE PLAYBACK AUTO-FADE A NEW PROJECT IS SEEDED WITH (plan 53 P5, decision
 // D3a (a); QBX-192), in MILLISECONDS, 0..100, 0 = a new project has none.
 //

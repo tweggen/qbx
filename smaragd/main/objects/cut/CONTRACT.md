@@ -118,6 +118,32 @@ Invariants (normative detail: CLIP_MODEL.md, POSITION_DOMAINS.md):
    geometry, an inverse-only payload). MOVING the clip moves only its link,
    so every lane moves by the same absolute amount. Gates:
    take_column_edge_move.qxa, take_lanes_edge_drag.qxa.
+10. SILENCE IN A REVEALED REGION IS AN EXTENT, NOT A SECOND RENDERING RULE
+   (QBX-472). With the per-user choice `takes/extendReveals` = silence
+   (convention take-lane-reveal-silence-is-per-user; default = prior
+   material, inv. 9) an edge move never GROWS a take's extent past the
+   source range that take was RECORDED over (`STakeStack::revealedExtent`,
+   inside `moveColumnEdges`, so the live drag and the commit share it): a
+   follower of the left edge stops where its recording began, of the right
+   edge where it ended. The frames between are covered by no take of that
+   lane, which inv. 1' already plays as silence and the painters already
+   draw as no material, so the preview equals playback by construction.
+   Inside the recorded range a lane's own material returns (a trim, then an
+   extend). THE RECORDED RANGE is stored per take in its own source units
+   (frames for audio, ticks for events), captured when the take enters the
+   column (`insertTake`: a recording, add-take, a split, a load) because in
+   a loop recording every pass shares one file and nothing else can tell
+   "recorded for this take" from "revealed"; serialized as `<recorded>` only
+   where it differs from the take's current extent, so an untouched column
+   writes exactly what it always did. A take re-inserted by an undo (remove-
+   take, split) starts again from its extent at that moment. THE PREFERENCE
+   IS READ AT THE EDIT: `resize-clip` with no `reveal` asks
+   `STakeStack::revealSilencePreferred()` (the shell's reader, shell inv.
+   110) at its first apply and pins the answer, the edge drag asks at its
+   press; switching the option changes no take already edited. It applies to
+   audio and event columns alike. Undo is inv. 9's exact geometry restore;
+   the recorded range is not changed by an edge move. Gate:
+   take_reveal_silence.qxa.
 
 Gesture-driven quantities are clamped BEFORE they size an allocation.
 cutDuration goes NEGATIVE mid-drag (right edge dragged past the left one) and

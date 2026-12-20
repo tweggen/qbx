@@ -3687,6 +3687,7 @@ below `key/`.
 | `midi/recordCatchRangeMs` | exact | recording | catch range of a take |
 | `transport/locatorAfterRecord` | exact | recording | where the locator goes after a take |
 | `takes/expandOnLanding` | exact | recording | take lanes opening on landing |
+| `takes/extendReveals` | exact | recording | what extending a take group's edge reveals, a way of editing takes (QBX-472, inv. 110) |
 | `audio/autoFadeMs` | exact | recording | the auto-fade seed for new projects |
 | `metronome/level` | exact | recording | metronome |
 | `metronome/clickWhileRecording` | exact | recording | metronome |
@@ -6197,3 +6198,26 @@ input other than input 1 (silence), pick that input from the arm button's
 right-click menu, play: heard at once, no re-arm. Then, still armed and
 monitored, pick another input: heard after a short gap. Then arm a second
 track on a third input while the first is monitored: both heard.
+
+## inv. 110 — what extending a take group's edge reveals is a PER-USER, ROAMING choice, read AT THE EDIT, default prior material (QBX-472)
+
+1. **THE KEY.** `takes/extendReveals` (`SOpt::TakesExtendReveals`):
+   `material` (default; QBX-466's rule, cut inv. 9) or `silence` (cut inv.
+   10). The author's decision (convention take-lane-reveal-silence-is-per-user):
+   a per-user work-style preference, not a project property and not a drag
+   modifier. It is in the **Recording** roaming group, beside
+   `takes/expandOnLanding`: both are about how this person works with take
+   lanes, and there is no editing group to put it in (inv. 81's table carries
+   the row).
+2. **THE CONTROL.** Options -> Recording, "Extending a take group reveals:",
+   a combo in the INI's vocabulary; OK and Apply write it only when it was
+   changed (servicesui inv. 15), and a value the combo does not offer is kept
+   as an extra item, never rewritten.
+3. **READ AT THE EDIT, NEVER PUSHED.** `app/objects/cut` may not read
+   SSettings, so `SApplication` installs a reader
+   (`STakeStack::setRevealSilencePolicy`) that the take column asks at the
+   press of an edge drag and at the first apply of a `resize-clip` that names
+   no `reveal`; the action pins the answer. Nothing is re-derived when the key
+   changes, so an existing take keeps what it shows. Anything but `silence`
+   reads as the default.
+4. Gate: take_reveal_silence.qxa (it owns the key, set with `restoreAtExit`).

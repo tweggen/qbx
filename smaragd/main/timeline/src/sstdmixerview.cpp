@@ -3267,9 +3267,14 @@ void SMVActualView::mouseReleaseEvent( QMouseEvent *ev )
                     + column->edgeAnchorDelta( newStart - clipDragStart0_ );
                 QList<int> clipPath = strackpath::pathOf( smv_.getModel(), lastClickTrack_ );
                 clipPath.append( lastClickTrack_->indexOfChild( lastClickSLink_ ) );
-                stimeline::submitActive(
+                SResizeClipAction *edit =
                     new SResizeClipAction( clipPath, newStart, newAnchor, newDur,
-                                           clipLoopLen0_, clipStretch0_, -1 ) );
+                                           clipLoopLen0_, clipStretch0_, -1 );
+                // QBX-472: the reveal the PREVIEW used, not a second reading.
+                edit->setReveal( clipRevealSilence_
+                                     ? SResizeClipAction::Reveal::Silence
+                                     : SResizeClipAction::Reveal::Material );
+                stimeline::submitActive( edit );
                 update();
             }
             clipDragColumn_ = nullptr;
@@ -4607,7 +4612,7 @@ void SMVActualView::mouseMoveEvent( QMouseEvent *ev )
                     QRect oldRect = getSLinkVisibRect( lastClickTrackIdx_, *lastClickSLink_ );
                     clipDragColumn_->moveColumnEdges(
                         clipColumnGeom0_, (offset_t) shift, nullptr, rDur,
-                        clipLoopLen0_, clipStretch0_ );
+                        clipLoopLen0_, clipStretch0_, clipRevealSilence_ );
                     lastClickSLink_->setStartTime( rStart );
                     smv_.getModel()->getProject().notifyArrangementChanged();
                     update( oldRect );
@@ -4654,7 +4659,7 @@ void SMVActualView::mouseMoveEvent( QMouseEvent *ev )
                     if( (length_t) rDur != clipDragColumn_->getDuration() ) {
                         clipDragColumn_->moveColumnEdges(
                             clipColumnGeom0_, 0, nullptr, rDur,
-                            clipLoopLen0_, clipStretch0_ );
+                            clipLoopLen0_, clipStretch0_, clipRevealSilence_ );
                         smv_.getModel()->getProject().notifyArrangementChanged();
                     }
                 } else
@@ -5435,6 +5440,8 @@ void SMVActualView::mousePressEvent( QMouseEvent *ev )
                             && !clipDragIsLoopMarker_ && !clipDragIsSlip_ ) {
                             clipDragColumn_  = t0.column;
                             clipColumnGeom0_ = t0.column->columnGeometry();
+                            clipRevealSilence_ =
+                                STakeStack::revealSilencePreferred();
                         }
                     }
                     switch( modifiers & (Qt::ShiftModifier) ) {
