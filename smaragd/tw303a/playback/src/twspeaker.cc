@@ -1401,12 +1401,25 @@ std::size_t twSpeaker::renderCallbackBody(float *out, std::size_t frames,
         // stream is consumed sequentially from wherever its head sits -- the
         // ring is then the only position authority there is. With the frozen
         // lane playing, the engine's position is the authority.
-        gate.wantPos   = haveRoot
+        //
+        // A FULL FROZEN MISS UNDER A CLOSURE KEEPS THE ENGINE AS THE AUTHORITY
+        // (QBX-448, CONTRACT inv. 27; author, 2026-12-19). The miss advanced
+        // the clock there (remedy 3 above), so `blockStart` is the right block
+        // and the ring - the whole master under a Closure - plays it, dropping
+        // a dead entry at its head instead of playing it in the right block's
+        // place. No root page was served, so the epoch gate stays off. Outside
+        // a Closure the clock STALLED for the miss, and the in-order read
+        // (play the head during the stall, realign at the next root block) is
+        // kept: by position it would play [blockStart, +frames) now and leave
+        // a gap after it.
+        const bool enginePos = haveRoot || (frozenPlaying && closureLive);
+        gate.wantPos   = enginePos
                              ? blockStart
                              : (haveHead ? head.startPos + (std::int64_t) liveReader_.cursor
                                          : 0);
         gate.rootEpoch = rootEpoch;
         gate.haveRoot  = haveRoot;
+        gate.enginePos = enginePos;
 
         // The crossfade's direction is decided per entry by mixStream(), from
         // the gate's VERDICT (QBX-437): fading out because the head entry
