@@ -97,6 +97,10 @@ public:
     int startCapture() override;
     int stopCapture() override;
     std::int32_t read(float *interleaved, std::size_t frameCount) override;
+    // QBX-465: 0 on every run but one with SMARAGD_AUDIO_INPUT_DEMAND_CHANNELS=1,
+    // where it is the emulated ASIO driver's answer (shared_driver_emulation.h):
+    // 1 when the request was DEFERRED because the driver runs.
+    int requestChannels(std::uint64_t mask) override;
 
     const AudioInputConfig &getConfig() const override { return config_; }
     AudioInputStats stats() const override;
@@ -120,6 +124,7 @@ private:
 
     std::thread        thread_;
     std::atomic<bool>  running_{ false };
+    bool               emuOpen_ = false;      // QBX-465: counted as an opener
     std::atomic<bool>  atEnd_{ false };
     std::atomic<std::int64_t>  startHostNs_{ 0 };
     std::atomic<std::uint64_t> blocksDelivered_{ 0 };

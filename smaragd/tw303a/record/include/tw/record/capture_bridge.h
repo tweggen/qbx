@@ -262,6 +262,12 @@ public:
     int requestInputChannels( std::uint64_t mask );
 
     std::uint32_t inputLatencyFrames() const { return inputLatencyFrames_; }
+    // QBX-465: true when the device took `inputChannelMask` as a DEFERRED
+    // request -- it holds a running driver (ASIO: the output side of the same
+    // device) and changes its channel set only at the next driver start, so
+    // a channel asked for here is NOT in the stream yet. False on every
+    // backend that opens its channels whether asked or not.
+    bool inputChannelsDeferred() const { return inputChannelsDeferred_; }
 
     CaptureBridgeStats stats() const;
     const char *errorMessage() const { return lastError_.c_str(); }
@@ -328,6 +334,7 @@ private:
     std::atomic<std::int64_t> captureStartHostNs_{ 0 };
 
     std::uint32_t inputChannels_ = 0;
+    bool          inputChannelsDeferred_ = false;   // QBX-465
     std::uint32_t inputRate_ = 0;
     std::uint32_t targetRate_ = 0;
     std::uint32_t inputLatencyFrames_ = 0;

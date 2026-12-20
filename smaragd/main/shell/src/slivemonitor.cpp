@@ -131,6 +131,9 @@ SLiveMonitor::SLiveMonitor( SApplication *app )
     // tick is the belt for every other way the hold can end.
     connect( demandTimer_, &QTimer::timeout, this,
              [this]() { reconcileOutputDevice_( false ); } );
+    // QBX-465: and a deferred input channel set, on the same terms.
+    connect( demandTimer_, &QTimer::timeout, this,
+             [this]() { reconcileInputChannels_(); } );
 }
 
 SLiveMonitor::~SLiveMonitor()
@@ -515,7 +518,23 @@ bool SLiveMonitor::ensureInput( STrack *track )
     // device opens exactly what has been asked for (proposal 35 Phase 3), and
     // because that set is grow-only, arming tracks one at a time accumulates
     // the union without anyone having to compute it.
-    return ensureBridge( want, track ? (std::uint64_t) track->getRecordingChannels() : 0 );
+    //
+    // ...AND THE CHANNELS IT MONITORS (QBX-465, inv. 107): the mask of its
+    // `audio:<device>:<mask>`, which is what SLiveAudioInputSource reads. The
+    // two are written by different code - the input verb carries the second,
+    // the head's recording channels the first, and only the head's menu keeps
+    // them equal, AFTER its first verb has already armed the lane - so asking
+    // for the recording channels alone opened the device on input 1 (the
+    // default) for a track that listens on input 3: silence on ASIO, where a
+    // channel nobody asked for never reaches the stream, while the device
+    // could still change its set. The later, wider request then met a driver
+    // the live output was running, and was deferred for good.
+    std::uint64_t mask = (std::uint64_t) track->getRecordingChannels();
+    if( track->hasAudioTrackInput() ) {
+        const std::uint64_t listens = (std::uint64_t) track->trackInputChannelMask();
+        mask |= listens ? listens : 1u;   // mask 0 means channel 0 (the source's rule)
+    }
+    return ensureBridge( want, mask );
 }
 
 bool SLiveMonitor::ensureBridge( const QString &want, std::uint64_t channelMask )
@@ -593,6 +612,14 @@ bool SLiveMonitor::ensureBridge( const QString &want, std::uint64_t channelMask 
     bridge_          = std::move( br );
     inputDeviceId_   = want;
     openChannelMask_ = channelMask;
+    // QBX-465: a set the device took as DEFERRED is not in the stream; the
+    // reconcile re-opens the lane for it (inv. 107).
+    inputChannelsPending_ = bridge_->inputChannelsDeferred();
+    if( inputChannelsPending_ )
+        TW_LOGI( "shell", "[LIVE] input '%s': channels 0x%llx are not open yet - the "
+                          "device is running and changes its channel set only when "
+                          "stopped; the live lane re-opens it",
+                 want.toStdString().c_str(), (unsigned long long) channelMask );
     TW_LOGI( "shell", "[LIVE] input open: device='%s' %u ch @ %u Hz -> %u Hz, "
                       "reported latency %u frames",
              want.toStdString().c_str(), bridge_->inputChannels(),
@@ -608,6 +635,7 @@ void SLiveMonitor::closeBridge()
     bridge_.reset();
     inputDeviceId_.clear();
     openChannelMask_ = 0;
+    inputChannelsPending_ = false;
 }
 
 audio::CaptureBridge *SLiveMonitor::acquireBridge( const QString &deviceId )
@@ -641,6 +669,7 @@ void SLiveMonitor::closeInputIfUnused()
     }
     if( bridgeHolds_ > 0 ) return;         // a take still owns the device
     closeBridge();
+    inputRetriedMask_ = 0;   // QBX-465: the device is let go; its next open is fresh
 }
 
 void SLiveMonitor::ensurePump()
@@ -1415,6 +1444,11 @@ void SLiveMonitor::refresh()
         appliedRecording_ = app_->isRecordingActive();
     }
     appliedDerivation_ = derivationNow_();
+    // QBX-465 (inv. 107): THE REBUILD MAY HAVE ASKED THE DEVICE FOR A CHANNEL
+    // IT CANNOT OPEN WHILE RUNNING - an input picked or changed on an armed
+    // track, a second armed track on another input. Landed here, after the
+    // rebuild, so it re-opens the lane this refresh just published.
+    reconcileInputChannels_();
 }
 
 // --- re-deriving after an edit (QBX-384/385, shell inv. 94) -----------------
@@ -2081,6 +2115,74 @@ void SLiveMonitor::reconcileOutputDevice_( bool fromApply )
     pumpDemands();
 }
 
+void SLiveMonitor::reconcileInputChannels_()
+{
+    if( !inputChannelsPending_ || !app_ || !bridge_ || suspendedForRender_ ) return;
+    // A take holds the device: re-opening it would throw the take away. The
+    // transport stop that ends every take refreshes, and asks again.
+    if( bridgeHolds_ > 0 ) return;
+    std::shared_ptr<twSpeaker> spk = app_->getSpeaker();
+    if( !spk ) return;
+    // THE TAKE-IN-PROGRESS SAFETY of inv. 96, verbatim: while the FROZEN lane
+    // is on the device, re-opening it would cut the arrangement mid-run. The
+    // stop lands it (transportChanged -> refresh, and the demand tick).
+    const bool held = app_->isPlaying() || pendingPlaying_ == 1
+                      || app_->isRecordingActive() || countInActive_
+                      || spk->getOutputState() != OutputState::STOPPED;
+    if( held ) return;
+    // ONE re-open per set: if the device defers it even then, something else
+    // holds the driver (another application, a playback engine this lane does
+    // not own), and re-opening every 40 ms would only chop the monitor up.
+    if( openChannelMask_ == inputRetriedMask_ ) return;
+    if( disarmTimer_->isActive() ) { disarmTimer_->stop(); finishDisarm(); }
+    if( !bridge_ || !inputChannelsPending_ ) return;
+
+    const QString       device = inputDeviceId_;
+    const std::uint64_t mask   = openChannelMask_;
+    inputRetriedMask_ = mask;
+    ++inputReopens_;
+    TW_LOGI( "shell", "[LIVE] input '%s': re-opening the device and the live lane "
+                      "for channels 0x%llx", device.toStdString().c_str(),
+             (unsigned long long) mask );
+    // THE DISARM ORDER, THEN THE ARM ORDER, for the DEVICES only (inv. 96's
+    // re-open): the closure, its ownership and its exclusion stay. The pump
+    // first (closeLive() requires it, and every live source holds a raw
+    // pointer to the bridge - inv. 96 row 5), the master-closure flag before
+    // the close, then BOTH ends of the device, so the driver really stops and
+    // the next start builds the set that was asked for.
+    stopPump();
+    if( liveOpened_ ) {
+        endMasterClosure();
+        spk->closeLive();
+        liveOpened_ = false;
+    }
+    closeBridge();
+    if( current_.empty() ) return;
+    // The input BEFORE the output, as refresh()'s steps 5 and 6.
+    if( !ensureBridge( device, mask ) )
+        TW_LOGW( "shell", "[LIVE] input '%s' would not re-open", device.toStdString().c_str() );
+    // LANDED: the guard is for a set the device keeps deferring, not for the
+    // next one that happens to be spelled the same (a later project's, or the
+    // same set asked again after the lane let the device go).
+    else if( !inputChannelsPending_ )
+        inputRetriedMask_ = 0;
+    else
+        TW_LOGW( "shell", "[LIVE] input '%s': channels 0x%llx still deferred after a "
+                          "re-open - something else holds the device running; they "
+                          "arrive when it stops", device.toStdString().c_str(),
+                 (unsigned long long) mask );
+    if( !openLiveOrRefuse_() ) {
+        demandTimer_->stop();
+        demands_.clear();
+        closeInputIfUnused();
+        return;
+    }
+    publishPlan( current_, rootEpoch(), 0 );
+    if( pump_ ) pump_->requestReposition();
+    requestLiveChase();
+    pumpDemands();
+}
+
 void SLiveMonitor::checkDisarmTail_()
 {
     if( departing_.empty() ) { disarmTimer_->stop(); return; }
@@ -2431,6 +2533,9 @@ void SLiveMonitor::forgetLiveState()
     countInTotal_   = 0;
     pendingPlaying_ = -1;
     lastRefusal_.clear();
+    // QBX-465: the re-opens describe() counts are this project's.
+    inputRetriedMask_ = 0;
+    inputReopens_     = 0;
 
     // bridgeHolds_ is NOT zeroed: a hold belongs to a take, and the take
     // releases it. With both closures empty this closes the input unless one
@@ -3107,6 +3212,13 @@ QString SLiveMonitor::describe() const
         // between a tail's pre-render and its end. 0 is the author's rule.
         s += QStringLiteral( " tailReleasedRenders=%1" ).arg( (qulonglong) released );
     }
+    // APPENDED (QBX-465, inv. 107): the input channels the live lane asked the
+    // device for, whether the device deferred them (not in the stream yet),
+    // and the re-opens made to land a deferred set.
+    s += QStringLiteral( " inMask=0x%1 inPending=%2 inReopens=%3" )
+             .arg( (qulonglong) openChannelMask_, 0, 16 )
+             .arg( inputChannelsPending_ ? 1 : 0 )
+             .arg( (qulonglong) inputReopens_ );
     return s;
 }
 

@@ -914,6 +914,10 @@ public:
     /// ...and that head's Monitor menu (`which` = "speaker" | "arm"), spelled
     /// as SSMVMixerControl::tkDescribeMonitorMenu does. Empty when none.
     QString tkDescribeMonitorMenu( STrack *t, const QString &which );
+    /// QBX-465: the LIVE head's ARM-button right-click menu, one item picked
+    /// by its label path (SSMVMixerControl::tkPickArmMenu). False when the
+    /// lane has no head or the menu has no such item.
+    bool tkPickArmMenu( STrack *t, const QString &path );
     /// QBX-207: the arranger context menu's three seams, forwarded to the
     /// content view that owns the menu and the click state.
     void    tkAimMenu( STrack *track, offset_t at, SLink *clip,

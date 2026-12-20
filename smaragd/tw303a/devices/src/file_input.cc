@@ -1,4 +1,5 @@
 #include "file_input.h"
+#include "shared_driver_emulation.h"
 
 #include "tw/core/twlog.h"
 #include "tw/core/twsyslog.h"
@@ -11,7 +12,9 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <mutex>
 
 #if defined(_WIN32)
 #include <windows.h>
@@ -164,6 +167,127 @@ std::uint32_t peekWavChannels(const std::string &path)
 
 }  // namespace
 
+// --- the emulated shared ASIO driver (QBX-465, shared_driver_emulation.h) ---
+
+namespace shareddriver {
+namespace {
+
+std::mutex                 g_mutex;
+int                        g_outputsRunning = 0;
+int                        g_inputsRunning  = 0;
+int                        g_inputsOpen     = 0;
+std::uint64_t              g_want = 0;          // every bit asked for (grow-only)
+std::uint64_t              g_open = 0;          // 0 = no buffers built yet
+std::atomic<std::uint64_t> g_openNow{ 0 };      // the capture thread's copy
+
+bool running_() { return g_outputsRunning + g_inputsRunning > 0; }
+bool satisfied_() { return g_open != 0 && ( g_want & ~g_open ) == 0; }
+void publish_() { g_openNow.store( g_open, std::memory_order_release ); }
+
+// Buffers are built (createBuffers) with what has been asked, or input 0
+// alone when nobody has -- AsioDevice::createBuffers_'s default.
+void build_()
+{
+    if( g_open == 0 ) g_open = g_want ? g_want : 1u;
+    publish_();
+}
+
+// The device is released when nobody holds it: its set starts afresh.
+void maybeRelease_()
+{
+    if( g_inputsOpen == 0 && g_outputsRunning == 0 ) {
+        g_want = 0;
+        g_open = 0;
+        publish_();
+    }
+}
+
+// A driver START: the one moment a deferred set lands.
+void applyAtStart_()
+{
+    if( running_() ) return;            // already running: nothing changes
+    if( g_open == 0 ) { build_(); return; }
+    if( !satisfied_() ) {
+        g_open |= g_want;
+        publish_();
+        TW_LOGI( "devices", "file input (shared driver): driver start applies the "
+                            "deferred input set 0x%llx", (unsigned long long) g_open );
+    }
+}
+
+}  // namespace
+
+bool enabled()
+{
+    static const bool on = [] {
+        const char *v = std::getenv( "SMARAGD_AUDIO_INPUT_DEMAND_CHANNELS" );
+        return v && *v && *v != '0';
+    }();
+    return on;
+}
+
+void outputStarted()
+{
+    std::lock_guard<std::mutex> lk( g_mutex );
+    applyAtStart_();
+    ++g_outputsRunning;
+}
+
+void outputStopped()
+{
+    std::lock_guard<std::mutex> lk( g_mutex );
+    if( g_outputsRunning > 0 ) --g_outputsRunning;
+    maybeRelease_();
+}
+
+int request( std::uint64_t mask )
+{
+    std::lock_guard<std::mutex> lk( g_mutex );
+    g_want |= mask;
+    if( satisfied_() ) return 0;
+    if( running_() ) {
+        TW_LOGI( "devices", "file input (shared driver): input channels 0x%llx "
+                            "requested while the driver runs; open set is 0x%llx. "
+                            "Applied at the next start",
+                 (unsigned long long) g_want, (unsigned long long) g_open );
+        return 1;
+    }
+    g_open |= g_want;
+    publish_();
+    return 0;
+}
+
+void opened()
+{
+    std::lock_guard<std::mutex> lk( g_mutex );
+    ++g_inputsOpen;
+    if( g_open == 0 ) build_();
+}
+
+void closed()
+{
+    std::lock_guard<std::mutex> lk( g_mutex );
+    if( g_inputsOpen > 0 ) --g_inputsOpen;
+    maybeRelease_();
+}
+
+void started()
+{
+    std::lock_guard<std::mutex> lk( g_mutex );
+    applyAtStart_();
+    ++g_inputsRunning;
+}
+
+void stopped()
+{
+    std::lock_guard<std::mutex> lk( g_mutex );
+    if( g_inputsRunning > 0 ) --g_inputsRunning;
+}
+
+std::uint64_t openNow() { return g_openNow.load( std::memory_order_acquire ); }
+
+}  // namespace shareddriver
+
 FileAudioInput::FileAudioInput(std::string path) : path_(std::move(path))
 {
     config_.sampleRate = 48000;
@@ -214,6 +338,7 @@ int FileAudioInput::openDevice(const std::string &, std::uint32_t preferredRate)
     // side must cost latency, not audio.
     ring_.reset(config_.channels, kBlockFrames * 16);
     open_ = true;
+    if (shareddriver::enabled()) { shareddriver::opened(); emuOpen_ = true; }
     atEnd_.store(false, std::memory_order_relaxed);
 
     TW_LOGI( "devices", "file input: '%s' %zu frames, %u Hz, %u ch, "
@@ -227,6 +352,7 @@ int FileAudioInput::closeDevice()
 {
     stopCapture();
     open_ = false;
+    if (emuOpen_) { shareddriver::closed(); emuOpen_ = false; }
     samples_.clear();
     fileFrames_ = 0;
     return 0;
@@ -253,6 +379,7 @@ int FileAudioInput::startCapture()
     // startCapture() returns, and a thread that has not been scheduled yet
     // would still be reporting 0.
     startHostNs_.store(MidiOutScheduler::hostNowNs(), std::memory_order_release);
+    if (shareddriver::enabled()) shareddriver::started();
     running_.store(true, std::memory_order_release);
     thread_ = std::thread([this] { captureThreadMain(); });
     return 0;
@@ -268,6 +395,7 @@ int FileAudioInput::stopCapture()
     waiter_.wake();
     thread_.join();                 // Qt-free join (THREADING.md rule 1)
     waiter_.close();
+    if (shareddriver::enabled()) shareddriver::stopped();
     startHostNs_.store(0, std::memory_order_release);
     return 0;
 }
@@ -330,6 +458,17 @@ void FileAudioInput::captureThreadMain()
             cursor += n;
         }
 
+        // QBX-465: under the shared-driver emulation a channel outside the
+        // open input set never reaches the stream - it is delivered silent.
+        if (filled > 0 && shareddriver::enabled()) {
+            const std::uint64_t open = shareddriver::openNow();
+            for (std::uint32_t c = 0; c < config_.channels; ++c) {
+                if (c < 64 && (open & (std::uint64_t(1) << c))) continue;
+                for (std::size_t f = 0; f < filled; ++f)
+                    scratch[f * config_.channels + c] = 0.0f;
+            }
+        }
+
         if (filled > 0) {
             // Stamp BEFORE the push: the push is the delivery, and a stamp
             // taken after it would fold the memcpy into the pacing number.
@@ -364,6 +503,12 @@ std::size_t FileAudioInput::blockLog(std::vector<std::int64_t> &out) const
     const std::size_t n = blockLogCount_.load(std::memory_order_acquire);
     out.assign(blockLog_.begin(), blockLog_.begin() + (std::ptrdiff_t) n);
     return n;
+}
+
+int FileAudioInput::requestChannels(std::uint64_t mask)
+{
+    if (!shareddriver::enabled() || mask == 0) return 0;
+    return shareddriver::request(mask);
 }
 
 std::int32_t FileAudioInput::read(float *interleaved, std::size_t frameCount)

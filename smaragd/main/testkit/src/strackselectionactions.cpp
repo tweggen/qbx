@@ -158,6 +158,41 @@ bool SClickMonitorSpeakerAction::readXml( const QDomElement &elem, int /*version
     return true;
 }
 
+// --- pick-arm-menu (QBX-465) -------------------------------------------------
+
+SApplyResult SPickArmMenuAction::apply( SProject * )
+{
+    SMainWindow *win = mainWindow();
+    if( !win ) {
+        qWarning() << "pick-arm-menu: no main window";
+        return { false, nullptr };
+    }
+    if( !win->pickArmMenu( trackPath_, item_ ) ) {
+        qWarning() << "pick-arm-menu: no arm menu on a head for" << trackPath_
+                   << "or no enabled item at" << item_;
+        return { false, nullptr };
+    }
+    // The menu pushed its own verbs; undoing THOSE reverses the pick.
+    return { true, nullptr };
+}
+
+void SPickArmMenuAction::writeXml( QDomElement &elem ) const
+{
+    elem.setAttribute( "trackPath", trackPath_ );
+    elem.setAttribute( "item", item_ );
+}
+
+bool SPickArmMenuAction::readXml( const QDomElement &elem, int /*version*/ )
+{
+    trackPath_ = elem.attribute( "trackPath", "0" );
+    item_      = elem.attribute( "item" );
+    if( item_.trimmed().isEmpty() ) {
+        qWarning() << "pick-arm-menu: needs an item";
+        return false;
+    }
+    return true;
+}
+
 SApplyResult SAssertMonitorMenuAction::apply( SProject * )
 {
     SMainWindow *win = mainWindow();
@@ -656,6 +691,12 @@ static const bool s_reg_clickmonitorspeaker =
     ( SActionRegistry::instance().registerType(
           QStringLiteral( "click-monitor-speaker" ),
           [] { return new SClickMonitorSpeakerAction; } ),
+      true );
+
+static const bool s_reg_pickarmmenu =
+    ( SActionRegistry::instance().registerType(
+          QStringLiteral( "pick-arm-menu" ),
+          [] { return new SPickArmMenuAction; } ),
       true );
 
 static const bool s_reg_assertmonitormenu =

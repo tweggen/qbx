@@ -1,0 +1,178 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-465, shell CONTRACT inv. 107. AN INPUT PICKED AFTER THE ARM IS HEARD,
+  AND SO IS A CHANNEL CHANGED WHILE MONITORED, on a driver that opens only the
+  input channels somebody asked for and can change that set only while it is
+  stopped.
+
+  The author's report (Windows, ASIO, an AUDIO input): new track, arm, monitor
+  Auto or On, play - nothing, correctly, no input is chosen; choose an input,
+  play - STILL NOTHING. Choosing the input before arming worked.
+
+  THE MECHANISM, measured on main 62a9f730 by this case's emulation:
+  SLiveMonitor::ensureInput() asked the device for the track's RECORDING
+  channels only (SObject's default: input 1), never for the channels its
+  `audio:<device>:<mask>` LISTENS on. The head's menu picks an input as
+  set-track-input, the recording channels, set-track-input again; the first
+  verb already makes the armed track live, so the device opened on input 1
+  (`input channels 0x1`) for a track listening on input 3. The second verb's
+  wider request (0x5) reopened the input on a driver the live OUTPUT was now
+  running, and ASIO defers a channel set to the next driver start - which never
+  comes while the lane monitors. Main: input peak 0 in A, B, C, E and F; with
+  the emulation off, main passes every audio assertion here.
+
+  THE DEVICE is SMARAGD_AUDIO_INPUT_DEMAND_CHANNELS=1 (devices inv. 32): the
+  file input and the capture output share one emulated driver with ASIO's
+  rules - input 1 alone when nobody asked, a set changed only while nothing
+  runs it, a channel outside the open set delivered SILENT. The input is
+  ../test_channels4.wav: a 480 Hz sine (a period of exactly 100 frames) whose
+  four channels sit at rms 0.5 / 0.25 / 0.125 / 0.0625, so a window tells
+  WHICH input is heard, and every band below excludes the other three and
+  silence (two-sided, +-5 %).
+
+  THE WINDOWS ARE ABSOLUTE. close-project closes both devices, so a section's
+  capture starts at its first live moment (SMARAGD_CAPTURE_SPEED=1 paces it at
+  wall clock); each window starts at least 0.3 s after the step it measures
+  and ends inside the waits that follow it. E and F have TWO possible origins:
+  the first live moment (0.8 s before the change; a backend that re-opens
+  nothing) or the re-open itself (the capture restarts with the output). Their
+  window [52800, 62400) lies after the change from either: 1.1 s after the
+  first, and inside the 2 s wait after the second.
+
+    A  the author's steps through the GUI seams, monitor On, input 3
+    B  the same with monitor Auto (the tape machine: heard while stopped)
+    C  the bare verb, armed first (no recording channels written)
+    D  the input chosen BEFORE the arm - passes on main, a regression guard
+    E  input 2, monitored; then input 4: the wider set is deferred by the
+       running driver and the lane re-opens the device for it (inReopens=1)
+    F  a SECOND armed track on another input while the first is monitored
+    G  MIDI, a sibling: an instrument track armed, monitor On, its MIDI input
+       picked afterwards - live with its source on the instrument (it never
+       involved a device channel set, and is green on main)
+-->
+<SActionScript version="1" name="live_input_after_arm">
+
+  <setup project="new"/>
+
+  <actions>
+    <!-- ........................................ A. the author's steps, On -->
+    <add-track index="-1"/>
+    <track-head-toggle trackPath="0" control="arm" on="1"/>
+    <pick-arm-menu trackPath="0" item="Monitor > On"/>
+    <wait-ms ms="400"/>
+    <!-- No input: armed, not live, and the reason says so. -->
+    <assert-input-meter trackPath="0" contains="live=off"/>
+    <assert-track-head trackPath="0" contains="NOT MONITORED: it has no input selected"/>
+    <pick-arm-menu trackPath="0" item="Input device > File input (../test_channels4.wav) > Mono > 3"/>
+    <wait-ms ms="1200"/>
+    <!-- One open, on input 1 AND input 3: nothing deferred, nothing re-opened. -->
+    <assert-input-meter trackPath="0" contains=" inMask=0x5 inPending=0 inReopens=0"/>
+    <assert-input-meter trackPath="0" minPeak="0.15"/>
+    <assert-track-head trackPath="0" absent="NOT MONITORED"/>
+    <dump-playback-capture filename="input_after_arm_a.wav"/>
+    <assert-audio-energy filename="input_after_arm_a.wav" channel="0"
+                         startFrame="24000" frameCount="19200"
+                         minRms="0.11875" maxRms="0.13125"/>
+    <close-project/>
+
+    <!-- ...................................... B. the author's steps, Auto -->
+    <add-track index="-1"/>
+    <track-head-toggle trackPath="0" control="arm" on="1"/>
+    <pick-arm-menu trackPath="0" item="Monitor > Auto (tape machine)"/>
+    <wait-ms ms="400"/>
+    <assert-input-meter trackPath="0" contains="live=off"/>
+    <pick-arm-menu trackPath="0" item="Input device > File input (../test_channels4.wav) > Mono > 3"/>
+    <wait-ms ms="1200"/>
+    <assert-input-meter trackPath="0" contains=" inMask=0x5 inPending=0 inReopens=0"/>
+    <assert-input-meter trackPath="0" minPeak="0.15"/>
+    <dump-playback-capture filename="input_after_arm_b.wav"/>
+    <assert-audio-energy filename="input_after_arm_b.wav" channel="0"
+                         startFrame="24000" frameCount="19200"
+                         minRms="0.11875" maxRms="0.13125"/>
+    <close-project/>
+
+    <!-- ................................ C. the bare verb, armed first -->
+    <add-track index="-1"/>
+    <arm-track trackPath="0" armed="1"/>
+    <set-monitor-mode trackPath="0" mode="on"/>
+    <set-track-input trackPath="0" input="audio:file:4"/>
+    <wait-ms ms="1200"/>
+    <assert-input-meter trackPath="0" contains=" inMask=0x5 inPending=0 inReopens=0"/>
+    <assert-input-meter trackPath="0" minPeak="0.15"/>
+    <dump-playback-capture filename="input_after_arm_c.wav"/>
+    <assert-audio-energy filename="input_after_arm_c.wav" channel="0"
+                         startFrame="24000" frameCount="19200"
+                         minRms="0.11875" maxRms="0.13125"/>
+    <close-project/>
+
+    <!-- ........................ D. input first, then arm (green on main) -->
+    <add-track index="-1"/>
+    <pick-arm-menu trackPath="0" item="Input device > File input (../test_channels4.wav) > Mono > 3"/>
+    <track-head-toggle trackPath="0" control="arm" on="1"/>
+    <pick-arm-menu trackPath="0" item="Monitor > On"/>
+    <wait-ms ms="1200"/>
+    <assert-input-meter trackPath="0" contains=" inMask=0x4 inPending=0 inReopens=0"/>
+    <assert-input-meter trackPath="0" minPeak="0.15"/>
+    <dump-playback-capture filename="input_after_arm_d.wav"/>
+    <assert-audio-energy filename="input_after_arm_d.wav" channel="0"
+                         startFrame="24000" frameCount="19200"
+                         minRms="0.11875" maxRms="0.13125"/>
+    <close-project/>
+
+    <!-- ............ E. a channel changed while monitored: input 2 -> 4 -->
+    <add-track index="-1"/>
+    <pick-arm-menu trackPath="0" item="Input device > File input (../test_channels4.wav) > Mono > 2"/>
+    <track-head-toggle trackPath="0" control="arm" on="1"/>
+    <pick-arm-menu trackPath="0" item="Monitor > On"/>
+    <wait-ms ms="800"/>
+    <assert-input-meter trackPath="0" contains=" inMask=0x2 inPending=0 inReopens=0"/>
+    <pick-arm-menu trackPath="0" item="Input device > File input (../test_channels4.wav) > Mono > 4"/>
+    <assert-log contains="re-opening the device and the live lane for channels 0xa" level="info"/>
+    <wait-ms ms="2000"/>
+    <assert-input-meter trackPath="0" contains=" inMask=0xa inPending=0 inReopens=1"/>
+    <assert-input-meter trackPath="0" minPeak="0.06"/>
+    <dump-playback-capture filename="input_after_arm_e.wav"/>
+    <assert-audio-energy filename="input_after_arm_e.wav" channel="0"
+                         startFrame="52800" frameCount="9600"
+                         minRms="0.059375" maxRms="0.065625"/>
+    <close-project/>
+
+    <!-- ....... F. a second armed track on input 3 while input 2 is heard -->
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <pick-arm-menu trackPath="0" item="Input device > File input (../test_channels4.wav) > Mono > 2"/>
+    <track-head-toggle trackPath="0" control="arm" on="1"/>
+    <pick-arm-menu trackPath="0" item="Monitor > On"/>
+    <wait-ms ms="800"/>
+    <track-head-toggle trackPath="1" control="arm" on="1"/>
+    <pick-arm-menu trackPath="1" item="Monitor > On"/>
+    <pick-arm-menu trackPath="1" item="Input device > File input (../test_channels4.wav) > Mono > 3"/>
+    <wait-ms ms="2000"/>
+    <!-- input 3 asked for with input 1 (0x5) on a driver that runs: deferred,
+         re-opened once (inReopens counts this project's). -->
+    <assert-input-meter trackPath="1" contains=" inMask=0x7 inPending=0 inReopens=1"/>
+    <assert-input-meter trackPath="1" minPeak="0.15"/>
+    <!-- Both inputs: one sine at 0.25 + 0.125, in phase = 0.375. Track 0
+         alone would be 0.25, track 1 alone 0.125. -->
+    <dump-playback-capture filename="input_after_arm_f.wav"/>
+    <assert-audio-energy filename="input_after_arm_f.wav" channel="0"
+                         startFrame="52800" frameCount="9600"
+                         minRms="0.35625" maxRms="0.39375"/>
+    <close-project/>
+
+    <!-- ...................... G. MIDI sibling: input picked after the arm -->
+    <add-track index="-1"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <track-head-toggle trackPath="0" control="arm" on="1"/>
+    <pick-arm-menu trackPath="0" item="Monitor > On"/>
+    <assert-input-meter trackPath="0" contains="live=off"/>
+    <set-track-input trackPath="0" input="midi:capture:any"/>
+    <wait-ms ms="300"/>
+    <assert-input-meter trackPath="0" contains="live=on"/>
+    <assert-input-meter trackPath="0" contains="proc=ok]"/>
+    <assert-track-head trackPath="0" absent="NOT MONITORED"/>
+    <close-project/>
+  </actions>
+</SActionScript>

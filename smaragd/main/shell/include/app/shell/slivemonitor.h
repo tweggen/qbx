@@ -606,6 +606,15 @@ private:
     /// `fromApply` only decides whether a deferral is logged (once, at the
     /// change, never every tick).
     void reconcileOutputDevice_( bool fromApply );
+    bool          inputChannelsPending_ = false;   // QBX-465: the bridge said deferred
+    std::uint64_t inputRetriedMask_     = 0;       // ...and the set one re-open tried
+    std::uint64_t inputReopens_         = 0;       // re-opens made for it (describe)
+    // QBX-465 (inv. 107): an input channel set the device DEFERRED (ASIO, its
+    // driver held running by the live output) lands: the live lane and the
+    // input are closed and re-opened, at once while the transport is stopped,
+    // at the stop otherwise. Asked at the end of refresh(), at the transport
+    // stop and on the demand tick.
+    void reconcileInputChannels_();
     /// Refresh's step 6, shared with the re-open: openLive() at the project
     /// rate, or - refused - the closure handed back to the frozen lane and
     /// emptied, with the reason in lastRefusal_. True when the lane is open.
