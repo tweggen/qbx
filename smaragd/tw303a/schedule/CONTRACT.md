@@ -199,10 +199,25 @@ Invariants:
     waits nor computes: it leaves its aspects with the claim and unpins, and
     the holder runs them in further rounds (each on a nextPage of its own,
     each published) before it releases the claim. Deferred aspects are never
-    re-queued from inside a job (except on pool exhaustion, invariant 2),
-    because a job re-queued there can land after `retireObject()` dropped
-    the object's queue. Gate: schedule_test "QBX-470: the second job for a
-    claimed object deferred".
+    re-queued from inside a job (except on pool exhaustion, invariant 2, whose
+    re-queue invariant 16 makes safe against a retirement), because a job
+    re-queued there can land after `retireObject()` dropped the object's
+    queue. Gate: schedule_test "QBX-470: the second job for a claimed object
+    deferred".
+16. **A RETIRING OBJECT IS NEVER QUEUED** (QBX-474). `retireObject()` drops
+    the object's queued jobs once and then waits for its in-flight job, and
+    that job can still re-queue the object on pool exhaustion (invariant 2,
+    from CRITICAL SECTION 1 or from a claim holder's deferred round) -- after
+    the drop. Such a job outlived the retirement: a borrowed pointer to a
+    destroyed object, dequeued later. So `retireObject()` marks the object
+    RETIRING under queueLock_ before it drops the queue, and
+    `scheduleRevalidation()` refuses a retiring object under the same lock,
+    before taking a pin; the mark is cleared, still under the lock, once no
+    job is in flight, so a new object at the same address schedules normally.
+    The refused aspects are lost on purpose: the object is being destroyed.
+    Gate: schedule_test "QBX-474/CS1" and "QBX-474/CS3" (each re-queue site
+    held on a gate until `retirementsInProgress()` shows the retirement
+    waiting).
 
 How to test: `ctest -R schedule_test` (retireObject and retireComponentNodes lifetime/retirement — including 100
 randomized interleavings of a retirement against a running demand — the

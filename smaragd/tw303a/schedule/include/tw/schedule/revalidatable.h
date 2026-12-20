@@ -130,9 +130,10 @@ public:
     // finds the object claimed does not wait and does not compute: it leaves
     // its aspects here and the claim holder runs them after its own, before it
     // releases the claim (never by re-queueing, which would land a job for an
-    // object retireObject() has already drained). Schedule CONTRACT
-    // invariant 14. All three are revalMutex()-guarded and only the
-    // revalidator calls them.
+    // object retireObject() has already drained; the one re-queue left, on
+    // page-pool exhaustion, is refused for a retiring object -- invariant 16).
+    // Schedule CONTRACT invariant 14. All three are revalMutex()-guarded and
+    // only the revalidator calls them.
 
     /** Claim the object for one worker. False if another worker holds it;
      *  `aspects` are then deferred to that worker. Caller holds revalMutex(). */

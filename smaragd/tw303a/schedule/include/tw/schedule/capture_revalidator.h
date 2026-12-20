@@ -314,8 +314,18 @@ public:
      * the revalidator holds no reference to `object` and none will be touched.
      * Safe to call with pending or no jobs. Must NOT be called from a worker
      * thread (it would deadlock waiting on itself).
+     *
+     * While it runs, the object is RETIRING: scheduleRevalidation() refuses it
+     * (no job, no pin). That is what covers a job still in flight for it that
+     * re-queues its aspects on page-pool exhaustion -- the re-queue would
+     * otherwise land after step 1 dropped the queue, and leave a queued
+     * pointer to a destroyed object (QBX-474, schedule CONTRACT inv. 16).
      */
     void retireObject(IRevalidatable* object);
+
+    /** For tests: how many retireObject() calls are in progress (past their
+     *  queue drop, typically blocked draining an in-flight job). */
+    size_t retirementsInProgress() const;
 
     /**
      * Proposal 21 L0 / design §5 — retire every in-flight GRAPH NODE of the
@@ -423,6 +433,12 @@ private:
     // of the reval job it is processing here (under queueLock_) and clears it on
     // completion, so a destructor can block until no worker still touches it.
     std::unordered_map<IRevalidatable*, int> activeRevalObjects_;
+
+    // Objects inside retireObject() (count: two concurrent retirements of one
+    // object are tolerated). scheduleRevalidation() refuses them, under
+    // queueLock_, so an in-flight job's pool-exhaustion re-queue cannot land
+    // after the retirement dropped the queue (QBX-474, inv. 16).
+    std::unordered_map<IRevalidatable*, int> retiringObjects_;
 
     // --- Dataflow stage 3 scheduler state (all guarded by queueLock_ unless
     //     noted) -----------------------------------------------------------

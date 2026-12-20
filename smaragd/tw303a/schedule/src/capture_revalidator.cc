@@ -42,6 +42,14 @@ void CaptureRevalidator::scheduleRevalidation(IRevalidatable* object, uint32_t a
         // first and THEN cascades the object graph, and an object dying inside
         // that cascade still runs its invalidation hooks.
         if (shutdown_) return;
+        // Refuse an object inside retireObject(), for the same reason and also
+        // before the pin (QBX-474, schedule CONTRACT inv. 16). The one caller
+        // that reaches here for real is an in-flight job of that object
+        // re-queueing on pool exhaustion (inv. 2): the job is counted in
+        // activeRevalObjects_, so the retirement is still waiting for it, but
+        // its queue drop already ran -- a job queued now would outlive the
+        // object. The aspects are moot: the object is being destroyed.
+        if (retiringObjects_.find(object) != retiringObjects_.end()) return;
         object->revalAddRef();
         revalidationQueue_.push({object, aspects, priority});
     }
@@ -288,6 +296,14 @@ void CaptureRevalidator::retireObject(IRevalidatable* object) {
 
     std::unique_lock<std::mutex> lock(queueLock_);
 
+    // 0. Mark it RETIRING, under the same lock scheduleRevalidation() tests it
+    //    under, so from here on no job for it can be queued (QBX-474, schedule
+    //    CONTRACT inv. 16). Step 1 drops the queue ONCE; without this mark a
+    //    job still in flight (step 2 waits for it) could re-queue the object on
+    //    pool exhaustion after that drop, and the queued pointer would outlive
+    //    the object -- dequeued later, a use-after-free.
+    ++retiringObjects_[object];
+
     // 1. Drop every queued reval job for this object. It is being destroyed, so
     //    its pin count is moot — we intentionally do NOT revalRemoveRef() the
     //    dropped jobs (the last unpin re-arms a pending deleteLater(), which is
@@ -311,6 +327,22 @@ void CaptureRevalidator::retireObject(IRevalidatable* object) {
     idleCv_.wait(lock, [this, object]() {
         return activeRevalObjects_.find(object) == activeRevalObjects_.end();
     });
+
+    // 3. Unmark it, still under the lock: no worker holds a job for it and none
+    //    is queued, so nothing inside the revalidator can schedule it again.
+    //    (A caller scheduling a destroyed object afterwards is the caller's bug,
+    //    as before; the address may also be reused by a NEW object, which must
+    //    then schedule normally, so the mark must not outlive the call.)
+    auto rit = retiringObjects_.find(object);
+    if (rit != retiringObjects_.end() && --rit->second <= 0)
+        retiringObjects_.erase(rit);
+}
+
+size_t CaptureRevalidator::retirementsInProgress() const {
+    std::lock_guard<std::mutex> lock(queueLock_);
+    size_t n = 0;
+    for (const auto &kv : retiringObjects_) n += (size_t)kv.second;
+    return n;
 }
 
 void CaptureRevalidator::retireComponentNodes(
@@ -841,7 +873,7 @@ void CaptureRevalidator::processRevalidationJob(const CaptureRevalidationJob& jo
             if (!nextPage) {
                 // Pool exhausted: re-queue at lowest priority and skip for now
                 // (with anything deferred to us, which the re-queued job now
-                // carries).
+                // carries). Refused while the object is retiring (inv. 16).
                 aspects |= object->revalTakeDeferred_nolock();
                 object->revalRelease_nolock();
                 scheduleRevalidation(object, aspects, 0);
@@ -898,9 +930,10 @@ void CaptureRevalidator::processRevalidationJob(const CaptureRevalidationJob& jo
             nextPage = pagePool_->allocatePage();
             if (!nextPage) {
                 // Pool exhausted: the deferred aspects go back on the queue,
-                // as a fresh job would (invariant 2). Taken while this job is
-                // still counted in flight for the object, which is what keeps
-                // it inside retireObject()'s drain.
+                // as a fresh job would (invariant 2). If the object is being
+                // retired, scheduleRevalidation() refuses it (inv. 16): this
+                // job is still counted in flight, so the retirement waits for
+                // it, but its queue drop has already run.
                 object->revalRelease_nolock();
                 scheduleRevalidation(object, aspects, 0);
                 break;
