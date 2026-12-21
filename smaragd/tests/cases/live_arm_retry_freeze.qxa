@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-477 (schedule inv. 17): A VERIFY-AT-PUBLISH RETRY NEVER RE-RENDERS A
+  COMPONENT THE ARM RETIRED, so no freeze reaches the instrument it takes.
+
+  Stay (0) is a top-level tw.test.clap.sine with a held note, armed for MIDI
+  while playing; Back (1) holds frozen audio. The root mixer's node for a page
+  has Stay's outputs as a dep.
+
+  Under load, live_flip_staying_latent failed 1 run in 20 (main) and 2 in 55
+  with `liveOwnedRefusals 1` 2 ms after Stay's first arm, at 131072. The node
+  of a readahead root page had rendered once with Stay's page bound. The
+  arm's exclusion staled Stay (its per-member invalidate) and its drain
+  retired Stay's components. The node was not one of them, so the drain
+  neither dropped it nor waited for it. At verify-at-publish the node found
+  its dep stale, and its one retry re-rendered every dep through the legacy
+  pull, on the worker, into the slot the arm had just taken. Each failing run
+  shows the retry's earlier render too: `instrument reposition to 196608
+  (expected 262144)` between the exclusion and the arm, absent from passing
+  runs.
+
+  `set-arm-interleave mode="retry"` forces that window on every run: the
+  root page at `position` is demanded at once and the node that consumes
+  Stay is HELD after its first render, before its verify, until the arm owns
+  Stay's slot. Its `expect="fired"` fails unless the retry met the retired dep
+  (skips >= 1). SABOTAGE with main's retry (every dep with a result is
+  re-rendered, retired or not): both sections fail, their
+  `assert-render-policy liveOwnedRefusals="0"` and their `expect="fired"`
+  (skips=0). With the retry keeping the page the retired dep produced: both
+  pass, skips=1 each.
+
+  Env (CMakeLists.txt): SMARAGD_CAPTURE_SPEED=1, RUN_SERIAL.
+-->
+<SActionScript version="1" name="live_arm_retry_freeze">
+
+  <setup project="new"/>
+
+  <actions>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <set-track-name trackPath="0" name="Stay"/>
+    <set-track-name trackPath="1" name="Back"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <insert-midi-clip trackPath="0" timePos="0" duration="15360" name="StayClip"/>
+    <add-note clip="0,0" tick="960" dur="12480" key="64" velocity="20" channel="0"/>
+    <add-sample trackPath="1" filePath="../test_autosaw.wav" timePos="0"/>
+    <set-track-input trackPath="0" input="midi:capture:any"/>
+
+    <!-- 1. A held node at a page ahead of the playhead. -->
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead position="48000" timeoutMs="30000"/>
+    <set-arm-interleave trackPath="0" position="196608" mode="retry"/>
+    <arm-track trackPath="0" armed="1"/>
+    <set-arm-interleave expect="fired"/>
+    <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"/>
+    <wait-ms ms="300"/>
+    <toggle-playback play="0"/>
+    <arm-track trackPath="0" armed="0"/>
+
+    <!-- 2. Again, from a fresh start: the window is not a first-arm accident. -->
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead position="48000" timeoutMs="30000"/>
+    <set-arm-interleave trackPath="0" position="131072" mode="retry"/>
+    <arm-track trackPath="0" armed="1"/>
+    <set-arm-interleave expect="fired"/>
+    <wait-ms ms="300"/>
+    <toggle-playback play="0"/>
+    <arm-track trackPath="0" armed="0"/>
+    <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="2"/>
+  </assertions>
+
+</SActionScript>

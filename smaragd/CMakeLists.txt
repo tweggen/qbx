@@ -1352,7 +1352,10 @@ foreach(_liveinst live_instrument_play live_instrument_merge live_arm_loaded_ins
                   # QBX-451 (shell inv. 104): an arm wires its exclusion
                   # before it drains, so no freeze reaches what it takes
                   # (set-arm-interleave forces both windows).
-                  live_arm_inflight_freeze)
+                  live_arm_inflight_freeze
+                  # QBX-477 (schedule inv. 17): a verify-at-publish retry
+                  # never re-renders what the arm retired (a held node).
+                  live_arm_retry_freeze)
     if(TEST qxa.${_liveinst})
         set_tests_properties(qxa.${_liveinst} PROPERTIES
             RUN_SERIAL TRUE

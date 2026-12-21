@@ -148,6 +148,25 @@ public:
     const char *getOutputName(idx_t) const override { return "out"; }
 };
 
+// QBX-477: a pass-through whose FIRST render can be held, so a test acts while
+// the node is past its first render and before verify-at-publish - the window
+// in which a live arm's exclusion stales the dep and its retirement takes it.
+class HeldPass : public GraphPass {
+public:
+    explicit HeldPass(tw303aEnvironment &e) : GraphPass(e) {}
+    std::atomic<bool> firstHeld{false};
+    std::atomic<bool> gateOpen{false};
+    length_t renderFrames(sample_t *out, length_t n, const sample_t *in,
+                          length_t inN, idx_t ch) override {
+        if (renders.load() == 0) {
+            firstHeld.store(true);
+            for (int i = 0; i < 5000 && !gateOpen.load(); ++i)
+                std::this_thread::sleep_for(1ms);
+        }
+        return GraphPass::renderFrames(out, n, in, inN, ch);
+    }
+};
+
 // A source that also counts how often it was PLANNED. retireComponentNodes()
 // promises that a later demand plans FRESH rather than adopting the node it
 // just retired, and the plan count is the only place that is visible: a
@@ -1060,6 +1079,78 @@ int main()
                   "QBX-470: the claim is released and the last round is published");
         }
         CHECK(o.refs_.load() == 0, "QBX-470: every pin was balanced");
+    }
+
+    // ---- QBX-477 (inv. 17): a retry never re-renders a dep retired since ----
+    // A node past its first render finds a dep stale at verify-at-publish and
+    // its one retry re-rendered EVERY dep through the legacy pull, on the
+    // worker - outside any node of the dep's component, so a retirement of
+    // that component neither dropped it nor waited for it. The live arm's own
+    // exclusion is what stales the member, so the retry reached the slot the
+    // arm had just taken (live_flip_staying_latent under load: Stay's
+    // instrument at 131072, `liveOwnedRefusals 1`).
+    {
+        // (a) the retry STARTS after the retirement: it must keep the page.
+        tw303aEnvironment env;
+        CapturePagePool pool(16);
+        CaptureRevalidator reval(&pool, 4);
+        auto src = std::make_shared<GraphSource>(env);
+        src->init();
+        auto pass = std::make_shared<HeldPass>(env);
+        pass->init();
+        pass->setInput(0, src->linkOutput(0));
+
+        auto d = reval.requestGraphPages(pass, 0, 1);
+        CHECK(waitFor([&]() { return pass->firstHeld.load(); }, 5000),
+              "QBX-477/a: the consumer is held in its first render");
+        CHECK(src->renders() == 1, "QBX-477/a: its dep rendered once, as a node");
+        src->bumpContentEpoch();            // the exclusion's stale
+        pass->setInput(0, nullptr);         // the exclusion's cut
+        reval.retireComponentNodes({ (const twComponent *) src.get() });
+        const int ownedAt = src->renders(); // the arm owns it from here
+        pass->gateOpen.store(true);
+        CHECK(waitDemand(d) && d->notProduced() == 0,
+              "QBX-477/a: the consumer's page is produced");
+        CHECK(reval.graphStats().nodeRetries == 1,
+              "QBX-477/a: the stale dep made the consumer retry");
+        CHECK(src->renders() == ownedAt,
+              "QBX-477/a: the retry did NOT re-render the retired dep");
+        CHECK(reval.graphStats().retiredRefetchSkips == 1,
+              "QBX-477/a: ...it kept the page the dep had produced (counted)");
+    }
+    {
+        // (b) the retry is ALREADY re-rendering the dep: the retirement waits.
+        tw303aEnvironment env;
+        CapturePagePool pool(16);
+        CaptureRevalidator reval(&pool, 4);
+        auto src = std::make_shared<GraphSource>(env);
+        src->init();
+        auto pass = std::make_shared<HeldPass>(env);
+        pass->init();
+        pass->setInput(0, src->linkOutput(0));
+
+        auto d = reval.requestGraphPages(pass, 0, 1);
+        CHECK(waitFor([&]() { return pass->firstHeld.load(); }, 5000),
+              "QBX-477/b: the consumer is held in its first render");
+        src->bumpContentEpoch();
+        src->gateOpen.store(false);         // hold the retry's re-render
+        pass->gateOpen.store(true);
+        CHECK(waitFor([&]() { return src->inRender.load(); }, 5000),
+              "QBX-477/b: the retry is re-rendering the dep (held)");
+        std::atomic<bool> retired{false};
+        std::thread t([&]() {
+            reval.retireComponentNodes({ (const twComponent *) src.get() });
+            retired.store(true);
+        });
+        std::this_thread::sleep_for(100ms);
+        CHECK(!retired.load(),
+              "QBX-477/b: the retirement waits for the retry's re-render of it");
+        src->gateOpen.store(true);
+        t.join();
+        CHECK(!src->inRender.load() && src->renders() == 2,
+              "QBX-477/b: ...and returns once that render is done");
+        CHECK(waitDemand(d) && d->notProduced() == 0,
+              "QBX-477/b: the consumer's page is produced");
     }
 
     // ---- QBX-474: a re-queue on pool exhaustion never outlives a retirement --

@@ -123,6 +123,9 @@ Invariants:
    between the drain and the cut: the drain completes the readahead's demand,
    which invites exactly that re-demand. The scheduler is unchanged; the
    caller cuts first.
+   AMENDED BY QBX-477 (2026-12-20): a third consumer the call did not cover -
+   a node of ANOTHER component past its first render, whose verify-at-publish
+   retry re-renders its deps. Covered now by inv. 17.
 
 11. **shutdown() IS A TEARDOWN, NOT A DRAIN — and the OWNER quiesces before it
    destroys anything the pool can reach.** shutdown() drops all three queues,
@@ -218,6 +221,36 @@ Invariants:
     Gate: schedule_test "QBX-474/CS1" and "QBX-474/CS3" (each re-queue site
     held on a gate until `retirementsInProgress()` shows the retirement
     waiting).
+17. **A VERIFY-AT-PUBLISH RETRY NEVER RE-RENDERS A RETIRED COMPONENT**
+    (QBX-477). The retry (inv. 7) re-renders every dep that has a result
+    through the legacy pull, ON THE WORKER, outside any node of the dep's
+    component - so neither half of inv. 10 (drop the queued, wait for the
+    running) covered it. A node past its first render when a live arm stales
+    the member (its exclusion's per-member invalidate) and retires it then
+    re-rendered the member's chain into the slot the arm had just taken:
+    live_flip_staying_latent under load, `liveOwnedRefusals 1` at Stay's arm
+    in 1 run of 20 on main. Every failing run also logged the retry's earlier
+    render, `instrument reposition to 196608 (expected 262144)`, between the
+    exclusion and the arm. Two halves, both under queueLock_:
+    - `retireComponentNodes()` records the retired deps of every OTHER node
+      still in flight (`PageNode::retiredDeps`); the retry binds such a dep's
+      page AS IT WAS PRODUCED (`graphStats().retiredRefetchSkips`) instead of
+      re-requesting it;
+    - a retry that already started re-rendering a dep is counted in
+      `retryRefetches_`, and the retirement waits for those of its set as it
+      waits for the set's running nodes (bounded by one chain render).
+    So the retirement either marked the dep before the retry asked, or the
+    retry's render is over before the call returns. A node planned AFTER the
+    retirement is not marked: after a disarm the frozen path renders the
+    component again. Limit: only a dep IN the set is covered; a dep whose
+    upstream reaches the set (a folder over an armed child) is covered by the
+    caller's exclusion, which cuts that plug first (inv. 10's QBX-451
+    amendment). Gates: schedule_test "QBX-477/a" (the retry starts after the
+    retirement: the dep is not rendered again) and "QBX-477/b" (the retry is
+    re-rendering the dep, held: the retirement does not return until it is
+    done); qxa `live_arm_retry_freeze` (`set-arm-interleave mode="retry"`
+    holds the root node before its verify across a real arm,
+    `CaptureRevalidator::setVerifyHoldForTest`).
 
 How to test: `ctest -R schedule_test` (retireObject and retireComponentNodes lifetime/retirement — including 100
 randomized interleavings of a retirement against a running demand — the

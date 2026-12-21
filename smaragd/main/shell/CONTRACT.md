@@ -6028,6 +6028,17 @@ the nodes planned before the exclusion run after the ownership, Fold's gain
 and Plain's sine both; the replan section never reaches a drain, so its
 `expect="fired"` fails): the exclusion stops new plans, the
 drain removes the ones made before it, and neither alone suffices.
+
+AMENDED BY QBX-477 (2026-12-20): a THIRD consumer neither the exclusion nor
+the drain stopped - a node of another component (the root mixer) already PAST
+its first render with the member's page bound. The exclusion's per-member
+invalidate stales that dep, so the node's verify-at-publish retry re-rendered
+it through the legacy pull on its worker, after the drain and the ownership
+(live_flip_staying_latent under load, `liveOwnedRefusals 1` at Stay's first
+arm, 1 of 20 runs on main). The arm order is unchanged; the drain now marks
+such a dep retired and the retry keeps its page (schedule inv. 17). GATE:
+`live_arm_retry_freeze` (`set-arm-interleave mode="retry"`: the root node is
+held after its first render, before its verify, across the arm).
 NOT GATED: the folder's idle instrument case (a child's instrument with no
 events is not rendered by the pull at all - with only Plain's sine and no
 insert on Fold, main's order passes the seam 3/3, which is why the case gives
