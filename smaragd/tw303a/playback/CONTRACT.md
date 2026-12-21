@@ -642,7 +642,8 @@ Invariants:
     what was rendered) and forgets every processor, as before; the chase
     itself is still synchronous on the pump thread, so the whole live lane
     goes without for its duration (the accepted bound of
-    `live-flip-chase-early-missed-block-is-a-bound`). Gates: `playback_test`
+    `live-flip-chase-early-missed-block-is-a-bound`) - for an ARRIVING
+    track on a kept run QBX-460 moves it to the join worker (inv. 29). Gates: `playback_test`
     "QBX-453: a heavy instrument's own chase never makes the pump re-chase
     it" (deterministic: HeavyGen charges each rendered frame to a virtual
     device clock and a simulated RT pulls through `mixStream()` at every
@@ -1002,7 +1003,8 @@ Invariants:
     a positional source is not pulled in a pre-roll; a parent left out of the
     set (a staying child) starts as before, with its effects refilled; the
     pre-roll runs on the pump thread, so a heavy chain lengthens the arm's
-    discarded work (QBX-460 moves it off the critical path).
+    discarded work - on a kept run while playing QBX-460 moves it off the
+    critical path (inv. 29: the join worker pre-rolls the arriving tracks).
 
 25. A RESTART INSIDE A CHAIN PRE-ROLL RUNS THE PRE-ROLL AGAIN (QBX-476;
     plugins inv. 73 (c)). inv. 24's pre-roll is many renders, and the slot's
@@ -1052,6 +1054,111 @@ Invariants:
     (the real callback: Closure - the dead entry dropped, every live frame at
     one offset; no Closure - the dead entry played whole and in order during
     the stall, root-page frames aligned).
+
+29. AN ARRIVING TRACK'S CHASE RUNS ON THE PUMP'S JOIN WORKER, AND ONLY THE
+    ARRIVING TRACK WAITS (QBX-460; the author's `live-heavy-chase-off-
+    critical-path`). After QBX-453 a kept arrival's chase - reset, chase and up
+    to 4 s of pre-roll (QBX-443's `chaseLive()` at adoption, or inv. 24's chain
+    pre-roll) - still ran on the pump thread, so the WHOLE live lane went
+    without for as long as it took: with QBX-453's 20x fixture one counted
+    chase miss of 8192 frames, the staying track and the RT silent for it;
+    `live_heavy_arm_chase` (a 250 ms chase) Stay dark 10240 frames at 218112.
+    So it runs the way QBX-454's design S runs a tail, for an arrival:
+      THE JOIN. On a kept reposition while playing (`applyReposition()`, the
+      call that adopts the plan) `decideJoin()` hands the ARRIVING tracks to
+      the pump's JOIN WORKER - a second `twLiveTailWorker`, whose job is now a
+      `twLiveWorkerJob` (the tail is the other kind), so neither job cancels
+      the other. A track is the join's when none of its processors was
+      rendered by the pump under the plan before (inv. 24's arrival test), it
+      pulls no input (a device stream is the pump's alone), it is not the
+      output nor the tail's, and every live child of it is the join's too: the
+      worker renders whole subtrees and no track is summed from both threads'
+      scratch. A ROOT (its parent the pump's) is taken only with a live-owned
+      generator under it; the rest stay on the pump's path. One join at a
+      time. The join's tracks (`rs_.joinMask`) are skipped by the block, by
+      `applyReposition()`, `decidePreRoll()`, an excused catch-up, the
+      transport application (applied at the hand-back: the worker may hold a
+      slot's lock for a whole chase), `carryLatencyState()` and the
+      delay-line timeline zeroing; their processors forget continuity when
+      the job is posted.
+      THE WORKER (`twLiveJoin`, twlivejoin.h) renders the join's tracks with
+      `twlive::renderLiveTrack()` (rs.pump false: no input), first [want - K,
+      want) as the chain pre-roll (inv. 24's formula on the join's tracks; its
+      restart rerun, inv. 25, on the worker, counted in the pump's counters),
+      then block by block from `want` into a circular buffer per root, until
+      its frontier is `3 + ceil(fadeFrames / block)` blocks past the block the
+      pump last named (`setPumpAt()`), ON THE PUMP'S GRID (a shorter block
+      realigns it after a catch-up of the pump's) - then Complete. More than
+      the 4 s cap behind the pump it gives up (an instrument slower than
+      realtime). The first render of each processor is its reposition, so a
+      generator resets, chases and pre-rolls THERE.
+      PLAYING IT. While the job runs the roots are silence at their parents
+      (the arriving tracks wait) and everything else renders on every block.
+      At `want` itself, and only there, the pump WAITS for the worker while the
+      RT still has a block queued (`bpos - nextFrame >= block`, `joinWaits()`),
+      as the tail does: a light arrival's worker is done within that slack and
+      the block at `want` plays it from the buffer - the samples the pump
+      would have rendered, no fade, the arm seam's rules (QBX-444) as before.
+      The buffer is read only once the job is Complete (never while written).
+      A root first heard past `want` FADES IN over `fadeFrames`
+      (`joinFadeIns()`), never a cut. At the worker's frontier the pump HANDS
+      BACK: the delay lines carried from the plan the worker rendered when a
+      republish moved the pump to another, the transport applied, the mask
+      cleared; its render at the frontier continues each processor's run (a
+      fade not finished is finished on it). A pump past the frontier (the
+      worker gave up, or a catch-up skipped it) hands back LATE
+      (`joinLate()`): each processor's own continuity rule decides.
+      ACROSS A PLAN ADOPTION the job keeps rendering its own plan; the new
+      plan's tracks are mapped onto it by their first insert - every job track
+      there, with the same inserts and lags, no input, not the tail's, its
+      live children the join's, the roots' parents the pump's (a republish of
+      the same arrival). Anything else CANCELS it, as does a reposition that
+      leaves the timeline (a seek, a wrap, a transport edge, a request, a
+      fall-behind) and the pump stopping (`joinCancels()`): the tracks are the
+      pump's again at once if the worker is between blocks (that reposition
+      then forgets and pre-rolls them with the rest), else silent until it
+      lets go, then forgotten. NEVER TWO RENDERERS: from the post to the
+      hand-back or the release the pump renders none of the join's
+      processors, and the worker renders nothing after Complete or Cancelled.
+      NO WORKER, NO JOIN: a synchronous harness that drives
+      `renderOneBlock()` without `setJoinStepForTest()` keeps the pump's path
+      (QBX-443 / QBX-453's gates run there unchanged).
+    Counted: `joins()`, `joinHandBacks()`, `joinLate()`, `joinCancels()`,
+    `joinWaits()`, `joinFadeIns()`, `joinSoundFrames()` (want to first sound,
+    summed), `joinWorkerBlocks()`; `assert-frozen-lane`'s APPENDED `joins=`
+    `joinHandBacks=` `joinLate=` `joinCancels=` (`minJoins`, `maxJoinLate`).
+    MEASURED (playback_test "QBX-460", QBX-453's virtual clock with the pump and
+    the worker as two virtual threads, identical every run), join OFF (main's
+    path) -> ON, an arm onto a playing pump with a staying light track:
+      20x - one counted chase miss of 8192 frames, the
+      staying track and the RT dark 8192, the arrival heard 9216 after the
+      arm -> no chase miss, no excused catch-up, the staying track and the RT
+      never dark, one join handed back on time, heard 11264 after the arm
+      (faded in); 27x - miss 5120, dark 5120, heard 6144 -> none, none,
+      heard 8192; 4x - miss 57344 (two excused catch-ups), dark 57344, heard
+      58368 -> none, none, heard 61440. The arriving track is heard about two
+      blocks later than on main (the worker's margin plus the fade's block),
+      which is the price of the rest of the lane never stopping. A light
+      arrival (L) is 89088 frames compared, 0 differ.
+    Gates: `playback_test` "QBX-460" (20x / 27x / 4x: the staying track never
+    dark, no chase miss, the RT never silent, one join handed back on time,
+    one chase, the arriving track heard within the chase on the worker plus
+    its catch-up and margin, the pump rendering it on no block while the
+    worker held it, a late join's largest step < 0.01; (L) a light arrival
+    bit-identical to the join off, no fade; (R) a republish while joining
+    keeps the join; (G) a device-clock skip of 1536 frames inside the join, a
+    catch-up that moves the pump's block grid, still hands back on time; (S)
+    a seek cancels it and the track still sounds);
+    `live_heavy_arm_chase` (shell inv. 102 as amended: Stay continuous with
+    no chase-miss allowance, one join, none late, no chase miss).
+    NOT COVERED: a RE-CHASED staying processor (its lag moved on a kept run,
+    QBX-443) is still chased on the pump at adoption - silencing a sounding
+    track at the cut while it waits is a design question left to the author;
+    a FIRST arm (a fresh pump, not a kept reposition: QBX-453 (2)) chases in
+    its block as before; an arrival while a join is in flight is chased on
+    the pump; an arriving track with a device input stays on the pump's path;
+    a cancelled join's tracks start over on the pump (a synchronous chase,
+    as every processor's at the seek that cancelled it).
 
 How to test: manual GUI playback (scripted toggle-playback segfaults under
 the runner — pre-existing, see the headless-testing notes); the render path

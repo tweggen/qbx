@@ -8163,6 +8163,392 @@ int main()
     }
 
     // ==================================================================
+    // QBX-460 (playback inv. 29; the author's `live-heavy-chase-off-
+    // critical-path`): AN ARRIVING INSTRUMENT'S CHASE RUNS ON THE PUMP'S JOIN
+    // WORKER, so only the arriving track waits - the staying track (and so a
+    // monitored input) is rendered on every block through another track's
+    // arm.
+    //
+    // THE FIXTURE is QBX-453's: HeavyGen charges each rendered frame to a
+    // virtual device clock, and a simulated RT pulls one device block through
+    // mixStream() at every block boundary. The pump and its join worker are
+    // TWO virtual threads on the test thread: what the pump renders advances
+    // the device clock (and so the RT), what the worker renders advances the
+    // WORKER's own clock, and the worker is stepped (stepJoinWorkerForTest)
+    // only while its clock is not ahead of the device's - two cores, run
+    // deterministically. A note held since 0, 10 s in, so the arriving
+    // heavy instrument's chase pre-rolls the 4 s cap.
+    //   join OFF (setJoinStepForTest(false): no worker, QBX-453's path on
+    //   main) and join ON, for an arm at 20x, 27x and 4x onto a playing pump
+    //   with a staying light track: the staying track's dark frames, the
+    //   chase misses, the RT's silent frames, the heavy track's first sound
+    //   after the arm, its resets, and the pump's renders of it while the
+    //   worker held it.
+    //   (L) a LIGHT arrival (no cost): the pump waits at `want` for the
+    //   worker, which is done at once - the RT's output BIT-IDENTICAL to the
+    //   join off, no fade.
+    //   (R) a REPUBLISH while the join runs (a new plan object, the same
+    //   tracks): the job is kept and hands back once.
+    //   (S) a SEEK while the join runs: the job is cancelled, the tracks come
+    //   back to the pump, and the heavy track still sounds.
+    // ==================================================================
+    {
+        printf("\n=== QBX-460: an arriving instrument's chase runs on the join worker ===\n");
+
+        const length_t BLOCK = 1024;
+        const int      rate  = (int)env.getSRate();
+        const std::int64_t preRoll = (std::int64_t)rate * twPluginSlotProcessor::kMaxPreRollSeconds;
+
+        struct Sim {
+            twEngineClock &clock;
+            twLiveMixRing &ring;
+            length_t       B;
+            double         t      = 0.0;   // virtual device time, frames
+            double         tw     = 0.0;   // the join worker's own time
+            bool           inWorker = false;
+            std::int64_t   played = 0;
+            std::int64_t   from   = -1;
+            twLiveMixReader rd;
+            twLiveMixState  st;
+            std::vector<float> o0, o1;
+            std::vector<float> rec;        // channel 0 from `from` on
+            std::int64_t firstHeavy = -1;
+            bool         heavyHeld  = true;
+            std::int64_t stayDark   = 0;
+            std::uint64_t silent    = 0;
+            Sim(twEngineClock &c, twLiveMixRing &r, length_t b)
+                : clock(c), ring(r), B(b), o0((std::size_t)b), o1((std::size_t)b) {}
+            void start(std::int64_t nf)
+            {
+                played = nf;
+                t      = (double)( nf - B );
+                tw     = t;
+                clock.stamp(nf - B, nf, 0);
+            }
+            void pull(std::int64_t p)
+            {
+                std::fill(o0.begin(), o0.end(), 0.0f);
+                std::fill(o1.begin(), o1.end(), 0.0f);
+                float *outs[2] = { o0.data(), o1.data() };
+                twLiveMixGate g; g.wantPos = p; g.haveRoot = true;
+                twLiveStreamStats stats;
+                twlive::mixStream(outs, 2, (std::size_t)B, p, g, ring, rd, st, stats);
+                if (from < 0 || p < from) return;
+                silent += stats.framesSilent;
+                rec.insert(rec.end(), o0.begin(), o0.end());
+                const float v = o0[(std::size_t)B - 1];
+                const bool heavy = std::fabs(v - 0.75f) < 0.01f;
+                const bool stay  = v > 0.49f;
+                if (heavy && firstHeavy < 0) firstHeavy = p;
+                if (firstHeavy >= 0 && !heavy) heavyHeld = false;
+                if (!stay) stayDark += B;
+            }
+            void advance(double dt)
+            {
+                t += dt;
+                while (t >= (double)played) {
+                    pull(played);
+                    clock.stamp(played, played + B, 0);
+                    played += B;
+                }
+            }
+            void idle() { advance((double)played - t); }
+        };
+
+        struct Outcome {
+            std::uint64_t repositions = 0, kept = 0, misses = 0, missFrames = 0, excused = 0,
+                          joins = 0, handBacks = 0, joinLate = 0, joinCancels = 0, joinWaits = 0,
+                          joinFadeIns = 0, workerBlocks = 0, catchUps = 0;
+            int           heavyResets = -1, stayResets = -1;
+            std::int64_t  heardAfter = -1;
+            bool          heavyHeld = false;
+            std::int64_t  stayDark = 0;
+            std::uint64_t silent = 0;
+            std::int64_t  pumpRendersWhileJoined = 0;
+            float         joinStep = 0.0f;   // largest sample step around the first sound
+            std::vector<float> rec;
+        };
+
+        auto liveTrack = [&](const std::shared_ptr<twPluginSlotProcessor> &proc, const char *name) {
+            twLiveTrackPlan f;
+            f.name     = name;
+            f.channels = 2;
+            f.inserts.push_back(proc);
+            f.insertLin.push_back(0);
+            return f;
+        };
+        auto makePlan = [&](std::vector<twLiveTrackPlan> members) {
+            auto plan = std::make_shared<twLivePlan>();
+            plan->blockFrames = BLOCK;
+            plan->sampleRate  = rate;
+            plan->transport.playing = true;
+            twLiveTrackPlan out;
+            out.name     = "out";
+            out.channels = 2;
+            const int outIndex = (int)members.size();
+            for (std::size_t i = 0; i < members.size(); ++i) {
+                members[i].parent = outIndex;
+                out.liveChildren.push_back((int)i);
+                plan->tracks.push_back(std::move(members[i]));
+            }
+            plan->tracks.push_back(std::move(out));
+            plan->outputTrack = outIndex;
+            return plan;
+        };
+
+        // `mode`: 0 plain arm, 1 republish while joining, 2 seek while joining.
+        auto run = [&](double speed, bool join, std::int64_t simFrames, int mode) {
+            Outcome o;
+            twEngineClock clock;
+            twLiveMixRing ring;
+            Sim sim(clock, ring, BLOCK);
+
+            CountingGen **staySlot = new CountingGen *(nullptr);
+            auto stay = std::make_shared<twPluginSlotProcessor>(
+                env,
+                [staySlot]() -> std::unique_ptr<twPlugin> {
+                    CountingGen *g = new CountingGen();
+                    *staySlot = g;
+                    return std::unique_ptr<twPlugin>(g);
+                },
+                twPluginIoLayout{ 0, 2 });
+            stay->setChannelCount(2);
+            CountingGen *stayGen = *staySlot;
+            delete staySlot;
+            stay->setEventSource(std::make_shared<OneNoteSource>(0, 100000000, 60, 1));
+            stay->setLiveOwned(true);
+
+            LiveGraphPump *pumpp = nullptr;
+            std::int64_t  *pumpRenders = &o.pumpRendersWhileJoined;
+            HeavyGen **heavySlot = new HeavyGen *(nullptr);
+            Sim *simp = &sim;
+            LiveGraphPump **pumppp = &pumpp;
+            auto heavy = std::make_shared<twPluginSlotProcessor>(
+                env,
+                [heavySlot, simp, speed, pumppp, pumpRenders]() -> std::unique_ptr<twPlugin> {
+                    HeavyGen *g = new HeavyGen([simp, pumppp, pumpRenders](double dt) {
+                        if (simp->inWorker) { simp->tw += dt; return; }
+                        if (*pumppp && (*pumppp)->joinActiveForTest()) ++*pumpRenders;
+                        simp->advance(dt);
+                    }, speed > 0.0 ? speed : 1e12);
+                    *heavySlot = g;
+                    return std::unique_ptr<twPlugin>(g);
+                },
+                twPluginIoLayout{ 0, 2 });
+            heavy->setChannelCount(2);
+            HeavyGen *heavyGen = *heavySlot;
+            delete heavySlot;
+            heavy->setEventSource(std::make_shared<OneNoteSource>(0, 100000000, 64, 2));
+            heavy->setLiveOwned(true);
+
+            std::vector<twLiveTrackPlan> m1, m2, m3;
+            m1.push_back(liveTrack(stay, "stay"));
+            m2.push_back(liveTrack(stay, "stay"));
+            m2.push_back(liveTrack(heavy, "heavy"));
+            m3.push_back(liveTrack(stay, "stay"));
+            m3.push_back(liveTrack(heavy, "heavy"));
+            auto p1 = makePlan(std::move(m1));
+            auto p2 = makePlan(std::move(m2));
+            auto p3 = makePlan(std::move(m3));
+            if (!p1->finalize() || !p2->finalize() || !p3->finalize()) return o;
+            ring.reset(2, (std::uint32_t)BLOCK, p2->requiredRingDepth());
+            LiveGraphPump pump(ring, clock);
+            pump.setJoinStepForTest(join);
+            pumpp = &pump;
+
+            std::thread th([&] {
+                const std::int64_t nf = 480000;
+                sim.start(nf);
+                int guard = 0;
+                // The worker runs while its clock is not ahead of the device's.
+                auto runWorker = [&] {
+                    bool did = false;
+                    while (sim.tw <= sim.t && guard < 4000000) {
+                        sim.inWorker = true;
+                        const int n = pump.stepJoinWorkerForTest(1);
+                        sim.inWorker = false;
+                        ++guard;
+                        if (n == 0) { sim.tw = sim.t; break; }
+                        did = true;
+                    }
+                    return did;
+                };
+                auto step = [&] {
+                    ++guard;
+                    if (pump.renderOneBlock()) { runWorker(); return; }
+                    if (runWorker()) return;
+                    sim.idle();
+                    runWorker();
+                };
+                pump.setPlan(p1);
+                while (sim.played < nf + 8 * BLOCK && guard < 100000) step();
+                const std::int64_t armAt = sim.played;
+                sim.from = armAt;
+                pump.resetStats();
+                const int hr0 = heavyGen ? heavyGen->resets() : 0;
+                const int sr0 = stayGen ? stayGen->resets() : 0;
+                pump.setPlan(p2, /*keptReposition=*/true);
+                bool did = false;
+                while (sim.played < armAt + simFrames && guard < 4000000) {
+                    if (!did && mode != 0 && pump.joinActiveForTest() &&
+                        sim.played >= armAt + 4 * BLOCK) {
+                        did = true;
+                        if (mode == 1) pump.setPlan(p3);
+                        else if (mode == 3) {
+                            // A plain catch-up inside the join: the device
+                            // clock skips 1536 frames (an xrun's jump, not a
+                            // whole block and inside the catch-up bound), so
+                            // the pump's block grid moves under the worker.
+                            const std::int64_t to = sim.played + 1536;
+                            sim.played = to;
+                            sim.t      = (double)( to - BLOCK );
+                            if (sim.tw < sim.t) sim.tw = sim.t;
+                            clock.stamp(to - BLOCK, to, 0);
+                        } else {
+                            // A seek forward of 2 s: the clock jumps, the app asks.
+                            const std::int64_t to = sim.played + 2 * rate;
+                            sim.played = to;
+                            sim.t      = (double)( to - BLOCK );
+                            if (sim.tw < sim.t) sim.tw = sim.t;
+                            clock.stamp(to - BLOCK, to, 0);
+                            pump.requestReposition();
+                        }
+                    }
+                    step();
+                }
+                o.repositions  = pump.repositions();
+                o.kept         = pump.keptRepositions();
+                o.misses       = pump.chaseMisses();
+                o.missFrames   = pump.chaseMissFrames();
+                o.excused      = pump.excusedCatchUps();
+                o.joins        = pump.joins();
+                o.handBacks    = pump.joinHandBacks();
+                o.joinLate     = pump.joinLate();
+                o.joinCancels  = pump.joinCancels();
+                o.joinWaits    = pump.joinWaits();
+                o.joinFadeIns  = pump.joinFadeIns();
+                o.workerBlocks = pump.joinWorkerBlocks();
+                o.catchUps     = pump.catchUps();
+                o.heavyResets  = heavyGen ? heavyGen->resets() - hr0 : -1;
+                o.stayResets   = stayGen ? stayGen->resets() - sr0 : -1;
+                o.heardAfter   = sim.firstHeavy >= 0 ? sim.firstHeavy - armAt : -1;
+                o.heavyHeld    = sim.firstHeavy >= 0 && sim.heavyHeld;
+                o.stayDark     = sim.stayDark;
+                o.silent       = sim.silent;
+                o.rec          = sim.rec;
+                if (sim.firstHeavy >= 0) {
+                    // The step across the join: the first heard block and
+                    // the one before it, sample to sample.
+                    const std::int64_t i0 = std::max<std::int64_t>( sim.firstHeavy - armAt - 2 * BLOCK, 1 );
+                    const std::int64_t i1 = std::min<std::int64_t>( sim.firstHeavy - armAt + BLOCK,
+                                                                     (std::int64_t)sim.rec.size() );
+                    for (std::int64_t i = i0; i < i1; ++i)
+                        o.joinStep = std::max(o.joinStep, std::fabs(sim.rec[(std::size_t)i] -
+                                                                    sim.rec[(std::size_t)i - 1]));
+                }
+            });
+            th.join();
+            pumpp = nullptr;
+            return o;
+        };
+        auto show = [&](const char *tag, const Outcome &o) {
+            printf("  %s: repositions=%llu kept=%llu misses=%llu missFrames=%llu excused=%llu "
+                   "joins=%llu handBacks=%llu joinLate=%llu joinCancels=%llu joinWaits=%llu "
+                   "fadeIns=%llu workerBlocks=%llu heavyResets=%d stayResets=%d heardAfter=%lld "
+                   "heavyHeld=%d stayDark=%lld silent=%llu pumpRendersWhileJoined=%lld "
+                   "joinStep=%.4f\n",
+                   tag, (unsigned long long)o.repositions, (unsigned long long)o.kept,
+                   (unsigned long long)o.misses, (unsigned long long)o.missFrames,
+                   (unsigned long long)o.excused, (unsigned long long)o.joins,
+                   (unsigned long long)o.handBacks, (unsigned long long)o.joinLate,
+                   (unsigned long long)o.joinCancels, (unsigned long long)o.joinWaits,
+                   (unsigned long long)o.joinFadeIns, (unsigned long long)o.workerBlocks,
+                   o.heavyResets, o.stayResets, (long long)o.heardAfter, (int)o.heavyHeld,
+                   (long long)o.stayDark, (unsigned long long)o.silent,
+                   (long long)o.pumpRendersWhileJoined, o.joinStep);
+        };
+        // The bound on the first sound: the chase's cost on the worker, its
+        // catch-up to the pump (a geometric series, as QBX-453's), the
+        // worker's margin, plus a few blocks.
+        auto soundsBy = [&](double speed) {
+            const double chase = (double)preRoll / speed;
+            return (std::int64_t)( chase * speed / ( speed - 1.0 ) ) + 12 * (std::int64_t)BLOCK;
+        };
+
+        const double speeds[3] = { 20.0, 27.0, 4.0 };
+        for (double sp : speeds) {
+            char tag[64];
+            snprintf(tag, sizeof tag, "speed %g, join OFF (main)", sp);
+            const Outcome off = run(sp, false, 4 * rate, 0);
+            show(tag, off);
+            snprintf(tag, sizeof tag, "speed %g, join ON", sp);
+            const Outcome on = run(sp, true, 4 * rate, 0);
+            show(tag, on);
+            CHECK(on.stayDark == 0 && on.misses == 0 && on.silent == 0,
+                  "QBX-460: the staying track is NEVER interrupted by another track's heavy arm "
+                  "(no dark frame, no chase miss, the RT never silent)");
+            CHECK(on.joins == 1 && on.handBacks == 1 && on.joinLate == 0 && on.joinCancels == 0,
+                  "QBX-460: the arrival is ONE join, handed back once, on time");
+            CHECK(on.heavyResets == 1 && on.stayResets == 0 && on.repositions == 1 && on.kept == 1,
+                  "QBX-460: the heavy instrument is chased once (on the worker), the staying one "
+                  "never, one kept reposition");
+            CHECK(on.heardAfter >= 0 && on.heardAfter <= soundsBy(sp) && on.heavyHeld,
+                  "QBX-460: the arriving heavy track sounds within the bound, and stays sounding");
+            CHECK(on.pumpRendersWhileJoined == 0,
+                  "QBX-460: the pump renders the arriving processor on NO block while the worker "
+                  "holds it (never two renderers)");
+            CHECK(on.joinFadeIns == 1 && on.joinStep < 0.01f,
+                  "QBX-460: a late join FADES IN (largest step < 0.01; a cut steps 0.25)");
+        }
+        // (L) a light arrival: bit-identical to the join off.
+        {
+            const Outcome off = run(0.0, false, 2 * rate, 0);
+            const Outcome on  = run(0.0, true, 2 * rate, 0);
+            show("(L) light, join OFF", off);
+            show("(L) light, join ON", on);
+            std::int64_t differ = 0;
+            const std::size_t n = std::min(off.rec.size(), on.rec.size());
+            for (std::size_t i = 0; i < n; ++i)
+                if (off.rec[i] != on.rec[i]) ++differ;
+            printf("  (L) frames compared %zu, differ %lld\n", n, (long long)differ);
+            CHECK(n > 0 && differ == 0 && on.joins == 1 && on.joinFadeIns == 0,
+                  "QBX-460 (L): a light arrival - the pump waits at `want` for the worker - is "
+                  "BIT-IDENTICAL to the join off, with no fade");
+        }
+        // (R) a republish while the join runs.
+        {
+            const Outcome r = run(20.0, true, 4 * rate, 1);
+            show("(R) speed 20, republish while joining", r);
+            CHECK(r.joins == 1 && r.handBacks == 1 && r.joinCancels == 0 && r.stayDark == 0 &&
+                      r.heavyResets == 1 && r.heavyHeld && r.pumpRendersWhileJoined == 0,
+                  "QBX-460 (R): a republish of the same tracks keeps the join; one hand-back, one "
+                  "chase, the staying track never dark");
+        }
+        // (G) a plain catch-up of the pump's while the join runs: its block
+        // grid moves by 1536 frames, and the worker's frontier must move with
+        // it, so the hand-back still lands where the pump renders a block.
+        {
+            const Outcome g = run(20.0, true, 4 * rate, 3);
+            show("(G) speed 20, a catch-up while joining", g);
+            printf("  (G) catchUps=%llu\n", (unsigned long long)g.catchUps);
+            CHECK(g.catchUps >= 1 && g.joins == 1 && g.handBacks == 1 && g.joinLate == 0 &&
+                      g.joinCancels == 0 && g.heavyResets == 1 && g.stayResets == 0 &&
+                      g.heavyHeld && g.pumpRendersWhileJoined == 0,
+                  "QBX-460 (G): a catch-up inside the join moves the worker's frontier onto the "
+                  "pump's grid; one on-time hand-back, one chase, the run continued");
+        }
+        // (S) a seek while the join runs.
+        {
+            const Outcome s = run(20.0, true, 4 * rate, 2);
+            show("(S) speed 20, seek while joining", s);
+            CHECK(s.joins == 1 && s.joinCancels == 1 && s.handBacks == 0 && s.heavyHeld &&
+                      s.pumpRendersWhileJoined == 0,
+                  "QBX-460 (S): a seek cancels the join, the tracks come back to the pump and the "
+                  "heavy track sounds after it");
+        }
+    }
+
+    // ==================================================================
     // QBX-454 (design S; playback inv. 22): THE HAND-BACK TAIL IS PRE-RENDERED
     // by the pump's worker, and the pump never renders a departing member
     // after it handed it off.

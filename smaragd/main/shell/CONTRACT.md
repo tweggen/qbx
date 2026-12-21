@@ -5959,6 +5959,32 @@ whole live lane (staying tracks and live input included) goes without for
 its duration - the counted miss; a requested reposition arriving while the
 pump is still behind past the bound (a second arm inside the chase) is not
 kept and forgets every processor, as before; Windows and macOS.
+(Correction 2026-12-21: the first of those LIMITS is solved for an ARRIVING
+track - AMENDED BY QBX-460 below.)
+
+AMENDED BY QBX-460 (2026-12-21): **ANOTHER TRACK'S HEAVY ARM DOES NOT
+INTERRUPT THE LANE.** An arrival on a kept run while playing is chased on the
+pump's JOIN WORKER (playback inv. 29): its reset, chase and pre-roll are
+rendered there into a buffer while the pump renders the staying tracks and
+the live input on every block, and the pump takes the processor back at the
+worker's frontier (the arriving track faded in when it is first heard after
+its arm). Reported in `assert-frozen-lane` (APPENDED: `joins=`
+`joinHandBacks=` `joinLate=` `joinCancels=`, bounded by `minJoins` /
+`maxJoinLate`; `SLiveMonitor::pumpJoins()` and siblings). Gate:
+`live_heavy_arm_chase` as amended - `assert-frozen-lane minJoins="1"
+maxJoinLate="0" maxChaseMisses="0" maxPumpRepositions="5"`, Heavy's channel
+without a hole from 0.75 s after its arm, and Stay's channel continuous with
+NO chase-miss allowance. MEASURED: (quiet box) one join, handed to the worker at 218112, Heavy heard
+at 231424 (13312 frames after its arm, behind the 250 ms chase, fading in),
+handed back on time at 234496; `chaseMisses=0 excusedCatchUps=0
+pumpRepositions=3 joins=1 joinHandBacks=1 joinLate=0`; Stay's longest gap
+1 frame. With the join sabotaged off (main's path) the case fails three
+ways: `chaseMisses 1 above 0`, `joins 0 below 1`, and Stay's continuity
+window (`longest silent run 11264 frames at 218112`).
+NOT GATED / LIMITS: a staying track whose mapping moved (a RE-CHASE) is still
+chased on the pump; a first arm on a fresh pump (no kept run), an arrival
+while a join is in flight and an arriving track with an audio input stay on
+the pump's path; Windows and macOS.
 
 ## inv. 104 — an ARM wires its exclusion BEFORE it drains and takes the processors, the mirror of inv. 13's disarm (QBX-451)
 

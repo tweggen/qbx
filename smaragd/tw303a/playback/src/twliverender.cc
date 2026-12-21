@@ -124,6 +124,22 @@ void renderLiveTrack( twLiveRenderState &rs, const twLivePlan &plan, int index,
     // the same channel clamp, so the output is what it would have been.
     for( int child : t.liveChildren ) {
         if( rs.pump && plan.masked( child ) ) continue;
+        // QBX-460: a child the join worker renders is not the pump's; while it
+        // waits it is silence, once the worker caught up its buffered block.
+        if( rs.pump && (std::size_t)child < rs.joinMask.size() && rs.joinMask[(std::size_t)child] ) {
+            const float *jb = ( !preRoll && (std::size_t)child < rs.joinBlk.size() )
+                                  ? rs.joinBlk[(std::size_t)child] : nullptr;
+            if( jb ) {
+                const idx_t jch = plan.tracks[(std::size_t)child].channels;
+                for( idx_t c = 0; c < nch; ++c ) {
+                    const idx_t sc = ( c < jch ) ? c : (idx_t)( jch - 1 );
+                    const float *s = jb + (std::size_t)sc * rs.joinStride;
+                    float       *d = sig + (std::size_t)c * stride;
+                    for( length_t i = 0; i < frames; ++i ) d[i] += s[i];
+                }
+            }
+            continue;
+        }
         if( preRoll && ( (std::size_t)child >= preRoll->size() || !(*preRoll)[(std::size_t)child] ) )
             continue;
         const twLiveTrackPlan &c0 = plan.tracks[(std::size_t)child];

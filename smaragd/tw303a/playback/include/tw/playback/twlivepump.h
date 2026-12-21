@@ -2,6 +2,7 @@
 #define _TW_LIVE_PUMP_H_
 
 #include "tw/playback/twliveclock.h"
+#include "tw/playback/twlivejoin.h"
 #include "tw/playback/twliveplan.h"
 #include "tw/playback/twlivering.h"
 #include "tw/playback/twliverender.h"
@@ -261,6 +262,36 @@ public:
     // the blocks rendered.
     int  stepTailWorkerForTest( int blocks ) { return tailWorker_.stepForTest( blocks ); }
 
+    // --- QBX-460 (playback inv. 29): THE JOIN ---------------------------------
+    // Kept repositions whose arriving tracks the pump handed to its JOIN
+    // WORKER (their reset, chase and pre-roll off the pump's critical path),
+    // the joins it took back on time (at the worker's frontier), late (the
+    // pump past it: a worker that gave up, or a catch-up that skipped it),
+    // cancelled (a seek, a wrap, a transport edge, a request, a plan that no
+    // longer holds the tracks), the calls that waited at `want` for the
+    // worker while the RT still had a block queued, the joins that FADED IN
+    // (first heard after `want`), and the frames from `want` to the arriving
+    // tracks' first sound, summed.
+    std::uint64_t joins()            const { return joins_.load( std::memory_order_relaxed ); }
+    std::uint64_t joinHandBacks()    const { return joinHandBacks_.load( std::memory_order_relaxed ); }
+    std::uint64_t joinLate()         const { return joinLate_.load( std::memory_order_relaxed ); }
+    std::uint64_t joinCancels()      const { return joinCancels_.load( std::memory_order_relaxed ); }
+    std::uint64_t joinWaits()        const { return joinWaits_.load( std::memory_order_relaxed ); }
+    std::uint64_t joinFadeIns()      const { return joinFadeIns_.load( std::memory_order_relaxed ); }
+    std::uint64_t joinSoundFrames()  const { return joinSoundFrames_.load( std::memory_order_relaxed ); }
+    // Blocks the join worker rendered (every join of this pump).
+    std::uint64_t joinWorkerBlocks() const { return joinWorker_.blocksRendered(); }
+    // TEST SEAMS. A synchronous harness (renderOneBlock() on its own thread,
+    // the pump's thread never started) has no join worker, so a kept arrival
+    // is chased on the pump as before (QBX-443/453) - unless it says it steps
+    // the worker itself: then joins are made and stepJoinWorkerForTest()
+    // runs up to `blocks` blocks of the posted join on the calling thread.
+    void setJoinStepForTest( bool on ) { joinStepForTest_ = on; }
+    int  stepJoinWorkerForTest( int blocks ) { return joinWorker_.stepForTest( blocks ); }
+    // A join is posted and its tracks are not the pump's yet. Pump thread
+    // (or the harness driving it).
+    bool joinActiveForTest() const { return join_ && !joinDone_; }
+
 private:
     void loop();
     // Apply ONE reposition: move the position, clear the request, count it,
@@ -311,6 +342,21 @@ private:
     // (fills preMask_, returns K; 0 = none), and the render itself.
     offset_t decidePreRoll( const twLivePlan &plan, bool keepRun, offset_t want );
     void     runPreRoll( const twLivePlan &plan, offset_t from, offset_t to );
+    // QBX-460 (playback inv. 29): the join. decideJoin() - on a kept
+    // reposition while playing - picks the arriving tracks the worker takes
+    // (rs_.joinMask) and posts the job; adoptJoin() maps a running join onto
+    // a newly adopted plan (or cancels it); joinBlockAt() is the join's part
+    // of the block at `pos` (the buffered block, the hand-back, a cancelled
+    // join's tracks coming back); cancelJoin() at a reposition that leaves
+    // the timeline; releaseJoin() gives the tracks back to the pump.
+    // `jm(i)`: track i is the join worker's. Pump thread only.
+    bool decideJoin( const twLivePlan &plan, offset_t want );
+    void adoptJoin();
+    void joinBlockAt( const twLivePlan &plan, offset_t pos, length_t block );
+    void cancelJoin( const twLivePlan &plan, const char *why );
+    void releaseJoin( const twLivePlan &plan, bool forget );
+    bool jm( int i ) const
+    { return i >= 0 && (std::size_t)i < rs_.joinMask.size() && rs_.joinMask[(std::size_t)i] != 0; }
 
     twLiveMixRing       &ring_;
     const twEngineClock &clock_;
@@ -365,6 +411,29 @@ private:
     // each track's need in frames. Allocated on adoption.
     std::vector<char>            preMask_;
     std::vector<std::int64_t>    preW_;
+    // QBX-460: THE JOIN in flight (or handed back and kept until the next
+    // adoption, so nothing is freed inside a block), the plan it renders, and
+    // per held-plan track the job track it is (-1 = none). Per root (the
+    // job's order) its held-plan index, a planar block scratch (widest root x
+    // block) and the frames of its fade-in done; per held-plan track the
+    // fade-in still owed after the hand-back (fadeFrames = none). joinTmp_:
+    // decideJoin()'s per-track scratch. All allocated on adoption or in the
+    // call that adopts the kept plan.
+    std::shared_ptr<twLiveJoin>       join_;
+    std::shared_ptr<const twLivePlan> joinPlan_;
+    bool                              joinDone_      = true;
+    bool                              joinCancelled_ = false;
+    bool                              joinFade_      = false;   // a late join: fade in
+    offset_t                          joinFirst_     = -1;      // first sound, -1 = not yet
+    std::vector<int>                  joinMapHeld_;
+    std::vector<int>                  joinRootsHeld_;
+    std::vector<float>                joinScratch_;
+    std::size_t                       joinScratchStride_ = 0;
+    std::vector<std::uint32_t>        joinRootFade_;
+    std::vector<std::uint32_t>        joinPostFade_;
+    std::vector<char>                 joinTmp_;
+    bool                              joinStepForTest_ = false;
+    twLiveTailWorker                  joinWorker_;
 
     offset_t      nextPos_   = 0;
     bool          havePos_   = false;
@@ -439,6 +508,13 @@ private:
     std::atomic<std::uint64_t> preRollTracks_{ 0 };  // QBX-442
     std::atomic<std::uint64_t> preRollFrames_{ 0 };  // QBX-442
     std::atomic<std::uint64_t> preRollReruns_{ 0 };  // QBX-476
+    std::atomic<std::uint64_t> joins_{ 0 };           // QBX-460
+    std::atomic<std::uint64_t> joinHandBacks_{ 0 };
+    std::atomic<std::uint64_t> joinLate_{ 0 };
+    std::atomic<std::uint64_t> joinCancels_{ 0 };
+    std::atomic<std::uint64_t> joinWaits_{ 0 };
+    std::atomic<std::uint64_t> joinFadeIns_{ 0 };
+    std::atomic<std::uint64_t> joinSoundFrames_{ 0 };
     std::atomic<offset_t>      lastPos_{ 0 };
 };
 

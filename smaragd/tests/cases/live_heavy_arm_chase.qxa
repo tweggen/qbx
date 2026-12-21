@@ -21,6 +21,14 @@
   catchUpLive()), Heavy sounds within the chase plus a few blocks, Stay goes
   without only for the counted chase miss, and nothing is chased again.
 
+  QBX-460 (playback inv. 29, the author's live-heavy-chase-off-critical-path):
+  the chase is no longer the pump's. Heavy's arm hands it to the pump's JOIN
+  WORKER, which sleeps the 250 ms there, chases and catches Heavy up into a
+  buffer while the pump renders Stay on every block; the pump plays the buffer
+  (Heavy fading in) and takes the processor back at the worker's frontier. So
+  Stay is CONTINUOUS through the arm (main: dark 10240 frames at 218112, one
+  counted chase miss, one excused catch-up) and nothing is missed or excused.
+
   Env (CMakeLists.txt): SMARAGD_CAPTURE_SPEED=1, RUN_SERIAL; no audio input
   backend (both armed tracks are MIDI instrument tracks).
 -->
@@ -66,24 +74,24 @@
     <inject-slow-chase ms="0" count="0"/>
     <dump-playback-capture filename="heavy.wav" minFrames="380000"/>
 
-    <!-- COUNTED: one excused catch-up, and the RT's loss ONE chase miss
-         (10240 frames measured on a quiet box). The pump's repositions are
-         3 here, measured (Heavy's kept one among them);
-         main's loop had 9 by this point and climbing, one per 500 ms (two
-         250 ms chases a reposition). 5 leaves a loaded runner room for a
+    <!-- COUNTED (QBX-460): ONE join, handed back on time, and the RT lost
+         nothing to it - no chase miss (QBX-453's fix had one of 10240
+         frames and one excused catch-up). The pump's repositions are 3 here
+         (Heavy's kept one among them); 5 leaves a loaded runner room for a
          genuine late wake-up of its own. -->
-    <assert-frozen-lane minExcusedCatchUps="1" maxChaseMisses="1"
+    <assert-frozen-lane minJoins="1" maxJoinLate="0" maxChaseMisses="0"
                         maxPumpRepositions="5"/>
     <!-- Heavy SOUNDS from 0.75 s after its arm on, without a hole. -->
     <assert-audio-continuity filename="heavy.wav" channel="1"
                              startFrame="252000" frameCount="128000"
                              maxGapFrames="64" maxStep="-1"
                              silenceLevel="0.002"/>
-    <!-- Stay goes without only for that counted miss. -->
+    <!-- Stay never goes without: another track's heavy arm does not
+         interrupt it (QBX-460; no chase-miss allowance). -->
     <assert-audio-continuity filename="heavy.wav" channel="0"
                              startFrame="120000" frameCount="260000"
                              maxGapFrames="64" maxStep="-1"
-                             silenceLevel="0.002" chaseMissGaps="1"/>
+                             silenceLevel="0.002"/>
     <arm-track trackPath="1" armed="0"/>
     <arm-track trackPath="0" armed="0"/>
     <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"/>

@@ -2976,6 +2976,26 @@ std::uint64_t SLiveMonitor::pumpRepositions() const
     return pump_ ? pump_->repositions() : 0;
 }
 
+std::uint64_t SLiveMonitor::pumpJoins() const
+{
+    return pump_ ? pump_->joins() : 0;
+}
+
+std::uint64_t SLiveMonitor::pumpJoinHandBacks() const
+{
+    return pump_ ? pump_->joinHandBacks() : 0;
+}
+
+std::uint64_t SLiveMonitor::pumpJoinLate() const
+{
+    return pump_ ? pump_->joinLate() : 0;
+}
+
+std::uint64_t SLiveMonitor::pumpJoinCancels() const
+{
+    return pump_ ? pump_->joinCancels() : 0;
+}
+
 qint64 SLiveMonitor::pumpBlockFrames() const
 {
     std::shared_ptr<const twLivePlan> plan = pump_ ? pump_->plan() : nullptr;

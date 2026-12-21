@@ -68,6 +68,17 @@ struct twLiveRenderState {
     // departing track's monitored input ends at the hand-back.
     bool pump = true;
 
+    // QBX-460 (playback inv. 29): THE JOIN. On the pump, 1 for every track its
+    // JOIN WORKER renders (an arrival whose chase is off the critical path,
+    // twlivejoin.h): the pump renders none of them and skips such a live
+    // child of a track it renders, summing `joinBlk[child]` in its place
+    // (planar, the child's channels, `joinStride` apart; null = silence: the
+    // arriving track is still waiting). Empty everywhere else. Sized by the
+    // pump on plan adoption, written by it between blocks.
+    std::vector<char>          joinMask;
+    std::vector<const float *> joinBlk;
+    std::size_t                joinStride = 0;
+
     // Counters, owned by the caller (may be null).
     std::atomic<std::uint64_t> *frozenMisses = nullptr;
     std::atomic<std::uint64_t> *shortfalls   = nullptr;
