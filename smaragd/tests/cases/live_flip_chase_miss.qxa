@@ -87,11 +87,17 @@
          those chases sleeps 100 ms: more than the early chase's slack (a
          lead plus up to a block, 43 - 64 ms at 1024 frames), less than that
          plus a catch-up (4096 frames, 85 ms), so the pump catches up and
-         the RT goes without for the difference - ONE counted chase miss. -->
+         the RT goes without for the difference - ONE counted chase miss.
+         QBX-460: Late ARRIVES, so its chase runs on the pump's join worker,
+         which is a live thread too and races the pump for the injection; so
+         EVERY live chase of this arm is slow (count 8, cleared after it):
+         Fold's early chase on the pump is the miss, Late's on the worker
+         only delays Late (it fades in), never the lane. -->
     <wait-playhead position="216000" timeoutMs="30000"/>
-    <inject-slow-chase ms="100" count="1"/>
+    <inject-slow-chase ms="100" count="8"/>
     <arm-track trackPath="0,2" armed="1"/>
     <wait-ms ms="300"/>
+    <inject-slow-chase ms="0" count="0"/>
     <assert-live-plan contains=" backingDelay=4800 liveLatency=4800 constrain=0 "/>
     <wait-playhead position="300000" timeoutMs="30000"/>
     <toggle-playback play="0"/>
