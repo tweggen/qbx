@@ -22,7 +22,17 @@
        and the fixture was SEEN rescanning inside the window, so the case
        cannot pass on a plugin gone quiet. Sabotage arm B (no window) fails
        valueReports=0; arm A+B (no window AND a re-freeze on every report)
-       fails invalidations=1. -->
+       fails invalidations=1.
+
+       QBX-479: A REPORT QBX CAUSES ITSELF NEVER MARKS THE PROJECT MODIFIED
+       (the author, convention plugin-values-report-marks-modified-on-real-
+       change). After the edit above (an undo step, so the project is
+       modified by it) the project is saved, and the transport is stopped,
+       located past the frozen frontier (10 s) and started again: the
+       readahead freezes out of order, the instance is reset, the fixture
+       rescans from inside that reset, and the project stays clean with the
+       same undo stack and valueMarks=0. Sabotage arm S (no CLAP host-call
+       window AND a modified mark on every report) fails here. -->
 
   <setup project="new"/>
 
@@ -49,6 +59,20 @@
     <assert-plugin-latency trackPath="0" slotIndex="0" contains="|invalidations=1|"/>
     <assert-plugin-latency trackPath="0" slotIndex="0" contains="|valueReports=0|"/>
     <toggle-playback play="0"/>
+
+    <!-- QBX-479: saved, then a reset qbx provokes with no edit. Three steps
+         on the stack: add-track, add-sample, insert-plugin, and the
+         set-plugin-param above makes four. -->
+    <save-project path="../../build/plugin_param_values_rescan_no_livelock.qxp"/>
+    <assert-unsaved-changes expect="0" undoEntries="4"/>
+    <set-locator position="480000"/>
+    <toggle-playback play="1"/>
+    <wait-playhead position="504000" minAdvance="4096" timeoutMs="30000"/>
+    <wait-ms ms="600"/>
+    <assert-log contains="inside a host-initiated call; not reported" minCount="1" since="save-project"/>
+    <toggle-playback play="0"/>
+    <assert-unsaved-changes expect="0" undoEntries="4"/>
+    <assert-plugin-latency trackPath="0" slotIndex="0" contains="|valueReports=0|valueMarks=0|"/>
     <plugin-native-editor trackIndex="0" slotIndex="0" action="close" expectOpen="0"/>
     <set-option key="plugins/stateMarkDebounceMs" value="250"/>
   </actions>

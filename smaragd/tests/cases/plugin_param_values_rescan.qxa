@@ -12,9 +12,18 @@
        the state mark's own route (plugin_state_mark_debounce.qxa): the editor
        poll hands it to the slot, which opens or extends the window of
        plugins/stateMarkDebounceMs, then compares the plugin's state with the
-       baseline and re-freezes only if it moved. It does NOT mark the project
-       modified. Counters: assert-plugin-latency's appended valueReports=,
-       beside marks= compares= stateRefreezes= invalidations= rendered=.
+       baseline and re-freezes only if it moved. Counters: assert-plugin-
+       latency's appended valueReports=, beside marks= compares=
+       stateRefreezes= invalidations= rendered=.
+
+       QBX-479 (the author, convention plugin-values-report-marks-modified-on-
+       real-change): a window that held a report and whose compare found a
+       REAL difference marks the project MODIFIED, with NO undo step (the
+       state mark's own route, plugin_state_dirty_marks_modified.qxa); a
+       report whose compare finds nothing never does, however often it comes.
+       Read through assert-unsaved-changes (the predicate the close prompt
+       reads) and the slot's appended valueMarks=. The third half (a report
+       qbx causes itself never marks it) is in the no_livelock case.
 
        Tracks:
          0  tw.test.clap.rescanlevel  on material: show() moves Gain 1 -> 2.5
@@ -52,17 +61,30 @@
     <assert-plugin-latency trackPath="1" slotIndex="0"
                            contains="|invalidations=0|restarts=0|realigns=0|rendered=262144|marks=0|compares=0|stateRefreezes=0|valueReports=0|"/>
 
+    <!-- QBX-479: a saved project. Six steps on the stack (two add-track,
+         add-sample, set-track-volume, two insert-plugin); nothing since
+         adds one. -->
+    <save-project path="../../build/plugin_param_values_rescan.qxp"/>
+    <assert-unsaved-changes expect="0" undoEntries="6"/>
+
     <!-- ===== 1. THE GATE: a values-only change is HEARD after the window.
          One report, one compare, one re-freeze; no state mark. -->
     <plugin-native-editor trackIndex="0" slotIndex="0" action="open" expectOpen="1"/>
     <wait-ms ms="600"/>
     <assert-log contains="plugin reported its parameter values changed" minCount="1"/>
+    <!-- QBX-479: the real change marked the project modified, at the
+         compare, with no undo step (sabotage arm M: no mark, fails here). -->
+    <assert-unsaved-changes expect="1" undoEntries="6"/>
     <plugin-native-editor trackIndex="0" slotIndex="0" action="close" expectOpen="0"/>
     <assert-plugin-latency trackPath="0" slotIndex="0"
-                           contains="|invalidations=1|restarts=0|realigns=0|rendered=262144|marks=0|compares=1|stateRefreezes=1|valueReports=1|"/>
+                           contains="|invalidations=1|restarts=0|realigns=0|rendered=262144|marks=0|compares=1|stateRefreezes=1|valueReports=1|valueMarks=1|"/>
     <render filename="pvr_after.wav" format="wav" quality="10" durationSec="5"/>
     <assert-audio-energy filename="pvr_after.wav" startFrame="0" frameCount="144000"
                          channel="0" minRms="0.0343" maxRms="0.0387"/>
+
+    <!-- QBX-479: saved again, so section 2 starts clean. -->
+    <save-project path="../../build/plugin_param_values_rescan.qxp"/>
+    <assert-unsaved-changes expect="0" undoEntries="6"/>
 
     <!-- ===== 2. A REPORT THAT CHANGED NOTHING RE-FREEZES NOTHING, however
          often it comes: a plugin rescanning on every poll for 1.5 s keeps
@@ -74,12 +96,18 @@
     <wait-ms ms="1500"/>
     <assert-log contains="plugin reported its parameter values changed" minCount="20"/>
     <assert-plugin-latency trackPath="1" slotIndex="0" contains="|compares=0|stateRefreezes=0|"/>
+    <assert-unsaved-changes expect="0" undoEntries="6"/>
     <plugin-native-editor trackIndex="1" slotIndex="0" action="close" expectOpen="0"/>
     <wait-ms ms="600"/>
     <assert-plugin-latency trackPath="1" slotIndex="0"
                            contains="|invalidations=0|restarts=0|realigns=0|rendered=262144|marks=0|compares=1|stateRefreezes=0|"/>
     <assert-plugin-latency trackPath="1" slotIndex="0" absent="|valueReports=0|"/>
     <assert-plugin-latency trackPath="1" slotIndex="0" absent="|valueReports=1|"/>
+    <!-- QBX-479: ...and marks nothing modified, not while it reported and
+         not at its compare (sabotage arm N, a mark on every report or on
+         every compare, fails here). -->
+    <assert-plugin-latency trackPath="1" slotIndex="0" contains="|valueMarks=0|"/>
+    <assert-unsaved-changes expect="0" undoEntries="6"/>
     <render filename="pvr_loop.wav" format="wav" quality="10" durationSec="5"/>
     <assert-plugin-latency trackPath="1" slotIndex="0" contains="|invalidations=0|restarts=0|realigns=0|rendered=262144|"/>
   </actions>

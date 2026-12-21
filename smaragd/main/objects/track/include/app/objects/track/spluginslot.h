@@ -307,7 +307,14 @@ public:
     // same compare against the same baseline - so a no-op report (JUCE's
     // default updateHostDisplay(), Dexed's setup traffic) re-freezes nothing
     // and a preset the plugin loaded is heard. Counted on its own
-    // (valueReports=); it does NOT mark the project modified. UI thread.
+    // (valueReports=). SINCE QBX-479 a window that held a report and whose
+    // compare finds a REAL difference from a valid baseline marks the project
+    // modified, with no undo step (SAppContext::markProjectModified(), the
+    // state mark's own route), counted as valueMarks=; a compare that finds
+    // nothing, or has no baseline to compare with, never does (the author,
+    // convention plugin-values-report-marks-modified-on-real-change). The mark
+    // comes from the SLOT, at the compare, so it is not lost when the editor
+    // closes inside the window. UI thread.
     void notePluginValuesChanged( int debounceMs );
     // The baseline taken when a native editor opens, BEFORE the plugin's GUI
     // exists (the only way a mark can arrive is through an open window, so the
@@ -321,6 +328,7 @@ public:
     quint64 stateCompareCount() const { return stateCompares_; }
     quint64 stateRefreezeCount() const { return stateRefreezes_; }
     quint64 valueReportCount() const   { return valueReports_; }
+    quint64 valueMarkCount() const     { return valueMarks_; }
 
     // --- non-parameter state of a live instance (proposal 56 B3, §4.3) -------
     //
@@ -622,6 +630,10 @@ private:
     quint64      stateCompares_  = 0;
     quint64      stateRefreezes_ = 0;
     quint64      valueReports_   = 0;   // QBX-450
+    // QBX-479: the open window holds a values report (cleared by its compare),
+    // and the project-modified marks such compares raised.
+    bool         valueReportPending_ = false;
+    quint64      valueMarks_     = 0;
     // Opens or extends the window (both routes).
     void         armStateCompare_( int debounceMs );
     // Fetch the plugin's state (saveState(), as a project save does) and hash

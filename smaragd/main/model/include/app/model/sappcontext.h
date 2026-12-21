@@ -134,6 +134,14 @@ public:
     // re-report of the same value.
     virtual void pluginLatencyChanged() {}
 
+    // THE PROJECT CHANGED BY SOMETHING THAT IS NOT AN ACTION, so it makes no
+    // undo step (QBX-313: SActionHistory::markModified(), QUndoStack::
+    // resetClean()). SApplication overrides it; model code that learns of
+    // such a change on its own - SPluginSlot's compare after a plugin's
+    // values report found a real difference (QBX-479) - raises it here.
+    // Not pure: a context with no undo stack has nothing to mark.
+    virtual void markProjectModified() {}
+
     // Process-wide instance, set once by SApplication at startup.
     static void setInstance( SAppContext *ctx );
     static SAppContext &get();

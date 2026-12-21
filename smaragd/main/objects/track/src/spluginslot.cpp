@@ -831,6 +831,7 @@ void SPluginSlot::notePluginStateMark( int debounceMs )
 void SPluginSlot::notePluginValuesChanged( int debounceMs )
 {
     ++valueReports_;
+    valueReportPending_ = true;   // QBX-479: the compare may mark modified
     armStateCompare_( debounceMs );
 }
 
@@ -850,12 +851,31 @@ void SPluginSlot::armStateCompare_( int debounceMs )
 void SPluginSlot::compareStateAfterMark_()
 {
     ++stateCompares_;
+    const bool hadValueReport = valueReportPending_;
+    valueReportPending_ = false;
     quint64 hash = 0;
     std::size_t size = 0;
     qint64 us = 0;
     const bool got = fetchStateHash_( hash, size, us );
     TW_LOGD( "plugins", "[slot] '%s': state compare after a mark: %zu bytes fetched and "
              "hashed in %lld us", qPrintable( getSName() ), size, (long long)us );
+    // QBX-479 (the author, convention plugin-values-report-marks-modified-on-
+    // real-change): a values report is the plugin's own preset load, and the
+    // project has to say so or the preset is lost at close without a save
+    // prompt. But only a REAL difference marks it: the state fetched, a valid
+    // baseline, and the two differ. A report whose compare finds nothing
+    // (JUCE's default updateHostDisplay(), a plugin rescanning on every flush)
+    // never marks it, and neither does a compare with no baseline, which
+    // re-freezes only to be safe (it cannot tell a change). A report answering
+    // the host's own call never gets here (inv. 75). No undo step, exactly as
+    // the state mark's modified mark (QBX-313): the plugin owns the state.
+    if( hadValueReport && got && baselineValid_ &&
+        ( hash != baselineHash_ || size != baselineSize_ ) ) {
+        ++valueMarks_;
+        TW_LOGI( "plugins", "[slot] '%s': the plugin's values report changed its state; "
+                 "project modified (QBX-479)", qPrintable( getSName() ) );
+        if( SAppContext::hasInstance() ) SAppContext::get().markProjectModified();
+    }
     if( got && baselineValid_ && hash == baselineHash_ && size == baselineSize_ ) {
         TW_LOGD( "plugins", "[slot] '%s': the state the pages were frozen from is "
                  "unchanged; nothing re-frozen (QBX-435)", qPrintable( getSName() ) );
@@ -1124,10 +1144,10 @@ QString SPluginSlot::describeLatency() const
     // `rendered=` (QBX-435) is APPENDED: frames the processor's render() has
     // handed the plugin, cumulative - what an invalidation costs, measured.
     // `marks=`, `compares=`, `stateRefreezes=` (QBX-435) are APPENDED too, and
-    // so is `valueReports=` (QBX-450).
+    // so is `valueReports=` (QBX-450), and `valueMarks=` (QBX-479).
     return QStringLiteral( "cached=%1|requests=%2|rereads=%3|changes=%4|invalidations=%5|"
                            "restarts=%6|realigns=%7|rendered=%8|marks=%9|compares=%10|"
-                           "stateRefreezes=%11|valueReports=%12|" )
+                           "stateRefreezes=%11|valueReports=%12|valueMarks=%13|" )
         .arg( reportedLatencyFrames() )
         .arg( latRequests_ )
         .arg( latRereads_ )
@@ -1139,7 +1159,8 @@ QString SPluginSlot::describeLatency() const
         .arg( stateMarks_ )
         .arg( stateCompares_ )
         .arg( stateRefreezes_ )
-        .arg( valueReports_ );
+        .arg( valueReports_ )
+        .arg( valueMarks_ );
 }
 
 void SPluginSlot::resetPluginInstances()

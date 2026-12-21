@@ -2023,8 +2023,28 @@ different views of the same type.
       report, a plugin that reports on every flush -- and a report the plugin
       DEFERS past the host's call (iPlug2-style), which no window can
       recognise, costs one compare. Counted on `describeLatency()`'s appended
-      `valueReports=`. It does NOT mark the project modified (unlike a state
-      mark, QBX-313), and writes no automation.
+      `valueReports=`. It writes no automation, and it does not mark the
+      project modified AT THE REPORT (unlike a state mark, QBX-313).
+    - **A real change marks the project modified (QBX-479; the author,
+      convention `plugin-values-report-marks-modified-on-real-change`).**
+      When a window that held a values report closes and its compare finds a
+      REAL difference -- the state fetched, a valid baseline, and hash or
+      size differ -- the SLOT marks the project modified through
+      `SAppContext::markProjectModified()`, which `SApplication` answers with
+      QBX-313's own call (`SActionHistory::markModified()`,
+      `QUndoStack::resetClean()`): NO undo step, the plugin owns the state,
+      exactly as a state mark. It is raised at the compare and from the slot,
+      so an editor closed inside the window does not lose it. A compare that
+      finds nothing never marks, however many reports the window held, and
+      neither does one with no baseline (it re-freezes only because it
+      cannot tell; a report arrives only through an open editor, which takes
+      the baseline, so in practice only a slot with no live instance compares
+      without one). A report answering the
+      host's own call never reaches the slot (above), so it cannot mark.
+      The difference in TIMING from a state mark's immediate mark is
+      deliberate: a state mark is the plugin saying "my saved state changed",
+      a values report is routine traffic for JUCE. Counted on
+      `describeLatency()`'s appended `valueMarks=`.
     - **Measured senders** (source, not binaries; no JUCE or Dexed plugin is
       installed on the measuring machine): iPlug2, so every Nassau plugin,
       sends neither -- its VST3 half raises only `kParamTitlesChanged` and
@@ -2041,6 +2061,8 @@ different views of the same type.
     "QBX-450" (CLAP: reported with the mirror re-read; not from activate,
     reset, restart or state load; once per poll from a flush),
     `qxa.plugin_param_values_rescan` (heard after the window, one compare, one
-    re-freeze; a report on every poll re-freezes nothing) and
+    re-freeze, the project modified with no undo step; a report on every poll
+    re-freezes nothing and leaves a saved project clean) and
     `qxa.plugin_param_values_rescan_no_livelock` (a report answering every
-    reset during playback never reaches the slot; one invalidation).
+    reset during playback never reaches the slot; one invalidation; a reset
+    qbx provokes after a save leaves the project clean).
