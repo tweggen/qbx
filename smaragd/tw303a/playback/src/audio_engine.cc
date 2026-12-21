@@ -1049,9 +1049,16 @@ void AudioEngine::maybeFlipReadAhead_(twComponent *root, uint64_t want) {
     fadeOldOffset_ = 0;
     if (li == 0) {
         const offset_t ops = twFloorAlign((offset_t) pos, cap);
+        // QBX-475 (inv. 28): a flip on epoch 0 (a change of D alone, twlive::
+        // backingFlipEpoch) moved no page: EVERY page is of the alignment in
+        // force, the one in hand included, so it is the old stream. Testing
+        // `epoch < 0` found none and the flip faded the backing in from
+        // SILENCE (a latent member's disarm, whose D moves at the tail's end:
+        // the re-summed track dipped to 0 and back over the fade).
         auto oldAligned = [&](const std::shared_ptr<twOutputPage> &p) {
             return p && p->validAspects != 0 && p->startPosition == ops &&
-                   p->contentEpoch.load() < fe && twPageWidthUsable(p.get(), width);
+                   (fe == 0 || p->contentEpoch.load() < fe) &&
+                   twPageWidthUsable(p.get(), width);
         };
         std::shared_ptr<twOutputPage> oldPage;
         if (oldAligned(currentFrozenPage_)) {

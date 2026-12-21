@@ -1055,6 +1055,37 @@ Invariants:
     one offset; no Closure - the dead entry played whole and in order during
     the stall, root-page frames aligned).
 
+28. A D-ONLY FLIP FADES FROM THE PAGE IN HAND (QBX-475; the author's
+    `handback-phase-step-is-a-defect`, and D applied at once under the flip
+    crossfade, M10).
+    A change of D alone flips the read-ahead on epoch 0
+    (`twlive::backingFlipEpoch`: no page moved, every page is aligned for the
+    graph as it is; "The root is read ahead" item 7), and M8's crossfade
+    blends the OLD stream - the page of the old alignment at the old
+    position - into the new. `maybeFlipReadAhead_()` looked for that page
+    among pages OLDER than the flip epoch (`contentEpoch < fe`), which for 0
+    is none: `fadeOldPage_` stayed null and the backing faded in from
+    SILENCE over the crossfade, a dip to 0 at the flip's first frame. For
+    epoch 0 every page is of the alignment in force, so the page in hand (or
+    the cache's at that position) IS the old stream. Measured on main
+    0da0d442 in `live_flip_staying_latent` (A) and (C): a latent member's
+    disarm moves D at its tail's end (`finishDisarm()` republishes without
+    it: 4800 -> 0, 9600 -> 4800), and the re-summed departing track was
+    exactly 0 at the flip's first frame and back over 120 frames (sine
+    residual 0.064 / 0.054 at 148480 / 149504, 0.090 at 244736; the phase
+    and amplitude either side the same - not the jump, which is phase-exact
+    for the 440 Hz sine). Constrain on (D does not move) never showed it.
+    By the code, every D-only flip while playing had it (a constrain toggle,
+    a live member's latency moving D: the backing dipped to silence for the
+    2.5 ms fade); only the disarm was measured.
+    Gates: `playback_test` "QBX-475" (a ramp root, a D-only flip of 4800:
+    every sample old@old, the blend from the page in hand, or new@new, and
+    the fade's first frame not silent); `live_flip_staying_latent` (Flip's
+    channel through both disarms, sine windows, all four sections).
+    NOT COVERED: a D-only flip whose pull starts on a page boundary with no
+    page in hand and none in the cache at the old position fades from
+    silence as before (the old stream does not exist).
+
 29. AN ARRIVING TRACK'S CHASE RUNS ON THE PUMP'S JOIN WORKER, AND ONLY THE
     ARRIVING TRACK WAITS (QBX-460; the author's `live-heavy-chase-off-
     critical-path`). After QBX-453 a kept arrival's chase - reset, chase and up
@@ -1767,7 +1798,8 @@ seam, the engine's API (docs/contracts/POSITION_DOMAINS.md):
    and a cycle wrap may each land in it (`setRootReadPos_`, `takeLeadIn_`); a
    flip out of a lead-in fades in from silence. `currentPosition()` is
    `currentPos_ - leadIn - readAhead`, timeline as ever. A change of D alone
-   flips with epoch 0 (no hold: every page is of the graph as it is); an arm,
+   flips with epoch 0 (no hold: every page is of the graph as it is, so the
+   page in hand is the old stream its crossfade starts from - inv. 28); an arm,
    which re-wires the master, flips on the newer of the walk's epoch and the
    plan's ring gate (shell inv. 97). The live pump's frozen inputs and the
    metronome take D at their own reads (twLiveTrackPlan::frozenOffsets,

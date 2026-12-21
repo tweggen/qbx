@@ -6289,6 +6289,82 @@ int main()
         engine.stopReadahead();
     }
 
+    // QBX-475 (playback inv. 28): A D-ONLY FLIP FADES FROM THE PAGE IN HAND.
+    // A change of D alone flips on epoch 0 (twlive::backingFlipEpoch): no page
+    // moved, so the page the old offset is playing IS the old stream. The old
+    // stream's test was `contentEpoch < flipEpoch`, never true for 0, so the
+    // flip faded the backing in from SILENCE: measured end to end in
+    // live_flip_staying_latent, the re-summed departing track 0 at the first
+    // frame after a latent disarm's tail (D 4800 -> 0) and back over the fade
+    // (residual 0.064 / 0.090). Here every sample across the flip must be
+    // old@old, the linear blend of old@old and new@new, or new@new.
+    {
+        printf("\n=== QBX-475: a D-only flip fades from the page in hand ===\n");
+        auto src = std::make_shared<RampComponent>(env);
+        src->init();
+        audio::AudioEngine engine(src, (uint32_t)env.getSRate());
+        constexpr length_t BLOCK = 1024;
+        constexpr uint32_t FADE = 120;
+        engine.setFlipCrossfadeFrames(FADE);
+        std::vector<float> L(BLOCK), R(BLOCK);
+        engine.setReadAhead(0);
+        engine.seekTo(20000);
+        engine.startReadahead();
+        bool got = false;
+        for (int i = 0; i < 400 && !got; ++i) {
+            if (pullLR(engine, L, R, BLOCK) == BLOCK) got = true;
+            else std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        CHECK(got, "QBX-475: the transport plays");
+        std::this_thread::sleep_for(std::chrono::milliseconds(150));   // readahead idle
+        const uint64_t E = src->contentEpochNow();
+        const uint64_t fe = twlive::backingFlipEpoch(E, E, 0, engine.servedContentEpoch());
+        CHECK(fe == 0, "QBX-475: a D-only change flips on epoch 0");
+        constexpr long long SHIFT = 4800;   // D 4800 -> 0: read 4800 further ahead
+        const uint64_t flips0 = engine.readAheadFlips();
+        engine.setReadAhead(SHIFT, fe);
+        int flipBlock = -1, bad = 0, shortPulls = 0, fromSilence = 0;
+        uint32_t d = 0;
+        bool fading = false, done = false;
+        for (int b = 0; b < 200 && !done; ++b) {
+            const uint64_t at = engine.currentPosition();
+            const uint64_t flipsBefore = engine.readAheadFlips();
+            const length_t n = pullLR(engine, L, R, BLOCK);
+            if (n != BLOCK) { ++shortPulls; break; }
+            if (engine.readAheadFlips() != flipsBefore) { fading = true; flipBlock = b; }
+            for (length_t i = 0; i < BLOCK; ++i) {
+                const long long p = (long long) at + (long long) i;
+                const float o  = rampVal(p);
+                const float nw = rampVal(p + SHIFT);
+                float want;
+                if (!fading) want = o;
+                else if (d < FADE) {
+                    const float t = (float) d / (float) FADE;
+                    want = o + t * (nw - o);
+                    if (d == 0 && L[i] == 0.0f) ++fromSilence;
+                    ++d;
+                } else want = nw;
+                if (L[i] != want) {
+                    if (bad < 4)
+                        printf("     block %d frame %lld: got %.6f want %.6f (fading %d, d %u)\n",
+                               b, p, L[i], want, (int) fading, d);
+                    ++bad;
+                }
+            }
+            if (fading && d >= FADE && b > flipBlock + 2) done = true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        printf("     D-only flip at block %d: %d bad sample(s), %d short pull(s), fade %u\n",
+               flipBlock, bad, shortPulls, engine.lastFlipFadeFrames());
+        CHECK(flipBlock >= 0 && engine.readAheadFlips() == flips0 + 1 &&
+              engine.readAhead() == SHIFT, "QBX-475: the D-only change flips once, by the difference");
+        CHECK(engine.lastFlipFadeFrames() == FADE, "QBX-475: one full crossfade");
+        CHECK(fromSilence == 0, "QBX-475: the fade does not start from silence");
+        CHECK(bad == 0 && shortPulls == 0,
+              "QBX-475: every sample is old@old, the blend from the page in hand, or new@new");
+        engine.stopReadahead();
+    }
+
     // PROPOSAL 60 M10 (D12): A FROZEN READ THE ADOPTED PLAN MOVED IS
     // CROSSFADED. One plan track sums a frozen root (RampComponent, every
     // frame its own position) at a read offset; the next plan moves the offset
