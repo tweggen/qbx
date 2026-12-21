@@ -67,6 +67,17 @@
   leave a sine residual of 0.064 (148480) and 0.090 (244736), on main and
   on the fix alike (a 4800-frame jump of a 440 Hz sine is phase-exact, so
   this is not the jump itself); the windows stop short of them.
+  QBX-475 (playback inv. 28): FIXED, and gated: Flip's channel carries
+  sine-predictor windows THROUGH both disarms in all four sections
+  ([114000, 186000) and [210000, 324000), maxResidual 0.01). It was no
+  phase step: MEASURED ON MAIN (0da0d442) Flip's channel was exactly 0 at a
+  block's first frame (148480 or 149504, and 244736, in (A) and (C)) and
+  came back linearly over the 120-frame fade, phase and amplitude the same
+  either side. The tail's end republishes the plan without Flip and D
+  moves (4800 to 0, 9600 to 4800): a D-only read-ahead flip, on epoch 0,
+  whose old stream was looked for among pages older than epoch 0 - none -
+  so the re-summed root page faded in from silence. (B) and (D) (D fixed)
+  never showed it. playback_test "QBX-475" is the deterministic gate.
   QBX-476 (plugins inv. 73): (C) failed 1 in 12 quiet runs on main 2b5c952f
   with Flip's channel silent 9600 frames at 257344: after Flip's second
   disarm, a restart the latency poll honoured while the insert rendered its
@@ -135,6 +146,11 @@
     <assert-audio-continuity filename="lat.wav" channel="1" startFrame="90000" frameCount="24000" maxGapFrames="-1" maxStep="-1"
                              frequency="440" maxResidual="0.01"/>
     <assert-audio-continuity filename="lat.wav" channel="1" startFrame="186000" frameCount="24000" maxGapFrames="-1" maxStep="-1"
+                             frequency="440" maxResidual="0.01"/>
+    <!-- QBX-475: THROUGH BOTH DISARMS, D moving (A, C) or not (B, D): [114000, 186000) and [210000, 324000). -->
+    <assert-audio-continuity filename="lat.wav" channel="1" startFrame="114000" frameCount="72000" maxGapFrames="-1" maxStep="-1"
+                             frequency="440" maxResidual="0.01"/>
+    <assert-audio-continuity filename="lat.wav" channel="1" startFrame="210000" frameCount="114000" maxGapFrames="-1" maxStep="-1"
                              frequency="440" maxResidual="0.01"/>
     <assert-audio-energy filename="lat.wav" channel="0" startFrame="108000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
     <assert-audio-energy filename="lat.wav" channel="0" startFrame="116000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
@@ -225,6 +241,11 @@
     <assert-audio-continuity filename="latc.wav" channel="1" startFrame="90000" frameCount="24000" maxGapFrames="-1" maxStep="-1"
                              frequency="440" maxResidual="0.01"/>
     <assert-audio-continuity filename="latc.wav" channel="1" startFrame="186000" frameCount="24000" maxGapFrames="-1" maxStep="-1"
+                             frequency="440" maxResidual="0.01"/>
+    <!-- QBX-475: THROUGH BOTH DISARMS, D moving (A, C) or not (B, D): [114000, 186000) and [210000, 324000). -->
+    <assert-audio-continuity filename="latc.wav" channel="1" startFrame="114000" frameCount="72000" maxGapFrames="-1" maxStep="-1"
+                             frequency="440" maxResidual="0.01"/>
+    <assert-audio-continuity filename="latc.wav" channel="1" startFrame="210000" frameCount="114000" maxGapFrames="-1" maxStep="-1"
                              frequency="440" maxResidual="0.01"/>
     <assert-audio-energy filename="latc.wav" channel="0" startFrame="108000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
     <assert-audio-energy filename="latc.wav" channel="0" startFrame="116000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
@@ -339,6 +360,11 @@
                              frequency="440" maxResidual="0.01"/>
     <assert-audio-continuity filename="grow.wav" channel="1" startFrame="186000" frameCount="24000" maxGapFrames="-1" maxStep="-1"
                              frequency="440" maxResidual="0.01"/>
+    <!-- QBX-475: THROUGH BOTH DISARMS, D moving (A, C) or not (B, D): [114000, 186000) and [210000, 324000). -->
+    <assert-audio-continuity filename="grow.wav" channel="1" startFrame="114000" frameCount="72000" maxGapFrames="-1" maxStep="-1"
+                             frequency="440" maxResidual="0.01"/>
+    <assert-audio-continuity filename="grow.wav" channel="1" startFrame="210000" frameCount="114000" maxGapFrames="-1" maxStep="-1"
+                             frequency="440" maxResidual="0.01"/>
     <assert-audio-energy filename="grow.wav" channel="0" startFrame="108000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
     <assert-audio-energy filename="grow.wav" channel="0" startFrame="116000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
     <assert-audio-energy filename="grow.wav" channel="0" startFrame="124000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
@@ -438,6 +464,11 @@
     <assert-audio-continuity filename="growc.wav" channel="1" startFrame="90000" frameCount="24000" maxGapFrames="-1" maxStep="-1"
                              frequency="440" maxResidual="0.01"/>
     <assert-audio-continuity filename="growc.wav" channel="1" startFrame="186000" frameCount="24000" maxGapFrames="-1" maxStep="-1"
+                             frequency="440" maxResidual="0.01"/>
+    <!-- QBX-475: THROUGH BOTH DISARMS, D moving (A, C) or not (B, D): [114000, 186000) and [210000, 324000). -->
+    <assert-audio-continuity filename="growc.wav" channel="1" startFrame="114000" frameCount="72000" maxGapFrames="-1" maxStep="-1"
+                             frequency="440" maxResidual="0.01"/>
+    <assert-audio-continuity filename="growc.wav" channel="1" startFrame="210000" frameCount="114000" maxGapFrames="-1" maxStep="-1"
                              frequency="440" maxResidual="0.01"/>
     <assert-audio-energy filename="growc.wav" channel="0" startFrame="108000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
     <assert-audio-energy filename="growc.wav" channel="0" startFrame="116000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
