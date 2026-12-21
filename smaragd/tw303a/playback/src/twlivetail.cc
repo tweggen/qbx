@@ -215,17 +215,17 @@ void twLiveTailWorker::stop()
         running_.store( false, std::memory_order_release );
         waiter_.close();
     }
-    std::shared_ptr<twLiveTail>       job;
+    std::shared_ptr<twLiveWorkerJob>  job;
     std::shared_ptr<const twLivePlan> plan;
     {
         std::lock_guard<std::mutex> lk( m_ );
         job.swap( job_ );
         plan.swap( jobPlan_ );
     }
-    if( job && !job->finished() ) job->cancel();
+    if( job && !job->workerFinished() ) job->workerCancel();
 }
 
-void twLiveTailWorker::post( std::shared_ptr<twLiveTail> job,
+void twLiveTailWorker::post( std::shared_ptr<twLiveWorkerJob> job,
                              std::shared_ptr<const twLivePlan> plan )
 {
     {
@@ -233,13 +233,13 @@ void twLiveTailWorker::post( std::shared_ptr<twLiveTail> job,
         job_.swap( job );       // the previous job and plan (if any) are
         jobPlan_.swap( plan );  // released below, outside the lock
     }
-    if( job && job != job_ && !job->finished() ) job->cancel();
+    if( job && job != job_ && !job->workerFinished() ) job->workerCancel();
     if( running_.load( std::memory_order_acquire ) ) waiter_.wake();
 }
 
 bool twLiveTailWorker::step()
 {
-    std::shared_ptr<twLiveTail>       job;
+    std::shared_ptr<twLiveWorkerJob>  job;
     std::shared_ptr<const twLivePlan> plan;
     {
         std::lock_guard<std::mutex> lk( m_ );
@@ -247,12 +247,12 @@ bool twLiveTailWorker::step()
         plan = jobPlan_;
     }
     if( !job || !plan ) return false;
-    const length_t before = job->written();
-    const bool more = job->renderBlock( *plan );
-    if( job->written() > before ) blocks_.fetch_add( 1, std::memory_order_relaxed );
+    const std::uint64_t before = job->workerProgress();
+    const bool more = job->workerStep( *plan );
+    if( job->workerProgress() != before ) blocks_.fetch_add( 1, std::memory_order_relaxed );
     if( !more ) {
         // Let the job and its plan go (the plan's masked scratch was ours).
-        std::shared_ptr<twLiveTail>       oldJob;
+        std::shared_ptr<twLiveWorkerJob>  oldJob;
         std::shared_ptr<const twLivePlan> oldPlan;
         std::lock_guard<std::mutex> lk( m_ );
         if( job_ == job ) {
@@ -268,15 +268,15 @@ int twLiveTailWorker::stepForTest( int blocks )
     twRtThreadGuard::markLiveThread();
     int n = 0;
     for( ; n < blocks; ++n ) {
-        std::shared_ptr<twLiveTail> job;
+        std::shared_ptr<twLiveWorkerJob> job;
         {
             std::lock_guard<std::mutex> lk( m_ );
             job = job_;
         }
-        if( !job || job->state() != twLiveTail::State::Running ) break;
-        const length_t before = job->written();
+        if( !job || !job->workerActive() ) break;
+        const std::uint64_t before = job->workerProgress();
         step();
-        if( job->written() == before ) break;
+        if( job->workerProgress() == before ) break;
     }
     return n;
 }

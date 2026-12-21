@@ -14,6 +14,27 @@
 
 class twLivePlan;
 
+// A JOB FOR THE PUMP'S WORKER (QBX-454's twLiveTailWorker; QBX-460 added the
+// second kind). The worker renders it block by block on its own thread until
+// workerStep() says there is nothing more to do, then lets go of it and of the
+// plan it was posted with. Two kinds today: the hand-back TAIL (twLiveTail,
+// below) and the arriving tracks' JOIN (twlivejoin.h).
+class twLiveWorkerJob {
+public:
+    virtual ~twLiveWorkerJob() = default;
+    // WORKER THREAD: the next block of `plan` (the plan the job was posted
+    // with). False when there is nothing more to do.
+    virtual bool workerStep( const twLivePlan &plan ) = 0;
+    // Still wants blocks (stepForTest()'s stop test).
+    virtual bool workerActive() const = 0;
+    // Done with the processors and with rendering.
+    virtual bool workerFinished() const = 0;
+    // ANY THREAD: stop at the next block.
+    virtual void workerCancel() = 0;
+    // A monotone count of the work done, so a step that did none is seen.
+    virtual std::uint64_t workerProgress() const = 0;
+};
+
 // THE PRE-RENDERED HAND-BACK TAIL (QBX-454, design S; playback inv. 22; the
 // author's handback-tail-is-pre-rendered-no-second-renderer).
 //
@@ -42,7 +63,7 @@ class twLivePlan;
 //                          ran out of it before its end, or the monitor
 //                          finished the hand-back early. The pump stops
 //                          playing it at once and the worker lets go.
-class twLiveTail {
+class twLiveTail final : public twLiveWorkerJob {
 public:
     enum class State : int { Pending = 0, Running = 1, Complete = 2, Cancelled = 3 };
 
@@ -58,6 +79,13 @@ public:
 
     twLiveTail( const twLiveTail & )            = delete;
     twLiveTail &operator=( const twLiveTail & ) = delete;
+
+    // twLiveWorkerJob.
+    bool workerStep( const twLivePlan &plan ) override { return renderBlock( plan ); }
+    bool workerActive() const override { return state() == State::Running; }
+    bool workerFinished() const override { return finished(); }
+    void workerCancel() override { cancel(); }
+    std::uint64_t workerProgress() const override { return (std::uint64_t)written(); }
 
     State    state() const { return (State)state_.load( std::memory_order_acquire ); }
     // Done with the processors and with rendering: Complete or Cancelled.
@@ -169,11 +197,12 @@ private:
 // - which is why only processors the pump has handed it (a tail's masked
 // tracks) are ever rendered here, and never one the pump renders.
 //
-// Built to be reused: QBX-460 (an arriving track's chase off the pump's
-// critical path) is the same shape run the other way - a job the pump posts,
+// Reused by QBX-460 (an arriving track's chase off the pump's critical path,
+// twlivejoin.h): the same shape run the other way - a job the pump posts,
 // rendered here ahead of the clock into a buffer the pump plays, with the
-// processors handed back at a block boundary. A job is anything with
-// renderBlock()/finished(); today that is a twLiveTail.
+// processors handed back at a block boundary. A job is a twLiveWorkerJob; the
+// pump runs one worker for its tails and one for its joins, so neither job
+// ever cancels the other.
 class twLiveTailWorker {
 public:
     twLiveTailWorker() = default;
@@ -191,7 +220,7 @@ public:
     // PUMP THREAD: run `job` next, rendering `plan` (the plan it was handed off
     // with, held until the worker lets go of the job). A job it replaces that
     // is not finished is cancelled. A bounded lock and a wake; no allocation.
-    void post( std::shared_ptr<twLiveTail> job, std::shared_ptr<const twLivePlan> plan );
+    void post( std::shared_ptr<twLiveWorkerJob> job, std::shared_ptr<const twLivePlan> plan );
 
     // TEST SEAM: render up to `blocks` blocks of the posted job on the CALLING
     // thread (marked live for the duration, as the worker's own thread is).
@@ -207,7 +236,7 @@ private:
     bool step();
 
     std::mutex                        m_;
-    std::shared_ptr<twLiveTail>       job_;       // guarded by m_
+    std::shared_ptr<twLiveWorkerJob>  job_;       // guarded by m_
     std::shared_ptr<const twLivePlan> jobPlan_;   // guarded by m_
     std::thread                 thread_;
     std::atomic<bool>           running_{ false };

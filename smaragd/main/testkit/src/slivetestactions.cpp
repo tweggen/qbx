@@ -235,7 +235,8 @@ QStringList SAssertFrozenLaneAction::knownAttributes() const
              QStringLiteral( "minChaseMisses" ), QStringLiteral( "maxChaseMisses" ),
              QStringLiteral( "maxChaseMissFrames" ),
              QStringLiteral( "minExcusedCatchUps" ), QStringLiteral( "maxPumpRepositions" ),
-             QStringLiteral( "minPreRollTracks" ) };
+             QStringLiteral( "minPreRollTracks" ),
+             QStringLiteral( "minJoins" ), QStringLiteral( "maxJoinLate" ) };
 }
 
 SApplyResult SAssertFrozenLaneAction::apply( SProject * )
@@ -269,6 +270,10 @@ SApplyResult SAssertFrozenLaneAction::apply( SProject * )
     const qint64 reps   = lm ? (qint64) lm->pumpRepositions() : 0;
     const qint64 busyX  = (qint64) audio::AudioEngine::busyCrossingsServed();   // QBX-464
     const qint64 preT   = lm ? (qint64) lm->pumpPreRollTracks() : 0;   // QBX-442
+    const qint64 joins  = lm ? (qint64) lm->pumpJoins() : 0;           // QBX-460
+    const qint64 jBack  = lm ? (qint64) lm->pumpJoinHandBacks() : 0;
+    const qint64 jLate  = lm ? (qint64) lm->pumpJoinLate() : 0;
+    const qint64 jCanc  = lm ? (qint64) lm->pumpJoinCancels() : 0;
     // Fields APPENDED (QBX-323, QBX-325, QBX-336), never inserted: assertions
     // match substrings.
     const QString desc = QStringLiteral( "stallFrames=%1 discardedMissFrames=%2 "
@@ -289,7 +294,10 @@ SApplyResult SAssertFrozenLaneAction::apply( SProject * )
                          // APPENDED (QBX-464, playback inv. 23).
                          + QStringLiteral( " busyCrossingsServed=%1" ).arg( busyX )
                          // APPENDED (QBX-442, playback inv. 24).
-                         + QStringLiteral( " preRollTracks=%1" ).arg( preT );
+                         + QStringLiteral( " preRollTracks=%1" ).arg( preT )
+                         // APPENDED (QBX-460, playback inv. 29).
+                         + QStringLiteral( " joins=%1 joinHandBacks=%2 joinLate=%3 joinCancels=%4" )
+                               .arg( joins ).arg( jBack ).arg( jLate ).arg( jCanc );
     bool ok = true;
     auto check = [&]( const char *what, qint64 v, qint64 lo, qint64 hi ) {
         if( lo >= 0 && v < lo ) {
@@ -318,6 +326,8 @@ SApplyResult SAssertFrozenLaneAction::apply( SProject * )
     check( "excusedCatchUps", excCu, minExcusedCatchUps_, -1 );
     check( "pumpRepositions", reps, -1, maxPumpRepositions_ );
     check( "preRollTracks", preT, minPreRollTracks_, -1 );
+    check( "joins", joins, minJoins_, -1 );
+    check( "joinLate", jLate, -1, maxJoinLate_ );
     if( !ok ) return { false, nullptr };
     qDebug() << "assert-frozen-lane: OK -" << desc;
     return { true, nullptr };
@@ -347,6 +357,8 @@ void SAssertFrozenLaneAction::writeXml( QDomElement &elem ) const
     put( "minExcusedCatchUps", minExcusedCatchUps_ );
     put( "maxPumpRepositions", maxPumpRepositions_ );
     put( "minPreRollTracks", minPreRollTracks_ );
+    put( "minJoins", minJoins_ );
+    put( "maxJoinLate", maxJoinLate_ );
 }
 
 bool SAssertFrozenLaneAction::readXml( const QDomElement &elem, int )
@@ -374,6 +386,8 @@ bool SAssertFrozenLaneAction::readXml( const QDomElement &elem, int )
     minExcusedCatchUps_ = get( "minExcusedCatchUps" );
     maxPumpRepositions_ = get( "maxPumpRepositions" );
     minPreRollTracks_   = get( "minPreRollTracks" );
+    minJoins_           = get( "minJoins" );
+    maxJoinLate_        = get( "maxJoinLate" );
     return true;
 }
 

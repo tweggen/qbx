@@ -83,6 +83,13 @@ void LiveGraphPump::resetStats()
     preRolls_.store( 0, std::memory_order_relaxed );
     preRollTracks_.store( 0, std::memory_order_relaxed );
     preRollFrames_.store( 0, std::memory_order_relaxed );
+    joins_.store( 0, std::memory_order_relaxed );
+    joinHandBacks_.store( 0, std::memory_order_relaxed );
+    joinLate_.store( 0, std::memory_order_relaxed );
+    joinCancels_.store( 0, std::memory_order_relaxed );
+    joinWaits_.store( 0, std::memory_order_relaxed );
+    joinFadeIns_.store( 0, std::memory_order_relaxed );
+    joinSoundFrames_.store( 0, std::memory_order_relaxed );
 }
 
 // --------------------------------------------------------------- the thread
@@ -99,6 +106,7 @@ void LiveGraphPump::start()
     waiter_.open();
     // QBX-454: the tail worker lives and dies with the pump.
     tailWorker_.start();
+    joinWorker_.start();   // QBX-460
     running_.store( true, std::memory_order_release );
     thread_ = std::thread( [this] { loop(); } );
 }
@@ -116,6 +124,9 @@ void LiveGraphPump::stop()
     // QBX-454: after the pump, so nothing posts to it any more; a tail still
     // rendering is cancelled (the lane is closing).
     tailWorker_.stop();
+    // QBX-460: likewise a join (cancelled; the next block gives its tracks
+    // back to the pump, joinBlockAt()).
+    joinWorker_.stop();
 }
 
 void LiveGraphPump::loop()
@@ -247,15 +258,27 @@ void LiveGraphPump::applyReposition( const twLivePlan &plan, offset_t want,
     // A seek, a wrap or a transport edge first tells every bypass line that
     // what it holds is another timeline's (DelayLine::timeline), so the live
     // refill (plugins inv. 72) never reads it back as this one's input.
+    //
+    // QBX-460 (playback inv. 29; the author's `live-heavy-chase-off-critical-
+    // path`): ON A KEPT RUN WHILE PLAYING, THE ARRIVING TRACKS GO TO THE JOIN
+    // WORKER (decideJoin()): their reset, chase and pre-roll are rendered
+    // there, off this call, and none of the loops below touches them - so
+    // only they wait, and the rest of the lane is rendered on every block. A
+    // reposition that leaves the timeline cancels a join in flight first
+    // (cancelJoin()): its tracks are the pump's again before every processor
+    // is forgotten below, or - while the worker is inside a block - as soon
+    // as it lets go.
+    if( !keepRun ) cancelJoin( plan, "the timeline moves" );
+    else if( plan.transport.playing ) (void)decideJoin( plan, want );
     if( !keepRun )
         for( std::size_t i = 0; i < plan.delayLineCount(); ++i ) {
             twLivePlan::DelayLine *l = plan.delayLine( i );
-            if( l && !plan.masked( l->track ) ) l->timeline = 0;
+            if( l && !plan.masked( l->track ) && !jm( l->track ) ) l->timeline = 0;
         }
     const offset_t preK = decidePreRoll( plan, keepRun, want );
     bool chased = false;
     for( std::size_t ti = 0; ti < plan.tracks.size(); ++ti ) {
-        if( plan.masked( (int)ti ) ) continue;
+        if( plan.masked( (int)ti ) || jm( (int)ti ) ) continue;
         const twLiveTrackPlan &t = plan.tracks[ti];
         const bool preRolled = preK > 0 && ti < preMask_.size() && preMask_[ti];
         for( std::size_t k = 0; k < t.inserts.size(); ++k ) {
@@ -349,7 +372,7 @@ offset_t LiveGraphPump::decidePreRoll( const twLivePlan &plan, bool keepRun, off
     if( preMask_.size() != n || preW_.size() != n ) return 0;
     std::fill( preMask_.begin(), preMask_.end(), 0 );
     for( std::size_t ti = 0; ti < n; ++ti ) {
-        if( plan.masked( (int)ti ) ) continue;
+        if( plan.masked( (int)ti ) || jm( (int)ti ) ) continue;   // QBX-460: the join's own
         const twLiveTrackPlan &t = plan.tracks[ti];
         bool fresh = !keepRun;
         if( keepRun ) {
@@ -379,7 +402,7 @@ offset_t LiveGraphPump::decidePreRoll( const twLivePlan &plan, bool keepRun, off
         if( preW_[i] <= 0 ) { preMask_[i] = 0; continue; }
         const twLiveTrackPlan &t = plan.tracks[i];
         for( int c : t.liveChildren )
-            if( c < 0 || c >= (int)n || plan.masked( c ) || !preMask_[(std::size_t)c] ) {
+            if( c < 0 || c >= (int)n || plan.masked( c ) || jm( c ) || !preMask_[(std::size_t)c] ) {
                 preMask_[i] = 0;
                 break;
             }
@@ -535,6 +558,9 @@ bool LiveGraphPump::renderOneBlock()
         rs_.shortfalls   = &shortfalls_;
         rs_.pump         = true;
         rs_.adopt( held_.get() );
+        // QBX-460: a join in flight, mapped onto this plan (or cancelled);
+        // before anything below reads which tracks are the pump's.
+        adoptJoin();
         // QBX-454: THE TAIL this plan carries. A plan that drops a tail the
         // worker is still rendering cancels it and lets the worker go first
         // (the monitor never publishes one before the worker is done; this
@@ -608,7 +634,9 @@ bool LiveGraphPump::renderOneBlock()
         // on the transport it hands back on), or already released.
         if( held_ )
             for( std::size_t ti = 0; ti < held_->tracks.size(); ++ti ) {
-                if( held_->masked( (int)ti ) ) continue;
+                // QBX-460: nor on a join's (the worker may hold their lock
+                // for a whole chase): applied at the hand-back instead.
+                if( held_->masked( (int)ti ) || jm( (int)ti ) ) continue;
                 const twLiveTrackPlan &t = held_->tracks[ti];
                 audio::twLiveTransport tx = held_->transport;
                 if( !t.sequenced ) {   // QBX-286: an arrangement's track
@@ -657,6 +685,8 @@ bool LiveGraphPump::renderOneBlock()
     const bool forced = strongForced ||
                         planRepositionReq_.load( std::memory_order_acquire );
     bool     keepRun = false;
+    // QBX-460: the reposition was applied already (the join's decision).
+    bool     applied = false;
 
     bool     reposition = forced || !havePos_ || ( havePos_ && playing != wasPlaying_ );
     bool     catchUp    = false;
@@ -835,6 +865,30 @@ bool LiveGraphPump::renderOneBlock()
                     return false;
                 }
             }
+
+            // QBX-460: WAIT FOR THE JOIN WORKER AT `want` WHILE THERE IS
+            // SLACK. The kept reposition decides the join (applyReposition(),
+            // so it is applied here, once); a light arrival's worker is done
+            // within the slack, and the block at `want` then plays it from the
+            // worker's buffer - the same samples the pump would have rendered,
+            // no fade. Only at the join's FIRST block: past it the pump renders
+            // without the arriving tracks and never runs short of its lead
+            // for them.
+            if( reposition && keepRun ) {
+                applyReposition( *plan, want, keepsTimeline, keepRun, fellBehind );
+                havePos_    = true;
+                wasPlaying_ = playing;
+                applied     = true;
+            }
+            if( join_ && !joinDone_ && !joinCancelled_ &&
+                join_->state() == twLiveJoin::State::Running ) {
+                const offset_t bpos = ( reposition || catchUp ) ? want : nextPos_;
+                join_->setPumpAt( bpos );
+                if( bpos == join_->want() && bpos - nf >= (offset_t)block ) {
+                    joinWaits_.fetch_add( 1, std::memory_order_relaxed );
+                    return false;
+                }
+            }
         } else if( !havePos_ ) {
             // The device has not published yet (twSpeaker defers the start
             // until the readahead is primed). Start from the locator; the first
@@ -853,8 +907,9 @@ bool LiveGraphPump::renderOneBlock()
     // creates: the ring is full of the run we are abandoning, and the run bump
     // inside applyReposition() is what tells the consumer to throw it away and
     // let the producer back in.
-    if( reposition ) applyReposition( *plan, want, keepsTimeline, keepRun, fellBehind );
-    else if( catchUp ) {
+    if( reposition ) {
+        if( !applied ) applyReposition( *plan, want, keepsTimeline, keepRun, fellBehind );
+    } else if( catchUp ) {
         // No new RUN: everything still queued is behind `want`, and the
         // consumer drops wholly-behind entries itself (twlivering.cc). No
         // forgetContinuity(): the processors' own catch-up rule sees the jump.
@@ -878,7 +933,7 @@ bool LiveGraphPump::renderOneBlock()
             // QBX-454: not the tail worker's tracks (it renders ahead; their
             // run is not behind).
             for( std::size_t ti = 0; ti < plan->tracks.size(); ++ti ) {
-                if( plan->masked( (int)ti ) ) continue;
+                if( plan->masked( (int)ti ) || jm( (int)ti ) ) continue;
                 const twLiveTrackPlan &t = plan->tracks[ti];
                 for( std::size_t k = 0; k < t.inserts.size(); ++k )
                     if( t.inserts[k] )
@@ -965,12 +1020,32 @@ bool LiveGraphPump::renderOneBlock()
     const float *const *tailBlk = tailBlockAt( pos, block, /*runOut=*/true );
     const idx_t         tailCh  = tailLive_ ? tailLive_->channels() : 0;
 
+    // --- QBX-460: the join's block at this position (or its hand-back) ------
+    joinBlockAt( *plan, pos, block );
+
     // --- the closure, children first ---------------------------------------
     // QBX-454: never a track the tail worker renders; its parent sums the
-    // tail's block in its place (twlive::renderLiveTrack).
+    // tail's block in its place (twlive::renderLiveTrack). QBX-460: nor one
+    // the join worker renders; its parent sums the join's block.
+    const std::uint32_t F = plan->fadeFrames;
     for( std::size_t i = 0; i < plan->tracks.size(); ++i ) {
-        if( plan->masked( (int)i ) ) continue;
+        if( plan->masked( (int)i ) || jm( (int)i ) ) continue;
         twlive::renderLiveTrack( rs_, *plan, (int)i, block, pos, tailBlk, tailCh );
+        // QBX-460: a join handed back before its fade-in was done finishes
+        // it on the pump's own render, before the parent sums the track.
+        if( i < joinPostFade_.size() && joinPostFade_[i] < F && F > 0 ) {
+            const twLiveTrackPlan &jt = plan->tracks[i];
+            const std::uint32_t d0 = joinPostFade_[i];
+            if( float *r = plan->scratch( (int)i, rs_.resultBuf[i] ) ) {
+                const std::size_t st = plan->scratchStride();
+                for( idx_t c = 0; c < jt.channels; ++c ) {
+                    float *x = r + (std::size_t)c * st;
+                    for( length_t k = 0; k < block && d0 + (std::uint32_t)k < F; ++k )
+                        x[k] *= (float)( d0 + (std::uint32_t)k ) / (float)F;
+                }
+            }
+            joinPostFade_[i] = (std::uint32_t)std::min<std::uint64_t>( F, (std::uint64_t)d0 + (std::uint64_t)block );
+        }
     }
 
     // --- publish ------------------------------------------------------------
@@ -1019,6 +1094,18 @@ bool LiveGraphPump::renderOneBlock()
                 std::fill( d, d + n, 0.0f );
                 bool tailAdded = false;
                 for( int f : plan->fluxTracks ) {
+                    // QBX-460: an arriving member the join worker renders is
+                    // its block (null while it waits: no share yet).
+                    if( jm( f ) ) {
+                        const float *jb = (std::size_t)f < rs_.joinBlk.size() ? rs_.joinBlk[(std::size_t)f] : nullptr;
+                        if( jb ) {
+                            const idx_t jch = plan->tracks[(std::size_t)f].channels;
+                            const idx_t mc  = ( tc < jch ) ? tc : (idx_t)( jch - 1 );
+                            const float *s  = jb + (std::size_t)mc * rs_.joinStride;
+                            for( std::size_t i = 0; i < n; ++i ) d[i] += s[i];
+                        }
+                        continue;
+                    }
                     // QBX-454: the departing members ARE the tail's block,
                     // already summed at the parent's width: added once.
                     if( plan->masked( f ) ) {
@@ -1072,6 +1159,9 @@ void LiveGraphPump::carryLatencyState( const twLivePlan *prev, const twLivePlan 
         twLivePlan::DelayLine *to = next.delayLine( i );
         if( !to ) continue;
         if( skipMasked && next.masked( to->track ) ) continue;
+        // QBX-460: a join's line is the worker's (in the plan it renders);
+        // it is carried from there at the hand-back.
+        if( jm( to->track ) ) continue;
         const twLivePlan::DelayLine *from = nullptr;
         if( prev && to->key != 0 )
             for( std::size_t j = 0; j < prev->delayLineCount() && !from; ++j ) {
@@ -1111,6 +1201,7 @@ void LiveGraphPump::carryLatencyState( const twLivePlan *prev, const twLivePlan 
         const twLiveTrackPlan &t = next.tracks[ti];
         if( t.key == 0 ) continue;
         if( skipMasked && next.masked( (int)ti ) ) continue;
+        if( jm( (int)ti ) ) continue;   // QBX-460
         const twLiveTrackPlan *pt = nullptr;
         for( const twLiveTrackPlan &o : prev->tracks )
             if( o.key == t.key ) { pt = &o; break; }
@@ -1240,4 +1331,352 @@ const float *const *LiveGraphPump::tailBlockAt( offset_t pos, length_t frames, b
     if( avail <= 0 ) return nullptr;
     tailLive_->notePlayed( avail );
     return tailPtrs_.data();
+}
+
+// ------------------------------------------------------------------ the join
+
+// QBX-460 (playback inv. 29; the author's `live-heavy-chase-off-critical-
+// path`): WHICH ARRIVING TRACKS THE JOIN WORKER TAKES, at a kept reposition
+// while playing (applyReposition(), the call that adopts the plan). A track is
+// the join's when it ARRIVED - none of its processors was rendered by this
+// pump under the plan before (renderedBefore(), the arrival test of inv. 24)
+// - and it pulls no input (a device stream is the pump's alone, and the
+// worker never pulls one), is not the output, not the tail's, and every live
+// child of it is the join's too (the worker renders whole subtrees: no track
+// is ever summed from both threads' scratch). Of those, a ROOT - one whose
+// parent is not the join's - is taken only when something under it is a
+// GENERATOR (what has a chase to make); the rest stay on the pump's path. One
+// join at a time: an arrival while one is in flight is chased on the pump as
+// before. No worker (a synchronous harness without setJoinStepForTest()): no
+// join. Fills rs_.joinMask, makes and posts the job; true when it did.
+bool LiveGraphPump::decideJoin( const twLivePlan &plan, offset_t want )
+{
+    if( !( joinWorker_.running() || joinStepForTest_ ) ) return false;
+    if( join_ && !joinDone_ ) return false;
+    const std::size_t n = plan.tracks.size();
+    if( rs_.joinMask.size() != n || joinTmp_.size() != n || held_.get() != &plan ) return false;
+    std::vector<char> &m = rs_.joinMask;
+    std::fill( m.begin(), m.end(), 0 );
+    // Candidates, children first (they come first in the topological vector).
+    for( std::size_t ti = 0; ti < n; ++ti ) {
+        joinTmp_[ti] = 0;
+        if( (int)ti == plan.outputTrack || plan.masked( (int)ti ) ) continue;
+        const twLiveTrackPlan &t = plan.tracks[ti];
+        if( t.input ) continue;
+        bool any = false, before = false, gen = false;
+        for( const std::shared_ptr<audio::twPluginSlotProcessor> &sp : t.inserts ) {
+            if( !sp ) continue;
+            any = true;
+            if( renderedBefore( sp.get() ) ) before = true;
+            if( sp->isGenerator() && sp->liveOwned() ) gen = true;
+        }
+        if( !any || before ) continue;
+        bool kids = true, heavy = gen;
+        for( int c : t.liveChildren ) {
+            if( c < 0 || c >= (int)ti || !m[(std::size_t)c] ) { kids = false; break; }
+            if( joinTmp_[(std::size_t)c] ) heavy = true;
+        }
+        if( !kids ) continue;
+        m[ti]        = 1;
+        joinTmp_[ti] = heavy ? 1 : 0;
+    }
+    // Roots; a root with no generator under it is not the join's, nor
+    // anything below it (parents come later, so walk down from the top).
+    std::vector<int> roots;
+    for( std::size_t r = n; r-- > 0; ) {
+        if( !m[r] ) continue;
+        const int par = plan.tracks[r].parent;
+        const bool parentJoined = par > (int)r && par < (int)n && m[(std::size_t)par];
+        if( parentJoined ) continue;
+        if( !joinTmp_[r] ) { m[r] = 0; continue; }
+        roots.push_back( (int)r );
+    }
+    // Clear the subtrees of the roots refused above: a masked track whose
+    // parent is not masked and is not a root.
+    for( std::size_t r = n; r-- > 0; ) {
+        if( !m[r] ) continue;
+        const int par = plan.tracks[r].parent;
+        const bool parentJoined = par > (int)r && par < (int)n && m[(std::size_t)par];
+        if( !parentJoined && std::find( roots.begin(), roots.end(), (int)r ) == roots.end() ) m[r] = 0;
+    }
+    if( roots.empty() ) {
+        std::fill( m.begin(), m.end(), 0 );
+        return false;
+    }
+    // The chain pre-roll they need (inv. 24's formula, on the worker): own
+    // latency + alignment delay, plus the parent's need when it is the
+    // join's too; capped at 4 s and at `want`.
+    std::int64_t K = 0;
+    for( std::size_t r = n; r-- > 0; ) {
+        preW_[r] = 0;
+        if( !m[r] ) continue;
+        const twLiveTrackPlan &t = plan.tracks[r];
+        std::int64_t v = (std::int64_t)t.ownLatency + (std::int64_t)t.alignDelay;
+        if( t.parent > (int)r && t.parent < (int)n && m[(std::size_t)t.parent] )
+            v += preW_[(std::size_t)t.parent];
+        preW_[r] = v;
+        K = std::max( K, v );
+    }
+    if( plan.sampleRate > 0 )
+        K = std::min<std::int64_t>( K, (std::int64_t)plan.sampleRate *
+                                           audio::twPluginSlotProcessor::kMaxPreRollSeconds );
+    K = std::max<std::int64_t>( 0, std::min<std::int64_t>( K, (std::int64_t)want ) );
+    // Their first render on the worker is their reposition.
+    for( std::size_t ti = 0; ti < n; ++ti ) {
+        if( !m[ti] ) continue;
+        for( const std::shared_ptr<audio::twPluginSlotProcessor> &sp : plan.tracks[ti].inserts )
+            if( sp ) sp->forgetContinuity();
+    }
+    std::reverse( roots.begin(), roots.end() );
+    join_ = std::make_shared<twLiveJoin>( plan, m, roots, want - (offset_t)K, want, rs_,
+                                          &preRolls_, &preRollTracks_, &preRollFrames_,
+                                          &preRollReruns_ );
+    joinPlan_      = held_;
+    joinDone_      = false;
+    joinCancelled_ = false;
+    joinFade_      = false;
+    joinFirst_     = -1;
+    joinMapHeld_.assign( n, -1 );
+    for( std::size_t ti = 0; ti < n; ++ti ) if( m[ti] ) joinMapHeld_[ti] = (int)ti;
+    joinRootsHeld_ = roots;
+    idx_t widest = 1;
+    for( int r : roots ) widest = std::max( widest, plan.tracks[(std::size_t)r].channels );
+    joinScratchStride_ = (std::size_t)std::max<length_t>( plan.blockFrames, 1 );
+    joinScratch_.assign( roots.size() * (std::size_t)widest * joinScratchStride_, 0.0f );
+    joinRootFade_.assign( roots.size(), 0 );
+    rs_.joinStride = joinScratchStride_;
+    joinWorker_.post( join_, held_ );
+    joins_.fetch_add( 1, std::memory_order_relaxed );
+    TW_LOGI( "playback", "[live] join: %zu arriving track(s) handed to the join worker at %lld "
+             "(chain pre-roll %lld); the pump renders none of them until it hands them back",
+             roots.size(), (long long)want, (long long)K );
+    return true;
+}
+
+// QBX-460: A JOIN IN FLIGHT ACROSS A PLAN ADOPTION. Sizes the per-track join
+// state for the adopted plan; a join handed back (or cancelled and returned)
+// is released here, on adoption. A live one keeps rendering ITS plan on the
+// worker, and the new plan's tracks are mapped onto it by their first insert
+// (the same processor): every job track must be there, with the same inserts
+// and lags, no input, not the tail's, its live children the join's too, and
+// the roots' parents the pump's - a republish of the same arrival (a fader
+// move, another member's arm). Anything else cancels it; its tracks stay
+// masked until the worker lets go (joinBlockAt()).
+void LiveGraphPump::adoptJoin()
+{
+    const std::size_t n = held_ ? held_->tracks.size() : 0u;
+    rs_.joinMask.assign( n, 0 );
+    rs_.joinBlk.assign( n, nullptr );
+    rs_.joinStride = joinScratchStride_;
+    joinMapHeld_.assign( n, -1 );
+    joinPostFade_.assign( n, held_ ? held_->fadeFrames : 0u );
+    joinTmp_.assign( n, 0 );
+    if( join_ && joinDone_ ) {
+        join_.reset();
+        joinPlan_.reset();
+        joinRootsHeld_.clear();
+        return;
+    }
+    if( !join_ || !held_ || !joinPlan_ ) return;
+    const twLivePlan &jp = *joinPlan_;
+    const std::vector<char> &jmask = join_->mask();
+    auto firstInsert = []( const twLiveTrackPlan &t ) -> const audio::twPluginSlotProcessor * {
+        for( const std::shared_ptr<audio::twPluginSlotProcessor> &sp : t.inserts )
+            if( sp ) return sp.get();
+        return nullptr;
+    };
+    bool ok = held_->transport.playing;
+    std::size_t need = 0, found = 0;
+    for( char c : jmask ) if( c ) ++need;
+    for( std::size_t ti = 0; ti < n; ++ti ) {
+        const twLiveTrackPlan &t = held_->tracks[ti];
+        const audio::twPluginSlotProcessor *p = firstInsert( t );
+        if( !p ) continue;
+        int match = -1;
+        for( std::size_t j = 0; j < jp.tracks.size() && j < jmask.size(); ++j )
+            if( jmask[j] && firstInsert( jp.tracks[j] ) == p ) { match = (int)j; break; }
+        if( match < 0 ) {
+            // A processor of the job on a track that is not the job's.
+            for( const std::shared_ptr<audio::twPluginSlotProcessor> &sp : t.inserts )
+                for( const audio::twPluginSlotProcessor *q : join_->processors() )
+                    if( sp && sp.get() == q ) ok = false;
+            continue;
+        }
+        const twLiveTrackPlan &o = jp.tracks[(std::size_t)match];
+        rs_.joinMask[ti] = 1;
+        joinMapHeld_[ti] = match;
+        ++found;
+        if( t.inserts.size() != o.inserts.size() || t.input || held_->masked( (int)ti ) ||
+            t.channels != o.channels || (int)ti == held_->outputTrack )
+            ok = false;
+        for( std::size_t k = 0; ok && k < t.inserts.size(); ++k )
+            if( t.inserts[k] != o.inserts[k] || insertLag( t, k ) != insertLag( o, k ) ) ok = false;
+    }
+    if( found != need ) ok = false;
+    for( std::size_t ti = 0; ok && ti < n; ++ti ) {
+        if( !rs_.joinMask[ti] ) continue;
+        for( int c : held_->tracks[ti].liveChildren )
+            if( c < 0 || c >= (int)n || !rs_.joinMask[(std::size_t)c] ) ok = false;
+    }
+    joinRootsHeld_.assign( join_->roots().size(), -1 );
+    for( std::size_t r = 0; r < join_->roots().size(); ++r ) {
+        for( std::size_t ti = 0; ti < n; ++ti )
+            if( joinMapHeld_[ti] == join_->roots()[r] ) joinRootsHeld_[r] = (int)ti;
+        const int hr = joinRootsHeld_[r];
+        if( hr < 0 ) { ok = false; continue; }
+        const int par = held_->tracks[(std::size_t)hr].parent;
+        if( par >= 0 && par < (int)n && rs_.joinMask[(std::size_t)par] ) ok = false;
+    }
+    if( !ok && !joinCancelled_ ) {
+        join_->cancel();
+        joinCancelled_ = true;
+        joinCancels_.fetch_add( 1, std::memory_order_relaxed );
+        TW_LOGI( "playback", "[live] join: cancelled - the adopted plan no longer holds the "
+                 "arriving tracks as the worker renders them" );
+    }
+}
+
+// QBX-460: give the join's tracks back to the pump. `forget`: a cancelled
+// join - their runs are the worker's unfinished ones, so they start over at
+// their next block on the pump (a reposition, as every processor's at the
+// seek that cancelled it). The transport the adoption skipped is applied now
+// (the worker holds no lock of theirs any more).
+void LiveGraphPump::releaseJoin( const twLivePlan &plan, bool forget )
+{
+    for( std::size_t ti = 0; ti < plan.tracks.size() && ti < rs_.joinMask.size(); ++ti ) {
+        if( !rs_.joinMask[ti] ) continue;
+        const twLiveTrackPlan &t = plan.tracks[ti];
+        audio::twLiveTransport tx = plan.transport;
+        if( !t.sequenced ) {
+            tx.feedEnabled      = false;
+            tx.holdAutomationAt = 0;
+        }
+        for( const std::shared_ptr<audio::twPluginSlotProcessor> &sp : t.inserts ) {
+            if( !sp ) continue;
+            sp->setLiveTransport( tx );
+            if( forget ) sp->forgetContinuity();
+        }
+    }
+    std::fill( rs_.joinMask.begin(), rs_.joinMask.end(), 0 );
+    std::fill( rs_.joinBlk.begin(), rs_.joinBlk.end(), nullptr );
+    joinDone_ = true;
+}
+
+// QBX-460: a reposition that leaves the timeline (a seek, a wrap, a transport
+// edge, a request, the pump's own fall-behind) ends a join in flight: what the
+// worker rendered (or is rendering) is the old timeline's. Its tracks are the
+// pump's again at once when the worker is between blocks - so this
+// reposition forgets and pre-rolls them with everything else - or else when
+// it lets go (joinBlockAt()), silent until then.
+void LiveGraphPump::cancelJoin( const twLivePlan &plan, const char *why )
+{
+    if( !join_ || joinDone_ ) return;
+    if( !joinCancelled_ ) {
+        join_->cancel();
+        joinCancelled_ = true;
+        joinCancels_.fetch_add( 1, std::memory_order_relaxed );
+        TW_LOGI( "playback", "[live] join: cancelled (%s)", why );
+    }
+    if( join_->idle() ) releaseJoin( plan, /*forget=*/true );
+}
+
+// QBX-460: THE JOIN'S PART OF THE BLOCK AT `pos`, before the tracks are
+// rendered. Running: the roots are silence (the arriving tracks wait) and the
+// worker is told where the pump is. Complete: the roots' block comes from the
+// worker's buffer - faded in when the first one heard is past `want` (a late
+// join; one at `want` is the pump's own render, sample for sample, and the
+// arm seam's rules apply to it as before) - and at the worker's frontier the
+// tracks are HANDED BACK: their delay lines carried from the plan the worker
+// rendered (when a republish moved the pump to another), the transport
+// applied, the mask cleared - and the pump's render at the frontier continues
+// each processor's run. A pump already past the frontier (the worker gave up,
+// or a catch-up skipped it) hands back LATE: counted, and each processor's
+// own continuity rule decides. Cancelled: silent until the worker lets go,
+// then the tracks are the pump's, starting over.
+void LiveGraphPump::joinBlockAt( const twLivePlan &plan, offset_t pos, length_t block )
+{
+    if( !join_ || joinDone_ ) return;
+    std::fill( rs_.joinBlk.begin(), rs_.joinBlk.end(), nullptr );
+    const twLiveJoin::State st = join_->state();
+    if( joinCancelled_ || st == twLiveJoin::State::Cancelled ) {
+        if( join_->idle() ) releaseJoin( plan, /*forget=*/true );
+        return;
+    }
+    if( st == twLiveJoin::State::Running ) {
+        join_->setPumpAt( pos );
+        return;
+    }
+    const offset_t     W   = join_->written();
+    const std::uint32_t F  = plan.fadeFrames;
+    if( pos < W ) {
+        bool any = false;
+        for( std::size_t r = 0; r < join_->roots().size() && r < joinRootsHeld_.size(); ++r ) {
+            const int hr = joinRootsHeld_[r];
+            if( hr < 0 ) continue;
+            const idx_t ch = join_->rootChannels( r );
+            float *dst = joinScratch_.data() +
+                         r * ( joinScratch_.size() / std::max<std::size_t>( join_->roots().size(), 1 ) );
+            if( !join_->copyRoot( r, pos, block, dst, joinScratchStride_ ) ) continue;
+            any = true;
+            if( joinFirst_ < 0 ) {
+                joinFirst_ = pos;
+                joinFade_  = pos > join_->want() && F > 0;
+                if( joinFade_ ) joinFadeIns_.fetch_add( 1, std::memory_order_relaxed );
+                joinSoundFrames_.fetch_add( (std::uint64_t)( pos - join_->want() ),
+                                            std::memory_order_relaxed );
+                TW_LOGI( "playback", "[live] join: the arriving tracks sound at %lld (%lld frames "
+                         "after %lld)%s", (long long)pos, (long long)( pos - join_->want() ),
+                         (long long)join_->want(), joinFade_ ? ", fading in" : "" );
+            }
+            if( joinFade_ && joinRootFade_[r] < F ) {
+                const std::uint32_t d0 = joinRootFade_[r];
+                for( idx_t c = 0; c < ch; ++c ) {
+                    float *x = dst + (std::size_t)c * joinScratchStride_;
+                    for( length_t k = 0; k < block && d0 + (std::uint32_t)k < F; ++k )
+                        x[k] *= (float)( d0 + (std::uint32_t)k ) / (float)F;
+                }
+                joinRootFade_[r] = (std::uint32_t)std::min<std::uint64_t>(
+                    F, (std::uint64_t)d0 + (std::uint64_t)block );
+            }
+            rs_.joinBlk[(std::size_t)hr] = dst;
+        }
+        if( any || pos < join_->want() ) return;
+        // Not in the window (cannot happen with the margin; a defensive
+        // fall-through): hand back rather than stay silent.
+    }
+    // THE HAND-BACK.
+    if( joinPlan_ && joinPlan_.get() != &plan ) {
+        for( std::size_t i = 0; i < plan.delayLineCount(); ++i ) {
+            twLivePlan::DelayLine *to = plan.delayLine( i );
+            if( !to || !jm( to->track ) ) continue;
+            const int j = joinMapHeld_[(std::size_t)to->track];
+            const twLivePlan::DelayLine *from = j >= 0 ? joinPlan_->findDelayLine( j, to->slot ) : nullptr;
+            twLivePlan::carryDelayLine( from, *to, plan.fadeFrames );
+        }
+    }
+    for( std::size_t r = 0; r < joinRootsHeld_.size(); ++r ) {
+        const int hr = joinRootsHeld_[r];
+        if( hr < 0 || (std::size_t)hr >= joinPostFade_.size() ) continue;
+        if( joinFirst_ < 0 ) joinPostFade_[(std::size_t)hr] = ( pos > join_->want() && F > 0 ) ? 0u : F;
+        else joinPostFade_[(std::size_t)hr] = joinFade_ ? joinRootFade_[r] : F;
+    }
+    if( joinFirst_ < 0 ) {
+        joinFirst_ = pos;
+        joinFade_  = pos > join_->want() && F > 0;
+        if( joinFade_ ) joinFadeIns_.fetch_add( 1, std::memory_order_relaxed );
+        joinSoundFrames_.fetch_add( (std::uint64_t)std::max<offset_t>( 0, pos - join_->want() ),
+                                    std::memory_order_relaxed );
+    }
+    const bool late = pos > W || join_->gaveUp();
+    if( late ) {
+        joinLate_.fetch_add( 1, std::memory_order_relaxed );
+        TW_LOGW( "playback", "[live] join: handed back LATE at %lld (the worker's frontier %lld%s); "
+                 "the processors' own continuity rule decides", (long long)pos, (long long)W,
+                 join_->gaveUp() ? ", it gave up" : "" );
+    } else {
+        TW_LOGI( "playback", "[live] join: handed back at %lld; the pump renders the arriving "
+                 "tracks from here", (long long)pos );
+    }
+    releaseJoin( plan, /*forget=*/false );
+    joinHandBacks_.fetch_add( 1, std::memory_order_relaxed );
 }
