@@ -1019,6 +1019,191 @@ int main()
     }
 
     // ------------------------------------------------------------------
+    // QBX-483: A SEEK ONTO FROZEN PAGES NEVER UNDERRUNS AT THE FRONTIER.
+    //
+    // A playhead JUMP restarts the readahead's chain at the playhead's page.
+    // It stored its frontier there - at pageStart, BEHIND the playhead - and
+    // only the window loop raised it again, page by page. pullBlock() reads
+    // `pos >= frontier` as "not frozen yet": a callback landing between the
+    // two came up short at the frontier test (PullExit::Frontier) although
+    // the page it had just looked up was frozen and current, and outside a
+    // Closure the clock stalled. On a loaded box the readahead is descheduled
+    // there for a whole callback: `live_latent_rearm_siblings` (C) lost a
+    // live block at its seek about 1 run in 15 under 10 spinners. The jump's
+    // frontier is now probed like a re-root's (CONTRACT "The frozen lane
+    // RE-ROOTS", property 7): stored once, at the end of the contiguous run
+    // of current pages. The readahead is PARKED right after that store
+    // (armReadaheadJumpHoldForTest), so the pull lands in the window for
+    // certain.
+    {
+        auto src = std::make_shared<ToneComponent>(env);
+        src->init();
+        audio::AudioEngine engine(src, (uint32_t)env.getSRate());
+        engine.startReadahead();
+
+        constexpr length_t BLOCK = 1024;
+        const uint64_t CAP = (uint64_t)twOutputPage::FRAME_CAPACITY;
+        std::vector<float> L(BLOCK), R(BLOCK);
+
+        bool audible = false;
+        for (int i = 0; i < 500 && !audible; ++i) {
+            length_t n = pullLR(engine, L, R, BLOCK);
+            if (n == BLOCK && L[0] == 0.25f) { audible = true; break; }
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        CHECK(audible, "QBX-483: playback starts");
+
+        // Walk into page 2 and let the readahead see the playhead there, so
+        // a seek back to page 0 is a jump it detects.
+        bool whole = true;
+        for (int i = 0; i < 2000 && engine.currentPosition() < 2 * CAP + BLOCK; ++i) {
+            if (pullLR(engine, L, R, BLOCK) != BLOCK) {
+                whole = false;
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+        }
+        bool seen = false;
+        for (int i = 0; i < 500 && !seen; ++i) {
+            seen = engine.probeStartPage().frontier >= 3 * CAP;
+            if (!seen) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(60));   // > one 20 ms tick
+        auto current = [&](uint64_t at) {
+            for (const std::shared_ptr<twOutputPage> &p :
+                 src->getPagesInRange((offset_t)at, (offset_t)at + 1))
+                if (p && p->validAspects != 0 && p->startPosition == (offset_t)at &&
+                    p->contentEpoch.load() >= src->contentEpochNow())
+                    return true;
+            return false;
+        };
+        CHECK(seen && current(0) && current(CAP),
+              "QBX-483: in page 2, the readahead past it, pages 0 and 1 frozen and current");
+
+        // The seek: the pull adopts it (the old frontier is far ahead, so this
+        // block is whole either way), then the readahead sees the jump, stores
+        // its restarted frontier and is parked right there.
+        engine.armReadaheadJumpHoldForTest();
+        engine.requestSeek(4096);
+        const length_t first = pullLR(engine, L, R, BLOCK);
+        const bool parked = engine.waitReadaheadParkedForTest(5000);
+        // (`first` may be short on a busy cache lock at the seek's lookup -
+        // inv. 23's NOT COVERED - which is not this case's question.)
+        (void)first;
+        CHECK(parked, "QBX-483: the readahead parks right after the jump's frontier store");
+
+        const uint64_t before = engine.currentPosition();
+        const length_t got = pullLR(engine, L, R, BLOCK);
+        char msg[224];
+        std::snprintf(msg, sizeof(msg),
+                      "QBX-483: the block after the jump's frontier store is whole "
+                      "(got %lld of %lld at %llu, frontier %llu, exit %d)",
+                      (long long)got, (long long)BLOCK, (unsigned long long)before,
+                      (unsigned long long)engine.probeStartPage().frontier,
+                      (int)engine.lastPullExit());
+        CHECK(got == BLOCK && engine.currentPosition() == before + (uint64_t)BLOCK &&
+                  L[BLOCK - 1] == 0.25f &&
+                  engine.lastPullExit() == audio::AudioEngine::PullExit::Full, msg);
+        // The PROBE's own witness: pullBlock() no longer reads the frontier
+        // (case (2)), so the pull above is whole even after a dip.
+        CHECK(engine.probeStartPage().frontier >= 2 * CAP,
+              "QBX-483: the jump stored its frontier past the current run, never at pageStart");
+        (void)whole;
+
+        engine.releaseReadaheadPassForTest();
+        engine.stopReadahead();
+    }
+
+    // ------------------------------------------------------------------
+    // QBX-483 (2): A CURRENT PAGE IN HAND IS SERVED WHATEVER THE FRONTIER SAYS.
+    //
+    // The frontier lags whoever else freezes pages. Here the seek's page is
+    // STALE when the readahead probes at the jump (an edit made every page
+    // behind the playhead stale), so the restarted frontier is rightly
+    // pageStart; then the page is re-frozen by someone other than the
+    // readahead - in the product a demand worker, here the test thread while
+    // the readahead is parked - and the pull finds it current. It used to
+    // refuse it at the frontier test (PullExit::Frontier: a short pull and,
+    // outside a Closure, a stalled clock) until the readahead's next pass
+    // walked the page; `live_latent_rearm_siblings` (C) measured exactly that
+    // under load (lookup Found, frontier 0, the in-order live read dropping
+    // a block after it).
+    {
+        auto src = std::make_shared<ToneComponent>(env);
+        src->init();
+        audio::AudioEngine engine(src, (uint32_t)env.getSRate());
+        engine.startReadahead();
+
+        constexpr length_t BLOCK = 1024;
+        const uint64_t CAP = (uint64_t)twOutputPage::FRAME_CAPACITY;
+        const length_t FULL = (length_t)twOutputPage::FRAME_CAPACITY;
+        std::vector<float> L(BLOCK), R(BLOCK);
+
+        bool audible = false;
+        for (int i = 0; i < 500 && !audible; ++i) {
+            length_t n = pullLR(engine, L, R, BLOCK);
+            if (n == BLOCK && L[0] == 0.25f) { audible = true; break; }
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        CHECK(audible, "QBX-483 (2): playback starts");
+        for (int i = 0; i < 2000 && engine.currentPosition() < 2 * CAP + BLOCK; ++i)
+            if (pullLR(engine, L, R, BLOCK) != BLOCK)
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        bool seen = false;
+        for (int i = 0; i < 500 && !seen; ++i) {
+            seen = engine.probeStartPage().frontier >= 3 * CAP;
+            if (!seen) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(60));
+        CHECK(seen, "QBX-483 (2): in page 2, the readahead past it");
+
+        // An edit: every page is stale now, page 0 (behind the playhead) stays so.
+        src->bumpContentEpoch();
+        engine.armReadaheadJumpHoldForTest();
+        engine.requestSeek(4096);
+        (void)pullLR(engine, L, R, BLOCK);   // adopts the seek
+        const bool parked = engine.waitReadaheadParkedForTest(5000);
+        const uint64_t pos = engine.currentPosition();
+        CHECK(parked && engine.probeStartPage().frontier <= pos,
+              "QBX-483 (2): parked after the jump with the frontier rightly at the stale page's start");
+
+        // Before the re-freeze: the STALE page in hand (proposal 16's
+        // fallback) is played whole too, not refused at the frontier.
+        {
+            const uint64_t at = engine.currentPosition();
+            const length_t g = pullLR(engine, L, R, BLOCK);
+            const auto lk = engine.lastPageLookup();
+            CHECK(g == BLOCK && engine.currentPosition() == at + (uint64_t)BLOCK &&
+                      L[BLOCK - 1] == 0.25f &&
+                      engine.lastPullExit() == audio::AudioEngine::PullExit::Full &&
+                      (lk == audio::AudioEngine::PageLookup::StaleHeld ||
+                       lk == audio::AudioEngine::PageLookup::StaleFallback),
+                  "QBX-483 (2): the stale page in hand is served whole behind the frontier");
+        }
+        // Someone else re-freezes the page under the playhead, current now.
+        src->amp.store(0.5f);
+        auto fresh = src->freezePage(0, nullptr, 0, FULL, env.getSRate(), nullptr);
+        CHECK(fresh && fresh->validAspects != 0 &&
+                  fresh->contentEpoch.load() >= src->contentEpochNow(),
+              "QBX-483 (2): page 0 re-frozen current by another thread");
+
+        const uint64_t pos2 = engine.currentPosition();
+        const length_t got = pullLR(engine, L, R, BLOCK);
+        char msg[224];
+        std::snprintf(msg, sizeof(msg),
+                      "QBX-483 (2): the current page is served whole although the frontier "
+                      "(%llu) is behind it (got %lld of %lld at %llu, exit %d, lookup %d)",
+                      (unsigned long long)engine.probeStartPage().frontier,
+                      (long long)got, (long long)BLOCK, (unsigned long long)pos2,
+                      (int)engine.lastPullExit(), (int)engine.lastPageLookup());
+        CHECK(got == BLOCK && engine.currentPosition() == pos2 + (uint64_t)BLOCK &&
+                  L[0] == 0.5f && L[BLOCK - 1] == 0.5f &&
+                  engine.lastPullExit() == audio::AudioEngine::PullExit::Full, msg);
+
+        engine.releaseReadaheadPassForTest();
+        engine.stopReadahead();
+    }
+
+    // ------------------------------------------------------------------
     // AC B4.5 (proposal 36), THE RT HALF: a stale page of the WRONG WIDTH must
     // be a MISS on the audio thread, never audio.
     //

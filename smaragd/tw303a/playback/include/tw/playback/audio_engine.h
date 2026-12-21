@@ -384,6 +384,7 @@ public:
         Full,           // the pull served every frame it was asked for
         NoPage,         // short: updateFrozenPage() left no usable page
         Frontier,       // short: readahead frontier not past the position
+                        // (no longer produced since QBX-483, playback inv. 30)
         Other,          // short for another reason (root gone, batch 0)
     };
     PageLookup lastPageLookup() const
@@ -486,6 +487,16 @@ public:
     /// was parked). A parked pass gives up by itself after 10 s.
     bool holdReadaheadPassForTest( int timeoutMs );
     bool releaseReadaheadPassForTest();
+    /// TEST SEAM (QBX-483): the same park, at another point - right after a
+    /// pass that saw a PLAYHEAD JUMP (a seek) has stored its restarted
+    /// frontier, before its window loop walks a single page. The state a
+    /// readahead descheduled there leaves the pull in, made certain:
+    /// `armReadaheadJumpHoldForTest` arms it and returns at once (the jump is
+    /// yet to happen), `waitReadaheadParkedForTest` returns once a pass is
+    /// parked (false after `timeoutMs`), and `releaseReadaheadPassForTest`
+    /// lets it go.
+    void armReadaheadJumpHoldForTest();
+    bool waitReadaheadParkedForTest( int timeoutMs );
 
     /// Whether the readahead thread is running, i.e. whether a re-root lands
     /// on a lane that is already serving pages (QBX-320: only then is there a
@@ -544,6 +555,9 @@ private:
     std::condition_variable passHoldCv_;
     int                     passHoldState_ = 0;
     std::atomic<bool>       passHoldArmed_{false};
+    // QBX-483: where the armed hold parks - 0 at the pass's root copy
+    // (QBX-336), 1 right after a playhead jump's frontier store.
+    std::atomic<int>        passHoldAt_{0};
     void parkPassForTest_();
     // THE RE-ROOT HANDOFF (QBX-325; CONTRACT "The frozen lane RE-ROOTS",
     // property 8). handoffPages_ are written by the MAIN thread only while
