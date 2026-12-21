@@ -40,7 +40,8 @@
   FIXED: the tail restarts at the seek or the wrap. The departing track is
   missing for at most the come-in (the block at the new position and the
   worker's first blocks, faded in), and is ONE sine from there on:
-    (S) and (H) 2048 frames, (P) 3072 frames, (W) silent only up to the onset
+    (S) and (H) 2048 frames with the worker unpaced and 3072 at 4 x realtime
+    (as gated), (P) 3072 frames, (W) silent only up to the onset
     (240640 + 23361), 6 of 6 runs each.
   The bounds below are those plus one block. A real seek has nothing queued
   at the new position, so the come-in is a residual. It is reported in the PR,
@@ -63,7 +64,15 @@
     <add-note clip="0,0" tick="960" dur="12480" key="64" velocity="20" channel="0"/>
     <set-track-input trackPath="0" input="midi:capture:any"/>
 
-    <!-- (S) disarm and seek at once, the backing free. -->
+    <!-- The worker is PACED in every section (set-live-tail-pace): unpaced,
+         it renders the test sine's whole 4 s tail in about 10 ms on a fast
+         runner, and the monitor's hand-back (the claim) can come before the
+         seek reaches the pump. A seek after the claim ends the tail (inv. 31's
+         NOT COVERED (1)), so the case would measure main's behaviour.
+         CI measured exactly that at first: (H) silent 37890 frames. At 4 x
+         realtime the pre-render lasts about 1 s, so the seek lands inside it.
+         (S) disarm and seek at once, the backing free. -->
+    <set-live-tail-pace speed="4"/>
     <set-locator position="0"/>
     <toggle-playback play="1"/>
     <wait-playhead position="96000" timeoutMs="30000"/>
@@ -74,9 +83,9 @@
     <wait-playhead position="296000" timeoutMs="30000"/>
     <toggle-playback play="0"/>
     <dump-playback-capture filename="seek.wav" minFrames="240000"/>
-    <!-- The come-in: one silent run, at most 3072 frames. -->
+    <!-- The come-in: one silent run, at most 4096 frames. -->
     <assert-audio-continuity filename="seek.wav" channel="0" startFrame="140000" frameCount="140000"
-                             maxGapFrames="3072"/>
+                             maxGapFrames="4096"/>
     <!-- One sine from just after the come-in to the note's end (capture
          288000): the doubling inv. 32 removed stepped here by 0.136. -->
     <assert-audio-continuity filename="seek.wav" channel="0" startFrame="146600" frameCount="140000"
@@ -98,7 +107,7 @@
     <toggle-playback play="0"/>
     <dump-playback-capture filename="held.wav" minFrames="240000"/>
     <assert-audio-continuity filename="held.wav" channel="0" startFrame="140000" frameCount="140000"
-                             maxGapFrames="3072"/>
+                             maxGapFrames="4096"/>
     <assert-audio-continuity filename="held.wav" channel="0" startFrame="146600" frameCount="140000"
                              frequency="329.627557" maxResidual="0.01"/>
     <assert-audio-energy filename="held.wav" channel="0" startFrame="150000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
