@@ -36,6 +36,12 @@
   NOT GATED: Flip's disarm at 3 s (sine residual 0.064 at 148480, on main
   and on the fix alike: see live_flip_staying_latent), and the seek's own
   crossfade at 144384 (residual 0.020; a locate cuts the stream there).
+  QBX-483 (playback inv. 30): under load (10 CPU spinners) (C) failed 4 runs
+  in 55 on main eb0a4e1c, #69 and #71 (Flip dark 1024 frames at 146432):
+  the pull found the seek's page current but the readahead frontier behind
+  it, came up short at the frontier test, the clock stalled and the in-order
+  read consumed the block the next root block then asked for. The pull no
+  longer reads the frontier: 0 in 60 loaded runs.
   Env (CMakeLists.txt): SMARAGD_CAPTURE_SPEED=1, RUN_SERIAL.
 -->
 <SActionScript version="1" name="live_latent_rearm_siblings">

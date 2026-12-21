@@ -1191,6 +1191,68 @@ Invariants:
     a cancelled join's tracks start over on the pump (a synchronous chase,
     as every processor's at the seek that cancelled it).
 
+30. THE PAGE IN HAND IS SERVED WHATEVER THE READAHEAD FRONTIER SAYS, AND A
+    PLAYHEAD JUMP RESTARTS THE FRONTIER WITHOUT A DIP (QBX-483).
+    `readaheadComputedUpTo_` is the readahead's bookkeeping: a LOWER bound on
+    what is frozen, raised only by the readahead's own passes. `pullBlock()`
+    limited every batch to it and read `pos >= frontier` as an underrun
+    (`PullExit::Frontier`) - a short pull with a valid page in hand and,
+    outside a Closure, a stalled clock (inv. 21). Two things put the frontier
+    behind such a page:
+    (a) THE FRONTIER LAGS OTHER FREEZERS. A demand worker (the scheduler, the
+        live lane's demands) installs the page under a seek's playhead; the
+        frontier moves on the readahead's next pass - 20 ms, or a whole
+        callback later on a loaded box. So `pullBlock()` (both paths) no
+        longer reads the frontier at all: the page `updateFrozenPage()` left
+        in hand is its own proof (valid aspects - a mid-render placeholder
+        never has them -, its own start, a usable width; current, or
+        proposal 16's stale fallback, which exists to be played rather than
+        silence), and its range bounds the batch. A position with no such
+        page is a `NoPage` miss as before. `PullExit::Frontier` is no longer
+        produced. The frontier's other readers are unchanged:
+        `startPlayback()`'s priming gate, `maybeFlipReadAhead_()`, the
+        window's coverage.
+    (b) THE JUMP DIPPED. When the readahead sees the playhead jump (a seek
+        back, or forward past the frontier; not an anticipated cycle wrap,
+        which adopts its pre-fetch) it restarts its chain at the playhead's
+        page, and stored the frontier there, at `pageStart`, behind the
+        playhead, until its window loop raised it again page by page. It is
+        now probed like a re-root's ("The frozen lane RE-ROOTS", property 7):
+        stored once, at the end of the contiguous run of current pages from
+        the playhead's page (the blocking `getPagesInRange()`, never the RT's
+        try-lock), with that run's last page as the chain's predecessor -
+        what the window loop would have reached over those pages - and at
+        `pageStart` only when the run is empty. The jump's log line names
+        where it restarts.
+    THE LIVE LANE IS WHERE IT WAS HEARD. A short pull at a seek's next block,
+    outside a Closure, takes the in-order read (inv. 27): the RT plays the
+    ring's head during the stall, and the next root block asks for the
+    stalled position again, which the in-order read has consumed - one block
+    of the whole live lane dark. Measured under 10 CPU spinners on main
+    eb0a4e1c, `live_latent_rearm_siblings` (C): 4 failures in 55 runs, every
+    one `[146432, 147456)` dark on both channels. A temporary trace of the
+    pump's commits and the RT's verdicts showed every live block committed in
+    time, and the callback before the dark one a `Found` current page with
+    the frontier at 0 and `PullExit::Frontier`. (b) alone did not fix it (2
+    in 8): at the jump the seek's page was STALE (the arm's re-freeze runs
+    from the playhead forward, never behind it), so the probe rightly restarted
+    at 0 and the window (a) stayed open until the readahead's next pass after
+    the re-freeze.
+    The `[slot] render() ... NOT live-owned` warnings at 259392 - 266240 in
+    the same case are not this: they are plugins inv. 71's documented window
+    for a disarm on a STOPPED transport (the case disarms right after each
+    stop), and they appear in quiet passing runs too.
+    Gates: `playback_test` "QBX-483" ((b), deterministic: the readahead PARKED
+    right after the jump's frontier store, `armReadaheadJumpHoldForTest`, and
+    the frontier past the current run) and "QBX-483 (2)" ((a): parked after a
+    jump onto a stale page, the frontier rightly at 0: the stale page served
+    whole, then the page re-frozen current by the test thread and the next
+    pull whole, `PullExit::Full`, the fresh audio), and
+    `live_latent_rearm_siblings` under load (0 in 60 runs).
+    NOT COVERED: a jump onto a position with no page at all still misses
+    until one is frozen; a busy cache try-lock at the seek's own lookup (inv.
+    23's NOT COVERED: no look-ahead after a seek) is a miss as before.
+
 How to test: manual GUI playback (scripted toggle-playback segfaults under
 the runner — pre-existing, see the headless-testing notes); the render path
 shares the graph but not this module.
@@ -1531,7 +1593,8 @@ through the published root (property 6). These properties are contractual:
    warm-up. And the readahead's restart no longer DIPS: it probes the new
    root's contiguous current pages from the playhead's page and stores the
    frontier once, at their end, so a callback landing between two stores
-   cannot underrun a warm root. LEAVING a Closure is not warmed: the old
+   cannot underrun a warm root (a playhead JUMP's restart, which still dipped
+   to the page start, does the same since QBX-483: inv. 30). LEAVING a Closure is not warmed: the old
    Closure plan is still the pump's until SLiveMonitor publishes the linear
    one, and the root above the master runs exactly the processors that plan
    renders, so a warm-up there would be AC3.1's hazard; a cold re-root back is

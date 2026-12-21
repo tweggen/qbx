@@ -208,7 +208,6 @@ length_t AudioEngine::pullBlock(float* const* outChannels, std::size_t nChannels
             const bool loopValid = cycleEnabled_.load(std::memory_order_relaxed);
             const uint64_t loopStart = loopStart_.load(std::memory_order_relaxed);
             const uint64_t loopEnd = loopEnd_.load(std::memory_order_relaxed);
-            const uint64_t readaheadPos = readaheadComputedUpTo_.load(std::memory_order_acquire);
 
             // Handle loop wrapping
             if (loopValid && pos >= loopEnd) {
@@ -260,20 +259,8 @@ length_t AudioEngine::pullBlock(float* const* outChannels, std::size_t nChannels
                 batchSize = (length_t)(loopEnd - pos);
             }
 
-            // Limit to readahead buffer
-            if (readaheadPos > pos) {
-                int64_t readaheadGap = (int64_t)readaheadPos - (int64_t)pos;
-                batchSize = std::min(batchSize, (length_t)readaheadGap);
-            } else {
-                // fix/loop-behaviour, issue h: this exit was missing the
-                // notify every OTHER miss/underrun path already has (see the
-                // page-not-available branch above and the passthrough path
-                // below), so recovery here waited for the readahead's next
-                // unconditional 20 ms tick instead of being woken at once.
-                lastPullExit_.store((std::uint8_t) PullExit::Frontier, std::memory_order_relaxed);
-                readaheadCv_.notify_one();
-                break;  // Underrun
-            }
+            // NO FRONTIER TEST (QBX-483, playback inv. 30): see the
+            // passthrough path below.
 
             // Step 4: Fast path - copy batch from frozen page into resampling buffers
             if (batchSize > 0) {
@@ -418,7 +405,6 @@ length_t AudioEngine::pullBlock(float* const* outChannels, std::size_t nChannels
         const bool loopValid = cycleEnabled_.load(std::memory_order_relaxed);
         const uint64_t loopStart = loopStart_.load(std::memory_order_relaxed);
         const uint64_t loopEnd = loopEnd_.load(std::memory_order_relaxed);
-        const uint64_t readaheadPos = readaheadComputedUpTo_.load(std::memory_order_acquire);
 
         // Handle loop wrapping (before page load)
         if (loopValid && pos >= loopEnd) {
@@ -464,21 +450,20 @@ length_t AudioEngine::pullBlock(float* const* outChannels, std::size_t nChannels
             batchSize = (length_t)(loopEnd - pos);
         }
 
-        // Limit to readahead buffer (underrun protection)
-        if (readaheadPos > pos) {
-            int64_t readaheadGap = (int64_t)readaheadPos - (int64_t)pos;
-            batchSize = std::min(batchSize, (length_t)readaheadGap);
-        } else {
-            // Serious underrun: output silence. fix/loop-behaviour, issue h:
-            // this exit was missing the notify every other miss/underrun path
-            // already has, so recovery waited for the readahead's next
-            // unconditional 20 ms tick instead of being woken immediately.
-            lastPullExit_.store((std::uint8_t) PullExit::Frontier, std::memory_order_relaxed);
-            zeroChannels(outChannels, nChannels, (std::size_t) outOffset,
-                         (std::size_t) (nFrames - produced));
-            readaheadCv_.notify_one();
-            return produced;
-        }
+        // NO FRONTIER TEST (QBX-483, playback inv. 30). The batch used to be
+        // limited to the readahead frontier, and a position at or past it was
+        // an underrun (PullExit::Frontier) - with a valid page in hand. The
+        // frontier is the readahead's own bookkeeping, a LOWER bound on what
+        // is frozen, raised only by its own passes, and it lags whoever else
+        // freezes pages: a demand worker installs the page under a seek's
+        // playhead and the frontier moves on the readahead's next pass (20 ms,
+        // or a whole callback later on a loaded box). The page in hand is its
+        // own proof: updateFrozenPage() accepted it (valid aspects - a
+        // mid-render placeholder never has them -, its own start, a usable
+        // width; current, or proposal 16's stale fallback, which is there to
+        // be played rather than silence), and its range already bounds the
+        // batch. Refusing it was a short pull and, outside a Closure, a
+        // stalled clock; the live lane's in-order read then lost a block.
 
         // Step 4: Fast path - copy batch from frozen page
         if (batchSize > 0) {
@@ -1203,8 +1188,25 @@ AudioEngine::rerootHandoffFor(twComponent *root, offset_t pageStartPos,
 bool AudioEngine::holdReadaheadPassForTest( int timeoutMs )
 {
     std::unique_lock<std::mutex> lk( passHoldMutex_ );
+    passHoldAt_.store( 0, std::memory_order_relaxed );
     passHoldState_ = 1;
     passHoldArmed_.store( true, std::memory_order_release );
+    readaheadCv_.notify_one();
+    return passHoldCv_.wait_for( lk, std::chrono::milliseconds( timeoutMs ),
+                                 [this] { return passHoldState_ == 2; } );
+}
+
+void AudioEngine::armReadaheadJumpHoldForTest()
+{
+    std::lock_guard<std::mutex> lk( passHoldMutex_ );
+    passHoldAt_.store( 1, std::memory_order_relaxed );
+    passHoldState_ = 1;
+    passHoldArmed_.store( true, std::memory_order_release );
+}
+
+bool AudioEngine::waitReadaheadParkedForTest( int timeoutMs )
+{
+    std::unique_lock<std::mutex> lk( passHoldMutex_ );
     readaheadCv_.notify_one();
     return passHoldCv_.wait_for( lk, std::chrono::milliseconds( timeoutMs ),
                                  [this] { return passHoldState_ == 2; } );
@@ -1480,11 +1482,44 @@ void AudioEngine::readaheadLoop() {
         // one, the root is destroyed on this thread, never on the RT.
         const std::shared_ptr<twComponent> root = frozenRoot();
         if (!root || !readaheadRunning_.load(std::memory_order_relaxed)) continue;
-        if (passHoldArmed_.load(std::memory_order_acquire)) parkPassForTest_();
+        if (passHoldArmed_.load(std::memory_order_acquire) &&
+            passHoldAt_.load(std::memory_order_relaxed) == 0) parkPassForTest_();
 
         uint64_t currentPos = currentPos_.load(std::memory_order_relaxed);
         offset_t pageStart = twFloorAlign( (offset_t) currentPos, (offset_t) pageSize );
 
+        // THE RESTARTED FRONTIER IS PROBED, NOT ASSUMED (QBX-320, QBX-325;
+        // QBX-483 for the jump). Where the chain restarts at the playhead's
+        // page - a new root, or a playhead JUMP (a seek, a jump past the
+        // frontier) - the frontier is stored ONCE, at the end of the
+        // CONTIGUOUS run of current pages from the playhead's page, and at
+        // pageStart only when that run is empty: never a dip below what is
+        // confirmed frozen. Its readers (startPlayback()'s priming gate, the
+        // read-ahead flip, and until QBX-483 pullBlock() itself) read it as
+        // "not frozen beyond here", and a frontier stored at pageStart, behind
+        // a playhead whose page IS frozen and current, stays there until the
+        // window loop below raises it again, page by page; on a loaded box
+        // that is a whole callback later. Read with the blocking reader:
+        // this is not the RT, and a missed try-lock would be the same dip.
+        // `lastCurrent` is the run's last page: the predecessor the window
+        // loop would have chained from had it walked the run itself.
+        auto probeRestartFrontier = [&](std::shared_ptr<twOutputPage> &lastCurrent) -> uint64_t {
+            const uint64_t epochNow = root->contentEpochNow();
+            uint64_t restartAt = (uint64_t) pageStart;
+            lastCurrent = nullptr;
+            const auto run = root->getPagesInRange(
+                pageStart, pageStart + (offset_t) (READAHEAD_PAGES * pageSize));
+            for (int i = 0; i < READAHEAD_PAGES; ++i) {
+                std::shared_ptr<twOutputPage> pg;
+                for (const auto &c : run)
+                    if (c && (uint64_t) c->startPosition == restartAt) { pg = c; break; }
+                if (!pg || pg->validAspects == 0 || pg->contentEpoch.load() < epochNow)
+                    break;
+                lastCurrent = pg;
+                restartAt += pageSize;
+            }
+            return restartAt;
+        };
         // A NEW ROOT RESTARTS THE CHAIN. The frontier, the predecessor pages and
         // the in-flight demands were all built against the previous root, and
         // the seek seam the setter raises only moves the playhead -- to where it
@@ -1498,9 +1533,10 @@ void AudioEngine::readaheadLoop() {
             // THE RESTARTED FRONTIER IS PROBED, NOT ASSUMED (QBX-320). It used
             // to be stored as `pageStart` -- at or BEHIND the playhead -- and
             // only raised again by the window loop below. Between those two
-            // stores pullBlock()'s `readaheadPos > pos` test fails, and a
-            // callback landing there plays a block of silence and stalls the
-            // transport clock, however warm the new root's pages are (twSpeaker
+            // stores pullBlock()'s `readaheadPos > pos` test failed (until
+            // QBX-483 removed it), and a callback landing there played a block
+            // of silence and stalled the transport clock, however warm the new
+            // root's pages were (twSpeaker
             // warms them before it publishes a re-root). So the frontier
             // restarts at the end of the CONTIGUOUS run of the new root's
             // current pages from the playhead's page, and at pageStart only
@@ -1514,20 +1550,8 @@ void AudioEngine::readaheadLoop() {
             // playhead, and the pull's frontier test then underruns a WARM
             // re-root for a block. This is not the RT: it may wait out the
             // short critical section (twcomponent.h, QBX-223).
-            const uint64_t epochNow = root->contentEpochNow();
-            uint64_t restartAt = (uint64_t) pageStart;
             std::shared_ptr<twOutputPage> lastCurrent;
-            const auto run = root->getPagesInRange(
-                pageStart, pageStart + (offset_t) (READAHEAD_PAGES * pageSize));
-            for (int i = 0; i < READAHEAD_PAGES; ++i) {
-                std::shared_ptr<twOutputPage> pg;
-                for (const auto &c : run)
-                    if (c && (uint64_t) c->startPosition == restartAt) { pg = c; break; }
-                if (!pg || pg->validAspects == 0 || pg->contentEpoch.load() < epochNow)
-                    break;
-                lastCurrent = pg;
-                restartAt += pageSize;
-            }
+            const uint64_t restartAt = probeRestartFrontier(lastCurrent);
             TW_LOGI( "playback", "[READAHEAD] Frozen root changed: restarting chain at page %llu "
                     "(frontier was %llu, restarts at %llu)",
                     (unsigned long long)pageStart, (unsigned long long)readaheadComputedUpTo_.load(std::memory_order_relaxed),
@@ -1608,13 +1632,27 @@ void AudioEngine::readaheadLoop() {
                 readaheadPrevPage_ = readaheadPostWrapPrevPage_;
                 readaheadComputedUpTo_.store(readaheadPostWrapComputedUpTo_.load(std::memory_order_relaxed), std::memory_order_release);
             } else {
-                TW_LOGI( "playback", "[READAHEAD] Playhead jump: page %llu -> %llu (frontier=%llu), restarting chain",
-                        (unsigned long long)lastPlayheadPage, (unsigned long long)pageStart,
-                        (unsigned long long)readaheadComputedUpTo_.load(std::memory_order_relaxed) );
-                readaheadPrevPage_ = nullptr;
+
                 // The chain restarts at the playhead; the first page frozen from here
                 // is a discontinuity, which freezePage() answers with reset()+seekTo().
-                readaheadComputedUpTo_.store(pageStart, std::memory_order_release);
+                //
+                // QBX-483 (playback inv. 30): THE JUMP'S FRONTIER IS PROBED TOO
+                // (the restart above). It was stored at pageStart, behind the
+                // playhead, and only raised again by the window loop - a dip
+                // below what is frozen, read by startPlayback(), the read-ahead
+                // flip and the window's coverage. (pullBlock() no longer reads
+                // the frontier at all.)
+                std::shared_ptr<twOutputPage> lastCurrent;
+                const uint64_t restartAt = probeRestartFrontier(lastCurrent);
+                TW_LOGI( "playback", "[READAHEAD] Playhead jump: page %llu -> %llu (frontier was %llu, "
+                        "restarts at %llu), restarting chain",
+                        (unsigned long long)lastPlayheadPage, (unsigned long long)pageStart,
+                        (unsigned long long)readaheadComputedUpTo_.load(std::memory_order_relaxed),
+                        (unsigned long long)restartAt );
+                readaheadPrevPage_ = lastCurrent;
+                readaheadComputedUpTo_.store(restartAt, std::memory_order_release);
+                if (passHoldArmed_.load(std::memory_order_acquire) &&
+                    passHoldAt_.load(std::memory_order_relaxed) == 1) parkPassForTest_();
             }
             // Consumed either way: a fresh pre-fetch is earned for whichever
             // wrap comes NEXT, never carried over from one that just happened.
