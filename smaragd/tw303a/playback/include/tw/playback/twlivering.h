@@ -292,6 +292,27 @@ void mixStream( float *const *out, std::size_t outChannels, std::size_t frames,
                 twLiveMixRing &ring, twLiveMixReader &reader,
                 twLiveMixState &st, twLiveStreamStats &stats );
 
+// QBX-481 (playback inv. 32): mixStream() over a pull that served pages of
+// MORE THAN ONE EPOCH - it crossed a page boundary - gated SPAN BY SPAN, each
+// span with the epoch of the page under it (AudioEngine::servedSpans()). One
+// verdict from the last page summed the ring over both: the re-summed page
+// that brings a departing track back can end at the boundary while the next
+// is still the stale fallback that lacks it, and the track doubled up to the
+// boundary. The spans cover [0, frames) in order; the last one is extended
+// to `frames`. A span boundary that crosses the disarm cut's epoch is HARD on
+// the page side (a page carries no predecessor to fade from), so the ring
+// goes with it at once: in at unity where the page drops the track, out where
+// it brings it back - its own ramp there was a dip to 0, or a doubling.
+// `scratch` holds outChannels pointers (no allocation on the RT). Returns
+// those hard edges; `stats` is the sum over the spans.
+struct twLiveServedSpan { std::uint32_t frames = 0; std::uint64_t epoch = 0; };
+std::uint32_t mixStreamSpans( float *const *out, float **scratch, std::size_t outChannels,
+                              std::size_t frames, std::int64_t wantPos,
+                              const twLiveMixGate &gate,
+                              const twLiveServedSpan *spans, int nSpans,
+                              twLiveMixRing &ring, twLiveMixReader &reader,
+                              twLiveMixState &st, twLiveStreamStats &stats );
+
 // THE PAGE HOLD (QBX-438, see the header): the root epoch the frozen lane must
 // stay BELOW while the RT plays [from, to), or 0 for no hold. Asked by the RT
 // before it pulls the root. Counts `frames` against every record it applies

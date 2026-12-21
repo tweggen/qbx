@@ -449,6 +449,33 @@ bool SSetLiveTailCapAction::readXml( const QDomElement &elem, int )
     return ok && frames_ >= 0;
 }
 
+// --- set-live-tail-pace (QBX-481 test seam) ----------------------------------
+
+QStringList SSetLiveTailPaceAction::knownAttributes() const
+{
+    return { QStringLiteral( "speed" ) };
+}
+
+SApplyResult SSetLiveTailPaceAction::apply( SProject * )
+{
+    SLiveMonitor::setTailPaceForTest( speed_ );
+    qWarning() << "set-live-tail-pace: TEST FAULT - the tail worker renders hand-back tails no"
+                  " faster than" << speed_ << "x realtime (0 = its own speed)";
+    return { true, nullptr };
+}
+
+void SSetLiveTailPaceAction::writeXml( QDomElement &elem ) const
+{
+    elem.setAttribute( "speed", QString::number( speed_ ) );
+}
+
+bool SSetLiveTailPaceAction::readXml( const QDomElement &elem, int )
+{
+    bool ok = false;
+    speed_ = elem.attribute( "speed", "0" ).toDouble( &ok );
+    return ok && speed_ >= 0.0;
+}
+
 // --- inject-slow-chase (QBX-443 test seam) -----------------------------------
 
 QStringList SInjectSlowChaseAction::knownAttributes() const
@@ -1762,6 +1789,9 @@ static const bool s_reg_live_test_actions = (
     SActionRegistry::instance().registerType(
         QStringLiteral( "set-live-tail-cap" ),
         []{ return new SSetLiveTailCapAction; } ),
+    SActionRegistry::instance().registerType(
+        QStringLiteral( "set-live-tail-pace" ),
+        []{ return new SSetLiveTailPaceAction; } ),
     SActionRegistry::instance().registerType(
         QStringLiteral( "set-reroot-stale" ),
         []{ return new SSetRerootStaleAction; } ),

@@ -536,6 +536,7 @@ bool LiveGraphPump::renderOneBlock()
     // per-thread flag, and a synchronous harness must be the pump for the
     // duration of the call or every render would be refused.
     twRtThreadGuard::markLiveThread();
+    ++wakeSeq_;   // QBX-481: decideTail() decides once per wake
 
     // --- adopt a new plan --------------------------------------------------
     const std::uint64_t gen = planGen_.load( std::memory_order_acquire );
@@ -575,7 +576,12 @@ bool LiveGraphPump::renderOneBlock()
                 for( int spin = 0; spin < 50000 && tailLive_->busy_.load(); ++spin )
                     std::this_thread::yield();
             }
-            if( tailLive_ != next ) tailExhausted_ = false;
+            if( tailLive_ != next ) {
+                tailExhausted_     = false;
+                tailPlan_.reset();
+                tailRestartWanted_ = false;
+                tailComeIn_        = false;
+            }
             tailLive_ = std::move( next );
             const std::size_t tch = tailLive_ ? (std::size_t)tailLive_->channels() : 0u;
             tailScratch_.assign( tch * (std::size_t)std::max<length_t>( held_ ? held_->blockFrames : 0, 0 ),
@@ -821,7 +827,7 @@ bool LiveGraphPump::renderOneBlock()
             // to the worker on the call that adopts its plan - a lead before
             // its first block is due - and one whose timeline this reposition
             // leaves is cancelled before anything is rendered on it.
-            decideTail( playing, reposition, keepRun, catchUp, want );
+            decideTail( playing, reposition, keepRun, keepsTimeline, catchUp, want );
 
             // THE PACE. Everything inside [nf, nf + lead) is covered; anything
             // beyond it is latency the user pays for nothing. Idle instead.
@@ -848,12 +854,15 @@ bool LiveGraphPump::renderOneBlock()
             // rendered without; past that, the block is rendered with what
             // there is. The staying members lose nothing: the wait never
             // reaches into the block the RT needs next.
+            // QBX-481: and a RESTARTED tail likewise, from the position the
+            // restart named, before the worker has made it as well.
+            const bool restartPending = tailRestartPending();
             if( tailLive_ && !tailExhausted_ &&
-                tailLive_->state() == twLiveTail::State::Running ) {
+                ( restartPending || tailLive_->state() == twLiveTail::State::Running ) ) {
                 const offset_t bpos  = ( reposition || catchUp ) ? want : nextPos_;
-                const offset_t X     = tailLive_->startPos();
+                const offset_t X     = restartPending ? tailRestartAt_ : tailLive_->startPos();
                 const offset_t end   = X + (offset_t)tailLive_->capFrames();
-                const offset_t have  = X + (offset_t)tailLive_->written();
+                const offset_t have  = restartPending ? X : X + (offset_t)tailLive_->written();
                 const offset_t need  = std::min<offset_t>( bpos + 2 * (offset_t)block, end );
                 if( bpos >= X && bpos < end && have < need && bpos - nf >= (offset_t)block ) {
                     tailLive_->noteWait();
@@ -900,7 +909,7 @@ bool LiveGraphPump::renderOneBlock()
     }
     // QBX-454: stopped (no tail plays) or the playing branch above did not
     // decide (no clock reading yet): decided here. Idempotent.
-    decideTail( playing, reposition, keepRun, catchUp, want );
+    decideTail( playing, reposition, keepRun, keepsTimeline, catchUp, want );
 
     // THE REPOSITION IS APPLIED BEFORE THE RING SLOT IS CLAIMED, so a full ring
     // cannot lose it. That matters most in exactly the case a reposition
@@ -1228,47 +1237,121 @@ void LiveGraphPump::carryLatencyState( const twLivePlan *prev, const twLivePlan 
 // A plan carrying a PENDING tail is handed to the worker HERE, on the call that
 // adopts it: the departing tracks' run continues at the position the pump
 // would render next (`want` after a kept reposition or a catch-up), and from
-// this call on the pump renders none of them. Handed off only while playing
-// and on the timeline the RT is already playing: not playing, or a reposition
-// that leaves the timeline (a seek, a wrap, a transport edge, a request), and
-// the tail is cancelled instead - there is nothing to continue.
+// this call on the pump renders none of them. Handed off only while playing;
+// not playing, and the tail is cancelled instead - there is nothing to
+// continue.
 //
-// A tail already RUNNING (or complete) belongs to the timeline it was rendered
-// for: the same reposition cancels it, and the pump plays none of it from
-// there (the worker stops at its next block). A kept reposition (a republish
-// on the same timeline) and a catch-up keep it: the timeline goes on.
-void LiveGraphPump::decideTail( bool playing, bool reposition, bool keepRun, bool catchUp,
-                                offset_t want )
+// QBX-481 (playback inv. 31): A SEEK OR A LOOP WRAP RESTARTS IT. A reposition
+// that leaves the timeline while playing used to cancel the tail, and the
+// departing members were silent at the new position until their re-frozen
+// page landed. While the worker still holds them (the tail Running, or
+// Complete and not yet claimed by the monitor for the hand-back), the tail is
+// RESTARTED at the new position instead: requestRestart() names the position
+// the pump renders next and stops the old buffer at once (none of it is
+// played from here: it belongs to the timeline left); the tail is re-posted,
+// and the worker, at its next block, starts the buffer over there and
+// repositions the members (a pending tail is handed off there the same way).
+// The restarted tail comes in when the worker has the block and the next one
+// (tailBlockAt()), faded in if that is past its start. Once the
+// monitor has claimed it (Released: the members are the freeze path's), a
+// seek or a wrap ends it as before - nothing may render them again. A
+// transport edge cancels it in any state. A kept reposition (a republish on
+// the same timeline), a request on the timeline being played and a catch-up
+// keep it: the timeline goes on.
+void LiveGraphPump::decideTail( bool playing, bool reposition, bool keepRun,
+                                bool keepsTimeline, bool catchUp, offset_t want )
 {
     if( !tailLive_ || !held_ ) return;
+    // Once per wake: the two call sites in renderOneBlock() see the same
+    // reposition, and one seek is one restart.
+    if( tailDecidedWake_ == wakeSeq_ ) return;
+    tailDecidedWake_ = wakeSeq_;
     const twLiveTail::State st = tailLive_->state();
-    if( st == twLiveTail::State::Cancelled ) return;
-    const bool leaves = !playing || ( reposition && !keepRun );
+    if( st == twLiveTail::State::Cancelled ) {
+        tailRestartWanted_ = false;
+        return;
+    }
+    // A reposition that LEAVES the timeline: a seek, a loop wrap, or a
+    // request with the clock somewhere else. A request made while the clock
+    // is still inside what was rendered (keepsTimeline: a seek's own request
+    // reaching the pump before the RT has moved its clock) leaves nothing:
+    // the buffer at `want` is the same timeline's, and the tail goes on.
+    const bool     seek = reposition && !keepRun && !keepsTimeline;
+    const offset_t at   = ( reposition || catchUp ) ? want : nextPos_;
     if( st == twLiveTail::State::Pending ) {
-        if( leaves || held_->tailTracks.empty() ) {
+        if( !playing || held_->tailTracks.empty() ) {
             tailLive_->cancel();
             tailCancels_.fetch_add( 1, std::memory_order_relaxed );
             TW_LOGI( "playback", "[live] tail: not handed off (%s); cancelled",
-                     !playing ? "not playing" : "the timeline moves" );
+                     !playing ? "not playing" : "no tail tracks" );
             return;
         }
-        const offset_t at = ( reposition || catchUp ) ? want : nextPos_;
-        if( tailLive_->handOff( at, *held_, rs_ ) ) {
+        if( tailLive_->handOff( at, *held_, rs_, /*reposition=*/seek ) ) {
             tailWorker_.post( tailLive_, held_ );
+            tailPlan_ = held_;
             tailHandoffs_.fetch_add( 1, std::memory_order_relaxed );
+            if( seek ) tailRestarts_.fetch_add( 1, std::memory_order_relaxed );
+            // Handed off at a reposition that drops the queued run (a seek, a
+            // wrap, a request): the RT has nothing of the old run left to
+            // wait behind, so the first block cannot be waited for - the
+            // tail COMES IN when the worker has it (tailBlockAt()), faded in
+            // if late, never starved and cancelled at its first block.
+            if( reposition && !keepRun ) tailComeIn_ = true;
             TW_LOGI( "playback", "[live] tail: %zu departing track(s) handed to the worker at %lld "
-                     "(%lld frames at most); the pump renders none of them from here",
+                     "(%lld frames at most%s); the pump renders none of them from here",
                      held_->tailTracks.size(), (long long)at,
-                     (long long)tailLive_->capFrames() );
+                     (long long)tailLive_->capFrames(),
+                     seek ? ", repositioned there: a seek or a wrap" : "" );
         }
         return;
     }
-    if( leaves ) {
+    if( !playing ) {
+        // A transport edge: there is nothing to continue.
         tailLive_->cancel();
+        tailRestartWanted_ = false;
         tailCancels_.fetch_add( 1, std::memory_order_relaxed );
-        TW_LOGI( "playback", "[live] tail: cancelled at a reposition that leaves its timeline "
-                 "(want %lld)", (long long)want );
+        TW_LOGI( "playback", "[live] tail: cancelled at a transport edge" );
+        return;
     }
+    if( seek ) {
+        // The count first: a restart the worker makes from here on is ours.
+        const std::uint64_t base = tailLive_->restarts();
+        if( tailLive_->requestRestart( at ) && tailPlan_ ) {
+            tailRestartWanted_ = true;
+            tailRestartBase_   = base;
+            tailRestartAt_     = at;
+            tailComeIn_        = false;
+            tailExhausted_     = false;
+            tailWorker_.post( tailLive_, tailPlan_ );   // it may have let go (Complete)
+            tailRestarts_.fetch_add( 1, std::memory_order_relaxed );
+            TW_LOGI( "playback", "[live] tail: RESTARTED at %lld (a seek or a wrap while the "
+                     "worker held the departing members); the worker repositions them there",
+                     (long long)at );
+        } else {
+            // Released: the monitor has handed the members back - the freeze
+            // path renders them now, and their pages bring them back here.
+            tailLive_->cancel();
+            tailRestartWanted_ = false;
+            tailCancels_.fetch_add( 1, std::memory_order_relaxed );
+            TW_LOGI( "playback", "[live] tail: ended at a reposition that leaves its timeline "
+                     "after the hand-back (want %lld)", (long long)want );
+        }
+    }
+}
+
+// QBX-481: is a restart this pump requested still to be made by the worker?
+// Made once the worker's count moved past the one read at the request and the
+// buffer starts where the pump asked (a later request of its own is the one
+// waited for); from then on the restarted tail COMES IN (tailBlockAt()).
+bool LiveGraphPump::tailRestartPending()
+{
+    if( !tailRestartWanted_ || !tailLive_ ) return false;
+    if( tailLive_->restarts() <= tailRestartBase_ || !tailLive_->playable() ||
+        tailLive_->startPos() != tailRestartAt_ )
+        return true;
+    tailRestartWanted_ = false;
+    tailComeIn_        = true;
+    return false;
 }
 
 // QBX-454: the block of the tail the pump plays at [pos, pos + frames), copied
@@ -1287,8 +1370,15 @@ void LiveGraphPump::decideTail( bool playing, bool reposition, bool keepRun, boo
 const float *const *LiveGraphPump::tailBlockAt( offset_t pos, length_t frames, bool runOut )
 {
     if( !tailLive_ || tailExhausted_ || tailPtrs_.empty() ) return nullptr;
+    // QBX-481: a restart requested and not made yet - the old buffer belongs
+    // to the timeline left. Made once the worker's count moved past the one
+    // read at the request and the buffer starts where the pump asked (a later
+    // request of its own is the one waited for).
+    if( tailRestartPending() ) return nullptr;
     const twLiveTail::State st = tailLive_->state();
-    if( st != twLiveTail::State::Running && st != twLiveTail::State::Complete ) return nullptr;
+    if( !tailLive_->playable() ) return nullptr;
+    // Still written to (or held for a restart, with nothing more coming).
+    const bool open = st == twLiveTail::State::Running || st == twLiveTail::State::Restart;
     const offset_t X   = tailLive_->startPos();
     const length_t w   = tailLive_->written();
     const length_t cap = tailLive_->capFrames();
@@ -1300,8 +1390,22 @@ const float *const *LiveGraphPump::tailBlockAt( offset_t pos, length_t frames, b
     }
     const length_t avail = (length_t)std::max<offset_t>(
         0, std::min<offset_t>( (offset_t)frames, (offset_t)w - off ) );
+    // QBX-481: A RESTARTED TAIL COMES IN once the worker has this block and
+    // the next (the run-out rule's own condition, so it can still fade out
+    // later) - until then the departing members wait, silent, and nothing is
+    // cancelled: the worker is repositioning them at the new start. First
+    // heard past that start, it FADES IN over fadeFrames, never a cut.
+    bool fadeIn = false;
+    if( tailComeIn_ ) {
+        const offset_t need = std::min<offset_t>( off + 2 * (offset_t)frames, (offset_t)cap );
+        if( open && (offset_t)w < need ) return nullptr;
+        if( avail <= 0 ) return nullptr;
+        tailComeIn_ = false;
+        fadeIn      = off > 0;
+        if( fadeIn ) tailRestartFadeIns_.fetch_add( 1, std::memory_order_relaxed );
+    }
     bool fadeOut = false;
-    if( st == twLiveTail::State::Running && runOut ) {
+    if( open && runOut ) {
         const offset_t need = std::min<offset_t>( off + 2 * (offset_t)frames, (offset_t)cap );
         if( (offset_t)w < need ) {
             fadeOut = avail > 0;
@@ -1321,6 +1425,11 @@ const float *const *LiveGraphPump::tailBlockAt( offset_t pos, length_t frames, b
         const float *s = tailLive_->data( c );
         if( avail > 0 && s ) std::copy( s + off, s + off + avail, d );
         std::fill( d + avail, d + fr, 0.0f );
+        if( fadeIn ) {
+            const length_t f = std::min<length_t>( (length_t)tailLive_->fadeFrames(), avail );
+            for( length_t i = 0; i < f; ++i )
+                d[i] *= (float)( i + 1 ) / (float)( f > 0 ? f + 1 : 1 );
+        }
         if( fadeOut ) {
             const length_t f = std::min<length_t>( (length_t)tailLive_->fadeFrames(), avail );
             for( length_t i = 0; i < f; ++i )

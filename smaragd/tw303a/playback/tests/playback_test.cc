@@ -1199,6 +1199,32 @@ int main()
                   L[0] == 0.5f && L[BLOCK - 1] == 0.5f &&
                   engine.lastPullExit() == audio::AudioEngine::PullExit::Full, msg);
 
+        // QBX-481 (inv. 32): THE SERVED SPANS. Page 0 is current now, page 1
+        // still the stale page (the readahead is parked): a pull across their
+        // boundary serves two epochs, and says so span by span - the live
+        // lane's gate takes each span's verdict from its own page.
+        {
+            const uint64_t nowEpoch = src->contentEpochNow();
+            engine.requestSeek(CAP - 512);
+            const length_t g = pullLR(engine, L, R, BLOCK);
+            const audio::AudioEngine::ServedSpan *sp = nullptr;
+            const int ns = engine.servedSpans(sp);
+            std::snprintf(msg, sizeof(msg),
+                          "QBX-481 (inv. 32): a pull across a current and a stale page reports "
+                          "two spans (got %lld frames, %d spans: %u@%llu %u@%llu, now %llu)",
+                          (long long)g, ns, ns > 0 ? sp[0].frames : 0u,
+                          ns > 0 ? (unsigned long long)sp[0].epoch : 0ull,
+                          ns > 1 ? sp[1].frames : 0u,
+                          ns > 1 ? (unsigned long long)sp[1].epoch : 0ull,
+                          (unsigned long long)nowEpoch);
+            CHECK(g == BLOCK && ns == 2 && sp[0].frames == 512 && sp[1].frames == 512 &&
+                      sp[0].epoch == nowEpoch && sp[1].epoch < nowEpoch &&
+                      engine.servedContentEpoch() == sp[1].epoch, msg);
+            (void)pullLR(engine, L, R, BLOCK);
+            CHECK(engine.servedSpans(sp) == 1 && sp[0].frames == BLOCK,
+                  "QBX-481 (inv. 32): ...and a pull inside one page reports one span");
+        }
+
         engine.releaseReadaheadPassForTest();
         engine.stopReadahead();
     }
@@ -2264,6 +2290,63 @@ int main()
             CHECK(st.dropped == 0 && o[0] == 1.0f && r2.peek(got) && got.startPos == 4,
                   "QBX-448 ring: control - the in-order read (no authority) plays the "
                   "dead entry there and keeps the right one");
+        }
+
+        // (7b) QBX-481 (inv. 32): ONE PULL, PAGES OF TWO EPOCHS. A 16-frame
+        //      pull crosses page boundaries every 4 frames: the stale page
+        //      (epoch 150, LACKS the departing track: 0.0), the re-summed one
+        //      (201, HAS it: 1.0), stale again (proposal 16's fallback for the
+        //      next page), re-summed again. The ring holds the tail (1.0, its
+        //      entries' disarm epoch 201). The track must be 1.0 on EVERY
+        //      frame: gated span by span, and in or out with the page at once.
+        //      MEASURED as main did it (one verdict, the LAST page's epoch):
+        //      the ring faded out over the stale span - a dip to 0.
+        {
+            auto fill = [](twLiveMixRing &r) {
+                r.reset(1, 8, 8);
+                for (int i = 0; i < 2; ++i) {
+                    float *w = r.beginWrite();
+                    for (int k = 0; k < 8; ++k) w[k] = 1.0f;
+                    r.commit(i * 8, 8, 0, 201, true, 2);
+                }
+                r.setDisarmCut(201, 2);
+            };
+            const float page[16] = { 0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0, 1, 1, 1, 1 };
+            const twlive::twLiveServedSpan spans[4] = { { 4, 150 }, { 4, 201 }, { 4, 150 }, { 4, 201 } };
+            auto run = [&](bool bySpan, std::uint32_t *hardOut) {
+                twLiveMixRing r; fill(r);
+                std::vector<float> o(page, page + 16);
+                float *outs[1] = { o.data() };
+                float *scratch[1] = { nullptr };
+                twLiveMixReader rd; twLiveMixState fs; fs.fadeFrames = 4; fs.fadeDone = 4;
+                twLiveMixGate g; g.wantPos = 0; g.haveRoot = true; g.rootEpoch = 201;
+                twLiveStreamStats st;
+                if (bySpan)
+                    *hardOut = twlive::mixStreamSpans(outs, scratch, 1, 16, 0, g, spans, 4,
+                                                      r, rd, fs, st);
+                else
+                    twlive::mixStream(outs, 1, 16, 0, g, r, rd, fs, st);
+                return o;
+            };
+            std::uint32_t hard = 0;
+            const std::vector<float> o = run(true, &hard);
+            int bad = 0;
+            for (int i = 0; i < 16; ++i)
+                if (std::fabs(o[i] - 1.0f) > 1e-6f) {
+                    if (bad < 4) printf("     spans: frame %d got %.3f want 1.000\n", i, o[i]);
+                    ++bad;
+                }
+            const std::vector<float> one = run(false, nullptr);
+            int badOne = 0;
+            for (int i = 0; i < 16; ++i) if (std::fabs(one[i] - 1.0f) > 1e-6f) ++badOne;
+            printf("  QBX-481 spans: %d frames off by span (hard edges %u); %d off with one verdict\n",
+                   bad, hard, badOne);
+            CHECK(bad == 0 && hard == 3,
+                  "QBX-481 (inv. 32): a pull over pages of two epochs is gated span by span, "
+                  "the ring in or out with the page at each epoch edge - the departing track "
+                  "neither doubled nor dropped on any frame");
+            CHECK(badOne > 0,
+                  "QBX-481 (inv. 32): control - one verdict from the last page's epoch drops it");
         }
 
         // (7) QBX-437: THE DISARM CUT and THE VERDICT-KEYED FADE, frame by
@@ -8854,7 +8937,8 @@ int main()
             length_t       B;
             double         t      = 0.0;
             std::int64_t   played = 0;
-            std::int64_t   from   = -1;   // record from this block on
+            std::int64_t   from   = -1;   // the disarm's block
+            bool           recOn  = false;// record every pull from `from` on (QBX-481: a wrap goes back)
             bool           charge = true; // HeavyGen's cost advances the clock
             twLiveMixReader rd;
             twLiveMixState  st;
@@ -8875,7 +8959,7 @@ int main()
                 twLiveMixGate g; g.wantPos = p; g.haveRoot = true;
                 twLiveStreamStats stats;
                 twlive::mixStream(outs, 2, (std::size_t)B, p, g, ring, rd, st, stats);
-                if (from >= 0 && p >= from) rec.insert(rec.end(), o0.begin(), o0.end());
+                if (recOn) rec.insert(rec.end(), o0.begin(), o0.end());
             }
             void tick()
             {
@@ -8899,13 +8983,21 @@ int main()
             int         workerStep = 64;   // worker blocks per sim step (0: never after the first `workerFirst`)
             int         workerFirst = 64;  // worker blocks right after the hand-off
             length_t    cap        = 0;    // twLiveTail::setCapForTest
-            std::int64_t seekFwd   = 0;    // > 0: seek forward by this much 6 blocks after the disarm
+            std::int64_t seekFwd   = 0;    // > 0: seek forward by this much `seekAfter` blocks after the disarm
+            std::int64_t seekBack  = 0;    // > 0 (QBX-481): the clock moves back this much there - a loop wrap, no request
+            int          seekAfter = 6;    // blocks after the disarm (and after the release, with `release`)
+            bool         release   = false;// QBX-481: the monitor's half without the freeze renders
+            bool         latent    = false;// QBX-481: the departing chain is the VoiceGen + the CLAP latency fixture (1000)
             bool        freeze     = false;// release the member and render it from a freeze thread
             int         afterBlocks = 160; // sim blocks after the disarm
         };
         struct Out {
             std::vector<float> rec;
             std::int64_t  disarmAt = -1, handoffAt = -1, seekAt = -1;
+            std::size_t   seekRec = 0;     // rec's index at the seek (QBX-481)
+            std::uint64_t restarts = 0, tailRestarts = 0, restartFadeIns = 0,
+                          blocksAtRelease = 0, writtenAtRelease = 0;
+            bool          releasedAtSeek = false;
             std::uint64_t pumpFramesOnD = 0, workerBlocks = 0, waits = 0,
                           runOutFades = 0, starved = 0, cancels = 0, handoffs = 0,
                           repositions = 0, catchUps = 0, played = 0, written = 0,
@@ -8982,6 +9074,19 @@ int main()
             dep->setChannelCount(2);
             dep->setEventSource(std::make_shared<OneNoteSource>(0, 100000000, 64, 2));
             dep->setLiveOwned(true);
+            std::shared_ptr<twPluginSlotProcessor> lat;
+            if (o.latent) {
+                twPluginDescriptor dLat;
+                dLat.format = "clap";
+                dLat.uid    = "tw.test.clap.latency";
+                dLat.path   = TW_TESTCLAP_PATH;
+                dLat.name   = "Smaragd Test Latency";
+                lat = std::make_shared<twPluginSlotProcessor>(
+                    env, [dLat] { return pluginRegistry().instantiate(dLat); },
+                    twPluginIoLayout{ 2, 2 });
+                lat->setChannelCount(2);
+                lat->setLiveOwned(true);
+            }
 
             auto track = [&](const std::shared_ptr<twPluginSlotProcessor> &p, const char *nm) {
                 twLiveTrackPlan f; f.name = nm; f.channels = 2;
@@ -8994,11 +9099,18 @@ int main()
                 plan->sampleRate  = rate;
                 plan->transport.playing = true;
                 plan->tracks.push_back(track(stay, "stay"));
-                if (withDep) plan->tracks.push_back(track(dep, "dep"));
+                if (withDep) {
+                    plan->tracks.push_back(track(dep, "dep"));
+                    if (lat) {
+                        plan->tracks.back().inserts.push_back(lat);
+                        plan->tracks.back().insertLin.push_back(0);
+                    }
+                }
                 twLiveTrackPlan sum; sum.name = "live sum"; sum.channels = 2;
                 for (int i = 0; i < (int)plan->tracks.size(); ++i) sum.liveChildren.push_back(i);
                 plan->tracks.push_back(std::move(sum));
                 plan->outputTrack = (int)plan->tracks.size() - 1;
+                if (lat) plan->computeLatency(false);
                 if (withDep && withTail) {
                     plan->fluxTracks = { 1 };
                     plan->fluxTag    = 7;
@@ -9037,6 +9149,7 @@ int main()
 
             out.disarmAt = sim.played;
             sim.from     = sim.played;
+            sim.recOn    = true;
             const int sr0 = stayGen ? stayGen->resets() : 0;
             // What the pump renders of the departing member from the hand-off
             // plan's adoption on (nothing is rendered between setPlan() and
@@ -9054,26 +9167,35 @@ int main()
                     sim.charge = false;
                     pump.stepTailWorkerForTest(o.workerFirst);
                     sim.charge = true;
-                } else if (tail && tail->state() == twLiveTail::State::Running && o.workerStep > 0) {
+                } else if (tail && tail->workerActive() && o.workerStep > 0) {
                     sim.charge = false;
                     pump.stepTailWorkerForTest(o.workerStep);
                     sim.charge = true;
                 }
-                // (4) a seek forward into the buffer's range.
-                if (o.seekFwd > 0 && !seeked && sim.played >= out.disarmAt + 6 * BLOCK) {
+                // (4) a seek forward into the buffer's range; QBX-481: or the
+                // clock moving back (a loop wrap), or either after the release.
+                if ((o.seekFwd > 0 || o.seekBack > 0) && !seeked &&
+                    sim.played >= ( o.release ? completeAt : out.disarmAt ) + (std::int64_t)o.seekAfter * BLOCK &&
+                    ( !o.release || released )) {
                     seeked = true;
                     out.writtenAtSeek = tail ? (std::uint64_t)tail->written() : 0;
-                    out.seekAt = sim.played + o.seekFwd;
-                    sim.start(sim.played + o.seekFwd);
-                    pump.requestReposition();
+                    out.releasedAtSeek = released;
+                    out.seekRec = sim.rec.size();
+                    out.seekAt = o.seekFwd > 0 ? sim.played + o.seekFwd : sim.played - o.seekBack;
+                    sim.start(out.seekAt);
+                    if (o.seekFwd > 0) pump.requestReposition();
                 }
                 // The monitor's half, emulated: the worker done, the member
                 // is released and the tail plan republished; a freeze path
                 // then renders it between the pump's blocks; later its
                 // re-summed page is "served" and the plan drops it.
-                if (o.freeze && tail && !released && tail->finished()) {
+                // QBX-481: CLAIMED, as the monitor does (a restart may win).
+                if ((o.freeze || o.release) && tail && !released && tail->finished() &&
+                    tail->claimForHandBack()) {
                     released = true;
                     completeAt = sim.played;
+                    out.blocksAtRelease  = pump.tailWorkerBlocks();
+                    out.writtenAtRelease = (std::uint64_t)tail->written();
                     dep->setLiveOwned(false);
                     pump.setPlan(p3);
                 }
@@ -9105,6 +9227,8 @@ int main()
             out.cancels      = pump.tailCancels();
             out.workerBlocks = pump.tailWorkerBlocks();
             out.released     = twPluginSlotProcessor::liveReleasedRenders() - released0;
+            out.tailRestarts   = pump.tailRestarts();
+            out.restartFadeIns = pump.tailRestartFadeIns();
             if (tail) {
                 out.waits       = tail->waits();
                 out.runOutFades = tail->runOutFades();
@@ -9112,9 +9236,11 @@ int main()
                 out.played      = tail->framesPlayed();
                 out.written     = (std::uint64_t)tail->written();
                 out.capFramesSeen = (std::uint64_t)tail->capFrames();
-                out.complete    = tail->state() == twLiveTail::State::Complete;
+                out.complete    = tail->state() == twLiveTail::State::Complete ||
+                                  tail->state() == twLiveTail::State::Released;
                 out.cancelled   = tail->state() == twLiveTail::State::Cancelled;
                 out.capEnd      = tail->cappedEnd();
+                out.restarts    = tail->restarts();
                 pump.stepTailWorkerForTest(8);   // a cancelled worker renders nothing more
                 out.writtenAfter = (std::uint64_t)tail->written();
             }
@@ -9211,33 +9337,118 @@ int main()
                   "QBX-454 (3): the staying member never goes without, and the departing one "
                   "goes out under the fade (largest step under 0.01)");
         }
-        // (4) a seek forward into the buffer's range cancels it.
-        {
-            // The worker well ahead of the seek's target (40 blocks at the
-            // hand-off) but still rendering (one block per step after it).
-            Opt k; k.seekFwd = 20 * BLOCK; k.afterBlocks = 60; k.workerFirst = 40; k.workerStep = 1;
-            const Out t = run(k);
-            show("(4) seek", t);
-            // After the seek the departing member is not heard: Stay alone.
-            const std::size_t seekRec = (std::size_t)( 6 * BLOCK ) + 2 * (std::size_t)BLOCK;
-            bool noTailAfter = true;
-            std::size_t nAfter = 0;
-            for (std::size_t i = seekRec + 4 * BLOCK; i < t.rec.size(); ++i) {
-                ++nAfter;
-                if (t.rec[i] > 0.51f) { noTailAfter = false; break; }
+        // (4)/(6)/(7)/(8) QBX-481 (playback inv. 31): A SEEK OR A WRAP WHILE
+        // THE WORKER STILL HOLDS THE DEPARTING MEMBER RESTARTS THE TAIL at the
+        // new position, where the worker repositions it: from the restart's
+        // come-in on, the RT's output is BIT-IDENTICAL to the pump rendering
+        // the departing member itself through the same seek, and before it
+        // the departing member is missing for at most the come-in (the block
+        // at the new position and the worker's two blocks, faded in) - never
+        // a step. Once the monitor has CLAIMED the tail (the member released),
+        // a seek ends it as QBX-454 did: the worker renders nothing more.
+        // MEASURED ON MAIN 3f2ef321 ((4) as QBX-454 wrote it): the tail was
+        // cancelled at the seek and none of the member was heard at the new
+        // position (the qxa half, live_handback_no_doubling (D)/(W), measures
+        // what that costs end to end: 38912 frames of silence).
+        auto restartCase = [&](const char *tag, Opt o, bool expectRestart) {
+            Opt ref = o; ref.tail = false; ref.release = false;
+            const Out r = run(ref);
+            const Out t = run(o);
+            show(tag, t);
+            const std::size_t at = t.seekRec;
+            std::size_t diffEarly = 0, diffLate = 0, nLate = 0;
+            // The come-in window: the block at the seek, the worker's two
+            // (three for a latent chain, whose restart pre-rolls first) and
+            // the fade into the next.
+            const std::size_t comeIn = at + 4 * (std::size_t)BLOCK;
+            const std::size_t n = std::min(r.rec.size(), t.rec.size());
+            for (std::size_t i = at; i < n; ++i) {
+                const bool d = r.rec[i] != t.rec[i];
+                if (i < comeIn) diffEarly += d ? 1 : 0;
+                else {
+                    ++nLate;
+                    if (d && diffLate < 3)
+                        printf("  %s: differs at rec %zu (seek + %zu): %.6f vs ref %.6f\n", tag, i,
+                               i - at, (double)t.rec[i], (double)r.rec[i]);
+                    diffLate += d ? 1 : 0;
+                }
             }
-            printf("  (4) frames checked after the seek %zu, departing member silent=%d; "
-                   "written at the seek %llu, after %llu\n", nAfter, (int)noTailAfter,
-                   (unsigned long long)t.writtenAtSeek, (unsigned long long)t.writtenAfter);
-            CHECK(t.cancelled && t.cancels >= 1,
-                  "QBX-454 (4): a seek cancels the tail");
-            CHECK(nAfter > (std::size_t)( 8 * BLOCK ) && noTailAfter,
-                  "QBX-454 (4): none of the buffer is played at the new position (it was "
-                  "rendered for the timeline left)");
-            CHECK(t.writtenAtSeek >= (std::uint64_t)( 30 * BLOCK ) && t.writtenAtSeek < t.capFramesSeen &&
-                  t.writtenAfter == t.written && t.written <= t.writtenAtSeek + BLOCK,
-                  "QBX-454 (4): ...and the worker, still rendering at the seek with the new "
-                  "position inside what it had rendered, renders nothing more of it");
+            const float step = maxStep(t.rec, at + 1, n);
+            const float refStep = maxStep(r.rec, at + 1, n);
+            printf("  %s: seekRec=%zu (ref %zu) differ in the come-in %zu, after it %zu of %zu; "
+                   "largest step after the seek %.6f (ref %.6f); restarts=%llu/%llu fadeIns=%llu\n",
+                   tag, at, r.seekRec, diffEarly, diffLate, nLate, step, refStep,
+                   (unsigned long long)t.restarts, (unsigned long long)t.tailRestarts,
+                   (unsigned long long)t.restartFadeIns);
+            if (expectRestart) {
+                CHECK(t.tailRestarts == 1 && t.restarts == 1 && !t.cancelled && t.cancels == 0,
+                      "QBX-481: the seek / wrap RESTARTS the tail (the worker makes it), never cancels it");
+                CHECK(at == r.seekRec && nLate >= (std::size_t)( 20 * BLOCK ) && diffLate == 0,
+                      "QBX-481: from the come-in on, the RT's output is BIT-IDENTICAL to the pump "
+                      "rendering the departing member itself through the same seek");
+                CHECK(diffEarly <= (std::size_t)( 3 * BLOCK + 128 ),
+                      "QBX-481: ...and the departing member is missing for at most the come-in "
+                      "(3 blocks and the fade) after the seek");
+                CHECK(step < 0.01f || step <= refStep + 1e-6f,
+                      "QBX-481: it comes in under a fade - no step larger than the reference's own");
+                CHECK(t.pumpFramesOnD == 0 && t.dResetsInPump == 0 && t.released == 0,
+                      "QBX-481: the pump renders the departing member on no block (the worker "
+                      "repositions and renders it), and nothing renders a released processor");
+            }
+            return t;
+        };
+        // (4) a seek forward INTO the buffer's range, the worker still rendering.
+        {
+            Opt k; k.seekFwd = 20 * BLOCK; k.afterBlocks = 60; k.workerFirst = 40; k.workerStep = 1;
+            (void)restartCase("(4) seek forward, worker rendering", k, true);
+        }
+        // (6) a loop WRAP: the clock moves back, no request.
+        {
+            Opt k; k.seekBack = 30 * BLOCK; k.afterBlocks = 60; k.workerFirst = 40; k.workerStep = 1;
+            (void)restartCase("(6) wrap back, worker rendering", k, true);
+        }
+        // (7) the worker DONE (Complete, not yet claimed) when the seek lands.
+        {
+            Opt k; k.seekFwd = 50 * BLOCK; k.afterBlocks = 110; k.seekAfter = 6;
+            k.workerFirst = 400; k.workerStep = 64;
+            const Out t = restartCase("(7) seek, tail complete", k, true);
+            CHECK(t.complete,
+                  "QBX-481 (7): the restarted tail completes again (the claim then hands it back)");
+        }
+        // (8) CLAIMED before the seek (released to the freeze path): the seek
+        // ends it, the worker renders nothing more, nothing is restarted.
+        {
+            Opt k; k.seekFwd = 20 * BLOCK; k.afterBlocks = 60; k.seekAfter = 2;
+            k.workerFirst = 400; k.workerStep = 64; k.release = true;
+            const Out t = run(k);
+            show("(8) seek after the claim", t);
+            bool silentAfter = true;
+            std::size_t nAfter = 0;
+            for (std::size_t i = t.seekRec + 4 * BLOCK; i < t.rec.size(); ++i) {
+                ++nAfter;
+                if (t.rec[i] > 0.51f) { silentAfter = false; break; }
+            }
+            printf("  (8) released at the seek=%d; frames after %zu, departing silent=%d; "
+                   "worker blocks at the release %llu, at the end %llu\n",
+                   (int)t.releasedAtSeek, nAfter, (int)silentAfter,
+                   (unsigned long long)t.blocksAtRelease, (unsigned long long)t.workerBlocks);
+            CHECK(t.releasedAtSeek && t.cancelled && t.cancels >= 1 && t.restarts == 0 &&
+                  t.tailRestarts == 0,
+                  "QBX-481 (8): a seek after the claim ends the tail - no restart");
+            CHECK(nAfter > (std::size_t)( 8 * BLOCK ) && silentAfter &&
+                  t.workerBlocks == t.blocksAtRelease && t.written == t.writtenAtRelease,
+                  "QBX-481 (8): ...none of it is played at the new position and the worker "
+                  "renders nothing after the claim (the members are the freeze path's)");
+        }
+        // (9) QBX-481: a LATENT departing chain (the instrument into the CLAP
+        // latency fixture, 1000 frames; Stay aligned to it): the worker
+        // pre-rolls the chain at the restart (inv. 24's formula, own latency
+        // plus alignment), so from the come-in on the output is the pump's own
+        // through the seek, bit for bit - not 1000 frames of an empty insert.
+        {
+            Opt k; k.seekFwd = 20 * BLOCK; k.afterBlocks = 60; k.workerFirst = 40; k.workerStep = 1;
+            k.latent = true;
+            (void)restartCase("(9) seek, latent departing chain", k, true);
         }
         // (5) a heavy departing instrument handed to a freeze path that renders it.
         {

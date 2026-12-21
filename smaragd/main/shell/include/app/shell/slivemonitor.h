@@ -329,6 +329,8 @@ public:
     static std::uint64_t tailRunOutsTotal();
     /// TEST SEAM (QBX-454): twLiveTail::setCapForTest().
     static void setTailCapForTest( qint64 frames );
+    /// TEST SEAM (QBX-481): twLiveTail::setPaceForTest().
+    static void setTailPaceForTest( double speed );
     /// How many openLive() calls the speaker refused for a rate mismatch.
     std::uint64_t rateRefusals() const;
     /// Human-readable state for the head tooltip and the testkit.
@@ -846,6 +848,7 @@ private:
     // Cumulative over the monitor's life (describe()'s APPENDED tail fields).
     quint64 tailPreRenders_ = 0, tailCompletes_ = 0, tailCancels_ = 0, tailRunOuts_ = 0;
     quint64 tailFramesRendered_ = 0, tailFramesPlayed_ = 0, tailWaits_ = 0;
+    quint64 tailRestarts_ = 0, tailSeekRestarts_ = 0;   // QBX-481
     // plugins inv. 71's counter (liveReleasedRenders) over the hand-backs
     // only: its value when the tail in flight began, and the renders of
     // released processors by a live thread summed over every hand-back from

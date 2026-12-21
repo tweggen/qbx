@@ -5,6 +5,7 @@
 #include "tw/devices/midi_out_scheduler.h"
 #include "tw/graph/tw_freeze_context.h"
 #include "tw/playback/twliveplan.h"
+#include "tw/plugins/twpluginslotproc.h"
 
 #include <algorithm>
 #include <chrono>
@@ -12,6 +13,7 @@
 
 namespace {
 std::atomic<length_t> g_capForTest{ 0 };
+std::atomic<double>   g_paceForTest{ 0.0 };
 std::atomic<std::uint64_t> g_totalRendered{ 0 };
 std::atomic<std::uint64_t> g_totalPlayed{ 0 };
 std::atomic<std::uint64_t> g_totalRunOuts{ 0 };
@@ -31,6 +33,16 @@ void twLiveTail::setCapForTest( length_t frames )
 length_t twLiveTail::capForTest()
 {
     return g_capForTest.load( std::memory_order_relaxed );
+}
+
+void twLiveTail::setPaceForTest( double speed )
+{
+    g_paceForTest.store( speed > 0.0 ? speed : 0.0, std::memory_order_relaxed );
+}
+
+double twLiveTail::paceForTest()
+{
+    return g_paceForTest.load( std::memory_order_relaxed );
 }
 
 std::uint64_t twLiveTail::totalFramesRendered() { return g_totalRendered.load( std::memory_order_relaxed ); }
@@ -83,6 +95,26 @@ void twLiveTail::cancel()
            !state_.compare_exchange_weak( s, (int)State::Cancelled, std::memory_order_seq_cst ) ) {}
 }
 
+bool twLiveTail::claimForHandBack()
+{
+    int expect = (int)State::Complete;
+    state_.compare_exchange_strong( expect, (int)State::Released, std::memory_order_seq_cst );
+    const State s = state();
+    return s == State::Released || s == State::Cancelled;
+}
+
+bool twLiveTail::requestRestart( offset_t at )
+{
+    // The position first, then the state: the worker reads the state, then
+    // takes the position (renderBlock()).
+    if( at >= 0 ) restartTo_.store( at, std::memory_order_seq_cst );
+    int s = state_.load( std::memory_order_acquire );
+    while( s == (int)State::Running || s == (int)State::Complete )
+        if( state_.compare_exchange_weak( s, (int)State::Restart, std::memory_order_seq_cst ) )
+            return true;
+    return s == (int)State::Restart;
+}
+
 bool twLiveTail::waitIdle( int timeoutMs ) const
 {
     const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds( timeoutMs );
@@ -98,7 +130,7 @@ bool twLiveTail::waitIdle( int timeoutMs ) const
 }
 
 bool twLiveTail::handOff( offset_t start, const twLivePlan &planRef,
-                          const twLiveRenderState &from )
+                          const twLiveRenderState &from, bool reposition )
 {
     if( state() != State::Pending ) return false;
     const twLivePlan *plan = &planRef;
@@ -107,6 +139,13 @@ bool twLiveTail::handOff( offset_t start, const twLivePlan &planRef,
     const length_t b = plan->blockFrames > 0 ? plan->blockFrames : 1;
     cap_ = ( cap_ / b ) * b;
     rs_.adopt( plan );
+    // QBX-481: the chain pre-roll's set, should a seek or a wrap restart the
+    // tail (or this hand-off be one): the masked tracks.
+    preMask_.assign( plan->tracks.size(), 0 );
+    for( std::size_t ti = 0; ti < plan->tracks.size(); ++ti )
+        preMask_[ti] = plan->masked( (int)ti ) ? 1 : 0;
+    rerun_ = reposition;
+    if( reposition ) restarts_.fetch_add( 1, std::memory_order_relaxed );
     // The masked tracks' frozen-input state goes with them (the slots line
     // up: `from` was adopted for this same plan).
     if( from.pageBase.size() == rs_.pageBase.size() )
@@ -131,9 +170,102 @@ bool twLiveTail::renderBlock( const twLivePlan &plan )
 {
     busy_.store( true, std::memory_order_seq_cst );
     struct Idle { std::atomic<bool> &b; ~Idle() { b.store( false, std::memory_order_seq_cst ); } } idle{ busy_ };
+    // QBX-481: A RESTART (a seek or a loop wrap while this worker still held
+    // the members) IS MADE HERE, between two blocks, by the thread that
+    // renders them: the buffer starts over at the position the pump named,
+    // and the members are repositioned there (below). A newer request that
+    // lands meanwhile is taken too, so the last seek wins.
+    for( ;; ) {
+        if( state() != State::Restart ) break;
+        const offset_t to = restartTo_.exchange( -1, std::memory_order_seq_cst );
+        if( to < 0 ) return false;   // held by the monitor: the pump names it
+        silentRun_ = 0;
+        rerun_     = true;
+        capEnd_.store( false, std::memory_order_relaxed );
+        silenceEnd_.store( false, std::memory_order_relaxed );
+        written_.store( 0, std::memory_order_release );
+        start_.store( to, std::memory_order_release );
+        int expect = (int)State::Restart;
+        if( !state_.compare_exchange_strong( expect, (int)State::Running, std::memory_order_seq_cst ) )
+            return false;   // cancelled meanwhile
+        restarts_.fetch_add( 1, std::memory_order_release );
+        if( restartTo_.load( std::memory_order_seq_cst ) < 0 ) break;
+        expect = (int)State::Running;
+        state_.compare_exchange_strong( expect, (int)State::Restart, std::memory_order_seq_cst );
+    }
     if( state() != State::Running ) return false;   // finished or cancelled
-    const length_t w   = written_.load( std::memory_order_relaxed );
     const length_t blk = plan.blockFrames;
+    // QBX-481: A RESTART (a seek or a loop wrap while the worker still held
+    // the members) REPOSITIONS THEM HERE, on the thread that renders them, as
+    // the pump repositions its own tracks at a seek (applyReposition()):
+    // every insert forgets its continuity (so its first render below is its
+    // reposition - a generator resets, chases and pre-rolls at its own
+    // position), every line forgets the timeline it holds, and a chain that
+    // needs it is pre-rolled over [start - K, start) first (inv. 24's
+    // formula: own latency plus alignment, plus the masked parent's need).
+    if( rerun_ && blk > 0 ) {
+        rerun_ = false;
+        const offset_t start = start_.load( std::memory_order_relaxed );
+        std::int64_t K = 0;
+        for( std::size_t ti = 0; ti < plan.tracks.size(); ++ti ) {
+            if( !plan.masked( (int)ti ) ) continue;
+            for( const std::shared_ptr<audio::twPluginSlotProcessor> &sp : plan.tracks[ti].inserts )
+                if( sp ) sp->forgetContinuity();
+            std::int64_t v = 0;
+            for( int t = (int)ti; t >= 0 && plan.masked( t ); t = plan.tracks[(std::size_t)t].parent ) {
+                v += (std::int64_t)plan.tracks[(std::size_t)t].ownLatency +
+                     (std::int64_t)plan.tracks[(std::size_t)t].alignDelay;
+                if( plan.tracks[(std::size_t)t].parent <= t ) break;
+            }
+            K = std::max( K, v );
+        }
+        for( std::size_t i = 0; i < plan.delayLineCount(); ++i ) {
+            twLivePlan::DelayLine *l = plan.delayLine( i );
+            if( l && plan.masked( l->track ) ) l->timeline = 0;
+        }
+        rs_.posMoves.clear();
+        if( plan.sampleRate > 0 )
+            K = std::min<std::int64_t>( K, (std::int64_t)plan.sampleRate *
+                                               audio::twPluginSlotProcessor::kMaxPreRollSeconds );
+        K = std::min<std::int64_t>( K, (std::int64_t)start );
+        pre_          = K > 0;
+        preFrom_      = start - (offset_t)( K > 0 ? K : 0 );
+        prePos_       = preFrom_;
+        prePass_      = 0;
+        preRestarts0_ = audio::twPluginSlotProcessor::restartsHonoured();
+    }
+    if( pre_ && blk > 0 ) {
+        const offset_t start = start_.load( std::memory_order_relaxed );
+        const length_t pn = (length_t)std::min<offset_t>( (offset_t)blk, start - prePos_ );
+        for( std::size_t i = 0; i < plan.tracks.size(); ++i )
+            if( plan.masked( (int)i ) )
+                twlive::renderLiveTrack( rs_, plan, (int)i, pn, prePos_, nullptr, 0, &preMask_ );
+        prePos_ += (offset_t)pn;
+        preFrames_.fetch_add( (std::uint64_t)pn, std::memory_order_relaxed );
+        if( prePos_ >= start ) {
+            // inv. 25 on the worker: a restart honoured inside the pre-roll
+            // emptied a latent effect the earlier blocks filled - run it
+            // again, twice at most.
+            if( audio::twPluginSlotProcessor::restartsHonoured() != preRestarts0_ && prePass_ < 2 ) {
+                ++prePass_;
+                for( std::size_t ti = 0; ti < plan.tracks.size(); ++ti ) {
+                    if( !plan.masked( (int)ti ) ) continue;
+                    for( const std::shared_ptr<audio::twPluginSlotProcessor> &sp : plan.tracks[ti].inserts )
+                        if( sp ) sp->forgetContinuity();
+                }
+                for( std::size_t i = 0; i < plan.delayLineCount(); ++i ) {
+                    twLivePlan::DelayLine *l = plan.delayLine( i );
+                    if( l && l->slot >= 0 && plan.masked( l->track ) ) l->timeline = 0;
+                }
+                prePos_       = preFrom_;
+                preRestarts0_ = audio::twPluginSlotProcessor::restartsHonoured();
+            } else {
+                pre_ = false;
+            }
+        }
+        return true;
+    }
+    const length_t w   = written_.load( std::memory_order_relaxed );
     if( blk <= 0 || w >= cap_ ) {
         int expect = (int)State::Running;
         if( state_.compare_exchange_strong( expect, (int)State::Complete ) )
@@ -184,6 +316,10 @@ bool twLiveTail::renderBlock( const twLivePlan &plan )
     written_.store( w + n, std::memory_order_release );
     framesRendered_.fetch_add( (std::uint64_t)n, std::memory_order_relaxed );
     g_totalRendered.fetch_add( (std::uint64_t)n, std::memory_order_relaxed );
+    // TEST SEAM (QBX-481): a heavy departing instrument's pace.
+    if( const double pace = paceForTest(); pace > 0.0 && plan.sampleRate > 0 )
+        std::this_thread::sleep_for( std::chrono::microseconds(
+            (std::int64_t)( 1e6 * (double)n / ( (double)plan.sampleRate * pace ) ) ) );
     if( last ) {
         int expect = (int)State::Running;
         if( state_.compare_exchange_strong( expect, (int)State::Complete ) ) {
@@ -232,6 +368,7 @@ void twLiveTailWorker::post( std::shared_ptr<twLiveWorkerJob> job,
         std::lock_guard<std::mutex> lk( m_ );
         job_.swap( job );       // the previous job and plan (if any) are
         jobPlan_.swap( plan );  // released below, outside the lock
+        ++postSeq_;
     }
     if( job && job != job_ && !job->workerFinished() ) job->workerCancel();
     if( running_.load( std::memory_order_acquire ) ) waiter_.wake();
@@ -241,10 +378,12 @@ bool twLiveTailWorker::step()
 {
     std::shared_ptr<twLiveWorkerJob>  job;
     std::shared_ptr<const twLivePlan> plan;
+    std::uint64_t                     seq = 0;
     {
         std::lock_guard<std::mutex> lk( m_ );
         job  = job_;
         plan = jobPlan_;
+        seq  = postSeq_;
     }
     if( !job || !plan ) return false;
     const std::uint64_t before = job->workerProgress();
@@ -255,7 +394,10 @@ bool twLiveTailWorker::step()
         std::shared_ptr<twLiveWorkerJob>  oldJob;
         std::shared_ptr<const twLivePlan> oldPlan;
         std::lock_guard<std::mutex> lk( m_ );
-        if( job_ == job ) {
+        // ...unless it was posted again since: QBX-481's restart re-posts
+        // the same tail, and may do so between its step returning and this
+        // lock.
+        if( job_ == job && postSeq_ == seq ) {
             oldJob.swap( job_ );
             oldPlan.swap( jobPlan_ );
         }

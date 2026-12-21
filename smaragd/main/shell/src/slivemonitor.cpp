@@ -2201,7 +2201,11 @@ void SLiveMonitor::checkDisarmTail_()
             finishDisarm();
             return;
         }
-        if( !tail_ || tail_->finished() ) {
+        // QBX-481: CLAIMED, not merely finished - a seek or a wrap the pump
+        // takes for a restart races this claim from Complete, and the one
+        // that wins decides whether the worker renders the members again or
+        // the freeze path gets them (never both).
+        if( !tail_ || ( tail_->finished() && tail_->claimForHandBack() ) ) {
             completePreRender_( /*republish=*/true );
             return;
         }
@@ -2251,7 +2255,10 @@ void SLiveMonitor::completePreRender_( bool republish )
     // tail is cancelled and the worker's block in flight (one block) awaited,
     // so that from the release below no live thread renders these members.
     if( tail_ ) {
-        if( !tail_->finished() ) tail_->cancel();
+        // QBX-481: claimed for the hand-back, or cancelled (a forced end: a
+        // stop, a timeout, an arrival) - either way the pump can no longer
+        // restart it, and the worker is awaited.
+        if( !tail_->claimForHandBack() ) tail_->cancel();
         if( !tail_->waitIdle( 2000 ) )
             TW_LOGW( "shell", "[LIVE] disarm tail: the tail worker did not let go in 2 s; "
                      "handing back anyway" );
@@ -2278,7 +2285,7 @@ void SLiveMonitor::completePreRender_( bool republish )
     if( tail_ )
         TW_LOGI( "shell", "[LIVE] disarm tail: pre-render %s (%llu frames rendered, %llu played "
                  "so far); departing members handed back at epoch %llu",
-                 tail_->state() == twLiveTail::State::Complete ? "complete" : "cancelled",
+                 tail_->state() == twLiveTail::State::Released ? "complete" : "cancelled",
                  (unsigned long long)tail_->framesRendered(),
                  (unsigned long long)tail_->framesPlayed(), (unsigned long long)flipPrime );
     // The tail plan again, carrying the disarm epoch: its entries are summed
@@ -2301,8 +2308,10 @@ void SLiveMonitor::foldTailStats_()
     tailFramesPlayed_   += tail_->framesPlayed();
     tailWaits_          += tail_->waits();
     tailRunOuts_        += tail_->runOutFades() + tail_->starved();
-    if( tail_->state() == twLiveTail::State::Complete ) ++tailCompletes_;
-    else                                                ++tailCancels_;
+    const twLiveTail::State st = tail_->state();
+    if( st == twLiveTail::State::Complete || st == twLiveTail::State::Released ) ++tailCompletes_;
+    else                                                                        ++tailCancels_;
+    tailRestarts_ += tail_->restarts();
 }
 
 void SLiveMonitor::finishDisarm()
@@ -2380,10 +2389,27 @@ void SLiveMonitor::transportChanged()
 void SLiveMonitor::seeked()
 {
     const HeardScope heard( this );   // QBX-143: monitoredInputsChanged
-    // QBX-454: A SEEK ENDS A HAND-BACK. Its tail was rendered for the timeline
-    // being left (the pump cancels it at the reposition as well); the
-    // departing members are handed back now and come back with their pages
-    // at the new position, as every track does after a seek.
+    // QBX-481 (shell inv. 97 item 3 (k) as amended; playback inv. 31): A SEEK
+    // WHILE THE TAIL IS STILL PRE-RENDERED RESTARTS IT. The worker still holds
+    // the departing members, so the pump restarts their tail at the new
+    // position (decideTail()) and they keep sounding there through the page
+    // latency; the tail plan is what is republished (never the plan without
+    // them), and the hand-back follows when the restarted tail is done, as
+    // any. A seek AFTER the hand-back (the members are the freeze path's)
+    // ends it, as QBX-454 did: the tail cancelled, the members handed back
+    // now, their pages bringing them back at the new position, as every
+    // track's do.
+    if( tailStage_ == TailStage::PreRender && tail_ && disarmTimer_->isActive() &&
+        app_ && app_->isPlaying() && pump_ ) {
+        ++tailSeekRestarts_;
+        // Held for the pump's restart now: this monitor's next poll must not
+        // claim it for the hand-back first (a Complete tail it would).
+        (void)tail_->requestRestart();
+        publishWithTail_();
+        pump_->requestReposition();
+        requestLiveChase();
+        return;
+    }
     if( tailStage_ != TailStage::None && disarmTimer_->isActive() ) {
         if( tail_ ) tail_->cancel();
         disarmTimer_->stop();
@@ -2907,6 +2933,11 @@ void SLiveMonitor::setTailCapForTest( qint64 frames )
     twLiveTail::setCapForTest( (length_t)( frames < 0 ? 0 : frames ) );
 }
 
+void SLiveMonitor::setTailPaceForTest( double speed )
+{
+    twLiveTail::setPaceForTest( speed );
+}
+
 std::uint64_t SLiveMonitor::rateRefusals() const
 {
     std::shared_ptr<twSpeaker> spk = app_ ? app_->getSpeaker()
@@ -3291,6 +3322,21 @@ QString SLiveMonitor::describe() const
              .arg( (qulonglong) openChannelMask_, 0, 16 )
              .arg( inputChannelsPending_ ? 1 : 0 )
              .arg( (qulonglong) inputReopens_ );
+    // APPENDED (QBX-481, inv. 97 item 3 (k) as amended): hand-back tails the
+    // pump RESTARTED at a seek or a loop wrap while the worker still held the
+    // departing members (the tail in flight included), and the seeks this
+    // monitor kept the pre-render for instead of handing back.
+    s += QStringLiteral( " tailRestarts=%1 tailSeekRestarts=%2" )
+             .arg( (qulonglong)( tailRestarts_ + ( tail_ ? tail_->restarts() : 0 ) ) )
+             .arg( (qulonglong) tailSeekRestarts_ );
+    // APPENDED (QBX-481, playback inv. 32): RT callbacks whose ring gate ran
+    // span by span - the pull crossed into a page of another epoch.
+    {
+        std::shared_ptr<twSpeaker> spk = app_ ? app_->getSpeaker() : nullptr;
+        s += QStringLiteral( " spanSplits=%1 spanHardEdges=%2" )
+                 .arg( spk ? (qulonglong) spk->liveSpanSplits() : 0ull )
+                 .arg( spk ? (qulonglong) spk->liveSpanHardEdges() : 0ull );
+    }
     return s;
 }
 

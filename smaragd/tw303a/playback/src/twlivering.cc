@@ -390,6 +390,63 @@ void mixStream( float *const *out, std::size_t outChannels, std::size_t frames,
     ring.noteStream( stats );
 }
 
+std::uint32_t mixStreamSpans( float *const *out, float **scratch, std::size_t outChannels,
+                              std::size_t frames, std::int64_t wantPos,
+                              const twLiveMixGate &gate,
+                              const twLiveServedSpan *spans, int nSpans,
+                              twLiveMixRing &ring, twLiveMixReader &reader,
+                              twLiveMixState &st, twLiveStreamStats &stats )
+{
+    stats = twLiveStreamStats{};
+    if( !out || !scratch || outChannels == 0 || frames == 0 ) return 0;
+    if( nSpans <= 1 || !spans ) {
+        mixStream( out, outChannels, frames, wantPos, gate, ring, reader, st, stats );
+        return 0;
+    }
+    const std::uint64_t cut = gate.cutEpoch != 0 ? gate.cutEpoch : ring.disarmCutEpoch();
+    std::uint32_t hard = 0;
+    std::size_t   off  = 0;
+    for( int i = 0; i < nSpans && off < frames; ++i ) {
+        const std::size_t n = ( i == nSpans - 1 )
+                                  ? frames - off
+                                  : std::min<std::size_t>( frames - off, spans[i].frames );
+        if( n == 0 ) continue;
+        if( i > 0 && cut != 0 && gate.haveRoot ) {
+            const std::uint64_t was = spans[i - 1].epoch, now = spans[i].epoch;
+            if( was < cut && now >= cut ) {
+                // The page brings the track back at its first frame: the
+                // ring's copy leaves there (the gate refuses it from here).
+                st.fadingOut = true;
+                st.fadeDone  = st.fadeFrames;
+                ++hard;
+            } else if( was >= cut && now < cut ) {
+                // The page drops it at its first frame: the ring's copy is
+                // in at unity there (the gate sums it from here).
+                st.fadingOut = false;
+                st.fadeDone  = st.fadeFrames;
+                ++hard;
+            }
+        }
+        for( std::size_t c = 0; c < outChannels; ++c ) scratch[c] = out[c] ? out[c] + off : nullptr;
+        twLiveMixGate g = gate;
+        g.wantPos   = wantPos + (std::int64_t)off;
+        g.rootEpoch = spans[i].epoch;
+        twLiveStreamStats part;
+        mixStream( scratch, outChannels, n, g.wantPos, g, ring, reader, st, part );
+        stats.dropped      += part.dropped;
+        stats.notYet       += part.notYet;
+        stats.gated        += part.gated;
+        stats.summed       += part.summed;
+        stats.starved      += part.starved;
+        stats.split        += part.split;
+        stats.fluxHandoffs += part.fluxHandoffs;
+        stats.framesSummed += part.framesSummed;
+        stats.framesSilent += part.framesSilent;
+        off += n;
+    }
+    return hard;
+}
+
 }  // namespace twlive
 
 // ---------------------------------------------------------------- the ring

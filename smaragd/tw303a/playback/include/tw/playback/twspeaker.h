@@ -649,6 +649,14 @@ public:
     // The pump's producer handle. Valid for the lifetime of the speaker; sized
     // by openLive().
     twLiveMixRing &liveRing() { return liveRing_; }
+    // QBX-481 (inv. 32): RT callbacks whose live-lane gate ran span by span,
+    // because the pull served pages of more than one epoch.
+    std::uint64_t liveSpanSplits() const
+    { return liveSpanSplits_.load( std::memory_order_relaxed ); }
+    // ...and the page boundaries among them that crossed the disarm cut's
+    // epoch, where the ring went in or out at once with the page.
+    std::uint64_t liveSpanHardEdges() const
+    { return liveSpanHardEdges_.load( std::memory_order_relaxed ); }
 
     // THE LIVE CLOCK (design D2). Stamped by the render callback beside
     // publishPosition(); the pump reads it to decide what position to render.
@@ -727,6 +735,9 @@ private:
     // at device open; a callback larger than that grows it once and logs.
     std::vector<float>  cbBuf_;
     std::vector<float*> cbChans_;
+    std::vector<float*> cbSpanChans_;   // QBX-481: cbChans_ offset to a span
+    std::atomic<std::uint64_t> liveSpanSplits_{ 0 };
+    std::atomic<std::uint64_t> liveSpanHardEdges_{ 0 };
     std::atomic<bool>   loggedCbGrow_{ false };
 };
 
