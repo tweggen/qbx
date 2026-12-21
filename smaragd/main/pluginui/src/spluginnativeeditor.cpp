@@ -858,8 +858,10 @@ void SPluginNativeEditor::onPoll()
     // preset it loaded itself, possibly audible (QBX-450). The backend never
     // raises it for a report answering our own activation, reset, restart or
     // state load. Same window and compare as a mark (the author, 2026-12-19),
-    // so routine traffic re-freezes nothing; NOT a project-modified mark -
-    // JUCE sends this on every default change report.
+    // so routine traffic re-freezes nothing. NOT an immediate project-modified
+    // mark, unlike stateDirty above - JUCE sends this on every default change
+    // report: the SLOT marks the project modified when its compare finds a
+    // real difference (QBX-479), so the mark survives this window closing.
     if( fb.paramValuesChanged ) {
         TW_LOGI( "pluginui", "native editor: plugin reported its parameter values "
                  "changed; state compare scheduled" );
