@@ -26,13 +26,19 @@ twLiveMixOutcome gateEpoch( const twLiveRingEntry &entry, const twLiveMixGate &g
     // them inside a window, and a retaken disarm lacks them again past its
     // window's end, so the plain `rootEpoch >= prime` below would refuse it
     // there (a drop) and sum it inside an earlier window (a doubling).
-    if( gate.retakeN > 0 && entry.fluxTag != 0 ) {
+    // An entry that IS the flux (wholeTag: a lane whose output is the
+    // flipping member) is gated whole by the same windows.
+    const std::uint64_t etag = entry.fluxTag != 0 ? entry.fluxTag : entry.wholeTag;
+    if( gate.retakeN > 0 && etag != 0 ) {
         bool tagged = false;
         for( int i = 0; i < gate.retakeN && i < 4; ++i )
-            if( gate.retakeTag[i] == entry.fluxTag ) tagged = true;
+            if( gate.retakeTag[i] == etag ) tagged = true;
         if( tagged ) {
-            if( departingHeld( gate.rootEpoch, prime, entry.fluxTag, gate ) )
+            if( departingHeld( gate.rootEpoch, prime, etag, gate ) )
                 return twLiveMixOutcome::EpochResummed;
+            // An arm entry keeps its own gate (a re-armed member's).
+            if( entry.flipEpoch != 0 && gate.rootEpoch < entry.flipEpoch )
+                return twLiveMixOutcome::EpochNotYetFlipped;
             return twLiveMixOutcome::Summed;
         }
     }
@@ -636,7 +642,7 @@ float *twLiveMixRing::fluxWrite()
 void twLiveMixRing::commit( std::int64_t startPos, std::uint32_t frames,
                             std::uint64_t flipEpoch, std::uint64_t flipEpochPrime,
                             bool playing, std::uint64_t planGen,
-                            std::uint64_t fluxTag )
+                            std::uint64_t fluxTag, std::uint64_t wholeTag )
 {
     if( depth_ == 0 ) return;
     const std::uint64_t h = head_.load( std::memory_order_relaxed );
@@ -649,6 +655,7 @@ void twLiveMixRing::commit( std::int64_t startPos, std::uint32_t frames,
     s.flipEpochPrime = flipEpochPrime;
     s.planGen        = planGen;
     s.fluxTag        = fluxTag;
+    s.wholeTag       = fluxTag != 0 ? 0 : wholeTag;
     s.playing        = playing;
     // The release store is what publishes the SAMPLES written above, not just
     // the slot header.
@@ -676,6 +683,7 @@ bool twLiveMixRing::peekAt( std::uint32_t i, twLiveRingEntry &out ) const
     out.flipEpochPrime = s.flipEpochPrime;
     out.planGen        = s.planGen;
     out.fluxTag        = s.fluxTag;
+    out.wholeTag       = s.wholeTag;
     out.frames         = s.frames;
     out.playing        = s.playing;
     out.channels       = channels_;

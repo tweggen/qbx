@@ -1244,7 +1244,8 @@ bool LiveGraphPump::renderOneBlock()
     // ring IN TIME after a kept reposition's chase (applyReposition()).
     if( chasePending_ ) settleChaseAccount( pos, block, playing );
     ring_.commit( (std::int64_t)pos, (std::uint32_t)n, plan->flipEpoch,
-                  plan->flipEpochPrime, playing, plan->generation, fluxTag );
+                  plan->flipEpochPrime, playing, plan->generation, fluxTag,
+                  fluxTag != 0 ? 0 : plan->wholeFluxTag );
 
     nextPos_ = pos + (offset_t)block;
     ++blockIndex_;

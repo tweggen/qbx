@@ -1764,6 +1764,22 @@ bool SLiveMonitor::refreshPlan_()
         tailStage_      = TailStage::PreRender;
         disarmEpoch_    = 0;   // read when the members are un-wired
         tailReleasedAtStart_ = audio::twPluginSlotProcessor::liveReleasedRenders();
+        // QBX-485: THE ARM WINDOW - pages older than the members' arm hold
+        // them; their tail must not be summed over one (see armEpochOf_).
+        {
+            std::uint64_t A = 0;
+            for( const STrack *t : topLeavingSet ) {
+                auto it = armEpochOf_.find( t );
+                if( it != armEpochOf_.end() ) A = std::max( A, it->second );
+            }
+            if( A > 1 )
+                if( std::shared_ptr<twSpeaker> spk = app_->getSpeaker() )
+                    spk->liveRing().setRetake( 1, A, SLivePlanBuilder::fluxTagOf( topLeavingSet ) );
+            TW_LOGD( "shell", "[LIVE] disarm tail: arm window [1, %llu) (tag %llu, root epoch %llu)",
+                     (unsigned long long) A,
+                     (unsigned long long) SLivePlanBuilder::fluxTagOf( topLeavingSet ),
+                     (unsigned long long) rootEpoch() );
+        }
         publishPlan( current_, 0, 0, topLeavingSet, false, TailMode::NewTail );
         if( tail_ ) {
             ++tailPreRenders_;
@@ -2016,6 +2032,8 @@ bool SLiveMonitor::refreshPlan_()
     } else {
         publishPlan( current_, flipEpoch, 0, topArrivingSet, /*keptReposition=*/true );
         tailPlanLive_ = false;
+        if( flipEpoch != 0 )
+            for( const STrack *t : topArrivingSet ) armEpochOf_[t] = flipEpoch;   // QBX-485
     }
     requestLiveChase();
     if( !demandTimer_->isActive() ) demandTimer_->start();
@@ -2341,8 +2359,10 @@ void SLiveMonitor::finishDisarm()
     foldTailStats_();
     tailStage_ = TailStage::None;
     tailLeaving_ = SLiveClosure();
+    // QBX-485: the take-back windows (and the arm window) were this
+    // hand-back's.
+    for( const STrack *t : tailLeavingTop_ ) armEpochOf_.erase( t );
     tailLeavingTop_.clear();
-    // QBX-485: the take-back windows were this hand-back's.
     if( std::shared_ptr<twSpeaker> spk = app_ ? app_->getSpeaker() : nullptr )
         spk->liveRing().clearRetakes();
     SLiveClosure gone;

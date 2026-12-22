@@ -1603,6 +1603,17 @@ Invariants:
     re-render at a seek's own request (`twLiveTail::rerenders()`). Pump:
     `tailPumpRestarts() tailPumpFrames() tailPumpTakeMisses()
     tailTakeBackAsks() tailTakeBacks() tailLateTakeBacks()`. Test seams:
+    THE ARM WINDOW: the tail plan carries no arm gate, so a restart after
+    a wrap or a seek onto a root page frozen before the departing members
+    armed (a readahead slow to re-freeze, or a cycle's pre-fetched loop
+    start) summed the tail over a page that still HOLDS them - measured
+    doubled for 9 blocks in (W), 3 of 8 runs under the 10-spinner load. At
+    the disarm the monitor records the members' arm epoch A as a window
+    [1, A) (`setRetake`), so their entries are refused over such a page.
+    A lane whose output IS the departing member has no flux layer: the
+    plan keeps the flux's tag as `wholeFluxTag` and its entries carry it as
+    `twLiveRingEntry::wholeTag`, gated whole by the same windows (the
+    retake windows above included).
     `LiveGraphPump::inTailRestartForTest()`; the qxa verb `wait-live-
     handback` (the monitor's stage). `set-live-tail-pace` now sleeps
     OUTSIDE the worker's busy window, so it slows the worker's throughput

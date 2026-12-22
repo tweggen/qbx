@@ -152,6 +152,9 @@ struct twLiveRingEntry {
     std::uint64_t flipEpochPrime = 0;    // disarm side; 0 == not disarming
     std::uint64_t planGen        = 0;    // the producing plan's generation (QBX-437)
     std::uint64_t fluxTag        = 0;    // the flux's members (QBX-438); 0 == none
+    // QBX-485: the flux's tag when the flux IS the whole entry (it was the
+    // plan's output, so there is no layer); the retake windows gate it whole.
+    std::uint64_t wholeTag       = 0;
     std::uint32_t frames         = 0;
     std::uint32_t channels       = 0;
     bool          playing        = false;  // false == stopped-and-monitoring
@@ -387,7 +390,7 @@ public:
     void commit( std::int64_t startPos, std::uint32_t frames,
                  std::uint64_t flipEpoch, std::uint64_t flipEpochPrime,
                  bool playing, std::uint64_t planGen = 0,
-                 std::uint64_t fluxTag = 0 );
+                 std::uint64_t fluxTag = 0, std::uint64_t wholeTag = 0 );
 
     // THE DISARM CUT (QBX-437, see the header). Control plane, any thread;
     // the consumer reads it per entry. A later cut replaces an earlier one:
@@ -508,6 +511,7 @@ private:
         std::uint64_t flipEpochPrime = 0;
         std::uint64_t planGen        = 0;
         std::uint64_t fluxTag        = 0;
+        std::uint64_t wholeTag       = 0;
         std::uint32_t frames         = 0;
         bool          playing        = false;
     };

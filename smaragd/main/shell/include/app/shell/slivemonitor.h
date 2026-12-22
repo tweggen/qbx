@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <unordered_map>
 #include <vector>
 
 #include <QObject>
@@ -875,6 +876,12 @@ private:
     // and the restarts the pump made on its own thread with the frames it
     // rendered so - over every tail, the one in flight included.
     quint64 tailTakeBacks_ = 0, tailSeekHolds_ = 0, tailHoldExpiries_ = 0;
+    // QBX-485: the wiring bump each top-level member armed at (root pages
+    // older than it still HOLD the member). A tail's members are gated on it
+    // as a window [1, A) (twLiveMixRing::setRetake): the tail plan carries
+    // no arm gate, and a page frozen before the arm, served after a wrap or a
+    // seek onto it (a readahead slow to re-freeze), doubled the member.
+    std::unordered_map<const STrack *, std::uint64_t> armEpochOf_;
     quint64 tailPumpRestarts_ = 0, tailPumpFrames_ = 0;
     qint64  seekHoldMs_ = 0;
     /// How long a seek's claim hold lasts at most when the pump never makes

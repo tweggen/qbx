@@ -2386,6 +2386,44 @@ int main()
             CHECK(control,
                   "QBX-485 (inv. 34): control - without the window the taken-back tail is "
                   "dropped after the take-back and doubled inside the window");
+            // THE ARM WINDOW [1, A): a page frozen before the members armed
+            // (epoch 120 < A 130) still holds them - a tail entry (no arm gate
+            // of its own) is refused there, summed over a page since the arm.
+            {
+                auto armWin = [&](std::uint64_t root, std::uint64_t prime) {
+                    twLiveMixGate g; g.haveRoot = true; g.rootEpoch = root; g.retakeN = 1;
+                    g.retakeFrom[0] = 1; g.retakeTo[0] = 130; g.retakeTag[0] = 7;
+                    return twlive::gateEpoch(entry(prime, 7), g);
+                };
+                CHECK(armWin(120, 0) == twLiveMixOutcome::EpochResummed &&
+                      armWin(140, 0) == twLiveMixOutcome::Summed &&
+                      armWin(120, 201) == twLiveMixOutcome::EpochResummed &&
+                      armWin(205, 201) == twLiveMixOutcome::EpochResummed &&
+                      armWin(150, 201) == twLiveMixOutcome::Summed,
+                      "QBX-485 (inv. 34): the ARM window - a tail entry is refused over a page "
+                      "frozen before its members armed (it holds them), summed since the arm and "
+                      "before the hand-back, refused after it");
+            }
+            // A lane whose output IS the flipping member has no flux layer:
+            // its entries carry the tag whole (wholeTag) and are gated whole.
+            {
+                auto whole = [&](std::uint64_t root) {
+                    twLiveMixGate g; g.haveRoot = true; g.rootEpoch = root; g.retakeN = 1;
+                    g.retakeFrom[0] = 1; g.retakeTo[0] = 130; g.retakeTag[0] = 7;
+                    twLiveRingEntry e = entry(0, 0); e.wholeTag = 7;
+                    return twlive::gateEpoch(e, g);
+                };
+                twLiveMixRing r; r.reset(1, 4, 2);
+                static float blk[4] = { 1, 1, 1, 1 };
+                if (float *w = r.beginWrite()) std::copy(blk, blk + 4, w);
+                r.commit(0, 4, 0, 0, true, 3, 0, 7);
+                twLiveRingEntry pe; const bool got = r.peek(pe);
+                CHECK(whole(120) == twLiveMixOutcome::EpochResummed &&
+                      whole(140) == twLiveMixOutcome::Summed &&
+                      got && pe.wholeTag == 7 && pe.fluxTag == 0 && pe.flux == nullptr,
+                      "QBX-485 (inv. 34): an entry that IS the flux (wholeTag, no layer) is gated "
+                      "whole by the windows, and the ring carries the tag without a flux layer");
+            }
             // The same across one pull: pages 150 | 205 | 212 | 205 (lacks,
             // holds, lacks, holds); the ring's tail 1.0, the pages' copy 1.0.
             twLiveMixRing r; r.reset(1, 8, 8);
