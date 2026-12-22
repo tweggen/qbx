@@ -1320,13 +1320,17 @@ std::size_t twSpeaker::renderCallbackBody(float *out, std::size_t frames,
             // arriving track (epoch >= the arm epoch of the entries this pull
             // plays) is crossfaded in from the page in hand while the ring
             // fades the track in - forced below, over the same frames.
+            // QBX-485: and the RETAKE seam, from the newest take-back window.
+            std::uint64_t rtFrom = 0, rtTo = 0;
+            if (liveOn && !closureLive) liveRing_.newestRetake(rtFrom, rtTo);
             engine->setLiveSeam(
                 (liveOn && !closureLive) ? liveRing_.disarmCutEpoch() : 0,
                 liveCrossfadeFrames_.load(std::memory_order_relaxed),
                 (liveOn && !closureLive)
                     ? twlive::armSeamFor(liveRing_, blockStart,
                                          blockStart + (std::int64_t) frames)
-                    : 0);
+                    : 0,
+                rtFrom, rtTo);
             outFrames = (std::size_t) engine->pullBlock(chans, pullCh, frames);
             // QBX-481 (inv. 32): the epoch of each page this pull served.
             const audio::AudioEngine::ServedSpan *sp = nullptr;

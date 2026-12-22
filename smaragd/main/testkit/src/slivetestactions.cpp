@@ -5,8 +5,11 @@
 #include <cstdlib>
 #include <vector>
 
+#include <QCoreApplication>
 #include <QDebug>
 #include <QDomElement>
+#include <QElapsedTimer>
+#include <QThread>
 
 #include "app/actions/sactionregistry.h"
 #include "app/model/sobjectpath.h"
@@ -489,6 +492,54 @@ bool SSetLiveTailPaceAction::readXml( const QDomElement &elem, int )
     bool ok = false;
     speed_ = elem.attribute( "speed", "0" ).toDouble( &ok );
     return ok && speed_ >= 0.0;
+}
+
+// --- wait-live-handback (QBX-485 test seam) ----------------------------------
+
+QStringList SWaitLiveHandbackAction::knownAttributes() const
+{
+    return { QStringLiteral( "stage" ), QStringLiteral( "timeoutMs" ) };
+}
+
+SApplyResult SWaitLiveHandbackAction::apply( SProject * )
+{
+    SLiveMonitor *mon = SApplication::app().liveMonitor();
+    if( !mon ) {
+        qWarning() << "wait-live-handback: no live monitor";
+        return { false, nullptr };
+    }
+    QElapsedTimer timer;
+    timer.start();
+    while( mon->tailStageForTest() != stage_ ) {
+        if( timer.elapsed() > timeoutMs_ ) {
+            qWarning() << "wait-live-handback: TIMEOUT after" << timeoutMs_ << "ms; the tail's"
+                          " stage is" << mon->tailStageForTest() << "not" << stage_;
+            return { false, nullptr };
+        }
+        QCoreApplication::processEvents( QEventLoop::AllEvents, 1 );
+        QThread::usleep( 200 );
+    }
+    qDebug().noquote() << QStringLiteral( "wait-live-handback: stage %1 after %2 ms" )
+                              .arg( stage_ ).arg( timer.elapsed() );
+    return { true, nullptr };
+}
+
+void SWaitLiveHandbackAction::writeXml( QDomElement &elem ) const
+{
+    elem.setAttribute( "stage", stage_ == 0 ? "none" : stage_ == 1 ? "prerender" : "handback" );
+    elem.setAttribute( "timeoutMs", timeoutMs_ );
+}
+
+bool SWaitLiveHandbackAction::readXml( const QDomElement &elem, int )
+{
+    const QString st = elem.attribute( "stage", "handback" );
+    if( st == "none" ) stage_ = 0;
+    else if( st == "prerender" ) stage_ = 1;
+    else if( st == "handback" ) stage_ = 2;
+    else return false;
+    bool ok = false;
+    timeoutMs_ = elem.attribute( "timeoutMs", "5000" ).toInt( &ok );
+    return ok && timeoutMs_ > 0;
 }
 
 // --- inject-slow-chase (QBX-443 test seam) -----------------------------------
@@ -1807,6 +1858,9 @@ static const bool s_reg_live_test_actions = (
     SActionRegistry::instance().registerType(
         QStringLiteral( "set-live-tail-pace" ),
         []{ return new SSetLiveTailPaceAction; } ),
+    SActionRegistry::instance().registerType(
+        QStringLiteral( "wait-live-handback" ),
+        []{ return new SWaitLiveHandbackAction; } ),
     SActionRegistry::instance().registerType(
         QStringLiteral( "set-reroot-stale" ),
         []{ return new SSetRerootStaleAction; } ),

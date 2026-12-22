@@ -121,6 +121,17 @@
 // A hold lasts at most kPageHoldMaxFrames per record and is then ignored
 // (counted): a hold that outlived its entries would freeze the backing.
 //
+// THE RETAKE (QBX-485, playback inv. 34). A seek or a wrap after a disarm's
+// hand-back TAKES THE DEPARTING MEMBERS BACK: they are wired out of the
+// frozen sum again, so the root pages from that bump on LACK them once more,
+// while the pages in between HOLD them. `setRetake(from, to, fluxTag)` says
+// "root pages of epochs [from, to) hold the members of `fluxTag`; the disarm
+// gated on `from` lacks them again from `to` on". The gate then refuses a
+// tagged entry over a page that holds them and sums it over one that lacks
+// them - however many hand-backs and take-backs came before (up to
+// kRetakeRecords windows are kept; the newest replaces the oldest). Like the
+// cut, it is published BEFORE the bump, so no page that new is served first.
+//
 // Threading: strict SPSC. ONE producer (the pump) calls beginWrite()/commit();
 // ONE consumer (the RT callback) drives a Reader. reset() is a control-plane
 // call, legal only while neither side runs. No lock, no allocation on either
@@ -243,6 +254,14 @@ struct twLiveMixGate {
     // QBX-438: the departing members' flux tag. A cut entry whose flux has
     // this tag is gated on its flux alone; any other cut entry whole.
     std::uint64_t cutFluxTag   = 0;
+    // QBX-485: THE RETAKE windows (see the header), filled by mixStream()
+    // from the ring when the caller set none: pages of [retakeFrom,
+    // retakeTo) hold the members of retakeTag, and the disarm gated on
+    // retakeFrom lacks them again from retakeTo on.
+    int           retakeN = 0;
+    std::uint64_t retakeFrom[4] = { 0, 0, 0, 0 };
+    std::uint64_t retakeTo[4]   = { 0, 0, 0, 0 };
+    std::uint64_t retakeTag[4]  = { 0, 0, 0, 0 };
 };
 
 class twLiveMixRing;
@@ -269,6 +288,14 @@ twLiveMixOutcome mixRing( float *const *out, std::size_t outChannels,
 // Split out so the decision can be asserted with no buffers at all, and so the
 // stream consumer can ask it per entry without a position claim.
 twLiveMixOutcome gateEpoch( const twLiveRingEntry &entry, const twLiveMixGate &gate );
+
+// QBX-485: does a root page of `epoch` hold the departing members an entry
+// gated on the disarm epoch `prime` (0: none) and tagged `tag` stands for?
+// The disarm alone: `epoch >= prime`; with the retake windows of `gate`
+// (see the header), a window holds them and a retaken disarm lacks them again
+// from its window's end. `tag` 0 ignores the windows' tags.
+bool departingHeld( std::uint64_t epoch, std::uint64_t prime, std::uint64_t tag,
+                    const twLiveMixGate &gate );
 
 // gateEpoch() plus the one-entry primitive's EXACT position claim. Used by
 // mixRing(); the stream consumer does not, because the RT's block grid and the
@@ -392,6 +419,20 @@ public:
     bool peekAt( std::uint32_t i, twLiveRingEntry &out ) const;
     std::uint64_t disarmCutEpoch() const
     { return cutEpoch_.load( std::memory_order_seq_cst ); }
+
+    // THE RETAKE (QBX-485, see the header). Control plane, main thread; the
+    // consumer reads the records every callback (twlive::mixStream()).
+    // clearRetakes() at the end of the hand-back the windows belong to.
+    static constexpr int kRetakeRecords = 4;
+    void setRetake( std::uint64_t from, std::uint64_t to, std::uint64_t fluxTag );
+    void clearRetakes();
+    // Consumer side: record i, or false when empty / being rewritten.
+    bool retakeRecord( int i, std::uint64_t &serial, std::uint64_t &from, std::uint64_t &to,
+                       std::uint64_t &fluxTag ) const;
+    // The newest window (0, 0 when none), for the engine's retake seam.
+    void newestRetake( std::uint64_t &from, std::uint64_t &to ) const;
+    // Fills gate.retake* from the records (consumer side).
+    void loadRetakes( twLiveMixGate &gate ) const;
     std::uint64_t disarmCutBeforeGen() const
     { return cutBeforeGen_.load( std::memory_order_seq_cst ); }
 
@@ -496,6 +537,15 @@ private:
     };
     HoldRecord                 holds_r_[kPageHoldRecords];
     std::uint64_t              holdSerialNext_ = 0;   // main thread only
+    // QBX-485: the retake windows, written seqlock-style like the holds.
+    struct RetakeRecord {
+        std::atomic<std::uint64_t> serial{ 0 };
+        std::atomic<std::uint64_t> from{ 0 };
+        std::atomic<std::uint64_t> to{ 0 };
+        std::atomic<std::uint64_t> tag{ 0 };
+    };
+    RetakeRecord               retakes_r_[kRetakeRecords];
+    std::uint64_t              retakeSerialNext_ = 0;   // main thread only
 
     std::atomic<std::uint64_t> committed_{ 0 };
     std::atomic<std::uint64_t> summed_{ 0 };

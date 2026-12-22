@@ -74,18 +74,42 @@ public:
 //                          their chain) before it renders on. A newer request
 //                          that arrives meanwhile is taken the same way. The
 //                          monitor may hold a tail in Restart without a
-//                          position (a seek it was told of): the worker then
-//                          waits for the pump's.
+//                          position (QBX-485: a tail it took back, retake()):
+//                          the worker then waits for the pump's.
 //   any      -> Cancelled  cancel(): a transport edge, the pump ran out of
-//                          it before its end, a seek or a wrap after the
-//                          hand-back (Released: the members are the freeze
-//                          path's), or the monitor finished the hand-back
-//                          early. The pump stops playing it at once and the
-//                          worker lets go.
+//                          it before its end, or the monitor finished the
+//                          hand-back early. (QBX-481 also ended it at a seek
+//                          or a wrap after the hand-back; QBX-485 takes it
+//                          back instead, below.) The pump stops playing it at
+//                          once and the worker lets go.
 // The monitor's claim and the pump's restart are both a compare-exchange from
 // Complete, so exactly one wins: the members are either handed back or
 // repositioned on the worker, never both (handback-tail-is-pre-rendered-no-
 // second-renderer).
+//
+// QBX-485 (playback inv. 34; the author's seek-after-handback-claim-takes-
+// tail-back and seek-inside-handback-no-gap):
+//   - THE RESTART IS MADE BY THE PUMP, on its own thread, at the seek: it
+//     takes the tail from the worker (pumpTake(): the worker's block in
+//     flight is awaited and no new one starts), makes the restart and
+//     renders the members itself up to two blocks past the new position
+//     (pumpStep()), then gives it back (pumpRelease()) and re-posts it. So
+//     the departing track sounds from the first block after the seek, like
+//     a track the pump renders - one renderer at a time, never two.
+//   - THE CLAIM HOLD: a seek the monitor is told of before the pump sees it
+//     (holdForSeek()) keeps claimForHandBack() from succeeding until the
+//     pump has made the seek's restart (it calls dropSeekHold() then) or the
+//     monitor's bound runs out (kSeekHoldMaxMs), so a cheap tail that
+//     completes in 10 ms is not handed back under a seek in flight.
+//   Released -> Restart    a seek or a wrap AFTER the claim TAKES THE MEMBERS
+//                          BACK: the pump asks (requestTakeBack(), naming
+//                          where it is; it plays none of the old buffer from
+//                          there), or the monitor does it itself at a seek
+//                          it is told of; the monitor re-owns the members
+//                          (the freeze path's render in flight awaited by
+//                          the slot's own lock, the arm order) and only then
+//                          moves the tail on (retake()), and the pump makes
+//                          the restart as above.
 class twLiveTail final : public twLiveWorkerJob {
 public:
     enum class State : int { Pending = 0, Running = 1, Complete = 2, Cancelled = 3,
@@ -164,6 +188,32 @@ public:
     // when the tail is in Restart now. The worker makes the restart at its
     // next block; the pump re-posts the tail so that it does.
     bool requestRestart( offset_t at = -1 );
+    // QBX-485: THE CLAIM HOLD (see the state table). Any thread.
+    void holdForSeek()  { seekHold_.store( true, std::memory_order_seq_cst ); }
+    void dropSeekHold() { seekHold_.store( false, std::memory_order_seq_cst ); }
+    bool seekHeld() const { return seekHold_.load( std::memory_order_seq_cst ); }
+    // QBX-485: A SEEK OR A WRAP AFTER THE CLAIM. PUMP: the tail is Released,
+    // and the reposition left its timeline at `at` - the members must be
+    // taken back. True (the position kept, the latest wins) when Released.
+    bool requestTakeBack( offset_t at );
+    // MONITOR: the position the pump asked a take-back at, or -1 (none, or
+    // no longer Released).
+    offset_t takeBackWanted() const
+    {
+        return state() == State::Released ? takeBackTo_.load( std::memory_order_seq_cst ) : -1;
+    }
+    // MONITOR, with the members live-owned again: Released -> Restart at
+    // `at` (-1: the pump names it, as at any restart). False when not
+    // Released (cancelled meanwhile).
+    bool retake( offset_t at = -1 );
+    std::uint64_t takeBacks() const { return takeBacks_.load( std::memory_order_relaxed ); }
+    // QBX-485: restarts the PUMP made itself (pumpTake() .. pumpRelease()),
+    // and the frames it rendered so (pre-roll included).
+    std::uint64_t pumpRestarts() const { return pumpRestarts_.load( std::memory_order_relaxed ); }
+    std::uint64_t pumpFrames()   const { return pumpFrames_.load( std::memory_order_relaxed ); }
+    // ...and of restarts(), those that were RE-RENDERS at a seek's own request
+    // (the same timeline, before the RT moved), not a seek's restart.
+    std::uint64_t rerenders()    const { return rerenders_.load( std::memory_order_relaxed ); }
     // Restarts the worker has made (QBX-481), and a hand-off made at a seek.
     // Release: once it moved, startPos() and written() are the new run's.
     std::uint64_t restarts() const { return restarts_.load( std::memory_order_relaxed ); }
@@ -225,8 +275,19 @@ private:
     bool handOff( offset_t start, const twLivePlan &plan, const twLiveRenderState &from,
                   bool reposition = false );
     // WORKER THREAD: render the next block of `plan` (the one handed off).
-    // False when there is nothing more to do (finished, or not Running).
+    // False when there is nothing more to do (finished, or not Running), or
+    // while the pump holds the tail (pumpTake()).
     bool renderBlock( const twLivePlan &plan );
+    // QBX-485: THE PUMP RENDERS IT ITSELF at a seek. pumpTake(): from here
+    // the worker starts no block of this tail, and the one in flight is
+    // awaited (at most `timeoutUs`; false - and nothing held - when it
+    // did not end by then). pumpStep(): one renderBlock() on the pump's
+    // thread, the worker's work exactly (the restart, the reposition and its
+    // pre-roll, one block), never paced. pumpRelease(): the worker may again.
+    bool pumpTake( int timeoutUs );
+    bool pumpStep( const twLivePlan &plan ) { return renderBlockImpl( plan ); }
+    void pumpRelease() { pumpHeld_.store( false, std::memory_order_seq_cst ); }
+    bool renderBlockImpl( const twLivePlan &plan );
 
     // The pump's own bookkeeping, pump thread only.
     void notePlayed( length_t frames );
@@ -245,6 +306,15 @@ private:
     std::atomic<length_t> written_{ 0 };
     // The worker is inside renderBlock() (see waitIdle()).
     mutable std::atomic<bool> busy_{ false };
+    // QBX-485: the pump holds the tail (pumpTake()); the worker starts nothing.
+    std::atomic<bool>     pumpHeld_{ false };
+    // QBX-485: the claim hold, and the pump's take-back position (-1: none).
+    std::atomic<bool>     seekHold_{ false };
+    std::atomic<offset_t> takeBackTo_{ -1 };
+    std::atomic<std::uint64_t> takeBacks_{ 0 };
+    std::atomic<std::uint64_t> pumpRestarts_{ 0 };
+    std::atomic<std::uint64_t> pumpFrames_{ 0 };
+    std::atomic<std::uint64_t> rerenders_{ 0 };
 
     // Worker-owned while Running (set by handOff() before the state moves).
     // The PLAN is not held here: the plan holds the tail, so the worker holds

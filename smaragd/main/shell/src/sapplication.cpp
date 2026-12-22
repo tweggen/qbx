@@ -741,6 +741,11 @@ void SApplication::setGlobalLocatorPos( offset_t o )
     // owned by the AudioEngine, not the component graph, so a click/transport
     // seek that only moved the locator would leave audio playing from the old
     // spot. requestSeek is RT-safe and a no-op when nothing is playing.
+    // QBX-485 (playback inv. 34): the live lane FIRST, before the engine can
+    // jump - a disarm tail in flight is held for the seek or, already handed
+    // back, taken back, so the pump restarts it at `o` in time for the first
+    // block there.
+    if( isPlaying_ && liveMonitor_ ) liveMonitor_->aboutToSeek();
     if( isPlaying_ && t3Speaker_ )
         t3Speaker_->requestSeek( o );
 

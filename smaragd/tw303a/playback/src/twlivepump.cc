@@ -598,6 +598,7 @@ bool LiveGraphPump::renderOneBlock()
                 tailPlan_.reset();
                 tailRestartWanted_ = false;
                 tailComeIn_        = false;
+                tailTakeBackWanted_ = false;
             }
             tailLive_ = std::move( next );
             const std::size_t tch = tailLive_ ? (std::size_t)tailLive_->channels() : 0u;
@@ -861,11 +862,18 @@ bool LiveGraphPump::renderOneBlock()
                 // cannot play live either way).
                 const offset_t lateBy = nf - nextPos_;
                 const offset_t K      = (offset_t)audio::twPluginSlotProcessor::kLiveCatchUpMaxFrames;
+                // QBX-485: a jump past the catch-up bound right after a SEEK'S
+                // OWN REQUEST (strong, the clock not moved yet) is that seek,
+                // not lateness: with a hand-back tail in flight it is never
+                // excused into a catch-up, which would carry the tail on the
+                // timeline left instead of restarting it at the seek.
+                const bool seekNotLate = tailSeekExpected_ && tailLive_ && lateBy > K &&
+                                         wakeSeq_ - tailSeekExpectedWake_ < 2000;
                 const offset_t cap    = plan->sampleRate > 0
                     ? (offset_t)plan->sampleRate *
                           (offset_t)audio::twPluginSlotProcessor::kMaxPreRollSeconds
                     : K;
-                if( !reposition && lateBy > K && lateBy <= cap && ownWorkValid_ &&
+                if( !reposition && !seekNotLate && lateBy > K && lateBy <= cap && ownWorkValid_ &&
                     nf - std::max( nextPos_, ownWorkEnd_ ) <= K )
                     excusedCatchUp = true;
                 if( !reposition && ( lateBy <= K || excusedCatchUp ) ) {
@@ -874,21 +882,40 @@ bool LiveGraphPump::renderOneBlock()
                         forcedLateCatchUpFrames_.fetch_add( (std::uint64_t)( nf - nextPos_ ),
                                                             std::memory_order_relaxed );
                 } else {
-                    if( !reposition ) fellBehind = true;
+                    if( !reposition && !seekNotLate ) fellBehind = true;
                     reposition = true;
                 }
+                if( seekNotLate ) tailSeekExpected_ = false;
                 want = nf;
             } else if( nextPos_ > nf + lead + (offset_t)block ) {
                 // THE CLOCK MOVED BACK: a seek back or a loop wrap. What we
                 // have rendered describes a future that no longer exists.
+                tailSeekExpected_ = false;
                 reposition = true;
                 want       = nf;
             } else if( forced ) {
                 keepsTimeline = ( playing == wasPlaying_ );
+                // QBX-485: a seek's own request, the RT not moved yet. With a
+                // hand-back tail in flight it KEEPS the queued run: starting
+                // over at a clock that has not moved re-renders what is
+                // queued, and the blocks the pump rendered of the departing
+                // members before their hand-off can only be re-rendered by a
+                // chase, with no lead left to do it in (measured: 1024 frames
+                // at the hand-off block in live_handback_seek_restart (C), 2
+                // of 8 runs). The jump that follows is the reposition (never
+                // excused into a catch-up: tailSeekExpected_).
+                const bool tailInFlight = tailLive_ && !tailExhausted_ &&
+                                          tailLive_->state() != twLiveTail::State::Cancelled;
+                if( strongForced && keepsTimeline && tailLive_ ) {
+                    tailSeekExpected_     = true;
+                    tailSeekExpectedWake_ = wakeSeq_;
+                }
                 // QBX-436: a new PLAN on the timeline being played goes on
                 // from the end of what is queued and keeps it; a seek or a
                 // transport edge starts over at the clock.
-                keepRun = !strongForced && keepsTimeline;
+                keepRun = ( !strongForced || tailInFlight ) && keepsTimeline;
+                if( strongForced && tailInFlight && keepsTimeline )
+                    tailKeptRequests_.fetch_add( 1, std::memory_order_relaxed );
                 want    = keepRun ? nextPos_ : nf;
             }
 
@@ -1339,7 +1366,8 @@ void LiveGraphPump::decideTail( bool playing, bool reposition, bool keepRun,
     tailDecidedWake_ = wakeSeq_;
     const twLiveTail::State st = tailLive_->state();
     if( st == twLiveTail::State::Cancelled ) {
-        tailRestartWanted_ = false;
+        tailRestartWanted_  = false;
+        tailTakeBackWanted_ = false;
         return;
     }
     // A reposition that LEAVES the timeline: a seek, a loop wrap, or a
@@ -1380,10 +1408,24 @@ void LiveGraphPump::decideTail( bool playing, bool reposition, bool keepRun,
             }
         }
         if( tailLive_->handOff( at, *held_, rs_, /*reposition=*/seek ) ) {
-            tailWorker_.post( tailLive_, held_ );
             tailPlan_ = held_;
             tailHandoffs_.fetch_add( 1, std::memory_order_relaxed );
             if( seek ) tailRestarts_.fetch_add( 1, std::memory_order_relaxed );
+            // QBX-485 (inv. 34): handed off AT A SEEK, the reposition and the
+            // first blocks are rendered here, before the block at `at`, so
+            // the departing track sounds from it (no come-in). Posted after.
+            // So too at the seek's own REQUEST (keepsTimeline, the RT not
+            // moved yet): the queued run is dropped and re-rendered from the
+            // clock, which the pump rendered itself - the worker would have
+            // to reposition the members there first (a chase), late.
+            if( playing && ( seek || ( reposition && !keepRun ) ) &&
+                restartTailOnPump( at, /*handOff=*/true, /*seekMade=*/seek ) ) {
+                TW_LOGI( "playback", "[live] tail: %zu departing track(s) handed off at %lld at a "
+                         "seek or a wrap; repositioned and rendered on the pump up to its "
+                         "first blocks", held_->tailTracks.size(), (long long)at );
+                return;
+            }
+            tailWorker_.post( tailLive_, held_ );
             // Handed off at a reposition that drops the queued run (a seek, a
             // wrap, a request): the RT has nothing of the old run left to
             // wait behind, so the first block cannot be waited for - the
@@ -1401,15 +1443,101 @@ void LiveGraphPump::decideTail( bool playing, bool reposition, bool keepRun,
     if( !playing ) {
         // A transport edge: there is nothing to continue.
         tailLive_->cancel();
-        tailRestartWanted_ = false;
+        tailRestartWanted_  = false;
+        tailTakeBackWanted_ = false;
         tailCancels_.fetch_add( 1, std::memory_order_relaxed );
         TW_LOGI( "playback", "[live] tail: cancelled at a transport edge" );
         return;
     }
+    // QBX-485 (inv. 34): A SEEK OR A WRAP AFTER THE CLAIM. The members are
+    // the freeze path's (Released): nothing here may render them. The tail
+    // is not ended - the pump asks the monitor to take them back
+    // (requestTakeBack(), the latest position wins) and plays none of the
+    // old buffer from here (tailBlockAt()). Once the monitor has re-owned
+    // them and moved the tail on (Restart), the pump restarts it where it
+    // is now, on this thread, as at any seek.
+    if( st == twLiveTail::State::Released && seek ) {
+        if( tailLive_->requestTakeBack( at ) ) {
+            if( !tailTakeBackWanted_ ) tailTakeBackAsks_.fetch_add( 1, std::memory_order_relaxed );
+            tailTakeBackWanted_ = true;
+            tailTakeBackAt_     = at;
+            tailRestartWanted_  = false;
+            TW_LOGI( "playback", "[live] tail: a reposition to %lld after the hand-back; the "
+                     "monitor is asked to take the departing members back", (long long)at );
+            return;
+        }
+    }
+    if( tailTakeBackWanted_ ) {
+        if( st == twLiveTail::State::Restart && !seek ) {
+            const offset_t here = ( reposition || catchUp ) ? want : nextPos_;
+            tailTakeBackWanted_ = false;
+            if( restartTailOnPump( here, /*handOff=*/false, /*seekMade=*/true ) ) {
+                // Late unless it is made at the reposition itself.
+                if( !( reposition && here == want && tailTakeBackAt_ == want ) ) {
+                    tailComeIn_     = true;
+                    tailLateComeIn_ = true;
+                    tailLateTakeBacks_.fetch_add( 1, std::memory_order_relaxed );
+                }
+                tailTakeBacks_.fetch_add( 1, std::memory_order_relaxed );
+                TW_LOGI( "playback", "[live] tail: TAKEN BACK and restarted at %lld on the pump "
+                         "(a seek or a wrap after the hand-back)", (long long)here );
+                return;
+            }
+            // The worker did not let go in time: QBX-481's worker restart.
+            const std::uint64_t base = tailLive_->restarts();
+            if( tailLive_->requestRestart( here ) && tailPlan_ ) {
+                tailLive_->dropSeekHold();
+                tailRestartWanted_ = true;
+                tailRestartBase_   = base;
+                tailRestartAt_     = here;
+                tailComeIn_        = false;
+                tailExhausted_     = false;
+                tailWorker_.post( tailLive_, tailPlan_ );
+                tailRestarts_.fetch_add( 1, std::memory_order_relaxed );
+                tailTakeBacks_.fetch_add( 1, std::memory_order_relaxed );
+            }
+            return;
+        }
+        if( st != twLiveTail::State::Released && st != twLiveTail::State::Restart )
+            tailTakeBackWanted_ = false;
+        else if( !seek ) return;   // still waiting for the monitor
+    }
+    // QBX-485 (inv. 34): A REPOSITION ON THE SAME TIMELINE that drops the
+    // queued run (the seek's own request reaching the pump before the RT has
+    // moved: keepsTimeline) re-renders from the clock - and a tail whose
+    // buffer starts AFTER it (handed off at the end of what the pump had
+    // queued, or taken back with the old buffer) holds nothing there: the
+    // departing track would go without until the buffer starts (measured:
+    // 1024 frames at live_handback_seek_restart (S), (H), (C)). Restarted
+    // there on the pump, as at a seek; the seek itself restarts it again.
+    if( !seek && reposition && !keepRun && playing && tailPlan_ && !tailRestartWanted_ &&
+        ( st == twLiveTail::State::Running || st == twLiveTail::State::Complete ||
+          st == twLiveTail::State::Restart ) &&
+        want < tailLive_->startPos() ) {
+        if( restartTailOnPump( want, /*handOff=*/false, /*seekMade=*/false ) )
+            TW_LOGI( "playback", "[live] tail: re-rendered from %lld on the pump (a reposition "
+                     "on its timeline, before the start of its buffer)", (long long)want );
+        return;
+    }
     if( seek ) {
+        // QBX-485 (inv. 34): THE RESTART IS MADE HERE, on the pump's thread,
+        // before the block at `at`: the worker's block in flight is awaited,
+        // the members repositioned and pre-rolled at `at` and rendered up to
+        // two blocks past it - the work the worker would do, done where the
+        // first block after the seek is due, so the departing track sounds
+        // from it like a track the pump renders (seek-inside-handback-no-
+        // gap). One renderer at a time; the worker gets it back after.
+        if( tailPlan_ && st != twLiveTail::State::Released &&
+            restartTailOnPump( at, /*handOff=*/false, /*seekMade=*/true ) ) {
+            tailTakeBackWanted_ = false;
+            TW_LOGI( "playback", "[live] tail: RESTARTED at %lld on the pump (a seek or a wrap "
+                     "while the departing members were the tail's)", (long long)at );
+            return;
+        }
         // The count first: a restart the worker makes from here on is ours.
         const std::uint64_t base = tailLive_->restarts();
         if( tailLive_->requestRestart( at ) && tailPlan_ ) {
+            tailLive_->dropSeekHold();   // QBX-485: the seek the claim was held for is made
             tailRestartWanted_ = true;
             tailRestartBase_   = base;
             tailRestartAt_     = at;
@@ -1430,6 +1558,108 @@ void LiveGraphPump::decideTail( bool playing, bool reposition, bool keepRun,
                      "after the hand-back (want %lld)", (long long)want );
         }
     }
+}
+
+// QBX-485 (playback inv. 34): THE RESTART MADE ON THE PUMP'S THREAD.
+//
+// At a seek or a wrap the RT has nothing queued at the new position: the block
+// at `at` is due before anything else, and the staying tracks are rendered for
+// it right here (applyReposition() forgets them, their generators chase in
+// that very block). The departing members are the tail's, so the worker would
+// make their restart - and the block at `at` and the next were not there in
+// time (QBX-481's come-in: 2048 - 3072 frames, faded in). So the pump makes it
+// itself: it TAKES the tail (the worker's block in flight is awaited, and no
+// new one starts - one renderer at a time), applies the plan's transport to
+// the members (a take-back re-owned them, and an ownership flip resets it),
+// makes the restart and renders exactly what the worker's renderBlock() would:
+// the reposition, the chain pre-roll (inv. 24's formula, its rerun), and the
+// blocks up to two past `at`, which the come-in and the run-out rule need.
+// Then it gives the tail back and re-posts it; the worker renders on from
+// there, and the pump waits for it while there is slack, as after a hand-off.
+// The cost is the members' own seek chase on the live thread - what they cost
+// at a seek while they were armed (the staying tracks take theirs here too).
+namespace { thread_local bool t_inTailRestart = false; }
+bool LiveGraphPump::inTailRestartForTest() { return t_inTailRestart; }
+
+bool LiveGraphPump::restartTailOnPump( offset_t at, bool handOff, bool seekMade )
+{
+    if( !tailLive_ || !tailPlan_ ) return false;
+    struct InRestart { InRestart() { t_inTailRestart = true; } ~InRestart() { t_inTailRestart = false; } } inRestart;
+    twLiveTail &t = *tailLive_;
+    // About one worker block (a heavy one, or the pace seam's sleep): beyond
+    // that the worker restart (QBX-481) is the fallback, counted.
+    if( !t.pumpTake( 50000 ) ) {
+        tailPumpTakeMisses_.fetch_add( 1, std::memory_order_relaxed );
+        return false;
+    }
+    const twLivePlan &plan = *tailPlan_;
+    // The transport the adoption gives every track but the masked ones.
+    for( std::size_t ti = 0; ti < plan.tracks.size(); ++ti ) {
+        if( !plan.masked( (int)ti ) ) continue;
+        const twLiveTrackPlan &tr = plan.tracks[ti];
+        audio::twLiveTransport tx = plan.transport;
+        if( !tr.sequenced ) {
+            tx.feedEnabled      = false;
+            tx.holdAutomationAt = 0;
+        }
+        for( const std::shared_ptr<audio::twPluginSlotProcessor> &sp : tr.inserts )
+            if( sp && sp->liveOwned() ) sp->setLiveTransport( tx );
+    }
+    if( !handOff && !t.requestRestart( at ) ) {
+        t.pumpRelease();
+        return false;
+    }
+    const length_t blk  = plan.blockFrames > 0 ? plan.blockFrames : 1;
+    // Two blocks past `at` (the run-out rule's own condition) - and, when the
+    // restart took long enough for the clock to move on (a heavy member's
+    // 4 s pre-roll), two past where the clock is now: the pump catches up
+    // there next, and a buffer short of it would run out and END the tail
+    // (measured: playback_test (10), cancelled at its first block).
+    // Not past a clock that JUMPED meanwhile: after a seek's own request
+    // (tailSeekExpected_) a move beyond the catch-up bound is that seek,
+    // which the pump's next wake restarts the tail for - not a run to render
+    // on to there.
+    const offset_t Kc = (offset_t)audio::twPluginSlotProcessor::kLiveCatchUpMaxFrames;
+    auto needNow = [&]() -> length_t {
+        offset_t n = 2 * (offset_t)blk;
+        twEnginePosition p = clock_.read();
+        if( p.torn ) p = clock_.read();
+        if( p.valid() && (offset_t)p.nextFrame > at &&
+            !( tailSeekExpected_ && (offset_t)p.nextFrame - at > Kc ) )
+            n = std::max<offset_t>( n, (offset_t)p.nextFrame - at + 3 * (offset_t)blk );
+        return (length_t)std::min<offset_t>( n, (offset_t)t.capFrames() );
+    };
+    const std::uint64_t r0 = t.framesRendered(), p0 = t.preFrames_.load( std::memory_order_relaxed );
+    // Bounded: the pre-roll is at most 4 s in blocks, run three times at most
+    // (inv. 25), plus the blocks themselves.
+    const int maxSteps = 16 + 3 * (int)( ( (std::int64_t)( plan.sampleRate > 0 ? plan.sampleRate : 48000 ) *
+                                           audio::twPluginSlotProcessor::kMaxPreRollSeconds ) / blk + 2 );
+    for( int i = 0; i < maxSteps; ++i ) {
+        const bool more = t.pumpStep( plan );
+        const twLiveTail::State s = t.state();
+        if( s != twLiveTail::State::Running && s != twLiveTail::State::Restart ) break;
+        if( s == twLiveTail::State::Running && t.startPos() == at && !t.pre_ &&
+            t.written() >= needNow() )
+            break;
+        if( !more ) break;
+    }
+    t.pumpRelease();
+    // The seek the monitor held the claim for is made (a hand-off at it too) -
+    // not by a re-render at its own request, which comes before it.
+    if( seekMade ) t.dropSeekHold();
+    const std::uint64_t pf = ( t.framesRendered() - r0 ) +
+                             ( t.preFrames_.load( std::memory_order_relaxed ) - p0 );
+    tailPumpFrames_.fetch_add( pf, std::memory_order_relaxed );
+    tailPumpRestarts_.fetch_add( 1, std::memory_order_relaxed );
+    t.pumpFrames_.fetch_add( pf, std::memory_order_relaxed );
+    t.pumpRestarts_.fetch_add( 1, std::memory_order_relaxed );
+    if( !handOff && !seekMade ) t.rerenders_.fetch_add( 1, std::memory_order_relaxed );
+    if( !handOff && seekMade ) tailRestarts_.fetch_add( 1, std::memory_order_relaxed );
+    tailRestartWanted_ = false;
+    tailComeIn_        = false;
+    tailExhausted_     = false;
+    tailWorker_.post( tailLive_, tailPlan_ );
+    return true;
 }
 
 // QBX-481: is a restart this pump requested still to be made by the worker?
@@ -1463,6 +1693,9 @@ bool LiveGraphPump::tailRestartPending()
 const float *const *LiveGraphPump::tailBlockAt( offset_t pos, length_t frames, bool runOut )
 {
     if( !tailLive_ || tailExhausted_ || tailPtrs_.empty() ) return nullptr;
+    // QBX-485: a take-back asked and not made yet - the old buffer belongs
+    // to the timeline left, and the members are not the tail's.
+    if( tailTakeBackWanted_ ) return nullptr;
     // QBX-481: a restart requested and not made yet - the old buffer belongs
     // to the timeline left. Made once the worker's count moved past the one
     // read at the request and the buffer starts where the pump asked (a later
@@ -1471,7 +1704,13 @@ const float *const *LiveGraphPump::tailBlockAt( offset_t pos, length_t frames, b
     const twLiveTail::State st = tailLive_->state();
     if( !tailLive_->playable() ) return nullptr;
     // Still written to (or held for a restart, with nothing more coming).
-    const bool open = st == twLiveTail::State::Running || st == twLiveTail::State::Restart;
+    // QBX-485: a tail TAKEN BACK and not restarted yet (Restart with no
+    // position: the monitor's retake(), the seek it was taken back for not
+    // seen here yet) is NOT being written - the old buffer plays on at the
+    // old position as a complete one, never run out and cancelled.
+    const bool open = st == twLiveTail::State::Running ||
+                      ( st == twLiveTail::State::Restart &&
+                        tailLive_->restartTo_.load( std::memory_order_seq_cst ) >= 0 );
     const offset_t X   = tailLive_->startPos();
     const length_t w   = tailLive_->written();
     const length_t cap = tailLive_->capFrames();
@@ -1494,7 +1733,11 @@ const float *const *LiveGraphPump::tailBlockAt( offset_t pos, length_t frames, b
         if( open && (offset_t)w < need ) return nullptr;
         if( avail <= 0 ) return nullptr;
         tailComeIn_ = false;
-        fadeIn      = off > 0;
+        // QBX-485: a restart made LATE (a take-back the monitor answered after
+        // the reposition: the blocks before it went without) comes in faded
+        // wherever it starts.
+        fadeIn      = off > 0 || tailLateComeIn_;
+        tailLateComeIn_ = false;
         if( fadeIn ) tailRestartFadeIns_.fetch_add( 1, std::memory_order_relaxed );
     }
     bool fadeOut = false;

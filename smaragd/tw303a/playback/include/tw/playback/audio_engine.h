@@ -364,12 +364,23 @@ public:
      * It used to come in hard while the ring faded in: a dip of the arriving
      * track over the ring's fade. Counted apart, liveArmSeamFades().
      */
+    // QBX-485 (playback inv. 34): THE RETAKE SEAM, the arm seam's twin for a
+    // take-back (twLiveMixRing::setRetake): the page in hand at this position
+    // is of [retakeFrom, retakeTo) - it HOLDS the departing members, the ring
+    // refuses them - and this one is at least retakeTo and lacks them while
+    // the ring sums them again: crossfaded in from the page in hand, the ring
+    // faded in over the same frames (reported as liveArmSeamStarted()). A page
+    // in hand older than retakeFrom lacks them as the new one does: no seam.
     void setLiveSeam(std::uint64_t epoch, std::uint32_t fadeFrames,
-                     std::uint64_t armEpoch = 0)
+                     std::uint64_t armEpoch = 0,
+                     std::uint64_t retakeFrom = 0, std::uint64_t retakeTo = 0)
     {
         liveSeamEpoch_ = epoch; liveSeamFade_ = fadeFrames;
         liveArmSeamEpoch_ = armEpoch; liveArmSeamStarted_ = false;
+        liveRetakeFrom_ = retakeFrom; liveRetakeTo_ = retakeTo;
     }
+    std::uint64_t liveRetakeSeamFades() const
+    { return liveRetakeSeamFades_.load( std::memory_order_relaxed ); }
     std::uint64_t liveSeamFades() const
     { return liveSeamFades_.load( std::memory_order_relaxed ); }
     // QBX-444: whether the LAST pull began an arm seam's crossfade (it begins
@@ -695,6 +706,9 @@ private:
     uint64_t liveArmSeamEpoch_ = 0;  // RT: QBX-444, see setLiveSeam()
     bool liveArmSeamStarted_ = false;
     std::atomic<uint64_t> liveArmSeamFades_{0};
+    uint64_t liveRetakeFrom_ = 0;    // RT: QBX-485, see setLiveSeam()
+    uint64_t liveRetakeTo_   = 0;
+    std::atomic<uint64_t> liveRetakeSeamFades_{0};
     std::shared_ptr<twOutputPage> fadeOldPage_;   // RT: the old stream's page
     std::size_t fadeOldOffset_ = 0;  // RT: frame in fadeOldPage_ of fade frame 0
     uint32_t fadeLen_ = 0;           // RT: N of the running crossfade

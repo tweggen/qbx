@@ -156,6 +156,14 @@ public:
      */
     void transportAboutToChange( bool playing );
     void seeked();
+    /// QBX-485 (playback inv. 34, shell inv. 97 item 3 (k) as amended): a
+    /// locate while playing is ABOUT to be requested - called before the
+    /// engine is told, so the RT cannot jump first. A disarm tail still
+    /// pre-rendered is HELD (the monitor's claim waits until the pump has
+    /// made its restart); one already claimed is TAKEN BACK (the departing
+    /// members re-owned and wired out again) so the pump can restart it at
+    /// the new position from the first block there.
+    void aboutToSeek();
     /**
      * The OUTPUT DEVICE was changed (Options -> Audio, `set-output-device`),
      * AFTER `twSpeaker::setOutputDevice()` stored the new id (QBX-387, shell
@@ -331,6 +339,10 @@ public:
     static void setTailCapForTest( qint64 frames );
     /// TEST SEAM (QBX-481): twLiveTail::setPaceForTest().
     static void setTailPaceForTest( double speed );
+    /// QBX-485 test seam: the disarm tail's stage - 0 none, 1 pre-rendered
+    /// (the members the tail's), 2 handed back (claimed, released).
+    int tailStageForTest() const
+    { return tailStage_ == TailStage::None ? 0 : tailStage_ == TailStage::PreRender ? 1 : 2; }
     /// How many openLive() calls the speaker refused for a rate mismatch.
     std::uint64_t rateRefusals() const;
     /// Human-readable state for the head tooltip and the testkit.
@@ -858,6 +870,21 @@ private:
     quint64 tailPreRenders_ = 0, tailCompletes_ = 0, tailCancels_ = 0, tailRunOuts_ = 0;
     quint64 tailFramesRendered_ = 0, tailFramesPlayed_ = 0, tailWaits_ = 0;
     quint64 tailRestarts_ = 0, tailSeekRestarts_ = 0;   // QBX-481
+    // QBX-485: take-backs (a seek or a wrap after the claim), the claim holds
+    // a seek set and the ones that ran out before the pump made the restart,
+    // and the restarts the pump made on its own thread with the frames it
+    // rendered so - over every tail, the one in flight included.
+    quint64 tailTakeBacks_ = 0, tailSeekHolds_ = 0, tailHoldExpiries_ = 0;
+    quint64 tailPumpRestarts_ = 0, tailPumpFrames_ = 0;
+    qint64  seekHoldMs_ = 0;
+    /// How long a seek's claim hold lasts at most when the pump never makes
+    /// a restart for it (a locate onto the timeline being played).
+    static constexpr int kSeekHoldMaxMs = 1000;
+    // QBX-485: TAKE THE DEPARTING MEMBERS BACK (the hand-back's reverse, in
+    // the arm order: lane, retake window, exclusion, drain, ownership), back
+    // to the pre-render with the tail moved on to Restart. False when the
+    // tail is not a claimed one while playing.
+    bool takeBackTail_();
     // plugins inv. 71's counter (liveReleasedRenders) over the hand-backs
     // only: its value when the tail in flight began, and the renders of
     // released processors by a live thread summed over every hand-back from

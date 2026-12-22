@@ -5277,6 +5277,34 @@ race on freed memory, which a passing run cannot show).
        paces the worker to N x realtime, so that a seek can land inside the
        pre-render. Gates: `live_handback_seek_restart`, and
        `live_handback_no_doubling`'s seek section (restarted, completed).
+       A SEEK AFTER THE CLAIM TAKES THE TAIL BACK, AND NO SEEK LEAVES A GAP
+       (QBX-485, 2026-12-22; playback inv. 34; the author's `seek-after-
+       handback-claim-takes-tail-back`, `seek-inside-handback-no-gap`). This
+       corrects the paragraph above in three places. (1) `SApplication::
+       setGlobalLocatorPos()` calls `aboutToSeek()` before the engine is
+       told: in the PreRender stage it HOLDS the claim (`twLiveTail::
+       holdForSeek()`) until the pump has made the seek's restart, or for
+       `kSeekHoldMaxMs` (1000) - so a cheap tail, done ~10 ms after the
+       disarm, is no longer claimed between the seek and the pump's sight of
+       it (`live_handback_no_doubling` on CI's fast runner: claimed, then
+       ended at the jump). `seeked()` no longer calls a positionless
+       `requestRestart()`. (2) In the Handback stage it TAKES THE MEMBERS
+       BACK (`takeBackTail_()`, in the arm's order: captures asked, lane
+       owned, the retake window `twLiveMixRing::setRetake(T, T2)` and an
+       arm's page hold before the bump, exclusion, drain, ownership last),
+       back to the PreRender stage with the tail in `Restart`. A wrap, which
+       no one announces, is taken back when the pump asks
+       (`twLiveTail::takeBackWanted()`, read by `checkDisarmTail_()`'s poll),
+       late by that poll. (3) The pump makes every restart itself, so the
+       departing track sounds from the first block after the seek (playback
+       inv. 34 (a)). The ring's retake windows are cleared at
+       `finishDisarm()`. `describe()`'s APPENDED `tailTakeBacks=
+       tailSeekHolds= tailHoldExpiries= tailPumpRestarts= tailPumpFrames=
+       retakeSeamFades=`; `tailRestarts=` counts a seek's or a wrap's
+       restarts, not a re-render at the seek's own request. The verb
+       `wait-live-handback` waits for a stage (a test seam). Gates:
+       `live_handback_seek_restart` (S), (H), (P), (C), `playback_test`
+       "QBX-454" (7h), (8), (8w).
    (Corrections 2026-12-19, QBX-454: LIMITS (1) - the RING-SIDE step is
    fixed: nothing renders the released instrument between the freeze path's
    pages, so the ring's copy is the live run's own continuation up to the
