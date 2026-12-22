@@ -298,6 +298,24 @@ public:
     // (or the harness driving it).
     bool joinActiveForTest() const { return join_ && !joinDone_; }
 
+    // --- QBX-482 (playback inv. 33): A STAYING TRACK'S RE-CHASE ON THE JOIN
+    // WORKER. Staying generators whose mapping changed on a kept run (their
+    // lag moved) that the pump handed to its join worker instead of chasing
+    // them itself (rechases(); a job may carry them with or without
+    // arriving tracks, and its hand-back, lateness and cancel count in
+    // joinHandBacks() / joinLate() / joinCancels()), the re-chases whose
+    // track was faded out at `want` (the worker not done there: the run's
+    // continuation at the old lag faded over the plan's crossfade), those
+    // first heard past `want` and so faded in, and the frames from `want` to
+    // their first sound, summed per job (0 when played at `want`).
+    std::uint64_t rechases()          const { return rechases_.load( std::memory_order_relaxed ); }
+    std::uint64_t rechaseFadeOuts()   const { return rechaseFadeOuts_.load( std::memory_order_relaxed ); }
+    std::uint64_t rechaseFadeIns()    const { return rechaseFadeIns_.load( std::memory_order_relaxed ); }
+    std::uint64_t rechaseGapFrames()  const { return rechaseGapFrames_.load( std::memory_order_relaxed ); }
+    /// QBX-482: adoptions that asked for their own kept reposition because
+    /// the plan moved a staying generator's mapping without one (inv. 33).
+    std::uint64_t selfKeptRepositions() const { return selfKeptRepositions_.load( std::memory_order_relaxed ); }
+
 private:
     void loop();
     // Apply ONE reposition: move the position, clear the request, count it,
@@ -366,6 +384,10 @@ private:
     void releaseJoin( const twLivePlan &plan, bool forget );
     bool jm( int i ) const
     { return i >= 0 && (std::size_t)i < rs_.joinMask.size() && rs_.joinMask[(std::size_t)i] != 0; }
+    // QBX-482: `p` is a staying generator the join worker holds for a
+    // re-chase (from the post to the hand-back or the release). Pump thread.
+    bool rechaseHeld( const audio::twPluginSlotProcessor *p ) const
+    { return join_ && !joinDone_ && join_->holdsRechase( p ); }
 
     twLiveMixRing       &ring_;
     const twEngineClock &clock_;
@@ -454,6 +476,20 @@ private:
     std::vector<std::uint32_t>        joinRootFade_;
     std::vector<std::uint32_t>        joinPostFade_;
     std::vector<char>                 joinTmp_;
+    // QBX-482: per re-chase entry of the job (its order), a planar block
+    // scratch (widest x block) the pump plays from, the run's continuation
+    // at the old lag for the fade-out at `want` (widest x rechaseFadeN_,
+    // rendered when the job is posted; rechaseFadeOk_ 0 = none), and its
+    // fade-in done; whether the fade-out has been played and whether the
+    // re-chases have been heard yet. Allocated in the call that posts.
+    std::vector<float>                rechaseScratch_;
+    std::vector<float>                rechaseFadeOut_;
+    std::vector<char>                 rechaseFadeOk_;
+    std::vector<std::uint32_t>        rechaseRamp_;
+    std::size_t                       rechaseWidest_ = 1;
+    length_t                          rechaseFadeN_  = 0;
+    bool                              rechaseFadedOut_ = false;
+    bool                              rechaseHeard_    = false;
     bool                              joinStepForTest_ = false;
     twLiveTailWorker                  joinWorker_;
 
@@ -539,6 +575,11 @@ private:
     std::atomic<std::uint64_t> joinWaits_{ 0 };
     std::atomic<std::uint64_t> joinFadeIns_{ 0 };
     std::atomic<std::uint64_t> joinSoundFrames_{ 0 };
+    std::atomic<std::uint64_t> rechases_{ 0 };          // QBX-482
+    std::atomic<std::uint64_t> rechaseFadeOuts_{ 0 };
+    std::atomic<std::uint64_t> rechaseFadeIns_{ 0 };
+    std::atomic<std::uint64_t> rechaseGapFrames_{ 0 };
+    std::atomic<std::uint64_t> selfKeptRepositions_{ 0 };
     std::atomic<offset_t>      lastPos_{ 0 };
 };
 

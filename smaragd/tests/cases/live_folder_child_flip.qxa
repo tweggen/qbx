@@ -140,13 +140,21 @@
          12 cores): main 4c888ad8 holed 4 runs in 35 (1024 frames at 434176,
          the second disarm's first block, every time); with the early chase
          1 run in 35 had a hole - one COUNTED miss of 3072 frames at 434176,
-         the run exactly that account - and the rest neither. -->
-    <assert-frozen-lane minEarlyChases="4" minPreRollTracks="2" maxChaseMisses="1"
-                        maxChaseMissFrames="5120"/>
+         the run exactly that account - and the rest neither.
+         QBX-482 (playback inv. 33): Fold's re-chase is no longer the pump's.
+         Each flip hands Fold's instrument to the pump's JOIN WORKER (with
+         Late's arrival at the arms, alone at the disarms: 4 re-chases, no
+         early chase), which chases it while the pump renders Back on every
+         block, so there is no chase miss to allow any more: Back has NO
+         gap, with no chaseMissGaps allowance. A re-chase the worker has not
+         finished at the flip costs Fold's instrument alone a faded gap
+         (2048 frames at 434176 in one quiet run; the other three flips 0).
+         -->
+    <assert-frozen-lane minRechases="4" minPreRollTracks="2" maxChaseMisses="0"/>
     <assert-audio-continuity filename="flip.wav" channel="0"
                              startFrame="120000" frameCount="345000"
                              maxGapFrames="64" maxStep="-1"
-                             silenceLevel="0.002" chaseMissGaps="1"/>
+                             silenceLevel="0.002"/>
     <arm-track trackPath="0,3" armed="0"/>
     <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"/>
   </actions>

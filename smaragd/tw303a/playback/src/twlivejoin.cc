@@ -11,7 +11,8 @@ twLiveJoin::twLiveJoin( const twLivePlan &plan, const std::vector<char> &mask, s
                         std::atomic<std::uint64_t> *preRolls,
                         std::atomic<std::uint64_t> *preRollTracks,
                         std::atomic<std::uint64_t> *preRollFrames,
-                        std::atomic<std::uint64_t> *preRollReruns )
+                        std::atomic<std::uint64_t> *preRollReruns,
+                        std::vector<Rechase> rechase )
     : mask_( mask ),
       roots_( std::move( roots ) ),
       from_( from < want ? from : want ),
@@ -38,6 +39,19 @@ twLiveJoin::twLiveJoin( const twLivePlan &plan, const std::vector<char> &mask, s
         if( !mask_[ti] ) continue;
         for( const std::shared_ptr<audio::twPluginSlotProcessor> &sp : plan.tracks[ti].inserts )
             if( sp ) procs_.push_back( sp.get() );
+    }
+    // QBX-482: the re-chases' buffers and the worker's scratch for them.
+    rechase_ = std::move( rechase );
+    std::size_t widest = 1;
+    for( Rechase &r : rechase_ ) {
+        if( r.channels < 1 ) r.channels = 1;
+        rbuf_.emplace_back( (std::size_t)r.channels * (std::size_t)cap_, 0.0f );
+        widest = std::max<std::size_t>( widest, (std::size_t)r.channels );
+        if( r.proc ) widest = std::max<std::size_t>( widest, (std::size_t)std::max<idx_t>( r.proc->channelCount(), 1 ) );
+    }
+    if( !rechase_.empty() ) {
+        rscratch_.assign( widest * (std::size_t)block_, 0.0f );
+        rptrs_.assign( widest, nullptr );
     }
     rs_.pump         = false;
     rs_.frozenMisses = &frozenMisses_;
@@ -90,6 +104,25 @@ bool twLiveJoin::copyRoot( std::size_t r, offset_t pos, length_t n, float *dst,
     return true;
 }
 
+bool twLiveJoin::copyRechase( std::size_t e, offset_t pos, length_t n, float *dst,
+                              std::size_t stride ) const
+{
+    if( e >= rbuf_.size() || !dst || n <= 0 || state() != State::Complete ) return false;
+    const offset_t w = written();
+    if( pos < want_ || pos + (offset_t)n > w || pos < w - (offset_t)cap_ ) return false;
+    const idx_t       ch  = rechase_[e].channels;
+    const std::size_t cap = (std::size_t)cap_;
+    for( idx_t c = 0; c < ch; ++c ) {
+        const float *ring = rbuf_[e].data() + (std::size_t)c * cap;
+        float       *d    = dst + (std::size_t)c * stride;
+        std::size_t  at   = (std::size_t)( pos % (offset_t)cap );
+        const std::size_t first = std::min<std::size_t>( (std::size_t)n, cap - at );
+        std::copy( ring + at, ring + at + first, d );
+        if( first < (std::size_t)n ) std::copy( ring, ring + ( (std::size_t)n - first ), d + first );
+    }
+    return true;
+}
+
 bool twLiveJoin::workerStep( const twLivePlan &plan )
 {
     // The protocol of twLiveTail::renderBlock(): busy first, THEN the state,
@@ -121,6 +154,32 @@ bool twLiveJoin::workerStep( const twLivePlan &plan )
     for( std::size_t i = 0; i < plan.tracks.size() && i < mask_.size(); ++i )
         if( mask_[i] )
             twlive::renderLiveTrack( rs_, plan, (int)i, n, pos_, nullptr, 0, pre ? &mask_ : nullptr );
+
+    // QBX-482 (playback inv. 33): the re-chased staying generators, each
+    // ALONE at its new lag (no pass-through: the pump adds the track's own
+    // input where it would have rendered it). Their first render here is
+    // their reposition - the pump forgot their continuity when it posted the
+    // job - so the reset, the chase and the pre-roll are made HERE.
+    if( !pre && !rechase_.empty() ) {
+        const std::size_t cap = (std::size_t)cap_;
+        for( std::size_t e = 0; e < rechase_.size(); ++e ) {
+            const Rechase &r = rechase_[e];
+            if( !r.proc ) continue;
+            const std::size_t ch = rptrs_.size();
+            for( std::size_t c = 0; c < ch; ++c ) rptrs_[c] = rscratch_.data() + c * (std::size_t)B;
+            std::fill( rscratch_.begin(), rscratch_.end(), 0.0f );
+            r.proc->render( nullptr, rptrs_.data(), n, pos_, /*positional=*/true, plan.sampleRate,
+                            nullptr, nullptr, 0, nullptr, 0, r.lag );
+            for( idx_t c = 0; c < r.channels; ++c ) {
+                const float *s = rscratch_.data() + (std::size_t)c * (std::size_t)B;
+                float *ring = rbuf_[e].data() + (std::size_t)c * cap;
+                const std::size_t at    = (std::size_t)( pos_ % (offset_t)cap );
+                const std::size_t first = std::min<std::size_t>( (std::size_t)n, cap - at );
+                std::copy( s, s + first, ring + at );
+                if( first < (std::size_t)n ) std::copy( s + first, s + n, ring );
+            }
+        }
+    }
 
     if( !pre ) {
         const std::size_t stride = plan.scratchStride();

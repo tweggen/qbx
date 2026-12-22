@@ -3027,6 +3027,26 @@ std::uint64_t SLiveMonitor::pumpJoinCancels() const
     return pump_ ? pump_->joinCancels() : 0;
 }
 
+std::uint64_t SLiveMonitor::pumpRechases() const
+{
+    return pump_ ? pump_->rechases() : 0;
+}
+
+std::uint64_t SLiveMonitor::pumpRechaseFadeOuts() const
+{
+    return pump_ ? pump_->rechaseFadeOuts() : 0;
+}
+
+std::uint64_t SLiveMonitor::pumpRechaseFadeIns() const
+{
+    return pump_ ? pump_->rechaseFadeIns() : 0;
+}
+
+std::uint64_t SLiveMonitor::pumpRechaseGapFrames() const
+{
+    return pump_ ? pump_->rechaseGapFrames() : 0;
+}
+
 qint64 SLiveMonitor::pumpBlockFrames() const
 {
     std::shared_ptr<const twLivePlan> plan = pump_ ? pump_->plan() : nullptr;

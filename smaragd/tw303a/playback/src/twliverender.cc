@@ -252,13 +252,43 @@ void renderLiveTrack( twLiveRenderState &rs, const twLivePlan &plan, int index,
         // fresh run of it. Not in a chain pre-roll: the line's newest frames
         // there are the block's, not the ones before the pre-roll position.
         twLivePlan::DelayLine *bl = plan.findDelayLine( index, (int)si );
-        if( bl && !preRoll ) {
+        // QBX-482 (playback inv. 33): an insert the join worker holds for a
+        // re-chase is not rendered here - its output is the pass-through
+        // plus the worker's buffered block (or nothing while it waits).
+        twLiveRenderState::InsertSubst *sub = nullptr;
+        if( rs.pump )
+            for( twLiveRenderState::InsertSubst &e : rs.subst )
+                if( e.track == index && e.slot == (int)si ) { sub = &e; break; }
+        if( sub && !sub->render ) {
+            for( idx_t c = 0; c < nch; ++c ) {
+                const float *s = sig + (std::size_t)c * stride;
+                float       *d = dst + (std::size_t)c * stride;
+                std::copy( s, s + (std::size_t)frames, d );
+                if( sub->blk && !preRoll ) {
+                    const float *b = sub->blk + (std::size_t)c * sub->stride;
+                    for( length_t i = 0; i < frames; ++i ) d[i] += b[i];
+                }
+            }
+        } else if( bl && !preRoll ) {
             const BypassLineHistory hist( *bl );
             s->render( in, rs.outPtrs.data(), frames, pos, /*positional=*/true, plan.sampleRate,
                        nullptr, nullptr, 0, nullptr, 0, lag, &hist );
         } else {
             s->render( in, rs.outPtrs.data(), frames, pos, /*positional=*/true, plan.sampleRate,
                        nullptr, nullptr, 0, nullptr, 0, lag );
+        }
+        // QBX-482: a generator handed back before its fade-in was done
+        // finishes it here, on its own contribution only (the pass-through,
+        // the track's other material, is never faded).
+        if( sub && sub->render && !preRoll && sub->rampDone < sub->rampN ) {
+            const std::uint32_t d0 = sub->rampDone, N = sub->rampN;
+            for( idx_t c = 0; c < nch; ++c ) {
+                const float *s0 = sig + (std::size_t)c * stride;
+                float       *d  = dst + (std::size_t)c * stride;
+                for( length_t i = 0; i < frames && d0 + (std::uint32_t)i < N; ++i )
+                    d[i] = s0[i] + ( d[i] - s0[i] ) * ( (float)( d0 + (std::uint32_t)i ) / (float)N );
+            }
+            sub->rampDone = (std::uint32_t)std::min<std::uint64_t>( N, (std::uint64_t)d0 + (std::uint64_t)frames );
         }
         if( bl ) {
             if( s->bypassDelayFrames() > 0 ) {

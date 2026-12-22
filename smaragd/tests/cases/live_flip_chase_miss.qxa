@@ -20,6 +20,18 @@
   attribute. live_folder_child_flip bounds the same counter on the
   unforced flips.
 
+  QBX-482 (playback inv. 33; the author's
+  `live-rechase-of-staying-track-on-join-worker`): THE CLAIM IS NOW THE
+  OPPOSITE. Fold's re-chase is the pump's no longer: the kept reposition
+  hands Fold's instrument to the pump's JOIN WORKER beside Late's arrival,
+  the worker sleeps the slow chase, and the pump renders Back on every
+  block. So the same forced 100 ms chase is NO chase miss (main: one, 3072
+  frames on a quiet box), Back has no hole with no chaseMissGaps allowance,
+  and the re-chase is counted where it went (minRechases). Fold's
+  NassauDigital alone waits, faded out and back in. QBX-443's account itself
+  is still gated where the pump still chases: playback_test "QBX-443" (no
+  worker) and "QBX-482"'s join-off arm (one counted miss per heavy re-chase).
+
   Env (CMakeLists.txt): SMARAGD_CAPTURE_SPEED=1, RUN_SERIAL; no audio input
   backend (both armed tracks are MIDI instrument tracks).
 -->
@@ -92,7 +104,9 @@
          which is a live thread too and races the pump for the injection; so
          EVERY live chase of this arm is slow (count 8, cleared after it):
          Fold's early chase on the pump is the miss, Late's on the worker
-         only delays Late (it fades in), never the lane. -->
+         only delays Late (it fades in), never the lane.
+         QBX-482: Fold's chase is on the worker too now, so both slow
+         chases delay only Fold and Late (faded out and in), never Back. -->
     <wait-playhead position="216000" timeoutMs="30000"/>
     <inject-slow-chase ms="100" count="8"/>
     <arm-track trackPath="0,2" armed="1"/>
@@ -103,21 +117,19 @@
     <toggle-playback play="0"/>
     <dump-playback-capture filename="miss.wav" minFrames="295000"/>
 
-    <!-- COUNTED: the pump chased Fold's instrument early and missed ONCE
-         (QBX-442, playback inv. 24: Late ARRIVES, so its chain is pre-rolled
-         at adoption, counted in preRollTracks, not chased early). Its
-         frames are the RT's loss: 3072 measured on a quiet box; bounded at
-         8192, twice the catch-up bound, so a loaded runner whose pump falls
-         behind past a catch-up (and chases again, QBX-453) still reads as
-         this one miss and not as a failure of the count. -->
-    <assert-frozen-lane minEarlyChases="1" minPreRollTracks="1" minChaseMisses="1" maxChaseMisses="1"
-                        maxChaseMissFrames="8192"/>
-    <!-- ...and the hole on Back's channel IS that miss: a silent run the pump
-         did not count fails here. -->
+    <!-- COUNTED (QBX-482): Fold's instrument re-chased on the join worker,
+         with Late's arrival (one job; Late's chain pre-rolled there, counted
+         in preRollTracks), nothing chased early on the pump, and NO chase
+         miss. Main 3f2ef321: earlyChases=1 chaseMisses=1 chaseMissFrames=3072
+         (QBX-443's quiet-box measurement). -->
+    <assert-frozen-lane minRechases="1" minJoins="1" minPreRollTracks="1" maxChaseMisses="0"
+                        maxJoinLate="0"/>
+    <!-- ...and Back's channel has NO hole: the slow chase is the worker's,
+         the rest of the lane renders on every block (no chaseMissGaps). -->
     <assert-audio-continuity filename="miss.wav" channel="0"
                              startFrame="120000" frameCount="170000"
                              maxGapFrames="64" maxStep="-1"
-                             silenceLevel="0.002" chaseMissGaps="1"/>
+                             silenceLevel="0.002"/>
     <arm-track trackPath="0,2" armed="0"/>
     <arm-track trackPath="0,3" armed="0"/>
     <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"/>

@@ -1348,6 +1348,12 @@ Known debt:
     reset + chase + pre-roll by itself - QBX-453's loop one layer down
     (sabotage arm S2: the heavy generator reset on every block, playback_test
     QBX-453 (1)-(3)).
+    AMENDED BY QBX-482 (2026-12-22): a STAYING generator whose lag moved is
+    no longer chased by `chaseLive()` on the pump; the pump renders its old
+    run on for the fade-out (`renderLiveFadeOut()`, inv. 76) and its join
+    worker repositions it (playback inv. 33). `chaseLive()` remains the
+    path when no worker is running (a synchronous harness, or a join
+    already in flight).
 
 46. **THE PROCESSOR HOLDS TWO EVENT SOURCES.** `events_` is THE FEED
     (`setEventSource`, owned by `STrack::syncInstrumentSlot()`, also read by
@@ -2066,3 +2072,23 @@ different views of the same type.
     `qxa.plugin_param_values_rescan_no_livelock` (a report answering every
     reset during playback never reaches the slot; one invalidation; a reset
     qbx provokes after a save leaves the project clean).
+
+76. **A RE-CHASED GENERATOR'S OLD RUN IS RENDERED ON FOR ITS FADE-OUT, AT ITS
+    OLD LAG (QBX-482; playback inv. 33).** When the pump hands a staying
+    live-owned generator whose lag moved to its join worker, the worker's
+    first render is a reposition (reset, chase, pre-roll at the NEW lag), so
+    the sound the track had must fade out on the pump before that.
+    `renderLiveFadeOut( out, len, startPos, rate, lag )` renders the
+    continuation of the slot's current run: under the lock, for a live-owned
+    generator on a live thread at the prepared rate with continuity, and only
+    when `startPos - lag` is exactly `lastEnd_` (the OLD lag; anything else
+    returns false untouched), it runs the generator over `len` frames with no
+    input, the feed's events at their real offsets (`liveTx_.feedEnabled`)
+    and NO live source (it drains a ring whose events belong to the worker's
+    run), and advances `lastEnd_`. The pump then forgets the processor's
+    continuity, so the worker's render repositions it - one renderer at a
+    time, the worker's from the post on. Counted in `renderedFrames()`.
+    Gates: playback_test "QBX-482" (the fade-out's largest step < 0.01,
+    the heavy generator reset once; a light re-chase bit-identical, which
+    the fade-out's render does not disturb because the worker's reposition
+    starts the run over).

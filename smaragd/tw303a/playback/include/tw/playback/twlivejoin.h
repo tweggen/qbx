@@ -59,11 +59,28 @@ public:
     // state the worker carries on. `preRolls`/`preRollTracks`/
     // `preRollFrames`/`preRollReruns`: the pump's counters (may be null), the
     // worker's pre-roll is counted in them as the pump's own was.
+    //
+    // QBX-482 (playback inv. 33): `rechase` - STAYING GENERATORS whose
+    // mapping changed on this kept run (their lag moved, e.g. a folder
+    // instrument's 0 <-> 4800 when D moves). The worker renders each ALONE
+    // (no pass-through: the pump adds the track's own input) at `want` and on,
+    // at its new lag - its first render there is its reposition: reset,
+    // chase, pre-roll - into a buffer of its own, beside the roots', up to
+    // the same frontier. `mask` may be empty of tracks when only re-chases
+    // are posted.
+    struct Rechase {
+        std::shared_ptr<audio::twPluginSlotProcessor> proc;
+        std::uint32_t lag      = 0;   // the NEW lag (insertLin) it is rendered at
+        idx_t         channels = 1;   // the track's width: what the pump adds
+        int           track    = -1;  // in the plan the job was posted with
+        int           slot     = -1;
+    };
     twLiveJoin( const twLivePlan &plan, const std::vector<char> &mask, std::vector<int> roots,
                 offset_t from, offset_t want, const twLiveRenderState &pumpRs,
                 std::atomic<std::uint64_t> *preRolls, std::atomic<std::uint64_t> *preRollTracks,
                 std::atomic<std::uint64_t> *preRollFrames,
-                std::atomic<std::uint64_t> *preRollReruns );
+                std::atomic<std::uint64_t> *preRollReruns,
+                std::vector<Rechase> rechase = {} );
     ~twLiveJoin() override;
 
     twLiveJoin( const twLiveJoin & )            = delete;
@@ -94,6 +111,17 @@ public:
     // The processors the worker renders (every insert of every masked
     // track), for the pump's identity checks.
     const std::vector<const audio::twPluginSlotProcessor *> &processors() const { return procs_; }
+    // QBX-482: the re-chased staying generators (not in processors(): their
+    // tracks are the pump's).
+    const std::vector<Rechase> &rechases() const { return rechase_; }
+    bool holdsRechase( const audio::twPluginSlotProcessor *p ) const
+    {
+        for( const Rechase &r : rechase_ ) if( r.proc.get() == p ) return true;
+        return false;
+    }
+    // PUMP THREAD, only once Complete: re-chase `e`'s frames [pos, pos + n),
+    // as copyRoot().
+    bool copyRechase( std::size_t e, offset_t pos, length_t n, float *dst, std::size_t stride ) const;
 
     // PUMP THREAD: the block the pump renders now. The worker's target.
     void setPumpAt( offset_t pos ) { pumpAt_.store( pos, std::memory_order_release ); }
@@ -130,6 +158,12 @@ private:
     length_t                                   cap_ = 0;
     // One circular buffer per root, planar: rootCh_[r] x cap_.
     std::vector<std::vector<float> >           buf_;
+    // QBX-482: the re-chases, one circular buffer each (channels x cap_), and
+    // the worker's render scratch for them (widest x block) with its pointers.
+    std::vector<Rechase>                       rechase_;
+    std::vector<std::vector<float> >           rbuf_;
+    std::vector<float>                         rscratch_;
+    std::vector<float *>                       rptrs_;
 
     std::atomic<int>      state_{ (int)State::Running };
     std::atomic<offset_t> written_{ 0 };

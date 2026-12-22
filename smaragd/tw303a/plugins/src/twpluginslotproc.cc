@@ -1541,6 +1541,35 @@ bool twPluginSlotProcessor::catchUpLive( offset_t startPos, int sampleRate,
     return true;
 }
 
+// THE RUN'S LAST FRAMES, FOR A FADE-OUT (QBX-482; plugins inv. 76). What
+// render() would make of the next `len` frames of a live-owned generator's
+// run - its continuation at the OLD lag - without the pass-through and
+// without the live source: the pump fades them out at the block where it
+// hands the generator to its join worker for a re-chase at a new mapping, so
+// the track is faded, not cut. Declines (false, untouched) for anything that
+// would not continue the run there.
+bool twPluginSlotProcessor::renderLiveFadeOut( sample_t **out, length_t len, offset_t startPos,
+                                               int sampleRate, std::uint32_t lag )
+{
+    if( !out || len <= 0 ) return false;
+    std::lock_guard<std::mutex> lock( mutex_ );
+    if( !isGenerator_ || !liveOwned_ || instances_.empty() || !haveLastEnd_ ) return false;
+    if( !twRtThreadGuard::onLiveThread() ) return false;
+    if( sampleRate > 0 && sampleRate != preparedRate_ ) return false;
+    const offset_t mat = startPos - (offset_t)lag;
+    if( mat != lastEnd_ ) return false;
+    ensureScratch_nolock();
+    renderedFrames_.fetch_add( (std::uint64_t)len, std::memory_order_relaxed );
+    pageBlock_.clear();
+    if( events_ && liveTx_.feedEnabled )
+        events_->collect( (std::int64_t)mat, (std::int64_t)len, pageBlock_ );
+    for( idx_t c = 0; c < nChannels_; ++c )
+        if( out[c] ) std::fill( out[c], out[c] + len, 0.0f );
+    runGenerator_nolock( nullptr, out, len, mat, pageBlock_, false, sampleRate );
+    lastEnd_ = mat + (offset_t)len;
+    return true;
+}
+
 // THE GENERATOR'S REPOSITION (plugins inv. 40), one body for render()'s
 // discontinuous page and for chaseLive() (QBX-443, inv. 45a as amended).
 void twPluginSlotProcessor::repositionGenerator_nolock( offset_t mat, int sampleRate,

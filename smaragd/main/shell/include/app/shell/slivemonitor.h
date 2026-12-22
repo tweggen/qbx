@@ -383,6 +383,15 @@ public:
     std::uint64_t pumpJoinHandBacks() const;
     std::uint64_t pumpJoinLate() const;
     std::uint64_t pumpJoinCancels() const;
+    /// QBX-482 (playback inv. 33): staying generators whose re-chase the pump
+    /// handed to its join worker, those faded out at the republish, those
+    /// faded back in, and the frames from the republish to their first sound
+    /// (LiveGraphPump::rechases(), rechaseFadeOuts(), rechaseFadeIns(),
+    /// rechaseGapFrames()); 0 without a pump. Cumulative over the pump's life.
+    std::uint64_t pumpRechases() const;
+    std::uint64_t pumpRechaseFadeOuts() const;
+    std::uint64_t pumpRechaseFadeIns() const;
+    std::uint64_t pumpRechaseGapFrames() const;
     /// The pump's block length, for turning those frames into blocks; 0
     /// without a pump or a plan.
     qint64 pumpBlockFrames() const;
