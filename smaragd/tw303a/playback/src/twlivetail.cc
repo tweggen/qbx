@@ -97,6 +97,9 @@ void twLiveTail::cancel()
 
 bool twLiveTail::claimForHandBack()
 {
+    // QBX-485: a seek the monitor was told of and the pump has not made yet
+    // holds the members where they are (dropped by the pump's restart).
+    if( seekHold_.load( std::memory_order_seq_cst ) ) return state() == State::Cancelled;
     int expect = (int)State::Complete;
     state_.compare_exchange_strong( expect, (int)State::Released, std::memory_order_seq_cst );
     const State s = state();
@@ -109,10 +112,60 @@ bool twLiveTail::requestRestart( offset_t at )
     // takes the position (renderBlock()).
     if( at >= 0 ) restartTo_.store( at, std::memory_order_seq_cst );
     int s = state_.load( std::memory_order_acquire );
-    while( s == (int)State::Running || s == (int)State::Complete )
-        if( state_.compare_exchange_weak( s, (int)State::Restart, std::memory_order_seq_cst ) )
-            return true;
-    return s == (int)State::Restart;
+    bool ok = false;
+    for( ;; ) {
+        if( s == (int)State::Running || s == (int)State::Complete ) {
+            if( state_.compare_exchange_weak( s, (int)State::Restart, std::memory_order_seq_cst ) ) {
+                ok = true;
+                break;
+            }
+            continue;
+        }
+        ok = s == (int)State::Restart;
+        break;
+    }
+    // QBX-485: the monitor's claim hold is dropped by the pump once the seek
+    // it was held for is made (dropSeekHold(), after this: the state has
+    // left Complete, so the claim cannot slip in between).
+    return ok;
+}
+
+bool twLiveTail::requestTakeBack( offset_t at )
+{
+    if( state() != State::Released ) return false;
+    takeBackTo_.store( at < 0 ? 0 : at, std::memory_order_seq_cst );
+    return state() == State::Released;
+}
+
+bool twLiveTail::retake( offset_t at )
+{
+    // The position first (the worker and the pump read the state, then it).
+    restartTo_.store( at, std::memory_order_seq_cst );
+    int expect = (int)State::Released;
+    if( !state_.compare_exchange_strong( expect, (int)State::Restart, std::memory_order_seq_cst ) )
+        return false;
+    takeBackTo_.store( -1, std::memory_order_seq_cst );
+    takeBacks_.fetch_add( 1, std::memory_order_relaxed );
+    return true;
+}
+
+bool twLiveTail::pumpTake( int timeoutUs )
+{
+    // Dekker with renderBlock(): the pump stores the hold and THEN reads
+    // busy_; the worker stores busy_ and THEN reads the hold (both seq_cst).
+    // So either the worker sees the hold and renders nothing, or the pump
+    // sees it busy and waits for its block to end.
+    pumpHeld_.store( true, std::memory_order_seq_cst );
+    if( !busy_.load( std::memory_order_seq_cst ) ) return true;
+    const auto until = std::chrono::steady_clock::now() + std::chrono::microseconds( timeoutUs );
+    while( busy_.load( std::memory_order_seq_cst ) ) {
+        if( std::chrono::steady_clock::now() >= until ) {
+            pumpHeld_.store( false, std::memory_order_seq_cst );
+            return false;
+        }
+        std::this_thread::yield();
+    }
+    return true;
 }
 
 bool twLiveTail::waitIdle( int timeoutMs ) const
@@ -123,7 +176,10 @@ bool twLiveTail::waitIdle( int timeoutMs ) const
         // both seq_cst; a canceller stores the state and THEN reads busy_.
         // So either the worker sees the cancel and never starts, or the
         // canceller sees it busy and waits for the block to end.
-        if( !busy_.load( std::memory_order_seq_cst ) && state() != State::Running ) return true;
+        // QBX-485: nor while the PUMP holds it (it renders it at a seek).
+        if( !busy_.load( std::memory_order_seq_cst ) && !pumpHeld_.load( std::memory_order_seq_cst ) &&
+            state() != State::Running )
+            return true;
         if( std::chrono::steady_clock::now() >= until ) return false;
         std::this_thread::sleep_for( std::chrono::microseconds( 200 ) );
     }
@@ -168,8 +224,30 @@ bool twLiveTail::handOff( offset_t start, const twLivePlan &planRef,
 
 bool twLiveTail::renderBlock( const twLivePlan &plan )
 {
-    busy_.store( true, std::memory_order_seq_cst );
-    struct Idle { std::atomic<bool> &b; ~Idle() { b.store( false, std::memory_order_seq_cst ); } } idle{ busy_ };
+    bool more = false;
+    std::uint64_t n0 = 0, n1 = 0;
+    {
+        busy_.store( true, std::memory_order_seq_cst );
+        struct Idle { std::atomic<bool> &b; ~Idle() { b.store( false, std::memory_order_seq_cst ); } } idle{ busy_ };
+        // QBX-485: the pump holds the tail (it renders it itself at a seek).
+        if( pumpHeld_.load( std::memory_order_seq_cst ) ) return false;
+        n0   = framesRendered_.load( std::memory_order_relaxed );
+        more = renderBlockImpl( plan );
+        n1   = framesRendered_.load( std::memory_order_relaxed );
+    }
+    // TEST SEAM (QBX-481): the WORKER's pace - it widens the pre-render
+    // window a seek or a wrap must land in. QBX-485: slept OUTSIDE the busy
+    // window, so it slows the worker's throughput but never the pump's take
+    // at a seek (a real heavy instrument's cost there is playback_test's
+    // HeavyGen, charged to the clock), and not the pump's own render.
+    if( const double pace = paceForTest(); pace > 0.0 && plan.sampleRate > 0 && n1 > n0 )
+        std::this_thread::sleep_for( std::chrono::microseconds(
+            (std::int64_t)( 1e6 * (double)( n1 - n0 ) / ( (double)plan.sampleRate * pace ) ) ) );
+    return more;
+}
+
+bool twLiveTail::renderBlockImpl( const twLivePlan &plan )
+{
     // QBX-481: A RESTART (a seek or a loop wrap while this worker still held
     // the members) IS MADE HERE, between two blocks, by the thread that
     // renders them: the buffer starts over at the position the pump named,
@@ -316,10 +394,6 @@ bool twLiveTail::renderBlock( const twLivePlan &plan )
     written_.store( w + n, std::memory_order_release );
     framesRendered_.fetch_add( (std::uint64_t)n, std::memory_order_relaxed );
     g_totalRendered.fetch_add( (std::uint64_t)n, std::memory_order_relaxed );
-    // TEST SEAM (QBX-481): a heavy departing instrument's pace.
-    if( const double pace = paceForTest(); pace > 0.0 && plan.sampleRate > 0 )
-        std::this_thread::sleep_for( std::chrono::microseconds(
-            (std::int64_t)( 1e6 * (double)n / ( (double)plan.sampleRate * pace ) ) ) );
     if( last ) {
         int expect = (int)State::Running;
         if( state_.compare_exchange_strong( expect, (int)State::Complete ) ) {

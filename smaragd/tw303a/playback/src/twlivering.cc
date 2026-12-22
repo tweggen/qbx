@@ -21,6 +21,28 @@ twLiveMixOutcome gateEpoch( const twLiveRingEntry &entry, const twLiveMixGate &g
     if( prime == 0 && gate.cutEpoch != 0 && entry.planGen < gate.cutBeforeGen )
         prime = gate.cutEpoch;
 
+    // QBX-485 (inv. 34): THE RETAKE WINDOWS. An entry of the departing
+    // members (its flux tagged as theirs) after a take-back: the page holds
+    // them inside a window, and a retaken disarm lacks them again past its
+    // window's end, so the plain `rootEpoch >= prime` below would refuse it
+    // there (a drop) and sum it inside an earlier window (a doubling).
+    // An entry that IS the flux (wholeTag: a lane whose output is the
+    // flipping member) is gated whole by the same windows.
+    const std::uint64_t etag = entry.fluxTag != 0 ? entry.fluxTag : entry.wholeTag;
+    if( gate.retakeN > 0 && etag != 0 ) {
+        bool tagged = false;
+        for( int i = 0; i < gate.retakeN && i < 4; ++i )
+            if( gate.retakeTag[i] == etag ) tagged = true;
+        if( tagged ) {
+            if( departingHeld( gate.rootEpoch, prime, etag, gate ) )
+                return twLiveMixOutcome::EpochResummed;
+            // An arm entry keeps its own gate (a re-armed member's).
+            if( entry.flipEpoch != 0 && gate.rootEpoch < entry.flipEpoch )
+                return twLiveMixOutcome::EpochNotYetFlipped;
+            return twLiveMixOutcome::Summed;
+        }
+    }
+
     if( prime != 0 ) {
         // DISARM. The last blocks of the plan carry the epoch the root reaches
         // once the track is back in the frozen sum. Until a page that new
@@ -40,6 +62,24 @@ twLiveMixOutcome gateEpoch( const twLiveRingEntry &entry, const twLiveMixGate &g
             return twLiveMixOutcome::EpochNotYetFlipped;
     }
     return twLiveMixOutcome::Summed;
+}
+
+bool departingHeld( std::uint64_t epoch, std::uint64_t prime, std::uint64_t tag,
+                    const twLiveMixGate &gate )
+{
+    bool held = prime != 0 && epoch >= prime;
+    const int n = gate.retakeN < 4 ? gate.retakeN : 4;
+    for( int i = 0; i < n; ++i ) {
+        if( tag != 0 && gate.retakeTag[i] != tag ) continue;
+        // The disarm this entry is gated on was taken back: from the
+        // window's end the pages lack the members again.
+        if( prime != 0 && gate.retakeFrom[i] == prime && epoch >= gate.retakeTo[i] ) held = false;
+    }
+    for( int i = 0; i < n; ++i ) {
+        if( tag != 0 && gate.retakeTag[i] != tag ) continue;
+        if( epoch >= gate.retakeFrom[i] && epoch < gate.retakeTo[i] ) held = true;
+    }
+    return held;
 }
 
 twLiveMixOutcome gateEntry( const twLiveRingEntry &entry, const twLiveMixGate &gate )
@@ -233,6 +273,7 @@ void mixStream( float *const *out, std::size_t outChannels, std::size_t frames,
         gate.cutBeforeGen = ring.disarmCutBeforeGen();
         gate.cutFluxTag   = ring.disarmCutFluxTag();
     }
+    if( gate.retakeN == 0 ) ring.loadRetakes( gate );   // QBX-485
     if( gate.haveRoot ) ring.noteServedRoot( gate.rootEpoch );
 
     std::size_t done = 0;
@@ -404,6 +445,11 @@ std::uint32_t mixStreamSpans( float *const *out, float **scratch, std::size_t ou
         return 0;
     }
     const std::uint64_t cut = gate.cutEpoch != 0 ? gate.cutEpoch : ring.disarmCutEpoch();
+    // QBX-485: the retake windows move the boundary the same way: a span
+    // that crosses into a page holding the departing members (or out of one)
+    // is a hard edge whichever epoch marks it.
+    twLiveMixGate wg = gate;
+    if( wg.retakeN == 0 ) ring.loadRetakes( wg );
     std::uint32_t hard = 0;
     std::size_t   off  = 0;
     for( int i = 0; i < nSpans && off < frames; ++i ) {
@@ -411,15 +457,17 @@ std::uint32_t mixStreamSpans( float *const *out, float **scratch, std::size_t ou
                                   ? frames - off
                                   : std::min<std::size_t>( frames - off, spans[i].frames );
         if( n == 0 ) continue;
-        if( i > 0 && cut != 0 && gate.haveRoot ) {
+        if( i > 0 && ( cut != 0 || wg.retakeN > 0 ) && gate.haveRoot ) {
             const std::uint64_t was = spans[i - 1].epoch, now = spans[i].epoch;
-            if( was < cut && now >= cut ) {
+            const bool heldWas = departingHeld( was, cut, 0, wg );
+            const bool heldNow = departingHeld( now, cut, 0, wg );
+            if( !heldWas && heldNow ) {
                 // The page brings the track back at its first frame: the
                 // ring's copy leaves there (the gate refuses it from here).
                 st.fadingOut = true;
                 st.fadeDone  = st.fadeFrames;
                 ++hard;
-            } else if( was >= cut && now < cut ) {
+            } else if( heldWas && !heldNow ) {
                 // The page drops it at its first frame: the ring's copy is
                 // in at unity there (the gate sums it from here).
                 st.fadingOut = false;
@@ -473,6 +521,7 @@ void twLiveMixRing::reset( std::uint32_t channels, std::uint32_t framesPerEntry,
     cutFluxTag_.store( 0, std::memory_order_relaxed );
     servedRoot_.store( 0, std::memory_order_relaxed );
     clearPageHolds();
+    clearRetakes();   // QBX-485
     resetStats();
 }
 
@@ -490,6 +539,62 @@ void twLiveMixRing::setPageHold( std::uint64_t epoch, std::uint64_t beforeGen )
 void twLiveMixRing::clearPageHolds()
 {
     for( HoldRecord &r : holds_r_ ) r.serial.store( 0, std::memory_order_seq_cst );
+}
+
+void twLiveMixRing::setRetake( std::uint64_t from, std::uint64_t to, std::uint64_t fluxTag )
+{
+    if( from == 0 || to <= from ) return;
+    const std::uint64_t serial = ++retakeSerialNext_;
+    RetakeRecord &r = retakes_r_[serial % kRetakeRecords];
+    r.serial.store( 0, std::memory_order_seq_cst );
+    r.from.store( from, std::memory_order_seq_cst );
+    r.to.store( to, std::memory_order_seq_cst );
+    r.tag.store( fluxTag, std::memory_order_seq_cst );
+    r.serial.store( serial, std::memory_order_seq_cst );
+}
+
+void twLiveMixRing::clearRetakes()
+{
+    for( RetakeRecord &r : retakes_r_ ) r.serial.store( 0, std::memory_order_seq_cst );
+}
+
+bool twLiveMixRing::retakeRecord( int i, std::uint64_t &serial, std::uint64_t &from,
+                                  std::uint64_t &to, std::uint64_t &fluxTag ) const
+{
+    if( i < 0 || i >= kRetakeRecords ) return false;
+    const RetakeRecord &r = retakes_r_[i];
+    const std::uint64_t s0 = r.serial.load( std::memory_order_seq_cst );
+    if( s0 == 0 ) return false;
+    from    = r.from.load( std::memory_order_seq_cst );
+    to      = r.to.load( std::memory_order_seq_cst );
+    fluxTag = r.tag.load( std::memory_order_seq_cst );
+    if( r.serial.load( std::memory_order_seq_cst ) != s0 ) return false;
+    serial = s0;
+    return from != 0 && to > from;
+}
+
+void twLiveMixRing::newestRetake( std::uint64_t &from, std::uint64_t &to ) const
+{
+    from = to = 0;
+    std::uint64_t best = 0;
+    for( int i = 0; i < kRetakeRecords; ++i ) {
+        std::uint64_t s = 0, f = 0, t = 0, g = 0;
+        if( !retakeRecord( i, s, f, t, g ) || s <= best ) continue;
+        best = s; from = f; to = t;
+    }
+}
+
+void twLiveMixRing::loadRetakes( twLiveMixGate &gate ) const
+{
+    gate.retakeN = 0;
+    for( int i = 0; i < kRetakeRecords && gate.retakeN < 4; ++i ) {
+        std::uint64_t s = 0, f = 0, t = 0, g = 0;
+        if( !retakeRecord( i, s, f, t, g ) ) continue;
+        gate.retakeFrom[gate.retakeN] = f;
+        gate.retakeTo[gate.retakeN]   = t;
+        gate.retakeTag[gate.retakeN]  = g;
+        ++gate.retakeN;
+    }
 }
 
 bool twLiveMixRing::pageHoldRecord( int i, std::uint64_t &serial, std::uint64_t &epoch,
@@ -537,7 +642,7 @@ float *twLiveMixRing::fluxWrite()
 void twLiveMixRing::commit( std::int64_t startPos, std::uint32_t frames,
                             std::uint64_t flipEpoch, std::uint64_t flipEpochPrime,
                             bool playing, std::uint64_t planGen,
-                            std::uint64_t fluxTag )
+                            std::uint64_t fluxTag, std::uint64_t wholeTag )
 {
     if( depth_ == 0 ) return;
     const std::uint64_t h = head_.load( std::memory_order_relaxed );
@@ -550,6 +655,7 @@ void twLiveMixRing::commit( std::int64_t startPos, std::uint32_t frames,
     s.flipEpochPrime = flipEpochPrime;
     s.planGen        = planGen;
     s.fluxTag        = fluxTag;
+    s.wholeTag       = fluxTag != 0 ? 0 : wholeTag;
     s.playing        = playing;
     // The release store is what publishes the SAMPLES written above, not just
     // the slot header.
@@ -577,6 +683,7 @@ bool twLiveMixRing::peekAt( std::uint32_t i, twLiveRingEntry &out ) const
     out.flipEpochPrime = s.flipEpochPrime;
     out.planGen        = s.planGen;
     out.fluxTag        = s.fluxTag;
+    out.wholeTag       = s.wholeTag;
     out.frames         = s.frames;
     out.playing        = s.playing;
     out.channels       = channels_;

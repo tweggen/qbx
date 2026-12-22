@@ -695,7 +695,13 @@ void AudioEngine::updateFrozenPage(uint64_t desiredPos, twComponent *root) {
                 twPageWidthUsable(currentFrozenPage_.get(), widthNow)) {
                 const bool disarmSeam = crosses(liveSeamEpoch_);
                 const bool armSeam    = crosses(liveArmSeamEpoch_);
-                if (disarmSeam || armSeam) {
+                // QBX-485: the retake seam - only from a page in hand that
+                // HOLDS the departing members (of the retake window).
+                const std::uint64_t inHand = currentFrozenPage_->contentEpoch.load();
+                const bool retakeSeam = liveRetakeTo_ != 0 &&
+                                        page->contentEpoch.load() >= liveRetakeTo_ &&
+                                        inHand >= liveRetakeFrom_ && inHand < liveRetakeTo_;
+                if (disarmSeam || armSeam || retakeSeam) {
                     fadeOldPage_   = currentFrozenPage_;
                     fadeOldOffset_ = (std::size_t)(desiredPos - (uint64_t)pageStartPos);
                     fadeLen_  = (uint32_t)std::min<uint64_t>(
@@ -706,6 +712,10 @@ void AudioEngine::updateFrozenPage(uint64_t desiredPos, twComponent *root) {
                 if (armSeam) {
                     liveArmSeamStarted_ = true;
                     liveArmSeamFades_.fetch_add(1, std::memory_order_relaxed);
+                }
+                if (retakeSeam && !armSeam) {
+                    liveArmSeamStarted_ = true;
+                    liveRetakeSeamFades_.fetch_add(1, std::memory_order_relaxed);
                 }
             }
             prevFrozenPage_ = currentFrozenPage_;

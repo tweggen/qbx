@@ -163,6 +163,30 @@ private:
 };
 
 /**
+ * `wait-live-handback` - TEST SEAM (QBX-485): waits (pumping events, so the
+ * monitor's poll runs) until the disarm tail in flight has been CLAIMED - its
+ * departing members handed back to the freeze path - or, `stage="prerender"`,
+ * is back in its pre-render (taken back), or `stage="none"`, is over. Fails
+ * after `timeoutMs` (default 5000). For a seek that must land AFTER the claim,
+ * deterministically: a cheap tail is claimed ~10 ms after the disarm.
+ */
+class SWaitLiveHandbackAction : public SAction
+{
+public:
+    SWaitLiveHandbackAction() = default;
+    QString name() const override
+    { return QStringLiteral( "wait-live-handback" ); }
+    QStringList knownAttributes() const override;
+    SApplyResult apply( SProject *project ) override;
+    void writeXml( QDomElement &elem ) const override;
+    bool readXml( const QDomElement &elem, int version ) override;
+
+private:
+    int stage_     = 2;
+    int timeoutMs_ = 5000;
+};
+
+/**
  * `inject-slow-chase` - TEST SEAM (QBX-443): the next `count` live chases of
  * a live-owned instrument on the pump thread each sleep `ms` first
  * (twPluginSlotProcessor::delayLiveChasesForTest): a chase that slow on the

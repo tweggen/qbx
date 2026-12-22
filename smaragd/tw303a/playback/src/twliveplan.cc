@@ -49,13 +49,18 @@ bool twLivePlan::finalize( const twLivePlan *previous )
     // itself (then the flux IS the entry, and the gate applies to it whole).
     {
         std::vector<int> keep;
+        bool hadOutput = false;
+        for( int f : fluxTracks ) if( f == outputTrack ) hadOutput = true;
         for( int f : fluxTracks )
             if( f >= 0 && f < (int)tracks.size() && f != outputTrack &&
                 std::find( keep.begin(), keep.end(), f ) == keep.end() )
                 keep.push_back( f );
         fluxTracks.swap( keep );
-        if( fluxTracks.empty() ) fluxTag = 0;
-        else if( fluxTag == 0 ) fluxTag = 1;
+        wholeFluxTag = 0;
+        if( fluxTracks.empty() ) {
+            if( hadOutput ) wholeFluxTag = fluxTag != 0 ? fluxTag : 1;   // QBX-485
+            fluxTag = 0;
+        } else if( fluxTag == 0 ) fluxTag = 1;
     }
 
     // QBX-454: THE TAIL'S MASK - every tail track and everything below it

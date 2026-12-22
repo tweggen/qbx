@@ -1314,6 +1314,11 @@ Invariants:
     at the new position. `live_handback_seek_restart` (S)/(H)/(P)/(W) bound
     the come-in end to end (2048, 2048, 3072 frames; the wrap silent only up
     to the onset) and assert one sine after it.
+    CORRECTED BY QBX-485 (inv. 34): items (1), (2) and (4) below are no
+    longer so. A seek after the claim TAKES THE TAIL BACK (a clean ownership
+    transfer, not a second renderer); the PUMP makes the restart, so there
+    is no come-in; the monitor holds its claim instead of a positionless
+    `requestRestart()`. (3) stands.
     NOT COVERED: (1) a seek AFTER the claim (the Handback stage, the freeze
     path owns the members) still ends the tail, and the track is silent at
     the new position until its page. Only a second renderer could fill that,
@@ -1364,7 +1369,11 @@ Invariants:
     reports no spans and keeps the one verdict. An ARM seam at a page
     boundary (the mirror, QBX-444) is gated per span but not made hard. At
     a hard edge where the page's copy and the ring's differ (a note held
-    past the cap, QBX-445), the edge steps by that difference.
+    past the cap, QBX-445), the edge steps by that difference. QBX-485 (inv.
+    34): the hard edge is where a span crosses into or out of a page that
+    HOLDS the departing members, the disarm cut's epoch or a retake window's
+    edge alike (`twlive::departingHeld()`); a take-back's own seam at one
+    position is the engine's retake seam, not a span edge.
 
 33. A STAYING GENERATOR WHOSE MAPPING MOVED IS RE-CHASED ON THE JOIN WORKER,
     AND ONLY THAT TRACK WAITS (QBX-482; the author's `live-rechase-of-
@@ -1508,6 +1517,154 @@ Invariants:
     arrival in flight is); a first arm on a fresh pump; the disarm-during-a-
     re-chase deferral is not exercised by any gate (no case disarms the
     re-chased track while its chase runs); Windows and macOS.
+
+34. A SEEK OR A WRAP INSIDE A HAND-BACK TAIL COSTS THE DEPARTING TRACK
+    NOTHING, BEFORE THE CLAIM OR AFTER IT (QBX-485; the author's
+    `seek-inside-handback-no-gap` and `seek-after-handback-claim-takes-tail-
+    back`, 2026-12-21). Inv. 31 restarted the tail on the WORKER, so the
+    departing track came in 2048 - 3072 frames late at the new position,
+    faded; and a seek after the monitor's CLAIM ended the tail, the track
+    silent until its re-summed page (38912 frames with the page parked 800
+    ms, `live_handback_seek_restart` (H) as measured on 3f2ef321). And a
+    cheap tail is claimed about 10 ms after the disarm, before the RT's jump
+    reaches the pump: on CI's fast runner `live_handback_no_doubling`'s seek
+    found its tail claimed and ended it (0 restarts, 1 cancel; main red
+    since #584).
+    (a) THE PUMP MAKES THE RESTART (`LiveGraphPump::restartTailOnPump()`). At
+    a seek or a wrap, before the block at the new position, the pump TAKES
+    the tail (`twLiveTail::pumpTake()`: the worker's block in flight is
+    awaited and the worker starts none while the pump holds it - Dekker on
+    `busy_` and `pumpHeld_`, seq_cst, so one renderer at a time), applies the
+    plan's transport to the members, and renders exactly the worker's work
+    on its own thread (`pumpStep()`, unpaced): the restart, the reposition
+    and inv. 24's chain pre-roll, and the blocks up to two past the position
+    - or, when the restart took long enough for the clock to move (a heavy
+    member's 4 s pre-roll), two past where the clock is now plus one, so the
+    catch-up that follows cannot run the buffer out. Then it gives the tail
+    back and re-posts it to the worker. A Pending tail at a seek is handed
+    off there and rendered the same way. THE SEEK'S OWN REQUEST
+    (`seeked()`'s `requestReposition()`, which reaches the pump before the RT
+    has moved: keepsTimeline) KEEPS THE QUEUED RUN while a tail is in flight
+    (`tailKeptRequests()`): starting over at an unmoved clock dropped the
+    blocks the pump had rendered of the departing members before their
+    hand-off, which only a chase with no lead left could re-render (measured:
+    1024 frames at the hand-off block in (S), (H) and (C)); and the jump that
+    follows it is a seek, never excused into a catch-up (QBX-453's excuse
+    would carry the tail on the timeline left). A reposition that still drops
+    the queue in front of the tail's buffer (another forced one) is
+    re-rendered by the tail on the pump from the clock. If the worker's
+    block does not end within 50 ms the restart falls back to inv. 31's
+    (counted, `tailPumpTakeMisses()`). The cost is the members' own seek
+    chase on the live thread: what it costs there while the track is still
+    armed (the staying tracks chase in the same block; inv. 29's rule -
+    chases off the critical path - covers arrivals and kept runs, not a
+    seek, which re-chases every track).
+    (b) THE CLAIM HOLD. `SApplication::setGlobalLocatorPos()` calls
+    `SLiveMonitor::aboutToSeek()` BEFORE `twSpeaker::requestSeek()`. A tail
+    still pre-rendered is held (`holdForSeek()`): `claimForHandBack()` fails
+    until the pump drops the hold at the seek's restart (`dropSeekHold()`;
+    not at a re-render on the seek's own request, which comes first), or the
+    monitor drops it after `kSeekHoldMaxMs` (1000; a locate the pump never
+    sees as leaving its timeline; `tailHoldExpiries`). This replaces inv.
+    31's positionless `requestRestart()` from `seeked()`.
+    (c) THE TAKE-BACK (Released -> Restart). A tail already claimed is TAKEN
+    BACK (`SLiveMonitor::takeBackTail_()`), in the arm's order (shell inv.
+    104): the asset captures asked, the lane owned, THE RETAKE WINDOW and an
+    arm's page hold published before the bump (`twLiveMixRing::setRetake(T,
+    T2, tag)`: root pages of epochs [T, T2) hold the members, T the disarm
+    epoch, T2 the bump's), the exclusion, the drain, and only then the
+    ownership (`setClosureOwned(true)`: each slot's own lock, so a freeze
+    render of a member in flight has ended when it returns, and the
+    ownership guard refuses any after it). Then the tail moves on to
+    `Restart` with no position (`retake()`), the stage is the pre-render
+    again, and the tail plan is republished. A tail in `Restart` with no
+    position is played as a complete buffer (never run out) until the pump
+    names the position. Announced (`aboutToSeek()`), the take-back is made
+    before the engine jumps and the pump restarts the tail at the seek as in
+    (a). A WRAP is announced by nobody: the pump, seeing a reposition with
+    the tail Released, ASKS (`requestTakeBack(at)`) and plays none of the old
+    buffer; the monitor's poll (10 ms) takes the members back, and the pump
+    restarts the tail where it then is, faded in (`tailLateTakeBacks()`).
+    THE GATE (`twlive::departingHeld()`): an entry of the departing members
+    (its flux tagged as theirs) is refused over a root page that holds them
+    and summed over one that lacks them: before the disarm, inside a retake
+    window, after a retaken disarm's window - whatever the entry's own
+    disarm epoch (0 once taken back). Up to `kRetakeRecords` (4) windows,
+    seqlock records like the page holds, cleared at `finishDisarm()`; inv.
+    32's hard span edges follow the same predicate. THE RETAKE SEAM: a page
+    of epoch >= T2 replacing, at the same position, a page in hand of [T,
+    T2) - the in-hand page holds the members, the new one lacks them while
+    the ring sums them again - is crossfaded and the ring faded in over the
+    same frames (`AudioEngine::setLiveSeam()`'s retake pair,
+    `liveRetakeSeamFades()`).
+    THE ARM WINDOW: the tail plan carries no arm gate, so a restart after
+    a wrap or a seek onto a root page frozen before the departing members
+    armed (a readahead slow to re-freeze, or a cycle's pre-fetched loop
+    start) summed the tail over a page that still HOLDS them - measured
+    doubled for 9 blocks in (W), 3 of 8 runs under the 10-spinner load. At
+    the disarm the monitor records the members' arm epoch A as a window
+    [1, A) (`setRetake`), so their entries are refused over such a page.
+    A lane whose output IS the departing member has no flux layer: the
+    plan keeps the flux's tag as `wholeFluxTag` and its entries carry it as
+    `twLiveRingEntry::wholeTag`, gated whole by the same windows (the
+    retake windows above included).
+    Counters (`describe()`, APPENDED): `tailTakeBacks= tailSeekHolds=
+    tailHoldExpiries= tailPumpRestarts= tailPumpFrames= retakeSeamFades=`;
+    `tailRestarts=` counts restarts at a seek or a wrap only, not a
+    re-render at a seek's own request (`twLiveTail::rerenders()`). Pump:
+    `tailPumpRestarts() tailPumpFrames() tailPumpTakeMisses()
+    tailTakeBackAsks() tailTakeBacks() tailLateTakeBacks()`. Test seams:
+    `LiveGraphPump::inTailRestartForTest()`; the qxa verb `wait-live-
+    handback` (the monitor's stage). `set-live-tail-pace` now sleeps
+    OUTSIDE the worker's busy window, so it slows the worker's throughput
+    and not the pump's take (a paced block in flight held the take 10.7 ms
+    and lost the block after the seek in (P), 5 of 9 runs).
+    Gates: `playback_test` "QBX-454" (4), (6), (7), (9): the RT's output is
+    BIT-IDENTICAL to the pump rendering the departing member itself from the
+    FIRST frame after the seek (0 of 30720 - 81920 frames differ, 0 in the
+    old come-in window, no fade-in), the pump renders the member only inside
+    its own restart (178448 frames there: the 4 s chase pre-roll and the
+    blocks), nothing renders a released processor. (7h) CI's order,
+    deterministic: the tail complete, the seek announced, the claim tried
+    before the pump sees the jump - it fails, the pump restarts. (8) the
+    claim made, the seek announced: taken back, bit-identical from the seek.
+    (8w) a wrap after the claim, the monitor answering one block late: the
+    member absent 2048 frames, then faded in and its own chased run (a note
+    held past the cap is chased where it restarts, QBX-445). (10) a 27x
+    departing instrument restarted on the pump at a seek: the staying track
+    dark 6144 frames, as with the track still armed (6144), and the tail
+    goes on (no run-out). "QBX-485 (inv. 34)" (7c): the retake window's
+    verdicts, and a pull over pages on both sides of a take-back, 0 frames
+    off with 3 hard edges. `live_handback_seek_restart` (S), (H), (P) and
+    (C) (the seek after the claim, waited for with `wait-live-handback`): no
+    silent run over 8 frames at the seek, like the armed reference (none of
+    64 frames or more over capture 140000 - 160000), and 5 tails restarted
+    with 1 taken back, none cancelled. `live_handback_no_doubling`'s seek
+    now holds the claim whichever order the runner gives.
+    NOT COVERED: (1) a WRAP after the claim goes without the departing
+    member from the wrap until the monitor's poll has taken it back and the
+    pump's next block (about 10 - 30 ms), then comes in faded: no one
+    announces a wrap, and only a second renderer could fill the gap. (2) The
+    restart's chase pre-roll is charged to the live thread at a seek, like an
+    armed heavy track's (a seek already re-chases every live track there);
+    a budgeted or worker-side restart that still meets the first block is
+    not done. (3) A seek the monitor is not told of first (a caller that
+    moves the engine without `setGlobalLocatorPos()`) after the claim is a
+    pump-side ask, as a wrap. (4) The order inside the take-back (ownership
+    last) is the arm's; no gate sabotages it. (5) A seek BACK by less than
+    the pump's lead plus a block, while a tail is in flight, is not seen by
+    the clock and, its request now keeping the queued run, is not
+    repositioned: every live track is silent until the clock reaches the
+    queued entries (at most the lead plus a block, ~3 blocks). (6) Two
+    guards are defensive and no arm catches them now that the seek's own
+    request keeps the queued run: the jump after that request is never
+    excused as a catch-up (`tailSeekExpected_`), and the restart does not
+    render on past a clock that jumped by more than the catch-up bound
+    (both sabotaged together: `live_handback_seek_restart` 6 of 6 passed).
+    (7) The arm window and `wholeTag` are gated only by the unit verdicts
+    and by (W) under load (the stale page is served in about 3 runs of 8
+    under 10 spinners, so a sabotaged arm fails in about 1 of 8). Windows and
+    macOS.
 
 How to test: manual GUI playback (scripted toggle-playback segfaults under
 the runner — pre-existing, see the headless-testing notes); the render path

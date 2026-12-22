@@ -262,6 +262,30 @@ public:
     // the worker had not caught up yet - so they came in under a fade-in.
     std::uint64_t tailRestarts()      const { return tailRestarts_.load( std::memory_order_relaxed ); }
     std::uint64_t tailRestartFadeIns() const { return tailRestartFadeIns_.load( std::memory_order_relaxed ); }
+    // QBX-485 (playback inv. 34): restarts the PUMP made itself at the seek
+    // (the tail taken from the worker, the members rendered on this thread up
+    // to two blocks past the new position), the frames it rendered so (the
+    // pre-roll included), the restarts it left to the worker because the
+    // worker's block in flight did not end in time (the QBX-481 come-in), and
+    // the take-backs it asked of the monitor (a seek or a wrap after the
+    // claim) and made once the members were the tail's again.
+    std::uint64_t tailPumpRestarts()  const { return tailPumpRestarts_.load( std::memory_order_relaxed ); }
+    std::uint64_t tailPumpFrames()    const { return tailPumpFrames_.load( std::memory_order_relaxed ); }
+    std::uint64_t tailPumpTakeMisses() const { return tailPumpTakeMisses_.load( std::memory_order_relaxed ); }
+    std::uint64_t tailTakeBackAsks()  const { return tailTakeBackAsks_.load( std::memory_order_relaxed ); }
+    std::uint64_t tailTakeBacks()     const { return tailTakeBacks_.load( std::memory_order_relaxed ); }
+    // ...of which were made LATE (the monitor answered after the reposition,
+    // so blocks went without the members and the restart came in faded): a
+    // wrap after the claim, which no one announces (playback inv. 34 NOT
+    // COVERED).
+    std::uint64_t tailLateTakeBacks() const { return tailLateTakeBacks_.load( std::memory_order_relaxed ); }
+    // ...and the seeks' own requests that kept the queued run because a tail
+    // was in flight (the jump after them is the reposition).
+    std::uint64_t tailKeptRequests() const { return tailKeptRequests_.load( std::memory_order_relaxed ); }
+    // TEST SEAM (QBX-485): is this thread inside restartTailOnPump()? A
+    // harness that counts what the pump renders of a departing member tells
+    // the restart's own render from any other.
+    static bool inTailRestartForTest();
     // TEST SEAM: a synchronous harness (renderOneBlock() on its own thread,
     // the pump's thread never started) has no worker thread either; this runs
     // up to `blocks` blocks of the posted tail on the calling thread. Returns
@@ -354,6 +378,14 @@ private:
     // QBX-481: a restart requested and not yet made by the worker (false once
     // it is: the restarted tail then comes in).
     bool tailRestartPending();
+    // QBX-485 (playback inv. 34): THE RESTART MADE ON THIS THREAD. `handOff`:
+    // the tail was just handed off at a seek (repositioned); else it is
+    // restarted at `at` here. False (nothing changed) when the worker's block
+    // in flight did not end in time: the caller falls back to QBX-481's
+    // worker restart.
+    // `seekMade`: the seek or the wrap itself (it drops the monitor's claim
+    // hold); false for a re-render at a seek's own request, before it.
+    bool restartTailOnPump( offset_t at, bool handOff, bool seekMade );
     // QBX-449: true when insert `k` of `t` was rendered by THIS pump under
     // the plan it last rendered a block with, with the same MAPPING: the
     // same processor (not a new one at the same address), the same lag
@@ -433,6 +465,17 @@ private:
     bool                          tailComeIn_        = false;
     std::uint64_t                 wakeSeq_           = 0;
     std::uint64_t                 tailDecidedWake_   = ~0ull;
+    // QBX-485: a take-back asked of the monitor (the tail Released when a
+    // seek or a wrap left its timeline); none of the old buffer is played
+    // while it is pending, and the pump restarts the tail where it is once
+    // the monitor has moved it on (retake()).
+    bool                          tailTakeBackWanted_ = false;
+    offset_t                      tailTakeBackAt_     = -1;
+    bool                          tailLateComeIn_     = false;
+    // QBX-485: a seek's own request seen (strong, the clock not moved yet):
+    // the next forward jump is that seek, never an excused catch-up.
+    bool                          tailSeekExpected_   = false;
+    std::uint64_t                 tailSeekExpectedWake_ = 0;
     // QBX-449: THE MAPPING EACH PROCESSOR WAS LAST RENDERED WITH. Built for
     // the plan on adoption (adoptedMap_, allocated there) and swapped into
     // renderedMap_ when the first block is rendered under that plan, so
@@ -564,6 +607,13 @@ private:
     std::atomic<std::uint64_t> tailCancels_{ 0 };    // QBX-454
     std::atomic<std::uint64_t> tailRestarts_{ 0 };   // QBX-481
     std::atomic<std::uint64_t> tailRestartFadeIns_{ 0 };
+    std::atomic<std::uint64_t> tailPumpRestarts_{ 0 };     // QBX-485
+    std::atomic<std::uint64_t> tailPumpFrames_{ 0 };
+    std::atomic<std::uint64_t> tailPumpTakeMisses_{ 0 };
+    std::atomic<std::uint64_t> tailTakeBackAsks_{ 0 };
+    std::atomic<std::uint64_t> tailTakeBacks_{ 0 };
+    std::atomic<std::uint64_t> tailLateTakeBacks_{ 0 };
+    std::atomic<std::uint64_t> tailKeptRequests_{ 0 };
     std::atomic<std::uint64_t> preRolls_{ 0 };       // QBX-442
     std::atomic<std::uint64_t> preRollTracks_{ 0 };  // QBX-442
     std::atomic<std::uint64_t> preRollFrames_{ 0 };  // QBX-442

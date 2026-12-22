@@ -254,6 +254,10 @@ public:
     // names the set (non-zero iff `fluxTracks` is non-empty).
     std::vector<int> fluxTracks;
     std::uint64_t    fluxTag = 0;
+    // QBX-485: the flux's tag when finalize() dropped the flux because it was
+    // the output itself (the flux IS the entry): the entries carry it as
+    // twLiveRingEntry::wholeTag, so the retake windows still know them.
+    std::uint64_t    wholeFluxTag = 0;
 
     // --- QBX-454 (design S, playback inv. 22): THE PRE-RENDERED TAIL --------
     //
