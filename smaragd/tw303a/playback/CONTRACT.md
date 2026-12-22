@@ -1597,12 +1597,6 @@ Invariants:
     the ring sums them again - is crossfaded and the ring faded in over the
     same frames (`AudioEngine::setLiveSeam()`'s retake pair,
     `liveRetakeSeamFades()`).
-    Counters (`describe()`, APPENDED): `tailTakeBacks= tailSeekHolds=
-    tailHoldExpiries= tailPumpRestarts= tailPumpFrames= retakeSeamFades=`;
-    `tailRestarts=` counts restarts at a seek or a wrap only, not a
-    re-render at a seek's own request (`twLiveTail::rerenders()`). Pump:
-    `tailPumpRestarts() tailPumpFrames() tailPumpTakeMisses()
-    tailTakeBackAsks() tailTakeBacks() tailLateTakeBacks()`. Test seams:
     THE ARM WINDOW: the tail plan carries no arm gate, so a restart after
     a wrap or a seek onto a root page frozen before the departing members
     armed (a readahead slow to re-freeze, or a cycle's pre-fetched loop
@@ -1614,6 +1608,12 @@ Invariants:
     plan keeps the flux's tag as `wholeFluxTag` and its entries carry it as
     `twLiveRingEntry::wholeTag`, gated whole by the same windows (the
     retake windows above included).
+    Counters (`describe()`, APPENDED): `tailTakeBacks= tailSeekHolds=
+    tailHoldExpiries= tailPumpRestarts= tailPumpFrames= retakeSeamFades=`;
+    `tailRestarts=` counts restarts at a seek or a wrap only, not a
+    re-render at a seek's own request (`twLiveTail::rerenders()`). Pump:
+    `tailPumpRestarts() tailPumpFrames() tailPumpTakeMisses()
+    tailTakeBackAsks() tailTakeBacks() tailLateTakeBacks()`. Test seams:
     `LiveGraphPump::inTailRestartForTest()`; the qxa verb `wait-live-
     handback` (the monitor's stage). `set-live-tail-pace` now sleeps
     OUTSIDE the worker's busy window, so it slows the worker's throughput
@@ -1655,7 +1655,15 @@ Invariants:
     the pump's lead plus a block, while a tail is in flight, is not seen by
     the clock and, its request now keeping the queued run, is not
     repositioned: every live track is silent until the clock reaches the
-    queued entries (at most the lead plus a block, ~3 blocks). Windows and
+    queued entries (at most the lead plus a block, ~3 blocks). (6) Two
+    guards are defensive and no arm catches them now that the seek's own
+    request keeps the queued run: the jump after that request is never
+    excused as a catch-up (`tailSeekExpected_`), and the restart does not
+    render on past a clock that jumped by more than the catch-up bound
+    (both sabotaged together: `live_handback_seek_restart` 6 of 6 passed).
+    (7) The arm window and `wholeTag` are gated only by the unit verdicts
+    and by (W) under load (the stale page is served in about 3 runs of 8
+    under 10 spinners, so a sabotaged arm fails in about 1 of 8). Windows and
     macOS.
 
 How to test: manual GUI playback (scripted toggle-playback segfaults under
