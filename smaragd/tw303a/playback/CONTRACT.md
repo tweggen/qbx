@@ -857,10 +857,14 @@ Invariants:
       block it has is played with its last `fadeFrames` faded out, the tail is
       cancelled and counted (`runOutFades()`; `starved()` when not even that
       block was there: the one hard edge, reachable only at the first block).
-      CANCELLATION. A seek, a loop wrap, a transport edge or
-      `requestReposition()` cancels a pending or running tail: none of it is
-      played from there and the worker stops at its next block. A kept
-      reposition (a republish on the same timeline) and a catch-up keep it.
+      CANCELLATION. A transport edge cancels a pending or running tail: none
+      of it is played from there and the worker stops at its next block. A
+      seek, a loop wrap or a `requestReposition()` away from the timeline
+      RESTARTS it while the worker holds the members, and ends it only once
+      the monitor has claimed it (QBX-481, inv. 31; it used to cancel it in
+      every state). A kept reposition (a republish on the same timeline), a
+      request made while the clock is still on the timeline being played, and
+      a catch-up keep it.
       A plan that drops a tail the worker still renders cancels it and waits
       for the worker's block in flight (a backstop: the monitor never
       publishes one before the worker is done, shell inv. 97 item 3 (k)).
@@ -881,8 +885,7 @@ Invariants:
     0.0021 where a cut steps 0.25); (3) a worker that stops after 3 blocks:
     the pump waits (2 wakes), then fades out its last block (one run-out, the
     staying member never dark, largest step 0.0021); (4) a seek forward into
-    the rendered range cancels the tail - nothing of it played at the new
-    position, the worker's `written` frozen; (5) a 27x departing instrument
+    the rendered range (QBX-481: now a restart, inv. 31's gates); (5) a 27x departing instrument
     released to a freeze path that renders it twice between the pump's
     blocks: the staying track never dark, never reset, no reposition, and the
     pump renders the heavy one never. End to end: shell inv. 97 item 3 (k).
@@ -1252,6 +1255,109 @@ Invariants:
     NOT COVERED: a jump onto a position with no page at all still misses
     until one is frozen; a busy cache try-lock at the seek's own lookup (inv.
     23's NOT COVERED: no look-ahead after a seek) is a miss as before.
+
+31. A SEEK OR A WRAP RESTARTS A HAND-BACK TAIL WHILE THE WORKER HOLDS ITS
+    MEMBERS (QBX-481, inv. 22's CANCELLATION as amended; the author's scope
+    addition of 2026-12-19: "so the departing track keeps sounding through
+    the page latency"). A seek or a loop wrap inside the pre-render used to
+    cancel the tail, so the departing track was SILENT at the new position
+    until its re-summed page landed. That was 38912 frames at a page parked
+    for 800 ms, and with a wrap the note's onset after the wrap was lost
+    (`live_handback_seek_restart`, MEASURED ON MAIN 3f2ef321).
+    THE PROTOCOL (twlivetail.h's state table). A tail is restarted from
+    Running or Complete: `requestRestart(at)` (any thread) moves it to
+    `Restart`, carrying the position when the caller knows it (the pump at its
+    seek; the monitor's `seeked()` knows none and only keeps it from being
+    claimed). The WORKER makes the restart at its next block, under the busy
+    protocol `waitIdle()` relies on. It takes the newest position named, drops
+    what it had written, forgets the members' continuity, PRE-ROLLS them
+    (inv. 24's formula: own latency plus alignment up the masked parents,
+    capped at 4 s and at the position, with inv. 25's rerun), and renders
+    on from there. `restarts()` counts the restarts it made. The pump treats the
+    restart as made only when that count has moved past the one it read at
+    its request AND the buffer starts where it asked. Until then it plays
+    nothing of the tail and, while the RT has a block queued, WAITS for it
+    as for any tail block. The restarted tail then COMES IN once the worker
+    has its two blocks at the position (inv. 22's commit rule), faded in over
+    `fadeFrames` when it comes in after the position (`tailRestartFadeIns()`),
+    never with a step. `Restart` is PLAYABLE: a request that reaches the pump
+    while its clock is still on the old timeline (the monitor's, ahead of the
+    RT's seek) leaves the old buffer valid where it is, and the pump keeps
+    playing it until it names a position. That request is a forced
+    reposition with `keepsTimeline`, and it restarts nothing.
+    THE CLAIM. The hand-back takes the tail with `claimForHandBack()`
+    (Complete to `Released`, a CAS against `Restart`): either the claim wins,
+    and from it the worker renders nothing (the members are the freeze
+    path's), or the restart wins, and the monitor's poll waits for the
+    restarted buffer. A seek after the claim ENDS the tail as before
+    (`tailCancels()`): no second renderer, ever. A `Released` tail is still
+    played up to its end.
+    Pump counters: `tailRestarts()`, `tailRestartFadeIns()`. Test seam:
+    `twLiveTail::setPaceForTest(N)` (`set-live-tail-pace`) paces the worker
+    to N x realtime.
+    Gates: `playback_test` "QBX-454" (4) seek forward, (6) wrap back, (7) the
+    tail Complete at the seek, (9) a LATENT departing chain (the CLAP latency
+    fixture, 1000 frames). In each the RT's output is BIT-IDENTICAL, from the
+    come-in on, to the pump rendering the departing member itself through the
+    same seek (30720 - 81920 frames, 0 differ). Before it the member is missing
+    for at most the come-in (3 blocks and the fade), the largest step after
+    the seek is the reference's own (0.096, the generator's sawtooth), and the
+    pump renders the member on no block. (8) A seek after the claim ends the
+    tail, the worker renders nothing after the claim, and none of it is played
+    at the new position. `live_handback_seek_restart` (S)/(H)/(P)/(W) bound
+    the come-in end to end (2048, 2048, 3072 frames; the wrap silent only up
+    to the onset) and assert one sine after it.
+    NOT COVERED: (1) a seek AFTER the claim (the Handback stage, the freeze
+    path owns the members) still ends the tail, and the track is silent at
+    the new position until its page. Only a second renderer could fill that,
+    and the convention forbids one. (2) THE COME-IN IS A RESIDUAL. A real seek
+    has nothing queued at the new position, so the departing member misses
+    the block at it and the worker's first blocks: 2048 frames for the test
+    sine, 3072 for a paced worker, more for a latent chain's pre-roll. The
+    staying members do not wait for it (inv. 29's rule: only the arriving
+    track waits). With an immediate seek and a fast re-freeze, main's
+    cancellation dropped only 1024 frames there, so the restart costs one
+    block more in that case and saves up to 37 k frames in the others. (3) A
+    restart chases a note-on before the position as the freeze path does, so
+    a note held past the 4 s cap is QBX-445's limit, unchanged. (4) The
+    monitor's own `requestRestart()` names no position. A seek that the pump
+    never sees as leaving its timeline leaves the tail in `Restart`, still
+    played from the old buffer but never claimed, until `kDisarmTailMaxMs`
+    hands it back (`tailTimeouts`). A seek always moves the RT's clock, so no
+    case reaches this.
+
+32. THE LIVE LANE'S GATE IS TAKEN PER SERVED PAGE, NOT PER PULL (QBX-481).
+    One pull can cross a page boundary into a page of ANOTHER epoch. The
+    re-summed page that brings a departing track back can end at the
+    boundary while the next page is still proposal 16's stale fallback,
+    which lacks the track, or the other way round. The ring's verdict
+    (`gateEpoch()`) was taken once per pull, from `servedContentEpoch()`,
+    which is the LAST page's. So the ring was summed over the re-summed page
+    too, and the track DOUBLED up to the boundary and then stepped (measured:
+    512 frames, sine residual 0.136, in 4 of 15 runs of
+    `live_handback_seek_restart` (S) before this invariant; a pull that
+    crossed the other way dropped it under the fade-out).
+    `AudioEngine::servedSpans()` gives the epoch of every batch the last pull
+    served (merged per epoch; passthrough path only), and twSpeaker gates the
+    ring SPAN BY SPAN (`twlive::mixStreamSpans()`: each span is a shorter
+    stream call, and the reader and the fade carry across). A span edge that
+    crosses the disarm cut's epoch is hard on the page side, because a frozen
+    page carries no predecessor to fade from. So the ring goes with it at
+    once: in at unity where the page drops the track, out where the page
+    brings it back. Its own ramp there would be a dip to 0, or a doubling.
+    Counted: `twSpeaker::liveSpanSplits()`, `liveSpanHardEdges()`
+    (`describe()`'s `spanSplits= spanHardEdges=`).
+    Gates: `playback_test` "QBX-481 (inv. 32)": the engine reports a pull
+    across a current page and a stale one as two spans (512 @ now, 512 @
+    stale) and a pull inside one page as one; the ring over four spans of
+    alternating epochs is 1.0 on every frame with 3 hard edges, where one
+    verdict loses 7 of 16 frames. End to end: `live_handback_seek_restart`
+    (S)'s sine residual, 0 bad in 24 runs (6 of them split).
+    NOT COVERED: the RESAMPLING pull path (device rate not the project rate)
+    reports no spans and keeps the one verdict. An ARM seam at a page
+    boundary (the mirror, QBX-444) is gated per span but not made hard. At
+    a hard edge where the page's copy and the ring's differ (a note held
+    past the cap, QBX-445), the edge steps by that difference.
 
 How to test: manual GUI playback (scripted toggle-playback segfaults under
 the runner — pre-existing, see the headless-testing notes); the render path

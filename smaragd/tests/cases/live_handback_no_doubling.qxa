@@ -221,12 +221,14 @@
     <assert-audio-energy filename="held.wav" channel="0" startFrame="322000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
     <wait-ms ms="300"/>
 
-    <!-- QBX-454 (shell inv. 97 item 3 (k)): A SEEK ENDS A HAND-BACK. Disarmed
-         at 3.0 s and located to 4.0 s at once, while the tail is still being
-         pre-rendered: the tail is CANCELLED (counted below) and the member
-         handed back there and then, so its re-frozen page brings it back at
-         the new position - every window from 1/3 s after the seek at one
-         note's level. -->
+    <!-- QBX-454 (shell inv. 97 item 3 (k)): A SEEK DURING A HAND-BACK.
+         Disarmed at 3.0 s and located to 4.0 s at once, while the tail is
+         still being pre-rendered. QBX-481 (playback inv. 31): the tail is
+         RESTARTED at the new position (counted below; it was cancelled
+         before), so the departing track keeps sounding there until its
+         re-frozen page brings it back - every window from 1/3 s after the
+         seek at one note's level. live_handback_seek_restart gates the
+         come-in frame by frame. -->
     <set-locator position="0"/>
     <toggle-playback play="1"/>
     <wait-playhead position="96000" timeoutMs="30000"/>
@@ -251,10 +253,11 @@
     <assert-audio-energy filename="seek.wav" channel="0" startFrame="232000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
     <wait-ms ms="300"/>
 
-    <!-- Every tail ended on the served page, none on the cap; the one the
-         seek cancelled is counted as such. -->
+    <!-- Every tail ended on the served page, none on the cap; QBX-481: the
+         one the seek landed in was restarted there and completed. -->
     <assert-input-meter trackPath="0" contains=" tailTimeouts=0"/>
-    <assert-input-meter trackPath="0" contains=" tailPreRenders=4 tailCompletes=3 tailCancels=1 "/>
+    <assert-input-meter trackPath="0" contains=" tailPreRenders=4 tailCompletes=4 tailCancels=0 "/>
+    <assert-input-meter trackPath="0" contains=" tailRestarts=1 tailSeekRestarts=1"/>
     <assert-input-meter trackPath="0" contains=" tailReleasedRenders=0"/>
     <!-- QBX-454 (plugins inv. 71, playback inv. 22): THE READER. No live
          thread rendered a processor it did not own during a hand-back

@@ -256,6 +256,12 @@ public:
     std::uint64_t tailCancels()       const { return tailCancels_.load( std::memory_order_relaxed ); }
     // Blocks the tail worker rendered (every tail of this pump).
     std::uint64_t tailWorkerBlocks()  const { return tailWorker_.blocksRendered(); }
+    // QBX-481 (playback inv. 31): tails RESTARTED at a seek or a loop wrap
+    // while the worker still held the departing members (a hand-off made at
+    // one included), and restarted tails first heard past their new start -
+    // the worker had not caught up yet - so they came in under a fade-in.
+    std::uint64_t tailRestarts()      const { return tailRestarts_.load( std::memory_order_relaxed ); }
+    std::uint64_t tailRestartFadeIns() const { return tailRestartFadeIns_.load( std::memory_order_relaxed ); }
     // TEST SEAM: a synchronous harness (renderOneBlock() on its own thread,
     // the pump's thread never started) has no worker thread either; this runs
     // up to `blocks` blocks of the posted tail on the calling thread. Returns
@@ -324,9 +330,12 @@ private:
     // QBX-454: the tail decision at the top of a block (hand off a pending
     // tail, cancel one whose timeline this reposition leaves), and the block
     // of it the pump plays at `pos` (filled into tailScratch_; null = none).
-    void decideTail( bool playing, bool reposition, bool keepRun, bool catchUp,
-                     offset_t want );
+    void decideTail( bool playing, bool reposition, bool keepRun, bool keepsTimeline,
+                     bool catchUp, offset_t want );
     const float *const *tailBlockAt( offset_t pos, length_t frames, bool runOut );
+    // QBX-481: a restart requested and not yet made by the worker (false once
+    // it is: the restarted tail then comes in).
+    bool tailRestartPending();
     // QBX-449: true when insert `k` of `t` was rendered by THIS pump under
     // the plan it last rendered a block with, with the same MAPPING: the
     // same processor (not a new one at the same address), the same lag
@@ -389,6 +398,19 @@ private:
     std::vector<const float *>    tailPtrs_;
     bool                          tailExhausted_ = false;
     twLiveTailWorker              tailWorker_;
+    // QBX-481: the plan the tail was handed off with (the worker renders that
+    // one; a restart re-posts it), a restart requested and not yet made (the
+    // worker was inside a block), a restarted tail not heard yet at its new
+    // start (it comes in when the worker has two blocks there, fading in if
+    // that is past the start), and the wake the tail was last decided in
+    // (decideTail() runs twice in some wakes; a seek is one decision).
+    std::shared_ptr<const twLivePlan> tailPlan_;
+    bool                          tailRestartWanted_ = false;
+    std::uint64_t                 tailRestartBase_   = 0;
+    offset_t                      tailRestartAt_     = 0;
+    bool                          tailComeIn_        = false;
+    std::uint64_t                 wakeSeq_           = 0;
+    std::uint64_t                 tailDecidedWake_   = ~0ull;
     // QBX-449: THE MAPPING EACH PROCESSOR WAS LAST RENDERED WITH. Built for
     // the plan on adoption (adoptedMap_, allocated there) and swapped into
     // renderedMap_ when the first block is rendered under that plan, so
@@ -504,6 +526,8 @@ private:
     std::atomic<std::uint64_t> tornReads_{ 0 };
     std::atomic<std::uint64_t> tailHandoffs_{ 0 };   // QBX-454
     std::atomic<std::uint64_t> tailCancels_{ 0 };    // QBX-454
+    std::atomic<std::uint64_t> tailRestarts_{ 0 };   // QBX-481
+    std::atomic<std::uint64_t> tailRestartFadeIns_{ 0 };
     std::atomic<std::uint64_t> preRolls_{ 0 };       // QBX-442
     std::atomic<std::uint64_t> preRollTracks_{ 0 };  // QBX-442
     std::atomic<std::uint64_t> preRollFrames_{ 0 };  // QBX-442

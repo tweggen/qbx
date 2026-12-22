@@ -5223,9 +5223,8 @@ race on freed memory, which a passing run cannot show).
        fader move, a transport edge) republishes the tail plan
        (`publishWithTail_()`), never one without the members; an ARRIVAL in a
        later pass finishes the tail first (a re-arm may name a member the
-       worker renders); a seek ends the hand-back at once (`seeked()`: the
-       tail cancelled, the members handed back, their pages bring them back
-       at the new position as every track's do); a stop ends it at the next
+       worker renders); a seek RESTARTS the tail while the worker still
+       holds the members (QBX-481, below); a stop ends it at the next
        poll; a tail the pump never hands off, or a worker that does not finish
        within kDisarmTailMaxMs, is handed back anyway (`tailTimeouts`). Any
        other disarm (stopped, a folder's child, an arrangement's member, a
@@ -5254,6 +5253,30 @@ race on freed memory, which a passing run cannot show).
        338945; `live_handback_long_hold` (H3, a 30 s arm) 0.147 at 1538048.
        All clean on the fix (loops: the PR). LIMITS (1)'s ring-side step,
        (2) and (4)'s departing-seam half are fixed by it (corrections below).
+       A SEEK OR A WRAP RESTARTS THE TAIL (QBX-481, 2026-12-21; playback
+       inv. 31). While the tail is pre-rendering (the PreRender stage), a seek
+       no longer hands back at once. `seeked()` asks the tail to restart
+       (`twLiveTail::requestRestart()`), republishes the tail plan and
+       requests the pump's reposition: the pump names the new position at
+       its seek (a loop wrap reaches it the same way, from the clock), the
+       worker repositions the members there and renders on, and the
+       pump plays that render, so the departing track keeps sounding while
+       its re-summed page is under way. The hand-back is the same CLAIM in
+       both places: `checkDisarmTail_()` and `completePreRender_()` take the
+       tail with `claimForHandBack()` (Complete to Released, atomically
+       against a restart). A restart that wins makes the buffer Running again,
+       and the poll waits for it to finish once more. After the claim (the
+       Handback stage) the freeze path owns the members, so a seek still ends
+       the hand-back at once as before: the tail is cancelled and the track is
+       silent at the new position until its page. That is the half not
+       covered. `describe()`'s APPENDED `tailRestarts=` (the pump's restarts,
+       the tail in flight included) and `tailSeekRestarts=` (the seeks this
+       monitor kept the pre-render for), then `spanSplits= spanHardEdges=`
+       (playback inv. 32: RT callbacks gated span by span, and the epoch
+       edges among them). `set-live-tail-pace speed="N"` (a test fault)
+       paces the worker to N x realtime, so that a seek can land inside the
+       pre-render. Gates: `live_handback_seek_restart`, and
+       `live_handback_no_doubling`'s seek section (restarted, completed).
    (Corrections 2026-12-19, QBX-454: LIMITS (1) - the RING-SIDE step is
    fixed: nothing renders the released instrument between the freeze path's
    pages, so the ring's copy is the live run's own continuation up to the

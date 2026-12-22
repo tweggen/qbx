@@ -99,6 +99,7 @@ length_t AudioEngine::pullBlock(float* const* outChannels, std::size_t nChannels
     // QBX-397: the short-exit sites below overwrite this; a pull that serves
     // every frame ends on Full.
     lastPullExit_.store((std::uint8_t) PullExit::Other, std::memory_order_relaxed);
+    servedSpanCount_ = 0;   // QBX-481: recorded by the passthrough batches below
 
     // THE ROOT, ONCE PER BLOCK (QBX-287). pullSeq_ goes odd BEFORE the read and
     // even again after the block's last use of it; setFrozenDemandRoot() waits
@@ -395,6 +396,7 @@ length_t AudioEngine::pullBlock(float* const* outChannels, std::size_t nChannels
             if (fadeDone_ < fadeLen_)
                 fadeDone_ = (uint32_t) std::min<uint64_t>(fadeLen_, (uint64_t) fadeDone_ + n);
             servedEpoch_.store(root->contentEpochNow(), std::memory_order_relaxed);
+            noteServedSpan_((uint64_t) n, root->contentEpochNow());
             outOffset += n;
             produced += n;
             continue;
@@ -487,6 +489,11 @@ length_t AudioEngine::pullBlock(float* const* outChannels, std::size_t nChannels
             }
             if (fadeDone_ < fadeLen_)
                 fadeDone_ = (uint32_t) std::min<uint64_t>(fadeLen_, (uint64_t) fadeDone_ + batchSize);
+
+            // QBX-481: this batch's page and epoch, for the live lane's gate
+            // (servedSpans(): a pull that crosses into a page of another
+            // epoch is two verdicts, not one).
+            noteServedSpan_((uint64_t) batchSize, currentFrozenPage_->contentEpoch.load());
 
             // Step 5: Update state ONCE per batch (not per-sample)
             pageFrameOffset_ += batchSize;

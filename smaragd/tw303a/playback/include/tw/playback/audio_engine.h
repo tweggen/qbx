@@ -302,6 +302,26 @@ public:
     { return servedEpoch_.load( std::memory_order_relaxed ); }
 
     /**
+     * THE EPOCH OF EVERY SPAN THE LAST PULL SERVED (QBX-481, playback inv. 32).
+     * One pull can serve two pages - it crosses a page boundary - and they
+     * need not be of one epoch: the re-summed page that brings a departing
+     * track back may end at the boundary while the next page is still the
+     * stale fallback that lacks it, or the other way round. servedContentEpoch()
+     * is the LAST page's, so a live-lane verdict taken from it alone sums the
+     * ring over the first page as if it were the second: the track doubled (or
+     * dropped) up to the boundary. The spans cover the pull's frames in order,
+     * each with the epoch of the page (or lead-in) served there; adjacent
+     * batches of one epoch are merged, and frames the pull did not produce are
+     * not covered (the caller extends the last span). Recorded on the
+     * passthrough path only: the resampling path reports none (0), and its
+     * caller takes the one verdict as before. Pull thread only.
+     */
+    struct ServedSpan { std::uint32_t frames = 0; std::uint64_t epoch = 0; };
+    static constexpr int kMaxServedSpans = 4;
+    int servedSpans( const ServedSpan *&spans ) const
+    { spans = servedSpans_; return servedSpanCount_; }
+
+    /**
      * THE LIVE LANE'S PAGE HOLD (QBX-438). Set by the RT callback before every
      * pull: while the live ring still plays entries queued BEFORE a flip, the
      * frozen lane must not ADOPT a root page of epoch >= `epoch` (the flip's
@@ -704,6 +724,24 @@ private:
     void updateFrozenPage(uint64_t desiredPos, twComponent *root);
     // The content epoch of the page updateFrozenPage() ended up holding, or 0.
     std::atomic<uint64_t> servedEpoch_{0};
+    ServedSpan servedSpans_[kMaxServedSpans];   // RT: QBX-481, see servedSpans()
+    int        servedSpanCount_ = 0;
+    void noteServedSpan_( std::uint64_t frames, std::uint64_t epoch )
+    {
+        if( frames == 0 ) return;
+        if( servedSpanCount_ > 0 &&
+            ( servedSpans_[servedSpanCount_ - 1].epoch == epoch ||
+              servedSpanCount_ == kMaxServedSpans ) ) {
+            // Merged; a fifth epoch in one pull (never seen) joins the last.
+            servedSpans_[servedSpanCount_ - 1].frames += (std::uint32_t) frames;
+            if( servedSpans_[servedSpanCount_ - 1].epoch != epoch )
+                servedSpans_[servedSpanCount_ - 1].epoch = epoch;
+            return;
+        }
+        servedSpans_[servedSpanCount_].frames = (std::uint32_t) frames;
+        servedSpans_[servedSpanCount_].epoch  = epoch;
+        ++servedSpanCount_;
+    }
     // QBX-397: lastPageLookup()/lastPullExit(), as their enum values.
     std::atomic<std::uint8_t> lastPageLookup_{0};
     std::atomic<std::uint8_t> lastPullExit_{0};

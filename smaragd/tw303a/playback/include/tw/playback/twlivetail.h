@@ -55,17 +55,41 @@ public:
 // there), handed off by the PUMP (handOff(), at a plan adoption), rendered by
 // the WORKER, played by the pump, and polled by the monitor (finished()).
 //
-//   Pending  -> Running    the pump handed it off at `startPos()`
-//   Pending  -> Cancelled  handed off never: not playing, or a seek at once
+//   Pending  -> Running    the pump handed it off at `startPos()` (at a
+//                          seek or a wrap while playing: at the new
+//                          position, repositioned - QBX-481)
+//   Pending  -> Cancelled  handed off never: not playing
 //   Running  -> Complete   the worker reached the cap, or silence
-//   any      -> Cancelled  cancel(): the timeline it was rendered for is gone
-//                          (a seek, a loop wrap, a transport edge), the pump
-//                          ran out of it before its end, or the monitor
-//                          finished the hand-back early. The pump stops
-//                          playing it at once and the worker lets go.
+//   Complete -> Released   the monitor CLAIMED it for the hand-back
+//                          (claimForHandBack()): the members go back to the
+//                          freeze path; the pump plays the buffer on
+//   Running,
+//   Complete -> Restart    QBX-481: a seek or a loop wrap while the worker
+//                          still holds the members (requestRestart(), the
+//                          pump, naming the position it renders next): none
+//                          of the old buffer is played from here ...
+//   Restart  -> Running    ... and the WORKER, at its next block, starts the
+//                          buffer over at that position and repositions the
+//                          members there (forgets their continuity, pre-rolls
+//                          their chain) before it renders on. A newer request
+//                          that arrives meanwhile is taken the same way. The
+//                          monitor may hold a tail in Restart without a
+//                          position (a seek it was told of): the worker then
+//                          waits for the pump's.
+//   any      -> Cancelled  cancel(): a transport edge, the pump ran out of
+//                          it before its end, a seek or a wrap after the
+//                          hand-back (Released: the members are the freeze
+//                          path's), or the monitor finished the hand-back
+//                          early. The pump stops playing it at once and the
+//                          worker lets go.
+// The monitor's claim and the pump's restart are both a compare-exchange from
+// Complete, so exactly one wins: the members are either handed back or
+// repositioned on the worker, never both (handback-tail-is-pre-rendered-no-
+// second-renderer).
 class twLiveTail final : public twLiveWorkerJob {
 public:
-    enum class State : int { Pending = 0, Running = 1, Complete = 2, Cancelled = 3 };
+    enum class State : int { Pending = 0, Running = 1, Complete = 2, Cancelled = 3,
+                             Released = 4, Restart = 5 };
 
     // `capFrames` is rounded up to whole blocks of the plan the tail is handed
     // off with; `fadeFrames` is the fade the worker puts on the buffer's end
@@ -82,15 +106,37 @@ public:
 
     // twLiveWorkerJob.
     bool workerStep( const twLivePlan &plan ) override { return renderBlock( plan ); }
-    bool workerActive() const override { return state() == State::Running; }
+    bool workerActive() const override
+    {
+        const State s = state();
+        return s == State::Running ||
+               ( s == State::Restart && restartTo_.load( std::memory_order_acquire ) >= 0 );
+    }
     bool workerFinished() const override { return finished(); }
     void workerCancel() override { cancel(); }
-    std::uint64_t workerProgress() const override { return (std::uint64_t)written(); }
+    std::uint64_t workerProgress() const override
+    { return (std::uint64_t)written() + preFrames_.load( std::memory_order_relaxed ); }
 
     State    state() const { return (State)state_.load( std::memory_order_acquire ); }
-    // Done with the processors and with rendering: Complete or Cancelled.
+    // Done with the processors and with rendering: Complete, Released or
+    // Cancelled. (Complete alone may still be restarted by the pump: the
+    // monitor hands the members back only after claimForHandBack().)
     bool     finished() const
-    { const State s = state(); return s == State::Complete || s == State::Cancelled; }
+    {
+        const State s = state();
+        return s == State::Complete || s == State::Cancelled || s == State::Released;
+    }
+    // The pump plays the buffer in these states. Restart included: until the
+    // pump has named the restart's position (and it stops playing the old
+    // buffer itself), the old buffer is the timeline the pump still renders -
+    // the monitor's hold at a seek reaches the tail before the RT's clock has
+    // moved.
+    bool     playable() const
+    {
+        const State s = state();
+        return s == State::Running || s == State::Complete || s == State::Released ||
+               s == State::Restart;
+    }
     offset_t startPos() const  { return start_.load( std::memory_order_acquire ); }
     // Frames of the buffer the worker has published, from startPos(). Acquire:
     // every frame below it may be read.
@@ -104,6 +150,23 @@ public:
 
     // ANY THREAD. See the state table above.
     void cancel();
+    // MAIN THREAD (the monitor), before it hands the members back: Complete
+    // -> Released. True when the hand-back may go ahead (Released, or
+    // Cancelled); false while the tail is Pending, Running or Restart - a
+    // restart the pump made at a seek or a wrap won, and the worker renders
+    // the members again (QBX-481).
+    bool claimForHandBack();
+    // ANY THREAD (QBX-481): a seek or a loop wrap while the worker still
+    // holds the members - the pump at the reposition, naming `at` (the
+    // position it renders next), or the monitor at a seek it was told of
+    // (`at` < 0: hold it for the pump's, so that the monitor's own poll
+    // cannot claim it first). Running, Complete or Restart -> Restart; true
+    // when the tail is in Restart now. The worker makes the restart at its
+    // next block; the pump re-posts the tail so that it does.
+    bool requestRestart( offset_t at = -1 );
+    // Restarts the worker has made (QBX-481), and a hand-off made at a seek.
+    // Release: once it moved, startPos() and written() are the new run's.
+    std::uint64_t restarts() const { return restarts_.load( std::memory_order_relaxed ); }
     // MAIN THREAD: wait until the worker has let go - not inside a block of
     // this tail and never going to start one. True when it has.
     bool waitIdle( int timeoutMs ) const;
@@ -137,6 +200,13 @@ public:
     // forced. A qxa sets it through `set-live-tail-cap`.
     static void     setCapForTest( length_t frames );
     static length_t capForTest();
+    // TEST SEAM (QBX-481, process-wide): the worker renders a tail no faster
+    // than `speed` x realtime (it sleeps after each block; 0 = off), as a
+    // heavy departing instrument would, so the pre-render stage lasts long
+    // enough for a seek or a loop wrap to land inside it. A qxa sets it
+    // through `set-live-tail-pace`.
+    static void   setPaceForTest( double speed );
+    static double paceForTest();
 
 private:
     friend class LiveGraphPump;
@@ -150,7 +220,10 @@ private:
     // render state for that plan, whose masked frozen inputs the worker
     // carries on. Allocates the worker's state (a plan adoption). False when
     // not Pending.
-    bool handOff( offset_t start, const twLivePlan &plan, const twLiveRenderState &from );
+    // `reposition` (QBX-481): the hand-off is at a seek or a wrap - the
+    // worker repositions the members at `start` (as at a restart).
+    bool handOff( offset_t start, const twLivePlan &plan, const twLiveRenderState &from,
+                  bool reposition = false );
     // WORKER THREAD: render the next block of `plan` (the one handed off).
     // False when there is nothing more to do (finished, or not Running).
     bool renderBlock( const twLivePlan &plan );
@@ -178,6 +251,22 @@ private:
     // the plan beside its job and no cycle can outlive either.
     twLiveRenderState                 rs_;
     length_t                          silentRun_ = 0;
+    // QBX-481: the worker's reposition at a restart (or a hand-off at a seek):
+    // set by the pump before the state moves to Running, done by the
+    // worker's first block after it. Then the chain pre-roll over
+    // [preFrom_, start) (inv. 24's formula on the masked tracks), its
+    // restart rerun (inv. 25) included.
+    bool                              rerun_      = false;
+    bool                              pre_        = false;
+    offset_t                          prePos_     = 0;
+    offset_t                          preFrom_    = 0;
+    int                               prePass_    = 0;
+    std::uint64_t                     preRestarts0_ = 0;
+    std::vector<char>                 preMask_;     // the plan's tailMask, sized at handOff()
+    std::atomic<std::uint64_t>        preFrames_{ 0 };
+    std::atomic<std::uint64_t>        restarts_{ 0 };
+    // The position a requested restart starts at (-1: none named yet).
+    std::atomic<offset_t>             restartTo_{ -1 };
 
     std::atomic<std::uint64_t> framesRendered_{ 0 };
     std::atomic<std::uint64_t> framesPlayed_{ 0 };
@@ -238,6 +327,7 @@ private:
     std::mutex                        m_;
     std::shared_ptr<twLiveWorkerJob>  job_;       // guarded by m_
     std::shared_ptr<const twLivePlan> jobPlan_;   // guarded by m_
+    std::uint64_t                     postSeq_ = 0;   // guarded by m_ (QBX-481)
     std::thread                 thread_;
     std::atomic<bool>           running_{ false };
     std::atomic<bool>           stopFlag_{ false };

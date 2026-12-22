@@ -1,0 +1,185 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-481 (playback inv. 31 and 32, shell inv. 97 item 3 (k) as amended): A SEEK
+  OR A LOOP WRAP WHILE THE DEPARTING MEMBERS' TAIL IS STILL BEING PRE-RENDERED
+  RESTARTS THE TAIL AT THE NEW POSITION. The worker repositions the members and
+  renders on from there, and the pump plays that render, so the departing track
+  keeps sounding for as long as its re-summed root page takes to land. It
+  used to be CANCELLED: the members were handed back at once and the track
+  was silent at the new position until its page re-froze.
+
+  Track 0 "Keys": the test sine with a MIDI input, one sequenced E4 at velocity
+  20 from 0.5 s to 7.0 s (frames 24000 to 336000; rms 0.111369), armed at 2.0 s
+  and disarmed while playing, as in live_handback_no_doubling. Every section
+  is DEVICE time: capture frame N is project frame N until the seek, and N
+  plus the jump after it.
+
+    (S) disarmed at 3.0 s and located to 4.0 s at once (seek.wav): the
+        backing is not held, so the re-summed page lands fast. This is the
+        case that found inv. 32: one pull across the boundary of the re-summed
+        page and the stale page after it was gated by ONE verdict (the last
+        page's epoch). In 4 of 15 runs the E4 DOUBLED for 512 frames and then
+        stepped (sine residual 0.136 at capture 148993).
+    (H) the same, with the READAHEAD PARKED for 800 ms across the disarm
+        (set-readahead-hold): the re-summed page lands about 0.8 s late, as
+        on a project that is slow to re-freeze (held.wav).
+    (P) the same parked case, with the tail worker PACED to 2 x realtime
+        (set-live-tail-pace) and the seek 300 ms after the disarm, so the
+        seek lands while the worker is still rendering (paced.wav).
+    (W) a cycle 0 to 5 s, disarmed at 200000 with the readahead parked for
+        1.5 s, so the WRAP lands inside the pre-render (wrap.wav). The E4's
+        onset after the wrap is at capture 264000.
+
+  MEASURED ON MAIN 3f2ef321 (this case's own construction, with the pace verb
+  added to main to measure it):
+    (S) one 1024-frame gap at the seek and no step; nothing to restart.
+    (H) the E4 SILENT for 38912 frames from 144384, the tail cancelled.
+    (P) the E4 SILENT for 38912 frames from 159744.
+    (W) silent from the wrap to about 9400 frames past the onset (the run
+        240640 + 32770): the onset after the wrap was lost.
+  FIXED: the tail restarts at the seek or the wrap. The departing track is
+  missing for at most the come-in (the block at the new position and the
+  worker's first blocks, faded in), and is ONE sine from there on:
+    (S) and (H) 2048 frames with the worker unpaced and 3072 at 4 x realtime
+    (as gated), (P) 3072 frames, (W) silent only up to the onset
+    (240640 + 23361), 6 of 6 runs each.
+  The bounds below are those plus one block. A real seek has nothing queued
+  at the new position, so the come-in is a residual. It is reported in the PR,
+  and it is not called accepted.
+
+  Env (CMakeLists.txt): SMARAGD_CAPTURE_SPEED=1, RUN_SERIAL.
+-->
+<SActionScript version="1" name="live_handback_seek_restart">
+
+  <setup project="new"/>
+
+  <actions>
+    <watch-qt-free/>
+    <add-track index="-1"/>
+    <set-track-name trackPath="0" name="Keys"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <insert-midi-clip trackPath="0" timePos="0" duration="15360" name="KeysClip"/>
+    <add-note clip="0,0" tick="960" dur="12480" key="64" velocity="20" channel="0"/>
+    <set-track-input trackPath="0" input="midi:capture:any"/>
+
+    <!-- The worker is PACED in every section (set-live-tail-pace): unpaced,
+         it renders the test sine's whole 4 s tail in about 10 ms on a fast
+         runner, and the monitor's hand-back (the claim) can come before the
+         seek reaches the pump. A seek after the claim ends the tail (inv. 31's
+         NOT COVERED (1)), so the case would measure main's behaviour.
+         CI measured exactly that at first: (H) silent 37890 frames. At 4 x
+         realtime the pre-render lasts about 1 s, so the seek lands inside it.
+         (S) disarm and seek at once, the backing free. -->
+    <set-live-tail-pace speed="4"/>
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead position="96000" timeoutMs="30000"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-playhead position="144000" timeoutMs="30000"/>
+    <arm-track trackPath="0" armed="0"/>
+    <set-locator position="192000"/>
+    <wait-playhead position="296000" timeoutMs="30000"/>
+    <toggle-playback play="0"/>
+    <dump-playback-capture filename="seek.wav" minFrames="240000"/>
+    <!-- The come-in: one silent run, at most 4096 frames. -->
+    <assert-audio-continuity filename="seek.wav" channel="0" startFrame="140000" frameCount="140000"
+                             maxGapFrames="4096"/>
+    <!-- One sine from just after the come-in to the note's end (capture
+         288000): the doubling inv. 32 removed stepped here by 0.136. -->
+    <assert-audio-continuity filename="seek.wav" channel="0" startFrame="146600" frameCount="140000"
+                             frequency="329.627557" maxResidual="0.01"/>
+    <wait-ms ms="300"/>
+
+    <!-- (H) disarm and seek at once, the re-summed page about 0.8 s late. -->
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead position="96000" timeoutMs="30000"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-playhead position="144000" timeoutMs="30000"/>
+    <set-readahead-hold hold="1"/>
+    <arm-track trackPath="0" armed="0"/>
+    <set-locator position="192000"/>
+    <wait-ms ms="800"/>
+    <set-readahead-hold hold="0"/>
+    <wait-playhead position="296000" timeoutMs="30000"/>
+    <toggle-playback play="0"/>
+    <dump-playback-capture filename="held.wav" minFrames="240000"/>
+    <assert-audio-continuity filename="held.wav" channel="0" startFrame="140000" frameCount="140000"
+                             maxGapFrames="4096"/>
+    <assert-audio-continuity filename="held.wav" channel="0" startFrame="146600" frameCount="140000"
+                             frequency="329.627557" maxResidual="0.01"/>
+    <assert-audio-energy filename="held.wav" channel="0" startFrame="150000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="held.wav" channel="0" startFrame="158000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="held.wav" channel="0" startFrame="166000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="held.wav" channel="0" startFrame="174000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="held.wav" channel="0" startFrame="182000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <wait-ms ms="300"/>
+
+    <!-- (P) the worker paced, the seek 300 ms into the pre-render. -->
+    <set-live-tail-pace speed="2"/>
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead position="96000" timeoutMs="30000"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-playhead position="144000" timeoutMs="30000"/>
+    <set-readahead-hold hold="1"/>
+    <arm-track trackPath="0" armed="0"/>
+    <wait-ms ms="300"/>
+    <set-locator position="192000"/>
+    <wait-ms ms="800"/>
+    <set-readahead-hold hold="0"/>
+    <wait-playhead position="296000" timeoutMs="30000"/>
+    <toggle-playback play="0"/>
+    <dump-playback-capture filename="paced.wav" minFrames="240000"/>
+    <assert-audio-continuity filename="paced.wav" channel="0" startFrame="140000" frameCount="140000"
+                             maxGapFrames="4096"/>
+    <assert-audio-energy filename="paced.wav" channel="0" startFrame="166000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="paced.wav" channel="0" startFrame="174000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="paced.wav" channel="0" startFrame="182000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="paced.wav" channel="0" startFrame="190000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <wait-ms ms="300"/>
+
+    <!-- (W) the wrap inside the pre-render, still paced. -->
+    <set-property key="rangeStart" value="[0]"/>
+    <set-property key="rangeEnd" value="[240000]"/>
+    <set-property key="rangeValid" value="[true]"/>
+    <cycle-enable/>
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead position="96000" timeoutMs="30000"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-playhead position="200000" timeoutMs="30000"/>
+    <set-readahead-hold hold="1"/>
+    <arm-track trackPath="0" armed="0"/>
+    <wait-ms ms="1500"/>
+    <set-readahead-hold hold="0"/>
+    <wait-ms ms="1500"/>
+    <toggle-playback play="0"/>
+    <cycle-disable/>
+    <set-live-tail-pace speed="0"/>
+    <dump-playback-capture filename="wrap.wav" minFrames="340000"/>
+    <!-- From the onset after the wrap (capture 264000) the E4 sounds with no
+         gap (a sine's own zero crossing reads as a run of a frame or two
+         below the silence level), at one note's level, one sine. -->
+    <assert-audio-continuity filename="wrap.wav" channel="0" startFrame="264100" frameCount="70000"
+                             maxGapFrames="8" frequency="329.627557" maxResidual="0.01"/>
+    <assert-audio-energy filename="wrap.wav" channel="0" startFrame="266000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="wrap.wav" channel="0" startFrame="274000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="wrap.wav" channel="0" startFrame="282000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="wrap.wav" channel="0" startFrame="290000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <wait-ms ms="300"/>
+
+    <!-- Four tails, each RESTARTED once (by the pump at the seek or the wrap;
+         the monitor kept the pre-render at each of the three seeks), none
+         cancelled, none ended on the cap, and no live thread rendered a
+         released processor (plugins inv. 71). -->
+    <assert-input-meter trackPath="0" contains=" tailPreRenders=4 tailCompletes=4 tailCancels=0 "/>
+    <assert-input-meter trackPath="0" contains=" tailTimeouts=0"/>
+    <assert-input-meter trackPath="0" contains=" tailReleasedRenders=0"/>
+    <assert-input-meter trackPath="0" contains=" tailRestarts=4 tailSeekRestarts=3"/>
+    <assert-qt-free/>
+  </actions>
+  <assertions><assert-track-count equals="1"/></assertions>
+</SActionScript>

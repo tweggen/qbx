@@ -1043,6 +1043,7 @@ int twSpeaker::ensureDeviceOpen(std::uint32_t rate)
     const std::size_t maxFrames = std::max<std::size_t>( cfg.bufferFrames, 4096 );
     cbBuf_.assign( maxFrames * 2u, 0.0f );      // at most two pulled channels
     cbChans_.assign( 2u, nullptr );
+    cbSpanChans_.assign( 2u, nullptr );
     loggedCbGrow_.store( false, std::memory_order_relaxed );
 
     // The crossfade, at the DEVICE rate. 2.5 ms is the middle of design D2's
@@ -1275,8 +1276,13 @@ std::size_t twSpeaker::renderCallbackBody(float *out, std::size_t frames,
                       (unsigned) frames, (unsigned) pullCh);
     }
     if (cbChans_.size() < pullCh) cbChans_.assign(pullCh, nullptr);
+    if (cbSpanChans_.size() < pullCh) cbSpanChans_.assign(pullCh, nullptr);
     for (std::size_t c = 0; c < pullCh; ++c) cbChans_[c] = cbBuf_.data() + c * frames;
     float *const *chans = cbChans_.data();
+    // QBX-481 (inv. 32): the served pages' epochs, span by span (none: one
+    // verdict from servedContentEpoch(), as before).
+    audio::AudioEngine::ServedSpan servedSpans[audio::AudioEngine::kMaxServedSpans];
+    int servedSpanCount = 0;
 
     // --- the FROZEN lane ----------------------------------------------------
     std::size_t   outFrames = 0;
@@ -1322,6 +1328,10 @@ std::size_t twSpeaker::renderCallbackBody(float *out, std::size_t frames,
                                          blockStart + (std::int64_t) frames)
                     : 0);
             outFrames = (std::size_t) engine->pullBlock(chans, pullCh, frames);
+            // QBX-481 (inv. 32): the epoch of each page this pull served.
+            const audio::AudioEngine::ServedSpan *sp = nullptr;
+            servedSpanCount = engine->servedSpans(sp);
+            for (int i = 0; i < servedSpanCount; ++i) servedSpans[i] = sp[i];
             // The engine began the arm seam's crossfade at this pull's first
             // frame: the ring fades the arriving track IN from there, whatever
             // it did before (a lane that opened at the flip starts from a
@@ -1436,8 +1446,25 @@ std::size_t twSpeaker::renderCallbackBody(float *out, std::size_t frames,
         }
 
         twLiveStreamStats st;
-        twlive::mixStream(chans, pullCh, frames, gate.wantPos, gate,
-                          liveRing_, liveReader_, liveFade_, st);
+        if (haveRoot && servedSpanCount > 1) {
+            // QBX-481 (inv. 32): A PULL THAT CROSSED INTO A PAGE OF ANOTHER
+            // EPOCH IS GATED SPAN BY SPAN (twlive::mixStreamSpans()): one
+            // verdict from the last page summed the ring over both, and the
+            // departing track doubled up to the boundary.
+            twlive::twLiveServedSpan spans[audio::AudioEngine::kMaxServedSpans];
+            for (int i = 0; i < servedSpanCount; ++i) {
+                spans[i].frames = servedSpans[i].frames;
+                spans[i].epoch  = servedSpans[i].epoch;
+            }
+            const std::uint32_t hard = twlive::mixStreamSpans(
+                chans, cbSpanChans_.data(), pullCh, frames, gate.wantPos, gate,
+                spans, servedSpanCount, liveRing_, liveReader_, liveFade_, st);
+            liveSpanSplits_.fetch_add(1, std::memory_order_relaxed);
+            if (hard) liveSpanHardEdges_.fetch_add(hard, std::memory_order_relaxed);
+        } else {
+            twlive::mixStream(chans, pullCh, frames, gate.wantPos, gate,
+                              liveRing_, liveReader_, liveFade_, st);
+        }
         if (st.framesSummed > 0 && !haveRoot) outFrames = frames;
     }
 

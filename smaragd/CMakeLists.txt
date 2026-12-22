@@ -1339,6 +1339,10 @@ foreach(_liveinst live_instrument_play live_instrument_merge live_arm_loaded_ins
                   # QBX-454: ...through a 30 s arm too (QBX-445's H3): the tail
                   # is pre-rendered, so no thread re-chases the instrument.
                   live_handback_long_hold
+                  # QBX-481 (playback inv. 31/32): a seek or a loop wrap
+                  # inside the pre-render restarts the tail there; a pull
+                  # across pages of two epochs is gated span by span.
+                  live_handback_seek_restart
                   # QBX-438 (shell inv. 97 item 3 (g)/(h)): a flip of one
                   # top-level track drops and doubles no other live track
                   # (per-channel one-note windows, held pages, a folder, D

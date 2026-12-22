@@ -140,6 +140,28 @@ private:
 };
 
 /**
+ * `set-live-tail-pace` - TEST SEAM (QBX-481): the pump's tail worker renders a
+ * hand-back tail no faster than `speed` x realtime (twLiveTail::
+ * setPaceForTest; `speed="0"` = off, the worker's own speed), as it would for
+ * a heavy departing instrument - so the pre-render stage lasts long enough
+ * for a seek or a loop wrap to land inside it. Process-wide.
+ */
+class SSetLiveTailPaceAction : public SAction
+{
+public:
+    SSetLiveTailPaceAction() = default;
+    QString name() const override
+    { return QStringLiteral( "set-live-tail-pace" ); }
+    QStringList knownAttributes() const override;
+    SApplyResult apply( SProject *project ) override;
+    void writeXml( QDomElement &elem ) const override;
+    bool readXml( const QDomElement &elem, int version ) override;
+
+private:
+    double speed_ = 0.0;
+};
+
+/**
  * `inject-slow-chase` - TEST SEAM (QBX-443): the next `count` live chases of
  * a live-owned instrument on the pump thread each sleep `ms` first
  * (twPluginSlotProcessor::delayLiveChasesForTest): a chase that slow on the
