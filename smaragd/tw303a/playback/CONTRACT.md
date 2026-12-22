@@ -1424,6 +1424,20 @@ Invariants:
       width. A plan that moves the lag again, masks the track or drops the
       processor CANCELS the job (`joinCancels()`), as a seek, wrap, transport
       edge, request or the pump stopping does (inv. 29).
+      A PLAN PUBLISHED WITHOUT A KEPT REPOSITION that moves a staying
+      generator's mapping asks for one itself, at adoption
+      (`selfKeptRepositions()`): a folder child's disarm publishes the plan
+      without the child first (its lag already moved: D changed) and only
+      then, from `finishDisarm()`, the kept one, and a pump that rendered a
+      block in between left the generator to its own block - reset, chase
+      and pre-roll on the pump, the whole lane dark and NO miss counted
+      (first seen on CI in `live_heavy_rechase`: 34816 frames at the
+      disarm; (U) without it: 16384 dark, 0 misses). Only while playing on a
+      known position, for a live-owned generator the pump rendered under the
+      last plan whose own block would reposition it (not a lag shrinking by
+      at most a catch-up, which the slot renders through: QBX-430), and
+      never over a stronger request. It holds with no worker too (QBX-443's
+      early chase then).
       NEVER TWO RENDERERS: from the post to the release the pump renders
       none of the held generators; a DISARM of the track holding one while
       the worker runs cancels the job and DEFERS the tail's hand-off (inv.
@@ -1467,7 +1481,9 @@ Invariants:
     one never, its gap one bounded run, faded out and in with every step
     < 0.01, the pump rendering it on no block while the worker held it, and
     main's path still one counted miss; (L) bit-identical; (R) a republish of
-    the same mapping keeps it; (S) a seek cancels it and it sounds after);
+    the same mapping keeps it; (S) a seek cancels it and it sounds after;
+    (U) the moved plan published without a kept reposition is re-chased on
+    the worker all the same);
     `live_heavy_rechase` (Back and the rest of the lane continuous with no
     allowance, two re-chases, no chase miss, Fold's sine missing only for a
     bounded run that the sine predictor finds faded);
@@ -1483,6 +1499,8 @@ Invariants:
     cases; S5 a KEPT mapping re-chased fails "QBX-460" and "QBX-482" (the
     staying track reset, dark) and `live_heavy_arm_chase` (Stay dark 25481).
     S6, the disarm deferral removed, passes every gate: not gated (below).
+    S7 no self-requested kept reposition fails (U) (16384 frames dark, the
+    heavy generator reset twice, the light one once, 0 misses counted).
     NOT COVERED: a re-chased EFFECT (a live-owned effect's lag cannot move
     without its generator's; an effect whose chain pre-roll restarts is inv.
     24's, on the pump); a re-chase while a join is already in flight (one

@@ -8976,7 +8976,8 @@ int main()
         struct Outcome {
             std::uint64_t repositions = 0, kept = 0, misses = 0, missFrames = 0, earlyChases = 0,
                           joins = 0, handBacks = 0, joinLate = 0, joinCancels = 0,
-                          rechases = 0, fadeOuts = 0, fadeIns = 0, gapFrames = 0, catchUps = 0;
+                          rechases = 0, fadeOuts = 0, fadeIns = 0, gapFrames = 0, catchUps = 0,
+                          selfKept = 0;
             int           heavyResets = -1, stayResets = -1;
             std::int64_t  stayDark = 0;
             std::uint64_t silent = 0;
@@ -9017,7 +9018,8 @@ int main()
         };
 
         // `mode`: 0 plain re-chase, 1 republish (same mapping) while it runs,
-        // 2 seek while it runs.
+        // 2 seek while it runs, 3 the moved plan published WITHOUT a kept
+        // reposition (a folder child's disarm publishes one so).
         auto run = [&](double speed, bool join, std::int64_t simFrames, int mode) {
             Outcome o;
             twEngineClock clock;
@@ -9110,10 +9112,10 @@ int main()
                 pump.resetStats();
                 const int hr0 = heavyGen ? heavyGen->resets() : 0;
                 const int sr0 = stayGen ? stayGen->resets() : 0;
-                pump.setPlan(p2, /*keptReposition=*/true);
+                pump.setPlan(p2, /*keptReposition=*/mode != 3);
                 bool did = false;
                 while (sim.played < at + simFrames && guard < 4000000) {
-                    if (!did && mode != 0 && pump.joinActiveForTest() &&
+                    if (!did && (mode == 1 || mode == 2) && pump.joinActiveForTest() &&
                         sim.played >= at + 4 * BLOCK) {
                         did = true;
                         if (mode == 1) pump.setPlan(p3);
@@ -9142,6 +9144,7 @@ int main()
                 o.fadeIns      = pump.rechaseFadeIns();
                 o.gapFrames    = pump.rechaseGapFrames();
                 o.catchUps     = pump.catchUps();
+                o.selfKept     = pump.selfKeptRepositions();
                 o.heavyResets  = heavyGen ? heavyGen->resets() - hr0 : -1;
                 o.stayResets   = stayGen ? stayGen->resets() - sr0 : -1;
                 o.stayDark     = sim.stayDark;
@@ -9244,6 +9247,20 @@ int main()
                       r.heavyGap <= backBy(20.0) && r.maxStep < 0.01f,
                   "QBX-482 (R): a republish of the same mapping keeps the re-chase; one hand-back, "
                   "one chase, the staying track never dark");
+        }
+        // (U) the moved plan published without a kept reposition: the
+        // adoption asks for one itself, so the re-chase still goes to the
+        // worker (CI's `live_heavy_rechase` disarm: the generator chased in
+        // its own block on the pump, the whole lane dark 34816 frames).
+        {
+            const Outcome u = run(20.0, true, 4 * rate, 3);
+            show("(U) speed 20, published without a kept reposition", u);
+            printf("  (U) selfKeptRepositions=%llu\n", (unsigned long long)u.selfKept);
+            CHECK(u.selfKept == 1 && u.kept == 1 && u.rechases == 1 && u.handBacks == 1 &&
+                      u.stayDark == 0 && u.misses == 0 && u.silent == 0 &&
+                      u.pumpRendersWhileJoined == 0 && u.maxStep < 0.01f,
+                  "QBX-482 (U): a plan that moves a staying generator's mapping is a kept "
+                  "reposition however it was published; the re-chase is the worker's");
         }
         // (S) a seek while the re-chase runs.
         {

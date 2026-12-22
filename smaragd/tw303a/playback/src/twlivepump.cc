@@ -94,6 +94,7 @@ void LiveGraphPump::resetStats()
     rechaseFadeOuts_.store( 0, std::memory_order_relaxed );
     rechaseFadeIns_.store( 0, std::memory_order_relaxed );
     rechaseGapFrames_.store( 0, std::memory_order_relaxed );
+    selfKeptRepositions_.store( 0, std::memory_order_relaxed );
 }
 
 // --------------------------------------------------------------- the thread
@@ -674,6 +675,58 @@ bool LiveGraphPump::renderOneBlock()
         // a device change as readily as for an arm, and forcing a reposition on
         // every rebuild would click for no reason. The FIRST adoption still
         // repositions, because havePos_ is false.
+        //
+        // QBX-482 (playback inv. 33): BUT A PLAN THAT MOVES A STAYING
+        // GENERATOR'S MAPPING IS A KEPT REPOSITION, however it was published.
+        // The monitor publishes some such plans without asking for one - a
+        // folder child's disarm publishes the plan without it (its lag
+        // already moved: D changed) and only then, from finishDisarm(), the
+        // kept one. A pump that adopted the first and rendered a block before
+        // the second arrived left the generator to its own block: reset,
+        // chase and pre-roll on this thread, the whole lane dark for it and
+        // no miss counted (CI, `live_heavy_rechase`: 34816 frames at the
+        // disarm). The chase belongs at adoption (QBX-443) and on the join
+        // worker (inv. 33), so the adoption asks for it itself. Only while
+        // playing on a known position, only for a live-owned generator the
+        // pump rendered under the last plan, whose move its own block would
+        // take for a reposition (not a lag shrinking by at most a catch-up),
+        // and never over a stronger request (a seek, a transport edge: they
+        // forget everything anyway).
+        if( held_ && held_->transport.playing && havePos_ && haveRenderedMap_ &&
+            !planRepositionReq_.load( std::memory_order_acquire ) &&
+            !repositionReq_.load( std::memory_order_acquire ) ) {
+            bool moved = false;
+            for( std::size_t ti = 0; ti < held_->tracks.size() && !moved; ++ti ) {
+                if( held_->masked( (int)ti ) ) continue;
+                const twLiveTrackPlan &t = held_->tracks[ti];
+                for( std::size_t k = 0; k < t.inserts.size(); ++k ) {
+                    const std::shared_ptr<audio::twPluginSlotProcessor> &sp = t.inserts[k];
+                    if( !sp || !sp->isGenerator() || !sp->liveOwned() ) continue;
+                    if( rechaseHeld( sp.get() ) ) continue;
+                    if( !renderedBefore( sp.get() ) || keptMapping( *held_, t, k ) ) continue;
+                    // A lag SHRINKING by at most a catch-up moves the material
+                    // forward, which the slot's own rule renders through with
+                    // no reset (plugins inv. 45a, QBX-430's disarm): not a
+                    // chase, so not asked for here. The feed unchanged only.
+                    bool small = false;
+                    for( const RenderedMapping &rm : renderedMap_ )
+                        if( rm.key == sp.get() ) {
+                            const std::uint32_t nl = insertLag( t, k );
+                            small = rm.feed == insertFeed( *held_, t ) && nl < rm.lag &&
+                                    rm.lag - nl <= (std::uint32_t)
+                                        audio::twPluginSlotProcessor::kLiveCatchUpMaxFrames;
+                            break;
+                        }
+                    if( small ) continue;
+                    moved = true;
+                    break;
+                }
+            }
+            if( moved ) {
+                planRepositionReq_.store( true, std::memory_order_release );
+                selfKeptRepositions_.fetch_add( 1, std::memory_order_relaxed );
+            }
+        }
     }
 
     // --- clock stalls (QBX-320) ----------------------------------------------

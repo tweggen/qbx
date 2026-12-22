@@ -312,6 +312,9 @@ public:
     std::uint64_t rechaseFadeOuts()   const { return rechaseFadeOuts_.load( std::memory_order_relaxed ); }
     std::uint64_t rechaseFadeIns()    const { return rechaseFadeIns_.load( std::memory_order_relaxed ); }
     std::uint64_t rechaseGapFrames()  const { return rechaseGapFrames_.load( std::memory_order_relaxed ); }
+    /// QBX-482: adoptions that asked for their own kept reposition because
+    /// the plan moved a staying generator's mapping without one (inv. 33).
+    std::uint64_t selfKeptRepositions() const { return selfKeptRepositions_.load( std::memory_order_relaxed ); }
 
 private:
     void loop();
@@ -576,6 +579,7 @@ private:
     std::atomic<std::uint64_t> rechaseFadeOuts_{ 0 };
     std::atomic<std::uint64_t> rechaseFadeIns_{ 0 };
     std::atomic<std::uint64_t> rechaseGapFrames_{ 0 };
+    std::atomic<std::uint64_t> selfKeptRepositions_{ 0 };
     std::atomic<offset_t>      lastPos_{ 0 };
 };
 
