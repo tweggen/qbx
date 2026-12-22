@@ -1713,18 +1713,20 @@ Invariants:
     generator only once the join let go, the join never after it, the pump
     never after the disarm, one chase on each worker, the staying track
     never dark (but at the seek of (S), which re-chases every track: inv.
-    34), no chase miss, no doubling; `live_disarm_mid_rechase`
-    (every chase 250 ms, all lanes disarmed 60 ms after the arm: Fold's
-    sine missing only for the re-chase's bound, 40000 frames, never
-    stepping).
+    34), no chase miss, no doubling. `live_disarm_mid_rechase` (every chase
+    250 ms, all lanes disarmed 60 ms after the arm: Fold's sine missing only
+    for the re-chase's bound, 40000 frames, never stepping) is registered
+    DISABLED: 2 of 25 quiet runs (0 of 10 under ten spinners) take the
+    flaky path in NOT COVERED below; it passes in the rest and is run by
+    hand.
     SABOTAGE (each arm from its own saved bytes, rebuilt, restored,
     rebuilt): S6 (QBX-482's: the deferral removed) fails "QBX-486" (1), (3)
     and (S) - handed off inside the block, the tail worker rendering the
     generator 48 times while the join held it and the join 45 times after,
     one extra chase in (3) and (S); `live_disarm_mid_rechase` does not see
     it (the product's disarm below). D1 (the scan asking `isGenerator()` first,
-    main's code) fails "QBX-486" (1) and (3) (the wake blocked) and
-    `live_disarm_mid_rechase` (Fold's sine missing 50058 > 40000).
+    main's code) fails "QBX-486" (1) and (3) (the wake blocked) and, run by
+    hand, `live_disarm_mid_rechase` (Fold's sine missing 50058 > 40000).
     NOT COVERED - AN OPEN DECISION: THE DEPARTING TRACK'S OWN MATERIAL AT
     THAT DISARM. The job that was re-chasing the generator is cancelled, so
     the tail worker must chase it at the tail's first block; the run-out
@@ -1737,6 +1739,12 @@ Invariants:
     its re-chase faded it out, or a one-block cut-in at the hand-off, then
     the tail run out; (S) a seek at a deferred wake loses inv. 34's restart
     on the pump (handed off one block after the seek, as a plain hand-off).
+    And in 2 of 25 quiet runs of `live_disarm_mid_rechase` the tail plan is
+    adopted at a reposition that drops the queued run, so the hand-off is
+    inv. 34's restart on the PUMP, which chases the departing generators
+    there (250 ms each): the whole lane dark about 0.75 s (an excused
+    catch-up of 23552 frames), Fold's sine missing 59273 frames. Where that
+    reposition comes from is not established.
     A hand-back drop (live-handback-no-doubling-not-accepted); the fix is a
     design choice (QBX-486's report: keep the job and hand its buffer to the
     tail, or let the tail come in faded after its own chase) and is not

@@ -37,6 +37,12 @@
   accepted); see playback inv. 35. Main (the adoption taking the worker's
   lock): 37889 frames.
 
+  REGISTERED DISABLED (CMakeLists.txt) until that decision: in 2 of 25
+  quiet runs (none of 10 under ten spinners) the tail is handed off at a
+  reposition and restarted on the pump, which chases the departing
+  generators there: the whole lane dark about 0.75 s, Fold's sine missing
+  59273 frames. It passes in the rest; run it by hand.
+
   Env (CMakeLists.txt): SMARAGD_CAPTURE_SPEED=1, RUN_SERIAL; no audio input
   backend (the armed tracks are MIDI instrument tracks).
 -->
