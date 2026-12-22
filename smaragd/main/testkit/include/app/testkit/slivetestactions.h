@@ -111,6 +111,7 @@ private:
     // QBX-453: excused catch-ups, and the pump's repositions bounded.
     qint64 minExcusedCatchUps_ = -1;
     qint64 minJoins_ = -1, maxJoinLate_ = -1;   // QBX-460
+    qint64 minRechases_ = -1, maxRechaseGapFrames_ = -1;   // QBX-482
     qint64 maxPumpRepositions_ = -1;
     qint64 minPreRollTracks_   = -1;   // QBX-442
 };

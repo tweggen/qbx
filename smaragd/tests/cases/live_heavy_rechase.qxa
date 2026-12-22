@@ -1,0 +1,141 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-482 (playback inv. 33; the author's
+  `live-rechase-of-staying-track-on-join-worker`): A STAYING TRACK WHOSE
+  MAPPING CHANGED IS RE-CHASED ON THE PUMP'S JOIN WORKER. Only that track
+  waits: it fades out at the republish and back in when the worker has
+  caught it up, and the rest of the live lane renders on every block.
+
+  live_flip_chase_miss's construction, with the channels kept apart: Fold
+  holds the test sine as its instrument (fed by Notes, one long note, so
+  Fold's sine is the RE-CHASED generator: a flip that moves D moves its lag
+  0 -> 4800 and back), Back a constant sawtooth read by the pump as a frozen
+  input, Late the sine plus the 4800-frame latency fixture, Plain the sine
+  (armed first, so Fold is live: a monitored MIDI input). Back, Late and
+  Plain are hard LEFT, Fold itself is not panned: the RIGHT channel is
+  Fold's sine alone, the LEFT the rest of the lane with it.
+
+  Late is armed at 4.5 s and disarmed at 7 s while playing. Both flips move
+  D, so Fold's sine is re-chased at each (at the arm together with Late's
+  arrival; at the disarm when the tail is over and D moves back), and every
+  live chase sleeps 250 ms there (inject-slow-chase, QBX-453's heavy
+  instrument). On main the re-chase ran on the pump at adoption (QBX-443's
+  early chase): the whole lane, Back included, went without for it - one
+  counted chase miss per flip. Now the worker sleeps it: no chase miss, Back
+  continuous with no allowance, and Fold's sine missing only for a bounded
+  run that fades out and back in (the sine predictor: a cut is a residual of
+  the sine's level, a fade of 120 frames 2 a / 120).
+
+  MEASURED (main e123e03b against the fix, 15 runs each, 10 of them under ten
+  CPU spinners): main two counted misses of 32768 to 33792 frames, Back dark
+  22528 at the arm; the fix no miss, Back's longest gap 1 frame, Fold's sine
+  alone missing 23434 to 24458 frames at the arm (Late's chase and its own
+  run in one job) and 12288 at the disarm, largest step 0.045 (the sine's own
+  slope).
+
+  Env (CMakeLists.txt): SMARAGD_CAPTURE_SPEED=1, RUN_SERIAL; no audio input
+  backend (the armed tracks are MIDI instrument tracks).
+-->
+<SActionScript version="1" name="live_heavy_rechase">
+
+  <setup project="new"/>
+
+  <actions>
+    <set-option key="transport/constrainDelayCompensation" value="false"
+                restoreAtExit="1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-sample trackPath="1" filePath="../test_autosaw.wav" timePos="96000"/>
+    <add-sample trackPath="1" filePath="../test_autosaw.wav" timePos="288000"/>
+    <insert-midi-clip trackPath="2" timePos="0" duration="23040" name="Hold"/>
+    <add-note clip="2,0" tick="1920" dur="19200" key="69" velocity="100" channel="0"/>
+    <!-- After these, top level is Fold (0); it holds 0,0 .. 0,3. -->
+    <reparent-track source="1" destParent="0" destIndex="-1"/>
+    <reparent-track source="1" destParent="0" destIndex="-1"/>
+    <reparent-track source="1" destParent="0" destIndex="-1"/>
+    <reparent-track source="1" destParent="0" destIndex="-1"/>
+    <set-track-name trackPath="0" name="Fold"/>
+    <set-track-name trackPath="0,0" name="Back"/>
+    <set-track-name trackPath="0,1" name="Notes"/>
+    <set-track-name trackPath="0,2" name="Late"/>
+    <set-track-name trackPath="0,3" name="Plain"/>
+    <set-track-pan trackPath="0,0" pan="-1"/>
+    <set-track-pan trackPath="0,2" pan="-1"/>
+    <set-track-pan trackPath="0,3" pan="-1"/>
+
+    <insert-plugin trackPath="0" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <insert-plugin trackPath="0,2" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <insert-plugin trackPath="0,2" slotIndex="1" format="clap"
+                   uid="tw.test.clap.latency" name="Smaragd Test Latency" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <set-plugin-param trackPath="0,2" slotIndex="1" paramId="1" value="4800"/>
+    <assert-plugin-latency trackPath="0,2" slotIndex="1" contains="cached=4800|"/>
+    <insert-plugin trackPath="0,3" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <set-track-input trackPath="0,2" input="midi:capture:any"/>
+    <set-monitor-mode trackPath="0,2" mode="on"/>
+    <set-track-input trackPath="0,3" input="midi:capture:any"/>
+    <set-monitor-mode trackPath="0,3" mode="on"/>
+
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead position="48000" timeoutMs="30000"/>
+    <arm-track trackPath="0,3" armed="1"/>
+    <wait-ms ms="300"/>
+    <assert-live-plan contains=" backingDelay=0 liveLatency=0 constrain=0 "/>
+
+    <!-- THE ARM: D 0 -> 4800, Fold's sine re-chased (and Late's arrival
+         joined), every live chase 250 ms. -->
+    <wait-playhead position="216000" timeoutMs="30000"/>
+    <inject-slow-chase ms="250" count="8"/>
+    <arm-track trackPath="0,2" armed="1"/>
+    <wait-ms ms="900"/>
+    <inject-slow-chase ms="0" count="0"/>
+    <assert-live-plan contains=" backingDelay=4800 liveLatency=4800 constrain=0 "/>
+
+    <!-- THE DISARM: D 4800 -> 0 when the tail is over, Fold's sine
+         re-chased again, every live chase 250 ms. -->
+    <wait-playhead position="336000" timeoutMs="30000"/>
+    <inject-slow-chase ms="250" count="8"/>
+    <arm-track trackPath="0,2" armed="0"/>
+    <wait-ms ms="1500"/>
+    <inject-slow-chase ms="0" count="0"/>
+    <assert-live-plan contains=" backingDelay=0 liveLatency=0 constrain=0 "/>
+    <wait-playhead position="456000" timeoutMs="30000"/>
+    <toggle-playback play="0"/>
+    <dump-playback-capture filename="rechase.wav" minFrames="450000"/>
+
+    <!-- COUNTED: both re-chases on the join worker, no chase miss (main: one
+         per flip), none handed back late. -->
+    <assert-frozen-lane minRechases="2" maxChaseMisses="0" maxJoinLate="0"
+                        maxRechaseGapFrames="65536"/>
+    <!-- The rest of the lane NEVER goes without (Back's sawtooth, left):
+         no chase-miss allowance. -->
+    <assert-audio-continuity filename="rechase.wav" channel="0"
+                             startFrame="120000" frameCount="330000"
+                             maxGapFrames="64" maxStep="-1"
+                             silenceLevel="0.002"/>
+    <!-- Fold's sine (right) is missing only for a BOUNDED run at each
+         re-chase, and fades out and in: no step. -->
+    <assert-audio-continuity filename="rechase.wav" channel="1"
+                             startFrame="120000" frameCount="330000"
+                             maxGapFrames="40000" maxStep="-1"
+                             silenceLevel="0.002"
+                             frequency="440" maxResidual="0.02"/>
+    <arm-track trackPath="0,3" armed="0"/>
+    <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="1"/>
+  </assertions>
+
+</SActionScript>

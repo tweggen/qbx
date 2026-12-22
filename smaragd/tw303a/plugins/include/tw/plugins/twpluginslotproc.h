@@ -296,6 +296,23 @@ public:
     void setLiveChaseHookForTest( std::function<void( offset_t )> hook );
     static void delayLiveChasesForTest( int ms, int count );
 
+    // THE RUN'S LAST FRAMES, FOR A FADE-OUT (QBX-482; plugins inv. 76,
+    // playback inv. 33). A live-owned GENERATOR on a live thread whose run
+    // ends exactly at the material position of the block at `startPos`
+    // (startPos - `lag`, its OLD lag) renders the next `len` frames of that
+    // run into `out` (channelCount() planar channels; the generator's own
+    // output, no pass-through), as render() would - the sequenced feed's
+    // events at their offsets, no chase, NOT the live source (it drains a
+    // ring that belongs to the run's next block) - and moves its continuity
+    // past them. The pump makes it when it hands a STAYING generator whose
+    // mapping changed to its join worker: what the track was sounding is
+    // faded out over these frames instead of cut. Returns false and renders
+    // nothing for anything else: an effect, not live-owned, off a live
+    // thread, an unprepared rate, no instance, a run that does not end
+    // there (the caller then has no fade-out).
+    bool renderLiveFadeOut( sample_t **out, length_t len, offset_t startPos,
+                            int sampleRate, std::uint32_t lag );
+
     // --- live ownership (proposal 21 L1a, design D2/D4) ---------------------
     //
     // THE OWNERSHIP GUARD. While a slot is live-owned its processor belongs to

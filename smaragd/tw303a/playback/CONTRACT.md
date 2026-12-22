@@ -569,7 +569,11 @@ Invariants:
     inv. 45a as amended): the same reset, chase, pre-roll and live
     `requestChase()` the block would have made at its material position,
     with continuity set there, so the block renders only its own frames
-    (bit-identical; `earlyChases()`). A processor `chaseLive()` declines (an
+    (bit-identical; `earlyChases()`). (Correction 2026-12-22: with the
+    pump's join worker running, a live-owned GENERATOR whose mapping changed
+    is re-chased THERE instead, and only its track waits - inv. 33;
+    `chaseLive()` on the pump is the path without a worker, or with a join
+    already in flight.) A processor `chaseLive()` declines (an
     effect, one not live-owned) forgets continuity as before. The kept
     reposition is decided in the call that adopts the plan, a lead (2048
     frames at 1024) plus up to a block ahead of the clock, where the
@@ -978,7 +982,8 @@ Invariants:
     account like a chase (QBX-443). A track that only MOVED its mapping on a
     kept run is not in the set: its chain kept rendering, so its effects are
     refilled from the bypass line instead (plugins inv. 72), and its
-    generators chased early as before. A seek, a wrap or a transport edge
+    generators chased early as before (on the join worker since QBX-482,
+    inv. 33). A seek, a wrap or a transport edge
     zeroes every bypass line's `timeline` count first, so no refill reads
     another timeline's frames as this one's input. That guard bites only for
     a track left OUT of the pre-roll set after such a reposition (a parent
@@ -1187,7 +1192,9 @@ Invariants:
     no chase-miss allowance, one join, none late, no chase miss).
     NOT COVERED: a RE-CHASED staying processor (its lag moved on a kept run,
     QBX-443) is still chased on the pump at adoption - silencing a sounding
-    track at the cut while it waits is a design question left to the author;
+    track at the cut while it waits is a design question left to the author
+    (Correction 2026-12-22: the author decided it, and a re-chased GENERATOR
+    now runs on this worker too - inv. 33);
     a FIRST arm (a fresh pump, not a kept reposition: QBX-453 (2)) chases in
     its block as before; an arrival while a join is in flight is chased on
     the pump; an arriving track with a device input stays on the pump's path;
@@ -1358,6 +1365,131 @@ Invariants:
     boundary (the mirror, QBX-444) is gated per span but not made hard. At
     a hard edge where the page's copy and the ring's differ (a note held
     past the cap, QBX-445), the edge steps by that difference.
+
+33. A STAYING GENERATOR WHOSE MAPPING MOVED IS RE-CHASED ON THE JOIN WORKER,
+    AND ONLY THAT TRACK WAITS (QBX-482; the author's `live-rechase-of-
+    staying-track-on-join-worker`). Inv. 29 took an ARRIVING track's chase off
+    the pump; a STAYING one whose lag moved on a kept run (D 0 <-> 4800 when
+    another member arms or disarms a latent effect: a folder instrument's
+    lag is D minus its own path) was still chased by QBX-443's `chaseLive()`
+    at adoption, on the pump thread, so the whole lane - the other staying
+    tracks, the frozen inputs, the live input - went without for it (QBX-453's
+    20x fixture: one counted chase miss of 8192 frames, the light staying
+    track and the RT dark 8192; `live_heavy_rechase` on main, every chase
+    250 ms: two misses, 33792 frames, Back dark 22528 at the arm).
+      WHAT IS RE-CHASED. `decideJoin()` takes, beside the arriving tracks, every
+      live-owned GENERATOR on a track that is neither masked nor the join's,
+      that the pump rendered under the plan before (`renderedBefore()`) and
+      whose mapping is NOT kept (`keptMapping()`: lag or feed changed). An
+      UNCHANGED mapping keeps its continuity and is never re-chased (inv. 17's
+      rule, unchanged). It is the PROCESSOR that goes to the worker, not its
+      track: the worker renders it alone (no input; a generator never reads
+      one - the host adds the pass-through) at its NEW lag into a circular
+      buffer of its own (`twLiveJoin::Rechase`, `copyRechase()`), in the same
+      job as any arrival of the same republish (one join at a time). The pump
+      keeps rendering its track - its input, its children, its frozen
+      inputs, its effects - and at that insert substitutes the pass-through
+      plus the buffered block (`twLiveRenderState::subst`,
+      `renderLiveTrack()`): its effects after it run on every block, on the
+      pump, as before. `applyReposition()`, the transport application and an
+      excused catch-up skip a held generator (`rechaseHeld()`), as they skip
+      the join's tracks; `decidePreRoll()`'s restart rerun (inv. 24/25)
+      concerns the chains around it and is unchanged.
+      THE FADE-OUT. When the job is posted the pump renders the old run's
+      continuation at `want` for `min(fadeFrames, block)` frames at the OLD
+      lag (`twPluginSlotProcessor::renderLiveFadeOut()`, plugins inv. 76),
+      then forgets the processor's continuity (the worker's first render is
+      its reposition: reset, chase, pre-roll there). If the worker is not
+      done at `want` the block at `want` plays that continuation faded to 0
+      over the crossfade (`rechaseFadeOuts()`), and the track is the rest of
+      its material until the buffer comes in - never a cut. A light re-chase
+      is done within inv. 29's slack at `want` (the pump waits there while the
+      RT has a block queued): the block plays the buffer, the samples the
+      pump would have rendered, with no fade at all (bit-identical, (L)).
+      THE FADE-IN AND THE GAP. Read only once the job is Complete, from the
+      first block the buffer holds; first heard past `want` it FADES IN over
+      `fadeFrames` (`rechaseFadeIns()`; `rechaseGapFrames()` sums want to
+      first sound). The gap is inv. 29's arrival bound - the chase on the
+      worker, its catch-up to the pump, the worker's margin of
+      `3 + ceil(fadeFrames / block)` blocks - and the fade length is the
+      plan's `fadeFrames` (2.5 ms), the lane's one crossfade, as the join's.
+      THE HAND-BACK at the worker's frontier gives the processor back with
+      the transport applied: the pump's render there continues its run (a
+      fade-in not finished is finished on the pump's own render, the ramp
+      on the generator's contribution only). Late (the pump past the
+      frontier) or after a cancel, the slot's continuity rule decides and the
+      pump's render ramps the generator in over `fadeFrames` instead.
+      ACROSS A PLAN ADOPTION the entry is mapped onto the new plan by its
+      processor: still on an unmasked, unjoined track at the same lag and
+      width. A plan that moves the lag again, masks the track or drops the
+      processor CANCELS the job (`joinCancels()`), as a seek, wrap, transport
+      edge, request or the pump stopping does (inv. 29).
+      NEVER TWO RENDERERS: from the post to the release the pump renders
+      none of the held generators; a DISARM of the track holding one while
+      the worker runs cancels the job and DEFERS the tail's hand-off (inv.
+      22) until the worker lets go, so the tail worker never renders it
+      beside the join's.
+    Counted: `rechases()`, `rechaseFadeOuts()`, `rechaseFadeIns()`,
+    `rechaseGapFrames()`; `assert-frozen-lane`'s APPENDED `rechases=`
+    `rechaseFadeOuts=` `rechaseFadeIns=` `rechaseGapFrames=` (`minRechases`,
+    `maxRechaseGapFrames`). A re-chase alone is not a `joins()` (that counts
+    arrivals); its hand-back is a `joinHandBacks()`.
+    MEASURED (playback_test "QBX-482", QBX-460's fixture: a light staying
+    track and a heavy one, both live from the start, the heavy one's lag
+    moved 0 -> 4800 on a kept run; identical every run), join OFF (main's
+    path) -> ON: 20x - one counted chase miss of 8192 frames, the light track
+    and the RT dark 8192, the heavy track cut (step 0.75) -> no miss, the
+    light track and the RT never dark, the heavy track alone missing 10351
+    frames from `want` (faded: largest step 0.0021, a
+    cut steps 0.25 here); 27x - miss 5120, dark 5120 -> none, none, heavy gap
+    7279; 4x - miss 57344, dark 57344 -> none, none, heavy gap 60527. The
+    re-chased track is about two blocks longer without than on main (the
+    worker's margin and the fade's block) - the price of the rest of the
+    lane never stopping, as inv. 29's arrival. A light re-chase (L) is 89088
+    frames compared, 0 differ, no fade. End to end, main e123e03b -> the fix, 5 quiet
+    runs and 10 under ten CPU spinners each (12 cores): `live_heavy_rechase`
+    (every chase 250 ms) - two counted misses of 32768 - 33792 frames in 14
+    of 15 runs (one: one miss of 22528 and a 36864-frame hole), Back and
+    Fold's sine dark 22528 at the arm -> no miss in 15 of 15, Back's longest
+    gap 1 frame, Fold's sine alone missing 23434 - 24458 frames at the arm
+    (Late's chase and its own, 250 ms each, run in one job) and 12288 at the
+    disarm (`rechaseGapFrames=` 35840 - 37888), its largest step 0.045 (the
+    sine's own slope; main's cut steps 0.79); `live_flip_chase_miss` (100
+    ms) - one miss of 3072 frames, Back dark 3072, in 15 of 15 -> none in
+    15 of 15, Back's longest gap 1, Fold's instrument heard 9216 - 10240
+    after the arm; `live_folder_child_flip` - 4 early chases and no miss in
+    15 of 15 on this box -> 4 re-chases, no miss, Fold's instrument heard at
+    `want` at every flip in 13 of 15 runs and 2048 frames late (faded) at
+    one flip in 2.
+    Gates: `playback_test` "QBX-482" (20x / 27x / 4x: the light track never
+    dark, no chase miss, the RT never silent, one re-chase handed back on
+    time and no early chase, the heavy generator chased once and the light
+    one never, its gap one bounded run, faded out and in with every step
+    < 0.01, the pump rendering it on no block while the worker held it, and
+    main's path still one counted miss; (L) bit-identical; (R) a republish of
+    the same mapping keeps it; (S) a seek cancels it and it sounds after);
+    `live_heavy_rechase` (Back and the rest of the lane continuous with no
+    allowance, two re-chases, no chase miss, Fold's sine missing only for a
+    bounded run that the sine predictor finds faded);
+    `live_flip_chase_miss` and `live_folder_child_flip` as amended (no chase
+    miss, no chaseMissGaps allowance).
+    SABOTAGE (each arm from its own saved bytes, rebuilt, restored, rebuilt):
+    S1 no re-chase on the worker (main's early chase) fails "QBX-482" at
+    every speed, (L), (R), (S), and the three cases (chase misses, Back dark
+    3072 / 22528); S2 no fade-out and S3 no fade-in fail the fade check
+    (every speed and (R)) and `live_heavy_rechase`'s sine residual (0.63 at
+    218113, 0.61 at 242688); S4 the pump rendering the held generator too
+    fails "QBX-482" (renders while joined, resets, gap) and all three
+    cases; S5 a KEPT mapping re-chased fails "QBX-460" and "QBX-482" (the
+    staying track reset, dark) and `live_heavy_arm_chase` (Stay dark 25481).
+    S6, the disarm deferral removed, passes every gate: not gated (below).
+    NOT COVERED: a re-chased EFFECT (a live-owned effect's lag cannot move
+    without its generator's; an effect whose chain pre-roll restarts is inv.
+    24's, on the pump); a re-chase while a join is already in flight (one
+    join at a time: it is chased on the pump, QBX-443's early chase, as an
+    arrival in flight is); a first arm on a fresh pump; the disarm-during-a-
+    re-chase deferral is not exercised by any gate (no case disarms the
+    re-chased track while its chase runs); Windows and macOS.
 
 How to test: manual GUI playback (scripted toggle-playback segfaults under
 the runner — pre-existing, see the headless-testing notes); the render path

@@ -236,7 +236,8 @@ QStringList SAssertFrozenLaneAction::knownAttributes() const
              QStringLiteral( "maxChaseMissFrames" ),
              QStringLiteral( "minExcusedCatchUps" ), QStringLiteral( "maxPumpRepositions" ),
              QStringLiteral( "minPreRollTracks" ),
-             QStringLiteral( "minJoins" ), QStringLiteral( "maxJoinLate" ) };
+             QStringLiteral( "minJoins" ), QStringLiteral( "maxJoinLate" ),
+             QStringLiteral( "minRechases" ), QStringLiteral( "maxRechaseGapFrames" ) };
 }
 
 SApplyResult SAssertFrozenLaneAction::apply( SProject * )
@@ -274,6 +275,10 @@ SApplyResult SAssertFrozenLaneAction::apply( SProject * )
     const qint64 jBack  = lm ? (qint64) lm->pumpJoinHandBacks() : 0;
     const qint64 jLate  = lm ? (qint64) lm->pumpJoinLate() : 0;
     const qint64 jCanc  = lm ? (qint64) lm->pumpJoinCancels() : 0;
+    const qint64 rch    = lm ? (qint64) lm->pumpRechases() : 0;          // QBX-482
+    const qint64 rchOut = lm ? (qint64) lm->pumpRechaseFadeOuts() : 0;
+    const qint64 rchIn  = lm ? (qint64) lm->pumpRechaseFadeIns() : 0;
+    const qint64 rchGap = lm ? (qint64) lm->pumpRechaseGapFrames() : 0;
     // Fields APPENDED (QBX-323, QBX-325, QBX-336), never inserted: assertions
     // match substrings.
     const QString desc = QStringLiteral( "stallFrames=%1 discardedMissFrames=%2 "
@@ -297,7 +302,11 @@ SApplyResult SAssertFrozenLaneAction::apply( SProject * )
                          + QStringLiteral( " preRollTracks=%1" ).arg( preT )
                          // APPENDED (QBX-460, playback inv. 29).
                          + QStringLiteral( " joins=%1 joinHandBacks=%2 joinLate=%3 joinCancels=%4" )
-                               .arg( joins ).arg( jBack ).arg( jLate ).arg( jCanc );
+                               .arg( joins ).arg( jBack ).arg( jLate ).arg( jCanc )
+                         // APPENDED (QBX-482, playback inv. 33).
+                         + QStringLiteral( " rechases=%1 rechaseFadeOuts=%2 rechaseFadeIns=%3 "
+                                           "rechaseGapFrames=%4" )
+                               .arg( rch ).arg( rchOut ).arg( rchIn ).arg( rchGap );
     bool ok = true;
     auto check = [&]( const char *what, qint64 v, qint64 lo, qint64 hi ) {
         if( lo >= 0 && v < lo ) {
@@ -328,6 +337,8 @@ SApplyResult SAssertFrozenLaneAction::apply( SProject * )
     check( "preRollTracks", preT, minPreRollTracks_, -1 );
     check( "joins", joins, minJoins_, -1 );
     check( "joinLate", jLate, -1, maxJoinLate_ );
+    check( "rechases", rch, minRechases_, -1 );
+    check( "rechaseGapFrames", rchGap, -1, maxRechaseGapFrames_ );
     if( !ok ) return { false, nullptr };
     qDebug() << "assert-frozen-lane: OK -" << desc;
     return { true, nullptr };
@@ -359,6 +370,8 @@ void SAssertFrozenLaneAction::writeXml( QDomElement &elem ) const
     put( "minPreRollTracks", minPreRollTracks_ );
     put( "minJoins", minJoins_ );
     put( "maxJoinLate", maxJoinLate_ );
+    put( "minRechases", minRechases_ );
+    put( "maxRechaseGapFrames", maxRechaseGapFrames_ );
 }
 
 bool SAssertFrozenLaneAction::readXml( const QDomElement &elem, int )
@@ -388,6 +401,8 @@ bool SAssertFrozenLaneAction::readXml( const QDomElement &elem, int )
     minPreRollTracks_   = get( "minPreRollTracks" );
     minJoins_           = get( "minJoins" );
     maxJoinLate_        = get( "maxJoinLate" );
+    minRechases_         = get( "minRechases" );
+    maxRechaseGapFrames_ = get( "maxRechaseGapFrames" );
     return true;
 }
 

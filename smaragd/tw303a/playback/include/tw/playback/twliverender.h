@@ -79,6 +79,28 @@ struct twLiveRenderState {
     std::vector<const float *> joinBlk;
     std::size_t                joinStride = 0;
 
+    // QBX-482 (playback inv. 33): A RE-CHASED STAYING GENERATOR. On the pump,
+    // one entry per insert the JOIN WORKER holds for a re-chase (its mapping
+    // changed on a kept run): `render` false - the pump does not render it
+    // and its output is the pass-through plus `blk` (planar, the track's
+    // channels, `stride` apart; null = nothing: the generator is waiting),
+    // in a chain pre-roll the pass-through alone; `render` true - the pump
+    // renders it again (handed back) and, while `rampDone < rampN`, scales
+    // its own contribution (output minus pass-through) by rampDone / rampN,
+    // the fade-in a late hand-back still owes. Empty everywhere else. Sized
+    // by the pump in the call that posts the job or adopts a plan, written by
+    // it between blocks.
+    struct InsertSubst {
+        int            track    = -1;
+        int            slot     = -1;
+        const float   *blk      = nullptr;
+        std::size_t    stride   = 0;
+        bool           render   = false;
+        std::uint32_t  rampDone = 0;
+        std::uint32_t  rampN    = 0;
+    };
+    std::vector<InsertSubst>   subst;
+
     // Counters, owned by the caller (may be null).
     std::atomic<std::uint64_t> *frozenMisses = nullptr;
     std::atomic<std::uint64_t> *shortfalls   = nullptr;

@@ -6008,6 +6008,35 @@ NOT GATED / LIMITS: a staying track whose mapping moved (a RE-CHASE) is still
 chased on the pump; a first arm on a fresh pump (no kept run), an arrival
 while a join is in flight and an arriving track with an audio input stay on
 the pump's path; Windows and macOS.
+(Correction 2026-12-22: the RE-CHASE is no longer the pump's - AMENDED BY
+QBX-482 below.)
+
+AMENDED BY QBX-482 (2026-12-22): **A STAYING TRACK'S RE-CHASE DOES NOT
+INTERRUPT THE LANE EITHER.** A staying live generator whose lag moved on a
+kept run (a folder instrument when another member's latent arm moves D) is
+re-chased on the pump's join worker (playback inv. 33): the pump renders its
+track and the rest of the lane on every block and substitutes the worker's
+buffered block at that insert, so only that instrument waits - faded out at
+the republish, faded in when the worker has caught it up. Reported in
+`assert-frozen-lane` (APPENDED: `rechases=` `rechaseFadeOuts=`
+`rechaseFadeIns=` `rechaseGapFrames=`, bounded by `minRechases` /
+`maxRechaseGapFrames`; `SLiveMonitor::pumpRechases()` and siblings). Gates:
+`live_heavy_rechase` (new), and `live_flip_chase_miss` and
+`live_folder_child_flip` as amended: the chase miss QBX-443 counted there is
+gone, and Back's channel is continuous with NO chase-miss allowance.
+MEASURED (main e123e03b -> the fix, 15 runs each, 10 of them under ten CPU
+spinners): `live_heavy_rechase` two counted chase misses (32768 - 33792
+frames) and Back dark 22528 at the arm -> no miss, Back's longest gap 1
+frame, Fold's sine alone missing 23434 - 24458 frames at the arm (faded:
+largest step 0.045, the sine's own slope); `live_flip_chase_miss` one miss
+of 3072, Back dark 3072 -> no miss, Back's longest gap 1. With the re-chase
+sabotaged back onto the pump the new case fails on its chase misses and on
+Back's continuity window (sabotage arm S1 of playback inv. 33; Back dark
+22528 at 218112, as on main).
+NOT GATED / LIMITS: a re-chase while a join is in flight is still chased on
+the pump; a disarm of the re-chased track while its chase runs (the tail's
+hand-off is deferred until the worker lets go) is not exercised by a gate;
+Windows and macOS.
 
 ## inv. 104 — an ARM wires its exclusion BEFORE it drains and takes the processors, the mirror of inv. 13's disarm (QBX-451)
 

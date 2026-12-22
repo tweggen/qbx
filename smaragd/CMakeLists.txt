@@ -1333,6 +1333,10 @@ foreach(_liveinst live_instrument_play live_instrument_merge live_arm_loaded_ins
                   # QBX-453: a heavy arm (every chase slow) sounds, and the
                   # pump does not re-chase for its own chase's lateness.
                   live_heavy_arm_chase
+                  # QBX-482 (playback inv. 33): a staying track's re-chase (its
+                  # lag moved at a flip) runs on the join worker: the rest of
+                  # the lane never waits, that track fades out and back in.
+                  live_heavy_rechase
                   # QBX-439: ...and a held note is ONE waveform through it, at
                   # the seam and at every later page (sine-predictor windows).
                   live_handback_phase
