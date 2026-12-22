@@ -95,6 +95,7 @@ void LiveGraphPump::resetStats()
     rechaseFadeIns_.store( 0, std::memory_order_relaxed );
     rechaseGapFrames_.store( 0, std::memory_order_relaxed );
     selfKeptRepositions_.store( 0, std::memory_order_relaxed );
+    tailDeferrals_.store( 0, std::memory_order_relaxed );
 }
 
 // --------------------------------------------------------------- the thread
@@ -702,9 +703,19 @@ bool LiveGraphPump::renderOneBlock()
                 const twLiveTrackPlan &t = held_->tracks[ti];
                 for( std::size_t k = 0; k < t.inserts.size(); ++k ) {
                     const std::shared_ptr<audio::twPluginSlotProcessor> &sp = t.inserts[k];
-                    if( !sp || !sp->isGenerator() || !sp->liveOwned() ) continue;
-                    if( rechaseHeld( sp.get() ) ) continue;
-                    if( !renderedBefore( sp.get() ) || keptMapping( *held_, t, k ) ) continue;
+                    // QBX-486 (inv. 35): NEVER THE LOCK OF A PROCESSOR THE JOIN
+                    // WORKER HOLDS. isGenerator() takes the slot's lock, which
+                    // the worker holds for a whole render - an arrival's or a
+                    // re-chased generator's first render is its reset, chase
+                    // and pre-roll - so asking it of one would park this
+                    // thread behind the worker and the whole lane with it,
+                    // at any republish while a job runs (a disarm, a fader
+                    // move). The lock-free tests first: a processor the job
+                    // holds is not this pump's to ask about, and one it never
+                    // rendered (an arrival) has no move to chase.
+                    if( !sp || !sp->liveOwned() || joinHolds( sp.get() ) ) continue;
+                    if( !renderedBefore( sp.get() ) ) continue;
+                    if( !sp->isGenerator() || keptMapping( *held_, t, k ) ) continue;
                     // A lag SHRINKING by at most a catch-up moves the material
                     // forward, which the slot's own rule renders through with
                     // no reset (plugins inv. 45a, QBX-430's disarm): not a
@@ -1402,6 +1413,7 @@ void LiveGraphPump::decideTail( bool playing, bool reposition, bool keepRun,
             if( overlap ) {
                 cancelJoin( *held_, "a re-chased generator's track departs" );
                 if( !joinDone_ ) {
+                    tailDeferrals_.fetch_add( 1, std::memory_order_relaxed );
                     TW_LOGD( "playback", "[live] tail: hand-off deferred until the join worker "
                              "lets go of a re-chased generator" );
                     return;

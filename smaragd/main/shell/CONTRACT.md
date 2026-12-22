@@ -6065,6 +6065,14 @@ NOT GATED / LIMITS: a re-chase while a join is in flight is still chased on
 the pump; a disarm of the re-chased track while its chase runs (the tail's
 hand-off is deferred until the worker lets go) is not exercised by a gate;
 Windows and macOS.
+(Correction 2026-12-22, QBX-486, playback inv. 35: the deferral is gated by
+`playback_test` "QBX-486", and `live_disarm_mid_rechase` (new) disarms
+every lane while the re-chase runs. `assert-frozen-lane` APPENDS
+`tailDeferrals=` (`minTailDeferrals`; `SLiveMonitor::pumpTailDeferrals()`).
+That case found the pump's adoption waiting for the join worker's lock -
+the lane dark 37889 frames on main - now fixed; the departing track's own
+material at such a disarm (Back dark 13313 frames at the tail's first
+block) is NOT COVERED, an open decision recorded in playback inv. 35.)
 
 ## inv. 104 — an ARM wires its exclusion BEFORE it drains and takes the processors, the mirror of inv. 13's disarm (QBX-451)
 

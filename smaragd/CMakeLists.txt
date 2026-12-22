@@ -1337,6 +1337,10 @@ foreach(_liveinst live_instrument_play live_instrument_merge live_arm_loaded_ins
                   # lag moved at a flip) runs on the join worker: the rest of
                   # the lane never waits, that track fades out and back in.
                   live_heavy_rechase
+                  # QBX-486 (playback inv. 35): a disarm of the re-chased
+                  # track while its chase runs defers the tail hand-off until
+                  # the worker lets go; the departing track's material goes on.
+                  live_disarm_mid_rechase
                   # QBX-439: ...and a held note is ONE waveform through it, at
                   # the seam and at every later page (sine-predictor windows).
                   live_handback_phase
