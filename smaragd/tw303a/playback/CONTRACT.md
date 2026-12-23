@@ -1698,7 +1698,10 @@ Invariants:
     under 100 ms before the wrap: no silent run over 8 frames from capture
     200000 to 290000, as the armed reference (R) (main 03c68f43: 2048 frames
     at 240640 in (C) and (N), 3 of 3 runs), one sine after the wrap, and
-    `tailWrapHolds=2 tailWrapAsks=1 tailWrapNoShows=0 tailLateTakeBacks=0`.
+    `tailWrapHolds=2 tailWrapAsks=1 tailWrapNoShows=0 tailLateTakeBacks=0`. Without the hold (sabotaged) (N) still
+    sounds - its claim, made inside the window, is asked back ahead of the
+    wrap too - and only the counters fail there; the hold's own sound is
+    gated by (8n).
     NOT COVERED: (1) CORRECTED BY QBX-487 ((d)): a wrap after the claim is
     seen coming. Still not covered: a monitor that has not answered the ask
     within the window (a main thread blocked over 200 ms) - the fallback,

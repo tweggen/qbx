@@ -5304,7 +5304,21 @@ race on freed memory, which a passing run cannot show).
        restarts, not a re-render at the seek's own request. The verb
        `wait-live-handback` waits for a stage (a test seam). Gates:
        `live_handback_seek_restart` (S), (H), (P), (C), `playback_test`
-       "QBX-454" (7h), (8), (8w).
+       "QBX-454" (7h), (8), (8w) (QBX-487: now (8l)).
+       A WRAP AFTER THE CLAIM IS SEEN COMING (QBX-487, 2026-12-23; playback
+       inv. 34 (d)). This corrects (2)'s last sentence: the pump knows the
+       cycle end (`twSpeaker::setCycle()` writes it onto the live clock), so
+       within 200 ms of it it asks for a claimed tail back AHEAD of the wrap
+       - the same `takeBackWanted()` this poll answers, now before the RT
+       wraps - and holds the claim of a tail still pre-rendered
+       (`twLiveTail::holdForWrap()`, which `checkDisarmTail_()`'s claim meets
+       as it meets a seek's hold). The wrap then restarts the tail on the
+       pump as an announced seek does: no gap. A wrap that does not come
+       hands the members back once more (the tail Complete again, claimed
+       at the next poll). Only an answer later than the window is still
+       late. `describe()`'s APPENDED `tailWrapHolds= tailWrapAsks=
+       tailWrapNoShows= tailLateTakeBacks=`. Gates: `live_handback_wrap_claim`
+       (C), (N), `playback_test` "QBX-454" (8w), (8n), (8x), (8l).
    (Corrections 2026-12-19, QBX-454: LIMITS (1) - the RING-SIDE step is
    fixed: nothing renders the released instrument between the freeze path's
    pages, so the ring's copy is the live run's own continuation up to the
