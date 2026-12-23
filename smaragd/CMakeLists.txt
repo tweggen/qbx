@@ -1351,6 +1351,9 @@ foreach(_liveinst live_instrument_play live_instrument_merge live_arm_loaded_ins
                   # inside the pre-render restarts the tail there; a pull
                   # across pages of two epochs is gated span by span.
                   live_handback_seek_restart
+                  # QBX-487 (playback inv. 34 as amended): a wrap after the
+                  # claim, seen coming, leaves the departing track no gap.
+                  live_handback_wrap_claim
                   # QBX-438 (shell inv. 97 item 3 (g)/(h)): a flip of one
                   # top-level track drops and doubles no other live track
                   # (per-channel one-note windows, held pages, a folder, D

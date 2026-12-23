@@ -600,6 +600,8 @@ bool LiveGraphPump::renderOneBlock()
                 tailRestartWanted_ = false;
                 tailComeIn_        = false;
                 tailTakeBackWanted_ = false;
+                tailWrapHeld_      = false;
+                tailWrapAsked_     = false;
             }
             tailLive_ = std::move( next );
             const std::size_t tch = tailLive_ ? (std::size_t)tailLive_->channels() : 0u;
@@ -937,6 +939,10 @@ bool LiveGraphPump::renderOneBlock()
             // its first block is due - and one whose timeline this reposition
             // leaves is cancelled before anything is rendered on it.
             decideTail( playing, reposition, keepRun, keepsTimeline, catchUp, want );
+            // QBX-487: a wrap is seen coming (not this wake's own seek or
+            // wrap, which decideTail() has just restarted the tail for).
+            if( !( reposition && !keepRun && !keepsTimeline ) )
+                anticipateWrap( nf, plan->sampleRate );
 
             // THE PACE. Everything inside [nf, nf + lead) is covered; anything
             // beyond it is latency the user pays for nothing. Idle instead.
@@ -1470,6 +1476,9 @@ void LiveGraphPump::decideTail( bool playing, bool reposition, bool keepRun,
     // them and moved the tail on (Restart), the pump restarts it where it
     // is now, on this thread, as at any seek.
     if( st == twLiveTail::State::Released && seek ) {
+        // QBX-487: a take-back asked ahead of this wrap that the monitor has
+        // not made yet is this one now - made late, as before.
+        tailWrapAsked_ = false;
         if( tailLive_->requestTakeBack( at ) ) {
             if( !tailTakeBackWanted_ ) tailTakeBackAsks_.fetch_add( 1, std::memory_order_relaxed );
             tailTakeBackWanted_ = true;
@@ -1490,6 +1499,7 @@ void LiveGraphPump::decideTail( bool playing, bool reposition, bool keepRun,
                     tailComeIn_     = true;
                     tailLateComeIn_ = true;
                     tailLateTakeBacks_.fetch_add( 1, std::memory_order_relaxed );
+                    tailLive_->lateTakeBacks_.fetch_add( 1, std::memory_order_relaxed );
                 }
                 tailTakeBacks_.fetch_add( 1, std::memory_order_relaxed );
                 TW_LOGI( "playback", "[live] tail: TAKEN BACK and restarted at %lld on the pump "
@@ -1570,6 +1580,93 @@ void LiveGraphPump::decideTail( bool playing, bool reposition, bool keepRun,
             TW_LOGI( "playback", "[live] tail: ended at a reposition that leaves its timeline "
                      "after the hand-back (want %lld)", (long long)want );
         }
+    }
+}
+
+// QBX-487 (playback inv. 34 as amended): A WRAP SEEN COMING.
+//
+// A seek is announced (SLiveMonitor::aboutToSeek(): a claim held, a claimed
+// tail taken back before the engine jumps), a loop wrap is not: on main a
+// wrap after the claim was taken back only when the pump, seeing the clock
+// move back, asked - the monitor's poll answered 10 ms later, the departing
+// member absent 2048 frames and then faded in. But where the RT wraps is
+// known: the cycle end (twEngineClock::cycleEnd()). So within kWrapWindowMs
+// of it (the RT's clock, before the end - and as long after, should the RT
+// not wrap there):
+//   - a tail the worker still holds (Running, Complete, Restart) gets the
+//     WRAP HOLD: the monitor's claim fails until the wrap's restart drops it
+//     (restartTailOnPump(), seekMade) - the wrap finds the members the tail's
+//     and the pump restarts it there, as at any wrap before the claim;
+//   - a tail already RELEASED is asked back AHEAD of the wrap
+//     (requestTakeBack(); the old buffer plays on meanwhile - the ask is not
+//     tailTakeBackWanted_, which stops it): the monitor takes the members
+//     back at its poll, the tail waits in Restart with no position, and the
+//     wrap restarts it on this thread as an announced seek does - no gap,
+//     no fade.
+// A cycle shorter than twice the window is not anticipated (it would hold
+// every claim): it keeps the fallback below.
+// Out of the window with no wrap made (the cycle switched off, its end moved,
+// the RT past it), both are undone: the hold dropped, an ask not answered
+// withdrawn, and a take-back made for nothing UNRETAKEN (Restart with no
+// position -> Complete: the old buffer, which nobody rendered meanwhile, as it
+// was; the monitor claims it again and hands the members back once more).
+// A wrap that comes before the monitor answered is the late take-back above,
+// counted (twLiveTail::lateTakeBacks()).
+void LiveGraphPump::anticipateWrap( offset_t nf, int sampleRate )
+{
+    if( !tailLive_ || !tailPlan_ || tailExhausted_ ) return;
+    const twLiveTail::State st = tailLive_->state();
+    if( st == twLiveTail::State::Pending || st == twLiveTail::State::Cancelled ) return;
+    const offset_t E = (offset_t)clock_.cycleEnd();
+    const offset_t W = (offset_t)( sampleRate > 0 ? sampleRate : 48000 ) * kWrapWindowMs / 1000;
+    const offset_t d = E - nf;
+    // Not for a cycle shorter than twice the window: the RT would never
+    // leave it, every claim would be held, and the tail restarted at each
+    // wrap until the monitor's timeout cancels it. Such a loop keeps the
+    // fallback (a late take-back at each wrap after the claim).
+    const bool within = E >= 0 && E - (offset_t)clock_.cycleStart() > 2 * W && d > -W && d <= W;
+    if( within ) {
+        if( st == twLiveTail::State::Running || st == twLiveTail::State::Complete ||
+            st == twLiveTail::State::Restart ) {
+            if( !tailWrapHeld_ ) {
+                tailLive_->holdForWrap();
+                tailWrapHeld_ = true;
+                TW_LOGD( "playback", "[live] tail: the cycle end %lld is %lld frames ahead; the "
+                         "hand-back claim waits for the wrap", (long long)E, (long long)d );
+            }
+        } else if( st == twLiveTail::State::Released && !tailTakeBackWanted_ &&
+                   tailLive_->takeBackWanted() < 0 ) {
+            if( tailLive_->requestTakeBack( E ) ) {
+                tailWrapAsked_ = true;
+                tailLive_->wrapAsks_.fetch_add( 1, std::memory_order_relaxed );
+                TW_LOGI( "playback", "[live] tail: the cycle end %lld is %lld frames ahead, the "
+                         "tail handed back: the monitor is asked to take the departing members "
+                         "back before the wrap", (long long)E, (long long)d );
+            }
+        }
+        return;
+    }
+    if( tailWrapHeld_ ) {
+        tailLive_->dropWrapHold();
+        tailWrapHeld_ = false;
+    }
+    if( tailWrapAsked_ ) {
+        if( st == twLiveTail::State::Released ) {
+            // Not answered (the monitor may be answering right now: kept
+            // until the state says, and unretake()n then).
+            if( tailLive_->takeBackWanted() >= 0 ) {
+                tailLive_->withdrawTakeBack();
+                tailLive_->wrapNoShows_.fetch_add( 1, std::memory_order_relaxed );
+            }
+            return;
+        }
+        if( st == twLiveTail::State::Restart && tailLive_->unretake() ) {
+            tailLive_->wrapNoShows_.fetch_add( 1, std::memory_order_relaxed );
+            TW_LOGI( "playback", "[live] tail: the wrap the departing members were taken back "
+                     "for did not come (cycle end %lld); the old buffer is complete again and "
+                     "goes back to the hand-back", (long long)E );
+        }
+        tailWrapAsked_ = false;
     }
 }
 
@@ -1660,6 +1757,13 @@ bool LiveGraphPump::restartTailOnPump( offset_t at, bool handOff, bool seekMade 
     // The seek the monitor held the claim for is made (a hand-off at it too) -
     // not by a re-render at its own request, which comes before it.
     if( seekMade ) t.dropSeekHold();
+    // QBX-487: and the wrap a hold or an ask was made for (a seek made
+    // instead of it ends them as well: the window is a new one from here).
+    if( seekMade ) {
+        t.dropWrapHold();
+        tailWrapHeld_  = false;
+        tailWrapAsked_ = false;
+    }
     const std::uint64_t pf = ( t.framesRendered() - r0 ) +
                              ( t.preFrames_.load( std::memory_order_relaxed ) - p0 );
     tailPumpFrames_.fetch_add( pf, std::memory_order_relaxed );

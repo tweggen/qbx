@@ -1,0 +1,130 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-487 (playback inv. 34 as amended; the author's seek-inside-handback-no-gap):
+  A CYCLE WRAP AFTER THE MONITOR HAS CLAIMED A LIVE DISARM TAIL LEAVES NO GAP.
+  The departing track sounds from the first block after the wrap, like a
+  track still armed through the same wrap.
+
+  Track 0 "Keys": the test sine with a MIDI input, one sequenced E4 at velocity
+  20 from 0.5 s to 7.0 s (frames 24000 to 336000; rms 0.111369), held across
+  the whole cycle 1 s to 5 s (frames 48000 to 240000), so the note sounds on
+  both sides of every wrap. Played from 0, the first wrap is at capture
+  240000 (device time), the second at capture 432000.
+
+    (R) the REFERENCE: armed at 2.0 s and left armed through the wrap
+        (ref.wav). What a track the pump renders itself does at a wrap.
+    (C) armed, disarmed at 200000 with the readahead PARKED (the re-summed
+        page late, so the hand-back lasts past the wrap), the worker
+        unpaced: the monitor CLAIMS the tail about 10 ms after the disarm
+        (waited for with wait-live-handback), and the wrap comes about 0.8 s
+        later, inside the hand-back (claimed.wav).
+    (N) the same, disarmed NEAR the cycle end (at 236000, under 100 ms
+        before the wrap): the claim would land just before the wrap
+        (near.wav).
+
+  MEASURED ON MAIN 03c68f43 (3 of 3 runs): (R) no silent run at the wrap
+  (longest 1 frame). (C) and (N) the E4 SILENT for 2048 frames from capture
+  240640 (the wrap's first block and the next), then faded in: the pump
+  asked for the members back only when the clock moved back, and the
+  monitor's poll answered after it (inv. 34 NOT COVERED (1)).
+  FIXED: the pump sees the wrap coming (the clock carries the cycle end):
+  (C)'s claimed tail is asked back ahead of the wrap and (N)'s claim is held
+  for it, so the wrap restarts the tail on the pump as a seek does. No
+  silent run over 8 frames (a sine's own zero crossing) from 200000 to
+  290000, as in (R); one sine after the wrap; one note's level in its first
+  blocks.
+
+  Env (CMakeLists.txt): SMARAGD_CAPTURE_SPEED=1, RUN_SERIAL.
+-->
+<SActionScript version="1" name="live_handback_wrap_claim">
+
+  <setup project="new"/>
+
+  <actions>
+    <watch-qt-free/>
+    <add-track index="-1"/>
+    <set-track-name trackPath="0" name="Keys"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <insert-midi-clip trackPath="0" timePos="0" duration="15360" name="KeysClip"/>
+    <add-note clip="0,0" tick="960" dur="12480" key="64" velocity="20" channel="0"/>
+    <set-track-input trackPath="0" input="midi:capture:any"/>
+    <set-property key="rangeStart" value="[48000]"/>
+    <set-property key="rangeEnd" value="[240000]"/>
+    <set-property key="rangeValid" value="[true]"/>
+    <cycle-enable/>
+    <set-live-tail-pace speed="0"/>
+
+    <!-- (R) the reference: armed through the wrap. -->
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead position="96000" timeoutMs="30000"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-playhead position="200000" timeoutMs="30000"/>
+    <wait-ms ms="2500"/>
+    <toggle-playback play="0"/>
+    <arm-track trackPath="0" armed="0"/>
+    <dump-playback-capture filename="ref.wav" minFrames="300000"/>
+    <assert-audio-continuity filename="ref.wav" channel="0" startFrame="200000" frameCount="90000"
+                             maxGapFrames="8"/>
+    <assert-audio-continuity filename="ref.wav" channel="0" startFrame="241000" frameCount="48000"
+                             frequency="329.627557" maxResidual="0.01"/>
+    <wait-ms ms="300"/>
+
+    <!-- (C) the wrap well after the claim. -->
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead position="96000" timeoutMs="30000"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-playhead position="200000" timeoutMs="30000"/>
+    <set-readahead-hold hold="1"/>
+    <arm-track trackPath="0" armed="0"/>
+    <wait-live-handback stage="handback" timeoutMs="5000"/>
+    <wait-ms ms="1500"/>
+    <set-readahead-hold hold="0"/>
+    <wait-ms ms="800"/>
+    <toggle-playback play="0"/>
+    <dump-playback-capture filename="claimed.wav" minFrames="300000"/>
+    <assert-audio-continuity filename="claimed.wav" channel="0" startFrame="200000" frameCount="90000"
+                             maxGapFrames="8"/>
+    <assert-audio-continuity filename="claimed.wav" channel="0" startFrame="241000" frameCount="48000"
+                             frequency="329.627557" maxResidual="0.01"/>
+    <assert-audio-energy filename="claimed.wav" channel="0" startFrame="240000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="claimed.wav" channel="0" startFrame="248000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="claimed.wav" channel="0" startFrame="256000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <wait-ms ms="300"/>
+
+    <!-- (N) the disarm under 100 ms before the wrap. -->
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead position="96000" timeoutMs="30000"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-playhead position="234000" timeoutMs="30000"/>
+    <set-readahead-hold hold="1"/>
+    <arm-track trackPath="0" armed="0"/>
+    <wait-ms ms="1500"/>
+    <set-readahead-hold hold="0"/>
+    <wait-ms ms="800"/>
+    <toggle-playback play="0"/>
+    <cycle-disable/>
+    <dump-playback-capture filename="near.wav" minFrames="300000"/>
+    <assert-audio-continuity filename="near.wav" channel="0" startFrame="200000" frameCount="90000"
+                             maxGapFrames="8"/>
+    <assert-audio-continuity filename="near.wav" channel="0" startFrame="241000" frameCount="48000"
+                             frequency="329.627557" maxResidual="0.01"/>
+    <assert-audio-energy filename="near.wav" channel="0" startFrame="240000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="near.wav" channel="0" startFrame="248000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <wait-ms ms="300"/>
+
+    <!-- (C) asked back ahead of the wrap, (N) held for it; none late, none
+         for a wrap that did not come. -->
+    <assert-input-meter trackPath="0" contains=" tailWrapHolds=2 tailWrapAsks=1 tailWrapNoShows=0 tailLateTakeBacks=0"/>
+    <assert-input-meter trackPath="0" contains=" tailTakeBacks=1 "/>
+    <assert-input-meter trackPath="0" contains=" tailCancels=0 "/>
+    <assert-input-meter trackPath="0" contains=" tailTimeouts=0"/>
+    <assert-input-meter trackPath="0" contains=" tailReleasedRenders=0"/>
+    <assert-qt-free/>
+  </actions>
+  <assertions><assert-track-count equals="1"/></assertions>
+</SActionScript>

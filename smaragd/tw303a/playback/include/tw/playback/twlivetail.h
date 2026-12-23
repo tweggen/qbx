@@ -110,6 +110,23 @@ public:
 //                          the slot's own lock, the arm order) and only then
 //                          moves the tail on (retake()), and the pump makes
 //                          the restart as above.
+//
+// QBX-487 (playback inv. 34 as amended): A WRAP IS SEEN COMING. Nobody
+// announces a loop wrap, but its position is known (twEngineClock::
+// cycleEnd()). While the RT is within the pump's wrap window of the cycle end:
+//   - THE WRAP HOLD (holdForWrap()): a tail still pre-rendered is not
+//     claimed - claimForHandBack() fails, as under a seek's hold - so the
+//     wrap finds it the tail's and the pump restarts it there;
+//   - a tail already Released is ASKED BACK AHEAD of the wrap
+//     (requestTakeBack(), the pump), the old buffer playing on meanwhile; the
+//     monitor takes the members back at its poll (Released -> Restart with
+//     no position, as at an announced seek), and the wrap's restart is the
+//     seek's: no gap, no fade.
+//   Restart  -> Complete   unretake(), PUMP: the wrap a take-back was made
+//                          for never came (the cycle switched off or moved):
+//                          the old buffer, which nobody renders, is complete
+//                          again and the monitor hands the members back once
+//                          more. Only with no position named.
 class twLiveTail final : public twLiveWorkerJob {
 public:
     enum class State : int { Pending = 0, Running = 1, Complete = 2, Cancelled = 3,
@@ -192,6 +209,16 @@ public:
     void holdForSeek()  { seekHold_.store( true, std::memory_order_seq_cst ); }
     void dropSeekHold() { seekHold_.store( false, std::memory_order_seq_cst ); }
     bool seekHeld() const { return seekHold_.load( std::memory_order_seq_cst ); }
+    // QBX-487: THE WRAP HOLD (see the state table). Pump thread sets and
+    // drops it; anyone reads it. Apart from the seek's, so that neither
+    // drops the other's.
+    void holdForWrap()
+    {
+        if( !wrapHold_.exchange( true, std::memory_order_seq_cst ) )
+            wrapHolds_.fetch_add( 1, std::memory_order_relaxed );
+    }
+    void dropWrapHold() { wrapHold_.store( false, std::memory_order_seq_cst ); }
+    bool wrapHeld() const { return wrapHold_.load( std::memory_order_seq_cst ); }
     // QBX-485: A SEEK OR A WRAP AFTER THE CLAIM. PUMP: the tail is Released,
     // and the reposition left its timeline at `at` - the members must be
     // taken back. True (the position kept, the latest wins) when Released.
@@ -206,6 +233,20 @@ public:
     // `at` (-1: the pump names it, as at any restart). False when not
     // Released (cancelled meanwhile).
     bool retake( offset_t at = -1 );
+    // QBX-487, PUMP: a take-back asked ahead of a wrap that did not come.
+    // withdrawTakeBack(): still Released, the ask is dropped (the monitor
+    // may already be taking it back: then unretake() follows). unretake():
+    // Restart with no position -> Complete (the old buffer as it was; the
+    // monitor claims it again). False when not in that state.
+    void withdrawTakeBack() { takeBackTo_.store( -1, std::memory_order_seq_cst ); }
+    bool unretake();
+    // ...and their counts: wrap holds set, take-backs asked ahead of a wrap,
+    // wraps that never came (unretake() or a withdrawn ask), and take-backs
+    // still made late - the wrap came before the monitor answered.
+    std::uint64_t wrapHolds()     const { return wrapHolds_.load( std::memory_order_relaxed ); }
+    std::uint64_t wrapAsks()      const { return wrapAsks_.load( std::memory_order_relaxed ); }
+    std::uint64_t wrapNoShows()   const { return wrapNoShows_.load( std::memory_order_relaxed ); }
+    std::uint64_t lateTakeBacks() const { return lateTakeBacks_.load( std::memory_order_relaxed ); }
     std::uint64_t takeBacks() const { return takeBacks_.load( std::memory_order_relaxed ); }
     // QBX-485: restarts the PUMP made itself (pumpTake() .. pumpRelease()),
     // and the frames it rendered so (pre-roll included).
@@ -315,6 +356,12 @@ private:
     std::atomic<std::uint64_t> pumpRestarts_{ 0 };
     std::atomic<std::uint64_t> pumpFrames_{ 0 };
     std::atomic<std::uint64_t> rerenders_{ 0 };
+    // QBX-487: the wrap hold and its counters (see holdForWrap()).
+    std::atomic<bool>          wrapHold_{ false };
+    std::atomic<std::uint64_t> wrapHolds_{ 0 };
+    std::atomic<std::uint64_t> wrapAsks_{ 0 };
+    std::atomic<std::uint64_t> wrapNoShows_{ 0 };
+    std::atomic<std::uint64_t> lateTakeBacks_{ 0 };
 
     // Worker-owned while Running (set by handOff() before the state moves).
     // The PLAN is not held here: the plan holds the tail, so the worker holds

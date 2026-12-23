@@ -125,6 +125,23 @@ public:
     std::uint64_t stalledFrames() const
     { return stalled_.load( std::memory_order_relaxed ); }
 
+    // THE CYCLE (QBX-487, playback inv. 34). Where the RT will WRAP: the
+    // cycle's end in the frames nextFrame counts (the timeline), or -1 with
+    // no cycle, and where it wraps to. Written by twSpeaker::setCycle() (the
+    // UI thread) beside the engine's own loop bounds; read by the pump, which
+    // nobody tells of a wrap before the clock moves back - with it the pump
+    // can see one coming. A hint, not part of the seqlock: a reading one
+    // block stale is as good, the pump's window is many blocks wide.
+    void setCycle( std::int64_t start, std::int64_t end )
+    {
+        cycleStart_.store( start, std::memory_order_release );
+        cycleEnd_.store( end, std::memory_order_release );
+    }
+    std::int64_t cycleEnd() const
+    { return cycleEnd_.load( std::memory_order_acquire ); }
+    std::int64_t cycleStart() const
+    { return cycleStart_.load( std::memory_order_acquire ); }
+
     // Any thread. Returns an invalid reading (seq == 0) when nothing has been
     // published, when the clock has been invalidated, or when four consecutive
     // attempts were torn by the writer -- and only the last also sets `torn`
@@ -160,6 +177,8 @@ private:
     std::atomic<std::int64_t>  host_{ 0 };
     std::atomic<bool>          valid_{ true };
     std::atomic<std::uint64_t> stalled_{ 0 };   // QBX-320, see noteStall()
+    std::atomic<std::int64_t>  cycleStart_{ 0 }; // QBX-487, see setCycle()
+    std::atomic<std::int64_t>  cycleEnd_{ -1 };
 };
 
 #endif  // _TW_LIVE_CLOCK_H_

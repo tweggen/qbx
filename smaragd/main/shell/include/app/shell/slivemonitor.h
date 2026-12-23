@@ -888,6 +888,11 @@ private:
     // seek onto it (a readahead slow to re-freeze), doubled the member.
     std::unordered_map<const STrack *, std::uint64_t> armEpochOf_;
     quint64 tailPumpRestarts_ = 0, tailPumpFrames_ = 0;
+    // QBX-487 (playback inv. 34 as amended): over every tail, the wrap holds
+    // the pump set (a claim waiting for a wrap seen coming), the take-backs
+    // it asked ahead of a wrap, the wraps that did not come after all, and
+    // the take-backs still made late (the wrap before the monitor's answer).
+    quint64 tailWrapHolds_ = 0, tailWrapAsks_ = 0, tailWrapNoShows_ = 0, tailLateTakeBacks_ = 0;
     qint64  seekHoldMs_ = 0;
     /// How long a seek's claim hold lasts at most when the pump never makes
     /// a restart for it (a locate onto the timeline being played).
