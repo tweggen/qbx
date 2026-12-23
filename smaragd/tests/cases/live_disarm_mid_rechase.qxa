@@ -1,0 +1,141 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-486 (playback inv. 35): A DISARM OF THE TRACK WHOSE GENERATOR THE JOIN
+  WORKER IS RE-CHASING, WHILE THE CHASE RUNS. live_heavy_rechase's
+  construction (Fold's sine the re-chased generator, RIGHT; Back's sawtooth,
+  Late and Plain hard LEFT): Late is armed at 4.5 s, which moves D 0 -> 4800
+  and re-chases Fold's sine on the join worker with Late's arrival, every
+  live chase sleeping 250 ms (inject-slow-chase). 60 ms later EVERY lane is
+  disarmed at once (click-arm-indicator: Plain and Late in one undo step), so
+  Fold departs - its sine and Back with it - while the worker is still inside
+  the re-chase. The disarm's plans cancel the job; the tail continues Fold
+  and the hand-back gives it to the freeze path.
+
+  WHICH INTERLEAVING THIS REACHES: an earlier plan of the same disarm
+  cancels the job, and the monitor publishes the tail plan about 265 ms
+  later (measured: about Late's 250 ms chase, which the worker is inside),
+  so here the tail plan is adopted once the worker has let go:
+  tailDeferrals= reads 0 on this box, and the pump-side deferral inside a
+  worker block is gated by playback_test "QBX-486", not here.
+  What this case gates is the pump's side of a republish while the job
+  runs: the adoption must not take the lock of a processor the worker is
+  rendering (QBX-486's D1). With it taking that lock the pump waits for
+  Late's chase and the lane with it: Fold's sine missing 50058 frames, Back
+  37889.
+
+  Gated: the right channel (Fold's sine) is missing only for a bounded run
+  (live_heavy_rechase's bound) and never steps (a fade, the sine
+  predictor's residual); the re-chase was the worker's, no chase miss; no
+  live-owned processor is rendered from a thread that does not own it.
+
+  NOT GATED (QBX-486, an open decision): the LEFT channel. Back is Fold's
+  own material, audible up to the disarm, and goes without for 13313 frames
+  at the tail's first block: the tail worker must chase Fold's sine there
+  (the job that was re-chasing it is cancelled), the run-out rule finds
+  nothing published and cancels the tail, and Back comes back with the
+  re-summed page. A drop at the hand-back (live-handback-no-doubling-not-
+  accepted); see playback inv. 35. Main (the adoption taking the worker's
+  lock): 37889 frames.
+
+  REGISTERED DISABLED (CMakeLists.txt) until that decision: in 2 of 25
+  quiet runs (none of 10 under ten spinners) the tail is handed off at a
+  reposition and restarted on the pump, which chases the departing
+  generators there: the whole lane dark about 0.75 s, Fold's sine missing
+  59273 frames. It passes in the rest; run it by hand.
+
+  Env (CMakeLists.txt): SMARAGD_CAPTURE_SPEED=1, RUN_SERIAL; no audio input
+  backend (the armed tracks are MIDI instrument tracks).
+-->
+<SActionScript version="1" name="live_disarm_mid_rechase">
+
+  <setup project="new"/>
+
+  <actions>
+    <set-option key="transport/constrainDelayCompensation" value="false"
+                restoreAtExit="1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-sample trackPath="1" filePath="../test_autosaw.wav" timePos="96000"/>
+    <add-sample trackPath="1" filePath="../test_autosaw.wav" timePos="288000"/>
+    <insert-midi-clip trackPath="2" timePos="0" duration="23040" name="Hold"/>
+    <add-note clip="2,0" tick="1920" dur="19200" key="69" velocity="100" channel="0"/>
+    <!-- After these, top level is Fold (0); it holds 0,0 .. 0,3. -->
+    <reparent-track source="1" destParent="0" destIndex="-1"/>
+    <reparent-track source="1" destParent="0" destIndex="-1"/>
+    <reparent-track source="1" destParent="0" destIndex="-1"/>
+    <reparent-track source="1" destParent="0" destIndex="-1"/>
+    <set-track-name trackPath="0" name="Fold"/>
+    <set-track-name trackPath="0,0" name="Back"/>
+    <set-track-name trackPath="0,1" name="Notes"/>
+    <set-track-name trackPath="0,2" name="Late"/>
+    <set-track-name trackPath="0,3" name="Plain"/>
+    <set-track-pan trackPath="0,0" pan="-1"/>
+    <set-track-pan trackPath="0,2" pan="-1"/>
+    <set-track-pan trackPath="0,3" pan="-1"/>
+
+    <insert-plugin trackPath="0" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <insert-plugin trackPath="0,2" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <insert-plugin trackPath="0,2" slotIndex="1" format="clap"
+                   uid="tw.test.clap.latency" name="Smaragd Test Latency" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <set-plugin-param trackPath="0,2" slotIndex="1" paramId="1" value="4800"/>
+    <assert-plugin-latency trackPath="0,2" slotIndex="1" contains="cached=4800|"/>
+    <insert-plugin trackPath="0,3" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <set-track-input trackPath="0,2" input="midi:capture:any"/>
+    <set-monitor-mode trackPath="0,2" mode="on"/>
+    <set-track-input trackPath="0,3" input="midi:capture:any"/>
+    <set-monitor-mode trackPath="0,3" mode="on"/>
+
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead position="48000" timeoutMs="30000"/>
+    <arm-track trackPath="0,3" armed="1"/>
+    <wait-ms ms="300"/>
+    <assert-live-plan contains=" backingDelay=0 liveLatency=0 constrain=0 "/>
+
+    <!-- THE ARM: D 0 -> 4800, Fold's sine re-chased (and Late's arrival
+         joined), every live chase 250 ms. -->
+    <wait-playhead position="216000" timeoutMs="30000"/>
+    <inject-slow-chase ms="250" count="8"/>
+    <arm-track trackPath="0,2" armed="1"/>
+    <wait-ms ms="60"/>
+    <!-- THE DISARM, inside the re-chase: every lane at once, so Fold
+         departs while the worker sleeps in its chase. -->
+    <click-arm-indicator/>
+    <!-- COUNTED while the pump still lives (the live lane closes once the
+         departing members are handed back, and its counters with it): the
+         re-chase was the worker's, and no chase miss. -->
+    <wait-ms ms="150"/>
+    <assert-frozen-lane minRechases="1" maxChaseMisses="0"/>
+    <wait-ms ms="2500"/>
+    <inject-slow-chase ms="0" count="0"/>
+    <wait-playhead position="456000" timeoutMs="30000"/>
+    <toggle-playback play="0"/>
+    <dump-playback-capture filename="disarm.wav" minFrames="450000"/>
+
+    <!-- Fold's sine (right): missing only for a BOUNDED run (the re-chase's
+         bound, live_heavy_rechase's), faded out and in: no step. With the
+         adoption taking the worker's lock (QBX-486's D1) the pump waits for
+         Late's chase and the run is 50058 frames. -->
+    <assert-audio-continuity filename="disarm.wav" channel="1"
+                             startFrame="120000" frameCount="330000"
+                             maxGapFrames="40000" maxStep="-1"
+                             silenceLevel="0.002"
+                             frequency="440" maxResidual="0.02"/>
+    <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="1"/>
+  </assertions>
+
+</SActionScript>

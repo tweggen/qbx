@@ -3163,6 +3163,11 @@ std::uint64_t SLiveMonitor::pumpRechaseGapFrames() const
     return pump_ ? pump_->rechaseGapFrames() : 0;
 }
 
+std::uint64_t SLiveMonitor::pumpTailDeferrals() const
+{
+    return pump_ ? pump_->tailDeferrals() : 0;
+}
+
 qint64 SLiveMonitor::pumpBlockFrames() const
 {
     std::shared_ptr<const twLivePlan> plan = pump_ ? pump_->plan() : nullptr;

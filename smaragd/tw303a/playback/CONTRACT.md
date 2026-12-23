@@ -1446,12 +1446,16 @@ Invariants:
       last plan whose own block would reposition it (not a lag shrinking by
       at most a catch-up, which the slot renders through: QBX-430), and
       never over a stronger request. It holds with no worker too (QBX-443's
-      early chase then).
+      early chase then). CORRECTED BY QBX-486 (inv. 35): that scan asked
+      `isGenerator()` - the slot's lock - of every insert before it asked
+      whether the join held it, so a republish adopted while a job ran
+      parked the pump behind the worker's whole render; it now asks the
+      lock-free questions first (`joinHolds()`).
       NEVER TWO RENDERERS: from the post to the release the pump renders
       none of the held generators; a DISARM of the track holding one while
       the worker runs cancels the job and DEFERS the tail's hand-off (inv.
       22) until the worker lets go, so the tail worker never renders it
-      beside the join's.
+      beside the join's (gated since QBX-486: inv. 35).
     Counted: `rechases()`, `rechaseFadeOuts()`, `rechaseFadeIns()`,
     `rechaseGapFrames()`; `assert-frozen-lane`'s APPENDED `rechases=`
     `rechaseFadeOuts=` `rechaseFadeIns=` `rechaseGapFrames=` (`minRechases`,
@@ -1517,6 +1521,8 @@ Invariants:
     arrival in flight is); a first arm on a fresh pump; the disarm-during-a-
     re-chase deferral is not exercised by any gate (no case disarms the
     re-chased track while its chase runs); Windows and macOS.
+    (Correction 2026-12-22, QBX-486: the deferral is gated now - inv. 35,
+    where the departing track's own material at that disarm is NOT COVERED.)
 
 34. A SEEK OR A WRAP INSIDE A HAND-BACK TAIL COSTS THE DEPARTING TRACK
     NOTHING, BEFORE THE CLAIM OR AFTER IT (QBX-485; the author's
@@ -1665,6 +1671,87 @@ Invariants:
     and by (W) under load (the stale page is served in about 3 runs of 8
     under 10 spinners, so a sabotaged arm fails in about 1 of 8). Windows and
     macOS.
+
+35. A DISARM OF THE TRACK WHOSE GENERATOR THE JOIN WORKER RE-CHASES, WHILE
+    THE CHASE RUNS, NEVER GIVES THE GENERATOR TWO RENDERERS, AND NO
+    REPUBLISH WHILE A JOB RUNS WAITS FOR THE WORKER (QBX-486). Inv. 33's
+    deferral had no gate (QBX-482's S6 passed everything): a synchronous
+    harness steps the pump and its workers one after another, so the pump
+    never decides while the worker is INSIDE a block - the only time the
+    deferral matters.
+      THE DEFERRAL. The adoption of the disarm cancels the job (inv. 33:
+      the track is masked now); while the worker is still inside a block of
+      it (`!join_->idle()`), `decideTail()` leaves the tail Pending
+      (`tailDeferrals()`, one per wake) and decides again at the next wake;
+      once the worker has let go the tail is handed off as any (inv. 22).
+      Between two blocks there is nothing to wait for: handed off at the
+      adoption.
+      NO WAIT FOR THE WORKER'S LOCK (D1, a defect on main since QBX-482).
+      The worker holds a slot's lock for a whole render, and an arrival's or
+      a re-chased generator's first render is its reset, chase and 4 s
+      pre-roll. Inv. 33's adoption scan for a self-requested kept reposition
+      asked `isGenerator()` of every unmasked insert first, the join's
+      included, so any plan adopted while a job ran (a disarm, a fader move)
+      parked the pump behind the worker and the whole lane went without:
+      `live_disarm_mid_rechase` on main, Back (the rest of the lane) dark
+      37889 frames and Fold's sine missing 50058, against 13313 and 36746 -
+      37770 with the fix. The scan asks the lock-free questions first:
+      live-owned, not held by the job (`joinHolds()`: a re-chased generator
+      or any processor of the job's tracks), rendered by this pump before.
+      Rule: the pump never calls a locking slot method on a processor the
+      join worker holds.
+    Counted: `tailDeferrals()`; `assert-frozen-lane`'s APPENDED
+    `tailDeferrals=` (`minTailDeferrals`).
+    Gates: `playback_test` "QBX-486" (QBX-482's fixture with three virtual
+    threads, the pump and both workers on clocks of their own; an arrival
+    rendered before the re-chased generator in each of the job's blocks,
+    and the disarm made from INSIDE the arrival's render on the worker, the
+    pump's wake on a real second thread given 2 s; (1) in the job's first
+    block, (3) in a block after the generator's chase, (B) between blocks,
+    (S) with a seek at the same wake): the wake never blocked, deferred
+    inside a block and immediate between blocks, the tail worker renders the
+    generator only once the join let go, the join never after it, the pump
+    never after the disarm, one chase on each worker, the staying track
+    never dark (but at the seek of (S), which re-chases every track: inv.
+    34), no chase miss, no doubling. `live_disarm_mid_rechase` (every chase
+    250 ms, all lanes disarmed 60 ms after the arm: Fold's sine missing only
+    for the re-chase's bound, 40000 frames, never stepping) is registered
+    DISABLED: 2 of 25 quiet runs (0 of 10 under ten spinners) take the
+    flaky path in NOT COVERED below; it passes in the rest and is run by
+    hand.
+    SABOTAGE (each arm from its own saved bytes, rebuilt, restored,
+    rebuilt): S6 (QBX-482's: the deferral removed) fails "QBX-486" (1), (3)
+    and (S) - handed off inside the block, the tail worker rendering the
+    generator 48 times while the join held it and the join 45 times after,
+    one extra chase in (3) and (S); `live_disarm_mid_rechase` does not see
+    it (the product's disarm below). D1 (the scan asking `isGenerator()` first,
+    main's code) fails "QBX-486" (1) and (3) (the wake blocked) and, run by
+    hand, `live_disarm_mid_rechase` (Fold's sine missing 50058 > 40000).
+    NOT COVERED - AN OPEN DECISION: THE DEPARTING TRACK'S OWN MATERIAL AT
+    THAT DISARM. The job that was re-chasing the generator is cancelled, so
+    the tail worker must chase it at the tail's first block; the run-out
+    rule (inv. 22) finds nothing published there and cancels the tail, and
+    the departing track - the generator AND the rest of its material - is
+    silent until the re-summed page. `live_disarm_mid_rechase`: Back,
+    Fold's own frozen input and audible up to the disarm, dark 13313 frames
+    at the tail's first block (tail RUN-OUT, 0 of 191488 frames published).
+    "QBX-486": a step of 0.25 where the disarm took the generator before
+    its re-chase faded it out, or a one-block cut-in at the hand-off, then
+    the tail run out; (S) a seek at a deferred wake loses inv. 34's restart
+    on the pump (handed off one block after the seek, as a plain hand-off).
+    And in 2 of 25 quiet runs of `live_disarm_mid_rechase` the tail plan is
+    adopted at a reposition that drops the queued run, so the hand-off is
+    inv. 34's restart on the PUMP, which chases the departing generators
+    there (250 ms each): the whole lane dark about 0.75 s (an excused
+    catch-up of 23552 frames), Fold's sine missing 59273 frames. Where that
+    reposition comes from is not established.
+    A hand-back drop (live-handback-no-doubling-not-accepted); the fix is a
+    design choice (QBX-486's report: keep the job and hand its buffer to the
+    tail, or let the tail come in faded after its own chase) and is not
+    made. Also not covered: the monitor publishes the tail plan about 265 ms
+    after the disarm's first plan in that case (about the worker's 250 ms
+    chase), so the product never reached the deferral on this box; Windows
+    and macOS.
 
 How to test: manual GUI playback (scripted toggle-playback segfaults under
 the runner — pre-existing, see the headless-testing notes); the render path

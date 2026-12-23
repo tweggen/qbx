@@ -339,6 +339,11 @@ public:
     /// QBX-482: adoptions that asked for their own kept reposition because
     /// the plan moved a staying generator's mapping without one (inv. 33).
     std::uint64_t selfKeptRepositions() const { return selfKeptRepositions_.load( std::memory_order_relaxed ); }
+    /// QBX-486: wakes at which a pending tail's hand-off was DEFERRED because
+    /// the join worker still held a departing track's re-chased generator
+    /// (inside a block of the cancelled job): the tail is handed off at a
+    /// later wake, once the worker has let go - never two renderers (inv. 35).
+    std::uint64_t tailDeferrals() const { return tailDeferrals_.load( std::memory_order_relaxed ); }
 
 private:
     void loop();
@@ -420,6 +425,17 @@ private:
     // re-chase (from the post to the hand-back or the release). Pump thread.
     bool rechaseHeld( const audio::twPluginSlotProcessor *p ) const
     { return join_ && !joinDone_ && join_->holdsRechase( p ); }
+    // QBX-486: `p` is rendered by the join worker (a re-chased generator, or
+    // an insert of an arriving track): from the post to the hand-back or the
+    // release, the pump never takes its lock. Pump thread.
+    bool joinHolds( const audio::twPluginSlotProcessor *p ) const
+    {
+        if( !join_ || joinDone_ ) return false;
+        if( join_->holdsRechase( p ) ) return true;
+        for( const audio::twPluginSlotProcessor *q : join_->processors() )
+            if( q == p ) return true;
+        return false;
+    }
 
     twLiveMixRing       &ring_;
     const twEngineClock &clock_;
@@ -630,6 +646,7 @@ private:
     std::atomic<std::uint64_t> rechaseFadeIns_{ 0 };
     std::atomic<std::uint64_t> rechaseGapFrames_{ 0 };
     std::atomic<std::uint64_t> selfKeptRepositions_{ 0 };
+    std::atomic<std::uint64_t> tailDeferrals_{ 0 };     // QBX-486
     std::atomic<offset_t>      lastPos_{ 0 };
 };
 

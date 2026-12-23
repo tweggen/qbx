@@ -405,6 +405,11 @@ public:
     std::uint64_t pumpRechaseFadeOuts() const;
     std::uint64_t pumpRechaseFadeIns() const;
     std::uint64_t pumpRechaseGapFrames() const;
+    /// QBX-486 (playback inv. 35): wakes at which the pump deferred a tail's
+    /// hand-off because its join worker still held a departing track's
+    /// re-chased generator (LiveGraphPump::tailDeferrals()); 0 without a
+    /// pump. Cumulative over the pump's life.
+    std::uint64_t pumpTailDeferrals() const;
     /// The pump's block length, for turning those frames into blocks; 0
     /// without a pump or a plan.
     qint64 pumpBlockFrames() const;
