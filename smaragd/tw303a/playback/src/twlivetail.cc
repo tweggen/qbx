@@ -100,6 +100,8 @@ bool twLiveTail::claimForHandBack()
     // QBX-485: a seek the monitor was told of and the pump has not made yet
     // holds the members where they are (dropped by the pump's restart).
     if( seekHold_.load( std::memory_order_seq_cst ) ) return state() == State::Cancelled;
+    // QBX-487: and a wrap the pump sees coming, likewise.
+    if( wrapHold_.load( std::memory_order_seq_cst ) ) return state() == State::Cancelled;
     int expect = (int)State::Complete;
     state_.compare_exchange_strong( expect, (int)State::Released, std::memory_order_seq_cst );
     const State s = state();
@@ -146,6 +148,18 @@ bool twLiveTail::retake( offset_t at )
         return false;
     takeBackTo_.store( -1, std::memory_order_seq_cst );
     takeBacks_.fetch_add( 1, std::memory_order_relaxed );
+    return true;
+}
+
+bool twLiveTail::unretake()
+{
+    // Only with no position named: the worker renders nothing in that state
+    // (renderBlockImpl() returns at once), so the buffer is as the claim left
+    // it, and only the pump names one (this is the pump).
+    if( restartTo_.load( std::memory_order_seq_cst ) >= 0 ) return false;
+    int expect = (int)State::Restart;
+    if( !state_.compare_exchange_strong( expect, (int)State::Complete, std::memory_order_seq_cst ) )
+        return false;
     return true;
 }
 

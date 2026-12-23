@@ -2345,6 +2345,10 @@ void SLiveMonitor::foldTailStats_()
     tailRestarts_ += tail_->restarts() - tail_->rerenders();
     tailPumpRestarts_ += tail_->pumpRestarts();
     tailPumpFrames_   += tail_->pumpFrames();
+    tailWrapHolds_     += tail_->wrapHolds();
+    tailWrapAsks_      += tail_->wrapAsks();
+    tailWrapNoShows_   += tail_->wrapNoShows();
+    tailLateTakeBacks_ += tail_->lateTakeBacks();
 }
 
 void SLiveMonitor::finishDisarm()
@@ -3495,6 +3499,16 @@ QString SLiveMonitor::describe() const
                  .arg( ( spk && spk->getAudioEngine() )
                            ? (qulonglong) spk->getAudioEngine()->liveRetakeSeamFades() : 0ull );
     }
+    // APPENDED (QBX-487, playback inv. 34 as amended): a wrap SEEN COMING -
+    // the claims it held, the claimed tails asked back ahead of it, the
+    // wraps that did not come after all, and the take-backs still made late
+    // (the wrap came before the monitor answered: the member absent until
+    // then, faded in).
+    s += QStringLiteral( " tailWrapHolds=%1 tailWrapAsks=%2 tailWrapNoShows=%3 tailLateTakeBacks=%4" )
+             .arg( (qulonglong)( tailWrapHolds_ + ( tail_ ? tail_->wrapHolds() : 0 ) ) )
+             .arg( (qulonglong)( tailWrapAsks_ + ( tail_ ? tail_->wrapAsks() : 0 ) ) )
+             .arg( (qulonglong)( tailWrapNoShows_ + ( tail_ ? tail_->wrapNoShows() : 0 ) ) )
+             .arg( (qulonglong)( tailLateTakeBacks_ + ( tail_ ? tail_->lateTakeBacks() : 0 ) ) );
     return s;
 }
 

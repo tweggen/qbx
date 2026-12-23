@@ -279,6 +279,12 @@ public:
     // wrap after the claim, which no one announces (playback inv. 34 NOT
     // COVERED).
     std::uint64_t tailLateTakeBacks() const { return tailLateTakeBacks_.load( std::memory_order_relaxed ); }
+    // QBX-487: THE WRAP WINDOW. Within this long before the clock's cycle
+    // end (and as long after it, should the RT not wrap), a hand-back tail
+    // is held for the wrap or asked back ahead of it (anticipateWrap()). It
+    // covers the monitor's poll (10 ms) and its take-back with room to spare
+    // on a loaded main thread; a claim inside it waits for the wrap.
+    static constexpr int kWrapWindowMs = 200;
     // ...and the seeks' own requests that kept the queued run because a tail
     // was in flight (the jump after them is the reposition).
     std::uint64_t tailKeptRequests() const { return tailKeptRequests_.load( std::memory_order_relaxed ); }
@@ -391,6 +397,14 @@ private:
     // `seekMade`: the seek or the wrap itself (it drops the monitor's claim
     // hold); false for a re-render at a seek's own request, before it.
     bool restartTailOnPump( offset_t at, bool handOff, bool seekMade );
+    // QBX-487 (playback inv. 34 as amended): A WRAP SEEN COMING. Every wake
+    // that read the clock and is not itself a seek or a wrap: within the wrap
+    // window of the clock's cycle end (twEngineClock::cycleEnd()), a tail
+    // still pre-rendered gets the wrap hold (no claim) and a Released one is
+    // asked back ahead of the wrap; out of it with no wrap made, both are
+    // undone (the hold dropped, the ask withdrawn, a take-back made for
+    // nothing unretake()n).
+    void anticipateWrap( offset_t nf, int sampleRate );
     // QBX-449: true when insert `k` of `t` was rendered by THIS pump under
     // the plan it last rendered a block with, with the same MAPPING: the
     // same processor (not a new one at the same address), the same lag
@@ -486,6 +500,10 @@ private:
     // while it is pending, and the pump restarts the tail where it is once
     // the monitor has moved it on (retake()).
     bool                          tailTakeBackWanted_ = false;
+    // QBX-487: the wrap hold this pump set, and a take-back it asked ahead
+    // of a wrap (anticipateWrap()); cleared by the wrap's restart.
+    bool                          tailWrapHeld_       = false;
+    bool                          tailWrapAsked_      = false;
     offset_t                      tailTakeBackAt_     = -1;
     bool                          tailLateComeIn_     = false;
     // QBX-485: a seek's own request seen (strong, the clock not moved yet):

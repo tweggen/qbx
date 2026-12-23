@@ -849,6 +849,9 @@ void twSpeaker::setCycle(bool enabled, offset_t startFrame, offset_t endFrame)
     loopStart_.store(startFrame, std::memory_order_relaxed);
     loopEnd_.store(endFrame, std::memory_order_relaxed);
     cycleEnabled_.store(enabled, std::memory_order_relaxed);
+    // QBX-487: the live pump's view of where the RT will wrap (playback
+    // inv. 34): a hand-back tail is taken back before the wrap, not after it.
+    engineClock_.setCycle((std::int64_t) startFrame, enabled ? (std::int64_t) endFrame : -1);
 
     // Snapshot the engine under engineMutex_ and call it with the lock released. The
     // shared_ptr copy keeps the engine alive even if stopOutput() clears the handle

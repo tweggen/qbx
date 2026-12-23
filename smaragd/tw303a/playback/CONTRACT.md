@@ -1587,10 +1587,13 @@ Invariants:
     position is played as a complete buffer (never run out) until the pump
     names the position. Announced (`aboutToSeek()`), the take-back is made
     before the engine jumps and the pump restarts the tail at the seek as in
-    (a). A WRAP is announced by nobody: the pump, seeing a reposition with
-    the tail Released, ASKS (`requestTakeBack(at)`) and plays none of the old
-    buffer; the monitor's poll (10 ms) takes the members back, and the pump
-    restarts the tail where it then is, faded in (`tailLateTakeBacks()`).
+    (a). A WRAP is announced by nobody, but SEEN COMING (QBX-487, (d)
+    below); one the monitor has not answered for by the time the clock
+    moves back is the fallback: the pump, seeing a reposition with the tail
+    Released, ASKS (`requestTakeBack(at)`) and plays none of the old buffer;
+    the monitor's poll (10 ms) takes the members back, and the pump restarts
+    the tail where it then is, faded in (`tailLateTakeBacks()`, counted on
+    the tail too: `twLiveTail::lateTakeBacks()`).
     THE GATE (`twlive::departingHeld()`): an entry of the departing members
     (its flux tagged as theirs) is refused over a root page that holds them
     and summed over one that lacks them: before the disarm, inside a retake
@@ -1614,8 +1617,41 @@ Invariants:
     plan keeps the flux's tag as `wholeFluxTag` and its entries carry it as
     `twLiveRingEntry::wholeTag`, gated whole by the same windows (the
     retake windows above included).
+    (d) A WRAP SEEN COMING (QBX-487; the author's `seek-inside-handback-
+    no-gap` names the wrap with the seek). The clock carries the cycle end
+    (`twEngineClock::setCycle()`, written by `twSpeaker::setCycle()`
+    beside the engine's loop bounds, in timeline frames as `nextFrame`; end
+    -1 with no cycle). Every wake that read the clock and is not itself a seek
+    or a wrap, the pump weighs it (`LiveGraphPump::anticipateWrap()`):
+    WITHIN `kWrapWindowMs` (200) of the cycle end - before it, and as long
+    after should the RT not wrap there - a tail the worker still holds
+    (Running, Complete, Restart) gets THE WRAP HOLD (`twLiveTail::
+    holdForWrap()`: `claimForHandBack()` fails, as under a seek's hold, and
+    apart from it so neither drops the other's), and a tail already
+    Released is ASKED BACK AHEAD of the wrap (`requestTakeBack(E)`; not
+    `tailTakeBackWanted_`, so the old buffer plays on). The monitor takes
+    the members back at its poll as in (c) (Restart with no position), and
+    the wrap's restart is the announced seek's: on the pump, before the
+    block at the loop start, no gap and no fade. The wrap's restart drops
+    the hold (`seekMade`). OUT OF THE WINDOW WITH NO WRAP MADE (the cycle
+    switched off, its end moved, the RT past it): the hold is dropped, an
+    ask not answered yet is withdrawn (`withdrawTakeBack()`), and a
+    take-back made for nothing is UNRETAKEN (`twLiveTail::unretake()`, the
+    pump: Restart with no position -> Complete, the old buffer - which
+    nobody rendered meanwhile - as it was); the monitor claims it again and
+    hands the members back once more. THE COST: a claim due inside the
+    window waits for the wrap (the tail is restarted at the loop start and
+    claimed about 10 ms after it, as any tail), and a claimed tail is
+    re-owned up to 200 ms before the wrap instead of at it. A CYCLE SHORTER
+    THAN TWICE THE WINDOW (400 ms) is not anticipated: the RT would never
+    leave the window, every claim would be held and the tail restarted at
+    each wrap until `kDisarmTailMaxMs` cancelled it; such a loop keeps the
+    fallback (a late take-back at a wrap after the claim, as on main).
     Counters (`describe()`, APPENDED): `tailTakeBacks= tailSeekHolds=
-    tailHoldExpiries= tailPumpRestarts= tailPumpFrames= retakeSeamFades=`;
+    tailHoldExpiries= tailPumpRestarts= tailPumpFrames= retakeSeamFades=`,
+    then (QBX-487) `tailWrapHolds= tailWrapAsks= tailWrapNoShows=
+    tailLateTakeBacks=` (the tail's `wrapHolds() wrapAsks() wrapNoShows()
+    lateTakeBacks()`, folded over every tail);
     `tailRestarts=` counts restarts at a seek or a wrap only, not a
     re-render at a seek's own request (`twLiveTail::rerenders()`). Pump:
     `tailPumpRestarts() tailPumpFrames() tailPumpTakeMisses()
@@ -1634,9 +1670,19 @@ Invariants:
     deterministic: the tail complete, the seek announced, the claim tried
     before the pump sees the jump - it fails, the pump restarts. (8) the
     claim made, the seek announced: taken back, bit-identical from the seek.
-    (8w) a wrap after the claim, the monitor answering one block late: the
-    member absent 2048 frames, then faded in and its own chased run (a note
-    held past the cap is chased where it restarts, QBX-445). (10) a 27x
+    (8w) a wrap after the claim, the cycle end on the clock: asked back
+    ahead of the wrap, taken back one block later, BIT-IDENTICAL from the
+    first frame after the wrap (0 of 77824 differ; on main 03c68f43 the
+    member was absent 2048 frames, then faded in). (8n) the claim due
+    inside the window: held (refused 11 times), restarted at the wrap,
+    bit-identical, no take-back. (8x) taken back ahead of a wrap that never
+    comes (the cycle off inside the window): unretaken, claimed again,
+    bit-identical to the pump rendering the member throughout (0 of 61440
+    differ), never cancelled. (8l) the fallback, a wrap the pump does not
+    see coming (a cycle of 8 blocks, under twice the window: no hold, no
+    ask ahead), the monitor answering one block
+    late: the member absent 2048 frames, then faded in and its own chased
+    run (a note held past the cap is chased where it restarts, QBX-445). (10) a 27x
     departing instrument restarted on the pump at a seek: the staying track
     dark 6144 frames, as with the track still armed (6144), and the tail
     goes on (no run-out). "QBX-485 (inv. 34)" (7c): the retake window's
@@ -1647,10 +1693,21 @@ Invariants:
     64 frames or more over capture 140000 - 160000), and 5 tails restarted
     with 1 taken back, none cancelled. `live_handback_no_doubling`'s seek
     now holds the claim whichever order the runner gives.
-    NOT COVERED: (1) a WRAP after the claim goes without the departing
-    member from the wrap until the monitor's poll has taken it back and the
-    pump's next block (about 10 - 30 ms), then comes in faded: no one
-    announces a wrap, and only a second renderer could fill the gap. (2) The
+    `live_handback_wrap_claim` (QBX-487): a note held across the cycle
+    [48000, 240000); (C) the wrap 0.8 s after the claim, (N) the disarm
+    under 100 ms before the wrap: no silent run over 8 frames from capture
+    200000 to 290000, as the armed reference (R) (main 03c68f43: 2048 frames
+    at 240640 in (C) and (N), 3 of 3 runs), one sine after the wrap, and
+    `tailWrapHolds=2 tailWrapAsks=1 tailWrapNoShows=0 tailLateTakeBacks=0`.
+    NOT COVERED: (1) CORRECTED BY QBX-487 ((d)): a wrap after the claim is
+    seen coming. Still not covered: a monitor that has not answered the ask
+    within the window (a main thread blocked over 200 ms) - the fallback,
+    the member absent until the answer, then faded in (counted:
+    `tailLateTakeBacks`); a take-back `aboutToSeek()` makes while the pump
+    withdraws an ask is unretaken too (the seek then restarts the tail from
+    Complete, as a seek before the claim; no arm reaches that order); and
+    the no-show is gated by `playback_test` (8x) only (no qxa switches the
+    cycle off inside the window). (2) The
     restart's chase pre-roll is charged to the live thread at a seek, like an
     armed heavy track's (a seek already re-chases every live track there);
     a budgeted or worker-side restart that still meets the first block is

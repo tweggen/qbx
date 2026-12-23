@@ -9979,6 +9979,17 @@ int main()
             bool         latent    = false;// QBX-481: the departing chain is the VoiceGen + the CLAP latency fixture (1000)
             bool        freeze     = false;// release the member and render it from a freeze thread
             int         afterBlocks = 160; // sim blocks after the disarm
+            // QBX-487: THE CYCLE END the clock carries (twEngineClock::
+            // setCycle()), `cycleEnd` blocks after the disarm (0: none);
+            // with `seekBack` the wrap is made there, where the RT reaches it
+            // (no other seek timing). `cycleOffAt` (blocks after the disarm,
+            // 0: never): the cycle switched off there - the wrap never comes.
+            // `reclaim`: the monitor's poll claims a tail Complete again
+            // (after an unretake()) and hands the member back once more.
+            int         cycleEnd   = 0;
+            int         cycleLen   = 0;    // the cycle's length in blocks (0: 400)
+            int         cycleOffAt = 0;
+            bool        reclaim    = false;
         };
         struct Out {
             std::vector<float> rec;
@@ -9994,6 +10005,12 @@ int main()
             std::uint64_t restartFramesOnD = 0, pumpRestarts = 0, takeBacks = 0,
                           lateTakeBacks = 0, takeBackAsks = 0;
             int           restartResets = 0;
+            // QBX-487: the tail's wrap counters, its take-backs, the claims
+            // the monitor made, and whether one was tried and failed (held).
+            std::uint64_t wrapHoldsAtSeek = 0, wrapHolds = 0, wrapAsks = 0, wrapNoShows = 0, tailLateTB = 0,
+                          tailTakeBacksN = 0;
+            int           claims = 0, heldClaimTries = 0;
+            bool          releasedAtEnd = false;
             std::uint64_t pumpFramesOnD = 0, workerBlocks = 0, waits = 0,
                           runOutFades = 0, starved = 0, cancels = 0, handoffs = 0,
                           repositions = 0, catchUps = 0, played = 0, written = 0,
@@ -10148,6 +10165,7 @@ int main()
             const std::uint64_t released0 = twPluginSlotProcessor::liveReleasedRenders();
 
             sim.start(NF);
+            clock.setCycle(0, -1);
             int guard = 0;
             auto pumpStep = [&] {
                 inPump = true;
@@ -10170,6 +10188,14 @@ int main()
             const int          pr0 = pumpResets.load();
             pump.resetStats();
             pump.setPlan(p2);
+            // QBX-487: the cycle end, known ahead as twSpeaker::setCycle()
+            // makes it known.
+            const std::int64_t cycleEndAt =
+                o.cycleEnd > 0 ? out.disarmAt + (std::int64_t)o.cycleEnd * BLOCK : -1;
+            if (cycleEndAt >= 0)
+                clock.setCycle(cycleEndAt - (std::int64_t)( o.cycleLen > 0 ? o.cycleLen : 400 ) * BLOCK,
+                               cycleEndAt);
+            bool cycleOff = false;
             bool released = false, freezeDone = false, served = false, seeked = false;
             std::int64_t completeAt = -1, takeBackSeenAt = -1;
             while (sim.played < out.disarmAt + (std::int64_t)o.afterBlocks * BLOCK && guard < 200000) {
@@ -10186,16 +10212,24 @@ int main()
                 }
                 // (4) a seek forward into the buffer's range; QBX-481: or the
                 // clock moving back (a loop wrap), or either after the release.
+                if (o.cycleOffAt > 0 && !cycleOff &&
+                    sim.played >= out.disarmAt + (std::int64_t)o.cycleOffAt * BLOCK) {
+                    cycleOff = true;
+                    clock.setCycle(0, -1);
+                }
                 if ((o.seekFwd > 0 || o.seekBack > 0) && !seeked &&
                     ( o.seekWhen >= 0
                           ? sim.played >= o.seekWhen
-                          : sim.played >= ( o.release ? completeAt : out.disarmAt ) +
-                                              (std::int64_t)o.seekAfter * BLOCK &&
-                                ( !o.release || released ) )) {
+                          : cycleEndAt >= 0
+                                ? sim.played >= cycleEndAt
+                                : sim.played >= ( o.release ? completeAt : out.disarmAt ) +
+                                                    (std::int64_t)o.seekAfter * BLOCK &&
+                                      ( !o.release || released ) )) {
                     seeked = true;
                     out.seekFrom = sim.played;
                     out.writtenAtSeek = tail ? (std::uint64_t)tail->written() : 0;
                     out.releasedAtSeek = released;
+                    out.wrapHoldsAtSeek = tail ? tail->wrapHolds() : 0;
                     out.seekRec = sim.rec.size();
                     out.seekAt = o.seekFwd > 0 ? sim.played + o.seekFwd : sim.played - o.seekBack;
                     // QBX-485: CI's order (live_handback_no_doubling on the fast
@@ -10220,13 +10254,23 @@ int main()
                 // QBX-485: the monitor's poll, emulated: the pump ASKED for the
                 // members back (a reposition it saw after the claim); the
                 // monitor answers `takeBackDelay` blocks later.
-                if (o.takeBack == 2 && released && tail && seeked && tail->takeBackWanted() >= 0) {
+                // QBX-487: answered whenever asked - ahead of a wrap too.
+                if (o.takeBack == 2 && released && tail && tail->takeBackWanted() >= 0) {
                     if (takeBackSeenAt < 0) takeBackSeenAt = sim.played;
                     if (sim.played >= takeBackSeenAt + (std::int64_t)o.takeBackDelay * BLOCK) {
                         dep->setLiveOwned(true);
                         (void)tail->retake(-1);
                         pump.setPlan(p3);
+                        takeBackSeenAt = -1;
                     }
+                }
+                // QBX-487: a tail Complete again (the wrap it was taken back
+                // for never came: unretake()) is claimed again.
+                if (o.reclaim && released && tail &&
+                    tail->state() == twLiveTail::State::Complete && tail->claimForHandBack()) {
+                    ++out.claims;
+                    dep->setLiveOwned(false);
+                    pump.setPlan(p3);
                 }
                 // The monitor's half, emulated: the worker done, the member
                 // is released and the tail plan republished; a freeze path
@@ -10234,7 +10278,9 @@ int main()
                 // re-summed page is "served" and the plan drops it.
                 // QBX-481: CLAIMED, as the monitor does (a restart may win).
                 if ((o.freeze || o.release) && tail && !released && !seeked && tail->finished() &&
-                    tail->claimForHandBack()) {
+                    ( tail->claimForHandBack() ||
+                      ( ++out.heldClaimTries, false ) )) {
+                    ++out.claims;
                     released = true;
                     completeAt = sim.played;
                     out.blocksAtRelease  = pump.tailWorkerBlocks();
@@ -10290,6 +10336,12 @@ int main()
                 out.cancelled   = tail->state() == twLiveTail::State::Cancelled;
                 out.capEnd      = tail->cappedEnd();
                 out.restarts    = tail->restarts();
+                out.wrapHolds   = tail->wrapHolds();
+                out.wrapAsks    = tail->wrapAsks();
+                out.wrapNoShows = tail->wrapNoShows();
+                out.tailLateTB  = tail->lateTakeBacks();
+                out.tailTakeBacksN = tail->takeBacks();
+                out.releasedAtEnd  = tail->state() == twLiveTail::State::Released;
                 pump.stepTailWorkerForTest(8);   // a cancelled worker renders nothing more
                 out.writtenAfter = (std::uint64_t)tail->written();
             }
@@ -10501,10 +10553,14 @@ int main()
         // IT BACK. (8) announced, as SApplication does (the monitor's
         // aboutToSeek() re-owns the member and moves the tail on before the
         // engine jumps): the pump restarts it at the seek - no gap, bit for bit
-        // the pump's own run. (8w) a WRAP after the claim, which nothing
-        // announces: the pump asks, the monitor answers at its next poll (one
-        // block here), and the restart comes in FADED where it is made -
-        // the blocks in between go without the member (inv. 34 NOT COVERED).
+        // the pump's own run. (8l) a WRAP after the claim the pump does NOT
+        // see coming (a cycle of 8 blocks, under twice the wrap window - the
+        // same fallback as a monitor answering after the wrap): the pump asks
+        // at the wrap, the
+        // monitor answers at its next poll (one block here), and the restart
+        // comes in FADED where it is made - the blocks in between go without
+        // the member. QBX-485's (8w) was that, for every wrap; QBX-487's (8w)
+        // below sees the wrap coming.
         {
             Opt k; k.seekFwd = 20 * BLOCK; k.afterBlocks = 60; k.seekAfter = 2;
             k.workerFirst = 400; k.workerStep = 64; k.release = true; k.takeBack = 1;
@@ -10517,14 +10573,14 @@ int main()
                   "and was taken back before the jump - no late come-in");
         }
         {
-            Opt k; k.seekBack = 30 * BLOCK; k.afterBlocks = 70; k.seekAfter = 2;
+            Opt k; k.seekBack = 8 * BLOCK; k.afterBlocks = 70; k.cycleEnd = 8; k.cycleLen = 8;
             k.workerFirst = 400; k.workerStep = 64; k.release = true; k.takeBack = 2;
             k.takeBackDelay = 1;
             const Out t = run(k);
             Opt ref = k; ref.tail = false; ref.release = false; ref.takeBack = 0;
             ref.seekWhen = t.seekFrom;
             const Out r = run(ref);
-            show("(8w) wrap after the claim", t);
+            show("(8l) wrap after the claim, not seen coming", t);
             const std::size_t at = t.seekRec;
             const std::size_t n = std::min(r.rec.size(), t.rec.size());
             // Restarted LATE, the member is chased where the restart is made:
@@ -10541,7 +10597,7 @@ int main()
             std::size_t alone = 0;   // frames of the staying member alone after the wrap
             for (std::size_t q = at; q < n && std::fabs(t.rec[q] - 0.5f) < 1e-6f; ++q) ++alone;
             const float step = maxStep(t.rec, at + 1, n), refStep = maxStep(r.rec, at + 1, n);
-            printf("  (8w) the member absent for %zu frames after the wrap, then its own run "
+            printf("  (8l) the member absent for %zu frames after the wrap, then its own run "
                    "%lld frames behind the reference's chase; take-back asks %llu, take-backs "
                    "%llu (late %llu); largest step %.6f (ref %.6f)\n",
                    alone, shift == (std::size_t)-1 ? -1LL : (long long)shift,
@@ -10549,20 +10605,95 @@ int main()
                    (unsigned long long)t.lateTakeBacks, step, refStep);
             (void)diffAfter;
             CHECK(t.releasedAtSeek && t.takeBackAsks == 1 && t.takeBacks == 1 && !t.cancelled &&
-                  t.cancels == 0,
-                  "QBX-485 (8w): a wrap after the claim does not end the tail: the pump ASKS "
+                  t.cancels == 0 && t.wrapHoldsAtSeek == 0 && t.wrapAsks == 0,
+                  "QBX-485/487 (8l): a wrap after the claim (a loop too short to see coming: no hold, no ask ahead) does not end the tail: the pump ASKS "
                   "for the member back and restarts the tail once it is taken back");
             CHECK(shift != (std::size_t)-1 && n - at >= (std::size_t)( 20 * BLOCK ),
-                  "QBX-485 (8w): ...and from its come-in on the member plays on, frame for frame "
+                  "QBX-485 (8l): ...and from its come-in on the member plays on, frame for frame "
                   "its own chased run");
             CHECK(alone <= (std::size_t)( 2 * BLOCK ) && t.lateTakeBacks == 1,
-                  "QBX-485 (8w): the member goes without for at most the monitor's answer (one "
+                  "QBX-485 (8l): the member goes without for at most the monitor's answer (one "
                   "block here) and the block it is restarted in, then comes in faded");
             CHECK(step < 0.01f || step <= refStep + 1e-6f,
-                  "QBX-485 (8w): it comes in under a fade - no step");
+                  "QBX-485 (8l): it comes in under a fade - no step");
             CHECK(t.pumpFramesOnD == 0 && t.dResetsInPump == 0 && t.released == 0,
-                  "QBX-485 (8w): the pump renders the member only inside its restart, and "
+                  "QBX-485 (8l): the pump renders the member only inside its restart, and "
                   "nothing renders a released processor");
+        }
+        // (8w)/(8n)/(8x) QBX-487 (playback inv. 34 as amended; the author's
+        // seek-inside-handback-no-gap): A WRAP SEEN COMING. The clock carries
+        // the cycle end (twSpeaker::setCycle() puts it there), so the pump
+        // knows the wrap LiveGraphPump::kWrapWindowMs ahead.
+        // MEASURED ON MAIN 03c68f43 ((8w) as QBX-485 wrote it, (8l) above):
+        // the member absent 2048 frames after the wrap, then faded in.
+        // (8w) the tail claimed long before the cycle end: the pump asks for
+        // the member back AHEAD of the wrap, the monitor answers one block
+        // later (still before it), and the wrap's restart is a seek's - the
+        // RT's output BIT-IDENTICAL to the pump rendering the member itself
+        // through the same wrap, from the first frame after it.
+        {
+            Opt k; k.seekBack = 30 * BLOCK; k.afterBlocks = 80; k.cycleEnd = 30;
+            k.workerFirst = 400; k.workerStep = 64; k.release = true; k.takeBack = 2;
+            k.takeBackDelay = 1;
+            const Out t = restartCase("(8w) wrap after the claim, seen coming", k, true);
+            printf("  (8w) released at the wrap=%d; wrap asks %llu, take-backs %llu (late %llu / "
+                   "%llu), wrap holds %llu, no-shows %llu\n",
+                   (int)t.releasedAtSeek, (unsigned long long)t.wrapAsks,
+                   (unsigned long long)t.tailTakeBacksN, (unsigned long long)t.lateTakeBacks,
+                   (unsigned long long)t.tailLateTB, (unsigned long long)t.wrapHolds,
+                   (unsigned long long)t.wrapNoShows);
+            CHECK(t.claims == 1 && t.wrapAsks == 1 && t.tailTakeBacksN == 1 &&
+                  t.lateTakeBacks == 0 && t.tailLateTB == 0 && t.wrapNoShows == 0,
+                  "QBX-487 (8w): the tail was CLAIMED long before the cycle end; the pump asked "
+                  "for the member back AHEAD of the wrap and the monitor took it back before it "
+                  "- no late take-back");
+        }
+        // (8n) the claim due NEAR the cycle end (inside the window): the WRAP
+        // HOLD keeps the monitor from claiming it, the wrap finds the member
+        // the tail's and the pump restarts it there - bit-identical, and no
+        // take-back at all.
+        {
+            Opt k; k.seekBack = 30 * BLOCK; k.afterBlocks = 60; k.cycleEnd = 6;
+            k.workerFirst = 400; k.workerStep = 64; k.release = true;
+            const Out t = restartCase("(8n) the claim held for a wrap seen coming", k, true);
+            printf("  (8n) released at the wrap=%d; claims tried while held %d, wrap holds %llu "
+                   "before the wrap, take-backs %llu\n", (int)t.releasedAtSeek, t.heldClaimTries,
+                   (unsigned long long)t.wrapHoldsAtSeek, (unsigned long long)t.tailTakeBacksN);
+            CHECK(!t.releasedAtSeek && t.heldClaimTries > 0 && t.wrapHoldsAtSeek == 1 &&
+                  t.tailTakeBacksN == 0,
+                  "QBX-487 (8n): inside the wrap window the claim is HELD (tried, refused) until "
+                  "the wrap's restart: nothing to take back");
+        }
+        // (8x) the take-back made AHEAD of a wrap that never comes (the cycle
+        // switched off inside the window): the pump UNRETAKES the tail (the
+        // old buffer complete again, which nobody rendered meanwhile) and the
+        // monitor claims it again - the member never goes without: the RT's
+        // output is bit-identical to the pump rendering it with no wrap.
+        {
+            Opt k; k.afterBlocks = 60; k.cycleEnd = 30; k.cycleOffAt = 26;
+            k.workerFirst = 400; k.workerStep = 64; k.release = true; k.takeBack = 2;
+            k.takeBackDelay = 1; k.reclaim = true;
+            const Out t = run(k);
+            Opt ref = k; ref.tail = false; ref.release = false; ref.takeBack = 0; ref.reclaim = false;
+            const Out r = run(ref);
+            show("(8x) a wrap that never came", t);
+            const std::size_t n = std::min(r.rec.size(), t.rec.size());
+            std::size_t diff = 0;
+            for (std::size_t i = 0; i < n; ++i) diff += r.rec[i] != t.rec[i] ? 1 : 0;
+            printf("  (8x) wrap asks %llu, take-backs %llu, no-shows %llu, claims %d, released at "
+                   "the end %d; %zu of %zu frames differ from the reference\n",
+                   (unsigned long long)t.wrapAsks, (unsigned long long)t.tailTakeBacksN,
+                   (unsigned long long)t.wrapNoShows, t.claims, (int)t.releasedAtEnd, diff, n);
+            CHECK(t.wrapAsks == 1 && t.tailTakeBacksN == 1 && t.wrapNoShows == 1 && t.claims == 2 &&
+                  t.releasedAtEnd && !t.cancelled && t.cancels == 0,
+                  "QBX-487 (8x): the wrap a take-back was made for never came: the tail is "
+                  "unretaken (Complete again) and handed back once more, never cancelled");
+            CHECK(n >= (std::size_t)( 50 * BLOCK ) && diff == 0,
+                  "QBX-487 (8x): ...and the member never goes without: bit-identical to the pump "
+                  "rendering it throughout");
+            CHECK(t.pumpFramesOnD == 0 && t.restartFramesOnD == 0 && t.released == 0,
+                  "QBX-487 (8x): no one renders the member while it waits (no restart was made), "
+                  "and nothing renders a released processor");
         }
         // (9) QBX-481: a LATENT departing chain (the instrument into the CLAP
         // latency fixture, 1000 frames; Stay aligned to it): the worker
