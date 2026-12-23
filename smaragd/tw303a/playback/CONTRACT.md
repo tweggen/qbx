@@ -1159,6 +1159,10 @@ Invariants:
       lets go, then forgotten. NEVER TWO RENDERERS: from the post to the
       hand-back or the release the pump renders none of the join's
       processors, and the worker renders nothing after Complete or Cancelled.
+      (Correction 2026-12-23, QBX-488: an adoption may also take PART of the
+      job away without ending it - an arriving track that leaves the plan
+      with no tail is dropped from the job, and one that departs with a tail
+      is the tail's (inv. 36).)
       NO WORKER, NO JOIN: a synchronous harness that drives
       `renderOneBlock()` without `setJoinStepForTest()` keeps the pump's path
       (QBX-443 / QBX-453's gates run there unchanged).
@@ -1456,6 +1460,12 @@ Invariants:
       the worker runs cancels the job and DEFERS the tail's hand-off (inv.
       22) until the worker lets go, so the tail worker never renders it
       beside the join's (gated since QBX-486: inv. 35).
+      (Correction 2026-12-23, QBX-488: that disarm no longer cancels the job:
+      the tail plays the job's buffer for the generator and the join hands
+      it to the tail at its frontier - inv. 36. A plan that SHRINKS a held
+      generator's lag retargets the job instead of cancelling it; one that
+      grows it still cancels. The deferral stays for a job an earlier plan
+      cancelled.)
     Counted: `rechases()`, `rechaseFadeOuts()`, `rechaseFadeIns()`,
     `rechaseGapFrames()`; `assert-frozen-lane`'s APPENDED `rechases=`
     `rechaseFadeOuts=` `rechaseFadeIns=` `rechaseGapFrames=` (`minRechases`,
@@ -1523,6 +1533,7 @@ Invariants:
     re-chased track while its chase runs); Windows and macOS.
     (Correction 2026-12-22, QBX-486: the deferral is gated now - inv. 35,
     where the departing track's own material at that disarm is NOT COVERED.)
+    (Correction 2026-12-23, QBX-488: covered now - inv. 36.)
 
 34. A SEEK OR A WRAP INSIDE A HAND-BACK TAIL COSTS THE DEPARTING TRACK
     NOTHING, BEFORE THE CLAIM OR AFTER IT (QBX-485; the author's
@@ -1787,6 +1798,12 @@ Invariants:
     it (the product's disarm below). D1 (the scan asking `isGenerator()` first,
     main's code) fails "QBX-486" (1) and (3) (the wake blocked) and, run by
     hand, `live_disarm_mid_rechase` (Fold's sine missing 50058 > 40000).
+    (Correction 2026-12-23, QBX-488: the decision is made - the author's
+    O1, `disarm-mid-rechase-hands-join-buffer-to-tail` - and built: inv. 36.
+    The disarm no longer cancels the job, so THE DEFERRAL above is reached
+    only for a job an earlier plan cancelled (a lag that grew, a seek) whose
+    worker is still inside a block; `live_disarm_mid_rechase` is ENABLED.
+    The paragraph below is main's state before QBX-488, kept as measured.)
     NOT COVERED - AN OPEN DECISION: THE DEPARTING TRACK'S OWN MATERIAL AT
     THAT DISARM. The job that was re-chasing the generator is cancelled, so
     the tail worker must chase it at the tail's first block; the run-out
@@ -1812,6 +1829,151 @@ Invariants:
     after the disarm's first plan in that case (about the worker's 250 ms
     chase), so the product never reached the deferral on this box; Windows
     and macOS.
+
+36. A DISARM OF A TRACK THE JOIN WORKER STILL RENDERS PART OF HANDS THE
+    JOB'S BUFFER TO THE TAIL; THE JOB IS NOT CANCELLED (QBX-488; the
+    author's `disarm-mid-rechase-hands-join-buffer-to-tail`, the O1 of
+    QBX-486's report). "Part" is a generator the job re-chases (inv. 33) or
+    a track the job brings in (inv. 29). Inv. 35 cancelled the job there. The
+    tail worker then had to chase the generator again at the tail's first
+    block, found nothing published and ran out, and the departing track, its
+    generator AND the rest of its material, went dark until the re-summed
+    page: a hand-back drop (live-handback-no-doubling-not-accepted).
+      THE ADOPTION. A plan that carries a tail may take the departing parts
+      of a running job without ending it. A re-chase entry whose processor
+      sits on a masked track of the same width, at the same lag or a smaller
+      one, becomes the TAIL's. So does a root of the job whose whole subtree
+      departs with the same inserts and lags. Only a tail still Pending and
+      not yet given a job may take parts, and only when the job's plan holds
+      no tail of its own (the tail would hold that plan: a cycle). Parts
+      claimed by a plan whose tail is never handed off are decided again at
+      the next adoption. `decideTail()` hands off AT ONCE (no deferral;
+      `tailDeferrals()` stays 0) and gives the tail the job, the parts, and,
+      when the hand-off is at the job's `want`, the pump's fade-out of those
+      generators (inv. 33's, rendered at the post). From then on the pump
+      plays none of those parts and waits for none of them (`joinPumpOwns()`).
+      ALSO NOT CANCELLED: (a) AN ARRIVAL THAT LEAVES THE PLAN WITHOUT A TAIL
+      (a child of a member that stays, so the freeze path owns it again) is
+      DROPPED from the job (`twLiveJoin::dropTrack()`): the job no longer
+      renders it and goes on with the rest (`joinDrops()`). A re-chased
+      generator gone from the plan is dropped likewise. (b) A plan that
+      SHRINKS a held generator's lag RETARGETS the job
+      (`twLiveJoin::retargetRechase()`, `joinRetargets()`): before its next
+      block the worker renders the generator's material forward by the
+      difference (`catchUpLive()`, output discarded, the excused catch-up's
+      mechanism), and a generator not chased yet simply chases at the new
+      lag. No second chase. A lag that GROWS still cancels (the material
+      would have to go back). This is the product's first disarm plan:
+      the latent arrival that moved D leaves, so D moves back.
+      THE TAIL. `twLiveTail::attachJoin()`, then per block
+      (`joinBlock()`): below the job's frontier it PLAYS THE JOB'S BUFFER,
+      while the job still runs too (`copyRechase` / `copyRoot` with
+      `running`: frames below the frontier are final, and the worker - done
+      `margin` blocks past the pump's block, which the tail is at or past -
+      never laps them in its `margin` + 4 block buffer; the tail is at most 3
+      blocks past the pump, inside the margin, so the job's target needs no
+      second consumer). It plays a re-chased generator through the insert
+      substitution of `twlive::renderLiveTrack()` (no longer the pump's alone)
+      and an arriving root as a block summed at its parent, faded in when
+      first heard after `want`. At the frontier THE JOIN HANDS THE PROCESSORS
+      TO THE TAIL (`joinHandOvers()`): the tail renders them from there,
+      continuing the job's run (delay lines carried from the job's plan, a
+      fade-in still owed finished on the tail's own render). Before the
+      frontier, when the pump has `kJoinAheadBlocks` (3) blocks of the tail
+      in hand (2 once the buffer sounds: the run-out rule's), the tail WAITS
+      for the job and renders nothing (`joinWaits()`). Short of that it
+      renders the block without the job's part (`joinSilentBlocks()`: the
+      part's gap, as on the pump; once the buffer sounded, a dropped block
+      that fades in again). The pump passes its block to the tail
+      (`setPumpAt()` in `tailBlockAt()`). A silence end is not taken while
+      the job holds a part.
+      NEVER TWO RENDERERS. The tail renders a job's processor only after the
+      hand-over, and the job never renders it after that: the job renders up
+      to the frontier and is done at that block; the tail hands over only
+      once the job is Complete, or Cancelled AND idle (then late, the
+      processors forgotten, `joinLateHandOvers()`). A tail that ends with
+      parts still the job's (cancelled, complete at its cap) drops them
+      from the job (`abandonJoin()`), and `waitIdle()` also waits out the
+      job's block in flight, so the monitor's hand-back never gives the
+      freeze path a processor the job is still rendering.
+      A SEEK OR A WRAP. The seek cancels the job (inv. 29). A restart of the
+      tail (inv. 34, on the pump or the worker) first drops the job once its
+      worker is idle (`dropJoinForRestart()`, counted late); the restart then
+      repositions the processors with every member. On the pump it waits
+      for that up to 50 ms (one worker block), else the worker's restart is
+      the fallback (`tailPumpTakeMisses()`).
+      THE 2-IN-25 WHOLE-LANE DARK (QBX-486's NOT COVERED, found here). The
+      product's disarm is two plans. The first (the arrival out, D back)
+      cancelled the job; when the cancelled job let go, `releaseJoin(forget)`
+      gave the generator back to the PUMP with its continuity forgotten, and
+      the pump's next render of it was a 250 ms reset and chase ON THE PUMP.
+      The pump fell behind, the tail plan was adopted at that fall-behind's
+      reposition, and a hand-off at a reposition is inv. 34's restart on the
+      pump, which chased the departing generators there. (a) and (b) above
+      remove that cancel, and with it the whole chain.
+    Counted: `tailJoins()`, `joinRetargets()`, `joinDrops()` (pump);
+    `joinHandOvers()`, `joinLateHandOvers()`, `joinGapFrames()` (from `want`
+    to the first block of the buffer heard), `joinWaits()`,
+    `joinSilentBlocks()` (tail); `SLiveMonitor::describe()`'s APPENDED
+    `tailJoinHandOvers= tailJoinLate=` (shell CONTRACT), folded at each
+    hand-back. Not `assert-log`: the live threads' log records are dropped
+    under contention (TwLog's try_lock), measured 10 of 50 under load.
+    Gates: `playback_test` "QBX-486/488" (inv. 35's fixture with modes (1),
+    (3), (B), (S) and three new ones: (N) the ARRIVING track disarmed in the
+    job's first block, (L) the arrival leaving with no tail, (P) the
+    product's two passes, the arrival out and the lag 4800 -> 0, then the
+    tail plan). For each: the job is never cancelled (except by (S)'s seek),
+    there is no deferral, and the tail is handed the departing part. The join
+    hands over at its frontier, late=0, and the buffer is heard within
+    QBX-482's re-chase bound (`backBy`, 21572 frames at 20x). (S) is counted
+    late once. Dropped and retargeted exactly in (L) / (P). The tail renders
+    a job processor only after the hand-over, the join never after it, the
+    pump never after the disarm. Each processor is chased ONCE ((S): once
+    more at the seek). The departing track's frames below level after the
+    disarm form ONE run within that bound, and it sounds up to its tail's
+    end. (L): the leaver is silent and the re-chase completes. Stay is never
+    dark, there are no misses, nothing doubles, and no step exceeds 0.01 on
+    either channel (but (S)). MEASURED (virtual clock, identical every
+    run): the departing part's gap 12288 frames from `want` ((1), (N), (P)),
+    against 10351 for the same re-chase with no disarm (QBX-482 (U)): the
+    tail's 2 blocks ahead of the pump are 2 blocks of the part's gap; (3)
+    and (B) 4212 / 9332 frames after the disarm; resets 1. On main ((1)):
+    the tail starved, the generator was missing 175220 of 176400 frames, and
+    it was chased twice. `live_disarm_mid_rechase`, ENABLED again: LEFT (Back,
+    Fold's own material) longest gap 1 frame (on main 13313, and in 2 of 25 runs the whole lane dark), and Fold's sine missing
+    23434 - 28554 frames (bound 40000). `tailJoinHandOvers=1 tailJoinLate=0`. 50 of 50 quiet runs and 50 of 50 under ten spinners pass (largest sine residual 0.0065).
+    SABOTAGE (each arm from its own saved bytes, rebuilt, restored,
+    rebuilt): A1 (the insert substitution the pump's alone again) fails
+    "QBX-486/488" in (1), (3), (B) and others: the tail renders the
+    generator 47 times while the join holds it, and the join renders it 45
+    times after that, with a second chase and a 0.25 step. A6 (the pump's
+    fade-out not handed to the tail) fails (1): a 0.25 step at the hand-off.
+    A7 (the tail never waits for the job) fails (1), (3), (B), (N), (P):
+    172 blocks rendered without the job, no hand-over, the generator missing
+    174075 frames. A3 (a shrunk lag cancels, as on main) fails (P), and
+    `live_disarm_mid_rechase` fails too: no hand-over, and Fold's sine is
+    missing 37770 frames, against the 40000 bound for a job never cancelled
+    (24458 when it is not). A4 (an arrival that leaves the plan cancels)
+    fails (L) and (P), and the case (no hand-over, 36746). A8 (main's cancel
+    and deferral in place of the hand-over) fails every mode but (L), and
+    the case (no hand-over, 37770). A5 (a restart that does not drop the
+    job first) fails (S): the hand-over is counted both late and at the
+    frontier. A9 (the pump's fade-in state not carried) fails (C) only, on
+    `joinGapFrames()`. The fixture does not reproduce the audible step that
+    3 of 50 quiet runs of the case showed before the fix (a sine residual of
+    0.13 - 0.61 at the hand-off: the pump had played the finished job's
+    buffer, and the tail started a second fade-in). The case's run under A9
+    passed. An earlier arm, the job's done target ignoring the tail
+    (`setTailAt()`), failed nothing. The target was redundant (the tail
+    renders inside the margin) and was removed.
+    NOT COVERED: a lag that GROWS while the job runs still cancels it (a
+    generator's material cannot go back: it is chased again, on the pump
+    or the tail, as before). A tail plan adopted while the tail is already
+    Running (a second disarm inside the first tail) does not take a job's
+    parts: the job is cancelled and inv. 35's deferral applies. Neither
+    case is reached by any gate. A job processor whose plan maps it to a pump
+    track (re-armed after its tail was cancelled) ends the job, as before.
+    Windows and macOS.
 
 How to test: manual GUI playback (scripted toggle-playback segfaults under
 the runner — pre-existing, see the headless-testing notes); the render path

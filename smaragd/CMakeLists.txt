@@ -1377,18 +1377,9 @@ foreach(_liveinst live_instrument_play live_instrument_merge live_arm_loaded_ins
             ENVIRONMENT "SMARAGD_RENDER_TIMEOUT_MS=180000;SMARAGD_CAPTURE_SPEED=1")
     endif()
 endforeach()
-# QBX-486 (playback inv. 35 NOT COVERED): live_disarm_mid_rechase is DISABLED
-# until the open decision on the departing track's material at a disarm
-# inside a re-chase is made. In 2 of 25 quiet runs (none of 10 under load)
-# the tail is handed off at a reposition and restarted on the pump, which
-# chases the departing generators there: the whole lane dark about 0.75 s,
-# Fold's sine missing 59273 frames against the 40000 bound. Run it by hand
-# (bin/smaragd --test-case tests/cases/live_disarm_mid_rechase.qxa
-# --test-output-dir <dir>, with SMARAGD_CAPTURE_SPEED=1, from tests/cases);
-# the pump-side gate is playback_test "QBX-486".
-if(TEST qxa.live_disarm_mid_rechase)
-    set_tests_properties(qxa.live_disarm_mid_rechase PROPERTIES DISABLED YES)
-endif()
+# QBX-488 (playback inv. 36): live_disarm_mid_rechase is ENABLED again - the
+# disarm hands the join's buffer to the tail (it was DISABLED by QBX-486 for
+# the whole lane going dark in 2 of 25 runs: inv. 36's cause (c)).
 
 # QBX-382: the two loaded-arm cases `load-project` OVER A LIVE LANE, which
 # replaces the document the live monitor's state names. onProjectLoadedForLive

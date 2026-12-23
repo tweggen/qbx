@@ -893,6 +893,9 @@ private:
     // it asked ahead of a wrap, the wraps that did not come after all, and
     // the take-backs still made late (the wrap before the monitor's answer).
     quint64 tailWrapHolds_ = 0, tailWrapAsks_ = 0, tailWrapNoShows_ = 0, tailLateTakeBacks_ = 0;
+    // QBX-488 (playback inv. 36): the join's hand-overs of a departing part
+    // to the tail, and those made late (summed over this monitor's tails).
+    quint64 tailJoinHandOvers_ = 0, tailJoinLate_ = 0;
     qint64  seekHoldMs_ = 0;
     /// How long a seek's claim hold lasts at most when the pump never makes
     /// a restart for it (a locate onto the timeline being played).

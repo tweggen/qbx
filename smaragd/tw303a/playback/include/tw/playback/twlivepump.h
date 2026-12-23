@@ -350,6 +350,17 @@ public:
     /// (inside a block of the cancelled job): the tail is handed off at a
     /// later wake, once the worker has let go - never two renderers (inv. 35).
     std::uint64_t tailDeferrals() const { return tailDeferrals_.load( std::memory_order_relaxed ); }
+    /// QBX-488 (playback inv. 36): a DISARM WHILE THE JOIN WORKER STILL
+    /// RENDERS PART OF THE DEPARTING TRACK (a re-chase, or the track's own
+    /// arrival) hands the job's buffer to the tail instead of cancelling it:
+    /// the tails handed a job (tailJoins(); the hand-over of the processors
+    /// to the tail is counted on the tail, twLiveTail::joinHandOvers()), the
+    /// plans that shrank a held re-chase's lag (retargeted on the worker,
+    /// joinRetargets()), and the arriving tracks or re-chases a plan dropped
+    /// from a running job (they left the plan without a tail, joinDrops()).
+    std::uint64_t tailJoins()     const { return tailJoins_.load( std::memory_order_relaxed ); }
+    std::uint64_t joinRetargets() const { return joinRetargets_.load( std::memory_order_relaxed ); }
+    std::uint64_t joinDrops()     const { return joinDrops_.load( std::memory_order_relaxed ); }
 
 private:
     void loop();
@@ -569,6 +580,24 @@ private:
     bool                              rechaseHeard_    = false;
     bool                              joinStepForTest_ = false;
     twLiveTailWorker                  joinWorker_;
+    // QBX-488: per re-chase entry / per root of the job: 1 = the hand-back
+    // TAIL plays it (its track departed while the job ran), 2 = dropped (an
+    // arrival that left the plan without a tail; a re-chased generator no
+    // longer in the plan); with the tail plan's track (and slot) of each
+    // tail entry, and the tail that took them. Sized in the call that posts.
+    std::vector<char>                 rechaseOwner_;
+    std::vector<int>                  rechaseTailTrack_;
+    std::vector<int>                  rechaseTailSlot_;
+    std::vector<char>                 rootOwner_;
+    std::vector<int>                  rootTailTrack_;
+    // (held, so no later tail can reuse its address while the job lives)
+    std::shared_ptr<twLiveTail>       tailJoinOf_;
+    // ...whether the pump has any of the job left (else it waits for none of it).
+    bool joinPumpOwns() const;
+    std::atomic<std::uint64_t> tailJoins_{ 0 };
+    std::atomic<std::uint64_t> joinRetargets_{ 0 };
+    std::atomic<std::uint64_t> joinDrops_{ 0 };
+
 
     offset_t      nextPos_   = 0;
     bool          havePos_   = false;

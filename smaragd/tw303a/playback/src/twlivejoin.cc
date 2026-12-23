@@ -53,6 +53,18 @@ twLiveJoin::twLiveJoin( const twLivePlan &plan, const std::vector<char> &mask, s
         rscratch_.assign( widest * (std::size_t)block_, 0.0f );
         rptrs_.assign( widest, nullptr );
     }
+    // QBX-488: the per-re-chase lag (retargetRechase()) and the drop flags.
+    rlag_.reset( new std::atomic<std::uint32_t>[rechase_.size() > 0 ? rechase_.size() : 1] );
+    rdrop_.reset( new std::atomic<char>[rechase_.size() > 0 ? rechase_.size() : 1] );
+    rlagDone_.assign( rechase_.size(), 0u );
+    for( std::size_t e = 0; e < rechase_.size(); ++e ) {
+        rlag_[e].store( rechase_[e].lag, std::memory_order_relaxed );
+        rdrop_[e].store( 0, std::memory_order_relaxed );
+        rlagDone_[e] = rechase_[e].lag;
+    }
+    nTracks_ = plan.tracks.size();
+    tdrop_.reset( new std::atomic<char>[nTracks_ > 0 ? nTracks_ : 1] );
+    for( std::size_t i = 0; i < nTracks_; ++i ) tdrop_[i].store( 0, std::memory_order_relaxed );
     rs_.pump         = false;
     rs_.frozenMisses = &frozenMisses_;
     rs_.shortfalls   = &shortfalls_;
@@ -85,10 +97,30 @@ void twLiveJoin::cancel()
            !state_.compare_exchange_weak( s, (int)State::Cancelled, std::memory_order_seq_cst ) ) {}
 }
 
-bool twLiveJoin::copyRoot( std::size_t r, offset_t pos, length_t n, float *dst,
-                           std::size_t stride ) const
+void twLiveJoin::dropRechase( std::size_t e )
 {
-    if( r >= buf_.size() || !dst || n <= 0 || state() != State::Complete ) return false;
+    if( e < rechase_.size() ) rdrop_[e].store( 1, std::memory_order_seq_cst );
+}
+
+void twLiveJoin::dropTrack( std::size_t ti )
+{
+    if( ti < nTracks_ ) tdrop_[ti].store( 1, std::memory_order_seq_cst );
+}
+
+void twLiveJoin::retargetRechase( std::size_t e, std::uint32_t lag )
+{
+    if( e >= rechase_.size() ) return;
+    if( rlag_[e].exchange( lag, std::memory_order_acq_rel ) != lag )
+        retargets_.fetch_add( 1, std::memory_order_relaxed );
+}
+
+bool twLiveJoin::copyRoot( std::size_t r, offset_t pos, length_t n, float *dst,
+                           std::size_t stride, bool running ) const
+{
+    const State st = state();
+    if( r >= buf_.size() || !dst || n <= 0 ||
+        !( st == State::Complete || ( running && st == State::Running ) ) )
+        return false;
     const offset_t w = written();
     if( pos < want_ || pos + (offset_t)n > w || pos < w - (offset_t)cap_ ) return false;
     const idx_t       ch  = rootCh_[r];
@@ -105,9 +137,12 @@ bool twLiveJoin::copyRoot( std::size_t r, offset_t pos, length_t n, float *dst,
 }
 
 bool twLiveJoin::copyRechase( std::size_t e, offset_t pos, length_t n, float *dst,
-                              std::size_t stride ) const
+                              std::size_t stride, bool running ) const
 {
-    if( e >= rbuf_.size() || !dst || n <= 0 || state() != State::Complete ) return false;
+    const State st = state();
+    if( e >= rbuf_.size() || !dst || n <= 0 ||
+        !( st == State::Complete || ( running && st == State::Running ) ) )
+        return false;
     const offset_t w = written();
     if( pos < want_ || pos + (offset_t)n > w || pos < w - (offset_t)cap_ ) return false;
     const idx_t       ch  = rechase_[e].channels;
@@ -145,14 +180,19 @@ bool twLiveJoin::workerStep( const twLivePlan &plan )
                              (offset_t)B ) % (offset_t)B;
         if( d != 0 ) n = (length_t)d;
     }
+    // QBX-488: a hand-back tail playing part of this job renders on the
+    // pump's grid (it was handed off at a pump block), so the same frontier
+    // is a block boundary of both.
 
     // The arriving tracks, children first (the plan's order), exactly as the
     // pump would have rendered them: in the pre-roll, its chain pre-roll's
     // mode (inv. 24); from `want` on, its block. The first render of each
     // processor is its reposition (the pump forgot their continuity when it
     // posted the job): a generator resets, chases and pre-rolls HERE.
+    // QBX-488: not a track dropped from the job (an arrival that left the
+    // plan: the freeze path's again).
     for( std::size_t i = 0; i < plan.tracks.size() && i < mask_.size(); ++i )
-        if( mask_[i] )
+        if( mask_[i] && !trackDropped( i ) )
             twlive::renderLiveTrack( rs_, plan, (int)i, n, pos_, nullptr, 0, pre ? &mask_ : nullptr );
 
     // QBX-482 (playback inv. 33): the re-chased staying generators, each
@@ -164,12 +204,27 @@ bool twLiveJoin::workerStep( const twLivePlan &plan )
         const std::size_t cap = (std::size_t)cap_;
         for( std::size_t e = 0; e < rechase_.size(); ++e ) {
             const Rechase &r = rechase_[e];
-            if( !r.proc ) continue;
+            if( !r.proc || rechaseDropped( e ) ) continue;
+            // QBX-488: A RETARGET. The pump adopted a plan that shrank this
+            // generator's lag while the job ran (D moved back: the latent
+            // member that moved it left). Its material moves FORWARD by the
+            // difference: rendered through here (the live catch-up, output
+            // discarded - plugins inv. 45a's mechanism, past its bound, as
+            // the pump's excused catch-up), not reset and chased again. A
+            // generator not chased yet (its first render here is its
+            // reposition) simply chases at the new lag.
+            const std::uint32_t lag = rlag_[e].load( std::memory_order_acquire );
+            if( lag != rlagDone_[e] ) {
+                if( lag < rlagDone_[e] )
+                    (void)r.proc->catchUpLive( pos_, plan.sampleRate, lag,
+                                               (length_t)( rlagDone_[e] - lag ) );
+                rlagDone_[e] = lag;
+            }
             const std::size_t ch = rptrs_.size();
             for( std::size_t c = 0; c < ch; ++c ) rptrs_[c] = rscratch_.data() + c * (std::size_t)B;
             std::fill( rscratch_.begin(), rscratch_.end(), 0.0f );
             r.proc->render( nullptr, rptrs_.data(), n, pos_, /*positional=*/true, plan.sampleRate,
-                            nullptr, nullptr, 0, nullptr, 0, r.lag );
+                            nullptr, nullptr, 0, nullptr, 0, lag );
             for( idx_t c = 0; c < r.channels; ++c ) {
                 const float *s = rscratch_.data() + (std::size_t)c * (std::size_t)B;
                 float *ring = rbuf_[e].data() + (std::size_t)c * cap;
@@ -247,6 +302,9 @@ bool twLiveJoin::workerStep( const twLivePlan &plan )
     // pump - which renders about one block per device block while this
     // renders many - finds every block it still needs from the buffer, and
     // the block at the frontier is its own render, continuing each run.
+    // QBX-488: a hand-back tail playing part of the job renders at most
+    // twLiveTail::kJoinAheadBlocks (3) past the pump, inside the margin, so
+    // the frontier is ahead of both consumers.
     const offset_t at = pumpAt_.load( std::memory_order_acquire );
     bool done = pos_ >= at + (offset_t)margin_ * (offset_t)B;
     // GIVING UP: more than the 4 s cap behind the pump (slower than

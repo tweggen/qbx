@@ -1,47 +1,35 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  QBX-486 (playback inv. 35): A DISARM OF THE TRACK WHOSE GENERATOR THE JOIN
-  WORKER IS RE-CHASING, WHILE THE CHASE RUNS. live_heavy_rechase's
-  construction (Fold's sine the re-chased generator, RIGHT; Back's sawtooth,
-  Late and Plain hard LEFT): Late is armed at 4.5 s, which moves D 0 -> 4800
-  and re-chases Fold's sine on the join worker with Late's arrival, every
-  live chase sleeping 250 ms (inject-slow-chase). 60 ms later EVERY lane is
-  disarmed at once (click-arm-indicator: Plain and Late in one undo step), so
-  Fold departs - its sine and Back with it - while the worker is still inside
-  the re-chase. The disarm's plans cancel the job; the tail continues Fold
-  and the hand-back gives it to the freeze path.
+  QBX-486 (playback inv. 35), QBX-488 (inv. 36): A DISARM OF THE TRACK
+  WHOSE GENERATOR THE JOIN WORKER IS RE-CHASING, WHILE THE CHASE RUNS.
+  live_heavy_rechase's construction (Fold's sine the re-chased generator,
+  RIGHT; Back's sawtooth, Late and Plain hard LEFT): Late is armed at 4.5 s,
+  which moves D 0 -> 4800 and re-chases Fold's sine on the join worker with
+  Late's arrival, every live chase sleeping 250 ms (inject-slow-chase). 60
+  ms later EVERY lane is disarmed at once (click-arm-indicator: Plain and
+  Late in one undo step), so Fold departs - its sine and Back with it -
+  while the worker is still inside the re-chase.
 
-  WHICH INTERLEAVING THIS REACHES: an earlier plan of the same disarm
-  cancels the job, and the monitor publishes the tail plan about 265 ms
-  later (measured: about Late's 250 ms chase, which the worker is inside),
-  so here the tail plan is adopted once the worker has let go:
-  tailDeferrals= reads 0 on this box, and the pump-side deferral inside a
-  worker block is gated by playback_test "QBX-486", not here.
-  What this case gates is the pump's side of a republish while the job
-  runs: the adoption must not take the lock of a processor the worker is
-  rendering (QBX-486's D1). With it taking that lock the pump waits for
-  Late's chase and the lane with it: Fold's sine missing 50058 frames, Back
-  37889.
+  THE DISARM IS TWO PLANS (measured, QBX-486): the first takes Late out
+  (an arrival that leaves without a tail: inv. 36 drops it from the job)
+  and moves D back 4800 -> 0 (the held re-chase is RETARGETED: the worker
+  renders Fold's sine forward by the difference, no second chase); the
+  second, about Late's chase later, carries the tail: the job's re-chase of
+  Fold's sine goes to the tail, which plays the job's buffer for it and
+  renders it from the job's frontier on (the author's
+  `disarm-mid-rechase-hands-join-buffer-to-tail`). Neither plan cancels the
+  job.
 
-  Gated: the right channel (Fold's sine) is missing only for a bounded run
-  (live_heavy_rechase's bound) and never steps (a fade, the sine
-  predictor's residual); the re-chase was the worker's, no chase miss; no
-  live-owned processor is rendered from a thread that does not own it.
-
-  NOT GATED (QBX-486, an open decision): the LEFT channel. Back is Fold's
-  own material, audible up to the disarm, and goes without for 13313 frames
-  at the tail's first block: the tail worker must chase Fold's sine there
-  (the job that was re-chasing it is cancelled), the run-out rule finds
-  nothing published and cancels the tail, and Back comes back with the
-  re-summed page. A drop at the hand-back (live-handback-no-doubling-not-
-  accepted); see playback inv. 35. Main (the adoption taking the worker's
-  lock): 37889 frames.
-
-  REGISTERED DISABLED (CMakeLists.txt) until that decision: in 2 of 25
-  quiet runs (none of 10 under ten spinners) the tail is handed off at a
-  reposition and restarted on the pump, which chases the departing
-  generators there: the whole lane dark about 0.75 s, Fold's sine missing
-  59273 frames. It passes in the rest; run it by hand.
+  Gated: the LEFT channel (Back, Fold's own material) never goes without
+  (live_heavy_rechase's 64-frame bound for the saw's own crossings) - on
+  main 13313 frames at the tail's first block, and in 2 of 25 runs the
+  whole lane dark about 0.75 s; the right channel (Fold's sine) is missing
+  only for a bounded run (live_heavy_rechase's bound) and never steps (a
+  fade, the sine predictor's residual); the re-chase was the worker's, no
+  chase miss; no live-owned processor is rendered from a thread that does
+  not own it. The adoption must not take the lock of a processor the worker
+  is rendering (QBX-486's D1): with it the pump waits for Late's chase and
+  the lane with it (Fold's sine missing 50058 frames, Back 37889).
 
   Env (CMakeLists.txt): SMARAGD_CAPTURE_SPEED=1, RUN_SERIAL; no audio input
   backend (the armed tracks are MIDI instrument tracks).
@@ -108,20 +96,31 @@
     <inject-slow-chase ms="250" count="8"/>
     <arm-track trackPath="0,2" armed="1"/>
     <wait-ms ms="60"/>
+    <!-- COUNTED while the pump still lives (the live lane closes once the
+         departing members are handed back, and its counters with it - with
+         QBX-488 that is about 20 ms after the tail plan, too soon to count
+         after the disarm): the re-chase is the worker's, and no chase miss. -->
+    <assert-frozen-lane minRechases="1" maxChaseMisses="0"/>
     <!-- THE DISARM, inside the re-chase: every lane at once, so Fold
          departs while the worker sleeps in its chase. -->
     <click-arm-indicator/>
-    <!-- COUNTED while the pump still lives (the live lane closes once the
-         departing members are handed back, and its counters with it): the
-         re-chase was the worker's, and no chase miss. -->
-    <wait-ms ms="150"/>
-    <assert-frozen-lane minRechases="1" maxChaseMisses="0"/>
     <wait-ms ms="2500"/>
+    <!-- QBX-488 (inv. 36): the join handed Fold's sine to the tail once,
+         at its frontier, never late (read off the monitor: the live lane's
+         own log lines are dropped under contention, by design). -->
+    <assert-input-meter trackPath="0" contains=" tailJoinHandOvers=1 tailJoinLate=0"/>
     <inject-slow-chase ms="0" count="0"/>
     <wait-playhead position="456000" timeoutMs="30000"/>
     <toggle-playback play="0"/>
     <dump-playback-capture filename="disarm.wav" minFrames="450000"/>
 
+    <!-- Back (left), Fold's own material, never goes without: the tail
+         continues it at the disarm while the join worker still re-chases
+         Fold's sine (QBX-488). -->
+    <assert-audio-continuity filename="disarm.wav" channel="0"
+                             startFrame="120000" frameCount="330000"
+                             maxGapFrames="64" maxStep="-1"
+                             silenceLevel="0.002"/>
     <!-- Fold's sine (right): missing only for a BOUNDED run (the re-chase's
          bound, live_heavy_rechase's), faded out and in: no step. With the
          adoption taking the worker's lock (QBX-486's D1) the pump waits for

@@ -13,6 +13,7 @@
 #include <vector>
 
 class twLivePlan;
+class twLiveJoin;
 
 // A JOB FOR THE PUMP'S WORKER (QBX-454's twLiveTailWorker; QBX-460 added the
 // second kind). The worker renders it block by block on its own thread until
@@ -286,6 +287,47 @@ public:
     static std::uint64_t totalRunOuts();
     static void          resetTotalsForTest();
 
+    // --- QBX-488 (playback inv. 36): THE JOIN'S BUFFER IN THE TAIL ---------
+    // The author's `disarm-mid-rechase-hands-join-buffer-to-tail`: a track
+    // disarmed while the pump's JOIN WORKER still renders part of it - its
+    // generator's re-chase (inv. 33), or the whole track when it is still
+    // ARRIVING (inv. 29) - is handed to this tail with that job left
+    // running. The tail renders the rest of the departing members on time
+    // and, in place of the job's processors, plays the job's buffer: nothing
+    // while the job runs (the generator's gap, as the pump would have had
+    // it), then the buffer up to the job's frontier, faded in when first
+    // heard past the job's start - and AT THE FRONTIER THE JOIN HANDS THE
+    // PROCESSORS TO THE TAIL, which renders them from there on, continuing
+    // the job's run: no second chase, never two renderers.
+    //   joinHandOvers()      hand-overs at the frontier
+    //   joinLateHandOvers()  ... made past it (the job gave up, or was
+    //                        cancelled: the processors' own continuity rule
+    //                        decides - counted, never hidden)
+    //   joinGapFrames()      from the job's start (or the hand-off) to the
+    //                        first block of the job's buffer heard here
+    //   joinWaits()          worker wakes that rendered nothing, waiting for
+    //                        the job while the pump had blocks of the tail
+    //                        in hand (kJoinAheadBlocks)
+    //   joinSilentBlocks()   blocks rendered without the job's processors
+    //                        (the job still running and the pump needing them)
+    std::uint64_t joinHandOvers()     const { return joinHandOvers_.load( std::memory_order_relaxed ); }
+    std::uint64_t joinLateHandOvers() const { return joinLateHandOvers_.load( std::memory_order_relaxed ); }
+    std::uint64_t joinGapFrames()     const { return joinGapFrames_.load( std::memory_order_relaxed ); }
+    std::uint64_t joinWaits()         const { return joinWaits_.load( std::memory_order_relaxed ); }
+    std::uint64_t joinSilentBlocks()  const { return joinSilentBlocks_.load( std::memory_order_relaxed ); }
+    // The tail holds a job's processors (attached and not handed over).
+    bool          joinHeld() const { return joinAttached_.load( std::memory_order_seq_cst ) &&
+                                            !joinGone_.load( std::memory_order_seq_cst ); }
+    // How far ahead of the pump's block the tail renders without the job's
+    // part while the job runs: the run-out rule needs two written past the
+    // pump's block, and one more is the worker's slack (a block of the other
+    // departing members). Each block of it is a block of the departing
+    // part's gap the pump would not have had (measured: playback_test
+    // QBX-486/488, 2 blocks more than QBX-482's own re-chase).
+    static constexpr int kJoinAheadBlocks = 3;
+    // PUMP THREAD: the block of the tail the pump plays now (tailBlockAt()).
+    void setPumpAt( offset_t pos ) { pumpAt_.store( pos, std::memory_order_release ); }
+
     // TEST SEAM (process-wide): every tail BUILT afterwards caps its buffer at
     // `frames` (0 = off), so a run-out before the re-summed page lands can be
     // forced. A qxa sets it through `set-live-tail-cap`.
@@ -315,6 +357,37 @@ private:
     // worker repositions the members at `start` (as at a restart).
     bool handOff( offset_t start, const twLivePlan &plan, const twLiveRenderState &from,
                   bool reposition = false );
+    // QBX-488: PUMP THREAD, before handOff() (Pending): the tail plays `job`
+    // for these processors of the tail plan. `rechase`: (job re-chase entry,
+    // tail-plan track, slot); `roots`: (job root, tail-plan track) - an
+    // arriving track whose whole subtree departs. `jobPlan`: the plan the
+    // job renders (its delay lines are carried at the hand-over; null when
+    // it cannot be held: then no roots). `fadeOut`: the pump's fade-out of
+    // the re-chases at the job's start, for those with `fade` set, one after
+    // another (each its job channels x `fadeN` frames, planar), played by
+    // the tail when the hand-off is at that start. Allocates (the call that
+    // hands off).
+    // `ramp`: the frames of the fade-in the pump already played of it.
+    struct JoinRechase { std::size_t e = 0; int track = -1; int slot = -1; bool fade = false;
+                         std::uint32_t ramp = 0; };
+    struct JoinRoot {
+        std::size_t r = 0;
+        int         track = -1;
+        // (tail-plan track, job-plan track) for the root and every track
+        // under it: the tail renders none of them until the hand-over.
+        std::vector<std::pair<int, int> > sub;
+        std::uint32_t ramp = 0;
+    };
+    void attachJoin( std::shared_ptr<twLiveJoin> job, std::shared_ptr<const twLivePlan> jobPlan,
+                     std::vector<JoinRechase> rechase, std::vector<JoinRoot> roots,
+                     const twLivePlan &plan, std::vector<float> fadeOut, length_t fadeN,
+                     bool pumpHeard = false, bool pumpFade = false );
+    // QBX-488: THE RENDERER OF THE TAIL (the worker, or the pump holding
+    // it: pumpTake()): a seek or a wrap restarts the tail with the job
+    // cancelled - the processors are the tail's again once the job's worker
+    // has let go (true), and the restart repositions them as every member.
+    // False: the job's worker is still inside a block.
+    bool dropJoinForRestart();
     // WORKER THREAD: render the next block of `plan` (the one handed off).
     // False when there is nothing more to do (finished, or not Running), or
     // while the pump holds the tail (pumpTake()).
@@ -395,6 +468,42 @@ private:
     std::atomic<std::uint64_t> shortfalls_{ 0 };
     std::atomic<bool>          silenceEnd_{ false };
     std::atomic<bool>          capEnd_{ false };
+
+    // QBX-488: the job whose buffer the tail plays (attachJoin()). Set on
+    // the pump before the hand-off; then the worker's (or the pump's while
+    // it holds the tail). joinAttached_/joinGone_ are read by anyone
+    // (waitIdle(), cancel(), the pump).
+    std::shared_ptr<twLiveJoin>       join_;
+    std::shared_ptr<const twLivePlan> joinPlan_;
+    std::vector<JoinRechase>          joinRechase_;
+    std::vector<JoinRoot>             joinRoots_;
+    std::vector<float>                joinScratch_;     // (rechases + roots) x widest x block
+    std::size_t                       joinWidest_ = 1;
+    std::vector<float>                joinFadeOut_;     // rechases x widest x joinFadeN_
+    length_t                          joinFadeN_  = 0;
+    std::vector<std::uint32_t>        joinRamp_;        // per rechase + root: fade-in done
+    bool                              joinHeard_  = false;
+    bool                              joinFade_   = false;
+    bool                              joinFadeOutDone_ = false;
+    std::atomic<bool>                 joinAttached_{ false };
+    std::atomic<bool>                 joinGone_{ false };
+    std::atomic<bool>                 joinAbandoned_{ false };
+    std::atomic<offset_t>             pumpAt_{ -1 };
+    // A wake that waited for the job (renderBlock() naps outside busy_).
+    bool                              joinWaited_ = false;
+    std::atomic<std::uint64_t> joinHandOvers_{ 0 };
+    std::atomic<std::uint64_t> joinLateHandOvers_{ 0 };
+    std::atomic<std::uint64_t> joinGapFrames_{ 0 };
+    std::atomic<std::uint64_t> joinWaits_{ 0 };
+    std::atomic<std::uint64_t> joinSilentBlocks_{ 0 };
+    // The job's part of the block at `pos` (worker or the pump holding the
+    // tail): fills rs_.subst / rs_.joinMask / rs_.joinBlk. False: wait - the
+    // job's worker is in a block of a cancelled job, or the pump has the
+    // blocks before this one in hand.
+    bool joinBlock( const twLivePlan &plan, offset_t pos, length_t n );
+    void joinHandOver( const twLivePlan &plan, offset_t pos, bool late );
+    // The job lets go of the tail's processors (a cancel, a restart).
+    void abandonJoin();
 };
 
 // THE PUMP'S TAIL WORKER. One raw std::thread per pump, started and joined

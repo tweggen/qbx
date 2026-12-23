@@ -121,15 +121,51 @@ public:
     }
     // PUMP THREAD, only once Complete: re-chase `e`'s frames [pos, pos + n),
     // as copyRoot().
-    bool copyRechase( std::size_t e, offset_t pos, length_t n, float *dst, std::size_t stride ) const;
+    // QBX-488: `running` - the hand-back TAIL's read while the job still
+    // runs: frames below the frontier are final, and the worker never laps
+    // them - it is done `margin` blocks past the pump's block, the tail
+    // reads at or past that block (the pump plays the tail's buffer), and
+    // the buffer is `margin` + 4 blocks.
+    bool copyRechase( std::size_t e, offset_t pos, length_t n, float *dst, std::size_t stride,
+                      bool running = false ) const;
 
     // PUMP THREAD: the block the pump renders now. The worker's target.
     void setPumpAt( offset_t pos ) { pumpAt_.store( pos, std::memory_order_release ); }
 
+    // --- QBX-488 (playback inv. 36; the author's `disarm-mid-rechase-hands-
+    // join-buffer-to-tail`): A JOB WHOSE TRACK DEPARTS ---------------------
+    // ANY THREAD: the worker renders re-chase `e` (or plan track `ti` of
+    // the job's plan) no more, from its next block on: an ARRIVING track
+    // that left the plan without a tail (its owner is the freeze path
+    // again), or a consumer that let go (a tail cancelled before its
+    // hand-over). seq_cst: with inBlock(), Dekker against workerStep().
+    void dropRechase( std::size_t e );
+    void dropTrack( std::size_t ti );
+    bool rechaseDropped( std::size_t e ) const
+    { return e < rechase_.size() && rdrop_[e].load( std::memory_order_seq_cst ) != 0; }
+    bool trackDropped( std::size_t ti ) const
+    { return ti < nTracks_ && tdrop_[ti].load( std::memory_order_seq_cst ) != 0; }
+    // The worker is inside a block (whatever the state). After a drop, a
+    // caller that reads this false knows no block renders the dropped
+    // processor any more.
+    bool inBlock() const { return busy_.load( std::memory_order_seq_cst ); }
+    // PUMP THREAD: an adopted plan SHRANK re-chase `e`'s lag (another
+    // member's latent effect left: D moved back). Its material moves
+    // FORWARD by the difference, which the worker renders through at its
+    // next block (the generator's live catch-up, output discarded: no reset,
+    // no second chase) and renders on at `lag`. A lag that GROWS cannot be
+    // rendered through (the material would go back) and cancels the job, as
+    // before. The lag the job renders `e` at now: rechaseLag().
+    void          retargetRechase( std::size_t e, std::uint32_t lag );
+    std::uint32_t rechaseLag( std::size_t e ) const
+    { return e < rechase_.size() ? rlag_[e].load( std::memory_order_acquire ) : 0u; }
+    std::uint64_t retargets() const { return retargets_.load( std::memory_order_relaxed ); }
+
     // PUMP THREAD, only once Complete: root `r`'s frames [pos, pos + n) into
     // `dst` (planar, the root's channels, `stride` apart). False - nothing
     // copied - when they are not all in the buffer.
-    bool copyRoot( std::size_t r, offset_t pos, length_t n, float *dst, std::size_t stride ) const;
+    bool copyRoot( std::size_t r, offset_t pos, length_t n, float *dst, std::size_t stride,
+                   bool running = false ) const;
     idx_t rootChannels( std::size_t r ) const
     { return r < rootCh_.size() ? rootCh_[r] : 0; }
 
@@ -164,6 +200,17 @@ private:
     std::vector<std::vector<float> >           rbuf_;
     std::vector<float>                         rscratch_;
     std::vector<float *>                       rptrs_;
+
+    // QBX-488: the lag each re-chase is rendered at now (the pump's
+    // retarget) and the one the worker rendered last (worker-owned); the
+    // drop flags, per re-chase and per track of the job's plan; the tail's
+    // block.
+    std::unique_ptr<std::atomic<std::uint32_t>[]> rlag_;
+    std::vector<std::uint32_t>                    rlagDone_;
+    std::unique_ptr<std::atomic<char>[]>          rdrop_;
+    std::unique_ptr<std::atomic<char>[]>          tdrop_;
+    std::size_t                                   nTracks_ = 0;
+    std::atomic<std::uint64_t> retargets_{ 0 };
 
     std::atomic<int>      state_{ (int)State::Running };
     std::atomic<offset_t> written_{ 0 };
