@@ -9385,14 +9385,17 @@ int main()
     }
 
     // ==================================================================
-    // QBX-486 (playback inv. 35): A DISARM OF THE TRACK WHOSE GENERATOR THE
-    // JOIN WORKER HOLDS FOR A RE-CHASE (inv. 33), WHILE THE CHASE RUNS.
+    // QBX-486 (playback inv. 35), QBX-488 (inv. 36): A DISARM OF A TRACK
+    // THE JOIN WORKER STILL RENDERS PART OF, WHILE THE JOB RUNS - the
+    // generator it re-chases (inv. 33), or the arriving track itself
+    // (inv. 29).
     //
-    // The adoption of the disarm cancels the job; the tail hand-off is
-    // DEFERRED while the worker is still inside a block of it (decideTail()),
-    // so the tail worker never renders the generator the join worker is
-    // rendering - never two renderers - and the departing track's tail then
-    // starts cleanly at the hand-off.
+    // QBX-488 (the author's `disarm-mid-rechase-hands-join-buffer-to-tail`):
+    // the job is NOT cancelled. The adoption gives the departing part to the
+    // tail, which is handed off at once (no deferral) and plays the job's
+    // buffer for it up to the job's frontier, where the join hands the
+    // processor to the tail - which renders on from there, continuing the
+    // job's run: no second chase, never two renderers.
     //
     // THE FIXTURE is QBX-482's (QBX-453's virtual clock), with three virtual
     // threads: the pump, its join worker and its tail worker, each worker on
@@ -9401,39 +9404,36 @@ int main()
     // lag 0 -> 4800, a folder instrument's when an arm moves D); New (0.25 on
     // the RIGHT channel only) ARRIVES in the same republish (the latent arm
     // that moved D), so the join's job renders New first and Dep's re-chase
-    // after it in each of its blocks. The disarm of Dep is made from INSIDE
-    // New's render on the join worker - the pump's thread running while the
-    // worker is in the middle of a block, before it renders Dep there: the
-    // one interleaving in which a tail handed off at once would render Dep
-    // and the join worker render it again after (S6 of QBX-482). LEFT is
-    // Stay + Dep; RIGHT adds New.
-    //   (1) the disarm inside the job's first block (Dep not chased yet);
+    // after it in each of its blocks. The disarm is made from INSIDE New's
+    // render on the join worker - the pump's thread running while the worker
+    // is in the middle of a block, before it renders Dep there (S6 of
+    // QBX-482). LEFT is Stay + Dep; RIGHT adds New.
+    //   (1) Dep disarmed inside the job's first block (Dep not chased yet);
     //   (3) inside its third (Dep chased, catching up);
-    //   (B) between two blocks of the job (the worker idle: no deferral);
+    //   (B) between two blocks of the job (the worker idle);
     //   (S) inside the first block, with a seek made at the same wake
-    //       (QBX-485's restart at a seek, inv. 34).
+    //       (inv. 34: the seek ends the job; the restart re-chases);
+    //   (N) NEW disarmed inside the first block: the arriving track departs
+    //       while it arrives - the tail plays the job's root buffer for it;
+    //   (L) New LEAVES the plan without a tail (a child of a member that
+    //       stays): dropped from the job, which goes on with Dep's re-chase;
+    //   (P) the product's two passes (QBX-486's qxa): New leaves and D moves
+    //       back (Dep's lag 4800 -> 0: the job is RETARGETED, the worker
+    //       renders Dep's material forward by 4800, no second chase), and
+    //       the next wake's plan disarms Dep with a tail.
     // Each: the disarm's adoption never waits for the worker's lock (the
-    // wake runs on a real second thread, given 2 s: D1, the adoption's scan
-    // for a self-requested kept reposition asked isGenerator() - the slot's
-    // lock - of the processors the worker held); inside a block the hand-off
-    // is deferred, between blocks it is made at once; Dep is rendered by the
-    // tail worker only once the join has let it go, by the join worker never
-    // after that, by the pump never after the disarm; Dep is chased once by
-    // each worker; Stay never goes without, no chase miss, Dep never doubled
-    // (LEFT never above 0.75).
-    // NOT GATED (an open decision, playback inv. 35): Dep's own material
-    // after the disarm. The job that was re-chasing it is cancelled, so the
-    // tail worker must chase Dep at its first block; the run-out rule finds
-    // nothing published there and cancels the tail. Measured here: LEFT
-    // steps 0.25 (Dep cut, no fade) at the block the disarm took it, or Dep
-    // cuts IN for a block at the hand-off ((3), (B)), and Dep is then missing
-    // for the rest of the run (164980 - 175220 of 176400 frames; this
-    // fixture has no freeze path to bring it back). (S): the hand-off is
-    // deferred past the seek's wake, so the seek's restart on the pump
-    // (inv. 34) is not made and the tail is a plain hand-off one block late.
+    // wake runs on a real second thread, given 2 s: D1); the job is never
+    // cancelled (but by (S)'s seek), the tail never deferred; NEVER TWO
+    // RENDERERS - the tail renders a job's processor only after the join
+    // handed it over, the join never after that, the pump never after the
+    // disarm; each processor is chased ONCE (the job's) - (S): once more at
+    // the seek; the departing track's gap (its re-chase's) is within the
+    // join's bound (QBX-482's backBy: chase + catch-up + 12 blocks), it comes
+    // back faded and never leaves again until the end; Stay never goes
+    // without, no chase miss, nothing doubled, no step above 0.01.
     // ==================================================================
     {
-        printf("\n=== QBX-486: a disarm while the join worker re-chases the departing generator ===\n");
+        printf("\n=== QBX-486/488: a disarm while the join worker renders part of the departing track ===\n");
 
         const length_t BLOCK = 1024;
         const int      rate  = (int)env.getSRate();
@@ -9496,21 +9496,38 @@ int main()
             }
         };
 
-        // Who renders Dep, in order.
+        // Who renders a processor, in order. QBX-488: `tailWhileJoined` - the
+        // tail rendered it while the join still held it (the tail had not
+        // been handed it over: two renderers).
         struct DepLog {
             std::int64_t tailRenders = 0, joinAfterTail = 0, tailWhileJoined = 0,
                          pumpAfterDisarm = 0, tailResets = 0, joinResets = 0;
             bool         tailSeen = false, disarmed = false;
+            const twLiveTail *tail = nullptr;
+            void onReset()
+            {
+                if (who486 == kTail) ++tailResets;
+                if (who486 == kJoin) ++joinResets;
+            }
+            void onRender()
+            {
+                if (who486 == kTail) {
+                    ++tailRenders;
+                    tailSeen = true;
+                    if (tail && tail->joinHeld()) ++tailWhileJoined;
+                } else if (who486 == kJoin) {
+                    if (tailSeen) ++joinAfterTail;
+                } else if (who486 == kPump && disarmed && !LiveGraphPump::inTailRestartForTest()) {
+                    ++pumpAfterDisarm;
+                }
+            }
         };
         struct DepGen : HeavyGen {
             Sim *sim = nullptr; DepLog *log = nullptr; LiveGraphPump **pump = nullptr;
             DepGen(std::function<void(double)> c, double sp) : HeavyGen(std::move(c), sp) {}
             void reset() override
             {
-                if (sim && log) {
-                    if (who486 == kTail) ++log->tailResets;
-                    if (who486 == kJoin) ++log->joinResets;
-                }
+                if (sim && log) log->onReset();
                 HeavyGen::reset();
             }
             using HeavyGen::process;
@@ -9518,18 +9535,7 @@ int main()
                          const audio::twEventList &ev, audio::twEventOut &eo,
                          const audio::twProcessContext &ctx) override
             {
-                if (sim && log) {
-                    if (who486 == kTail) {
-                        ++log->tailRenders;
-                        log->tailSeen = true;
-                        if (*pump && (*pump)->joinActiveForTest()) ++log->tailWhileJoined;
-                    } else if (who486 == kJoin) {
-                        if (log->tailSeen) ++log->joinAfterTail;
-                    } else if (who486 == kPump && log->disarmed &&
-                               !LiveGraphPump::inTailRestartForTest()) {
-                        ++log->pumpAfterDisarm;
-                    }
-                }
+                if (sim && log) log->onRender();
                 HeavyGen::process(in, ob, n, ev, eo, ctx);
             }
         };
@@ -9537,12 +9543,19 @@ int main()
         // hook the disarm is made from.
         struct NewGen : CountingGen {
             std::function<void()> hook;
+            DepLog *log = nullptr;
+            void reset() override
+            {
+                if (log) log->onReset();
+                CountingGen::reset();
+            }
             using CountingGen::process;
             void process(const float *const *in, float *const *const *ob, std::uint32_t n,
                          const audio::twEventList &ev, audio::twEventOut &eo,
                          const audio::twProcessContext &ctx) override
             {
                 if (hook) hook();
+                if (log) log->onRender();
                 CountingGen::process(in, ob, n, ev, eo, ctx);
                 float *const *out = ob ? ob[0] : nullptr;
                 if (out) {
@@ -9558,16 +9571,32 @@ int main()
                           restartFadeIns = 0, misses = 0;
             int           hookDeferrals = -1, hookState = -1, depResetsTotal = 0;
             bool          pumpBlocked = false;   // the disarm's wake waited for the worker's lock
-            DepLog        dep;
+            DepLog        dep, nw;
+            std::uint64_t joinDrops = 0;
+            int           nwResetsTotal = 0;
+            // QBX-488: the departing track's frames below its level after the
+            // disarm (LEFT: Dep; RIGHT - LEFT: New), as one run [from, to].
+            std::int64_t  depLow = 0, depLowFrom = -1, depLowTo = -1;
+            std::int64_t  nwLow = 0, nwLowFrom = -1, nwLowTo = -1, nwAfter = 0;
+            bool          depAtEnd = false, nwAtEnd = false;
+            std::int64_t  lowEnd = 0;
+            float         maxStep1 = 0.0f;
             std::int64_t  disarmAt = -1, handoffAt = -1;   // from `from`
             std::int64_t  stayDark = 0, doubled = 0, depBackAt = -1, depGapAfter = 0;
             float         maxStep = 0.0f, maxStepAt = 0.0f;
             std::int64_t  maxStepIdx = -1;
             std::vector<float> rec0;
+            // QBX-488: the tail's part of the job.
+            std::uint64_t tJoinHandOvers = 0, tJoinLate = 0, tJoinGap = 0, tJoinWaits = 0,
+                          tJoinSilent = 0, tailJoins = 0, joinRetargets = 0;
+            int           tailState = -1;
+            std::int64_t  tailWritten = 0;
         };
 
         // `mode`: 1 / 3 the disarm inside the job's first / third block, 0
-        // between blocks (B), 4 inside the first block with a seek (S).
+        // between blocks (B), 4 inside the first block with a seek (S);
+        // QBX-488: 5 New disarmed inside the first block (N), 6 New leaves
+        // without a tail (L), 7 the two passes (P).
         auto run = [&](int mode, std::int64_t simFrames) {
             Outcome o;
             twEngineClock clock;
@@ -9604,8 +9633,8 @@ int main()
             NewGen **newSlot = new NewGen *(nullptr);
             auto nw = std::make_shared<twPluginSlotProcessor>(
                 env,
-                [newSlot]() -> std::unique_ptr<twPlugin> {
-                    NewGen *g = new NewGen(); *newSlot = g;
+                [newSlot, nwLog = &o.nw]() -> std::unique_ptr<twPlugin> {
+                    NewGen *g = new NewGen(); *newSlot = g; g->log = nwLog;
                     return std::unique_ptr<twPlugin>(g);
                 },
                 twPluginIoLayout{ 0, 2 });
@@ -9625,7 +9654,7 @@ int main()
                 return f;
             };
             // Dep is track 1 in every plan; New (when there) track 2.
-            auto makePlan = [&](std::uint32_t depLag, bool withNew, bool tail) {
+            auto makePlan = [&](std::uint32_t depLag, bool withNew, int tail) {
                 auto plan = std::make_shared<twLivePlan>();
                 plan->blockFrames = BLOCK;
                 plan->sampleRate  = rate;
@@ -9643,19 +9672,39 @@ int main()
                 }
                 plan->tracks.push_back(std::move(out));
                 plan->outputTrack = outIndex;
-                if (tail) {
-                    plan->fluxTracks = { 1 };
+                if (tail >= 0) {
+                    plan->fluxTracks = { tail };
                     plan->fluxTag    = 7;
-                    plan->tailTracks = { 1 };
+                    plan->tailTracks = { tail };
                 }
                 return plan;
             };
-            auto p1 = makePlan(0, false, false);
-            auto p2 = makePlan(4800, true, false);
-            auto p3 = makePlan(4800, true, true);
-            if (!p1->finalize() || !p2->finalize(p1.get()) || !p3->finalize(p2.get())) return o;
+            auto p1 = makePlan(0, false, -1);
+            auto p2 = makePlan(4800, true, -1);
+            // The disarm's plans, by mode: Dep departs (p3); New departs
+            // (p3n); New leaves (p6); New leaves and D moves back, then Dep
+            // departs (p7a, p7b).
+            auto p3  = makePlan(4800, true, 1);
+            auto p3n = makePlan(4800, true, 2);
+            auto p6  = makePlan(4800, false, -1);
+            auto p7a = makePlan(0, false, -1);
+            auto p7b = makePlan(0, false, 1);
+            if (!p1->finalize() || !p2->finalize(p1.get()) || !p3->finalize(p2.get()) ||
+                !p3n->finalize(p2.get()) || !p6->finalize(p2.get()) || !p7a->finalize(p2.get()) ||
+                !p7b->finalize(p7a.get()))
+                return o;
             auto tail = std::make_shared<twLiveTail>(2, (length_t)rate * 4, 120, false, (length_t)rate);
             p3->tail = tail;
+            p3n->tail = tail;
+            p7b->tail = tail;
+            o.dep.tail = tail.get();
+            o.nw.tail  = tail.get();
+            std::vector<std::shared_ptr<twLivePlan> > disarmPlans;
+            if (mode == 5)      disarmPlans = { p3n };
+            else if (mode == 6) disarmPlans = { p6 };
+            else if (mode == 7) disarmPlans = { p7a, p7b };
+            else                disarmPlans = { p3 };
+            DepLog &departing = mode == 5 ? o.nw : o.dep;
             ring.reset(2, (std::uint32_t)BLOCK, p2->requiredRingDepth());
             LiveGraphPump pump(ring, clock);
             pump.setJoinStepForTest(true);
@@ -9711,7 +9760,7 @@ int main()
                 bool disarmed = false;
                 auto disarm = [&](bool nested) {
                     disarmed      = true;
-                    o.dep.disarmed = true;
+                    if (mode != 6) departing.disarmed = true;
                     o.disarmAt    = sim.played - sim.from;
                     if (mode == 4) {
                         const std::int64_t to = sim.played + 2 * rate;
@@ -9722,8 +9771,9 @@ int main()
                         clock.stamp(to - BLOCK, to, 0);
                         pump.requestReposition();
                     }
-                    pump.setPlan(p3);
-                    if (!nested) return;
+                    if (!nested) { pump.setPlan(disarmPlans.front()); return; }
+                    for (std::size_t pi = 0; pi < disarmPlans.size(); ++pi) {
+                    pump.setPlan(disarmPlans[pi]);
                     // The PUMP'S THREAD runs while the worker is inside its
                     // block - a real second thread, since the worker holds
                     // the lock of the processor it is rendering (New's) and a
@@ -9746,6 +9796,7 @@ int main()
                         return;
                     }
                     wakeThread.join();
+                    }
                     o.hookDeferrals = (int)pump.tailDeferrals();
                     o.hookState     = (int)tail->state();
                     const int was = who486;
@@ -9757,7 +9808,7 @@ int main()
                 // and (S) disarm in the first (Dep not chased yet), (3) in
                 // the first block after Dep's chase on the worker.
                 newGen->hook = [&] {
-                    if (disarmed || who486 != kJoin || mode == 0) return;
+                    if (disarmed || who486 != kJoin || mode == 0 || mode == 8) return;
                     if (mode == 3 && o.dep.joinResets == 0) return;
                     disarm(true);
                 };
@@ -9769,8 +9820,13 @@ int main()
                 sim.from = at;
                 pump.resetStats();
                 const int dr0 = depGen ? depGen->resets() : 0;
+                const int nr0 = newGen ? newGen->resets() : 0;
                 pump.setPlan(p2, /*keptReposition=*/true);
                 while (sim.played < at + simFrames && guard < 4000000) {
+                    // (C): once the pump plays the finished job's buffer.
+                    if (!disarmed && mode == 8 && pump.joinActiveForTest() &&
+                        pump.rechaseFadeIns() > 0)
+                        disarm(false);
                     if (!disarmed && mode == 0 && pump.joinActiveForTest() &&
                         sim.played >= at + 4 * BLOCK)
                         disarm(false);
@@ -9789,20 +9845,58 @@ int main()
                 o.restartFadeIns = pump.tailRestartFadeIns();
                 o.misses         = pump.chaseMisses();
                 o.depResetsTotal = depGen ? depGen->resets() - dr0 : -1;
+                o.nwResetsTotal  = newGen ? newGen->resets() - nr0 : -1;
+                o.joinDrops      = pump.joinDrops();
                 o.rec0           = sim.rec0;
+                o.tJoinHandOvers = tail->joinHandOvers();
+                o.tJoinLate      = tail->joinLateHandOvers();
+                o.tJoinGap       = tail->joinGapFrames();
+                o.tJoinWaits     = tail->joinWaits();
+                o.tJoinSilent    = tail->joinSilentBlocks();
+                o.tailJoins      = pump.tailJoins();
+                o.joinRetargets  = pump.joinRetargets();
+                o.tailState      = (int)tail->state();
+                o.tailWritten    = (std::int64_t)tail->written();
                 const std::int64_t dA = o.disarmAt;
-                for (std::size_t i = 0; i < sim.rec0.size(); ++i) {
+                // The departing track's window: up to two blocks before its
+                // tail's end (the tail's 4 s cap; the freeze path, which this
+                // fixture has not, takes it on from there).
+                std::int64_t lowEnd = (std::int64_t)std::min(sim.rec0.size(), sim.rec1.size());
+                if (mode != 6 && tail->state() != twLiveTail::State::Pending)
+                    lowEnd = std::min<std::int64_t>(lowEnd, tail->startPos() - at +
+                                                                (std::int64_t)tail->written() -
+                                                                2 * (std::int64_t)BLOCK);
+                o.lowEnd = lowEnd;
+                for (std::size_t i = 0; i < sim.rec0.size() && i < sim.rec1.size(); ++i) {
                     const float v = sim.rec0[i];
+                    const float nv = sim.rec1[i] - v;   // New
                     if (v < 0.49f) ++o.stayDark;
-                    if (v > 0.76f) ++o.doubled;
+                    if (v > 0.76f || sim.rec1[i] > 1.01f) ++o.doubled;
                     if (i > 0) {
                         const float s = std::fabs(v - sim.rec0[i - 1]);
                         if (s > o.maxStep) { o.maxStep = s; o.maxStepIdx = (std::int64_t)i; o.maxStepAt = v; }
+                        o.maxStep1 = std::max(o.maxStep1, std::fabs(sim.rec1[i] - sim.rec1[i - 1]));
                     }
-                    if (dA >= 0 && (std::int64_t)i >= dA) {
+                    if (dA >= 0 && (std::int64_t)i >= dA && (std::int64_t)i < lowEnd) {
                         if (v > 0.74f) { if (o.depBackAt < 0) o.depBackAt = (std::int64_t)i - dA; }
                         else if (o.depBackAt >= 0) ++o.depGapAfter;
+                        if (v < 0.74f) {
+                            ++o.depLow;
+                            if (o.depLowFrom < 0) o.depLowFrom = (std::int64_t)i;
+                            o.depLowTo = (std::int64_t)i;
+                        }
+                        if (nv < 0.24f) {
+                            ++o.nwLow;
+                            if (o.nwLowFrom < 0) o.nwLowFrom = (std::int64_t)i;
+                            o.nwLowTo = (std::int64_t)i;
+                        }
+                        if (nv > 0.01f) ++o.nwAfter;
                     }
+                }
+                if (lowEnd > 0) {
+                    const std::size_t e = (std::size_t)( lowEnd - 1 );
+                    o.depAtEnd = sim.rec0[e] > 0.74f;
+                    o.nwAtEnd  = sim.rec1[e] - sim.rec0[e] > 0.24f;
                 }
             });
             th.join();
@@ -9830,45 +9924,88 @@ int main()
                    (long long)o.disarmAt, (long long)o.handoffAt, (long long)o.depBackAt,
                    (long long)o.depGapAfter, (long long)o.stayDark, (long long)o.doubled,
                    o.maxStep, (long long)o.maxStepIdx, o.maxStepAt);
+            printf("    tail: joins=%llu handOvers=%llu late=%llu gap=%llu waits=%llu silentBlocks=%llu "
+                   "retargets=%llu state=%d written=%lld\n",
+                   (unsigned long long)o.tailJoins, (unsigned long long)o.tJoinHandOvers,
+                   (unsigned long long)o.tJoinLate, (unsigned long long)o.tJoinGap,
+                   (unsigned long long)o.tJoinWaits, (unsigned long long)o.tJoinSilent,
+                   (unsigned long long)o.joinRetargets, o.tailState, (long long)o.tailWritten);
         };
-        const char *tags[5] = { "(B) disarm between the job's blocks", "(1) disarm inside its first block",
+        // QBX-482's bound for a re-chase's gap: chase + catch-up + 12 blocks.
+        const std::int64_t gapBound =
+            (std::int64_t)( ( (double)preRoll / 20.0 ) * 20.0 / 19.0 ) + 12 * (std::int64_t)BLOCK;
+        const char *tags[9] = { "(B) disarm between the job's blocks", "(1) disarm inside its first block",
                                 "", "(3) disarm inside a block after Dep's chase",
-                                "(S) disarm and seek inside its first block" };
-        const int modes[4] = { 1, 3, 0, 4 };
+                                "(S) disarm and seek inside its first block",
+                                "(N) the ARRIVING track disarmed inside the first block",
+                                "(L) the arriving track leaves without a tail",
+                                "(P) two passes: New leaves and D moves back, then Dep departs",
+                                "(C) Dep disarmed once the pump plays the finished job's buffer" };
+        const int modes[8] = { 1, 3, 0, 4, 5, 6, 7, 8 };
         for (int m : modes) {
             const Outcome o = run(m, 4 * rate);
             show(tags[m], o);
-            const bool nested = m != 0;
-            CHECK(o.rechases == 1 && o.joinCancels == 1 && o.handBacks == 0 && o.handoffs == 1,
-                  "QBX-486: the re-chase is the worker's, the disarm cancels it, and the tail is "
-                  "handed off once");
+            printf("    joinDrops=%llu newResets=%d depLow=%lld [%lld, %lld] atEnd=%d newLow=%lld "
+                   "[%lld, %lld] atEnd=%d newAfter=%lld maxStepRight=%.4f gapBound=%lld (to %lld)\n"
+                   "    new: tailRenders=%lld tailWhileJoined=%lld joinAfterTail=%lld "
+                   "pumpAfterDisarm=%lld tailResets=%lld joinResets=%lld\n",
+                   (unsigned long long)o.joinDrops, o.nwResetsTotal, (long long)o.depLow,
+                   (long long)o.depLowFrom, (long long)o.depLowTo, (int)o.depAtEnd,
+                   (long long)o.nwLow, (long long)o.nwLowFrom, (long long)o.nwLowTo, (int)o.nwAtEnd,
+                   (long long)o.nwAfter, o.maxStep1, (long long)gapBound, (long long)o.lowEnd,
+                   (long long)o.nw.tailRenders, (long long)o.nw.tailWhileJoined,
+                   (long long)o.nw.joinAfterTail, (long long)o.nw.pumpAfterDisarm,
+                   (long long)o.nw.tailResets, (long long)o.nw.joinResets);
+            const bool seek    = m == 4;
+            const bool depGoes = m == 0 || m == 1 || m == 3 || m == 4 || m == 7 || m == 8;
+            const bool tailed  = m != 6;
+            const DepLog &dl   = m == 5 ? o.nw : o.dep;
+            CHECK(o.rechases == 1 && o.joinCancels == ( seek ? 1u : 0u ) && o.deferrals == 0 &&
+                      o.handoffs == ( tailed ? 1u : 0u ) && o.tailJoins == ( tailed ? 1u : 0u ),
+                  "QBX-488: the job is NOT cancelled by the disarm (only by (S)'s seek), the tail is "
+                  "never deferred and is handed the job's departing part");
             CHECK(!o.pumpBlocked,
                   "QBX-486: the disarm's adoption never takes the lock of a processor the join "
                   "worker is rendering (the pump would wait for the worker's whole render, and "
                   "the lane with it)");
-            if (nested)
-                CHECK(o.hookDeferrals == 1 && o.hookState == (int)twLiveTail::State::Pending &&
-                          o.deferrals >= 1,
-                      "QBX-486: inside the worker's block the tail hand-off is DEFERRED (the tail "
-                      "still Pending), and made at a later wake");
-            else
-                CHECK(o.deferrals == 0 && o.handoffAt == o.disarmAt + (std::int64_t)BLOCK,
-                      "QBX-486 (B): with the worker between blocks there is nothing to wait for: "
-                      "the tail is handed off at the adoption");
-            CHECK(o.dep.tailWhileJoined == 0 && o.dep.joinAfterTail == 0 &&
-                      o.dep.pumpAfterDisarm == 0 && o.dep.tailRenders > 0,
-                  "QBX-486: NEVER TWO RENDERERS - the tail worker renders Dep only once the join "
-                  "has let go of it, the join worker never after the tail did, the pump never "
+            if (tailed)
+                CHECK(seek ? ( o.tJoinHandOvers == 0 && o.tJoinLate == 1 )
+                           : ( o.tJoinHandOvers == 1 && o.tJoinLate == 0 &&
+                               ( m == 8 ? o.tJoinGap == 0 : o.tJoinGap > 0 ) &&
+                               (std::int64_t)o.tJoinGap <= gapBound ),
+                      "QBX-488: the join hands its processors to the tail AT ITS FRONTIER, the "
+                      "tail having played the job's buffer from within the join's bound ((S): the "
+                      "seek ended the job; the tail's restart took them back, counted late)");
+            CHECK(o.joinDrops == ( m == 6 || m == 7 ? 1u : 0u ) &&
+                      o.joinRetargets == ( m == 7 ? 1u : 0u ),
+                  "QBX-488: an arriving track that leaves the plan is DROPPED from the job, which "
+                  "goes on; a held re-chase whose lag shrinks is RETARGETED, not cancelled");
+            CHECK(dl.tailWhileJoined == 0 && dl.joinAfterTail == 0 && dl.pumpAfterDisarm == 0 &&
+                      ( !tailed || dl.tailRenders > 0 ) &&
+                      o.dep.tailWhileJoined == 0 && o.nw.tailWhileJoined == 0,
+                  "QBX-486/488: NEVER TWO RENDERERS - the tail renders a job's processor only once "
+                  "the join handed it over, the join never after the tail did, the pump never "
                   "after the disarm");
-            CHECK(o.dep.joinResets == 1 && o.dep.tailResets == 1 && o.depResetsTotal == 2,
-                  "QBX-486: Dep is chased once by the join and once by the tail, by nobody else");
-            // (S): a seek re-chases every live track on the pump (inv. 34:
-            // a restart on the pump at a seek costs the lane the chase, as
-            // with the track still armed), so the staying track's frames are
-            // not this gate's there.
-            CHECK(( m == 4 || o.stayDark == 0 ) && o.misses == 0 && o.doubled == 0,
-                  "QBX-486: the staying track never goes without, no chase miss, and Dep is "
-                  "never doubled");
+            CHECK(o.dep.joinResets == 1 && o.dep.tailResets == ( seek ? 1 : 0 ) &&
+                      o.depResetsTotal == ( seek ? 2 : 1 ) &&
+                      ( seek || ( o.nwResetsTotal == 1 && o.nw.tailResets == 0 ) ),
+                  "QBX-488: each processor is chased ONCE, by the job ((S): once more, at the "
+                  "seek's restart)");
+            if (!seek && m != 6)
+                CHECK(m == 5 ? ( o.nwLow > 0 && o.nwLow == o.nwLowTo - o.nwLowFrom + 1 &&
+                                 o.nwLow <= gapBound && o.nwAtEnd )
+                             : ( o.depLow == 0 || ( o.depLow == o.depLowTo - o.depLowFrom + 1 &&
+                                                    o.depLow <= gapBound ) ) && o.depAtEnd,
+                      "QBX-488: the departing track's own material comes back within the join's "
+                      "bound and plays on to the end - nothing dark after it, never a second gap");
+            if (m == 6)
+                CHECK(o.nwAfter == 0 && o.depAtEnd && o.depLow <= gapBound,
+                      "QBX-488 (L): the track that left is not heard; the job's re-chase of the "
+                      "staying generator completes");
+            CHECK(( seek || o.stayDark == 0 ) && o.misses == 0 && o.doubled == 0 &&
+                      ( seek || ( o.maxStep < 0.01f && o.maxStep1 < 0.01f ) ),
+                  "QBX-486/488: the staying track never goes without, no chase miss, nothing "
+                  "doubled, no step (faded out and in)");
         }
     }
 

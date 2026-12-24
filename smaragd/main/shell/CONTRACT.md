@@ -5319,6 +5319,12 @@ race on freed memory, which a passing run cannot show).
        late. `describe()`'s APPENDED `tailWrapHolds= tailWrapAsks=
        tailWrapNoShows= tailLateTakeBacks=`. Gates: `live_handback_wrap_claim`
        (C), (N), `playback_test` "QBX-454" (8w), (8n), (8x), (8l).
+       A DISARM WHILE THE JOIN WORKER STILL RENDERS PART OF THE DEPARTING
+       TRACK (QBX-488, 2026-12-23; playback inv. 36) hands that part to the
+       tail instead of cancelling the job. `describe()`'s APPENDED
+       `tailJoinHandOvers= tailJoinLate=`: the join's hand-overs to the tail
+       and those made late, folded in at each hand-back. Gate:
+       `live_disarm_mid_rechase`.
    (Corrections 2026-12-19, QBX-454: LIMITS (1) - the RING-SIDE step is
    fixed: nothing renders the released instrument between the freeze path's
    pages, so the ring's copy is the live run's own continuation up to the

@@ -2349,6 +2349,8 @@ void SLiveMonitor::foldTailStats_()
     tailWrapAsks_      += tail_->wrapAsks();
     tailWrapNoShows_   += tail_->wrapNoShows();
     tailLateTakeBacks_ += tail_->lateTakeBacks();
+    tailJoinHandOvers_ += tail_->joinHandOvers();
+    tailJoinLate_      += tail_->joinLateHandOvers();
 }
 
 void SLiveMonitor::finishDisarm()
@@ -3509,6 +3511,13 @@ QString SLiveMonitor::describe() const
              .arg( (qulonglong)( tailWrapAsks_ + ( tail_ ? tail_->wrapAsks() : 0 ) ) )
              .arg( (qulonglong)( tailWrapNoShows_ + ( tail_ ? tail_->wrapNoShows() : 0 ) ) )
              .arg( (qulonglong)( tailLateTakeBacks_ + ( tail_ ? tail_->lateTakeBacks() : 0 ) ) );
+    // APPENDED (QBX-488, playback inv. 36): a disarm while the join worker
+    // still rendered part of the departing track - the join's hand-overs of
+    // that part to the tail at its frontier, and those made late (the job
+    // cancelled, or past its frontier), the tail in flight included.
+    s += QStringLiteral( " tailJoinHandOvers=%1 tailJoinLate=%2" )
+             .arg( (qulonglong)( tailJoinHandOvers_ + ( tail_ ? tail_->joinHandOvers() : 0 ) ) )
+             .arg( (qulonglong)( tailJoinLate_ + ( tail_ ? tail_->joinLateHandOvers() : 0 ) ) );
     return s;
 }
 

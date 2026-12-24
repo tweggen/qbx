@@ -126,7 +126,9 @@ void renderLiveTrack( twLiveRenderState &rs, const twLivePlan &plan, int index,
         if( rs.pump && plan.masked( child ) ) continue;
         // QBX-460: a child the join worker renders is not the pump's; while it
         // waits it is silence, once the worker caught up its buffered block.
-        if( rs.pump && (std::size_t)child < rs.joinMask.size() && rs.joinMask[(std::size_t)child] ) {
+        // QBX-488: on the TAIL WORKER too, for a departing arrival whose
+        // job still runs (its tail's own joinMask; empty on the join worker).
+        if( (std::size_t)child < rs.joinMask.size() && rs.joinMask[(std::size_t)child] ) {
             const float *jb = ( !preRoll && (std::size_t)child < rs.joinBlk.size() )
                                   ? rs.joinBlk[(std::size_t)child] : nullptr;
             if( jb ) {
@@ -255,8 +257,10 @@ void renderLiveTrack( twLiveRenderState &rs, const twLivePlan &plan, int index,
         // QBX-482 (playback inv. 33): an insert the join worker holds for a
         // re-chase is not rendered here - its output is the pass-through
         // plus the worker's buffered block (or nothing while it waits).
+        // QBX-488: on the TAIL WORKER too - a departing generator whose
+        // re-chase still runs on the join worker (the tail's own subst).
         twLiveRenderState::InsertSubst *sub = nullptr;
-        if( rs.pump )
+        if( !rs.subst.empty() )
             for( twLiveRenderState::InsertSubst &e : rs.subst )
                 if( e.track == index && e.slot == (int)si ) { sub = &e; break; }
         if( sub && !sub->render ) {
