@@ -4,8 +4,12 @@
   THAT IS STILL ARRIVING. Fold (a folder with a silent sine instrument) is
   not live until Late (a silent sine through tw.test.clap.latency at 4800,
   under Fold) is armed at 4.5 s: Fold and Late ARRIVE on the join worker
-  (Fold the root), every live chase sleeping 250 ms. 330 ms later, inside the
-  job, Later (a sine playing its own clip, key 76, through the latency plugin
+  (Fold the root), its two instruments' chases each sleeping 250 ms
+  (inject-slow-chase count 2: both are the worker's, taken by the time of
+  the next arm, so Later's own chase on the pump is not slowed; with more
+  sleeps left the pump's chase took one or three of them at random, a
+  bimodal 11k or 37k chase miss). 380 ms later, inside the job (the
+  worker's second chase), Later (a sine playing its own clip, key 76, through the latency plugin
   at 9600, under Fold, hard RIGHT) is armed: a NEW live child of the
   arriving root, and Fold's sine's lag grows 4800 to 9600 (D 4800 to 9600).
   Stay, a top-level sine (key 81) armed at 1 s, is hard LEFT alone.
@@ -19,15 +23,16 @@
   MEASURED ON MAIN b25a6a9f (the same construction, Fold's sine sounding):
   the arm cancelled the job (joinCancels=1); Later's chase on the pump and
   the pump's re-chase of Fold and Late left Stay silent 37570 frames, Fold
-  back with a hard step (0.74). With QBX-492: joinCancels=0, Stay silent
-  only for Later's own chase on the pump (a counted chase miss, 9216 to
-  35840 frames: inv. 29's standing limit), Later silent from Late's arm (it
-  was Fold's frozen child) until the hand-back, then faded in, no step.
+  back with a hard step (0.74). With QBX-492: joinCancels=0, no chase
+  miss, Stay's only hole the alignment line's (below), Later silent from
+  Late's arm (it was Fold's frozen child) until the hand-back (26505 to
+  27529 frames), then faded in, no step. A second arrival while a join
+  runs is still chased on the pump (inv. 29's standing limit, QBX-494): a
+  slow chase there would silence Stay for it.
 
-  NOT THIS CASE'S: Stay's alignment-line holes (live_arrival_lag_grow);
-  after the chase miss's excused catch-up Stay's 9600-frame line reads
-  across the frames the catch-up skipped (a step 9600 frames later), on
-  main as here: Stay is gated for gaps only.
+  NOT THIS CASE'S: Stay's alignment-line hole of 4681 frames at Late's arm
+  (live_arrival_lag_grow, QBX-493), bounded at 5000; Stay is gated for gaps
+  only (its line's growth is QBX-490's repeat).
 
   Env (CMakeLists.txt): SMARAGD_CAPTURE_SPEED=1, RUN_SERIAL; no audio input
   backend (the armed tracks are MIDI instrument tracks).
@@ -79,9 +84,9 @@
     <wait-ms ms="300"/>
     <assert-live-plan contains=" backingDelay=0 "/>
     <wait-playhead position="216000" timeoutMs="30000"/>
-    <inject-slow-chase ms="250" count="8"/>
+    <inject-slow-chase ms="250" count="2"/>
     <arm-track trackPath="0,1" armed="1"/>
-    <wait-ms ms="330"/>
+    <wait-ms ms="380"/>
     <arm-track trackPath="0,2" armed="1"/>
     <wait-ms ms="1500"/>
     <assert-live-plan contains=" backingDelay=9600 "/>
@@ -89,21 +94,21 @@
          arriving generator's lag moved with it (on main: cancelled). -->
     <assert-frozen-lane minJoins="1" maxJoinCancels="0" maxJoinLate="0"
                         minJoinArrivalMoves="1" minJoinNewChildren="1"
-                        maxChaseMisses="1"/>
+                        maxChaseMisses="0"/>
     <inject-slow-chase ms="0" count="0"/>
     <wait-playhead position="456000" timeoutMs="30000"/>
     <toggle-playback play="0"/>
     <dump-playback-capture filename="arrival_second.wav" minFrames="450000"/>
-    <!-- Stay (left): dark only for Later's chase on the pump. -->
+    <!-- Stay (left): only the alignment line's hole. -->
     <assert-audio-continuity filename="arrival_second.wav" channel="0"
                              startFrame="120000" frameCount="330000"
-                             maxGapFrames="24000" maxStep="-1"
+                             maxGapFrames="5000" maxStep="-1"
                              silenceLevel="0.002"/>
     <!-- Later (right): one run from Late's arm to the hand-back, then faded
          in, no step. -->
     <assert-audio-continuity filename="arrival_second.wav" channel="1"
                              startFrame="120000" frameCount="330000"
-                             maxGapFrames="90000" maxStep="-1"
+                             maxGapFrames="45000" maxStep="-1"
                              silenceLevel="0.002"
                              frequency="659.255" maxResidual="0.02"/>
     <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"/>
