@@ -28,6 +28,11 @@
  * - edge:   "end" (right edge), "start" (left edge), or "body" — the body
  *           grab is what slip / duplicate / move need, since a press inside an
  *           edge band can never arm them                        (default "end")
+ *           "loopmarker" (QBX-491) = inside loop boundary `marker`'s grab
+ *           handle (the box loopMarkerAt hit-tests); REJECTED where no handle
+ *           is drawn.
+ * - marker: with edge="loopmarker", which boundary (1 = the first
+ *           repetition's start; must be >= 1)                    (default 1)
  * - toTime: drop position, in frames
  * - half:   "lower" = extend/trim, "upper" = the loop half of the edge band
  *                                                                (default "lower")

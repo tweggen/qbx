@@ -1,0 +1,204 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  THE LOOP-MARKER DRAG RE-TILES THE WHOLE COLUMN WHILE YOU DRAG (QBX-491, the
+  marker twin of QBX-489's take_column_loop_drag_live).
+
+  A looping clip draws a grab handle at the top of each loop boundary
+  (SMVActualView::loopMarkerAt hit-tests the box the renderer draws);
+  dragging handle k puts boundary k under the pointer, so the segment becomes
+  (pointer - start) / k while the clip's length stays. One `resize-clip` on
+  release. `drag-clip-edge edge="loopmarker" marker="k"` (new with this case)
+  presses inside that handle's box.
+
+  MEASURED ON main (71bf22f1) plus the new seam, the drag HELD, on a direct
+  column of two test_position.wav takes at 240000, looped to 196560 with a
+  98304 segment: the marker gesture exists on a column (grabbed on the
+  composite lane, through the ACTIVE take's window), and held at 305536 the
+  active take looped 65520 while take 0 kept 98304; held at 280000, 39840
+  against 98304. Released, both lanes looped 39840: the commit (resize-clip
+  with no take named, STakeStack::moveColumnEdges) was right, only the
+  preview re-tiled one lane.
+
+  THE FIX: on a direct column the marker drag writes moveColumnEdges live
+  from the press's geometry (edge shift 0, the press's length, the new
+  segment as every lane's loop), and the release restores that geometry and
+  commits ONE resize-clip with the same arguments (cut/CONTRACT inv. 11).
+  The segment's upper bound is the COLUMN's length less the minimum, the
+  length the commit keeps.
+
+  THE FIXTURE is test_sawtooth.wav (ramps), so a lane that re-tiled draws a
+  different envelope: column at 240000 (pixel 500 at 480 frames a pixel: the
+  arranger canvas is about 1590 pixels wide, so everything is kept well
+  inside it),
+  96000 long, take 0 anchor 0, take 1 anchor 48000 (active), looped by the
+  right edge's loop drag to 192000 with a 96000 segment, so marker 1 sits at
+  336000 (pixel 700).
+-->
+<SActionScript version="1" name="take_column_loop_marker_live">
+
+  <setup project="new"/>
+
+  <actions>
+    <snap-to-grid-disable/>
+    <add-track index="-1"/>
+    <place-recording trackPath="0" filePath="../test_sawtooth.wav"
+                     timePos="240000" srcOffset="0" length="96000"
+                     extent="96000"/>
+    <place-recording trackPath="0" filePath="../test_sawtooth.wav"
+                     timePos="240000" srcOffset="48000" length="96000"
+                     extent="96000"/>
+    <set-lane-view secondWidth="100"/>
+    <set-lane-view toggleTakesRow="0"/>
+    <!-- Loop the column: two 96000-frame cycles on every lane. -->
+    <drag-clip-edge track="0" clip="0" edge="end" half="upper" toTime="432000"/>
+    <assert-take-column clip="0,0" shape="direct" takes="2" activeTake="1"
+                        extents="0-192000;0-192000" duration="192000"/>
+    <assert-clip-window clip="0,0" take="0" startTime="240000" startOffset="0"
+                        duration="192000" loopLength="96000"/>
+    <assert-clip-window clip="0,0" take="1" startTime="240000" startOffset="48000"
+                        duration="192000" loopLength="96000"/>
+    <!-- The PIXELS of a re-tiling: a ramp tiled in shorter segments draws
+         a lower waveform on average, so each lane's `waveMeanPct` falls as
+         its segment shortens (measured: take 0 20, 13, 10; take 1 38, 32,
+         29 at segments 96000, 64800, 48000). A lane left on its old tiling,
+         which is what main drew for take 0, keeps its first value. Take 0
+         begins at its ramp's first frame, which draws as no material for 4
+         columns, so its span starts at 504. -->
+    <assert-envelope clip="0,0" take="0" start="240000" length="192000"
+                     width="64" snapshot="t0_base"/>
+    <assert-envelope clip="0,0" take="1" start="240000" length="192000"
+                     width="64" snapshot="t1_base"/>
+    <assert-take-lane trackPath="0" takeRow="0" grabWidth="2000" grabHeight="400"
+                      spanFirst="504" spanLast="899" spanTolerance="3"
+                      minWaveMeanPct="18" maxWaveMeanPct="23"/>
+    <assert-take-lane trackPath="0" takeRow="1" grabWidth="2000" grabHeight="400"
+                      spanFirst="500" spanLast="899" spanTolerance="3"
+                      minWaveMeanPct="36" maxWaveMeanPct="41"/>
+
+    <!-- ===== THE MARKER DRAG, HELD, IN STEPS ===== -->
+    <!-- Step 1: marker 1 to 304800 (pixel 635): every lane loops 64800,
+         the column keeps its length, and both lanes draw the new tiling. -->
+    <drag-clip-edge track="0" clip="0" edge="loopmarker" marker="1"
+                    toTime="304800" phase="press-move"/>
+    <assert-take-column clip="0,0" takes="2" activeTake="1"
+                        extents="0-192000;0-192000" duration="192000"/>
+    <assert-clip-window clip="0,0" take="0" startTime="240000" startOffset="0"
+                        duration="192000" loopLength="64800"/>
+    <assert-clip-window clip="0,0" take="1" startTime="240000" startOffset="48000"
+                        duration="192000" loopLength="64800"/>
+    <assert-envelope clip="0,0" take="0" start="240000" length="192000"
+                     width="64" compareTo="t0_base" expectReject="true"/>
+    <assert-envelope clip="0,0" take="1" start="240000" length="192000"
+                     width="64" compareTo="t1_base" expectReject="true"/>
+    <assert-take-lane trackPath="0" takeRow="0" grabWidth="2000" grabHeight="400"
+                      spanFirst="504" spanLast="899" spanTolerance="3"
+                      minWaveMeanPct="11" maxWaveMeanPct="16"/>
+    <assert-take-lane trackPath="0" takeRow="1" grabWidth="2000" grabHeight="400"
+                      spanFirst="500" spanLast="899" spanTolerance="3"
+                      minWaveMeanPct="30" maxWaveMeanPct="35"/>
+
+    <!-- Step 2: SHORTER, to 288000 (pixel 600): a 48000 segment. -->
+    <drag-clip-edge track="0" clip="0" edge="loopmarker" toTime="288000"
+                    phase="move"/>
+    <assert-clip-window clip="0,0" take="0" duration="192000" loopLength="48000"/>
+    <assert-clip-window clip="0,0" take="1" duration="192000" loopLength="48000"/>
+    <assert-take-lane trackPath="0" takeRow="0" grabWidth="2000" grabHeight="400"
+                      spanFirst="504" spanLast="899" spanTolerance="3"
+                      minWaveMeanPct="8" maxWaveMeanPct="12"/>
+    <assert-take-lane trackPath="0" takeRow="1" grabWidth="2000" grabHeight="400"
+                      spanFirst="500" spanLast="899" spanTolerance="3"
+                      minWaveMeanPct="27" maxWaveMeanPct="31"/>
+
+    <!-- Step 3: PAST the clip's end (to 480000): clamped to the column's
+         length less the 1024-frame minimum, on every lane. -->
+    <drag-clip-edge track="0" clip="0" edge="loopmarker" toTime="480000"
+                    phase="move"/>
+    <assert-take-column clip="0,0" extents="0-192000;0-192000" duration="192000"/>
+    <assert-clip-window clip="0,0" take="0" duration="192000" loopLength="190976"/>
+    <assert-clip-window clip="0,0" take="1" duration="192000" loopLength="190976"/>
+
+    <!-- Step 4: to 312000 (pixel 650), a 72000 segment, and let go there.
+         What the drag shows just before the release is snapshotted. -->
+    <drag-clip-edge track="0" clip="0" edge="loopmarker" toTime="312000"
+                    phase="move"/>
+    <assert-clip-window clip="0,0" take="0" duration="192000" loopLength="72000"/>
+    <assert-clip-window clip="0,0" take="1" duration="192000" loopLength="72000"/>
+    <assert-envelope clip="0,0" take="0" start="240000" length="192000"
+                     width="64" snapshot="t0_held"/>
+    <assert-envelope clip="0,0" take="1" start="240000" length="192000"
+                     width="64" snapshot="t1_held"/>
+    <drag-clip-edge track="0" clip="0" edge="loopmarker" phase="release"/>
+
+    <!-- COMMITTED: exactly what the drag showed. -->
+    <assert-take-column clip="0,0" takes="2" activeTake="1"
+                        extents="0-192000;0-192000" duration="192000"/>
+    <assert-clip-window clip="0,0" take="0" startTime="240000" startOffset="0"
+                        duration="192000" loopLength="72000"/>
+    <assert-clip-window clip="0,0" take="1" startTime="240000" startOffset="48000"
+                        duration="192000" loopLength="72000"/>
+    <assert-envelope clip="0,0" take="0" start="240000" length="192000"
+                     width="64" compareTo="t0_held"/>
+    <assert-envelope clip="0,0" take="1" start="240000" length="192000"
+                     width="64" compareTo="t1_held"/>
+
+    <!-- ONE undo restores the column exactly; redo re-applies the same. -->
+    <undo/>
+    <assert-take-column clip="0,0" takes="2" activeTake="1"
+                        extents="0-192000;0-192000" duration="192000"/>
+    <assert-clip-window clip="0,0" take="0" startTime="240000" startOffset="0"
+                        duration="192000" loopLength="96000"/>
+    <assert-clip-window clip="0,0" take="1" startTime="240000" startOffset="48000"
+                        duration="192000" loopLength="96000"/>
+    <assert-envelope clip="0,0" take="0" start="240000" length="192000"
+                     width="64" compareTo="t0_base"/>
+    <assert-envelope clip="0,0" take="1" start="240000" length="192000"
+                     width="64" compareTo="t1_base"/>
+    <redo/>
+    <assert-clip-window clip="0,0" take="0" duration="192000" loopLength="72000"/>
+    <assert-clip-window clip="0,0" take="1" duration="192000" loopLength="72000"/>
+    <assert-envelope clip="0,0" take="0" start="240000" length="192000"
+                     width="64" compareTo="t0_held"/>
+    <assert-envelope clip="0,0" take="1" start="240000" length="192000"
+                     width="64" compareTo="t1_held"/>
+    <undo/>
+
+    <!-- ===== A PLAIN AUDIO CLIP and a MIDI CLIP, the marker drag in steps:
+         unchanged (the active-window branch). The take rows are hidden again
+         first, so `track` (a ROW index) names lanes 1 and 2. ===== -->
+    <set-lane-view toggleTakesRow="0"/>
+    <add-track index="-1"/>
+    <add-sample trackPath="1" filePath="../test_sawtooth.wav" timePos="240000"/>
+    <drag-clip-edge track="1" clip="0" edge="end" half="upper" toTime="624000"/>
+    <assert-clip-window clip="1,0" startTime="240000" duration="384000"
+                        loopLength="192000"/>
+    <drag-clip-edge track="1" clip="0" edge="loopmarker" marker="1"
+                    toTime="336000" phase="press-move"/>
+    <assert-clip-window clip="1,0" duration="384000" loopLength="96000"/>
+    <drag-clip-edge track="1" clip="0" edge="loopmarker" toTime="384000"
+                    phase="move"/>
+    <assert-clip-window clip="1,0" duration="384000" loopLength="144000"/>
+    <drag-clip-edge track="1" clip="0" edge="loopmarker" phase="release"/>
+    <assert-clip-window clip="1,0" startTime="240000" duration="384000"
+                        loopLength="144000"/>
+    <undo/>
+    <assert-clip-window clip="1,0" duration="384000" loopLength="192000"/>
+
+    <!-- MIDI: 120 BPM, PPQ 960, 48 kHz, so 3840 ticks = 96000 frames. -->
+    <add-track index="-1"/>
+    <insert-midi-clip trackPath="2" timePos="240000" duration="3840" name="Marker"/>
+    <add-note clip="2,0" tick="0" dur="240" key="60" velocity="100" channel="0"/>
+    <drag-clip-edge track="2" clip="0" edge="end" half="upper" toTime="432000"/>
+    <assert-clip-window clip="2,0" startTime="240000" duration="192000"
+                        loopLength="96000"/>
+    <drag-clip-edge track="2" clip="0" edge="loopmarker" marker="1"
+                    toTime="288000" phase="press-move"/>
+    <assert-clip-window clip="2,0" duration="192000" loopLength="48000"/>
+    <drag-clip-edge track="2" clip="0" edge="loopmarker" phase="release"/>
+    <assert-clip-window clip="2,0" startTime="240000" duration="192000"
+                        loopLength="48000"/>
+    <assert-midi-events scope="feed" trackPath="2" kind="note" key="60"
+                        count="4" startFrame="240000" frameCount="192000"/>
+    <undo/>
+    <assert-clip-window clip="2,0" duration="192000" loopLength="96000"/>
+  </actions>
+</SActionScript>

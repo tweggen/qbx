@@ -1,0 +1,201 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  THE LEFT EDGE'S LOOP-BACK SHOWS THE WHOLE COLUMN WHILE YOU DRAG (QBX-491,
+  the left-edge twin of QBX-489's take_column_loop_drag_live; the author's
+  expectation: while dragging, the clip visibly follows the pointer, as the
+  length drag does).
+
+  The loop-back is the left edge's UPPER half (`edge="start" half="upper"`):
+  the clip grows backwards in WHOLE loop cycles, so every repetition already
+  playing stays on the frame it plays on. One `resize-clip` on release.
+
+  MEASURED ON main (71bf22f1), the drag HELD (`phase="press-move"`, then
+  `phase="move"`), on this case's geometry with test_position.wav takes
+  (column at 240000, 98304 long, take 0 anchor 65536, take 1 anchor 163840
+  and active):
+    - held one cycle back (to 140000): the link moved to 141696, but the
+      column read `extents=[0-98304;0-196608] duration=98304`: only the
+      ACTIVE take grew and looped, the column kept its old length, and take
+      0 (not looping, still at column frame 0) slid one cycle left on the
+      timeline with the link. Both take lanes drew pixels 590..999, the
+      column's OLD length from the NEW start;
+    - held two cycles back (to 43000): `extents=[0-98304;0-294912]
+      duration=98304`, the same;
+    - released: `extents=[0-294912;0-294912] duration=294912`, both lanes
+      looping 98304 from start 43392, i.e. the commit was right and only the
+      preview was wrong.
+
+  THE FIX: on a direct column the loop-back runs STakeStack::moveColumnEdges
+  live from the press's geometry (edge shift 0, the longer length, the
+  captured segment as every lane's loop) and moves the link by the whole
+  cycles, which is exactly what the release's `resize-clip` (no take named,
+  the press's anchor: a pure move plus a longer column) applies. The release
+  restores the press geometry and submits that ONE action (cut/CONTRACT inv.
+  11).
+
+  THE FIXTURE is test_sawtooth.wav (192000 frames of ramps), so an envelope
+  that moved on the timeline reads different (test_position.wav draws the
+  same envelope wherever its material lands): column at 240000 (pixel 1000 at
+  240 frames a pixel, a pixel boundary, so the start-edge press lands on the
+  clip), 96000 long, take 0 anchor 0, take 1 anchor 48000 (active). The
+  captured segment is 96000 (the clip as it stood). The composite lane is
+  not read on pixels: the press selects the clip, and the take-lane
+  classifier reads the unselected body colour.
+-->
+<SActionScript version="1" name="take_column_loop_back_live">
+
+  <setup project="new"/>
+
+  <actions>
+    <snap-to-grid-disable/>
+    <add-track index="-1"/>
+    <place-recording trackPath="0" filePath="../test_sawtooth.wav"
+                     timePos="240000" srcOffset="0" length="96000"
+                     extent="96000"/>
+    <place-recording trackPath="0" filePath="../test_sawtooth.wav"
+                     timePos="240000" srcOffset="48000" length="96000"
+                     extent="96000"/>
+    <assert-take-column clip="0,0" shape="direct" takes="2" activeTake="1"
+                        extents="0-96000;0-96000" duration="96000"/>
+    <set-lane-view secondWidth="200"/>
+    <set-lane-view toggleTakesRow="0"/>
+    <!-- Before: both lanes drawn over 240000..336000, pixels 1000..1399.
+         Take 0 starts at its ramp's first frame, which draws as no material
+         for 8 columns (1920 frames), so its span starts at 1008, and so does
+         every repetition of it. -->
+    <assert-take-lane trackPath="0" takeRow="0" grabWidth="2000" grabHeight="400"
+                      spanFirst="1008" spanLast="1399" spanTolerance="3"/>
+    <assert-take-lane trackPath="0" takeRow="1" grabWidth="2000" grabHeight="400"
+                      spanFirst="1000" spanLast="1399" spanTolerance="3"/>
+    <!-- What each lane shows over the column's own span: a loop-back must
+         leave every frame of it where it is. -->
+    <assert-envelope clip="0,0" take="0" start="240000" length="96000"
+                     width="64" snapshot="t0_orig"/>
+    <assert-envelope clip="0,0" take="1" start="240000" length="96000"
+                     width="64" snapshot="t1_orig"/>
+
+    <!-- ===== THE LOOP-BACK, HELD, IN STEPS ===== -->
+    <!-- Step 1: ONE cycle back (to 140000: 100000 frames, rounds to one
+         96000 cycle). The link starts at 144000, the column is 192000 long
+         and EVERY lane loops its own 96000-frame segment. -->
+    <drag-clip-edge track="0" clip="0" edge="start" half="upper" toTime="140000"
+                    phase="press-move"/>
+    <assert-take-column clip="0,0" takes="2" activeTake="1"
+                        extents="0-192000;0-192000" duration="192000"/>
+    <assert-clip-window clip="0,0" take="0" startTime="144000" startOffset="0"
+                        duration="192000" loopLength="96000"/>
+    <assert-clip-window clip="0,0" take="1" startTime="144000" startOffset="48000"
+                        duration="192000" loopLength="96000"/>
+    <assert-take-lane trackPath="0" takeRow="0" grabWidth="2000" grabHeight="400"
+                      spanFirst="608" spanLast="1399" spanTolerance="3"/>
+    <assert-take-lane trackPath="0" takeRow="1" grabWidth="2000" grabHeight="400"
+                      spanFirst="600" spanLast="1399" spanTolerance="3"/>
+    <!-- No lane's old material moved (on main take 0 slid a cycle left). -->
+    <assert-envelope clip="0,0" take="0" start="240000" length="96000"
+                     width="64" compareTo="t0_orig"/>
+    <assert-envelope clip="0,0" take="1" start="240000" length="96000"
+                     width="64" compareTo="t1_orig"/>
+    <!-- ...and the new cycle repeats it on every lane. -->
+    <assert-envelope clip="0,0" take="0" start="144000" length="96000"
+                     width="64" compareTo="t0_orig"/>
+    <assert-envelope clip="0,0" take="1" start="144000" length="96000"
+                     width="64" compareTo="t1_orig"/>
+
+    <!-- Step 2: TWO cycles back (to 40000: 200000 frames). -->
+    <drag-clip-edge track="0" clip="0" edge="start" toTime="40000" phase="move"/>
+    <assert-take-column clip="0,0" extents="0-288000;0-288000" duration="288000"/>
+    <assert-clip-window clip="0,0" take="0" startTime="48000" duration="288000"
+                        loopLength="96000"/>
+    <assert-clip-window clip="0,0" take="1" startTime="48000" duration="288000"
+                        loopLength="96000"/>
+    <assert-take-lane trackPath="0" takeRow="0" grabWidth="2000" grabHeight="400"
+                      spanFirst="208" spanLast="1399" spanTolerance="3"/>
+    <assert-take-lane trackPath="0" takeRow="1" grabWidth="2000" grabHeight="400"
+                      spanFirst="200" spanLast="1399" spanTolerance="3"/>
+    <assert-envelope clip="0,0" take="0" start="240000" length="96000"
+                     width="64" compareTo="t0_orig"/>
+
+    <!-- Step 3: back past the press (to 200000: 40000 frames, no whole
+         cycle). The column is back at its own start and length; the
+         segment captured at the first move stays the segment. -->
+    <drag-clip-edge track="0" clip="0" edge="start" toTime="200000" phase="move"/>
+    <assert-take-column clip="0,0" extents="0-96000;0-96000" duration="96000"/>
+    <assert-clip-window clip="0,0" take="0" startTime="240000" duration="96000"
+                        loopLength="96000"/>
+    <assert-take-lane trackPath="0" takeRow="0" grabWidth="2000" grabHeight="400"
+                      spanFirst="1008" spanLast="1399" spanTolerance="3"/>
+    <assert-take-lane trackPath="0" takeRow="1" grabWidth="2000" grabHeight="400"
+                      spanFirst="1000" spanLast="1399" spanTolerance="3"/>
+
+    <!-- Step 4: one cycle back again (to 150000) and let go there. What the
+         drag shows just before the release is snapshotted. -->
+    <drag-clip-edge track="0" clip="0" edge="start" toTime="150000" phase="move"/>
+    <assert-take-column clip="0,0" extents="0-192000;0-192000" duration="192000"/>
+    <assert-envelope clip="0,0" take="0" start="144000" length="192000"
+                     width="64" snapshot="t0_held"/>
+    <assert-envelope clip="0,0" take="1" start="144000" length="192000"
+                     width="64" snapshot="t1_held"/>
+    <drag-clip-edge track="0" clip="0" edge="start" phase="release"/>
+
+    <!-- COMMITTED: exactly what the drag showed. -->
+    <assert-take-column clip="0,0" takes="2" activeTake="1"
+                        extents="0-192000;0-192000" duration="192000"/>
+    <assert-clip-window clip="0,0" take="0" startTime="144000" startOffset="0"
+                        duration="192000" loopLength="96000"/>
+    <assert-clip-window clip="0,0" take="1" startTime="144000" startOffset="48000"
+                        duration="192000" loopLength="96000"/>
+    <assert-envelope clip="0,0" take="0" start="144000" length="192000"
+                     width="64" compareTo="t0_held"/>
+    <assert-envelope clip="0,0" take="1" start="144000" length="192000"
+                     width="64" compareTo="t1_held"/>
+    <assert-take-lane trackPath="0" takeRow="0" grabWidth="2000" grabHeight="400"
+                      spanFirst="608" spanLast="1399" spanTolerance="3"/>
+    <assert-take-lane trackPath="0" takeRow="1" grabWidth="2000" grabHeight="400"
+                      spanFirst="600" spanLast="1399" spanTolerance="3"/>
+
+    <!-- ONE undo restores the column exactly; redo re-applies the same. -->
+    <undo/>
+    <assert-take-column clip="0,0" takes="2" activeTake="1"
+                        extents="0-96000;0-96000" duration="96000"/>
+    <assert-clip-window clip="0,0" take="0" startTime="240000" startOffset="0"
+                        duration="96000" loopLength="0"/>
+    <assert-clip-window clip="0,0" take="1" startTime="240000" startOffset="48000"
+                        duration="96000" loopLength="0"/>
+    <assert-envelope clip="0,0" take="0" start="240000" length="96000"
+                     width="64" compareTo="t0_orig"/>
+    <assert-envelope clip="0,0" take="1" start="240000" length="96000"
+                     width="64" compareTo="t1_orig"/>
+    <redo/>
+    <assert-take-column clip="0,0" extents="0-192000;0-192000" duration="192000"/>
+    <assert-clip-window clip="0,0" take="0" startTime="144000" duration="192000"
+                        loopLength="96000"/>
+    <assert-envelope clip="0,0" take="0" start="144000" length="192000"
+                     width="64" compareTo="t0_held"/>
+    <assert-envelope clip="0,0" take="1" start="144000" length="192000"
+                     width="64" compareTo="t1_held"/>
+    <undo/>
+
+    <!-- ===== A PLAIN CLIP, the loop-back in steps: unchanged. The take
+         rows are hidden again first, so `track` (a ROW index) names lane 1.
+         The clip starts at 240000, a pixel boundary. ===== -->
+    <set-lane-view toggleTakesRow="0"/>
+    <add-track index="-1"/>
+    <add-sample trackPath="1" filePath="../test_sawtooth.wav" timePos="240000"/>
+    <drag-clip-edge track="1" clip="0" edge="start" half="upper" toTime="40000"
+                    phase="press-move"/>
+    <assert-clip-window clip="1,0" startTime="48000" duration="384000"
+                        loopLength="192000"/>
+    <drag-clip-edge track="1" clip="0" edge="start" toTime="220000" phase="move"/>
+    <assert-clip-window clip="1,0" startTime="240000" duration="192000"
+                        loopLength="192000"/>
+    <drag-clip-edge track="1" clip="0" edge="start" toTime="0" phase="move"/>
+    <assert-clip-window clip="1,0" startTime="48000" duration="384000"
+                        loopLength="192000"/>
+    <drag-clip-edge track="1" clip="0" edge="start" phase="release"/>
+    <assert-clip-window clip="1,0" startTime="48000" duration="384000"
+                        loopLength="192000"/>
+    <undo/>
+    <assert-clip-window clip="1,0" startTime="240000" duration="192000"
+                        loopLength="0"/>
+  </actions>
+</SActionScript>

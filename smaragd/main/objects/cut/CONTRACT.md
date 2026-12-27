@@ -144,8 +144,8 @@ Invariants (normative detail: CLIP_MODEL.md, POSITION_DOMAINS.md):
    audio and event columns alike. Undo is inv. 9's exact geometry restore;
    the recorded range is not changed by an edge move. Gate:
    take_reveal_silence.qxa.
-11. THE RIGHT EDGE'S LOOP DRAG ON A DIRECT COLUMN IS AN EDGE MOVE, LIVE
-   (QBX-489). The upper half of a clip's right edge loops it: one segment
+11. EVERY LOOP DRAG ON A DIRECT COLUMN IS AN EDGE MOVE, LIVE (QBX-489,
+   QBX-491). The upper half of a clip's right edge loops it: one segment
    is captured at the first move and the clip lengthens by repeating it.
    On a DIRECT column that gesture goes through inv. 9's function: every
    mouse move writes `STakeStack::moveColumnEdges` (shift 0, the new length,
@@ -157,10 +157,25 @@ Invariants (normative detail: CLIP_MODEL.md, POSITION_DOMAINS.md):
    undo restores the column exactly. Before this the drag edited the ACTIVE
    take alone (the column's own length, inv. 1', did not move), so a cycle
    recording of two or more passes showed its old length until the release.
-   The left edge's loop-back (whole cycles) and the loop-marker drag still
-   edit the active take on a column; neither is covered here. Gate:
-   take_column_loop_drag_live.qxa (held drag in steps, pixels on both take
-   lanes, commit, render, undo/redo).
+   THE TWO OTHER LOOP GESTURES ARE THE SAME EDIT (QBX-491), through the same
+   release branch. The LEFT edge's upper half loops BACK in whole cycles of
+   the captured segment: every move writes moveColumnEdges (shift 0, the
+   length grown by those cycles, the segment as every lane's loop) and moves
+   the link's start by the same cycles; the commit carries the new start and
+   the press's anchor, which `resize-clip` reads as a pure move plus a
+   longer column (edge shift 0), so no lane's material moves on the timeline
+   and every repetition stays on the frame it played on. A LOOP MARKER
+   (boundary k's handle, hit-tested through the active take's window) re-
+   tiles: every move writes moveColumnEdges with the press's length and the
+   new segment (pointer - start) / k, bounded by the COLUMN's length less
+   the minimum; the commit keeps the length and the start. Before QBX-491
+   both edited the active take alone mid-drag (the loop-back grew that one
+   lane while the column and the others stayed; the marker re-tiled that one
+   lane), and only the release was right. A plain audio or MIDI clip is
+   untouched by all three. Gates: take_column_loop_drag_live.qxa,
+   take_column_loop_back_live.qxa, take_column_loop_marker_live.qxa (held
+   drag in steps, pixels on both take lanes, commit equal to the last
+   preview, undo/redo).
 
 Gesture-driven quantities are clamped BEFORE they size an allocation.
 cutDuration goes NEGATIVE mid-drag (right edge dragged past the left one) and

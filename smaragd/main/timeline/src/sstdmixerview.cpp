@@ -3288,21 +3288,30 @@ void SMVActualView::mouseReleaseEvent( QMouseEvent *ev )
         // COLUMN live too (moveColumnEdges, loop segment included). Read back
         // the length and segment it reached, put the column back exactly as
         // the press found it, and commit the same edit as ONE `resize-clip`
-        // with no take named: the start and the reference anchor are the
-        // press's (a right edge moves neither), so the commit's direct
-        // branch runs moveColumnEdges with the same arguments the drag did.
-        if( clipDragColumn_ && clipDragTakeIndex_ < 0 && clipDragIsLoop_
-            && lastClickedEnd_ ) {
+        // with no take named. The reference anchor is the press's (no loop
+        // gesture moves the material), so the commit's direct branch measures
+        // an edge shift of 0 and runs moveColumnEdges with the same arguments
+        // the drag did.
+        // QBX-491: the left edge's LOOP-BACK and the LOOP-MARKER drag commit
+        // here too. The loop-back moves the link's start by whole cycles with
+        // the anchor unchanged (a pure move, edge shift 0, the column longer
+        // by as much); the marker changes only the segment.
+        if( clipDragColumn_ && clipDragTakeIndex_ < 0
+            && ( ( clipDragIsLoop_ && lastClickedEnd_ )
+                 || clipDragIsLoopStart_ || clipDragIsLoopMarker_ ) ) {
             STakeStack *column = clipDragColumn_;
+            const offset_t newStart = lastClickSLink_->getStartTime();
             const length_t newDur  = column->getDurationBlocking();
             const length_t newLoop = clipLoopSeg_ > 0 ? clipLoopSeg_
                                                       : clipLoopLen0_;
-            if( newDur != lastClickDuration_ || newLoop != clipLoopLen0_ ) {
+            if( newStart != clipDragStart0_ || newDur != lastClickDuration_
+                || newLoop != clipLoopLen0_ ) {
                 column->restoreColumnGeometry( clipColumnGeom0_ );
+                lastClickSLink_->setStartTime( clipDragStart0_ );
                 QList<int> clipPath = strackpath::pathOf( smv_.getModel(), lastClickTrack_ );
                 clipPath.append( lastClickTrack_->indexOfChild( lastClickSLink_ ) );
                 SResizeClipAction *edit =
-                    new SResizeClipAction( clipPath, clipDragStart0_,
+                    new SResizeClipAction( clipPath, newStart,
                                            clipSrcStart0_, newDur, newLoop,
                                            clipStretch0_, -1 );
                 edit->setReveal( clipRevealSilence_
@@ -4352,9 +4361,31 @@ void SMVActualView::mouseMoveEvent( QMouseEvent *ev )
                 length_t span = (length_t) smv_.alignTime( getTimeOf( ev->pos().x() ) )
                               - (length_t) clipDragStart0_;
                 length_t newSeg = span / lastClickLoopMarker_;
-                length_t maxSeg = (length_t) win->duration() - SMV_CUT_MIN_TIME;
+                // On a direct column `win` is the ACTIVE take; the bound is
+                // the COLUMN's length, which the commit keeps (QBX-491).
+                length_t maxSeg = ( clipDragColumn_ ? (length_t) lastClickDuration_
+                                                    : (length_t) win->duration() )
+                                - SMV_CUT_MIN_TIME;
                 if( newSeg < SMV_CUT_MIN_TIME ) newSeg = SMV_CUT_MIN_TIME;
                 if( newSeg > maxSeg ) newSeg = maxSeg;
+                if( clipDragColumn_ ) {
+                    // QBX-491: A DIRECT TAKE COLUMN RE-TILES AS A COLUMN, LIVE.
+                    // `win` is the active take, so the branch below re-tiled
+                    // that one lane while every other lane kept its segment
+                    // until the release, which commits `resize-clip` with no
+                    // take named (STakeStack::moveColumnEdges, every lane's
+                    // loop at once). The drag now writes that function from
+                    // the press's geometry: same length, new segment.
+                    if( newSeg >= SMV_CUT_MIN_TIME && newSeg != win->loopLength() ) {
+                        clipLoopSeg_ = newSeg;
+                        QRect oldRect = getSLinkVisibRect( lastClickTrackIdx_, *lastClickSLink_ );
+                        clipDragColumn_->moveColumnEdges(
+                            clipColumnGeom0_, 0, nullptr, lastClickDuration_,
+                            newSeg, clipStretch0_, clipRevealSilence_ );
+                        smv_.getModel()->getProject().notifyArrangementChanged();
+                        update( oldRect );
+                    }
+                } else
                 if( newSeg >= SMV_CUT_MIN_TIME && newSeg != win->loopLength() ) {
                     QRect oldRect = getSLinkVisibRect( lastClickTrackIdx_, *lastClickSLink_ );
                     SCut *cut = tgt.cut;
@@ -4596,6 +4627,29 @@ void SMVActualView::mouseMoveEvent( QMouseEvent *ev )
                     if( rStart < 0 ) rStart = 0;
                     newDur = (length_t) end0 - (length_t) rStart;
                 }
+                if( newDur >= SMV_CUT_MIN_TIME && clipDragColumn_ ) {
+                    // QBX-491: A DIRECT TAKE COLUMN LOOPS BACK AS A COLUMN,
+                    // LIVE. `win` is the active take, so the branch below
+                    // grew that one lane backwards while the column (whose
+                    // length the clip is drawn by, plan 53 inv. 1') and every
+                    // other lane stayed put until the release. The release
+                    // commits `resize-clip` with no take named and the
+                    // press's anchor: a pure move of the link by whole cycles
+                    // (edge shift 0) and a longer column, i.e.
+                    // STakeStack::moveColumnEdges. The drag writes that same
+                    // function from the press's geometry.
+                    if( rStart != lastClickSLink_->getStartTime()
+                        || (length_t) newDur != clipDragColumn_->getDuration()
+                        || clipLoopSeg_ != win->loopLength() ) {
+                        QRect oldRect = getSLinkVisibRect( lastClickTrackIdx_, *lastClickSLink_ );
+                        clipDragColumn_->moveColumnEdges(
+                            clipColumnGeom0_, 0, nullptr, newDur,
+                            clipLoopSeg_, clipStretch0_, clipRevealSilence_ );
+                        lastClickSLink_->setStartTime( rStart );
+                        smv_.getModel()->getProject().notifyArrangementChanged();
+                        update( oldRect );
+                    }
+                } else
                 if( newDur >= SMV_CUT_MIN_TIME
                     && ( rStart != lastClickSLink_->getStartTime()
                          || newDur != win->duration()
@@ -5488,12 +5542,16 @@ void SMVActualView::mousePressEvent( QMouseEvent *ev )
                         // QBX-489: so does the right edge's LOOP drag
                         // (upper half), which lengthens the column and
                         // tiles every lane by one segment.
+                        // QBX-491: and the left edge's LOOP-BACK (upper
+                        // half, whole cycles) and the LOOP-MARKER drag
+                        // (re-tiles every lane), cut/CONTRACT inv. 11.
                         clipDragColumn_ = nullptr;
+                        const bool columnBorder =
+                            ( lastClickedStart_ || lastClickedEnd_ )
+                            && !clipDragIsStretch_ && !clipDragIsFade_
+                            && !clipDragIsLoopMarker_ && !clipDragIsSlip_;
                         if( t0.column && t0.win
-                            && ( lastClickedStart_ || lastClickedEnd_ )
-                            && !clipDragIsStretch_
-                            && !clipDragIsLoopStart_ && !clipDragIsFade_
-                            && !clipDragIsLoopMarker_ && !clipDragIsSlip_ ) {
+                            && ( columnBorder || clipDragIsLoopMarker_ ) ) {
                             clipDragColumn_  = t0.column;
                             clipColumnGeom0_ = t0.column->columnGeometry();
                             clipRevealSilence_ =
@@ -6492,6 +6550,26 @@ bool SStdMixerView::grabPointFor( int rowIdx, int clipIdx, int grabWhere,
         // footprint, whatever got painted over part of it since.
         x0 = chip.right();
         y  = chip.center().y();
+    } else if( grabWhere > GrabLoopMarker ) {
+        // QBX-491: loop boundary k's grab handle, at the geometry
+        // SMVActualView::loopMarkerAt hit-tests (the same window, the same
+        // clip rect, the same box function the renderer draws with).
+        const int k = grabWhere - GrabLoopMarker;
+        SClipWindow *lw = SClipWindow::parametersOf( clip->getSObject() );
+        if( !lw || !lw->isLooping() || lw->loopLength() <= 0 ) return false;
+        const length_t seg = lw->loopLength();
+        if( (length_t) k * seg >= (length_t) lw->duration() ) return false;
+        if( qContent_->getXPosOfOffset( start + (offset_t) seg ) - sx
+            < 2*SCUT_LOOP_HANDLE_W )
+            return false;
+        const QRect clipRect( 0, laneTop + 2, qContent_->width(),
+                              qContent_->laneHeight( rowIdx ) - 4 );
+        const int bx = qContent_->getXPosOfOffset(
+            start + (offset_t)( (length_t) k * seg ) );
+        const QRect box = scutLoopHandleRect( clipRect, bx );
+        if( box.isNull() ) return false;
+        x0 = box.center().x();
+        y  = box.center().y();
     } else {
         x0 = ( grabWhere == GrabEnd )  ? ex - 1
            : ( grabWhere == GrabBody ) ? ( sx + ex ) / 2
