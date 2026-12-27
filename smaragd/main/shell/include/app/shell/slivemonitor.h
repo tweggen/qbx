@@ -410,6 +410,13 @@ public:
     /// re-chased generator (LiveGraphPump::tailDeferrals()); 0 without a
     /// pump. Cumulative over the pump's life.
     std::uint64_t pumpTailDeferrals() const;
+    /// QBX-490 (playback inv. 36 (b) as amended): plans that GREW a held
+    /// re-chase's lag while the join worker ran (LiveGraphPump::joinGrows()),
+    /// jobs reopened for a moved lag (joinReopens()) and parts dropped from a
+    /// running job (joinDrops()); 0 without a pump. Cumulative.
+    std::uint64_t pumpJoinGrows() const;
+    std::uint64_t pumpJoinReopens() const;
+    std::uint64_t pumpJoinDrops() const;
     /// The pump's block length, for turning those frames into blocks; 0
     /// without a pump or a plan.
     qint64 pumpBlockFrames() const;

@@ -113,6 +113,7 @@ private:
     qint64 minJoins_ = -1, maxJoinLate_ = -1;   // QBX-460
     qint64 minRechases_ = -1, maxRechaseGapFrames_ = -1;   // QBX-482
     qint64 minTailDeferrals_ = -1;   // QBX-486
+    qint64 maxJoinCancels_ = -1, minJoinGrows_ = -1;   // QBX-490
     qint64 maxPumpRepositions_ = -1;
     qint64 minPreRollTracks_   = -1;   // QBX-442
 };

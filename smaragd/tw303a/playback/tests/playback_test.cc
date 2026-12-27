@@ -9606,7 +9606,8 @@ int main()
             // below level from the job's start (one run [from, to]); the
             // material tag read back after the job (offset = (pos - material)
             // mod 500 per frame: 4800 -> 300, 9600 -> 100), counted per offset
-            // from the first frame at level on.
+            // from the first frame at level on; tagAt100 counts the GROWN
+            // lag's offset (9600 -> 100, (GC)'s 14400 -> 400).
             std::int64_t  allLow = 0, allLowFrom = -1, allLowTo = -1;
             std::int64_t  tagAt300 = 0, tagAt100 = 0, tagOther = 0, tagFirstOther = -1;
             std::int64_t  tag100From = -1, tag300AfterGrow = 0;
@@ -9619,7 +9620,7 @@ int main()
         // between blocks (B), 4 inside the first block with a seek (S);
         // QBX-488: 5 New disarmed inside the first block (N), 6 New leaves
         // without a tail (L), 7 the two passes (P).
-        // QBX-490: 9 (G) Dep's lag GROWS 4800 -> 9600 inside a block after its
+        // QBX-490: 9 (G) Dep's lag GROWS 4800 -> 9600 ((GC): 14400) inside a block after its
         // chase (another member's latent arm), Dep staying; 10 (GD) the same
         // grow, then Dep departs with a tail; 11 (GC) the grow once the pump
         // plays the finished job's buffer; 12 (R) Dep departs in a plan whose
@@ -9728,8 +9729,12 @@ int main()
             auto p7b = makePlan(0, false, 1);
             // QBX-490: Dep's lag grows (p9); then Dep departs at it (p10); Stay
             // departs (p12a), then Dep too, under the same - running - tail.
-            auto p9   = makePlan(9600, true, -1);
-            auto p10  = makePlan(9600, true, 1);
+            // (GC) grows by MORE than the job's buffer holds (9600 > 8192):
+            // the worker must not run ahead of what the pump has read while
+            // the generator plays its history.
+            const std::uint32_t growLag = mode == 11 ? 14400u : 9600u;
+            auto p9   = makePlan(growLag, true, -1);
+            auto p10  = makePlan(growLag, true, 1);
             auto p12a = makePlan(4800, true, 0);
             auto p12b = makePlan(4800, true, 0, 1);
             if (!p1->finalize() || !p2->finalize(p1.get()) || !p3->finalize(p2.get()) ||
@@ -9990,7 +9995,7 @@ int main()
                     if (off == 300) {
                         ++o.tagAt300;
                         if (o.tag100From >= 0) ++o.tag300AfterGrow;
-                    } else if (off == 100) {
+                    } else if (off == (long)( growLag % 500 )) {
                         ++o.tagAt100;
                         if (o.tag100From < 0) o.tag100From = (std::int64_t)i;
                     } else {

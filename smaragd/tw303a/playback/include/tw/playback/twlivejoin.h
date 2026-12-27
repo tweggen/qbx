@@ -40,10 +40,16 @@ namespace audio { class twPluginSlotProcessor; }
 //   Running   -> Cancelled  the pump cancelled it: a seek, a wrap, a
 //                            transport edge, a request, a plan that no longer
 //                            holds the arriving tracks, or the pump stopping
+//   Complete  -> Running    (QBX-490) REOPENED: a plan moved a held
+//                            generator's lag before the pump took the job
+//                            back (reopen()); the worker renders on from its
+//                            frontier and the consumers read the buffer
+//                            below it as for a running job
 //
 // Built and posted on the PUMP thread, in the call that adopts the kept plan
 // (its allocation is that adoption's); rendered by the WORKER; read by the
-// pump only once Complete (so the buffer is never read while it is written).
+// pump once Complete (so the buffer is never read while it is written), or,
+// reopened, below the frontier only (the frames there are final).
 class twLiveJoin final : public twLiveWorkerJob {
 public:
     enum class State : int { Running = 1, Complete = 2, Cancelled = 3 };

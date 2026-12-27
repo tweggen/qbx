@@ -1,0 +1,144 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-490 (playback inv. 36 (b) as amended): A LAG THAT GROWS WHILE THE JOIN
+  WORKER RE-CHASES A STAYING GENERATOR. live_disarm_mid_rechase's
+  construction (Fold's sine the re-chased generator, RIGHT; Back's sawtooth,
+  Late, Plain and Later hard LEFT), plus Later: a sine through
+  tw.test.clap.latency, armed with Plain at 1 s with latency 0. Late
+  (latency 4800) is armed at 4.5 s, which moves D 0 to 4800 and re-chases
+  Fold's sine on the join worker with Late's arrival, every live chase
+  sleeping 250 ms (inject-slow-chase). 330 ms later, while the worker is in
+  Fold's chase, Later's latency is raised to 9600: D moves 4800 to 9600 and
+  Fold's lag GROWS while the job holds it (a latency republish; Late's and
+  Later's own lags do not move).
+
+  The job is not cancelled: the worker holds Fold's sine's run and plays the
+  difference again from its history, crossfaded at the seam (no second
+  chase), and the job completes once the generator is in step.
+
+  MEASURED ON MAIN 76a1c3fd (its playback module), 5 of 5 runs: the grow
+  cancelled the job (joinCancels=1); the pump took Late and Fold's sine back
+  with their continuity forgotten and chased them itself, so the WHOLE live
+  lane went dark: Back (left) silent 72704 to 73728 frames from 242688, Fold's
+  sine missing 97161 to 98185 frames, sine residual 0.30. With the fix: Back's
+  longest gap 1 frame, Fold's sine missing 25483 frames (the re-chase's own
+  gap), residual 0.005.
+
+  Gated: the LEFT channel never goes without (live_heavy_rechase's 64-frame
+  bound for the saw's own crossings); Fold's sine is missing only for a
+  bounded run (live_heavy_rechase's bound) and never steps (the sine
+  predictor's residual); the job saw the grow and was never cancelled, the
+  re-chase was the worker's, no chase miss; no live-owned processor is
+  rendered from a thread that does not own it.
+
+  Env (CMakeLists.txt): SMARAGD_CAPTURE_SPEED=1, RUN_SERIAL; no audio input
+  backend (the armed tracks are MIDI instrument tracks).
+-->
+<SActionScript version="1" name="live_grow_mid_rechase">
+
+  <setup project="new"/>
+
+  <actions>
+    <set-option key="transport/constrainDelayCompensation" value="false"
+                restoreAtExit="1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-sample trackPath="1" filePath="../test_autosaw.wav" timePos="96000"/>
+    <add-sample trackPath="1" filePath="../test_autosaw.wav" timePos="288000"/>
+    <insert-midi-clip trackPath="2" timePos="0" duration="23040" name="Hold"/>
+    <add-note clip="2,0" tick="1920" dur="19200" key="69" velocity="100" channel="0"/>
+    <!-- After these, top level is Fold (0); it holds 0,0 .. 0,3. -->
+    <reparent-track source="1" destParent="0" destIndex="-1"/>
+    <reparent-track source="1" destParent="0" destIndex="-1"/>
+    <reparent-track source="1" destParent="0" destIndex="-1"/>
+    <reparent-track source="1" destParent="0" destIndex="-1"/>
+    <reparent-track source="1" destParent="0" destIndex="-1"/>
+    <set-track-name trackPath="0" name="Fold"/>
+    <set-track-name trackPath="0,0" name="Back"/>
+    <set-track-name trackPath="0,1" name="Notes"/>
+    <set-track-name trackPath="0,2" name="Late"/>
+    <set-track-name trackPath="0,3" name="Plain"/>
+    <set-track-name trackPath="0,4" name="Later"/>
+    <set-track-pan trackPath="0,4" pan="-1"/>
+    <set-track-pan trackPath="0,0" pan="-1"/>
+    <set-track-pan trackPath="0,2" pan="-1"/>
+    <set-track-pan trackPath="0,3" pan="-1"/>
+
+    <insert-plugin trackPath="0" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <insert-plugin trackPath="0,2" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <insert-plugin trackPath="0,2" slotIndex="1" format="clap"
+                   uid="tw.test.clap.latency" name="Smaragd Test Latency" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <set-plugin-param trackPath="0,2" slotIndex="1" paramId="1" value="4800"/>
+    <assert-plugin-latency trackPath="0,2" slotIndex="1" contains="cached=4800|"/>
+    <insert-plugin trackPath="0,3" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <insert-plugin trackPath="0,4" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <insert-plugin trackPath="0,4" slotIndex="1" format="clap"
+                   uid="tw.test.clap.latency" name="Smaragd Test Latency" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <set-plugin-param trackPath="0,4" slotIndex="1" paramId="1" value="0"/>
+    <set-track-input trackPath="0,4" input="midi:capture:any"/>
+    <set-monitor-mode trackPath="0,4" mode="on"/>
+    <set-track-input trackPath="0,2" input="midi:capture:any"/>
+    <set-monitor-mode trackPath="0,2" mode="on"/>
+    <set-track-input trackPath="0,3" input="midi:capture:any"/>
+    <set-monitor-mode trackPath="0,3" mode="on"/>
+
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead position="48000" timeoutMs="30000"/>
+    <arm-track trackPath="0,3" armed="1"/>
+    <arm-track trackPath="0,4" armed="1"/>
+    <wait-ms ms="300"/>
+    <assert-live-plan contains=" backingDelay=0 liveLatency=0 constrain=0 "/>
+
+    <!-- THE ARM: D 0 -> 4800, Fold's sine re-chased (and Late's arrival
+         joined), every live chase 250 ms. -->
+    <wait-playhead position="216000" timeoutMs="30000"/>
+    <inject-slow-chase ms="250" count="8"/>
+    <arm-track trackPath="0,2" armed="1"/>
+    <wait-ms ms="330"/>
+    <!-- THE GROW, inside Fold's re-chase: D 4800 -> 9600. -->
+    <set-plugin-param trackPath="0,4" slotIndex="1" paramId="1" value="9600"/>
+    <wait-ms ms="1500"/>
+    <assert-live-plan contains=" backingDelay=9600 "/>
+    <!-- The job saw the grow and was never cancelled (on main: cancelled,
+         the pump chased Late and Fold's sine itself). -->
+    <assert-frozen-lane minRechases="1" maxChaseMisses="0" maxJoinCancels="0"
+                        minJoinGrows="1"/>
+    <inject-slow-chase ms="0" count="0"/>
+    <wait-playhead position="456000" timeoutMs="30000"/>
+    <toggle-playback play="0"/>
+    <dump-playback-capture filename="grow.wav" minFrames="450000"/>
+    <!-- Back (left) never goes without: on main 72704 frames. -->
+    <assert-audio-continuity filename="grow.wav" channel="0"
+                             startFrame="120000" frameCount="330000"
+                             maxGapFrames="64" maxStep="-1"
+                             silenceLevel="0.002"/>
+    <!-- Fold's sine (right): missing only for the re-chase's bounded run,
+         no step (on main 97161 frames, residual 0.30). -->
+    <assert-audio-continuity filename="grow.wav" channel="1"
+                             startFrame="120000" frameCount="330000"
+                             maxGapFrames="40000" maxStep="-1"
+                             silenceLevel="0.002"
+                             frequency="440" maxResidual="0.02"/>
+    <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="1"/>
+  </assertions>
+
+</SActionScript>
