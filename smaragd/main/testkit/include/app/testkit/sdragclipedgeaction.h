@@ -41,7 +41,9 @@
  *           drag shows before anything is committed; "release" = let go of
  *           the held drag where its move left the pointer (every other
  *           attribute is ignored; REJECTED when no drag is held). QBX-466,
- *           drag-note's and drag-range's spelling.
+ *           drag-note's and drag-range's spelling. "move" (QBX-489) = move
+ *           the HELD drag on to toTime (only toTime is read; REJECTED when no
+ *           drag is held), so a case can walk a live drag in steps.
  *
  * Limit: the drop lands on a pixel boundary, so the resulting time is quantised
  * to the view's current zoom; assert on ranges, not exact frame counts.
@@ -60,7 +62,7 @@ public:
 private:
     int      track_     = 0;
     int      clip_      = 0;
-    int      phase_     = 0;   // 0 = all, 1 = press-move, 2 = release
+    int      phase_     = 0;   // 0 = all, 1 = press-move, 2 = release, 3 = move
     int      grabWhere_ = 1;   // 0 = start edge, 1 = end edge, 2 = body
     offset_t toTime_    = 0;
     bool     upperHalf_ = false;

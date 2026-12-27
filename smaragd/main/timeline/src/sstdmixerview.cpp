@@ -3284,6 +3284,40 @@ void SMVActualView::mouseReleaseEvent( QMouseEvent *ev )
             clipDragTakeIndex_ = -1;
             return;
         }
+        // QBX-489: the right edge's LOOP drag on a direct column moved the
+        // COLUMN live too (moveColumnEdges, loop segment included). Read back
+        // the length and segment it reached, put the column back exactly as
+        // the press found it, and commit the same edit as ONE `resize-clip`
+        // with no take named: the start and the reference anchor are the
+        // press's (a right edge moves neither), so the commit's direct
+        // branch runs moveColumnEdges with the same arguments the drag did.
+        if( clipDragColumn_ && clipDragTakeIndex_ < 0 && clipDragIsLoop_
+            && lastClickedEnd_ ) {
+            STakeStack *column = clipDragColumn_;
+            const length_t newDur  = column->getDurationBlocking();
+            const length_t newLoop = clipLoopSeg_ > 0 ? clipLoopSeg_
+                                                      : clipLoopLen0_;
+            if( newDur != lastClickDuration_ || newLoop != clipLoopLen0_ ) {
+                column->restoreColumnGeometry( clipColumnGeom0_ );
+                QList<int> clipPath = strackpath::pathOf( smv_.getModel(), lastClickTrack_ );
+                clipPath.append( lastClickTrack_->indexOfChild( lastClickSLink_ ) );
+                SResizeClipAction *edit =
+                    new SResizeClipAction( clipPath, clipDragStart0_,
+                                           clipSrcStart0_, newDur, newLoop,
+                                           clipStretch0_, -1 );
+                edit->setReveal( clipRevealSilence_
+                                     ? SResizeClipAction::Reveal::Silence
+                                     : SResizeClipAction::Reveal::Material );
+                stimeline::submitActive( edit );
+                update();
+            }
+            clipDragColumn_ = nullptr;
+            clipDragArmed_ = false;
+            clipDragIsSlip_ = clipDragIsStretch_ = clipDragIsLoop_ = false;
+            clipDragIsLoopMarker_ = clipDragIsLoopStart_ = false;
+            clipDragTakeIndex_ = -1;
+            return;
+        }
         clipDragColumn_ = nullptr;
         SCut *cut = nullptr;
         SClipWindow *win = nullptr;
@@ -4483,6 +4517,25 @@ void SMVActualView::mouseMoveEvent( QMouseEvent *ev )
                 length_t newDur = (length_t) rEnd - (length_t) clipDragStart0_;
                 if( newDur < SMV_CUT_MIN_TIME ) newDur = SMV_CUT_MIN_TIME;
                 QRect oldRect = getSLinkVisibRect( lastClickTrackIdx_, *lastClickSLink_ );
+                if( clipDragColumn_ ) {
+                    // QBX-489: A DIRECT TAKE COLUMN LOOPS AS A COLUMN, LIVE.
+                    // `win` is the ACTIVE take, so the branch below grew that
+                    // one lane while the column -- whose length is what the
+                    // clip is drawn by (plan 53 inv. 1') -- stayed put, and a
+                    // cycle recording showed nothing until the release. The
+                    // release commits `resize-clip` with no take named, whose
+                    // direct branch is STakeStack::moveColumnEdges; the drag
+                    // now runs that same function from the press's geometry
+                    // (as the border drag does, QBX-466), so what it shows is
+                    // what lands.
+                    if( (length_t) newDur != clipDragColumn_->getDuration()
+                        || clipLoopSeg_ != win->loopLength() ) {
+                        clipDragColumn_->moveColumnEdges(
+                            clipColumnGeom0_, 0, nullptr, newDur,
+                            clipLoopSeg_, clipStretch0_, clipRevealSilence_ );
+                        smv_.getModel()->getProject().notifyArrangementChanged();
+                    }
+                } else
                 // Only rebuild if duration actually changed
                 if( newDur != win->duration() || clipLoopSeg_ != win->loopLength() ) {
                     if( cut ) {
@@ -5432,10 +5485,13 @@ void SMVActualView::mousePressEvent( QMouseEvent *ev )
                         }
                         // QBX-466: a plain BORDER drag on a direct take
                         // column edits the COLUMN, not its active take.
+                        // QBX-489: so does the right edge's LOOP drag
+                        // (upper half), which lengthens the column and
+                        // tiles every lane by one segment.
                         clipDragColumn_ = nullptr;
                         if( t0.column && t0.win
                             && ( lastClickedStart_ || lastClickedEnd_ )
-                            && !clipDragIsStretch_ && !clipDragIsLoop_
+                            && !clipDragIsStretch_
                             && !clipDragIsLoopStart_ && !clipDragIsFade_
                             && !clipDragIsLoopMarker_ && !clipDragIsSlip_ ) {
                             clipDragColumn_  = t0.column;
@@ -6480,6 +6536,21 @@ bool SStdMixerView::dragClipEdge( int rowIdx, int clipIdx, int grabWhere,
         heldClipDrag_ = false;
         sendAt( QEvent::MouseButtonRelease, heldClipDragX_, heldClipDragY_,
                 Qt::LeftButton, Qt::NoButton, heldClipDragMods_ );
+        return true;
+    }
+    // QBX-489: phase 3 moves a HELD drag on to `dropTime`, so a case can
+    // walk the pointer in steps (longer, then shorter) and read the live
+    // drag after each, as a hand's stream of mouse moves does.
+    if( phase == 3 ) {
+        if( !heldClipDrag_ || !qContent_ ) return false;
+        const int x = qContent_->getXPosOfOffset( dropTime );
+        if( x < 0 ) return false;
+        const int needed = x + 64;
+        if( qContent_->width() < needed )
+            qContent_->resize( needed, qContent_->height() );
+        heldClipDragX_ = x;
+        sendAt( QEvent::MouseMove, x, heldClipDragY_, Qt::NoButton,
+                Qt::LeftButton, heldClipDragMods_ );
         return true;
     }
     if( heldClipDrag_ ) return false;   // a held drag must be released first
