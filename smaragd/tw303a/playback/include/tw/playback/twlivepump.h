@@ -361,6 +361,24 @@ public:
     std::uint64_t tailJoins()     const { return tailJoins_.load( std::memory_order_relaxed ); }
     std::uint64_t joinRetargets() const { return joinRetargets_.load( std::memory_order_relaxed ); }
     std::uint64_t joinDrops()     const { return joinDrops_.load( std::memory_order_relaxed ); }
+    /// QBX-490: joinRetargets() counts a GROWN lag too (the worker holds the
+    /// generator's run and plays the difference again from its history);
+    /// joinGrows() counts those alone. A retarget of a job already Complete
+    /// but not handed back REOPENS it (joinReopens()): the worker renders on
+    /// from its frontier and the pump plays the buffer while it runs; a
+    /// block the reopened job has not written yet is waited for while the RT
+    /// has one queued, else silent for the job's parts (joinReopenSilent()).
+    /// joinDrops() counts too a part departing under a tail already handed
+    /// off (it cannot take members: nothing renders the part from there).
+    std::uint64_t joinGrows()        const { return joinGrows_.load( std::memory_order_relaxed ); }
+    std::uint64_t joinReopens()      const { return joinReopens_.load( std::memory_order_relaxed ); }
+    std::uint64_t joinReopenSilent() const { return joinReopenSilent_.load( std::memory_order_relaxed ); }
+    /// QBX-490, the worker's side (twLiveJoin::regrows() / heldFrames() /
+    /// missingFrames()) summed over the jobs, the current one included.
+    /// TEST SEAM: reads the pump's job pointer; call while the pump is idle.
+    std::uint64_t joinRegrowsForTest() const;
+    std::uint64_t joinHeldFramesForTest() const;
+    std::uint64_t joinMissingFramesForTest() const;
 
 private:
     void loop();
@@ -597,6 +615,13 @@ private:
     std::atomic<std::uint64_t> tailJoins_{ 0 };
     std::atomic<std::uint64_t> joinRetargets_{ 0 };
     std::atomic<std::uint64_t> joinDrops_{ 0 };
+    std::atomic<std::uint64_t> joinGrows_{ 0 };          // QBX-490
+    std::atomic<std::uint64_t> joinReopens_{ 0 };
+    std::atomic<std::uint64_t> joinReopenSilent_{ 0 };
+    std::atomic<std::uint64_t> joinRegrowsDone_{ 0 };   // folded from finished jobs
+    std::atomic<std::uint64_t> joinHeldDone_{ 0 };
+    std::atomic<std::uint64_t> joinMissingDone_{ 0 };
+    void foldJoinStats_();
 
 
     offset_t      nextPos_   = 0;

@@ -1341,6 +1341,10 @@ foreach(_liveinst live_instrument_play live_instrument_merge live_arm_loaded_ins
                   # track while its chase runs defers the tail hand-off until
                   # the worker lets go; the departing track's material goes on.
                   live_disarm_mid_rechase
+                  # QBX-490 (playback inv. 36 (b) as amended): a lag that
+                  # grows while the re-chase runs keeps the job: the generator
+                  # holds its run and repeats the difference, no second chase.
+                  live_grow_mid_rechase
                   # QBX-439: ...and a held note is ONE waveform through it, at
                   # the seam and at every later page (sine-predictor windows).
                   live_handback_phase

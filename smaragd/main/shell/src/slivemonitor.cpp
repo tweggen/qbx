@@ -3174,6 +3174,21 @@ std::uint64_t SLiveMonitor::pumpTailDeferrals() const
     return pump_ ? pump_->tailDeferrals() : 0;
 }
 
+std::uint64_t SLiveMonitor::pumpJoinGrows() const
+{
+    return pump_ ? pump_->joinGrows() : 0;
+}
+
+std::uint64_t SLiveMonitor::pumpJoinReopens() const
+{
+    return pump_ ? pump_->joinReopens() : 0;
+}
+
+std::uint64_t SLiveMonitor::pumpJoinDrops() const
+{
+    return pump_ ? pump_->joinDrops() : 0;
+}
+
 qint64 SLiveMonitor::pumpBlockFrames() const
 {
     std::shared_ptr<const twLivePlan> plan = pump_ ? pump_->plan() : nullptr;

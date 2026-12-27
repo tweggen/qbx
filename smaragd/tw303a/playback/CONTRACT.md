@@ -1466,6 +1466,9 @@ Invariants:
       generator's lag retargets the job instead of cancelling it; one that
       grows it still cancels. The deferral stays for a job an earlier plan
       cancelled.)
+      (Correction 2026-12-27, QBX-490: a plan that GROWS the lag retargets
+      the job too - the generator holds its run and repeats the difference
+      from its history: inv. 36 (b) as amended.)
     Counted: `rechases()`, `rechaseFadeOuts()`, `rechaseFadeIns()`,
     `rechaseGapFrames()`; `assert-frozen-lane`'s APPENDED `rechases=`
     `rechaseFadeOuts=` `rechaseFadeIns=` `rechaseGapFrames=` (`minRechases`,
@@ -1865,6 +1868,8 @@ Invariants:
       lag. No second chase. A lag that GROWS still cancels (the material
       would have to go back). This is the product's first disarm plan:
       the latent arrival that moved D leaves, so D moves back.
+      (Amended 2026-12-27, QBX-490: (b) for a lag that GROWS, below; (c) a
+      part departing under a tail already handed off.)
       THE TAIL. `twLiveTail::attachJoin()`, then per block
       (`joinBlock()`): below the job's frontier it PLAYS THE JOB'S BUFFER,
       while the job still runs too (`copyRechase` / `copyRoot` with
@@ -1966,7 +1971,8 @@ Invariants:
     passed. An earlier arm, the job's done target ignoring the tail
     (`setTailAt()`), failed nothing. The target was redundant (the tail
     renders inside the margin) and was removed.
-    NOT COVERED: a lag that GROWS while the job runs still cancels it (a
+    NOT COVERED (as of QBX-488; the first two are covered since QBX-490,
+    below): a lag that GROWS while the job runs still cancels it (a
     generator's material cannot go back: it is chased again, on the pump
     or the tail, as before). A tail plan adopted while the tail is already
     Running (a second disarm inside the first tail) does not take a job's
@@ -1974,6 +1980,119 @@ Invariants:
     case is reached by any gate. A job processor whose plan maps it to a pump
     track (re-armed after its tail was cancelled) ends the job, as before.
     Windows and macOS.
+    AMENDED (QBX-490): A LAG THAT GROWS WHILE THE JOB HOLDS THE GENERATOR,
+    AND A PART THAT DEPARTS UNDER A TAIL ALREADY HANDED OFF, KEEP THE JOB.
+    Each processor is still chased ONCE.
+      (b) FOR A GROW. The generator's material moves BACK by the difference,
+      and a generator cannot render backwards. A second chase is what main
+      did (cancel, then the pump or the tail chased it again). Instead the
+      worker keeps each re-chased generator's output in a HISTORY indexed by
+      material position (`twLiveJoin::kHistorySeconds`, 1 s, and never less
+      than the job's buffer). At the block where the worker takes the grown
+      lag the generator HOLDS its run: the job plays the difference AGAIN
+      from the history, crossfaded over the plan's `fadeFrames` from the old
+      run's continuation (which the worker renders on for that crossfade),
+      the form of the alignment delay's growth (the author's convention
+      dec11a35: the difference is repeated once, crossfaded). Material the generator never
+      rendered (before its chase, or older than the history) is SILENCE,
+      and the first frames after it fade in from there
+      (`twLiveJoin::missingFrames()`). The job completes only once every held
+      generator renders IN STEP again (its material at the frontier is the
+      frontier minus its lag, no seam in progress): whoever renders it from
+      the frontier (the pump, or the tail after a hand-over) continues its
+      run, so neither re-chases it (a consumer's render that saw the
+      material jump back would reset it). Until then a worker more than
+      `margin` + 2 blocks ahead of the pump naps (200 us, outside its block)
+      instead of lapping the buffer.
+      A grow that reaches a job already COMPLETE but not handed back REOPENS
+      it (`twLiveJoin::reopen()`, Complete -> Running, posted to the worker
+      again; `joinReopens()`): the pump then plays the buffer below the
+      frontier as a running job's, and when its block is past the frontier
+      with slack in the ring it WAITS for the worker (the wait rule of the
+      job's `want`); a block it cannot wait for is dropped and faded in
+      again (`joinReopenSilent()`, 0 in every gate).
+      A shrink is as before (rendered through, no seam). A lag that moves
+      for an ARRIVING root of the job (inv. 29's mapping) still cancels.
+      (c) A PART DEPARTING UNDER A TAIL ALREADY HANDED OFF (a second disarm
+      inside the first tail, or a tail no longer Pending) can no longer be
+      taken by that tail; it is DROPPED from the job (`dropTrack()` /
+      the re-chase entry's drop, `joinDrops()`), which goes on with the
+      rest. It was a cancel. The departing generator then sounds only as
+      the freeze path's page, the hand-back rule's subject (inv. 22).
+    Counted: `joinGrows()` (plans that grew a held lag), `joinReopens()`,
+    `joinReopenSilent()` (pump); `twLiveJoin::regrows()`, `heldFrames()`
+    (frames played again from the history), `missingFrames()`, folded into
+    the pump's test seams at each job's end; `assert-frozen-lane`'s APPENDED
+    `joinGrows= joinReopens= joinDrops=` (`minJoinGrows`, and `maxJoinCancels`
+    on the existing `joinCancels=`).
+    Gates: `playback_test` "QBX-486/488" grew five modes. (G) Dep's lag
+    grows 4800 -> 9600 inside a worker block after its chase; (GD) the same,
+    then Dep departs (the tail takes the grown part); (GC) the grow (4800 ->
+    14400, more than the job's buffer) once the pump plays the finished
+    job's buffer, which reopens it; (R) Dep departs under a tail already
+    handed off; (GL) a light Dep, grown two blocks after `want`. For each:
+    the job is never cancelled, never late, handed back once; each processor
+    is chased once; Stay is never dark, nothing doubles, no step above 0.01
+    on Stay's channel. For a grow: `joinGrows()` = `joinRetargets()` =
+    `regrows()` = 1, a reopen only in (GC)/(GL), `joinReopenSilent()` = 0.
+    DepGen TAGS its output with its material position (1e-5 x (material mod
+    500)), so the fixture reads which lag it hears: after the grow only the
+    new lag, never the old one again but the seam's crossfade (at most one
+    `fadeFrames`). (G)/(GD): the gap is one run within the join's bound;
+    (GC): played again from the history (`heldFrames()` > 0), nothing
+    missing, no frame below level after the grow; (GL): missing at most the
+    grow (4800), silent only there. (R): one drop, the arriving track one
+    run. And (C2): mode (C) with a crossfade three blocks long, so inv. 33's
+    fade-in owed at the hand-off spans blocks: the step A9 left unseen.
+    `live_grow_mid_rechase`: live_disarm_mid_rechase's construction plus
+    Later, a sine through tw.test.clap.latency armed with latency 0; Late's
+    arm re-chases Fold's sine (chases 250 ms), and 330 ms later Later's
+    latency is raised to 9600: D 4800 -> 9600, Fold's lag GROWS while the
+    worker holds it (a latency republish: the arrivals' own lags stay).
+    `maxJoinCancels=0 minJoinGrows=1 maxChaseMisses=0`; LEFT (Back) longest
+    gap 64; RIGHT (Fold's sine) gap 40000 and residual 0.02.
+    MEASURED (virtual clock, identical every run). On main 76a1c3fd: (G)
+    cancelled, Dep reset 3 times, the WHOLE lane (Stay) dark 16384 frames,
+    a 0.75 step; (GD) cancelled and deferred, the tail cancelled after 1024
+    frames, Dep never heard again; (GC) as (G); (R) cancelled, New re-chased
+    on the pump (dark 1024 frames, a 0.25 step), Dep silent. With QBX-490:
+    (G) one reset, Stay never dark, Dep one gap of 10347 frames (QBX-482's
+    (U) 10351), 4920 frames played again, 3776 missing (inside the gap,
+    never heard); (GD) the tail hands over at the frontier, gap 13312; (GC)
+    reopened, 9720 frames played again, nothing missing: 2838 frames at the
+    old lag, a 119-frame crossfade, the new lag from there, no gap; (R) one
+    drop, New intact; (GL) 704 frames missing, one faded dip of 814
+    frames. `live_grow_mid_rechase` on main's playback module, 5 of 5: the
+    job cancelled, the whole lane dark (Back silent 72704 - 73728 frames
+    from 242688), Fold's sine missing 97161 - 98185 frames, residual 0.30.
+    With QBX-490: Back's longest gap 1 frame, Fold's sine missing 24458 -
+    25483 frames, largest residual 0.0065, `joinGrows=1 joinCancels=0`: 50
+    of 50 quiet runs and 50 of 50 under ten spinners. `playback_test` 50 of
+    50 quiet and 50 of 50 under ten spinners; `live_disarm_mid_rechase` 50
+    of 50 under ten spinners.
+    SABOTAGE (each arm from its own saved bytes, rebuilt, restored,
+    rebuilt; FAIL lines of playback_test): B1 (a grow cancels, as on main)
+    25, every grow mode and the case (whole lane dark 71680 frames, sine
+    missing 96137). B2 (a second chase at the grow) 8: one chase per
+    processor, (GC), (G) gap, (GL), Stay's step. B3 (no crossfade at the
+    seam) 2: (GC) and Stay's step. B4 (done without being in step) 5: the
+    consumer re-chases, (GC), Stay's step. B5 (a Complete job never
+    reopened) 9. B6 (the pump reads a reopened job as a finished one) 3:
+    (GC) and Stay's step. B7 (a part under a handed-off tail cancels, as on
+    main) 4: (R). B8 (no fade-in after missing history) 1: Stay's step.
+    A9 (the pump's fade-in state not carried to the tail) 5, AUDIBLY now:
+    (C) a 0.25 step at the hand-off (the fixture's step check now sees the
+    tail's second fade-in, besides `joinGapFrames()`), (C2) a 0.083 step
+    there.
+    B10 (the worker never naps out of step) 4, only with (GC)'s grow larger
+    than the buffer ((GC) at 9600 did not reach it: 0).
+    NOT COVERED: a lag that moves for an ARRIVING root of a running job
+    (inv. 29's mapping) still cancels the job (one join at a time; a second
+    latent ARM during the job is that case for the arrival). A light
+    generator grown before its history reaches back far enough is silent
+    for the material it never rendered ((GL)'s dip): the price of one chase
+    per processor. A shrink's seam is not crossfaded (as before). Windows
+    and macOS.
 
 How to test: manual GUI playback (scripted toggle-playback segfaults under
 the runner — pre-existing, see the headless-testing notes); the render path

@@ -100,6 +100,12 @@ void LiveGraphPump::resetStats()
     tailJoins_.store( 0, std::memory_order_relaxed );
     joinRetargets_.store( 0, std::memory_order_relaxed );
     joinDrops_.store( 0, std::memory_order_relaxed );
+    joinGrows_.store( 0, std::memory_order_relaxed );
+    joinReopens_.store( 0, std::memory_order_relaxed );
+    joinReopenSilent_.store( 0, std::memory_order_relaxed );
+    joinRegrowsDone_.store( 0, std::memory_order_relaxed );
+    joinHeldDone_.store( 0, std::memory_order_relaxed );
+    joinMissingDone_.store( 0, std::memory_order_relaxed );
 }
 
 // --------------------------------------------------------------- the thread
@@ -1020,8 +1026,13 @@ bool LiveGraphPump::renderOneBlock()
                 join_->state() == twLiveJoin::State::Running ) {
                 const offset_t bpos = ( reposition || catchUp ) ? want : nextPos_;
                 join_->setPumpAt( bpos );
-                // QBX-488: only for a part the pump plays itself.
-                if( bpos == join_->want() && bpos - nf >= (offset_t)block && joinPumpOwns() ) {
+                // QBX-488: only for a part the pump plays itself. QBX-490:
+                // and at any block a REOPENED job has not written yet (the
+                // pump plays its buffer).
+                const bool reopenedShort = join_->reopened() &&
+                                           bpos + (offset_t)block > join_->written();
+                if( ( bpos == join_->want() || reopenedShort ) && bpos - nf >= (offset_t)block &&
+                    joinPumpOwns() ) {
                     joinWaits_.fetch_add( 1, std::memory_order_relaxed );
                     return false;
                 }
@@ -2169,6 +2180,7 @@ bool LiveGraphPump::decideJoin( const twLivePlan &plan, offset_t want )
     }
     rechases_.fetch_add( (std::uint64_t)rech.size(), std::memory_order_relaxed );
     std::reverse( roots.begin(), roots.end() );
+    foldJoinStats_();
     join_ = std::make_shared<twLiveJoin>( plan, m, roots, want - (offset_t)K, want, rs_,
                                           &preRolls_, &preRollTracks_, &preRollFrames_,
                                           &preRollReruns_, rech );
@@ -2221,6 +2233,7 @@ void LiveGraphPump::adoptJoin()
     joinPostFade_.assign( n, held_ ? held_->fadeFrames : 0u );
     joinTmp_.assign( n, 0 );
     if( join_ && joinDone_ ) {
+        foldJoinStats_();
         join_.reset();
         joinPlan_.reset();
         joinRootsHeld_.clear();
@@ -2329,6 +2342,15 @@ void LiveGraphPump::adoptJoin()
             continue;
         }
         const bool toTail = present == size && masked == size && tailTakesMore;
+        // QBX-490: a whole subtree departing under a tail that cannot take it
+        // (already handed off: a tail takes no members once it runs) is no
+        // one's to render any more: DROPPED, as one that left the plan.
+        if( present == size && masked == size && !toTail ) {
+            dropRoot( r );
+            TW_LOGI( "playback", "[live] join: an arriving track departs under a tail already "
+                     "handed off; dropped from the job, which goes on" );
+            continue;
+        }
         if( present != size || ( masked != 0 && !toTail ) ) { ok = false; break; }
         for( std::size_t j = 0; j < jmask.size() && ok; ++j ) {
             if( !jmask[j] || rootOf( (int)j ) != jroots[r] ) continue;
@@ -2368,9 +2390,15 @@ void LiveGraphPump::adoptJoin()
     // job is RETARGETED (the worker renders the generator's material forward
     // by the difference: no second chase); on a DEPARTING track of the same
     // width, with a tail that may take it, the tail plays it; gone from the
-    // plan, it is dropped from the job. A lag that grows, or anything else,
-    // cancels the job. On a track the pump renders it is always substituted
-    // while the job holds it, so the pump never renders it beside the job.
+    // plan, it is dropped from the job. QBX-490: at a LARGER lag it is
+    // retargeted too (the worker holds the generator's run and plays the
+    // difference again from its history: no second chase), and a job already
+    // Complete but not handed back is REOPENED for it; departing under a tail
+    // already handed off (which takes no members), it is dropped. Anything
+    // else cancels the job. On a track the pump renders it is always
+    // substituted while the job holds it, so the pump never renders it
+    // beside the job.
+    bool reopen = false;
     const std::vector<twLiveJoin::Rechase> &rc = join_->rechases();
     if( rs_.subst.size() != rc.size() ) rs_.subst.assign( rc.size(), twLiveRenderState::InsertSubst{} );
     if( rechaseOwner_.size() != rc.size() ) {
@@ -2401,17 +2429,19 @@ void LiveGraphPump::adoptJoin()
             if( ft >= 0 && !departs ) ok = false;
             continue;
         }
-        if( ft < 0 ) {
+        if( ft < 0 || ( departs && !tailTakesMore ) ) {
             rechaseOwner_[e] = 2;
             join_->dropRechase( e );
             joinDrops_.fetch_add( 1, std::memory_order_relaxed );
+            if( ft >= 0 )
+                TW_LOGI( "playback", "[live] re-chase: a held generator departs under a tail already "
+                         "handed off; dropped from the job, which goes on" );
             continue;
         }
         const twLiveTrackPlan &t = held_->tracks[(std::size_t)ft];
         const std::uint32_t lagNow = join_->rechaseLag( e );
         const std::uint32_t lag    = insertLag( t, (std::size_t)fk );
-        if( rs_.joinMask[(std::size_t)ft] || std::max<idx_t>( t.channels, 1 ) != rc[e].channels ||
-            lag > lagNow || ( departs && !tailTakesMore ) ) {
+        if( rs_.joinMask[(std::size_t)ft] || std::max<idx_t>( t.channels, 1 ) != rc[e].channels ) {
             ok = false;
             continue;
         }
@@ -2420,12 +2450,29 @@ void LiveGraphPump::adoptJoin()
             rechaseTailTrack_[e] = ft;
             rechaseTailSlot_[e]  = fk;
         }
-        if( lag < lagNow ) {
+        if( lag != lagNow ) {
             join_->retargetRechase( e, lag );
             joinRetargets_.fetch_add( 1, std::memory_order_relaxed );
-            TW_LOGI( "playback", "[live] re-chase: the adopted plan shrinks a held generator's lag "
-                     "%u -> %u; the join worker renders its material forward (no second chase)",
-                     (unsigned)lagNow, (unsigned)lag );
+            if( lag > lagNow ) joinGrows_.fetch_add( 1, std::memory_order_relaxed );
+            if( join_->state() == twLiveJoin::State::Complete ) reopen = true;
+            TW_LOGI( "playback", "[live] re-chase: the adopted plan %s a held generator's lag "
+                     "%u -> %u; the join worker %s (no second chase)",
+                     lag < lagNow ? "shrinks" : "grows", (unsigned)lagNow, (unsigned)lag,
+                     lag < lagNow ? "renders its material forward"
+                                  : "holds its run and plays the difference again from its history" );
+        }
+    }
+    // QBX-490: a Complete job (the pump plays its buffer, not handed back
+    // yet) whose generator moved RUNS AGAIN from its frontier: the worker
+    // takes the new lag there. One that gave up cannot: cancelled, as before.
+    if( ok && reopen && !joinCancelled_ ) {
+        if( join_->reopen() ) {
+            joinWorker_.post( join_, joinPlan_ );
+            joinReopens_.fetch_add( 1, std::memory_order_relaxed );
+            TW_LOGI( "playback", "[live] join: reopened at its frontier %lld for a moved lag",
+                     (long long)join_->written() );
+        } else {
+            ok = false;
         }
     }
     if( !ok && !joinCancelled_ ) {
@@ -2435,6 +2482,30 @@ void LiveGraphPump::adoptJoin()
         TW_LOGI( "playback", "[live] join: cancelled - the adopted plan no longer holds the "
                  "arriving tracks (or the re-chased generators) as the worker renders them" );
     }
+}
+
+// QBX-490: the finished job's worker-side counters, summed before it goes.
+void LiveGraphPump::foldJoinStats_()
+{
+    if( !join_ ) return;
+    joinRegrowsDone_.fetch_add( join_->regrows(), std::memory_order_relaxed );
+    joinHeldDone_.fetch_add( join_->heldFrames(), std::memory_order_relaxed );
+    joinMissingDone_.fetch_add( join_->missingFrames(), std::memory_order_relaxed );
+}
+
+std::uint64_t LiveGraphPump::joinRegrowsForTest() const
+{
+    return joinRegrowsDone_.load( std::memory_order_relaxed ) + ( join_ ? join_->regrows() : 0u );
+}
+
+std::uint64_t LiveGraphPump::joinHeldFramesForTest() const
+{
+    return joinHeldDone_.load( std::memory_order_relaxed ) + ( join_ ? join_->heldFrames() : 0u );
+}
+
+std::uint64_t LiveGraphPump::joinMissingFramesForTest() const
+{
+    return joinMissingDone_.load( std::memory_order_relaxed ) + ( join_ ? join_->missingFrames() : 0u );
 }
 
 // QBX-488: does the pump still have a part of the job (a root or a re-chase
@@ -2555,7 +2626,12 @@ void LiveGraphPump::joinBlockAt( const twLivePlan &plan, offset_t pos, length_t 
     }
     const std::vector<twLiveJoin::Rechase> &rc = join_->rechases();
     const std::size_t B = (std::size_t)std::max<length_t>( block, 1 );
-    if( st == twLiveJoin::State::Running ) {
+    // QBX-490: a job REOPENED for a moved lag runs again while the pump
+    // plays its buffer: read below its frontier (final there), never handed
+    // back until it completes again.
+    const bool reopened = st == twLiveJoin::State::Running && join_->reopened();
+    if( reopened ) join_->setPumpAt( pos );
+    if( st == twLiveJoin::State::Running && !reopened ) {
         join_->setPumpAt( pos );
         // QBX-482 (playback inv. 33): THE FADE-OUT. The worker is not done at
         // `want`: each re-chased generator's old run (its continuation at the
@@ -2595,7 +2671,7 @@ void LiveGraphPump::joinBlockAt( const twLivePlan &plan, offset_t pos, length_t 
             const idx_t ch = join_->rootChannels( r );
             float *dst = joinScratch_.data() +
                          r * ( joinScratch_.size() / std::max<std::size_t>( join_->roots().size(), 1 ) );
-            if( !join_->copyRoot( r, pos, block, dst, joinScratchStride_ ) ) continue;
+            if( !join_->copyRoot( r, pos, block, dst, joinScratchStride_, /*running=*/reopened ) ) continue;
             any = true;
             if( joinFirst_ < 0 ) {
                 joinFirst_ = pos;
@@ -2624,7 +2700,7 @@ void LiveGraphPump::joinBlockAt( const twLivePlan &plan, offset_t pos, length_t 
         for( std::size_t e = 0; e < rc.size() && e < rs_.subst.size(); ++e ) {
             if( e < rechaseOwner_.size() && rechaseOwner_[e] != 0 ) continue;   // QBX-488
             float *dst = rechaseScratch_.data() + e * rechaseWidest_ * B;
-            if( !join_->copyRechase( e, pos, block, dst, B ) ) continue;
+            if( !join_->copyRechase( e, pos, block, dst, B, /*running=*/reopened ) ) continue;
             any = true;
             if( joinFirst_ < 0 ) {
                 joinFirst_ = pos;
@@ -2653,9 +2729,20 @@ void LiveGraphPump::joinBlockAt( const twLivePlan &plan, offset_t pos, length_t 
             rs_.subst[e].blk    = dst;
             rs_.subst[e].stride = B;
         }
-        if( any || pos < join_->want() ) return;
+        if( any || pos < join_->want() || reopened ) return;
         // Not in the window (cannot happen with the margin; a defensive
         // fall-through): hand back rather than stay silent.
+    }
+    if( reopened ) {
+        // Not written yet (the wait above ran out of slack): the job's parts
+        // are silent for this block - counted - and fade in again.
+        joinReopenSilent_.fetch_add( 1, std::memory_order_relaxed );
+        if( F > 0 ) {
+            joinFade_ = true;
+            std::fill( joinRootFade_.begin(), joinRootFade_.end(), 0u );
+            std::fill( rechaseRamp_.begin(), rechaseRamp_.end(), 0u );
+        }
+        return;
     }
     // THE HAND-BACK.
     if( joinPlan_ && joinPlan_.get() != &plan ) {
