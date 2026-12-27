@@ -9524,6 +9524,10 @@ int main()
         };
         struct DepGen : HeavyGen {
             Sim *sim = nullptr; DepLog *log = nullptr; LiveGraphPump **pump = nullptr;
+            // QBX-490: a MATERIAL TAG - 1e-5 x (material position % 500) on
+            // top of the note's level, so which material plays where can be
+            // read back from the output (the grow modes only).
+            bool tag = false;
             DepGen(std::function<void(double)> c, double sp) : HeavyGen(std::move(c), sp) {}
             void reset() override
             {
@@ -9537,6 +9541,13 @@ int main()
             {
                 if (sim && log) log->onRender();
                 HeavyGen::process(in, ob, n, ev, eo, ctx);
+                float *const *out = ob ? ob[0] : nullptr;
+                if (tag && out && ctx.has(audio::twCtxPosition))
+                    for (int c = 0; c < 2; ++c)
+                        if (out[c])
+                            for (std::uint32_t i = 0; i < n; ++i)
+                                if (out[c][i] > 0.1f)
+                                    out[c][i] += 1e-5f * (float)( ( ( ctx.position + (std::int64_t)i ) % 500 + 500 ) % 500 );
             }
         };
         // The arriving generator: 0.25 on the right channel only, and the
@@ -9591,12 +9602,31 @@ int main()
                           tJoinSilent = 0, tailJoins = 0, joinRetargets = 0;
             int           tailState = -1;
             std::int64_t  tailWritten = 0;
+            // QBX-490: the grow modes. The departing/staying generator's frames
+            // below level from the job's start (one run [from, to]); the
+            // material tag read back after the job (offset = (pos - material)
+            // mod 500 per frame: 4800 -> 300, 9600 -> 100), counted per offset
+            // from the first frame at level on.
+            std::int64_t  allLow = 0, allLowFrom = -1, allLowTo = -1;
+            std::int64_t  tagAt300 = 0, tagAt100 = 0, tagOther = 0, tagFirstOther = -1;
+            std::int64_t  tag100From = -1, tag300AfterGrow = 0;
+            std::uint64_t joinHandBacksPump = 0, joinLate = 0, joinWorkerBlocks = 0;
+            std::uint64_t joinGrows = 0, joinReopens = 0, joinReopenSilent = 0, regrows = 0,
+                          heldFrames = 0, missingFrames = 0;
         };
 
         // `mode`: 1 / 3 the disarm inside the job's first / third block, 0
         // between blocks (B), 4 inside the first block with a seek (S);
         // QBX-488: 5 New disarmed inside the first block (N), 6 New leaves
         // without a tail (L), 7 the two passes (P).
+        // QBX-490: 9 (G) Dep's lag GROWS 4800 -> 9600 inside a block after its
+        // chase (another member's latent arm), Dep staying; 10 (GD) the same
+        // grow, then Dep departs with a tail; 11 (GC) the grow once the pump
+        // plays the finished job's buffer; 12 (R) Dep departs in a plan whose
+        // tail is already HANDED OFF (Stay's: Running, or Complete - Stay costs
+        // the tail worker nothing, so it renders its cap at once); 13 (C2) mode 8
+        // with a crossfade three blocks long (the pump's fade-in is still
+        // ramping when the tail takes Dep over).
         auto run = [&](int mode, std::int64_t simFrames) {
             Outcome o;
             twEngineClock clock;
@@ -9617,8 +9647,9 @@ int main()
             DepLog *logp = &o.dep;
             auto dep = std::make_shared<twPluginSlotProcessor>(
                 env,
-                [depSlot, simp, logp, pumppp]() -> std::unique_ptr<twPlugin> {
-                    DepGen *g = new DepGen([simp](double dt) { simp->charge(dt); }, 20.0);
+                [depSlot, simp, logp, pumppp, mode]() -> std::unique_ptr<twPlugin> {
+                    DepGen *g = new DepGen([simp](double dt) { simp->charge(dt); },
+                                           mode == 14 ? 1e6 : 20.0);
                     g->sim = simp; g->log = logp; g->pump = pumppp;
                     *depSlot = g;
                     return std::unique_ptr<twPlugin>(g);
@@ -9627,6 +9658,7 @@ int main()
             dep->setChannelCount(2);
             DepGen *depGen = *depSlot;
             delete depSlot;
+            if (depGen && ( ( mode >= 9 && mode <= 11 ) || mode == 14 )) depGen->tag = true;
             dep->setEventSource(std::make_shared<OneNoteSource>(0, 100000000, 64, 2));
             dep->setLiveOwned(true);
 
@@ -9654,9 +9686,10 @@ int main()
                 return f;
             };
             // Dep is track 1 in every plan; New (when there) track 2.
-            auto makePlan = [&](std::uint32_t depLag, bool withNew, int tail) {
+            auto makePlan = [&](std::uint32_t depLag, bool withNew, int tail, int tail2 = -1) {
                 auto plan = std::make_shared<twLivePlan>();
                 plan->blockFrames = BLOCK;
+                if (mode == 13) plan->fadeFrames = 3 * (std::uint32_t)BLOCK;
                 plan->sampleRate  = rate;
                 plan->transport.playing = true;
                 plan->tracks.push_back(liveTrack(stay, "stay", 0));
@@ -9676,6 +9709,10 @@ int main()
                     plan->fluxTracks = { tail };
                     plan->fluxTag    = 7;
                     plan->tailTracks = { tail };
+                    if (tail2 >= 0) {
+                        plan->fluxTracks.push_back(tail2);
+                        plan->tailTracks.push_back(tail2);
+                    }
                 }
                 return plan;
             };
@@ -9689,20 +9726,33 @@ int main()
             auto p6  = makePlan(4800, false, -1);
             auto p7a = makePlan(0, false, -1);
             auto p7b = makePlan(0, false, 1);
+            // QBX-490: Dep's lag grows (p9); then Dep departs at it (p10); Stay
+            // departs (p12a), then Dep too, under the same - running - tail.
+            auto p9   = makePlan(9600, true, -1);
+            auto p10  = makePlan(9600, true, 1);
+            auto p12a = makePlan(4800, true, 0);
+            auto p12b = makePlan(4800, true, 0, 1);
             if (!p1->finalize() || !p2->finalize(p1.get()) || !p3->finalize(p2.get()) ||
                 !p3n->finalize(p2.get()) || !p6->finalize(p2.get()) || !p7a->finalize(p2.get()) ||
-                !p7b->finalize(p7a.get()))
+                !p7b->finalize(p7a.get()) || !p9->finalize(p2.get()) || !p10->finalize(p9.get()) ||
+                !p12a->finalize(p2.get()) || !p12b->finalize(p12a.get()))
                 return o;
             auto tail = std::make_shared<twLiveTail>(2, (length_t)rate * 4, 120, false, (length_t)rate);
             p3->tail = tail;
             p3n->tail = tail;
             p7b->tail = tail;
+            p10->tail  = tail;
+            p12a->tail = tail;
+            p12b->tail = tail;
             o.dep.tail = tail.get();
             o.nw.tail  = tail.get();
             std::vector<std::shared_ptr<twLivePlan> > disarmPlans;
             if (mode == 5)      disarmPlans = { p3n };
             else if (mode == 6) disarmPlans = { p6 };
             else if (mode == 7) disarmPlans = { p7a, p7b };
+            else if (mode == 9 || mode == 11 || mode == 14) disarmPlans = { p9 };
+            else if (mode == 10) disarmPlans = { p9, p10 };
+            else if (mode == 12) disarmPlans = { p12b };
             else                disarmPlans = { p3 };
             DepLog &departing = mode == 5 ? o.nw : o.dep;
             ring.reset(2, (std::uint32_t)BLOCK, p2->requiredRingDepth());
@@ -9760,7 +9810,7 @@ int main()
                 bool disarmed = false;
                 auto disarm = [&](bool nested) {
                     disarmed      = true;
-                    if (mode != 6) departing.disarmed = true;
+                    if (mode != 6 && mode != 9 && mode != 11 && mode != 14) departing.disarmed = true;
                     o.disarmAt    = sim.played - sim.from;
                     if (mode == 4) {
                         const std::int64_t to = sim.played + 2 * rate;
@@ -9808,8 +9858,8 @@ int main()
                 // and (S) disarm in the first (Dep not chased yet), (3) in
                 // the first block after Dep's chase on the worker.
                 newGen->hook = [&] {
-                    if (disarmed || who486 != kJoin || mode == 0 || mode == 8) return;
-                    if (mode == 3 && o.dep.joinResets == 0) return;
+                    if (disarmed || who486 != kJoin || mode == 0 || mode == 8 || mode >= 11) return;
+                    if ((mode == 3 || mode == 9 || mode == 10) && o.dep.joinResets == 0) return;
                     disarm(true);
                 };
 
@@ -9824,8 +9874,22 @@ int main()
                 pump.setPlan(p2, /*keptReposition=*/true);
                 while (sim.played < at + simFrames && guard < 4000000) {
                     // (C): once the pump plays the finished job's buffer.
-                    if (!disarmed && mode == 8 && pump.joinActiveForTest() &&
-                        pump.rechaseFadeIns() > 0)
+                    if (!disarmed && ( mode == 8 || mode == 11 || mode == 13 ) &&
+                        pump.joinActiveForTest() && pump.rechaseFadeIns() > 0)
+                        disarm(false);
+                    // (GL): a light re-chase is heard at `want` itself (no
+                    // fade): once the pump has played two blocks of it.
+                    if (!disarmed && mode == 14 && pump.joinActiveForTest() &&
+                        sim.played >= at + 2 * BLOCK)
+                        disarm(false);
+                    // (R): Stay departs first (its tail handed off), then Dep
+                    // departs under the same tail.
+                    if (mode == 12 && !disarmed && pump.joinActiveForTest() &&
+                        sim.played >= at + 2 * BLOCK && tail->state() == twLiveTail::State::Pending &&
+                        o.handoffAt < 0 && !pump.plan().get()->tail)
+                        pump.setPlan(p12a);
+                    if (mode == 12 && !disarmed && pump.joinActiveForTest() && o.handoffAt >= 0 &&
+                        tail->state() != twLiveTail::State::Pending)
                         disarm(false);
                     if (!disarmed && mode == 0 && pump.joinActiveForTest() &&
                         sim.played >= at + 4 * BLOCK)
@@ -9898,6 +9962,42 @@ int main()
                     o.depAtEnd = sim.rec0[e] > 0.74f;
                     o.nwAtEnd  = sim.rec1[e] - sim.rec0[e] > 0.24f;
                 }
+                // QBX-490: Dep from the job's start (mode 9 / 11: it stays).
+                o.joinHandBacksPump = pump.joinHandBacks();
+                o.joinLate          = pump.joinLate();
+                o.joinGrows         = pump.joinGrows();
+                o.joinReopens       = pump.joinReopens();
+                o.joinReopenSilent  = pump.joinReopenSilent();
+                o.regrows           = pump.joinRegrowsForTest();
+                o.heldFrames        = pump.joinHeldFramesForTest();
+                o.missingFrames     = pump.joinMissingFramesForTest();
+                std::int64_t sinceLow = 0;
+                const std::int64_t settle = (std::int64_t)( mode == 13 ? 3 * BLOCK : 120 ) + 2;
+                for (std::size_t i = 0; i < (std::size_t)lowEnd && i < sim.rec0.size(); ++i) {
+                    const float v = sim.rec0[i];
+                    if (v < 0.74f) {
+                        sinceLow = 0;
+                        ++o.allLow;
+                        if (o.allLowFrom < 0) o.allLowFrom = (std::int64_t)i;
+                        o.allLowTo = (std::int64_t)i;
+                        continue;
+                    }
+                    if (!depGen || !depGen->tag || o.allLowFrom < 0) continue;   // from the job on
+                    // Past a fade-in: the tag is exact only at full level.
+                    if (++sinceLow < settle) continue;
+                    const long k   = std::lround((double)( v - 0.75f ) / 1e-5);
+                    const long off = (long)( ( ( ( at + (std::int64_t)i ) - k ) % 500 + 500 ) % 500 );
+                    if (off == 300) {
+                        ++o.tagAt300;
+                        if (o.tag100From >= 0) ++o.tag300AfterGrow;
+                    } else if (off == 100) {
+                        ++o.tagAt100;
+                        if (o.tag100From < 0) o.tag100From = (std::int64_t)i;
+                    } else {
+                        ++o.tagOther;
+                        if (o.tagFirstOther < 0) o.tagFirstOther = (std::int64_t)i;
+                    }
+                }
             });
             th.join();
             pumpp = nullptr;
@@ -9934,14 +10034,20 @@ int main()
         // QBX-482's bound for a re-chase's gap: chase + catch-up + 12 blocks.
         const std::int64_t gapBound =
             (std::int64_t)( ( (double)preRoll / 20.0 ) * 20.0 / 19.0 ) + 12 * (std::int64_t)BLOCK;
-        const char *tags[9] = { "(B) disarm between the job's blocks", "(1) disarm inside its first block",
+        const char *tags[15] = { "(B) disarm between the job's blocks", "(1) disarm inside its first block",
                                 "", "(3) disarm inside a block after Dep's chase",
                                 "(S) disarm and seek inside its first block",
                                 "(N) the ARRIVING track disarmed inside the first block",
                                 "(L) the arriving track leaves without a tail",
                                 "(P) two passes: New leaves and D moves back, then Dep departs",
-                                "(C) Dep disarmed once the pump plays the finished job's buffer" };
-        const int modes[8] = { 1, 3, 0, 4, 5, 6, 7, 8 };
+                                "(C) Dep disarmed once the pump plays the finished job's buffer",
+                                "(G) Dep's lag GROWS 4800 -> 9600 inside a block after its chase",
+                                "(GD) the grow, then Dep departs with a tail",
+                                "(GC) the grow once the pump plays the finished job's buffer",
+                                "(R) Dep departs under a tail already RUNNING (Stay's)",
+                                "(C2) (C) with a crossfade three blocks long",
+                                "(GL) (GC) with a LIGHT Dep (done at the margin, heard at want)" };
+        const int modes[9] = { 1, 3, 0, 4, 5, 6, 7, 8, 13 };
         for (int m : modes) {
             const Outcome o = run(m, 4 * rate);
             show(tags[m], o);
@@ -9957,7 +10063,7 @@ int main()
                    (long long)o.nw.joinAfterTail, (long long)o.nw.pumpAfterDisarm,
                    (long long)o.nw.tailResets, (long long)o.nw.joinResets);
             const bool seek    = m == 4;
-            const bool depGoes = m == 0 || m == 1 || m == 3 || m == 4 || m == 7 || m == 8;
+            const bool depGoes = m == 0 || m == 1 || m == 3 || m == 4 || m == 7 || m == 8 || m == 13;
             const bool tailed  = m != 6;
             const DepLog &dl   = m == 5 ? o.nw : o.dep;
             CHECK(o.rechases == 1 && o.joinCancels == ( seek ? 1u : 0u ) && o.deferrals == 0 &&
@@ -9971,7 +10077,7 @@ int main()
             if (tailed)
                 CHECK(seek ? ( o.tJoinHandOvers == 0 && o.tJoinLate == 1 )
                            : ( o.tJoinHandOvers == 1 && o.tJoinLate == 0 &&
-                               ( m == 8 ? o.tJoinGap == 0 : o.tJoinGap > 0 ) &&
+                               ( m == 8 || m == 13 ? o.tJoinGap == 0 : o.tJoinGap > 0 ) &&
                                (std::int64_t)o.tJoinGap <= gapBound ),
                       "QBX-488: the join hands its processors to the tail AT ITS FRONTIER, the "
                       "tail having played the job's buffer from within the join's bound ((S): the "
@@ -10006,6 +10112,83 @@ int main()
                       ( seek || ( o.maxStep < 0.01f && o.maxStep1 < 0.01f ) ),
                   "QBX-486/488: the staying track never goes without, no chase miss, nothing "
                   "doubled, no step (faded out and in)");
+        }
+
+        // QBX-490: A LAG THAT GROWS WHILE THE JOB RUNS, and a departure under
+        // a tail that is already running.
+        for (int m : { 9, 10, 11, 12, 14 }) {
+            const Outcome o = run(m, 4 * rate);
+            show(tags[m], o);
+            printf("    joinDrops=%llu newResets=%d allLow=%lld [%lld, %lld] depLow=%lld [%lld, %lld] "
+                   "atEnd=%d newLow=%lld [%lld, %lld] atEnd=%d maxStepRight=%.4f gapBound=%lld\n"
+                   "    tag: at300=%lld at100=%lld other=%lld (first %lld) 100From=%lld "
+                   "300AfterGrow=%lld pumpHandBacks=%llu pumpLate=%llu\n",
+                   (unsigned long long)o.joinDrops, o.nwResetsTotal, (long long)o.allLow,
+                   (long long)o.allLowFrom, (long long)o.allLowTo, (long long)o.depLow,
+                   (long long)o.depLowFrom, (long long)o.depLowTo, (int)o.depAtEnd,
+                   (long long)o.nwLow, (long long)o.nwLowFrom, (long long)o.nwLowTo, (int)o.nwAtEnd,
+                   o.maxStep1, (long long)gapBound, (long long)o.tagAt300, (long long)o.tagAt100,
+                   (long long)o.tagOther, (long long)o.tagFirstOther, (long long)o.tag100From,
+                   (long long)o.tag300AfterGrow, (unsigned long long)o.joinHandBacksPump,
+                   (unsigned long long)o.joinLate);
+            printf("    grows=%llu reopens=%llu reopenSilent=%llu regrows=%llu held=%llu missing=%llu\n",
+                   (unsigned long long)o.joinGrows, (unsigned long long)o.joinReopens,
+                   (unsigned long long)o.joinReopenSilent, (unsigned long long)o.regrows,
+                   (unsigned long long)o.heldFrames, (unsigned long long)o.missingFrames);
+            const bool grow = m != 12;
+            CHECK(o.rechases == 1 && o.joinCancels == 0 && o.misses == 0 && !o.pumpBlocked &&
+                      o.joinLate == 0 && o.joinHandBacksPump == 1,
+                  "QBX-490: the job is NOT cancelled - by a lag that grows, nor by a departure under a "
+                  "tail already handed off - no chase miss, handed back on time");
+            CHECK(o.depResetsTotal == 1 && o.dep.joinResets == 1 && o.nwResetsTotal == 1,
+                  "QBX-490: each processor is chased ONCE, by the job (no second chase, on the "
+                  "worker, the pump or the tail)");
+            // (GL): New and the light Dep arrive at `want` with no fade (the
+            // arm seam's rule for a light arrival): the right channel steps
+            // there, as on main.
+            CHECK(o.stayDark == 0 && o.doubled == 0 && o.maxStep < 0.01f && ( m == 14 || o.maxStep1 < 0.01f ),
+                  "QBX-490: the staying track never goes without, nothing doubled, no step (the "
+                  "grow's seam crossfaded)");
+            if (grow) {
+                CHECK(o.joinGrows == 1 && o.joinRetargets == 1 && o.regrows == 1 &&
+                          o.joinReopens == ( m == 11 || m == 14 ? 1u : 0u ) && o.joinReopenSilent == 0,
+                      "QBX-490: the grown lag RETARGETS the job (the worker takes it once); a job "
+                      "already Complete is reopened for it");
+                CHECK(o.tagAt100 > 0 && o.tag300AfterGrow == 0 && o.tagOther <= 120,
+                      "QBX-490: after the grow the generator plays its material at the NEW lag "
+                      "(material tag), the old one never again; only the seam's crossfade between");
+                CHECK(o.depAtEnd && o.nwAtEnd && o.nwResetsTotal == 1,
+                      "QBX-490: the generator and the arriving track sound to the end");
+            }
+            if (m == 9 || m == 10)
+                CHECK(o.allLow > 0 && o.allLow == o.allLowTo - o.allLowFrom + 1 && o.allLow <= gapBound,
+                      "QBX-490 (G)/(GD): the generator's gap is ONE run within the join's bound (the "
+                      "grow inside it costs nothing heard)");
+            if (m == 11)
+                CHECK(o.heldFrames > 0 && o.missingFrames == 0 && o.tagAt300 > 0 && o.tagOther >= 100 &&
+                          o.allLow == o.allLowTo - o.allLowFrom + 1 &&
+                          o.allLowTo < o.disarmAt + 2 * (std::int64_t)BLOCK,
+                      "QBX-490 (GC): reopened, the generator holds its run and plays the difference "
+                      "again from its history - no frame below level after the grow");
+            if (m == 14)
+                CHECK(o.heldFrames > 0 && o.missingFrames <= 9600 - 4800 &&
+                          o.allLow <= ( 9600 - 4800 ) + 2 * 120,
+                      "QBX-490 (GL): a light generator whose history does not reach back far enough "
+                      "is silent only for the material it never rendered, faded out and in");
+            if (m == 10)
+                CHECK(o.handoffs == 1 && o.tailJoins == 1 && o.tJoinHandOvers == 1 && o.tJoinLate == 0 &&
+                          (std::int64_t)o.tJoinGap <= gapBound && o.dep.tailWhileJoined == 0 &&
+                          o.dep.joinAfterTail == 0 && o.dep.pumpAfterDisarm == 0 &&
+                          o.dep.tailResets == 0 && o.dep.tailRenders > 0 && o.deferrals == 0,
+                      "QBX-490 (GD): the grown generator departs: the tail plays the job's buffer and "
+                      "takes it over at the frontier, never two renderers");
+            if (m == 12)
+                CHECK(o.joinDrops == 1 && o.dep.pumpAfterDisarm == 0 && o.nwAtEnd &&
+                          o.nwLow == o.nwLowTo - o.nwLowFrom + 1 && o.nwLow <= gapBound &&
+                          o.deferrals == 0,
+                      "QBX-490 (R): Dep departing under a tail already handed off is DROPPED from the "
+                      "job, which goes on: the arriving track comes in from the job once, never "
+                      "re-chased on the pump");
         }
     }
 

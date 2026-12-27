@@ -149,14 +149,38 @@ public:
     // caller that reads this false knows no block renders the dropped
     // processor any more.
     bool inBlock() const { return busy_.load( std::memory_order_seq_cst ); }
-    // PUMP THREAD: an adopted plan SHRANK re-chase `e`'s lag (another
-    // member's latent effect left: D moved back). Its material moves
-    // FORWARD by the difference, which the worker renders through at its
-    // next block (the generator's live catch-up, output discarded: no reset,
-    // no second chase) and renders on at `lag`. A lag that GROWS cannot be
-    // rendered through (the material would go back) and cancels the job, as
-    // before. The lag the job renders `e` at now: rechaseLag().
+    // PUMP THREAD: an adopted plan MOVED re-chase `e`'s lag. No second
+    // chase either way (QBX-490, playback inv. 36 (b) as amended):
+    //   SHRANK (another member's latent effect left: D moved back) - its
+    //   material moves FORWARD by the difference, which the worker renders
+    //   through at its next block (the generator's live catch-up, output
+    //   discarded) and renders on at `lag`;
+    //   GREW (another member's latent arm) - its material moves BACK by the
+    //   difference. The generator is not reset: it HOLDS its run while the
+    //   job plays the difference again from the generator's own output (the
+    //   history, kept by material position), crossfaded over the plan's
+    //   fadeFrames from the old run's continuation at the block where the
+    //   worker takes the new lag - as a growing alignment delay repeats its
+    //   difference once (dec11a35). Material the generator never rendered
+    //   (before its chase, or older than kHistorySeconds) is silence, and
+    //   the first frames after it fade in. The job completes only once every
+    //   held generator renders in step again (its material at the frontier
+    //   is the frontier minus its lag), so whoever renders it from there
+    //   continues its run.
+    // A generator not chased yet simply chases at the new lag. The lag the
+    // job renders `e` at now: rechaseLag().
     void          retargetRechase( std::size_t e, std::uint32_t lag );
+    // PUMP THREAD (QBX-490): a job Complete but not handed back whose plan
+    // moved a held generator's lag RUNS AGAIN - the worker renders on from
+    // its frontier at the new lag (the consumers read the buffer below the
+    // frontier while it runs, as the hand-back tail already does) and
+    // completes again once in step. False - nothing changed - when it is
+    // not Complete or it gave up. The caller posts it to the worker again.
+    bool          reopen();
+    bool          reopened() const { return reopened_.load( std::memory_order_acquire ); }
+    // The generator's history: the frames of its own output kept by
+    // material position (allocated with the job, per re-chase).
+    static constexpr int kHistorySeconds = 1;
     std::uint32_t rechaseLag( std::size_t e ) const
     { return e < rechase_.size() ? rlag_[e].load( std::memory_order_acquire ) : 0u; }
     std::uint64_t retargets() const { return retargets_.load( std::memory_order_relaxed ); }
@@ -173,6 +197,15 @@ public:
     std::uint64_t blocksRendered() const { return blocks_.load( std::memory_order_relaxed ); }
     std::uint64_t framesRendered() const { return frames_.load( std::memory_order_relaxed ); }
     std::uint64_t frozenMisses()   const { return frozenMisses_.load( std::memory_order_relaxed ); }
+    // QBX-490: grown lags the worker took (each a seam, crossfaded), frames
+    // it played from a generator's history, and frames silent because the
+    // generator never rendered that material (or it was older than the
+    // history).
+    std::uint64_t regrows()        const { return regrows_.load( std::memory_order_relaxed ); }
+    std::uint64_t heldFrames()     const { return heldFrames_.load( std::memory_order_relaxed ); }
+    std::uint64_t missingFrames()  const { return missingFrames_.load( std::memory_order_relaxed ); }
+    // Every held generator renders in step with the job (worker-written).
+    bool          inStep() const { return inStep_.load( std::memory_order_acquire ); }
 
     // twLiveWorkerJob (the worker thread).
     bool     workerStep( const twLivePlan &plan ) override;
@@ -211,6 +244,33 @@ private:
     std::unique_ptr<std::atomic<char>[]>          tdrop_;
     std::size_t                                   nTracks_ = 0;
     std::atomic<std::uint64_t> retargets_{ 0 };
+
+    // QBX-490 (worker-owned): per re-chase, whether the worker has rendered
+    // it (its chase), the material position its run has reached (the slot's
+    // continuity), the HISTORY - its output by material position, a ring of
+    // histCap_ frames per channel - from material histFrom_ on, and the
+    // seam's crossfade (the old run's material cursor, frames done).
+    // Allocated in the constructor (the pump's adoption).
+    bool renderStep_( const twLivePlan &plan, bool &nap );
+    void bringForward_( std::size_t e, const twLivePlan &plan, offset_t to, std::uint32_t lag );
+    void readHistory_( std::size_t e, offset_t mat, length_t n, float *dst, std::size_t stride,
+                       bool ramp );
+    std::vector<char>                 chased_;
+    std::vector<offset_t>             mat_;
+    std::vector<offset_t>             histFrom_;
+    std::vector<offset_t>             rampFrom_;   // fade in from here (missing history before it)
+    std::vector<offset_t>             xOld_;       // the old run's material cursor in a seam
+    std::vector<std::uint32_t>        xDone_;      // frames of the seam's crossfade done
+    std::vector<std::vector<float> >  hist_;
+    length_t                          histCap_ = 0;
+    std::vector<float>                xscratch_;   // the old run's frames in a seam
+    std::vector<float>                oscratch_;   // the block assembled from the history
+    std::uint32_t                     fade_ = 0;
+    std::atomic<bool>                 reopened_{ false };
+    std::atomic<bool>                 inStep_{ true };
+    std::atomic<std::uint64_t>        regrows_{ 0 };
+    std::atomic<std::uint64_t>        heldFrames_{ 0 };
+    std::atomic<std::uint64_t>        missingFrames_{ 0 };
 
     std::atomic<int>      state_{ (int)State::Running };
     std::atomic<offset_t> written_{ 0 };

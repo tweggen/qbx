@@ -5,6 +5,13 @@
 #include "tw/plugins/twpluginslotproc.h"
 
 #include <algorithm>
+#include <chrono>
+#include <limits>
+#include <thread>
+
+namespace {
+constexpr offset_t kNoRamp = std::numeric_limits<offset_t>::min();
+}
 
 twLiveJoin::twLiveJoin( const twLivePlan &plan, const std::vector<char> &mask, std::vector<int> roots,
                         offset_t from, offset_t want, const twLiveRenderState &pumpRs,
@@ -52,7 +59,21 @@ twLiveJoin::twLiveJoin( const twLivePlan &plan, const std::vector<char> &mask, s
     if( !rechase_.empty() ) {
         rscratch_.assign( widest * (std::size_t)block_, 0.0f );
         rptrs_.assign( widest, nullptr );
+        // QBX-490: each generator's HISTORY (its output by material
+        // position) and the seam's scratch - here, with the rest of the job.
+        fade_    = plan.fadeFrames;
+        histCap_ = std::max<length_t>( cap_, (length_t)std::max( plan.sampleRate, 1 ) * kHistorySeconds );
+        xscratch_.assign( widest * (std::size_t)block_, 0.0f );
+        oscratch_.assign( widest * (std::size_t)block_, 0.0f );
+        for( const Rechase &r : rechase_ )
+            hist_.emplace_back( (std::size_t)r.channels * (std::size_t)histCap_, 0.0f );
     }
+    chased_.assign( rechase_.size(), 0 );
+    mat_.assign( rechase_.size(), 0 );
+    histFrom_.assign( rechase_.size(), 0 );
+    rampFrom_.assign( rechase_.size(), kNoRamp );
+    xOld_.assign( rechase_.size(), -1 );
+    xDone_.assign( rechase_.size(), 0u );
     // QBX-488: the per-re-chase lag (retargetRechase()) and the drop flags.
     rlag_.reset( new std::atomic<std::uint32_t>[rechase_.size() > 0 ? rechase_.size() : 1] );
     rdrop_.reset( new std::atomic<char>[rechase_.size() > 0 ? rechase_.size() : 1] );
@@ -114,6 +135,76 @@ void twLiveJoin::retargetRechase( std::size_t e, std::uint32_t lag )
         retargets_.fetch_add( 1, std::memory_order_relaxed );
 }
 
+bool twLiveJoin::reopen()
+{
+    if( gaveUp() ) return false;
+    inStep_.store( false, std::memory_order_release );
+    reopened_.store( true, std::memory_order_release );
+    int expect = (int)State::Complete;
+    if( state_.compare_exchange_strong( expect, (int)State::Running, std::memory_order_seq_cst ) )
+        return true;
+    return expect == (int)State::Running;
+}
+
+// QBX-490: render re-chase `e`'s generator forward, from where its run is,
+// to material `to` (exclusive), into its history. Each call continues the
+// slot's run (startPos - lag is exactly where it ended), so the slot never
+// sees a reposition here - but at the first one, its chase.
+void twLiveJoin::bringForward_( std::size_t e, const twLivePlan &plan, offset_t to, std::uint32_t lag )
+{
+    const Rechase &r = rechase_[e];
+    const std::size_t B   = (std::size_t)block_;
+    const std::size_t cap = (std::size_t)histCap_;
+    while( mat_[e] < to ) {
+        const length_t k = (length_t)std::min<offset_t>( (offset_t)B, to - mat_[e] );
+        const std::size_t ch = rptrs_.size();
+        for( std::size_t c = 0; c < ch; ++c ) rptrs_[c] = rscratch_.data() + c * B;
+        std::fill( rscratch_.begin(), rscratch_.end(), 0.0f );
+        r.proc->render( nullptr, rptrs_.data(), k, mat_[e] + (offset_t)lag, /*positional=*/true,
+                        plan.sampleRate, nullptr, nullptr, 0, nullptr, 0, lag );
+        for( idx_t c = 0; c < r.channels; ++c ) {
+            const float *src = rscratch_.data() + (std::size_t)c * B;
+            float *ring = hist_[e].data() + (std::size_t)c * cap;
+            const std::size_t at    = (std::size_t)( mat_[e] % (offset_t)cap );
+            const std::size_t first = std::min<std::size_t>( (std::size_t)k, cap - at );
+            std::copy( src, src + first, ring + at );
+            if( first < (std::size_t)k ) std::copy( src + first, src + k, ring );
+        }
+        mat_[e] += (offset_t)k;
+    }
+}
+
+// QBX-490: material [m0, m0 + n) of re-chase `e` from its history. Material
+// it never rendered (before its chase, or older than the history) is
+// silence; with `ramp`, the frames after such a hole fade in over the
+// plan's crossfade (rampFrom_).
+void twLiveJoin::readHistory_( std::size_t e, offset_t m0, length_t n, float *dst, std::size_t stride,
+                               bool ramp )
+{
+    const Rechase &r = rechase_[e];
+    const std::size_t cap   = (std::size_t)histCap_;
+    const offset_t    floor = std::max<offset_t>( histFrom_[e], mat_[e] - (offset_t)histCap_ );
+    std::uint64_t missing = 0;
+    for( idx_t c = 0; c < r.channels; ++c ) {
+        const float *ring = hist_[e].data() + (std::size_t)c * cap;
+        float *d = dst + (std::size_t)c * stride;
+        for( length_t i = 0; i < n; ++i ) {
+            const offset_t m = m0 + (offset_t)i;
+            if( m < floor || m >= mat_[e] ) {
+                d[i] = 0.0f;
+                if( c == 0 ) ++missing;
+                continue;
+            }
+            float v = ring[(std::size_t)( m % (offset_t)cap )];
+            if( ramp && rampFrom_[e] != kNoRamp && m >= rampFrom_[e] && fade_ > 0 &&
+                m - rampFrom_[e] < (offset_t)fade_ )
+                v *= (float)( m - rampFrom_[e] ) / (float)fade_;
+            d[i] = v;
+        }
+    }
+    if( ramp && missing ) missingFrames_.fetch_add( missing, std::memory_order_relaxed );
+}
+
 bool twLiveJoin::copyRoot( std::size_t r, offset_t pos, length_t n, float *dst,
                            std::size_t stride, bool running ) const
 {
@@ -160,6 +251,17 @@ bool twLiveJoin::copyRechase( std::size_t e, offset_t pos, length_t n, float *ds
 
 bool twLiveJoin::workerStep( const twLivePlan &plan )
 {
+    bool nap = false;
+    const bool more = renderStep_( plan, nap );
+    // QBX-490: ahead of the pump while a held generator plays its history
+    // (it cannot complete out of step): a short nap, outside the busy
+    // window, instead of a spin - as the tail's wait for the job.
+    if( nap ) std::this_thread::sleep_for( std::chrono::microseconds( 200 ) );
+    return more;
+}
+
+bool twLiveJoin::renderStep_( const twLivePlan &plan, bool &nap )
+{
     // The protocol of twLiveTail::renderBlock(): busy first, THEN the state,
     // both seq_cst, so a canceller that reads busy_ false after its store
     // knows this block will not start (idle()).
@@ -169,6 +271,15 @@ bool twLiveJoin::workerStep( const twLivePlan &plan )
 
     const length_t B   = block_;
     const bool     pre = pos_ < want_;
+    // QBX-490: OUT OF STEP (a grown lag: a held generator plays its history)
+    // the job cannot complete; it renders on ahead of the pump only as far
+    // as its buffer holds what the consumers have not read: the pump reads
+    // at its block, the tail at most 3 past it - inside the margin.
+    if( !pre && !inStep_.load( std::memory_order_acquire ) &&
+        pos_ >= pumpAt_.load( std::memory_order_acquire ) + (offset_t)( margin_ + 2 ) * (offset_t)B ) {
+        nap = true;
+        return true;
+    }
     length_t       n   = pre ? (length_t)std::min<offset_t>( (offset_t)B, want_ - pos_ ) : B;
     // ON THE PUMP'S GRID. The frontier is where the pump's own render takes
     // over, so it must be a position the pump renders a block at: the pump
@@ -202,38 +313,91 @@ bool twLiveJoin::workerStep( const twLivePlan &plan )
     // job - so the reset, the chase and the pre-roll are made HERE.
     if( !pre && !rechase_.empty() ) {
         const std::size_t cap = (std::size_t)cap_;
+        bool step = true;
         for( std::size_t e = 0; e < rechase_.size(); ++e ) {
             const Rechase &r = rechase_[e];
             if( !r.proc || rechaseDropped( e ) ) continue;
-            // QBX-488: A RETARGET. The pump adopted a plan that shrank this
-            // generator's lag while the job ran (D moved back: the latent
-            // member that moved it left). Its material moves FORWARD by the
-            // difference: rendered through here (the live catch-up, output
-            // discarded - plugins inv. 45a's mechanism, past its bound, as
-            // the pump's excused catch-up), not reset and chased again. A
-            // generator not chased yet (its first render here is its
-            // reposition) simply chases at the new lag.
-            const std::uint32_t lag = rlag_[e].load( std::memory_order_acquire );
-            if( lag != rlagDone_[e] ) {
-                if( lag < rlagDone_[e] )
-                    (void)r.proc->catchUpLive( pos_, plan.sampleRate, lag,
-                                               (length_t)( rlagDone_[e] - lag ) );
+            const std::uint32_t lag   = rlag_[e].load( std::memory_order_acquire );
+            const offset_t      need0 = pos_ - (offset_t)lag;
+            if( !chased_[e] ) {
+                // Its first render here is its reposition (the pump forgot
+                // its continuity when it posted the job): the reset, the
+                // chase and the pre-roll are made HERE, at the lag the job
+                // holds now - a retarget before the chase costs nothing.
+                chased_[e]   = 1;
+                mat_[e]      = need0;
+                histFrom_[e] = need0;
+                rlagDone_[e] = lag;
+            } else if( lag != rlagDone_[e] ) {
+                // QBX-488: A RETARGET that SHRANK the lag (D moved back): the
+                // material moves FORWARD by the difference, rendered through
+                // below (the live catch-up, output discarded - plugins inv.
+                // 45a's mechanism, past its bound, as the pump's excused
+                // catch-up), not reset and chased again.
+                // QBX-490: one that GREW it (another member's latent arm):
+                // the material moves BACK by the difference. No reset, no
+                // second chase: the generator holds its run while the block
+                // plays the difference again from its history, and the seam
+                // crossfades from the old run's continuation (as a growing
+                // alignment delay repeats its difference once, dec11a35).
+                if( lag > rlagDone_[e] ) {
+                    xOld_[e]  = pos_ - (offset_t)rlagDone_[e];
+                    xDone_[e] = 0;
+                    const offset_t floor = std::max<offset_t>( histFrom_[e], mat_[e] - (offset_t)histCap_ );
+                    rampFrom_[e] = need0 < floor ? floor : kNoRamp;
+                    regrows_.fetch_add( 1, std::memory_order_relaxed );
+                    TW_LOGD( "playback", "[live] join: a held generator's lag grew %u -> %u at %lld; it "
+                             "holds its run and plays %lld frames again from its history",
+                             (unsigned)rlagDone_[e], (unsigned)lag, (long long)pos_,
+                             (long long)( mat_[e] - need0 ) );
+                }
                 rlagDone_[e] = lag;
             }
-            const std::size_t ch = rptrs_.size();
-            for( std::size_t c = 0; c < ch; ++c ) rptrs_[c] = rscratch_.data() + c * (std::size_t)B;
-            std::fill( rscratch_.begin(), rscratch_.end(), 0.0f );
-            r.proc->render( nullptr, rptrs_.data(), n, pos_, /*positional=*/true, plan.sampleRate,
-                            nullptr, nullptr, 0, nullptr, 0, lag );
+            if( need0 > mat_[e] ) {
+                if( !r.proc->catchUpLive( pos_, plan.sampleRate, lag, (length_t)( need0 - mat_[e] ) ) )
+                    histFrom_[e] = need0;   // the slot's own rule repositions it at the block
+                mat_[e] = need0;
+            }
+            const offset_t matBefore = mat_[e];
+            // The seam's old run reads ahead of the new one.
+            const bool     seam = xOld_[e] >= 0 && xDone_[e] < fade_;
+            const length_t xk   = seam ? (length_t)std::min<std::uint64_t>( (std::uint64_t)n,
+                                                                            (std::uint64_t)( fade_ - xDone_[e] ) )
+                                       : 0;
+            offset_t to = need0 + (offset_t)n;
+            if( seam ) to = std::max<offset_t>( to, xOld_[e] + (offset_t)xk );
+            bringForward_( e, plan, to, lag );
+            float *out = oscratch_.data();
+            readHistory_( e, need0, n, out, (std::size_t)B, /*ramp=*/true );
+            if( need0 < matBefore )
+                heldFrames_.fetch_add( (std::uint64_t)std::min<offset_t>( (offset_t)n, matBefore - need0 ),
+                                       std::memory_order_relaxed );
+            if( seam ) {
+                readHistory_( e, xOld_[e], xk, xscratch_.data(), (std::size_t)B, /*ramp=*/false );
+                for( idx_t c = 0; c < r.channels; ++c ) {
+                    float       *o = out + (std::size_t)c * (std::size_t)B;
+                    const float *x = xscratch_.data() + (std::size_t)c * (std::size_t)B;
+                    for( length_t i = 0; i < xk; ++i ) {
+                        const float g = (float)( xDone_[e] + (std::uint32_t)i ) / (float)fade_;
+                        o[i] = x[i] * ( 1.0f - g ) + o[i] * g;
+                    }
+                }
+                xDone_[e] += (std::uint32_t)xk;
+                xOld_[e]  += (offset_t)xk;
+                if( xDone_[e] >= fade_ ) xOld_[e] = -1;
+            }
             for( idx_t c = 0; c < r.channels; ++c ) {
-                const float *s = rscratch_.data() + (std::size_t)c * (std::size_t)B;
+                const float *src = out + (std::size_t)c * (std::size_t)B;
                 float *ring = rbuf_[e].data() + (std::size_t)c * cap;
                 const std::size_t at    = (std::size_t)( pos_ % (offset_t)cap );
                 const std::size_t first = std::min<std::size_t>( (std::size_t)n, cap - at );
-                std::copy( s, s + first, ring + at );
-                if( first < (std::size_t)n ) std::copy( s + first, s + n, ring );
+                std::copy( src, src + first, ring + at );
+                if( first < (std::size_t)n ) std::copy( src + first, src + n, ring );
             }
+            // In step once its run is where the next block reads.
+            if( mat_[e] != pos_ + (offset_t)n - (offset_t)lag || xOld_[e] >= 0 ) step = false;
         }
+        inStep_.store( step, std::memory_order_release );
     }
 
     if( !pre ) {
@@ -306,7 +470,9 @@ bool twLiveJoin::workerStep( const twLivePlan &plan )
     // twLiveTail::kJoinAheadBlocks (3) past the pump, inside the margin, so
     // the frontier is ahead of both consumers.
     const offset_t at = pumpAt_.load( std::memory_order_acquire );
-    bool done = pos_ >= at + (offset_t)margin_ * (offset_t)B;
+    // QBX-490: and only IN STEP - every held generator's run where the
+    // frontier reads it - so whoever renders it from there continues it.
+    bool done = pos_ >= at + (offset_t)margin_ * (offset_t)B && inStep_.load( std::memory_order_acquire );
     // GIVING UP: more than the 4 s cap behind the pump (slower than
     // realtime, it would never catch up); the pump takes the tracks back
     // late and their own continuity rule (a reposition) decides.
