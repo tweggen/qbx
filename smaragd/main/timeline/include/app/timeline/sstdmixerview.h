@@ -807,8 +807,13 @@ public:
     // FADE handle, at the geometry the renderer draws it with -- never an
     // approximation of it, which is how a synthesized gesture starts testing
     // something other than the control a hand would hit.
+    // GrabLoopMarker + k (QBX-491): land inside loop boundary k's GRAB HANDLE
+    // (k >= 1), the box sClipWindowLoopHandleRect gives and loopMarkerAt hit-
+    // tests, at boundary k of the window loopMarkerAt reads. False when that
+    // boundary has no handle (not looping, k past the end, segments too
+    // narrow to draw one): a hand could not grab it either.
     enum ClipGrab { GrabStart = 0, GrabEnd = 1, GrabBody = 2, GrabTag = 3,
-                    GrabFadeIn = 4, GrabFadeOut = 5 };
+                    GrabFadeIn = 4, GrabFadeOut = 5, GrabLoopMarker = 64 };
     // Testkit: run the REAL Group/Ungroup context-menu slots on `t`. The index
     // arithmetic in those slots is the whole risk, so it must be the thing
     // under test rather than a re-spelling of it in a qxa script.
@@ -822,7 +827,8 @@ public:
     // clip of row `rowIdx` (the same clip numbering as dragClipEdge).
     QString describeFadeHandles( int rowIdx, int clipIdx );
     // `phase`: 0 = press, move and release; 1 = press and move, leaving the
-    // drag HELD; 2 = release a held drag where its move left it (QBX-466).
+    // drag HELD; 2 = release a held drag where its move left it (QBX-466);
+    // 3 = move a held drag on to `dropTime` (QBX-489).
     bool dragClipEdge( int rowIdx, int clipIdx, int grabWhere, offset_t dropTime,
                        bool upperHalf, Qt::KeyboardModifiers mods = Qt::NoModifier,
                        int phase = 0 );

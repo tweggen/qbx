@@ -44,6 +44,10 @@ void SDragClipEdgeAction::writeXml( QDomElement &elem ) const
 {
     elem.setAttribute( "track", track_ );
     elem.setAttribute( "clip", clip_ );
+    if( grabWhere_ > 64 ) {
+        elem.setAttribute( "edge", "loopmarker" );
+        elem.setAttribute( "marker", grabWhere_ - 64 );
+    } else
     elem.setAttribute( "edge", grabWhere_ == 1 ? "end"
                              : grabWhere_ == 2 ? "body"
                              : grabWhere_ == 3 ? "tag"
@@ -79,12 +83,24 @@ bool SDragClipEdgeAction::readXml( const QDomElement &elem, int /*version*/ )
     }
 
     QString edge = elem.attribute( "edge", "end" );
+    bool ok0 = false;
     if( edge == "end" )       grabWhere_ = 1;
     else if( edge == "start") grabWhere_ = 0;
     else if( edge == "body" ) grabWhere_ = 2;
     else if( edge == "tag" )  grabWhere_ = 3;   // proposal 41 D15/M7
     else if( edge == "fadein" )  grabWhere_ = 4;   // proposal 43 N5 UI
     else if( edge == "fadeout" ) grabWhere_ = 5;
+    else if( edge == "loopmarker" ) {
+        // QBX-491: loop boundary `marker` (1 = the first repetition's start),
+        // SStdMixerView::GrabLoopMarker + k.
+        const int k = elem.attribute( "marker", "1" ).toInt( &ok0 );
+        if( !ok0 || k < 1 ) {
+            qWarning() << "SDragClipEdgeAction::readXml: marker must be >= 1, got"
+                       << elem.attribute( "marker" );
+            return false;
+        }
+        grabWhere_ = 64 + k;
+    }
     else {
         qWarning() << "SDragClipEdgeAction::readXml: unknown edge:" << edge;
         return false;

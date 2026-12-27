@@ -29,7 +29,9 @@
   and building one is out of scope for this fix. Its code path is the
   identical `tgt.win`/`tgt.cut` pattern the two gated branches use (see
   SMVActualView::mouseMoveEvent's `clipDragIsLoopMarker_` branch), reviewed
-  by hand. Also not gated: the CURSOR/status-text half of the fix (B4) —
+  by hand. (Since QBX-491 `drag-clip-edge edge="loopmarker"` reaches that
+  handle, and take_column_loop_marker_live.qxa drags a MIDI clip's marker.)
+  Also not gated: the CURSOR/status-text half of the fix (B4) —
   `assert-hover-mode`'s own `hoverClipEdge()` hardcodes `upperHalf=false`
   (main/timeline/src/sstdmixerview.cpp), so it can only reach the
   LOWER-half "Trim"/"Extend" modes and never the UPPER-half "Loop"/"Loop
