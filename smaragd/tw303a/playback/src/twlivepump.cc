@@ -2826,31 +2826,6 @@ void LiveGraphPump::joinBlockAt( const twLivePlan &plan, offset_t pos, length_t 
             if( par >= 0 && jm( par ) && !jm( (int)ti ) && !plan.masked( (int)ti ) )
                 joinPostFade_[ti] = 0;
         }
-    // QBX-492: a FROZEN READ OFFSET of a job track that a republish moved
-    // while the job ran (D moved: another member's latent arm) - the worker
-    // read the job plan's - is crossfaded from it here (D12's form, as
-    // carryLatencyState() does for the pump's own tracks at adoption).
-    if( joinPlan_ && joinPlan_.get() != &plan )
-        for( std::size_t ti = 0; ti < plan.tracks.size() && ti < joinMapHeld_.size(); ++ti ) {
-            if( !jm( (int)ti ) ) continue;
-            const int j = joinMapHeld_[ti];
-            if( j < 0 || (std::size_t)j >= joinPlan_->tracks.size() ) continue;
-            const twLiveTrackPlan &t = plan.tracks[ti];
-            const twLiveTrackPlan &o = joinPlan_->tracks[(std::size_t)j];
-            for( std::size_t k = 0; k < t.frozenInputs.size(); ++k ) {
-                const std::size_t slot = rs_.pageBase[ti] + k;
-                for( std::size_t pk = 0; pk < o.frozenInputs.size(); ++pk ) {
-                    if( o.frozenInputs[pk] != t.frozenInputs[k] ) continue;
-                    const std::int64_t was = pk < o.frozenOffsets.size() ? o.frozenOffsets[pk] : 0;
-                    const std::int64_t now = k < t.frozenOffsets.size() ? t.frozenOffsets[k] : 0;
-                    if( was != now && slot < rs_.fadeDone.size() && F > 0 ) {
-                        rs_.fadeFromOffset[slot] = was;
-                        rs_.fadeDone[slot]       = 0;
-                    }
-                    break;
-                }
-            }
-        }
     for( std::size_t r = 0; r < joinRootsHeld_.size(); ++r ) {
         const int hr = joinRootsHeld_[r];
         if( hr < 0 || (std::size_t)hr >= joinPostFade_.size() ) continue;

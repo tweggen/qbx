@@ -1186,12 +1186,12 @@ Invariants:
       (`joinNewChildren()`): it is the pump's (chased there, as any arrival
       while a join runs), its frozen copy in the job's plan stops from that
       adoption on (`twLiveJoin::muteFrozen()`), and it is summed into its
-      parent from the hand-back on, faded in over fadeFrames. At the
-      hand-back a FROZEN READ OFFSET of a job track that a republish moved
-      (D moved) is crossfaded from the job plan's offset (D12's form, as
-      `carryLatencyState()` does for the pump's tracks at adoption). NOT
-      COVERED: an arriving root's alignDelay moving during the job (the worker
-      renders the job plan's line until the hand-back, which carries it).
+      parent from the hand-back on, faded in over fadeFrames. NOT COVERED:
+      an arriving root's alignDelay or frozen read offsets moving during the
+      job (the worker renders the job plan's until the hand-back, which
+      carries the delay lines; no gate measured a step from either); a
+      second arrival while the job runs is chased on the pump (QBX-494); an
+      alignment line growing from none is a hole (QBX-493).
       Gates: `playback_test` "QBX-486/488" (A) a grow inside a worker block,
       (AC) a grow once the job is Complete (reopened, nothing missing);
       `live_arrival_lag_grow`, `live_arrival_second_arm`.)
