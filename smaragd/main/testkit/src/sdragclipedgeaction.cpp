@@ -28,8 +28,8 @@ SApplyResult SDragClipEdgeAction::apply( SProject * /*project*/ )
     }
     if( !win->dragClipEdge( track_, clip_, grabWhere_, toTime_, upperHalf_, mods_,
                             phase_ ) ) {
-        if( phase_ == 2 )
-            qWarning() << "SDragClipEdgeAction: phase=release but no drag is held";
+        if( phase_ == 2 || phase_ == 3 )
+            qWarning() << "SDragClipEdgeAction: phase=release/move but no drag is held";
         else if( phase_ == 0 || phase_ == 1 )
             qWarning() << "SDragClipEdgeAction: no clip at track" << track_
                        << "index" << clip_ << "(or a drag is still held)";
@@ -59,6 +59,7 @@ void SDragClipEdgeAction::writeXml( QDomElement &elem ) const
     if( !mods.isEmpty() ) elem.setAttribute( "modifiers", mods.join( "+" ) );
     if( phase_ == 1 ) elem.setAttribute( "phase", "press-move" );
     else if( phase_ == 2 ) elem.setAttribute( "phase", "release" );
+    else if( phase_ == 3 ) elem.setAttribute( "phase", "move" );
 }
 
 bool SDragClipEdgeAction::readXml( const QDomElement &elem, int /*version*/ )
@@ -70,9 +71,10 @@ bool SDragClipEdgeAction::readXml( const QDomElement &elem, int /*version*/ )
     if( phase.isEmpty() )                   phase_ = 0;
     else if( phase == "press-move" )        phase_ = 1;
     else if( phase == "release" )           phase_ = 2;
+    else if( phase == "move" )              phase_ = 3;
     else {
         qWarning() << "SDragClipEdgeAction::readXml: phase must be empty,"
-                      " press-move or release, got" << phase;
+                      " press-move, move or release, got" << phase;
         return false;
     }
 

@@ -144,6 +144,23 @@ Invariants (normative detail: CLIP_MODEL.md, POSITION_DOMAINS.md):
    audio and event columns alike. Undo is inv. 9's exact geometry restore;
    the recorded range is not changed by an edge move. Gate:
    take_reveal_silence.qxa.
+11. THE RIGHT EDGE'S LOOP DRAG ON A DIRECT COLUMN IS AN EDGE MOVE, LIVE
+   (QBX-489). The upper half of a clip's right edge loops it: one segment
+   is captured at the first move and the clip lengthens by repeating it.
+   On a DIRECT column that gesture goes through inv. 9's function: every
+   mouse move writes `STakeStack::moveColumnEdges` (shift 0, the new length,
+   the captured segment as EVERY lane's loop length, the press's stretch and
+   reveal) from the geometry captured at the press, and the release restores
+   that geometry and commits ONE `resize-clip` with no take named, carrying
+   the press's start and reference anchor, so its direct branch runs the
+   same function with the same arguments: the preview IS the commit, and one
+   undo restores the column exactly. Before this the drag edited the ACTIVE
+   take alone (the column's own length, inv. 1', did not move), so a cycle
+   recording of two or more passes showed its old length until the release.
+   The left edge's loop-back (whole cycles) and the loop-marker drag still
+   edit the active take on a column; neither is covered here. Gate:
+   take_column_loop_drag_live.qxa (held drag in steps, pixels on both take
+   lanes, commit, render, undo/redo).
 
 Gesture-driven quantities are clamped BEFORE they size an allocation.
 cutDuration goes NEGATIVE mid-drag (right edge dragged past the left one) and
