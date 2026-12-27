@@ -1,0 +1,152 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  THE LOOP DRAG SHOWS ITS LENGTH WHILE YOU DRAG, ON A TAKE COLUMN TOO (QBX-489,
+  the author's report: "When I drag the right end of a clip to loop it, I
+  expect to instantly see the clip getting longer or shorter while dragging,
+  just as I see dragging live when changing its length").
+
+  The loop drag is the right edge's UPPER half (`half="upper"`): it captures
+  one segment (the clip as it stood) and lengthens the clip by repeating it.
+  The length drag is the same edge's lower half. Both commit ONE `resize-clip`
+  on release; both mutate the model live for feedback while held.
+
+  MEASURED ON main (76a1c3fd), the drag HELD (`phase="press-move"`, then
+  `phase="move"` steps):
+    - a plain audio clip, a MIDI clip and a ONE-take column: the loop drag
+      already previewed live (model and arranger grab followed the pointer);
+    - a DIRECT column of TWO takes, which is what a cycle recording lays
+      down: it did NOT. Held at 240000 the column read
+      `extents=[0-98304;0-192000] duration=98304`: only the ACTIVE take's
+      window grew, the column (whose own length the clip is drawn by, plan 53
+      inv. 1') kept its old end, the other lane did not loop, and the clip
+      jumped to its new length only on release (which commits through
+      resize-clip -> STakeStack::moveColumnEdges, every lane at once).
+
+  THE FIX: the loop drag on a direct column runs moveColumnEdges live from the
+  press's geometry, the function the release commits with (the border drag
+  has done this since QBX-466), and the release restores the press geometry
+  and submits ONE resize-clip with no take named. So what the drag shows is
+  what lands, and one undo restores the column exactly.
+
+  THE DRAWN EXTENT is read on PIXELS with assert-take-lane on both take lanes
+  (240 frames a pixel: the column starts at 96000 = pixel 400, a pixel
+  boundary, so the press lands on the clip). The composite lane is not used:
+  the press selects the clip, and the take-lane classifier reads the
+  unselected body colour.
+
+  The fixture is take_lanes_edge_drag's: one column at 96000, 98304 long, take
+  0 anchor 65536, take 1 anchor 163840 (active), both full extent.
+-->
+<SActionScript version="1" name="take_column_loop_drag_live">
+
+  <setup project="new"/>
+
+  <actions>
+    <snap-to-grid-disable/>
+    <add-track index="-1"/>
+    <place-recording trackPath="0" filePath="../test_position.wav"
+                     timePos="96000" srcOffset="65536" length="98304"
+                     extent="98304"/>
+    <place-recording trackPath="0" filePath="../test_position.wav"
+                     timePos="96000" srcOffset="163840" length="98304"
+                     extent="98304"/>
+    <assert-take-column clip="0,0" shape="direct" takes="2" activeTake="1"
+                        extents="0-98304;0-98304" duration="98304"/>
+    <set-lane-view secondWidth="200"/>
+    <set-lane-view toggleTakesRow="0"/>
+    <!-- Before: both lanes drawn over 96000..194304, pixels 400..809. -->
+    <assert-take-lane trackPath="0" takeRow="0" grabWidth="1600" grabHeight="400"
+                      spanFirst="400" spanLast="809" spanTolerance="3"/>
+    <assert-take-lane trackPath="0" takeRow="1" grabWidth="1600" grabHeight="400"
+                      spanFirst="400" spanLast="809" spanTolerance="3"/>
+
+    <!-- ===== THE LOOP DRAG, HELD, IN STEPS ===== -->
+    <!-- Step 1: LONGER, to 240000. The column is 144000 long and EVERY lane
+         tiles its own 98304-frame segment; on screen both lanes reach pixel
+         999. -->
+    <drag-clip-edge track="0" clip="0" edge="end" half="upper" toTime="240000"
+                    phase="press-move"/>
+    <assert-take-column clip="0,0" takes="2" activeTake="1"
+                        extents="0-144000;0-144000" duration="144000"/>
+    <assert-clip-window clip="0,0" take="0" startTime="96000" startOffset="65536"
+                        duration="144000" loopLength="98304"/>
+    <assert-clip-window clip="0,0" take="1" startTime="96000" startOffset="163840"
+                        duration="144000" loopLength="98304"/>
+    <assert-take-lane trackPath="0" takeRow="0" grabWidth="1600" grabHeight="400"
+                      spanFirst="400" spanLast="999" spanTolerance="3"/>
+    <assert-take-lane trackPath="0" takeRow="1" grabWidth="1600" grabHeight="400"
+                      spanFirst="400" spanLast="999" spanTolerance="3"/>
+
+    <!-- Step 2: LONGER still, to 336000 (pixel 1400). -->
+    <drag-clip-edge track="0" clip="0" edge="end" toTime="336000" phase="move"/>
+    <assert-take-column clip="0,0" extents="0-240000;0-240000" duration="240000"/>
+    <assert-take-lane trackPath="0" takeRow="0" grabWidth="1600" grabHeight="400"
+                      spanFirst="400" spanLast="1399" spanTolerance="3"/>
+    <assert-take-lane trackPath="0" takeRow="1" grabWidth="1600" grabHeight="400"
+                      spanFirst="400" spanLast="1399" spanTolerance="3"/>
+
+    <!-- Step 3: SHORTER, back inside the first segment, to 168000 (pixel
+         700). The segment captured at the first move stays the segment. -->
+    <drag-clip-edge track="0" clip="0" edge="end" toTime="168000" phase="move"/>
+    <assert-take-column clip="0,0" extents="0-72000;0-72000" duration="72000"/>
+    <assert-clip-window clip="0,0" take="0" duration="72000" loopLength="98304"/>
+    <assert-clip-window clip="0,0" take="1" duration="72000" loopLength="98304"/>
+    <assert-take-lane trackPath="0" takeRow="0" grabWidth="1600" grabHeight="400"
+                      spanFirst="400" spanLast="699" spanTolerance="3"/>
+    <assert-take-lane trackPath="0" takeRow="1" grabWidth="1600" grabHeight="400"
+                      spanFirst="400" spanLast="699" spanTolerance="3"/>
+
+    <!-- Step 4: out to 288000 (pixel 1200) and let go there. -->
+    <drag-clip-edge track="0" clip="0" edge="end" toTime="288000" phase="move"/>
+    <assert-take-column clip="0,0" extents="0-192000;0-192000" duration="192000"/>
+    <drag-clip-edge track="0" clip="0" edge="end" phase="release"/>
+
+    <!-- COMMITTED: exactly what the drag showed. -->
+    <assert-take-column clip="0,0" takes="2" activeTake="1"
+                        extents="0-192000;0-192000" duration="192000"/>
+    <assert-clip-window clip="0,0" take="0" startTime="96000" startOffset="65536"
+                        duration="192000" loopLength="98304"/>
+    <assert-clip-window clip="0,0" take="1" startTime="96000" startOffset="163840"
+                        duration="192000" loopLength="98304"/>
+    <assert-take-lane trackPath="0" takeRow="1" grabWidth="1600" grabHeight="400"
+                      spanFirst="400" spanLast="1199" spanTolerance="3"/>
+    <!-- ...and it PLAYS as a loop: the second repetition of the active lane
+         (column frame 98304 + 16384 = timeline 210688) plays the segment's
+         frame 16384 again, source 163840 + 16384 = 180224. -->
+    <render filename="tcld_loop.wav" format="wav" quality="10" durationSec="7"/>
+    <assert-source-position filename="tcld_loop.wav" startFrame="210688"
+                            frameCount="2048" expectSourceFrame="180224"
+                            tolerance="0"/>
+
+    <!-- ONE undo restores the column exactly; redo re-applies the same. -->
+    <undo/>
+    <assert-take-column clip="0,0" takes="2" activeTake="1"
+                        extents="0-98304;0-98304" duration="98304"/>
+    <assert-clip-window clip="0,0" take="0" startTime="96000" startOffset="65536"
+                        duration="98304" loopLength="0"/>
+    <assert-clip-window clip="0,0" take="1" startTime="96000" startOffset="163840"
+                        duration="98304" loopLength="0"/>
+    <redo/>
+    <assert-take-column clip="0,0" extents="0-192000;0-192000" duration="192000"/>
+    <assert-clip-window clip="0,0" take="1" duration="192000" loopLength="98304"/>
+    <undo/>
+
+    <!-- ===== A PLAIN CLIP, the loop drag in steps: unchanged, and the model
+         the painter reads follows the pointer at every step. The take rows
+         are hidden again first, so `track` (a ROW index) names lane 1. ===== -->
+    <set-lane-view toggleTakesRow="0"/>
+    <add-track index="-1"/>
+    <add-sample trackPath="1" filePath="../test_sawtooth.wav" timePos="0"/>
+    <drag-clip-edge track="1" clip="0" edge="end" half="upper" toTime="288000"
+                    phase="press-move"/>
+    <assert-clip-window clip="1,0" duration="288000" loopLength="192000"/>
+    <drag-clip-edge track="1" clip="0" edge="end" toTime="96000" phase="move"/>
+    <assert-clip-window clip="1,0" duration="96000" loopLength="192000"/>
+    <drag-clip-edge track="1" clip="0" edge="end" toTime="480000" phase="move"/>
+    <assert-clip-window clip="1,0" duration="480000" loopLength="192000"/>
+    <drag-clip-edge track="1" clip="0" edge="end" phase="release"/>
+    <assert-clip-window clip="1,0" duration="480000" loopLength="192000"/>
+    <undo/>
+    <assert-clip-window clip="1,0" duration="192000" loopLength="0"/>
+  </actions>
+</SActionScript>
