@@ -191,6 +191,40 @@ public:
     { return e < rechase_.size() ? rlag_[e].load( std::memory_order_acquire ) : 0u; }
     std::uint64_t retargets() const { return retargets_.load( std::memory_order_relaxed ); }
 
+    // --- QBX-492 (playback inv. 29 as amended): AN ARRIVING GENERATOR'S LAG
+    // MOVES WHILE THE JOB RUNS ------------------------------------------------
+    // Every live-owned generator on a track of the job (an ARRIVING
+    // generator: in processors(), rendered in its chain by the worker) is
+    // known by its index here. Its own output is kept, as a re-chase's is, in
+    // a HISTORY by material position (the worker taps it after each render:
+    // twLiveRenderState::taps). A plan that moves its lag - a latent arm
+    // below a folder that arrives with an instrument, or a plugin's latency
+    // raised in the arriving subtree - no longer cancels the job:
+    // retargetArrival() hands the worker the new lag, and from its next block
+    // the generator is HELD exactly as a re-chased one is (inv. 36 (b)): it
+    // is rendered alone, continuing its run, and its chain gets the history's
+    // block in its place (twLiveRenderState::subst) - a GROW plays the
+    // difference again, crossfaded over fadeFrames from the old run's
+    // continuation (missing material is silence and fades in), a SHRINK
+    // renders through the difference. The job completes only once it is in
+    // step, so the pump's render at the frontier continues its run.
+    std::size_t   arrivals() const { return arr_.size(); }
+    // The arriving generator `p`'s index, or -1.
+    int           arrivalIndex( const audio::twPluginSlotProcessor *p ) const
+    {
+        for( std::size_t a = 0; a < arr_.size(); ++a ) if( arr_[a].proc == p ) return (int)a;
+        return -1;
+    }
+    // PUMP THREAD: the lag arriving generator `a` is rendered at from the
+    // worker's next block on.
+    void          retargetArrival( std::size_t a, std::uint32_t lag );
+    std::uint32_t arrivalLag( std::size_t a ) const
+    { return a < arr_.size() ? alag_[a].load( std::memory_order_acquire ) : 0u; }
+    // ANY THREAD (QBX-492): the worker no longer sums frozen input `k` of
+    // track `ti` of the job's plan, from its next block on (a member of an
+    // arriving folder armed while it arrives: live from that plan on).
+    void          muteFrozen( std::size_t ti, std::size_t k );
+
     // PUMP THREAD, only once Complete: root `r`'s frames [pos, pos + n) into
     // `dst` (planar, the root's channels, `stride` apart). False - nothing
     // copied - when they are not all in the buffer.
@@ -245,7 +279,6 @@ private:
     // drop flags, per re-chase and per track of the job's plan; the tail's
     // block.
     std::unique_ptr<std::atomic<std::uint32_t>[]> rlag_;
-    std::vector<std::uint32_t>                    rlagDone_;
     std::unique_ptr<std::atomic<char>[]>          rdrop_;
     std::unique_ptr<std::atomic<char>[]>          tdrop_;
     std::size_t                                   nTracks_ = 0;
@@ -261,6 +294,30 @@ private:
     void bringForward_( std::size_t e, const twLivePlan &plan, offset_t to, std::uint32_t lag );
     void readHistory_( std::size_t e, offset_t mat, length_t n, float *dst, std::size_t stride,
                        bool ramp );
+    // QBX-492: the arriving generators (worker state shares the vectors
+    // below: index g < rechase_.size() is re-chase g, rechase_.size() + a is
+    // arriving generator a). Allocated in the constructor.
+    struct Arrival {
+        const audio::twPluginSlotProcessor *proc = nullptr;
+        audio::twPluginSlotProcessor       *mproc = nullptr;   // the same, to render it
+        int   track    = -1;     // in the job's plan
+        int   slot     = -1;
+        idx_t channels = 1;      // the track's width (what its chain carries)
+    };
+    std::vector<Arrival>                          arr_;
+    std::unique_ptr<std::atomic<std::uint32_t>[]> alag_;
+    std::vector<char>                             held_;   // worker-owned: rendered alone from the history
+    std::vector<std::vector<float> >              abuf_;   // per arrival: its tap / held block (channels x block)
+    std::unique_ptr<std::atomic<char>[]>          fmute_;  // per frozen slot of the job's plan (muteFrozen())
+    std::size_t                                   nSlots_ = 0;
+    audio::twPluginSlotProcessor *genProc_( std::size_t g ) const;
+    idx_t                         genCh_( std::size_t g ) const;
+    std::atomic<std::uint32_t>   &genLag_( std::size_t g );
+    // The held generator g's block [pos_, pos_ + n) at lag `lag` into `out`
+    // (planar, block_ apart): inv. 36 (b)'s history play. False when g is
+    // in step after it.
+    bool heldBlock_( std::size_t g, const twLivePlan &plan, length_t n, float *out );
+    std::vector<std::uint32_t>        glagDone_;   // per g: the lag the worker rendered last
     std::vector<char>                 chased_;
     std::vector<offset_t>             mat_;
     std::vector<offset_t>             histFrom_;

@@ -373,6 +373,13 @@ public:
     std::uint64_t joinGrows()        const { return joinGrows_.load( std::memory_order_relaxed ); }
     std::uint64_t joinReopens()      const { return joinReopens_.load( std::memory_order_relaxed ); }
     std::uint64_t joinReopenSilent() const { return joinReopenSilent_.load( std::memory_order_relaxed ); }
+    /// QBX-492 (playback inv. 29 as amended): plans that MOVED an arriving
+    /// generator's lag while the join worker ran (retargeted: the worker holds
+    /// it and plays its history, no cancel; a grow is in joinGrows() too), and
+    /// jobs whose plan added a live child under one of their tracks (the pump
+    /// renders it, summed from the hand-back on, faded in).
+    std::uint64_t joinArrivalMoves() const { return joinArrivalMoves_.load( std::memory_order_relaxed ); }
+    std::uint64_t joinNewChildren()  const { return joinNewChildren_.load( std::memory_order_relaxed ); }
     /// QBX-490, the worker's side (twLiveJoin::regrows() / heldFrames() /
     /// missingFrames()) summed over the jobs, the current one included.
     /// TEST SEAM: reads the pump's job pointer; call while the pump is idle.
@@ -616,6 +623,11 @@ private:
     std::atomic<std::uint64_t> joinRetargets_{ 0 };
     std::atomic<std::uint64_t> joinDrops_{ 0 };
     std::atomic<std::uint64_t> joinGrows_{ 0 };          // QBX-490
+    std::atomic<std::uint64_t> joinArrivalMoves_{ 0 };   // QBX-492
+    std::atomic<std::uint64_t> joinNewChildren_{ 0 };
+    struct ArrMove { int a; std::uint32_t lag; };
+    std::vector<ArrMove>       arrMoves_;                // adoptJoin()'s scratch
+    bool                       joinHadNewKids_ = false;
     std::atomic<std::uint64_t> joinReopens_{ 0 };
     std::atomic<std::uint64_t> joinReopenSilent_{ 0 };
     std::atomic<std::uint64_t> joinRegrowsDone_{ 0 };   // folded from finished jobs

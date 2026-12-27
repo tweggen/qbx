@@ -49,6 +49,23 @@ twLiveJoin::twLiveJoin( const twLivePlan &plan, const std::vector<char> &mask, s
     }
     // QBX-482: the re-chases' buffers and the worker's scratch for them.
     rechase_ = std::move( rechase );
+    // QBX-492: the ARRIVING generators - every live-owned generator on a
+    // track the worker renders - whose lag a later plan may move.
+    for( std::size_t ti = 0; ti < plan.tracks.size(); ++ti ) {
+        if( !mask_[ti] ) continue;
+        const twLiveTrackPlan &t = plan.tracks[ti];
+        for( std::size_t k = 0; k < t.inserts.size(); ++k ) {
+            const std::shared_ptr<audio::twPluginSlotProcessor> &sp = t.inserts[k];
+            if( !sp || !sp->isGenerator() || !sp->liveOwned() ) continue;
+            Arrival a;
+            a.proc     = sp.get();
+            a.mproc    = sp.get();
+            a.track    = (int)ti;
+            a.slot     = (int)k;
+            a.channels = std::max<idx_t>( t.channels, 1 );
+            arr_.push_back( a );
+        }
+    }
     std::size_t widest = 1;
     for( Rechase &r : rechase_ ) {
         if( r.channels < 1 ) r.channels = 1;
@@ -56,7 +73,12 @@ twLiveJoin::twLiveJoin( const twLivePlan &plan, const std::vector<char> &mask, s
         widest = std::max<std::size_t>( widest, (std::size_t)r.channels );
         if( r.proc ) widest = std::max<std::size_t>( widest, (std::size_t)std::max<idx_t>( r.proc->channelCount(), 1 ) );
     }
-    if( !rechase_.empty() ) {
+    for( const Arrival &a : arr_ ) {
+        widest = std::max<std::size_t>( widest, (std::size_t)a.channels );
+        widest = std::max<std::size_t>( widest, (std::size_t)std::max<idx_t>( a.mproc->channelCount(), 1 ) );
+    }
+    const std::size_t G = rechase_.size() + arr_.size();
+    if( G > 0 ) {
         rscratch_.assign( widest * (std::size_t)block_, 0.0f );
         rptrs_.assign( widest, nullptr );
         // QBX-490: each generator's HISTORY (its output by material
@@ -65,23 +87,35 @@ twLiveJoin::twLiveJoin( const twLivePlan &plan, const std::vector<char> &mask, s
         histCap_ = std::max<length_t>( cap_, (length_t)std::max( plan.sampleRate, 1 ) * kHistorySeconds );
         xscratch_.assign( widest * (std::size_t)block_, 0.0f );
         oscratch_.assign( widest * (std::size_t)block_, 0.0f );
-        for( const Rechase &r : rechase_ )
-            hist_.emplace_back( (std::size_t)r.channels * (std::size_t)histCap_, 0.0f );
+        for( std::size_t g = 0; g < G; ++g )
+            hist_.emplace_back( (std::size_t)genCh_( g ) * (std::size_t)histCap_, 0.0f );
     }
-    chased_.assign( rechase_.size(), 0 );
-    mat_.assign( rechase_.size(), 0 );
-    histFrom_.assign( rechase_.size(), 0 );
-    rampFrom_.assign( rechase_.size(), kNoRamp );
-    xOld_.assign( rechase_.size(), -1 );
-    xDone_.assign( rechase_.size(), 0u );
+    chased_.assign( G, 0 );
+    mat_.assign( G, 0 );
+    histFrom_.assign( G, 0 );
+    rampFrom_.assign( G, kNoRamp );
+    xOld_.assign( G, -1 );
+    xDone_.assign( G, 0u );
+    glagDone_.assign( G, 0u );
     // QBX-488: the per-re-chase lag (retargetRechase()) and the drop flags.
     rlag_.reset( new std::atomic<std::uint32_t>[rechase_.size() > 0 ? rechase_.size() : 1] );
     rdrop_.reset( new std::atomic<char>[rechase_.size() > 0 ? rechase_.size() : 1] );
-    rlagDone_.assign( rechase_.size(), 0u );
     for( std::size_t e = 0; e < rechase_.size(); ++e ) {
         rlag_[e].store( rechase_[e].lag, std::memory_order_relaxed );
         rdrop_[e].store( 0, std::memory_order_relaxed );
-        rlagDone_[e] = rechase_[e].lag;
+        glagDone_[e] = rechase_[e].lag;
+    }
+    // QBX-492: the arriving generators' lags, their blocks, and the worker's
+    // subst / tap entries for them (off until used).
+    alag_.reset( new std::atomic<std::uint32_t>[arr_.size() > 0 ? arr_.size() : 1] );
+    held_.assign( arr_.size(), 0 );
+    for( std::size_t a = 0; a < arr_.size(); ++a ) {
+        const twLiveTrackPlan &t = plan.tracks[(std::size_t)arr_[a].track];
+        const std::uint32_t lag = (std::size_t)arr_[a].slot < t.insertLin.size()
+                                      ? t.insertLin[(std::size_t)arr_[a].slot] : 0u;
+        alag_[a].store( lag, std::memory_order_relaxed );
+        glagDone_[rechase_.size() + a] = lag;
+        abuf_.emplace_back( (std::size_t)arr_[a].channels * (std::size_t)block_, 0.0f );
     }
     nTracks_ = plan.tracks.size();
     tdrop_.reset( new std::atomic<char>[nTracks_ > 0 ? nTracks_ : 1] );
@@ -90,6 +124,12 @@ twLiveJoin::twLiveJoin( const twLivePlan &plan, const std::vector<char> &mask, s
     rs_.frozenMisses = &frozenMisses_;
     rs_.shortfalls   = &shortfalls_;
     rs_.adopt( &plan );
+    rs_.subst.assign( arr_.size(), twLiveRenderState::InsertSubst{} );
+    rs_.taps.assign( arr_.size(), twLiveRenderState::InsertTap{} );
+    nSlots_ = rs_.heldPages.size();
+    fmute_.reset( new std::atomic<char>[nSlots_ > 0 ? nSlots_ : 1] );
+    for( std::size_t i = 0; i < nSlots_; ++i ) fmute_[i].store( 0, std::memory_order_relaxed );
+    rs_.frozenMute.assign( nSlots_, 0 );
     // The masked tracks' frozen-input state goes with them (the slots line
     // up: `pumpRs` was adopted for this same plan), as at a tail's hand-off.
     if( pumpRs.pageBase.size() == rs_.pageBase.size() )
@@ -135,6 +175,39 @@ void twLiveJoin::retargetRechase( std::size_t e, std::uint32_t lag )
         retargets_.fetch_add( 1, std::memory_order_relaxed );
 }
 
+void twLiveJoin::muteFrozen( std::size_t ti, std::size_t k )
+{
+    if( ti >= rs_.pageBase.size() ) return;
+    const std::size_t slot = rs_.pageBase[ti] + k;
+    if( slot < nSlots_ ) fmute_[slot].store( 1, std::memory_order_release );
+}
+
+void twLiveJoin::retargetArrival( std::size_t a, std::uint32_t lag )
+{
+    if( a >= arr_.size() ) return;
+    if( alag_[a].exchange( lag, std::memory_order_acq_rel ) != lag )
+        retargets_.fetch_add( 1, std::memory_order_relaxed );
+}
+
+audio::twPluginSlotProcessor *twLiveJoin::genProc_( std::size_t g ) const
+{
+    if( g < rechase_.size() ) return rechase_[g].proc.get();
+    g -= rechase_.size();
+    return g < arr_.size() ? arr_[g].mproc : nullptr;
+}
+
+idx_t twLiveJoin::genCh_( std::size_t g ) const
+{
+    if( g < rechase_.size() ) return rechase_[g].channels;
+    g -= rechase_.size();
+    return g < arr_.size() ? arr_[g].channels : 1;
+}
+
+std::atomic<std::uint32_t> &twLiveJoin::genLag_( std::size_t g )
+{
+    return g < rechase_.size() ? rlag_[g] : alag_[g - rechase_.size()];
+}
+
 bool twLiveJoin::reopen()
 {
     if( gaveUp() ) return false;
@@ -152,7 +225,8 @@ bool twLiveJoin::reopen()
 // sees a reposition here - but at the first one, its chase.
 void twLiveJoin::bringForward_( std::size_t e, const twLivePlan &plan, offset_t to, std::uint32_t lag )
 {
-    const Rechase &r = rechase_[e];
+    audio::twPluginSlotProcessor *proc = genProc_( e );
+    const idx_t gch = genCh_( e );
     const std::size_t B   = (std::size_t)block_;
     const std::size_t cap = (std::size_t)histCap_;
     while( mat_[e] < to ) {
@@ -160,9 +234,9 @@ void twLiveJoin::bringForward_( std::size_t e, const twLivePlan &plan, offset_t 
         const std::size_t ch = rptrs_.size();
         for( std::size_t c = 0; c < ch; ++c ) rptrs_[c] = rscratch_.data() + c * B;
         std::fill( rscratch_.begin(), rscratch_.end(), 0.0f );
-        r.proc->render( nullptr, rptrs_.data(), k, mat_[e] + (offset_t)lag, /*positional=*/true,
-                        plan.sampleRate, nullptr, nullptr, 0, nullptr, 0, lag );
-        for( idx_t c = 0; c < r.channels; ++c ) {
+        proc->render( nullptr, rptrs_.data(), k, mat_[e] + (offset_t)lag, /*positional=*/true,
+                      plan.sampleRate, nullptr, nullptr, 0, nullptr, 0, lag );
+        for( idx_t c = 0; c < gch; ++c ) {
             const float *src = rscratch_.data() + (std::size_t)c * B;
             float *ring = hist_[e].data() + (std::size_t)c * cap;
             const std::size_t at    = (std::size_t)( mat_[e] % (offset_t)cap );
@@ -181,11 +255,11 @@ void twLiveJoin::bringForward_( std::size_t e, const twLivePlan &plan, offset_t 
 void twLiveJoin::readHistory_( std::size_t e, offset_t m0, length_t n, float *dst, std::size_t stride,
                                bool ramp )
 {
-    const Rechase &r = rechase_[e];
+    const idx_t gch = genCh_( e );
     const std::size_t cap   = (std::size_t)histCap_;
     const offset_t    floor = std::max<offset_t>( histFrom_[e], mat_[e] - (offset_t)histCap_ );
     std::uint64_t missing = 0;
-    for( idx_t c = 0; c < r.channels; ++c ) {
+    for( idx_t c = 0; c < gch; ++c ) {
         const float *ring = hist_[e].data() + (std::size_t)c * cap;
         float *d = dst + (std::size_t)c * stride;
         for( length_t i = 0; i < n; ++i ) {
@@ -203,6 +277,88 @@ void twLiveJoin::readHistory_( std::size_t e, offset_t m0, length_t n, float *ds
         }
     }
     if( ramp && missing ) missingFrames_.fetch_add( missing, std::memory_order_relaxed );
+}
+
+// QBX-490 / QBX-492: generator g's block [pos_, pos_ + n) at the lag the job
+// holds for it now, from its history (inv. 36 (b)); `out` planar, block_
+// apart. Its first render here is its reposition (re-chases: the pump forgot
+// their continuity when it posted the job). True when it is in step after
+// the block (its run where the next block reads, no seam in progress).
+bool twLiveJoin::heldBlock_( std::size_t e, const twLivePlan &plan, length_t n, float *out )
+{
+    audio::twPluginSlotProcessor *proc = genProc_( e );
+    const idx_t gch = genCh_( e );
+    const length_t B = block_;
+    const std::uint32_t lag   = genLag_( e ).load( std::memory_order_acquire );
+    const offset_t      need0 = pos_ - (offset_t)lag;
+    if( !chased_[e] ) {
+        // Its first render here is its reposition (the pump forgot
+        // its continuity when it posted the job): the reset, the
+        // chase and the pre-roll are made HERE, at the lag the job
+        // holds now - a retarget before the chase costs nothing.
+        chased_[e]   = 1;
+        mat_[e]      = need0;
+        histFrom_[e] = need0;
+        glagDone_[e] = lag;
+    } else if( lag != glagDone_[e] ) {
+        // QBX-488: A RETARGET that SHRANK the lag (D moved back): the
+        // material moves FORWARD by the difference, rendered through
+        // below (the live catch-up, output discarded - plugins inv.
+        // 45a's mechanism, past its bound, as the pump's excused
+        // catch-up), not reset and chased again.
+        // QBX-490: one that GREW it (another member's latent arm):
+        // the material moves BACK by the difference. No reset, no
+        // second chase: the generator holds its run while the block
+        // plays the difference again from its history, and the seam
+        // crossfades from the old run's continuation (as a growing
+        // alignment delay repeats its difference once, dec11a35).
+        if( lag > glagDone_[e] ) {
+            xOld_[e]  = pos_ - (offset_t)glagDone_[e];
+            xDone_[e] = 0;
+            const offset_t floor = std::max<offset_t>( histFrom_[e], mat_[e] - (offset_t)histCap_ );
+            rampFrom_[e] = need0 < floor ? floor : kNoRamp;
+            regrows_.fetch_add( 1, std::memory_order_relaxed );
+            TW_LOGD( "playback", "[live] join: a held generator's lag grew %u -> %u at %lld; it "
+                     "holds its run and plays %lld frames again from its history",
+                     (unsigned)glagDone_[e], (unsigned)lag, (long long)pos_,
+                     (long long)( mat_[e] - need0 ) );
+        }
+        glagDone_[e] = lag;
+    }
+    if( need0 > mat_[e] ) {
+        if( !proc->catchUpLive( pos_, plan.sampleRate, lag, (length_t)( need0 - mat_[e] ) ) )
+            histFrom_[e] = need0;   // the slot's own rule repositions it at the block
+        mat_[e] = need0;
+    }
+    const offset_t matBefore = mat_[e];
+    // The seam's old run reads ahead of the new one.
+    const bool     seam = xOld_[e] >= 0 && xDone_[e] < fade_;
+    const length_t xk   = seam ? (length_t)std::min<std::uint64_t>( (std::uint64_t)n,
+                                                                    (std::uint64_t)( fade_ - xDone_[e] ) )
+                               : 0;
+    offset_t to = need0 + (offset_t)n;
+    if( seam ) to = std::max<offset_t>( to, xOld_[e] + (offset_t)xk );
+    bringForward_( e, plan, to, lag );
+    readHistory_( e, need0, n, out, (std::size_t)B, /*ramp=*/true );
+    if( need0 < matBefore )
+        heldFrames_.fetch_add( (std::uint64_t)std::min<offset_t>( (offset_t)n, matBefore - need0 ),
+                               std::memory_order_relaxed );
+    if( seam ) {
+        readHistory_( e, xOld_[e], xk, xscratch_.data(), (std::size_t)B, /*ramp=*/false );
+        for( idx_t c = 0; c < gch; ++c ) {
+            float       *o = out + (std::size_t)c * (std::size_t)B;
+            const float *x = xscratch_.data() + (std::size_t)c * (std::size_t)B;
+            for( length_t i = 0; i < xk; ++i ) {
+                const float gg = (float)( xDone_[e] + (std::uint32_t)i ) / (float)fade_;
+                o[i] = x[i] * ( 1.0f - gg ) + o[i] * gg;
+            }
+        }
+        xDone_[e] += (std::uint32_t)xk;
+        xOld_[e]  += (offset_t)xk;
+        if( xDone_[e] >= fade_ ) xOld_[e] = -1;
+    }
+    // In step once its run is where the next block reads.
+    return !( mat_[e] != pos_ + (offset_t)n - (offset_t)lag || xOld_[e] >= 0 );
 }
 
 bool twLiveJoin::copyRoot( std::size_t r, offset_t pos, length_t n, float *dst,
@@ -295,6 +451,61 @@ bool twLiveJoin::renderStep_( const twLivePlan &plan, bool &nap )
     // pump's grid (it was handed off at a pump block), so the same frontier
     // is a block boundary of both.
 
+    // QBX-492 (playback inv. 29 as amended): THE ARRIVING GENERATORS, before
+    // their tracks render. One whose lag a plan moved is HELD from here on:
+    // rendered alone, continuing its run, its chain given the history's
+    // block in its place (inv. 36 (b)'s mechanism); the others are rendered
+    // in their chain and TAPPED - their own output kept by material position
+    // for the history a later move plays from.
+    bool step = true;
+    const std::size_t R = rechase_.size();
+    for( std::size_t i = 0; i < nSlots_; ++i )
+        rs_.frozenMute[i] = fmute_[i].load( std::memory_order_acquire );
+    if( !pre ) {
+        for( std::size_t a = 0; a < arr_.size(); ++a ) {
+            const std::size_t g = R + a;
+            twLiveRenderState::InsertSubst &sub = rs_.subst[a];
+            twLiveRenderState::InsertTap   &tap = rs_.taps[a];
+            sub.track = -1;
+            tap.track = -1;
+            tap.hit   = false;
+            if( trackDropped( (std::size_t)arr_[a].track ) ) continue;
+            const std::uint32_t lag = alag_[a].load( std::memory_order_acquire );
+            if( !held_[a] && lag != glagDone_[g] ) {
+                held_[a] = 1;
+                if( !chased_[g] ) {
+                    // Not rendered from `want` yet. Rendered in the chain
+                    // pre-roll (at the old lag): its run stands at the old
+                    // lag's material, whose history is empty (missing); not
+                    // rendered at all: its first render below is its chase.
+                    chased_[g] = 1;
+                    mat_[g]      = from_ < want_ ? pos_ - (offset_t)glagDone_[g] : pos_ - (offset_t)lag;
+                    histFrom_[g] = mat_[g];
+                    if( from_ >= want_ ) glagDone_[g] = lag;
+                }
+                TW_LOGD( "playback", "[live] join: an arriving generator's lag moved %u -> %u at %lld; "
+                         "it is held from here (no second chase)",
+                         (unsigned)glagDone_[g], (unsigned)lag, (long long)pos_ );
+            }
+            if( held_[a] ) {
+                float *out = abuf_[a].data();
+                if( !heldBlock_( g, plan, n, out ) ) step = false;
+                sub.track    = arr_[a].track;
+                sub.slot     = arr_[a].slot;
+                sub.blk      = out;
+                sub.stride   = (std::size_t)B;
+                sub.render   = false;
+                sub.rampDone = 0;
+                sub.rampN    = 0;
+            } else {
+                tap.track  = arr_[a].track;
+                tap.slot   = arr_[a].slot;
+                tap.dst    = abuf_[a].data();
+                tap.stride = (std::size_t)B;
+            }
+        }
+    }
+
     // The arriving tracks, children first (the plan's order), exactly as the
     // pump would have rendered them: in the pre-roll, its chain pre-roll's
     // mode (inv. 24); from `want` on, its block. The first render of each
@@ -306,6 +517,25 @@ bool twLiveJoin::renderStep_( const twLivePlan &plan, bool &nap )
         if( mask_[i] && !trackDropped( i ) )
             twlive::renderLiveTrack( rs_, plan, (int)i, n, pos_, nullptr, 0, pre ? &mask_ : nullptr );
 
+    // QBX-492: the tapped arriving generators' output into their history.
+    if( !pre )
+        for( std::size_t a = 0; a < arr_.size(); ++a ) {
+            const twLiveRenderState::InsertTap &tap = rs_.taps[a];
+            if( held_[a] || tap.track < 0 || !tap.hit ) continue;
+            const std::size_t g   = R + a;
+            const offset_t    m0  = pos_ - (offset_t)glagDone_[g];
+            const std::size_t cap = (std::size_t)histCap_;
+            if( !chased_[g] || mat_[g] != m0 ) histFrom_[g] = m0;   // a new run
+            chased_[g] = 1;
+            for( idx_t c = 0; c < arr_[a].channels; ++c ) {
+                const float *src  = abuf_[a].data() + (std::size_t)c * (std::size_t)B;
+                float       *ring = hist_[g].data() + (std::size_t)c * cap;
+                for( length_t i = 0; i < n; ++i )
+                    ring[(std::size_t)( ( m0 + (offset_t)i ) % (offset_t)cap )] = src[i];
+            }
+            mat_[g] = m0 + (offset_t)n;
+        }
+
     // QBX-482 (playback inv. 33): the re-chased staying generators, each
     // ALONE at its new lag (no pass-through: the pump adds the track's own
     // input where it would have rendered it). Their first render here is
@@ -313,80 +543,11 @@ bool twLiveJoin::renderStep_( const twLivePlan &plan, bool &nap )
     // job - so the reset, the chase and the pre-roll are made HERE.
     if( !pre && !rechase_.empty() ) {
         const std::size_t cap = (std::size_t)cap_;
-        bool step = true;
-        for( std::size_t e = 0; e < rechase_.size(); ++e ) {
-            const Rechase &r = rechase_[e];
-            if( !r.proc || rechaseDropped( e ) ) continue;
-            const std::uint32_t lag   = rlag_[e].load( std::memory_order_acquire );
-            const offset_t      need0 = pos_ - (offset_t)lag;
-            if( !chased_[e] ) {
-                // Its first render here is its reposition (the pump forgot
-                // its continuity when it posted the job): the reset, the
-                // chase and the pre-roll are made HERE, at the lag the job
-                // holds now - a retarget before the chase costs nothing.
-                chased_[e]   = 1;
-                mat_[e]      = need0;
-                histFrom_[e] = need0;
-                rlagDone_[e] = lag;
-            } else if( lag != rlagDone_[e] ) {
-                // QBX-488: A RETARGET that SHRANK the lag (D moved back): the
-                // material moves FORWARD by the difference, rendered through
-                // below (the live catch-up, output discarded - plugins inv.
-                // 45a's mechanism, past its bound, as the pump's excused
-                // catch-up), not reset and chased again.
-                // QBX-490: one that GREW it (another member's latent arm):
-                // the material moves BACK by the difference. No reset, no
-                // second chase: the generator holds its run while the block
-                // plays the difference again from its history, and the seam
-                // crossfades from the old run's continuation (as a growing
-                // alignment delay repeats its difference once, dec11a35).
-                if( lag > rlagDone_[e] ) {
-                    xOld_[e]  = pos_ - (offset_t)rlagDone_[e];
-                    xDone_[e] = 0;
-                    const offset_t floor = std::max<offset_t>( histFrom_[e], mat_[e] - (offset_t)histCap_ );
-                    rampFrom_[e] = need0 < floor ? floor : kNoRamp;
-                    regrows_.fetch_add( 1, std::memory_order_relaxed );
-                    TW_LOGD( "playback", "[live] join: a held generator's lag grew %u -> %u at %lld; it "
-                             "holds its run and plays %lld frames again from its history",
-                             (unsigned)rlagDone_[e], (unsigned)lag, (long long)pos_,
-                             (long long)( mat_[e] - need0 ) );
-                }
-                rlagDone_[e] = lag;
-            }
-            if( need0 > mat_[e] ) {
-                if( !r.proc->catchUpLive( pos_, plan.sampleRate, lag, (length_t)( need0 - mat_[e] ) ) )
-                    histFrom_[e] = need0;   // the slot's own rule repositions it at the block
-                mat_[e] = need0;
-            }
-            const offset_t matBefore = mat_[e];
-            // The seam's old run reads ahead of the new one.
-            const bool     seam = xOld_[e] >= 0 && xDone_[e] < fade_;
-            const length_t xk   = seam ? (length_t)std::min<std::uint64_t>( (std::uint64_t)n,
-                                                                            (std::uint64_t)( fade_ - xDone_[e] ) )
-                                       : 0;
-            offset_t to = need0 + (offset_t)n;
-            if( seam ) to = std::max<offset_t>( to, xOld_[e] + (offset_t)xk );
-            bringForward_( e, plan, to, lag );
+        for( std::size_t e = 0; e < R; ++e ) {
+            if( !rechase_[e].proc || rechaseDropped( e ) ) continue;
             float *out = oscratch_.data();
-            readHistory_( e, need0, n, out, (std::size_t)B, /*ramp=*/true );
-            if( need0 < matBefore )
-                heldFrames_.fetch_add( (std::uint64_t)std::min<offset_t>( (offset_t)n, matBefore - need0 ),
-                                       std::memory_order_relaxed );
-            if( seam ) {
-                readHistory_( e, xOld_[e], xk, xscratch_.data(), (std::size_t)B, /*ramp=*/false );
-                for( idx_t c = 0; c < r.channels; ++c ) {
-                    float       *o = out + (std::size_t)c * (std::size_t)B;
-                    const float *x = xscratch_.data() + (std::size_t)c * (std::size_t)B;
-                    for( length_t i = 0; i < xk; ++i ) {
-                        const float g = (float)( xDone_[e] + (std::uint32_t)i ) / (float)fade_;
-                        o[i] = x[i] * ( 1.0f - g ) + o[i] * g;
-                    }
-                }
-                xDone_[e] += (std::uint32_t)xk;
-                xOld_[e]  += (offset_t)xk;
-                if( xDone_[e] >= fade_ ) xOld_[e] = -1;
-            }
-            for( idx_t c = 0; c < r.channels; ++c ) {
+            if( !heldBlock_( e, plan, n, out ) ) step = false;
+            for( idx_t c = 0; c < rechase_[e].channels; ++c ) {
                 const float *src = out + (std::size_t)c * (std::size_t)B;
                 float *ring = rbuf_[e].data() + (std::size_t)c * cap;
                 const std::size_t at    = (std::size_t)( pos_ % (offset_t)cap );
@@ -394,11 +555,9 @@ bool twLiveJoin::renderStep_( const twLivePlan &plan, bool &nap )
                 std::copy( src, src + first, ring + at );
                 if( first < (std::size_t)n ) std::copy( src + first, src + n, ring );
             }
-            // In step once its run is where the next block reads.
-            if( mat_[e] != pos_ + (offset_t)n - (offset_t)lag || xOld_[e] >= 0 ) step = false;
         }
-        inStep_.store( step, std::memory_order_release );
     }
+    if( !pre && ( !rechase_.empty() || !arr_.empty() ) ) inStep_.store( step, std::memory_order_release );
 
     if( !pre ) {
         const std::size_t stride = plan.scratchStride();

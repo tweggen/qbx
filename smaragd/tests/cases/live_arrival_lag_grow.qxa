@@ -1,0 +1,113 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-492 (playback inv. 29 as amended): AN ARRIVING GENERATOR'S LAG MOVES
+  WHILE THE JOIN WORKER BRINGS IT IN. Fold (a folder with a sine instrument,
+  hard RIGHT, playing Notes' clip) is not live until Late (a silent sine
+  through tw.test.clap.latency at 4800, under Fold) is armed at 4.5 s: Fold
+  and Late ARRIVE, the join worker takes them (Fold the root), every live
+  chase sleeping 250 ms (inject-slow-chase). 330 ms later, inside the job,
+  Late's latency is raised to 9600: D 4800 to 9600, and Fold's sine's lag
+  (Fold's latest live child) GROWS 4800 to 9600 while the worker renders it.
+  Stay, a top-level sine (key 81) armed at 1 s, is hard LEFT alone.
+
+  The job is not cancelled: the worker holds Fold's sine (renders it alone,
+  continuing its run, its chain given its history's block: the difference
+  played again, crossfaded), completes once in step and hands back once.
+
+  MEASURED ON MAIN b25a6a9f: the grow cancelled the job (joinCancels=1); the
+  pump chased Fold and Late itself, so the WHOLE lane went dark: Stay silent
+  74752 frames from 242688; Fold's sine silent 99209 frames from the arm and
+  back with a hard step (second difference 0.77, no fade). With QBX-492:
+  joinCancels=0, Stay's only holes the alignment line's (below), Fold's sine
+  one run of 73610 to 74634 frames from the arm (the two 250 ms chases and
+  the worker's catch-up), faded in, no step.
+
+  NOT THIS CASE'S: Stay's alignment line grows twice (0 to 4800 at Late's
+  arm, 4800 to 9600 at the raise) and with no history before the first it
+  is a 4681-frame and then a 3660-frame hole, on main as here
+  (twLivePlan::carryDelayLine with no line before); bounded below at 5000.
+
+  Env (CMakeLists.txt): SMARAGD_CAPTURE_SPEED=1, RUN_SERIAL; no audio input
+  backend (the armed tracks are MIDI instrument tracks).
+-->
+<SActionScript version="1" name="live_arrival_lag_grow">
+  <setup project="new"/>
+
+  <actions>
+    <set-option key="transport/constrainDelayCompensation" value="false" restoreAtExit="1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <insert-midi-clip trackPath="1" timePos="0" duration="23040" name="Hold"/>
+    <add-note clip="1,0" tick="1920" dur="19200" key="69" velocity="100" channel="0"/>
+    <insert-midi-clip trackPath="4" timePos="0" duration="23040" name="StayNotes"/>
+    <add-note clip="4,0" tick="960" dur="19200" key="81" velocity="60" channel="0"/>
+    <reparent-track source="1" destParent="0" destIndex="-1"/>
+    <reparent-track source="1" destParent="0" destIndex="-1"/>
+    <reparent-track source="1" destParent="0" destIndex="-1"/>
+    <set-track-name trackPath="0" name="Fold"/>
+    <set-track-name trackPath="0,0" name="Notes"/>
+    <set-track-name trackPath="0,1" name="Late"/>
+    <set-track-name trackPath="0,2" name="Later"/>
+    <set-track-name trackPath="1" name="Stay"/>
+    <set-track-pan trackPath="0,1" pan="-1"/>
+    <set-track-pan trackPath="0,2" pan="-1"/>
+    <set-track-pan trackPath="1" pan="-1"/>
+    <set-track-pan trackPath="0" pan="1"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="clap" uid="tw.test.clap.sine" name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap" nIn="0" nOut="2" isInstrument="true"/>
+    <insert-plugin trackPath="0,1" slotIndex="0" format="clap" uid="tw.test.clap.sine" name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap" nIn="0" nOut="2" isInstrument="true"/>
+    <insert-plugin trackPath="0,1" slotIndex="1" format="clap" uid="tw.test.clap.latency" name="Smaragd Test Latency" vendor="Smaragd" path="twtestclap.clap" nIn="2" nOut="2"/>
+    <set-plugin-param trackPath="0,1" slotIndex="1" paramId="1" value="4800"/>
+    <insert-plugin trackPath="0,2" slotIndex="0" format="clap" uid="tw.test.clap.sine" name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap" nIn="0" nOut="2" isInstrument="true"/>
+    <insert-plugin trackPath="0,2" slotIndex="1" format="clap" uid="tw.test.clap.latency" name="Smaragd Test Latency" vendor="Smaragd" path="twtestclap.clap" nIn="2" nOut="2"/>
+    <set-plugin-param trackPath="0,2" slotIndex="1" paramId="1" value="0"/>
+    <insert-plugin trackPath="1" slotIndex="0" format="clap" uid="tw.test.clap.sine" name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap" nIn="0" nOut="2" isInstrument="true"/>
+    <set-track-input trackPath="0,1" input="midi:capture:any"/>
+    <set-monitor-mode trackPath="0,1" mode="on"/>
+    <set-track-input trackPath="0,2" input="midi:capture:any"/>
+    <set-monitor-mode trackPath="0,2" mode="on"/>
+    <set-track-input trackPath="1" input="midi:capture:any"/>
+    <set-monitor-mode trackPath="1" mode="on"/>
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead position="48000" timeoutMs="30000"/>
+    <arm-track trackPath="1" armed="1"/>
+    <wait-ms ms="300"/>
+    <assert-live-plan contains=" backingDelay=0 "/>
+    <wait-playhead position="216000" timeoutMs="30000"/>
+    <inject-slow-chase ms="250" count="8"/>
+    <arm-track trackPath="0,1" armed="1"/>
+    <wait-ms ms="330"/>
+    <set-plugin-param trackPath="0,1" slotIndex="1" paramId="1" value="9600"/>
+    <wait-ms ms="1500"/>
+    <assert-live-plan contains=" backingDelay=9600 "/>
+    <!-- The job saw the arriving generator's grow and was never cancelled
+         (on main: cancelled, the pump chased Fold and Late itself). -->
+    <assert-frozen-lane minJoins="1" maxJoinCancels="0" maxJoinLate="0"
+                        minJoinArrivalMoves="1" minJoinGrows="1" maxChaseMisses="0"/>
+    <inject-slow-chase ms="0" count="0"/>
+    <wait-playhead position="456000" timeoutMs="30000"/>
+    <toggle-playback play="0"/>
+    <dump-playback-capture filename="arrival_grow.wav" minFrames="450000"/>
+    <!-- Stay (left) never goes dark: on main 74752 frames. -->
+    <assert-audio-continuity filename="arrival_grow.wav" channel="0"
+                             startFrame="120000" frameCount="330000"
+                             maxGapFrames="5000" maxStep="-1"
+                             silenceLevel="0.002"/>
+    <!-- Fold's sine (right): one bounded run while it arrives, then no
+         step (on main 99209 frames and a hard step). -->
+    <assert-audio-continuity filename="arrival_grow.wav" channel="1"
+                             startFrame="120000" frameCount="330000"
+                             maxGapFrames="85000" maxStep="-1"
+                             silenceLevel="0.002"
+                             frequency="440" maxResidual="0.02"/>
+    <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="2"/>
+  </assertions>
+
+</SActionScript>

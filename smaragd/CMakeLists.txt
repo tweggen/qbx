@@ -1345,6 +1345,12 @@ foreach(_liveinst live_instrument_play live_instrument_merge live_arm_loaded_ins
                   # grows while the re-chase runs keeps the job: the generator
                   # holds its run and repeats the difference, no second chase.
                   live_grow_mid_rechase
+                  # QBX-492 (playback inv. 29 as amended): an ARRIVING
+                  # generator's lag that moves while the join worker brings it
+                  # in keeps the job (held, the difference repeated); a second
+                  # latent arm under the arriving folder does not cancel it.
+                  live_arrival_lag_grow
+                  live_arrival_second_arm
                   # QBX-439: ...and a held note is ONE waveform through it, at
                   # the seam and at every later page (sine-predictor windows).
                   live_handback_phase

@@ -417,6 +417,13 @@ public:
     std::uint64_t pumpJoinGrows() const;
     std::uint64_t pumpJoinReopens() const;
     std::uint64_t pumpJoinDrops() const;
+    /// QBX-492 (playback inv. 29 as amended): plans that moved an ARRIVING
+    /// generator's lag while the join worker ran
+    /// (LiveGraphPump::joinArrivalMoves()) and jobs whose plan added a live
+    /// child under one of their tracks (joinNewChildren()); 0 without a
+    /// pump. Cumulative.
+    std::uint64_t pumpJoinArrivalMoves() const;
+    std::uint64_t pumpJoinNewChildren() const;
     /// The pump's block length, for turning those frames into blocks; 0
     /// without a pump or a plan.
     qint64 pumpBlockFrames() const;
