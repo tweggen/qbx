@@ -1026,8 +1026,11 @@ Invariants:
     discarded work - on a kept run while playing QBX-460 moves it off the
     critical path (inv. 29: the join worker pre-rolls the arriving tracks).
     SWEPT (QBX-498, inv. 37): a seek that cancels the join mid-block leaves
-    the staying latent chain un-pre-rolled - `arriving.cancelled.seek` P2=1000
-    P3=1 (lat silent 1000 frames, then a step; a defect, listed in QBX-498).
+    the staying latent chain un-pre-rolled - `rechased.cancelled.disarm`
+    P2=1000 P3=1 (lat silent 1000 frames, then a step; a defect, listed in
+    QBX-498; in `arriving.cancelled.seek`, P2=2048, the seek's republish
+    inside the arm's re-freeze window silences the whole lane first, inv.
+    37's R1).
     An audio-input track and a positional source: not in the sweep, `live_*`
     only.
 
@@ -1218,11 +1221,13 @@ Invariants:
       (AC) a grow once the job is Complete (reopened, nothing missing);
       `live_arrival_lag_grow`, `live_arrival_second_arm`.)
       SWEPT (QBX-498, inv. 37): an arriving root's alignDelay moving during
-      the job - `arriving.posted.aligngrow`, `arriving.inblock.aligngrow` pass
-      (P1=0 P2=0/0/0 P3=0 P4=0); a second arrival while the job runs -
-      `arriving.posted.arm`, `arriving.inblock.arm` P3=1 (the second arrival
-      comes in with an unfaded step, as every light arrival does: `pump.steady.arm`
-      P3=1; a defect, listed in QBX-498).
+      the job - `arriving.posted.aligngrow`, `arriving.inblock.aligngrow`
+      P2=14338 P3=2: the arriving track itself is right, but the republish
+      (gated on the root's epoch, refresh()'s fast path) lands inside the
+      arm's re-freeze window and the whole lane is refused until the arm's
+      page is served (inv. 37's R1); a second arrival while the job runs -
+      `arriving.posted.arm`, `arriving.inblock.arm` pass (the RT's arm seam
+      crossfades it: `pump.steady.arm` passes).
       NO WORKER, NO JOIN: a synchronous harness that drives
       `renderOneBlock()` without `setJoinStepForTest()` keeps the pump's path
       (QBX-443 / QBX-453's gates run there unchanged).
@@ -1267,9 +1272,10 @@ Invariants:
     a cancelled join's tracks start over on the pump (a synchronous chase,
     as every processor's at the seek that cancelled it).
     SWEPT (QBX-498, inv. 37): an arrival while a join is in flight -
-    `arriving.posted.arm` P3=1 (above); a cancelled join - `arriving.cancelled.*`
-    (P2=1000 in each: the staying latent chain silent 1000 frames after the
-    cancelling seek). A first arm on a fresh pump and a device input: not in
+    `arriving.posted.arm` passes; a cancelled join - `arriving.cancelled.*`
+    (P2=1024 - 2048: the cancelling seek's republish refuses the whole lane
+    inside the arm's re-freeze window, inv. 37's R1) and `rechased.cancelled.*`
+    (P2=1000: the staying latent chain silent 1000 frames, inv. 24's item). A first arm on a fresh pump and a device input: not in
     the sweep (its pump is kept), `live_*` only.
 
 30. THE PAGE IN HAND IS SERVED WHATEVER THE READAHEAD FRONTIER SAYS, AND A
@@ -2073,11 +2079,12 @@ Invariants:
     case is reached by any gate. A job processor whose plan maps it to a pump
     track (re-armed after its tail was cancelled) ends the job, as before.
     Windows and macOS.
-    SWEPT (QBX-498, inv. 37): a second disarm inside a running tail -
-    `departing.posted.disarm`, `departing.inblock.disarm`,
-    `departing.complete.disarm` P3=1 (the second departing track steps; a
-    defect, listed in QBX-498); a lag that grows while the job runs -
-    `rechased.inblock.laggrow` passes.
+    SWEPT (QBX-498, inv. 37): a second disarm inside a running tail - the
+    monitor finishes the first hand-back first (SLiveMonitor::reconcile);
+    `departing.posted.disarm`, `departing.complete.disarm` P3=1,
+    `departing.inblock.disarm` P3=2: the first departing track is cut hard
+    from the ring and absent until its re-summed page lands (inv. 37's D6);
+    a lag that grows while the job runs - `rechased.inblock.laggrow` passes.
     AMENDED (QBX-490): A LAG THAT GROWS WHILE THE JOB HOLDS THE GENERATOR,
     AND A PART THAT DEPARTS UNDER A TAIL ALREADY HANDED OFF, KEEP THE JOB.
     Each processor is still chased ONCE.
@@ -2227,19 +2234,37 @@ Invariants:
     Test seams beside the observer: `twLiveTail`'s unbounded wait mode and
     forced timeout (`setUnboundedWaitsForTest`, `forceWaitTimeoutForTest`,
     counters), `LiveGraphPump::joinHoldsForTest`/`joinStateForTest`.
-    MEASURED (QBX-498, main 103ff4d6): 134 cells, 52 pass, 82 fail, 0
-    unreached; P1=0 in every cell. Re-pinned on 45d6a6b8 (QBX-497): one
-    cell moved, `arriving.complete.disarm` P3=0 -> P3=1 (the departing
-    track cut hard to silence for 2401 frames at the hand-off, then its
-    tail fades in): 51 pass, 83 fail. Sabotaged: the pump rendering a masked
-    track (P1 in 51 cells), the re-chase fade skipped (P3 in 30), one tail
-    block dropped (P4 in 47), the observer off (134 silent), the park off
-    (44 unreached), the wake on the parked worker's thread (the two
-    `pumpTake()` cells time out) - each fails the gate.
+    THE TAP IS WHAT THE RT OUTPUTS: the ring through `twlive::mixStream`
+    summed onto a MODEL frozen lane (epochs; the page hold, the disarm cut
+    and the retakes the model monitor publishes before each bump, as
+    SLiveMonitor does; the engine's seam crossfade and twSpeaker's
+    `restartFadeIn()` at an arm seam; an ideal page copy served a fixed
+    re-freeze latency after its bump) - so a seam the RT crossfades is
+    judged crossfaded, and a gate refusal is never excused as a pump miss.
+    MEASURED (QBX-498, main 45d6a6b8): 134 cells, 53 pass, 81 fail, 0
+    unreached; P1=0 in every cell. Product families (live_sweep_baseline.inc
+    names the cells): D2 a seek or a wrap plays an alignment line's
+    misplaced material, then jumps; D3 a cancelling seek leaves a staying
+    latent chain silent 1000 frames; D4 a lag change under a running tail
+    jumps; D5 a lag shrink jumps; D6 an arrival or a second disarm during a
+    tail cuts the departing member hard until its page lands; D7 an
+    alignment change after a take-back plays misplaced material; D8 (moved
+    by QBX-497) a 2401-frame hole in a completed arrival's disarm tail; R1 a
+    republish gated on the root's epoch inside an arm's re-freeze window
+    silences the whole lane until the arm's page lands. Not swept: an arm
+    under a Closure, which has no RT seam - the arriving track's frozen
+    copy is the pump's frozen input and ends at the plan's adoption
+    unfaded (twlivepump.cc, QBX-492's muteFrozen comment). Sabotaged: the
+    pump rendering a masked track, the re-chase fade skipped, one tail block
+    dropped, the observer off, the park off, the wake on the parked
+    worker's thread - each fails the gate.
     NOT COVERED: the monitor-side items (`live_*` only); the pump's
     adoption spin on the tail's busy flag (not a counted wait); an
-    unannounced wrap's anticipation window (QBX-487's gates); device
-    inputs, frozen inputs, pages and spans; Windows and macOS.
+    unannounced wrap's anticipation window (QBX-487's gates; so a tail
+    context's wrap cell is model-limited); PDC's backing delay D and its
+    flips (a sweep plan moves one lag, not the graph's alignment); a real
+    re-freeze time (the model's is fixed); device inputs, frozen inputs,
+    pages and spans; Windows and macOS.
 
 How to test: manual GUI playback (scripted toggle-playback segfaults under
 the runner — pre-existing, see the headless-testing notes); the render path

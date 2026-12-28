@@ -83,7 +83,12 @@ constexpr std::int64_t kStart = 480000;   // play from 10 s; every note held sin
 constexpr int      kHangMs  = 2000;       // the cell's one real-time bound (§3.4)
 constexpr std::uint32_t kGrow  = 4800;    // a lag or alignDelay grow
 constexpr std::uint32_t kShrink = 2400;   // ... and shrink
-constexpr std::uint32_t kBase  = 2400;    // every movable lag / alignDelay starts here
+constexpr std::uint32_t kBase  = 2400;
+// THE RT MODEL (QBX-498 round 2): the ring's and the engine's seam crossfade
+// (twSpeaker's liveCrossfadeFrames, 2.5 ms), and how long a re-wired root
+// takes to re-freeze before its pages are served (the model's page latency).
+constexpr std::uint32_t kRtFade      = 120;
+constexpr std::int64_t  kRefreezeLag = 8 * 1024;    // every movable lag / alignDelay starts here
 
 // Sabotage switches (plan 61 M0 arms (e) and (f)): the mid-render park, and
 // the pump's wake on a SECOND thread. Both are true in the product's gate.
@@ -308,6 +313,40 @@ private:
 
 // THE DEVICE, THE WORKERS' VIRTUAL CLOCKS AND THE TAP (QBX-486's Sim, four
 // channels wide, with the position and the ring's silence per frame).
+// THE FROZEN LANE, AS THE RT SEES IT (QBX-498 round 2). Each root epoch holds
+// a set of tracks (a channel mask: the tracks the frozen sum has, i.e. the
+// ones not live-owned at that wiring) and becomes servable kRefreezeLag
+// device frames after its bump. A served page is an IDEAL copy: each held
+// track's exact material at the live lane's offset for it, so any seam the
+// RT gets right is seamless and what remains is the live lane's own. The
+// engine's rules (AudioEngine::setLiveHoldEpoch / setLiveSeam, QBX-438/439/
+// 444/485): pages older than a hold are kept; a change of page that crosses
+// the disarm cut, the arm epoch the pull plays, or a retake window's edge is
+// crossfaded over kRtFade from the page in hand, any other change is hard,
+// and a jump in position drops the page in hand (no fade).
+struct RootModel {
+    struct Ep { std::uint64_t e; std::uint8_t mask; std::int64_t availAt; };
+    std::vector<Ep> eps;
+    std::uint64_t latest = 1;
+    long          dF[kCh] = { 0, 0, 0, 0 };
+    std::uint64_t served = 0, from = 0;
+    std::int64_t  nextPos = -1;
+    std::uint32_t fadeDone = 0, fadeN = 0;
+    std::uint64_t armFades = 0, seamFades = 0, hardFlips = 0;
+    std::uint8_t maskOf( std::uint64_t e ) const
+    {
+        std::uint8_t m = 0;
+        for( const Ep &x : eps ) if( x.e <= e ) m = x.mask;
+        return m;
+    }
+    std::uint64_t newest( std::int64_t dev ) const
+    {
+        std::uint64_t r = 0;
+        for( const Ep &x : eps ) if( x.availAt <= dev ) r = x.e;
+        return r;
+    }
+};
+
 struct Sim {
     twEngineClock &clock;
     twLiveMixRing &ring;
@@ -324,9 +363,69 @@ struct Sim {
     std::vector<std::int64_t> pos;      // per frame: the position the RT delivered
     std::vector<std::uint8_t> pumpBlk;  // per frame: a block the RT went (partly) without
     std::uint64_t             silentFrames = 0;
+    std::uint64_t             gatedBlocks  = 0;   // pulls in which the gate refused an entry
+    RootModel                 root;
+    std::int64_t              dev = 0;   // device frames pulled, monotone
     Sim( twEngineClock &c, twLiveMixRing &r ) : clock( c ), ring( r )
     {
         for( int k = 0; k < kCh; ++k ) o[k].assign( (std::size_t)kBlock, 0.0f );
+        st.fadeFrames = kRtFade;
+    }
+    static float tagAt( long d, std::int64_t pos )
+    {
+        const std::int64_t m = pos - (std::int64_t)d;
+        return kLevel + kTagUnit * (float)( ( m % kTagMod + kTagMod ) % kTagMod );
+    }
+    // twSpeaker's frozen half, before the ring is summed onto it: the hold,
+    // the seams, the page served; true when the engine began an ARM seam
+    // (the ring's fade-in then restarts, as twSpeaker does).
+    bool frozen( std::int64_t p )
+    {
+        const std::int64_t to = p + (std::int64_t)kBlock;
+        const std::uint64_t hold = twlive::pageHoldFor( ring, rd, p, to );
+        const std::uint64_t armE = twlive::armSeamFor( ring, p, to );
+        const std::uint64_t cut  = ring.disarmCutEpoch();
+        std::uint64_t rf = 0, rt = 0;
+        ring.newestRetake( rf, rt );
+        RootModel &R = root;
+        std::uint64_t target = R.newest( dev );
+        if( hold != 0 && target >= hold && R.served != 0 && R.served < hold ) target = R.served;
+        bool armStarted = false;
+        if( R.nextPos != p || R.served == 0 ) {
+            R.served = target;
+            R.fadeN  = 0;
+        } else if( target != R.served ) {
+            auto crosses = [&]( std::uint64_t e ) { return e != 0 && R.served < e && target >= e; };
+            const bool a = crosses( armE );
+            if( a || crosses( cut ) || crosses( rf ) || crosses( rt ) ) {
+                R.from = R.served; R.fadeDone = 0; R.fadeN = kRtFade;
+                if( a ) { armStarted = true; ++R.armFades; } else ++R.seamFades;
+            } else {
+                ++R.hardFlips;
+                R.fadeN = 0;
+            }
+            R.served = target;
+        }
+        R.nextPos = to;
+        const std::uint8_t mN = R.maskOf( R.served ), mO = R.maskOf( R.from );
+        for( int c = 0; c < kCh; ++c )
+            for( length_t i = 0; i < kBlock; ++i ) {
+                const std::int64_t at = p + (std::int64_t)i;
+                float v = ( mN >> c & 1 ) ? tagAt( R.dF[c], at ) : 0.0f;
+                const std::uint32_t k = R.fadeDone + (std::uint32_t)i;
+                if( R.fadeN != 0 && k < R.fadeN ) {
+                    const float ov = ( mO >> c & 1 ) ? tagAt( R.dF[c], at ) : 0.0f;
+                    const float t  = (float)k / (float)R.fadeN;
+                    v = ov + t * ( v - ov );
+                }
+                o[c][i] = v;
+            }
+        if( R.fadeN != 0 ) {
+            R.fadeDone += (std::uint32_t)kBlock;
+            if( R.fadeDone >= R.fadeN ) R.fadeN = 0;
+        }
+        ring.noteServedRoot( R.served );
+        return armStarted;
     }
     void start( std::int64_t nf )
     {
@@ -339,15 +438,20 @@ struct Sim {
     void pull( std::int64_t p )
     {
         float *outs[kCh];
-        for( int k = 0; k < kCh; ++k ) {
-            std::fill( o[k].begin(), o[k].end(), 0.0f );
-            outs[k] = o[k].data();
-        }
-        twLiveMixGate g; g.wantPos = p; g.haveRoot = true;
+        for( int k = 0; k < kCh; ++k ) outs[k] = o[k].data();
+        const bool armSeam = frozen( p );
+        dev += (std::int64_t)kBlock;
+        twLiveMixGate g; g.wantPos = p; g.haveRoot = true; g.enginePos = true;
+        g.rootEpoch = root.served;
+        if( armSeam ) st.restartFadeIn();
         twLiveStreamStats stats;
         twlive::mixStream( outs, kCh, (std::size_t)kBlock, p, g, ring, rd, st, stats );
         if( !recOn ) return;
-        const bool without = stats.framesSilent > 0 || stats.starved > 0;
+        // The PUMP class is a block the ring had nothing for (a gap, a
+        // starvation): framesSilent also counts what the epoch GATE refused,
+        // and a refusal is the RT's verdict, never excused as a pump miss.
+        const bool without = stats.starved > 0 || ( stats.framesSilent > 0 && stats.gated == 0 );
+        gatedBlocks += stats.gated > 0 ? 1 : 0;
         silentFrames += stats.framesSilent;
         for( int k = 0; k < kCh; ++k ) rec[k].insert( rec[k].end(), o[k].begin(), o[k].end() );
         for( length_t i = 0; i < kBlock; ++i ) {
@@ -403,6 +507,8 @@ struct Result {
     TrackAcc    acc[kCh];
     const char *role[kCh] = { "-", "-", "-", "-" };
     std::uint64_t pumpMissFrames = 0;
+    std::uint64_t gatedPulls = 0, armFades = 0, seamFades = 0, hardFlips = 0;
+    int           finishesBeforeEvent = 0;
     std::string sig() const
     {
         if( !reached ) return "UNREACHED";
@@ -422,6 +528,7 @@ struct Shape {
     bool          heavyIn = true, kidIn = false;
     std::uint32_t heavyLag = kBase, heavyAlign = kBase, latLag = kBase, latAlign = kBase;
     bool          heavyDeparts = false, latDeparts = false;
+    bool          latIn = true;
 };
 
 enum Owner { oNone = 0, oPump, oJoin, oTail, oFreeze };
@@ -441,6 +548,14 @@ struct Logged {
     bool       inTailRestart;
 };
 
+// The departing (or arriving) members as a channel mask, and their flux tag
+// (SLivePlanBuilder::fluxTagOf's role: one name per set).
+inline std::uint8_t departMask( const Shape &s )
+{
+    return (std::uint8_t)( ( s.heavyDeparts ? 1u << cHeavy : 0u ) | ( s.latDeparts ? 1u << cLat : 0u ) );
+}
+inline std::uint64_t tagOf( std::uint8_t mask ) { return 100u + mask; }
+
 class Rig {
 public:
     Rig( tw303aEnvironment &env, const CellSpec &spec );
@@ -449,7 +564,16 @@ public:
 private:
     // -- plans
     std::shared_ptr<twLivePlan> build( const Shape &s );
-    void publish( const Shape &s, bool kept );
+    void publish( const Shape &s, bool kept, std::uint64_t flipEpoch = 0,
+                  std::uint64_t flipPrime = 0, int armChan = -1 );
+    // -- the model monitor's protocol (SLiveMonitor, shell inv. 97/104)
+    void bump( std::uint8_t set, std::uint8_t clear );
+    void armTrack( Shape s, int chan );
+    void completePreRender( bool republish );
+    void finishDisarm();
+    void takeBack();
+    void seekRepublish();
+    void publishShape( const Shape &s, bool kept );
     // -- parties
     template <class F> auto party( twLiveRole role, F &&fn ) -> decltype( fn() );
     bool pumpOnce();
@@ -508,9 +632,16 @@ private:
     int   lockBlocked_ = 0;
     std::uint64_t joinBlocksAtPost_ = 0;
     int   guard_ = 0;
-    std::int64_t pendingGrowAt_ = -1, pendingAlignAt_ = -1;
+    std::int64_t pendingGrowAt_ = -1, pendingAlignAt_ = -1, pendingSeekAt_ = -1;
     std::vector<Shape> shapes_;   // every shape published in the window (P4's legal offsets)
     std::vector<std::int64_t> jumpsBy_;   // each seek's or wrap's distance (stale material)
+    // The model monitor's state: SLiveMonitor's tailStage_, disarmEpoch_,
+    // planGen_ and armEpochOf_ (heavy's).
+    int           tailStage_   = 0;   // 0 none, 1 pre-render, 2 hand-back
+    std::uint64_t disarmEpoch_ = 0, gen_ = 0, heavyArmEpoch_ = 0;
+public:
+    int finishes_ = 0, finishesBeforeEvent_ = 0;
+private:
     int   resets0_[kCh] = { 0, 0, 0, 0 };
     bool  seekLike_ = false;
 };
@@ -577,7 +708,7 @@ std::shared_ptr<twLivePlan> Rig::build( const Shape &s )
         outKids.push_back( heavyIdx );
         plan->tracks.push_back( std::move( t ) );
     }
-    {
+    if( s.latIn ) {
         twLiveTrackPlan t = track( "lat", 13 );
         t.inserts.push_back( procs_[2].slot ); t.insertLin.push_back( s.latLag );
         t.inserts.push_back( procs_[3].slot ); t.insertLin.push_back( s.latLag );
@@ -609,15 +740,36 @@ std::shared_ptr<twLivePlan> Rig::build( const Shape &s )
         if( s.heavyDeparts && heavyIdx >= 0 ) plan->tailTracks.push_back( heavyIdx );
         if( s.latDeparts ) plan->tailTracks.push_back( latIdx );
         plan->fluxTracks = plan->tailTracks;
-        plan->fluxTag    = 7;
+        plan->fluxTag    = tagOf( departMask( s ) );
         plan->tail       = tail_;
     }
     return plan;
 }
 
-void Rig::publish( const Shape &s, bool kept )
+void Rig::publish( const Shape &s, bool kept, std::uint64_t flipEpoch,
+                   std::uint64_t flipPrime, int armChan )
 {
     auto p = build( s );
+    p->generation     = ++gen_;
+    p->flipEpoch      = flipEpoch;
+    // A tail plan carries the disarm epoch once it is handed back
+    // (SLiveMonitor::publishWithTail_), and every later one.
+    p->flipEpochPrime = flipPrime != 0 ? flipPrime
+                                       : ( departMask( s ) != 0 ? disarmEpoch_ : 0 );
+    if( armChan >= 0 ) {
+        // THE ARM FLUX (QBX-438): the arriving top-level member's share.
+        const char *top = armChan == cKid ? "fold" : "heavy";
+        for( std::size_t i = 0; i < p->tracks.size(); ++i )
+            if( p->tracks[i].name == top ) p->fluxTracks = { (int)i };
+        p->fluxTag = tagOf( (std::uint8_t)( 1u << armChan ) );
+    }
+    {
+        std::lock_guard<std::mutex> lk( sim_.m );
+        sim_.root.dF[cStay]  = 0;
+        sim_.root.dF[cHeavy] = (long)s.heavyLag + (long)s.heavyAlign;
+        sim_.root.dF[cLat]   = (long)s.latLag + (long)s.latAlign + 1000;
+        sim_.root.dF[cKid]   = 0;
+    }
     if( !p->finalize( cur_.get() ) ) {
         printf( "FAIL sweep: a plan did not finalize\n" );
         return;
@@ -721,20 +873,35 @@ void Rig::seekTo( std::int64_t to, bool announced )
         const twLiveTail::State s = tail_->state();
         if( s == twLiveTail::State::Running || s == twLiveTail::State::Complete )
             tail_->holdForSeek();
-        if( released_ && s == twLiveTail::State::Released ) {
-            for( Proc &p : procs_ ) if( departs( p ) ) p.slot->setLiveOwned( true );
-            (void)tail_->retake( -1 );
-            released_ = false;
-            takenBack_ = true;
-            publish( shape_, false );
-        }
+        if( tailStage_ == 2 && s == twLiveTail::State::Released ) takeBack();
     }
     {
         std::lock_guard<std::mutex> lk( sim_.m );
         jumpsBy_.push_back( to - sim_.played );   // the window may open at this jump
         sim_.start( to );
     }
-    if( announced ) pump_->requestReposition();
+    // SLiveMonitor's seek handler: with no tail in flight the plan is
+    // republished gated on the root's epoch; with one, the tail plan. An
+    // announced seek reaches it before the jump; a wrap only after the RT
+    // has jumped (two blocks later here, pendingEvents()).
+    if( announced ) seekRepublish();
+    else            pendingSeekAt_ = sim_.played + 2 * (std::int64_t)kBlock;
+}
+
+// A SHAPE-ONLY CHANGE (a latency or an alignment, no member moved):
+// SLiveMonitor::refresh()'s fast path republishes the plan gated on the
+// root's epoch with no flux, or the tail plan while a tail is in flight.
+void Rig::publishShape( const Shape &s, bool kept )
+{
+    if( tailStage_ == 0 ) publish( s, kept, sim_.root.latest, 0 );
+    else                  publish( s, kept );
+}
+
+void Rig::seekRepublish()
+{
+    if( tailStage_ == 0 ) publish( shape_, false, sim_.root.latest, 0 );
+    else                  publish( shape_, false );
+    pump_->requestReposition();
 }
 
 void Rig::applyEvent( Ev e )
@@ -742,29 +909,40 @@ void Rig::applyEvent( Ev e )
     Shape s = shape_;
     // The target of a latency event or a second departure: heavy while it
     // is live, lat once heavy departs (a tail context).
-    const bool heavyGone = s.heavyDeparts;
+    const bool heavyGone = s.heavyDeparts || !s.heavyIn;
     switch( e ) {
     case kArm:
-        procs_[4].slot->setLiveOwned( true );   // the monitor's arm order
-        s.kidIn = true;
-        publish( s, true );
+        armTrack( s, cKid );
         break;
-    case kDisarm:
-        if( !tail_ )
-            tail_ = std::make_shared<twLiveTail>( kCh, (length_t)rate_ * 4, 120, false, (length_t)rate_ );
-        if( !heavyGone ) s.heavyDeparts = true; else s.latDeparts = true;
+    case kDisarm: {
+        // A second disarm while a tail is in flight finishes the first one
+        // synchronously (SLiveMonitor::reconcile), then starts its own.
+        if( tailStage_ != 0 ) {
+            finishDisarm();
+            ++finishesBeforeEvent_;
+            s = shape_;
+        }
+        const bool heavyLeaves = s.heavyIn && !s.heavyDeparts;
+        tail_ = std::make_shared<twLiveTail>( kCh, (length_t)rate_ * 4, 120, false, (length_t)rate_ );
+        if( heavyLeaves ) s.heavyDeparts = true; else s.latDeparts = true;
+        // QBX-485: the arm window - pages older than the member's arm hold it.
+        if( heavyLeaves && heavyArmEpoch_ > 1 )
+            ring_.setRetake( 1, heavyArmEpoch_, tagOf( departMask( s ) ) );
+        tailStage_   = 1;
+        disarmEpoch_ = 0;
         publish( s, false );
         break;
+    }
     case kLagGrow: case kLagShrink: case kShrinkGrow: {
         std::uint32_t &lag = heavyGone ? s.latLag : s.heavyLag;
         lag = e == kLagGrow ? lag + kGrow : ( lag > kShrink ? lag - kShrink : 0u );
-        publish( s, true );
+        publishShape( s, true );
         break;
     }
     case kAlignGrow: case kAlignShrink: {
         std::uint32_t &al = heavyGone ? s.latAlign : s.heavyAlign;
         al = e == kAlignGrow ? al + kGrow : ( al > kShrink ? al - kShrink : 0u );
-        publish( s, false );
+        publishShape( s, false );
         break;
     }
     // Seek and wrap distances are not multiples of the tag's period (500),
@@ -790,13 +968,11 @@ void Rig::firstEvent()
     switch( spec_.ctx ) {
     case kPump: break;
     case kArriving:
-        procs_[1].slot->setLiveOwned( true );
-        s.heavyIn = true;
-        publish( s, true );
+        armTrack( s, cHeavy );
         break;
     case kRechased:
         s.heavyLag += kGrow;
-        publish( s, true );
+        publishShape( s, true );
         break;
     case kDeparting: case kReleased: case kTakenBack:
         applyEvent( kDisarm );
@@ -818,18 +994,22 @@ void Rig::secondEvent()
 // time (sim positions: after a seek they count from the new position).
 void Rig::pendingEvents()
 {
+    if( pendingSeekAt_ >= 0 && sim_.played >= pendingSeekAt_ ) {
+        pendingSeekAt_ = -1;
+        seekRepublish();
+    }
     if( pendingGrowAt_ >= 0 && sim_.played >= pendingGrowAt_ ) {
         pendingGrowAt_ = -1;
         Shape s = shape_;
         std::uint32_t &lag = s.heavyDeparts ? s.latLag : s.heavyLag;
         lag += 2 * kGrow;   // past the shrink (kShrink) by more than it
-        publish( s, true );
+        publishShape( s, true );
     }
     if( pendingAlignAt_ >= 0 && sim_.played >= pendingAlignAt_ ) {
         pendingAlignAt_ = -1;
         Shape s = shape_;
         s.heavyAlign += kGrow;
-        publish( s, false );
+        publishShape( s, false );
     }
 }
 
@@ -838,28 +1018,115 @@ void Rig::pendingEvents()
 // answer to the pump's ask for them back (re-owned, retake()), as
 // SLiveMonitor drives the tail's own API. Its epochs, the flux layer and the
 // served page are not modelled (live_* qxa cases only).
+// THE MODEL MONITOR'S PROTOCOL (SLiveMonitor, shell invs. 97 and 104), the
+// RT-facing half: what it publishes to the ring before each root bump.
+void Rig::bump( std::uint8_t set, std::uint8_t clear )
+{
+    std::lock_guard<std::mutex> lk( sim_.m );
+    RootModel &R = sim_.root;
+    const std::uint8_t m = (std::uint8_t)( ( R.maskOf( R.latest ) | set ) & ~clear );
+    R.eps.push_back( { R.latest + 1, m, sim_.dev + kRefreezeLag } );
+    ++R.latest;
+}
+
+// AN ARM (SLiveMonitor::reconcile's arm half): a tail in flight is finished
+// first, synchronously (an arrival ends it); the page hold before the bump;
+// the bump (the root lacks the member from it on); the plan gated on that
+// epoch with the member's flux.
+void Rig::armTrack( Shape s, int chan )
+{
+    if( tailStage_ != 0 ) {
+        finishDisarm();
+        ++finishesBeforeEvent_;
+        s.heavyIn = shape_.heavyIn; s.heavyDeparts = shape_.heavyDeparts;
+        s.latIn = shape_.latIn; s.latDeparts = shape_.latDeparts;
+    }
+    for( Proc &p : procs_ ) if( p.chan == chan && ( chan != cHeavy || !p.lat ) ) p.slot->setLiveOwned( true );
+    ring_.setPageHold( sim_.root.latest + 1, gen_ + 1 );
+    bump( 0, (std::uint8_t)( 1u << chan ) );
+    if( chan == cKid ) s.kidIn = true;
+    if( chan == cHeavy ) s.heavyIn = true;
+    const std::uint64_t A = sim_.root.latest;
+    if( chan == cHeavy ) heavyArmEpoch_ = A;
+    publish( s, true, A, 0, chan );
+}
+
+// THE HAND-BACK (SLiveMonitor::completePreRender_): claimed or cancelled,
+// awaited; ownership released; the cut and the page hold before the bump;
+// the bump (the root holds the members again); the tail plan again, gated
+// on the disarm epoch.
+void Rig::completePreRender( bool republish )
+{
+    if( !tail_ ) return;
+    if( !tail_->claimForHandBack() ) tail_->cancel();
+    (void)tail_->waitIdle( 50 );
+    for( Proc &p : procs_ ) if( departs( p ) ) p.slot->setLiveOwned( false );
+    const std::uint8_t dm = departMask( shape_ );
+    const std::uint64_t T = sim_.root.latest + 1;
+    ring_.setDisarmCut( T, gen_ + 1, tagOf( dm ) );
+    ring_.setPageHold( T, gen_ + 1 );
+    bump( dm, 0 );
+    disarmEpoch_ = T;
+    tailStage_   = 2;
+    released_    = true;
+    claimAt_     = sim_.played;
+    if( republish ) publish( shape_, false, 0, T );
+}
+
+// THE END OF A HAND-BACK (SLiveMonitor::finishDisarm): a pre-render still
+// running is handed back now; then the members leave the plan.
+void Rig::finishDisarm()
+{
+    if( tailStage_ == 1 ) completePreRender( false );
+    Shape s = shape_;
+    if( s.heavyDeparts ) { s.heavyIn = false; s.heavyDeparts = false; }
+    if( s.latDeparts )   { s.latIn = false;   s.latDeparts = false; }
+    tailStage_   = 0;
+    disarmEpoch_ = 0;
+    released_    = false;
+    ++finishes_;
+    publish( s, true );   // the queued run kept (SLiveMonitor::finishDisarm, QBX-443)
+    tail_.reset();
+}
+
+// THE TAKE-BACK (SLiveMonitor::takeBackTail_): re-owned; the retake window
+// and the page hold before the bump; the bump (the root lacks them again);
+// back to the pre-render, the tail plan republished.
+void Rig::takeBack()
+{
+    for( Proc &p : procs_ ) if( departs( p ) ) p.slot->setLiveOwned( true );
+    (void)tail_->retake( -1 );
+    const std::uint8_t dm = departMask( shape_ );
+    const std::uint64_t T2 = sim_.root.latest + 1;
+    ring_.setRetake( disarmEpoch_, T2, tagOf( dm ) );
+    ring_.setPageHold( T2, gen_ + 1 );
+    bump( 0, dm );
+    tailStage_ = 1;
+    released_  = false;
+    takenBack_ = true;
+    publish( shape_, false );
+}
+
 void Rig::monitorPoll()
 {
     if( !tail_ ) return;
-    if( !released_ && tail_->state() == twLiveTail::State::Complete ) {
+    if( tailStage_ == 1 && tail_->finished() ) {
         // In a departing cell the claim waits for the second event (the
         // cell's state is "not claimed").
         const bool mayClaim = spec_.ctx != kDeparting || second_;
-        if( mayClaim && tail_->claimForHandBack() ) {
-            (void)tail_->waitIdle( 50 );
-            for( Proc &p : procs_ ) if( departs( p ) ) p.slot->setLiveOwned( false );
-            released_ = true;
-            claimAt_  = sim_.played;
-            publish( shape_, false );
-        }
+        if( mayClaim && tail_->claimForHandBack() ) completePreRender( true );
+        return;
     }
-    if( released_ && tail_->state() == twLiveTail::State::Released && tail_->takeBackWanted() >= 0 ) {
-        for( Proc &p : procs_ ) if( departs( p ) ) p.slot->setLiveOwned( true );
-        (void)tail_->retake( -1 );
-        released_ = false;
-        takenBack_ = true;
-        publish( shape_, false );
+    if( tailStage_ != 2 ) return;
+    if( tail_->state() == twLiveTail::State::Released && tail_->takeBackWanted() >= 0 ) {
+        takeBack();
+        return;
     }
+    // THE EVIDENCE (QBX-437): the RT served a root page at least as new as
+    // the un-wire. A context that needs the hand-back stage for its second
+    // event keeps it until the event was made.
+    const bool mayFinish = ( spec_.ctx != kReleased && spec_.ctx != kTakenBack ) || second_;
+    if( mayFinish && sim_.root.served >= disarmEpoch_ ) finishDisarm();
 }
 
 // THE MODEL FREEZE RENDERER (QBX-454 gate (5)): every 8 blocks after the
@@ -941,6 +1208,7 @@ void Rig::boundary()
 {
     if( !first_ ) return;
     if( second_ ) { pendingEvents(); monitorPoll(); freezeRender(); return; }
+    pendingEvents();
     // Context stages before the phase (a claim, a take-back).
     if( spec_.ctx == kReleased || spec_.ctx == kTakenBack ) {
         monitorPoll();
@@ -986,7 +1254,7 @@ void Rig::boundary()
             reopenAsked_ = true;
             Shape s = shape_;
             s.heavyLag += kGrow;   // a retarget of a Complete job reopens it (QBX-490/492)
-            publish( s, false );
+            publishShape( s, false );
         } else if( reopenAsked_ && pump_->joinReopens() > 0 ) {
             secondEvent();
         }
@@ -1095,7 +1363,13 @@ Result Rig::run()
     for( Proc &p : procs_ )
         p.slot->setLiveOwned( p.chan == cStay || p.lat || ( p.chan == cHeavy && s.heavyIn ) );
     auto p0 = build( s );
+    p0->generation = ++gen_;
     if( !p0->finalize() ) { Result r; r.unreachedWhy = "p0"; return r; }
+    // The starting root holds what is not live: kid, and heavy until it arrives.
+    sim_.root.eps.push_back( { 1, (std::uint8_t)( ( 1u << cKid ) | ( s.heavyIn ? 0u : 1u << cHeavy ) ), 0 } );
+    sim_.root.latest = 1;
+    sim_.root.dF[cHeavy] = (long)s.heavyLag + (long)s.heavyAlign;
+    sim_.root.dF[cLat]   = (long)s.latLag + (long)s.latAlign + 1000;
     ring_.reset( kCh, (std::uint32_t)kBlock, p0->requiredRingDepth() + 2 );
     pump_.reset( new LiveGraphPump( ring_, clock_ ) );
     pump_->setJoinStepForTest( true );
@@ -1168,6 +1442,9 @@ Result Rig::oracle()
     r.observed = observed_;
     r.observerSilent = observed_ == 0;
     r.pumpMissFrames = sim_.silentFrames;
+    r.gatedPulls = sim_.gatedBlocks;
+    r.armFades = sim_.root.armFades; r.seamFades = sim_.root.seamFades;
+    r.hardFlips = sim_.root.hardFlips; r.finishesBeforeEvent = finishesBeforeEvent_;
 
     // Roles: who is the target of what (O9's attribution, P2's staying set).
     const bool tailCtx = spec_.ctx == kDeparting || spec_.ctx == kReleased || spec_.ctx == kTakenBack;
@@ -1186,7 +1463,8 @@ Result Rig::oracle()
 
     const std::size_t n = sim_.rec[0].size();
     // Triage aid: SWEEP_DUMP=<chan>:<from>:<to> prints the tap's frames.
-    if( const char *d = getenv( "SWEEP_DUMP" ) ) {
+    const char *dcell = getenv( "SWEEP_DUMPCELL" );
+    if( const char *d = getenv( "SWEEP_DUMP" ); d && ( !dcell || spec_.id() == dcell ) ) {
         int dc = 0; long f0 = 0, f1 = 0;
         if( sscanf( d, "%d:%ld:%ld", &dc, &f0, &f1 ) == 3 && dc >= 0 && dc < kCh )
             for( long i = std::max( 0L, f0 ); i < f1 && i < (long)n; ++i )
@@ -1217,7 +1495,8 @@ Result Rig::oracle()
                 staleOff.push_back( (long)( ( ( d + J ) % kTagMod + kTagMod ) % kTagMod ) );
         long prevOff = -1; std::int64_t prevIdx = -1;
         int  run = 0;   // frames in a row at one decoded offset
-        bool gapSince = false, blendSince = false;
+        long stableOff = -1;   // the last offset held two frames or more
+        bool gapSince = false, blendSince = false, oddSince = false;
         for( std::size_t i = 0; i < n; ++i ) {
             const float x = v[i];
             const bool pumpCls = sim_.pumpBlk[i] != 0 || ( i >= kBlock && sim_.pumpBlk[i - kBlock] != 0 );
@@ -1253,13 +1532,23 @@ Result Rig::oracle()
                 a.foreign += add;
                 if( std::find( staleOff.begin(), staleOff.end(), off ) != staleOff.end() ) a.stale += add;
             }
-            if( prevIdx >= 0 && off != prevOff ) {
-                if( gapSince ) ++a.gapSeams;
-                else if( blendSince ) ++a.xfadeSeams;
-                else ++a.jumps;
+            // A SEAM is judged between STABLE runs (two frames or more at one
+            // offset): a fade's last frames pass the level test scaled, and a
+            // single one decodes to a bogus offset. What lay between the two
+            // runs (a gap, a blend, or nothing) names the seam.
+            if( run == 2 ) {
+                if( stableOff >= 0 && off != stableOff ) {
+                    if( gapSince ) ++a.gapSeams;
+                    else if( blendSince || oddSince ) ++a.xfadeSeams;
+                    else ++a.jumps;
+                }
+                stableOff = off;
+                gapSince = blendSince = oddSince = false;
+            } else if( run == 1 && prevIdx >= 0 ) {
+                oddSince = oddSince || ( prevIdx == (std::int64_t)i - 1 && off != prevOff &&
+                                         prevOff != stableOff );
             }
             prevOff = off; prevIdx = (std::int64_t)i;
-            gapSince = blendSince = false;
         }
         // Absent frames: a staying track's anywhere in the window; another's
         // between its first and last sound (before: waiting; after: ended).
@@ -1315,9 +1604,12 @@ void show( const CellSpec &c, const Result &r )
                 (long long)a.gapSeams, (long long)a.blend, a.resets, (long long)a.firstSound,
                 (long long)a.lastSound );
     }
-    printf( "      observed=%lld blockedWaits=%llu forced=%llu ringSilent=%llu\n",
+    printf( "      observed=%lld blockedWaits=%llu forced=%llu ringSilent=%llu gatedPulls=%llu "
+            "root: armFades=%llu seamFades=%llu hardFlips=%llu finishesBeforeEvent=%d\n",
             (long long)r.observed, (unsigned long long)r.blockedWaits,
-            (unsigned long long)r.forced, (unsigned long long)r.pumpMissFrames );
+            (unsigned long long)r.forced, (unsigned long long)r.pumpMissFrames,
+            (unsigned long long)r.gatedPulls, (unsigned long long)r.armFades,
+            (unsigned long long)r.seamFades, (unsigned long long)r.hardFlips, r.finishesBeforeEvent );
 }
 
 }  // namespace
