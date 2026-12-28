@@ -1,0 +1,138 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: realtime -->
+<!--
+  QBX-521 (shell inv. 97 item 3 (g)): A REPUBLISH INSIDE AN ARM'S RE-FREEZE
+  WINDOW KEEPS THE MEMBERS THAT STAY. Stay (0): the test sine, E4 at
+  velocity 20, 0.5 s - 7.0 s, hard LEFT; Flip (1): the test sine, A4, the
+  same span, hard RIGHT; Lat (2): a test sine with no notes (silent) through
+  tw.test.clap.latency, at 0. Constrain off. Stay and Lat armed at 1 s; Flip,
+  a top-level arrival, armed at 2 s with the READAHEAD PARKED for 800 ms
+  (set-readahead-hold), so the arm's re-summed root page lands ~0.8 s late.
+  200 ms into that window:
+    (L) Lat's latency is raised to 2400 (D 0 to 2400, Stay's alignment line
+        grows by the same: the plan republished by refresh()'s fast path) -
+        lat.wav;
+    (S) the locator is moved back to 1.5 s (a seek's republish) - seek.wav.
+  Stay's channel must never go dark: in (L) no run below 0.002 longer than
+  64 frames, in (S) none longer than the seek's own two blocks, and its level
+  in every 8000-frame window inside the window at one note's level. Flip's
+  channel (the arriving track, the arm's flux) is bounded at one block.
+
+  MEASURED ON MAIN 292b6db7, 3 of 3 runs: the republish carried no flux and
+  its gate (the root's epoch, at least the arm's) refused the whole entry
+  until the arm's page landed - Stay SILENT 27661 frames from 107520 in (L),
+  28677 from 105472 in (S); Flip, from the page in hand, was right.
+  FIXED (shell inv. 97 item 3 (g) as amended): such a republish carries the
+  members whose arm page the RT has not served as its flux
+  (armWindowCarries=), so only they are refused. 4 of 4 runs: (L) no gap on
+  either channel, Stay at 0.1113 in every window; (S) Stay's one gap 2048
+  frames at the seek (the same seek with no arm in flight: 1024).
+  Env (CMakeLists.txt): SMARAGD_CAPTURE_SPEED=1, RUN_SERIAL.
+-->
+<SActionScript version="1" name="live_republish_in_arm_window">
+
+  <setup project="new"/>
+
+  <actions>
+    <set-option key="transport/constrainDelayCompensation" value="false"
+                restoreAtExit="1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <set-track-name trackPath="0" name="Stay"/>
+    <set-track-name trackPath="1" name="Flip"/>
+    <set-track-name trackPath="2" name="Lat"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <insert-plugin trackPath="1" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <insert-plugin trackPath="2" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <insert-plugin trackPath="2" slotIndex="1" format="clap" uid="tw.test.clap.latency"
+                   name="Smaragd Test Latency" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="2" nOut="2"/>
+    <set-plugin-param trackPath="2" slotIndex="1" paramId="1" value="0"/>
+    <insert-midi-clip trackPath="0" timePos="0" duration="15360" name="StayClip"/>
+    <add-note clip="0,0" tick="960" dur="12480" key="64" velocity="20" channel="0"/>
+    <insert-midi-clip trackPath="1" timePos="0" duration="15360" name="FlipClip"/>
+    <add-note clip="1,0" tick="960" dur="12480" key="69" velocity="20" channel="0"/>
+    <set-track-pan trackPath="0" pan="-1"/>
+    <set-track-pan trackPath="1" pan="1"/>
+    <set-track-input trackPath="0" input="midi:capture:any"/>
+    <set-track-input trackPath="1" input="midi:capture:any"/>
+    <set-track-input trackPath="2" input="midi:capture:any"/>
+
+    <!-- ===== (L) another member's latency moves inside the arm's window == -->
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead position="48000" timeoutMs="30000"/>
+    <arm-track trackPath="0" armed="1"/>
+    <arm-track trackPath="2" armed="1"/>
+    <wait-playhead position="96000" timeoutMs="30000"/>
+    <set-readahead-hold hold="1"/>
+    <arm-track trackPath="1" armed="1"/>
+    <wait-ms ms="200"/>
+    <set-plugin-param trackPath="2" slotIndex="1" paramId="1" value="2400"/>
+    <wait-ms ms="600"/>
+    <!-- The republish inside the window carries the arriving member as its
+         flux (on main 292b6db7: flux=0, the whole entry gated). -->
+    <assert-live-plan contains=" flux=1 armWindowCarries=" absent="armWindowCarries=0"/>
+    <set-readahead-hold hold="0"/>
+    <wait-ms ms="300"/>
+    <assert-live-plan contains=" backingDelay=2400 "/>
+    <wait-playhead position="240000" timeoutMs="30000"/>
+    <toggle-playback play="0"/>
+    <dump-playback-capture filename="lat.wav" minFrames="236000"/>
+    <assert-audio-continuity filename="lat.wav" channel="0" startFrame="52000" frameCount="180000" maxGapFrames="64" maxStep="-1" silenceLevel="0.002"/>
+    <assert-audio-energy filename="lat.wav" channel="0" startFrame="100000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="lat.wav" channel="0" startFrame="108000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="lat.wav" channel="0" startFrame="116000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="lat.wav" channel="0" startFrame="124000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="lat.wav" channel="0" startFrame="132000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="lat.wav" channel="0" startFrame="140000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="lat.wav" channel="0" startFrame="148000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-continuity filename="lat.wav" channel="1" startFrame="52000" frameCount="180000" maxGapFrames="1024" maxStep="-1" silenceLevel="0.002"/>
+    <arm-track trackPath="1" armed="0"/>
+    <arm-track trackPath="0" armed="0"/>
+    <arm-track trackPath="2" armed="0"/>
+    <set-plugin-param trackPath="2" slotIndex="1" paramId="1" value="0"/>
+    <wait-ms ms="300"/>
+
+    <!-- ===== (S) a seek inside the arm's window ========================= -->
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead position="48000" timeoutMs="30000"/>
+    <arm-track trackPath="0" armed="1"/>
+    <arm-track trackPath="2" armed="1"/>
+    <wait-playhead position="96000" timeoutMs="30000"/>
+    <set-readahead-hold hold="1"/>
+    <arm-track trackPath="1" armed="1"/>
+    <wait-ms ms="200"/>
+    <set-locator position="72000"/>
+    <wait-ms ms="600"/>
+    <assert-live-plan contains=" flux=1 armWindowCarries="/>
+    <set-readahead-hold hold="0"/>
+    <wait-ms ms="1500"/>
+    <toggle-playback play="0"/>
+    <dump-playback-capture filename="seek.wav" minFrames="180000"/>
+    <!-- A seek costs a staying track up to two blocks here: the same seek
+         with no arm in flight leaves it silent 1024 frames (measured on this
+         branch; not this ticket's). The window's defect was 28677. -->
+    <assert-audio-continuity filename="seek.wav" channel="0" startFrame="52000" frameCount="120000" maxGapFrames="2048" maxStep="-1" silenceLevel="0.002"/>
+    <assert-audio-energy filename="seek.wav" channel="0" startFrame="112000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="seek.wav" channel="0" startFrame="120000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="seek.wav" channel="0" startFrame="128000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="seek.wav" channel="0" startFrame="136000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-energy filename="seek.wav" channel="0" startFrame="144000" frameCount="8000" minRms="0.10803" maxRms="0.11471"/>
+    <assert-audio-continuity filename="seek.wav" channel="1" startFrame="52000" frameCount="120000" maxGapFrames="1024" maxStep="-1" silenceLevel="0.002"/>
+    <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="3"/>
+  </assertions>
+
+</SActionScript>

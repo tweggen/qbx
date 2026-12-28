@@ -5079,6 +5079,32 @@ race on freed memory, which a passing run cannot show).
        (it is the only one) or that has no flip writes none, and the gate
        takes the whole entry as before; under a Closure nothing is gated.
        `describePlan()`'s `flux=` is the number of flux members.
+       **AMENDED BY QBX-521 (2026-12-28): A REPUBLISH INSIDE AN ARM'S
+       WINDOW KEEPS THE ARM'S FLUX.** A plan republished on the playing
+       timeline with nothing joining or leaving - refresh()'s fast path (a
+       live member's latency, a fader, a transport edge) and a seek - gates
+       its entries on the root's epoch, which inside a top-level arm's
+       re-freeze window is at least the arm's while the page the RT serves is
+       older and still HOLDS the arriving members. It carried no flux, so the
+       gate refused its entries whole: every member that STAYS was silent
+       until the arm's page landed (measured on main 292b6db7 with the page
+       held 800 ms, `live_republish_in_arm_window`: the staying track silent
+       27661 frames after a latency change of another member 200 ms into the
+       window, 28677 after a seek, 3 of 3 runs). Such a republish now carries,
+       as its flux, every top-level member whose arm epoch
+       (`armEpochOf_`) is newer than the ring's `servedRootEpoch()`
+       (`SLiveMonitor::armWindowFlux_()`, describePlan()'s APPENDED
+       `armWindowCarries=`): the refusal takes only them - the page in hand
+       has them - and the members that stay are summed throughout. The gate
+       itself is unchanged (still the root's epoch, so the arriving members'
+       seam is the arm's, (i)). LIMIT: when the republish also moves D (a
+       live member's latency), the engine's backing flip waits for a page of
+       that epoch (item 3's first paragraph), so for the rest of the window
+       the staying members, built for the new D, are summed over a root read
+       at the old offset - late against the backing by the change in D, not
+       silent; it ends with the window (read off the code, not measured). The device re-open republishes (a
+       fresh ring, `servedRootEpoch()` 0) and a tail plan's republish
+       (`publishWithTail_()`, QBX-511's) are not changed.
    (h) **THE PAGE HOLD (QBX-438).** The flux makes the entries a flip
        produces right over either root page. The ones queued BEFORE it are
        right only over the page they were queued for - an arm's lack the
