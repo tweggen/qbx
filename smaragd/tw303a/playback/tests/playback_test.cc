@@ -6737,6 +6737,25 @@ int main()
                 CHECK(copied == 0 && swaps == 4 && moved,
                       "QBX-493: CarryMode::Swap moves the ring (O(1), no frame copied) and the "
                       "line it left holds nothing");
+                // The crossfade's OLD tap reaches past the history too: a line
+                // new at 4800 (2048 frames held) grows to 9600 - both taps are
+                // unwritten frames for a while, and both read as silence.
+                auto q5 = makePlan(4800, false), q6 = makePlan(9600, false);
+                if (q5->finalize() && q6->finalize(q5.get())) {
+                    twLivePlan::DelayLine *m5 = q5->findDelayLine(0, -1), *m6 = q6->findDelayLine(0, -1);
+                    for (twLivePlan::DelayLine *l : { m5, m6 })
+                        std::fill(l->buf, l->buf + l->cap * (std::size_t)l->channels,
+                                  std::numeric_limits<float>::quiet_NaN());
+                    twLivePlan::carryDelayLine(nullptr, *m5, 120, CM::Swap);
+                    got.clear();
+                    run(*m5, 8);
+                    twLivePlan::carryDelayLine(m5, *m6, 120, CM::Swap);
+                    run(*m6, 8);
+                    int bad = 0;
+                    for (float v : got) if (!std::isfinite(v)) ++bad;
+                    CHECK(bad == 0, "QBX-493: neither tap of a crossfade reads a frame the line was "
+                                    "not written");
+                }
             }
         }
     }
