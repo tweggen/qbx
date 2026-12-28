@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: realtime -->
 <!--
   Proposal 21 L3b. LOOP RECORDING: ONE TAKE PER CYCLE PASS (design D7), which
   is proposal 17's "phase 5" falling out of a verb that already existed rather

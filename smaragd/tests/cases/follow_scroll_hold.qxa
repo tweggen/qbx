@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: realtime -->
 <!--
   AC-g1: a manual horizontal scroll suspends playhead-following for 5 seconds
   (SMVActualView::FOLLOW_HOLD_MS). This is a WALL-CLOCK case (RUN_SERIAL,

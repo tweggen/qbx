@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: realtime -->
 <!--
   Proposal 58 answers 2 and 9 (QBX-330, QBX-247): AUDIO RECORDING INTO A
   LOOPING ARRANGEMENT STARTED PARTWAY THROUGH A CYCLE.

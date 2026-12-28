@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: realtime -->
 <!--
   QBX-286: A TRACK INSIDE AN ARRANGEMENT GOES LIVE WHEN ARMED, AND IS HEARD
   STRAIGHT OUT.

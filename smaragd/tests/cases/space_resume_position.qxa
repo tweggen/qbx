@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: realtime -->
 <!--
   Space resumes playback from the LAST position the user explicitly NAVIGATED
   the playhead to; Shift+Space resumes from wherever the locator happens to

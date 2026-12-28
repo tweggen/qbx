@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: realtime -->
 <!--
   Proposal 21 L2, AC1. AN INSTRUMENT IS PLAYED FROM A MIDI INPUT, LIVE, WITH
   THE TRANSPORT STOPPED.

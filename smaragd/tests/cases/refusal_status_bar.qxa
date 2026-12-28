@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: not-realtime: arm-track is refused on the master lane; asserts refusals and the status bar, no clock -->
 <!--
   QBX-176: A REFUSED EDIT REACHES THE USER.
 

@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: realtime -->
 <!--
   QBX-436 (shell inv. 97 item 3, design D2): ARMING AND DISARMING A CHILD OF
   A FOLDER THAT IS ALREADY LIVE, WHILE PLAYING, LEAVES NO HOLE IN THE LIVE LANE.

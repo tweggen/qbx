@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: realtime -->
 <!--
   QBX-438 (shell inv. 97 item 3 (g)/(h)): THE FLIPPING TOP-LEVEL MEMBER IS A
   FOLDER. Stay (0): the test sine, E4 at velocity 20, 0.5 s - 7.0 s, hard

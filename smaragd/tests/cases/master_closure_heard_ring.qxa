@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: realtime -->
 <!--
   Proposal 45 M3, AC3.3 / D4b: the ring goes THROUGH the master lane's chain: 2 x 0.082071 = 0.164142. Under the linear split it would read 0.082071, and that is the whole difference between the two modes.
 

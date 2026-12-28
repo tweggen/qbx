@@ -9,6 +9,61 @@ Unlike those two, this list was not built by hand: **it is what the first CI run
 measured.** Before CI existed nobody had a Linux baseline at all, which is why
 this file is new and short.
 
+## Two tiers: the fast gate and the post-merge real-time runner (QBX-510)
+
+**The decision (the author, 2026-12-28):** the cases whose result depends on
+wall-clock scheduling run *continuously after merge*, on the latest `main`,
+not as a gate in front of every PR. A breakage there is bisected over the
+first-parent history and fixed forward by a follow-up PR; nothing is reverted.
+The metric is time to delivery. Before this, those cases were most of the
+suite's time and nearly every flake an agent had to tell from its own
+breakage, and they ran serially (`RUN_SERIAL`), so they set the wall clock.
+
+**The label.** A `realtime` case asserts something load can change: it plays
+or records through the paced capture backend, monitors a live lane, or bounds
+a wall-clock window. A qxa says so on the line after its prolog,
+`<!-- ctest-label: realtime -->`, which `smaragd/CMakeLists.txt` turns into
+the CTest label (its `qxa.poisoned_heap.*` variants inherit it). The five
+engine tests with wall-clock assertions -- `twlog_test`, `devices_midi_test`,
+`devices_input_test`, `record_bridge_test`, `playback_test` -- are labelled in
+`smaragd/tw303a/CMakeLists.txt`. A case that drives the clock but whose
+assertions hold under any load says `<!-- ctest-label: not-realtime: <reason>
+-->` instead, and `tools/check_realtime_labels.py` (a static gate) refuses a
+clock-driving case (transport, record, arm, live-input verbs, or a live/record
+family name) that says neither. The label was assigned by what each case
+asserts; the borderline calls are listed in the QBX-510 PR.
+
+| | cases | summed test time | |
+|---|---|---|---|
+| everything | 898 | ~1860 s | `ci/gates.sh` (CI) |
+| `realtime` | 215 | ~1440 s (77 %) | `tools/rt_runner.sh`, after merge |
+| the rest | 683 | ~430 s | `ci/gates.sh --fast` |
+
+Wall clock on the 12-core shared Linux box at `-j4`: full `ctest` 1562 s (26 min; the realtime cases are mostly `RUN_SERIAL`, so they set it),
+`--fast` 163 s. One `ctest -L realtime` pass under the runner's 4 spinners: ~1460-1500 s.
+
+**Before a PR:** `ci/gates.sh --fast --also '<regex>'` runs everything outside
+the tier plus the realtime cases the regex names (a regex naming none is an
+error). Name the cases your change adds or touches, and run those a few times;
+long 20-50x flake loops under load are no longer a pre-PR requirement.
+
+**After merge:** `tools/rt_runner.sh --loop` builds every new `main` in its own
+worktree (`.claude/worktrees/rt-runner`), runs `ctest -L realtime` N times
+under extra CPU load, and appends per-case pass counts to
+`~/.local/state/qbx-rt/rt-history.tsv`. A case is flagged when its pass count
+at that commit is improbable under its baseline rate (an exact one-sided
+binomial test, `tools/rt_stats.py`, alpha 0.01). The shared build lock is held
+for the build only, never during the passes, so the runner measures a machine
+other agents are also using; the baseline is measured the same way, and the
+bisect re-measures every step. `tools/rt_bisect.sh <case> <good> <bad> [N]`
+then names the PR that introduced the drop.
+
+**What this leaves ungated before merge:** a PR that breaks a realtime case it
+did not name in `--also` merges, and the runner reports it one round later. CI
+still runs both tiers on every PR, so a deterministic breakage still shows red
+there; what moves after merge is the *local* wait and the load-flake
+judgement.
+
 ## Baseline
 
 Measured **2026-10-03** on the first-ever run of `.github/workflows/ci.yml`

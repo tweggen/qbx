@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: realtime -->
 <SActionScript version="1" name="transport_start_first_block">
   <!-- QBX-397: THE FIRST DEVICE BLOCK OF A TRANSPORT START IS MUSIC.
 

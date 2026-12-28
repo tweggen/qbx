@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: realtime -->
 <!--
   fix/loop-behaviour, issue h. AN AUDIBLE GAP AT A CYCLE WRAP, end to end
   through the REAL playback path (readahead + the capture backend), not just

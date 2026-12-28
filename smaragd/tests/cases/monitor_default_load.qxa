@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: not-realtime: asserts the saved and loaded monitor-mode spelling; no clock -->
 <!--
   QBX-141: THE PROJECT FILE SPELLING OF A TRACK'S MONITOR MODE (track
   CONTRACT inv. 50). The author's rules (2026-12-12, revised the same day):

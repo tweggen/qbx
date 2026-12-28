@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: not-realtime: place-recording drives the placement seam synchronously; no clock -->
 <!--
   MODE `overdub` (plan 53 §3.3, QBX-171): a recording lands as a PLAIN CLIP
   over whatever the lane already holds, and BOTH sound.

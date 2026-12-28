@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: realtime -->
 <!--
   PROPOSAL 56 Q5.q1 (QBX-271, DESIGN §6.1 rule 4): A GENERATION INSTALLED
   WHILE A LIVE VOICE SOUNDS DOES NOT CHANGE THAT VOICE; THE NEXT NOTE PLAYS

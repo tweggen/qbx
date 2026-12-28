@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: realtime -->
 <!--
   Proposal 21 L2, AC5. MIDI-THRU: what arrives at an armed track's input also
   leaves at its MIDI OUT, immediately.

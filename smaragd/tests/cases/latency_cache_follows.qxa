@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: realtime -->
 <!--
   PROPOSAL 60 M3 (QBX-407): THE SLOT'S LATENCY CACHE FOLLOWS REAL CHANGES,
   AND ONLY REAL ONES (D7, section 3.6, trap T1).

@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: realtime -->
 <!--
   QBX-260: A MONITOR MODE IS A CONFIGURATION, NOT A SWITCH THAT OPENS AN INPUT.
 

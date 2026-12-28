@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: realtime -->
 <!--
   Proposal 58 answer 5 (QBX-330, QBX-247): AN ARRANGEMENT ON A MASTER TAKE
   COLUMN. A comp boundary that cuts the mapping is a pass boundary; each

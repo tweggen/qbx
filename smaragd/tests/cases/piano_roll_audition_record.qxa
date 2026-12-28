@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: realtime -->
 <!--
   QBX-434 (shell inv. 101 item 5; the author's decision on design point 2):
   THE PIANO ROLL'S AUDITION WORKS WHILE THE TRANSPORT RECORDS, ON ANY TRACK -

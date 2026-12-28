@@ -175,6 +175,21 @@ foreach(_case ${_QXA_CASES})
         ENVIRONMENT "SMARAGD_RENDER_TIMEOUT_MS=180000"
         TIMEOUT 600
     )
+    # THE REAL-TIME TIER (QBX-510). A case whose result depends on wall-clock
+    # scheduling -- it runs the transport or the live pump on the headless
+    # device and asserts what came out -- says so on a line of its own:
+    #     <!-- ctest-label: realtime -->
+    # and gets the CTest label `realtime`. `ci/gates.sh --fast` leaves those
+    # out (they run continuously after merge, tools/rt_runner.sh); plain
+    # gates.sh and CI run everything. tools/check_realtime_labels.py makes a
+    # case that drives the clock carry either this line or a
+    # `not-realtime: <reason>` one, so the split cannot decay. The regex here
+    # and the checker's are the same pattern; change both together.
+    file(STRINGS ${_case} _rt_marker REGEX "^<!-- ctest-label: realtime( |:)")
+    if(_rt_marker)
+        set_property(TEST qxa.${_name} PROPERTY LABELS realtime)
+        list(APPEND _QXA_REALTIME qxa.${_name})
+    endif()
 endforeach()
 
 # --- the POISONED-HEAP variants (QBX-288, QBX-300) -------------------------
@@ -1618,3 +1633,17 @@ message(STATUS "smaragd: ALSA=${ENABLE_ALSA} PipeWire=${ENABLE_PIPEWIRE} "
                "PulseAudio=${ENABLE_PULSEAUDIO} JACK=${ENABLE_JACK} "
                "WASAPI=${ENABLE_WASAPI} CoreAudio=${ENABLE_COREAUDIO} "
                "ASIO=${_smaragd_asio}")
+
+# --- the real-time tier, for the variants (QBX-510) --------------------------
+#
+# A qxa.poisoned_heap.<case> variant runs <case>'s own script, so it is in the
+# same tier as <case>: labelled here, after every variant above has been added,
+# rather than in each of their loops, so a variant added later is covered too.
+get_property(_rt_all_tests DIRECTORY PROPERTY TESTS)
+foreach(_t ${_rt_all_tests})
+    if(_t MATCHES "^qxa\\.poisoned_heap\\.(.+)$")
+        if("qxa.${CMAKE_MATCH_1}" IN_LIST _QXA_REALTIME)
+            set_property(TEST ${_t} PROPERTY LABELS realtime)
+        endif()
+    endif()
+endforeach()
