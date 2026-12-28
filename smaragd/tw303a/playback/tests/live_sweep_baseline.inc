@@ -29,9 +29,10 @@
 //  D7 an alignment change after a take-back (takenback.*.align*) and after a
 //     reopened re-chase plays misplaced material;
 //  D8 (moved by QBX-497 / #596, main 45d6a6b8; passed on 103ff4d6): the
-//     disarm of a track whose arrival job is Complete cuts it hard to
+//     disarm of a track whose arrival job is Complete cut it hard to
 //     silence at the hand-off for 2401 frames (its alignDelay + 1), then
-//     its tail fades in: arriving.complete.disarm;
+//     its tail faded in: arriving.complete.disarm. FIXED by QBX-511 (the
+//     adoption moved the job worker's line; it copies it now) - passes;
 //  QBX-509: pump.steady.seekaligngrow (a seek, then an alignDelay grow of G
 //     within G frames).
     { "pump.steady.arm", "P1=0 P2=0/0/0 P3=1 P4=0 lock=0 to=0" },
@@ -50,7 +51,7 @@
     { "arriving.cancelled.arm", "P1=0 P2=1000/0/0 P3=2 P4=5802 lock=0 to=0" },
     { "arriving.posted.disarm", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
     { "arriving.inblock.disarm", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
-    { "arriving.complete.disarm", "P1=0 P2=0/0/0 P3=1 P4=0 lock=0 to=0" },   // D8 (moved by #596)
+    { "arriving.complete.disarm", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },   // D8 fixed (QBX-511)
     { "arriving.reopened.disarm", "P1=0 P2=0/0/0 P3=0 P4=1 lock=0 to=0" },
     { "arriving.cancelled.disarm", "P1=0 P2=1000/0/0 P3=1 P4=0 lock=0 to=0" },
     { "arriving.posted.laggrow", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },

@@ -374,6 +374,11 @@ Invariants:
     a fixed queue and freed on the main thread (`drainRetired()`), and the
     delay lines' rings move between plans instead of being copied - shell
     inv. 98 item 4 as amended.
+    AMENDED BY QBX-511 (2026-12-28): a ring is moved only out of a line the
+    PUMP owns in the plan it comes from; a worker's line there (a job
+    track's in the job's plan, a masked track's in the tail's plan,
+    `workerOwnsLine`) is copied, whatever the new plan's masks say - shell
+    inv. 98 item 4 as amended by QBX-511.
 
 16. THE PUMP PACES ON THE CLOCK, and FILLING THE RING UNTIL IT IS FULL IS
     WRONG. While PLAYING it keeps `[nextFrame, nextFrame + leadFrames)` covered
@@ -2231,7 +2236,10 @@ Invariants:
     unreached; P1=0 in every cell. Re-pinned on 45d6a6b8 (QBX-497): one
     cell moved, `arriving.complete.disarm` P3=0 -> P3=1 (the departing
     track cut hard to silence for 2401 frames at the hand-off, then its
-    tail fades in): 51 pass, 83 fail. Sabotaged: the pump rendering a masked
+    tail fades in): 51 pass, 83 fail. QBX-511 fixed it (the disarm's
+    adoption moved the job worker's line out of the job's plan; it copies
+    it now, shell inv. 98 item 4 as amended): back to 52 pass, 82 fail,
+    no other cell moved. Sabotaged: the pump rendering a masked
     track (P1 in 51 cells), the re-chase fade skipped (P3 in 30), one tail
     block dropped (P4 in 47), the observer off (134 silent), the park off
     (44 unreached), the wake on the parked worker's thread (the two
