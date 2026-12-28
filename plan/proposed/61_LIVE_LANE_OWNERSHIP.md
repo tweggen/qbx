@@ -1,0 +1,1631 @@
+# Proposal 61: Live lane ownership
+
+**Ticket:** QBX-495. **Status:** PROPOSED (2026-12-28), not built. Revised the same day through seven
+independent review rounds until GREEN (§11). The author answered every open
+question on 2026-12-28 (§2, A5-A7). Written
+against `origin/main` `e866623b`; every `file:line` below was re-read there.
+
+**Why.** The live lane's transitions (arm, disarm, latency change, seek and
+wrap while playing) have been the subject of 27 or more tickets since
+2026-12-01 (28 distinct `QBX-` keys in the subjects of non-merge commits that
+touched `twlive*`; 25 of those commits touched `twlivepump.cc`, now 2873
+lines). Each fix was right and gated. Each one also added a state or a
+pairwise case to a protocol in which four parties (the freeze path, the pump,
+the tail job and the join job) hand processors between them. A read-only
+architecture review on 2026-12-28 (thinktank finding on `tw/playback`, entry
+`6b51bdd0`) found that the invariants are sound and that the code is
+accreting rather than converging. It named two missing abstractions:
+**who owns a processor** and **what holds a node's rendered output**. The
+author decided to restructure before adding more transition fixes, ownership
+first (§2, A1).
+
+This plan restructures the live lane in small steps, each behind the existing
+gates. It does not rewrite it. Every milestone except the ones that say so
+changes no audible behaviour.
+
+---
+
+## 0. Prerequisite reading
+
+1. `plan/proposed/60_PLUGIN_DELAY_COMPENSATION.md` §3 (the vocabulary `own`,
+   `path`, `align`, the backing delay D) and the build corrections in §8. This
+   plan's §1 summarises it, but the decisions D1-D15 are there.
+2. `smaragd/tw303a/playback/CONTRACT.md` invs. 11-36, above all 22 (the tail),
+   24/25 (pre-roll), 29 (the join), 33 (re-chase), 35/36 (disarm during a
+   re-chase). Read their NOT COVERED paragraphs: they are the cells §5's sweep
+   visits.
+3. `smaragd/main/shell/CONTRACT.md` inv. 97 item 3 (the ring/root protocol
+   around an arm or disarm: `flipEpoch`, the flux layer, `setLiveHoldEpoch`,
+   the ring cut, `servedRootEpoch()`) and inv. 101 (audition-only plans).
+4. `smaragd/tw303a/playback/include/tw/playback/twlivetail.h:23-36`
+   (`twLiveWorkerJob`), `twlivejoin.h:53-130` (`twLiveJoin`'s state machine
+   and its buffers), `twlivepump.h:455-490` (the ownership helpers).
+5. `smaragd/tw303a/playback/tests/playback_test.cc:611` (`HeavyGen`, QBX-453's
+   virtual device clock) and the stepping seams `twlivepump.h:294-330`
+   (`renderOneBlock()` on the test thread, `stepTailWorkerForTest()`,
+   `setJoinStepForTest()`, `stepJoinWorkerForTest()`).
+
+---
+
+## 1. What is true today
+
+§1.1-§1.6 are a description of delay compensation and the live transitions
+that passed an independent accuracy review against the code (GREEN,
+2026-12-28). §1.7 and §1.8 were added for this plan and were checked against
+the code at `e866623b` for this document.
+
+### 1.1 Two worlds
+
+qbx renders in two ways, and delay compensation is done differently in each:
+
+- **The frozen world.** The arrangement is rendered ahead of time into pages by
+  a pull-based, random-access page graph (`twComponent`). Any page can be
+  rendered at any position, in any order.
+- **The live world.** Armed tracks (their chains, their folders, the master in
+  Closure, the metronome) are rendered block by block, in time, by the live
+  pump (`LiveGraphPump`) into a position-stamped ring that the real-time
+  callback sums. A live chain can only render forward.
+- How they meet depends on the mode (playback invs. 11, 21, 27). In
+  **LinearSplit** the RT sums the frozen root and the ring. In **Closure** the
+  pump itself sums frozen inputs into its live folders and master.
+
+### 1.2 One vocabulary (plan 60 §3.1, D1)
+
+All values are in project frames, computed on the main thread when the wiring
+or a latency changes, and published as plain values. No render thread walks
+the graph.
+
+- `own(c)`: a component's own latency. It is non-zero only for a plugin insert
+  (its slot's cached reported latency; a bypassed slot keeps it, D13, and the
+  bypass copy is delayed by it) and for delay lines.
+- `path(c) = own(c) + max over inputs path(i)`.
+- `align(s, i) = max_j path(j) − path(i)`: the delay a sum adds on input i so
+  every input of every sum is coherent. Sums: the master, folders, send buses,
+  the clip sum, and a keyed insert's main/key pair (D5).
+
+### 1.3 The frozen world: offset reads, no state
+
+- An alignment delay is an **offset read**: the sum reads input i's producer at
+  `[P − d, P − d + N)`, spanning two producer pages. It holds no state, needs
+  no pre-roll, and survives out-of-order pages.
+- The root's own latency is removed **once, where the root is consumed**
+  (D11). Playback readahead and the RT read the root at `P + path(root)`, as
+  does the offline render. A capture (freeze, arrangement capture, sampler
+  bounce) stores aligned pages and reports 0 (D8).
+- A latent effect is pre-rolled by `min(latency, 4 s)` on a page that does not
+  continue the last one (D9).
+- Automation and an instrument's note feed are evaluated at the timeline
+  position of the material being processed (`P − Lin`, D10).
+- The offset lives at one seam: inside `AudioEngine` positions are root-read;
+  across its API they are timeline positions.
+
+### 1.4 The live world: real delay lines, lags and the backing delay D
+
+- **Lag (the live D10).** Each live insert k has a lag `insertLin[k]`, the live
+  path latency in front of it. The pump renders insert k with its automation,
+  context, note feed and (for a generator) its material at `pos − lag`, and
+  the fader at `pos − faderLin` (`twliveplan.cc:211-221`, `twliverender.cc`).
+- **Delay lines.** The pump cannot read ahead, so live delays are stateful
+  `twLivePlan::DelayLine`s (`twliveplan.h:369-403`) allocated by `finalize()`.
+  There are two kinds: an **alignment line** per delayed live track
+  (`alignDelay`, `slot = -1`), and a **bypass line** per latent insert, which
+  is both the D13 bypass delay and the insert's input history for refilling a
+  latent effect after a restart (plugins inv. 72, read through
+  `twLiveInputHistory`, `twpluginslotproc.h:118`). A line's capacity is
+  `delay + block`. Lines are carried from plan to plan (`carryDelayLine`,
+  `twliveplan.cc:323`) and count their own real history (QBX-452).
+- **D** is the live plan's output path latency (`liveLatency`). The **backing
+  is delayed by D** (D3) so the monitored live signal lines up with it:
+  - LinearSplit: the RT reads the root at `P + path(root) − D` (the read-ahead
+    is signed; a negative one is a lead-in of silence).
+  - The pump reads frozen input k of track t at `pos + path(input) + S(t) − D`,
+    where S(t) is the latency between t's sum and the plan's output (t's
+    inserts, its alignment line, everything above). With constrain off that
+    equals `pos + path(input) − linLatency(t)`: a frozen input lands on the
+    live children's alignment at each live sum. The one positional source,
+    the metronome, is rendered at `pos + S(t) − D` (`twliveplan.cc:236-261`,
+    shell inv. 97 item 2). A monitored device input is a stream pulled at
+    `pos` and not moved: it is late by its chain (`twliverender.cc:110`).
+- **D = 0** with constrain on (per-user, Recording group, default off; live
+  paths stay aligned with each other, D14; no plugin is bypassed), with no live
+  lane, and for an audition-only plan (`backingFixed`, QBX-434, shell inv.
+  101). An `unaligned` member raises nothing above it.
+- **One "heard" conversion**: `heardLatencyFramesProject() = out + D` drives
+  record placement (D4), meters, MIDI out and record, and the drawn playhead
+  (D6).
+
+### 1.5 Changes while playing (D7, D12)
+
+- A latency is re-read on the main thread and acted on only on a real change
+  (cached per slot; a re-report of the same value changes nothing).
+- **A change of `path(root)`** flips the root read-ahead. The RT HOLDS until
+  every page the pull needs is of the new alignment and the frontier is past
+  it, then moves read-ahead and `currentPos_` together under a 2.5 ms
+  crossfade. Old and new pages carry the same material at the same timeline
+  frame, so nothing is repeated or skipped and what is heard does not move.
+- **A change of D** moves the backing reads to the new offset under the same
+  crossfade, so the backing repeats or skips the difference once. A D-only
+  change flips on the next pull with epoch 0, from the page in hand (inv. 28);
+  an arm or disarm, which re-wires the master, flips on the newer of the
+  walk's epoch and the plan's ring gate.
+- **In the live world** a change republishes the live plan. A processor whose
+  **mapping** (lag, feed enabled) is unchanged keeps its continuity. An
+  alignment change is absorbed by the delay line (see the open defect in
+  §1.6). A staying **effect** whose lag moved keeps rendering and is refilled
+  from its bypass line. A staying **generator** whose lag moved must be
+  **re-chased** (reset, chase held notes, pre-roll up to 4 s), because its
+  material position moved. That is where the recent work concentrated.
+
+### 1.6 The live transitions (playback invs. 22-36, shell inv. 97 item 3)
+
+**Four parties render.** The freeze path renders the same plugin instances as
+the live lane (an instance cannot be cloned), so a processor must never have
+two renderers. Around that rule:
+
+- **The pump** renders the live lane block by block.
+- **The join job** (inv. 29) chases an ARRIVING track off the pump, and (inv.
+  33) re-chases a STAYING generator whose lag moved. Only that track waits,
+  then fades in.
+- **The tail job** (inv. 22) pre-renders a DEPARTING track's tail at a disarm,
+  so the pump never renders a processor the freeze path is re-freezing.
+- Both jobs are `twLiveWorkerJob`s run by `twLiveTailWorker` instances
+  (`tailWorker_`, `twlivepump.h:520`; `joinWorker_`, `twlivepump.h:607`).
+  `twLiveJoin` and `twLiveTail` are the job and buffer objects.
+
+**The ring/root protocol around an arm or disarm** (shell inv. 97 item 3): the
+master is re-wired to exclude the live member and the flip waits for the
+epoch gate (`flipEpoch`); a flux layer keeps a staying member from being gated
+with the flipping one; at an arm and at a disarm the root page is held
+(`setLiveHoldEpoch`); at a disarm the ring is cut and the tail ends on
+`servedRootEpoch()`. Both seams are crossfaded (arm: QBX-444; disarm:
+QBX-439).
+
+**Limits of the join.** It runs only on a kept reposition while playing, one
+job at a time. Still chased or pre-rolled on the pump thread: a first arm on a
+fresh pump, any track with a device input, an arriving root with no
+live-owned generator under it, every track after a seek, wrap or transport
+edge (inv. 24's pre-roll), the tracks of a cancelled join, and a second
+arrival during a join (QBX-494; decided: it will join the running job, §2 A3).
+
+**The pairwise cases added since:** a seek or wrap inside a tail (31, 34); the
+gate per served page (32); a disarm while the join re-chases (35, 36: the
+job's buffer is handed to the tail); a lag that grows during a re-chase (36
+(b), QBX-490: the generator's own output kept 1 s by material position, the
+difference repeated, the job reopened); a part departing under a tail already
+handed off is dropped from the job (36 (c)); an arriving live-owned
+generator's lag moving, and a new child under an arriving folder (29
+corrected, QBX-492; an arriving root's alignDelay or frozen offsets moving
+during the job is still not covered). Supporting rules: a chain that starts
+over is pre-rolled (24, 25), a delay line counts its own history (QBX-452), a
+torn clock read is skipped.
+
+**Open defect on main:** any alignment-line grow past the line's history
+(capacity `delay + block`, so any grow of more than one block, including
+0 → N) fades the old tap out at adoption and reads silence until the new line
+has history: about 4700 frames measured. This violates the author's
+convention (`dec11a35`) to hold the old tap until the new line has history.
+QBX-493 (in progress) closes it by keeping every live line's history running
+at all times (§2 A2).
+
+### 1.7 The ownership predicates, counted (added for this plan)
+
+Who may render a processor, or touch a track's per-track state (its delay
+lines, its held frozen pages), is decided today by these, each with its own
+lifetime and thread rules:
+
+| Predicate / state | Where | Meaning |
+|---|---|---|
+| `twLivePlan::tailMask`, read through `masked(i)` | `twliveplan.h:279-282`, filled `twliveplan.cc:71-105` | track i (and all below it) is the tail job's |
+| `rs_.joinMask`, read through `jm(i)` | `twliverender.h:78`, `twlivepump.h:472-473` | track i is the join job's (on the pump) |
+| `twLiveJoin::mask_` | `twlivejoin.h:115`, `:258` | the join's own copy of the same set |
+| the tail worker's `rs_.joinMask` | `twlivetail.cc:158-238` | a third copy: the part of a joined track a tail took over (inv. 36) |
+| `rechaseHeld(p)` | `twlivepump.h:476-477` | p is a staying generator the join re-chases |
+| `joinHolds(p)` | `twlivepump.h:481-488` | p is rendered by the join (re-chase OR arriving insert); a linear scan of `processors()` |
+| `joinPumpOwns()` with `rootOwner_` / `rechaseOwner_` | `twlivepump.cc:2577-2585`, `twlivepump.h:613, 616` | the pump still plays a join root's or re-chase's buffer |
+| `joinDone_` | `twlivepump.h:581` | the join's processors are the pump's again |
+| `preMask_` | `twlivepump.h:569` | track i is pre-rolled at this reposition |
+| `twLiveTail::pumpTake()` / `busy_` / `pumpHeld_` (a Dekker pair) | `twlivetail.cc:437-455`, `twlivetail.h:422-424` | the pump renders the tail itself at a seek (QBX-485) |
+| `seekHold_`, `wrapHold_` | `twlivetail.h:426, 433`; set at `:205-216`, by the monitor at `slivemonitor.cpp:2457, 2495` | holds against the monitor's CLAIM of a tail (main thread and pump), not ownership of a processor (corrected after review, F4) |
+| `joinAttached_`, `joinGone_`, `joinAbandoned_` | `twlivetail.h:488-490` | the join's processors handed to the tail; `joinGone_` is set by the TAIL WORKER at the frontier (`twlivetail.cc:245`) |
+| `twLiveTail::State` (6 values) | `twlivetail.h:133-134` | Pending, Running, Complete, Cancelled, Released, Restart |
+| `twLiveJoin::State` (3 values) | `twlivejoin.h:55` | Running, Complete, Cancelled |
+| `twPluginSlotProcessor::liveOwned()` | `twpluginslotproc.h:336-337`, set only by `SLiveMonitor` (`slivemonitor.cpp:362, 415, 453`) | the freeze path refuses the slot (`liveOwnedRefusals()`) |
+| `SLiveMonitor::TailStage` {None, PreRender, Handback}, `TailMode` | `slivemonitor.h:883, 612` | the main thread's view of the same hand-back |
+
+**Call sites.** In `twlivepump.cc` 45 lines reference these predicates
+(`masked(`, `jm(`, `joinMask`, `rechaseHeld(`, `joinHolds(`, `joinPumpOwns(`,
+`pumpTake(`, `liveOwned(`, `holdsRechase(`), excluding comment lines: 313,
+318, 324, 413, 443, 650, 686, 696, 724, 738, 1037, 1086, 1089, 1182, 1205,
+1249, 1261, 1312, 1315, 1354, 1355, 1513, 1515, 1799, 1824, 1832, 2037, 2038,
+2043, 2051, 2094, 2098, 2232, 2344, 2397, 2401, 2413, 2448, 2473, 2577, 2594,
+2595, 2644, 2814, 2826. About 38 of them are tests (the rest fill or define a
+mask). Beside those: `twliverender.cc:126, 131`; `twlivetail.cc:158-238, 669,
+682`; `twlivejoin.cc:59`. `renderOneBlock()` alone is 730 lines
+(`twlivepump.cc:570-1300`).
+
+**Inv. 22's skip list.** The contract names six pump paths that must each skip
+a masked track: the block, `applyReposition()` (kept, chased, forgotten), an
+excused catch-up, the transport application, the kept-mapping map, and, once
+the tail runs, `carryLatencyState()`. The code tests the mask at more places
+than the contract names: `decidePreRoll()` (`:443`), `decideJoin()` (`:2043,
+2094`) and the join adoption scan (`:2344, 2397, 2448`). Each new path has had
+to remember the rule. Inv. 29 added a second mask with its own list.
+
+### 1.8 The buffers that hold rendered output for later reading (added)
+
+| Kind | Where | Indexed by | Validity bookkeeping |
+|---|---|---|---|
+| Alignment line | `DelayLine`, `slot = -1`, `twliveplan.h:369-403` | stream (ring write index) | `run`, `validFrom`, `history`, `timeline`, `fadeFromDelay/fadeLen/fadeDone` |
+| Bypass line | `DelayLine`, `slot >= 0` | stream | the same; read back by `twLiveInputHistory` |
+| Join root buffer | `twLiveJoin::buf_`, `twlivejoin.h:269` | job block from `want` | `written_` (the frontier), `margin_` |
+| Re-chase buffer | `twLiveJoin::rbuf_`, `twlivejoin.h:273` (`Rechase`, `:77`) | job block | the frontier, per-rechase fade |
+| Generator history and taps (QBX-490, QBX-492) | `hist_`, `twlivejoin.h:327`; `abuf_`, `:310`; written from `twLiveRenderState::taps`, `twliverender.h:111-118` | **material position** | `histFrom_`, `rampFrom_`, `missingFrames_`, `heldFrames_`, `glagDone_` |
+| Tail buffer | `twLiveTail::buf_`, `twlivetail.h:416` | tail block from the hand-off | `start_`, `written_`, `restartTo_`, `takeBackTo_`, plus the join fade-out `joinFadeOut_` (`:482`) |
+
+Only one of the six, the generator history, is indexed by material position.
+That is the one QBX-490 needed when a lag moved under it: a stream-indexed
+record cannot answer "what did this generator produce for material frame m"
+after its lag changed.
+
+### 1.9 Corrections to the architecture review
+
+The review's findings stand. Checked against the code, four details are
+corrected here:
+
+1. **"About 23 call sites in `twlivepump.cc`"** is low. There are 45 lines
+   (about 38 tests) in `twlivepump.cc` alone, plus those in `twliverender.cc`,
+   `twlivetail.cc` and `twlivejoin.cc` (§1.7).
+2. **"Inv. 22 lists seven pump paths"**: it names six. The code tests the
+   mask on at least five more paths the contract does not name (§1.7). That
+   makes the review's point stronger.
+3. **"Two state enums in two classes"**: there are two on the render side
+   (`twLiveTail::State`, 6 values; `twLiveJoin::State`, 3). The main thread
+   has two more for the same hand-back (`SLiveMonitor::TailStage`,
+   `TailMode`). The review also left out `rootOwner_`/`rechaseOwner_`,
+   `joinDone_`, `preMask_` and the tail's further flags (two of them,
+   `seekHold_` and `wrapHold_`, are claim holds rather than ownership, §1.7).
+4. **The NOT COVERED lines** it cited as "around 1173-1179" are at
+   `CONTRACT.md:1189-1194` (the QBX-492 correction) and `:1231-1241`.
+
+Confirmed as stated: six buffer kinds (§1.8); `twLiveWorkerJob` has exactly
+two implementations (`twLiveTail`, `twLiveJoin`, both `final`), with a
+five-function interface (`twlivetail.h:23-36`); inv. 22 says the tail was
+"BUILT TO BE REUSED" for the join (`CONTRACT.md:879-882`); `pumpTake()` is a
+Dekker handshake (`twlivetail.cc:437-455`).
+
+---
+
+## 2. The author's decisions
+
+Each is a stated convention in thinktank (notebook qbx2), or for A7 the
+author's recorded answer. This plan makes no
+new decision of its own. A1-A4 came before it. A5-A7 are the author's answers
+to the questions it raised (2026-12-28; §9).
+
+- **A1, `live-lane-restructure-before-more-transition-fixes`** (2026-12-28):
+  live-lane transition work follows this plan. Explicit single ownership per
+  processor comes first, then one output record type, one worker job, and a
+  generated interleaving sweep, merged incrementally behind the existing
+  gates. New transition cases are placed in the plan rather than added as
+  further pairwise special cases.
+- **A2, `live-alignment-history-always-running`** (QBX-493, in flight): every
+  live track's alignment delay line keeps recording its history at all times,
+  even while its delay is 0. A delay that grows while playing (0 → N at the
+  first latent arm included) reads real history at once and crossfades from
+  the old tap. A grow never opens a silent hole. The author asked why the read
+  ahead should not run all the time; this is that rule.
+- **A3, `second-arrival-joins-running-join`** (QBX-494): a second live arrival
+  while a join job runs is added to the running job and brought in by the join
+  worker. It is never chased on the pump, and it is not queued behind the
+  running job. Held until this plan places it (§8, M3).
+- **A4, `rechase-grow-missing-history-silence`** (QBX-490): when a
+  generator's lag grows during its re-chase and the history does not yet hold
+  the material to repeat, that never-rendered material plays as silence
+  followed by a 2.5 ms fade-in: an accepted exception. The generator is
+  chased only once.
+- **A5, `rechase-shrink-skipped-material-kept`** (2026-12-28, the answer
+  to Q7): after a lag shrink inside a re-chase, the skipped material is KEPT
+  in the generator's history. The job brings the generator through it with
+  `bringForward_()`, and the history is written. It is not treated as
+  never-rendered material (no A4 dip). M4b builds it (§3.2, §8).
+- **A6, `cancelled-join-tracks-taken-over-by-new-join`** (2026-12-28, M3):
+  when a new arrival's adoption lands while a cancelled join's worker is
+  still in its last block, the new join takes over the cancelled join's
+  tracks that are still in the plan. The cancelled join never releases them
+  to the pump (§3.5, option (ii)).
+- **A7, Q1-Q6 accepted as recommended** (2026-12-28; §9):
+  - failing sweep cells are pinned with a ticket and do not block a
+    milestone, except a P1 failure (a race), which is fixed or excluded
+    before M2;
+  - one owner per track, plus a per-insert override for a re-chased
+    generator;
+  - records keep QBX-493's bound for alignment and 1 s per generator, and
+    an alignment line stays stream-read (no material-indexed alignment line
+    now);
+  - the Freeze edges stay in `SLiveMonitor`, and the pump's table mirrors
+    them;
+  - two worker threads stay;
+  - all reachable pairs run in `ctest`; chosen triples and a threaded
+    subset under load run nightly.
+- **A8, the scheduling model and `live-overload-order`** (2026-12-28). The
+  author asked for, and adopted, real-time scheduling as the target
+  vocabulary, narrowly: it shapes M1-M7's interfaces, and a worker pool comes
+  only on measurement (M9) (§3.6). The author confirmed the overload order
+  (stated convention `live-overload-order`): an arriving member comes in
+  later, faded in; then a re-chased generator fades out and back in; then a
+  departing tail ends early with a run-out fade; never a staying member,
+  never the RT. With it goes the derived convention
+  `pump-never-blocks-on-plugin`: the pump never waits on a plugin resource
+  another party holds.
+- **The transition rules this plan must keep**, unchanged:
+  - `handback-tail-is-pre-rendered-no-second-renderer` (`526cd2ed`): the pump
+    never renders a processor the freeze path also renders.
+  - `live-handback-no-doubling-not-accepted` (`2d71bf90`): a hand-back must
+    not double or drop the track's own material, not even for one block.
+  - `fe1b2562`: a phase step at a live-to-frozen hand-back is a defect.
+  - `d54bb9ec`: the ring's copy at a hand-back is crossfaded against the
+    re-summed page.
+  - `21759e5d`, `55f34bb8`: a seek or wrap in a tail sounds from the first
+    block; it restarts the tail even after the claim.
+  - `9f246de8`: a disarm during a re-chase hands the job's buffer to the
+    tail.
+  - `a2987e20`, `21020636`: a re-chased staying generator fades out and in,
+    and only it waits.
+  - `9f5738e5`: a processor whose mapping is unchanged keeps its continuity.
+  - `dec11a35`: a growing alignment delay holds its old tap until the new
+    line has history, then crossfades.
+  - `23765f3a`: pre-roll by own latency + alignDelay, capped at 4 s.
+  - `669cb8ab`: a note held past the cap is exact up to about 8 s of
+    replay, done off the audio thread.
+  - `0cbaae74`: a re-chase is rendered as soon as the plan is adopted.
+  - `a93bdf0b`: a torn clock read is skipped.
+
+### 2.1 Alternatives considered and rejected
+
+- **A big-bang rewrite of the live lane** around an owner table and a record
+  type. Rejected by A1 ("incrementally behind the existing gates"), and
+  because the existing gates are pairwise: a rewrite that passes them has
+  still not been shown to handle the cells between them.
+- **Keep fixing pairwise.** The cost is visible in §1.7: every new path has to
+  remember every mask, and inv. 36 needed a third copy of the join mask.
+  Rejected by A1.
+- **One record per TRACK output for everything** (QBX-493's alignment line is per
+  track). Rejected for the generator history: QBX-490 had to record the
+  GENERATOR's own output, so the effects downstream stayed continuous while
+  only the generator was re-chased. Records are per NODE output (a track's
+  output or input, or an insert's own output, §3.2). Ownership, by contrast,
+  is per track (§3.1), because the masks partition per-track state.
+- **Option B for Q7** (the skipped range after a shrink reads as missing,
+  with A4's silence and fade-in, and a gap list in the record). Rejected by
+  A5: the material is rendered anyway, so dropping it creates a dip that
+  need not exist.
+- **Option (i) for M3's cancelled join** (exclude its tracks, so they start
+  over on the pump). Rejected by A6: it chases on the pump, which A3
+  avoids.
+- **A material-indexed alignment line.** Rejected for now by A7: it would
+  change samples in the lag-move cells. It is to be revisited only if the
+  sweep shows an audible defect there.
+- **Priority inheritance or the stack resource policy on the slot mutex.**
+  Rejected: inheritance cannot make a plugin's chase run faster, one critical
+  section can be 4 s long, and the pump must not wait at all, boosted or not
+  (§3.6).
+- **Least remaining distance first** as the within-class pick rule (the
+  member nearest its hand-back goes first). Rejected: a long arrival could be
+  pushed back by each further short one, without bound. Earliest `want`
+  (deadline order) was rejected too: `want` is never moved after a miss
+  (`joinLate_` is only a counter, `twlivepump.cc:2861-2863`; `retargetRechase`
+  and `retargetArrival`, `twlivejoin.cc:171, 185`, change a lag, not the
+  target), so the first arrival would always win and nothing would
+  interleave. Round-robin within a class is used instead (§3.5, M3).
+- **One pool shared with `CaptureRevalidator`.** Rejected: that pool is a
+  fixed-priority heap with no deadlines
+  (`tw303a/schedule/include/tw/schedule/capture_revalidator.h:36-49`), and its
+  threads are not live threads, so the ownership guard would refuse their
+  renders of a live-owned slot. A deadline for the READAHEAD (the playhead) is
+  a possible separate later change, not part of this plan.
+- **Cloning plugin instances** so the freeze path and the live lane never
+  share one. Not possible for third-party plugins (no clone API, state
+  transfer is not sample-exact). This is why the tail exists (§7).
+
+---
+
+## 3. Design
+
+*(Revised 2026-12-28 after an independent review of the first draft,
+`136023e7`, came back RED with ten findings, F1-F10. Each finding was checked
+against the code and is resolved below; §11 lists what changed per finding.)*
+
+### 3.1 One owner per track, with a per-insert override (milestones M1, M2)
+
+**The unit is the TRACK, not the processor** (F3). Today's masks are per
+track, and they partition more than processors: a track's delay lines, its
+held frozen pages and its scratch (`twliverender.cc:121-131`,
+`twlivepump.cc:313-324`). A live folder or an audio track with no inserts has
+an alignment line and frozen inputs but no processor slot, so a per-processor
+table could not say who carries its line. So:
+
+- **Track owner.** Every track of the live lane has one owner: Freeze, Pump or
+  one Job. The owner of a track owns its processors, its delay lines, its held
+  frozen pages and its scratch.
+- **Insert override.** One insert of a track may have a different owner from
+  its track: the re-chased generator (inv. 33, 36 (b)). The job owns the
+  generator, the pump owns the rest of the chain and sums the job's output in
+  through `subst`. This is exactly what `joinMask` plus `rechaseHeld()` encode
+  today. The override is the only per-insert entry.
+
+**Indexed by the pump's adopted plan, remapped by identity at adoption** (F2,
+round-2 N4). Workers render an OLDER plan than the pump's: the join keeps its
+job plan across adoptions (inv. 29), and the tail renders the plan it was
+handed off with (`twlivepump.h:521-523`). Plan indices therefore do not match
+across the parties. Because no worker reads the table (below), it can be
+indexed by the PUMP's adopted plan and remapped at each adoption by a track's
+identity:
+
+- **Identity** is the track's `key` when it is non-zero (`twliveplan.h:152-159`,
+  the key delay lines are carried by). Otherwise it is the track's first
+  insert pointer, which is the rule `adoptJoin()` already uses to find the
+  job's tracks in a new plan (`twlivepump.cc:2282-2298`).
+- **A track with neither** (key 0 and no insert) has no identity. It cannot
+  be carried across an adoption today either: `prevLine` refuses key 0
+  (`twliveplan.cc:144`), and `adoptJoin()` cannot match it. In the table it
+  starts at Pump in each adopted plan, unless it is a member of a running job.
+  Membership is plan data and is remapped exactly as today, so that case
+  does whatever today's `heldOf = -1` path does. M1's shadow check proves
+  the table agrees with the masks in every such case.
+- **Uniqueness.** `finalize()` counts duplicate non-zero keys and duplicate
+  first inserts among a plan's tracks. A test build asserts the count is 0,
+  and it is exposed as a counter. Most `playback_test` plans set no key (19
+  `.key =` assignments in `playback_test.cc`), so key 0 is the common case
+  in the tests and must work. M1 does not make keys mandatory.
+- **The insert override** is keyed by processor pointer, as `renderedMap_`,
+  `joinHolds()` and `holdsRechase()` key today.
+
+Storage: one entry per track of the adopted plan, plus a small fixed list of
+overrides. It is allocated at adoption (inv. 15, §6 T4). Each entry packs
+owner and job id into one `std::atomic<std::uint32_t>`.
+
+**Workers never read the table** (F2). A worker renders exactly its job's
+member list, which is fixed for the job, or changed only through M3's hand-in
+slot (§3.5), and trusts it. The table is read by the pump (`mayRender()`), by
+the shadow check (M1) and by the observer (§5). That removes the
+reader-during-resize race and keeps the worker's hot path unchanged.
+
+**The edges, who writes them, and the ordering they keep** (F4). The table is
+a MIRROR of where the authority lives today, not a new authority over the
+main thread or the workers:
+
+| Edge | Authoritative event today | Thread | Table entry written | Ordering kept |
+|---|---|---|---|---|
+| Freeze → Pump (arm) | `SLiveMonitor` sets `setLiveOwned(true)` (`slivemonitor.cpp:453`) before publishing the plan (`d81498cb`) | main | by the pump, at adoption of the plan that names the track | the slot's own lock; adoption is after the publish |
+| Pump → Job (arrival, re-chase) | `decideJoin()` posts the job (`twlivepump.cc:2186`) | pump | pump, before the post | the post is a release |
+| Pump → Job (departure) | `decideTail()` hands the tail off (`twlivepump.cc:1403`) | pump | pump, before the hand-off | the same |
+| Job → Pump | `releaseJoin()`, the join hand-back, `pumpTake()` at a seek | pump | pump, after the job's Complete (acquire) or the Dekker take | `pumpTake()`'s seq_cst pair with `busy_` (T1) |
+| Job(join) → Job(tail) (inv. 35/36) | the TAIL WORKER takes the join's processors at the frontier in `joinBlock()` (`twlivetail.cc:245`, `joinGone_` seq_cst) | tail worker | pump, when it next observes `joinGone_` | `mayRender(·, Pump)` is false in both states, so the pump's lag in mirroring changes no decision |
+| Job(tail) → Freeze (claim) | `claimForHandBack()`, then the monitor's `setLiveOwned(false)` (`slivemonitor.cpp:415`) | main | pump, at adoption of the plan without the track | `waitIdle()`: no block in flight |
+| **Freeze → Job(tail) (take-back, inv. 34)** | `SLiveMonitor::takeBackTail_()` re-owns the departing members, `setLiveOwnedLane(true)` (`slivemonitor.cpp:2502-2527`, at `:2516`), and the tail restarts | main, then pump | pump, when it re-posts the restarted tail | as the take-back orders it today (shell inv. 104's arm order) |
+
+So `transfer()` is pump-thread code that RECORDS each edge at a block
+boundary. The edges that happen on the main thread or the tail worker keep
+their own authority and ordering, and the pump mirrors them at the next point
+where it can observe them. The **claim holds** (`seekHold_`, "any thread", set and dropped by the
+main thread and the pump, `twlivetail.h:205-209`; `wrapHold_`, pump,
+`:210-216`; the monitor writes at `slivemonitor.cpp:2457, 2495`) hold off the
+monitor's CLAIM. They are not ownership of a processor, and they stay out of
+the table and out of M2.
+
+**One may-render check**, `mayRender(track or insert, Pump)`, replaces the
+pump's OWNERSHIP reads: `rechaseHeld()`, `joinHolds()`, the pump half of
+`joinPumpOwns()`, and the `masked()`/`jm()` tests on the pump's render,
+reposition, carry, pre-roll and transport paths. Inv. 22's skip list becomes
+one rule. **Membership stays plan data** (F8). The tail's member set
+(`tailTracks`, `tailMask` and `tailParent` derived by `finalize()`,
+`twliveplan.cc:71-105`), the job's member list, the tail worker choosing what
+it renders (`twlivetail.cc:669, 682`) and the sum-side skip of a member child
+in `renderLiveTrack()` (`twliverender.cc:126`) answer "which tracks belong to
+this job", not "who renders now", and keep their reads. M2 renames them to
+membership accessors (`isTailMember()`, `isJobMember()`) so the gate can tell
+the two apart.
+
+The job STATE enums stay. They describe a job's progress, not ownership.
+
+### 3.2 One record type for rendered output (milestones M4-M6)
+
+**One record type, two index domains, one writer, no overwrites** (F5,
+revised again after round-2 N2/N3). The first draft indexed every record by
+material position and called M4 a pure representation change. Those two
+claims contradict each other. After a lag move L → L' on a node, today's
+stream line keeps returning frames rendered under L for the next d frames
+(`twLivePlan::runDelayLine()`, `twliveplan.cc:272-320`). A material read at
+`pos − d − L'` returns other frames there, so any cell with a latency change
+under a sum that has a delayed sibling would change its samples. Round 1
+then added a segment table to one stream ring. Round 2 showed that table
+models a case that never happens (N2). The record is now:
+
+```
+struct twLiveOutputRecord {
+    std::uint64_t key;            // node identity (track key / first insert / processor)
+    Domain        domain;         // Stream or Material: what the index means
+    idx_t         channels;
+    std::size_t   cap;            // frames per channel, set at plan build / adoption
+    float        *buf;            // planar ring, at (index % cap)
+    offset_t      floor;          // first index really written and still held
+    offset_t      frontier;       // first index not yet written
+    std::uint64_t timeline;       // Stream only: zeroed by a reposition (QBX-442)
+    // Stream: readStream(pos - d) is today's runDelayLine() read, with its
+    //         crossfade and fade-in, bit-identical.
+    // Material: readMaterial(m, n, dst): a frame outside [floor, frontier)
+    //         is MISSING; nothing else is defined. (No gap list: see the
+    //         shrink below and §9 Q7.)
+};
+```
+
+- **Write order is the index order.** The writer advances `frontier`
+  monotonically and never rewrites a written index (O4).
+- **Stream records** are the alignment line and the bypass line (M4), and the
+  rendered-ahead buffers (M6). They are read by stream exactly as today.
+- **Material records** hold an insert's own output, the generator history
+  (M5). Today that history is already a ring indexed by MATERIAL (`at =
+  mat_[e] % cap`, `twlivejoin.cc:243`), written monotonically in material.
+  On a lag GROW nothing is rendered twice: the generator holds its run and
+  the job replays the difference from the history (`twlivejoin.cc:303-326`,
+  `heldBlock_`). So no material frame is ever covered twice. Round 1's
+  Older/Newer selector, its overlap unit test and M5's arm (b) tested a case
+  that does not exist; they are removed. The only thing a material read
+  defines is MISSING: below `floor`, or at or after `frontier`.
+  The caller applies A4 (silence, then a fadeFrames fade-in). Never
+  invented (O6). (A2's "hold the old tap" belongs to the alignment line, a
+  STREAM record, not to a material read.)
+- **The shrink case, and today's defect in it.** On a lag SHRINK the
+  material jumps forward and `catchUpLive()` renders through the skipped
+  range with its output DISCARDED (`twlivejoin.cc:328-332`). When the
+  catch-up succeeds, `mat_` moves to the new position but `histFrom_` does
+  not, so the ring indices of the skipped range keep whatever they held
+  before: material from one ring length earlier, or zeros. A later grow that
+  reads back into that range plays those frames as history
+  (`readHistory_()`, `twlivejoin.cc:255-280`: only `m < floor || m >= mat_`
+  counts as missing). Confirmed from the code by two reviews; not yet run.
+  The fix (A5, the author's answer to Q7) keeps the material: the job brings
+  the generator through the skipped range with `bringForward_()`, which
+  already renders forward in blocks and writes the history
+  (`twlivejoin.cc:226-248`), instead of `catchUpLive()` with its output
+  discarded. The history then stays contiguous in material and the record
+  needs no gap concept. `catchUpLive()`'s gap bound
+  (`twpluginslotproc.cc:1532`, `maxGap`) is kept: a skip beyond it still
+  takes today's `histFrom_ = need0` path, which moves `floor` and reports
+  everything before it MISSING. Either way this is a BEHAVIOUR CHANGE in the
+  "shrink, then grow back past the shrink, inside the history, during a
+  re-chase" cell, so it is handled outside M5 (§8). M0 pins the cell with
+  its measured result. A small ticket before M5 (M4b) runs it first to
+  confirm the stale read, then fixes it and flips the cell. M5 is then
+  bit-identical to M4b. (Option B, reading the range as missing with A4
+  and a gap list, was rejected; §2.1.)
+- **Sum nodes are stream-only.** A sum (the tail parent's summed input, a
+  join root's output) has no single material offset.
+- **One writer**: the owner of the node's track (or the override's owner, for
+  an insert's own output). Readers read below `frontier` only, the rule the
+  join's buffer already keeps.
+- **Carried by identity** from plan to plan, as `carryDelayLine()` carries
+  lines.
+- **What each of today's six kinds becomes:**
+
+  | Today | As a record | Domain |
+  |---|---|---|
+  | alignment line | the track output's record (M4, on top of QBX-493) | stream |
+  | bypass line | the insert input's record; `twLiveInputHistory` reads it (M4) | stream |
+  | generator history (`hist_`, taps) | the generator's own-output record (M5) | material |
+  | join root buffer | the arriving root's output record, written ahead (M6) | stream (sum) |
+  | re-chase buffer (`rbuf_`) | ITS OWN record of the ASSEMBLED output the consumer plays, written ahead by the job (M6) | stream |
+  | tail buffer | the tail parent's summed-input record, written ahead (M6) | stream (sum) |
+
+- **Why the re-chase buffer is not merged with the history** (N3). They are
+  two different signals. `hist_` is the generator's raw own output by
+  material. `rbuf_` (`twlivejoin.h:271-273`) is the block stream the
+  consumer plays, by job block: the history replay, the seam crossfade from
+  the old run (`xOld_`/`xDone_`) and the fade-in after missing material
+  (`rampFrom_`), all assembled by the job (`twlivejoin.h:321-331`). Merging
+  them would move that seam assembly to the readers (the pump, and the tail
+  after a hand-over), and carrying fade state between readers is the defect
+  class sabotage A9 exposed (`CONTRACT.md:2000-2004, 2119`). So the job keeps
+  assembling, and its output stays a stream record of its own. M6 is then a
+  representation change for it too.
+
+**No material-indexed alignment line** (A7, §9 Q2). The first draft's idea,
+an alignment grow as a read further back by material, would change samples
+in the lag-move cells. It is not built now, and it is to be revisited only
+if the sweep shows an audible defect there.
+
+### 3.3 One worker job (milestone M7)
+
+`twLiveTail` and `twLiveJoin` become one `twLiveJob : twLiveWorkerJob` with a
+member set and, per member, a direction:
+
+- **Arriving**: chase, pre-roll and render ahead from `want`; hand back to
+  the Pump at the frontier (inv. 29).
+- **Re-chased**: a staying generator rendered alone; the pump substitutes it
+  into its chain; it fades out and back in (inv. 33, 36 (b)).
+- **Departing**: render ahead from the hand-off until the 4 s cap or silence;
+  hand to the Freeze side through the monitor's claim (inv. 22).
+
+Inv. 35 and 36 become a change of a member's direction inside one job. Two
+worker threads stay (§9 Q5: merging them would serialise a tail behind a
+chase). QBX-494 is M3 on today's join (§3.5); M7 carries its member hand-in
+over.
+
+### 3.4 The generated interleaving sweep (milestone M0)
+
+A deterministic sweep on QBX-453's virtual clock. It drives `renderOneBlock()`
+on the test thread and steps the workers with `stepTailWorkerForTest()` and
+`stepJoinWorkerForTest()`, as the QBX-454/460 gates already do.
+
+- **Events** E = {arm, disarm, latency change (grow and shrink of a lag or an
+  alignDelay), seek, wrap}.
+- **Owner state of the target track** when the second event lands: Pump,
+  Job-arriving, Job-re-chased, Job-departing (tail running), tail claimed
+  (Released), taken back.
+- **Worker phase**: posted and not started; Complete and not handed back;
+  reopened (QBX-490/492); cancelled; and **inside a block**. A stepped
+  harness never reaches that last phase by itself: the pump never decides
+  while the worker is inside a block, which is why inv. 35's deferral went
+  ungated (`CONTRACT.md:1784-1790`) (F7). The sweep reaches it with a
+  MID-RENDER PARK, the shape of the QBX-486 gate (`CONTRACT.md:1812-1818`).
+  A hook inside the worker's block (an event source's `collect()` of the
+  worker's block length, as `playback_test.cc:7950-7960` does, or the
+  live-chase hook, `:8083-8090`) makes the second event and PARKS the
+  worker there. The pump's wake then runs on a REAL SECOND THREAD with a 2 s
+  limit. It is not re-entered on the worker's thread (round-2 N1): a nested
+  call would see the worker's `busy_` set by its own thread, so `pumpTake()`
+  and `waitIdle()` (`twlivetail.cc:437-455`) would always run into their
+  timeout, and a pump that takes a slot lock the worker holds (inv. 35's
+  class) would self-deadlock instead of being a measurable blocked wake.
+  The parked worker is released when the pump's wake RETURNS, or when the
+  wake reports itself blocked on the worker. That report is a test counter
+  incremented inside the real waiting loops: `pumpTake()`'s spin and
+  `waitIdle()`. Inv. 35's deferral is NOT a waiting loop: `decideTail()`
+  leaves the tail Pending, returns, and decides again at the next wake
+  (`CONTRACT.md:1792-1797`), so it falls under "the wake returned", with
+  `tailDeferrals()` as its counter.
+  **No real-time race after the release** (round-3 R1). `pumpTake()` spins
+  on the wall clock with a 50 ms budget (`twlivetail.cc:437-455`, called
+  with 50000 µs at `twlivepump.cc:1799`), and `waitIdle(timeoutMs)` is
+  wall-clock too. After a release on a "blocked" report, success versus
+  timeout would be a race between the worker finishing its block and that
+  budget, and under load the cell could flip while its baseline is asserted
+  exactly. So, under the sweep's test seam, while the harness controls the
+  worker, these two budgets are simply UNBOUNDED (a test switch on the
+  seam). The wait ends only when the worker's `busy_` clears, never by timing
+  out. They are NOT counted on the virtual clock: that clock advances during
+  a step, because `HeavyGen` charges every processed frame to it
+  (`playback_test.cc:611-613`). A wait reading it on another thread would
+  race the worker's remaining block again, in another clock (round-4 S2).
+  The only real-time bound is the cell's 2 s hang limit. The TIMEOUT paths
+  are visited by cells of their own, in which a second test switch forces
+  the budget to expire at a chosen call. Both outcomes are then
+  deterministic. The product's budgets are unchanged.
+- **The Freeze side** (F7). `playback_test` does not link `SLiveMonitor`. The
+  sweep uses a MODEL MONITOR that drives the tail's own API the way the
+  monitor does (`claimForHandBack()`, `holdForSeek()`, `requestTakeBack()`,
+  release), and the MODEL FREEZE RENDERER of QBX-454 gate (5)
+  (`playback_test.cc:10341-10407`: a freeze path that renders the released
+  instrument between the pump's blocks). Cells that depend on the real
+  monitor's ordering (`setLiveOwnedLane`, the epochs, the flux layer, shell
+  inv. 97 item 3 and 104) are covered only by the timing-dependent `live_*`
+  qxa cases. The exact baseline does NOT cover them, and the plan says so at
+  every milestone that touches those edges (M2, M7).
+- **Pairs** (first event, owner state x phase, second event) in the gate;
+  chosen triples nightly once M7 lands; and a small THREADED subset under
+  load nightly (`loadloop2.sh`-style), because the stepped sweep cannot see
+  real preemption (T7).
+
+**The oracle**, built from the conventions in §2:
+
+- **P1 one renderer, over ownership intervals** (F6). A test-only observer in
+  `twPluginSlotProcessor` itself records every call that advances a
+  processor's run: `render()`, the live chase, the catch-up, the fade-out
+  render and a freeze-path render. That covers the paths a hook in
+  `renderLiveTrack()` would miss: the join's solo re-chase render
+  (`twlivejoin.cc:237`), `catchUpLive` (`twlivejoin.cc:329`,
+  `twlivepump.cc:1090`), `chaseLive` (`twlivepump.cc:336`),
+  `renderLiveFadeOut` (`twlivepump.cc:2169`), and the freeze path. Each call
+  carries a ROLE (pump, join worker, tail worker, freeze), set by a
+  SCOPED thread-local tag: set on entry to a party's step, restored on exit
+  (RAII), so a nested or interleaved call cannot leave a wrong role behind
+  (N1). In the stepped harness the parties share one thread, so a thread id
+  would tell nothing. The property:
+  **after a hand-off to a new owner, the previous owner makes no call on the
+  processor until the hand-back**, judged in CALL ORDER around the recorded
+  transfer, not by stream block. This is what lets inv. 33 pass: the pump
+  renders the old run's fade-out at `want` BEFORE the post, then the worker
+  renders from `want − K`.
+- **P2 only the affected track waits.** A staying track that is not the
+  target is never dark and never reset.
+- **P3 every seam a crossfade.** The largest sample step at any seam stays
+  below the existing bound (0.01), except the accepted exceptions, each
+  counted: the D12 repeat, A4's silence and fade-in, and an overload block
+  miss (`0cbaae74`).
+- **P4 no doubled or dropped material** (F9). The fixture's generators use
+  QBX-490's material tag: a constant level plus `1e-5 x (material mod 500)`
+  (`playback_test.cc:9527-9580`, `CONTRACT.md:2074`). Its wrap step (4.99e-3)
+  stays under P3's bound, so the tag does not trip P3. The per-track tag is
+  read through a per-track test tap after the fader and decoded. It must
+  advance by one per frame through each transition, apart from the counted
+  exceptions.
+- **P5 zero pump blocking on plugin resources** (O8; the number is reused
+  deliberately: the first draft's P5, "no allocation or lock on the RT path",
+  was dropped in round 1 because no gate checked it). In every cell, M1's
+  counter of pump calls that took a slot mutex on a processor not owned by
+  Pump reads 0. Until M1 lands, the cell records the count and pins it.
+- **P6 misses only where the overload order allows them** (O9, O10). A miss
+  is defined once, in O9: a frame at or after the member's deadline where the
+  track's material tag is absent at P4's per-track tap, observed once, at what
+  the RT consumed. The sweep generator knows each track's ROLE in the cell
+  (arriving, re-chased, departing, staying) and attributes every miss by it.
+  In each cell: worker-class misses appear only in the roles O10 allows
+  there, never on a staying track; PUMP-class misses (a block the pump itself
+  missed: a dropped block under overload, or a seek/wrap re-chase done on the
+  pump, `twlivepump.cc:300-343`, `chaseLive` at `:336`) are allowed only where
+  the cell charges the pump, and are reported as their own class (QBX-443's
+  account). Fade frames are counted separately, as P3 counts its
+  exceptions. The per-job counters ("against the job") stay diagnostics.
+
+**The baseline.** M0 records, per cell, PASS or the failing property with its
+measured number, and the sweep asserts it exactly. One exception: **a cell
+that fails P1 on main is a race and may be nondeterministic.** It is fixed,
+or excluded with its ticket, before M2 starts, not pinned (§9 Q1). Any other
+cell that fails on main gets a ticket and stays pinned. A refactor that
+changes a pinned result fails until its PR updates the cell and says why.
+
+### 3.5 M3's design: a second arrival joins the running join (F1)
+
+The first draft said the join already adds a member for a new child since
+QBX-492. **That was wrong.** QBX-492 leaves a new child under an arriving
+folder to the PUMP: it is chased on the pump, its frozen copy in the job's
+plan is muted (`twLiveJoin::muteFrozen()`), and it is summed into its parent
+from the hand-back on (`twlivepump.cc:2510-2526`, `CONTRACT.md:1182-1189`).
+Nothing today adds a member to a running job. M3 therefore needs its own
+design:
+
+- **The job renders the plan it was posted with.** In that plan the second
+  arrival is not a member: it is a frozen input of the job's root, or (the
+  QBX-494 case, a top-level arm) not in the job's subtree at all. So the
+  second arrival is a **second member set with its own plan**: a
+  `twLiveJoinMember` that the PUMP builds at the adoption that brings the
+  arrival in. It holds its tracks' mask, roots, buffers, taps and arrival
+  list, sized for its own plan. This is the work `decideJoin()` does today
+  before `make_shared<twLiveJoin>` (`twlivepump.cc:2186`), allowed by inv. 15
+  at an adoption.
+- **Hand-in, not growth.** The job's own arrays are never resized while the
+  worker may be inside a step that holds a slot lock for a 250 ms chase. The
+  pump publishes the member through a SINGLE hand-in slot (an atomic
+  pointer, release). The worker claims it at its NEXT STEP BOUNDARY with a
+  compare-and-swap to null (acquire) and owns it from then on. Mask entries
+  in the pump's view are set at publication (Pump → Job for the new tracks,
+  §3.1).
+- **The slot's rules** (round-2 N5):
+  - **Unclaimed means the pump's.** Until the worker's CAS succeeds, the
+    member belongs to the pump. The worker may sit inside one step for a
+    whole chase (up to the 4 s pre-roll), so the slot can stay full for that
+    long.
+  - **A third arrival while the slot is full.** The pump takes the
+    unclaimed member back (CAS the slot to null). If that succeeds, it
+    builds ONE combined member for the second and third arrivals from the
+    newer plan (an adoption, so allocation is allowed, inv. 15), publishes
+    it and frees the old one. If the CAS fails, the worker claimed the
+    member in between, the slot is now empty, and the third arrival is
+    published as its own member. Either way it is never chased on the pump
+    (A3) and never queued behind the running members. The slot is never
+    waited on.
+  - **A cancel while the slot is full.** A seek, wrap or transport edge
+    cancels the job. The pump CASes the slot to null first. If it gets the
+    member, the member is freed with the job's other state, on the thread
+    and at the point where the job object is released today. A member the
+    worker already claimed is part of the job and goes with it.
+  - **A plan that drops a track of an unclaimed member** rebuilds or drops
+    that member the same way, before the worker can see it.
+  - **Publishing re-posts the job** (round-3 R2). The worker lets a job go
+    when `workerStep()` returns false (Complete, `twlivetail.cc:780-794`).
+    Between Complete and the pump's hand-back, no step boundary comes, and a
+    member left in the slot would never be claimed, its tracks silent. So
+    publishing a member always RE-POSTS the job on the join worker,
+    reopening it first if it is Complete: `twLiveJoin::reopen()` (Complete →
+    Running, `twlivejoin.cc:211-216`) plus `joinWorker_.post()`, exactly as
+    QBX-490's reopen does (`twlivepump.cc:2528-2535`). The worker's
+    `postSeq_` check (`twlivetail.cc:787-793`) closes the race between a
+    step returning false and the re-post. If `reopen()` refuses (the job
+    gave up), the member is posted as a NEW job (an ordinary join, below).
+  - **A cancelled job whose worker is still inside its last block.**
+    Today's one-join-at-a-time guard (`if( join_ && !joinDone_ ) return
+    false`, `twlivepump.cc:2035`) would send the new arrival to the pump,
+    which A3 forbids. The worker side is safe to change: `post()` swaps the
+    job under the worker's mutex and cancels the old one, and the worker
+    takes the new job only after the old step returns
+    (`twlivetail.cc:754-765, 778-794`), so two jobs are never rendered at
+    once. The PUMP side is not (round-4 S1). `decideJoin()` picks as arriving
+    every track none of whose processors the pump has rendered
+    (`twlivepump.cc:2041-2053`). The cancelled job's own tracks were never
+    rendered by the pump, so they qualify again at any kept adoption in that
+    window. Today they are kept out only by that guard, and by the mask
+    that holds them from the pump "until the worker lets go" (`:2224-2228`).
+    `decideJoin()` clears that mask (`:2038-2039`). The pump's join state
+    (`join_`, `joinDone_`, `joinCancelled_`, `rs_.joinMask`) describes ONE
+    job. The author decided (A6) that the new job TAKES OVER the cancelled
+    job's tracks. (Option (i), excluding them so they start over on the
+    pump, was rejected; §2.1.)
+    - **(ii) Take over (decided, A6).** The new job takes the cancelled
+      job's tracks that are still in the plan as members, chased by the
+      worker after the old job's last block. The cancelled job never releases
+      them to the pump. Its other tracks (those that left the plan) are
+      released when it goes idle, as today. The serial worker guarantees one
+      renderer: the old job's block in flight at the post finishes, but the
+      old job starts no further block, and the new job starts only after
+      that step has returned.
+    - **(ii) never parks the pump behind the worker** (round-5 T1). The
+      cancelled job's worker may still hold a taken-over processor's slot
+      lock for a whole chase (up to the 4 s pre-roll). `decideJoin()` today
+      calls LOCKING slot methods on every candidate: `isGenerator()` in the
+      scan (`twlivepump.cc:2051`; inv. 35 names it, `CONTRACT.md:1800-1809`)
+      and `forgetContinuity()` before the post (`twlivepump.cc:2133-2136`,
+      which takes the slot mutex, `twpluginslotproc.cc:577-582`). Doing that
+      for a taken-over track would block the pump and darken the lane:
+      inv. 35's defect, against its rule that the pump never calls a locking
+      slot method on a processor the join worker holds. So, for taken-over
+      tracks:
+      - the pump asks NO locking question. It takes what it needs (generator
+        or not, channel counts, roots, the arrival and re-chase lists) from
+        the cancelled job's own lock-free lists, which were built when that
+        job was posted. M3 adds a read accessor for the arrival list:
+        today `twLiveJoin` exposes only its count, `arrivals()`
+        (`twlivejoin.h:211`). The lock-free questions `liveOwned()` and
+        `latencyFrames()` (atomic loads) may still be asked. Every locking
+        call on the post path is avoided for a taken-over processor (round-6
+        U1):
+        - `isGenerator()` in the arrival scan (`twlivepump.cc:2051`) and in
+          the staying-generator re-chase scan (`:2098`, before
+          `renderedBefore()`);
+        - `isGenerator()` and `channelCount()` in the `twLiveJoin`
+          constructor, which runs on the pump (`twlivejoin.cc:59, 74-78`;
+          `channelCount()` takes the slot mutex,
+          `twpluginslotproc.cc:55-59`), and `channelCount()` at
+          `twlivepump.cc:2150`;
+        - `forgetContinuity()` before the post (`:2133-2136`);
+        - `renderLiveFadeOut()` per re-chase entry at the post (`:2169`):
+          for a taken-over re-chased generator it is SKIPPED, not just made
+          lock-free, because no old run is sounding on the pump to fade
+          (the cancelled job rendered it);
+      - `joinHolds()` and `rechaseHeld()` (`twlivepump.h:476-488`) consult
+        `cancelledJoin_` as well as `join_` until the cancelled job lets go
+        (after M2 this is `mayRender()`, whose table mirrors both jobs), so
+        no pump path takes a lock on a processor the cancelled job still
+        renders;
+      - the forget moves to the worker. The new job's first step calls
+        `forgetContinuity()` on the taken-over processors before their first
+        render. The lock is free then, because the old step has returned;
+      - the new job treats them as FRESH arrivals: a full chase, the chain
+        pre-roll, and the bypass line's timeline zeroed as at any reposition
+        (inv. 24). Nothing depends on the old job's interrupted chase state,
+        lines or scratch.
+      Simply skipping the forget would leave the new job starting on the old
+      job's interrupted chase (mid-chase, at the old lag), so the forget is
+      moved, not dropped.
+    **Why (ii) (A6).** Under (i) a cancelled arrival is still chased
+    on the pump, the whole-lane silence A3 and
+    `second-arrival-joins-running-join` exist to avoid. Under (ii) it is
+    chased off the pump, like any arrival. The price is that the old job's
+    release must skip the tracks the new job took over. That is exactly what
+    the owner table records: those tracks go Job(old) → Job(new), and the
+    mirror of the old job's release skips any track not owned by Job(old).
+    **Scope.** Option (ii) applies only when a NEW arrival's adoption lands
+    in that window. A join cancelled by an adoption that brings no new
+    arrival still returns its tracks to the pump for a synchronous chase, as
+    today. That case is deliberately out of M3 and listed in §7.
+    **New M3 pump state:** a second job pointer
+    (`cancelledJoin_`), kept until the cancelled job's worker lets go, with
+    its mask (`cancelledMask_`, the tracks it still holds and the new job did
+    not take). The pump watches that job go idle and releases only what that
+    mask names. Under (ii) the new job's `rs_.joinMask` includes the
+    taken-over tracks from the post. Both are sized at the adoption (inv. 15).
+  - **Pump-side reclaim** uses a plain `exchange(nullptr)` on the slot. The
+    worker's claim is the same exchange. Whoever gets the non-null pointer
+    owns the member, which makes the absence of a race or ABA obvious (the
+    round-3 reviewer found none in the CAS form either).
+- **Per-member state (new; none of it exists today).** The first draft said
+  per-root `rootOwner_` "already allows" a hand-back at each member's own
+  frontier. **That was wrong** (N5). `rootOwner_` and `rechaseOwner_` mean
+  "the tail plays this entry" (1) or "dropped" (2) (`twlivepump.h:608-616`,
+  `twlivepump.cc:2327, 2408`). The job has ONE state, ONE frontier, and its
+  buffer is read only once Complete (`CONTRACT.md:1136-1141`). M3 adds, per
+  member:
+  - its own plan (`shared_ptr`), mask, roots, root buffers, taps, arrival
+    and re-chase lists, and its own `rootOwner_`/`rechaseOwner_` with their
+    tail-track/slot companions;
+  - its own state: Pending (in the slot) → Running → Complete → HandedBack,
+    plus Dropped and Cancelled, and Complete → Running again on a reopen
+    (QBX-490/492's retarget, now per member);
+  - its own frontier and margin test. The read rule becomes per member: a
+    member's buffers are read only once THAT member is Complete, or below
+    its frontier when it is reopened (the hand-back tail's rule today).
+  The JOB's state is the aggregate: Running while any member runs; Complete
+  when all are Complete or handed back; Cancelled for all members at once.
+- **How the tail addresses a member** (inv. 36). Today the tail attaches to
+  the join's entries by root or re-chase index (`rootTailTrack_`,
+  `rechaseTailTrack_`/`Slot_`). With members, an entry is (member id, entry
+  index). The tail's attachment, `joinGone_` and the hand-over in
+  `joinBlock()` (`twlivetail.cc:245`) take that pair. A disarm that hits a
+  member still in the slot rebuilds or drops it (above) and never reaches
+  the tail.
+- **What joined means, measurably.** One worker runs one step at a time, so
+  a member handed in during the first arrival's chase starts after that step
+  in either design. The difference is what follows. **Joined**: the worker
+  interleaves the members step by step (the second's chase, then each one's
+  catch-up block alternately), and each member hands back at its own
+  frontier (the per-member state above). The pick rule (stated identically
+  in M3): among members whose resources are free, the class first by O10
+  (Departing, then Re-chased, then Arriving); within a class, ROUND-ROBIN among the class's ready members, one step each in turn (no starvation, no target arithmetic, deterministic). **Queued**: the second starts only
+  after the first member has handed back. The gate defines its bound so the
+  two separate: a first arrival whose remaining catch-up (after its chase)
+  is much longer than the second's chase plus catch-up. A joined second
+  arrival is then heard before the first's hand-back; a queued one after
+  it. Under round-robin the second arrival converges at half the worker's
+  share, so the fixture's cost parameter must make the second's chase plus
+  catch-up, at that half share, finish before the first's hand-back.
+  Sabotage arm (b) is defined on that fixture.
+- **Cancellation.** A seek, wrap or transport edge cancels the whole job, all
+  members, with the slot rule above (inv. 29). A plan that drops one track
+  drops it from its member only (inv. 29's QBX-488 correction, per member).
+- **Still on the pump** (unchanged, §7): an arrival with a device input; a
+  new child under an arriving folder (QBX-492's rule stands, folding it into
+  a member is a possible follow-up, not M3); a second arrival while a TAIL
+  runs and no join does (that is an ordinary join).
+- **Size: about 2000-3000 lines**, tests included. (The first draft said
+  400-800; round 1 raised it to 1500-2500; the per-member state of round 2
+  raises it again.)
+
+### 3.6 The scheduling model (shapes M1-M7's interfaces; a pool only in M9)
+
+*(Added 2026-12-28. The author asked whether real-time scheduling, and the
+deadline-scheduled task queues it uses, should be the target abstraction.
+An independent analysis answered "yes, narrowly": the vocabulary shapes
+M1-M7's interfaces now, and a worker pool comes only later and only on
+measurement. The author adopted that (§2, A8).)*
+
+The live lane is a small real-time system: a few tasks of different
+criticality share a few exclusive resources. Naming it that way makes the
+hard part explicit. The hard part is a limited set of threads meeting
+resources that cannot be parallelised (a plugin instance, the audio input),
+and betting on more threads does not solve it.
+
+**Tasks.**
+
+| Task | Criticality | Period / deadline | What a miss costs today |
+|---|---|---|---|
+| RT callback | hard | the device period | an audible dropout; never allowed to wait on anything below it |
+| Pump | firm | one block; deadline = the block's START (a block is dead only once the clock's next frame is past its start, `twlivepump.cc:535-537`); the lead is the pump's target, i.e. slack, not the deadline | a late block is dead and dropped (the RT went without), counted by QBX-443's chase-miss account (`twlivepump.cc:534-545`) |
+| Worker jobs (join, re-chase, tail) | soft | the pump block that reads the frame | the pump already WAITS at `want` while the RT still has a block queued (`CONTRACT.md:1136-1138`): that queued block is the slack; past it, a fade (late join, run-out) |
+| Freeze path and readahead | soft, anticipative | before the playhead needs the page | a page miss, counted; never on the live path |
+
+**Resources.**
+
+| Resource | Holder | Properties |
+|---|---|---|
+| A plugin instance (its slot mutex and its run) | one owner at a time (§3.1) | exclusive, non-preemptible, material-ordered (a run renders forward only). Worst-case critical section: one chase step, capped at 4 s of material by `kMaxPreRollSeconds` |
+| The device input | the pump only | released only when the device block arrives, and cannot run ahead. This is why a track with a device input stays on the pump (inv. 29, `CONTRACT.md:1112`) |
+| The ring | the pump (single producer) | the RT is its single consumer; a full ring is a counted drop (inv. 15) |
+
+**The blocking rule.** A task of higher criticality never waits on a
+resource a lower WORKER-side party holds (a worker job, or the freeze path's
+render). Main-thread holders of a pump-owned slot's mutex are outside this
+rule and this plan (§7, QBX-496). It READS ownership (§3.1, `mayRender()`), or it
+try-locks and counts. The codebase already does both for lower parties:
+- a render from a non-live thread of a live-owned slot (the freeze path)
+  gets silence and is counted (`twpluginslotproc.cc:2036-2042`,
+  `liveOwnedRefusals()`);
+- the main thread's latency poll try-locks (`twpluginslotproc.cc:1007`).
+Inv. 35's defect, in this vocabulary, was a PRIORITY INVERSION:
+`isGenerator()` takes the slot mutex (`twpluginslotproc.cc:524-528`), and the
+firm pump called it while a soft worker held that mutex for a whole chase.
+Rounds 5 and 6 of this plan's review (T1, U1) found the same inversion in
+the first design of M3's take-over. The rule is author-backed as the derived
+convention `pump-never-blocks-on-plugin`. It becomes O8, gated from M1 on.
+
+**The overload order** (author-confirmed, convention `live-overload-order`,
+§2 A8). When the live lane cannot do everything in time, what is given up
+first:
+1. an ARRIVING member comes in later, faded in;
+2. a RE-CHASED generator fades out and back in;
+3. a DEPARTING tail ends early with a run-out fade.
+
+Never a staying member, and never the RT, for WORKER lateness. The order
+does not cover a block the pump itself misses: that is a separate pump-class
+miss, counted by QBX-443's account and accepted under overload (convention
+`0cbaae74`); the author recorded the scope as `live-overload-order-scope`.
+This is O10. Today's behaviour
+already follows it in most places (the join's late hand-back, inv. 33's
+fade, inv. 22's run-out). The sweep checks it in every cell (P6).
+
+**Anticipative versus real-time-only work.** Frozen pages can be rendered
+early, and are. Live input can never be. The tail and the join are
+anticipative up to their buffer: they render ahead of the pump by at most
+the buffer's capacity (the tail's 4 s cap, the join's margin plus 4
+blocks). Records (§3.2) are what makes work anticipative. A node whose
+record holds the frame does not need a renderer at the deadline.
+
+**Critical-path bounds.** A new track cannot sound before its chase ends,
+however many cores there are: chase, then catch-up, then margin, then the
+fade's block form a chain. Inv. 29's arrival bound is exactly that chain.
+Capacity can shorten waiting; it cannot shorten the chain.
+
+**What does NOT apply** (stated so nobody builds on it):
+- **EDF optimality and admission tests.** The jobs are non-preemptive, have
+  precedence (chase before catch-up before hand-back), hold exclusive
+  resources, and run third-party code with unbounded execution times. There
+  is no schedulability guarantee to be had. The plan uses measured budgets
+  and the overload order instead.
+- **More threads would not have fixed most of the 27 tickets.** Their causes
+  were ownership (who renders, when a hand-over happens), not capacity.
+- **A pool still needs per-resource serialisation.** A processor's blocks must
+  run on one thread at a time, in material order. That makes a pool a
+  partitioned scheduler, which is what the two workers already are (one per
+  kind of job).
+- **The DAG view is weak today.** Live trees are small (a few tracks and
+  folders), so graph-level parallelism has little to win; the plan does not
+  restructure around it.
+
+**Where the vocabulary enters the milestones.**
+- **M1**: each owner-table entry records the owner's criticality class. The
+  shadow check adds: "no pump call takes a slot mutex on a processor not
+  owned by Pump". The seam does NOT trust the pump to tag its own calls
+  (that would be circular): M0's observer log records (processor, calling
+  role, method) for every locking method, and the test JOINS that log
+  against the owner table per block. M1 widens the observer from the
+  advancing calls to the non-advancing locking methods too (`isGenerator`,
+  `channelCount`, `forgetContinuity`). `decideJoin`'s calls today
+  (`twlivepump.cc:2051, 2098, 2136, 2150, 2169`) are on Pump-owned
+  processors, which is consistent with O8.
+- **M2**: O2 is stated as the protocol: ownership is the lock, and
+  `mayRender()` is the only way the pump learns it.
+- **M3**: a handed-in member's response-time bound is at most one remaining
+  non-preemptible step of the running member, plus its own chase, catch-up
+  and margin. The gate measures the first term; the joined-vs-queued fixture
+  of §3.5 isolates it. **The pick rule is defined here, once**: among members
+  whose resources are free, `workerStep()` takes the class first by O10
+  (Departing, then Re-chased, then Arriving: the class that sheds last is
+  served first); within a class, ROUND-ROBIN among the class's ready members, one step each in turn (no starvation, no target arithmetic, deterministic). "Resources free" READS ownership (§3.1) and the claim holds
+  (seek/wrap, take-over); it never try-locks a slot mutex.
+- **M7**: `twLiveJob` carries, per member, a release position, a deadline
+  (O9's, per direction, kept for O9's accounting only, never for picking), the resources it holds, and its direction, as
+  explicit fields. It keeps M3's pick rule unchanged; M7 adds no rule of its
+  own. It also owns the counter M9's entry needs: per member, the frames it
+  was READY (released, resources free) while the worker ran a step of a
+  member with DISJOINT resources count as a capacity miss; every other
+  late frame is a resource miss. Two worker threads stay (A7).
+- **M9**: a worker pool, only if a real-clock measurement shows capacity
+  misses on M7's counter (§8).
+
+---
+
+## 4. Invariants (new)
+
+Numbered locally (O1-O10). Each enters `playback/CONTRACT.md` in the milestone
+named, under the number the parent session assigns then.
+
+1. **O1 One owner** (M1). Every track of the live lane has exactly one owner
+   (Freeze, Pump or one Job), and a re-chased generator may carry an insert
+   override. The pump's table MIRRORS each transfer at a block boundary;
+   the edge's authority stays where §3.1's table puts it.
+2. **O2 One check** (M2). On the pump, a render, reposition, pre-roll, carry
+   or transport application of a track or insert happens only when
+   `mayRender(·, Pump)`. A worker renders only its job's members.
+3. **O3 Records have one writer** (M4). A record is written only by its
+   node's owner and read only below its `frontier`.
+4. **O4 A written frame is never overwritten** (M4). A record's writer
+   advances its index monotonically, in the record's domain (stream or
+   material). A material record never leaves stale frames readable: a
+   skipped range is either written (M4b, option A) or moves `floor`.
+5. **O5 Representation milestones are bit-identical** (M1, M2, M4, M5-M7; not M3 or M4b, which change behaviour by design). Every
+   sample-comparing gate, and every pinned sweep cell, is unchanged.
+6. **O6 Missing is never invented** (M4). A material frame outside `[floor, frontier)`
+   is reported missing, and the caller applies A4 (silence and fade-in).
+   A stream record never reads a frame of another timeline, and a growing
+   alignment line holds its old tap until the new one has history (A2,
+   `dec11a35`).
+7. **O7 A new transition case is a sweep cell** (M0). A fix to a live
+   transition adds or flips a sweep cell, never only a hand-written pairwise
+   case.
+8. **O8 Zero pump blocking on plugin resources** (M1 counts it, M2 makes it
+   hold). No pump call takes a slot mutex on a processor the pump does not
+   own (`pump-never-blocks-on-plugin`, §3.6). Gated by M1's counter (P5).
+9. **O9 Every missed frame is counted once** (M0 measures, M1 onward).
+   - **Deadline** per direction: an arrival's is `want` (the position its
+     hand-back is aimed at); a re-chase's is the end of inv. 33's bound; a
+     tail's is the pump's read position. Waiting before the deadline (an
+     arrival silent before `want`) is not a miss.
+   - **Miss**: a frame at or after the deadline where the track's material
+     tag (QBX-490's tag) is ABSENT at P4's per-track tap. Fade frames, where
+     the tag is present but scaled, are counted separately, as P3 counts its
+     accepted exceptions.
+   - **One observation point**: each (track, frame) pair is counted once, at
+     what the RT consumed. Today's counters (ring `starved`,
+     `chaseMissFrames`, the tail's `starved_`, `joinSilentBlocks_`,
+     `joinLate`, `runOutFades`) can each see the same frame; they stay
+     diagnostics and are never summed AS THE ORACLE.
+   - **Attribution** by the track's ROLE in the cell (arriving, re-chased,
+     departing, staying), which the sweep generator knows, plus the class
+     (worker or pump, O10). "Against the job" stays a diagnostic.
+10. **O10 The overload order** (A8, `live-overload-order`, scoped by
+   `live-overload-order-scope`). It governs WORKER lateness: arriving
+   members shed first, then re-chased generators, then departing tails, and
+   a worker's miss never costs a staying member or the RT. A block the PUMP
+   misses (dropped under overload, accepted per convention `0cbaae74`; or a
+   seek/wrap re-chase done on the pump, `twlivepump.cc:300-343`) is a
+   separate, counted pump-class miss (QBX-443's account), allowed where the
+   cell charges the pump (P6).
+
+---
+
+## 5. Fixture and gate tooling
+
+- **Where a miss is observed.** P4's per-track tap sits in the pump's render,
+  while O9 counts at what the RT consumed (the ring). The tap's frames are
+  therefore keyed by blocks that were committed to the ring AND consumed by
+  the RT: frames of a dead block (rendered too late and dropped) never reach
+  the worker or role accounts and land in the pump class only.
+
+- **The sweep** (M0) lives in `playback_test` as a generated family, one
+  ctest entry per event pair (so a failure names its cell and runs alone),
+  on QBX-453's virtual clock. Fixture: a staying light track
+  (`CountingGen`), a heavy generator (`HeavyGen`, 20x), a latent effect
+  (`tw.test.clap.latency`'s arithmetic as a unit processor) and a folder with
+  one live child, so arrivals, re-chases, folder arrivals and tails are all
+  reachable. The generators carry QBX-490's material tag (P4). It also has
+  the mid-render callback, the model monitor and the model freeze renderer
+  (§3.4).
+- **The observer** (M0): a test seam in `twPluginSlotProcessor`. Every call
+  that advances a run (render, chase, catch-up, fade-out render, freeze
+  render) records (processor, role, material range) into a fixed-size log
+  the test drains between steps. The role is a scoped thread-local tag
+  (set on entry, restored on exit). The product pays one predictable branch per call.
+- **The owner describe seam** (M1): `SLiveMonitor::describe()` appends
+  `owners=` (counts per owner) and `transfers=`. A qxa asserts a counter over
+  a window, never a log line from a live thread (conventions `12b001b2`,
+  `20cb5976`).
+- **Shadow mode** (M1): in a test build, every block compares the owner
+  table's view with the masks' view for every track and insert, and counts
+  disagreements. The sweep asserts 0.
+- **The M2 gate** (F8): a grep check that `rechaseHeld(`, `joinHolds(` and
+  `joinPumpOwns(` are gone, and that the pump's former ownership reads of
+  `masked(`/`jm(` are gone too. Membership reads use the renamed accessors
+  (`isTailMember()`, `isJobMember()`), which the check allows.
+- **Sabotage.** Each milestone names its arms (§8). Harness rules: restore
+  each file from its own saved bytes, touch it, rebuild after every restore,
+  and grep for the marker after every restore (conventions `3edd7117`,
+  `64363c12`, `05ed877a`).
+
+---
+
+## 6. Traps
+
+| # | Trap |
+|---|---|
+| T1 | **The Dekker pair in `pumpTake()`** (`twlivetail.cc:437-455`) and `waitIdle()` order the pump against the worker with seq_cst stores and loads. The owner table MIRRORS the Job → Pump edge; it must not replace that pair. A relaxed write in its place reopens QBX-485's race. |
+| T2 | **The freeze path is a fourth renderer** on another thread (main/readahead). `setLiveOwned()` takes the slot's own lock (`slivemonitor.cpp:2527`), and code that must act before the live lane owns a processor runs before that flip and drains work in flight (`d81498cb`). The Freeze edges (arm, claim, take-back) keep their authority in the monitor (§3.1). |
+| T3 | **Per-track state, not only processors.** `carryLatencyState()` must not carry a line a job owns (inv. 22). That is why the unit is the track (§3.1, F3): a table over processors would not cover a track with no inserts. |
+| T4 | **Allocation follows inv. 15** (F10): the pump never allocates in STEADY STATE; it may allocate at plan adoption, at the top of a block, as it does today (`rs_.joinMask.assign()` in `adoptJoin()`, `twlivepump.cc:2232`; the job's `make_shared` at the post, `:2186`). The owner table (grown only at an adoption), the records (plan build or adoption) and M3's join member (built at the adoption that brings the arrival in) follow that rule. Nothing allocates per block, and no worker allocates. Nothing stricter is promised. |
+| T5 | **`joinHolds()` is a linear scan** (`twlivepump.h:481-488`). `mayRender()` is one hashed load; do not reintroduce a scan per call site. |
+| T6 | **Synchronous harnesses without a worker** keep the pump's path (inv. 29: "NO WORKER, NO JOIN"). QBX-443/453's gates run there. The sweep must say which path a cell takes, and both must stay. |
+| T7 | **The stepped sweep bypasses the worker's own loop and real preemption.** Keep the threaded runs (`live_*` qxa cases, `playback_test`'s threaded variants) with loose bounds, sabotage the loop itself (`8f267c57`), and run the nightly threaded subset under load (§3.4). |
+| T8 | **RT-thread logs drop under contention.** Gate counters, not `assert-log` on live-thread lines (`12b001b2`). |
+| T9 | **A window counter, not a process total** (`20cb5976`). |
+| T10 | **A material oracle needs a position-varying signal** (cf. `4219fed1`): a constant tone passes a doubled block. Use QBX-490's tag, not a full-scale ramp, whose wrap would trip P3 (F9). |
+| T11 | **`--` inside a `.qxa` XML comment** fails the parse. |
+| T12 | **Parallel PRs in this subsystem** (QBX-493 is in flight): merge all open ones into a local integration branch and run the full gates before any is merged (`b94746d5`); assign CONTRACT invariant numbers in merge order (`5595be98`). |
+| T13 | **Plan indices differ between parties** (F2, N4): the join and the tail render older plans than the pump. The owner table is pump-only and indexed by the pump's adopted plan, remapped at adoption (§3.1). Only IDENTITIES cross parties (track key, first insert, processor pointer), never a plan's track index. |
+
+---
+
+## 7. What this plan will NOT fix
+
+- **Instance sharing with the freeze path.** A plugin instance cannot be
+  cloned, so the tail (a departing track rendered ahead, then claimed) stays.
+  So does the ring/root epoch protocol of shell inv. 97 item 3. The plan only
+  makes the Freeze edges named transfers, mirrored by the pump.
+- **The cost of an arrival.** An arriving track has no history: it is chased
+  and pre-rolled up to 4 s as today, on the join worker where it runs today.
+  A record cannot hold material that was never rendered.
+- **Seeks, wraps and transport edges.** Every track still starts over and is
+  pre-rolled (inv. 24) on the pump; a first arm on a fresh pump still chases
+  in its block (QBX-453 (2)).
+- **Live-input chains.** A device stream cannot be rendered ahead. Its record
+  is history only, and a departing monitored input still ends at the hand-off
+  (inv. 22 NOT COVERED). An arrival with a device input stays on the pump.
+- **A join cancelled by an adoption that brings no new arrival.** Its
+  tracks still start over on the pump with a synchronous chase. M3's
+  take-over applies only when a new arrival lands in that window (§3.5).
+- **A new child under an arriving folder** stays the pump's (QBX-492's rule).
+  M3 does not fold it into the job.
+- **The caps and the accepted exceptions**: the 4 s pre-roll and tail caps,
+  the 8 s bounded replay for held notes (`669cb8ab`), the D12 repeat, A4, a
+  block missed under overload (`0cbaae74`).
+- **The resampling pull path** (inv. 32 NOT COVERED), Windows/macOS-only
+  timing, and `docs/MACOS_GATE.md`'s standing failures.
+- **A gate for "no allocation on the RT path"** (the first draft's P5, whose
+  number now names pump blocking). It stays a code rule (inv. 15).
+- **Main-thread holders of a pump-owned slot's mutex.** `setKeyChannels`
+  (`twpluginslotproc.cc:262`), `setParamCurves` (`:430`), `rereadLatency`
+  (`:1060`) and `resetInstances` (`:1096`) take the slot mutex with a plain
+  lock on the main thread. A pump render of that slot can wait on them. That
+  is a known blocking term, not gated here; ticket QBX-496.
+- **A schedulability guarantee.** No EDF optimality or admission test
+  applies: the jobs are non-preemptive, ordered by precedence, hold exclusive
+  resources, and run third-party code for unbounded times. Budgets are
+  measured, and overload follows O10 (§3.6).
+- **Capacity as a fix.** More threads would not have fixed most of the 27
+  tickets. A pool (M9) comes only if a measurement shows a capacity miss.
+- **Cells the sweep finds failing on main.** M0 measures and lists them. Each
+  is fixed by its own ticket, placed against a milestone (O7), not inside a
+  representation milestone. P1 failures (races) are fixed or excluded before
+  M2 (§3.4).
+
+---
+
+## 8. Milestones
+
+Every row is one ticket (`depends_on` QBX-495) and one PR, mergeable on its
+own, with every existing gate green. "Keeps" names the existing gates that
+carry the milestone's no-change claim; the full `./ci/gates.sh` runs on each.
+Sizes are honest guesses in changed lines, tests included.
+
+**Why M0 is the sweep and not the ownership inventory.** The inventory is §1.7
+of this document, done; turning it into code without a net is the risk. M1, M2
+and M4-M7 each claim "no behaviour change" while touching 40+ decision sites.
+The existing gates are one cell each, chosen after the bug. A refactor can
+pass all of them and change a cell between them, which is how most of the
+27 tickets were found (by the author, by ear). The sweep measures the cells
+between the gates, so a no-change claim has a number behind it from the first
+refactor on. It is also the only milestone that finds new defects rather than
+moving code, so its findings can reorder the rest before the expensive steps
+start. The inventory's only further use, shadow mode, comes in M1 at the cost
+of one comparison per block. (The independent review of the first draft
+agreed with this order: M0 first, shadow before deciding, records before the
+job merge.)
+
+| M | What | Gates (new; keeps) | Sabotage arms | Prose that flips | Size |
+|---|---|---|---|---|---|
+| **M0** | **The interleaving sweep** (§3.4, §5): the generator, the oracle P1-P4, the observer in `twPluginSlotProcessor` with roles, the material-tag fixture, the per-track test tap, the mid-render park with the pump's wake on a second thread (§3.4), the model monitor and model freeze renderer, the baseline table. No product change except the observer seam. | New: the sweep family asserting the pinned baseline; P1 failures listed for fixing before M2. Pins the "shrink, then grow back, during a re-chase" cell with its measured result (§3.2). Keeps: all `playback_test` QBX-443..492 cases, `live_*` qxa cases. | (a) let the pump render a masked track at one path (drop one `masked()` test): P1 fails in the tail cells; (b) skip the re-chase fade: P3 fails; (c) drop one block from the tail hand-back: P4 fails; (d) disable the observer: the sweep fails loudly, not vacuously; (e) disable the mid-render park: the inside-a-block cells report unreached, and the gate fails; (f) run the pump's wake on the parked worker's thread: the `pumpTake()` cells all take the timeout path, and the gate fails. | `playback/CONTRACT.md`: each inv. 22-36 NOT COVERED item gains its sweep cell id and measured result, or "monitor-side: `live_*` only" (otherwise unchanged wording). | ~2000-3000 (mostly test) |
+| **M1** | **Ownership, shadow mode** (§3.1): the pump-only table indexed by the adopted plan and remapped by identity at adoption (§3.1), with the insert override, `transfer()` mirroring every edge of §3.1's table, `mayRender()` defined; the masks still decide. A test-build check compares the two views every block. `describe()` gains `owners=`/`transfers=`. Each entry records the owner's criticality class (§3.6). A test seam in `twPluginSlotProcessor`'s locking methods, keyed by M0's role tag, counts pump calls that take a slot mutex on a processor not owned by Pump. | New: shadow disagreements = 0 over the whole sweep and every live qxa case; the pump-blocking counter reported per cell (P5, O8: 0 wherever main already holds it). Keeps: everything, bit-identical. | (a) skip the mirror of the tail hand-off: disagreements > 0; (b) mirror one block late: the same; (c) skip the take-back mirror: disagreements in the take-back cells. | Adds O1 to `playback/CONTRACT.md` (as "maintained, not yet authoritative"). Comments at `twlivepump.h:455-488`. | ~600-1000 |
+| **M2** | **Ownership decides** (O2, stated as the protocol: ownership is the lock, and `mayRender()` is the only way the pump learns it; O8 holds in every cell): the pump's ownership reads become `mayRender()`; `rechaseHeld()`, `joinHolds()` and the pump half of `joinPumpOwns()` are removed; membership reads are renamed (`isTailMember()`, `isJobMember()`) and stay. The claim holds (`seekHold_`, `wrapHold_`) and the Dekker pair are NOT touched (T1, §3.1). | New: the §5 grep gate (ownership reads gone, membership accessors allowed). Keeps: the pinned baseline, all gates bit-identical (O5). Monitor-side cells: `live_*` qxa only (§3.4). | (a) `mayRender()` returns true for Job-owned: P1 fails; (b) the seek path skips `pumpTake()`: QBX-485 gates and the seek cells fail; (c) carry ignores ownership: T3 cells fail. | Inv. 22's skip list → one rule (O2); invs. 29, 33, 35, 36 ownership sentences; `twliverender.h:29, 63-80` comments. | ~800-1500 (net negative) |
+| **M3** | **QBX-494: a second arrival joins the running join** (A3, §3.5). **Behaviour change.** A second member set with its own plan, built by the pump at the adoption, handed in through a single slot (unclaimed = the pump's; a third arrival is combined into an unclaimed member; a cancel reclaims the slot) and claimed by the worker at its next step boundary; NEW per-member state (plan, buffers, owner entries, Pending/Running/Complete/HandedBack/Dropped/Cancelled, own frontier, reopen); members interleaved, each handed back at its own frontier; the tail addresses (member, entry). | New: the arm x Job-arriving cells flip in the baseline; the response-time bound's first term (at most one remaining non-preemptible step of the running member, §3.6) measured on the joined-vs-queued fixture; `live_arrival_second_arm` asserts no chase on the pump and the staying lane never dark; a unit gate on the §3.5 fixture (the first arrival's catch-up much longer than the second's chase + catch-up): the second is heard before the first's hand-back; a third arrival while the second is unclaimed (combined member) and while it is claimed (own member); a cancel with the slot full (the member freed, none leaked: ASan in the threaded run); a disarm of a claimed member's track (the tail attaches by member and entry); a hand-in after the job is Complete and before its hand-back (the job reopens and is re-posted; the member is claimed and heard); a hand-in while a cancelled job's worker is still inside its last block (the member is posted as a new job, never chased on the pump); an adoption of a new arrival while the cancelled job's tracks are still masked (under (ii): those tracks are members of the new job, the pump renders and chases none of them (P1), and the cancelled job's release skips them; the pump's wake is never blocked during the take-over, QBX-486's "wake never blocked" check; each taken-over processor is reset exactly once, by the new job, and gets no fade-out render on the pump; under (i): they stay masked until the release, then start over on the pump, and the gate says so). Keeps: QBX-460/486/488/490/492 gates. | (a) chase the second arrival on the pump: the lane-dark check fails; (b) start the member only after the first job's hand-back (queued): on the §3.5 fixture it is heard after the hand-back, and the gate fails; (c) resize the job's own arrays instead of handing in: the unit test with a worker inside a chase step fails (or ASan in the threaded run); (d) drop the third arrival when the slot is full: it is never heard, and the gate fails; (e) read a member's buffer before THAT member is Complete: the hand-back step check fails; (f) publish without re-posting: the hand-in-after-Complete gate never hears the member; (g) send the arrival to the pump when the job is cancelled: the lane-dark check fails in the cancelled-last-block gate; (h) let the cancelled job release a taken-over track to the pump: P1 fails (two renderers) in the masked-adoption gate; (i) call `isGenerator()` or `forgetContinuity()` from the pump on a taken-over processor: the wake-never-blocked check fails in the take-over cell; (j) skip the worker-side forget: the reset-once check fails. | Inv. 29's NOT COVERED "a second arrival while the job runs is chased on the pump (QBX-494)" and §1.6's limits; shell inv. 102 if it names it; inv. 29's "read only once Complete" becomes per member. | ~2000-3000 |
+| **M4** | **The record type** (§3.2, O3, O4, O6), stream reads only: the alignment line as the track output's record on top of QBX-493's always-running history, then the bypass line as the insert input's record; `twLiveInputHistory` reads it. The material domain is present; no material reader yet. **Depends on QBX-493 merged.** | New: unit tests of the record (stream read equals `runDelayLine()` sample for sample, including the crossfade and fade-in; the timeline zeroed at a reposition; carry by identity). Keeps: QBX-452/442 gates, QBX-493's gates, the D12 crossfade gates, the pinned baseline. | (a) read by material instead of stream: the lag-move cells and the equality test fail; (b) drop the fade-in below `validFrom`: QBX-493's no-hole gate and O6's test fail; (c) carry by plan index instead of identity: the carry tests fail. | `twliveplan.h:369-403` (DelayLine prose); plan 60 §3.4 dated correction; playback inv. 24's sentence on `timeline`. | ~800-1200 |
+| **M4b** | **The skipped range of a shrink keeps its material** (§3.2, A5). **Behaviour change**, small. Depends on M0 (the pinned cell), not on M4. Run first on main to confirm the stale read the code shows. Then a shrink within `catchUpLive()`'s gap bound brings the generator through the skipped range with `bringForward_()`, writing the history, instead of discarding a catch-up's output; beyond the bound, today's `histFrom_ = need0` path stays. | New: the pinned cell flips; a `playback_test` unit case (shrink by S, then grow by more than S within 1 s, during a re-chase): the replay plays the real material of the skipped range, matching a reference render frame for frame, with no stale frame and no added `missingFrames`; the generator's run after the shrink matches today's within the step bound (a block-size-dependent plugin may differ, measured and stated). Keeps: QBX-486/488/490/492 gates. | (a) leave `histFrom_` and the ring as they are: the unit case reads stale frames and fails; (b) render through the range without writing the history: the same; (c) ignore the gap bound: a long skip renders past `maxGap` on the worker, and the bound case fails. | Inv. 36 (b) / inv. 29's QBX-492 correction: one sentence on a shrink then grow. | ~150-300 |
+| **M5** | **The generator history onto the record**, with the material reader: `hist_` and the taps (QBX-490/492) become the generator's own-output record (material domain, written in material order as today); `histFrom_` becomes `floor` (after M4b the history is contiguous, so there is no gap). `rampFrom_`, `xOld_`/`xDone_` and `glagDone_` stay with the job's seam assembly (§3.2, N3). Bit-identical to M4b. **Depends on M4b.** | Keeps: QBX-486/488/490/492 gates, `live_arrival_lag_grow`, `live_arrival_second_arm`, the pinned baseline; `missingFrames`/`heldFrames` unchanged. New: unit tests of the material read (missing below `floor` and at the frontier; a grow reads history once, nothing written twice). | (a) write from the pump while the job owns it: P1/O3 fail; (b) drop the 1 s capacity floor: QBX-490's repeat gate fails; (c) write the bring-forward's frames at the wrong material index: M4b's unit case fails. | Inv. 29 (QBX-492 correction) and 36 (b) wording on "a 1 s history"; `twlivejoin.h:160-210` comments. | ~700-1200 |
+| **M6** | **Rendered-ahead buffers as records**: the join root and tail buffers (sums, stream), and the re-chase buffer as its OWN stream record of the assembled output (replay, seam crossfade and fade-in still made by the job, §3.2 N3), each written ahead with a frontier. The join → tail hand-over (inv. 35/36) passes a record. | Keeps: QBX-454 (bit-identical through the hand-back), QBX-481/485/487 seek/wrap gates, inv. 35/36 gates, `live_disarm_mid_rechase`, the pinned baseline. | (a) read at/after the frontier: QBX-454 (1) fails; (b) hand the tail a record shifted by a block: P4 fails; (c) move the seam crossfade to the reader: the A9-class fade-state gates (`CONTRACT.md:2000-2004`, (C2)) fail. | Inv. 22 (the buffer paragraph), 29, 35, 36. | ~1000-1800 |
+| **M7** | **One worker job** (§3.3): `twLiveTail` and `twLiveJoin` merged into `twLiveJob` with, per member, a release position, a deadline (O9's, per direction, for accounting only), the resources it holds, and its direction, plus M3's hand-in and M3's pick rule unchanged; it owns the capacity-miss counter M9's entry needs (§3.6). Two worker threads stay. | Keeps: every live gate, the pinned baseline; adds the chosen triples nightly. Monitor-side cells: `live_*` qxa only. | (a) a direction change that re-chases: the re-chase count gate fails; (b) a Departing member left as Arriving: the claim never comes and the tail cells fail. | Inv. 22 "BUILT TO BE REUSED" (done), invs. 29, 31, 33-36 consolidated into one job rule plus the direction table; the `twlivetail.h`/`twlivejoin.h` class headers. | ~1500-2500 (net negative) |
+| **M8** | **Consolidation**: the pairwise invariants 31-36 rewritten as consequences of O1-O10 plus the job directions; every NOT COVERED item is either a passing sweep cell, a ticketed failing cell, a monitor-side cell covered by `live_*`, or a §7 entry. | Keeps: everything. New: a check that every NOT COVERED item in `playback/CONTRACT.md` names one of those. | The new check: delete one cell id and watch it fail. | `playback/CONTRACT.md` invs. 22-36. | ~300-600, mostly prose |
+| **M9** | **A worker pool, if measured** (§3.6). Depends on M7. **Entry criterion**: a REAL-clock measurement (the threaded nightly subset, or a `live_*` case with real plugins; the virtual-clock sweep charges invented costs and cannot show this) in which M7's counter reports capacity misses (a member ready, resources free, while the worker ran a disjoint member), not only resource misses. Without that, M9 is not started. Design constraints: partitioned by resource, so a processor's blocks run on one worker at a time in material order; the workers are live threads (`markLiveThread()`, the worker loop at `twlivetail.cc:822`, the stepping seam at `:800`); the frozen pool stays separate. | New: the same cells with the capacity misses gone. Keeps: P1 and P5 unchanged, the pinned baseline otherwise. | (a) let two workers render one processor: P1 fails; (b) start a pool thread without `markLiveThread()`: the ownership guard refuses its renders and the cells fail. | Inv. 22/29's worker sentences; `twlivetail.h`'s worker header. | unknown until measured |
+
+**Placement of the two decided tickets.**
+
+- **QBX-493** (A2) is in flight as its own fix and lands before M4,
+  independently of M0-M3. If it lands after M0, its PR updates the sweep
+  baseline for the cells it fixes (arm of the first latent track, any
+  alignDelay grow), and says so. M4 then re-expresses its always-running line
+  as the first record, stream-read, without changing behaviour.
+- **QBX-494** (A3) is **M3**, designed in §3.5. It comes after M2 so that its
+  new edge (Pump → a running Job, member by member) is an ownership transfer
+  and not a third mask case (A1). It comes before the records because its
+  member hand-in is what M7 carries over. *(The first draft justified this
+  placement by saying the join already added members for QBX-492's new
+  children. It does not (F1). The placement stands on the reasons above,
+  and the milestone is larger than first estimated.)*
+
+---
+
+## 9. Questions (all answered by the author, 2026-12-28)
+
+Every question this plan raised is answered. The answers are decisions in
+§2 (A5-A7), and the rejected options are listed in §2.1.
+
+1. **Do failing baseline cells block a milestone?** ANSWERED (A7): no. A
+   failing cell is pinned with a ticket, and a representation milestone
+   leaves it unchanged (O5). A cell that fails P1 on main is a race and is
+   fixed or excluded with its ticket before M2, not pinned.
+2. **How large is a record, and should an alignment line ever read by
+   material?** ANSWERED (A7): lines are read by stream, as today. The
+   alignment record takes QBX-493's bound, and a generator's own-output
+   record keeps QBX-490's 1 s. A material read beyond either is reported
+   missing and counted. Memory is about 0.4 MB per stereo second at 48 kHz
+   per node. There is no material-indexed alignment line now.
+3. **Does the Freeze edge move into the transfer function?** ANSWERED (A7):
+   no. `SLiveMonitor` stays the only writer of `liveOwned` (arm, claim and
+   take-back), and the pump's table mirrors those edges (§3.1, T2).
+4. **Owner granularity.** ANSWERED (A7): one owner per TRACK, covering its
+   processors, delay lines, held frozen pages and scratch, plus a per-insert
+   override for the re-chased generator.
+5. **Two workers or one after M7?** ANSWERED (A7): keep two, because merging
+   them would serialise a tail behind a chase.
+6. **Should the sweep run in every `ctest`?** ANSWERED (A7): all reachable
+   pairs run in `ctest` if the family stays under about 60 s on the CI box;
+   chosen triples and a small threaded subset under load run nightly (T7).
+7. **After a lag shrink inside a re-chase, what fills the skipped range in
+   the history?** ANSWERED (A5, `rechase-shrink-skipped-material-kept`):
+   keep the material. The job brings the generator through the range with
+   `bringForward_()` (`twlivejoin.cc:226-248`), which costs the same render
+   as `catchUpLive()` plus one copy per block on the worker. `catchUpLive()`'s
+   gap bound (`twpluginslotproc.cc:1532`) is kept, and beyond it
+   `histFrom_ = need0` handles the skip as now. A block-size-dependent
+   plugin may produce slightly different samples after the shrink; M4b
+   measures that.
+8. **M3: what happens to a cancelled join's tracks when a new arrival lands
+   in its last block?** ANSWERED (A6, `cancelled-join-tracks-taken-over-by-new-join`):
+   the new join takes them over (§3.5).
+
+---
+
+## 10. Relation to other work
+
+- **Plan 60** (PDC) built D, the delay lines and the runtime flips this plan
+  restructures. Its decisions stand. M4 adds a dated correction to its §3.4.
+- **QBX-453** built the virtual clock and the heavy fixture the sweep runs on.
+- **QBX-454 / QBX-460** built the tail and the join on `twLiveWorkerJob`; M7
+  finishes what inv. 22's "BUILT TO BE REUSED" began. QBX-454 gate (5)'s
+  model freeze renderer is reused by the sweep.
+- **QBX-490 / QBX-492** built the one material-indexed buffer; M5 makes its
+  missing-material logic a property of the record (M4b, M5).
+- **QBX-493** (in flight) is the first record instance (A2); **QBX-494** is M3
+  (A3, §3.5).
+- **Shell inv. 97 item 3 and 104** (the ring/root epoch protocol, the arm
+  order) are unchanged; the claim and the take-back stay the monitor's.
+
+---
+
+## 11. Review of the first draft (2026-12-28) and what changed
+
+An independent review of `136023e7` came back RED with ten findings. It
+confirmed the counts in §1.7 and §1.9 and every other `file:line` it checked.
+Each finding was re-checked against the code; all ten hold and are resolved:
+
+- **F1** (M3 rested on a false claim about `joinNewChildren()`): corrected in
+  §8; §3.5 designs M3 (second member set with its own plan, hand-in at a step
+  boundary, joined vs queued made measurable); re-estimated at 1500-2500.
+- **F2** (owner table indexed by plan slot, read by workers on older plans):
+  keyed by track key and processor pointer, fixed-capacity, packed atomic;
+  workers never read it (§3.1, T13). *(Superseded in round 2, N4: the table
+  is pump-only, indexed by the pump's adopted plan and remapped by identity
+  at adoption.)*
+- **F3** (per-processor ownership cannot express a track without inserts):
+  one owner per track plus a per-insert override (§3.1, Q4).
+- **F4** (`transfer()` is not pump-only; the take-back edge was missing; the
+  claim holds were mistaken for ownership): an edge table with the writing
+  thread and the ordering; the table mirrors, the authority stays; the
+  take-back edge added; the claim holds left out of M2 (§3.1, §1.7, M2).
+- **F5** (a material-indexed line is not bit-identical; the record could not
+  represent a lag move): records are stream-indexed with a segment table (revised in round 2, N2);
+  material reads only for single-lag nodes, with overlap and hole semantics;
+  sums stream-only; a material-indexed alignment line was an open behaviour
+  question (§3.2, O4, Q2, M4, M5).
+- **F6** (thread ids mean nothing in the stepped harness; a hook in
+  `renderLiveTrack()` misses chase, catch-up, fade-out, solo re-chase and
+  freeze renders; "two renderers in a block" false-fails inv. 33): the
+  observer sits in `twPluginSlotProcessor` with roles, and P1 is judged over
+  ownership intervals in call order (§3.4, §5).
+- **F7** ("inside a block" unreachable when stepped; the Freeze states live in
+  `SLiveMonitor`): a mid-render callback; a model monitor and QBX-454's model
+  freeze renderer; monitor-ordering cells declared `live_*`-only and outside
+  the pinned baseline (§3.4, M2, M7).
+- **F8** (the M2 grep gate forbade membership reads): membership is separated
+  from ownership and renamed; the gate checks ownership reads only (§3.1, §5,
+  M2).
+- **F9** (a material ramp trips the step bound; P5 named no gate): QBX-490's
+  `1e-5 x (material mod 500)` tag; P5 dropped (§3.4, T10, §7).
+- **F10** (T4 cited `twlivepump.cc:2232` as preparation ahead; it is an
+  allocation at adoption): T4 restates inv. 15, steady state only, and says
+  nothing stricter is promised.
+
+### 11.1 Round 2 (review of `21b32f56`)
+
+The second review found F1-F10 fixed, and checked M4's stream equality, the
+edge/thread table and the model monitor's scope as sound. It raised five new
+findings in the new text. Each was re-checked against the code; all five hold
+and are resolved:
+
+- **N1** (the mid-render callback re-entered the pump on the worker's
+  thread): the worker now PARKS in the hook, and the pump's wake runs on a
+  real second thread with a 2 s limit, as the QBX-486 gate does. The park
+  ends when the wake returns or reports itself blocked on the worker. The
+  role tag is scoped. New M0 sabotage arm (f) (§3.4, §5).
+- **N2** (the segment table modelled overlaps that never occur): the
+  generator history is written and read in MATERIAL order, as it is today
+  (`twlivejoin.cc:243`). A grow replays from the history and renders nothing
+  twice, so only "missing" is defined. Older/Newer, the overlap test and M5's
+  old arm (b) are removed. The skipped range after a shrink, where today's
+  code reads stale ring frames (`twlivejoin.cc:328-332`, `readHistory_()`;
+  read from the code, not run), becomes a gap (superseded in round 3: Q7 option A keeps the material). That is a behaviour change,
+  so it gets its own milestone, M4b: pinned in M0, confirmed by a run, then
+  flipped, with the author asked in Q7. M5 is bit-identical to M4b.
+- **N3** (the re-chase buffer merged with the history would move seam
+  assembly to the readers): the re-chase buffer stays a stream record of its
+  own, holding the ASSEMBLED output; the job keeps assembling. New M6 arm (c)
+  (§3.2, M6).
+- **N4** (key 0 is "no identity" and common in the tests): the table is
+  indexed by the pump's adopted plan and remapped at adoption by identity:
+  the key if non-zero, else the first insert (today's `adoptJoin()` rule).
+  A track with neither starts at Pump unless it is a job member, as today.
+  `finalize()` checks uniqueness. Keys are not made mandatory (§3.1).
+- **N5** (no full or cancel rule for the hand-in slot; the `rootOwner_` claim
+  was wrong; per-member state was missing): an unclaimed member is the
+  pump's. A third arrival is combined into an unclaimed member, or published
+  as its own member if the worker has claimed the second. A cancel reclaims
+  and frees the slot's member. The `rootOwner_` claim is corrected (it means
+  "tail plays" or "dropped"). §3.5 lists the new per-member state, the
+  per-member read rule, the aggregate job state, and the tail addressing
+  entries as (member, entry). M3 is re-estimated at 2000-3000 lines, with
+  new gates and arms (d) and (e).
+
+### 11.2 Round 3 (review of `4a3d1417`)
+
+The third review found N1-N5 fixed. It confirmed the stale-history defect
+from the code (still unrun; M4b runs it first), found M4b's order sound, the
+two-domain record sound, and no race or ABA in the slot CAS. It raised two
+findings and a view on Q7, all checked against the code:
+
+- **R1** ("both outcomes are deterministic" was false after a release on
+  "blocked", because `pumpTake()` and `waitIdle()` time out on the wall
+  clock): under the sweep's seam those budgets run on the virtual clock (superseded in round 4, S2: unbounded instead), so
+  waits end only when `busy_` clears. The timeout paths get cells of their
+  own, and the 2 s hang limit is the only real-time bound. Inv. 35's
+  deferral moved from "blocked" to "the wake returned" (§3.4).
+- **R2** (no rule for a hand-in after the worker has let a Complete job go,
+  nor for a cancelled job's last block in flight): publishing re-posts the
+  job, reopening it if Complete (`reopen()` plus `post()`, with `postSeq_`
+  closing the race). A refused reopen, or a cancelled job, gets the member
+  posted as a NEW job that the worker takes after the old job's last block;
+  never the pump. M3 gains both gates and arms (f) and (g). The pump-side
+  reclaim is a plain `exchange(nullptr)`, as suggested (§3.5).
+- **Q7**: both options are stated with the reviewer's argument. The
+  recommendation changed to A (keep the material through `bringForward_()`),
+  so the record has no gap list, and M4b, M5, O4 and O6 follow.
+
+### 11.3 Round 4 (review of `9fee2d98`)
+
+R2's Complete path was found fixed, and option A's knock-on edits
+consistent. Two findings, both confirmed in the code and resolved:
+
+- **S1** (the cancelled-job rule claimed the two jobs share no processor,
+  but `decideJoin()` would pick the cancelled job's own tracks again once
+  the one-job guard at `twlivepump.cc:2035` is gone, and the pump's join
+  state is single-job): §3.5 now states both options. (i) excludes the
+  cancelled job's tracks; they return to the pump as today. (ii), the
+  recommendation, has the new job take them over and the old job never
+  release them, with reasons drawn from A3 and
+  `second-arrival-joins-running-join`. New pump state (`cancelledJoin_`,
+  `cancelledMask_`), a gate where the new arrival's adoption lands while
+  those tracks are still masked, and arm (h) are added to M3.
+- **S2** (the virtual clock does advance during a step, since `HeavyGen`
+  charges it): under the sweep's seam the two budgets are simply unbounded,
+  and the timeout cells force expiry with a test switch (§3.4).
+
+### 11.4 Round 5 (review of `f9dd2c64`)
+
+S1 and S2 were found fixed. One finding plus a note, both confirmed in the
+code and resolved:
+
+- **T1** (building the take-over job would call locking slot methods,
+  `isGenerator()` and `forgetContinuity()`, on processors the cancelled
+  job's worker may still hold for a whole chase): §3.5 now has the pump ask
+  no locking question for taken-over tracks. It reads the cancelled job's
+  lock-free lists instead. The forget moves to the new job's first step,
+  and the taken-over tracks are fresh arrivals there. M3 gains the
+  wake-never-blocked and reset-once checks on the take-over cell, and arms
+  (i) and (j).
+- **Note**: a join cancelled with no new arrival still goes back to the pump
+  for a synchronous chase. This is now stated as deliberately out of M3
+  (§3.5, §7). The loose "renders no block after the post" wording is now
+  precise: the in-flight block finishes, and no further block starts.
+
+### 11.5 Round 6 (review of `f3d2cfa5`)
+
+T1 was found fixed and the design sound. Two text findings, both confirmed
+in the code and fixed:
+
+- **U1** (the list of locking calls was incomplete): §3.5 now names
+  `isGenerator()` in the re-chase scan (`twlivepump.cc:2098`), `isGenerator()`
+  and `channelCount()` in the `twLiveJoin` constructor
+  (`twlivejoin.cc:59, 74-78`), `channelCount()` at `twlivepump.cc:2150`, and
+  `renderLiveFadeOut()` at the post (`:2169`), which is SKIPPED for a
+  taken-over re-chased generator. It adds a read accessor for the arrival
+  list (today only `arrivals()`, a count), and says that `joinHolds()` and
+  `rechaseHeld()` consult `cancelledJoin_` too.
+- **U2** (stale text): O3 now reads "below its frontier"; the M1 row now
+  describes the plan-indexed table remapped by identity; T13 now says the
+  table is pump-only and plan-indexed and only identities cross parties;
+  §11's F2 note is marked superseded by N4; O6 and §3.2 no longer attach
+  A2's old tap to a material read.
+
+### 11.6 Round 7 and the author's answers
+
+Round 7 (review of `89de5eff`) was GREEN. The author then answered every open
+question on 2026-12-28. Q7 is option A (A5), the cancelled-join case is
+option (ii) (A6), and Q1-Q6 are accepted as recommended (A7). The answers are
+recorded in §2 and §9, and the rejected options in §2.1. No design changed.
+
+### 11.7 The scheduling model (author's request, 2026-12-28)
+
+The author asked whether real-time scheduling (prioritised, deadline-scheduled
+task queues, a generalised worker on several threads) should be the target
+abstraction, and asked for an independent review of how far it helps name the
+real limits: a limited number of threads, and resources that cannot be
+parallelised (plugin instances, audio input). The verdict was "(ii)
+narrow": the vocabulary shapes M1-M7's interfaces now, and a pool comes only
+later and only on measurement. The author adopted it and confirmed the
+overload order. This revision adds:
+
+- §3.6, with the task, resource, blocking-rule and overload tables;
+  anticipative versus real-time-only work; critical-path bounds; and what does
+  NOT apply;
+- O8-O10, and sweep properties P5 (the number reused deliberately) and P6;
+- the vocabulary in M1, M2, M3 and M7, and the new M9 with an entry criterion;
+- A8 in §2; priority inheritance/SRP and a shared `CaptureRevalidator` pool as
+  rejected alternatives in §2.1; the §7 entries.
+
+Each code claim was re-checked at `e866623b`. One small correction to the
+brief: `twpluginslotproc.cc:1007` is the main thread's latency poll
+(try-lock). The freeze path's counted refusal is the ownership guard at
+`:2036-2042`. Both are cited as such.
+
+### 11.8 Round 8 (review of `5e9ecd0f`)
+
+The reviewer found every new citation sound and no implied schedulability
+guarantee, with two nits and six soundness findings. Each was checked
+against `e866623b` and held.
+
+- **Nits.** The pump's deadline in §3.6's task table is the block's start (a
+  block is dead only when the clock's next frame is past it,
+  `twlivepump.cc:535-537`); the lead is slack. M9 cites `markLiveThread()` at
+  `twlivetail.cc:822` (the loop) and `:800` (the stepping seam), not `:821`.
+- **V1.** O10 and §3.6 now scope the overload order to worker lateness. A
+  block the pump misses is a separate counted pump-class miss, allowed where
+  the cell charges the pump; P6 names the class. The author's convention
+  `live-overload-order-scope` records it, consistent with `0cbaae74`.
+- **V2.** O9 defines a miss: deadline per direction (arrival `want`,
+  re-chase inv. 33's bound, tail the pump's read position); tag absent at
+  P4's tap; fades counted apart; one observation point at what the RT
+  consumed; attribution by the track's role in the cell.
+- **V3.** The pick rule is stated once, in M3 (O10 class, then the current,
+  re-targeted hand-back target). M7 adds fields only. "Resources free" reads
+  ownership and the claim holds, never a slot try-lock.
+- **V4.** The blocking rule is narrowed to worker-side holders. §7 lists the
+  four main-thread plain lockers (`twpluginslotproc.cc:262, 430, 1060,
+  1096`) as a known blocking term, ticket QBX-496.
+- **V5.** M1's seam joins M0's (processor, role, method) observer log against
+  the owner table per block, widened to the non-advancing locking methods;
+  `decideJoin`'s calls are noted as Pump-owned.
+- **V6.** M9's entry needs a real-clock measurement and M7's counter
+  (ready, resources free, worker on a disjoint member = capacity miss;
+  otherwise resource miss).
+
+### 11.9 Round 9 (review of `2d25253d`)
+
+- **W1.** The within-class pick rule cited a mechanism that does not exist:
+  `joinLate_` is only a counter bumped at a late hand-back
+  (`twlivepump.cc:2861-2863`), `want` never moves after a miss, and
+  `retargetRechase()`/`retargetArrival()` (`twlivejoin.cc:171, 185`) change a
+  lag, not the target. With `want` unmoved the first arrival would always
+  win, contradicting §3.5's interleaving and failing M3's gate. Resolved
+  (reviewer's decision, consistent with A3; no new author rule): within a
+  class, round-robin among the ready members. Stated identically in §3.5 and
+  M3; the `joinLate` reference is gone; M7's deadline field is for O9's
+  accounting only. "Least remaining distance first" and earliest `want` are
+  listed as rejected in §2.1.
+- **Note.** §5 now says the tap's frames are keyed by blocks committed and
+  consumed, so frames of a dead block land in the pump class only.
+
+### 11.10 Round 10 (review of `873aff95`)
+
+- **X1.** §8's M7 row still described an EDF pick with the old deadline and
+  no capacity-miss counter. It now says: a deadline (O9's, per direction,
+  for accounting only), the resources, the direction, M3's hand-in and M3's
+  pick rule unchanged, and the capacity-miss counter M9's entry needs. A
+  grep for "earliest deadline"/EDF/"needs its frontier" finds nothing else
+  outside §3.6's does-NOT-apply paragraph, §7's schedulability entry and
+  this history.
+- **Note.** §3.5's joined-vs-queued fixture now says the second arrival
+  converges at half the worker's share under round-robin, a fixture cost
+  parameter.
