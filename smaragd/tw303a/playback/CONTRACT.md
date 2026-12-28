@@ -374,6 +374,11 @@ Invariants:
     a fixed queue and freed on the main thread (`drainRetired()`), and the
     delay lines' rings move between plans instead of being copied - shell
     inv. 98 item 4 as amended.
+    AMENDED BY QBX-511 (2026-12-28): a ring is moved only out of a line the
+    PUMP owns in the plan it comes from; a worker's line there (a job
+    track's in the job's plan, a masked track's in the tail's plan,
+    `workerOwnsLine`) is copied, whatever the new plan's masks say - shell
+    inv. 98 item 4 as amended by QBX-511.
 
 16. THE PUMP PACES ON THE CLOCK, and FILLING THE RING UNTIL IT IS FULL IS
     WRONG. While PLAYING it keeps `[nextFrame, nextFrame + leadFrames)` covered
@@ -2249,7 +2254,8 @@ Invariants:
     jumps; D5 a lag shrink jumps; D6 an arrival or a second disarm during a
     tail cuts the departing member hard until its page lands; D7 an
     alignment change after a take-back plays misplaced material; D8 (moved
-    by QBX-497) a 2401-frame hole in a completed arrival's disarm tail; R1 a
+    by QBX-497; FIXED by QBX-511, the cell passes) a 2401-frame hole in a
+    completed arrival's disarm tail; R1 a
     republish gated on the root's epoch inside an arm's re-freeze window
     silences the whole lane until the arm's page lands. Not swept: an arm
     under a Closure, which has no RT seam - the arriving track's frozen

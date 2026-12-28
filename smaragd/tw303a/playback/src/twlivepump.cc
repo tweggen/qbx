@@ -1342,6 +1342,20 @@ void LiveGraphPump::countAlignCarry( unsigned r )
     if( r & twLivePlan::kCarryHole ) alignHoles_.fetch_add( 1, std::memory_order_relaxed );
 }
 
+bool LiveGraphPump::workerOwnsLine( const twLivePlan *src, const twLivePlan::DelayLine &l ) const
+{
+    if( !src || l.track < 0 ) return false;
+    const std::size_t t = (std::size_t)l.track;
+    // The join worker's: a job track's line in the plan the job renders,
+    // until the job is handed back (joinBlockAt(), which moves it then) or
+    // let go.
+    if( join_ && !joinDone_ && joinPlan_.get() == src && t < join_->mask().size() && join_->mask()[t] )
+        return true;
+    // The tail worker's: a masked track's line in the plan it was handed.
+    if( tailPlan_.get() == src && src->masked( l.track ) ) return true;
+    return false;
+}
+
 void LiveGraphPump::carryLatencyState( const twLivePlan *prev, const twLivePlan &next,
                                        bool skipMasked )
 {
@@ -1362,11 +1376,19 @@ void LiveGraphPump::carryLatencyState( const twLivePlan *prev, const twLivePlan 
                 twLivePlan::DelayLine *l = prev->delayLine( j );
                 if( l && l->key == to->key && l->slot == to->slot ) from = l;
             }
-        // QBX-493: THE RING MOVES (O(1)): the line is the pump's on both
-        // sides - a masked or join-held track was skipped above, and those
-        // are the only lines a worker renders.
-        const unsigned r = twLivePlan::carryDelayLine( from, *to, next.fadeFrames,
-                                                       twLivePlan::CarryMode::Swap );
+        // QBX-493: THE RING MOVES (O(1)) when the line is the pump's on both
+        // sides. QBX-511: whose line it is, is judged on the SOURCE - the
+        // plan it comes from - not by the new plan's masks: a job's part a
+        // plan hands to a still-Pending tail (an arrival disarmed once its
+        // job is Complete) is neither join-held nor skipped above, yet its
+        // line in the job's plan is the worker's, and the tail carries from
+        // it again at its join hand-over (twLiveTail::joinHandOver). Moved
+        // here, that line held nothing by then and the tail cut the track
+        // to silence for its delay + 1. A worker's line is copied.
+        const twLivePlan::CarryMode mode =
+            from && workerOwnsLine( prev, *from ) ? twLivePlan::CarryMode::Copy
+                                                  : twLivePlan::CarryMode::Swap;
+        const unsigned r = twLivePlan::carryDelayLine( from, *to, next.fadeFrames, mode );
         // QBX-493: an alignment line of a track that was live in the plan
         // before (an arrival fades in on its own).
         if( to->slot < 0 && prev && to->key != 0 ) {

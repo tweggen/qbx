@@ -445,6 +445,10 @@ private:
     // whose read offset the new plan moved (D12). QBX-454: `skipMasked` leaves
     // the tracks the plan's tail worker is rendering alone - their lines and
     // frozen inputs are the worker's.
+    // QBX-511: whether `l`, a line of plan `src`, is a worker's (the join's
+    // job track in the job's plan, a masked track in the tail's plan) - then
+    // an adoption copies it, never moves its ring.
+    bool workerOwnsLine( const twLivePlan *src, const twLivePlan::DelayLine &l ) const;
     void carryLatencyState( const twLivePlan *prev, const twLivePlan &next,
                             bool skipMasked = false );
     // QBX-454: the tail decision at the top of a block (hand off a pending

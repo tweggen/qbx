@@ -40,7 +40,9 @@
 //  D7 product: an alignment change after a take-back or on a reopened
 //     re-chase plays misplaced material;
 //  D8 product (moved by #596): arriving.complete.disarm - the departing
-//     track's tail has a 2401-frame hole at the hand-off;
+//     track's tail had a 2401-frame hole at the hand-off. FIXED by QBX-511
+//     (the disarm's adoption moved the job worker's alignment ring; it
+//     copies it now): the cell passes;
 //  R1 product (by code reading; length = the re-freeze): a shape-only
 //     republish (refresh()'s fast path, the seek handler) gated on the
 //     root's epoch inside an arm's re-freeze window refuses whole entries -
@@ -66,7 +68,7 @@
     { "arriving.cancelled.arm", "P1=0 P2=2048/0/0 P3=2 P4=5802 lock=0 to=0" },
     { "arriving.posted.disarm", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
     { "arriving.inblock.disarm", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
-    { "arriving.complete.disarm", "P1=0 P2=0/0/0 P3=1 P4=0 lock=0 to=0" },
+    { "arriving.complete.disarm", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },   // D8 fixed (QBX-511)
     { "arriving.reopened.disarm", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
     { "arriving.cancelled.disarm", "P1=0 P2=2048/0/0 P3=2 P4=0 lock=0 to=0" },
     { "arriving.posted.laggrow", "P1=0 P2=14338/236/0 P3=2 P4=0 lock=0 to=0" },

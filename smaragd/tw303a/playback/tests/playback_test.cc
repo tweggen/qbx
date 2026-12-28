@@ -9916,6 +9916,12 @@ int main(int argc, char **argv)
             std::uint64_t joinArrivalMoves = 0;
             std::int64_t  nAllLow = 0, nAllLowFrom = -1, nAllLowTo = -1, nLowRuns = 0;
             std::int64_t  nTagOld = 0, nTagNew = 0, nTagOther = 0, nTagNewFrom = -1, nTagOldAfterNew = 0;
+            // QBX-511 (NC): the disarm came with the job Complete and active.
+            bool          ncCompleteAtDisarm = false;
+            // ... and New's alignment line in the disarm's plan at the end
+            // (the tail renders New through it): its delay and the first
+            // frame its tap read real history (0: carried, no hole).
+            std::int64_t  ncDelay = -1, ncValidFrom = -1;
         };
 
         // `mode`: 1 / 3 the disarm inside the job's first / third block, 0
@@ -9929,7 +9935,9 @@ int main(int argc, char **argv)
         // tail is already HANDED OFF (Stay's: Running, or Complete - Stay costs
         // the tail worker nothing, so it renders its cap at once); 13 (C2) mode 8
         // with a crossfade three blocks long (the pump's fade-in is still
-        // ramping when the tail takes Dep over).
+        // ramping when the tail takes Dep over). QBX-511: 17 (NC) the
+        // ARRIVING New disarmed once its job is Complete, before the
+        // hand-back (the adoption's prev is the job's own plan).
         auto run = [&](int mode, std::int64_t simFrames) {
             Outcome o;
             twEngineClock clock;
@@ -10010,6 +10018,15 @@ int main(int argc, char **argv)
                 }
                 plan->tracks.push_back(std::move(out));
                 plan->outputTrack = outIndex;
+                // QBX-511 (NC): keyed tracks, as the product's are, so each
+                // keeps its always-on alignment line (shell inv. 98 item 4)
+                // and New is aligned by 2400 (the sweep's Heavy), so its
+                // line holds history the job wrote.
+                if (mode == 17) {
+                    for (std::size_t i = 0; i < plan->tracks.size(); ++i)
+                        plan->tracks[i].key = 5110 + (std::uint64_t)i;
+                    if (withNew) plan->tracks[2].alignDelay = 2400;
+                }
                 if (tail >= 0) {
                     plan->fluxTracks = { tail };
                     plan->fluxTag    = 7;
@@ -10061,7 +10078,7 @@ int main(int argc, char **argv)
             o.dep.tail = tail.get();
             o.nw.tail  = tail.get();
             std::vector<std::shared_ptr<twLivePlan> > disarmPlans;
-            if (mode == 5)      disarmPlans = { p3n };
+            if (mode == 5 || mode == 17) disarmPlans = { p3n };
             else if (mode == 6) disarmPlans = { p6 };
             else if (mode == 7) disarmPlans = { p7a, p7b };
             else if (mode == 9 || mode == 11 || mode == 14) disarmPlans = { p9 };
@@ -10069,7 +10086,7 @@ int main(int argc, char **argv)
             else if (mode == 12) disarmPlans = { p12b };
             else if (mode == 15 || mode == 16) disarmPlans = { p15 };
             else                disarmPlans = { p3 };
-            DepLog &departing = mode == 5 ? o.nw : o.dep;
+            DepLog &departing = ( mode == 5 || mode == 17 ) ? o.nw : o.dep;
             ring.reset(2, (std::uint32_t)BLOCK, p2->requiredRingDepth());
             LiveGraphPump pump(ring, clock);
             pump.setJoinStepForTest(true);
@@ -10217,6 +10234,12 @@ int main(int argc, char **argv)
                     if (!disarmed && mode == 0 && pump.joinActiveForTest() &&
                         sim.played >= at + 4 * BLOCK)
                         disarm(false);
+                    // QBX-511 (NC): the job Complete, not handed back yet.
+                    if (!disarmed && mode == 17 && pump.joinActiveForTest() &&
+                        pump.joinStateForTest() == 2) {
+                        o.ncCompleteAtDisarm = true;
+                        disarm(false);
+                    }
                     step();
                     if (o.handoffAt < 0 && tail->state() != twLiveTail::State::Pending)
                         o.handoffAt = tail->startPos() - at;
@@ -10244,6 +10267,11 @@ int main(int argc, char **argv)
                 o.joinRetargets  = pump.joinRetargets();
                 o.tailState      = (int)tail->state();
                 o.tailWritten    = (std::int64_t)tail->written();
+                if (mode == 17)
+                    if (const twLivePlan::DelayLine *nl = p3n->findDelayLine(2, -1)) {
+                        o.ncDelay     = (std::int64_t)nl->delay;
+                        o.ncValidFrom = (std::int64_t)nl->validFrom;
+                    }
                 const std::int64_t dA = o.disarmAt;
                 // The departing track's window: up to two blocks before its
                 // tail's end (the tail's 4 s cap; the freeze path, which this
@@ -10389,7 +10417,7 @@ int main(int argc, char **argv)
         // QBX-482's bound for a re-chase's gap: chase + catch-up + 12 blocks.
         const std::int64_t gapBound =
             (std::int64_t)( ( (double)preRoll / 20.0 ) * 20.0 / 19.0 ) + 12 * (std::int64_t)BLOCK;
-        const char *tags[17] = { "(B) disarm between the job's blocks", "(1) disarm inside its first block",
+        const char *tags[18] = { "(B) disarm between the job's blocks", "(1) disarm inside its first block",
                                 "", "(3) disarm inside a block after Dep's chase",
                                 "(S) disarm and seek inside its first block",
                                 "(N) the ARRIVING track disarmed inside the first block",
@@ -10403,7 +10431,8 @@ int main(int argc, char **argv)
                                 "(C2) (C) with a crossfade three blocks long",
                                 "(GL) (GC) with a LIGHT Dep (done at the margin, heard at want)",
                                 "(A) the ARRIVING New's lag grows 0 -> 4800 inside a worker block",
-                                "(AC) New's lag grows 0 -> 9600 once the pump plays the finished job" };
+                                "(AC) New's lag grows 0 -> 9600 once the pump plays the finished job",
+                                "(NC) the ARRIVING New disarmed once its job is Complete" };
         const int modes[9] = { 1, 3, 0, 4, 5, 6, 7, 8, 13 };
         for (int m : modes) {
             const Outcome o = run(m, 4 * rate);
@@ -10546,6 +10575,50 @@ int main(int argc, char **argv)
                       "QBX-490 (R): Dep departing under a tail already handed off is DROPPED from the "
                       "job, which goes on: the arriving track comes in from the job once, never "
                       "re-chased on the pump");
+        }
+
+        // QBX-511 (shell inv. 98 item 4, playback inv. 15 as amended): THE
+        // ARRIVING TRACK DISARMED ONCE ITS JOB IS COMPLETE. The disarm's
+        // plan hands New's part of the job to a still-Pending tail, so New is
+        // neither join-held in it nor skipped by the adoption's carry - yet
+        // the plan the adoption replaces IS the job's plan, and New's
+        // alignment line there is the worker's. Moved (QBX-497 / #596), the
+        // tail's join hand-over then carried from the emptied line: New cut
+        // hard to silence for its alignDelay + 1 frames, then faded in (the
+        // sweep's arriving.complete.disarm). Copied, New plays on.
+        {
+            const Outcome o = run(17, 4 * rate);
+            show(tags[17], o);
+            printf("    NC: completeAtDisarm=%d newLow=%lld [%lld, %lld] atEnd=%d maxStepRight=%.4f "
+                   "newResets=%d gapBound=%lld line delay=%lld validFrom=%lld\n",
+                   (int)o.ncCompleteAtDisarm, (long long)o.nwLow, (long long)o.nwLowFrom,
+                   (long long)o.nwLowTo, (int)o.nwAtEnd, o.maxStep1, o.nwResetsTotal,
+                   (long long)gapBound, (long long)o.ncDelay, (long long)o.ncValidFrom);
+            CHECK(o.ncCompleteAtDisarm && o.disarmAt >= 0 && o.handoffs == 1 && o.tailJoins == 1 &&
+                      o.tJoinHandOvers == 1 && o.tJoinLate == 0 && o.joinCancels == 0,
+                  "QBX-511 (NC): the disarm lands with the job Complete and not handed back; the "
+                  "tail is handed the job's part and the join hands New over at its frontier");
+            CHECK(o.nw.tailWhileJoined == 0 && o.nw.joinAfterTail == 0 && o.nw.pumpAfterDisarm == 0 &&
+                      o.nw.tailRenders > 0 && o.nwResetsTotal == 1,
+                  "QBX-511 (NC): never two renderers, New chased once (by the job)");
+            // New has not sounded yet at the disarm (the job's buffer is
+            // played from the hand-off on): its arrival's own gap goes on past
+            // the disarm as ONE run, within the join's bound. With the fault
+            // a SECOND run follows at the tail's join hand-over (the cut).
+            // ... and that gap ends with the tail's hand-off (its fade-in):
+            // with the fault the tail's line held nothing, so New stayed
+            // silent for its delay past it, then faded in.
+            CHECK(o.nwAtEnd && ( o.nwLow == 0 || ( o.nwLow == o.nwLowTo - o.nwLowFrom + 1 &&
+                                                   o.nwLowFrom <= o.disarmAt &&
+                                                   o.nwLowTo < o.handoffAt + 2 * (std::int64_t)BLOCK ) ),
+                  "QBX-511 (NC): after the disarm New is below level only in its arrival's one gap, "
+                  "which ends at the tail's hand-off - no cut at the tail's join hand-over");
+            CHECK(o.ncDelay > 0 && o.ncValidFrom == 0,
+                  "QBX-511 (NC): New's alignment line (delay > 0) in the tail's plan read real history "
+                  "from its first frame - carried from the job's line, never from an emptied one");
+            CHECK(o.maxStep1 < 0.01f && o.stayDark == 0 && o.doubled == 0,
+                  "QBX-511 (NC): no step on New's channel, the staying track never goes without, "
+                  "nothing doubled");
         }
 
         // QBX-492 (playback inv. 29 as amended): THE ARRIVING TRACK'S LAG

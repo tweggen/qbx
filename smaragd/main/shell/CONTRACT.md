@@ -5574,7 +5574,20 @@ flips inside one lead).
    or tail worker owns (a join-held or masked track) is never moved; a job's
    line is moved at the hand-back only once the worker has let go
    (`twLiveJoin::idle()`) and no tail holds the job, else copied; a tail
-   copies. The plan an adoption replaces - and a join's or tail's plan let
+   copies. AMENDED BY QBX-511 (2026-12-28): WHOSE LINE IT IS, IS JUDGED ON
+   THE SOURCE. A line is the worker's by the plan it is carried FROM - a job
+   track's line in the job's plan (until the hand-back), a masked track's
+   line in the plan the tail was handed - not by the new plan's masks
+   (`LiveGraphPump::workerOwnsLine`). The new plan alone cannot tell: a plan
+   that hands an arriving track's part of a Complete job to a still-Pending
+   tail (the arrival disarmed before its hand-back) neither join-holds nor
+   masks-off that track at adoption, yet the plan it replaces is the job's
+   and the tail carries from the job's line again at its join hand-over.
+   Moved there, that line held nothing by then: the track was cut hard to
+   silence for its delay + 1 frames, then faded in (the sweep's
+   `arriving.complete.disarm`, moved by #596). Such a line is copied. Gate:
+   `playback_test` "QBX-511 (NC)" and the sweep cell.
+   The plan an adoption replaces - and a join's or tail's plan let
    go - is RETIRED, not dropped (`LiveGraphPump::retirePlan`, a fixed queue
    of 64; a full one drops it on the pump, counted in `retireOverflows()`),
    and freed on the main thread (`drainRetired()`, at every `publishPlan()`
