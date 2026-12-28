@@ -485,12 +485,12 @@ struct twLiveOutputRecord {
     float        *buf;            // planar ring, at (index % cap)
     offset_t      floor;          // first index really written and still held
     offset_t      frontier;       // first index not yet written
-    Gap           gaps[kGaps];    // Material only: [a, b) skipped, never written
     std::uint64_t timeline;       // Stream only: zeroed by a reposition (QBX-442)
     // Stream: readStream(pos - d) is today's runDelayLine() read, with its
     //         crossfade and fade-in, bit-identical.
     // Material: readMaterial(m, n, dst): a frame outside [floor, frontier)
-    //         or inside a gap is MISSING; nothing else is defined.
+    //         is MISSING; nothing else is defined. (No gap list: see the
+    //         shrink below and §9 Q7.)
 };
 ```
 
@@ -506,27 +506,34 @@ struct twLiveOutputRecord {
   `heldBlock_`). So no material frame is ever covered twice. Round 1's
   Older/Newer selector, its overlap unit test and M5's arm (b) tested a case
   that does not exist; they are removed. The only thing a material read
-  defines is MISSING: below `floor`, at or after `frontier`, or in a gap.
+  defines is MISSING: below `floor`, or at or after `frontier`.
   The caller applies A4 (silence, then a fadeFrames fade-in) or A2's old
   tap. Never invented (O6).
-- **The gap is a real case, and today's behaviour in it is a defect.** On a
-  lag SHRINK the material jumps forward and `catchUpLive()` renders through
-  the skipped range with its output DISCARDED (`twlivejoin.cc:328-332`). When
-  the catch-up succeeds, `mat_` moves to the new position but `histFrom_`
-  does not, so the ring indices of the skipped range keep whatever they held
+- **The shrink case, and today's defect in it.** On a lag SHRINK the
+  material jumps forward and `catchUpLive()` renders through the skipped
+  range with its output DISCARDED (`twlivejoin.cc:328-332`). When the
+  catch-up succeeds, `mat_` moves to the new position but `histFrom_` does
+  not, so the ring indices of the skipped range keep whatever they held
   before: material from one ring length earlier, or zeros. A later grow that
-  reads back into that range reads those frames as history
+  reads back into that range plays those frames as history
   (`readHistory_()`, `twlivejoin.cc:255-280`: only `m < floor || m >= mat_`
-  counts as missing). This was read from the code, not run. The record marks
-  the range as a gap instead, so a later read reports it MISSING and applies
-  A4. That is a BEHAVIOUR CHANGE in the "shrink, then grow back past the
-  shrink, inside the history, during a re-chase" cell. It is therefore
-  handled outside M5 (§8): M0 pins the cell with its measured result; a
-  small ticket before M5 (M4b) applies A4 to the skipped range, flips the
-  cell and confirms it from a run; M5 is then bit-identical to M4b. §9 Q7
-  asks the author to confirm that A4 covers material whose catch-up output
-  was discarded. `kGaps` is small (2); an overflowing gap raises `floor`
-  past it, which is the conservative reading.
+  counts as missing). Confirmed from the code by two reviews; not yet run.
+  The recommended fix (§9 Q7, option A) keeps the material: the job brings
+  the generator through the skipped range with `bringForward_()`, which
+  already renders forward in blocks and writes the history
+  (`twlivejoin.cc:226-248`), instead of `catchUpLive()` with its output
+  discarded. The history then stays contiguous in material and the record
+  needs no gap concept. `catchUpLive()`'s gap bound
+  (`twpluginslotproc.cc:1532`, `maxGap`) is kept: a skip beyond it still
+  takes today's `histFrom_ = need0` path, which moves `floor` and reports
+  everything before it MISSING. Either way this is a BEHAVIOUR CHANGE in the
+  "shrink, then grow back past the shrink, inside the history, during a
+  re-chase" cell, so it is handled outside M5 (§8). M0 pins the cell with
+  its measured result. A small ticket before M5 (M4b) runs it first to
+  confirm the stale read, then fixes it and flips the cell. M5 is then
+  bit-identical to M4b. If the author chooses option B instead (the skipped
+  range reads as missing, with A4), the record gains a small fixed gap list,
+  and M4b marks the range rather than rendering it.
 - **Sum nodes are stream-only.** A sum (the tail parent's summed input, a
   join root's output) has no single material offset.
 - **One writer**: the owner of the node's track (or the override's owner, for
@@ -608,10 +615,25 @@ on the test thread and steps the workers with `stepTailWorkerForTest()` and
   class) would self-deadlock instead of being a measurable blocked wake.
   The parked worker is released when the pump's wake RETURNS, or when the
   wake reports itself blocked on the worker. That report is a test counter
-  incremented inside the waiting loops (`pumpTake()`'s spin, `waitIdle()`,
-  the deferral of inv. 35). The cell records which happened. Both outcomes
-  are deterministic, because the worker cannot move while parked. Hitting
-  the 2 s limit fails the cell (a hang).
+  incremented inside the real waiting loops: `pumpTake()`'s spin and
+  `waitIdle()`. Inv. 35's deferral is NOT a waiting loop: `decideTail()`
+  leaves the tail Pending, returns, and decides again at the next wake
+  (`CONTRACT.md:1792-1797`), so it falls under "the wake returned", with
+  `tailDeferrals()` as its counter.
+  **No real-time race after the release** (round-3 R1). `pumpTake()` spins
+  on the wall clock with a 50 ms budget (`twlivetail.cc:437-455`, called
+  with 50000 µs at `twlivepump.cc:1799`), and `waitIdle(timeoutMs)` is
+  wall-clock too. After a release on a "blocked" report, success versus
+  timeout would be a race between the worker finishing its block and that
+  budget, and under load the cell could flip while its baseline is asserted
+  exactly. So, under the sweep's test seam, while the harness controls the
+  worker, these budgets are counted on the VIRTUAL clock, which does not
+  advance during a park or a step. The wait then ends when the worker's
+  `busy_` clears, never by timing out. The only real-time bound is the
+  cell's 2 s hang limit. The TIMEOUT paths themselves are visited by cells
+  of their own, in which the harness advances the virtual clock past the
+  budget on purpose. Both outcomes are then deterministic. The product's
+  budgets are unchanged.
 - **The Freeze side** (F7). `playback_test` does not link `SLiveMonitor`. The
   sweep uses a MODEL MONITOR that drives the tail's own API the way the
   monitor does (`claimForHandBack()`, `holdForSeek()`, `requestTakeBack()`,
@@ -718,6 +740,32 @@ design:
     worker already claimed is part of the job and goes with it.
   - **A plan that drops a track of an unclaimed member** rebuilds or drops
     that member the same way, before the worker can see it.
+  - **Publishing re-posts the job** (round-3 R2). The worker lets a job go
+    when `workerStep()` returns false (Complete, `twlivetail.cc:780-794`).
+    Between Complete and the pump's hand-back, no step boundary comes, and a
+    member left in the slot would never be claimed, its tracks silent. So
+    publishing a member always RE-POSTS the job on the join worker,
+    reopening it first if it is Complete: `twLiveJoin::reopen()` (Complete →
+    Running, `twlivejoin.cc:211-216`) plus `joinWorker_.post()`, exactly as
+    QBX-490's reopen does (`twlivepump.cc:2528-2535`). The worker's
+    `postSeq_` check (`twlivetail.cc:787-793`) closes the race between a
+    step returning false and the re-post. If `reopen()` refuses (the job
+    gave up), the member is posted as a NEW job (an ordinary join, below).
+  - **A cancelled job whose worker is still inside its last block.**
+    Today's one-join-at-a-time rule would send the new arrival to the pump,
+    which A3 forbids. Instead, the pump builds the arrival's member as a NEW
+    job and posts it to the join worker. A post replaces the worker's job
+    under its mutex, so the worker takes the new job at the end of the
+    cancelled job's last block, and the cancelled job renders no further
+    block (inv. 29). The two jobs share no processor: the new one's tracks
+    were not in the old one, and the pump never takes a slot lock the
+    worker holds (inv. 35's rule). That wait is bounded by one block or one
+    chase step of the old job. It is not "queued behind the running job":
+    the old job is no longer running.
+  - **Pump-side reclaim** uses a plain `exchange(nullptr)` on the slot. The
+    worker's claim is the same exchange. Whoever gets the non-null pointer
+    owns the member, which makes the absence of a race or ABA obvious (the
+    round-3 reviewer found none in the CAS form either).
 - **Per-member state (new; none of it exists today).** The first draft said
   per-root `rootOwner_` "already allows" a hand-back at each member's own
   frontier. **That was wrong** (N5). `rootOwner_` and `rechaseOwner_` mean
@@ -783,12 +831,12 @@ named, under the number the parent session assigns then.
    node's owner and read only below `written`.
 4. **O4 A written frame is never overwritten** (M4). A record's writer
    advances its index monotonically, in the record's domain (stream or
-   material). A material record marks a skipped range as a gap; it never
-   leaves stale frames readable there.
+   material). A material record never leaves stale frames readable: a
+   skipped range is either written (M4b, option A) or moves `floor`.
 5. **O5 Representation milestones are bit-identical** (M1, M2, M4, M5-M7; not M3 or M4b, which change behaviour by design). Every
    sample-comparing gate, and every pinned sweep cell, is unchanged.
 6. **O6 Missing is never invented** (M4). A material frame outside `[floor, frontier)`
-   or inside a gap is reported missing, and the caller applies the decided rule (A4's
+   is reported missing, and the caller applies the decided rule (A4's
    silence and fade-in, or the old tap under A2). A frame of another
    timeline is never read.
 7. **O7 A new transition case is a sweep cell** (M0). A fix to a live
@@ -908,10 +956,10 @@ job merge.)
 | **M0** | **The interleaving sweep** (§3.4, §5): the generator, the oracle P1-P4, the observer in `twPluginSlotProcessor` with roles, the material-tag fixture, the per-track test tap, the mid-render park with the pump's wake on a second thread (§3.4), the model monitor and model freeze renderer, the baseline table. No product change except the observer seam. | New: the sweep family asserting the pinned baseline; P1 failures listed for fixing before M2. Pins the "shrink, then grow back, during a re-chase" cell with its measured result (§3.2). Keeps: all `playback_test` QBX-443..492 cases, `live_*` qxa cases. | (a) let the pump render a masked track at one path (drop one `masked()` test): P1 fails in the tail cells; (b) skip the re-chase fade: P3 fails; (c) drop one block from the tail hand-back: P4 fails; (d) disable the observer: the sweep fails loudly, not vacuously; (e) disable the mid-render park: the inside-a-block cells report unreached, and the gate fails; (f) run the pump's wake on the parked worker's thread: the `pumpTake()` cells all take the timeout path, and the gate fails. | `playback/CONTRACT.md`: each inv. 22-36 NOT COVERED item gains its sweep cell id and measured result, or "monitor-side: `live_*` only" (otherwise unchanged wording). | ~2000-3000 (mostly test) |
 | **M1** | **Ownership, shadow mode** (§3.1): the track-keyed table with the insert override, `transfer()` mirroring every edge of §3.1's table, `mayRender()` defined; the masks still decide. A test-build check compares the two views every block. `describe()` gains `owners=`/`transfers=`. | New: shadow disagreements = 0 over the whole sweep and every live qxa case. Keeps: everything, bit-identical. | (a) skip the mirror of the tail hand-off: disagreements > 0; (b) mirror one block late: the same; (c) skip the take-back mirror: disagreements in the take-back cells. | Adds O1 to `playback/CONTRACT.md` (as "maintained, not yet authoritative"). Comments at `twlivepump.h:455-488`. | ~600-1000 |
 | **M2** | **Ownership decides** (O2): the pump's ownership reads become `mayRender()`; `rechaseHeld()`, `joinHolds()` and the pump half of `joinPumpOwns()` are removed; membership reads are renamed (`isTailMember()`, `isJobMember()`) and stay. The claim holds (`seekHold_`, `wrapHold_`) and the Dekker pair are NOT touched (T1, §3.1). | New: the §5 grep gate (ownership reads gone, membership accessors allowed). Keeps: the pinned baseline, all gates bit-identical (O5). Monitor-side cells: `live_*` qxa only (§3.4). | (a) `mayRender()` returns true for Job-owned: P1 fails; (b) the seek path skips `pumpTake()`: QBX-485 gates and the seek cells fail; (c) carry ignores ownership: T3 cells fail. | Inv. 22's skip list → one rule (O2); invs. 29, 33, 35, 36 ownership sentences; `twliverender.h:29, 63-80` comments. | ~800-1500 (net negative) |
-| **M3** | **QBX-494: a second arrival joins the running join** (A3, §3.5). **Behaviour change.** A second member set with its own plan, built by the pump at the adoption, handed in through a single slot (unclaimed = the pump's; a third arrival is combined into an unclaimed member; a cancel reclaims the slot) and claimed by the worker at its next step boundary; NEW per-member state (plan, buffers, owner entries, Pending/Running/Complete/HandedBack/Dropped/Cancelled, own frontier, reopen); members interleaved, each handed back at its own frontier; the tail addresses (member, entry). | New: the arm x Job-arriving cells flip in the baseline; `live_arrival_second_arm` asserts no chase on the pump and the staying lane never dark; a unit gate on the §3.5 fixture (the first arrival's catch-up much longer than the second's chase + catch-up): the second is heard before the first's hand-back; a third arrival while the second is unclaimed (combined member) and while it is claimed (own member); a cancel with the slot full (the member freed, none leaked: ASan in the threaded run); a disarm of a claimed member's track (the tail attaches by member and entry). Keeps: QBX-460/486/488/490/492 gates. | (a) chase the second arrival on the pump: the lane-dark check fails; (b) start the member only after the first job's hand-back (queued): on the §3.5 fixture it is heard after the hand-back, and the gate fails; (c) resize the job's own arrays instead of handing in: the unit test with a worker inside a chase step fails (or ASan in the threaded run); (d) drop the third arrival when the slot is full: it is never heard, and the gate fails; (e) read a member's buffer before THAT member is Complete: the hand-back step check fails. | Inv. 29's NOT COVERED "a second arrival while the job runs is chased on the pump (QBX-494)" and §1.6's limits; shell inv. 102 if it names it; inv. 29's "read only once Complete" becomes per member. | ~2000-3000 |
-| **M4** | **The record type** (§3.2, O3, O4, O6), stream reads only: the alignment line as the track output's record on top of QBX-493's always-running history, then the bypass line as the insert input's record; `twLiveInputHistory` reads it. The material domain and gaps are present; no material reader yet. **Depends on QBX-493 merged.** | New: unit tests of the record (stream read equals `runDelayLine()` sample for sample, including the crossfade and fade-in; the timeline zeroed at a reposition; carry by identity). Keeps: QBX-452/442 gates, QBX-493's gates, the D12 crossfade gates, the pinned baseline. | (a) read by material instead of stream: the lag-move cells and the equality test fail; (b) drop the fade-in below `validFrom`: QBX-493's no-hole gate and O6's test fail; (c) carry by plan index instead of identity: the carry tests fail. | `twliveplan.h:369-403` (DelayLine prose); plan 60 §3.4 dated correction; playback inv. 24's sentence on `timeline`. | ~800-1200 |
-| **M4b** | **The skipped range of a shrink reads as missing** (§3.2, A4). **Behaviour change**, small. Depends on M0 (the pinned cell), not on M4. After a successful `catchUpLive()` over a shrink (`twlivejoin.cc:328-332`), the skipped material is no longer read back from stale ring indices; a later grow reads it as missing, with A4's silence and fade-in, counted in `missingFrames`. Run first on main to confirm the stale read the code shows. | New: the pinned cell flips; a `playback_test` unit case (shrink by S, then grow by more than S within 1 s, during a re-chase): no frame from the stale range is played; `missingFrames` grows by the skipped range. Keeps: QBX-486/488/490/492 gates. | (a) leave `histFrom_` and the ring as they are: the unit case reads stale frames and fails; (b) move the floor up past the whole history instead of marking the range: the case's `missingFrames` is too large and fails. | Inv. 36 (b) / inv. 29's QBX-492 correction: one sentence on a shrink then grow. | ~150-300 |
-| **M5** | **The generator history onto the record**, with the material reader: `hist_` and the taps (QBX-490/492) become the generator's own-output record (material domain, written in material order as today); `histFrom_` becomes `floor`, M4b's skipped range becomes a gap. `rampFrom_`, `xOld_`/`xDone_` and `glagDone_` stay with the job's seam assembly (§3.2, N3). Bit-identical to M4b. **Depends on M4b.** | Keeps: QBX-486/488/490/492 gates, `live_arrival_lag_grow`, `live_arrival_second_arm`, the pinned baseline; `missingFrames`/`heldFrames` unchanged. New: unit tests of the material read (missing below `floor`, at the frontier and in a gap; a grow reads history once, nothing written twice). | (a) write from the pump while the job owns it: P1/O3 fail; (b) drop the 1 s capacity floor: QBX-490's repeat gate fails; (c) ignore gaps: M4b's unit case fails. | Inv. 29 (QBX-492 correction) and 36 (b) wording on "a 1 s history"; `twlivejoin.h:160-210` comments. | ~700-1200 |
+| **M3** | **QBX-494: a second arrival joins the running join** (A3, §3.5). **Behaviour change.** A second member set with its own plan, built by the pump at the adoption, handed in through a single slot (unclaimed = the pump's; a third arrival is combined into an unclaimed member; a cancel reclaims the slot) and claimed by the worker at its next step boundary; NEW per-member state (plan, buffers, owner entries, Pending/Running/Complete/HandedBack/Dropped/Cancelled, own frontier, reopen); members interleaved, each handed back at its own frontier; the tail addresses (member, entry). | New: the arm x Job-arriving cells flip in the baseline; `live_arrival_second_arm` asserts no chase on the pump and the staying lane never dark; a unit gate on the §3.5 fixture (the first arrival's catch-up much longer than the second's chase + catch-up): the second is heard before the first's hand-back; a third arrival while the second is unclaimed (combined member) and while it is claimed (own member); a cancel with the slot full (the member freed, none leaked: ASan in the threaded run); a disarm of a claimed member's track (the tail attaches by member and entry); a hand-in after the job is Complete and before its hand-back (the job reopens and is re-posted; the member is claimed and heard); a hand-in while a cancelled job's worker is still inside its last block (the member is posted as a new job, never chased on the pump). Keeps: QBX-460/486/488/490/492 gates. | (a) chase the second arrival on the pump: the lane-dark check fails; (b) start the member only after the first job's hand-back (queued): on the §3.5 fixture it is heard after the hand-back, and the gate fails; (c) resize the job's own arrays instead of handing in: the unit test with a worker inside a chase step fails (or ASan in the threaded run); (d) drop the third arrival when the slot is full: it is never heard, and the gate fails; (e) read a member's buffer before THAT member is Complete: the hand-back step check fails; (f) publish without re-posting: the hand-in-after-Complete gate never hears the member; (g) send the arrival to the pump when the job is cancelled: the lane-dark check fails in the cancelled-last-block gate. | Inv. 29's NOT COVERED "a second arrival while the job runs is chased on the pump (QBX-494)" and §1.6's limits; shell inv. 102 if it names it; inv. 29's "read only once Complete" becomes per member. | ~2000-3000 |
+| **M4** | **The record type** (§3.2, O3, O4, O6), stream reads only: the alignment line as the track output's record on top of QBX-493's always-running history, then the bypass line as the insert input's record; `twLiveInputHistory` reads it. The material domain is present; no material reader yet. **Depends on QBX-493 merged.** | New: unit tests of the record (stream read equals `runDelayLine()` sample for sample, including the crossfade and fade-in; the timeline zeroed at a reposition; carry by identity). Keeps: QBX-452/442 gates, QBX-493's gates, the D12 crossfade gates, the pinned baseline. | (a) read by material instead of stream: the lag-move cells and the equality test fail; (b) drop the fade-in below `validFrom`: QBX-493's no-hole gate and O6's test fail; (c) carry by plan index instead of identity: the carry tests fail. | `twliveplan.h:369-403` (DelayLine prose); plan 60 §3.4 dated correction; playback inv. 24's sentence on `timeline`. | ~800-1200 |
+| **M4b** | **The skipped range of a shrink keeps its material** (§3.2, §9 Q7 option A). **Behaviour change**, small. Depends on M0 (the pinned cell), not on M4. Run first on main to confirm the stale read the code shows. Then a shrink within `catchUpLive()`'s gap bound brings the generator through the skipped range with `bringForward_()`, writing the history, instead of discarding a catch-up's output; beyond the bound, today's `histFrom_ = need0` path stays. (Option B, if the author chooses it: the range is marked and reads as missing with A4.) | New: the pinned cell flips; a `playback_test` unit case (shrink by S, then grow by more than S within 1 s, during a re-chase): the replay plays the real material of the skipped range, matching a reference render frame for frame, with no stale frame and no added `missingFrames`; the generator's run after the shrink matches today's within the step bound (a block-size-dependent plugin may differ, measured and stated). Keeps: QBX-486/488/490/492 gates. | (a) leave `histFrom_` and the ring as they are: the unit case reads stale frames and fails; (b) render through the range without writing the history: the same; (c) ignore the gap bound: a long skip renders past `maxGap` on the worker, and the bound case fails. | Inv. 36 (b) / inv. 29's QBX-492 correction: one sentence on a shrink then grow. | ~150-300 |
+| **M5** | **The generator history onto the record**, with the material reader: `hist_` and the taps (QBX-490/492) become the generator's own-output record (material domain, written in material order as today); `histFrom_` becomes `floor` (after M4b the history is contiguous, so there is no gap). `rampFrom_`, `xOld_`/`xDone_` and `glagDone_` stay with the job's seam assembly (§3.2, N3). Bit-identical to M4b. **Depends on M4b.** | Keeps: QBX-486/488/490/492 gates, `live_arrival_lag_grow`, `live_arrival_second_arm`, the pinned baseline; `missingFrames`/`heldFrames` unchanged. New: unit tests of the material read (missing below `floor` and at the frontier; a grow reads history once, nothing written twice). | (a) write from the pump while the job owns it: P1/O3 fail; (b) drop the 1 s capacity floor: QBX-490's repeat gate fails; (c) write the bring-forward's frames at the wrong material index: M4b's unit case fails. | Inv. 29 (QBX-492 correction) and 36 (b) wording on "a 1 s history"; `twlivejoin.h:160-210` comments. | ~700-1200 |
 | **M6** | **Rendered-ahead buffers as records**: the join root and tail buffers (sums, stream), and the re-chase buffer as its OWN stream record of the assembled output (replay, seam crossfade and fade-in still made by the job, §3.2 N3), each written ahead with a frontier. The join → tail hand-over (inv. 35/36) passes a record. | Keeps: QBX-454 (bit-identical through the hand-back), QBX-481/485/487 seek/wrap gates, inv. 35/36 gates, `live_disarm_mid_rechase`, the pinned baseline. | (a) read at/after the frontier: QBX-454 (1) fails; (b) hand the tail a record shifted by a block: P4 fails; (c) move the seam crossfade to the reader: the A9-class fade-state gates (`CONTRACT.md:2000-2004`, (C2)) fail. | Inv. 22 (the buffer paragraph), 29, 35, 36. | ~1000-1800 |
 | **M7** | **One worker job** (§3.3): `twLiveTail` and `twLiveJoin` merged into `twLiveJob` with per-member direction and M3's hand-in; two worker threads stay. | Keeps: every live gate, the pinned baseline; adds the chosen triples nightly. Monitor-side cells: `live_*` qxa only. | (a) a direction change that re-chases: the re-chase count gate fails; (b) a Departing member left as Arriving: the claim never comes and the tail cells fail. | Inv. 22 "BUILT TO BE REUSED" (done), invs. 29, 31, 33-36 consolidated into one job rule plus the direction table; the `twlivetail.h`/`twlivejoin.h` class headers. | ~1500-2500 (net negative) |
 | **M8** | **Consolidation**: the pairwise invariants 31-36 rewritten as consequences of O1-O6 plus the job directions; every NOT COVERED item is either a passing sweep cell, a ticketed failing cell, a monitor-side cell covered by `live_*`, or a §7 entry. | Keeps: everything. New: a check that every NOT COVERED item in `playback/CONTRACT.md` names one of those. | The new check: delete one cell id and watch it fail. | `playback/CONTRACT.md` invs. 22-36. | ~300-600, mostly prose |
@@ -964,16 +1012,30 @@ job merge.)
    (virtual clock, no sleeps); chosen triples nightly; a small threaded
    subset under load nightly (T7).
 
-7. **Does A4 cover material whose catch-up output was discarded?** (round-2
-   N2, M4b). After a lag shrink inside a re-chase, `catchUpLive()` renders
-   the skipped material but throws the output away, so the history holds
-   stale frames there. A later grow that reaches back into that range plays
-   them today (read from the code; M4b runs it first). Recommendation: yes,
-   treat it as never-rendered material, so A4's silence and 2.5 ms fade-in
-   applies. Alternative: keep the catch-up's output in the history, which
-   costs a copy per catch-up block on the worker and fills the gap with the
-   real material. If the author prefers that, M4b writes the catch-up's
-   output instead, and its gates change accordingly.
+7. **After a lag shrink inside a re-chase, what fills the skipped range in
+   the history?** (round-2 N2, round-3 Q7; M4b.) Today `catchUpLive()`
+   renders the skipped material and throws the output away, so the history
+   holds stale frames there, and a later grow that reaches back plays them
+   (read from the code by two reviews; M4b runs it first). Two options:
+   - **A, keep the material.** The shrink is handled in `heldBlock_` right
+     before `bringForward_()`, which already renders forward in blocks and
+     writes the history (`twlivejoin.cc:226-248`). Bringing the generator
+     through the skipped range that way costs the same render as
+     `catchUpLive()` plus one copy per block on the worker. There is no gap
+     list, no A4 dip, and no gap concept in the record. `catchUpLive()`'s
+     gap bound (`twpluginslotproc.cc:1532`) is kept, and where the catch-up
+     declines today, `histFrom_ = need0` handles it as now. Cost: the
+     generator is rendered in the job's block size rather than the
+     catch-up's chunking, so a block-size-dependent plugin may produce
+     slightly different samples after the shrink (M4b measures it).
+   - **B, treat it as never-rendered material**, so A4's silence and 2.5 ms
+     fade-in applies, counted. Cost: an audible dip that need not exist, and
+     a gap list in the record.
+   **Recommendation: A** (changed from round 2's B, on the round-3
+   reviewer's argument). A4 was decided for material the job never
+   rendered. Here the material IS rendered, at the same cost, and throwing
+   it away is what creates the dip. Keeping it fits the no-dropped-material
+   conventions (`2d71bf90`) better, and it keeps the record simpler.
 
 ---
 
@@ -1053,7 +1115,7 @@ and are resolved:
   twice, so only "missing" is defined. Older/Newer, the overlap test and M5's
   old arm (b) are removed. The skipped range after a shrink, where today's
   code reads stale ring frames (`twlivejoin.cc:328-332`, `readHistory_()`;
-  read from the code, not run), becomes a gap. That is a behaviour change,
+  read from the code, not run), becomes a gap (superseded in round 3: Q7 option A keeps the material). That is a behaviour change,
   so it gets its own milestone, M4b: pinned in M0, confirmed by a run, then
   flipped, with the author asked in Q7. M5 is bit-identical to M4b.
 - **N3** (the re-chase buffer merged with the history would move seam
@@ -1074,3 +1136,27 @@ and are resolved:
   per-member read rule, the aggregate job state, and the tail addressing
   entries as (member, entry). M3 is re-estimated at 2000-3000 lines, with
   new gates and arms (d) and (e).
+
+### 11.2 Round 3 (review of `4a3d1417`)
+
+The third review found N1-N5 fixed. It confirmed the stale-history defect
+from the code (still unrun; M4b runs it first), found M4b's order sound, the
+two-domain record sound, and no race or ABA in the slot CAS. It raised two
+findings and a view on Q7, all checked against the code:
+
+- **R1** ("both outcomes are deterministic" was false after a release on
+  "blocked", because `pumpTake()` and `waitIdle()` time out on the wall
+  clock): under the sweep's seam those budgets run on the virtual clock, so
+  waits end only when `busy_` clears. The timeout paths get cells of their
+  own, and the 2 s hang limit is the only real-time bound. Inv. 35's
+  deferral moved from "blocked" to "the wake returned" (§3.4).
+- **R2** (no rule for a hand-in after the worker has let a Complete job go,
+  nor for a cancelled job's last block in flight): publishing re-posts the
+  job, reopening it if Complete (`reopen()` plus `post()`, with `postSeq_`
+  closing the race). A refused reopen, or a cancelled job, gets the member
+  posted as a NEW job that the worker takes after the old job's last block;
+  never the pump. M3 gains both gates and arms (f) and (g). The pump-side
+  reclaim is a plain `exchange(nullptr)`, as suggested (§3.5).
+- **Q7**: both options are stated with the reviewer's argument. The
+  recommendation changed to A (keep the material through `bringForward_()`),
+  so the record has no gap list, and M4b, M5, O4 and O6 follow.
