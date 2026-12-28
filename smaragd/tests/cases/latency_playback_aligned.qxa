@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: realtime -->
 <!--
   PROPOSAL 60 M6 (QBX-411, folded into M4's PR): PLAYBACK READS THE ROOT AT
   P + path(root) (D2, D11). A LATENT INSERT COSTS PLAYBACK NOTHING: THE LAG IS

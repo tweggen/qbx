@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: realtime -->
 <!--
   fix/loop-behaviour, issue g (G5). THE GROWING CLIP WHILE RECORDING A LOOP
   STARTED PARTWAY IN also stays inside the cycle region — the shape CLAUDE.md

@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: realtime -->
 <!--
   QBX-432 (the author's rule piano-roll-lit-keys-input-and-playback; eventui
   inv. 23): THE PIANO ROLL'S KEYS LIGHT UP, IN TWO SHADES.

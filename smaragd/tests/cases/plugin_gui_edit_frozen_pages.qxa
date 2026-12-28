@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: realtime -->
 <SActionScript version="1" name="plugin_gui_edit_frozen_pages">
 
   <!-- QBX-226: A KNOB TURNED IN A PROCESSING CLAP PLUGIN'S OWN EDITOR IS

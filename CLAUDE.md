@@ -64,7 +64,7 @@ or headless tests hang until they time out.
 
 `./ci/gates.sh` runs all of it in one command, and CI runs that same script, so
 the checklist below and what gets enforced cannot drift apart.
-`./ci/gates.sh --static` is just the nine checkers (seconds, needs only
+`./ci/gates.sh --static` is just the ten checkers (seconds, needs only
 python3 and bash). The commands below are what the script does, kept here because
 knowing them matters when one of them fails.
 
@@ -78,6 +78,7 @@ python3 tools/check_product_name.py
 python3 tools/check_pathroot.py
 python3 tools/check_root_resolution.py
 python3 tools/check_pref_groups.py
+python3 tools/check_realtime_labels.py
 python3 tools/check_build_generator.py      # runs ci/build.sh in a fake checkout
 ctest --test-dir smaragd/build -j4 --output-on-failure   # scale -j to the machine
 ```
@@ -119,6 +120,20 @@ in the commit that adds it.
 so the rule that Windows without ninja stops before configuring (never CMake's
 default, Visual Studio) is gated on Linux. A change to `_env.sh`'s toolchain or
 generator logic adds a scenario there.
+
+**Two tiers (QBX-510).** A case whose result depends on wall-clock scheduling
+carries the CTest label `realtime` (a qxa says `<!-- ctest-label: realtime -->`
+after its prolog; five engine tests are labelled in `tw303a/CMakeLists.txt`).
+Before a PR, run `./ci/gates.sh --fast --also '<regex>'`: everything except
+that tier, plus the realtime cases your change adds or touches, a few times.
+The tier itself runs continuously after merge on the latest main
+(`tools/rt_runner.sh`); a case it flags is bisected first-parent
+(`tools/rt_bisect.sh <case> <good> <bad>`) and fixed forward by a follow-up
+PR, never reverted. The author's metric is time to delivery. Plain
+`./ci/gates.sh` (CI) still runs both tiers. `check_realtime_labels` makes every
+case that drives the clock (transport, record, arm, live input) declare
+`realtime` or `not-realtime: <reason>`, so a new case cannot slip into the
+fast tier unnoticed. The details are in `docs/LINUX_GATE.md`.
 
 To pin a flake, run `smaragd/tests/repeat_test.sh <bin> <case.qxa> [N] [workers]`
 from `smaragd/tests/cases/`. For record and live cases, loop `ctest -R` instead.

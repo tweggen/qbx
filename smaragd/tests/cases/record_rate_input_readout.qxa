@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: realtime -->
 <!--
   QBX-417, the input-side twin of QBX-408 (proposal 60 M9, trap T5). THE
   LATENCY READOUT SHOWS THE INPUT TERM THE TAKE IS PLACED WITH, when the input

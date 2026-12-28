@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: not-realtime: place-recording drives the placement seam synchronously; no clock -->
 <!--
   §3.1 STEP 5: FOR A CYCLE SPAN THE TAKE EXTENT IS THE WHOLE CYCLE, even when
   the performer stopped partway through it (QBX-180 / P2).

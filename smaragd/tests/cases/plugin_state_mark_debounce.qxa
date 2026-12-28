@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: realtime -->
 <SActionScript version="1" name="plugin_state_mark_debounce">
 
   <!-- QBX-435: A PLUGIN'S STATE MARK IS DEBOUNCED AND COMPARED (the author's

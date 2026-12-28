@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: realtime -->
 <!--
   Proposal 45 M3, AC3.6 / T18: FLIPPING LINEAR AND CLOSURE WHILE THE TRANSPORT
   RUNS COSTS AT MOST THE HOUSE BOUND OF 1024 FRAMES, IN BOTH DIRECTIONS.

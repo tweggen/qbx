@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: realtime -->
 <!--
   QBX-341: THE MIDI-OUT PUMP NEVER SENDS A NOTE ON AT VELOCITY 0.
 

@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: realtime -->
 <!--
   QBX-424 (the author's rule heard-playhead-hold-and-settle; shell inv. 6):
   THE HEARD PLAYHEAD HOLDS AT PLAY AND SETTLES AT STOP.

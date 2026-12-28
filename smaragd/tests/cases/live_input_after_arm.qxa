@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: realtime -->
 <!--
   QBX-465, shell CONTRACT inv. 107. AN INPUT PICKED AFTER THE ARM IS HEARD,
   AND SO IS A CHANNEL CHANGED WHILE MONITORED, on a driver that opens only the

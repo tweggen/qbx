@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: realtime -->
 <!--
   QBX-386, gate 2. AN ARMED TRACK'S CONTROLLER IS UNPLUGGED AND PLUGGED BACK
   IN: THE NEXT NOTE IS HEARD WITH NO RE-ARM (shell inv. 95).

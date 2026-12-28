@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: realtime -->
 <!--
   Proposal 56 Q6 (QBX-272): GATES Q6.2, Key view on a program WITH zones.
   "Key view on a program with zones: a one-key zone on the last key played."

@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: realtime -->
 <!--
   Proposal 45 M3, AC3.3 / D4b: the LINEAR REFERENCE. With a clean master the
   ring BYPASSES the master lane and reads 0.082071 - half what

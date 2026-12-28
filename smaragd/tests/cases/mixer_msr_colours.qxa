@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: not-realtime: arms a track to read the strip button colours; no clock -->
 <!--
   QBX-395: THE MIXER STRIP'S M/S/R LOOK LIKE THE TRACK HEAD'S. Mute lights
   red, Solo yellow, Record red, with the same legible letter, and released they

@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: realtime -->
 <!--
   QBX-386, gate 3. THE MIDI RECORDER RECORDS AFTER ITS PORT COMES BACK, with no
   re-arm (shell inv. 95).

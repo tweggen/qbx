@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: realtime -->
 <!--
   Proposal 58 (QBX-330, QBX-247): AUDIO RECORDED INTO AN ARRANGEMENT that the
   master plays loop-wise - the audio twin of arr_record_midi_master.qxa.

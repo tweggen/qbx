@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: realtime -->
 <!--
   PROPOSAL 60 M10 (QBX-414, D3, D13, D14): LIVE PATHS ARE ALIGNED WITH EACH
   OTHER, WITH CONSTRAIN OFF AND ON.

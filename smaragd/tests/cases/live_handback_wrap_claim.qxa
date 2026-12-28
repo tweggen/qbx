@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: realtime -->
 <!--
   QBX-487 (playback inv. 34 as amended; the author's seek-inside-handback-no-gap):
   A CYCLE WRAP AFTER THE MONITOR HAS CLAIMED A LIVE DISARM TAIL LEAVES NO GAP.

@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: realtime -->
 <!--
   QBX-408 (proposal 60 M9). A 44.1 kHz PROJECT RECORDED ON A 48 kHz DEVICE:
   the take is placed by the one output-latency conversion,

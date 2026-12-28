@@ -5,6 +5,20 @@
 #
 #     ./ci/gates.sh --static   # the static checkers only (seconds, no deps)
 #     ./ci/gates.sh            # build + the checkers + ctest
+#     ./ci/gates.sh --fast [--also <regex>]
+#                              # build + the checkers + ctest WITHOUT the
+#                              # `realtime` tier, plus the realtime cases the
+#                              # regex names (QBX-510)
+#
+# THE TWO TIERS (QBX-510, the author's decision of 2026-12-28: real-time cases
+# run continuously after merge, a breakage is bisected and fixed forward; the
+# metric is time to delivery). A case labelled `realtime` (the qxa marker
+# `<!-- ctest-label: realtime -->`, or the five engine tests tw303a labels) asserts
+# something wall-clock scheduling can change. Those are most of the suite's
+# time and nearly all of its load flakes. `--fast` is the pre-PR tier: it
+# leaves them out, except the ones `--also` names (the cases your change
+# touches), and tools/rt_runner.sh runs the whole tier on every new main.
+# Plain gates.sh -- what CI runs -- is unchanged and still runs everything.
 #
 # The logic lives here and not in a workflow file (plan 50, D6): a move off
 # GitHub should rewrite the YAML that CALLS this, not re-implement the gate.
@@ -20,11 +34,21 @@ set -euo pipefail
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_DIR"
 
+usage() { echo "usage: ci/gates.sh [--static | --fast [--also <ctest-regex>]]" >&2; exit 2; }
 STATIC_ONLY=""
-[ "${1:-}" = "--static" ] && STATIC_ONLY=1 && shift
-if [ $# -gt 0 ]; then
-    echo "usage: ci/gates.sh [--static]" >&2; exit 2
-fi
+FAST=""
+ALSO=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --static) STATIC_ONLY=1 ;;
+        --fast)   FAST=1 ;;
+        --also)   [ $# -ge 2 ] && [ -n "$2" ] || usage; ALSO="$2"; shift ;;
+        *)        usage ;;
+    esac
+    shift
+done
+[ -n "$STATIC_ONLY" ] && { [ -n "$FAST" ] || [ -n "$ALSO" ]; } && usage
+[ -n "$ALSO" ] && [ -z "$FAST" ] && usage
 
 say() { printf '\n=== %s ===\n' "$*"; }
 
@@ -77,7 +101,7 @@ run_static() {
     local t rc
     for t in check_layering check_logging check_includes check_tempo_authority \
              check_product_name check_pathroot check_root_resolution \
-             check_pref_groups check_build_generator; do
+             check_pref_groups check_realtime_labels check_build_generator; do
         printf '  %-24s' "$t"
         rc=0
         python3 "tools/$t.py" >"$LOG_DIR/$t.log" 2>&1 || rc=$?
@@ -145,10 +169,35 @@ fi
 # nothing. Cleared first, so a green run never leaves an earlier run's there.
 FAILED_CASES_DIR="${FAILED_CASES_DIR:-smaragd/build/failed-cases}"
 rm -rf "$FAILED_CASES_DIR"
-if ! ctest "${CTEST_ARGS[@]}"; then
+collect_and_fail() {
     say "Collecting failed cases into $FAILED_CASES_DIR"
     python3 ci/collect_failed.py smaragd/build "$FAILED_CASES_DIR" || true
     exit 1
+}
+# An --also regex that names no realtime case is an error, and it is found
+# before the long run, not after it: a typo would otherwise gate nothing and
+# say nothing.
+if [ -n "$ALSO" ]; then
+    ALSO_N=$(ctest --test-dir smaragd/build -N -L realtime -R "$ALSO" | sed -n 's/^Total Tests: *//p')
+    if [ "${ALSO_N:-0}" -eq 0 ]; then
+        echo "  --also '$ALSO' names no realtime case (ctest -N -L realtime -R '$ALSO')"; exit 1
+    fi
+fi
+if [ -z "$FAST" ]; then
+    ctest "${CTEST_ARGS[@]}" || collect_and_fail
+else
+    # Everything but the real-time tier...
+    echo "  fast tier: leaving out the \`realtime\` label (tools/rt_runner.sh runs it after merge)"
+    rc=0
+    ctest "${CTEST_ARGS[@]}" -LE realtime || rc=$?
+    # ...plus the real-time cases the change touches. A second ctest, because a
+    # label exclusion and a name selection do not OR in one invocation; -L
+    # realtime keeps it from re-running a fast-tier case the regex also names.
+    if [ -n "$ALSO" ]; then
+        say "ctest --also '$ALSO' ($ALSO_N realtime case(s))"
+        ctest "${CTEST_ARGS[@]}" -L realtime -R "$ALSO" || rc=$?
+    fi
+    [ "$rc" -eq 0 ] || collect_and_fail
 fi
 
-say "Pass"
+if [ -n "$FAST" ]; then say "Pass (fast tier: the realtime label was not run${ALSO:+ except --also '$ALSO'})"; else say "Pass"; fi

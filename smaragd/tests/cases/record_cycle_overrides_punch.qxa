@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: realtime -->
 <!--
   QBX-174 (plan 53 G12). CYCLE OVERRIDES PUNCH. With a valid range and BOTH
   toggles on, the range is the LOOP - one take per pass, on both halves of

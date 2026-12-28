@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: realtime -->
 <SActionScript version="1" name="plugin_state_edit_frozen_pages">
 
   <!-- QBX-435: A PLUGIN STATE CHANGE THAT IS NOT A PARAMETER (CLAP

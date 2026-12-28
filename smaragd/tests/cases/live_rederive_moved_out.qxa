@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: realtime -->
 <!--
   QBX-385, shell CONTRACT inv. 94. AN INSTRUMENT MOVED OUT OF A LIVE TRACK IS
   HANDED BACK: ITS NEW TRACK RENDERS ITS OWN CLIPS.

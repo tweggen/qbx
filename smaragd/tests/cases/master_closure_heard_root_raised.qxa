@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: realtime -->
 <!--
   Proposal 45 M3, AC3.3 / D4b: THE ROOT-PRESENCE DISCRIMINATOR. Identical to master_closure_heard_root but for the unarmed track at -6 dB. Over one whole input loop (QBX-239): 2 x sqrt(0.066661^2 + 0.115752^2) = 0.267151, a factor of 1.5115. The two bands do not overlap.
 
