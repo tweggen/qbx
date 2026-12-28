@@ -409,6 +409,14 @@ to the questions it raised (2026-12-28; §9).
   Rejected: inheritance cannot make a plugin's chase run faster, one critical
   section can be 4 s long, and the pump must not wait at all, boosted or not
   (§3.6).
+- **Least remaining distance first** as the within-class pick rule (the
+  member nearest its hand-back goes first). Rejected: a long arrival could be
+  pushed back by each further short one, without bound. Earliest `want`
+  (deadline order) was rejected too: `want` is never moved after a miss
+  (`joinLate_` is only a counter, `twlivepump.cc:2861-2863`; `retargetRechase`
+  and `retargetArrival`, `twlivejoin.cc:171, 185`, change a lag, not the
+  target), so the first arrival would always win and nothing would
+  interleave. Round-robin within a class is used instead (§3.5, M3).
 - **One pool shared with `CaptureRevalidator`.** Rejected: that pool is a
   fixed-priority heap with no deadlines
   (`tw303a/schedule/include/tw/schedule/capture_revalidator.h:36-49`), and its
@@ -949,7 +957,9 @@ design:
   in either design. The difference is what follows. **Joined**: the worker
   interleaves the members step by step (the second's chase, then each one's
   catch-up block alternately), and each member hands back at its own
-  frontier (the per-member state above). **Queued**: the second starts only
+  frontier (the per-member state above). The pick rule (stated identically
+  in M3): among members whose resources are free, the class first by O10
+  (Departing, then Re-chased, then Arriving); within a class, ROUND-ROBIN among the class's ready members, one step each in turn (no starvation, no target arithmetic, deterministic). **Queued**: the second starts only
   after the first member has handed back. The gate defines its bound so the
   two separate: a first arrival whose remaining catch-up (after its chase)
   is much longer than the second's chase plus catch-up. A joined second
@@ -1075,12 +1085,10 @@ Capacity can shorten waiting; it cannot shorten the chain.
   of §3.5 isolates it. **The pick rule is defined here, once**: among members
   whose resources are free, `workerStep()` takes the class first by O10
   (Departing, then Re-chased, then Arriving: the class that sheds last is
-  served first); within a class, the earliest CURRENT hand-back target, which
-  is re-targeted after a miss as `joinLate` does today, never the original
-  `want`. "Resources free" READS ownership (§3.1) and the claim holds
+  served first); within a class, ROUND-ROBIN among the class's ready members, one step each in turn (no starvation, no target arithmetic, deterministic). "Resources free" READS ownership (§3.1) and the claim holds
   (seek/wrap, take-over); it never try-locks a slot mutex.
 - **M7**: `twLiveJob` carries, per member, a release position, a deadline
-  (O9's, per direction), the resources it holds, and its direction, as
+  (O9's, per direction, kept for O9's accounting only, never for picking), the resources it holds, and its direction, as
   explicit fields. It keeps M3's pick rule unchanged; M7 adds no rule of its
   own. It also owns the counter M9's entry needs: per member, the frames it
   was READY (released, resources free) while the worker ran a step of a
@@ -1151,6 +1159,12 @@ named, under the number the parent session assigns then.
 ---
 
 ## 5. Fixture and gate tooling
+
+- **Where a miss is observed.** P4's per-track tap sits in the pump's render,
+  while O9 counts at what the RT consumed (the ring). The tap's frames are
+  therefore keyed by blocks that were committed to the ring AND consumed by
+  the RT: frames of a dead block (rendered too late and dropped) never reach
+  the worker or role accounts and land in the pump class only.
 
 - **The sweep** (M0) lives in `playback_test` as a generated family, one
   ctest entry per event pair (so a failure names its cell and runs alone),
@@ -1583,3 +1597,19 @@ against `e866623b` and held.
 - **V6.** M9's entry needs a real-clock measurement and M7's counter
   (ready, resources free, worker on a disjoint member = capacity miss;
   otherwise resource miss).
+
+### 11.9 Round 9 (review of `2d25253d`)
+
+- **W1.** The within-class pick rule cited a mechanism that does not exist:
+  `joinLate_` is only a counter bumped at a late hand-back
+  (`twlivepump.cc:2861-2863`), `want` never moves after a miss, and
+  `retargetRechase()`/`retargetArrival()` (`twlivejoin.cc:171, 185`) change a
+  lag, not the target. With `want` unmoved the first arrival would always
+  win, contradicting §3.5's interleaving and failing M3's gate. Resolved
+  (reviewer's decision, consistent with A3; no new author rule): within a
+  class, round-robin among the ready members. Stated identically in §3.5 and
+  M3; the `joinLate` reference is gone; M7's deadline field is for O9's
+  accounting only. "Least remaining distance first" and earliest `want` are
+  listed as rejected in §2.1.
+- **Note.** §5 now says the tap's frames are keyed by blocks committed and
+  consumed, so frames of a dead block land in the pump class only.
