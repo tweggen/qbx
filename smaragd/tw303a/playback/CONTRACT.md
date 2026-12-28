@@ -2228,7 +2228,10 @@ Invariants:
     forced timeout (`setUnboundedWaitsForTest`, `forceWaitTimeoutForTest`,
     counters), `LiveGraphPump::joinHoldsForTest`/`joinStateForTest`.
     MEASURED (QBX-498, main 103ff4d6): 134 cells, 52 pass, 82 fail, 0
-    unreached; P1=0 in every cell. Sabotaged: the pump rendering a masked
+    unreached; P1=0 in every cell. Re-pinned on 45d6a6b8 (QBX-497): one
+    cell moved, `arriving.complete.disarm` P3=0 -> P3=1 (the departing
+    track cut hard to silence for 2401 frames at the hand-off, then its
+    tail fades in): 51 pass, 83 fail. Sabotaged: the pump rendering a masked
     track (P1 in 51 cells), the re-chase fade skipped (P3 in 30), one tail
     block dropped (P4 in 47), the observer off (134 silent), the park off
     (44 unreached), the wake on the parked worker's thread (the two

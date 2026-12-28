@@ -13,7 +13,8 @@
 // gives; lock = wakes that blocked on a lock; to = wait timeouts or hangs.
 // A cell that passes reads "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0".
 //
-// Measured at QBX-498 on main 103ff4d6: 134 cells, 52 pass, 82 fail, 0
+// Measured at QBX-498 on main 103ff4d6 and re-pinned on 45d6a6b8 (one cell
+// moved, D8): 134 cells, 51 pass, 83 fail, 0
 // unreached, P1=0 in every cell. The failing families (the PR lists them):
 //  D1 an arriving light track (kid) comes in with a hard step, unfaded (13);
 //  D2 after a seek or a wrap a track with an alignment delay plays
@@ -27,6 +28,10 @@
 //  D6 a second departure under a running tail (lat disarmed) steps;
 //  D7 an alignment change after a take-back (takenback.*.align*) and after a
 //     reopened re-chase plays misplaced material;
+//  D8 (moved by QBX-497 / #596, main 45d6a6b8; passed on 103ff4d6): the
+//     disarm of a track whose arrival job is Complete cuts it hard to
+//     silence at the hand-off for 2401 frames (its alignDelay + 1), then
+//     its tail fades in: arriving.complete.disarm;
 //  QBX-509: pump.steady.seekaligngrow (a seek, then an alignDelay grow of G
 //     within G frames).
     { "pump.steady.arm", "P1=0 P2=0/0/0 P3=1 P4=0 lock=0 to=0" },
@@ -45,7 +50,7 @@
     { "arriving.cancelled.arm", "P1=0 P2=1000/0/0 P3=2 P4=5802 lock=0 to=0" },
     { "arriving.posted.disarm", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
     { "arriving.inblock.disarm", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
-    { "arriving.complete.disarm", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
+    { "arriving.complete.disarm", "P1=0 P2=0/0/0 P3=1 P4=0 lock=0 to=0" },   // D8 (moved by #596)
     { "arriving.reopened.disarm", "P1=0 P2=0/0/0 P3=0 P4=1 lock=0 to=0" },
     { "arriving.cancelled.disarm", "P1=0 P2=1000/0/0 P3=1 P4=0 lock=0 to=0" },
     { "arriving.posted.laggrow", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
