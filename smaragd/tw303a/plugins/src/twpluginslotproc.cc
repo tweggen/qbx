@@ -14,6 +14,39 @@
 
 namespace audio {
 
+// ------------------------------------------- the run observer (QBX-498, test seam)
+
+namespace {
+thread_local twLiveRole               t_liveRole = twLiveRole::None;
+std::atomic<twSlotObserverFn>         g_slotObserver{ nullptr };
+std::atomic<void *>                   g_slotObserverCtx{ nullptr };
+
+// One relaxed load and a branch when nothing is installed (the product).
+inline void observe( const twPluginSlotProcessor *p, twSlotCall::Method m,
+                     offset_t from, length_t len )
+{
+    const twSlotObserverFn fn = g_slotObserver.load( std::memory_order_relaxed );
+    if( !fn ) return;
+    twSlotCall c;
+    c.proc   = p;
+    c.method = m;
+    c.role   = t_liveRole;
+    c.from   = from;
+    c.len    = len;
+    fn( c, g_slotObserverCtx.load( std::memory_order_relaxed ) );
+}
+}  // namespace
+
+twLiveRoleScope::twLiveRoleScope( twLiveRole role ) : prev_( t_liveRole ) { t_liveRole = role; }
+twLiveRoleScope::~twLiveRoleScope() { t_liveRole = prev_; }
+twLiveRole twLiveRoleScope::current() { return t_liveRole; }
+
+void twPluginSlotProcessor::setObserverForTest( twSlotObserverFn fn, void *ctx )
+{
+    g_slotObserverCtx.store( ctx, std::memory_order_relaxed );
+    g_slotObserver.store( fn, std::memory_order_release );
+}
+
 twPluginSlotProcessor::twPluginSlotProcessor( tw303aEnvironment &env,
                                              Factory factory,
                                              const twPluginIoLayout &declaredIo )
@@ -1484,6 +1517,7 @@ bool twPluginSlotProcessor::chaseLive( offset_t startPos, int sampleRate, std::u
     if( sampleRate > 0 && sampleRate != preparedRate_ ) return false;
     ensureScratch_nolock();
     const offset_t mat = startPos - (offset_t)lag;
+    observe( this, twSlotCall::Chase, mat, 0 );   // QBX-498 test seam
     TW_LOGD( "plugins", "[slot] live chase EARLY to %lld (block at %lld, lag %u); "
              "reset + chase + pre-roll", (long long)mat, (long long)startPos, (unsigned)lag );
     repositionGenerator_nolock( mat, sampleRate, /*liveThread=*/true );
@@ -1530,6 +1564,7 @@ bool twPluginSlotProcessor::catchUpLive( offset_t startPos, int sampleRate,
     // an effect on the block's position.
     const offset_t at = isGenerator_ ? startPos - (offset_t)lag : startPos;
     if( at <= lastEnd_ || at - lastEnd_ > (offset_t)maxGap ) return false;
+    observe( this, twSlotCall::CatchUp, lastEnd_, (length_t)( at - lastEnd_ ) );   // QBX-498
     if( isGenerator_ ) {
         ensureScratch_nolock();
         catchUpGenerator_nolock( at, sampleRate );
@@ -1558,6 +1593,7 @@ bool twPluginSlotProcessor::renderLiveFadeOut( sample_t **out, length_t len, off
     if( sampleRate > 0 && sampleRate != preparedRate_ ) return false;
     const offset_t mat = startPos - (offset_t)lag;
     if( mat != lastEnd_ ) return false;
+    observe( this, twSlotCall::FadeOut, mat, len );   // QBX-498 test seam
     ensureScratch_nolock();
     renderedFrames_.fetch_add( (std::uint64_t)len, std::memory_order_relaxed );
     pageBlock_.clear();
@@ -2037,6 +2073,7 @@ void twPluginSlotProcessor::render( const sample_t *const *in, sample_t **out,
     // is its only legal renderer; anybody else gets silence and is counted.
     // Continuity state is deliberately untouched - see the header.
     if( liveOwned_ && !twRtThreadGuard::onLiveThread() ) {
+        observe( this, twSlotCall::Refused, startPos, len );   // QBX-498 test seam
         g_liveOwnedRefusals.fetch_add( 1, std::memory_order_relaxed );
         if( !loggedLiveRefusal_ ) {
             loggedLiveRefusal_ = true;
@@ -2116,6 +2153,7 @@ void twPluginSlotProcessor::render( const sample_t *const *in, sample_t **out,
     // QBX-435's witness of re-render cost; see renderedFrames(). Counted past
     // the QBX-476 deferral above, which renders nothing.
     renderedFrames_.fetch_add( (std::uint64_t)len, std::memory_order_relaxed );
+    observe( this, twSlotCall::Render, startPos, len );   // QBX-498 test seam
 
     // ---------------------------------------------------------- instruments
     //

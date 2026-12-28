@@ -129,6 +129,45 @@ protected:
     ~twLiveInputHistory() = default;
 };
 
+// TEST SEAM (QBX-498, plan 61 M0 and §5): THE RUN OBSERVER AND ITS ROLE TAG.
+//
+// Every call that ADVANCES a slot's run - render() (and the refusal the
+// ownership guard answers instead), chaseLive(), catchUpLive() and
+// renderLiveFadeOut() - is reported, while an observer is installed, as one
+// twSlotCall: the processor, the method, the position and length it covered,
+// and the ROLE of the party that made it. The role is a SCOPED thread-local
+// tag (twLiveRoleScope: set on entry to a party's step, restored on exit), not
+// a thread id: in a stepped harness the pump and its workers share one thread.
+// The live-lane interleaving sweep (playback_test --sweep) judges "one renderer
+// per processor" (its oracle P1) from this log. Nothing in the product installs
+// an observer; the product pays one relaxed load and a predictable branch per
+// call.
+enum class twLiveRole : int { None = 0, Pump = 1, Join = 2, Tail = 3, Freeze = 4 };
+
+class twLiveRoleScope {
+public:
+    explicit twLiveRoleScope( twLiveRole role );
+    ~twLiveRoleScope();
+    twLiveRoleScope( const twLiveRoleScope & )            = delete;
+    twLiveRoleScope &operator=( const twLiveRoleScope & ) = delete;
+    static twLiveRole current();
+private:
+    twLiveRole prev_;
+};
+
+class twPluginSlotProcessor;
+struct twSlotCall {
+    enum Method : int { Render = 0, Refused = 1, Chase = 2, CatchUp = 3, FadeOut = 4 };
+    const twPluginSlotProcessor *proc   = nullptr;
+    Method                       method = Render;
+    twLiveRole                   role   = twLiveRole::None;
+    offset_t                     from   = 0;
+    length_t                     len    = 0;
+};
+// Called on the rendering thread, under the slot's own lock; it must not call
+// back into the slot.
+using twSlotObserverFn = void ( * )( const twSlotCall &call, void *ctx );
+
 // The stateful core of one plugin slot: it owns the twPlugin instance(s), the
 // bypass flag, the prepare() state, the block chunking and the channel-mismatch
 // mapping.
@@ -295,6 +334,10 @@ public:
     //     `ms` first: a chase that slow on a real box, for a qxa.
     void setLiveChaseHookForTest( std::function<void( offset_t )> hook );
     static void delayLiveChasesForTest( int ms, int count );
+
+    // TEST SEAM (QBX-498): install (or, with null, remove) THE RUN OBSERVER
+    // (twSlotCall above), process-wide. Install it while nothing renders.
+    static void setObserverForTest( twSlotObserverFn fn, void *ctx );
 
     // THE RUN'S LAST FRAMES, FOR A FADE-OUT (QBX-482; plugins inv. 76,
     // playback inv. 33). A live-owned GENERATOR on a live thread whose run

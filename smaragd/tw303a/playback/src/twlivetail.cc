@@ -434,6 +434,74 @@ bool twLiveTail::unretake()
     return true;
 }
 
+// ---------------------------------------------- the waits' test seams (QBX-498)
+//
+// Plan 61 §3.4: the interleaving sweep parks a worker INSIDE its block and runs
+// the pump's wake on a second thread. It releases the worker when the wake
+// returns or reports itself blocked on it - blockedWaits, counted inside the
+// two real waiting loops below. With the waits UNBOUNDED the wake then waits
+// until the worker's block ends, never by timing out (up to the sweep's 2 s
+// hang limit, past which the wait gives up and counts a hang); a forced
+// timeout makes a chosen wait take its timeout path at once, so both outcomes
+// are deterministic cells. The product's budgets are unchanged: nothing here
+// acts until a test sets it.
+namespace {
+std::atomic<bool>          g_unboundedWaits{ false };
+std::atomic<int>           g_forceTimeoutAt{ 0 };
+std::atomic<std::uint64_t> g_blockedWaits{ 0 };
+std::atomic<std::uint64_t> g_forcedTimeouts{ 0 };
+std::atomic<std::uint64_t> g_waitTimeouts{ 0 };
+std::atomic<std::uint64_t> g_waitHangs{ 0 };
+constexpr int kWaitHangLimitMs = 2000;
+
+// A wait that found the worker busy: counted, and true when it is the one a
+// test forced to time out.
+bool noteBlockedWait()
+{
+    g_blockedWaits.fetch_add( 1, std::memory_order_seq_cst );
+    int n = g_forceTimeoutAt.load( std::memory_order_seq_cst );
+    while( n > 0 )
+        if( g_forceTimeoutAt.compare_exchange_weak( n, n - 1, std::memory_order_seq_cst ) ) {
+            if( n == 1 ) {
+                g_forcedTimeouts.fetch_add( 1, std::memory_order_relaxed );
+                return true;
+            }
+            return false;
+        }
+    return false;
+}
+
+std::chrono::steady_clock::time_point waitDeadline( std::chrono::microseconds budget )
+{
+    if( g_unboundedWaits.load( std::memory_order_relaxed ) )
+        budget = std::chrono::milliseconds( kWaitHangLimitMs );
+    return std::chrono::steady_clock::now() + budget;
+}
+
+void noteWaitExpired()
+{
+    if( g_unboundedWaits.load( std::memory_order_relaxed ) )
+        g_waitHangs.fetch_add( 1, std::memory_order_relaxed );
+    else
+        g_waitTimeouts.fetch_add( 1, std::memory_order_relaxed );
+}
+}  // namespace
+
+void twLiveTail::setUnboundedWaitsForTest( bool on ) { g_unboundedWaits.store( on ); }
+void twLiveTail::forceWaitTimeoutForTest( int nth ) { g_forceTimeoutAt.store( nth ); }
+std::uint64_t twLiveTail::blockedWaitsForTest() { return g_blockedWaits.load( std::memory_order_seq_cst ); }
+std::uint64_t twLiveTail::forcedTimeoutsForTest() { return g_forcedTimeouts.load(); }
+std::uint64_t twLiveTail::waitTimeoutsForTest() { return g_waitTimeouts.load(); }
+std::uint64_t twLiveTail::waitHangsForTest() { return g_waitHangs.load(); }
+void twLiveTail::resetWaitCountersForTest()
+{
+    g_forceTimeoutAt.store( 0 );
+    g_blockedWaits.store( 0 );
+    g_forcedTimeouts.store( 0 );
+    g_waitTimeouts.store( 0 );
+    g_waitHangs.store( 0 );
+}
+
 bool twLiveTail::pumpTake( int timeoutUs )
 {
     // Dekker with renderBlock(): the pump stores the hold and THEN reads
@@ -442,9 +510,14 @@ bool twLiveTail::pumpTake( int timeoutUs )
     // sees it busy and waits for its block to end.
     pumpHeld_.store( true, std::memory_order_seq_cst );
     if( !busy_.load( std::memory_order_seq_cst ) ) return true;
-    const auto until = std::chrono::steady_clock::now() + std::chrono::microseconds( timeoutUs );
+    if( noteBlockedWait() ) {   // QBX-498 test seam: a forced timeout
+        pumpHeld_.store( false, std::memory_order_seq_cst );
+        return false;
+    }
+    const auto until = waitDeadline( std::chrono::microseconds( timeoutUs ) );
     while( busy_.load( std::memory_order_seq_cst ) ) {
         if( std::chrono::steady_clock::now() >= until ) {
+            noteWaitExpired();
             pumpHeld_.store( false, std::memory_order_seq_cst );
             return false;
         }
@@ -455,7 +528,8 @@ bool twLiveTail::pumpTake( int timeoutUs )
 
 bool twLiveTail::waitIdle( int timeoutMs ) const
 {
-    const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds( timeoutMs );
+    auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds( timeoutMs );
+    bool blocked = false;   // QBX-498 test seam: counted once per wait that waits
     for( ;; ) {
         // The worker sets busy_ and THEN re-reads the state (renderBlock()),
         // both seq_cst; a canceller stores the state and THEN reads busy_.
@@ -470,7 +544,15 @@ bool twLiveTail::waitIdle( int timeoutMs ) const
         if( !busy_.load( std::memory_order_seq_cst ) && !pumpHeld_.load( std::memory_order_seq_cst ) &&
             state() != State::Running && jobClear )
             return true;
-        if( std::chrono::steady_clock::now() >= until ) return false;
+        if( !blocked ) {
+            blocked = true;
+            if( noteBlockedWait() ) return false;
+            until = waitDeadline( std::chrono::milliseconds( timeoutMs ) );
+        }
+        if( std::chrono::steady_clock::now() >= until ) {
+            noteWaitExpired();
+            return false;
+        }
         std::this_thread::sleep_for( std::chrono::microseconds( 200 ) );
     }
 }
