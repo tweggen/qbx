@@ -1389,6 +1389,10 @@ foreach(_liveinst live_instrument_play live_instrument_merge live_arm_loaded_ins
                   # moving).
                   live_flip_staying_member live_flip_staying_folder
                   live_flip_staying_latent
+                  # QBX-521 (shell inv. 97 item 3 (g)): a republish inside an
+                  # arm's re-freeze window (a latency change, a seek) keeps
+                  # the arm's flux, so the members that stay never go dark.
+                  live_republish_in_arm_window
                   # QBX-442 (playback inv. 24, plugins inv. 72): a live latent
                   # effect never starts on silence or stale state - a restart
                   # while live, a re-arm inside the tail, a seek, a folder.

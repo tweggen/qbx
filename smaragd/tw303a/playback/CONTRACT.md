@@ -374,6 +374,11 @@ Invariants:
     a fixed queue and freed on the main thread (`drainRetired()`), and the
     delay lines' rings move between plans instead of being copied - shell
     inv. 98 item 4 as amended.
+    AMENDED BY QBX-511 (2026-12-28): a ring is moved only out of a line the
+    PUMP owns in the plan it comes from; a worker's line there (a job
+    track's in the job's plan, a masked track's in the tail's plan,
+    `workerOwnsLine`) is copied, whatever the new plan's masks say - shell
+    inv. 98 item 4 as amended by QBX-511.
 
 16. THE PUMP PACES ON THE CLOCK, and FILLING THE RING UNTIL IT IS FULL IS
     WRONG. While PLAYING it keeps `[nextFrame, nextFrame + leadFrames)` covered
@@ -1028,9 +1033,8 @@ Invariants:
     SWEPT (QBX-498, inv. 37): a seek that cancels the join mid-block leaves
     the staying latent chain un-pre-rolled - `rechased.cancelled.disarm`
     P2=1000 P3=1 (lat silent 1000 frames, then a step; a defect, listed in
-    QBX-498; in `arriving.cancelled.seek`, P2=2048, the seek's republish
-    inside the arm's re-freeze window silences the whole lane first, inv.
-    37's R1).
+    QBX-498; since QBX-521 fixed inv. 37's R1, `arriving.cancelled.*` shows
+    the same P2=1000 P3=1).
     An audio-input track and a positional source: not in the sweep, `live_*`
     only.
 
@@ -1222,10 +1226,8 @@ Invariants:
       `live_arrival_lag_grow`, `live_arrival_second_arm`.)
       SWEPT (QBX-498, inv. 37): an arriving root's alignDelay moving during
       the job - `arriving.posted.aligngrow`, `arriving.inblock.aligngrow`
-      P2=14338 P3=2: the arriving track itself is right, but the republish
-      (gated on the root's epoch, refresh()'s fast path) lands inside the
-      arm's re-freeze window and the whole lane is refused until the arm's
-      page is served (inv. 37's R1); a second arrival while the job runs -
+      pass since QBX-521 (P2=14338 P3=2 before: the republish inside the
+      arm's re-freeze window refused the whole lane, inv. 37's R1); a second arrival while the job runs -
       `arriving.posted.arm`, `arriving.inblock.arm` pass (the RT's arm seam
       crossfades it: `pump.steady.arm` passes).
       NO WORKER, NO JOIN: a synchronous harness that drives
@@ -1273,8 +1275,7 @@ Invariants:
     as every processor's at the seek that cancelled it).
     SWEPT (QBX-498, inv. 37): an arrival while a join is in flight -
     `arriving.posted.arm` passes; a cancelled join - `arriving.cancelled.*`
-    (P2=1024 - 2048: the cancelling seek's republish refuses the whole lane
-    inside the arm's re-freeze window, inv. 37's R1) and `rechased.cancelled.*`
+    (P2=1000 P3=1 since QBX-521 fixed inv. 37's R1: D3, as in) `rechased.cancelled.*`
     (P2=1000: the staying latent chain silent 1000 frames, inv. 24's item). A first arm on a fresh pump and a device input: not in
     the sweep (its pump is kept), `live_*` only.
 
@@ -2249,9 +2250,14 @@ Invariants:
     jumps; D5 a lag shrink jumps; D6 an arrival or a second disarm during a
     tail cuts the departing member hard until its page lands; D7 an
     alignment change after a take-back plays misplaced material; D8 (moved
-    by QBX-497) a 2401-frame hole in a completed arrival's disarm tail; R1 a
+    by QBX-497; FIXED by QBX-511, the cell passes) a 2401-frame hole in a
+    completed arrival's disarm tail; R1 a
     republish gated on the root's epoch inside an arm's re-freeze window
-    silences the whole lane until the arm's page lands. Not swept: an arm
+    silences the whole lane until the arm's page lands - FIXED by QBX-521
+    (shell inv. 97 item 3 (g) as amended; the model monitor carries the arm
+    window's members as the republish's flux, as SLiveMonitor does):
+    re-pinned 61 pass, 73 fail, the eight arriving.{posted,inblock} shape
+    cells passing. Not swept: an arm
     under a Closure, which has no RT seam - the arriving track's frozen
     copy is the pump's frozen input and ends at the plan's adoption
     unfaded (twlivepump.cc, QBX-492's muteFrozen comment). Sabotaged: the

@@ -210,6 +210,30 @@ std::uint64_t SLiveMonitor::rootEpoch() const
     return r ? r->contentEpochNow() : 0;
 }
 
+// QBX-521 (shell inv. 97 item 3 (g) as amended): THE ARM WINDOW'S FLUX. A
+// plan republished on the playing timeline (refresh()'s fast path - a
+// latency, a fader, a transport edge - or a seek) gates its entries on the
+// root's epoch, and inside a top-level arm's re-freeze window that epoch is
+// at least the arm's: the root page the RT serves is older, still HOLDS the
+// arriving members, and the gate refuses. With no flux it refused the whole
+// entry - every member that stays was silent until the arm's page landed.
+// So such a republish carries, as its flux, every top-level member whose arm
+// page the RT has not served yet: the refusal then takes only them (the page
+// in hand has them), and the members that stay are summed throughout.
+std::vector<const STrack *> SLiveMonitor::armWindowFlux_()
+{
+    std::vector<const STrack *> flux;
+    std::shared_ptr<twSpeaker> spk = app_ ? app_->getSpeaker() : nullptr;
+    if( !spk ) return flux;
+    const std::uint64_t served = spk->liveRing().servedRootEpoch();
+    for( const STrack *t : current_.topLevel ) {
+        auto it = armEpochOf_.find( t );
+        if( it != armEpochOf_.end() && it->second > served ) flux.push_back( t );
+    }
+    if( !flux.empty() ) ++armWindowCarries_;
+    return flux;
+}
+
 void SLiveMonitor::applyExclusion( const SLiveClosure &affected )
 {
     SStdMixer *m = rootMixer();
@@ -1672,7 +1696,7 @@ bool SLiveMonitor::refreshPlan_()
             // transport edge republishes it; a stop's reposition cancels the
             // tail in the pump, and checkDisarmTail_ finishes the hand-back).
             if( tailStage_ != TailStage::None ) publishWithTail_();
-            else publishPlan( current_, rootEpoch(), 0 );
+            else publishPlan( current_, rootEpoch(), 0, armWindowFlux_() );
         }
         return true;
     }
@@ -2475,7 +2499,7 @@ void SLiveMonitor::seeked()
     if( !pump_ ) return;
     // A seek changes the position the pump must render at, and while STOPPED it
     // also changes the anchor and the automation hold -- both live in the plan.
-    if( !current_.empty() ) publishPlan( current_, rootEpoch(), 0 );
+    if( !current_.empty() ) publishPlan( current_, rootEpoch(), 0, armWindowFlux_() );
     pump_->requestReposition();
     requestLiveChase();
 }
@@ -3706,6 +3730,9 @@ QString SLiveMonitor::describePlan() const
     // moves, written as the ring entry's own layer (0: the gate takes the
     // whole entry).
     s += QStringLiteral( " flux=%1" ).arg( plan->fluxTracks.size() );
+    // QBX-521, APPENDED: the republishes that carried an open arm window's
+    // members as their flux (armWindowFlux_()).
+    s += QStringLiteral( " armWindowCarries=%1" ).arg( armWindowCarries_ );
     return s;
 }
 

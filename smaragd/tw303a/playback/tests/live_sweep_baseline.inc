@@ -40,13 +40,22 @@
 //  D7 product: an alignment change after a take-back or on a reopened
 //     re-chase plays misplaced material;
 //  D8 product (moved by #596): arriving.complete.disarm - the departing
-//     track's tail has a 2401-frame hole at the hand-off;
+//     track's tail had a 2401-frame hole at the hand-off. FIXED by QBX-511
+//     (the disarm's adoption moved the job worker's alignment ring; it
+//     copies it now): the cell passes;
 //  R1 product (by code reading; length = the re-freeze): a shape-only
 //     republish (refresh()'s fast path, the seek handler) gated on the
 //     root's epoch inside an arm's re-freeze window refuses whole entries -
 //     the whole live lane, staying members included, is silent until the
 //     arm's page lands (arriving.posted/inblock.{lag,align}*,
-//     arriving.cancelled.*);
+//     arriving.cancelled.*). FIXED by QBX-521 (confirmed in the product,
+//     live_republish_in_arm_window; shell inv. 97 item 3 (g) as amended):
+//     such a republish carries the arm window's members as its flux. Re-pinned:
+//     the eight posted/inblock.{laggrow,lagshrink,aligngrow,alignshrink} cells
+//     pass; arriving.cancelled.* and arriving.inblock.seek now show what R1
+//     masked - D3's P2=1000 P3=1 and D2's misplaced material (P4 +120, the
+//     ring's fade no longer gated); arriving.inblock.wrap P4 5802 -> 5682.
+//     134 cells, 61 pass, 73 fail, 0 unreached;
 //  U1 unknown: a tail context's unannounced wrap (the product anticipates a
 //     cycle wrap, QBX-487) - released.steady.wrap's departing step;
 //  QBX-509 product: pump.steady.seekaligngrow.
@@ -63,42 +72,42 @@
     { "arriving.inblock.arm", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
     { "arriving.complete.arm", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
     { "arriving.reopened.arm", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
-    { "arriving.cancelled.arm", "P1=0 P2=2048/0/0 P3=2 P4=5802 lock=0 to=0" },
+    { "arriving.cancelled.arm", "P1=0 P2=1000/0/0 P3=1 P4=5802 lock=0 to=0" },
     { "arriving.posted.disarm", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
     { "arriving.inblock.disarm", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
-    { "arriving.complete.disarm", "P1=0 P2=0/0/0 P3=1 P4=0 lock=0 to=0" },
+    { "arriving.complete.disarm", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },   // D8 fixed (QBX-511)
     { "arriving.reopened.disarm", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
-    { "arriving.cancelled.disarm", "P1=0 P2=2048/0/0 P3=2 P4=0 lock=0 to=0" },
-    { "arriving.posted.laggrow", "P1=0 P2=14338/236/0 P3=2 P4=0 lock=0 to=0" },
-    { "arriving.inblock.laggrow", "P1=0 P2=14338/236/0 P3=2 P4=0 lock=0 to=0" },
+    { "arriving.cancelled.disarm", "P1=0 P2=1000/0/0 P3=1 P4=0 lock=0 to=0" },
+    { "arriving.posted.laggrow", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
+    { "arriving.inblock.laggrow", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
     { "arriving.complete.laggrow", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
     { "arriving.reopened.laggrow", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
-    { "arriving.cancelled.laggrow", "P1=0 P2=4096/236/0 P3=0 P4=5562 lock=0 to=0" },
-    { "arriving.posted.lagshrink", "P1=0 P2=14338/236/0 P3=2 P4=0 lock=0 to=0" },
-    { "arriving.inblock.lagshrink", "P1=0 P2=14338/236/0 P3=2 P4=0 lock=0 to=0" },
+    { "arriving.cancelled.laggrow", "P1=0 P2=1000/0/0 P3=1 P4=5682 lock=0 to=0" },
+    { "arriving.posted.lagshrink", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
+    { "arriving.inblock.lagshrink", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
     { "arriving.complete.lagshrink", "P1=0 P2=0/0/0 P3=0 P4=1 lock=0 to=0" },
     { "arriving.reopened.lagshrink", "P1=0 P2=0/0/0 P3=0 P4=1 lock=0 to=0" },
-    { "arriving.cancelled.lagshrink", "P1=0 P2=4096/236/0 P3=0 P4=5562 lock=0 to=0" },
-    { "arriving.posted.aligngrow", "P1=0 P2=14338/236/0 P3=2 P4=0 lock=0 to=0" },
-    { "arriving.inblock.aligngrow", "P1=0 P2=14338/236/0 P3=2 P4=0 lock=0 to=0" },
+    { "arriving.cancelled.lagshrink", "P1=0 P2=1000/0/0 P3=1 P4=5682 lock=0 to=0" },
+    { "arriving.posted.aligngrow", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
+    { "arriving.inblock.aligngrow", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
     { "arriving.complete.aligngrow", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
     { "arriving.reopened.aligngrow", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
-    { "arriving.cancelled.aligngrow", "P1=0 P2=4096/236/0 P3=0 P4=8314 lock=0 to=0" },
-    { "arriving.posted.alignshrink", "P1=0 P2=14338/236/0 P3=2 P4=0 lock=0 to=0" },
-    { "arriving.inblock.alignshrink", "P1=0 P2=14338/236/0 P3=2 P4=0 lock=0 to=0" },
+    { "arriving.cancelled.aligngrow", "P1=0 P2=1000/0/0 P3=1 P4=8434 lock=0 to=0" },
+    { "arriving.posted.alignshrink", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
+    { "arriving.inblock.alignshrink", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
     { "arriving.complete.alignshrink", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
     { "arriving.reopened.alignshrink", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
-    { "arriving.cancelled.alignshrink", "P1=0 P2=4096/236/0 P3=0 P4=3281 lock=0 to=0" },
+    { "arriving.cancelled.alignshrink", "P1=0 P2=1000/0/0 P3=1 P4=3401 lock=0 to=0" },
     { "arriving.posted.seek", "P1=0 P2=0/0/0 P3=0 P4=5802 lock=0 to=0" },
-    { "arriving.inblock.seek", "P1=0 P2=2048/234/0 P3=0 P4=5562 lock=0 to=0" },
+    { "arriving.inblock.seek", "P1=0 P2=1000/0/0 P3=1 P4=5682 lock=0 to=0" },
     { "arriving.complete.seek", "P1=0 P2=0/0/0 P3=0 P4=3754 lock=0 to=0" },
     { "arriving.reopened.seek", "P1=0 P2=0/0/0 P3=0 P4=3754 lock=0 to=0" },
-    { "arriving.cancelled.seek", "P1=0 P2=2048/238/0 P3=0 P4=5562 lock=0 to=0" },
+    { "arriving.cancelled.seek", "P1=0 P2=1000/0/0 P3=1 P4=5682 lock=0 to=0" },
     { "arriving.posted.wrap", "P1=0 P2=0/0/0 P3=0 P4=5802 lock=0 to=0" },
-    { "arriving.inblock.wrap", "P1=0 P2=1000/0/0 P3=1 P4=5802 lock=0 to=0" },
+    { "arriving.inblock.wrap", "P1=0 P2=1000/0/0 P3=1 P4=5682 lock=0 to=0" },
     { "arriving.complete.wrap", "P1=0 P2=0/0/0 P3=0 P4=3754 lock=0 to=0" },
     { "arriving.reopened.wrap", "P1=0 P2=0/0/0 P3=0 P4=3754 lock=0 to=0" },
-    { "arriving.cancelled.wrap", "P1=0 P2=2048/236/0 P3=0 P4=5562 lock=0 to=0" },
+    { "arriving.cancelled.wrap", "P1=0 P2=1000/0/0 P3=1 P4=5682 lock=0 to=0" },
     { "rechased.posted.arm", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
     { "rechased.inblock.arm", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
     { "rechased.complete.arm", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },

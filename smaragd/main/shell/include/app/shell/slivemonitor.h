@@ -623,6 +623,10 @@ private:
                       bool keptReposition = false,
                       TailMode tail = TailMode::None );
     std::uint64_t rootEpoch() const;
+    // QBX-521: the top-level members of current_ whose arm page (armEpochOf_)
+    // the RT has not served yet - the flux a republish inside that window
+    // carries, so its gate refuses them alone. Counts armWindowCarries_.
+    std::vector<const STrack *> armWindowFlux_();
     void retireClosureNodes( const SLiveClosure &closure );
     /**
      * OWNERSHIP IS A SET OF PROCESSORS, DERIVED AND DIFFED (QBX-385, shell
@@ -908,6 +912,7 @@ private:
     // no arm gate, and a page frozen before the arm, served after a wrap or a
     // seek onto it (a readahead slow to re-freeze), doubled the member.
     std::unordered_map<const STrack *, std::uint64_t> armEpochOf_;
+    quint64 armWindowCarries_ = 0;   // QBX-521, see armWindowFlux_()
     quint64 tailPumpRestarts_ = 0, tailPumpFrames_ = 0;
     // QBX-487 (playback inv. 34 as amended): over every tail, the wrap holds
     // the pump set (a claim waiting for a wrap seen coming), the take-backs

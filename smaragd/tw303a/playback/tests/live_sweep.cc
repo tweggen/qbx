@@ -565,7 +565,11 @@ private:
     // -- plans
     std::shared_ptr<twLivePlan> build( const Shape &s );
     void publish( const Shape &s, bool kept, std::uint64_t flipEpoch = 0,
-                  std::uint64_t flipPrime = 0, int armChan = -1 );
+                  std::uint64_t flipPrime = 0, int armChan = -1,
+                  std::uint8_t windowMask = 0 );
+    // QBX-521: the top-level members whose arm page the RT has not served
+    // (SLiveMonitor::armWindowFlux_()), as a channel mask.
+    std::uint8_t armWindowMask() const;
     // -- the model monitor's protocol (SLiveMonitor, shell inv. 97/104)
     void bump( std::uint8_t set, std::uint8_t clear );
     void armTrack( Shape s, int chan );
@@ -638,7 +642,7 @@ private:
     // The model monitor's state: SLiveMonitor's tailStage_, disarmEpoch_,
     // planGen_ and armEpochOf_ (heavy's).
     int           tailStage_   = 0;   // 0 none, 1 pre-render, 2 hand-back
-    std::uint64_t disarmEpoch_ = 0, gen_ = 0, heavyArmEpoch_ = 0;
+    std::uint64_t disarmEpoch_ = 0, gen_ = 0, heavyArmEpoch_ = 0, kidArmEpoch_ = 0;
 public:
     int finishes_ = 0, finishesBeforeEvent_ = 0;
 private:
@@ -747,7 +751,7 @@ std::shared_ptr<twLivePlan> Rig::build( const Shape &s )
 }
 
 void Rig::publish( const Shape &s, bool kept, std::uint64_t flipEpoch,
-                   std::uint64_t flipPrime, int armChan )
+                   std::uint64_t flipPrime, int armChan, std::uint8_t windowMask )
 {
     auto p = build( s );
     p->generation     = ++gen_;
@@ -762,6 +766,17 @@ void Rig::publish( const Shape &s, bool kept, std::uint64_t flipEpoch,
         for( std::size_t i = 0; i < p->tracks.size(); ++i )
             if( p->tracks[i].name == top ) p->fluxTracks = { (int)i };
         p->fluxTag = tagOf( (std::uint8_t)( 1u << armChan ) );
+    } else if( windowMask != 0 ) {
+        // QBX-521: a republish inside an arm's window carries the members
+        // whose arm page is not served yet as its flux.
+        p->fluxTracks.clear();
+        for( std::size_t i = 0; i < p->tracks.size(); ++i ) {
+            const std::string &n = p->tracks[i].name;
+            if( ( n == "heavy" && ( windowMask & ( 1u << cHeavy ) ) ) ||
+                ( n == "fold"  && ( windowMask & ( 1u << cKid ) ) ) )
+                p->fluxTracks.push_back( (int)i );
+        }
+        if( !p->fluxTracks.empty() ) p->fluxTag = tagOf( windowMask );
     }
     {
         std::lock_guard<std::mutex> lk( sim_.m );
@@ -893,13 +908,22 @@ void Rig::seekTo( std::int64_t to, bool announced )
 // root's epoch with no flux, or the tail plan while a tail is in flight.
 void Rig::publishShape( const Shape &s, bool kept )
 {
-    if( tailStage_ == 0 ) publish( s, kept, sim_.root.latest, 0 );
+    if( tailStage_ == 0 ) publish( s, kept, sim_.root.latest, 0, -1, armWindowMask() );
     else                  publish( s, kept );
+}
+
+std::uint8_t Rig::armWindowMask() const
+{
+    const std::uint64_t served = ring_.servedRootEpoch();
+    std::uint8_t m = 0;
+    if( shape_.heavyIn && !shape_.heavyDeparts && heavyArmEpoch_ > served ) m |= (std::uint8_t)( 1u << cHeavy );
+    if( shape_.kidIn && kidArmEpoch_ > served ) m |= (std::uint8_t)( 1u << cKid );
+    return m;
 }
 
 void Rig::seekRepublish()
 {
-    if( tailStage_ == 0 ) publish( shape_, false, sim_.root.latest, 0 );
+    if( tailStage_ == 0 ) publish( shape_, false, sim_.root.latest, 0, -1, armWindowMask() );
     else                  publish( shape_, false );
     pump_->requestReposition();
 }
@@ -1048,6 +1072,7 @@ void Rig::armTrack( Shape s, int chan )
     if( chan == cHeavy ) s.heavyIn = true;
     const std::uint64_t A = sim_.root.latest;
     if( chan == cHeavy ) heavyArmEpoch_ = A;
+    if( chan == cKid )   kidArmEpoch_   = A;
     publish( s, true, A, 0, chan );
 }
 
