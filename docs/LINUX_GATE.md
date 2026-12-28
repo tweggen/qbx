@@ -31,7 +31,7 @@ assertions hold under any load says `<!-- ctest-label: not-realtime: <reason>
 -->` instead, and `tools/check_realtime_labels.py` (a static gate) refuses a
 clock-driving case (transport, record, arm, live-input verbs, or a live/record
 family name) that says neither. The label was assigned by what each case
-asserts; the borderline calls are listed in PR #__PR__.
+asserts; the borderline calls are listed in the QBX-510 PR.
 
 | | cases | summed test time | |
 |---|---|---|---|
@@ -39,8 +39,8 @@ asserts; the borderline calls are listed in PR #__PR__.
 | `realtime` | 215 | ~1440 s (77 %) | `tools/rt_runner.sh`, after merge |
 | the rest | 683 | ~430 s | `ci/gates.sh --fast` |
 
-Wall clock on the 12-core shared Linux box at `-j4`: full `ctest` __FULL__,
-`--fast` __FAST__.
+Wall clock on the 12-core shared Linux box at `-j4`: full `ctest` 1562 s (26 min; the realtime cases are mostly `RUN_SERIAL`, so they set it),
+`--fast` 163 s. One `ctest -L realtime` pass under the runner's 4 spinners: ~1460-1500 s.
 
 **Before a PR:** `ci/gates.sh --fast --also '<regex>'` runs everything outside
 the tier plus the realtime cases the regex names (a regex naming none is an
