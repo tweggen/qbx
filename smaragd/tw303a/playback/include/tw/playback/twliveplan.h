@@ -19,6 +19,39 @@ class twMixer;
 class twRewire;
 class twLiveTail;
 
+// QBX-493: THE DELAY RINGS' POOL. Every live delay line's ring (alignment and
+// bypass) is ONE heap buffer with exactly ONE owner at any time: the
+// DelayLine that holds its Ring. A Ring is taken here by finalize() on the
+// main thread - reused from the pool when one of the size is free, else
+// allocated UNINITIALISED (a line never reads a frame it was not written,
+// twLivePlan::runDelayLine) - and given back by its deleter when its plan is
+// destroyed, which is never on the pump (it retires plans to the main
+// thread, LiveGraphPump::drainRetired()). The pump moves Rings between plans
+// at adoption (carryDelayLine, CarryMode::Swap): O(1), nothing copied,
+// nothing allocated, nothing freed. The pool keeps at most kMaxPooledFloats;
+// a Ring given back past that, or while another thread holds the pool, is
+// freed.
+class twLiveRingPool {
+public:
+    struct Give {
+        std::size_t floats = 0;
+        void operator()( float *p ) const;
+    };
+    using Ring = std::unique_ptr<float[], Give>;
+
+    static constexpr std::size_t kMaxPooledFloats = (std::size_t)24 << 20;   // 96 MB
+
+    // Main thread (finalize()). Never zero-filled.
+    static Ring take( std::size_t floats );
+
+    // Process-wide counters, for the gates.
+    static std::uint64_t allocs();    // new buffers
+    static std::uint64_t reuses();    // taken from the pool
+    static std::uint64_t returns();   // given back into the pool
+    static std::uint64_t frees();     // given back and freed
+    static std::size_t   pooledFloats();
+};
+
 // THE LIVE PLAN (proposal 21 L1a, design D1).
 //
 // An IMMUTABLE, main-thread-built snapshot of the live-owned subgraph. It is
@@ -402,6 +435,10 @@ public:
         // frames of a timeline that no longer exists are not that input.
         std::uint64_t timeline  = 0;
         float        *buf     = nullptr;   // planar, channels * cap
+        // QBX-493: the buffer `buf` points into, when the line owns it (every
+        // line finalize() makes; null for a line over borrowed storage, as
+        // the unit tests build). Its ONE owner; moved, never shared.
+        twLiveRingPool::Ring ring;
     };
     std::size_t delayLineCount() const { return scratch_.lines.size(); }
     DelayLine  *delayLine( std::size_t i ) const
@@ -431,6 +468,21 @@ public:
     enum : unsigned { kCarryGrew = 1u, kCarryHole = 2u };
     static unsigned carryDelayLine( const DelayLine *from, DelayLine &to,
                                     std::uint32_t fadeFrames );
+    // QBX-493: CarryMode::Swap MOVES `from`'s ring into `to` (and `to`'s
+    // fresh one into `from`, which then holds nothing: history 0) when both
+    // own a ring of the same capacity and width - O(1), no frame copied. It
+    // is for the pump's own lines only: a line the join or tail worker owns
+    // is never swapped, and a job's line only once the worker has let go
+    // (shell inv. 98 item 4 as amended). Anything else falls back to Copy.
+    enum class CarryMode { Copy, Swap };
+    static unsigned carryDelayLine( DelayLine *from, DelayLine &to,
+                                    std::uint32_t fadeFrames, CarryMode mode );
+    // Process-wide, for the gates: frames copied by carries (summed over
+    // channels), and carries that swapped a ring.
+    static std::uint64_t carryCopiedFrames();
+    static std::uint64_t carrySwaps();
+    // Plans destroyed, process-wide (the gate that the pump frees none).
+    static std::uint64_t plansDestroyed();
 
     // QBX-493: the history every live child's alignment line keeps, in
     // frames - the 4 s pre-roll cap (twPluginSlotProcessor::
@@ -450,7 +502,8 @@ private:
     struct Scratch {
         std::vector<float>       arena;
         std::vector<std::size_t> base;   // per track, index of its buffer 0
-        std::vector<float>       delayArena;   // M10: every delay line's ring
+        // M10: the delay lines. QBX-493: each owns its ring (DelayLine::ring),
+        // no shared arena - so the pump can move one ring between plans.
         std::vector<DelayLine>   lines;
 
         Scratch() = default;
@@ -459,12 +512,14 @@ private:
         {
             arena.clear();
             base.clear();
-            delayArena.clear();
             lines.clear();
             return *this;
         }
         Scratch( Scratch && ) = default;
         Scratch &operator=( Scratch && ) = default;
+        // QBX-493: counts a plan's working memory going away (a moved-from
+        // scratch owns nothing and is not counted) - plansDestroyed().
+        ~Scratch();
     };
     mutable Scratch scratch_;
 };

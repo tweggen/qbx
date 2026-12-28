@@ -9,6 +9,7 @@
 #include "tw/playback/twlivetail.h"
 #include "tw/devices/precise_waiter.h"
 
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <functional>
@@ -386,6 +387,18 @@ public:
     /// (alignHoles(): silence there, then a fade-in). Every live child keeps
     /// 4 s of history, so a growth within it is never a hole.
     std::uint64_t alignGrows() const { return alignGrows_.load( std::memory_order_relaxed ); }
+    /// QBX-493: PLANS ARE RETIRED, NEVER DROPPED ON THE PUMP. The plan an
+    /// adoption replaces (and a join's or a tail's plan let go) goes into a
+    /// fixed queue of kRetireSlots; the main thread frees them with
+    /// drainRetired() (SLiveMonitor's 40 ms tick; the destructor too), so
+    /// their rings and scratch are never freed on the firm-deadline thread.
+    /// A full queue drops the plan on the pump instead (retireOverflows()).
+    /// drainRetired(): ONE draining thread (the pump's owner). Returns the
+    /// plans released.
+    std::size_t   drainRetired();
+    std::uint64_t retirePending()   const { return retHead_.load( std::memory_order_acquire ) -
+                                                   retTail_.load( std::memory_order_acquire ); }
+    std::uint64_t retireOverflows() const { return retireOverflows_.load( std::memory_order_relaxed ); }
     std::uint64_t alignHoles() const { return alignHoles_.load( std::memory_order_relaxed ); }
     std::uint64_t joinNewChildren()  const { return joinNewChildren_.load( std::memory_order_relaxed ); }
     /// QBX-490, the worker's side (twLiveJoin::regrows() / heldFrames() /
@@ -419,6 +432,8 @@ private:
     void settleChaseAccount( offset_t pos, length_t block, bool playing );
     // QBX-493: count one alignment line's carry (twLivePlan::kCarry*).
     void countAlignCarry( unsigned r );
+    // QBX-493: hand a plan to the retire queue (pump thread; no allocation).
+    void retirePlan( std::shared_ptr<const twLivePlan> &&p );
     // M10, at plan adoption: carry every delay line's history out of `prev`
     // and arm the crossfades for each line whose tap and each frozen input
     // whose read offset the new plan moved (D12). QBX-454: `skipMasked` leaves
@@ -635,6 +650,9 @@ private:
     std::atomic<std::uint64_t> joinGrows_{ 0 };          // QBX-490
     std::atomic<std::uint64_t> joinArrivalMoves_{ 0 };   // QBX-492
     std::atomic<std::uint64_t> alignGrows_{ 0 };         // QBX-493
+    static constexpr std::uint64_t kRetireSlots = 64;     // QBX-493
+    std::array<std::shared_ptr<const twLivePlan>, kRetireSlots> retired_;
+    std::atomic<std::uint64_t> retHead_{ 0 }, retTail_{ 0 }, retireOverflows_{ 0 };
     std::atomic<std::uint64_t> alignHoles_{ 0 };
     std::atomic<std::uint64_t> joinNewChildren_{ 0 };
     struct ArrMove { int a; std::uint32_t lag; };

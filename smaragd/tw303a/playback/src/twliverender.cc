@@ -56,9 +56,13 @@ public:
                 continue;
             }
             const float *ring = l_.buf + (std::size_t)c * cap;
+            // QBX-493: a frame older than what the line holds is silence and
+            // its ring memory is not read (a pooled ring is not zero-filled).
+            const std::uint64_t held = std::min<std::uint64_t>( l_.timeline, (std::uint64_t)cap );
             std::size_t r = ( l_.write + cap - (std::size_t)back ) % cap;
             for( length_t i = 0; i < n; ++i ) {
-                d[i] = ring[r];
+                const std::uint64_t age = (std::uint64_t)( back - i );
+                d[i] = age <= held ? ring[r] : 0.0f;
                 if( ++r == cap ) r = 0;
             }
         }
