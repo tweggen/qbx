@@ -42,6 +42,7 @@ LiveGraphPump::LiveGraphPump( twLiveMixRing &ring, const twEngineClock &clock )
 LiveGraphPump::~LiveGraphPump()
 {
     stop();
+    drainRetired();   // QBX-493: the pump thread is gone; this is the owner's
 }
 
 void LiveGraphPump::setPlan( std::shared_ptr<const twLivePlan> plan, bool keptReposition )
@@ -618,7 +619,7 @@ bool LiveGraphPump::renderOneBlock()
             }
             if( tailLive_ != next ) {
                 tailExhausted_     = false;
-                tailPlan_.reset();
+                retirePlan( std::move( tailPlan_ ) );   // QBX-493
                 tailRestartWanted_ = false;
                 tailComeIn_        = false;
                 tailTakeBackWanted_ = false;
@@ -638,7 +639,10 @@ bool LiveGraphPump::renderOneBlock()
         // where the previous plan left them.
         const bool skipMasked = tailLive_ && tailLive_->state() != twLiveTail::State::Pending;
         if( held_ && prev.get() != held_.get() ) carryLatencyState( prev.get(), *held_, skipMasked );
-        prev.reset();
+        // QBX-493: the old plan is RETIRED, not dropped: its last reference
+        // may be this one, and its rings and scratch are freed on the main
+        // thread (drainRetired()), never on the pump.
+        retirePlan( std::move( prev ) );
         // QBX-449: the mapping each processor will be rendered with under
         // this plan, swapped into renderedMap_ by the first block rendered
         // with it (below). Allocated here, on adoption. QBX-454: not the
@@ -1301,6 +1305,37 @@ bool LiveGraphPump::renderOneBlock()
     return true;
 }
 
+void LiveGraphPump::retirePlan( std::shared_ptr<const twLivePlan> &&p )
+{
+    if( !p ) return;
+    const std::uint64_t head = retHead_.load( std::memory_order_relaxed );
+    const std::uint64_t tail = retTail_.load( std::memory_order_acquire );
+    if( head - tail >= kRetireSlots ) {
+        // The main thread has not drained for kRetireSlots adoptions: drop it
+        // here (counted) rather than block.
+        retireOverflows_.fetch_add( 1, std::memory_order_relaxed );
+        p.reset();
+        return;
+    }
+    retired_[head % kRetireSlots] = std::move( p );
+    retHead_.store( head + 1, std::memory_order_release );
+}
+
+std::size_t LiveGraphPump::drainRetired()
+{
+    std::size_t n = 0;
+    std::uint64_t tail = retTail_.load( std::memory_order_relaxed );
+    const std::uint64_t head = retHead_.load( std::memory_order_acquire );
+    while( tail != head ) {
+        std::shared_ptr<const twLivePlan> p = std::move( retired_[tail % kRetireSlots] );
+        ++tail;
+        retTail_.store( tail, std::memory_order_release );
+        p.reset();
+        ++n;
+    }
+    return n;
+}
+
 void LiveGraphPump::countAlignCarry( unsigned r )
 {
     if( r & twLivePlan::kCarryGrew ) alignGrows_.fetch_add( 1, std::memory_order_relaxed );
@@ -1321,13 +1356,17 @@ void LiveGraphPump::carryLatencyState( const twLivePlan *prev, const twLivePlan 
         // QBX-460: a join's line is the worker's (in the plan it renders);
         // it is carried from there at the hand-back.
         if( jm( to->track ) ) continue;
-        const twLivePlan::DelayLine *from = nullptr;
+        twLivePlan::DelayLine *from = nullptr;
         if( prev && to->key != 0 )
             for( std::size_t j = 0; j < prev->delayLineCount() && !from; ++j ) {
-                const twLivePlan::DelayLine *l = prev->delayLine( j );
+                twLivePlan::DelayLine *l = prev->delayLine( j );
                 if( l && l->key == to->key && l->slot == to->slot ) from = l;
             }
-        const unsigned r = twLivePlan::carryDelayLine( from, *to, next.fadeFrames );
+        // QBX-493: THE RING MOVES (O(1)): the line is the pump's on both
+        // sides - a masked or join-held track was skipped above, and those
+        // are the only lines a worker renders.
+        const unsigned r = twLivePlan::carryDelayLine( from, *to, next.fadeFrames,
+                                                       twLivePlan::CarryMode::Swap );
         // QBX-493: an alignment line of a track that was live in the plan
         // before (an arrival fades in on its own).
         if( to->slot < 0 && prev && to->key != 0 ) {
@@ -1541,6 +1580,7 @@ void LiveGraphPump::decideTail( bool playing, bool reposition, bool keepRun,
             }
         }
         if( tailLive_->handOff( at, *held_, rs_, /*reposition=*/seek ) ) {
+            retirePlan( std::move( tailPlan_ ) );   // QBX-493
             tailPlan_ = held_;
             tailHandoffs_.fetch_add( 1, std::memory_order_relaxed );
             if( seek ) tailRestarts_.fetch_add( 1, std::memory_order_relaxed );
@@ -2202,6 +2242,7 @@ bool LiveGraphPump::decideJoin( const twLivePlan &plan, offset_t want )
     join_ = std::make_shared<twLiveJoin>( plan, m, roots, want - (offset_t)K, want, rs_,
                                           &preRolls_, &preRollTracks_, &preRollFrames_,
                                           &preRollReruns_, rech );
+    retirePlan( std::move( joinPlan_ ) );   // QBX-493
     joinPlan_      = held_;
     joinDone_      = false;
     joinCancelled_ = false;
@@ -2254,7 +2295,7 @@ void LiveGraphPump::adoptJoin()
     if( join_ && joinDone_ ) {
         foldJoinStats_();
         join_.reset();
-        joinPlan_.reset();
+        retirePlan( std::move( joinPlan_ ) );   // QBX-493
         joinRootsHeld_.clear();
         tailJoinOf_.reset();   // QBX-488
         rs_.subst.clear();   // QBX-482: a fade-in still owed is dropped, as joinPostFade_'s
@@ -2825,12 +2866,18 @@ void LiveGraphPump::joinBlockAt( const twLivePlan &plan, offset_t pos, length_t 
     }
     // THE HAND-BACK.
     if( joinPlan_ && joinPlan_.get() != &plan ) {
+        // QBX-493: the job's lines are the worker's until it lets go; then
+        // their rings move to the pump's plan (no copy) - unless a tail
+        // holds the job too (it carries from the same lines), then copied.
+        const bool letGo = join_ && join_->idle() && !( tailLive_ && tailLive_->joinHeld() );
+        const twLivePlan::CarryMode mode = letGo ? twLivePlan::CarryMode::Swap
+                                                 : twLivePlan::CarryMode::Copy;
         for( std::size_t i = 0; i < plan.delayLineCount(); ++i ) {
             twLivePlan::DelayLine *to = plan.delayLine( i );
             if( !to || !jm( to->track ) ) continue;
             const int j = joinMapHeld_[(std::size_t)to->track];
-            const twLivePlan::DelayLine *from = j >= 0 ? joinPlan_->findDelayLine( j, to->slot ) : nullptr;
-            const unsigned r = twLivePlan::carryDelayLine( from, *to, plan.fadeFrames );
+            twLivePlan::DelayLine *from = j >= 0 ? joinPlan_->findDelayLine( j, to->slot ) : nullptr;
+            const unsigned r = twLivePlan::carryDelayLine( from, *to, plan.fadeFrames, mode );
             // QBX-493: the job's track was live in the job's plan.
             if( to->slot < 0 && j >= 0 ) countAlignCarry( r );
         }

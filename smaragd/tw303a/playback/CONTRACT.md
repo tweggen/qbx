@@ -369,6 +369,11 @@ Invariants:
     full ring is a counted DROP; it is never grown and never waited on. The
     plan's transport is pushed onto every processor at adoption, so the plan and
     the processors cannot disagree for a block after a rebuild.
+    AMENDED BY QBX-493 (2026-12-28): AND IT FREES NO PLAN. The plan an
+    adoption replaces, and a join's or tail's plan it lets go, is retired to
+    a fixed queue and freed on the main thread (`drainRetired()`), and the
+    delay lines' rings move between plans instead of being copied - shell
+    inv. 98 item 4 as amended.
 
 16. THE PUMP PACES ON THE CLOCK, and FILLING THE RING UNTIL IT IS FULL IS
     WRONG. While PLAYING it keeps `[nextFrame, nextFrame + leadFrames)` covered

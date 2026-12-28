@@ -5559,10 +5559,41 @@ flips inside one lead).
    (`live_arrival_lag_grow`, `live_arrival_second_arm`). The pump counts the
    grows of an alignment line of a track live before (`alignGrows`) and the
    ones that reached past its history (`alignHoles`), in `describe()` and
-   `assert-frozen-lane`. Cost: 4 s x channels x 4 bytes per live track and
-   plan (1.5 MB stereo at 48 kHz; the pump holds two plans across an
-   adoption), and up to that much copied per track at each adoption, on the
-   pump thread. Not the D13 bypass line's: it keeps delay + block. Gates:
+   `assert-frozen-lane`.
+   A LINE'S RING HAS EXACTLY ONE OWNER, AND THE PUMP MOVES IT (QBX-493, the
+   cost fix). Every line (alignment and D13 bypass) owns its ring
+   (`DelayLine::ring`, a `twLiveRingPool::Ring`); no plan-wide arena.
+   `finalize()` takes rings from the pool on the main thread - reused, never
+   zero-filled, because a line never reads a frame it was not written
+   (`runDelayLine` reads `d` back only while `d <= history + i`; the bypass
+   history reader the same against `timeline`). At adoption the pump MOVES
+   each of its lines' rings into the new plan's line of the same (key, slot),
+   capacity and width (`carryDelayLine(..., CarryMode::Swap)`, O(1): the old
+   line takes the fresh ring and holds nothing, history 0); a different
+   capacity or width falls back to copying the frames held. A line the join
+   or tail worker owns (a join-held or masked track) is never moved; a job's
+   line is moved at the hand-back only once the worker has let go
+   (`twLiveJoin::idle()`) and no tail holds the job, else copied; a tail
+   copies. The plan an adoption replaces - and a join's or tail's plan let
+   go - is RETIRED, not dropped (`LiveGraphPump::retirePlan`, a fixed queue
+   of 64; a full one drops it on the pump, counted in `retireOverflows()`),
+   and freed on the main thread (`drainRetired()`, at every `publishPlan()`
+   and every 40 ms demand tick), its rings back to the pool (kept up to 96
+   MB, the rest freed). So the pump's adoption copies, allocates and frees
+   nothing for the lines. Measured (48 kHz stereo, full 4 s histories,
+   probe on this branch): carry over all lines 0.002 ms at 16 tracks, 0.003
+   ms at 32 (was 4.4 and 7.7 ms copying, plus 1.5 - 5.9 ms freeing the old
+   plan on the pump); `finalize()` at most 0.25 ms at 16 tracks and 0.47 at
+   32 (was 10.9 and 21.7 ms zero-filling). Memory: 4 s x channels x 4 bytes
+   per keyed live track and plan (1.5 MB stereo), plus what the pool keeps.
+   Gates: `playback_test` "QBX-493" (the swap path over rings filled with
+   NaN plays the copy path's output exactly, copies nothing, leaves the old
+   line empty) and "QBX-460" (the arm's adoption with the pump the old
+   plan's last owner: no frame copied, two rings moved, no plan destroyed
+   and no ring freed or pooled, one retired, freed by the drain; (R) an
+   adoption inside a join moves the pump's line's ring and not the
+   worker's).
+   The D13 bypass line keeps delay + block (moved the same way). Gates:
    `playback_test` "QBX-493" (0 -> 4800 -> 9600 through finalized plans, a
    plan adopted with no block between, exact crossfade, no silent run, no
    second difference > 0.01; past 4 s a counted hole),

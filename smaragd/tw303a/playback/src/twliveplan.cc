@@ -6,6 +6,8 @@
 #include "tw/mix/twrewire.h"
 
 #include <algorithm>
+#include <atomic>
+#include <mutex>
 #include <cmath>
 
 bool twLivePlan::finalize( const twLivePlan *previous )
@@ -135,15 +137,18 @@ bool twLivePlan::finalize( const twLivePlan *previous )
     // included - reads real history at once and crossfades from the old tap
     // (the undelayed signal at 0) instead of reading silence until the line
     // has filled. A line at delay 0 passes its block through unchanged.
+    //
+    // QBX-493: EACH LINE OWNS ITS RING, taken from twLiveRingPool here on the
+    // main thread - reused, never zero-filled (a line reads only frames it
+    // was written, runDelayLine) - so the pump can move a ring from the plan
+    // it replaces into this one at adoption instead of copying 4 s of it.
     scratch_.lines.clear();
-    scratch_.delayArena.clear();
     {
         const std::size_t hist = alignHistoryFrames();
         auto alwaysAlign = [&]( int ti ) {
             const twLiveTrackPlan &t = tracks[(std::size_t)ti];
             return hist > 0 && t.key != 0 && !t.positional;
         };
-        std::size_t floats = 0;
         auto add = [&]( int ti, int slot, std::uint32_t delay ) {
             const twLiveTrackPlan &t = tracks[(std::size_t)ti];
             DelayLine l;
@@ -155,8 +160,7 @@ bool twLivePlan::finalize( const twLivePlan *previous )
             l.cap      = std::max<std::size_t>( (std::size_t)delay,
                                                 slot < 0 && alwaysAlign( ti ) ? hist : 0u )
                          + (std::size_t)blockFrames;
-            scratch_.lines.push_back( l );
-            floats += l.cap * (std::size_t)t.channels;
+            scratch_.lines.push_back( std::move( l ) );
         };
         // The previous plan's line for (key, slot), if any: it keeps a line
         // alive at delay 0 and widens this one to hold its tap.
@@ -171,11 +175,8 @@ bool twLivePlan::finalize( const twLivePlan *previous )
             if( delay == 0 && !pl && !( slot < 0 && alwaysAlign( ti ) ) ) return;
             add( ti, slot, delay );
             DelayLine &l = scratch_.lines.back();
-            if( pl && (std::size_t)pl->delay + (std::size_t)blockFrames > l.cap ) {
-                floats -= l.cap * (std::size_t)l.channels;
+            if( pl && (std::size_t)pl->delay + (std::size_t)blockFrames > l.cap )
                 l.cap = (std::size_t)pl->delay + (std::size_t)blockFrames;
-                floats += l.cap * (std::size_t)l.channels;
-            }
         };
         for( std::size_t i = 0; i < tracks.size(); ++i ) {
             const twLiveTrackPlan &t = tracks[i];
@@ -185,11 +186,9 @@ bool twLivePlan::finalize( const twLivePlan *previous )
                 want( (int)i, (int)k, lat );
             }
         }
-        scratch_.delayArena.assign( floats, 0.0f );
-        std::size_t at = 0;
         for( DelayLine &l : scratch_.lines ) {
-            l.buf = scratch_.delayArena.data() + at;
-            at += l.cap * (std::size_t)l.channels;
+            l.ring = twLiveRingPool::take( l.cap * (std::size_t)l.channels );
+            l.buf  = l.ring.get();
         }
     }
 
@@ -300,6 +299,13 @@ void twLivePlan::runDelayLine( DelayLine &line, float *const *io, idx_t channels
                          (std::size_t)line.fadeFromDelay + n <= cap;
     const bool fadeIn  = line.validFrom > 0 && line.fadeLen > 0 &&
                          line.run < line.validFrom + line.fadeLen;
+    // QBX-493: A LINE READS ONLY FRAMES IT WAS WRITTEN. Frame i of this
+    // block is read `d` back; that source exists iff d <= hb + i, with hb the
+    // frames the line held before the block (`history`, carried and
+    // counted). Anything older is silence, and its ring memory is never
+    // touched - so a ring needs no zero-fill (finalize() takes it from the
+    // pool as it is) and a ring moved out of a line leaves nothing readable.
+    const std::uint64_t hb = std::min<std::uint64_t>( line.history, (std::uint64_t)cap );
     for( idx_t c = 0; c < nch; ++c ) {
         float *ring = line.buf + (std::size_t)c * cap;
         float *x    = io[c];
@@ -313,7 +319,7 @@ void twLivePlan::runDelayLine( DelayLine &line, float *const *io, idx_t channels
         std::size_t r = ( line.write + cap - (std::size_t)line.delay ) % cap;
         std::size_t o = ( line.write + cap - std::min<std::size_t>( line.fadeFromDelay, cap - 1 ) ) % cap;
         for( std::size_t i = 0; i < n; ++i ) {
-            float v = ring[r];
+            float v = (std::uint64_t)line.delay <= hb + i ? ring[r] : 0.0f;
             if( fadeIn ) {
                 const std::uint64_t g = line.run + i;
                 if( g < line.validFrom ) v = 0.0f;
@@ -322,7 +328,7 @@ void twLivePlan::runDelayLine( DelayLine &line, float *const *io, idx_t channels
             }
             if( fadeTap && line.fadeDone + i < line.fadeLen ) {
                 // o + t(n - o): two equal taps blend to exactly the tap.
-                const float old = ring[o];
+                const float old = (std::uint64_t)line.fadeFromDelay <= hb + i ? ring[o] : 0.0f;
                 const float t = (float)( line.fadeDone + i ) / (float)line.fadeLen;
                 v = old + t * ( v - old );
             }
@@ -339,50 +345,86 @@ void twLivePlan::runDelayLine( DelayLine &line, float *const *io, idx_t channels
         line.fadeDone = (std::uint32_t)std::min<std::size_t>( line.fadeLen, line.fadeDone + n );
 }
 
+namespace {
+std::atomic<std::uint64_t> gCarryCopied{ 0 };
+std::atomic<std::uint64_t> gCarrySwaps{ 0 };
+std::atomic<std::uint64_t> gPlansDestroyed{ 0 };
+}  // namespace
+
+std::uint64_t twLivePlan::carryCopiedFrames() { return gCarryCopied.load( std::memory_order_relaxed ); }
+std::uint64_t twLivePlan::carrySwaps()        { return gCarrySwaps.load( std::memory_order_relaxed ); }
+std::uint64_t twLivePlan::plansDestroyed()    { return gPlansDestroyed.load( std::memory_order_relaxed ); }
+
+twLivePlan::Scratch::~Scratch()
+{
+    if( !lines.empty() || !arena.empty() )
+        gPlansDestroyed.fetch_add( 1, std::memory_order_relaxed );
+}
+
 unsigned twLivePlan::carryDelayLine( const DelayLine *from, DelayLine &to,
                                      std::uint32_t fadeFrames )
 {
+    return carryDelayLine( const_cast<DelayLine *>( from ), to, fadeFrames, CarryMode::Copy );
+}
+
+unsigned twLivePlan::carryDelayLine( DelayLine *from, DelayLine &to,
+                                     std::uint32_t fadeFrames, CarryMode mode )
+{
     if( !to.buf || to.cap == 0 ) return 0u;
-    // A line handed something before (a restart re-carries into it) holds
-    // stale frames past what is copied below; a fresh one is all zeros.
-    const bool fresh = to.run == 0 && to.history == 0 && to.write == 0;
     std::size_t h = 0;
-    if( from && from->buf && from->cap > 0 ) {
+    std::uint64_t tl = 0;
+    std::size_t   w = 0;
+    if( from && from->buf && from->cap > 0 && mode == CarryMode::Swap && from->ring && to.ring &&
+        from->cap == to.cap && from->channels == to.channels ) {
+        // QBX-493: THE RING MOVES. `to` takes `from`'s ring with its write
+        // index and its counts; `from` takes `to`'s fresh one and holds
+        // nothing (history 0: runDelayLine reads none of it, and a later
+        // carry from it copies none). One owner each, before and after.
+        std::swap( from->ring, to.ring );
+        std::swap( from->buf, to.buf );
+        h  = (std::size_t)std::min<std::uint64_t>( (std::uint64_t)to.cap, from->history );
+        tl = std::min<std::uint64_t>( (std::uint64_t)h, from->timeline );
+        w  = from->write;
+        from->history  = 0;
+        from->timeline = 0;
+        from->write    = 0;
+        gCarrySwaps.fetch_add( 1, std::memory_order_relaxed );
+    } else if( from && from->buf && from->cap > 0 ) {
         // The newest h frames of `from`, oldest first, ending just before
         // to.write = 0. QBX-452: only what `from` really holds, which it
         // counts itself (its `run` counts frames since ITS adoption: a plan
         // adopted and replaced with no block between had run 0 and threw the
-        // history away). QBX-493: an alignment line holds seconds, so only
-        // those frames are copied, in at most two runs per side.
+        // history away). QBX-493: only those frames are copied, in at most
+        // two runs per side; nothing past them is read (runDelayLine).
         h = (std::size_t)std::min<std::uint64_t>( std::min( from->cap, to.cap ), from->history );
         const idx_t nch = std::min( from->channels, to.channels );
         for( idx_t c = 0; c < nch; ++c ) {
             const float *src = from->buf + (std::size_t)c * from->cap;
             float       *dst = to.buf + (std::size_t)c * to.cap;
             std::size_t r    = ( from->write + from->cap - h ) % from->cap;
-            std::size_t w    = to.cap - h;
+            std::size_t wi   = to.cap - h;
             std::size_t left = h;
             while( left > 0 ) {
-                const std::size_t n = std::min( { left, from->cap - r, to.cap - w } );
-                std::copy( src + r, src + r + n, dst + w );
-                left -= n;
-                r = ( r + n ) % from->cap;
-                w = ( w + n ) % to.cap;
+                const std::size_t k = std::min( { left, from->cap - r, to.cap - wi } );
+                std::copy( src + r, src + r + k, dst + wi );
+                left -= k;
+                r  = ( r + k ) % from->cap;
+                wi = ( wi + k ) % to.cap;
             }
-            if( !fresh ) std::fill( dst, dst + ( to.cap - h ), 0.0f );
         }
-        if( !fresh )
-            for( idx_t c = nch; c < to.channels; ++c )
-                std::fill( to.buf + (std::size_t)c * to.cap,
-                           to.buf + (std::size_t)( c + 1 ) * to.cap, 0.0f );
-    } else if( !fresh ) {
-        std::fill( to.buf, to.buf + to.cap * (std::size_t)to.channels, 0.0f );
+        // A channel `from` did not have holds nothing: it is silence, which
+        // the read rule cannot tell from history - so it is written.
+        for( idx_t c = nch; c < to.channels && h > 0; ++c )
+            std::fill( to.buf + (std::size_t)c * to.cap,
+                       to.buf + (std::size_t)( c + 1 ) * to.cap, 0.0f );
+        tl = std::min<std::uint64_t>( (std::uint64_t)h, from->timeline );
+        gCarryCopied.fetch_add( (std::uint64_t)h * (std::uint64_t)nch, std::memory_order_relaxed );
     }
-    to.write   = 0;
-    to.run     = 0;
-    to.history = h;
+    to.write    = w;
+    to.run      = 0;
+    to.history  = h;
     // QBX-442: the part of it that is this timeline's, carried the same way.
-    to.timeline = from ? std::min<std::uint64_t>( (std::uint64_t)h, from->timeline ) : 0u;
+    to.timeline = tl;
     // With no line before, the stream ran UNDELAYED: tap 0 is the old tap.
     const std::uint32_t oldDelay = from ? from->delay : 0u;
     to.validFrom = to.delay > h ? (std::uint64_t)( to.delay - h ) : 0u;
@@ -398,6 +440,73 @@ unsigned twLivePlan::carryDelayLine( const DelayLine *from, DelayLine &to,
     if( to.delay > oldDelay ) out |= kCarryGrew;
     if( to.validFrom > 0 )    out |= kCarryHole;
     return out;
+}
+
+// --- QBX-493: the delay rings' pool -----------------------------------------
+
+namespace {
+struct RingPoolState {
+    std::mutex mu;
+    std::vector<std::pair<std::size_t, float *> > free;   // (floats, buffer)
+    std::size_t floats = 0;
+    std::atomic<std::uint64_t> allocs{ 0 }, reuses{ 0 }, returns{ 0 }, frees{ 0 };
+    RingPoolState() { free.reserve( 512 ); }
+};
+// Never destroyed: a plan may outlive static destruction order.
+RingPoolState &ringPool()
+{
+    static RingPoolState *p = new RingPoolState();
+    return *p;
+}
+}  // namespace
+
+void twLiveRingPool::Give::operator()( float *p ) const
+{
+    if( !p ) return;
+    RingPoolState &rp = ringPool();
+    {
+        std::unique_lock<std::mutex> lock( rp.mu, std::try_to_lock );
+        if( lock.owns_lock() && rp.floats + floats <= kMaxPooledFloats &&
+            rp.free.size() < rp.free.capacity() ) {
+            rp.free.emplace_back( floats, p );
+            rp.floats += floats;
+            rp.returns.fetch_add( 1, std::memory_order_relaxed );
+            return;
+        }
+    }
+    rp.frees.fetch_add( 1, std::memory_order_relaxed );
+    delete[] p;
+}
+
+twLiveRingPool::Ring twLiveRingPool::take( std::size_t floats )
+{
+    if( floats == 0 ) return Ring( nullptr, Give{ 0 } );
+    RingPoolState &rp = ringPool();
+    {
+        std::lock_guard<std::mutex> lock( rp.mu );
+        for( std::size_t i = rp.free.size(); i-- > 0; ) {
+            if( rp.free[i].first != floats ) continue;
+            float *p = rp.free[i].second;
+            rp.free[i] = rp.free.back();
+            rp.free.pop_back();
+            rp.floats -= floats;
+            rp.reuses.fetch_add( 1, std::memory_order_relaxed );
+            return Ring( p, Give{ floats } );
+        }
+    }
+    rp.allocs.fetch_add( 1, std::memory_order_relaxed );
+    return Ring( new float[floats], Give{ floats } );   // uninitialised, by design
+}
+
+std::uint64_t twLiveRingPool::allocs()  { return ringPool().allocs.load( std::memory_order_relaxed ); }
+std::uint64_t twLiveRingPool::reuses()  { return ringPool().reuses.load( std::memory_order_relaxed ); }
+std::uint64_t twLiveRingPool::returns() { return ringPool().returns.load( std::memory_order_relaxed ); }
+std::uint64_t twLiveRingPool::frees()   { return ringPool().frees.load( std::memory_order_relaxed ); }
+std::size_t   twLiveRingPool::pooledFloats()
+{
+    RingPoolState &rp = ringPool();
+    std::lock_guard<std::mutex> lock( rp.mu );
+    return rp.floats;
 }
 
 float *twLivePlan::scratch( int track, int which ) const
