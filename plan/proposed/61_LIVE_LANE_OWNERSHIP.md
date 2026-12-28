@@ -778,8 +778,34 @@ design:
       worker after the old job's last block. The cancelled job never releases
       them to the pump. Its other tracks (those that left the plan) are
       released when it goes idle, as today. The serial worker guarantees one
-      renderer: the old job renders no block after the post, and the new one
-      none before the old step returns.
+      renderer: the old job's block in flight at the post finishes, but the
+      old job starts no further block, and the new job starts only after
+      that step has returned.
+    - **(ii) never parks the pump behind the worker** (round-5 T1). The
+      cancelled job's worker may still hold a taken-over processor's slot
+      lock for a whole chase (up to the 4 s pre-roll). `decideJoin()` today
+      calls LOCKING slot methods on every candidate: `isGenerator()` in the
+      scan (`twlivepump.cc:2051`; inv. 35 names it, `CONTRACT.md:1800-1809`)
+      and `forgetContinuity()` before the post (`twlivepump.cc:2133-2136`,
+      which takes the slot mutex, `twpluginslotproc.cc:577-582`). Doing that
+      for a taken-over track would block the pump and darken the lane:
+      inv. 35's defect, against its rule that the pump never calls a locking
+      slot method on a processor the join worker holds. So, for taken-over
+      tracks:
+      - the pump asks NO locking question. It takes what it needs (generator
+        or not, roots, the arrival and re-chase lists) from the cancelled
+        job's own lock-free lists, which were built when that job was
+        posted;
+      - the forget moves to the worker. The new job's first step calls
+        `forgetContinuity()` on the taken-over processors before their first
+        render. The lock is free then, because the old step has returned;
+      - the new job treats them as FRESH arrivals: a full chase, the chain
+        pre-roll, and the bypass line's timeline zeroed as at any reposition
+        (inv. 24). Nothing depends on the old job's interrupted chase state,
+        lines or scratch.
+      Simply skipping the forget would leave the new job starting on the old
+      job's interrupted chase (mid-chase, at the old lag), so the forget is
+      moved, not dropped.
     **Recommendation: (ii).** Under (i) a cancelled arrival is still chased
     on the pump, the whole-lane silence A3 and
     `second-arrival-joins-running-join` exist to avoid. Under (ii) it is
@@ -787,6 +813,10 @@ design:
     release must skip the tracks the new job took over. That is exactly what
     the owner table records: those tracks go Job(old) → Job(new), and the
     mirror of the old job's release skips any track not owned by Job(old).
+    **Scope.** Option (ii) applies only when a NEW arrival's adoption lands
+    in that window. A join cancelled by an adoption that brings no new
+    arrival still returns its tracks to the pump for a synchronous chase, as
+    today. That case is deliberately out of M3 and listed in §7.
     **New M3 pump state** under either option: a second job pointer
     (`cancelledJoin_`), kept until the cancelled job's worker lets go, with
     its mask (`cancelledMask_`, the tracks it still holds and the new job did
@@ -945,6 +975,9 @@ named, under the number the parent session assigns then.
 - **Live-input chains.** A device stream cannot be rendered ahead. Its record
   is history only, and a departing monitored input still ends at the hand-off
   (inv. 22 NOT COVERED). An arrival with a device input stays on the pump.
+- **A join cancelled by an adoption that brings no new arrival.** Its
+  tracks still start over on the pump with a synchronous chase. M3's
+  take-over applies only when a new arrival lands in that window (§3.5).
 - **A new child under an arriving folder** stays the pump's (QBX-492's rule).
   M3 does not fold it into the job.
 - **The caps and the accepted exceptions**: the 4 s pre-roll and tail caps,
@@ -987,7 +1020,7 @@ job merge.)
 | **M0** | **The interleaving sweep** (§3.4, §5): the generator, the oracle P1-P4, the observer in `twPluginSlotProcessor` with roles, the material-tag fixture, the per-track test tap, the mid-render park with the pump's wake on a second thread (§3.4), the model monitor and model freeze renderer, the baseline table. No product change except the observer seam. | New: the sweep family asserting the pinned baseline; P1 failures listed for fixing before M2. Pins the "shrink, then grow back, during a re-chase" cell with its measured result (§3.2). Keeps: all `playback_test` QBX-443..492 cases, `live_*` qxa cases. | (a) let the pump render a masked track at one path (drop one `masked()` test): P1 fails in the tail cells; (b) skip the re-chase fade: P3 fails; (c) drop one block from the tail hand-back: P4 fails; (d) disable the observer: the sweep fails loudly, not vacuously; (e) disable the mid-render park: the inside-a-block cells report unreached, and the gate fails; (f) run the pump's wake on the parked worker's thread: the `pumpTake()` cells all take the timeout path, and the gate fails. | `playback/CONTRACT.md`: each inv. 22-36 NOT COVERED item gains its sweep cell id and measured result, or "monitor-side: `live_*` only" (otherwise unchanged wording). | ~2000-3000 (mostly test) |
 | **M1** | **Ownership, shadow mode** (§3.1): the track-keyed table with the insert override, `transfer()` mirroring every edge of §3.1's table, `mayRender()` defined; the masks still decide. A test-build check compares the two views every block. `describe()` gains `owners=`/`transfers=`. | New: shadow disagreements = 0 over the whole sweep and every live qxa case. Keeps: everything, bit-identical. | (a) skip the mirror of the tail hand-off: disagreements > 0; (b) mirror one block late: the same; (c) skip the take-back mirror: disagreements in the take-back cells. | Adds O1 to `playback/CONTRACT.md` (as "maintained, not yet authoritative"). Comments at `twlivepump.h:455-488`. | ~600-1000 |
 | **M2** | **Ownership decides** (O2): the pump's ownership reads become `mayRender()`; `rechaseHeld()`, `joinHolds()` and the pump half of `joinPumpOwns()` are removed; membership reads are renamed (`isTailMember()`, `isJobMember()`) and stay. The claim holds (`seekHold_`, `wrapHold_`) and the Dekker pair are NOT touched (T1, §3.1). | New: the §5 grep gate (ownership reads gone, membership accessors allowed). Keeps: the pinned baseline, all gates bit-identical (O5). Monitor-side cells: `live_*` qxa only (§3.4). | (a) `mayRender()` returns true for Job-owned: P1 fails; (b) the seek path skips `pumpTake()`: QBX-485 gates and the seek cells fail; (c) carry ignores ownership: T3 cells fail. | Inv. 22's skip list → one rule (O2); invs. 29, 33, 35, 36 ownership sentences; `twliverender.h:29, 63-80` comments. | ~800-1500 (net negative) |
-| **M3** | **QBX-494: a second arrival joins the running join** (A3, §3.5). **Behaviour change.** A second member set with its own plan, built by the pump at the adoption, handed in through a single slot (unclaimed = the pump's; a third arrival is combined into an unclaimed member; a cancel reclaims the slot) and claimed by the worker at its next step boundary; NEW per-member state (plan, buffers, owner entries, Pending/Running/Complete/HandedBack/Dropped/Cancelled, own frontier, reopen); members interleaved, each handed back at its own frontier; the tail addresses (member, entry). | New: the arm x Job-arriving cells flip in the baseline; `live_arrival_second_arm` asserts no chase on the pump and the staying lane never dark; a unit gate on the §3.5 fixture (the first arrival's catch-up much longer than the second's chase + catch-up): the second is heard before the first's hand-back; a third arrival while the second is unclaimed (combined member) and while it is claimed (own member); a cancel with the slot full (the member freed, none leaked: ASan in the threaded run); a disarm of a claimed member's track (the tail attaches by member and entry); a hand-in after the job is Complete and before its hand-back (the job reopens and is re-posted; the member is claimed and heard); a hand-in while a cancelled job's worker is still inside its last block (the member is posted as a new job, never chased on the pump); an adoption of a new arrival while the cancelled job's tracks are still masked (under (ii): those tracks are members of the new job, the pump renders and chases none of them (P1), and the cancelled job's release skips them; under (i): they stay masked until the release, then start over on the pump, and the gate says so). Keeps: QBX-460/486/488/490/492 gates. | (a) chase the second arrival on the pump: the lane-dark check fails; (b) start the member only after the first job's hand-back (queued): on the §3.5 fixture it is heard after the hand-back, and the gate fails; (c) resize the job's own arrays instead of handing in: the unit test with a worker inside a chase step fails (or ASan in the threaded run); (d) drop the third arrival when the slot is full: it is never heard, and the gate fails; (e) read a member's buffer before THAT member is Complete: the hand-back step check fails; (f) publish without re-posting: the hand-in-after-Complete gate never hears the member; (g) send the arrival to the pump when the job is cancelled: the lane-dark check fails in the cancelled-last-block gate; (h) let the cancelled job release a taken-over track to the pump: P1 fails (two renderers) in the masked-adoption gate. | Inv. 29's NOT COVERED "a second arrival while the job runs is chased on the pump (QBX-494)" and §1.6's limits; shell inv. 102 if it names it; inv. 29's "read only once Complete" becomes per member. | ~2000-3000 |
+| **M3** | **QBX-494: a second arrival joins the running join** (A3, §3.5). **Behaviour change.** A second member set with its own plan, built by the pump at the adoption, handed in through a single slot (unclaimed = the pump's; a third arrival is combined into an unclaimed member; a cancel reclaims the slot) and claimed by the worker at its next step boundary; NEW per-member state (plan, buffers, owner entries, Pending/Running/Complete/HandedBack/Dropped/Cancelled, own frontier, reopen); members interleaved, each handed back at its own frontier; the tail addresses (member, entry). | New: the arm x Job-arriving cells flip in the baseline; `live_arrival_second_arm` asserts no chase on the pump and the staying lane never dark; a unit gate on the §3.5 fixture (the first arrival's catch-up much longer than the second's chase + catch-up): the second is heard before the first's hand-back; a third arrival while the second is unclaimed (combined member) and while it is claimed (own member); a cancel with the slot full (the member freed, none leaked: ASan in the threaded run); a disarm of a claimed member's track (the tail attaches by member and entry); a hand-in after the job is Complete and before its hand-back (the job reopens and is re-posted; the member is claimed and heard); a hand-in while a cancelled job's worker is still inside its last block (the member is posted as a new job, never chased on the pump); an adoption of a new arrival while the cancelled job's tracks are still masked (under (ii): those tracks are members of the new job, the pump renders and chases none of them (P1), and the cancelled job's release skips them; the pump's wake is never blocked during the take-over, QBX-486's "wake never blocked" check; each taken-over processor is reset exactly once, by the new job; under (i): they stay masked until the release, then start over on the pump, and the gate says so). Keeps: QBX-460/486/488/490/492 gates. | (a) chase the second arrival on the pump: the lane-dark check fails; (b) start the member only after the first job's hand-back (queued): on the §3.5 fixture it is heard after the hand-back, and the gate fails; (c) resize the job's own arrays instead of handing in: the unit test with a worker inside a chase step fails (or ASan in the threaded run); (d) drop the third arrival when the slot is full: it is never heard, and the gate fails; (e) read a member's buffer before THAT member is Complete: the hand-back step check fails; (f) publish without re-posting: the hand-in-after-Complete gate never hears the member; (g) send the arrival to the pump when the job is cancelled: the lane-dark check fails in the cancelled-last-block gate; (h) let the cancelled job release a taken-over track to the pump: P1 fails (two renderers) in the masked-adoption gate; (i) call `isGenerator()` or `forgetContinuity()` from the pump on a taken-over processor: the wake-never-blocked check fails in the take-over cell; (j) skip the worker-side forget: the reset-once check fails. | Inv. 29's NOT COVERED "a second arrival while the job runs is chased on the pump (QBX-494)" and §1.6's limits; shell inv. 102 if it names it; inv. 29's "read only once Complete" becomes per member. | ~2000-3000 |
 | **M4** | **The record type** (§3.2, O3, O4, O6), stream reads only: the alignment line as the track output's record on top of QBX-493's always-running history, then the bypass line as the insert input's record; `twLiveInputHistory` reads it. The material domain is present; no material reader yet. **Depends on QBX-493 merged.** | New: unit tests of the record (stream read equals `runDelayLine()` sample for sample, including the crossfade and fade-in; the timeline zeroed at a reposition; carry by identity). Keeps: QBX-452/442 gates, QBX-493's gates, the D12 crossfade gates, the pinned baseline. | (a) read by material instead of stream: the lag-move cells and the equality test fail; (b) drop the fade-in below `validFrom`: QBX-493's no-hole gate and O6's test fail; (c) carry by plan index instead of identity: the carry tests fail. | `twliveplan.h:369-403` (DelayLine prose); plan 60 §3.4 dated correction; playback inv. 24's sentence on `timeline`. | ~800-1200 |
 | **M4b** | **The skipped range of a shrink keeps its material** (§3.2, §9 Q7 option A). **Behaviour change**, small. Depends on M0 (the pinned cell), not on M4. Run first on main to confirm the stale read the code shows. Then a shrink within `catchUpLive()`'s gap bound brings the generator through the skipped range with `bringForward_()`, writing the history, instead of discarding a catch-up's output; beyond the bound, today's `histFrom_ = need0` path stays. (Option B, if the author chooses it: the range is marked and reads as missing with A4.) | New: the pinned cell flips; a `playback_test` unit case (shrink by S, then grow by more than S within 1 s, during a re-chase): the replay plays the real material of the skipped range, matching a reference render frame for frame, with no stale frame and no added `missingFrames`; the generator's run after the shrink matches today's within the step bound (a block-size-dependent plugin may differ, measured and stated). Keeps: QBX-486/488/490/492 gates. | (a) leave `histFrom_` and the ring as they are: the unit case reads stale frames and fails; (b) render through the range without writing the history: the same; (c) ignore the gap bound: a long skip renders past `maxGap` on the worker, and the bound case fails. | Inv. 36 (b) / inv. 29's QBX-492 correction: one sentence on a shrink then grow. | ~150-300 |
 | **M5** | **The generator history onto the record**, with the material reader: `hist_` and the taps (QBX-490/492) become the generator's own-output record (material domain, written in material order as today); `histFrom_` becomes `floor` (after M4b the history is contiguous, so there is no gap). `rampFrom_`, `xOld_`/`xDone_` and `glagDone_` stay with the job's seam assembly (§3.2, N3). Bit-identical to M4b. **Depends on M4b.** | Keeps: QBX-486/488/490/492 gates, `live_arrival_lag_grow`, `live_arrival_second_arm`, the pinned baseline; `missingFrames`/`heldFrames` unchanged. New: unit tests of the material read (missing below `floor` and at the frontier; a grow reads history once, nothing written twice). | (a) write from the pump while the job owns it: P1/O3 fail; (b) drop the 1 s capacity floor: QBX-490's repeat gate fails; (c) write the bring-forward's frames at the wrong material index: M4b's unit case fails. | Inv. 29 (QBX-492 correction) and 36 (b) wording on "a 1 s history"; `twlivejoin.h:160-210` comments. | ~700-1200 |
@@ -1210,3 +1243,21 @@ consistent. Two findings, both confirmed in the code and resolved:
 - **S2** (the virtual clock does advance during a step, since `HeavyGen`
   charges it): under the sweep's seam the two budgets are simply unbounded,
   and the timeout cells force expiry with a test switch (§3.4).
+
+### 11.4 Round 5 (review of `f9dd2c64`)
+
+S1 and S2 were found fixed. One finding plus a note, both confirmed in the
+code and resolved:
+
+- **T1** (building the take-over job would call locking slot methods,
+  `isGenerator()` and `forgetContinuity()`, on processors the cancelled
+  job's worker may still hold for a whole chase): §3.5 now has the pump ask
+  no locking question for taken-over tracks. It reads the cancelled job's
+  lock-free lists instead. The forget moves to the new job's first step,
+  and the taken-over tracks are fresh arrivals there. M3 gains the
+  wake-never-blocked and reset-once checks on the take-over cell, and arms
+  (i) and (j).
+- **Note**: a join cancelled with no new arrival still goes back to the pump
+  for a synchronous chase. This is now stated as deliberately out of M3
+  (§3.5, §7). The loose "renders no block after the post" wording is now
+  precise: the in-flight block finishes, and no further block starts.
