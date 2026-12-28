@@ -746,11 +746,18 @@ on the test thread and steps the workers with `stepTailWorkerForTest()` and
   was dropped in round 1 because no gate checked it). In every cell, M1's
   counter of pump calls that took a slot mutex on a processor not owned by
   Pump reads 0. Until M1 lands, the cell records the count and pins it.
-- **P6 misses only where the overload order allows them** (O9, O10). Every
-  frame a consumer needed and did not get is counted once, against the job
-  and class that owed it. In each cell, misses appear only in the class the
-  overload order allows there, and their sum equals the frames below level
-  that P2/P4 see.
+- **P6 misses only where the overload order allows them** (O9, O10). A miss
+  is defined once, in O9: a frame at or after the member's deadline where the
+  track's material tag is absent at P4's per-track tap, observed once, at what
+  the RT consumed. The sweep generator knows each track's ROLE in the cell
+  (arriving, re-chased, departing, staying) and attributes every miss by it.
+  In each cell: worker-class misses appear only in the roles O10 allows
+  there, never on a staying track; PUMP-class misses (a block the pump itself
+  missed: a dropped block under overload, or a seek/wrap re-chase done on the
+  pump, `twlivepump.cc:300-343`, `chaseLive` at `:336`) are allowed only where
+  the cell charges the pump, and are reported as their own class (QBX-443's
+  account). Fade frames are counted separately, as P3 counts its
+  exceptions. The per-job counters ("against the job") stay diagnostics.
 
 **The baseline.** M0 records, per cell, PASS or the failing property with its
 measured number, and the sweep asserts it exactly. One exception: **a cell
@@ -978,7 +985,7 @@ and betting on more threads does not solve it.
 | Task | Criticality | Period / deadline | What a miss costs today |
 |---|---|---|---|
 | RT callback | hard | the device period | an audible dropout; never allowed to wait on anything below it |
-| Pump | firm | one block; deadline = the block's start minus the lead | a late block is dead and dropped (the RT went without), counted by QBX-443's chase-miss account (`twlivepump.cc:534-545`) |
+| Pump | firm | one block; deadline = the block's START (a block is dead only once the clock's next frame is past its start, `twlivepump.cc:535-537`); the lead is the pump's target, i.e. slack, not the deadline | a late block is dead and dropped (the RT went without), counted by QBX-443's chase-miss account (`twlivepump.cc:534-545`) |
 | Worker jobs (join, re-chase, tail) | soft | the pump block that reads the frame | the pump already WAITS at `want` while the RT still has a block queued (`CONTRACT.md:1136-1138`): that queued block is the slack; past it, a fade (late join, run-out) |
 | Freeze path and readahead | soft, anticipative | before the playhead needs the page | a page miss, counted; never on the live path |
 
@@ -991,7 +998,9 @@ and betting on more threads does not solve it.
 | The ring | the pump (single producer) | the RT is its single consumer; a full ring is a counted drop (inv. 15) |
 
 **The blocking rule.** A task of higher criticality never waits on a
-resource a lower one holds. It READS ownership (§3.1, `mayRender()`), or it
+resource a lower WORKER-side party holds (a worker job, or the freeze path's
+render). Main-thread holders of a pump-owned slot's mutex are outside this
+rule and this plan (§7, QBX-496). It READS ownership (§3.1, `mayRender()`), or it
 try-locks and counts. The codebase already does both for lower parties:
 - a render from a non-live thread of a live-owned slot (the freeze path)
   gets silence and is counted (`twpluginslotproc.cc:2036-2042`,
@@ -1011,7 +1020,11 @@ first:
 2. a RE-CHASED generator fades out and back in;
 3. a DEPARTING tail ends early with a run-out fade.
 
-Never a staying member, and never the RT. This is O10. Today's behaviour
+Never a staying member, and never the RT, for WORKER lateness. The order
+does not cover a block the pump itself misses: that is a separate pump-class
+miss, counted by QBX-443's account and accepted under overload (convention
+`0cbaae74`); the author recorded the scope as `live-overload-order-scope`.
+This is O10. Today's behaviour
 already follows it in most places (the join's late hand-back, inv. 33's
 fade, inv. 22's run-out). The sweep checks it in every cell (P6).
 
@@ -1046,20 +1059,35 @@ Capacity can shorten waiting; it cannot shorten the chain.
 **Where the vocabulary enters the milestones.**
 - **M1**: each owner-table entry records the owner's criticality class. The
   shadow check adds: "no pump call takes a slot mutex on a processor not
-  owned by Pump". This is counted by a test seam in `twPluginSlotProcessor`'s
-  locking methods, keyed by M0's role tag.
+  owned by Pump". The seam does NOT trust the pump to tag its own calls
+  (that would be circular): M0's observer log records (processor, calling
+  role, method) for every locking method, and the test JOINS that log
+  against the owner table per block. M1 widens the observer from the
+  advancing calls to the non-advancing locking methods too (`isGenerator`,
+  `channelCount`, `forgetContinuity`). `decideJoin`'s calls today
+  (`twlivepump.cc:2051, 2098, 2136, 2150, 2169`) are on Pump-owned
+  processors, which is consistent with O8.
 - **M2**: O2 is stated as the protocol: ownership is the lock, and
   `mayRender()` is the only way the pump learns it.
 - **M3**: a handed-in member's response-time bound is at most one remaining
   non-preemptible step of the running member, plus its own chase, catch-up
   and margin. The gate measures the first term; the joined-vs-queued fixture
-  of §3.5 isolates it.
+  of §3.5 isolates it. **The pick rule is defined here, once**: among members
+  whose resources are free, `workerStep()` takes the class first by O10
+  (Departing, then Re-chased, then Arriving: the class that sheds last is
+  served first); within a class, the earliest CURRENT hand-back target, which
+  is re-targeted after a miss as `joinLate` does today, never the original
+  `want`. "Resources free" READS ownership (§3.1) and the claim holds
+  (seek/wrap, take-over); it never try-locks a slot mutex.
 - **M7**: `twLiveJob` carries, per member, a release position, a deadline
-  (the pump position that needs its frontier), the resources it holds, and
-  its direction. `workerStep()` picks the member with the earliest deadline
-  among those whose resources are free (EDF within one worker). Two worker
-  threads stay (A7).
-- **M9**: a worker pool, only if a measurement shows a capacity miss (§8).
+  (O9's, per direction), the resources it holds, and its direction, as
+  explicit fields. It keeps M3's pick rule unchanged; M7 adds no rule of its
+  own. It also owns the counter M9's entry needs: per member, the frames it
+  was READY (released, resources free) while the worker ran a step of a
+  member with DISJOINT resources count as a capacity miss; every other
+  late frame is a resource miss. Two worker threads stay (A7).
+- **M9**: a worker pool, only if a real-clock measurement shows capacity
+  misses on M7's counter (§8).
 
 ---
 
@@ -1094,14 +1122,31 @@ named, under the number the parent session assigns then.
 8. **O8 Zero pump blocking on plugin resources** (M1 counts it, M2 makes it
    hold). No pump call takes a slot mutex on a processor the pump does not
    own (`pump-never-blocks-on-plugin`, §3.6). Gated by M1's counter (P5).
-9. **O9 Every missed frame is counted once** (M0 measures, M1 onward). A frame
-   a consumer needed and did not get is counted once, against the job and
-   the criticality class that owed it. That account replaces today's assorted
-   counters (`joinLate`, `runOutFades`, `starved`, `joinSilentBlocks`,
-   `chaseMisses`) AS THE ORACLE. They stay as diagnostics.
-10. **O10 The overload order** (A8, `live-overload-order`). Arriving members
-   shed first, then re-chased generators, then departing tails. A staying
-   member and the RT never shed (P6).
+9. **O9 Every missed frame is counted once** (M0 measures, M1 onward).
+   - **Deadline** per direction: an arrival's is `want` (the position its
+     hand-back is aimed at); a re-chase's is the end of inv. 33's bound; a
+     tail's is the pump's read position. Waiting before the deadline (an
+     arrival silent before `want`) is not a miss.
+   - **Miss**: a frame at or after the deadline where the track's material
+     tag (QBX-490's tag) is ABSENT at P4's per-track tap. Fade frames, where
+     the tag is present but scaled, are counted separately, as P3 counts its
+     accepted exceptions.
+   - **One observation point**: each (track, frame) pair is counted once, at
+     what the RT consumed. Today's counters (ring `starved`,
+     `chaseMissFrames`, the tail's `starved_`, `joinSilentBlocks_`,
+     `joinLate`, `runOutFades`) can each see the same frame; they stay
+     diagnostics and are never summed AS THE ORACLE.
+   - **Attribution** by the track's ROLE in the cell (arriving, re-chased,
+     departing, staying), which the sweep generator knows, plus the class
+     (worker or pump, O10). "Against the job" stays a diagnostic.
+10. **O10 The overload order** (A8, `live-overload-order`, scoped by
+   `live-overload-order-scope`). It governs WORKER lateness: arriving
+   members shed first, then re-chased generators, then departing tails, and
+   a worker's miss never costs a staying member or the RT. A block the PUMP
+   misses (dropped under overload, accepted per convention `0cbaae74`; or a
+   seek/wrap re-chase done on the pump, `twlivepump.cc:300-343`) is a
+   separate, counted pump-class miss (QBX-443's account), allowed where the
+   cell charges the pump (P6).
 
 ---
 
@@ -1186,6 +1231,11 @@ named, under the number the parent session assigns then.
   timing, and `docs/MACOS_GATE.md`'s standing failures.
 - **A gate for "no allocation on the RT path"** (the first draft's P5, whose
   number now names pump blocking). It stays a code rule (inv. 15).
+- **Main-thread holders of a pump-owned slot's mutex.** `setKeyChannels`
+  (`twpluginslotproc.cc:262`), `setParamCurves` (`:430`), `rereadLatency`
+  (`:1060`) and `resetInstances` (`:1096`) take the slot mutex with a plain
+  lock on the main thread. A pump render of that slot can wait on them. That
+  is a known blocking term, not gated here; ticket QBX-496.
 - **A schedulability guarantee.** No EDF optimality or admission test
   applies: the jobs are non-preemptive, ordered by precedence, hold exclusive
   resources, and run third-party code for unbounded times. Budgets are
@@ -1232,7 +1282,7 @@ job merge.)
 | **M6** | **Rendered-ahead buffers as records**: the join root and tail buffers (sums, stream), and the re-chase buffer as its OWN stream record of the assembled output (replay, seam crossfade and fade-in still made by the job, §3.2 N3), each written ahead with a frontier. The join → tail hand-over (inv. 35/36) passes a record. | Keeps: QBX-454 (bit-identical through the hand-back), QBX-481/485/487 seek/wrap gates, inv. 35/36 gates, `live_disarm_mid_rechase`, the pinned baseline. | (a) read at/after the frontier: QBX-454 (1) fails; (b) hand the tail a record shifted by a block: P4 fails; (c) move the seam crossfade to the reader: the A9-class fade-state gates (`CONTRACT.md:2000-2004`, (C2)) fail. | Inv. 22 (the buffer paragraph), 29, 35, 36. | ~1000-1800 |
 | **M7** | **One worker job** (§3.3): `twLiveTail` and `twLiveJoin` merged into `twLiveJob` with, per member, a release position, a deadline (the pump position that needs its frontier), the resources it holds, and its direction, plus M3's hand-in. `workerStep()` picks the member with the earliest deadline whose resources are free (EDF within one worker, §3.6). Two worker threads stay. | Keeps: every live gate, the pinned baseline; adds the chosen triples nightly. Monitor-side cells: `live_*` qxa only. | (a) a direction change that re-chases: the re-chase count gate fails; (b) a Departing member left as Arriving: the claim never comes and the tail cells fail. | Inv. 22 "BUILT TO BE REUSED" (done), invs. 29, 31, 33-36 consolidated into one job rule plus the direction table; the `twlivetail.h`/`twlivejoin.h` class headers. | ~1500-2500 (net negative) |
 | **M8** | **Consolidation**: the pairwise invariants 31-36 rewritten as consequences of O1-O10 plus the job directions; every NOT COVERED item is either a passing sweep cell, a ticketed failing cell, a monitor-side cell covered by `live_*`, or a §7 entry. | Keeps: everything. New: a check that every NOT COVERED item in `playback/CONTRACT.md` names one of those. | The new check: delete one cell id and watch it fail. | `playback/CONTRACT.md` invs. 22-36. | ~300-600, mostly prose |
-| **M9** | **A worker pool, if measured** (§3.6). Depends on M7. **Entry criterion**: a sweep or `live_*` measurement shows a deadline miss caused by worker CAPACITY (two independent members ready, one worker), not by a resource. Without that, M9 is not started. Design constraints: partitioned by resource, so a processor's blocks run on one worker at a time in material order; the workers are live threads (`markLiveThread()`, `twlivetail.cc:821`); the frozen pool stays separate. | New: the same cells with the capacity misses gone. Keeps: P1 and P5 unchanged, the pinned baseline otherwise. | (a) let two workers render one processor: P1 fails; (b) start a pool thread without `markLiveThread()`: the ownership guard refuses its renders and the cells fail. | Inv. 22/29's worker sentences; `twlivetail.h`'s worker header. | unknown until measured |
+| **M9** | **A worker pool, if measured** (§3.6). Depends on M7. **Entry criterion**: a REAL-clock measurement (the threaded nightly subset, or a `live_*` case with real plugins; the virtual-clock sweep charges invented costs and cannot show this) in which M7's counter reports capacity misses (a member ready, resources free, while the worker ran a disjoint member), not only resource misses. Without that, M9 is not started. Design constraints: partitioned by resource, so a processor's blocks run on one worker at a time in material order; the workers are live threads (`markLiveThread()`, the worker loop at `twlivetail.cc:822`, the stepping seam at `:800`); the frozen pool stays separate. | New: the same cells with the capacity misses gone. Keeps: P1 and P5 unchanged, the pinned baseline otherwise. | (a) let two workers render one processor: P1 fails; (b) start a pool thread without `markLiveThread()`: the ownership guard refuses its renders and the cells fail. | Inv. 22/29's worker sentences; `twlivetail.h`'s worker header. | unknown until measured |
 
 **Placement of the two decided tickets.**
 
@@ -1502,3 +1552,34 @@ Each code claim was re-checked at `e866623b`. One small correction to the
 brief: `twpluginslotproc.cc:1007` is the main thread's latency poll
 (try-lock). The freeze path's counted refusal is the ownership guard at
 `:2036-2042`. Both are cited as such.
+
+### 11.8 Round 8 (review of `5e9ecd0f`)
+
+The reviewer found every new citation sound and no implied schedulability
+guarantee, with two nits and six soundness findings. Each was checked
+against `e866623b` and held.
+
+- **Nits.** The pump's deadline in §3.6's task table is the block's start (a
+  block is dead only when the clock's next frame is past it,
+  `twlivepump.cc:535-537`); the lead is slack. M9 cites `markLiveThread()` at
+  `twlivetail.cc:822` (the loop) and `:800` (the stepping seam), not `:821`.
+- **V1.** O10 and §3.6 now scope the overload order to worker lateness. A
+  block the pump misses is a separate counted pump-class miss, allowed where
+  the cell charges the pump; P6 names the class. The author's convention
+  `live-overload-order-scope` records it, consistent with `0cbaae74`.
+- **V2.** O9 defines a miss: deadline per direction (arrival `want`,
+  re-chase inv. 33's bound, tail the pump's read position); tag absent at
+  P4's tap; fades counted apart; one observation point at what the RT
+  consumed; attribution by the track's role in the cell.
+- **V3.** The pick rule is stated once, in M3 (O10 class, then the current,
+  re-targeted hand-back target). M7 adds fields only. "Resources free" reads
+  ownership and the claim holds, never a slot try-lock.
+- **V4.** The blocking rule is narrowed to worker-side holders. §7 lists the
+  four main-thread plain lockers (`twpluginslotproc.cc:262, 430, 1060,
+  1096`) as a known blocking term, ticket QBX-496.
+- **V5.** M1's seam joins M0's (processor, role, method) observer log against
+  the owner table per block, widened to the non-advancing locking methods;
+  `decideJoin`'s calls are noted as Pump-owned.
+- **V6.** M9's entry needs a real-clock measurement and M7's counter
+  (ready, resources free, worker on a disjoint member = capacity miss;
+  otherwise resource miss).
