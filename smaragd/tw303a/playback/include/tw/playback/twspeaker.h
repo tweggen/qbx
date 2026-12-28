@@ -489,6 +489,12 @@ public:
     std::uint64_t warmReroots() const { return warmReroots_.load(std::memory_order_relaxed); }
     std::uint64_t coldReroots() const { return coldReroots_.load(std::memory_order_relaxed); }
 
+    /// QBX-522 (playback inv. 21 as amended): lane openings under a Closure whose frozen
+    /// copy the RT crossfaded out against the ring's first fade-in, instead
+    /// of dropping it hard (the whole mix dipped to 0 over the fade).
+    std::uint64_t closureOpenFades() const
+    { return closureOpenFades_.load(std::memory_order_relaxed); }
+
     /// TEST SEAM (QBX-320): the next `blocks` callbacks in which the frozen
     /// lane is PLAYING skip the pull, exactly as a miss leaves it (nothing
     /// produced, the engine position unmoved). It forces a stall by a trigger
@@ -715,6 +721,14 @@ private:
     // and the next one has to resume there (review fix 1).
     twLiveMixReader liveReader_;
     twLiveMixState liveFade_;          // RT-thread only
+    // QBX-522 (inv. 21 as amended): THE CLOSURE'S OPENING SEAM. Armed by openLive(); the
+    // first ring sum after it either finds the frozen lane under a Closure
+    // (then the frozen copy fades out as the ring fades in, held in
+    // cbFrozenHold_ for the block) or not (then nothing is owed). RT-only once
+    // the lane is ON, like liveFade_.
+    bool                closureOpenPending_ = false;
+    std::vector<float>  cbFrozenHold_;
+    std::atomic<std::uint64_t> closureOpenFades_{ 0 };
     twEngineClock  engineClock_;
     std::atomic<std::uint64_t> bufferFramesProject_{ 0 };
     std::atomic<std::uint32_t> liveCrossfadeFrames_{ 0 };

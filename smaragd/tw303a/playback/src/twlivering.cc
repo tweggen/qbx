@@ -355,6 +355,8 @@ void mixStream( float *const *out, std::size_t outChannels, std::size_t frames,
         if( split ) {
             if( v == twLiveMixOutcome::Summed ) {
                 if( st.fadingOut ) { st.fadingOut = false; st.fadeDone = 0; }
+                if( stats.firstSummedAt == twLiveStreamStats::kNone )
+                    stats.firstSummedAt = (std::uint32_t)done;   // QBX-522
                 sumSplit( out, outChannels, done, e, reader.cursor, n, st, true );
                 ++stats.summed;
             } else {
@@ -403,6 +405,8 @@ void mixStream( float *const *out, std::size_t outChannels, std::size_t frames,
         // silent from the disarm until the re-summed page landed.
         if( v == twLiveMixOutcome::Summed ) {
             if( st.fadingOut ) { st.fadingOut = false; st.fadeDone = 0; }
+            if( stats.firstSummedAt == twLiveStreamStats::kNone )
+                stats.firstSummedAt = (std::uint32_t)done;   // QBX-522
             sumSpan( out, outChannels, done, e, reader.cursor, n, st );
             ++stats.summed;
             stats.framesSummed += (std::uint32_t)n;
@@ -490,6 +494,9 @@ std::uint32_t mixStreamSpans( float *const *out, float **scratch, std::size_t ou
         stats.fluxHandoffs += part.fluxHandoffs;
         stats.framesSummed += part.framesSummed;
         stats.framesSilent += part.framesSilent;
+        if( stats.firstSummedAt == twLiveStreamStats::kNone &&
+            part.firstSummedAt != twLiveStreamStats::kNone )
+            stats.firstSummedAt = (std::uint32_t)off + part.firstSummedAt;   // QBX-522
         off += n;
     }
     return hard;

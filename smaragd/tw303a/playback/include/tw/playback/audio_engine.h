@@ -390,6 +390,22 @@ public:
     std::uint64_t liveArmSeamFades() const
     { return liveArmSeamFades_.load( std::memory_order_relaxed ); }
 
+    // QBX-522 (playback inv. 21 as amended): THE PAGE IN HAND WHEN THE ROOT CHANGED. A
+    // re-root drops the held page (property 6 of the re-root section); the
+    // pull keeps it here instead of letting it go, with the read-ahead it was
+    // read at, so the caller can fade OUT what the device was hearing - the
+    // root ABOVE the master, the arriving track still in it - while the ring
+    // brings the master in at a Closure's opening. Pull thread only, like
+    // setLiveSeam(); passthrough only (0 frames when resampling).
+    bool hasRerootFadeSource() const { return rerootOldPage_ != nullptr; }
+    // Copies the kept page(s) at TIMELINE [pos, pos + frames) into `dst`
+    // (zeroed first) and returns how many frames from the first one it
+    // covered contiguously.
+    std::size_t readRerootFadeSource( float *const *dst, std::size_t nChannels,
+                                      std::size_t frames, std::uint64_t pos ) const;
+    void releaseRerootFadeSource()
+    { rerootOldPage_ = nullptr; rerootOldNext_ = nullptr; }
+
     /**
      * THE START DIAGNOSTIC (QBX-397). What the RT's page lookup did last time,
      * and why the last pull came up short -- published by the pull thread as
@@ -710,6 +726,11 @@ private:
     uint64_t liveRetakeTo_   = 0;
     std::atomic<uint64_t> liveRetakeSeamFades_{0};
     std::shared_ptr<twOutputPage> fadeOldPage_;   // RT: the old stream's page
+    // RT: QBX-522, see readRerootFadeSource().
+    std::shared_ptr<twOutputPage> rerootOldPage_;
+    std::shared_ptr<twOutputPage> rerootOldNext_;
+    int64_t rerootOldReadAhead_ = 0;
+    uint64_t rerootOldGen_ = 0, rerootOldNextGen_ = 0;   // repurposed => not read
     std::size_t fadeOldOffset_ = 0;  // RT: frame in fadeOldPage_ of fade frame 0
     uint32_t fadeLen_ = 0;           // RT: N of the running crossfade
     uint32_t fadeDone_ = 0;          // RT: frames of it already applied

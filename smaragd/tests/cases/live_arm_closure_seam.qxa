@@ -1,0 +1,115 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: realtime -->
+<!--
+  QBX-522 (playback inv. 21 as amended): AN ARM WHILE PLAYING UNDER A CLOSURE (a master
+  insert) NEITHER DIPS, DOUBLES NOR STEPS ANY TRACK - the arm that OPENS the
+  live lane included.
+
+  Stay (0): the test sine, E4 (329.63 Hz) at velocity 20, 0.5 s - 7.0 s, hard
+  LEFT; Flip (1): the test sine, A4 (440 Hz), the same span, hard RIGHT. Both
+  armable for MIDI (live under Auto when armed). The master carries the test
+  gain at 2.0, so the plan is a CLOSURE (the pump renders the master, the RT
+  plays the ring alone) and a copy of the arrangement that misses the master's
+  chain reads at half the level. Played from 0: Stay armed at 1 s (the lane
+  opens), Flip armed at 2 s, disarmed at 3 s, armed at 4 s, disarmed at 5 s.
+  Each channel holds one track, a steady sine of amplitude 0.31496 from the
+  first window to the last: every 96-frame window's least-squares amplitude
+  at the note's frequency within +-3 % (QBX-517: the sine predictor alone is
+  blind to a slow dip), the predictor residual under 0.01, no silent run
+  longer than 64 frames. And the RT counted the opening seam once.
+
+  MEASURED ON MAIN (2641cee4), the case's own construction, 2 runs (identical):
+    Stay's arm, the lane opening under the Closure, dipped BOTH channels -
+    the whole mix - to 0 and faded it back over the ring's 2.5 ms fade-in:
+    fitted amplitude 0.177 (0.56) at 48144 on Stay's channel, 0.169 (0.54)
+    on Flip's, the residual 0.295 at 48128. The Closure suppression dropped
+    the frozen copy hard at the lane's first block while the ring brought
+    the master in from 0; outside a Closure the engine's arm seam crossfades
+    that page (QBX-444), under one nothing did. Flip's arms INTO the open
+    Closure lane - the ticket's own reading of the code (the arriving track's
+    frozen copy ends unfaded at the plan's adoption) - did NOT step or double
+    in any run: the pump's join plays the arriving track from `want` with no
+    fade (inv. 29), sample for sample what its frozen input carried. Flip's
+    second disarm left Flip's channel silent 1024 frames at 242688 in both
+    runs; it did not recur on the fix's branch (0 of 7 runs, the two sabotage
+    arms included), so it is not this seam, and this
+    case's windows still cover it.
+  FIXED: the RT fades the frozen copy OUT as the ring fades in at a Closure's
+  opening, and the copy is the page the device was hearing when the frozen
+  lane re-rooted below the master (the engine keeps it for that fade): the
+  root above the master, Stay still in it. The re-root's own page, the bus
+  sum, misses the master's chain and Stay: faded out instead, it left Stay
+  dipped and Flip at half level over the fade (measured during the fix:
+  0.563 and 0.767 of 0.31496).
+
+  NOT COVERED: the LAST disarm under a Closure (the lane closing) stalls the
+  clock for the cold re-root back above the master (re-root property 7,
+  ~10000 frames measured here); a lane that opens linear and enters a Closure
+  later (a master insert while monitoring) is not this seam; the resampling
+  path (device rate != project rate) keeps the old drop.
+-->
+<SActionScript version="1" name="live_arm_closure_seam">
+  <setup project="new"/>
+  <actions>
+    <set-option key="transport/constrainDelayCompensation" value="false"
+                restoreAtExit="1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <set-track-name trackPath="0" name="Stay"/>
+    <set-track-name trackPath="1" name="Flip"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <insert-plugin trackPath="1" slotIndex="0" format="clap" uid="tw.test.clap.sine"
+                   name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap"
+                   nIn="0" nOut="2" isInstrument="true"/>
+    <insert-midi-clip trackPath="0" timePos="0" duration="15360" name="StayClip"/>
+    <add-note clip="0,0" tick="960" dur="12480" key="64" velocity="20" channel="0"/>
+    <insert-midi-clip trackPath="1" timePos="0" duration="15360" name="FlipClip"/>
+    <add-note clip="1,0" tick="960" dur="12480" key="69" velocity="20" channel="0"/>
+    <set-track-pan trackPath="0" pan="-1"/>
+    <set-track-pan trackPath="1" pan="1"/>
+    <set-track-input trackPath="0" input="midi:capture:any"/>
+    <set-track-input trackPath="1" input="midi:capture:any"/>
+    <insert-plugin trackPath="$master" slotIndex="0"
+                   format="clap" uid="tw.test.clap.gain"
+                   name="Smaragd Test Gain" vendor="Smaragd"
+                   path="twtestclap.clap" nIn="2" nOut="2"/>
+    <set-plugin-param trackPath="$master" slotIndex="0" paramId="0" value="2.0"/>
+
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead position="48000" timeoutMs="30000"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-playhead position="96000" timeoutMs="30000"/>
+    <arm-track trackPath="1" armed="1"/>
+    <wait-playhead position="144000" timeoutMs="30000"/>
+    <arm-track trackPath="1" armed="0"/>
+    <wait-playhead position="192000" timeoutMs="30000"/>
+    <arm-track trackPath="1" armed="1"/>
+    <wait-playhead position="240000" timeoutMs="30000"/>
+    <arm-track trackPath="1" armed="0"/>
+    <wait-playhead position="336000" timeoutMs="30000"/>
+    <toggle-playback play="0"/>
+    <dump-playback-capture filename="arm.wav" minFrames="330000"/>
+
+    <!-- The opening seam ran, once, under the Closure (an RT counter, not a
+         log line: playback inv. 21 as amended). -->
+    <assert-input-meter trackPath="0" contains=" closureOpenFades=1 "/>
+
+    <!-- Stay, through its own arm (the lane opens) and Flip's four flips. -->
+    <assert-audio-continuity filename="arm.wav" channel="0" startFrame="30000" frameCount="290000"
+                             maxGapFrames="64" silenceLevel="0.002"
+                             frequency="329.627557" maxResidual="0.01"
+                             envelopeWindow="96" minEnvelope="0.30551" maxEnvelope="0.32441"/>
+    <!-- Flip, frozen while Stay's arm opens the lane, then through its own
+         arms and disarms. -->
+    <assert-audio-continuity filename="arm.wav" channel="1" startFrame="30000" frameCount="290000"
+                             maxGapFrames="64" silenceLevel="0.002"
+                             frequency="440" maxResidual="0.01"
+                             envelopeWindow="96" minEnvelope="0.30551" maxEnvelope="0.32441"/>
+
+    <arm-track trackPath="0" armed="0"/>
+    <wait-ms ms="300"/>
+  </actions>
+</SActionScript>

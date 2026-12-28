@@ -122,6 +122,20 @@ length_t AudioEngine::pullBlock(float* const* outChannels, std::size_t nChannels
     // than the pointer. Drop it here, so the order this thread observes the two
     // in cannot matter. The cursor is re-derived by updateFrozenPage().
     if (root != rtHeldRoot_) {
+        // QBX-522: the page in hand outlives the re-root for one fade, read
+        // at the read-ahead it was served with (the seek below may adopt
+        // another).
+        rerootOldPage_ = nullptr;
+        rerootOldNext_ = nullptr;
+        if (rtHeldRoot_ && currentFrozenPage_ && currentFrozenPage_->validAspects != 0) {
+            rerootOldPage_ = currentFrozenPage_;
+            rerootOldGen_  = currentFrozenPage_->generation.load();
+            if (nextFrozenPage_ && nextFrozenRoot_ == rtHeldRoot_) {
+                rerootOldNext_    = nextFrozenPage_;
+                rerootOldNextGen_ = nextFrozenPage_->generation.load();
+            }
+            rerootOldReadAhead_ = readAhead_.load(std::memory_order_relaxed);
+        }
         currentFrozenPage_ = nullptr;
         prevFrozenPage_ = nullptr;
         nextFrozenPage_ = nullptr;   // QBX-464: another root's page
@@ -899,6 +913,41 @@ void AudioEngine::requestSeek(uint64_t offsetSamples) {
     // Ordered so the RT's acquire-exchange of seekPending_ sees seekTarget_.
     seekTarget_.store(offsetSamples, std::memory_order_relaxed);
     seekPending_.store(true, std::memory_order_release);
+}
+
+std::size_t AudioEngine::readRerootFadeSource(float *const *dst, std::size_t nChannels,
+                                              std::size_t frames, std::uint64_t pos) const {
+    if (!dst) return 0;
+    zeroChannels(dst, nChannels, 0, frames);
+    if (!passthrough_ || !rerootOldPage_) return 0;
+    const offset_t cap = (offset_t) twOutputPage::FRAME_CAPACITY;
+    const int64_t  rr  = (int64_t) pos + rerootOldReadAhead_;
+    std::size_t done = 0;
+    while (done < frames) {
+        const int64_t at = rr + (int64_t) done;
+        const twOutputPage *pg = nullptr;
+        const twOutputPage *cand[2] = { rerootOldPage_.get(), rerootOldNext_.get() };
+        const uint64_t      gens[2] = { rerootOldGen_, rerootOldNextGen_ };
+        for (int k = 0; k < 2; ++k) {
+            const twOutputPage *p = cand[k];
+            if (p && p->validAspects != 0 && p->generation.load() == gens[k] &&
+                at >= (int64_t) p->startPosition &&
+                at < (int64_t) p->startPosition + (int64_t) cap) { pg = p; break; }
+        }
+        if (!pg) break;
+        const std::size_t off = (std::size_t) (at - (int64_t) pg->startPosition);
+        const std::size_t n   = std::min<std::size_t>(frames - done, (std::size_t) cap - off);
+        const std::size_t vf  = (std::size_t) pg->validFrames;
+        const std::size_t dn  = off < vf ? std::min<std::size_t>(n, vf - off) : 0;
+        for (std::size_t c = 0; c < nChannels; ++c) {
+            if (!dst[c]) continue;
+            const idx_t src = twPageClampChannel(*pg, (idx_t) c);
+            const float *d = pg->channelPtr(src) + off;
+            std::copy(d, d + dn, dst[c] + done);
+        }
+        done += n;
+    }
+    return done;
 }
 
 uint64_t AudioEngine::currentPosition() const {

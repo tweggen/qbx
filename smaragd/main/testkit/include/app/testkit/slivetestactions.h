@@ -438,6 +438,11 @@ private:
     double  frequency_     = 0.0;    // Hz; > 0 with maxResidual (QBX-439)
     double  maxResidual_   = -1.0;   // < 0 == not checked
     bool    chaseMissGaps_ = false;  // QBX-443
+    // QBX-522: THE ENVELOPE FIT (with `frequency`): the sine's amplitude,
+    // least-squares, over consecutive windows of this many frames.
+    qint64  envelopeWindow_ = 0;     // 0 == not checked
+    double  minEnvelope_    = -1.0;  // < 0 == not checked
+    double  maxEnvelope_    = -1.0;  // < 0 == not checked
 };
 
 /**

@@ -3488,6 +3488,9 @@ QString SLiveMonitor::describe() const
         // unfinished or fading out - where the staying members used to fade
         // in from 0 at another member's disarm. They start at unity now.
         s += QStringLiteral( " fluxHandoffs=%1" ).arg( (qulonglong) r.fluxHandoffs() );
+        // APPENDED (QBX-522, playback inv. 21 as amended): lane openings under a Closure
+        // whose frozen copy the RT faded out against the ring's fade-in.
+        s += QStringLiteral( " closureOpenFades=%1" ).arg( (qulonglong) spk->closureOpenFades() );
     }
     // APPENDED (QBX-443, shell inv. 102): processors a kept reposition chased
     // EARLY (at adoption), and the chase misses left - kept-reposition chases
