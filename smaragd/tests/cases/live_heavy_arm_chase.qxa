@@ -79,7 +79,17 @@
          nothing to it - no chase miss (QBX-453's fix had one of 10240
          frames and one excused catch-up). The pump's repositions are 3 here
          (Heavy's kept one among them); 5 leaves a loaded runner room for a
-         genuine late wake-up of its own. -->
+         genuine late wake-up of its own.
+         QBX-519: the 3 are the first adoption, Heavy's kept arm and the
+         STOP edge (counted here: the stop is before this read). The bound
+         stays 5. The runner's 6 - 10 were not lateness (catchUps=0,
+         chaseMisses=0, joinLate=0, both continuity checks below passed):
+         the pump met the stop edge with its ring full and, the decision not
+         recorded, applied the same edge again on every wake until the RT
+         drained it (4 - 9 times, racing this read 16 ms after the stop).
+         Fixed in LiveGraphPump::renderOneBlock(); gated deterministically by
+         playback_test "QBX-519" (a play and a stop edge, the ring full for 6
+         wakes: exactly one reposition each). -->
     <assert-frozen-lane minJoins="1" maxJoinLate="0" maxChaseMisses="0"
                         maxPumpRepositions="5"/>
     <!-- Heavy SOUNDS from 0.75 s after its arm on, without a hole. -->
