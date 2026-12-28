@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: realtime -->
 <!--
   QBX-285, THE RACE: A TAPPED SOURCE ARMED WHILE THE BOUNCE IS ALREADY RUNNING.
 

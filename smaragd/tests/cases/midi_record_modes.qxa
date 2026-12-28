@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: realtime -->
 <!--
   Proposal 21 L4 (= 37 P8b), EXTENDED BY PLAN 53 P3 (QBX-181). THE FOUR
   RECORD MODES, each against the SAME pre-existing clip, each undone before the

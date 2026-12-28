@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: realtime -->
 <!--
   QBX-386, gate 1. A TRACK ARMED WHILE ITS MIDI PORT WILL NOT OPEN IS HEARD
   ONCE THE PORT COMES BACK, WITH NO RE-ARM (shell inv. 95).

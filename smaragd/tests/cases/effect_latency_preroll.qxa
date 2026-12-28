@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: realtime -->
 <!--
   QBX-400: A LATENT EFFECT IS PRE-ROLLED ON AN OUT-OF-ORDER PAGE, so it never
   plays a hole of silence at a page start (plugins CONTRACT inv. 40).

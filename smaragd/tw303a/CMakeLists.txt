@@ -1516,3 +1516,25 @@ if(SMARAGD_WINDOWS)
 else()
     target_link_libraries(render_test PRIVATE PkgConfig::SNDFILE)
 endif()
+
+# --- the real-time tier (QBX-510) --------------------------------------------
+#
+# The module tests whose result depends on wall-clock scheduling carry the CTest
+# label `realtime`, like the qxa cases that say `<!-- ctest-label: realtime -->`
+# (../CMakeLists.txt). `ci/gates.sh --fast` leaves them out and
+# tools/rt_runner.sh runs them continuously after merge; plain gates.sh and CI
+# run everything. These are the five whose assertions are wall-clock bounds:
+#   twlog_test          one non-blocking TW_LOG call under contention < 2 ms.
+#   devices_midi_test   the paced MIDI sender's lateness and stop() join time.
+#   devices_input_test  the null and file inputs are PACED at their rate.
+#   playback_test       the live pump threaded against a paced device ("the
+#                       pump stayed ahead", late commits, repositions).
+#   record_bridge_test  a paced input fan-out where a stalled writer must not
+#                       cost one ring overrun.
+# Not labelled, though threaded: schedule_test, graph_test,
+# render_test, plugins_test -- their clocks are hang guards (a deadline that
+# only bounds a wait), so load makes them slower, not wrong. Must be set in THIS
+# directory scope, for the reason the twlog_test note above gives.
+set_property(TEST twlog_test devices_midi_test devices_input_test playback_test
+                  record_bridge_test
+             APPEND PROPERTY LABELS realtime)

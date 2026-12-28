@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: realtime -->
 <!--
   QBX-434 (shell inv. 101 item 3): AN AUDITION WHILE PLAYING. The edited
   track's own sequenced note goes on through the hold's start and its end -

@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: realtime -->
 <!--
   QBX-442 (playback inv. 24, plugins inv. 72): A LIVE LATENT EFFECT NEVER
   STARTS ON SILENCE OR ON STALE STATE - the siblings of

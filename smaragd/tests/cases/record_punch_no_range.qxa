@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: realtime -->
 <!--
   QBX-174. PUNCH WITH NO RANGE RECORDS NORMALLY, AND SAYS SO. Punch ON, Cycle
   OFF, and no valid range: one press records from the locator until the

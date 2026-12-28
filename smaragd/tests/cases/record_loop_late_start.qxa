@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: realtime -->
 <!--
   LOOP RECORDING STARTED PARTWAY INTO THE CYCLE: the cycle region is the TAKE
   region, and every pass is one take OF IT.

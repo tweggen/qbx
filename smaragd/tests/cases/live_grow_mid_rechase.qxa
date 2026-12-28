@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: realtime -->
 <!--
   QBX-490 (playback inv. 36 (b) as amended): A LAG THAT GROWS WHILE THE JOIN
   WORKER RE-CHASES A STAYING GENERATOR. live_disarm_mid_rechase's

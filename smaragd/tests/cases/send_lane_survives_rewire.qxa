@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: realtime -->
 <!--
   Proposal 45 M7, AC7.4 / trap T3 / D10: THE SEND LANE SURVIVES A
   reconnectTracksToMixer PASS.

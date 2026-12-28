@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: realtime -->
 <!--
   THE HEADLINE CASE: after an edit, starting PLAYBACK in the edited region must
   play the material that belongs at the playhead — not a fragment from some

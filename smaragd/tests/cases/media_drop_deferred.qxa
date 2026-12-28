@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: realtime -->
 <!--
   Proposal 38 gate 3. DROP A FILE THAT IS NOT YET ON THIS MACHINE, and get the
   clip when it lands - as one undo step, on the track the drop named, and

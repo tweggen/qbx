@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: not-realtime: arms tracks only to read the status-bar indicator and its undo; no clock in any assertion -->
 <!--
   THE STATUS BAR'S RECORD-ARM INDICATOR: IT SEES AN ARM IN A ROOT NOBODY IS
   LOOKING AT, IT NAMES WHERE, AND CLICKING IT DISARMS EVERYTHING AS ONE UNDO

@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: realtime -->
 <!--
   QBX-401: TWO TRACKS ARMED ON ONE INPUT DEVICE BOTH HEAR THE WHOLE INPUT, AND
   BOTH RECORD IT.

@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: realtime -->
 <!--
   A STRIP METER READS AUDIBILITY AND THE LIVE PATH, NOT THE TRACK'S FLAGS
   (proposal 48 M3, AC3.6 / D11b).

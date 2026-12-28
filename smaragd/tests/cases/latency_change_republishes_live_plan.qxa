@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: realtime -->
 <!--
   PROPOSAL 60 M8 (QBX-413): A REAL LATENCY CHANGE REPUBLISHES THE LIVE PLAN;
   A RE-REPORT OF THE SAME VALUE DOES NOT.

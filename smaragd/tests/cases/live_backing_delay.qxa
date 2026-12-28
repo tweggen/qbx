@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: realtime -->
 <!--
   PROPOSAL 60 M10 (QBX-414, D3, D12, D15): THE LIVE LANE DELAYS THE BACKING BY
   D, SO A TRACK MONITORED THROUGH A LATENT CHAIN IS HEARD WITH THE BACKING IT

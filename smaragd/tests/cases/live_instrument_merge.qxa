@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: realtime -->
 <!--
   Proposal 21 L2, AC2. THE LIVE NOTES AND THE SEQUENCED ONES ARE MERGED, AND
   THE SEQUENCED HALF IS MASKED WHILE THE TRANSPORT IS STOPPED.

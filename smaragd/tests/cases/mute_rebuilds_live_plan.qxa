@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: realtime -->
 <!--
   QBX-311: A MUTE FLIP REBUILDS THE LIVE PLAN, and the stale plan was AUDIBLE.
 

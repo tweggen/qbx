@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: realtime -->
 <!--
   QBX-275: A TRANSPORT START UNDER A CLOSURE MUST NOT FREEZE A ROOT PAGE THROUGH
   THE MASTER CHAIN. master_closure_heard_root failed on CI with

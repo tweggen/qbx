@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: realtime -->
 <!--
   QBX-320 remedy 1: AFTER ANY CLOCK STALL THE LIVE INPUT IS RESYNCED, so a
   frozen underrun never leaves the monitored input permanently late.

@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: realtime -->
 <!--
   QBX-477 (schedule inv. 17): A VERIFY-AT-PUBLISH RETRY NEVER RE-RENDERS A
   COMPONENT THE ARM RETIRED, so no freeze reaches the instrument it takes.

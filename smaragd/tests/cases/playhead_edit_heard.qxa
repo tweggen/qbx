@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: realtime -->
 <!--
   QBX-427 (the author's rule at-the-playhead-means-heard-position; shell
   inv. 6): WHILE PLAYING, AN EDIT "AT THE PLAYHEAD" ACTS AT THE HEARD POSITION.
