@@ -37,6 +37,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <limits>
 #include <cstdio>
 #include <memory>
 #include <mutex>
@@ -6684,6 +6685,78 @@ int main()
             const unsigned r4 = twLivePlan::carryDelayLine(l3, *l4, 120);
             CHECK(r4 == (twLivePlan::kCarryGrew | twLivePlan::kCarryHole) && l4->validFrom > 0,
                   "QBX-493: a grow past the 4 s history is a hole there (the bound), and says so");
+
+            // THE RING MOVES (CarryMode::Swap, the pump's): the same sequence on
+            // fresh plans whose rings are filled with NaN first - a pooled ring
+            // is not zero-filled, so a line must never read a frame it was not
+            // written - gives the same output sample for sample, copies no
+            // frame, and leaves each `from` line holding nothing.
+            auto q0 = makePlan(0, true), q1 = makePlan(0, false), q1b = makePlan(0, false),
+                 q2 = makePlan(4800, false), q3 = makePlan(9600, false);
+            const bool qf = q0->finalize() && q1->finalize(q0.get()) && q1b->finalize(q1.get()) &&
+                            q2->finalize(q1b.get()) && q3->finalize(q2.get());
+            CHECK(qf, "QBX-493: the swap plans finalize");
+            if (qf) {
+                for (auto *q : { q0.get(), q1.get(), q1b.get(), q2.get(), q3.get() })
+                    for (std::size_t i = 0; i < q->delayLineCount(); ++i) {
+                        twLivePlan::DelayLine *l = q->delayLine(i);
+                        std::fill(l->buf, l->buf + l->cap * (std::size_t)l->channels,
+                                  std::numeric_limits<float>::quiet_NaN());
+                    }
+                const std::vector<float> want = got;
+                got.clear();
+                g = 0;
+                twLivePlan::DelayLine *m0 = q0->findDelayLine(0, -1), *m1 = q1->findDelayLine(0, -1),
+                                      *m1b = q1b->findDelayLine(0, -1), *m2 = q2->findDelayLine(0, -1),
+                                      *m3 = q3->findDelayLine(0, -1);
+                const std::uint64_t c0 = twLivePlan::carryCopiedFrames(), w0 = twLivePlan::carrySwaps();
+                using CM = twLivePlan::CarryMode;
+                run(*m0, 375);
+                const float *b0 = m0->buf;
+                twLivePlan::carryDelayLine(m0, *m1, 120, CM::Swap);
+                const bool moved = m1->buf == b0 && m0->history == 0 && m0->buf != b0;
+                run(*m1, 188);
+                twLivePlan::carryDelayLine(m1, *m1b, 120, CM::Swap);
+                twLivePlan::carryDelayLine(m1b, *m2, 120, CM::Swap);
+                run(*m2, 188);
+                twLivePlan::carryDelayLine(m2, *m3, 120, CM::Swap);
+                run(*m3, 188);
+                const std::uint64_t copied = twLivePlan::carryCopiedFrames() - c0,
+                                    swaps  = twLivePlan::carrySwaps() - w0;
+                int diff = 0, nonFinite = 0;
+                for (std::size_t i = 0; i < got.size() && i < want.size(); ++i) {
+                    if (!std::isfinite(got[i])) ++nonFinite;
+                    else if (got[i] != want[i]) ++diff;
+                }
+                printf("  swap path: %zu frames, %d differ from the copy path, %d non-finite, "
+                       "copied=%llu swaps=%llu\n", got.size(), diff, nonFinite,
+                       (unsigned long long)copied, (unsigned long long)swaps);
+                CHECK(got.size() == want.size() && diff == 0 && nonFinite == 0,
+                      "QBX-493: a moved ring plays exactly what a copied one does, and a line "
+                      "never reads a frame it was not written (rings full of NaN)");
+                CHECK(copied == 0 && swaps == 4 && moved,
+                      "QBX-493: CarryMode::Swap moves the ring (O(1), no frame copied) and the "
+                      "line it left holds nothing");
+                // The crossfade's OLD tap reaches past the history too: a line
+                // new at 4800 (2048 frames held) grows to 9600 - both taps are
+                // unwritten frames for a while, and both read as silence.
+                auto q5 = makePlan(4800, false), q6 = makePlan(9600, false);
+                if (q5->finalize() && q6->finalize(q5.get())) {
+                    twLivePlan::DelayLine *m5 = q5->findDelayLine(0, -1), *m6 = q6->findDelayLine(0, -1);
+                    for (twLivePlan::DelayLine *l : { m5, m6 })
+                        std::fill(l->buf, l->buf + l->cap * (std::size_t)l->channels,
+                                  std::numeric_limits<float>::quiet_NaN());
+                    twLivePlan::carryDelayLine(nullptr, *m5, 120, CM::Swap);
+                    got.clear();
+                    run(*m5, 8);
+                    twLivePlan::carryDelayLine(m5, *m6, 120, CM::Swap);
+                    run(*m6, 8);
+                    int bad = 0;
+                    for (float v : got) if (!std::isfinite(v)) ++bad;
+                    CHECK(bad == 0, "QBX-493: neither tap of a crossfade reads a frame the line was "
+                                    "not written");
+                }
+            }
         }
     }
 
@@ -8857,12 +8930,25 @@ int main()
             std::int64_t  pumpRendersWhileJoined = 0;
             float         joinStep = 0.0f;   // largest sample step around the first sound
             std::vector<float> rec;
+            // QBX-493: the arm's ADOPTION on the pump (the test holds no
+            // reference to the plan it replaces): frames copied by carries,
+            // rings swapped, plans destroyed and rings freed or pooled on
+            // the pump during it, plans it retired, and those freed by the
+            // owner's drain after it.
+            std::uint64_t adoptCopied = 0, adoptSwaps = 0, adoptDestroyed = 0, adoptRingGone = 0,
+                          adoptRetired = 0, drainDestroyed = 0;
+            // (R): at the republish inside the join, the worker's line kept
+            // its ring (1) and the pump's line moved into the new plan (1).
+            int           workerRingKept = -1, pumpRingMoved = -1;
         };
 
         auto liveTrack = [&](const std::shared_ptr<twPluginSlotProcessor> &proc, const char *name) {
             twLiveTrackPlan f;
             f.name     = name;
             f.channels = 2;
+            // QBX-493: keyed, so each track has its (always-on) alignment
+            // line and the pump carries it - by moving its ring.
+            f.key      = name[0] == 's' ? 0x460au : 0x460bu;
             f.inserts.push_back(proc);
             f.insertLin.push_back(0);
             return f;
@@ -8875,6 +8961,7 @@ int main()
             twLiveTrackPlan out;
             out.name     = "out";
             out.channels = 2;
+            out.key      = 0x460cu;
             const int outIndex = (int)members.size();
             for (std::size_t i = 0; i < members.size(); ++i) {
                 members[i].parent = outIndex;
@@ -8978,12 +9065,42 @@ int main()
                 const int hr0 = heavyGen ? heavyGen->resets() : 0;
                 const int sr0 = stayGen ? stayGen->resets() : 0;
                 pump.setPlan(p2, /*keptReposition=*/true);
+                // QBX-493: the pump is now the plan p1's last owner. Its
+                // adoption must copy no ring frame, move the rings, and free
+                // nothing: p1 is retired, freed by the owner's drain.
+                p1.reset();
+                {
+                    const std::uint64_t c0 = twLivePlan::carryCopiedFrames(),
+                                        w0 = twLivePlan::carrySwaps(),
+                                        d0 = twLivePlan::plansDestroyed(),
+                                        g0 = twLiveRingPool::frees() + twLiveRingPool::returns();
+                    step();
+                    o.adoptCopied    = twLivePlan::carryCopiedFrames() - c0;
+                    o.adoptSwaps     = twLivePlan::carrySwaps() - w0;
+                    o.adoptDestroyed = twLivePlan::plansDestroyed() - d0;
+                    o.adoptRingGone  = twLiveRingPool::frees() + twLiveRingPool::returns() - g0;
+                    o.adoptRetired   = pump.retirePending();
+                    const std::uint64_t d1 = twLivePlan::plansDestroyed();
+                    pump.drainRetired();
+                    o.drainDestroyed = twLivePlan::plansDestroyed() - d1;
+                }
                 bool did = false;
+                bool checkR = false;
+                void *heavyRing = nullptr, *stayRing = nullptr;
                 while (sim.played < armAt + simFrames && guard < 4000000) {
                     if (!did && mode != 0 && pump.joinActiveForTest() &&
                         sim.played >= armAt + 4 * BLOCK) {
                         did = true;
-                        if (mode == 1) pump.setPlan(p3);
+                        if (mode == 1) {
+                            // QBX-493: the join plan (p2) holds the worker's
+                            // line (heavy) and the pump's (stay).
+                            const twLivePlan::DelayLine *hl = p2->findDelayLine(1, -1);
+                            const twLivePlan::DelayLine *sl = p2->findDelayLine(0, -1);
+                            heavyRing = hl ? hl->buf : nullptr;
+                            stayRing  = sl ? sl->buf : nullptr;
+                            checkR    = heavyRing && stayRing;
+                            pump.setPlan(p3);
+                        }
                         else if (mode == 3) {
                             // A plain catch-up inside the join: the device
                             // clock skips 1536 frames (an xrun's jump, not a
@@ -9005,6 +9122,16 @@ int main()
                         }
                     }
                     step();
+                    if (checkR) {
+                        // The adoption of p3 ran in that step, the join still on.
+                        checkR = false;
+                        if (pump.joinActiveForTest()) {
+                            const twLivePlan::DelayLine *hl = p2->findDelayLine(1, -1);
+                            const twLivePlan::DelayLine *s3 = p3->findDelayLine(0, -1);
+                            o.workerRingKept = hl && hl->buf == heavyRing ? 1 : 0;
+                            o.pumpRingMoved  = s3 && s3->buf == stayRing ? 1 : 0;
+                        }
+                    }
                 }
                 o.repositions  = pump.repositions();
                 o.kept         = pump.keptRepositions();
@@ -9089,6 +9216,18 @@ int main()
                   "holds it (never two renderers)");
             CHECK(on.joinFadeIns == 1 && on.joinStep < 0.01f,
                   "QBX-460: a late join FADES IN (largest step < 0.01; a cut steps 0.25)");
+            printf("  QBX-493 arm adoption: copied=%llu swaps=%llu destroyed=%llu ringsGone=%llu "
+                   "retired=%llu drainDestroyed=%llu\n",
+                   (unsigned long long)on.adoptCopied, (unsigned long long)on.adoptSwaps,
+                   (unsigned long long)on.adoptDestroyed, (unsigned long long)on.adoptRingGone,
+                   (unsigned long long)on.adoptRetired, (unsigned long long)on.drainDestroyed);
+            CHECK(on.adoptCopied == 0 && on.adoptSwaps == 2,
+                  "QBX-493: the pump's adoption touches no ring memory - its two lines' rings "
+                  "MOVE into the new plan, no frame copied");
+            CHECK(on.adoptDestroyed == 0 && on.adoptRingGone == 0 && on.adoptRetired == 1 &&
+                      on.drainDestroyed == 1,
+                  "QBX-493: the pump's adoption frees nothing - the plan it replaces (its last "
+                  "reference) is retired and freed by the owner's drain");
         }
         // (L) a light arrival: bit-identical to the join off.
         {
@@ -9113,6 +9252,11 @@ int main()
                       r.heavyResets == 1 && r.heavyHeld && r.pumpRendersWhileJoined == 0,
                   "QBX-460 (R): a republish of the same tracks keeps the join; one hand-back, one "
                   "chase, the staying track never dark");
+            printf("  QBX-493 (R): workerRingKept=%d pumpRingMoved=%d\n", r.workerRingKept,
+                   r.pumpRingMoved);
+            CHECK(r.workerRingKept == 1 && r.pumpRingMoved == 1,
+                  "QBX-493 (R): an adoption inside a join moves the pump's line's ring and never "
+                  "the line the join worker owns");
         }
         // (G) a plain catch-up of the pump's while the join runs: its block
         // grid moves by 1536 frames, and the worker's frontier must move with
