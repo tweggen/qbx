@@ -1351,6 +1351,10 @@ foreach(_liveinst live_instrument_play live_instrument_merge live_arm_loaded_ins
                   # latent arm under the arriving folder does not cancel it.
                   live_arrival_lag_grow
                   live_arrival_second_arm
+                  # QBX-493 (shell inv. 98 item 4 as amended): every live
+                  # track's alignment line keeps its history at delay 0 too,
+                  # so a grow (0 -> N, N -> M) is no silent run.
+                  live_arrival_top_second_arm
                   # QBX-439: ...and a held note is ONE waveform through it, at
                   # the seam and at every later page (sine-predictor windows).
                   live_handback_phase

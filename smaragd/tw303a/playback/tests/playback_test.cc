@@ -6551,6 +6551,142 @@ int main()
         }
     }
 
+    // QBX-493 (shell inv. 98 item 4 as amended; the author's `live-alignment-
+    // history-always-running`): EVERY LIVE TRACK'S ALIGNMENT LINE KEEPS ITS
+    // HISTORY, AT DELAY 0 TOO. finalize() gives every keyed, non-positional
+    // track a line holding alignHistoryFrames() (4 s), so a delay that grows
+    // while playing - 0 -> N (a first latent arm), N -> M by more than a
+    // block - reads real history at once and crossfades from the old tap,
+    // with no silent run; at delay 0 the line passes its block through
+    // unchanged. Measured before the change: a 0 -> 4800 grow read silence
+    // for 4800 frames and faded in (no line before), a 4800 -> 9600 grow
+    // for 9600 - (4800 + block) (the old line held only its delay + block).
+    {
+        printf("\n=== QBX-493: alignment history always running ===\n");
+        constexpr length_t BLOCK = 256;
+        constexpr int RATE = 48000;
+        const double w = 2.0 * 3.14159265358979323846 * 437.0 / (double)RATE;
+        auto src = [&](long long g) { return g < 0 ? 0.0f : (float)(0.5 * std::sin(w * (double)g)); };
+        auto makePlan = [&](std::uint32_t stayDelay, bool stayIsOutput) {
+            auto p = std::make_shared<twLivePlan>();
+            p->blockFrames = BLOCK;
+            p->sampleRate  = RATE;
+            p->fadeFrames  = 120;
+            twLiveTrackPlan stay;
+            stay.name = "stay"; stay.channels = 1; stay.key = 0x493a;
+            if (stayIsOutput) {
+                // One top-level member: the plan's output itself (no sum).
+                p->tracks.push_back(std::move(stay));
+                p->outputTrack = 0;
+                return p;
+            }
+            stay.alignDelay = stayDelay;
+            stay.parent = 1;
+            p->tracks.push_back(std::move(stay));
+            twLiveTrackPlan out;
+            out.name = "sum"; out.channels = 1; out.key = 0x493b;
+            out.liveChildren = { 0 };
+            p->tracks.push_back(std::move(out));
+            p->outputTrack = 1;
+            return p;
+        };
+        long long g = 0;
+        std::vector<float> got;   // the line's output, from g = 0
+        auto run = [&](twLivePlan::DelayLine &l, int blocks) {
+            std::vector<float> b(BLOCK);
+            for (int k = 0; k < blocks; ++k) {
+                for (length_t i = 0; i < BLOCK; ++i) b[(std::size_t)i] = src(g + i);
+                float *io[1] = { b.data() };
+                twLivePlan::runDelayLine(l, io, 1, BLOCK);
+                got.insert(got.end(), b.begin(), b.end());
+                g += BLOCK;
+            }
+        };
+        auto p0 = makePlan(0, true);     // Stay alone: the output
+        auto p1 = makePlan(0, false);    // a second member arrives: Stay at 0
+        auto p1b = makePlan(0, false);   // a fader move: adopted with no block
+        auto p2 = makePlan(4800, false); // a latent arm: 0 -> 4800
+        auto p3 = makePlan(9600, false); // a second one: 4800 -> 9600
+        auto p4 = makePlan(4u * RATE + 4800u, false);   // past the 4 s history
+        const bool fin = p0->finalize() && p1->finalize(p0.get()) && p1b->finalize(p1.get()) &&
+                         p2->finalize(p1b.get()) && p3->finalize(p2.get()) &&
+                         p4->finalize(p3.get());
+        CHECK(fin, "QBX-493: the plans finalize");
+        twLivePlan::DelayLine *l0 = fin ? p0->findDelayLine(0, -1) : nullptr;
+        twLivePlan::DelayLine *l1 = fin ? p1->findDelayLine(0, -1) : nullptr;
+        twLivePlan::DelayLine *l1b = fin ? p1b->findDelayLine(0, -1) : nullptr;
+        twLivePlan::DelayLine *l2 = fin ? p2->findDelayLine(0, -1) : nullptr;
+        twLivePlan::DelayLine *l3 = fin ? p3->findDelayLine(0, -1) : nullptr;
+        twLivePlan::DelayLine *l4 = fin ? p4->findDelayLine(0, -1) : nullptr;
+        const std::size_t hist = (std::size_t)RATE * 4u;
+        CHECK(l0 && l1 && l1b && l2 && l3 && l4 && l0->delay == 0 && l1->delay == 0 &&
+              l0->cap >= hist && l1->cap >= hist && l2->cap >= hist && l3->cap >= hist &&
+              p1->findDelayLine(1, -1) != nullptr,
+              "QBX-493: every keyed track has an alignment line holding 4 s, at delay 0 and "
+              "as the plan's output too");
+        if (l0 && l1 && l1b && l2 && l3 && l4) {
+            // 2 s as the output, then 1 s at delay 0 under a sum: passed through.
+            run(*l0, 375);
+            unsigned r1 = twLivePlan::carryDelayLine(l0, *l1, 120);
+            run(*l1, 188);
+            int bad = 0;
+            for (long long i = 0; i < (long long)got.size(); ++i)
+                if (got[(std::size_t)i] != src(i)) ++bad;
+            CHECK(bad == 0 && r1 == 0u,
+                  "QBX-493: a line at delay 0 passes its block through unchanged, across a carry");
+            // The fader move's plan, adopted and replaced with no block, then
+            // the latent arm: 0 -> 4800.
+            (void)twLivePlan::carryDelayLine(l1, *l1b, 120);
+            const long long at2 = g;
+            const unsigned r2 = twLivePlan::carryDelayLine(l1b, *l2, 120);
+            run(*l2, 188);
+            // ...and 4800 -> 9600, by far more than a block.
+            const long long at3 = g;
+            const unsigned r3 = twLivePlan::carryDelayLine(l2, *l3, 120);
+            run(*l3, 188);
+            // Expected: the old tap crossfaded into the new over 120 frames,
+            // o + t(n - o), then the new tap exactly. Never a silent run.
+            auto expect = [&](long long i) -> float {
+                if (i < at2) return src(i);
+                if (i < at3) {
+                    const long long k = i - at2;
+                    const float o = src(i), nn = src(i - 4800);
+                    return k < 120 ? o + ((float)k / 120.0f) * (nn - o) : nn;
+                }
+                const long long k = i - at3;
+                const float o = src(i - 4800), nn = src(i - 9600);
+                return k < 120 ? o + ((float)k / 120.0f) * (nn - o) : nn;
+            };
+            int off = 0;
+            long long run0 = 0, worstRun = 0;
+            double worst2 = 0.0;
+            for (long long i = 0; i < (long long)got.size(); ++i) {
+                if (std::fabs(got[(std::size_t)i] - expect(i)) > 1e-6f) ++off;
+                if (i >= 4800) {
+                    if (std::fabs(got[(std::size_t)i]) < 0.002f) worstRun = std::max(worstRun, ++run0);
+                    else run0 = 0;
+                }
+                if (i >= 2)
+                    worst2 = std::max(worst2, (double)std::fabs(got[(std::size_t)i] -
+                                                   2.0f * got[(std::size_t)i - 1] +
+                                                   got[(std::size_t)i - 2]));
+            }
+            printf("  0 -> 4800 at %lld, 4800 -> 9600 at %lld: %d frames off the crossfade, "
+                   "longest silent run %lld, largest second difference %.4f, r2=%u r3=%u\n",
+                   at2, at3, off, worstRun, worst2, r2, r3);
+            CHECK(off == 0 && r2 == twLivePlan::kCarryGrew && r3 == twLivePlan::kCarryGrew,
+                  "QBX-493: a grow 0 -> N and N -> M reads real history at once, crossfaded "
+                  "from the old tap (the undelayed signal at 0), no hole");
+            CHECK(worstRun <= 2 && worst2 <= 0.01,
+                  "QBX-493: no silent run and no step > 0.01 across the two grows");
+            // Past the 4 s history the part never held is still silence then a
+            // fade-in: the documented limit, reported as a hole.
+            const unsigned r4 = twLivePlan::carryDelayLine(l3, *l4, 120);
+            CHECK(r4 == (twLivePlan::kCarryGrew | twLivePlan::kCarryHole) && l4->validFrom > 0,
+                  "QBX-493: a grow past the 4 s history is a hole there (the bound), and says so");
+        }
+    }
+
     // PROPOSAL 60 M10, TRAP T4: AN ARM CHANGES THE WIRING AND D TOGETHER, AND
     // THE RING'S GATE MUST NOT OPEN BEFORE THE ROOT'S FLIP. The arm re-wires
     // the master (epoch e1, the plan's gate as SLiveMonitor reads it), pages

@@ -22,10 +22,12 @@
   one run of 73610 to 74634 frames from the arm (the two 250 ms chases and
   the worker's catch-up), faded in, no step.
 
-  NOT THIS CASE'S: Stay's alignment line grows twice (0 to 4800 at Late's
-  arm, 4800 to 9600 at the raise) and with no history before the first it
-  is a 4681-frame and then a 3660-frame hole, on main as here
-  (twLivePlan::carryDelayLine with no line before); bounded below at 5000.
+  QBX-493 (shell inv. 98 item 4 as amended): Stay's alignment line grows
+  twice (0 to 4800 at Late's arm, 4800 to 9600 at the raise). On main
+  e866623b, with no line before the first and a line of only delay + block
+  before the second, they were a 4681-frame and a 3657-frame hole. Every
+  live track's line now keeps 4 s of history at delay 0 too: no hole
+  (alignGrows 2, alignHoles 0), Stay bounded at one block.
 
   Env (CMakeLists.txt): SMARAGD_CAPTURE_SPEED=1, RUN_SERIAL; no audio input
   backend (the armed tracks are MIDI instrument tracks).
@@ -86,15 +88,17 @@
     <!-- The job saw the arriving generator's grow and was never cancelled
          (on main: cancelled, the pump chased Fold and Late itself). -->
     <assert-frozen-lane minJoins="1" maxJoinCancels="0" maxJoinLate="0"
-                        minJoinArrivalMoves="1" minJoinGrows="1" maxChaseMisses="0"/>
+                        minJoinArrivalMoves="1" minJoinGrows="1" maxChaseMisses="0"
+                        minAlignGrows="2" maxAlignHoles="0"/>
     <inject-slow-chase ms="0" count="0"/>
     <wait-playhead position="456000" timeoutMs="30000"/>
     <toggle-playback play="0"/>
     <dump-playback-capture filename="arrival_grow.wav" minFrames="450000"/>
-    <!-- Stay (left) never goes dark: on main 74752 frames. -->
+    <!-- Stay (left) never goes dark: on main b25a6a9f 74752 frames, on
+         e866623b its alignment line's 4681-frame hole (QBX-493). -->
     <assert-audio-continuity filename="arrival_grow.wav" channel="0"
                              startFrame="120000" frameCount="330000"
-                             maxGapFrames="5000" maxStep="-1"
+                             maxGapFrames="1024" maxStep="-1"
                              silenceLevel="0.002"/>
     <!-- Fold's sine (right): one bounded run while it arrives, then no
          step (on main 99209 frames and a hard step). -->

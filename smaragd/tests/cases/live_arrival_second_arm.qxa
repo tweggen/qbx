@@ -30,9 +30,12 @@
   runs is still chased on the pump (inv. 29's standing limit, QBX-494): a
   slow chase there would silence Stay for it.
 
-  NOT THIS CASE'S: Stay's alignment-line hole of 4681 frames at Late's arm
-  (live_arrival_lag_grow, QBX-493), bounded at 5000; Stay is gated for gaps
-  only (its line's growth is QBX-490's repeat).
+  QBX-493 (shell inv. 98 item 4 as amended): Stay's alignment line grows
+  0 to 4800 at Late's arm and 4800 to 9600 at Later's; on main e866623b a
+  4681- and a 3657-frame hole. Its line now keeps 4 s of history at delay
+  0 too: no hole (alignGrows 2, alignHoles 0), Stay bounded at one block
+  and gated for gaps only (the growth repeats the difference once,
+  crossfaded: the author's live-alignment-growth-may-repeat-once).
 
   Env (CMakeLists.txt): SMARAGD_CAPTURE_SPEED=1, RUN_SERIAL; no audio input
   backend (the armed tracks are MIDI instrument tracks).
@@ -94,15 +97,16 @@
          arriving generator's lag moved with it (on main: cancelled). -->
     <assert-frozen-lane minJoins="1" maxJoinCancels="0" maxJoinLate="0"
                         minJoinArrivalMoves="1" minJoinNewChildren="1"
-                        maxChaseMisses="0"/>
+                        maxChaseMisses="0"
+                        minAlignGrows="2" maxAlignHoles="0"/>
     <inject-slow-chase ms="0" count="0"/>
     <wait-playhead position="456000" timeoutMs="30000"/>
     <toggle-playback play="0"/>
     <dump-playback-capture filename="arrival_second.wav" minFrames="450000"/>
-    <!-- Stay (left): only the alignment line's hole. -->
+    <!-- Stay (left): no hole at either grow (QBX-493). -->
     <assert-audio-continuity filename="arrival_second.wav" channel="0"
                              startFrame="120000" frameCount="330000"
-                             maxGapFrames="5000" maxStep="-1"
+                             maxGapFrames="1024" maxStep="-1"
                              silenceLevel="0.002"/>
     <!-- Later (right): one run from Late's arm to the hand-back, then faded
          in, no step. -->

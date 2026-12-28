@@ -101,6 +101,8 @@ void LiveGraphPump::resetStats()
     joinRetargets_.store( 0, std::memory_order_relaxed );
     joinDrops_.store( 0, std::memory_order_relaxed );
     joinGrows_.store( 0, std::memory_order_relaxed );
+    alignGrows_.store( 0, std::memory_order_relaxed );
+    alignHoles_.store( 0, std::memory_order_relaxed );
     joinArrivalMoves_.store( 0, std::memory_order_relaxed );
     joinNewChildren_.store( 0, std::memory_order_relaxed );
     joinReopens_.store( 0, std::memory_order_relaxed );
@@ -1299,6 +1301,12 @@ bool LiveGraphPump::renderOneBlock()
     return true;
 }
 
+void LiveGraphPump::countAlignCarry( unsigned r )
+{
+    if( r & twLivePlan::kCarryGrew ) alignGrows_.fetch_add( 1, std::memory_order_relaxed );
+    if( r & twLivePlan::kCarryHole ) alignHoles_.fetch_add( 1, std::memory_order_relaxed );
+}
+
 void LiveGraphPump::carryLatencyState( const twLivePlan *prev, const twLivePlan &next,
                                        bool skipMasked )
 {
@@ -1319,7 +1327,15 @@ void LiveGraphPump::carryLatencyState( const twLivePlan *prev, const twLivePlan 
                 const twLivePlan::DelayLine *l = prev->delayLine( j );
                 if( l && l->key == to->key && l->slot == to->slot ) from = l;
             }
-        twLivePlan::carryDelayLine( from, *to, next.fadeFrames );
+        const unsigned r = twLivePlan::carryDelayLine( from, *to, next.fadeFrames );
+        // QBX-493: an alignment line of a track that was live in the plan
+        // before (an arrival fades in on its own).
+        if( to->slot < 0 && prev && to->key != 0 ) {
+            bool wasLive = false;
+            for( const twLiveTrackPlan &o : prev->tracks )
+                if( o.key == to->key ) { wasLive = true; break; }
+            if( wasLive ) countAlignCarry( r );
+        }
     }
     // QBX-428: positional inputs (the metronome), by track key. A moved
     // offset starts a move from the old one; an unmoved offset keeps the move
@@ -2814,7 +2830,9 @@ void LiveGraphPump::joinBlockAt( const twLivePlan &plan, offset_t pos, length_t 
             if( !to || !jm( to->track ) ) continue;
             const int j = joinMapHeld_[(std::size_t)to->track];
             const twLivePlan::DelayLine *from = j >= 0 ? joinPlan_->findDelayLine( j, to->slot ) : nullptr;
-            twLivePlan::carryDelayLine( from, *to, plan.fadeFrames );
+            const unsigned r = twLivePlan::carryDelayLine( from, *to, plan.fadeFrames );
+            // QBX-493: the job's track was live in the job's plan.
+            if( to->slot < 0 && j >= 0 ) countAlignCarry( r );
         }
     }
     // QBX-492: a live child a plan added under one of the job's tracks (the

@@ -243,7 +243,8 @@ QStringList SAssertFrozenLaneAction::knownAttributes() const
              QStringLiteral( "minRechases" ), QStringLiteral( "maxRechaseGapFrames" ),
              QStringLiteral( "minTailDeferrals" ),
              QStringLiteral( "maxJoinCancels" ), QStringLiteral( "minJoinGrows" ),
-             QStringLiteral( "minJoinArrivalMoves" ), QStringLiteral( "minJoinNewChildren" ) };
+             QStringLiteral( "minJoinArrivalMoves" ), QStringLiteral( "minJoinNewChildren" ),
+             QStringLiteral( "minAlignGrows" ), QStringLiteral( "maxAlignHoles" ) };
 }
 
 SApplyResult SAssertFrozenLaneAction::apply( SProject * )
@@ -291,6 +292,8 @@ SApplyResult SAssertFrozenLaneAction::apply( SProject * )
     const qint64 jDrop  = lm ? (qint64) lm->pumpJoinDrops() : 0;
     const qint64 jArr   = lm ? (qint64) lm->pumpJoinArrivalMoves() : 0;
     const qint64 jKids  = lm ? (qint64) lm->pumpJoinNewChildren() : 0;
+    const qint64 aGrow  = lm ? (qint64) lm->pumpAlignGrows() : 0;       // QBX-493
+    const qint64 aHole  = lm ? (qint64) lm->pumpAlignHoles() : 0;
     // Fields APPENDED (QBX-323, QBX-325, QBX-336), never inserted: assertions
     // match substrings.
     const QString desc = QStringLiteral( "stallFrames=%1 discardedMissFrames=%2 "
@@ -326,7 +329,10 @@ SApplyResult SAssertFrozenLaneAction::apply( SProject * )
                                .arg( jGrow ).arg( jReop ).arg( jDrop )
                          // APPENDED (QBX-492, playback inv. 29 as amended).
                          + QStringLiteral( " joinArrivalMoves=%1 joinNewChildren=%2" )
-                               .arg( jArr ).arg( jKids );
+                               .arg( jArr ).arg( jKids )
+                         // APPENDED (QBX-493, shell inv. 98 item 4 as amended).
+                         + QStringLiteral( " alignGrows=%1 alignHoles=%2" )
+                               .arg( aGrow ).arg( aHole );
     bool ok = true;
     auto check = [&]( const char *what, qint64 v, qint64 lo, qint64 hi ) {
         if( lo >= 0 && v < lo ) {
@@ -364,6 +370,8 @@ SApplyResult SAssertFrozenLaneAction::apply( SProject * )
     check( "joinGrows", jGrow, minJoinGrows_, -1 );
     check( "joinArrivalMoves", jArr, minJoinArrivalMoves_, -1 );
     check( "joinNewChildren", jKids, minJoinNewChildren_, -1 );
+    check( "alignGrows", aGrow, minAlignGrows_, -1 );
+    check( "alignHoles", aHole, -1, maxAlignHoles_ );
     if( !ok ) return { false, nullptr };
     qDebug() << "assert-frozen-lane: OK -" << desc;
     return { true, nullptr };
@@ -402,6 +410,8 @@ void SAssertFrozenLaneAction::writeXml( QDomElement &elem ) const
     put( "minJoinGrows", minJoinGrows_ );
     put( "minJoinArrivalMoves", minJoinArrivalMoves_ );
     put( "minJoinNewChildren", minJoinNewChildren_ );
+    put( "minAlignGrows", minAlignGrows_ );
+    put( "maxAlignHoles", maxAlignHoles_ );
 }
 
 bool SAssertFrozenLaneAction::readXml( const QDomElement &elem, int )
@@ -438,6 +448,8 @@ bool SAssertFrozenLaneAction::readXml( const QDomElement &elem, int )
     minJoinGrows_        = get( "minJoinGrows" );
     minJoinArrivalMoves_ = get( "minJoinArrivalMoves" );
     minJoinNewChildren_  = get( "minJoinNewChildren" );
+    minAlignGrows_       = get( "minAlignGrows" );
+    maxAlignHoles_       = get( "maxAlignHoles" );
     return true;
 }
 

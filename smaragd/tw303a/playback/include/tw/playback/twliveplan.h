@@ -362,7 +362,9 @@ public:
 
     // --- the delay lines (M10). Pump-thread state, allocated by finalize() --
     //
-    // One line per track whose alignDelay > 0 (`slot` -1), and one per LATENT
+    // One line per track whose alignDelay > 0 (`slot` -1) - QBX-493: and per
+    // non-positional track with a key even at alignDelay 0, holding
+    // alignHistoryFrames() of history - and one per LATENT
     // insert (`slot` = its index in `inserts`) for the D13 bypass copy, which
     // the pump otherwise passes undelayed. A line is a ring of `cap` frames
     // per channel, written every block and read `delay` frames back.
@@ -418,9 +420,28 @@ public:
     // The history `to` can read is `from->history` (QBX-452), never the
     // frames `from` ran since its own adoption.
     // `from` null: the stream ran undelayed before (no line), so tap 0 is the
-    // old tap and the new line has no history to read.
-    static void carryDelayLine( const DelayLine *from, DelayLine &to,
-                                std::uint32_t fadeFrames );
+    // old tap and the new line has no history to read. QBX-493: every keyed,
+    // non-positional track has its alignment line (finalize()), so for a
+    // track that was live in the plan before, `from` is never null.
+    //
+    // Returns kCarryGrew when the tap moved later, and kCarryHole when the
+    // new tap reaches past the history carried (`validFrom` > 0: the line
+    // reads silence there and fades in) - the pump counts both for an
+    // alignment line whose track was live before (alignGrows/alignHoles).
+    enum : unsigned { kCarryGrew = 1u, kCarryHole = 2u };
+    static unsigned carryDelayLine( const DelayLine *from, DelayLine &to,
+                                    std::uint32_t fadeFrames );
+
+    // QBX-493: the history every live child's alignment line keeps, in
+    // frames - the 4 s pre-roll cap (twPluginSlotProcessor::
+    // kMaxPreRollSeconds) at the plan's rate. A growth beyond it still reads
+    // silence for the part the line never held.
+    std::size_t alignHistoryFrames() const
+    {
+        return sampleRate > 0 ? (std::size_t)sampleRate *
+                                    (std::size_t)audio::twPluginSlotProcessor::kMaxPreRollSeconds
+                              : 0u;
+    }
 
 private:
     // The pump's working memory; see SCRATCH and A COPY DOES NOT CARRY THE
