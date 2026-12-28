@@ -174,6 +174,15 @@ collect_and_fail() {
     python3 ci/collect_failed.py smaragd/build "$FAILED_CASES_DIR" || true
     exit 1
 }
+# An --also regex that names no realtime case is an error, and it is found
+# before the long run, not after it: a typo would otherwise gate nothing and
+# say nothing.
+if [ -n "$ALSO" ]; then
+    ALSO_N=$(ctest --test-dir smaragd/build -N -L realtime -R "$ALSO" | sed -n 's/^Total Tests: *//p')
+    if [ "${ALSO_N:-0}" -eq 0 ]; then
+        echo "  --also '$ALSO' names no realtime case (ctest -N -L realtime -R '$ALSO')"; exit 1
+    fi
+fi
 if [ -z "$FAST" ]; then
     ctest "${CTEST_ARGS[@]}" || collect_and_fail
 else
@@ -184,14 +193,8 @@ else
     # ...plus the real-time cases the change touches. A second ctest, because a
     # label exclusion and a name selection do not OR in one invocation; -L
     # realtime keeps it from re-running a fast-tier case the regex also names.
-    # A regex that names no realtime case is an error, not a silent pass: a
-    # typo would otherwise gate nothing and say nothing.
     if [ -n "$ALSO" ]; then
-        say "ctest --also '$ALSO' (realtime cases)"
-        n=$(ctest --test-dir smaragd/build -N -L realtime -R "$ALSO" | sed -n 's/^Total Tests: *//p')
-        if [ "${n:-0}" -eq 0 ]; then
-            echo "  --also '$ALSO' names no realtime case"; exit 1
-        fi
+        say "ctest --also '$ALSO' ($ALSO_N realtime case(s))"
         ctest "${CTEST_ARGS[@]}" -L realtime -R "$ALSO" || rc=$?
     fi
     [ "$rc" -eq 0 ] || collect_and_fail
