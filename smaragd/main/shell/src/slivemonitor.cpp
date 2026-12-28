@@ -1170,6 +1170,9 @@ void SLiveMonitor::publishPlan( const SLiveClosure &closure,
                                 bool keptReposition,
                                 TailMode tailMode )
 {
+    // QBX-493: free what the pump retired before building the next plan, so
+    // finalize() finds their rings back in the pool.
+    if( pump_ ) pump_->drainRetired();
     std::shared_ptr<twSpeaker> spk = app_->getSpeaker();
     if( !spk ) return;
 
@@ -2791,6 +2794,10 @@ void SLiveMonitor::onArrangementUnregistered( const QString & )
 void SLiveMonitor::pumpDemands()
 {
     const HeardScope heard( this );   // QBX-143: monitoredInputsChanged
+    // QBX-493: the plans the pump retired since the last tick are freed
+    // HERE, on the main thread - their rings go back to the pool - never on
+    // the pump (LiveGraphPump::drainRetired()).
+    if( pump_ ) pump_->drainRetired();
     if( !pump_ || current_.empty() ) return;
     SProject *p = app_ ? app_->getCurrentProject() : nullptr;
     CaptureRevalidator *sched = p ? p->getRevalidator() : nullptr;
