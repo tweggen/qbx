@@ -45,6 +45,7 @@
 #include <cstdlib>
 #include <functional>
 #include <map>
+#include <string>
 #include <vector>
 
 using audio::twPluginInsert;
@@ -833,8 +834,16 @@ private:
     std::size_t               peak_    = 0;
 };
 
-int main()
+// QBX-498 (plan 61 M0): the live-lane interleaving sweep, live_sweep.cc.
+int runLiveSweep(int argc, char **argv);
+
+int main(int argc, char **argv)
 {
+    // `playback_test --sweep <context>.<event>` runs one pair of the sweep
+    // family (one ctest entry each) and nothing else.
+    if (argc > 1 && std::string(argv[1]) == "--sweep")
+        return runLiveSweep(argc, argv);
+
     tw303aEnvironment env;
 
     // ------------------------------------------------------------------

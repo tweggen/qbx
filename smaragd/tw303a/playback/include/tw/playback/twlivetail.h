@@ -339,6 +339,22 @@ public:
     // enough for a seek or a loop wrap to land inside it. A qxa sets it
     // through `set-live-tail-pace`.
     static void   setPaceForTest( double speed );
+    // TEST SEAMS (QBX-498, plan 61 §3.4) for the two real waiting loops,
+    // pumpTake() and waitIdle(), process-wide:
+    //   * UNBOUNDED: a wait ends only when the worker lets go (up to a 2 s
+    //     hang limit, past which it gives up and counts waitHangsForTest());
+    //   * FORCED TIMEOUT: the `nth` wait from now that finds the worker busy
+    //     takes its timeout path at once (0: none);
+    //   * blockedWaitsForTest(): waits that found the worker busy - the
+    //     sweep's "the wake reports itself blocked on the worker";
+    //   * waitTimeoutsForTest(): waits whose (bounded) budget ran out.
+    static void          setUnboundedWaitsForTest( bool on );
+    static void          forceWaitTimeoutForTest( int nth );
+    static std::uint64_t blockedWaitsForTest();
+    static std::uint64_t forcedTimeoutsForTest();
+    static std::uint64_t waitTimeoutsForTest();
+    static std::uint64_t waitHangsForTest();
+    static void          resetWaitCountersForTest();
     static double paceForTest();
 
 private:

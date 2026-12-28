@@ -328,6 +328,12 @@ public:
     // A join is posted and its tracks are not the pump's yet. Pump thread
     // (or the harness driving it).
     bool joinActiveForTest() const { return join_ && !joinDone_; }
+    // QBX-498 (plan 61 M0, the sweep's oracle P1): the join worker holds `p`
+    // (joinHolds()), and the posted job's state (twLiveJoin::State as an int;
+    // 0 = no job). Read-only. Pump thread (or the harness driving it), while
+    // no wake runs.
+    bool joinHoldsForTest( const audio::twPluginSlotProcessor *p ) const { return joinHolds( p ); }
+    int  joinStateForTest() const { return join_ ? (int)join_->state() : 0; }
 
     // --- QBX-482 (playback inv. 33): A STAYING TRACK'S RE-CHASE ON THE JOIN
     // WORKER. Staying generators whose mapping changed on a kept run (their

@@ -1497,6 +1497,29 @@ endif()
 # between the current pump and the fill-until-full pump it replaced, which
 # repositioned on every clock stamp.
 set_tests_properties(playback_test PROPERTIES RUN_SERIAL TRUE)
+# QBX-498 (plan 61 M0, playback inv. 37): THE LIVE-LANE INTERLEAVING SWEEP,
+# compiled into playback_test and run one (owner state, second event) pair
+# per ctest entry, so a failure names its cells and runs alone. Each entry
+# asserts its cells' pinned baseline (playback/tests/live_sweep_baseline.inc).
+# On the virtual clock, so not RUN_SERIAL; the 2 s hang limit inside a cell
+# is the only real-time bound.
+target_sources(playback_test PRIVATE playback/tests/live_sweep.cc)
+foreach(_ctx pump arriving rechased departing released takenback)
+    foreach(_ev arm disarm laggrow lagshrink aligngrow alignshrink seek wrap shrinkgrow seekaligngrow)
+        if(_ev STREQUAL "shrinkgrow" AND NOT _ctx STREQUAL "rechased")
+            continue()
+        endif()
+        if(_ev STREQUAL "seekaligngrow" AND NOT _ctx STREQUAL "pump")
+            continue()
+        endif()
+        if(_ev STREQUAL "disarm" AND (_ctx STREQUAL "released" OR _ctx STREQUAL "takenback"))
+            continue()
+        endif()
+        add_test(NAME playback_sweep.${_ctx}.${_ev}
+                 COMMAND playback_test --sweep ${_ctx}.${_ev})
+        set_tests_properties(playback_sweep.${_ctx}.${_ev} PROPERTIES TIMEOUT 600)
+    endforeach()
+endforeach()
 # fix/stateful-insert-retry: a stateful insert in a twPluginChain, demanded
 # through CaptureRevalidator (the path every export and playback readahead
 # takes), must be rendered exactly once per page. Registered under playback/
