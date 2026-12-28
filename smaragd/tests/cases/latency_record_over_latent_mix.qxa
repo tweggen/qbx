@@ -9,11 +9,29 @@
   ahead (D11), but every position that crosses the engine's API is still
   TIMELINE: the transport position the recorder anchors on, the playhead that
   ends the punch, the range. So the take is placed exactly as record_punch's
-  is, number for number, and the input frame at the take's start is the one
-  it was before #524 (53248, the position code decoded at the take's start, measured on #524's head 38c8648d, whose transport and recorder are main's, and unchanged by M6; a 1000-frame anchor shift moves it a whole 1024-frame code). The device
+  is, number for number. The device
   terms are unchanged (input 4800, output 1024, compensation -5824): the
   heard-position conversion adds the backing delay D since M11 (QBX-415,
   record_heard_backing_delay), and with no live chain D is 0 (D3).
+
+  WHAT THE SOURCE AT THE TAKE'S START IS (QBX-523). It is not a constant.
+  The file input starts the fixture at source frame 0 when the capture
+  starts; this take starts the transport, which begins Delta later (the
+  readahead's minimum buffer and the first callback: about 22 ms unloaded,
+  past 30 ms under load). The anchor is P0 = -Delta frames, so
+    trim      = -(P0 + comp)  = 5824 - P0
+    srcOffset = 48000 + trim  = 53824 - P0
+  and the true claim is that the source at the clip start IS the capture
+  frame the mapping lands there, 48000 - placementFrame(0) = 48000 - (P0 +
+  comp) = srcOffset: nothing lost or doubled, the window where the mapping
+  says. sourceMatchesMapping measures it to a few frames by locating a
+  4096-frame code edge, so the +-512 means +-512.
+  This case used to expect the absolute block 53248, measured on #524's head.
+  The decode window [srcOffset, srcOffset+4096) reads its majority block, so
+  that held only while 53824 - P0 + 2048 < 57344, i.e. P0 > -1472 (Delta under
+  30.7 ms). Past that it read 57344, "4096 late", with the take placed
+  exactly where it was heard. Measured under load: every fail at P0 <= -1480,
+  every pass at P0 >= -1457, on commits before and after #597 alike.
 
   Env, as record_punch's (CMakeLists.txt): the position-coded input file and
   an input latency of 4800 frames.
@@ -75,7 +93,7 @@
                           inputLatencyFrames="4800"
                           outputLatencyFrames="1024"
                           compensationFrames="-5824"
-                          sourceAtStartFrame="53248" sourceTolerance="512"/>
+                          sourceMatchesMapping="true" sourceTolerance="512"/>
 
     <undo/>
     <assert-recorded-clip trackPath="0" clips="0"/>

@@ -32,6 +32,7 @@
  *                         trimmedFrames="-1" passes="-1"
  *                         growing="false" previewNonEmpty="false"
  *                         sourceAtStartFrame="-1" sourceTolerance="4096"
+ *                         sourceMatchesMapping="false"
  *                         minDurationFrames="-1" maxDurationFrames="-1"
  *                         inputDevice=""/>
  *
@@ -76,6 +77,13 @@
  * frames the mapping says were trimmed. They agree only if every frame the
  * file produced reached the pages in order, with none lost or duplicated
  * between the device ring, the bridge, the growing source and the placement.
+ *
+ * `sourceMatchesMapping="true"` is the same claim made RELATIVE (QBX-523): the
+ * source at the clip start, measured to a few frames at a code edge, equals
+ * the capture frame the recorder's own mapping places there (clip start -
+ * placementFrame(0)). Use it where the absolute value depends on how long
+ * after the capture the transport started (a take that starts the transport).
+ * One anchored pass on a master lane only.
  */
 class SRecordStartAction : public SAction {
 public:
@@ -143,6 +151,10 @@ private:
     bool   previewNonEmpty_   = false;
     qint64 sourceAtStart_     = kUnset;
     qint64 sourceTolerance_   = 4096;
+    // QBX-523: the RELATIVE form of the faithfulness claim: the source at the
+    // clip start equals clipStart - placementFrame(0), measured to a few
+    // frames. See the class comment above SRecordStartAction.
+    bool   sourceMatchesMapping_ = false;
     // Proposal 58: WHICH TAKE of a column `sourceAtStartFrame` decodes at
     // (-1 = the placement's own window, as before).
     int    take_              = -1;
