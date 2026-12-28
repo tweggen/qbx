@@ -182,6 +182,10 @@ void renderLiveTrack( twLiveRenderState &rs, const twLivePlan &plan, int index,
         // retained page (the block's own is kept), no crossfade state
         // advanced, no miss counted (a page not there yet is silence here).
         for( std::size_t k = 0; k < t.frozenInputs.size(); ++k ) {
+            if( !rs.frozenMute.empty() ) {   // QBX-492
+                const std::size_t ms = rs.pageBase[(std::size_t)index] + k;
+                if( ms < rs.frozenMute.size() && rs.frozenMute[ms] ) continue;
+            }
             const offset_t x = k < t.frozenOffsets.size() ? (offset_t)t.frozenOffsets[k] : 0;
             (void)sumFrozenInput( rs, index, k, t.frozenInputs[k], sig, stride, nch, frames,
                                   pos + x, false );
@@ -191,6 +195,7 @@ void renderLiveTrack( twLiveRenderState &rs, const twLivePlan &plan, int index,
         for( std::size_t k = 0; k < t.frozenInputs.size(); ++k ) {
             const offset_t x = k < t.frozenOffsets.size() ? (offset_t)t.frozenOffsets[k] : 0;
             const std::size_t slot = rs.pageBase[(std::size_t)index] + k;
+            if( slot < rs.frozenMute.size() && rs.frozenMute[slot] ) continue;   // QBX-492
             bool ok = true;
             if( slot < rs.fadeDone.size() && rs.fadeDone[slot] < N &&
                 rs.fadeScratch.size() >= 2u * (std::size_t)nch * stride ) {
@@ -281,6 +286,20 @@ void renderLiveTrack( twLiveRenderState &rs, const twLivePlan &plan, int index,
             s->render( in, rs.outPtrs.data(), frames, pos, /*positional=*/true, plan.sampleRate,
                        nullptr, nullptr, 0, nullptr, 0, lag );
         }
+        // QBX-492: the join worker keeps an arriving generator's own output
+        // (output minus the pass-through) for its history.
+        if( !rs.taps.empty() && !preRoll && !( sub && !sub->render ) )
+            for( twLiveRenderState::InsertTap &tp : rs.taps ) {
+                if( tp.track != index || tp.slot != (int)si || !tp.dst ) continue;
+                for( idx_t c = 0; c < nch; ++c ) {
+                    const float *o = dst + (std::size_t)c * stride;
+                    const float *s0 = sig + (std::size_t)c * stride;
+                    float       *d = tp.dst + (std::size_t)c * tp.stride;
+                    for( length_t i = 0; i < frames; ++i ) d[i] = o[i] - s0[i];
+                }
+                tp.hit = true;
+                break;
+            }
         // QBX-482: a generator handed back before its fade-in was done
         // finishes it here, on its own contribution only (the pass-through,
         // the track's other material, is never faded).

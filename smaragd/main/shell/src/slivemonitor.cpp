@@ -3189,6 +3189,16 @@ std::uint64_t SLiveMonitor::pumpJoinDrops() const
     return pump_ ? pump_->joinDrops() : 0;
 }
 
+std::uint64_t SLiveMonitor::pumpJoinArrivalMoves() const
+{
+    return pump_ ? pump_->joinArrivalMoves() : 0;
+}
+
+std::uint64_t SLiveMonitor::pumpJoinNewChildren() const
+{
+    return pump_ ? pump_->joinNewChildren() : 0;
+}
+
 qint64 SLiveMonitor::pumpBlockFrames() const
 {
     std::shared_ptr<const twLivePlan> plan = pump_ ? pump_->plan() : nullptr;

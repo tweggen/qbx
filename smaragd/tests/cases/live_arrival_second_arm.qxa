@@ -1,0 +1,121 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-492 (playback inv. 29 as amended): A SECOND LATENT ARM BELOW A FOLDER
+  THAT IS STILL ARRIVING. Fold (a folder with a silent sine instrument) is
+  not live until Late (a silent sine through tw.test.clap.latency at 4800,
+  under Fold) is armed at 4.5 s: Fold and Late ARRIVE on the join worker
+  (Fold the root), its two instruments' chases each sleeping 250 ms
+  (inject-slow-chase count 2: both are the worker's, taken by the time of
+  the next arm, so Later's own chase on the pump is not slowed; with more
+  sleeps left the pump's chase took one or three of them at random, a
+  bimodal 11k or 37k chase miss). 380 ms later, inside the job (the
+  worker's second chase), Later (a sine playing its own clip, key 76, through the latency plugin
+  at 9600, under Fold, hard RIGHT) is armed: a NEW live child of the
+  arriving root, and Fold's sine's lag grows 4800 to 9600 (D 4800 to 9600).
+  Stay, a top-level sine (key 81) armed at 1 s, is hard LEFT alone.
+
+  The job is not cancelled: Fold's sine is held on the worker (its lag's
+  difference from its history); Later is the pump's (chased there, one join
+  at a time, as an arrival while a join runs always was), its frozen copy in
+  the job stops at its arm, and it is summed from the hand-back on, faded
+  in.
+
+  MEASURED ON MAIN b25a6a9f (the same construction, Fold's sine sounding):
+  the arm cancelled the job (joinCancels=1); Later's chase on the pump and
+  the pump's re-chase of Fold and Late left Stay silent 37570 frames, Fold
+  back with a hard step (0.74). With QBX-492: joinCancels=0, no chase
+  miss, Stay's only hole the alignment line's (below), Later silent from
+  Late's arm (it was Fold's frozen child) until the hand-back (26505 to
+  27529 frames), then faded in, no step. A second arrival while a join
+  runs is still chased on the pump (inv. 29's standing limit, QBX-494): a
+  slow chase there would silence Stay for it.
+
+  NOT THIS CASE'S: Stay's alignment-line hole of 4681 frames at Late's arm
+  (live_arrival_lag_grow, QBX-493), bounded at 5000; Stay is gated for gaps
+  only (its line's growth is QBX-490's repeat).
+
+  Env (CMakeLists.txt): SMARAGD_CAPTURE_SPEED=1, RUN_SERIAL; no audio input
+  backend (the armed tracks are MIDI instrument tracks).
+-->
+<SActionScript version="1" name="live_arrival_second_arm">
+  <setup project="new"/>
+  <actions>
+    <set-option key="transport/constrainDelayCompensation" value="false" restoreAtExit="1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <insert-midi-clip trackPath="1" timePos="0" duration="23040" name="Hold"/>
+    <insert-midi-clip trackPath="4" timePos="0" duration="23040" name="StayNotes"/>
+    <insert-midi-clip trackPath="3" timePos="0" duration="23040" name="LaterNotes"/>
+    <add-note clip="3,0" tick="960" dur="19200" key="76" velocity="100" channel="0"/>
+    <add-note clip="4,0" tick="960" dur="19200" key="81" velocity="60" channel="0"/>
+    <reparent-track source="1" destParent="0" destIndex="-1"/>
+    <reparent-track source="1" destParent="0" destIndex="-1"/>
+    <reparent-track source="1" destParent="0" destIndex="-1"/>
+    <set-track-name trackPath="0" name="Fold"/>
+    <set-track-name trackPath="0,0" name="Notes"/>
+    <set-track-name trackPath="0,1" name="Late"/>
+    <set-track-name trackPath="0,2" name="Later"/>
+    <set-track-name trackPath="1" name="Stay"/>
+    <set-track-pan trackPath="0,1" pan="-1"/>
+    <set-track-pan trackPath="0,2" pan="1"/>
+    <set-track-pan trackPath="1" pan="-1"/>
+    <set-track-pan trackPath="0" pan="1"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="clap" uid="tw.test.clap.sine" name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap" nIn="0" nOut="2" isInstrument="true"/>
+    <insert-plugin trackPath="0,1" slotIndex="0" format="clap" uid="tw.test.clap.sine" name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap" nIn="0" nOut="2" isInstrument="true"/>
+    <insert-plugin trackPath="0,1" slotIndex="1" format="clap" uid="tw.test.clap.latency" name="Smaragd Test Latency" vendor="Smaragd" path="twtestclap.clap" nIn="2" nOut="2"/>
+    <set-plugin-param trackPath="0,1" slotIndex="1" paramId="1" value="4800"/>
+    <insert-plugin trackPath="0,2" slotIndex="0" format="clap" uid="tw.test.clap.sine" name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap" nIn="0" nOut="2" isInstrument="true"/>
+    <insert-plugin trackPath="0,2" slotIndex="1" format="clap" uid="tw.test.clap.latency" name="Smaragd Test Latency" vendor="Smaragd" path="twtestclap.clap" nIn="2" nOut="2"/>
+    <set-plugin-param trackPath="0,2" slotIndex="1" paramId="1" value="9600"/>
+    <insert-plugin trackPath="1" slotIndex="0" format="clap" uid="tw.test.clap.sine" name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap" nIn="0" nOut="2" isInstrument="true"/>
+    <set-track-input trackPath="0,1" input="midi:capture:any"/>
+    <set-monitor-mode trackPath="0,1" mode="on"/>
+    <set-track-input trackPath="0,2" input="midi:capture:any"/>
+    <set-monitor-mode trackPath="0,2" mode="on"/>
+    <set-track-input trackPath="1" input="midi:capture:any"/>
+    <set-monitor-mode trackPath="1" mode="on"/>
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead position="48000" timeoutMs="30000"/>
+    <arm-track trackPath="1" armed="1"/>
+    <wait-ms ms="300"/>
+    <assert-live-plan contains=" backingDelay=0 "/>
+    <wait-playhead position="216000" timeoutMs="30000"/>
+    <inject-slow-chase ms="250" count="2"/>
+    <arm-track trackPath="0,1" armed="1"/>
+    <wait-ms ms="380"/>
+    <arm-track trackPath="0,2" armed="1"/>
+    <wait-ms ms="1500"/>
+    <assert-live-plan contains=" backingDelay=9600 "/>
+    <!-- A new live child of the arriving root does not cancel the job; the
+         arriving generator's lag moved with it (on main: cancelled). -->
+    <assert-frozen-lane minJoins="1" maxJoinCancels="0" maxJoinLate="0"
+                        minJoinArrivalMoves="1" minJoinNewChildren="1"
+                        maxChaseMisses="0"/>
+    <inject-slow-chase ms="0" count="0"/>
+    <wait-playhead position="456000" timeoutMs="30000"/>
+    <toggle-playback play="0"/>
+    <dump-playback-capture filename="arrival_second.wav" minFrames="450000"/>
+    <!-- Stay (left): only the alignment line's hole. -->
+    <assert-audio-continuity filename="arrival_second.wav" channel="0"
+                             startFrame="120000" frameCount="330000"
+                             maxGapFrames="5000" maxStep="-1"
+                             silenceLevel="0.002"/>
+    <!-- Later (right): one run from Late's arm to the hand-back, then faded
+         in, no step. -->
+    <assert-audio-continuity filename="arrival_second.wav" channel="1"
+                             startFrame="120000" frameCount="330000"
+                             maxGapFrames="45000" maxStep="-1"
+                             silenceLevel="0.002"
+                             frequency="659.255" maxResidual="0.02"/>
+    <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="2"/>
+  </assertions>
+
+</SActionScript>

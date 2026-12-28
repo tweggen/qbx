@@ -9555,6 +9555,8 @@ int main()
         struct NewGen : CountingGen {
             std::function<void()> hook;
             DepLog *log = nullptr;
+            // QBX-492: New's material tag (as DepGen's), the arrival modes.
+            bool tag = false;
             void reset() override
             {
                 if (log) log->onReset();
@@ -9572,6 +9574,10 @@ int main()
                 if (out) {
                     if (out[0]) std::fill(out[0], out[0] + n, 0.0f);
                     if (out[1]) for (std::uint32_t i = 0; i < n; ++i) out[1][i] *= 0.5f;
+                    if (tag && out[1] && ctx.has(audio::twCtxPosition))
+                        for (std::uint32_t i = 0; i < n; ++i)
+                            if (out[1][i] > 0.1f)
+                                out[1][i] += 1e-5f * (float)( ( ( ctx.position + (std::int64_t)i ) % 500 + 500 ) % 500 );
                 }
             }
         };
@@ -9614,6 +9620,13 @@ int main()
             std::uint64_t joinHandBacksPump = 0, joinLate = 0, joinWorkerBlocks = 0;
             std::uint64_t joinGrows = 0, joinReopens = 0, joinReopenSilent = 0, regrows = 0,
                           heldFrames = 0, missingFrames = 0;
+            // QBX-492: the arrival modes. New's frames below level from the
+            // job's start (runs, the first one's [from, to], frames below
+            // level after it), and New's material tag after the arrival
+            // (offset 0: lag 0; nTagNew: the grown lag's offset).
+            std::uint64_t joinArrivalMoves = 0;
+            std::int64_t  nAllLow = 0, nAllLowFrom = -1, nAllLowTo = -1, nLowRuns = 0;
+            std::int64_t  nTagOld = 0, nTagNew = 0, nTagOther = 0, nTagNewFrom = -1, nTagOldAfterNew = 0;
         };
 
         // `mode`: 1 / 3 the disarm inside the job's first / third block, 0
@@ -9674,6 +9687,7 @@ int main()
             nw->setChannelCount(2);
             NewGen *newGen = *newSlot;
             delete newSlot;
+            if (newGen && ( mode == 15 || mode == 16 )) newGen->tag = true;
             nw->setEventSource(std::make_shared<OneNoteSource>(0, 100000000, 67, 3));
             nw->setLiveOwned(true);
 
@@ -9687,7 +9701,8 @@ int main()
                 return f;
             };
             // Dep is track 1 in every plan; New (when there) track 2.
-            auto makePlan = [&](std::uint32_t depLag, bool withNew, int tail, int tail2 = -1) {
+            auto makePlan = [&](std::uint32_t depLag, bool withNew, int tail, int tail2 = -1,
+                                std::uint32_t newLag = 0) {
                 auto plan = std::make_shared<twLivePlan>();
                 plan->blockFrames = BLOCK;
                 if (mode == 13) plan->fadeFrames = 3 * (std::uint32_t)BLOCK;
@@ -9695,7 +9710,7 @@ int main()
                 plan->transport.playing = true;
                 plan->tracks.push_back(liveTrack(stay, "stay", 0));
                 plan->tracks.push_back(liveTrack(dep, "dep", depLag));
-                if (withNew) plan->tracks.push_back(liveTrack(nw, "new", 0));
+                if (withNew) plan->tracks.push_back(liveTrack(nw, "new", newLag));
                 twLiveTrackPlan out;
                 out.name     = "out";
                 out.channels = 2;
@@ -9737,10 +9752,15 @@ int main()
             auto p10  = makePlan(growLag, true, 1);
             auto p12a = makePlan(4800, true, 0);
             auto p12b = makePlan(4800, true, 0, 1);
+            // QBX-492: the ARRIVING New's lag grows (another member's latent
+            // arm below an arriving folder): 0 -> 4800, (AC) 0 -> 9600.
+            const std::uint32_t newGrow = mode == 16 ? 9600u : 4800u;
+            auto p15  = makePlan(4800, true, -1, -1, newGrow);
             if (!p1->finalize() || !p2->finalize(p1.get()) || !p3->finalize(p2.get()) ||
                 !p3n->finalize(p2.get()) || !p6->finalize(p2.get()) || !p7a->finalize(p2.get()) ||
                 !p7b->finalize(p7a.get()) || !p9->finalize(p2.get()) || !p10->finalize(p9.get()) ||
-                !p12a->finalize(p2.get()) || !p12b->finalize(p12a.get()))
+                !p12a->finalize(p2.get()) || !p12b->finalize(p12a.get()) ||
+                !p15->finalize(p2.get()))
                 return o;
             auto tail = std::make_shared<twLiveTail>(2, (length_t)rate * 4, 120, false, (length_t)rate);
             p3->tail = tail;
@@ -9758,6 +9778,7 @@ int main()
             else if (mode == 9 || mode == 11 || mode == 14) disarmPlans = { p9 };
             else if (mode == 10) disarmPlans = { p9, p10 };
             else if (mode == 12) disarmPlans = { p12b };
+            else if (mode == 15 || mode == 16) disarmPlans = { p15 };
             else                disarmPlans = { p3 };
             DepLog &departing = mode == 5 ? o.nw : o.dep;
             ring.reset(2, (std::uint32_t)BLOCK, p2->requiredRingDepth());
@@ -9815,7 +9836,8 @@ int main()
                 bool disarmed = false;
                 auto disarm = [&](bool nested) {
                     disarmed      = true;
-                    if (mode != 6 && mode != 9 && mode != 11 && mode != 14) departing.disarmed = true;
+                    if (mode != 6 && mode != 9 && mode != 11 && mode != 14 && mode != 15 && mode != 16)
+                        departing.disarmed = true;
                     o.disarmAt    = sim.played - sim.from;
                     if (mode == 4) {
                         const std::int64_t to = sim.played + 2 * rate;
@@ -9863,6 +9885,13 @@ int main()
                 // and (S) disarm in the first (Dep not chased yet), (3) in
                 // the first block after Dep's chase on the worker.
                 newGen->hook = [&] {
+                    // QBX-492 (A): inside a worker block once New and Dep
+                    // were both chased on it.
+                    if (mode == 15 && !disarmed && who486 == kJoin && o.nw.joinResets > 0 &&
+                        o.dep.joinResets > 0) {
+                        disarm(true);
+                        return;
+                    }
                     if (disarmed || who486 != kJoin || mode == 0 || mode == 8 || mode >= 11) return;
                     if ((mode == 3 || mode == 9 || mode == 10) && o.dep.joinResets == 0) return;
                     disarm(true);
@@ -9879,7 +9908,7 @@ int main()
                 pump.setPlan(p2, /*keptReposition=*/true);
                 while (sim.played < at + simFrames && guard < 4000000) {
                     // (C): once the pump plays the finished job's buffer.
-                    if (!disarmed && ( mode == 8 || mode == 11 || mode == 13 ) &&
+                    if (!disarmed && ( mode == 8 || mode == 11 || mode == 13 || mode == 16 ) &&
                         pump.joinActiveForTest() && pump.rechaseFadeIns() > 0)
                         disarm(false);
                     // (GL): a light re-chase is heard at `want` itself (no
@@ -9976,6 +10005,38 @@ int main()
                 o.regrows           = pump.joinRegrowsForTest();
                 o.heldFrames        = pump.joinHeldFramesForTest();
                 o.missingFrames     = pump.joinMissingFramesForTest();
+                o.joinArrivalMoves  = pump.joinArrivalMoves();
+                if (newGen && newGen->tag) {
+                    // New = RIGHT - LEFT (0.25 + its tag when sounding).
+                    bool low = false;
+                    std::int64_t sinceN = 0;
+                    const long offNew = (long)( newGrow % 500 );
+                    for (std::size_t i = 0; i < sim.rec0.size() && i < sim.rec1.size(); ++i) {
+                        const float nv = sim.rec1[i] - sim.rec0[i];
+                        if (nv < 0.24f) {
+                            if (!low) ++o.nLowRuns;
+                            low = true;
+                            sinceN = 0;
+                            ++o.nAllLow;
+                            if (o.nAllLowFrom < 0) o.nAllLowFrom = (std::int64_t)i;
+                            if (o.nLowRuns == 1) o.nAllLowTo = (std::int64_t)i;
+                            continue;
+                        }
+                        low = false;
+                        if (++sinceN < 122) continue;   // past a fade-in: exact only at full level
+                        const long k   = std::lround((double)( nv - 0.25f ) / 1e-5);
+                        const long off = (long)( ( ( ( at + (std::int64_t)i ) - k ) % 500 + 500 ) % 500 );
+                        if (off == 0) {
+                            ++o.nTagOld;
+                            if (o.nTagNewFrom >= 0) ++o.nTagOldAfterNew;
+                        } else if (off == offNew) {
+                            ++o.nTagNew;
+                            if (o.nTagNewFrom < 0) o.nTagNewFrom = (std::int64_t)i;
+                        } else {
+                            ++o.nTagOther;
+                        }
+                    }
+                }
                 std::int64_t sinceLow = 0;
                 const std::int64_t settle = (std::int64_t)( mode == 13 ? 3 * BLOCK : 120 ) + 2;
                 for (std::size_t i = 0; i < (std::size_t)lowEnd && i < sim.rec0.size(); ++i) {
@@ -10039,7 +10100,7 @@ int main()
         // QBX-482's bound for a re-chase's gap: chase + catch-up + 12 blocks.
         const std::int64_t gapBound =
             (std::int64_t)( ( (double)preRoll / 20.0 ) * 20.0 / 19.0 ) + 12 * (std::int64_t)BLOCK;
-        const char *tags[15] = { "(B) disarm between the job's blocks", "(1) disarm inside its first block",
+        const char *tags[17] = { "(B) disarm between the job's blocks", "(1) disarm inside its first block",
                                 "", "(3) disarm inside a block after Dep's chase",
                                 "(S) disarm and seek inside its first block",
                                 "(N) the ARRIVING track disarmed inside the first block",
@@ -10051,7 +10112,9 @@ int main()
                                 "(GC) the grow once the pump plays the finished job's buffer",
                                 "(R) Dep departs under a tail already RUNNING (Stay's)",
                                 "(C2) (C) with a crossfade three blocks long",
-                                "(GL) (GC) with a LIGHT Dep (done at the margin, heard at want)" };
+                                "(GL) (GC) with a LIGHT Dep (done at the margin, heard at want)",
+                                "(A) the ARRIVING New's lag grows 0 -> 4800 inside a worker block",
+                                "(AC) New's lag grows 0 -> 9600 once the pump plays the finished job" };
         const int modes[9] = { 1, 3, 0, 4, 5, 6, 7, 8, 13 };
         for (int m : modes) {
             const Outcome o = run(m, 4 * rate);
@@ -10194,6 +10257,56 @@ int main()
                       "QBX-490 (R): Dep departing under a tail already handed off is DROPPED from the "
                       "job, which goes on: the arriving track comes in from the job once, never "
                       "re-chased on the pump");
+        }
+
+        // QBX-492 (playback inv. 29 as amended): THE ARRIVING TRACK'S LAG
+        // MOVES WHILE THE JOB RUNS - another member's latent arm below an
+        // arriving folder with an instrument, or a plugin's latency raised in
+        // the arriving subtree. On main the job was cancelled and New chased
+        // again on the pump.
+        for (int m : { 15, 16 }) {
+            const Outcome o = run(m, 4 * rate);
+            show(tags[m], o);
+            printf("    arrivalMoves=%llu grows=%llu reopens=%llu reopenSilent=%llu regrows=%llu held=%llu "
+                   "missing=%llu newResets=%d newLow=%lld runs=%lld [%lld, %lld] maxStepRight=%.4f "
+                   "gapBound=%lld\n    newTag: old=%lld new=%lld (from %lld) other=%lld oldAfterNew=%lld "
+                   "pumpHandBacks=%llu pumpLate=%llu\n",
+                   (unsigned long long)o.joinArrivalMoves, (unsigned long long)o.joinGrows,
+                   (unsigned long long)o.joinReopens, (unsigned long long)o.joinReopenSilent,
+                   (unsigned long long)o.regrows, (unsigned long long)o.heldFrames,
+                   (unsigned long long)o.missingFrames, o.nwResetsTotal, (long long)o.nAllLow,
+                   (long long)o.nLowRuns, (long long)o.nAllLowFrom, (long long)o.nAllLowTo, o.maxStep1,
+                   (long long)gapBound, (long long)o.nTagOld, (long long)o.nTagNew,
+                   (long long)o.nTagNewFrom, (long long)o.nTagOther, (long long)o.nTagOldAfterNew,
+                   (unsigned long long)o.joinHandBacksPump, (unsigned long long)o.joinLate);
+            CHECK(o.joinCancels == 0 && o.misses == 0 && !o.pumpBlocked && o.joinLate == 0 &&
+                      o.joinHandBacksPump == 1,
+                  "QBX-492: the arriving track's moved lag does NOT cancel the job - no chase miss, "
+                  "handed back once, on time");
+            CHECK(o.depResetsTotal == 1 && o.nwResetsTotal == 1 && o.nw.joinResets == 1,
+                  "QBX-492: each processor is chased ONCE, by the job (the arriving generator is "
+                  "held, not chased again on the worker or the pump)");
+            CHECK(o.stayDark == 0 && o.doubled == 0 && o.maxStep < 0.01f && o.maxStep1 < 0.01f,
+                  "QBX-492: the staying track never goes without, nothing doubled, no step on either "
+                  "channel (the grow's seam crossfaded, the arrival faded in)");
+            CHECK(o.joinArrivalMoves == 1 && o.joinGrows == 1 && o.regrows == 1 &&
+                      o.joinReopens == ( m == 16 ? 1u : 0u ) && o.joinReopenSilent == 0,
+                  "QBX-492: the moved lag RETARGETS the job's arriving generator (the worker takes "
+                  "it once); a job already Complete is reopened for it");
+            CHECK(o.nTagNew > 0 && o.nTagOldAfterNew == 0 && o.nTagOther <= 120 && o.nwAtEnd,
+                  "QBX-492: after the grow the arriving generator plays its material at the NEW "
+                  "lag (material tag), the old one never again but the seam's crossfade, and "
+                  "sounds to the end");
+            if (m == 15)
+                CHECK(o.nLowRuns == 1 && o.nAllLow == o.nAllLowTo - o.nAllLowFrom + 1 &&
+                          o.nAllLow <= gapBound,
+                      "QBX-492 (A): the arriving track's gap is ONE run within the join's bound (the "
+                      "grow inside it costs nothing heard)");
+            if (m == 16)
+                CHECK(o.heldFrames > 0 && o.missingFrames == 0 && o.nLowRuns == 1 && o.nTagOld > 0,
+                      "QBX-492 (AC): reopened, the arriving generator holds its run and plays the "
+                      "difference again from its history - nothing missing, no frame below level "
+                      "after the arrival");
         }
     }
 

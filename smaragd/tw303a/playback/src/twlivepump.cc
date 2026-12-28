@@ -101,6 +101,8 @@ void LiveGraphPump::resetStats()
     joinRetargets_.store( 0, std::memory_order_relaxed );
     joinDrops_.store( 0, std::memory_order_relaxed );
     joinGrows_.store( 0, std::memory_order_relaxed );
+    joinArrivalMoves_.store( 0, std::memory_order_relaxed );
+    joinNewChildren_.store( 0, std::memory_order_relaxed );
     joinReopens_.store( 0, std::memory_order_relaxed );
     joinReopenSilent_.store( 0, std::memory_order_relaxed );
     joinRegrowsDone_.store( 0, std::memory_order_relaxed );
@@ -2187,6 +2189,7 @@ bool LiveGraphPump::decideJoin( const twLivePlan &plan, offset_t want )
     joinPlan_      = held_;
     joinDone_      = false;
     joinCancelled_ = false;
+    joinHadNewKids_ = false;   // QBX-492
     // QBX-488: every part the pump's to start with.
     rechaseOwner_.assign( rech.size(), 0 );
     rechaseTailTrack_.assign( rech.size(), -1 );
@@ -2253,6 +2256,11 @@ void LiveGraphPump::adoptJoin()
         return nullptr;
     };
     bool ok = held_->transport.playing;
+    // QBX-492: the arriving generators' moved lags, applied once the whole
+    // plan maps onto the job; and whether it adds a live child under one of
+    // the job's tracks.
+    arrMoves_.clear();
+    bool newKids = false;
     // QBX-488 (playback inv. 36): A PLAN MAY TAKE PART OF THE JOB AWAY
     // WITHOUT ENDING IT. The tail this plan carries may PLAY a part whose
     // track departs (the author's `disarm-mid-rechase-hands-join-buffer-to-
@@ -2360,13 +2368,34 @@ void LiveGraphPump::adoptJoin()
             if( t.inserts.size() != o.inserts.size() || t.input || t.channels != o.channels ||
                 hi == held_->outputTrack )
                 ok = false;
-            for( std::size_t k = 0; ok && k < t.inserts.size(); ++k )
-                if( t.inserts[k] != o.inserts[k] || insertLag( t, k ) != insertLag( o, k ) ) ok = false;
+            // QBX-492 (playback inv. 29 as amended): a MOVED LAG no longer
+            // ends the job. An arriving generator's is retargeted on the
+            // worker (held, its difference played from its history: no
+            // second chase); an effect's lag is where its automation reads,
+            // and the worker keeps the job plan's until the hand-back, where
+            // the slot's own continuity rule takes the new one.
+            for( std::size_t k = 0; ok && k < t.inserts.size(); ++k ) {
+                if( t.inserts[k] != o.inserts[k] ) { ok = false; break; }
+                const std::uint32_t lag = insertLag( t, k );
+                const int a = join_->arrivalIndex( t.inserts[k].get() );
+                if( a >= 0 && lag != join_->arrivalLag( (std::size_t)a ) )
+                    arrMoves_.push_back( { a, lag } );
+            }
+            // QBX-492: a live child the job does not hold (a member armed
+            // below an arriving folder while it arrives) is the PUMP's: it
+            // renders it (an arrival while a join runs is chased on the pump,
+            // as before) and nothing sums it until the hand-back, where its
+            // parent - the pump's from there - fades it in. Not one of the
+            // job's tracks or processors (those end it, above).
             for( int c : t.liveChildren ) {
-                bool in = false;
-                for( std::size_t q = 0; q < jmask.size(); ++q )
+                bool in = false, job = false;
+                for( std::size_t q = 0; q < jmask.size(); ++q ) {
                     if( jmask[q] && heldOf[q] == c && rootOf( (int)q ) == jroots[r] ) in = true;
-                if( !in ) ok = false;
+                    if( jmask[q] && heldOf[q] == c ) job = true;
+                }
+                if( in ) continue;
+                if( job || c < 0 || (std::size_t)c >= n || held_->masked( c ) ) { ok = false; continue; }
+                newKids = true;
             }
             if( !toTail ) {
                 rs_.joinMask[(std::size_t)hi] = 1;
@@ -2461,6 +2490,40 @@ void LiveGraphPump::adoptJoin()
                      lag < lagNow ? "renders its material forward"
                                   : "holds its run and plays the difference again from its history" );
         }
+    }
+    // QBX-492: the arriving generators' moved lags (inv. 29 as amended).
+    if( ok && !joinCancelled_ )
+        for( const ArrMove &mv : arrMoves_ ) {
+            const std::uint32_t lagNow = join_->arrivalLag( (std::size_t)mv.a );
+            join_->retargetArrival( (std::size_t)mv.a, mv.lag );
+            joinArrivalMoves_.fetch_add( 1, std::memory_order_relaxed );
+            if( mv.lag > lagNow ) joinGrows_.fetch_add( 1, std::memory_order_relaxed );
+            if( join_->state() == twLiveJoin::State::Complete ) reopen = true;
+            TW_LOGI( "playback", "[live] join: the adopted plan %s an arriving generator's lag %u -> %u; "
+                     "the join worker holds it and %s (no second chase)",
+                     mv.lag < lagNow ? "shrinks" : "grows", (unsigned)lagNow, (unsigned)mv.lag,
+                     mv.lag < lagNow ? "renders its material forward"
+                                     : "plays the difference again from its history" );
+        }
+    // QBX-492: a frozen input of a job track that the new plan no longer
+    // has (its member armed: live from here, the pump's) stops on the
+    // worker too - its frozen copy ends as at any arm.
+    if( ok && !joinCancelled_ )
+        for( std::size_t j = 0; j < jmask.size() && j < jp.tracks.size(); ++j ) {
+            if( !jmask[j] || heldOf[j] < 0 ) continue;
+            const twLiveTrackPlan &o = jp.tracks[j];
+            const twLiveTrackPlan &t = held_->tracks[(std::size_t)heldOf[j]];
+            for( std::size_t k = 0; k < o.frozenInputs.size(); ++k ) {
+                bool kept = false;
+                for( const auto &fi : t.frozenInputs ) if( fi == o.frozenInputs[k] ) { kept = true; break; }
+                if( !kept ) join_->muteFrozen( j, k );
+            }
+        }
+    if( ok && newKids && !joinCancelled_ && !joinHadNewKids_ ) {
+        joinHadNewKids_ = true;
+        joinNewChildren_.fetch_add( 1, std::memory_order_relaxed );
+        TW_LOGI( "playback", "[live] join: the adopted plan adds a live child under an arriving track; "
+                 "the pump renders it and it is summed from the hand-back on" );
     }
     // QBX-490: a Complete job (the pump plays its buffer, not handed back
     // yet) whose generator moved RUNS AGAIN from its frontier: the worker
@@ -2754,6 +2817,15 @@ void LiveGraphPump::joinBlockAt( const twLivePlan &plan, offset_t pos, length_t 
             twLivePlan::carryDelayLine( from, *to, plan.fadeFrames );
         }
     }
+    // QBX-492: a live child a plan added under one of the job's tracks (the
+    // pump rendered it, nothing summed it; its frozen copy stopped at its
+    // arm) is summed from here: faded in, as an arrival first heard late.
+    if( F > 0 )
+        for( std::size_t ti = 0; ti < plan.tracks.size() && ti < joinPostFade_.size(); ++ti ) {
+            const int par = plan.tracks[ti].parent;
+            if( par >= 0 && jm( par ) && !jm( (int)ti ) && !plan.masked( (int)ti ) )
+                joinPostFade_[ti] = 0;
+        }
     for( std::size_t r = 0; r < joinRootsHeld_.size(); ++r ) {
         const int hr = joinRootsHeld_[r];
         if( hr < 0 || (std::size_t)hr >= joinPostFade_.size() ) continue;

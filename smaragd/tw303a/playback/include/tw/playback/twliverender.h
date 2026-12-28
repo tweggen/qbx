@@ -101,6 +101,28 @@ struct twLiveRenderState {
     };
     std::vector<InsertSubst>   subst;
 
+    // QBX-492 (playback inv. 29 as amended): AN ARRIVING GENERATOR'S OWN
+    // OUTPUT, kept by the JOIN WORKER for its history. One entry per insert
+    // the worker taps: after the insert renders (not in a chain pre-roll, not
+    // substituted), its own contribution - output minus the pass-through -
+    // is copied to `dst` (planar, the track's channels, `stride` apart) and
+    // `hit` set. `track` -1 = off. Empty everywhere but on the join worker;
+    // sized by the job's constructor (the pump's adoption).
+    struct InsertTap {
+        int          track  = -1;
+        int          slot   = -1;
+        float       *dst    = nullptr;
+        std::size_t  stride = 0;
+        bool         hit    = false;
+    };
+    std::vector<InsertTap>     taps;
+    // QBX-492: frozen inputs the JOIN WORKER no longer sums (flattened like
+    // heldPages; non-zero = skipped): a member of an arriving folder armed
+    // while the folder arrives is live from that plan on - the pump renders
+    // it - so its frozen copy in the job's plan stops, as a frozen copy does
+    // at any arm. Empty everywhere but on the join worker.
+    std::vector<char>          frozenMute;
+
     // Counters, owned by the caller (may be null).
     std::atomic<std::uint64_t> *frozenMisses = nullptr;
     std::atomic<std::uint64_t> *shortfalls   = nullptr;

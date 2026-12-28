@@ -1163,13 +1163,47 @@ Invariants:
       job away without ending it - an arriving track that leaves the plan
       with no tail is dropped from the job, and one that departs with a tail
       is the tail's (inv. 36).)
+      (Correction 2026-12-27, QBX-492: "with the same inserts and lags" is
+      relaxed for two moves a second latent arm makes while the job runs,
+      which until then cancelled it and silenced the whole lane while the
+      pump chased the arriving tracks itself. (a) An ARRIVING live-owned
+      GENERATOR whose lag moves (its insertLin: another member's latency, D)
+      keeps the job: the pump retargets it (`twLiveJoin::retargetArrival()`,
+      `joinArrivalMoves()`, a grow also `joinGrows()`), reopening a job
+      already Complete, and the worker HOLDS it exactly as inv. 36 (b) holds a
+      re-chased generator - rendered alone, its run continued at material +
+      new lag, substituted into its chain (`twLiveRenderState::subst`), the
+      difference played again from a 1 s history of its own output
+      (`twLiveRenderState::taps`, written by material position from its
+      first block on), crossfaded over fadeFrames at the seam; material it
+      never rendered is silence and a fadeFrames fade-in (the QBX-490
+      decision); a shrink is the catch-up. It is chased once, by the job. An
+      arriving EFFECT's lag change is taken as it is: the worker renders the
+      job plan's lag until the hand-back, where the slot's continuity rule
+      decides. (b) A LIVE CHILD the new plan adds under a job track (a member
+      of the arriving folder armed while it arrives) keeps the job when it is
+      no job track nor processor and not masked
+      (`joinNewChildren()`): it is the pump's (chased there, as any arrival
+      while a join runs), its frozen copy in the job's plan stops from that
+      adoption on (`twLiveJoin::muteFrozen()`), and it is summed into its
+      parent from the hand-back on, faded in over fadeFrames. NOT COVERED:
+      an arriving root's alignDelay or frozen read offsets moving during the
+      job (the worker renders the job plan's until the hand-back, which
+      carries the delay lines; no gate measured a step from either); a
+      second arrival while the job runs is chased on the pump (QBX-494); an
+      alignment line growing from none is a hole (QBX-493).
+      Gates: `playback_test` "QBX-486/488" (A) a grow inside a worker block,
+      (AC) a grow once the job is Complete (reopened, nothing missing);
+      `live_arrival_lag_grow`, `live_arrival_second_arm`.)
       NO WORKER, NO JOIN: a synchronous harness that drives
       `renderOneBlock()` without `setJoinStepForTest()` keeps the pump's path
       (QBX-443 / QBX-453's gates run there unchanged).
     Counted: `joins()`, `joinHandBacks()`, `joinLate()`, `joinCancels()`,
     `joinWaits()`, `joinFadeIns()`, `joinSoundFrames()` (want to first sound,
     summed), `joinWorkerBlocks()`; `assert-frozen-lane`'s APPENDED `joins=`
-    `joinHandBacks=` `joinLate=` `joinCancels=` (`minJoins`, `maxJoinLate`).
+    `joinHandBacks=` `joinLate=` `joinCancels=` (`minJoins`, `maxJoinLate`);
+    QBX-492's `joinArrivalMoves=` `joinNewChildren=` (`minJoinArrivalMoves`,
+    `minJoinNewChildren`).
     MEASURED (playback_test "QBX-460", QBX-453's virtual clock with the pump and
     the worker as two virtual threads, identical every run), join OFF (main's
     path) -> ON, an arm onto a playing pump with a staying light track:
@@ -2013,6 +2047,8 @@ Invariants:
       again (`joinReopenSilent()`, 0 in every gate).
       A shrink is as before (rendered through, no seam). A lag that moves
       for an ARRIVING root of the job (inv. 29's mapping) still cancels.
+      (Correction 2026-12-27, QBX-492: no longer - an arriving generator's
+      moved lag is held the same way: inv. 29's QBX-492 correction.)
       (c) A PART DEPARTING UNDER A TAIL ALREADY HANDED OFF (a second disarm
       inside the first tail, or a tail no longer Pending) can no longer be
       taken by that tail; it is DROPPED from the job (`dropTrack()` /
@@ -2088,7 +2124,8 @@ Invariants:
     than the buffer ((GC) at 9600 did not reach it: 0).
     NOT COVERED: a lag that moves for an ARRIVING root of a running job
     (inv. 29's mapping) still cancels the job (one join at a time; a second
-    latent ARM during the job is that case for the arrival). A light
+    latent ARM during the job is that case for the arrival) (Correction
+    2026-12-27, QBX-492: covered now, inv. 29's QBX-492 correction). A light
     generator grown before its history reaches back far enough is silent
     for the material it never rendered ((GL)'s dip): the price of one chase
     per processor. A shrink's seam is not crossfaded (as before). Windows
