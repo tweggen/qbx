@@ -63,7 +63,8 @@ CASE_RE="^$(printf '%s' "$CASE" | sed 's/[][\.*^$+?(){}|]/\\&/g')\$"
 
 EXTRA_P=0; EXTRA_N=0
 measure() {   # measure <sha> <tag> -> sets M_PASS M_RUNS
-    local sha="$1" tag="$2" d="$OUT/$tag-${1:0:7}"
+    local sha="$1" tag="$2"
+    local d="$OUT/$tag-${sha:0:7}"
     mkdir -p "$d"
     if ! checkout_and_build "$WT" "$sha" "$d/build.log"; then
         echo "rt_bisect: build of ${sha:0:10} failed, see $d/build.log" >&2; exit 3
