@@ -1,0 +1,104 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QBX-493 (shell inv. 98 item 4 as amended; the author's
+  live-alignment-history-always-running): A SECOND LATENT ARM AT TOP LEVEL
+  WHILE A FOLDER IS STILL ARRIVING. Fold (a folder with a sine instrument,
+  hard RIGHT, playing Notes' clip, key 69) is not live until Late (a silent
+  sine through tw.test.clap.latency at 4800, under Fold) is armed at 4.5 s:
+  Fold and Late ARRIVE on the join worker (Fold the root), its two
+  instruments' chases each sleeping 250 ms (inject-slow-chase count 2, both
+  the worker's). 380 ms later, inside the job, Top (a silent sine through
+  the latency plugin at 9600, at TOP LEVEL) is armed: D 4800 to 9600, the
+  arriving root Fold's alignment delay GROWS 0 to 4800 (its line is the
+  worker's until the hand-back, which carries it), and Stay's (a top-level
+  sine, key 81, armed at 1 s, hard LEFT) grows 4800 to 9600 on the pump.
+  Stay's own first grow, 0 to 4800 at Late's arm, is the same rule: Stay
+  was the plan's output alone before (no line on main).
+
+  Every live track's alignment line keeps 4 s of history at all times (at
+  delay 0 too), so each grow reads real history at once and crossfades
+  from the old tap (the undelayed signal at 0): no silent run on either
+  track. MEASURED ON MAIN e866623b: see the PR (Stay's 4681- and
+  3657-frame holes, Fold's at the hand-back).
+
+  Env (CMakeLists.txt): SMARAGD_CAPTURE_SPEED=1, RUN_SERIAL; no audio input
+  backend (the armed tracks are MIDI instrument tracks).
+-->
+<SActionScript version="1" name="live_arrival_top_second_arm">
+  <setup project="new"/>
+  <actions>
+    <set-option key="transport/constrainDelayCompensation" value="false" restoreAtExit="1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <add-track index="-1"/>
+    <insert-midi-clip trackPath="1" timePos="0" duration="23040" name="Hold"/>
+    <add-note clip="1,0" tick="1920" dur="19200" key="69" velocity="100" channel="0"/>
+    <insert-midi-clip trackPath="4" timePos="0" duration="23040" name="StayNotes"/>
+    <add-note clip="4,0" tick="960" dur="19200" key="81" velocity="60" channel="0"/>
+    <reparent-track source="1" destParent="0" destIndex="-1"/>
+    <reparent-track source="1" destParent="0" destIndex="-1"/>
+    <set-track-name trackPath="0" name="Fold"/>
+    <set-track-name trackPath="0,0" name="Notes"/>
+    <set-track-name trackPath="0,1" name="Late"/>
+    <set-track-name trackPath="1" name="Top"/>
+    <set-track-name trackPath="2" name="Stay"/>
+    <set-track-pan trackPath="0,1" pan="-1"/>
+    <set-track-pan trackPath="1" pan="-1"/>
+    <set-track-pan trackPath="2" pan="-1"/>
+    <set-track-pan trackPath="0" pan="1"/>
+    <insert-plugin trackPath="0" slotIndex="0" format="clap" uid="tw.test.clap.sine" name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap" nIn="0" nOut="2" isInstrument="true"/>
+    <insert-plugin trackPath="0,1" slotIndex="0" format="clap" uid="tw.test.clap.sine" name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap" nIn="0" nOut="2" isInstrument="true"/>
+    <insert-plugin trackPath="0,1" slotIndex="1" format="clap" uid="tw.test.clap.latency" name="Smaragd Test Latency" vendor="Smaragd" path="twtestclap.clap" nIn="2" nOut="2"/>
+    <set-plugin-param trackPath="0,1" slotIndex="1" paramId="1" value="4800"/>
+    <insert-plugin trackPath="1" slotIndex="0" format="clap" uid="tw.test.clap.sine" name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap" nIn="0" nOut="2" isInstrument="true"/>
+    <insert-plugin trackPath="1" slotIndex="1" format="clap" uid="tw.test.clap.latency" name="Smaragd Test Latency" vendor="Smaragd" path="twtestclap.clap" nIn="2" nOut="2"/>
+    <set-plugin-param trackPath="1" slotIndex="1" paramId="1" value="9600"/>
+    <insert-plugin trackPath="2" slotIndex="0" format="clap" uid="tw.test.clap.sine" name="Smaragd Test Sine" vendor="Smaragd" path="twtestclap.clap" nIn="0" nOut="2" isInstrument="true"/>
+    <set-track-input trackPath="0,1" input="midi:capture:any"/>
+    <set-monitor-mode trackPath="0,1" mode="on"/>
+    <set-track-input trackPath="1" input="midi:capture:any"/>
+    <set-monitor-mode trackPath="1" mode="on"/>
+    <set-track-input trackPath="2" input="midi:capture:any"/>
+    <set-monitor-mode trackPath="2" mode="on"/>
+    <set-locator position="0"/>
+    <toggle-playback play="1"/>
+    <wait-playhead position="48000" timeoutMs="30000"/>
+    <arm-track trackPath="2" armed="1"/>
+    <wait-ms ms="300"/>
+    <assert-live-plan contains=" backingDelay=0 "/>
+    <wait-playhead position="216000" timeoutMs="30000"/>
+    <inject-slow-chase ms="250" count="2"/>
+    <arm-track trackPath="0,1" armed="1"/>
+    <wait-ms ms="380"/>
+    <arm-track trackPath="1" armed="1"/>
+    <wait-ms ms="1500"/>
+    <assert-live-plan contains=" backingDelay=9600 "/>
+    <!-- Three grows of a track live before (Stay twice, Fold once at the
+         hand-back), none past the history its line held. -->
+    <assert-frozen-lane minJoins="1" maxJoinCancels="0" maxJoinLate="0"
+                        minAlignGrows="3" maxAlignHoles="0"/>
+    <inject-slow-chase ms="0" count="0"/>
+    <wait-playhead position="456000" timeoutMs="30000"/>
+    <toggle-playback play="0"/>
+    <dump-playback-capture filename="arrival_top_second.wav" minFrames="450000"/>
+    <!-- Stay (left) never goes silent across its two grows. -->
+    <assert-audio-continuity filename="arrival_top_second.wav" channel="0"
+                             startFrame="120000" frameCount="330000"
+                             maxGapFrames="1024" maxStep="-1"
+                             silenceLevel="0.002"/>
+    <!-- Fold (right): one run while it arrives, then no hole at the
+         hand-back. -->
+    <assert-audio-continuity filename="arrival_top_second.wav" channel="1"
+                             startFrame="120000" frameCount="330000"
+                             maxGapFrames="85000" maxStep="-1"
+                             silenceLevel="0.002"/>
+    <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"/>
+  </actions>
+
+  <assertions>
+    <assert-track-count equals="3"/>
+  </assertions>
+
+</SActionScript>

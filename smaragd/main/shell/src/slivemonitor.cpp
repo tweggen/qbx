@@ -3199,6 +3199,16 @@ std::uint64_t SLiveMonitor::pumpJoinNewChildren() const
     return pump_ ? pump_->joinNewChildren() : 0;
 }
 
+std::uint64_t SLiveMonitor::pumpAlignGrows() const
+{
+    return pump_ ? pump_->alignGrows() : 0;
+}
+
+std::uint64_t SLiveMonitor::pumpAlignHoles() const
+{
+    return pump_ ? pump_->alignHoles() : 0;
+}
+
 qint64 SLiveMonitor::pumpBlockFrames() const
 {
     std::shared_ptr<const twLivePlan> plan = pump_ ? pump_->plan() : nullptr;
@@ -3459,6 +3469,12 @@ QString SLiveMonitor::describe() const
     // APPENDED (QBX-453): catch-ups past the bound that the pump's own chase
     // or catch-up made it late for - excused, not repositioned.
     s += QStringLiteral( " excusedCatchUps=%1" ).arg( (qulonglong) pumpExcusedCatchUps() );
+    // APPENDED (QBX-493, shell inv. 98 item 4 as amended): alignment lines of a
+    // live track whose delay grew at a plan adoption, and of those the ones
+    // that reached past the history the line held (a silent run, faded in).
+    s += QStringLiteral( " alignGrows=%1 alignHoles=%2" )
+             .arg( (qulonglong) pumpAlignGrows() )
+             .arg( (qulonglong) pumpAlignHoles() );
     // APPENDED (QBX-454): hand-backs whose tail was PRE-RENDERED by the pump's
     // tail worker, how many of those buffers completed (cap or silence) and
     // how many were cancelled (a seek, a wrap, a transport edge, a run-out),

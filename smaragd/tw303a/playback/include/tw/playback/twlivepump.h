@@ -379,6 +379,14 @@ public:
     /// jobs whose plan added a live child under one of their tracks (the pump
     /// renders it, summed from the hand-back on, faded in).
     std::uint64_t joinArrivalMoves() const { return joinArrivalMoves_.load( std::memory_order_relaxed ); }
+    /// QBX-493 (shell inv. 98 item 4 as amended): alignment lines of a track
+    /// that was live in the plan before (or in the job's plan, at a join's
+    /// hand-back) whose delay GREW at a plan adoption (alignGrows()), and of
+    /// those the ones whose new tap reached past the history the line held
+    /// (alignHoles(): silence there, then a fade-in). Every live child keeps
+    /// 4 s of history, so a growth within it is never a hole.
+    std::uint64_t alignGrows() const { return alignGrows_.load( std::memory_order_relaxed ); }
+    std::uint64_t alignHoles() const { return alignHoles_.load( std::memory_order_relaxed ); }
     std::uint64_t joinNewChildren()  const { return joinNewChildren_.load( std::memory_order_relaxed ); }
     /// QBX-490, the worker's side (twLiveJoin::regrows() / heldFrames() /
     /// missingFrames()) summed over the jobs, the current one included.
@@ -409,6 +417,8 @@ private:
     // QBX-443: close the open miss account at the block about to be committed
     // at `pos`, if the clock has not played past it. Pump thread only.
     void settleChaseAccount( offset_t pos, length_t block, bool playing );
+    // QBX-493: count one alignment line's carry (twLivePlan::kCarry*).
+    void countAlignCarry( unsigned r );
     // M10, at plan adoption: carry every delay line's history out of `prev`
     // and arm the crossfades for each line whose tap and each frozen input
     // whose read offset the new plan moved (D12). QBX-454: `skipMasked` leaves
@@ -624,6 +634,8 @@ private:
     std::atomic<std::uint64_t> joinDrops_{ 0 };
     std::atomic<std::uint64_t> joinGrows_{ 0 };          // QBX-490
     std::atomic<std::uint64_t> joinArrivalMoves_{ 0 };   // QBX-492
+    std::atomic<std::uint64_t> alignGrows_{ 0 };         // QBX-493
+    std::atomic<std::uint64_t> alignHoles_{ 0 };
     std::atomic<std::uint64_t> joinNewChildren_{ 0 };
     struct ArrMove { int a; std::uint32_t lag; };
     std::vector<ArrMove>       arrMoves_;                // adoptJoin()'s scratch

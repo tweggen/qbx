@@ -1190,8 +1190,11 @@ Invariants:
       an arriving root's alignDelay or frozen read offsets moving during the
       job (the worker renders the job plan's until the hand-back, which
       carries the delay lines; no gate measured a step from either); a
-      second arrival while the job runs is chased on the pump (QBX-494); an
-      alignment line growing from none is a hole (QBX-493).
+      second arrival while the job runs is chased on the pump (QBX-494). An
+      alignment line growing from none was a hole (QBX-493, fixed: every
+      live track's line keeps 4 s of history, shell inv. 98 item 4 as
+      amended; the arriving root's is the job plan's, carried at the
+      hand-back - `live_arrival_top_second_arm`).
       Gates: `playback_test` "QBX-486/488" (A) a grow inside a worker block,
       (AC) a grow once the job is Complete (reopened, nothing missing);
       `live_arrival_lag_grow`, `live_arrival_second_arm`.)
@@ -2766,7 +2769,8 @@ seam, the engine's API (docs/contracts/POSITION_DOMAINS.md):
    sides of a latent member's disarm (another latent member keeping it
    aligned) was silent for its delay, 242807+4687, in 1 of 4 runs. The gap a
    line has when it is NEW or GROWS past its history is not this rule's
-   (QBX-441). Gates: `playback_test` "QBX-452" (A -> B -> C with no block on
+   (QBX-441; since QBX-493 every live track's alignment line holds 4 s of
+   history at any delay, shell inv. 98 item 4 as amended). Gates: `playback_test` "QBX-452" (A -> B -> C with no block on
    B, and with one) and `live_flip_staying_latent` (C).
 
 Gates: `latency_playback_aligned`, `latency_record_over_latent_mix`, and for

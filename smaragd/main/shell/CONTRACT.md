@@ -5538,6 +5538,38 @@ flips inside one lead).
    fades out of the undelayed stream, is silent for the delay, then fades in:
    a hole, never a click. A frozen input whose read offset moved is read at
    both offsets for the crossfade.
+   AMENDED BY QBX-493 (2026-12-28; the author's `live-alignment-history-
+   always-running`): THE HISTORY IS ALWAYS RUNNING. Every keyed,
+   non-positional live track has its alignment line in every plan, at delay
+   0 too and as the plan's output too (a lone top-level member is the output;
+   the next plan's sum makes it a child), sized to hold the newest
+   `twLivePlan::alignHistoryFrames()` - the 4 s pre-roll cap at the plan's
+   rate - plus a block, allocated by `finalize()` on the main thread and
+   carried at adoption like any line (only the frames it really holds are
+   copied). A line at delay 0 passes its block through unchanged. So a delay
+   that GROWS while playing - 0 -> N at a first latent arm, N -> M by more
+   than a block, an arriving root's line at a join's hand-back (carried from
+   the job's plan, where the worker wrote it) - reads real history at once
+   and crossfades from the old tap (the undelayed signal at 0), repeating
+   the difference once (the author's `live-alignment-growth-may-repeat-once`:
+   accepted). The hole above is left only for a track with no history to
+   carry - an arrival, which fades in anyway - and for a growth past the
+   4 s history (the part never held). Measured on main e866623b: Stay silent
+   4681 frames at a 0 -> 4800 grow and 3657 at 4800 -> 9600
+   (`live_arrival_lag_grow`, `live_arrival_second_arm`). The pump counts the
+   grows of an alignment line of a track live before (`alignGrows`) and the
+   ones that reached past its history (`alignHoles`), in `describe()` and
+   `assert-frozen-lane`. Cost: 4 s x channels x 4 bytes per live track and
+   plan (1.5 MB stereo at 48 kHz; the pump holds two plans across an
+   adoption), and up to that much copied per track at each adoption, on the
+   pump thread. Not the D13 bypass line's: it keeps delay + block. Gates:
+   `playback_test` "QBX-493" (0 -> 4800 -> 9600 through finalized plans, a
+   plan adopted with no block between, exact crossfade, no silent run, no
+   second difference > 0.01; past 4 s a counted hole),
+   `live_arrival_lag_grow`, `live_arrival_second_arm` (Stay bounded at one
+   block, alignHoles 0), `live_arrival_top_second_arm` (a top-level latent
+   arm during a join: Stay grows twice, the arriving root Fold at the
+   hand-back, alignHoles 0).
 5. **AUTOMATION FOLLOWS THE LIVE MATERIAL, WITH CONSTRAIN ON OR OFF**
    (QBX-426, proposal 60 D10). The pump hands each slot the live path in
    front of it as `render(..., automationLag)` and evaluates the fader

@@ -123,9 +123,26 @@ bool twLivePlan::finalize( const twLivePlan *previous )
     // latent insert (D13: a bypassed insert's copy is delayed by its latency,
     // and the pump's own bypass is an undelayed copy). Capacity = the delay
     // plus one block, so the oldest frame a block reads is still there.
+    //
+    // QBX-493 (shell inv. 98 item 4 as amended; the author's `live-alignment-
+    // history-always-running`): EVERY live track with an identity has its
+    // alignment line, at delay 0 too - the plan's output as well, which is
+    // a child of the next plan's sum when a second top-level member arrives
+    // (one top-level member is the output itself) - and it holds the newest
+    // kMaxPreRollSeconds of the track's output (`alignHistoryFrames`). It is
+    // written on every block and carried to the next plan like any line, so
+    // a delay that GROWS while playing - 0 -> N at a first latent arm
+    // included - reads real history at once and crossfades from the old tap
+    // (the undelayed signal at 0) instead of reading silence until the line
+    // has filled. A line at delay 0 passes its block through unchanged.
     scratch_.lines.clear();
     scratch_.delayArena.clear();
     {
+        const std::size_t hist = alignHistoryFrames();
+        auto alwaysAlign = [&]( int ti ) {
+            const twLiveTrackPlan &t = tracks[(std::size_t)ti];
+            return hist > 0 && t.key != 0 && !t.positional;
+        };
         std::size_t floats = 0;
         auto add = [&]( int ti, int slot, std::uint32_t delay ) {
             const twLiveTrackPlan &t = tracks[(std::size_t)ti];
@@ -135,7 +152,9 @@ bool twLivePlan::finalize( const twLivePlan *previous )
             l.slot     = slot;
             l.channels = t.channels;
             l.delay    = delay;
-            l.cap      = (std::size_t)delay + (std::size_t)blockFrames;
+            l.cap      = std::max<std::size_t>( (std::size_t)delay,
+                                                slot < 0 && alwaysAlign( ti ) ? hist : 0u )
+                         + (std::size_t)blockFrames;
             scratch_.lines.push_back( l );
             floats += l.cap * (std::size_t)t.channels;
         };
@@ -149,10 +168,10 @@ bool twLivePlan::finalize( const twLivePlan *previous )
         };
         auto want = [&]( int ti, int slot, std::uint32_t delay ) {
             const DelayLine *pl = prevLine( tracks[(std::size_t)ti].key, slot );
-            if( delay == 0 && !pl ) return;
+            if( delay == 0 && !pl && !( slot < 0 && alwaysAlign( ti ) ) ) return;
             add( ti, slot, delay );
-            if( pl && pl->delay > delay ) {
-                DelayLine &l = scratch_.lines.back();
+            DelayLine &l = scratch_.lines.back();
+            if( pl && (std::size_t)pl->delay + (std::size_t)blockFrames > l.cap ) {
                 floats -= l.cap * (std::size_t)l.channels;
                 l.cap = (std::size_t)pl->delay + (std::size_t)blockFrames;
                 floats += l.cap * (std::size_t)l.channels;
@@ -320,32 +339,44 @@ void twLivePlan::runDelayLine( DelayLine &line, float *const *io, idx_t channels
         line.fadeDone = (std::uint32_t)std::min<std::size_t>( line.fadeLen, line.fadeDone + n );
 }
 
-void twLivePlan::carryDelayLine( const DelayLine *from, DelayLine &to,
-                                 std::uint32_t fadeFrames )
+unsigned twLivePlan::carryDelayLine( const DelayLine *from, DelayLine &to,
+                                     std::uint32_t fadeFrames )
 {
-    if( !to.buf || to.cap == 0 ) return;
+    if( !to.buf || to.cap == 0 ) return 0u;
+    // A line handed something before (a restart re-carries into it) holds
+    // stale frames past what is copied below; a fresh one is all zeros.
+    const bool fresh = to.run == 0 && to.history == 0 && to.write == 0;
     std::size_t h = 0;
     if( from && from->buf && from->cap > 0 ) {
         // The newest h frames of `from`, oldest first, ending just before
-        // to.write = 0. A line written for fewer frames than its capacity
-        // holds zeros beyond them, which is the silence that was there.
-        h = std::min( from->cap, to.cap );
+        // to.write = 0. QBX-452: only what `from` really holds, which it
+        // counts itself (its `run` counts frames since ITS adoption: a plan
+        // adopted and replaced with no block between had run 0 and threw the
+        // history away). QBX-493: an alignment line holds seconds, so only
+        // those frames are copied, in at most two runs per side.
+        h = (std::size_t)std::min<std::uint64_t>( std::min( from->cap, to.cap ), from->history );
         const idx_t nch = std::min( from->channels, to.channels );
         for( idx_t c = 0; c < nch; ++c ) {
             const float *src = from->buf + (std::size_t)c * from->cap;
             float       *dst = to.buf + (std::size_t)c * to.cap;
-            std::size_t r = ( from->write + from->cap - h ) % from->cap;
-            std::size_t w = to.cap - h;
-            for( std::size_t i = 0; i < h; ++i ) {
-                dst[w] = src[r];
-                if( ++r == from->cap ) r = 0;
-                if( ++w == to.cap ) w = 0;
+            std::size_t r    = ( from->write + from->cap - h ) % from->cap;
+            std::size_t w    = to.cap - h;
+            std::size_t left = h;
+            while( left > 0 ) {
+                const std::size_t n = std::min( { left, from->cap - r, to.cap - w } );
+                std::copy( src + r, src + r + n, dst + w );
+                left -= n;
+                r = ( r + n ) % from->cap;
+                w = ( w + n ) % to.cap;
             }
+            if( !fresh ) std::fill( dst, dst + ( to.cap - h ), 0.0f );
         }
-        // QBX-452: only what `from` really holds, which it counts itself. Its
-        // `run` counts frames since ITS adoption: a plan adopted and replaced
-        // with no block between had run 0 and threw the history away.
-        h = (std::size_t)std::min<std::uint64_t>( h, from->history );
+        if( !fresh )
+            for( idx_t c = nch; c < to.channels; ++c )
+                std::fill( to.buf + (std::size_t)c * to.cap,
+                           to.buf + (std::size_t)( c + 1 ) * to.cap, 0.0f );
+    } else if( !fresh ) {
+        std::fill( to.buf, to.buf + to.cap * (std::size_t)to.channels, 0.0f );
     }
     to.write   = 0;
     to.run     = 0;
@@ -355,11 +386,18 @@ void twLivePlan::carryDelayLine( const DelayLine *from, DelayLine &to,
     // With no line before, the stream ran UNDELAYED: tap 0 is the old tap.
     const std::uint32_t oldDelay = from ? from->delay : 0u;
     to.validFrom = to.delay > h ? (std::uint64_t)( to.delay - h ) : 0u;
+    to.fadeFromDelay = 0;
+    to.fadeLen       = 0;
+    to.fadeDone      = 0;
     if( fadeFrames > 0 && ( oldDelay != to.delay || to.validFrom > 0 ) ) {
         to.fadeFromDelay = oldDelay;
         to.fadeLen       = fadeFrames;
         to.fadeDone      = oldDelay != to.delay ? 0u : fadeFrames;
     }
+    unsigned out = 0;
+    if( to.delay > oldDelay ) out |= kCarryGrew;
+    if( to.validFrom > 0 )    out |= kCarryHole;
+    return out;
 }
 
 float *twLivePlan::scratch( int track, int which ) const

@@ -424,6 +424,13 @@ public:
     /// pump. Cumulative.
     std::uint64_t pumpJoinArrivalMoves() const;
     std::uint64_t pumpJoinNewChildren() const;
+    /// QBX-493 (shell inv. 98 item 4 as amended): alignment lines of a track
+    /// live before whose delay grew at a plan adoption
+    /// (LiveGraphPump::alignGrows()), and of those the ones whose new tap
+    /// reached past the history the line held (alignHoles()); 0 without a
+    /// pump. Cumulative.
+    std::uint64_t pumpAlignGrows() const;
+    std::uint64_t pumpAlignHoles() const;
     /// The pump's block length, for turning those frames into blocks; 0
     /// without a pump or a plan.
     qint64 pumpBlockFrames() const;
