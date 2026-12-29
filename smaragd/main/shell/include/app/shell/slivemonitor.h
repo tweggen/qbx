@@ -882,6 +882,9 @@ private:
     bool          tailPlanLive_ = false;
     qint64        disarmStartedMs_ = 0;
     quint64       tailTimeouts_ = 0;
+    // QBX-528: Closure plans published, and those carrying a flipEpochPrime.
+    quint64       closurePlans_  = 0;
+    quint64       closurePrimes_ = 0;
     void checkDisarmTail_();
 
     // QBX-454 (design S, playback inv. 22, shell inv. 97 item 3 (k)): THE

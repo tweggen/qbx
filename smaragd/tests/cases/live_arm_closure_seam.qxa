@@ -96,6 +96,11 @@
     <!-- The opening seam ran, once, under the Closure (an RT counter, not a
          log line: playback inv. 21 as amended). -->
     <assert-input-meter trackPath="0" contains=" closureOpenFades=1 "/>
+    <!-- QBX-528 (shell inv. 13 as amended): no Closure plan carried a disarm
+         prime - Flip's two disarms here published two tail plans, and with a
+         prime the ring could drop a whole-master entry. Counted at the
+         publish, so it holds whether or not the pump adopted the plan. -->
+    <assert-input-meter trackPath="0" contains=" closurePrimes=0/"/>
 
     <!-- Stay, through its own arm (the lane opens) and Flip's four flips. -->
     <assert-audio-continuity filename="arm.wav" channel="0" startFrame="30000" frameCount="290000"
