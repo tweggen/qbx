@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- ctest-label: realtime -->
+<!--
+  QBX-529, record CONTRACT inv. 8 as amended: A DEVICE BLOCK THAT REACHES THE
+  LIVE RING LATE IS NO HOLE IN THE MONITORED INPUT.
+
+  Measured on main 77d5f454: the capture bridge polled the device every half
+  block and the live pull kept less than one block of margin, so once per
+  input session a pull found nothing. One 1024-frame block of silence, and the
+  monitored input one block later from then on: 18 of 100 live_rederive_audio
+  runs under load after the undo re-arm, 56 of 100 at a first arm.
+
+  Here the file input's late-block seam (set-input-late-block) delivers block
+  12 of the next input session 20 ms late, just under one block period
+  (21.3 ms: a delay past a period would hold back the next block too, the
+  device being sequential, and no one-block margin absorbs two). Without the
+  live pull's margin a pull of the pump falls inside those 20 ms at 94 percent
+  of phases, so the sabotage arm (guard 0) is one hole in a session with that
+  probability and in at least one of the two sessions here at 99.6 percent;
+  with the margin there is none (record_live_gate_test replays every phase).
+
+  A  the first arm of an audio-input track.
+  B  the same track disarmed and armed again (a new input session).
+
+  The input is SMARAGD_AUDIO_INPUT_BACKEND=file:../test_autosaw.wav, a 480 Hz
+  saw of amplitude 0.4 with no sample near zero for longer than a few frames,
+  so a run of 256 silent frames inside the sounding span is a dropped block and
+  nothing else. assert-input-meter inLate proves the seam fired.
+-->
+<SActionScript version="1" name="live_input_late_block">
+
+  <setup project="new"/>
+
+  <actions>
+    <!-- ............................. A. the first arm -->
+    <add-track index="-1"/>
+    <set-track-input trackPath="0" input="audio:file:3"/>
+    <set-input-late-block block="12" ms="20"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-ms ms="1200"/>
+    <assert-input-meter trackPath="0" contains=" inLate=1"/>
+    <assert-input-meter trackPath="0" minPeak="0.01"/>
+    <dump-playback-capture filename="late_block_a.wav"/>
+    <assert-audio-holes filename="late_block_a.wav" channel="0" maxHoles="0"/>
+    <assert-audio-energy filename="late_block_a.wav" channel="0" anchorOnset="1"
+                         startFrame="0" frameCount="38400"
+                         minRms="0.219393" maxRms="0.242487"/>
+
+    <!-- ............................. B. disarmed and armed again -->
+    <arm-track trackPath="0" armed="0"/>
+    <wait-ms ms="400"/>
+    <set-input-late-block block="12" ms="20"/>
+    <arm-track trackPath="0" armed="1"/>
+    <wait-ms ms="1200"/>
+    <assert-input-meter trackPath="0" contains=" inLate=2"/>
+    <assert-input-meter trackPath="0" minPeak="0.01"/>
+    <dump-playback-capture filename="late_block_b.wav"/>
+    <assert-audio-holes filename="late_block_b.wav" channel="0" maxHoles="0"/>
+    <arm-track trackPath="0" armed="0"/>
+    <wait-ms ms="300"/>
+    <assert-render-policy liveThreadRefusals="0" liveOwnedRefusals="0"/>
+  </actions>
+</SActionScript>

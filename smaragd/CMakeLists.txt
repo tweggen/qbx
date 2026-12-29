@@ -1239,6 +1239,14 @@ if(TEST qxa.live_rederive_audio)
         RUN_SERIAL TRUE
         ENVIRONMENT "SMARAGD_RENDER_TIMEOUT_MS=180000;SMARAGD_CAPTURE_SPEED=1;SMARAGD_AUDIO_INPUT_BACKEND=file:../test_autosaw.wav")
 endif()
+# QBX-529: a device block delivered late (the file input's late-block seam)
+# is no hole in the monitored input, at an arm and at a re-arm. Wall clock and
+# the autosaw, like live_rederive_audio above.
+if(TEST qxa.live_input_late_block)
+    set_tests_properties(qxa.live_input_late_block PROPERTIES
+        RUN_SERIAL TRUE
+        ENVIRONMENT "SMARAGD_RENDER_TIMEOUT_MS=180000;SMARAGD_CAPTURE_SPEED=1;SMARAGD_AUDIO_INPUT_BACKEND=file:../test_autosaw.wav")
+endif()
 # QBX-465 (shell inv. 107): an input picked AFTER the arm is heard, and a
 # channel changed while monitored is heard, on a driver that opens only the
 # input channels asked for and changes that set only while it is stopped --

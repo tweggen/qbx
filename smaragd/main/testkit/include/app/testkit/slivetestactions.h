@@ -726,4 +726,71 @@ private:
     QList<qint64> seams_;
 };
 
+/**
+ * `set-input-late-block` - TEST SEAM (QBX-529): in the NEXT file-input session
+ * to start (an arm, or a re-arm that re-opens the input), deliver block
+ * `block` (0 = the first) `ms` milliseconds late; the blocks after it keep
+ * their schedule. One shot. Just under one block period (20 ms of 21.3 ms at
+ * 1024 frames / 48 kHz) the late block overlaps a pull of the live pump at
+ * 94 % of phases, where a live pull without a standing margin renders exactly
+ * one block of silence. Past one period it holds back the next block too. `assert-input-meter contains=" inLate=1"` proves the
+ * seam fired.
+ */
+class SSetInputLateBlockAction : public SAction
+{
+public:
+    SSetInputLateBlockAction() = default;
+    QString name() const override
+    { return QStringLiteral( "set-input-late-block" ); }
+    QStringList knownAttributes() const override;
+    SApplyResult apply( SProject *project ) override;
+    void writeXml( QDomElement &elem ) const override;
+    bool readXml( const QDomElement &elem, int version ) override;
+
+private:
+    qint64 block_ = 8;
+    double ms_    = 30.0;
+};
+
+/**
+ * `assert-audio-holes` (QBX-529): count the HOLES in a capture - silent runs
+ * (every sample of `channel` below `threshold` in magnitude) at least
+ * `minFrames` and at most `maxFrames` long, strictly inside the sounding span
+ * (from the first sample above the threshold to the last). Leading and
+ * trailing silence are not holes, and a run longer than `maxFrames` is a
+ * deliberate silence (a track removed), not a dropped block. Passes when the
+ * count is within [minHoles, maxHoles]; every hole is logged with its frame
+ * and length. An energy band cannot tell "one block lost" from a level change
+ * and sees a hole only when it lands inside its window; this sees it anywhere.
+ *
+ *   filename    the WAV (resolved like assert-audio-energy's)
+ *   channel     default 0
+ *   startFrame  default 0;  frameCount default -1 (to the end)
+ *   threshold   default 0.0001
+ *   minFrames   default 256;  maxFrames default 4096
+ *   minHoles    default 0;    maxHoles default 0
+ */
+class SAssertAudioHolesAction : public SAction
+{
+public:
+    SAssertAudioHolesAction() = default;
+    QString name() const override
+    { return QStringLiteral( "assert-audio-holes" ); }
+    QStringList knownAttributes() const override;
+    SApplyResult apply( SProject *project ) override;
+    void writeXml( QDomElement &elem ) const override;
+    bool readXml( const QDomElement &elem, int version ) override;
+
+private:
+    QString filename_;
+    int     channel_    = 0;
+    qint64  startFrame_ = 0;
+    qint64  frameCount_ = -1;
+    double  threshold_  = 1e-4;
+    qint64  minFrames_  = 256;
+    qint64  maxFrames_  = 4096;
+    int     minHoles_   = 0;
+    int     maxHoles_   = 0;
+};
+
 #endif // _SLIVETESTACTIONS_H_

@@ -169,6 +169,34 @@ std::uint32_t peekWavChannels(const std::string &path)
 
 // --- the emulated shared ASIO driver (QBX-465, shared_driver_emulation.h) ---
 
+namespace {
+// QBX-529 test seam (setFileInputLateBlockForTest).
+std::atomic<bool>          g_lateArmed{ false };
+std::atomic<std::uint64_t> g_lateBlock{ 0 };
+std::atomic<std::int64_t>  g_lateNs{ 0 };
+std::atomic<std::uint64_t> g_lateFired{ 0 };
+void takeLateBlockForTest_(std::uint64_t &block, std::int64_t &ns)
+{
+    block = ~std::uint64_t(0);
+    ns    = 0;
+    if (!g_lateArmed.exchange(false, std::memory_order_acq_rel)) return;
+    block = g_lateBlock.load(std::memory_order_relaxed);
+    ns    = g_lateNs.load(std::memory_order_relaxed);
+}
+}  // namespace
+
+void setFileInputLateBlockForTest(std::uint64_t block, std::int64_t lateNs)
+{
+    g_lateBlock.store(block, std::memory_order_relaxed);
+    g_lateNs.store(lateNs, std::memory_order_relaxed);
+    g_lateArmed.store(lateNs > 0, std::memory_order_release);
+}
+
+std::uint64_t fileInputLateBlocksForTest()
+{
+    return g_lateFired.load(std::memory_order_relaxed);
+}
+
 namespace shareddriver {
 namespace {
 
@@ -364,6 +392,7 @@ int FileAudioInput::startCapture()
     if (running_.load(std::memory_order_acquire)) return 0;
 
     resetCaptureState_();
+    takeLateBlockForTest_(lateBlock_, lateNs_);   // QBX-529 seam, one shot
 
     waiter_.open();
     // The schedule is anchored HERE, on the control-plane call, not inside the
@@ -475,7 +504,13 @@ void FileAudioInput::paceLoop_(PacerClock &clock, std::int64_t t0,
         // The grid is ABSOLUTE: a late wake delays its own block only, never
         // the ones after it (QBX-473 gates this on a fake clock).
         const std::int64_t due = t0 + (std::int64_t)(block + 1) * period;
-        clock.waitUntil(due);
+        if (block == lateBlock_ && lateNs_ > 0) {
+            // QBX-529 TEST SEAM: this one block late; the next keeps `due`.
+            clock.waitUntil(due + lateNs_);
+            g_lateFired.fetch_add(1, std::memory_order_relaxed);
+        } else {
+            clock.waitUntil(due);
+        }
         if (!running_.load(std::memory_order_acquire)) break;
 
         if (fileFrames_ == 0) break;
@@ -549,6 +584,12 @@ std::int32_t FileAudioInput::read(float *interleaved, std::size_t frameCount)
 {
     if (!interleaved) return -1;
     return (std::int32_t)ring_.pop(interleaved, frameCount);
+}
+
+int FileAudioInput::waitForData(std::int64_t timeoutNs)
+{
+    // QBX-529: the capture thread's push wakes the bridge (AudioRing).
+    return ring_.waitForData(timeoutNs) ? 1 : 0;
 }
 
 AudioInputStats FileAudioInput::stats() const

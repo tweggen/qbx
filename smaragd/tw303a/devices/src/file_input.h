@@ -97,6 +97,7 @@ public:
     int startCapture() override;
     int stopCapture() override;
     std::int32_t read(float *interleaved, std::size_t frameCount) override;
+    int waitForData(std::int64_t timeoutNs) override;   // QBX-529
     // QBX-465: 0 on every run but one with SMARAGD_AUDIO_INPUT_DEMAND_CHANNELS=1,
     // where it is the emulated ASIO driver's answer (shared_driver_emulation.h):
     // 1 when the request was DEFERRED because the driver runs.
@@ -164,6 +165,9 @@ private:
 
     bool               loop_ = true;
     bool               open_ = false;
+    // QBX-529 test seam: this session's late block (taken at startCapture).
+    std::uint64_t      lateBlock_ = ~std::uint64_t(0);
+    std::int64_t       lateNs_    = 0;
 };
 
 }  // namespace audio

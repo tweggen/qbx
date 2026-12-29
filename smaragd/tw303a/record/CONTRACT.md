@@ -95,6 +95,28 @@ Invariants:
    a device block period (1–10 ms, block-paced) and the session thread waits
    until stop is requested, waking on a 100 ms timeout only to emit progress.
 
+   AMENDED BY QBX-529: **the device wakes the bridge.** Waiting out half a
+   block made the device-to-live-ring delay sweep uniformly over 0..10.7 ms
+   (measured p50 5.1 ms, p99 10.1 ms), and against the live pull's margin that
+   cost one silent block per input session (the monitored input one block
+   later from then on). Every ring-backed backend now answers
+   `AudioInput::waitForData()` from its `AudioRing`, whose `push()` posts a
+   `DataSignal` (sem_post / dispatch_semaphore_signal / SetEvent: the call each
+   platform allows on its audio thread) once a consumer has waited; the bridge
+   waits on that with the half-block timeout as the fallback, and a backend
+   that answers -1 is polled on the condition variable as before.
+   `CaptureBridgeStats::signalWakes` / `timeoutWakes` count the two endings.
+
+   AMENDED BY QBX-529: **the live pull keeps a standing margin.** After
+   `start()` or `clearLive()`, `pullLive()` takes nothing until the live ring
+   holds the pull plus a guard (`CaptureBridgeParams::liveGuardFrames`, default
+   one pull, i.e. one block), then pulls as before (`liveGateTake()`, a pure
+   function). Every later pull finds the guard still in the ring, so a device
+   block that lands up to a block late is no longer a block of silence. The
+   cost is up to the guard in monitoring latency, accepted by the author.
+   `livePrimeWaits` / `livePrimes` count it. Gated by record_bridge_test (the
+   gate unit, and the wake's push latency) and qxa `live_input_late_block`.
+
 9. **A CAPTURE SEGMENT is what the pages and the files belong to** (proposal
    21 L3b). A bridge started with `capturePages = false` is a MONITOR-only
    pump: it feeds the live ring and holds no growing source at all, because

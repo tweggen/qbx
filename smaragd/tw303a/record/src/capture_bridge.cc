@@ -177,6 +177,9 @@ bool CaptureBridge::start( const CaptureBridgeParams &params )
     wavLate_ = wavFinalized_ = liveOverruns_ = liveDiscarded_ = 0;
     ringOverruns_ = ringUnderruns_ = 0;
     bridgeWakeups_ = wavWakeups_ = 0;
+    signalWakes_ = timeoutWakes_ = livePrimeWaits_ = livePrimes_ = 0;   // QBX-529
+    livePrimed_      = false;
+    liveGuardFrames_ = params.liveGuardFrames;
     bridgeStop_   = false;
     wavStop_      = false;
     captureEnded_ = false;
@@ -417,6 +420,17 @@ void CaptureBridge::bridgeThreadMain()
             // Ring empty. Once the device has been stopped there is nothing
             // more coming, so this is the exit.
             if( bridgeStop_.load( std::memory_order_acquire ) ) break;
+            // QBX-529: WOKEN BY THE DEVICE. A ring-backed device posts on
+            // every push, so a delivered block reaches the live ring at once
+            // instead of up to `wait` later (which swept the device-to-ring
+            // delay uniformly over half a block and, against the pump's
+            // margin, cost one silent block per input session). The timeout
+            // stays as the fallback; a backend without a wake (-1) polls on
+            // the condition variable as before.
+            const int w = input_->waitForData(
+                (std::int64_t) std::chrono::duration_cast<std::chrono::nanoseconds>( wait ).count() );
+            if( w > 0 ) { signalWakes_.fetch_add( 1, std::memory_order_relaxed ); continue; }
+            if( w == 0 ) { timeoutWakes_.fetch_add( 1, std::memory_order_relaxed ); continue; }
             std::unique_lock<std::mutex> lk( m_ );
             bridgeCv_.wait_for( lk, wait );
             continue;
@@ -556,6 +570,18 @@ void CaptureBridge::drainToWriters()
     }
 }
 
+std::size_t liveGateTake( std::size_t available, std::size_t frames,
+                          std::size_t guard, bool &primed )
+{
+    if( frames == 0 ) return 0;
+    if( !primed ) {
+        if( available < frames + guard ) return 0;
+        primed = true;
+        return frames;
+    }
+    return std::min( available, frames );
+}
+
 std::size_t CaptureBridge::pullLive( float *const *out, std::size_t channels,
                                      std::size_t frames, offset_t /*pos*/ )
 {
@@ -565,7 +591,17 @@ std::size_t CaptureBridge::pullLive( float *const *out, std::size_t channels,
     const std::size_t cap    = liveScratch_.size() / ( ringCh ? ringCh : 1 );
     if( frames > cap ) frames = cap;
 
-    const std::size_t got = liveRing_->pop( liveScratch_.data(), frames );
+    // QBX-529: the standing margin (liveGateTake()).
+    const std::size_t guard = liveGuardFrames_ < 0 ? frames : (std::size_t) liveGuardFrames_;
+    const bool wasPrimed = livePrimed_;
+    const std::size_t take = liveGateTake( liveRing_->availableFrames(), frames, guard,
+                                           livePrimed_ );
+    if( livePrimed_ && !wasPrimed ) livePrimes_.fetch_add( 1, std::memory_order_relaxed );
+    if( take == 0 ) {
+        if( !livePrimed_ ) livePrimeWaits_.fetch_add( 1, std::memory_order_relaxed );
+        return 0;
+    }
+    const std::size_t got = liveRing_->pop( liveScratch_.data(), take );
     if( got == 0 ) return 0;
 
     for( std::size_t c = 0; c < channels; ++c ) {
@@ -602,6 +638,7 @@ std::size_t CaptureBridge::discardLive( std::size_t frames )
 void CaptureBridge::clearLive()
 {
     if( liveRing_ ) liveRing_->clear();
+    livePrimed_ = false;   // QBX-529: the margin is built again from empty
 }
 
 CaptureBridgeStats CaptureBridge::stats() const
@@ -617,6 +654,10 @@ CaptureBridgeStats CaptureBridge::stats() const
     s.liveDiscarded = liveDiscarded_.load( std::memory_order_relaxed );
     s.bridgeWakeups = bridgeWakeups_.load( std::memory_order_relaxed );
     s.wavWakeups    = wavWakeups_.load( std::memory_order_relaxed );
+    s.signalWakes    = signalWakes_.load( std::memory_order_relaxed );
+    s.timeoutWakes   = timeoutWakes_.load( std::memory_order_relaxed );
+    s.livePrimeWaits = livePrimeWaits_.load( std::memory_order_relaxed );
+    s.livePrimes     = livePrimes_.load( std::memory_order_relaxed );
     {
         std::lock_guard<std::mutex> lk( m_ );
         s.pageDrops = source_ ? source_->droppedFrames() : 0;

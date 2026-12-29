@@ -33,6 +33,7 @@ public:
     int startCapture() override;
     int stopCapture() override;
     std::int32_t read(float *interleaved, std::size_t frameCount) override;
+    int waitForData(std::int64_t timeoutNs) override;   // QBX-529
 
     int requestChannels(std::uint64_t mask) override;
 

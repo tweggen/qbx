@@ -407,6 +407,11 @@ std::int32_t WASAPIInput::read(float *interleaved, std::size_t frameCount) {
     return (std::int32_t) ring_.pop(interleaved, frameCount);
 }
 
+int WASAPIInput::waitForData(std::int64_t timeoutNs) {
+    // QBX-529: the capture thread's push wakes the bridge (AudioRing).
+    return ring_.waitForData(timeoutNs) ? 1 : 0;
+}
+
 AudioInputStats WASAPIInput::stats() const {
     AudioInputStats s;
     s.framesPushed = ring_.framesPushed();

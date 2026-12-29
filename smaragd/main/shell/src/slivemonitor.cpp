@@ -3761,6 +3761,17 @@ QString SLiveMonitor::describe() const
                  .arg( (qulonglong) pump_->ownerShadowDisagreements() );
     else
         s += QStringLiteral( " owners=none transfers=0 ownerShadow=0" );
+    // APPENDED (QBX-529): the input bridge's device wakes and
+    // timeouts, the live pull's prime (pulls it refused, primes completed),
+    // and the process-wide count of the file input's late-block test seam.
+    {
+        audio::CaptureBridgeStats bs;
+        if( bridge_ ) bs = bridge_->stats();
+        s += QStringLiteral( " inWakes=%1 inTimeouts=%2 inPrimes=%3 inPrimeWaits=%4 inLate=%5" )
+                 .arg( (qulonglong) bs.signalWakes ).arg( (qulonglong) bs.timeoutWakes )
+                 .arg( (qulonglong) bs.livePrimes ).arg( (qulonglong) bs.livePrimeWaits )
+                 .arg( (qulonglong) audio::fileInputLateBlocksForTest() );
+    }
     return s;
 }
 

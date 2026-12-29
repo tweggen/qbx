@@ -6,6 +6,8 @@
 #include <cstdint>
 #include <vector>
 
+#include "tw/devices/data_signal.h"
+
 namespace audio {
 
 // The single-producer / single-consumer frame ring every capture device writes
@@ -71,6 +73,15 @@ public:
     // Drop everything readable (control plane; not for the producer).
     void clear();
 
+    // QBX-529: THE WAKE. The consumer blocks until the producer has pushed or
+    // `timeoutNs` has passed; true when frames are readable or a push woke it,
+    // false on timeout. The first call ARMS the ring: from then on every
+    // push() posts the ring's DataSignal (real-time safe, see data_signal.h),
+    // and a ring nobody waits on never makes that call. Consumer thread only.
+    bool waitForData(std::int64_t timeoutNs);
+    // Pushes that posted the wake (diagnostics).
+    std::uint64_t signalPosts() const { return posts_.load(std::memory_order_relaxed); }
+
     std::uint64_t framesPushed() const   { return pushed_.load(std::memory_order_relaxed); }
     std::uint64_t framesPopped() const   { return popped_.load(std::memory_order_relaxed); }
     std::uint64_t overrunFrames() const  { return overrun_.load(std::memory_order_relaxed); }
@@ -90,6 +101,9 @@ private:
     std::atomic<std::uint64_t> popped_{ 0 };
     std::atomic<std::uint64_t> overrun_{ 0 };
     std::atomic<std::uint64_t> underrun_{ 0 };
+    std::atomic<bool>          signalWanted_{ false };   // QBX-529
+    std::atomic<std::uint64_t> posts_{ 0 };
+    DataSignal                 signal_;
 };
 
 }  // namespace audio
