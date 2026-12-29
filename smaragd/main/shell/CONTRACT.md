@@ -5237,9 +5237,9 @@ race on freed memory, which a passing run cannot show).
    condition, so no case asserts its value).
    (k) **THE DEPARTING MEMBERS' TAIL IS PRE-RENDERED (QBX-454, 2026-12-19;
        the author's `handback-tail-is-pre-rendered-no-second-renderer`).**
-       A disarm while playing that takes a TOP-LEVEL member out of a linear
-       master, in a pass that arms nothing, no longer releases, cuts and
-       un-wires at once. It publishes the TAIL PLAN with the departing
+       A disarm while playing that takes a TOP-LEVEL member out of the master
+       - linear or, since QBX-527, a Closure - in a pass that arms nothing, no
+       longer releases, cuts and un-wires at once. It publishes the TAIL PLAN with the departing
        members as its TAIL (`publishPlan(..., TailMode::NewTail)`,
        `twLivePlan::tailTracks`): they stay live-owned and wired out, the
        pump hands them to its tail worker at its next block and plays what
@@ -5268,7 +5268,40 @@ race on freed memory, which a passing run cannot show).
        poll; a tail the pump never hands off, or a worker that does not finish
        within kDisarmTailMaxMs, is handed back anyway (`tailTimeouts`). Any
        other disarm (stopped, a folder's child, an arrangement's member, a
-       pass that also arms, under a Closure) hands back at once, as before.
+       pass that also arms) hands back at once, as before.
+       UNDER A CLOSURE (QBX-527, 2026-12-29; the author's convention: no
+       Closure-only exception to the no-gap hand-back) the same two stages
+       run, with the RT side left out and another evidence. The tail worker
+       renders the departing track and the pump sums its buffer at the
+       master node (`tailParent`, before the master chain: the ring is the
+       whole master). The hand-back releases and un-wires as above but takes
+       no T, no cut, no page hold and no retake or arm window (QBX-528: an
+       entry is the whole master, and nothing is summed under the ring), and
+       `publishWithTail_()` carries no prime. It ends on THE DEPARTING ROOTS'
+       OWN PAGES: the plan without the members reads each one as a frozen
+       input of the master node from the end of the queued run on, at
+       `closureReadAt_()` (the tail's `pumpAt()` plus path(root) + S(node) -
+       D off the tail plan), and is published - a kept reposition - only once
+       the page there, and the one `kClosureReadyFrames` on, are CURRENT
+       (`closureHandbackPagesReady_()`, the re-root warm-up's test).
+       `pumpDemands()` demands them from the hand-back on (they are the
+       freeze path's from then); kDisarmTailMaxMs bounds the wait
+       (`closurePageTimeouts`, also counted in `tailTimeouts`). A lane that
+       closes (no member stays) reads none and ends at the hand-back.
+       MEASURED ON MAIN d62d25cd (handed back at once, the plan reading the
+       root published in the disarm's own pass): `live_arm_closure_seam`
+       left Flip's channel silent one block at either disarm in ~1 run in 15
+       (`misses=1`; the page at the playhead being frozen, or locked, at the
+       pump's first read, with no page to keep yet). `describe()` APPENDS
+       `closureHandbacks= closurePageTimeouts=`. Gates:
+       `live_disarm_closure_late_page` (deterministic: `inject-late-pages`
+       makes every page the freeze path starts in 300 ms land at the
+       window's end, Flip's page at both disarms included - `closureHandbacks=2 closurePageTimeouts=0`, `misses=0`,
+       `tailReleasedRenders=0`, both channels continuous under an envelope
+       fit) and `live_arm_closure_seam` (the same counters, unforced).
+       NOT COVERED: a seek or a wrap after the claim under a Closure ends the
+       hand-back at once (take-back, inv. 34's retake, needs T; the members'
+       pages then bring them back at the new position, as every track's do).
        The departing members stay owned while their tail is rendered: the
        owned-set sync keeps them (`syncOwned_`).
        `describe()`'s APPENDED `tailPreRenders= tailCompletes= tailCancels=

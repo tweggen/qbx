@@ -381,6 +381,17 @@ public:
      */
     void setVerifyHoldForTest(const std::vector<const twComponent *> &deps,
                               offset_t pageStart);
+
+    /**
+     * QBX-527's TEST SEAM, process-wide: every graph node a worker starts in
+     * the next `ms` milliseconds waits until that window's end BEFORE it
+     * renders (no lock held, so a demand or a page lookup on another thread
+     * goes on): every page the freeze path renders in the window lands at its
+     * end, as on a box that slow. `ms` <= 0 clears it. delayedNodesForTest()
+     * counts the nodes that waited.
+     */
+    static void delayPagesForTest(int ms);
+    static uint64_t delayedNodesForTest();
     bool waitVerifyHoldReachedForTest(std::chrono::milliseconds timeout);
     void releaseVerifyHoldForTest();
 

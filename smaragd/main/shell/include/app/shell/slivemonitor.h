@@ -438,6 +438,10 @@ public:
     /// instrument on the pump thread each sleep `ms` first
     /// (twPluginSlotProcessor::delayLiveChasesForTest) - a chase that slow.
     static void delayLiveChasesForTest( int ms, int count );
+    /// TEST SEAM (QBX-527): every page the freeze path starts rendering in
+    /// the next `ms` lands only at the window's end
+    /// (CaptureRevalidator::delayPagesForTest).
+    static void delayFrozenPagesForTest( int ms );
     /**
      * TEST SEAM (QBX-451): force the window in which a freeze worker reaches
      * a processor the NEXT arm takes. The project's revalidator is paused now,
@@ -885,6 +889,16 @@ private:
     // QBX-528: Closure plans published, and those carrying a flipEpochPrime.
     quint64       closurePlans_  = 0;
     quint64       closurePrimes_ = 0;
+    // QBX-527: the hand-back in flight is under a Closure (pre-rendered, and
+    // ended on its departing roots' pages rather than a served root epoch);
+    // such hand-backs, and those that ended on kDisarmTailMaxMs instead.
+    bool          tailClosure_ = false;
+    quint64       closureHandbacks_    = 0;
+    quint64       closurePageTimeouts_ = 0;
+    static constexpr offset_t kClosureReadyFrames = 16384;
+    offset_t closureReadAt_( const twLivePlan &plan, const twComponent &root ) const;
+    bool     closureHandbackPagesReady_() const;
+    std::vector<std::shared_ptr<twComponent> > closureDepartingRoots_() const;
     void checkDisarmTail_();
 
     // QBX-454 (design S, playback inv. 22, shell inv. 97 item 3 (k)): THE

@@ -1784,13 +1784,24 @@ bool SLiveMonitor::refreshPlan_()
     // resumes) and no re-pre-roll on the live thread (QBX-440's starved
     // staying track). When members STAY they get the tail too (QBX-440): the
     // tail plan stays published until the re-summed page is served.
-    // Only for a top-level member of a linear master (the root page takes it
-    // back), while playing, with a running pump, and in a pass that takes
-    // members away only; otherwise the disarm hands back at once, as before.
-    const bool preRender = !leaving.ordered.empty() && topLeaving && linearNow &&
+    // For a top-level member (the root page, or under a Closure the master
+    // node's frozen input, takes it back), while playing, with a running pump,
+    // and in a pass that takes members away only; otherwise the disarm hands
+    // back at once, as before.
+    // QBX-527 (the author's closure-handback-is-pre-rendered-too; shell inv. 97
+    // item 3 (k) as amended): UNDER A CLOSURE TOO. Handed back at once, the
+    // departing track became a frozen input of the master node in the same
+    // pass, and the pump's first read of it - within its lead - met a root
+    // page the freeze path was only starting to render: one block of that
+    // track silent (frozenInputMisses), ~1 run in 15. The tail worker renders
+    // it into the tail's buffer, the pump sums that at the master node
+    // (tailParent, before the master chain), and the plan that reads the
+    // frozen root waits until its pages are there (checkDisarmTail_).
+    const bool preRender = !leaving.ordered.empty() && topLeaving &&
                            !arrivingNow && app_->isPlaying() && liveOpened_ &&
                            pump_ && pump_->running();
     if( preRender ) {
+        tailClosure_    = !linearNow;
         departing_      = current_;
         tailLeaving_    = leaving;
         tailLeavingTop_ = topLeavingSet;
@@ -1805,7 +1816,9 @@ bool SLiveMonitor::refreshPlan_()
                 auto it = armEpochOf_.find( t );
                 if( it != armEpochOf_.end() ) A = std::max( A, it->second );
             }
-            if( A > 1 )
+            // QBX-527: not under a Closure - no root page is summed under the
+            // ring there, and a window gates an entry that is the whole master.
+            if( A > 1 && !tailClosure_ )
                 if( std::shared_ptr<twSpeaker> spk = app_->getSpeaker() )
                     spk->liveRing().setRetake( 1, A, SLivePlanBuilder::fluxTagOf( topLeavingSet ) );
             TW_LOGD( "shell", "[LIVE] disarm tail: arm window [1, %llu) (tag %llu, root epoch %llu)",
@@ -2293,7 +2306,27 @@ void SLiveMonitor::checkDisarmTail_()
     if( tail_ && tail_->takeBackWanted() >= 0 && takeBackTail_() ) return;
     const qint64 elapsed = now - disarmStartedMs_;
     bool done = false;
-    if( disarmEpoch_ == 0 ) {
+    if( tailClosure_ ) {
+        // QBX-527: THE EVIDENCE UNDER A CLOSURE. The plan without the
+        // departing members reads their roots as frozen inputs of the master
+        // node from the end of the queued run on; it is published once the
+        // pages there are current (pumpDemands() demands them). A lane that
+        // closes reads none: it ends as the tail is handed back.
+        if( current_.empty() || !app_ || !app_->isPlaying() ) done = true;
+        else if( closureHandbackPagesReady_() ) {
+            done = true;
+            TW_LOGI( "shell", "[LIVE] disarm tail (Closure): the departing members' frozen pages "
+                     "are current %lld ms after the hand-back; the plan without them follows",
+                     (long long)elapsed );
+        } else if( elapsed >= kDisarmTailMaxMs ) {
+            ++tailTimeouts_;
+            ++closurePageTimeouts_;
+            TW_LOGW( "shell", "[LIVE] disarm tail (Closure): the departing members' frozen "
+                     "pages were not current after %d ms - handing back anyway",
+                     kDisarmTailMaxMs );
+            done = true;
+        }
+    } else if( disarmEpoch_ == 0 ) {
         // A tail with nothing to wait for on the root page (a Closure): the
         // fixed time it always had.
         done = elapsed >= kDisarmTailMs;
@@ -2342,15 +2375,25 @@ void SLiveMonitor::completePreRender_( bool republish )
     // QBX-454 - only later, when nothing renders the members any more.
     setClosureOwned( leaving, false );
     for( STrack *t : leaving.ordered ) t->setLiveOwnedLane( false );
-    const std::uint64_t flipPrime = rootEpoch() + 1;
+    // QBX-527: UNDER A CLOSURE no epoch, no cut, no page hold (QBX-528's
+    // rule): the RT plays the ring alone, every entry is the whole master,
+    // and the evidence the hand-back ends on is the departing roots' own
+    // pages (closureHandbackPagesReady_()), not a served root epoch.
+    const std::uint64_t flipPrime = tailClosure_ ? 0 : rootEpoch() + 1;
     if( std::shared_ptr<twSpeaker> spk = app_ ? app_->getSpeaker() : nullptr ) {
-        spk->liveRing().setDisarmCut( flipPrime, planGen_ + 1,
-                                      SLivePlanBuilder::fluxTagOf( tailLeavingTop_ ) );
-        if( app_->isPlaying() ) spk->liveRing().setPageHold( flipPrime, planGen_ + 1 );
+        if( flipPrime ) {
+            spk->liveRing().setDisarmCut( flipPrime, planGen_ + 1,
+                                          SLivePlanBuilder::fluxTagOf( tailLeavingTop_ ) );
+            if( app_->isPlaying() ) spk->liveRing().setPageHold( flipPrime, planGen_ + 1 );
+        }
     }
     applyExclusion( leaving );
     disarmEpoch_ = flipPrime;
     tailStage_   = TailStage::Handback;
+    if( tailClosure_ ) {
+        ++closureHandbacks_;
+        pumpDemands();   // the departing roots' pages, now the freeze path's
+    }
     disarmStartedMs_ = std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now().time_since_epoch() ).count();
     if( tail_ )
@@ -2404,6 +2447,7 @@ void SLiveMonitor::finishDisarm()
         tailReleasedRenders_ += audio::twPluginSlotProcessor::liveReleasedRenders() - tailReleasedAtStart_;
     foldTailStats_();
     tailStage_ = TailStage::None;
+    tailClosure_ = false;   // QBX-527
     tailLeaving_ = SLiveClosure();
     // QBX-485: the take-back windows (and the arm window) were this
     // hand-back's.
@@ -2842,7 +2886,16 @@ void SLiveMonitor::pumpDemands()
 
     const std::shared_ptr<const twLivePlan> plan = pump_->plan();
     const std::vector<std::shared_ptr<twComponent> > roots = frozenRootsOf( plan );
-    if( roots.empty() ) { demands_.clear(); return; }
+    // QBX-527: A CLOSURE HAND-BACK'S departing roots, demanded where the plan
+    // that follows will read them (closureReadAt_()), once the freeze path
+    // has them (Handback: released and un-wired). Their own handles, after
+    // the plan's.
+    std::vector<std::shared_ptr<twComponent> > handback;
+    if( tailClosure_ && tailStage_ == TailStage::Handback )
+        for( const std::shared_ptr<twComponent> &r : closureDepartingRoots_() )
+            if( std::find( roots.begin(), roots.end(), r ) == roots.end() )
+                handback.push_back( r );
+    if( roots.empty() && handback.empty() ) { demands_.clear(); return; }
 
     // Every UNARMED sibling under an excluded folder is rendered by the PUMP
     // from its frozen root pages, and the pump never demands (threading table,
@@ -2870,6 +2923,75 @@ void SLiveMonitor::pumpDemands()
         const offset_t start = ( at / page ) * page;
         demands_[i] = sched->requestGraphPages( roots[i], start, kDemandPages, 9 );
     }
+    for( const std::shared_ptr<twComponent> &r : handback ) {
+        offset_t at = closureReadAt_( *plan, *r );
+        if( at < 0 ) at = 0;
+        demands_.push_back( sched->requestGraphPages( r, ( at / page ) * page, kDemandPages, 9 ) );
+    }
+}
+
+offset_t SLiveMonitor::closureReadAt_( const twLivePlan &plan, const twComponent &root ) const
+{
+    // Where the plan without the departing members reads `root` first: the
+    // pump goes on from the end of what it has queued (a kept reposition),
+    // which is past the tail block it plays now; the read is at that
+    // position plus the frozen input's offset at the master node (path(root)
+    // + S(node) - D, twLivePlan::computeLatency()), taken from the tail plan
+    // the pump holds - the plan that follows differs from it only by the
+    // departing members (a D they set is crossfaded, M8).
+    offset_t base = tail_ ? tail_->pumpAt() : -1;
+    if( base < 0 && app_ ) base = app_->getGlobalLocatorPos();
+    std::int64_t S = 0;
+    const int n = (int)plan.tracks.size();
+    int at = plan.tailParent >= 0 ? plan.tailParent : plan.outputTrack;
+    for( int guard = 0; at >= 0 && at < n && guard < n; ++guard ) {
+        const twLiveTrackPlan &t = plan.tracks[(std::size_t)at];
+        S += (std::int64_t)t.ownLatency + (std::int64_t)t.alignDelay;
+        at = t.parent > at ? t.parent : -1;
+    }
+    return base + (offset_t)( (std::int64_t)root.pathLatencyFrames() + S -
+                              (std::int64_t)plan.backingDelay );
+}
+
+std::vector<std::shared_ptr<twComponent> > SLiveMonitor::closureDepartingRoots_() const
+{
+    // The departing TOP-LEVEL members' roots (the master node's frozen inputs
+    // once they are gone), de-duplicated.
+    std::vector<std::shared_ptr<twComponent> > out;
+    for( STrack *t : tailLeaving_.ordered ) {
+        if( !t || std::find( tailLeavingTop_.begin(), tailLeavingTop_.end(), t ) ==
+                      tailLeavingTop_.end() ) continue;
+        std::shared_ptr<twComponent> r = t->getRootComponent();
+        if( r && std::find( out.begin(), out.end(), r ) == out.end() ) out.push_back( r );
+    }
+    return out;
+}
+
+bool SLiveMonitor::closureHandbackPagesReady_() const
+{
+    // QBX-527: every departing top-level root CURRENT (frozen at its content
+    // epoch now, as twSpeaker's re-root warm-up asks) over the page the plan
+    // that follows reads first and the one it reads kClosureReadyFrames on,
+    // so a read near a page's end finds the next one too.
+    const std::shared_ptr<const twLivePlan> plan = pump_ ? pump_->plan() : nullptr;
+    if( !plan ) return true;
+    const offset_t page = (offset_t) twOutputPage::FRAME_CAPACITY;
+    auto current = []( twComponent &r, offset_t ps ) {
+        const std::uint64_t now = r.contentEpochNow();
+        for( const auto &pg : r.getPagesInRange( ps, ps + 1 ) )
+            if( pg && pg->startPosition == ps && pg->validAspects != 0 &&
+                pg->contentEpoch.load() >= now )
+                return true;
+        return false;
+    };
+    for( const std::shared_ptr<twComponent> &r : closureDepartingRoots_() ) {
+        offset_t a = closureReadAt_( *plan, *r );
+        if( a < 0 ) a = 0;
+        const offset_t p0 = ( a / page ) * page;
+        const offset_t p1 = ( ( a + kClosureReadyFrames ) / page ) * page;
+        if( !current( *r, p0 ) || ( p1 != p0 && !current( *r, p1 ) ) ) return false;
+    }
+    return true;
 }
 
 void SLiveMonitor::pumpEdits()
@@ -3264,6 +3386,11 @@ void SLiveMonitor::delayLiveChasesForTest( int ms, int count )
     audio::twPluginSlotProcessor::delayLiveChasesForTest( ms, count );
 }
 
+void SLiveMonitor::delayFrozenPagesForTest( int ms )
+{
+    CaptureRevalidator::delayPagesForTest( ms );   // QBX-527
+}
+
 // --- TEST SEAM (QBX-451): the arm's freeze window ---------------------------
 
 namespace {
@@ -3612,6 +3739,11 @@ QString SLiveMonitor::describe() const
     // EpochResummed, because each one is the whole master.
     s += QStringLiteral( " closurePrimes=%1/%2" )
              .arg( (qulonglong) closurePrimes_ ).arg( (qulonglong) closurePlans_ );
+    // APPENDED (QBX-527, shell inv. 97 item 3 (k) as amended): hand-backs
+    // under a Closure (pre-rendered, ended on the departing roots' pages),
+    // and those that ended on the time bound instead (0 is the rule).
+    s += QStringLiteral( " closureHandbacks=%1 closurePageTimeouts=%2" )
+             .arg( (qulonglong) closureHandbacks_ ).arg( (qulonglong) closurePageTimeouts_ );
     // APPENDED (QBX-499, plan 61 M1, playback invs. 38-40): the pump's OWNER
     // TABLE (shadow mode: the masks still decide) - its entries per owner and
     // its re-chase overrides as of the pump's last wake, the transfers it

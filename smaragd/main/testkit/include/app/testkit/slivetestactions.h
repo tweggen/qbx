@@ -191,6 +191,27 @@ private:
 };
 
 /**
+ * `inject-late-pages` - TEST SEAM (QBX-527): every graph page the freeze path
+ * starts rendering in the next `ms` milliseconds lands only at that window's
+ * end (CaptureRevalidator::delayPagesForTest; no lock held while it waits).
+ * `ms="0"` clears it.
+ */
+class SInjectLatePagesAction : public SAction
+{
+public:
+    SInjectLatePagesAction() = default;
+    QString name() const override
+    { return QStringLiteral( "inject-late-pages" ); }
+    QStringList knownAttributes() const override;
+    SApplyResult apply( SProject *project ) override;
+    void writeXml( QDomElement &elem ) const override;
+    bool readXml( const QDomElement &elem, int version ) override;
+
+private:
+    int ms_ = 0;
+};
+
+/**
  * `inject-slow-chase` - TEST SEAM (QBX-443): the next `count` live chases of
  * a live-owned instrument on the pump thread each sleep `ms` first
  * (twPluginSlotProcessor::delayLiveChasesForTest): a chase that slow on the
