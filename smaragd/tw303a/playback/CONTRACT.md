@@ -2472,9 +2472,22 @@ Invariants:
     it). Gated by `tools/check_live_ownership.py` (in `ci/gates.sh`): the
     removed predicates may not reappear in the live lane's code, and the
     pump's membership reads are counted against a pin, so a new one is a
-    decision (ownership: `mayRender()`; membership: raise the pin). Kept
+    decision (ownership: `mayRender()`; membership: raise the pin). The
+    carry's rule is gated directly: `playback_test` "QBX-500 (1b)" (QBX-454's
+    fixture, keyed tracks) republishes the same tail plan while the tail
+    runs and asserts the departing member's new-plan alignment line is NOT
+    carried (history 0) while the hand-off plan's is (17408) and the staying
+    member's is. The stepped sweep cannot see that rule: `workerOwnsLine()`
+    copies a worker's line, so a wrong carry lands in a line the pump never
+    reads; the hazard is a read racing the worker's write. Kept
     bit-identical (inv. 39). SABOTAGED (each arm from its own saved bytes,
-    rebuilt, restored, rebuilt, the marker grepped): see the PR.
+    rebuilt, restored, rebuilt, the marker grepped): (a) `mayRender()` true
+    for the join's tracks - 89 sweep failures (P1, P5), `playback_test`
+    crashes; (b) the seek path skips `pumpTake()` - 7 sweep failures (the
+    in-block seek and wrap cells), `live_handback_seek_restart` fails 3 of
+    3; (c) the carry ignores ownership (`carries_()` always true) - "QBX-500
+    (1b)" fails, the sweep does not; (c) with the copy/swap judgement
+    ignored too - 21 sweep cells, QBX-493 (R) and QBX-511 (NC) fail.
 
 How to test: manual GUI playback (scripted toggle-playback segfaults under
 the runner — pre-existing, see the headless-testing notes); the render path
