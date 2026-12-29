@@ -3202,6 +3202,123 @@ int main(int argc, char **argv)
               "L1a AC2: ...and the output re-aligns to the material at the new position");
     }
 
+    // --- QBX-519: a transport edge met with a FULL ring is ONE reposition ----
+    // The unpaced reposition site applies the reposition before it claims a
+    // ring slot, and a full ring returns there. Unless the decision is
+    // recorded where it is applied, the next wake sees the same edge again
+    // (playing != wasPlaying_) and applies it again, once per wake until the
+    // RT drains the ring: live_heavy_arm_chase's stop edge was taken 4 - 9
+    // times on a loaded runner (pumpRepositions 6 - 10 against 3).
+    {
+        printf("\n=== QBX-519: a transport edge with the ring full is ONE reposition ===\n");
+
+        const int      rate  = (int)env.getSRate();
+        const length_t BLOCK = 1024;
+        const std::uint32_t DEPTH = 4;
+        const int      WAKES = 6;   // wakes the RT leaves the ring full for
+
+        twPluginDescriptor desc;
+        desc.format = "clap";
+        desc.uid    = "tw.test.clap.gain";
+        desc.path   = TW_TESTCLAP_PATH;
+        auto proc = std::make_shared<twPluginSlotProcessor>(
+            env, [desc] { return pluginRegistry().instantiate(desc); },
+            twPluginIoLayout{ 2, 2 });
+        proc->setChannelCount(2);
+        proc->setLiveOwned(true);
+
+        auto makePlan = [&](bool playing) {
+            auto plan = std::make_shared<twLivePlan>();
+            plan->blockFrames   = BLOCK;
+            plan->sampleRate    = rate;
+            // A lead as deep as the ring, so the PLAYING pump fills it too.
+            plan->leadFrames    = (length_t)DEPTH * BLOCK;
+            plan->outputTrack   = 0;
+            plan->stoppedAnchor = 0;
+            plan->transport.playing     = playing;
+            plan->transport.feedEnabled = playing;
+            twLiveTrackPlan t;
+            t.name     = "fx";
+            t.channels = 2;
+            t.inserts.push_back(proc);
+            t.input = std::make_shared<ConstInput>(1.0f);
+            plan->tracks.push_back(std::move(t));
+            plan->finalize();
+            return plan;
+        };
+
+        twLiveMixRing ring;
+        ring.reset(2, (std::uint32_t)BLOCK, DEPTH);
+        twEngineClock clock;
+        clock.invalidate();   // stopped: no anchor
+        LiveGraphPump pump(ring, clock);
+
+        int  stoppedFill = 0, playFill = 0, stopFill = 0;   // blocks rendered
+        bool playRenders = false, stopRenders = false;
+        std::uint64_t playRepos = 0, stopRepos = 0, playFull = 0, stopFull = 0;
+        auto drain = [&] {
+            twLiveRingEntry e;
+            while (ring.peek(e)) ring.pop();
+        };
+        std::thread th([&] {
+            // STOPPED: the pump is not paced and fills the ring.
+            pump.setPlan(makePlan(false));
+            while (stoppedFill < 16 && pump.renderOneBlock()) ++stoppedFill;
+
+            // THE PLAY EDGE, the ring full of the stopped run. The clock comes
+            // up one block in, inside what the stopped pump queued ([0, 4096))
+            // and within the lead of its end, so the edge is decided at the
+            // unpaced site (not adopted by the pace's idle branch).
+            pump.resetStats();
+            pump.setPlan(makePlan(true));
+            clock.stamp(0, (std::int64_t)BLOCK, 0);
+            for (int w = 0; w < WAKES; ++w)
+                if (pump.renderOneBlock()) ++playFill;
+            playRepos = pump.repositions();
+            playFull  = pump.ringFull();
+            drain();   // the RT drops the abandoned run
+            playRenders = pump.renderOneBlock();
+            // ...and the clock moves on: the pump fills the ring again, paced
+            // by the deep lead, with no further reposition.
+            clock.stamp((std::int64_t)3 * BLOCK, (std::int64_t)4 * BLOCK, 0);
+            for (int w = 0; w < 8; ++w) (void)pump.renderOneBlock();
+            playRepos = pump.repositions();
+
+            // THE STOP EDGE, the ring full of the playing run.
+            pump.resetStats();
+            pump.setPlan(makePlan(false));
+            for (int w = 0; w < WAKES; ++w)
+                if (pump.renderOneBlock()) ++stopFill;
+            stopRepos = pump.repositions();
+            stopFull  = pump.ringFull();
+            drain();
+            stopRenders = pump.renderOneBlock();
+            stopRepos   = pump.repositions();
+        });
+        th.join();
+        printf("     stopped fill %d; play edge: %llu reposition(s), %llu full-ring "
+               "wake(s), renders after drain %d; stop edge: %llu reposition(s), %llu "
+               "full-ring wake(s), renders after drain %d\n",
+               stoppedFill, (unsigned long long)playRepos, (unsigned long long)playFull,
+               (int)playRenders, (unsigned long long)stopRepos,
+               (unsigned long long)stopFull, (int)stopRenders);
+
+        CHECK(stoppedFill == (int)DEPTH,
+              "QBX-519: the stopped pump fills the ring (the precondition)");
+        CHECK(playFill == 0 && stopFill == 0 &&
+              playFull >= (std::uint64_t)WAKES && stopFull >= (std::uint64_t)WAKES,
+              "QBX-519: ...and every wake at each edge met the ring FULL "
+              "(the test reaches the path)");
+        CHECK(playRepos == 1,
+              "QBX-519: the PLAY edge met with a full ring is EXACTLY ONE "
+              "reposition, however many wakes the ring stays full for");
+        CHECK(stopRepos == 1,
+              "QBX-519: the STOP edge met with a full ring is EXACTLY ONE "
+              "reposition (live_heavy_arm_chase's runner failure)");
+        CHECK(playRenders && stopRenders,
+              "QBX-519: ...and the pump renders once the RT drains the ring");
+    }
+
     // --- AC2 (stopped): the feed gate, the live source, the automation hold ---
     {
         printf("\n=== 21 L1a AC2: STOPPED — feed masked, live heard, automation held ===\n");

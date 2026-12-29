@@ -1065,6 +1065,14 @@ bool LiveGraphPump::renderOneBlock()
     // let the producer back in.
     if( reposition ) {
         if( !applied ) applyReposition( *plan, want, keepsTimeline, keepRun, fellBehind );
+        // QBX-519: THE DECISION IS RECORDED WHERE IT IS APPLIED, as the paced
+        // sites above record theirs. A full ring returns below before the
+        // block, and a transport edge left unrecorded there was taken again
+        // on every wake until the RT drained the ring: live_heavy_arm_chase's
+        // stop edge applied 4 - 9 times (pumpRepositions 6 - 10 against 3),
+        // each one a run bump and every processor's continuity forgotten.
+        havePos_    = true;
+        wasPlaying_ = playing;
     } else if( catchUp ) {
         // No new RUN: everything still queued is behind `want`, and the
         // consumer drops wholly-behind entries itself (twlivering.cc). No
