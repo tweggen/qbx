@@ -587,6 +587,33 @@ bool SWaitLiveHandbackAction::readXml( const QDomElement &elem, int )
     return ok && timeoutMs_ > 0;
 }
 
+// --- inject-late-pages (QBX-527 test seam) -----------------------------------
+
+QStringList SInjectLatePagesAction::knownAttributes() const
+{
+    return { QStringLiteral( "ms" ) };
+}
+
+SApplyResult SInjectLatePagesAction::apply( SProject * )
+{
+    SLiveMonitor::delayFrozenPagesForTest( ms_ );
+    qWarning() << "inject-late-pages: TEST FAULT - every page the freeze path starts in the next"
+               << ms_ << "ms lands at that window's end";
+    return { true, nullptr };
+}
+
+void SInjectLatePagesAction::writeXml( QDomElement &elem ) const
+{
+    elem.setAttribute( "ms", QString::number( ms_ ) );
+}
+
+bool SInjectLatePagesAction::readXml( const QDomElement &elem, int )
+{
+    bool ok = false;
+    ms_ = elem.attribute( "ms", "0" ).toInt( &ok );
+    return ok && ms_ >= 0;
+}
+
 // --- inject-slow-chase (QBX-443 test seam) -----------------------------------
 
 QStringList SInjectSlowChaseAction::knownAttributes() const
@@ -2083,6 +2110,9 @@ static const bool s_reg_live_test_actions = (
     SActionRegistry::instance().registerType(
         QStringLiteral( "inject-pump-late" ),
         []{ return new SInjectPumpLateAction; } ),
+    SActionRegistry::instance().registerType(
+        QStringLiteral( "inject-late-pages" ),
+        []{ return new SInjectLatePagesAction; } ),
     SActionRegistry::instance().registerType(
         QStringLiteral( "inject-slow-chase" ),
         []{ return new SInjectSlowChaseAction; } ),
