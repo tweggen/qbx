@@ -551,6 +551,10 @@ const Fixture kFixtures[] = {
       " userOffsetFrames='-960' compensationFrames='-6784' trimmedFrames='0'"
       " growing='true' previewNonEmpty='true' sourceAtStartFrame='0'"
       " sourceTolerance='2048' inputDevice='qxa-record-input'/>" },
+    // QBX-523: the relative form of the source claim, written only when set.
+    { "assert-recorded-clip",
+      "<assert-recorded-clip trackPath='0' clips='1' sourceMatchesMapping='true'"
+      " sourceTolerance='512'/>" },
     { "place-recording",
       "<place-recording trackPath='0' filePath='x.wav' timePos='96000'"
       " srcOffset='48000' length='24000'/>" },

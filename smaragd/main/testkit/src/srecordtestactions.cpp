@@ -64,6 +64,72 @@ bool SRecordStopAction::readXml( const QDomElement &, int ) { return true; }
 
 // --- assert-recorded-clip ---------------------------------------------------
 
+namespace {
+
+// How far the position-coded source at WAV frame `srcOff` is from `srcOff`
+// itself: shift = wavFrame - sourceFrame, to a few frames.
+//
+// A decode window of kBlock frames reports the source block holding the
+// MAJORITY of it, so one decode resolves only whole blocks and a window that
+// straddles an edge is a coin flip on wall-clock timing (QBX-523: a fixed
+// expectation decoded at srcOffset read 4096 "late" whenever the transport
+// started 30.7 ms after the capture). Instead, find a block EDGE: the window
+// at the first block-aligned WAV frame w >= srcOff decodes to some block B,
+// and the window at w - kBlock to the block before it; the smallest start x
+// in between whose window decodes to B is where B holds exactly half the
+// window, x = B + shift - kBlock/2. Monotone in x, so a bisection finds it.
+//
+// Comparing w's decode to w alone would also be blind: it equals w for any
+// |shift| < kBlock/2, so a lost or doubled 1024-frame capture block would pass
+// a "+-512" that only meant +-2048.
+struct SourceShift {
+    bool    ok = false;
+    qint64  shift = 0;
+    qint64  blockStart = -1;
+    qint64  edgeAt = -1;
+    QString error;
+};
+
+SourceShift measureSourceShift( const QString &file, qint64 srcOff )
+{
+    constexpr qint64 kBlock = 4096;   // tw::poscode's block (audio_analysis.h)
+    SourceShift r;
+    const std::string path = file.toStdString();
+    auto blockAt = [&]( qint64 x, bool *silent ) -> qint64 {
+        std::string err;
+        const audio::PositionDecode d =
+            audio::decodePositionAt( path, (std::uint64_t) x, kBlock, 0, err );
+        *silent = d.silent || d.sourceFrame < 0 || !err.empty();
+        return (qint64) d.sourceFrame;
+    };
+    const qint64 w = ( ( srcOff + kBlock - 1 ) / kBlock ) * kBlock;
+    qint64 lo = w - kBlock, hi = w;
+    if( lo < 0 ) {
+        r.error = QStringLiteral( "the clip starts too close to the file start "
+                                  "to find a block edge before it" );
+        return r;
+    }
+    bool silent = false;
+    const qint64 B = blockAt( hi, &silent );
+    if( silent ) { r.error = QStringLiteral( "no position code at the aligned frame" ); return r; }
+    if( blockAt( lo, &silent ) == B || silent ) {
+        r.error = QStringLiteral( "no block edge within one block before the "
+                                  "aligned frame" );
+        return r;
+    }
+    while( hi - lo > 1 ) {              // invariant: lo decodes != B, hi == B
+        const qint64 mid = lo + ( hi - lo ) / 2;
+        if( blockAt( mid, &silent ) == B && !silent ) hi = mid; else lo = mid;
+    }
+    r.ok         = true;
+    r.blockStart = B;
+    r.edgeAt     = hi;
+    r.shift      = hi + kBlock / 2 - B;
+    return r;
+}
+
+}  // namespace
+
 QStringList SAssertRecordedClipAction::knownAttributes() const
 {
     return { QStringLiteral( "trackPath" ),        QStringLiteral( "clips" ),
@@ -81,6 +147,7 @@ QStringList SAssertRecordedClipAction::knownAttributes() const
              QStringLiteral( "growing" ),          QStringLiteral( "previewNonEmpty" ),
              QStringLiteral( "sourceAtStartFrame" ),
              QStringLiteral( "sourceTolerance" ),
+             QStringLiteral( "sourceMatchesMapping" ),
              QStringLiteral( "take" ),
              QStringLiteral( "inputDevice" ),
              QStringLiteral( "contains" ) };
@@ -235,7 +302,7 @@ SApplyResult SAssertRecordedClipAction::apply( SProject *project )
              || backingDelay_ != kUnset
              || userOffset_ != kUnsetS || compensation_ != kUnsetS
              || trimmed_ != kUnset || passes_ != kUnset
-             || sourceAtStart_ != kUnset ) ) {
+             || sourceAtStart_ != kUnset || sourceMatchesMapping_ ) ) {
         qWarning() << "assert-recorded-clip: no recorder to read the placement from";
         return { false, nullptr };
     }
@@ -334,7 +401,13 @@ SApplyResult SAssertRecordedClipAction::apply( SProject *project )
         }
 
         // ---- FAITHFULNESS: the position-encoded source at the clip start ---
-        if( sourceAtStart_ != kUnset ) {
+        if( sourceAtStart_ != kUnset && sourceMatchesMapping_ ) {
+            qWarning() << "assert-recorded-clip: sourceAtStartFrame and "
+                          "sourceMatchesMapping are two forms of one claim; "
+                          "give one";
+            return { false, nullptr };
+        }
+        if( sourceAtStart_ != kUnset || sourceMatchesMapping_ ) {
             if( rec->lastFiles().isEmpty() ) {
                 qWarning() << "assert-recorded-clip: the take wrote no file";
                 return { false, nullptr };
@@ -354,6 +427,49 @@ SApplyResult SAssertRecordedClipAction::apply( SProject *project )
                 return { false, nullptr };
             }
             const qint64 srcOff = win ? (qint64) win->startOffset() : 0;
+            if( sourceMatchesMapping_ ) {
+                // THE RELATIVE FORM (QBX-523). The file input starts the
+                // fixture at source frame 0 together with the capture, so
+                // capture frame k carries source frame k, and the recorder's
+                // mapping lands capture frame k at placementFrame(k) =
+                // placementFrame(0) + k. The source heard at the clip start is
+                // therefore clipStart - placementFrame(0), whatever the
+                // wall-clock gap between capture and transport start was.
+                // Measured to a few frames at a code edge, so the tolerance
+                // means what it says; a lost or doubled capture block moves
+                // the measurement, a mis-set srcOffset moves it too.
+                if( take_ >= 0 || !pathRoot_.isEmpty() || clips.empty()
+                    || !pl.anchored || rec->lastPassCount() != 1 ) {
+                    qWarning() << "assert-recorded-clip: sourceMatchesMapping is "
+                                  "claimed for ONE anchored pass on a master lane "
+                                  "(no take=, no arrangement root); use "
+                                  "sourceAtStartFrame elsewhere";
+                    return { false, nullptr };
+                }
+                const qint64 clipStart = (qint64) clips.front()->getStartTime();
+                const qint64 expect    = clipStart - (qint64) pl.placementFrame( 0 );
+                const SourceShift sh = measureSourceShift( file, srcOff );
+                if( !sh.ok ) {
+                    qWarning() << "assert-recorded-clip: sourceMatchesMapping:"
+                               << sh.error << "(clip srcOffset" << srcOff << ")";
+                    return { false, nullptr };
+                }
+                const qint64 measured = srcOff - sh.shift;
+                if( qAbs( measured - expect ) > sourceTolerance_ ) {
+                    qWarning() << "assert-recorded-clip: source position at the "
+                                  "clip start is" << measured
+                               << "but the mapping places source" << expect
+                               << "there +-" << sourceTolerance_
+                               << "(clip srcOffset" << srcOff << "shift" << sh.shift
+                               << "; block" << sh.blockStart << "edge at WAV frame"
+                               << sh.edgeAt << "; clip at" << clipStart
+                               << "placementFrame(0)" << (qint64) pl.placementFrame( 0 ) << ")";
+                    return { false, nullptr };
+                }
+                qDebug() << "assert-recorded-clip: source at start" << measured
+                         << "srcOffset" << srcOff << "shift" << sh.shift
+                         << "mapping" << expect;
+            } else {
             std::string err;
             const audio::PositionDecode d = audio::decodePositionAt(
                 file.toStdString(), (std::uint64_t) srcOff, 4096, 0, err );
@@ -374,6 +490,7 @@ SApplyResult SAssertRecordedClipAction::apply( SProject *project )
             qDebug() << "assert-recorded-clip: source at start"
                      << (qint64) d.sourceFrame << "srcOffset" << srcOff
                      << "confidence" << d.confidence;
+            }
         }
 
         qDebug() << "assert-recorded-clip: OK —" << rec->describe()
@@ -427,6 +544,7 @@ void SAssertRecordedClipAction::writeXml( QDomElement &elem ) const
         elem.setAttribute( "sourceAtStartFrame", QString::number( sourceAtStart_ ) );
     if( sourceTolerance_ != 4096 )
         elem.setAttribute( "sourceTolerance", QString::number( sourceTolerance_ ) );
+    if( sourceMatchesMapping_ ) elem.setAttribute( "sourceMatchesMapping", "true" );
     if( take_ >= 0 )
         elem.setAttribute( "take", QString::number( take_ ) );
     if( !inputDevice_.isEmpty() )
@@ -462,6 +580,7 @@ bool SAssertRecordedClipAction::readXml( const QDomElement &elem, int )
     previewNonEmpty_   = elem.attribute( "previewNonEmpty", "false" ) == "true";
     sourceAtStart_     = elem.attribute( "sourceAtStartFrame", "-1" ).toLongLong();
     sourceTolerance_   = elem.attribute( "sourceTolerance", "4096" ).toLongLong();
+    sourceMatchesMapping_ = elem.attribute( "sourceMatchesMapping", "false" ) == "true";
     take_              = elem.attribute( "take", "-1" ).toInt();
     inputDevice_       = elem.attribute( "inputDevice", "" );
     contains_          = elem.attribute( "contains", "" );
