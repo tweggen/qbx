@@ -2316,6 +2316,89 @@ Invariants:
     flips (a sweep plan moves one lag, not the graph's alignment); a real
     re-freeze time (the model's is fixed); device inputs, frozen inputs,
     pages and spans; Windows and macOS.
+38. EVERY TRACK OF THE LIVE LANE HAS ONE OWNER (QBX-499, plan 61 O1, M1) -
+    MAINTAINED, NOT YET AUTHORITATIVE. The owner is the freeze path, the
+    pump, or one worker job (the join or the hand-back tail), and it owns
+    the track's processors, delay lines, held frozen pages and scratch; one
+    insert may carry an OVERRIDE: a staying generator the join re-chases
+    (inv. 33) is the job's while the rest of its chain is the pump's. The
+    pump keeps the owner table (`twliveowner.h`, `LiveGraphPump::owners_`):
+    pump-only (no worker reads it), indexed by the pump's ADOPTED plan and
+    remapped at each adoption by IDENTITY - a track's key when non-zero,
+    else its first insert; a track with neither starts at the pump in each
+    plan (`twLivePlan::identityDuplicates`, counted by `finalize()`, must be
+    0). Each entry packs owner, criticality class (§3.6: pump firm, jobs
+    soft, freeze anticipative) and job id in one atomic word. The table
+    MIRRORS where the authority lives today: `transfer_()` records each edge
+    of plan 61 §3.1's table where the pump makes it or first observes it -
+    arm, a tail's hand-off and a track leaving at the adoption; the join's
+    post before `post()` (after the pump's own last calls on the job's
+    processors); its release before the pump's first call on them; the
+    pump's take of a tail at a seek at `pumpTake()` and its give-back at
+    `pumpRelease()` (T1: the Dekker pair stays the authority); the
+    monitor's claim and take-back where the pump reads the tail's state.
+    The claim holds (`seekHold_`, `wrapHold_`) are not ownership and stay
+    out. `mayRender(track, insert, who)` answers from the table; nothing
+    consults it yet: THE MASKS STILL DECIDE (`masked()`, `jm()`,
+    `rechaseHeld()`), and M2 makes the table the pump's one ownership read.
+    THE SHADOW CHECK: every `renderOneBlock()` ends by comparing the table
+    with the masks for every track and insert of the held plan
+    (`shadowCheck_()`); a disagreement is counted per pump
+    (`ownerShadowDisagreements()`) and process-wide, and the sweep (every
+    cell), `playback_test` (every case) and the qxa runner (every case, so
+    every `live_*` case) fail on a non-zero total. `SLiveMonitor::describe()`
+    appends `owners=pump:/join:/tail:/freeze:/overrides:`, `transfers=` and
+    `ownerShadow=`. A diagnostic beside it, `ownerPredicateConflicts()`,
+    counts checks at which the masks' own predicates disagree (a processor
+    `joinHolds()` names on a track the pump renders). Sabotaged: the tail
+    hand-off's mirror skipped, the same mirror one wake late, the
+    take-back's mirror skipped - each gives disagreements in the cells that
+    reach it. NOT COVERED: a main-thread edge between two of the pump's
+    reads of the tail's state is mirrored at the second (by design: the
+    check reads the same observation); the adoption's own edges are derived
+    from the plan it adopts, so the check sees a wrong adoption edge only
+    in the wakes after it.
+39. A REPRESENTATION MILESTONE IS BIT-IDENTICAL (plan 61 O5; M1, M2, M4,
+    M5-M7; not M3 or M4b, which change behaviour by design). Every
+    sample-comparing gate and every pinned sweep cell (inv. 37) is unchanged
+    by it. M1 (QBX-499) holds it: the table and its check only read the
+    masks, and the sweep matches `live_sweep_baseline.inc` unchanged.
+40. THE PUMP NEVER BLOCKS ON A PLUGIN RESOURCE IT DOES NOT OWN (plan 61 O8,
+    the author-backed `pump-never-blocks-on-plugin`, §3.6) - COUNTED IN M1,
+    HELD FROM M2. No pump call takes a slot mutex on a processor the pump
+    does not own. The seam: every blocking take of `twPluginSlotProcessor`'s
+    mutex reports a locking `twSlotCall` (`isLock()`: `IsGenerator`,
+    `ChannelCount`, `Forget`, `Transport`, or `Lock` for the rest) before it
+    locks, tagged with M0's role; the sweep joins the pump-role calls against
+    the owner table at the moment of the call (`ownerOfForTest()`) and
+    reports P5 per cell (`owners: ... P5 pumpBlock=`), not pinned. The
+    try-lock of the latency poll never blocks and is not reported.
+    Main-thread holders of a pump-owned slot's mutex are outside it
+    (QBX-496). MEASURED (QBX-499): see the PR / the sweep's summary line.
+41. EVERY MISSED FRAME IS COUNTED ONCE (plan 61 O9; M0 measures, M1 on). An
+    arrival's deadline is `want`, a re-chase's the end of inv. 33's bound, a
+    tail's the pump's read position; waiting before the deadline is not a
+    miss. A miss is a frame at or after the deadline where the track's
+    material tag (QBX-490) is absent at the RT's output (the sweep's
+    per-track tap), counted once per (track, frame) at what the RT consumed;
+    fade frames are counted apart. Today's counters (the ring's `starved`,
+    `chaseMissFrames`, the tail's `starved_`, `joinSilentBlocks_`,
+    `joinLate`, `runOutFades`) can each see the same frame: they stay
+    diagnostics and are never summed as the oracle. Attributed by the
+    track's role in the cell (arriving, re-chased, departing, staying) and
+    the class (worker or pump, inv. 42). The sweep prints it per track
+    (`O9 miss=`), measured only.
+42. THE OVERLOAD ORDER (plan 61 O10, A8, `live-overload-order`, scoped by
+    `live-overload-order-scope`). It governs WORKER lateness: an arriving
+    member sheds first (it comes in later, faded in), then a re-chased
+    generator (it fades out and back in), then a departing tail (it ends
+    early with a run-out fade); a worker's miss never costs a staying member
+    or the RT. A block the PUMP misses (dropped under overload, convention
+    `0cbaae74`; or a seek's or a wrap's re-chase on the pump) is a separate,
+    counted pump-class miss (QBX-443's account), allowed where the sweep's
+    cell charges the pump. The owner table's criticality class (inv. 38)
+    names the class of each party. M1 states it; the sweep's P2 (a staying
+    track never goes without outside the pump's class) is its gate today.
 
 How to test: manual GUI playback (scripted toggle-playback segfaults under
 the runner — pre-existing, see the headless-testing notes); the render path

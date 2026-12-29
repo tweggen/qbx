@@ -384,6 +384,10 @@ public:
     // is kept (at delay 0) so the pump can crossfade out of the old tap, and
     // every line holds the old delay's history as well as its own.
     bool finalize( const twLivePlan *previous = nullptr );
+    // QBX-499 (plan 61 M1): tracks whose identity (key, else first insert)
+    // an earlier track of this plan has too, counted by finalize(). The
+    // pump's owner table is remapped by identity; a gate asserts 0.
+    std::uint32_t identityDuplicates = 0;
 
     bool empty() const { return outputTrack < 0 || tracks.empty(); }
 

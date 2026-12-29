@@ -504,6 +504,15 @@ struct Result {
     std::uint64_t forced = 0, blockedWaits = 0;
     std::int64_t observed = 0;               // observer calls in the window (arm (d))
     bool        observerSilent = false;
+    // QBX-499 (plan 61 M1): the owner table's shadow disagreements with the
+    // masks over the whole cell (must be 0), the edges it mirrored, and P5 -
+    // the pump's blocking takes of a slot mutex (twSlotCall::isLock()) in the
+    // window on a processor its table does not give the pump (reported, not
+    // pinned: O8, inv. 40, holds from M2), with those on a processor the held
+    // plan does not name apart.
+    std::uint64_t shadow = 0, transfers = 0, idDups = 0, conflicts = 0;
+    int           pumpBlock = 0, pumpBlockGone = 0, pumpLocks = 0;
+    std::string   pumpBlockFirst;
     TrackAcc    acc[kCh];
     const char *role[kCh] = { "-", "-", "-", "-" };
     std::uint64_t pumpMissFrames = 0;
@@ -624,6 +633,9 @@ private:
     std::int64_t        observed_ = 0;
     int                 p1_ = 0, untagged_ = 0;
     std::string         p1First_;
+    // QBX-499: P5, counted in the observer (the pump's own thread).
+    std::atomic<int>    pumpBlock_{ 0 }, pumpBlockGone_{ 0 }, pumpLocks_{ 0 };
+    std::string         pumpBlockFirst_;
     // the cell's progress
     std::int64_t t0_ = 0;
     bool  first_ = false, second_ = false, reached_ = false;
@@ -1328,6 +1340,28 @@ void Rig::snapshot( std::vector<Owner> &v ) const
 void Rig::observeCb( const twSlotCall &c, void *ctx )
 {
     Rig *r = static_cast<Rig *>( ctx );
+    // QBX-499 (plan 61 M1, P5): a blocking take of a slot's mutex, joined
+    // against the pump's owner table at the moment of the call - never
+    // logged (not a run advance; P1 judges those).
+    if( twSlotCall::isLock( c.method ) ) {
+        if( !r->window_ || c.role != twLiveRole::Pump || !r->pump_ ) return;
+        if( r->procIndex( c.proc ) < 0 ) return;
+        r->pumpLocks_.fetch_add( 1 );
+        twLiveOwnerEntry e;
+        if( !r->pump_->ownerOfForTest( c.proc, e ) ) {
+            r->pumpBlockGone_.fetch_add( 1 );
+            return;
+        }
+        if( e.owner == twLiveOwner::Pump ) return;
+        if( r->pumpBlock_.fetch_add( 1 ) == 0 ) {
+            char b[160];
+            snprintf( b, sizeof b, "%s method %d owned by %s",
+                      r->procs_[(std::size_t)r->procIndex( c.proc )].name, (int)c.method,
+                      twLiveOwnerName( e.owner ) );
+            r->pumpBlockFirst_ = b;
+        }
+        return;
+    }
     std::lock_guard<std::mutex> lk( r->logM_ );
     r->log_.push_back( { c, t_step, LiveGraphPump::inTailRestartForTest() } );
 }
@@ -1466,6 +1500,14 @@ Result Rig::oracle()
     r.blockedWaits = twLiveTail::blockedWaitsForTest();
     r.observed = observed_;
     r.observerSilent = observed_ == 0;
+    r.shadow         = pump_->ownerShadowDisagreements();
+    r.transfers      = pump_->ownerTransfers();
+    r.idDups         = pump_->ownerIdentityDuplicates();
+    r.conflicts      = pump_->ownerPredicateConflicts();
+    r.pumpBlock      = pumpBlock_.load();
+    r.pumpBlockGone  = pumpBlockGone_.load();
+    r.pumpLocks      = pumpLocks_.load();
+    r.pumpBlockFirst = pumpBlockFirst_;
     r.pumpMissFrames = sim_.silentFrames;
     r.gatedPulls = sim_.gatedBlocks;
     r.armFades = sim_.root.armFades; r.seamFades = sim_.root.seamFades;
@@ -1635,6 +1677,11 @@ void show( const CellSpec &c, const Result &r )
             (unsigned long long)r.forced, (unsigned long long)r.pumpMissFrames,
             (unsigned long long)r.gatedPulls, (unsigned long long)r.armFades,
             (unsigned long long)r.seamFades, (unsigned long long)r.hardFlips, r.finishesBeforeEvent );
+    printf( "      owners: shadow=%llu transfers=%llu idDups=%llu conflicts=%llu | P5 pumpBlock=%d "
+            "(gone %d) of %d pump locks%s%s\n",
+            (unsigned long long)r.shadow, (unsigned long long)r.transfers,
+            (unsigned long long)r.idDups, (unsigned long long)r.conflicts, r.pumpBlock,
+            r.pumpBlockGone, r.pumpLocks, r.pumpBlock ? ": first " : "", r.pumpBlockFirst.c_str() );
 }
 
 }  // namespace
@@ -1648,6 +1695,8 @@ int runLiveSweep( int argc, char **argv )
     tw303aEnvironment env;
     int failures = 0, cells = 0, pass = 0, failing = 0, unreached = 0;
     std::vector<std::string> printed;
+    std::uint64_t shadowAll = 0;
+    std::vector<std::string> p5cells;
     for( int c = 0; c < kCtxN; ++c )
         for( int e = 0; e < kEvN; ++e ) {
             const std::string pair = std::string( kCtxName[c] ) + "." + kEvName[e];
@@ -1662,6 +1711,16 @@ int runLiveSweep( int argc, char **argv )
                 else if( sig.find( "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" ) == 0 ) ++pass;
                 else ++failing;
                 printed.push_back( "    { \"" + spec.id() + "\", \"" + sig + "\" }," );
+                shadowAll += r.shadow;
+                if( r.pumpBlock ) p5cells.push_back( spec.id() + " P5=" + std::to_string( r.pumpBlock ) );
+                // QBX-499 (plan 61 M1): the owner table agrees with the masks
+                // in every cell, and every plan's identities are unique.
+                if( r.shadow != 0 || r.idDups != 0 ) {
+                    printf( "FAIL %s: owner table shadow disagreements %llu, identity duplicates %llu\n",
+                            spec.id().c_str(), (unsigned long long)r.shadow,
+                            (unsigned long long)r.idDups );
+                    ++failures;
+                }
                 if( r.observerSilent ) {
                     printf( "FAIL %s: the observer saw no call (the oracle would be vacuous)\n",
                             spec.id().c_str() );
@@ -1702,6 +1761,9 @@ int runLiveSweep( int argc, char **argv )
     }
     printf( "\nsweep %s: %d cells, %d pass, %d failing (pinned), %d unreached\n", which.c_str(),
             cells, pass, failing, unreached );
+    printf( "owner table (QBX-499): %llu shadow disagreement(s); P5 pump-blocking in %zu cell(s)%s\n",
+            (unsigned long long)shadowAll, p5cells.size(), p5cells.empty() ? "" : ":" );
+    for( const std::string &l : p5cells ) printf( "    %s\n", l.c_str() );
     if( print )
         for( const std::string &l : printed ) printf( "%s\n", l.c_str() );
     printf( "%s: %d failure(s)\n", failures ? "FAILED" : "PASSED", failures );
