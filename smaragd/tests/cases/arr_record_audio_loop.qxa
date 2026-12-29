@@ -16,13 +16,22 @@
     - the capture before master 96000 was played while Arr was NOT heard:
       DROPPED (answer 2) - no take holds it;
     - cycle 1 is a WHOLE pass: a take at Arr 0, 96000 long, whose first frame
-      is what was captured when master 96000 was heard - capture frame
-      48000 + the trim, about 50000 (decoded from test_position.wav, which
-      encodes every frame's own index; +-4096 covers the trim, which is
-      wall-clock);
+      is what was captured when master 96000 was heard;
     - cycle 2 is a pass the stop cut short: a take on the SAME column whose
-      first frame was captured one loop later, about 146000, and the column
-      still spans the loop (its extent is the loop's end);
+      first frame was captured one loop later, when master 192000 was heard,
+      and the column still spans the loop (its extent is the loop's end);
+    - WHICH SOURCE EACH TAKE HOLDS (QBX-525). The file input starts
+      test_position.wav (every frame encodes its own index) at source 0
+      with the capture; this take starts the transport, which begins a
+      wall-clock gap D later. Capture frame k is source k and is heard at
+      master placementFrame(0) + k, so take 0 holds source
+      96000 - placementFrame(0) and take 1 source 192000 - placementFrame(0):
+      about 48000 + 1024 + D and 144000 + 1024 + D, which MOVE with D. The
+      old absolute 50000 / 146000 (+-4096, whole blocks) failed beyond D of
+      about 130 / 93 ms. sourceMatchesMapping asserts the relation: the
+      master frame comes from Arr's own walk (take k = the k-th visit of Arr
+      over the captured master span), measured to a few frames at a code
+      edge, so +-512 holds and a lost or doubled capture block fails it;
     - the track is not monitored, so no placement of Arr is held and NO
       growing clip appeared in it (answer 8's fallback);
     - nothing reached a master lane; one undo removes it all.
@@ -58,10 +67,12 @@
     <assert-log since="record-start"
                 contains="no growing clip in 'Arr': a placement of it is not held"/>
     <assert-recorded-clip trackPath="Arr:0" clips="1" takes="2" passes="2"
-                          take="0" sourceAtStartFrame="50000"
+                          take="0" sourceMatchesMapping="true"
+                          sourceTolerance="512"
                           contains="into=Arr"/>
     <assert-recorded-clip trackPath="Arr:0" clips="1"
-                          take="1" sourceAtStartFrame="146000"/>
+                          take="1" sourceMatchesMapping="true"
+                          sourceTolerance="512"/>
     <assert-clip-window clip="Arr:0,0" startTime="0" duration="96000"/>
     <assert-take-column clip="Arr:0,0" takes="2" extents="0-96000;0-96000" duration="96000"/>
     <!-- Nothing reached the master's lane but the placement. -->
