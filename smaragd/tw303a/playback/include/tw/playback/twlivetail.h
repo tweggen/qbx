@@ -327,6 +327,10 @@ public:
     static constexpr int kJoinAheadBlocks = 3;
     // PUMP THREAD: the block of the tail the pump plays now (tailBlockAt()).
     void setPumpAt( offset_t pos ) { pumpAt_.store( pos, std::memory_order_release ); }
+    // ANY THREAD (QBX-527): that block's position, -1 before the pump played
+    // one. The Closure hand-back reads it to find where the plan without the
+    // departing members will read their frozen roots (SLiveMonitor).
+    offset_t pumpAt() const { return pumpAt_.load( std::memory_order_acquire ); }
 
     // TEST SEAM (process-wide): every tail BUILT afterwards caps its buffer at
     // `frames` (0 = off), so a run-out before the re-summed page lands can be

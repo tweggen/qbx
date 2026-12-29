@@ -33,7 +33,10 @@
     second disarm left Flip's channel silent 1024 frames at 242688 in both
     runs; it did not recur on the fix's branch (0 of 7 runs, the two sabotage
     arms included), so it is not this seam, and this
-    case's windows still cover it.
+    case's windows still cover it. (QBX-527: a race, ~1 run in 15 on main
+    d62d25cd at either disarm - the departing track's frozen page not yet
+    there at the pump's first read; fixed by pre-rendering the Closure
+    hand-back, gated deterministically by live_disarm_closure_late_page.)
   FIXED: the RT fades the frozen copy OUT as the ring fades in at a Closure's
   opening, and the copy is the page the device was hearing when the frozen
   lane re-rooted below the master (the engine keeps it for that fade): the
@@ -101,6 +104,11 @@
          prime the ring could drop a whole-master entry. Counted at the
          publish, so it holds whether or not the pump adopted the plan. -->
     <assert-input-meter trackPath="0" contains=" closurePrimes=0/"/>
+    <!-- QBX-527: Flip's two disarms were pre-rendered hand-backs that ended on
+         Flip's frozen pages, and no frozen input of the pump missed a page
+         (the 1024-frame hole on Flip's channel, ~1 run in 15 before). -->
+    <assert-input-meter trackPath="0" contains=" closureHandbacks=2 closurePageTimeouts=0"/>
+    <assert-input-meter trackPath="0" contains=" misses=0 "/>
 
     <!-- Stay, through its own arm (the lane opens) and Flip's four flips. -->
     <assert-audio-continuity filename="arm.wav" channel="0" startFrame="30000" frameCount="290000"

@@ -7,6 +7,8 @@
 #include "tw/graph/twcomponent.h"  // For twComponent::freezePage() and freezePreviewPage()
 #include "tw/graph/tw_frozen_inputs.h"  // Dataflow stage 3: bound input sets
 #include "tw/pages/tw_output_page.h"  // For twOutputPage and twAspectAll
+#include <chrono>
+#include <thread>
 #include <atomic>
 #include <cassert>
 #include <typeinfo>
@@ -136,6 +138,25 @@ CaptureRevalidator::GraphStats CaptureRevalidator::graphStats() const {
     s.maxDepth      = statMaxDepth_.load();
     s.retiredRefetchSkips = statRetiredRefetchSkips_.load();
     return s;
+}
+
+// --- QBX-527's test seam ------------------------------------------------------
+
+namespace {
+// The window's end in steady-clock nanoseconds; 0 when not armed.
+std::atomic<int64_t>  g_latePagesUntilNs{0};
+std::atomic<uint64_t> g_latePagesNodes{0};
+}  // namespace
+
+void CaptureRevalidator::delayPagesForTest(int ms) {
+    const int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+    g_latePagesUntilNs.store(ms > 0 ? now + (int64_t)ms * 1000000 : 0,
+                             std::memory_order_release);
+}
+
+uint64_t CaptureRevalidator::delayedNodesForTest() {
+    return g_latePagesNodes.load(std::memory_order_acquire);
 }
 
 // --- QBX-477's test seam ------------------------------------------------------
@@ -694,6 +715,18 @@ void CaptureRevalidator::processGraphNode(const std::shared_ptr<PageNode> &node)
         std::lock_guard<std::mutex> lock(queueLock_);
         if (node->state == PageNode::Dropped) return;
         node->state = PageNode::Running;
+    }
+
+    // QBX-527's test seam: nothing unless armed (delayPagesForTest).
+    if (const int64_t until = g_latePagesUntilNs.load(std::memory_order_acquire)) {
+        const auto now = std::chrono::steady_clock::now();
+        const auto end = std::chrono::steady_clock::time_point(
+            std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                std::chrono::nanoseconds(until)));
+        if (end > now) {
+            g_latePagesNodes.fetch_add(1, std::memory_order_relaxed);
+            std::this_thread::sleep_until(end);
+        }
     }
 
     // Deps are Done (guaranteed by the counters); their results are immutable.

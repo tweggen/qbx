@@ -864,7 +864,11 @@ Invariants:
     lost 1024 - 2049 frames under a latent departing chain; with a ~27x
     instrument the staying track went dark to the end).
     A HAND-BACK PLAN names the departing top-level members in
-    `twLivePlan::tailTracks` and carries their `twLiveTail` (twlivetail.h).
+    `twLivePlan::tailTracks` and carries their `twLiveTail` (twlivetail.h) -
+    over a linear master and, since QBX-527, under a Closure, where
+    `tailParent` is the master node and the tail's buffer is summed before
+    the master chain (the monitor's side: shell inv. 97 item 3 (k) as
+    amended).
     `finalize()` derives `tailMask` (those tracks and everything below them)
     and `tailParent` (the one track that sums them; -1 when one of them IS the
     output) and drops a tail whose tracks do not share it.
