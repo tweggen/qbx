@@ -449,6 +449,20 @@ Phase 6 splits it into narrow context interfaces.
     DISARM CUT gates the entries already queued like tail entries, and the
     tail ends when the RT has SERVED a root page of epoch T or newer, not
     after a fixed `kDisarmTailMs` (which now times only a Closure's tail).
+    AMENDED BY QBX-528 (2026-12-29): **UNDER A CLOSURE THE TAIL PLAN CARRIES
+    NO `flipEpochPrime`.** The RT plays the ring alone there, so there is no
+    root page for the departing member to be doubled on, and each ring entry
+    is the WHOLE master: an entry the gate refuses as EpochResummed (the
+    served bus-sum epoch reached the prime) silenced every channel for the
+    rest of its block. Measured on main d62d25cd: ~900 frames on both
+    channels at a disarm in `live_arm_closure_seam`, ring `gated:1`, 1 run in
+    30 (the pump adopted the short-lived tail plan before the plan without the
+    member replaced it). The cut and `disarmEpoch_` were linear-only already;
+    the prime is now too. `describe()` APPENDS `closurePrimes=P/N`: of the N
+    Closure plans published, the P that carried a prime - 0 by this rule.
+    Gate: `live_arm_closure_seam` asserts `closurePrimes=0/`, deterministic
+    (with the prime, every Closure disarm counts one, whether or not the pump
+    adopts the plan).
 
 14. **The tail only runs while the frozen lane is PLAYING.** With no root page
     being served there is nothing for the ring to cover, and holding a
