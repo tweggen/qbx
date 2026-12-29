@@ -11675,6 +11675,17 @@ int main(int argc, char **argv)
         }
     }
 
+    // QBX-499 (plan 61 M1, playback inv. 38): over EVERY case above, the
+    // pumps' owner tables agreed with the masks at the end of every wake, and
+    // no adopted plan held two tracks of one identity.
+    CHECK(LiveGraphPump::ownerShadowDisagreementsTotal() == 0,
+          "QBX-499: the owner table never disagreed with the masks (shadow mode)");
+    CHECK(LiveGraphPump::ownerIdentityDuplicatesTotal() == 0,
+          "QBX-499: no adopted plan held a duplicate track identity");
+    printf("QBX-499: owner table shadow disagreements %llu, identity duplicates %llu\n",
+           (unsigned long long)LiveGraphPump::ownerShadowDisagreementsTotal(),
+           (unsigned long long)LiveGraphPump::ownerIdentityDuplicatesTotal());
+
     printf(failures ? "\n%d FAILURE(S)\n" : "\nall playback tests passed\n",
            failures);
     return failures ? 1 : 0;

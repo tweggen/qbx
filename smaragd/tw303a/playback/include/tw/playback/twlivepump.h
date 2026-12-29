@@ -3,6 +3,7 @@
 
 #include "tw/playback/twliveclock.h"
 #include "tw/playback/twlivejoin.h"
+#include "tw/playback/twliveowner.h"
 #include "tw/playback/twliveplan.h"
 #include "tw/playback/twlivering.h"
 #include "tw/playback/twliverender.h"
@@ -414,8 +415,54 @@ public:
     std::uint64_t joinHeldFramesForTest() const;
     std::uint64_t joinMissingFramesForTest() const;
 
+    // --- QBX-499 (plan 61 M1; playback invs. 38-40): THE OWNER TABLE -------
+    //
+    // One owner per track of the held plan (Freeze, Pump, the join or the
+    // tail job) and an override per re-chased generator (twliveowner.h). IN
+    // SHADOW MODE: the masks decide (masked(), jm(), rechaseHeld()); the
+    // table MIRRORS each transfer at its edge (transfer_()), and the end of
+    // every renderOneBlock() compares the two views, track by track and
+    // insert by insert (shadowCheck_()). A disagreement is counted here and
+    // in a process-wide total that the qxa runner and playback_test fail on.
+    //
+    // mayRender(): may `who` render track `track` (or its insert `insert`,
+    // whose override wins), by the TABLE. Defined, not consulted: M2 makes
+    // it the pump's one ownership read. Pump thread (or the harness driving
+    // it, while no wake runs).
+    bool mayRender( int track, const audio::twPluginSlotProcessor *insert,
+                    twLiveOwner who = twLiveOwner::Pump ) const;
+    // TEST SEAM (the sweep's P5): `p`'s owner by the table (its override, or
+    // the held-plan track it is an insert of); false when `p` is in neither.
+    // Pump thread - read by the observer of a call the pump makes.
+    bool ownerOfForTest( const audio::twPluginSlotProcessor *p, twLiveOwnerEntry &out ) const;
+    // Disagreements between the table and the masks, this pump's and all
+    // pumps' in the process (cumulative; resetStats() leaves them).
+    std::uint64_t ownerShadowDisagreements() const
+    { return ownerShadow_.load( std::memory_order_relaxed ); }
+    static std::uint64_t ownerShadowDisagreementsTotal();
+    // The edges mirrored, by edge and in all (cumulative).
+    std::uint64_t ownerTransfers( twLiveEdge e ) const
+    { return e < twLiveEdge::kCount ? ownerEdges_[(std::size_t)e].load( std::memory_order_relaxed ) : 0u; }
+    std::uint64_t ownerTransfers() const;
+    // The table's entries per owner and its overrides, as of the last check.
+    std::uint64_t ownerCount( twLiveOwner o ) const
+    { return ownerCounts_[(std::size_t)o & 3u].load( std::memory_order_relaxed ); }
+    std::uint64_t ownerOverrides() const { return ownerOverrideN_.load( std::memory_order_relaxed ); }
+    // Adopted plans with a duplicate track identity (twLivePlan::
+    // identityDuplicates), this pump's and the process's. A gate asserts 0.
+    std::uint64_t ownerIdentityDuplicates() const
+    { return ownerIdDups_.load( std::memory_order_relaxed ); }
+    static std::uint64_t ownerIdentityDuplicatesTotal();
+    // Checks at which the pump renders a processor the join job holds (it is
+    // in twLiveJoin::processors()) on a track neither masked nor the join's:
+    // the masks' own predicates disagreeing. Diagnostic (reported, not gated).
+    std::uint64_t ownerPredicateConflicts() const
+    { return ownerConflicts_.load( std::memory_order_relaxed ); }
+
 private:
     void loop();
+    // QBX-499: the wake itself; renderOneBlock() runs it, then the check.
+    bool renderOneBlock_();
     // Apply ONE reposition: move the position, clear the request, count it,
     // open a new RUN on the ring, and tell the plan's processors to forget
     // continuity - on a kept run (keepRun) only those whose mapping changed
@@ -499,6 +546,17 @@ private:
     // join's tracks coming back); cancelJoin() at a reposition that leaves
     // the timeline; releaseJoin() gives the tracks back to the pump.
     // `jm(i)`: track i is the join worker's. Pump thread only.
+    //
+    // QBX-499 (plan 61 M1, playback inv. 38): jm(), rechaseHeld() and
+    // joinHolds() below - with twLivePlan::masked() - are THE MASKS, and in
+    // M1 they still decide every ownership read the pump makes. The owner
+    // table (owners_, mayRender()) mirrors them: every edge that sets or
+    // clears one of them is mirrored at its site (transfer_(): the join's
+    // post in decideJoin(), its release in releaseJoin(), the adoption's
+    // remap in ownersAdopt_()), and shadowCheck_() compares the two views at
+    // the end of every wake. M2 replaces these reads with mayRender() and
+    // removes rechaseHeld(), joinHolds() and the pump half of joinPumpOwns();
+    // membership (which tracks belong to a job) stays plan data.
     bool decideJoin( const twLivePlan &plan, offset_t want );
     void adoptJoin();
     void joinBlockAt( const twLivePlan &plan, offset_t pos, length_t block );
@@ -772,6 +830,43 @@ private:
     std::atomic<std::uint64_t> selfKeptRepositions_{ 0 };
     std::atomic<std::uint64_t> tailDeferrals_{ 0 };     // QBX-486
     std::atomic<offset_t>      lastPos_{ 0 };
+
+    // --- QBX-499 (plan 61 M1): the owner table and its mirror. Pump thread.
+    // transfer_(): record track `ti`'s new owner, counting `e` (nothing when
+    // it is the owner already). ownersAdopt_(): the remap by identity at an
+    // adoption and the edges an adoption makes (an arm, a tail's hand-off,
+    // a track leaving). observeTail_(): the monitor's claim and take-back,
+    // mirrored where the pump reads the tail's state. ownersPostJoin_() /
+    // ownersReleaseJoin_(): a job's post and its release. maskView_*(): the
+    // owner the masks give a track / an insert now.
+    void transfer_( std::size_t ti, twLiveOwnerEntry to, twLiveEdge e );
+    void ownersAdopt_( bool tailChanged );
+    void observeTail_();
+    void ownersPostJoin_( const std::vector<char> &m,
+                          const std::vector<twLiveJoin::Rechase> &rech );
+    void ownersReleaseJoin_();
+    void ownersTakeTail_();
+    void ownersGiveTail_();
+    twLiveOwnerEntry maskView_( std::size_t ti ) const;
+    twLiveOwnerEntry maskViewInsert_( std::size_t ti, const audio::twPluginSlotProcessor *p ) const;
+    twLiveOwnerEntry tableInsert_( std::size_t ti, const audio::twPluginSlotProcessor *p ) const;
+    void shadowCheck_();
+    twLiveOwnerTable              owners_;
+    std::uint16_t                 joinJob_ = 0, tailJob_ = 0;   // the current jobs' ids
+    std::uint16_t                 jobSeq_  = 0;
+    const twLiveTail             *tailSeenOf_ = nullptr;
+    int                           tailSeen_   = -1;   // twLiveTail::State seen, -1 = no tail
+    std::vector<int>              ownCarried_, ownLeft_;
+    std::vector<twLiveOwnerEntry> ownOld_;
+    std::vector<char>             ownTaken_;   // ownersTakeTail_()'s set
+    bool                          ownLogged_ = false;
+    std::atomic<std::uint64_t>    ownerShadow_{ 0 };
+    std::atomic<std::uint64_t>    ownerEdges_[(std::size_t)twLiveEdge::kCount] = {};
+    std::atomic<std::uint64_t>    ownerCounts_[4] = {};
+    std::atomic<std::uint64_t>    ownerOverrideN_{ 0 };
+    std::atomic<std::uint64_t>    ownerIdDups_{ 0 };
+    std::atomic<std::uint64_t>    ownerConflicts_{ 0 };
+
 };
 
 #endif  // _TW_LIVE_PUMP_H_

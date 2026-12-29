@@ -35,6 +35,17 @@ inline void observe( const twPluginSlotProcessor *p, twSlotCall::Method m,
     c.len    = len;
     fn( c, g_slotObserverCtx.load( std::memory_order_relaxed ) );
 }
+// QBX-499 (plan 61 M1, P5 / playback inv. 40): EVERY BLOCKING TAKE OF THE
+// SLOT'S MUTEX is reported too, before the lock is taken, as a twSlotCall of
+// a locking method (from = len = 0), so the sweep can join the calls the
+// PUMP makes against its owner table: a pump call that takes the mutex of a
+// processor the pump does not own is a pump-blocking call. The try-locks
+// (the latency poll) never block and are not reported.
+inline std::mutex &lockSeam( std::mutex &m, const twPluginSlotProcessor *p, twSlotCall::Method k )
+{
+    observe( p, k, 0, 0 );
+    return m;
+}
 }  // namespace
 
 twLiveRoleScope::twLiveRoleScope( twLiveRole role ) : prev_( t_liveRole ) { t_liveRole = role; }
@@ -62,7 +73,7 @@ void twPluginSlotProcessor::setChannelCount( idx_t nChannels )
 {
     if( nChannels < 0 ) nChannels = 0;
 
-    std::lock_guard<std::mutex> lock( mutex_ );
+    std::lock_guard<std::mutex> lock( lockSeam( mutex_, this, twSlotCall::Lock ) );
     if( nChannels == nChannels_ && !instances_.empty() ) return;
 
     nChannels_ = nChannels;
@@ -77,7 +88,7 @@ void twPluginSlotProcessor::setChannelCount( idx_t nChannels )
 // insert's pages through rebuild_nolock()'s bumpParamEpoch_nolock().
 void twPluginSlotProcessor::setFactory( Factory factory )
 {
-    std::lock_guard<std::mutex> lock( mutex_ );
+    std::lock_guard<std::mutex> lock( lockSeam( mutex_, this, twSlotCall::Lock ) );
     factory_ = std::move( factory );
     // Reset the once-per-slot log gate: the new factory may map differently, and
     // that verdict is worth one line again.
@@ -87,25 +98,25 @@ void twPluginSlotProcessor::setFactory( Factory factory )
 
 idx_t twPluginSlotProcessor::channelCount() const
 {
-    std::lock_guard<std::mutex> lock( mutex_ );
+    std::lock_guard<std::mutex> lock( lockSeam( mutex_, this, twSlotCall::ChannelCount ) );
     return nChannels_;
 }
 
 void twPluginSlotProcessor::attachTap( const std::shared_ptr<twPluginInsert> &tap )
 {
-    std::lock_guard<std::mutex> lock( mutex_ );
+    std::lock_guard<std::mutex> lock( lockSeam( mutex_, this, twSlotCall::Lock ) );
     tap_ = tap;
 }
 
 twPluginSlotMode twPluginSlotProcessor::mode() const
 {
-    std::lock_guard<std::mutex> lock( mutex_ );
+    std::lock_guard<std::mutex> lock( lockSeam( mutex_, this, twSlotCall::Lock ) );
     return mode_;
 }
 
 twPluginSlotState twPluginSlotProcessor::state() const
 {
-    std::lock_guard<std::mutex> lock( mutex_ );
+    std::lock_guard<std::mutex> lock( lockSeam( mutex_, this, twSlotCall::Lock ) );
     return state_;
 }
 
@@ -120,7 +131,7 @@ void twPluginSlotProcessor::setBypass( bool bypass )
 std::uint32_t twPluginSlotProcessor::bypassDelayFrames() const
 {
     if( !bypass_.load( std::memory_order_acquire ) ) return 0;
-    std::lock_guard<std::mutex> lock( mutex_ );
+    std::lock_guard<std::mutex> lock( lockSeam( mutex_, this, twSlotCall::Lock ) );
     if( isGenerator_ || instances_.empty() || mode_ == twPluginSlotMode::Transparent )
         return 0;
     return latency_.load( std::memory_order_acquire );
@@ -128,14 +139,14 @@ std::uint32_t twPluginSlotProcessor::bypassDelayFrames() const
 
 void twPluginSlotProcessor::bumpParamEpoch()
 {
-    std::lock_guard<std::mutex> lock( mutex_ );
+    std::lock_guard<std::mutex> lock( lockSeam( mutex_, this, twSlotCall::Lock ) );
     bumpParamEpoch_nolock();
 }
 
 std::size_t twPluginSlotProcessor::applyToInstances(
     const std::function<void( twPlugin & )> &fn )
 {
-    std::lock_guard<std::mutex> lock( mutex_ );
+    std::lock_guard<std::mutex> lock( lockSeam( mutex_, this, twSlotCall::Lock ) );
     std::size_t n = 0;
     if( fn ) {
         for( const std::unique_ptr<twPlugin> &p : instances_ ) {
@@ -157,7 +168,7 @@ std::size_t twPluginSlotProcessor::applyToInstances(
 void twPluginSlotProcessor::setRoutedOutBuses( std::uint32_t busMask )
 {
     busMask &= ~1u;   // bit 0 is the main bus: the track's own output, never routed
-    std::lock_guard<std::mutex> lock( mutex_ );
+    std::lock_guard<std::mutex> lock( lockSeam( mutex_, this, twSlotCall::Lock ) );
     if( busMask == routedMask_ ) return;
     routedMask_ = busMask;
     loggedAuxUnroutable_ = false;
@@ -196,13 +207,13 @@ void twPluginSlotProcessor::setRoutedOutBuses( std::uint32_t busMask )
 
 std::uint32_t twPluginSlotProcessor::routedOutBuses() const
 {
-    std::lock_guard<std::mutex> lock( mutex_ );
+    std::lock_guard<std::mutex> lock( lockSeam( mutex_, this, twSlotCall::Lock ) );
     return routedMask_;
 }
 
 std::vector<twAuxBusSlice> twPluginSlotProcessor::auxLayout() const
 {
-    std::lock_guard<std::mutex> lock( mutex_ );
+    std::lock_guard<std::mutex> lock( lockSeam( mutex_, this, twSlotCall::Lock ) );
     return auxLayout_;
 }
 
@@ -292,7 +303,7 @@ const char *twKeyMappingName( twKeyMapping m )
 void twPluginSlotProcessor::setKeyChannels( idx_t keyChannels )
 {
     if( keyChannels < 0 ) keyChannels = 0;
-    std::lock_guard<std::mutex> lock( mutex_ );
+    std::lock_guard<std::mutex> lock( lockSeam( mutex_, this, twSlotCall::Lock ) );
     if( keyChannels == keyChannels_ ) return;
     keyChannels_      = keyChannels;
     loggedKeyRefused_ = false;
@@ -329,19 +340,19 @@ void twPluginSlotProcessor::setKeyChannels( idx_t keyChannels )
 
 idx_t twPluginSlotProcessor::keyChannels() const
 {
-    std::lock_guard<std::mutex> lock( mutex_ );
+    std::lock_guard<std::mutex> lock( lockSeam( mutex_, this, twSlotCall::Lock ) );
     return keyChannels_;
 }
 
 twKeyMapping twPluginSlotProcessor::keyMapping() const
 {
-    std::lock_guard<std::mutex> lock( mutex_ );
+    std::lock_guard<std::mutex> lock( lockSeam( mutex_, this, twSlotCall::Lock ) );
     return keyMapping_;
 }
 
 std::string twPluginSlotProcessor::describeKey() const
 {
-    std::lock_guard<std::mutex> lock( mutex_ );
+    std::lock_guard<std::mutex> lock( lockSeam( mutex_, this, twSlotCall::Lock ) );
     return "keyChannels=" + std::to_string( (long long)keyChannels_ ) +
            "|busChannels=" + std::to_string( (unsigned)keyBusChannels_ ) +
            "|mapping=" + twKeyMappingName( keyMapping_ );
@@ -460,7 +471,7 @@ const float *const *const *twPluginSlotProcessor::inBusArrayForChunk_nolock(
 void twPluginSlotProcessor::setParamCurves(
     std::map<std::uint32_t, std::shared_ptr<const twAutomationCurve> > curves )
 {
-    std::lock_guard<std::mutex> lock( mutex_ );
+    std::lock_guard<std::mutex> lock( lockSeam( mutex_, this, twSlotCall::Lock ) );
     if( paramCurves_ == curves ) return;
     paramCurves_ = std::move( curves );
 
@@ -485,7 +496,7 @@ void twPluginSlotProcessor::setParamCurves(
 
 bool twPluginSlotProcessor::hasParamCurves() const
 {
-    std::lock_guard<std::mutex> lock( mutex_ );
+    std::lock_guard<std::mutex> lock( lockSeam( mutex_, this, twSlotCall::Lock ) );
     return !paramCurves_.empty();
 }
 
@@ -556,13 +567,13 @@ void twPluginSlotProcessor::buildAutomationChunk_nolock( offset_t chunkStart,
 
 bool twPluginSlotProcessor::isGenerator() const
 {
-    std::lock_guard<std::mutex> lock( mutex_ );
+    std::lock_guard<std::mutex> lock( lockSeam( mutex_, this, twSlotCall::IsGenerator ) );
     return isGenerator_;
 }
 
 void twPluginSlotProcessor::setEventSource( std::shared_ptr<const twEventSource> source )
 {
-    std::lock_guard<std::mutex> lock( mutex_ );
+    std::lock_guard<std::mutex> lock( lockSeam( mutex_, this, twSlotCall::Lock ) );
     if( events_ == source ) return;
     events_ = std::move( source );
     // What the generator produces just changed at every position, so the pages
@@ -579,13 +590,13 @@ void twPluginSlotProcessor::setEventSource( std::shared_ptr<const twEventSource>
 
 bool twPluginSlotProcessor::hasEventSource() const
 {
-    std::lock_guard<std::mutex> lock( mutex_ );
+    std::lock_guard<std::mutex> lock( lockSeam( mutex_, this, twSlotCall::Lock ) );
     return events_ != nullptr;
 }
 
 void twPluginSlotProcessor::setTempoMap( const twTempoMap &map, bool valid )
 {
-    std::lock_guard<std::mutex> lock( mutex_ );
+    std::lock_guard<std::mutex> lock( lockSeam( mutex_, this, twSlotCall::Lock ) );
     if( tempoValid_ == valid && tempo_ == map ) return;
     tempo_      = map;
     tempoValid_ = valid;
@@ -596,7 +607,7 @@ void twPluginSlotProcessor::setTempoMap( const twTempoMap &map, bool valid )
 
 std::uint32_t twPluginSlotProcessor::tailFrames() const
 {
-    std::lock_guard<std::mutex> lock( mutex_ );
+    std::lock_guard<std::mutex> lock( lockSeam( mutex_, this, twSlotCall::Lock ) );
     std::uint32_t t = 0;
     for( const std::unique_ptr<twPlugin> &p : instances_ )
         if( p ) t = std::max( t, p->tailFrames() );
@@ -609,7 +620,7 @@ std::uint32_t twPluginSlotProcessor::tailFrames() const
 // which is the determinism hole the P3c run barrier closes by calling here.
 void twPluginSlotProcessor::forgetContinuity()
 {
-    std::lock_guard<std::mutex> lock( mutex_ );
+    std::lock_guard<std::mutex> lock( lockSeam( mutex_, this, twSlotCall::Forget ) );
     haveLastEnd_ = false;
     haveFrozenRun_ = false;   // QBX-439: the run is gone with it
 }
@@ -675,7 +686,7 @@ void twPluginSlotProcessor::resetLiveOwnedCounters()
 
 void twPluginSlotProcessor::setLiveOwned( bool owned )
 {
-    std::lock_guard<std::mutex> lock( mutex_ );
+    std::lock_guard<std::mutex> lock( lockSeam( mutex_, this, twSlotCall::Lock ) );
     if( liveOwned_ == owned ) return;
     liveOwned_ = owned;
     liveOwnedFlag_.store( owned, std::memory_order_release );
@@ -694,25 +705,25 @@ void twPluginSlotProcessor::setLiveOwned( bool owned )
 
 void twPluginSlotProcessor::setLiveEventSource( std::shared_ptr<const twEventSource> source )
 {
-    std::lock_guard<std::mutex> lock( mutex_ );
+    std::lock_guard<std::mutex> lock( lockSeam( mutex_, this, twSlotCall::Lock ) );
     liveEvents_ = std::move( source );
 }
 
 bool twPluginSlotProcessor::hasLiveEventSource() const
 {
-    std::lock_guard<std::mutex> lock( mutex_ );
+    std::lock_guard<std::mutex> lock( lockSeam( mutex_, this, twSlotCall::Lock ) );
     return (bool) liveEvents_;
 }
 
 void twPluginSlotProcessor::setLiveTransport( const twLiveTransport &tx )
 {
-    std::lock_guard<std::mutex> lock( mutex_ );
+    std::lock_guard<std::mutex> lock( lockSeam( mutex_, this, twSlotCall::Transport ) );
     liveTx_ = tx;
 }
 
 twLiveTransport twPluginSlotProcessor::liveTransport() const
 {
-    std::lock_guard<std::mutex> lock( mutex_ );
+    std::lock_guard<std::mutex> lock( lockSeam( mutex_, this, twSlotCall::Lock ) );
     return liveTx_;
 }
 
@@ -773,13 +784,13 @@ void twPluginSlotProcessor::bumpParamEpoch_nolock()
 
 twPlugin *twPluginSlotProcessor::plugin() const
 {
-    std::lock_guard<std::mutex> lock( mutex_ );
+    std::lock_guard<std::mutex> lock( lockSeam( mutex_, this, twSlotCall::Lock ) );
     return instances_.empty() ? nullptr : instances_[0].get();
 }
 
 std::vector<twPlugin *> twPluginSlotProcessor::plugins() const
 {
-    std::lock_guard<std::mutex> lock( mutex_ );
+    std::lock_guard<std::mutex> lock( lockSeam( mutex_, this, twSlotCall::Lock ) );
     std::vector<twPlugin *> out;
     out.reserve( instances_.size() );
     for( const std::unique_ptr<twPlugin> &p : instances_ )
@@ -1090,7 +1101,7 @@ twPluginSlotProcessor::LatencyRead twPluginSlotProcessor::settleAfterHostEdit()
 twPluginSlotProcessor::LatencyRead twPluginSlotProcessor::rereadLatency()
 {
     LatencyRead r;
-    std::lock_guard<std::mutex> lock( mutex_ );
+    std::lock_guard<std::mutex> lock( lockSeam( mutex_, this, twSlotCall::Lock ) );
     // A request outstanding now is answered by THIS read: a look is, and a
     // restart the state load made an instance ask for is honoured here.
     const std::uint32_t asked = takeRequests_nolock();
@@ -1126,7 +1137,7 @@ void twPluginSlotProcessor::ensureScratch_nolock()
 
 void twPluginSlotProcessor::resetInstances()
 {
-    std::lock_guard<std::mutex> lock( mutex_ );
+    std::lock_guard<std::mutex> lock( lockSeam( mutex_, this, twSlotCall::Lock ) );
     resetInstances_nolock();
     haveLastEnd_ = false;
     haveFrozenRun_ = false;   // QBX-439: the run is gone with it
@@ -1489,7 +1500,7 @@ std::atomic<int> g_liveChaseDelayCount{ 0 };
 
 void twPluginSlotProcessor::setLiveChaseHookForTest( std::function<void( offset_t )> hook )
 {
-    std::lock_guard<std::mutex> lock( mutex_ );
+    std::lock_guard<std::mutex> lock( lockSeam( mutex_, this, twSlotCall::Lock ) );
     liveChaseHook_ = std::move( hook );
 }
 
@@ -1511,7 +1522,7 @@ void twPluginSlotProcessor::delayLiveChasesForTest( int ms, int count )
 // forgets continuity itself) - the caller forgets continuity instead.
 bool twPluginSlotProcessor::chaseLive( offset_t startPos, int sampleRate, std::uint32_t lag )
 {
-    std::lock_guard<std::mutex> lock( mutex_ );
+    std::lock_guard<std::mutex> lock( lockSeam( mutex_, this, twSlotCall::Lock ) );
     if( !isGenerator_ || !liveOwned_ || instances_.empty() ) return false;
     if( !twRtThreadGuard::onLiveThread() ) return false;
     if( sampleRate > 0 && sampleRate != preparedRate_ ) return false;
@@ -1556,7 +1567,7 @@ void twPluginSlotProcessor::catchUpGenerator_nolock( offset_t mat, int sampleRat
 bool twPluginSlotProcessor::catchUpLive( offset_t startPos, int sampleRate,
                                          std::uint32_t lag, length_t maxGap )
 {
-    std::lock_guard<std::mutex> lock( mutex_ );
+    std::lock_guard<std::mutex> lock( lockSeam( mutex_, this, twSlotCall::Lock ) );
     if( !liveOwned_ || instances_.empty() || !haveLastEnd_ ) return false;
     if( !twRtThreadGuard::onLiveThread() ) return false;
     if( sampleRate > 0 && sampleRate != preparedRate_ ) return false;
@@ -1587,7 +1598,7 @@ bool twPluginSlotProcessor::renderLiveFadeOut( sample_t **out, length_t len, off
                                                int sampleRate, std::uint32_t lag )
 {
     if( !out || len <= 0 ) return false;
-    std::lock_guard<std::mutex> lock( mutex_ );
+    std::lock_guard<std::mutex> lock( lockSeam( mutex_, this, twSlotCall::Lock ) );
     if( !isGenerator_ || !liveOwned_ || instances_.empty() || !haveLastEnd_ ) return false;
     if( !twRtThreadGuard::onLiveThread() ) return false;
     if( sampleRate > 0 && sampleRate != preparedRate_ ) return false;
@@ -1951,7 +1962,7 @@ length_t twPluginSlotProcessor::effectPreRoll_nolock( offset_t startPos, int sam
 
 length_t twPluginSlotProcessor::effectPreRollFrames( offset_t startPos, int sampleRate ) const
 {
-    std::lock_guard<std::mutex> lock( mutex_ );
+    std::lock_guard<std::mutex> lock( lockSeam( mutex_, this, twSlotCall::Lock ) );
     // The insert's renders are never live catch-ups: only the pump's are, and
     // the pump hands no pre-roll input.
     return effectPreRoll_nolock( startPos, sampleRate, false );
@@ -2030,7 +2041,7 @@ void twPluginSlotProcessor::render( const sample_t *const *in, sample_t **out,
     if( preRollWanted ) *preRollWanted = 0;
     if( len <= 0 ) return;
 
-    std::lock_guard<std::mutex> lock( mutex_ );
+    std::lock_guard<std::mutex> lock( lockSeam( mutex_, this, twSlotCall::Lock ) );
 
     // D10 (M4): this render's Lin, cleared on every exit like keyIn_.
     struct LagGuard {

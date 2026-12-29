@@ -3612,6 +3612,23 @@ QString SLiveMonitor::describe() const
     // EpochResummed, because each one is the whole master.
     s += QStringLiteral( " closurePrimes=%1/%2" )
              .arg( (qulonglong) closurePrimes_ ).arg( (qulonglong) closurePlans_ );
+    // APPENDED (QBX-499, plan 61 M1, playback invs. 38-40): the pump's OWNER
+    // TABLE (shadow mode: the masks still decide) - its entries per owner and
+    // its re-chase overrides as of the pump's last wake, the transfers it
+    // mirrored (cumulative, this lane's pump), and its disagreements with
+    // the masks (0 is the rule; every qxa case asserts the process total).
+    if( pump_ )
+        s += QStringLiteral( " owners=pump:%1/join:%2/tail:%3/freeze:%4/overrides:%5"
+                             " transfers=%6 ownerShadow=%7" )
+                 .arg( (qulonglong) pump_->ownerCount( twLiveOwner::Pump ) )
+                 .arg( (qulonglong) pump_->ownerCount( twLiveOwner::Join ) )
+                 .arg( (qulonglong) pump_->ownerCount( twLiveOwner::Tail ) )
+                 .arg( (qulonglong) pump_->ownerCount( twLiveOwner::Freeze ) )
+                 .arg( (qulonglong) pump_->ownerOverrides() )
+                 .arg( (qulonglong) pump_->ownerTransfers() )
+                 .arg( (qulonglong) pump_->ownerShadowDisagreements() );
+    else
+        s += QStringLiteral( " owners=none transfers=0 ownerShadow=0" );
     return s;
 }
 

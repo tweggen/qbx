@@ -10,6 +10,7 @@
 #include "app/model/slink.h"
 #include "app/model/splacements.h"
 #include "tw/graph/tw_freeze_context.h"
+#include "tw/playback/twlivepump.h"
 #include <QCoreApplication>
 #include <QDomDocument>
 #include <QFile>
@@ -255,6 +256,23 @@ SActionRunner::Result SActionRunner::run(SActionScript &script, SApplication &ap
             QString("%1 main-thread-only call(s) ran off the main thread "
                     "(twRtThreadGuard::mainThreadRefusals; the log names the "
                     "first)").arg((qulonglong) offMain));
+    }
+
+    // Step 8: THE LIVE LANE'S OWNER TABLE AGREED WITH THE MASKS (QBX-499,
+    // plan 61 M1, playback inv. 38). The table runs in shadow mode: the
+    // masks decide, the table mirrors every transfer, and every pump wake
+    // compares the two. A process-wide invariant like Step 7's, asked of
+    // every case so that every live_* case gates it; after the teardown,
+    // which stops the pump.
+    const std::uint64_t shadow = LiveGraphPump::ownerShadowDisagreementsTotal();
+    const std::uint64_t idDups = LiveGraphPump::ownerIdentityDuplicatesTotal();
+    if (shadow > 0 || idDups > 0) {
+        result.passed = false;
+        result.failures.append(
+            QString("the live pump's owner table disagreed with the masks %1 time(s), "
+                    "and %2 adopted plan(s) held a duplicate track identity "
+                    "(LiveGraphPump::ownerShadowDisagreementsTotal; the log names "
+                    "the first)").arg((qulonglong) shadow).arg((qulonglong) idDups));
     }
 
     return result;

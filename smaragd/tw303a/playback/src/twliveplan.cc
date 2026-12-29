@@ -1,4 +1,5 @@
 #include "tw/playback/twliveplan.h"
+#include "tw/playback/twliveowner.h"
 
 #include "tw/core/twlog.h"
 #include "tw/graph/twcomponent.h"
@@ -29,6 +30,18 @@ bool twLivePlan::finalize( const twLivePlan *previous )
                  outputTrack, (int)tracks.size() );
         outputTrack = -1;
         return false;
+    }
+
+    // QBX-499 (plan 61 M1, playback inv. 38): THE TRACKS' IDENTITIES - the
+    // key when non-zero, else the first insert - by which the pump's owner
+    // table is remapped at adoption. Duplicates are counted (a gate asserts
+    // 0); a track with neither has no identity and is not counted.
+    identityDuplicates = 0;
+    for( std::size_t i = 0; i < tracks.size(); ++i ) {
+        const twLiveOwnerTable::Identity a = twLiveOwnerTable::identityOf( *this, i );
+        if( !a.any() ) continue;
+        for( std::size_t j = 0; j < i; ++j )
+            if( twLiveOwnerTable::identityOf( *this, j ) == a ) { ++identityDuplicates; break; }
     }
 
     // TOPOLOGICAL ORDER IS A PRECONDITION, not a hope: the pump renders the

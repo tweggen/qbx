@@ -157,15 +157,23 @@ private:
 
 class twPluginSlotProcessor;
 struct twSlotCall {
-    enum Method : int { Render = 0, Refused = 1, Chase = 2, CatchUp = 3, FadeOut = 4 };
+    enum Method : int { Render = 0, Refused = 1, Chase = 2, CatchUp = 3, FadeOut = 4,
+                        // QBX-499 (plan 61 M1, P5): a blocking take of the
+                        // slot's mutex, reported BEFORE the lock (from = len
+                        // = 0) - by the four methods the pump calls most by
+                        // name, every other one as Lock. Never a run advance:
+                        // the sweep's P1 skips them (isLock()).
+                        Lock = 5, IsGenerator = 6, ChannelCount = 7, Forget = 8, Transport = 9 };
+    static bool isLock( Method m ) { return m >= Lock; }
     const twPluginSlotProcessor *proc   = nullptr;
     Method                       method = Render;
     twLiveRole                   role   = twLiveRole::None;
     offset_t                     from   = 0;
     length_t                     len    = 0;
 };
-// Called on the rendering thread, under the slot's own lock; it must not call
-// back into the slot.
+// Called on the calling thread - under the slot's own lock for a run advance,
+// just before taking it for a locking method (twSlotCall::isLock()); it must
+// not call back into the slot.
 using twSlotObserverFn = void ( * )( const twSlotCall &call, void *ctx );
 
 // The stateful core of one plugin slot: it owns the twPlugin instance(s), the
