@@ -64,7 +64,25 @@ std::size_t AudioRing::push(const float *interleaved, std::size_t frames)
 
     head_.store(h + n, std::memory_order_release);
     pushed_.fetch_add(n, std::memory_order_relaxed);
+    // QBX-529: wake a consumer that waits for frames, after the release store
+    // that publishes them. Only once someone has waited (signalWanted_).
+    if (signalWanted_.load(std::memory_order_acquire)) {
+        posts_.fetch_add(1, std::memory_order_relaxed);
+        signal_.post();
+    }
     return n;
+}
+
+bool AudioRing::waitForData(std::int64_t timeoutNs)
+{
+    // Armed BEFORE the check: a push that lands between the check and the
+    // wait then posts, and the wait returns at once instead of timing out.
+    // The flag is sticky, so the only window this ordering leaves (the very
+    // first wait, against a push whose flag load is reordered before it) can
+    // cost one timeout - the poll this replaces - and never a lost frame.
+    signalWanted_.store(true, std::memory_order_release);
+    if (availableFrames() > 0) return true;
+    return signal_.waitFor(timeoutNs);
 }
 
 std::size_t AudioRing::pop(float *interleaved, std::size_t frames)

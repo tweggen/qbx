@@ -239,6 +239,12 @@ const Fixture kFixtures[] = {
     { "assert-audio-energy",
       "<assert-audio-energy filename='r.wav' minRms='0.09' maxRms='0.11'"
       " startFrame='48000' frameCount='96000' channel='1'/>" },
+    // QBX-529
+    { "assert-audio-holes",
+      "<assert-audio-holes filename='r.wav' channel='1' startFrame='1024' frameCount='96000'"
+      " threshold='0.001' minFrames='128' maxFrames='2048' minHoles='1' maxHoles='2'/>" },
+    { "set-input-late-block",
+      "<set-input-late-block block='5' ms='25.5'/>" },
     { "assert-audio-peak",
       "<assert-audio-peak filename='r.wav' maxPeak='0.5' startFrame='1024'"
       " frameCount='2048' channel='0'/>" },

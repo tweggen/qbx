@@ -96,6 +96,14 @@ public:
     // Capture-thread / ring diagnostics. Zero for a backend that has neither.
     virtual AudioInputStats stats() const { return {}; }
 
+    // QBX-529: block the read() consumer until the device has pushed frames or
+    // `timeoutNs` has passed: 1 = frames are readable or a push woke it, 0 =
+    // timed out, -1 = this backend has no wake (the caller polls, as before).
+    // Every ring-backed backend forwards to its AudioRing::waitForData(), so a
+    // delivered block is seen at once instead of up to half a block later.
+    // Same thread as read().
+    virtual int waitForData(std::int64_t /*timeoutNs*/) { return -1; }
+
     // The steady-clock host time (MidiOutScheduler::hostNowNs()) at which the
     // device's frame 0 was recorded, when the backend KNOWS it -- the file
     // backend paces on that clock, so its frame k was recorded at
@@ -193,6 +201,15 @@ std::unique_ptr<AudioInput> createAudioInput();
 
 // The same selection, explicitly. `backend` empty == read the environment.
 std::unique_ptr<AudioInput> createAudioInput(const std::string &backend);
+
+// TEST SEAM (QBX-529): in the NEXT file-input session to start (startCapture),
+// deliver block `block` (0 = the first) `lateNs` late; the blocks after it
+// keep their own schedule, so the next one lands right behind it. One shot:
+// consumed by the session that takes it. The device stays sequential: a delay
+// past one block period also holds back the blocks behind it.
+void setFileInputLateBlockForTest(std::uint64_t block, std::int64_t lateNs);
+// How many blocks the seam has delayed so far, process-wide.
+std::uint64_t fileInputLateBlocksForTest();
 
 }  // namespace audio
 

@@ -22,6 +22,7 @@
 #include "app/testkit/smidiintestactions.h"
 #include "app/testkit/stestfilepath.h"
 #include "tw/analysis/audio_analysis.h"
+#include "tw/devices/audio_input.h"
 #include "tw/devices/capture_backend.h"
 #include "tw/graph/tw_freeze_context.h"
 #include "tw/playback/twspeaker.h"
@@ -1930,6 +1931,133 @@ bool SAssertMetronomeClicksAction::readXml( const QDomElement &elem, int )
     return true;
 }
 
+// --- set-input-late-block (QBX-529 test seam) -------------------------------
+
+QStringList SSetInputLateBlockAction::knownAttributes() const
+{
+    return { QStringLiteral( "block" ), QStringLiteral( "ms" ) };
+}
+
+SApplyResult SSetInputLateBlockAction::apply( SProject * )
+{
+    audio::setFileInputLateBlockForTest( (std::uint64_t) block_,
+                                         (std::int64_t)( ms_ * 1e6 ) );
+    qWarning() << "set-input-late-block: TEST FAULT - the next file-input session delivers"
+               << "block" << block_ << ms_ << "ms late";
+    return { true, nullptr };
+}
+
+void SSetInputLateBlockAction::writeXml( QDomElement &elem ) const
+{
+    elem.setAttribute( "block", QString::number( block_ ) );
+    elem.setAttribute( "ms", QString::number( ms_ ) );
+}
+
+bool SSetInputLateBlockAction::readXml( const QDomElement &elem, int )
+{
+    bool ok1 = false, ok2 = false;
+    block_ = elem.attribute( "block", "8" ).toLongLong( &ok1 );
+    ms_    = elem.attribute( "ms", "30" ).toDouble( &ok2 );
+    return ok1 && ok2 && block_ >= 0 && ms_ > 0.0;
+}
+
+// --- assert-audio-holes (QBX-529) --------------------------------------------
+
+QStringList SAssertAudioHolesAction::knownAttributes() const
+{
+    return { QStringLiteral( "filename" ), QStringLiteral( "channel" ),
+             QStringLiteral( "startFrame" ), QStringLiteral( "frameCount" ),
+             QStringLiteral( "threshold" ), QStringLiteral( "minFrames" ),
+             QStringLiteral( "maxFrames" ), QStringLiteral( "minHoles" ),
+             QStringLiteral( "maxHoles" ) };
+}
+
+SApplyResult SAssertAudioHolesAction::apply( SProject *project )
+{
+    if( filename_.isEmpty() ) {
+        qWarning() << "assert-audio-holes: filename is required";
+        return { false, nullptr };
+    }
+    QString path;
+    if( !resolveOrReject( filename_, project, "assert-audio-holes", path ) )
+        return { false, nullptr };
+    std::vector<float> x;
+    int rate = 0;
+    std::string err;
+    if( !audio::readAudioRegion( path.toStdString(), startFrame_, frameCount_, channel_,
+                                 x, rate, err ) ) {
+        qWarning() << "assert-audio-holes: cannot read" << path << ":"
+                   << QString::fromStdString( err );
+        return { false, nullptr };
+    }
+    const float thr = (float) threshold_;
+    std::size_t first = x.size(), last = 0;
+    for( std::size_t i = 0; i < x.size(); ++i )
+        if( std::fabs( x[i] ) > thr ) { if( first == x.size() ) first = i; last = i; }
+    int holes = 0;
+    QStringList where;
+    if( first < x.size() ) {
+        std::size_t runStart = 0;
+        bool inRun = false;
+        for( std::size_t i = first; i <= last; ++i ) {
+            const bool quiet = std::fabs( x[i] ) <= thr;
+            if( quiet && !inRun ) { inRun = true; runStart = i; }
+            if( !quiet && inRun ) {
+                inRun = false;
+                const qint64 len = (qint64)( i - runStart );
+                if( len >= minFrames_ && len <= maxFrames_ ) {
+                    ++holes;
+                    where << QStringLiteral( "%1+%2" )
+                                 .arg( (qint64) runStart + startFrame_ ).arg( len );
+                }
+            }
+        }
+    }
+    const bool ok = holes >= minHoles_ && holes <= maxHoles_;
+    const QString msg = QStringLiteral( "assert-audio-holes: %1 channel %2: %3 hole(s) of"
+                                        " %4..%5 frames inside the sounding span [%6, %7)"
+                                        "%8, expected %9..%10" )
+                            .arg( filename_ ).arg( channel_ ).arg( holes )
+                            .arg( minFrames_ ).arg( maxFrames_ )
+                            .arg( first < x.size() ? (qint64) first + startFrame_ : -1 )
+                            .arg( first < x.size() ? (qint64) last + 1 + startFrame_ : -1 )
+                            .arg( where.isEmpty() ? QString()
+                                                  : QStringLiteral( " at " ) + where.join( ' ' ) )
+                            .arg( minHoles_ ).arg( maxHoles_ );
+    if( ok ) qDebug().noquote() << msg;
+    else     qWarning().noquote() << msg;
+    return { ok, nullptr };
+}
+
+void SAssertAudioHolesAction::writeXml( QDomElement &elem ) const
+{
+    elem.setAttribute( "filename", filename_ );
+    elem.setAttribute( "channel", QString::number( channel_ ) );
+    elem.setAttribute( "startFrame", QString::number( startFrame_ ) );
+    elem.setAttribute( "frameCount", QString::number( frameCount_ ) );
+    elem.setAttribute( "threshold", QString::number( threshold_ ) );
+    elem.setAttribute( "minFrames", QString::number( minFrames_ ) );
+    elem.setAttribute( "maxFrames", QString::number( maxFrames_ ) );
+    elem.setAttribute( "minHoles", QString::number( minHoles_ ) );
+    elem.setAttribute( "maxHoles", QString::number( maxHoles_ ) );
+}
+
+bool SAssertAudioHolesAction::readXml( const QDomElement &elem, int )
+{
+    bool ok[8] = {};
+    filename_   = elem.attribute( "filename", "" );
+    channel_    = elem.attribute( "channel", "0" ).toInt( &ok[0] );
+    startFrame_ = elem.attribute( "startFrame", "0" ).toLongLong( &ok[1] );
+    frameCount_ = elem.attribute( "frameCount", "-1" ).toLongLong( &ok[2] );
+    threshold_  = elem.attribute( "threshold", "0.0001" ).toDouble( &ok[3] );
+    minFrames_  = elem.attribute( "minFrames", "256" ).toLongLong( &ok[4] );
+    maxFrames_  = elem.attribute( "maxFrames", "4096" ).toLongLong( &ok[5] );
+    minHoles_   = elem.attribute( "minHoles", "0" ).toInt( &ok[6] );
+    maxHoles_   = elem.attribute( "maxHoles", "0" ).toInt( &ok[7] );
+    for( bool b : ok ) if( !b ) return false;
+    return true;
+}
+
 static const bool s_reg_live_test_actions = (
     SActionRegistry::instance().registerType(
         QStringLiteral( "assert-monitor-latency" ),
@@ -1988,4 +2116,10 @@ static const bool s_reg_live_test_actions = (
     SActionRegistry::instance().registerType(
         QStringLiteral( "assert-metronome-clicks" ),
         []{ return new SAssertMetronomeClicksAction; } ),
+    SActionRegistry::instance().registerType(
+        QStringLiteral( "set-input-late-block" ),
+        []{ return new SSetInputLateBlockAction; } ),
+    SActionRegistry::instance().registerType(
+        QStringLiteral( "assert-audio-holes" ),
+        []{ return new SAssertAudioHolesAction; } ),
     true );

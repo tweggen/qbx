@@ -111,6 +111,17 @@ std::int32_t WinMultiInput::read(float *interleaved, std::size_t frameCount)
     return in ? in->read(interleaved, frameCount) : -1;
 }
 
+int WinMultiInput::waitForData(std::int64_t timeoutNs)
+{
+    // QBX-529: forwarded like read() - the active backend's ring wakes it.
+    AudioInput *in = nullptr;
+    {
+        std::lock_guard<std::mutex> lk(mutex_);
+        in = active_();
+    }
+    return in ? in->waitForData(timeoutNs) : -1;
+}
+
 int WinMultiInput::requestChannels(std::uint64_t mask)
 {
     std::lock_guard<std::mutex> lk(mutex_);

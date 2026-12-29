@@ -553,6 +553,7 @@ tw_module(devices
         devices/include/tw/devices/capture_backend.h
         devices/include/tw/devices/audio_input.h
         devices/include/tw/devices/audio_ring.h
+        devices/include/tw/devices/data_signal.h
         devices/include/tw/devices/midi_output.h
         devices/include/tw/devices/midi_input.h
         devices/include/tw/devices/midi_out_scheduler.h
@@ -567,6 +568,7 @@ tw_module(devices
         devices/src/capture_backend.cc
         devices/src/audio_input.cc
         devices/src/audio_ring.cc
+        devices/src/data_signal.cc
         devices/src/file_input.cc
         devices/src/file_input.h
         devices/src/precise_waiter.cc
@@ -1423,6 +1425,10 @@ tw_module_test(loopback_test                record/tests/loopback_test.cc       
 # callback it installs owns its state. A deterministic fake duplex device (no
 # threads, no clock), so it runs everywhere and is NOT RUN_SERIAL.
 tw_module_test(loopback_runner_test         record/tests/loopback_runner_test.cc        tw_record)
+# QBX-529: the live pull's standing margin, through the product's own decision
+# (liveGateTake) on a virtual timeline of scripted device jitter and a late
+# block. No thread, no clock: NOT realtime, NOT RUN_SERIAL.
+tw_module_test(record_live_gate_test        record/tests/live_gate_test.cc              tw_record)
 target_include_directories(record_bridge_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/devices/src)
 set_tests_properties(record_bridge_test PROPERTIES RUN_SERIAL TRUE TIMEOUT 300
     ENVIRONMENT "TW_RECORD_TEST_DIR=${CMAKE_CURRENT_BINARY_DIR}/record-test")

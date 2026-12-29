@@ -78,6 +78,11 @@ struct CaptureBridgeParams {
     // (proposal 21 L3b). Runtime-settable through setLiveEnabled().
     bool liveEnabled = true;
 
+    // QBX-529: the live pull's guard, in frames (see liveGateTake()). -1 ==
+    // one pull's worth, i.e. the first pull waits for TWO blocks and the ring
+    // keeps one block of margin; 0 restores the margin-less pull.
+    std::int64_t  liveGuardFrames = -1;
+
     // --- test seams ------------------------------------------------------
     // An already-open, already-startable input the bridge does NOT own. When
     // set, inputBackend/inputDeviceId are ignored and the caller keeps the
@@ -107,7 +112,31 @@ struct CaptureBridgeStats {
     // what the device LOST, and the two agree only while the resync reaches
     // the ring once per device rather than once per armed track.
     std::uint64_t liveDiscarded  = 0;
+    // APPENDED (QBX-529): bridge-thread waits that ended because the device
+    // pushed (or had frames), and those that ran out their timeout - the
+    // poll they replace. A ring-backed device with a working wake shows
+    // almost every wait in the first.
+    std::uint64_t signalWakes    = 0;
+    std::uint64_t timeoutWakes   = 0;
+    // ...and the live pull's standing margin: pulls the prime refused (the
+    // ring did not yet hold a block plus the guard), and primes completed.
+    std::uint64_t livePrimeWaits = 0;
+    std::uint64_t livePrimes     = 0;
 };
+
+// QBX-529: THE LIVE PULL'S STANDING MARGIN, as a pure function so it can be
+// gated without a thread. How many frames a pull of `frames` may take from a
+// live ring holding `available`:
+//   - until the stream is PRIMED, none - unless the ring holds `frames` plus
+//     `guard`, which primes it and takes `frames`;
+//   - once primed, what there is (a short read stays a short read).
+// So the first pull after an open waits until one block plus the guard has
+// arrived, and every later pull starts with the guard still in the ring: a
+// device block that reaches the ring up to a block late no longer makes the
+// pump render a block of silence (and the monitored input a block later from
+// then on), at the price of the guard in monitoring latency.
+std::size_t liveGateTake( std::size_t available, std::size_t frames,
+                          std::size_t guard, bool &primed );
 
 /**
  * ONE input pump, THREE sinks (proposal 21 L3a, design D7).
@@ -361,6 +390,14 @@ private:
     mutable std::atomic<std::uint64_t> ringUnderruns_{ 0 };
     std::atomic<std::uint64_t> bridgeWakeups_{ 0 };
     std::atomic<std::uint64_t> wavWakeups_{ 0 };
+    std::atomic<std::uint64_t> signalWakes_{ 0 };      // QBX-529
+    std::atomic<std::uint64_t> timeoutWakes_{ 0 };
+    std::atomic<std::uint64_t> livePrimeWaits_{ 0 };
+    std::atomic<std::uint64_t> livePrimes_{ 0 };
+    // The live pull's prime (pump thread; reset by start() and clearLive(),
+    // which are never concurrent with pullLive()).
+    bool          livePrimed_      = false;
+    std::int64_t  liveGuardFrames_ = -1;
 
     // Live-ring pop scratch. Written only by the pump thread inside pullLive.
     std::vector<float> liveScratch_;

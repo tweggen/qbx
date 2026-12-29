@@ -87,6 +87,9 @@
     <assert-audio-energy filename="rederive_audio_b_undone.wav" channel="0"
                          startFrame="110400" frameCount="9600"
                          minRms="0.219393" maxRms="0.242487"/>
+    <!-- QBX-529: no block dropped anywhere in the capture, at the first arm
+         or the undo re-arm (the window above sees a hole only inside it). -->
+    <assert-audio-holes filename="rederive_audio_b_undone.wav" channel="0" maxHoles="0"/>
     <close-project/>
 
     <!-- ............................. C. a02 (regression): a gain-0 effect
@@ -112,6 +115,7 @@
     <assert-audio-energy filename="rederive_audio_d.wav" channel="0"
                          startFrame="110400" frameCount="9600"
                          minRms="0.219393" maxRms="0.242487"/>
+    <assert-audio-holes filename="rederive_audio_d.wav" channel="0" maxHoles="0"/>
     <close-project/>
 
     <!-- ............................. E. a07 (regression): play, stop -->

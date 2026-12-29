@@ -262,6 +262,11 @@ std::int32_t ALSAInput::read(float *interleaved, std::size_t frameCount) {
     return static_cast<std::int32_t>(ring_.pop(interleaved, frameCount));
 }
 
+int ALSAInput::waitForData(std::int64_t timeoutNs) {
+    // QBX-529: the capture thread's push wakes the bridge (AudioRing).
+    return ring_.waitForData(timeoutNs) ? 1 : 0;
+}
+
 AudioInputStats ALSAInput::stats() const {
     AudioInputStats s;
     s.framesPushed = ring_.framesPushed();

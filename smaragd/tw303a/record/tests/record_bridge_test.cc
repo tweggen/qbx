@@ -34,6 +34,10 @@
 //       (start / requestStop / isFinished / createdFiles) over the env-selected
 //       file backend.
 //
+//   (g) QBX-529: THE DEVICE WAKES THE BRIDGE - a delivered block is pullable
+//       from the live ring within a loose 3 ms median, and the bridge's waits
+//       end on the device's signal, not on their timeout.
+//
 // Like devices_input_test this drives a REAL-TIME PACED device, so it measures
 // the machine as much as the code and is RUN_SERIAL. It is threaded — loop it
 // (>= 20 iterations) when touching the bridge.
@@ -44,6 +48,7 @@
 #include "tw/sources/twcapturingsource.h"
 #include "tw/sinks/audio_file_writer.h"
 #include "tw/devices/audio_input.h"
+#include "tw/devices/midi_out_scheduler.h"
 
 #include "file_input.h"          // PRIVATE to tw_devices (src/), see CMakeLists
 
@@ -476,6 +481,79 @@ void testGrowingSource()
 
 }  // namespace
 
+// ---------------------------------------------------------------------------
+// (g) QBX-529: THE DEVICE WAKES THE BRIDGE. A paced FileAudioInput delivers
+// one block per period; a puller pops the live ring as fast as it can (0.2 ms
+// naps) and stamps when each block becomes pullable. The delay from the
+// device's own delivery stamp (its block log) to that moment was the bridge's
+// half-block poll - uniform over 0..10.7 ms, measured p50 5.1 ms - and is now
+// the wake. A LOOSE bound on the median (3 ms), because this is wall clock on
+// a shared box; the counter says which way each wait ended. Block 0 is
+// skipped: the live pull's prime holds it until block 1 is in.
+// ---------------------------------------------------------------------------
+void testDeviceWake( const std::string &fixture, std::size_t frames )
+{
+    std::printf( "\n-- QBX-529: the device wakes the bridge --\n" );
+    audio::FileAudioInput input( fixture );
+    input.setLoop( false );
+    CHECK( input.openDevice() == 0, "wake: the file input opened" );
+    audio::CaptureBridgeParams bp;
+    bp.externalInput  = &input;
+    bp.targetRate     = 48000;
+    bp.capturePages   = false;
+    bp.liveRingFrames = 1u << 17;
+    audio::CaptureBridge bridge;
+    if( !bridge.start( bp ) ) {
+        CHECK( false, "wake: the bridge started" );
+        input.closeDevice();
+        return;
+    }
+    const std::size_t blocks = frames / 1024;
+    std::vector<std::int64_t> seen( blocks, 0 );
+    std::vector<float> l( 1024 ), r( 1024 );
+    float *ptrs[ 2 ] = { l.data(), r.data() };
+    std::size_t pulled = 0;
+    const auto deadline = std::chrono::steady_clock::now() +
+                          std::chrono::milliseconds( (long long)( 8000.0 * frames / 48000.0 ) + 2000 );
+    while( pulled < frames && std::chrono::steady_clock::now() < deadline ) {
+        const std::size_t got = bridge.pullLive( ptrs, 2, 1024 );
+        if( got ) {
+            const std::int64_t now = audio::MidiOutScheduler::hostNowNs();
+            for( std::size_t f = pulled; f < pulled + got; f += 1024 )
+                if( f / 1024 < blocks && !seen[ f / 1024 ] ) seen[ f / 1024 ] = now;
+            pulled += got;
+        } else {
+            std::this_thread::sleep_for( std::chrono::microseconds( 200 ) );
+        }
+    }
+    std::vector<std::int64_t> log;
+    input.blockLog( log );
+    const audio::CaptureBridgeStats st = bridge.stats();
+    bridge.stop();
+    input.closeDevice();
+
+    std::vector<double> lat;
+    for( std::size_t k = 1; k < blocks && k < log.size(); ++k )
+        if( seen[ k ] ) lat.push_back( (double)( seen[ k ] - log[ k ] ) / 1e6 );
+    std::sort( lat.begin(), lat.end() );
+    const double p50 = lat.empty() ? 1e9 : lat[ lat.size() / 2 ];
+    const double p90 = lat.empty() ? 1e9 : lat[ lat.size() * 9 / 10 ];
+    char msg[ 256 ];
+    std::snprintf( msg, sizeof msg,
+                   "wake: device -> pullable p50 %.2f ms < 3 ms (p90 %.2f ms, %zu blocks)",
+                   p50, p90, lat.size() );
+    CHECK( lat.size() + 1 >= blocks - 1 && p50 < 3.0, msg );
+    std::snprintf( msg, sizeof msg,
+                   "wake: the bridge's waits end on the device's signal (%llu signal, "
+                   "%llu timeout, %zu blocks)",
+                   (unsigned long long) st.signalWakes, (unsigned long long) st.timeoutWakes,
+                   blocks );
+    CHECK( st.signalWakes * 10 >= blocks * 8, msg );
+    std::snprintf( msg, sizeof msg, "wake: the live pull primed once (%llu), waiting %llu pull(s)",
+                   (unsigned long long) st.livePrimes, (unsigned long long) st.livePrimeWaits );
+    CHECK( st.livePrimes == 1, msg );
+}
+
 int main()
 {
     // A private scratch directory beside the binary is enough: everything this
@@ -499,6 +577,7 @@ int main()
         const std::string outAll = tmpPath( "rb_out_2ch.wav" );
         const std::string outL   = tmpPath( "rb_out_2ch_left.wav" );
         CHECK( writeFixtureWav( fx, RATE, 2, FRAMES ), "2ch: fixture written" );
+        testDeviceWake( fx, FRAMES );
 
         std::vector<audio::CaptureWavSink> sinks;
         sinks.push_back( { outAll, 0u } );

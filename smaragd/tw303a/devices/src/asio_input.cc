@@ -99,6 +99,20 @@ std::int32_t AsioInput::read(float *interleaved, std::size_t frameCount)
     return (std::int32_t) dev->readInput(interleaved, frameCount);
 }
 
+int AsioInput::waitForData(std::int64_t timeoutNs)
+{
+    // QBX-529: the buffer switch's push into the device's input ring wakes
+    // the bridge. The device pointer is copied under the lock exactly as in
+    // read(), for the same reason.
+    std::shared_ptr<AsioDevice> dev;
+    {
+        std::lock_guard<std::mutex> lk(mutex_);
+        dev = device_;
+    }
+    if (!dev) return -1;
+    return dev->inputRing()->waitForData(timeoutNs) ? 1 : 0;
+}
+
 int AsioInput::requestChannels(std::uint64_t mask)
 {
     std::lock_guard<std::mutex> lk(mutex_);
