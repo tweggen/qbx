@@ -311,7 +311,12 @@ public:
     // output). A plan whose tail tracks do not share one parent drops the tail.
     std::vector<std::uint8_t>   tailMask;
     int                         tailParent = -1;
-    bool masked( int i ) const
+    // QBX-500 (plan 61 M2, playback inv. 43): MEMBERSHIP, NOT OWNERSHIP.
+    // Track i belongs to this plan's tail job: what the tail worker renders,
+    // what the pump sums the tail's block in place of, and what it skips
+    // carrying once the tail runs. Whether the pump may render it NOW is the
+    // owner table's answer (LiveGraphPump::mayRender()), never this one.
+    bool isTailMember( int i ) const
     { return i >= 0 && (std::size_t)i < tailMask.size() && tailMask[(std::size_t)i] != 0; }
 
     // The transport every live-owned processor is rendered under (design D2).

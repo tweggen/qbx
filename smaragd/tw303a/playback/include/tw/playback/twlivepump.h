@@ -329,11 +329,12 @@ public:
     // A join is posted and its tracks are not the pump's yet. Pump thread
     // (or the harness driving it).
     bool joinActiveForTest() const { return join_ && !joinDone_; }
-    // QBX-498 (plan 61 M0, the sweep's oracle P1): the join worker holds `p`
-    // (joinHolds()), and the posted job's state (twLiveJoin::State as an int;
-    // 0 = no job). Read-only. Pump thread (or the harness driving it), while
-    // no wake runs.
-    bool joinHoldsForTest( const audio::twPluginSlotProcessor *p ) const { return joinHolds( p ); }
+    // QBX-498 (plan 61 M0, the sweep's oracle P1): `p` is a processor of the
+    // live join job (isJobProcessor_(): membership, independent of the owner
+    // table the pump decides by), and the posted job's state
+    // (twLiveJoin::State as an int; 0 = no job). Read-only. Pump thread (or
+    // the harness driving it), while no wake runs.
+    bool isJobProcessorForTest( const audio::twPluginSlotProcessor *p ) const { return isJobProcessor_( p ); }
     int  joinStateForTest() const { return join_ ? (int)join_->state() : 0; }
 
     // --- QBX-482 (playback inv. 33): A STAYING TRACK'S RE-CHASE ON THE JOIN
@@ -418,17 +419,19 @@ public:
     // --- QBX-499 (plan 61 M1; playback invs. 38-40): THE OWNER TABLE -------
     //
     // One owner per track of the held plan (Freeze, Pump, the join or the
-    // tail job) and an override per re-chased generator (twliveowner.h). IN
-    // SHADOW MODE: the masks decide (masked(), jm(), rechaseHeld()); the
+    // tail job) and an override per re-chased generator (twliveowner.h). The
     // table MIRRORS each transfer at its edge (transfer_()), and the end of
-    // every renderOneBlock() compares the two views, track by track and
-    // insert by insert (shadowCheck_()). A disagreement is counted here and
-    // in a process-wide total that the qxa runner and playback_test fail on.
+    // every renderOneBlock() compares it with the membership the jobs were
+    // built from, track by track and insert by insert (shadowCheck_()). A
+    // disagreement is counted here and in a process-wide total that the qxa
+    // runner and playback_test fail on.
     //
     // mayRender(): may `who` render track `track` (or its insert `insert`,
-    // whose override wins), by the TABLE. Defined, not consulted: M2 makes
-    // it the pump's one ownership read. Pump thread (or the harness driving
-    // it, while no wake runs).
+    // whose override wins), by the TABLE. QBX-500 (plan 61 M2, inv. 43): THE
+    // PUMP'S ONE OWNERSHIP READ - every render, reposition, pre-roll, carry
+    // and transport application of a track or insert on the pump asks it,
+    // and nothing else. One load per track (plus the short override list).
+    // Pump thread (or the harness driving it, while no wake runs).
     bool mayRender( int track, const audio::twPluginSlotProcessor *insert,
                     twLiveOwner who = twLiveOwner::Pump ) const;
     // TEST SEAM (the sweep's P5): `p`'s owner by the table (its override, or
@@ -545,40 +548,35 @@ private:
     // of the block at `pos` (the buffered block, the hand-back, a cancelled
     // join's tracks coming back); cancelJoin() at a reposition that leaves
     // the timeline; releaseJoin() gives the tracks back to the pump.
-    // `jm(i)`: track i is the join worker's. Pump thread only.
     //
-    // QBX-499 (plan 61 M1, playback inv. 38): jm(), rechaseHeld() and
-    // joinHolds() below - with twLivePlan::masked() - are THE MASKS, and in
-    // M1 they still decide every ownership read the pump makes. The owner
-    // table (owners_, mayRender()) mirrors them: every edge that sets or
-    // clears one of them is mirrored at its site (transfer_(): the join's
-    // post in decideJoin(), its release in releaseJoin(), the adoption's
-    // remap in ownersAdopt_()), and shadowCheck_() compares the two views at
-    // the end of every wake. M2 replaces these reads with mayRender() and
-    // removes rechaseHeld(), joinHolds() and the pump half of joinPumpOwns();
-    // membership (which tracks belong to a job) stays plan data.
+    // QBX-500 (plan 61 M2, playback inv. 43): OWNERSHIP DECIDES. Whether the
+    // pump may render, reposition, pre-roll, carry or apply the transport to
+    // a track or an insert is asked of the owner table alone (mayRender()).
+    // What is left here is MEMBERSHIP - which tracks belong to the posted
+    // job, plan data the job was built from: isJobMember(i) (the join's
+    // tracks of the held plan, rs_.joinMask), read where the pump sums the
+    // job's block or carries its lines at the hand-back, and
+    // isJobProcessor_() (a processor of the live job, an arrival's insert or
+    // a re-chased generator), read only by the shadow check and the sweep's
+    // oracle - never to decide what the pump renders. Pump thread only.
     bool decideJoin( const twLivePlan &plan, offset_t want );
     void adoptJoin();
     void joinBlockAt( const twLivePlan &plan, offset_t pos, length_t block );
     void cancelJoin( const twLivePlan &plan, const char *why );
     void releaseJoin( const twLivePlan &plan, bool forget );
-    bool jm( int i ) const
+    bool isJobMember( int i ) const
     { return i >= 0 && (std::size_t)i < rs_.joinMask.size() && rs_.joinMask[(std::size_t)i] != 0; }
-    // QBX-482: `p` is a staying generator the join worker holds for a
-    // re-chase (from the post to the hand-back or the release). Pump thread.
-    bool rechaseHeld( const audio::twPluginSlotProcessor *p ) const
+    bool isJobProcessor_( const audio::twPluginSlotProcessor *p ) const;
+    // ...and `p` is one of the live job's re-chased generators (membership:
+    // the table's overrides are mirrored from it).
+    bool isJobRechase_( const audio::twPluginSlotProcessor *p ) const
     { return join_ && !joinDone_ && join_->holdsRechase( p ); }
-    // QBX-486: `p` is rendered by the join worker (a re-chased generator, or
-    // an insert of an arriving track): from the post to the hand-back or the
-    // release, the pump never takes its lock. Pump thread.
-    bool joinHolds( const audio::twPluginSlotProcessor *p ) const
-    {
-        if( !join_ || joinDone_ ) return false;
-        if( join_->holdsRechase( p ) ) return true;
-        for( const audio::twPluginSlotProcessor *q : join_->processors() )
-            if( q == p ) return true;
-        return false;
-    }
+    // carryLatencyState()'s rule (inv. 43, T3): the pump carries a track's
+    // delay lines and frozen offsets into the held plan when the track is its
+    // own (mayRender()), and - at the hand-off plan, the tail not running
+    // yet - a departing member's too, so the worker continues them.
+    bool carries_( const twLivePlan &held, int track, bool tailRuns ) const
+    { return mayRender( track, nullptr ) || ( !tailRuns && held.isTailMember( track ) ); }
 
     twLiveMixRing       &ring_;
     const twEngineClock &clock_;
@@ -710,8 +708,9 @@ private:
     std::vector<int>                  rootTailTrack_;
     // (held, so no later tail can reuse its address while the job lives)
     std::shared_ptr<twLiveTail>       tailJoinOf_;
-    // ...whether the pump has any of the job left (else it waits for none of it).
-    bool joinPumpOwns() const;
+    // ...whether the pump plays a part of the job (else it waits for none of
+    // it). QBX-500: asked of the owner table (jobPartOnPump_()).
+    bool jobPartOnPump_() const;
     std::atomic<std::uint64_t> tailJoins_{ 0 };
     std::atomic<std::uint64_t> joinRetargets_{ 0 };
     std::atomic<std::uint64_t> joinDrops_{ 0 };

@@ -571,14 +571,14 @@ bool twLiveTail::handOff( offset_t start, const twLivePlan &planRef,
     // tail (or this hand-off be one): the masked tracks.
     preMask_.assign( plan->tracks.size(), 0 );
     for( std::size_t ti = 0; ti < plan->tracks.size(); ++ti )
-        preMask_[ti] = plan->masked( (int)ti ) ? 1 : 0;
+        preMask_[ti] = plan->isTailMember( (int)ti ) ? 1 : 0;
     rerun_ = reposition;
     if( reposition ) restarts_.fetch_add( 1, std::memory_order_relaxed );
     // The masked tracks' frozen-input state goes with them (the slots line
     // up: `from` was adopted for this same plan).
     if( from.pageBase.size() == rs_.pageBase.size() )
         for( std::size_t ti = 0; ti < plan->tracks.size(); ++ti ) {
-            if( !plan->masked( (int)ti ) ) continue;
+            if( !plan->isTailMember( (int)ti ) ) continue;
             for( std::size_t k = 0; k < plan->tracks[ti].frozenInputs.size(); ++k ) {
                 const std::size_t slot = rs_.pageBase[ti] + k;
                 if( slot >= rs_.heldPages.size() || slot >= from.heldPages.size() ) continue;
@@ -670,11 +670,11 @@ bool twLiveTail::renderBlockImpl( const twLivePlan &plan )
         const offset_t start = start_.load( std::memory_order_relaxed );
         std::int64_t K = 0;
         for( std::size_t ti = 0; ti < plan.tracks.size(); ++ti ) {
-            if( !plan.masked( (int)ti ) ) continue;
+            if( !plan.isTailMember( (int)ti ) ) continue;
             for( const std::shared_ptr<audio::twPluginSlotProcessor> &sp : plan.tracks[ti].inserts )
                 if( sp ) sp->forgetContinuity();
             std::int64_t v = 0;
-            for( int t = (int)ti; t >= 0 && plan.masked( t ); t = plan.tracks[(std::size_t)t].parent ) {
+            for( int t = (int)ti; t >= 0 && plan.isTailMember( t ); t = plan.tracks[(std::size_t)t].parent ) {
                 v += (std::int64_t)plan.tracks[(std::size_t)t].ownLatency +
                      (std::int64_t)plan.tracks[(std::size_t)t].alignDelay;
                 if( plan.tracks[(std::size_t)t].parent <= t ) break;
@@ -683,7 +683,7 @@ bool twLiveTail::renderBlockImpl( const twLivePlan &plan )
         }
         for( std::size_t i = 0; i < plan.delayLineCount(); ++i ) {
             twLivePlan::DelayLine *l = plan.delayLine( i );
-            if( l && plan.masked( l->track ) ) l->timeline = 0;
+            if( l && plan.isTailMember( l->track ) ) l->timeline = 0;
         }
         rs_.posMoves.clear();
         if( plan.sampleRate > 0 )
@@ -700,7 +700,7 @@ bool twLiveTail::renderBlockImpl( const twLivePlan &plan )
         const offset_t start = start_.load( std::memory_order_relaxed );
         const length_t pn = (length_t)std::min<offset_t>( (offset_t)blk, start - prePos_ );
         for( std::size_t i = 0; i < plan.tracks.size(); ++i )
-            if( plan.masked( (int)i ) )
+            if( plan.isTailMember( (int)i ) )
                 twlive::renderLiveTrack( rs_, plan, (int)i, pn, prePos_, nullptr, 0, &preMask_ );
         prePos_ += (offset_t)pn;
         preFrames_.fetch_add( (std::uint64_t)pn, std::memory_order_relaxed );
@@ -711,13 +711,13 @@ bool twLiveTail::renderBlockImpl( const twLivePlan &plan )
             if( audio::twPluginSlotProcessor::restartsHonoured() != preRestarts0_ && prePass_ < 2 ) {
                 ++prePass_;
                 for( std::size_t ti = 0; ti < plan.tracks.size(); ++ti ) {
-                    if( !plan.masked( (int)ti ) ) continue;
+                    if( !plan.isTailMember( (int)ti ) ) continue;
                     for( const std::shared_ptr<audio::twPluginSlotProcessor> &sp : plan.tracks[ti].inserts )
                         if( sp ) sp->forgetContinuity();
                 }
                 for( std::size_t i = 0; i < plan.delayLineCount(); ++i ) {
                     twLivePlan::DelayLine *l = plan.delayLine( i );
-                    if( l && l->slot >= 0 && plan.masked( l->track ) ) l->timeline = 0;
+                    if( l && l->slot >= 0 && plan.isTailMember( l->track ) ) l->timeline = 0;
                 }
                 prePos_       = preFrom_;
                 preRestarts0_ = audio::twPluginSlotProcessor::restartsHonoured();
@@ -748,7 +748,7 @@ bool twLiveTail::renderBlockImpl( const twLivePlan &plan )
     // pump would have rendered them in this block. QBX-488: not a track the
     // join worker still renders (its root's block is summed at its parent).
     for( std::size_t i = 0; i < plan.tracks.size(); ++i )
-        if( plan.masked( (int)i ) && !( i < rs_.joinMask.size() && rs_.joinMask[i] ) )
+        if( plan.isTailMember( (int)i ) && !( i < rs_.joinMask.size() && rs_.joinMask[i] ) )
             twlive::renderLiveTrack( rs_, plan, (int)i, n, pos );
 
     // Their sum, at the buffer's width, with the parent's own channel clamp.

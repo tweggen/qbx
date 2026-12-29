@@ -26,8 +26,10 @@ class twOutputPage;
 // arrays, the retained frozen pages, the read-offset crossfades, the
 // positional moves and a blend scratch. The per-TRACK state - the plan's
 // scratch blocks and its delay lines - lives in the plan and is partitioned by
-// track: the pump renders the tracks the plan's tailMask leaves to it, the
-// worker the masked ones, and no track is ever rendered by both.
+// track: the pump renders the tracks its owner table gives it
+// (LiveGraphPump::mayRender(), playback inv. 43), the tail worker its job's
+// members (the plan's tailMask, twLivePlan::isTailMember()), the join worker
+// its job's, and no track is ever rendered by both.
 
 // QBX-428: a POSITIONAL input (the metronome) whose read offset an adopted plan
 // moved is pulled through pullAcrossMove() from the first block rendered with
@@ -60,17 +62,20 @@ struct twLiveRenderState {
     // feeding a bypass line with an insert's input.
     std::vector<float>                          fadeScratch;
 
-    // THE PUMP renders the tracks the plan's tailMask does NOT name, skips a
-    // masked live child of a track it renders and sums `tailBlock` at the
-    // plan's tailParent in its place. THE TAIL WORKER renders only masked
-    // tracks, whose live children are masked too, and never pulls an input:
+    // THE PUMP renders the tracks its owner table gives it (inv. 43), skips
+    // a live child that is a tail MEMBER (twLivePlan::isTailMember(): the
+    // tail's block stands in for it) and sums `tailBlock` at the plan's
+    // tailParent in its place. THE TAIL WORKER renders only its members,
+    // whose live children are members too, and never pulls an input:
     // a device stream is the pump's alone (twLiveInputSource::pull), and a
     // departing track's monitored input ends at the hand-back.
     bool pump = true;
 
     // QBX-460 (playback inv. 29): THE JOIN. On the pump, 1 for every track its
     // JOIN WORKER renders (an arrival whose chase is off the critical path,
-    // twlivejoin.h): the pump renders none of them and skips such a live
+    // twlivejoin.h): MEMBERSHIP (the pump reads it as isJobMember(); whether
+    // it renders the track is the owner table's answer, which is the job's
+    // from the post to the release), and the sum-side skip of such a live
     // child of a track it renders, summing `joinBlk[child]` in its place
     // (planar, the child's channels, `joinStride` apart; null = silence: the
     // arriving track is still waiting). Empty everywhere else. Sized by the

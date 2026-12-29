@@ -20,13 +20,16 @@ class twLivePlan;
 // its scratch; the unit is the track, not the processor (a folder or an audio
 // track with no insert still has a line).
 //
-// IN M1 THE TABLE IS A SHADOW. The masks (twLivePlan::masked(), the pump's
-// joinMask, rechaseHeld()) still decide everything the pump does; the table
-// MIRRORS each transfer at the edge that makes it (LiveGraphPump::transfer_(),
-// §3.1's table), and a check at the end of every pump wake compares the two
-// views and counts each disagreement (LiveGraphPump::ownerShadowDisagreements()).
-// mayRender() is defined and answers from the table; nothing consults it to
-// decide yet (M2 does).
+// THE TABLE DECIDES ON THE PUMP (QBX-500, plan 61 M2, playback inv. 43). The
+// table MIRRORS each transfer at the edge that makes it
+// (LiveGraphPump::transfer_(), §3.1's table: the authority of each edge stays
+// where it was), and every ownership decision the pump makes - a render, a
+// reposition, a pre-roll, a carry, a catch-up, a transport application - asks
+// mayRender(). A check at the end of every pump wake compares the table with
+// the membership the jobs were built from (twLivePlan::isTailMember(), the
+// pump's isJobMember(), the live job's processors and re-chases) and counts
+// each disagreement (LiveGraphPump::ownerShadowDisagreements()). In M1 (QBX-499)
+// the table was that check's shadow and the masks decided.
 //
 // PUMP-ONLY. The table is indexed by the PUMP's adopted plan and remapped by
 // IDENTITY at each adoption (a track's key when non-zero, else its first

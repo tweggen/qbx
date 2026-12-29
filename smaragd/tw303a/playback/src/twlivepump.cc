@@ -306,25 +306,28 @@ void LiveGraphPump::applyReposition( const twLivePlan &plan, offset_t want,
     // lag and renders it ahead; the pump fades the old run out at `want`,
     // renders the track's other material on every block, and adds the
     // worker's buffer where the generator would have played. The loop below
-    // leaves such a processor alone (rechaseHeld()); one join at a time, so
+    // leaves such a processor alone (its insert override in the owner table,
+    // inv. 43: mayRender() is false for it); one join at a time, so
     // with a job in flight a re-chase is made here as before.
     if( !keepRun ) cancelJoin( plan, "the timeline moves" );
     else if( plan.transport.playing ) (void)decideJoin( plan, want );
     if( !keepRun )
         for( std::size_t i = 0; i < plan.delayLineCount(); ++i ) {
             twLivePlan::DelayLine *l = plan.delayLine( i );
-            if( l && !plan.masked( l->track ) && !jm( l->track ) ) l->timeline = 0;
+            if( l && mayRender( l->track, nullptr ) )
+                l->timeline = 0;
         }
     const offset_t preK = decidePreRoll( plan, keepRun, want );
     bool chased = false;
     for( std::size_t ti = 0; ti < plan.tracks.size(); ++ti ) {
-        if( plan.masked( (int)ti ) || jm( (int)ti ) ) continue;
+        if( !mayRender( (int)ti, nullptr ) ) continue;
         const twLiveTrackPlan &t = plan.tracks[ti];
         const bool preRolled = preK > 0 && ti < preMask_.size() && preMask_[ti];
         for( std::size_t k = 0; k < t.inserts.size(); ++k ) {
             const std::shared_ptr<audio::twPluginSlotProcessor> &sp = t.inserts[k];
             if( !sp ) continue;
-            if( rechaseHeld( sp.get() ) ) continue;   // QBX-482: the join worker's
+            if( !mayRender( (int)ti, sp.get() ) )
+                continue;   // QBX-482: the join worker's (its override)
             if( preRolled ) {
                 chased = true;
                 sp->forgetContinuity();
@@ -413,7 +416,7 @@ offset_t LiveGraphPump::decidePreRoll( const twLivePlan &plan, bool keepRun, off
     if( preMask_.size() != n || preW_.size() != n ) return 0;
     std::fill( preMask_.begin(), preMask_.end(), 0 );
     for( std::size_t ti = 0; ti < n; ++ti ) {
-        if( plan.masked( (int)ti ) || jm( (int)ti ) ) continue;   // QBX-460: the join's own
+        if( !mayRender( (int)ti, nullptr ) ) continue;   // QBX-460: not the pump's
         const twLiveTrackPlan &t = plan.tracks[ti];
         bool fresh = !keepRun;
         if( keepRun ) {
@@ -443,7 +446,7 @@ offset_t LiveGraphPump::decidePreRoll( const twLivePlan &plan, bool keepRun, off
         if( preW_[i] <= 0 ) { preMask_[i] = 0; continue; }
         const twLiveTrackPlan &t = plan.tracks[i];
         for( int c : t.liveChildren )
-            if( c < 0 || c >= (int)n || plan.masked( c ) || jm( c ) || !preMask_[(std::size_t)c] ) {
+            if( c < 0 || c >= (int)n || !mayRender( c, nullptr ) || !preMask_[(std::size_t)c] ) {
                 preMask_[i] = 0;
                 break;
             }
@@ -572,8 +575,9 @@ void LiveGraphPump::settleChaseAccount( offset_t pos, length_t block, bool playi
 
 // QBX-499 (plan 61 M1): THE WAKE, THEN THE SHADOW CHECK. Every wake - a
 // block rendered or not - ends with the owner table compared against the
-// masks (shadowCheck_()), so a transfer mirrored late or never is seen at the
-// wake that made the edge.
+// jobs' membership (shadowCheck_()), so a transfer mirrored late or never is
+// seen at the wake that made the edge. Since M2 (QBX-500) the table is what
+// the wake decided by, so the check is what keeps it honest.
 bool LiveGraphPump::renderOneBlock()
 {
     const bool r = renderOneBlock_();
@@ -662,14 +666,18 @@ bool LiveGraphPump::renderOneBlock_()
         // QBX-449: the mapping each processor will be rendered with under
         // this plan, swapped into renderedMap_ by the first block rendered
         // with it (below). Allocated here, on adoption. QBX-454: not the
-        // masked tracks' - the pump does not render them.
+        // masked tracks' - the pump does not render them. QBX-500: a
+        // MEMBERSHIP read (isTailMember()), not an ownership one: the map is
+        // of the mappings the pump renders under this plan, a job's tracks
+        // included (they come back to it at the hand-back), and a departing
+        // member never does.
         adoptedMap_.clear();
         // QBX-442: the chain pre-roll's per-track scratch (applyReposition()).
         preMask_.assign( held_ ? held_->tracks.size() : 0u, 0 );
         preW_.assign( held_ ? held_->tracks.size() : 0u, 0 );
         if( held_ )
             for( std::size_t ti = 0; ti < held_->tracks.size(); ++ti ) {
-                if( held_->masked( (int)ti ) ) continue;
+                if( held_->isTailMember( (int)ti ) ) continue;
                 const twLiveTrackPlan &t = held_->tracks[ti];
                 for( std::size_t k = 0; k < t.inserts.size(); ++k )
                     if( t.inserts[k] )
@@ -705,7 +713,7 @@ bool LiveGraphPump::renderOneBlock_()
             for( std::size_t ti = 0; ti < held_->tracks.size(); ++ti ) {
                 // QBX-460: nor on a join's (the worker may hold their lock
                 // for a whole chase): applied at the hand-back instead.
-                if( held_->masked( (int)ti ) || jm( (int)ti ) ) continue;
+                if( !mayRender( (int)ti, nullptr ) ) continue;
                 const twLiveTrackPlan &t = held_->tracks[ti];
                 audio::twLiveTransport tx = held_->transport;
                 if( !t.sequenced ) {   // QBX-286: an arrangement's track
@@ -715,7 +723,8 @@ bool LiveGraphPump::renderOneBlock_()
                 // QBX-482: nor on a staying generator the join worker
                 // holds for a re-chase (applied at the hand-back).
                 for( const std::shared_ptr<audio::twPluginSlotProcessor> &s : t.inserts )
-                    if( s && !rechaseHeld( s.get() ) ) s->setLiveTransport( tx );
+                    if( s && mayRender( (int)ti, s.get() ) )
+                        s->setLiveTransport( tx );
             }
         // POSITION STATE SURVIVES A SWAP. A plan is rebuilt for a fader move or
         // a device change as readily as for an arm, and forcing a reposition on
@@ -743,7 +752,6 @@ bool LiveGraphPump::renderOneBlock_()
             !repositionReq_.load( std::memory_order_acquire ) ) {
             bool moved = false;
             for( std::size_t ti = 0; ti < held_->tracks.size() && !moved; ++ti ) {
-                if( held_->masked( (int)ti ) ) continue;
                 const twLiveTrackPlan &t = held_->tracks[ti];
                 for( std::size_t k = 0; k < t.inserts.size(); ++k ) {
                     const std::shared_ptr<audio::twPluginSlotProcessor> &sp = t.inserts[k];
@@ -757,7 +765,17 @@ bool LiveGraphPump::renderOneBlock_()
                     // move). The lock-free tests first: a processor the job
                     // holds is not this pump's to ask about, and one it never
                     // rendered (an arrival) has no move to chase.
-                    if( !sp || !sp->liveOwned() || joinHolds( sp.get() ) ) continue;
+                    // QBX-500 (inv. 43): the owner table's answer - plus,
+                    // for this scan alone, a job cancelled AT this adoption
+                    // (adoptJoin()'s refusal): its tracks are the pump's in
+                    // the table while its worker may still be inside a block
+                    // of them (inv. 40's NOT COVERED), and main never asked
+                    // their lock here. M3 decides that state.
+                    if( !sp ) continue;
+                    if( !mayRender( (int)ti, sp.get() ) ||
+                        ( joinCancelled_ && isJobProcessor_( sp.get() ) ) )
+                        continue;
+                    if( !sp->liveOwned() ) continue;
                     if( !renderedBefore( sp.get() ) ) continue;
                     if( !sp->isGenerator() || keptMapping( *held_, t, k ) ) continue;
                     // A lag SHRINKING by at most a catch-up moves the material
@@ -1056,7 +1074,7 @@ bool LiveGraphPump::renderOneBlock_()
                 const bool reopenedShort = join_->reopened() &&
                                            bpos + (offset_t)block > join_->written();
                 if( ( bpos == join_->want() || reopenedShort ) && bpos - nf >= (offset_t)block &&
-                    joinPumpOwns() ) {
+                    jobPartOnPump_() ) {
                     joinWaits_.fetch_add( 1, std::memory_order_relaxed );
                     return false;
                 }
@@ -1113,10 +1131,10 @@ bool LiveGraphPump::renderOneBlock_()
             // QBX-454: not the tail worker's tracks (it renders ahead; their
             // run is not behind).
             for( std::size_t ti = 0; ti < plan->tracks.size(); ++ti ) {
-                if( plan->masked( (int)ti ) || jm( (int)ti ) ) continue;
+                if( !mayRender( (int)ti, nullptr ) ) continue;
                 const twLiveTrackPlan &t = plan->tracks[ti];
                 for( std::size_t k = 0; k < t.inserts.size(); ++k )
-                    if( t.inserts[k] && !rechaseHeld( t.inserts[k].get() ) )   // QBX-482
+                    if( t.inserts[k] && mayRender( (int)ti, t.inserts[k].get() ) )   // QBX-482
                         (void)t.inserts[k]->catchUpLive( want, plan->sampleRate,
                                                          insertLag( t, k ), gap );
             }
@@ -1209,7 +1227,7 @@ bool LiveGraphPump::renderOneBlock_()
     // the join worker renders; its parent sums the join's block.
     const std::uint32_t F = plan->fadeFrames;
     for( std::size_t i = 0; i < plan->tracks.size(); ++i ) {
-        if( plan->masked( (int)i ) || jm( (int)i ) ) continue;
+        if( !mayRender( (int)i, nullptr ) ) continue;
         twlive::renderLiveTrack( rs_, *plan, (int)i, block, pos, tailBlk, tailCh );
         // QBX-460: a join handed back before its fade-in was done finishes
         // it on the pump's own render, before the parent sums the track.
@@ -1232,7 +1250,7 @@ bool LiveGraphPump::renderOneBlock_()
     const twLiveTrackPlan &top = plan->tracks[(std::size_t)plan->outputTrack];
     // QBX-454: a plan whose OUTPUT is the departing member (it was the only
     // one) publishes the tail's block itself - or silence once it is over.
-    const bool topMasked = plan->masked( plan->outputTrack );
+    const bool topMasked = plan->isTailMember( plan->outputTrack );
     const float *src = topMasked ? nullptr
                                  : plan->scratch( plan->outputTrack,
                                                   rs_.resultBuf[(std::size_t)plan->outputTrack] );
@@ -1276,7 +1294,7 @@ bool LiveGraphPump::renderOneBlock_()
                 for( int f : plan->fluxTracks ) {
                     // QBX-460: an arriving member the join worker renders is
                     // its block (null while it waits: no share yet).
-                    if( jm( f ) ) {
+                    if( isJobMember( f ) ) {
                         const float *jb = (std::size_t)f < rs_.joinBlk.size() ? rs_.joinBlk[(std::size_t)f] : nullptr;
                         if( jb ) {
                             const idx_t jch = plan->tracks[(std::size_t)f].channels;
@@ -1288,7 +1306,7 @@ bool LiveGraphPump::renderOneBlock_()
                     }
                     // QBX-454: the departing members ARE the tail's block,
                     // already summed at the parent's width: added once.
-                    if( plan->masked( f ) ) {
+                    if( plan->isTailMember( f ) ) {
                         if( !tailAdded && tailBlk && tailCh > 0 ) {
                             const float *s = tailBlk[(std::size_t)( tc < tailCh ? tc : tailCh - 1 )];
                             for( std::size_t i = 0; i < n; ++i ) d[i] += s[i];
@@ -1376,7 +1394,7 @@ bool LiveGraphPump::workerOwnsLine( const twLivePlan *src, const twLivePlan::Del
     if( join_ && !joinDone_ && joinPlan_.get() == src && t < join_->mask().size() && join_->mask()[t] )
         return true;
     // The tail worker's: a masked track's line in the plan it was handed.
-    if( tailPlan_.get() == src && src->masked( l.track ) ) return true;
+    if( tailPlan_.get() == src && src->isTailMember( l.track ) ) return true;
     return false;
 }
 
@@ -1390,10 +1408,7 @@ void LiveGraphPump::carryLatencyState( const twLivePlan *prev, const twLivePlan 
     for( std::size_t i = 0; i < next.delayLineCount(); ++i ) {
         twLivePlan::DelayLine *to = next.delayLine( i );
         if( !to ) continue;
-        if( skipMasked && next.masked( to->track ) ) continue;
-        // QBX-460: a join's line is the worker's (in the plan it renders);
-        // it is carried from there at the hand-back.
-        if( jm( to->track ) ) continue;
+        if( !carries_( next, to->track, skipMasked ) ) continue;
         twLivePlan::DelayLine *from = nullptr;
         if( prev && to->key != 0 )
             for( std::size_t j = 0; j < prev->delayLineCount() && !from; ++j ) {
@@ -1452,8 +1467,7 @@ void LiveGraphPump::carryLatencyState( const twLivePlan *prev, const twLivePlan 
     for( std::size_t ti = 0; ti < next.tracks.size(); ++ti ) {
         const twLiveTrackPlan &t = next.tracks[ti];
         if( t.key == 0 ) continue;
-        if( skipMasked && next.masked( (int)ti ) ) continue;
-        if( jm( (int)ti ) ) continue;   // QBX-460
+        if( !carries_( next, (int)ti, skipMasked ) ) continue;
         const twLiveTrackPlan *pt = nullptr;
         for( const twLiveTrackPlan &o : prev->tracks )
             if( o.key == t.key ) { pt = &o; break; }
@@ -1614,9 +1628,12 @@ void LiveGraphPump::decideTail( bool playing, bool reposition, bool keepRun,
         } else if( join_ && !joinDone_ ) {
             bool overlap = false;
             for( std::size_t ti = 0; ti < held_->tracks.size() && !overlap; ++ti ) {
-                if( !held_->masked( (int)ti ) ) continue;
+                if( !held_->isTailMember( (int)ti ) ) continue;
                 for( const std::shared_ptr<audio::twPluginSlotProcessor> &sp : held_->tracks[ti].inserts )
-                    if( sp && joinHolds( sp.get() ) ) { overlap = true; break; }
+                    if( sp && mayRender( (int)ti, sp.get(), twLiveOwner::Join ) ) {
+                        overlap = true;
+                        break;
+                    }
             }
             if( overlap ) {
                 cancelJoin( *held_, "a track it renders departs" );
@@ -1931,7 +1948,7 @@ bool LiveGraphPump::restartTailOnPump( offset_t at, bool handOff, bool seekMade 
     const twLivePlan &plan = *tailPlan_;
     // The transport the adoption gives every track but the masked ones.
     for( std::size_t ti = 0; ti < plan.tracks.size(); ++ti ) {
-        if( !plan.masked( (int)ti ) ) continue;
+        if( !plan.isTailMember( (int)ti ) ) continue;
         const twLiveTrackPlan &tr = plan.tracks[ti];
         audio::twLiveTransport tx = plan.transport;
         if( !tr.sequenced ) {
@@ -2150,7 +2167,7 @@ bool LiveGraphPump::decideJoin( const twLivePlan &plan, offset_t want )
     // Candidates, children first (they come first in the topological vector).
     for( std::size_t ti = 0; ti < n; ++ti ) {
         joinTmp_[ti] = 0;
-        if( (int)ti == plan.outputTrack || plan.masked( (int)ti ) ) continue;
+        if( (int)ti == plan.outputTrack || !mayRender( (int)ti, nullptr ) ) continue;
         const twLiveTrackPlan &t = plan.tracks[ti];
         if( t.input ) continue;
         bool any = false, before = false, gen = false;
@@ -2201,7 +2218,7 @@ bool LiveGraphPump::decideJoin( const twLivePlan &plan, offset_t want )
     std::vector<std::uint32_t>       oldLag;
     if( plan.sampleRate > 0 )
         for( std::size_t ti = 0; ti < n; ++ti ) {
-            if( plan.masked( (int)ti ) || m[ti] ) continue;
+            if( !mayRender( (int)ti, nullptr ) || m[ti] ) continue;
             const twLiveTrackPlan &t = plan.tracks[ti];
             for( std::size_t k = 0; k < t.inserts.size(); ++k ) {
                 const std::shared_ptr<audio::twPluginSlotProcessor> &sp = t.inserts[k];
@@ -2456,7 +2473,7 @@ void LiveGraphPump::adoptJoin()
             ++size;
             if( heldOf[j] < 0 ) continue;
             ++present;
-            if( held_->masked( heldOf[j] ) ) ++masked;
+            if( held_->isTailMember( heldOf[j] ) ) ++masked;
         }
         if( present == 0 ) {
             dropRoot( r );
@@ -2509,7 +2526,7 @@ void LiveGraphPump::adoptJoin()
                     if( jmask[q] && heldOf[q] == c ) job = true;
                 }
                 if( in ) continue;
-                if( job || c < 0 || (std::size_t)c >= n || held_->masked( c ) ) { ok = false; continue; }
+                if( job || c < 0 || (std::size_t)c >= n || held_->isTailMember( c ) ) { ok = false; continue; }
                 newKids = true;
             }
             if( !toTail ) {
@@ -2560,7 +2577,7 @@ void LiveGraphPump::adoptJoin()
             for( std::size_t k = 0; k < t.inserts.size(); ++k )
                 if( t.inserts[k].get() == rc[e].proc.get() ) { ft = (int)ti; fk = (int)k; break; }
         }
-        const bool departs = ft >= 0 && held_->masked( ft );
+        const bool departs = ft >= 0 && held_->isTailMember( ft );
         if( ft >= 0 && !departs ) {
             sub.track = ft;
             sub.slot  = fk;
@@ -2688,14 +2705,36 @@ std::uint64_t LiveGraphPump::joinMissingFramesForTest() const
 
 // QBX-488: does the pump still have a part of the job (a root or a re-chase
 // it plays itself)? Not once the hand-back tail took the rest or a plan
-// dropped it: then the pump waits for none of it.
-bool LiveGraphPump::joinPumpOwns() const
+// dropped it: then the pump waits for none of it. QBX-500 (plan 61 M2): does the pump play a part of the job itself - a track
+// of the held plan the job owns (an arrival it hands back to the pump), or a
+// re-chased generator's override on a track the pump renders? A part on a
+// departing track is the tail's to play (QBX-488): the pump waits for none
+// of it. Asked of the owner table; the job's own bookkeeping (rootOwner_,
+// rechaseOwner_) is not read.
+bool LiveGraphPump::jobPartOnPump_() const
 {
-    if( !join_ ) return false;
-    for( std::size_t r = 0; r < join_->roots().size(); ++r )
-        if( r >= rootOwner_.size() || rootOwner_[r] == 0 ) return true;
-    for( std::size_t e = 0; e < join_->rechases().size(); ++e )
-        if( e >= rechaseOwner_.size() || rechaseOwner_[e] == 0 ) return true;
+    if( !join_ || !held_ ) return false;
+    const twLivePlan &plan = *held_;
+    for( std::size_t ti = 0; ti < plan.tracks.size(); ++ti ) {
+        if( plan.isTailMember( (int)ti ) ) continue;   // membership: the tail plays it
+        if( mayRender( (int)ti, nullptr, twLiveOwner::Join ) ) return true;
+        if( owners_.overrides() == 0 ) continue;
+        for( const std::shared_ptr<audio::twPluginSlotProcessor> &sp : plan.tracks[ti].inserts )
+            if( sp && owners_.findOverride( sp.get() ) >= 0 &&
+                mayRender( (int)ti, sp.get(), twLiveOwner::Join ) )
+                return true;
+    }
+    return false;
+}
+
+// Membership: `p` is a processor of the live join job (an insert of one of
+// its tracks, or a re-chased generator). Not an ownership read.
+bool LiveGraphPump::isJobProcessor_( const audio::twPluginSlotProcessor *p ) const
+{
+    if( !join_ || joinDone_ || !p ) return false;
+    if( join_->holdsRechase( p ) ) return true;
+    for( const audio::twPluginSlotProcessor *q : join_->processors() )
+        if( q == p ) return true;
     return false;
 }
 
@@ -2935,7 +2974,7 @@ void LiveGraphPump::joinBlockAt( const twLivePlan &plan, offset_t pos, length_t 
                                                  : twLivePlan::CarryMode::Copy;
         for( std::size_t i = 0; i < plan.delayLineCount(); ++i ) {
             twLivePlan::DelayLine *to = plan.delayLine( i );
-            if( !to || !jm( to->track ) ) continue;
+            if( !to || !isJobMember( to->track ) ) continue;
             const int j = joinMapHeld_[(std::size_t)to->track];
             twLivePlan::DelayLine *from = j >= 0 ? joinPlan_->findDelayLine( j, to->slot ) : nullptr;
             const unsigned r = twLivePlan::carryDelayLine( from, *to, plan.fadeFrames, mode );
@@ -2949,7 +2988,7 @@ void LiveGraphPump::joinBlockAt( const twLivePlan &plan, offset_t pos, length_t 
     if( F > 0 )
         for( std::size_t ti = 0; ti < plan.tracks.size() && ti < joinPostFade_.size(); ++ti ) {
             const int par = plan.tracks[ti].parent;
-            if( par >= 0 && jm( par ) && !jm( (int)ti ) && !plan.masked( (int)ti ) )
+            if( par >= 0 && isJobMember( par ) && !isJobMember( (int)ti ) && !plan.isTailMember( (int)ti ) )
                 joinPostFade_[ti] = 0;
         }
     for( std::size_t r = 0; r < joinRootsHeld_.size(); ++r ) {
@@ -2999,9 +3038,10 @@ void LiveGraphPump::joinBlockAt( const twLivePlan &plan, offset_t pos, length_t 
 }
 
 // ============================================================================
-// QBX-499 (plan 61 M1; playback invs. 38-40): THE OWNER TABLE, IN SHADOW MODE.
+// QBX-499 (plan 61 M1; playback invs. 38-40): THE OWNER TABLE.
 //
-// The masks decide; the table mirrors (twliveowner.h). Each edge of plan 61
+// The table mirrors (twliveowner.h); since QBX-500 (plan 61 M2, inv. 43) the
+// pump decides by it alone (mayRender()). Each edge of plan 61
 // §3.1's table is recorded where the pump makes it, or where it first observes
 // an edge the main thread or a worker made:
 //   Arm, TailHandOff, TailCancel, Leave   ownersAdopt_(), at the adoption of the
@@ -3016,8 +3056,9 @@ void LiveGraphPump::joinBlockAt( const twLivePlan &plan, offset_t pos, length_t 
 //   Claim, TakeBack                       observeTail_(), where the pump reads
 //                                         the tail's state (decideTail(), an
 //                                         adoption)
-// and shadowCheck_() compares the table with the masks at the end of every
-// wake. The claim holds (seekHold_, wrapHold_) are not ownership and stay out.
+// and shadowCheck_() compares the table with the membership the jobs were
+// built from (the tail's members, the join's tracks, processors and
+// re-chases) at the end of every wake. The claim holds (seekHold_, wrapHold_) are not ownership and stay out.
 // ============================================================================
 
 namespace {
@@ -3133,7 +3174,7 @@ void LiveGraphPump::ownersAdopt_( bool tailChanged )
         if( ownCarried_[ti] < 0 )
             ownerEdges_[(std::size_t)twLiveEdge::Arm].fetch_add( 1, std::memory_order_relaxed );
         const twLiveOwnerEntry e = owners_.track( ti );
-        if( plan.masked( (int)ti ) ) {
+        if( plan.isTailMember( (int)ti ) ) {
             if( joinLive && holdsProc( join_->processors(), firstInsertOf( plan.tracks[ti] ) ) &&
                 e.owner == twLiveOwner::Join )
                 continue;
@@ -3148,7 +3189,7 @@ void LiveGraphPump::ownersAdopt_( bool tailChanged )
             continue;
         }
         twLiveOwnerEntry to;
-        if( jm( (int)ti ) ) {
+        if( isJobMember( (int)ti ) ) {
             to.owner = twLiveOwner::Join;
             to.job   = joinJob_;
             transfer_( ti, to, twLiveEdge::JoinPost );
@@ -3160,7 +3201,7 @@ void LiveGraphPump::ownersAdopt_( bool tailChanged )
                                                           : twLiveEdge::Arm );
     }
     for( std::size_t i = owners_.overrides(); i-- > 0; )
-        if( !rechaseHeld( owners_.overrideProc( i ) ) ) {
+        if( !isJobRechase_( owners_.overrideProc( i ) ) ) {
             owners_.removeOverride( i );
             ownerEdges_[(std::size_t)twLiveEdge::JoinRelease].fetch_add( 1, std::memory_order_relaxed );
         }
@@ -3188,14 +3229,14 @@ void LiveGraphPump::observeTail_()
     const std::size_t n = owners_.size();
     if( st == R && tailSeen_ != R ) {
         for( std::size_t ti = 0; ti < n; ++ti ) {
-            if( !held_->masked( (int)ti ) ) continue;
+            if( !held_->isTailMember( (int)ti ) ) continue;
             const twLiveOwnerEntry e = owners_.track( ti );
             if( e.owner != twLiveOwner::Tail || e.job != tailJob_ ) continue;
             transfer_( ti, twLiveOwnerEntry{ twLiveOwner::Freeze, 0 }, twLiveEdge::Claim );
         }
     } else if( tailSeen_ == R && st != R && st != (int)twLiveTail::State::Cancelled ) {
         for( std::size_t ti = 0; ti < n; ++ti ) {
-            if( !held_->masked( (int)ti ) ) continue;
+            if( !held_->isTailMember( (int)ti ) ) continue;
             if( owners_.track( ti ).owner != twLiveOwner::Freeze ) continue;
             transfer_( ti, twLiveOwnerEntry{ twLiveOwner::Tail, tailJob_ }, twLiveEdge::TakeBack );
         }
@@ -3227,7 +3268,7 @@ void LiveGraphPump::ownersReleaseJoin_()
     for( std::size_t ti = 0; ti < owners_.size() && ti < held_->tracks.size(); ++ti ) {
         const twLiveOwnerEntry e = owners_.track( ti );
         if( e.owner != twLiveOwner::Join ) continue;
-        if( held_->masked( (int)ti ) ) {
+        if( held_->isTailMember( (int)ti ) ) {
             // The join's part of a departing track: its tail's from here.
             twLiveOwnerEntry to;
             to.owner = tailSeen_ == (int)twLiveTail::State::Released ? twLiveOwner::Freeze
@@ -3251,7 +3292,7 @@ void LiveGraphPump::ownersTakeTail_()
     for( std::size_t ti = 0; ti < owners_.size(); ++ti ) {
         ownTaken_[ti] = 0;
         const twLiveOwnerEntry e = owners_.track( ti );
-        if( !held_->masked( (int)ti ) || e.owner != twLiveOwner::Tail || e.job != tailJob_ ) continue;
+        if( !held_->isTailMember( (int)ti ) || e.owner != twLiveOwner::Tail || e.job != tailJob_ ) continue;
         ownTaken_[ti] = 1;
         transfer_( ti, twLiveOwnerEntry{ twLiveOwner::Pump, 0 }, twLiveEdge::TailTake );
     }
@@ -3273,19 +3314,19 @@ void LiveGraphPump::ownersGiveTail_()
 twLiveOwnerEntry LiveGraphPump::maskView_( std::size_t ti ) const
 {
     const twLivePlan &plan = *held_;
-    if( plan.masked( (int)ti ) ) {
+    if( plan.isTailMember( (int)ti ) ) {
         if( join_ && !joinDone_ && holdsProc( join_->processors(), firstInsertOf( plan.tracks[ti] ) ) )
             return twLiveOwnerEntry{ twLiveOwner::Join, joinJob_ };
         if( tailSeen_ == (int)twLiveTail::State::Released ) return twLiveOwnerEntry{ twLiveOwner::Freeze, 0 };
         return twLiveOwnerEntry{ twLiveOwner::Tail, tailJob_ };
     }
-    if( jm( (int)ti ) ) return twLiveOwnerEntry{ twLiveOwner::Join, joinJob_ };
+    if( isJobMember( (int)ti ) ) return twLiveOwnerEntry{ twLiveOwner::Join, joinJob_ };
     return twLiveOwnerEntry{ twLiveOwner::Pump, 0 };
 }
 
 twLiveOwnerEntry LiveGraphPump::maskViewInsert_( std::size_t ti, const audio::twPluginSlotProcessor *p ) const
 {
-    if( rechaseHeld( p ) ) return twLiveOwnerEntry{ twLiveOwner::Join, joinJob_ };
+    if( isJobRechase_( p ) ) return twLiveOwnerEntry{ twLiveOwner::Join, joinJob_ };
     return maskView_( ti );
 }
 
@@ -3296,7 +3337,9 @@ twLiveOwnerEntry LiveGraphPump::tableInsert_( std::size_t ti, const audio::twPlu
     return owners_.track( ti );
 }
 
-// THE SHADOW CHECK, at the end of every wake: the table against the masks,
+// THE SHADOW CHECK, at the end of every wake: the table against the jobs'
+// membership (what M1 called the masks: isTailMember(), isJobMember(), the
+// live job's processors and re-chases),
 // for every track and every insert of the held plan, and every override the
 // job no longer holds. A tail cancelled after its claim (or before its hand-
 // off) leaves its tracks no one's until the plan without them: the table
@@ -3333,14 +3376,15 @@ void LiveGraphPump::shadowCheck_()
                 if( !agree( ti2, vi ) ) {
                     if( !bad++ ) { what = "insert"; whatTrack = ti; whatTable = ti2; whatMask = vi; }
                 }
-                // The masks' own predicates disagreeing: the pump renders (the
-                // track is its) a processor the join job holds.
-                if( joinLive && vi.owner == twLiveOwner::Pump && joinHolds( sp.get() ) )
+                // Membership and the table disagreeing in the way the check
+                // tolerates: the track is the pump's, but the processor is
+                // one of the live job's (a job cancelled at an adoption).
+                if( joinLive && vi.owner == twLiveOwner::Pump && isJobProcessor_( sp.get() ) )
                     ownerConflicts_.fetch_add( 1, std::memory_order_relaxed );
             }
         }
         for( std::size_t i = 0; i < owners_.overrides(); ++i )
-            if( !rechaseHeld( owners_.overrideProc( i ) ) ) {
+            if( !isJobRechase_( owners_.overrideProc( i ) ) ) {
                 if( !bad++ ) { what = "stale override"; whatTable = owners_.overrideEntry( i ); }
             }
     }
