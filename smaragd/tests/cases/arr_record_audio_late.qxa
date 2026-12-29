@@ -22,6 +22,22 @@
   The rejected design - landing every loop pass at the loop start, as an
   event pass does - gives the first take Arr 0 and 24000 frames of the
   input that was captured BEFORE the record start.
+
+  WHAT EACH TAKE HOLDS (QBX-525). The file input starts test_position.wav at
+  source frame 0 with the capture, and this take starts the transport, which
+  begins a wall-clock gap D later (readahead plus the first callback: about
+  22 ms unloaded, near 50 ms under load). Capture frame k carries source k
+  and is heard at master placementFrame(0) + k. Take 0 starts at Arr 24000,
+  heard at master 120000 (the record start); take 1 at Arr 0, heard at
+  master 192000 (the second cycle). So take 0 holds source
+  120000 - placementFrame(0) and take 1 holds source
+  192000 - placementFrame(0): about 0 + 1024 + D and 72000 + 1024 + D, which
+  MOVE with D. The old absolute sourceAtStartFrame 0 / 72000 (+-4096 at
+  whole-block resolution) failed take 1 once D passed about 57 ms.
+  sourceMatchesMapping asserts the relation itself: the master frame is read
+  off the arrangement's own walk (take k = the k-th visit of Arr over the
+  captured master span), measured to a few frames at a code edge, so +-512
+  means what it says and a lost or doubled capture block fails it.
 -->
 <SActionScript version="1" name="arr_record_audio_late">
 
@@ -49,11 +65,13 @@
     <record-stop/>
 
     <assert-recorded-clip trackPath="Arr:0" clips="1" takes="2" passes="2"
-                          take="0" sourceAtStartFrame="0"
+                          take="0" sourceMatchesMapping="true"
+                          sourceTolerance="512"
                           contains="into=Arr"/>
     <assert-take-column clip="Arr:0,0" takes="2" extents="24000-96000;0-96000" duration="96000"/>
     <assert-recorded-clip trackPath="Arr:0" clips="1"
-                          take="1" sourceAtStartFrame="72000"/>
+                          take="1" sourceMatchesMapping="true"
+                          sourceTolerance="512"/>
     <assert-clip-window clip="Arr:0,0" startTime="0" duration="96000"/>
     <assert-clip-window clip="0,0" startTime="96000" duration="288000"/>
   </actions>

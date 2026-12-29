@@ -1297,6 +1297,12 @@ void SLiveMonitor::publishPlan( const SLiveClosure &closure,
     // a cut taken as "everything published so far" is exactly that.
     ++planGen_;
     if( plan ) plan->generation = planGen_;
+    // QBX-528: every Closure plan handed to the pump, and those that carried
+    // a disarm prime (which the ring would honour on the whole master).
+    if( plan && !plan->masterLinear ) {
+        ++closurePlans_;
+        if( plan->flipEpochPrime != 0 ) ++closurePrimes_;
+    }
     if( !plan ) {
         if( pump_ ) pump_->setPlan( nullptr );
         spk->setLiveBackingDelay( 0 );   // proposal 60 M10: no lane, no D
@@ -1872,9 +1878,16 @@ bool SLiveMonitor::refreshPlan_()
         // and every entry carries flipEpochPrime - so the RT keeps summing the
         // ring while the root page it serves still LACKS them, and stops the
         // moment the re-summed one lands (design D2).
+        //
+        // QBX-528: UNDER A CLOSURE THE TAIL PLAN CARRIES NO PRIME. The RT plays
+        // the ring alone there, so there is no page for a departing member to
+        // be doubled on - and an entry is the WHOLE master: gated by the prime
+        // once the served bus sum reached it, every channel dropped for the
+        // rest of the block (measured: ~900 frames, ring gated:1). The cut
+        // and disarmEpoch_ were linear-only already; the prime was not.
         departing_   = current_;
         disarmEpoch_ = linearNow ? flipPrime : 0;
-        publishPlan( current_, 0, flipPrime, topLeavingSet );
+        publishPlan( current_, 0, linearNow ? flipPrime : 0, topLeavingSet );
         tailPlanLive_ = true;
         // THE TAIL IS ONLY FOR A HAND-BACK THAT SOMEBODY IS LISTENING TO.
         // While the frozen lane is not PLAYING there is no root page being
@@ -3593,6 +3606,12 @@ QString SLiveMonitor::describe() const
     s += QStringLiteral( " tailJoinHandOvers=%1 tailJoinLate=%2" )
              .arg( (qulonglong)( tailJoinHandOvers_ + ( tail_ ? tail_->joinHandOvers() : 0 ) ) )
              .arg( (qulonglong)( tailJoinLate_ + ( tail_ ? tail_->joinLateHandOvers() : 0 ) ) );
+    // APPENDED (QBX-528, shell inv. 13 as amended): Closure plans
+    // published that carried a disarm prime / all Closure plans published.
+    // The first is 0 by construction: under a Closure no entry may be gated
+    // EpochResummed, because each one is the whole master.
+    s += QStringLiteral( " closurePrimes=%1/%2" )
+             .arg( (qulonglong) closurePrimes_ ).arg( (qulonglong) closurePlans_ );
     // APPENDED (QBX-499, plan 61 M1, playback invs. 38-40): the pump's OWNER
     // TABLE (shadow mode: the masks still decide) - its entries per owner and
     // its re-chase overrides as of the pump's last wake, the transfers it
