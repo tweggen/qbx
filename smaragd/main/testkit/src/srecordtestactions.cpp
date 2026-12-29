@@ -11,10 +11,13 @@
 #include "app/model/slink.h"
 #include "app/model/sobjectpath.h"
 #include "app/model/splacements.h"
+#include "app/model/splayheadmap.h"
 #include "app/model/sproject.h"
+#include "app/objects/cut/stakehelpers.h"
 #include "app/objects/cut/stakestack.h"
 #include "app/shell/sapplication.h"
 #include "app/shell/saudiorecorder.h"
+#include "app/shell/srecordrange.h"
 
 #include "tw/analysis/audio_analysis.h"
 #include "tw/core/twtypes.h"
@@ -433,21 +436,80 @@ SApplyResult SAssertRecordedClipAction::apply( SProject *project )
                 // capture frame k carries source frame k, and the recorder's
                 // mapping lands capture frame k at placementFrame(k) =
                 // placementFrame(0) + k. The source heard at the clip start is
-                // therefore clipStart - placementFrame(0), whatever the
-                // wall-clock gap between capture and transport start was.
+                // therefore M - placementFrame(0), where M is the MASTER frame
+                // at which the clip start was heard, whatever the wall-clock
+                // gap between capture and transport start was.
                 // Measured to a few frames at a code edge, so the tolerance
                 // means what it says; a lost or doubled capture block moves
                 // the measurement, a mis-set srcOffset moves it too.
-                if( take_ >= 0 || !pathRoot_.isEmpty() || clips.empty()
-                    || !pl.anchored || rec->lastPassCount() != 1 ) {
+                //
+                // On a master lane M is the clip start itself. On an
+                // ARRANGEMENT lane (QBX-525) the take is in the arrangement's
+                // frames, and M comes from the ARRANGEMENT'S MAPPING: the walk
+                // the arrangement tab's cursor takes (splayhead::visits) over
+                // the master span the capture covers, [placementFrame(trimmed),
+                // + the kept frames). Take k of the column is the k-th visit
+                // (one take per pass, in time order, on a lane that was
+                // empty), and the take start, column start + its extent
+                // start, is heard at visit.a + (takeStart - visit.pos).
+                // The recorder cuts its passes through the same walk
+                // (srecroots::passes), but srcOffset, the capture's frames
+                // and where they land are all its own, and any of them going
+                // wrong moves the measurement away from this.
+                const bool onArr = !pathRoot_.isEmpty();
+                const srecrange::Answer range = srecrange::resolve( project );
+                const bool masterOk = !onArr && take_ < 0
+                                      && rec->lastPassCount() == 1;
+                const bool arrOk = onArr && take_ >= 0 && extraTakes_ == 0
+                                   && range.reading == srecrange::Reading::None
+                                   && take_ < rec->lastPassCount();
+                if( clips.empty() || !pl.anchored || !( masterOk || arrOk ) ) {
                     qWarning() << "assert-recorded-clip: sourceMatchesMapping is "
                                   "claimed for ONE anchored pass on a master lane "
-                                  "(no take=, no arrangement root); use "
+                                  "(no take=), or for take= of a column on an "
+                                  "arrangement lane recorded with no cycle or "
+                                  "punch and no extraTakes; use "
                                   "sourceAtStartFrame elsewhere";
                     return { false, nullptr };
                 }
                 const qint64 clipStart = (qint64) clips.front()->getStartTime();
-                const qint64 expect    = clipStart - (qint64) pl.placementFrame( 0 );
+                qint64 heardAt = clipStart;     // M, the master frame
+                if( onArr ) {
+                    STakeStack *column = stakes::columnOfLink( clips.front() );
+                    if( !column || take_ >= column->nTakes() ) {
+                        qWarning() << "assert-recorded-clip: sourceMatchesMapping:"
+                                   << "no column holding take" << take_;
+                        return { false, nullptr };
+                    }
+                    audio::AudioFileInfo info{};
+                    std::string ierr;
+                    if( !audio::readAudioFileInfo( file.toStdString(), info, ierr ) ) {
+                        qWarning() << "assert-recorded-clip: sourceMatchesMapping:"
+                                   << QString::fromStdString( ierr );
+                        return { false, nullptr };
+                    }
+                    const qint64 u0 = (qint64) pl.placementFrame( rec->trimmedFrames() );
+                    const qint64 u1 = u0 + (qint64) info.frameCount - rec->trimmedFrames();
+                    const QList<splayhead::Visit> vs =
+                        splayhead::visits( project, pathRoot_, (offset_t) u0, (offset_t) u1 );
+                    if( take_ >= vs.size() || !vs[ (int) take_ ].unitRate ) {
+                        qWarning() << "assert-recorded-clip: sourceMatchesMapping:"
+                                   << "the arrangement walk over master [" << u0
+                                   << "," << u1 << ") has" << vs.size()
+                                   << "visit(s); take" << take_
+                                   << "has no unit-rate visit";
+                        return { false, nullptr };
+                    }
+                    const splayhead::Visit &v = vs[ (int) take_ ];
+                    const qint64 takeStart =
+                        clipStart + (qint64) column->takeExtentStart( (int) take_ );
+                    heardAt = (qint64) v.a + ( takeStart - (qint64) v.pos );
+                    qDebug() << "assert-recorded-clip: take" << take_ << "at"
+                             << takeStart << "in" << pathRoot_ << "heard at master"
+                             << heardAt << "(visit [" << (qint64) v.a << ","
+                             << (qint64) v.b << ") pos" << (qint64) v.pos << ")";
+                }
+                const qint64 expect    = heardAt - (qint64) pl.placementFrame( 0 );
                 const SourceShift sh = measureSourceShift( file, srcOff );
                 if( !sh.ok ) {
                     qWarning() << "assert-recorded-clip: sourceMatchesMapping:"
@@ -463,6 +525,7 @@ SApplyResult SAssertRecordedClipAction::apply( SProject *project )
                                << "(clip srcOffset" << srcOff << "shift" << sh.shift
                                << "; block" << sh.blockStart << "edge at WAV frame"
                                << sh.edgeAt << "; clip at" << clipStart
+                               << "heard at master" << heardAt
                                << "placementFrame(0)" << (qint64) pl.placementFrame( 0 ) << ")";
                     return { false, nullptr };
                 }
