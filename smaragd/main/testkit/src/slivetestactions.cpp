@@ -918,7 +918,9 @@ QStringList SAssertAudioContinuityAction::knownAttributes() const
              QStringLiteral( "startFrame" ), QStringLiteral( "frameCount" ),
              QStringLiteral( "maxGapFrames" ), QStringLiteral( "maxStep" ),
              QStringLiteral( "silenceLevel" ), QStringLiteral( "frequency" ),
-             QStringLiteral( "maxResidual" ), QStringLiteral( "chaseMissGaps" ) };
+             QStringLiteral( "maxResidual" ), QStringLiteral( "chaseMissGaps" ),
+             QStringLiteral( "envelopeWindow" ), QStringLiteral( "minEnvelope" ),
+             QStringLiteral( "maxEnvelope" ) };
 }
 
 SApplyResult SAssertAudioContinuityAction::apply( SProject *project )
@@ -929,6 +931,17 @@ SApplyResult SAssertAudioContinuityAction::apply( SProject *project )
     }
     if( maxResidual_ >= 0.0 && !( frequency_ > 0.0 ) ) {
         qWarning() << "assert-audio-continuity: maxResidual needs a frequency (Hz)";
+        return { false, nullptr };
+    }
+    if( envelopeWindow_ != 0 &&
+        ( !( frequency_ > 0.0 ) || envelopeWindow_ < 16 ||
+          ( minEnvelope_ < 0.0 && maxEnvelope_ < 0.0 ) ) ) {
+        qWarning() << "assert-audio-continuity: envelopeWindow needs a frequency (Hz), "
+                      "at least 16 frames and a minEnvelope or maxEnvelope";
+        return { false, nullptr };
+    }
+    if( envelopeWindow_ == 0 && ( minEnvelope_ >= 0.0 || maxEnvelope_ >= 0.0 ) ) {
+        qWarning() << "assert-audio-continuity: minEnvelope/maxEnvelope need an envelopeWindow";
         return { false, nullptr };
     }
     QString path;
@@ -987,7 +1000,47 @@ SApplyResult SAssertAudioContinuityAction::apply( SProject *project )
         }
     }
 
+    // QBX-522: THE ENVELOPE FIT. The predictor above is blind to a slow
+    // level change (QBX-517: a dip over a 2.5 ms fade keeps every residual
+    // small), so each window's AMPLITUDE is fitted too: least squares on
+    // sin/cos at `frequency`, phase-free, sqrt(a^2 + b^2). A dropped copy, a
+    // doubled one, a fade with nothing under it and a level step all move it.
+    double envLo = 1e30, envHi = -1.0;
+    qint64 envLoAt = -1, envHiAt = -1;
+    if( envelopeWindow_ > 0 && rate > 0 ) {
+        const double w = 2.0 * 3.14159265358979323846 * frequency_ / (double) rate;
+        const std::size_t W = (std::size_t) envelopeWindow_;
+        for( std::size_t s0 = 0; s0 + W <= x.size(); s0 += W ) {
+            double ss = 0, cc = 0, sc = 0, xs = 0, xc = 0;
+            for( std::size_t i = s0; i < s0 + W; ++i ) {
+                const double t  = w * (double) ( startFrame_ + (qint64) i );
+                const double sn = std::sin( t ), cs = std::cos( t ), v = (double) x[i];
+                ss += sn * sn; cc += cs * cs; sc += sn * cs; xs += v * sn; xc += v * cs;
+            }
+            const double det = ss * cc - sc * sc;
+            if( std::fabs( det ) < 1e-12 ) continue;
+            const double a = ( xs * cc - xc * sc ) / det;
+            const double b = ( xc * ss - xs * sc ) / det;
+            const double amp = std::sqrt( a * a + b * b );
+            const qint64 at  = startFrame_ + (qint64) s0;
+            if( amp < envLo ) { envLo = amp; envLoAt = at; }
+            if( amp > envHi ) { envHi = amp; envHiAt = at; }
+        }
+    }
+
     bool ok = true;
+    if( envelopeWindow_ > 0 && minEnvelope_ >= 0.0 && envLo < minEnvelope_ ) {
+        qWarning() << "assert-audio-continuity: lowest fitted amplitude" << envLo
+                   << "in the" << envelopeWindow_ << "frame window at" << envLoAt
+                   << "(" << frequency_ << "Hz ) is below" << minEnvelope_;
+        ok = false;
+    }
+    if( envelopeWindow_ > 0 && maxEnvelope_ >= 0.0 && envHi > maxEnvelope_ ) {
+        qWarning() << "assert-audio-continuity: highest fitted amplitude" << envHi
+                   << "in the" << envelopeWindow_ << "frame window at" << envHiAt
+                   << "(" << frequency_ << "Hz ) is above" << maxEnvelope_;
+        ok = false;
+    }
     if( maxResidual_ >= 0.0 && worstRes > maxResidual_ ) {
         qWarning() << "assert-audio-continuity: largest sine-predictor residual" << worstRes
                    << "at" << worstResAt << "(" << frequency_ << "Hz ) exceeds" << maxResidual_;
@@ -1037,6 +1090,9 @@ SApplyResult SAssertAudioContinuityAction::apply( SProject *project )
     if( maxResidual_ >= 0.0 )
         qDebug() << "assert-audio-continuity: largest sine-predictor residual" << worstRes
                  << "at" << worstResAt;
+    if( envelopeWindow_ > 0 )
+        qDebug() << "assert-audio-continuity: fitted amplitude" << envLo << "at" << envLoAt
+                 << "to" << envHi << "at" << envHiAt << "(" << envelopeWindow_ << "frame windows )";
     return { true, nullptr };
 }
 
@@ -1053,6 +1109,9 @@ void SAssertAudioContinuityAction::writeXml( QDomElement &elem ) const
     if( frequency_ > 0.0 )     elem.setAttribute( "frequency", QString::number( frequency_, 'g', 10 ) );
     if( maxResidual_ >= 0.0 )  elem.setAttribute( "maxResidual", QString::number( maxResidual_ ) );
     if( chaseMissGaps_ )       elem.setAttribute( "chaseMissGaps", "1" );
+    if( envelopeWindow_ != 0 ) elem.setAttribute( "envelopeWindow", QString::number( envelopeWindow_ ) );
+    if( minEnvelope_ >= 0.0 )  elem.setAttribute( "minEnvelope", QString::number( minEnvelope_, 'g', 10 ) );
+    if( maxEnvelope_ >= 0.0 )  elem.setAttribute( "maxEnvelope", QString::number( maxEnvelope_, 'g', 10 ) );
 }
 
 bool SAssertAudioContinuityAction::readXml( const QDomElement &elem, int )
@@ -1067,6 +1126,9 @@ bool SAssertAudioContinuityAction::readXml( const QDomElement &elem, int )
     frequency_    = elem.attribute( "frequency", "0" ).toDouble();
     maxResidual_  = elem.attribute( "maxResidual", "-1" ).toDouble();
     chaseMissGaps_ = elem.attribute( "chaseMissGaps", "0" ).toInt() != 0;
+    envelopeWindow_ = elem.attribute( "envelopeWindow", "0" ).toLongLong();
+    minEnvelope_    = elem.attribute( "minEnvelope", "-1" ).toDouble();
+    maxEnvelope_    = elem.attribute( "maxEnvelope", "-1" ).toDouble();
     return true;
 }
 

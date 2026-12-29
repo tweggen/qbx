@@ -1045,6 +1045,7 @@ int twSpeaker::ensureDeviceOpen(std::uint32_t rate)
     // into them BEFORE the interleave.
     const std::size_t maxFrames = std::max<std::size_t>( cfg.bufferFrames, 4096 );
     cbBuf_.assign( maxFrames * 2u, 0.0f );      // at most two pulled channels
+    cbFrozenHold_.assign( maxFrames * 2u, 0.0f );   // QBX-522
     cbChans_.assign( 2u, nullptr );
     cbSpanChans_.assign( 2u, nullptr );
     loggedCbGrow_.store( false, std::memory_order_relaxed );
@@ -1129,6 +1130,7 @@ int twSpeaker::openLive(std::uint32_t rate, idx_t channels)
     liveReader_.rewind();
     liveFade_ = twLiveMixState{};
     liveFade_.fadeFrames = liveCrossfadeFrames_.load(std::memory_order_relaxed);
+    closureOpenPending_ = true;   // QBX-522: the ring's first fade-in is still owed
 
     // NO PRIMING (design D5). There is no readahead behind a live lane and
     // nothing to buffer: the performer must hear the input the moment they arm.
@@ -1274,6 +1276,7 @@ std::size_t twSpeaker::renderCallbackBody(float *out, std::size_t frames,
         // here allocates on the RT path exactly once per surprise, which is
         // strictly better than the per-callback allocation this replaced.
         cbBuf_.assign(pullCh * frames, 0.0f);
+        cbFrozenHold_.assign(pullCh * frames, 0.0f);   // QBX-522
         if (!loggedCbGrow_.exchange(true, std::memory_order_relaxed))
             TWSPK_LOG("callback block grew to %u frames x %u ch; scratch resized once",
                       (unsigned) frames, (unsigned) pullCh);
@@ -1286,6 +1289,9 @@ std::size_t twSpeaker::renderCallbackBody(float *out, std::size_t frames,
     // verdict from servedContentEpoch(), as before).
     audio::AudioEngine::ServedSpan servedSpans[audio::AudioEngine::kMaxServedSpans];
     int servedSpanCount = 0;
+    // QBX-522 (inv. 21 as amended): frames of this block's frozen copy held back from the
+    // Closure suppression for the opening seam (0: none).
+    std::size_t heldFrozen = 0;
 
     // --- the FROZEN lane ----------------------------------------------------
     std::size_t   outFrames = 0;
@@ -1393,7 +1399,33 @@ std::size_t twSpeaker::renderCallbackBody(float *out, std::size_t frames,
         // publication and the clock stamp. The engine has advanced, so the
         // demands follow the playhead and the pages stay warm; the device
         // simply does not hear this copy of the arrangement.
+        //
+        // QBX-522 (inv. 21 as amended): EXCEPT AT THE LANE'S OPENING. Until the ring's
+        // first fade-in is done, this copy is what the device was hearing a
+        // block ago, and the ring - the whole master under a Closure - comes
+        // in from 0 over the fade: dropping the copy here dipped the whole
+        // mix to 0 at every arm that opened the lane under a master insert.
+        // It is held back and faded OUT below as the ring fades in.
         if (closureLive) {
+            // The copy is the page the device was hearing when the frozen
+            // lane re-rooted below the master (the engine keeps it for this):
+            // the root ABOVE the master, the arriving track still in it. The
+            // re-root's own page is the bus sum - neither the master's chain
+            // nor the arriving track - and fades out only where that page
+            // does not reach.
+            if (closureOpenPending_ && haveRoot && outFrames > 0 &&
+                cbFrozenHold_.size() >= pullCh * frames && pullCh <= 2) {
+                float *hold[2] = { cbFrozenHold_.data(), cbFrozenHold_.data() + frames };
+                heldFrozen = engine->hasRerootFadeSource()
+                                 ? engine->readRerootFadeSource(hold, pullCh, frames,
+                                                                (std::uint64_t) blockStart)
+                                 : 0;
+                if (heldFrozen == 0) {
+                    std::copy(cbBuf_.begin(), cbBuf_.begin() + (std::ptrdiff_t)(pullCh * frames),
+                              cbFrozenHold_.begin());
+                    heldFrozen = outFrames;
+                }
+            }
             std::fill(cbBuf_.begin(),
                       cbBuf_.begin() + (std::ptrdiff_t)(pullCh * frames), 0.0f);
         }
@@ -1452,6 +1484,13 @@ std::size_t twSpeaker::renderCallbackBody(float *out, std::size_t frames,
             outFrames = frames;
         }
 
+        // QBX-522: the ring's fade as this block finds it - still the lane's
+        // first fade-in, unfinished, or not.
+        const std::uint32_t openFadeAt = liveFade_.fadeDone;
+        const bool openFadeFresh = !liveFade_.fadingOut && !liveFade_.fluxScope &&
+                                   liveFade_.fadeFrames > 0 &&
+                                   openFadeAt < liveFade_.fadeFrames;
+
         twLiveStreamStats st;
         if (haveRoot && servedSpanCount > 1) {
             // QBX-481 (inv. 32): A PULL THAT CROSSED INTO A PAGE OF ANOTHER
@@ -1473,7 +1512,42 @@ std::size_t twSpeaker::renderCallbackBody(float *out, std::size_t frames,
                               liveRing_, liveReader_, liveFade_, st);
         }
         if (st.framesSummed > 0 && !haveRoot) outFrames = frames;
+
+        // QBX-522 (inv. 21 as amended): THE CLOSURE'S OPENING SEAM. The frozen copy held
+        // above fades out as the ring's first fade-in brings the master in:
+        // gain 1 - d/N against the ring's d/N, frame for frame from the first
+        // frame the ring summed, so the two copies of one signal sum to it
+        // exactly. Before the ring brings anything the copy plays as it is.
+        // Owed once per opening; any ring sum that is not this case (no
+        // Closure, no frozen copy, a fade already under way) settles it.
+        if (closureOpenPending_) {
+            const std::uint32_t N = liveFade_.fadeFrames;
+            if (heldFrozen > 0 && openFadeFresh) {
+                const std::uint32_t f0 = st.firstSummedAt;
+                const std::size_t   n  = std::min<std::size_t>(heldFrozen, frames);
+                for (std::size_t c = 0; c < pullCh; ++c) {
+                    const float *h = cbFrozenHold_.data() + c * frames;
+                    float       *d = chans[c];
+                    for (std::size_t i = 0; i < n; ++i) {
+                        std::uint64_t at = openFadeAt;
+                        if (f0 != twLiveStreamStats::kNone && i >= f0)
+                            at += (std::uint64_t)(i - f0);
+                        if (at >= N) continue;
+                        d[i] += h[i] * (1.0f - (float) at / (float) N);
+                    }
+                }
+                if (f0 != twLiveStreamStats::kNone && openFadeAt == 0)
+                    closureOpenFades_.fetch_add(1, std::memory_order_relaxed);
+                if (liveFade_.fadeDone >= N || liveFade_.fadingOut || liveFade_.fluxScope)
+                    closureOpenPending_ = false;
+            } else if (st.framesSummed > 0) {
+                closureOpenPending_ = false;
+            }
+        }
     }
+    // QBX-522: the kept page is owed to an opening seam only.
+    if (engine && engine->hasRerootFadeSource() && (!liveOn || !closureOpenPending_))
+        engine->releaseRerootFadeSource();
 
     if (outFrames == 0) {
         std::fill_n(out, frames * channels, 0.0f);

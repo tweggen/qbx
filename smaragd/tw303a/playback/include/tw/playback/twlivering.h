@@ -203,6 +203,10 @@ struct twLiveStreamStats {
     std::uint32_t fluxHandoffs = 0;
     std::uint32_t framesSummed = 0;
     std::uint32_t framesSilent = 0;  // gap + starvation frames
+    // QBX-522: the block frame at which a ring span was first summed (a
+    // whole entry, or a split entry's span); kNone when nothing was.
+    static constexpr std::uint32_t kNone = 0xFFFFFFFFu;
+    std::uint32_t firstSummedAt = kNone;
 };
 
 // The crossfade the RT carries ACROSS callbacks. Kept by the caller rather than

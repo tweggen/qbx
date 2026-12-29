@@ -811,6 +811,47 @@ Invariants:
     it. Gates: `qxa.closure_miss_keeps_clock` (a forced miss under a Closure:
     no gap, `stallFrames` 0) and `playback_test`'s advanceWithoutAudio case.
 
+    AMENDED BY QBX-522 - EXCEPT AT THE LANE'S OPENING, WHERE THE COPY FADES
+    OUT. The suppression dropped the frozen copy HARD at the first block of a
+    lane that opened under a Closure, while the ring - the whole master -
+    came in from 0 over its first fade-in: the WHOLE MIX dipped to 0 over
+    2.5 ms at every arm that opened the lane with a master insert
+    (`live_arm_closure_seam`, main 2641cee4: fitted amplitude 0.177 of 0.315
+    on the arming track, 0.169 on an unarmed one, the sine residual 0.295).
+    Outside a Closure the engine's arm seam crossfades the page (QBX-444);
+    under one `setLiveSeam` is given nothing, by design (the ring is not
+    summed onto the page). So `openLive()` arms `closureOpenPending_`, and
+    while it is armed a block that finds `closureLive` with a root page holds
+    a frozen copy back (`cbFrozenHold_`) and adds it at 1 - d/N against the
+    ring's d/N, frame for frame from the frame the ring first summed
+    (`twLiveStreamStats::firstSummedAt`); before the ring brings anything the
+    copy plays at unity (the ring adds nothing there). Two copies of one
+    signal sum to it exactly. THE COPY IS THE PAGE THE DEVICE WAS HEARING,
+    not the pull's: the re-root below the master (inv. 21's own section,
+    property 6) drops the held page, so `pullBlock` keeps it instead, with
+    the read-ahead it was served at (`AudioEngine::readRerootFadeSource()`,
+    generation-checked, passthrough only), and the speaker releases it once
+    the seam is settled. The re-root's own page is the bus sum - it misses
+    the master's chain and the arriving track - and faded out it left the
+    arriving track dipped and an unarmed one at the master's 1/gain over the
+    fade (0.563 and 0.767 measured); it is used only where the kept page does
+    not reach. The seam is owed once per opening: any ring sum that is not
+    this case (no Closure, no root page, a fade already under way) settles
+    it. Counted: `twSpeaker::closureOpenFades()`, appended to
+    `SLiveMonitor::describe()` as ` closureOpenFades=`. An arm INTO an open
+    Closure lane needed nothing: measured on main, the arriving track played
+    from the pump's join at `want` sample for sample what its frozen input
+    carried (inv. 29) - no step, no double. Gate: `qxa.live_arm_closure_seam`
+    (two sines, a 2.0x master; a 96-frame least-squares amplitude window
+    within +-3 % and the sine residual under 0.01 on each channel through the
+    opening arm and four flips of the other track; sabotaged: the seam never
+    armed - 0.177 / 0.169, the counter 0 - and the bus sum faded out instead
+    of the kept page - 0.177 / 0.242). NOT COVERED: the LAST disarm (the
+    lane closing) stalls the clock for the cold re-root back (property 7,
+    ~10000 frames there, accepted); a lane that opens linear and enters a
+    Closure later (a master insert while monitoring); the resampling path
+    (device rate != project rate) keeps the hard drop.
+
 22. THE HAND-BACK TAIL IS PRE-RENDERED BY THE PUMP'S WORKER, AND THE PUMP
     NEVER RENDERS A DEPARTING MEMBER AFTER IT HANDED IT OFF (QBX-454, design S;
     the author's `handback-tail-is-pre-rendered-no-second-renderer`). During a
@@ -2260,7 +2301,11 @@ Invariants:
     cells passing. Not swept: an arm
     under a Closure, which has no RT seam - the arriving track's frozen
     copy is the pump's frozen input and ends at the plan's adoption
-    unfaded (twlivepump.cc, QBX-492's muteFrozen comment). Sabotaged: the
+    unfaded (twlivepump.cc, QBX-492's muteFrozen comment). (Correction
+    2026-12-28, QBX-522: measured at product level, an arm INTO an open
+    Closure lane is continuous - the join plays the arriving track at
+    `want` with what its frozen input carried; the arm that OPENS the lane
+    dipped the whole mix and is crossfaded now: inv. 21 as amended.) Sabotaged: the
     pump rendering a masked track, the re-chase fade skipped, one tail block
     dropped, the observer off, the park off, the wake on the parked
     worker's thread - each fails the gate.
