@@ -505,11 +505,11 @@ struct Result {
     std::int64_t observed = 0;               // observer calls in the window (arm (d))
     bool        observerSilent = false;
     // QBX-499 (plan 61 M1): the owner table's shadow disagreements with the
-    // masks over the whole cell (must be 0), the edges it mirrored, and P5 -
-    // the pump's blocking takes of a slot mutex (twSlotCall::isLock()) in the
-    // window on a processor its table does not give the pump (reported, not
-    // pinned: O8, inv. 40, holds from M2), with those on a processor the held
-    // plan does not name apart.
+    // jobs' membership over the whole cell (must be 0), the edges it
+    // mirrored, and P5 - the pump's blocking takes of a slot mutex
+    // (twSlotCall::isLock()) in the window on a processor its table does not
+    // give the pump (must be 0 since M2, QBX-500: O8, inv. 40, not pinned),
+    // with those on a processor the held plan does not name apart.
     std::uint64_t shadow = 0, transfers = 0, idDups = 0, conflicts = 0;
     int           pumpBlock = 0, pumpBlockGone = 0, pumpLocks = 0;
     std::string   pumpBlockFirst;
@@ -1323,11 +1323,11 @@ Owner Rig::auth( const Proc &p ) const
     if( tail_ && departs( p ) ) {
         const twLiveTail::State s = tail_->state();
         if( s != twLiveTail::State::Pending && s != twLiveTail::State::Cancelled ) {
-            if( tail_->joinHeld() && pump_->joinHoldsForTest( p.slot.get() ) ) return oJoin;
+            if( tail_->joinHeld() && pump_->isJobProcessorForTest( p.slot.get() ) ) return oJoin;
             return oTail;
         }
     }
-    if( pump_->joinHoldsForTest( p.slot.get() ) ) return oJoin;
+    if( pump_->isJobProcessorForTest( p.slot.get() ) ) return oJoin;
     return oPump;
 }
 
@@ -1713,12 +1713,20 @@ int runLiveSweep( int argc, char **argv )
                 printed.push_back( "    { \"" + spec.id() + "\", \"" + sig + "\" }," );
                 shadowAll += r.shadow;
                 if( r.pumpBlock ) p5cells.push_back( spec.id() + " P5=" + std::to_string( r.pumpBlock ) );
-                // QBX-499 (plan 61 M1): the owner table agrees with the masks
+                // QBX-499 (plan 61 M1): the owner table agrees with the jobs' membership
                 // in every cell, and every plan's identities are unique.
                 if( r.shadow != 0 || r.idDups != 0 ) {
                     printf( "FAIL %s: owner table shadow disagreements %llu, identity duplicates %llu\n",
                             spec.id().c_str(), (unsigned long long)r.shadow,
                             (unsigned long long)r.idDups );
+                    ++failures;
+                }
+                // QBX-500 (plan 61 M2, O8 / inv. 40): the pump never takes a
+                // slot mutex on a processor it does not own - held, not only
+                // counted, in every cell.
+                if( r.pumpBlock != 0 ) {
+                    printf( "FAIL %s: P5 the pump blocked on %d slot lock(s) it does not own (%s)\n",
+                            spec.id().c_str(), r.pumpBlock, r.pumpBlockFirst.c_str() );
                     ++failures;
                 }
                 if( r.observerSilent ) {

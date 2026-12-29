@@ -877,13 +877,21 @@ Invariants:
       the position the pump renders next (`want` after a kept reposition or a
       catch-up) - a lead before that block is due. Not playing, or a
       reposition that leaves the timeline (a seek, a wrap, a transport edge, a
-      request), and it is cancelled instead. From that call on the pump
-      renders NO masked track: they are skipped by the block, by
-      `applyReposition()` (kept, chased, forgotten: none of it), by an excused
-      catch-up, by the transport application, by the kept-mapping map, and -
-      once the tail runs - by `carryLatencyState()` (their delay lines and
-      frozen inputs are the worker's, in the plan it was handed off with; at
-      the hand-off plan itself they ARE carried, so the worker continues them).
+      request), and it is cancelled instead. From that call on the masked
+      tracks are the TAIL's in the owner table (inv. 38), and by inv. 43's
+      one rule the pump renders, repositions, pre-rolls, carries and applies
+      the transport to none of them. One exception is part of the rule:
+      at the hand-off plan itself, the tail not running yet, their delay
+      lines and frozen inputs ARE carried, so the worker continues them;
+      once it runs they are the worker's, in the plan it was handed off
+      with. (Until QBX-500 this was a list of six pump paths that each
+      tested the mask - the block, `applyReposition()`, an excused catch-up,
+      the transport application, the kept-mapping map, `carryLatencyState()`
+      - with three more in the code alone: `decidePreRoll()`, `decideJoin()`
+      and the join's adoption scan.) The kept-mapping map still leaves the
+      masked tracks out by MEMBERSHIP (`isTailMember()`): it records the
+      mappings the pump renders under a plan, and a departing member's never
+      comes back to it.
       THE WORKER (`twLiveTailWorker`): one raw std::thread per pump, started
       and joined with it; `markLiveThread()` (it renders processors that are
       still live-owned, plugins inv. 45, and a freeze from it would answer
@@ -1185,12 +1193,14 @@ Invariants:
       worker renders whole subtrees and no track is summed from both threads'
       scratch. A ROOT (its parent the pump's) is taken only with a live-owned
       generator under it; the rest stay on the pump's path. One join at a
-      time. The join's tracks (`rs_.joinMask`) are skipped by the block, by
-      `applyReposition()`, `decidePreRoll()`, an excused catch-up, the
-      transport application (applied at the hand-back: the worker may hold a
-      slot's lock for a whole chase), `carryLatencyState()` and the
-      delay-line timeline zeroing; their processors forget continuity when
-      the job is posted.
+      time. The join's tracks (`rs_.joinMask`, read as membership through
+      `isJobMember()`) are the JOB's in the owner table from the post to the
+      release (inv. 38), so by inv. 43's one rule the pump renders,
+      repositions, pre-rolls, carries and applies the transport to none of
+      them, and zeroes none of their delay lines' timelines (the transport
+      is applied at the hand-back: the worker may hold a slot's lock for a
+      whole chase); their processors forget continuity when the job is
+      posted.
       THE WORKER (`twLiveJoin`, twlivejoin.h) renders the join's tracks with
       `twlive::renderLiveTrack()` (rs.pump false: no input), first [want - K,
       want) as the chain pre-roll (inv. 24's formula on the join's tracks; its
@@ -1536,10 +1546,12 @@ Invariants:
       inputs, its effects - and at that insert substitutes the pass-through
       plus the buffered block (`twLiveRenderState::subst`,
       `renderLiveTrack()`): its effects after it run on every block, on the
-      pump, as before. `applyReposition()`, the transport application and an
-      excused catch-up skip a held generator (`rechaseHeld()`), as they skip
-      the join's tracks; `decidePreRoll()`'s restart rerun (inv. 24/25)
-      concerns the chains around it and is unchanged.
+      pump, as before. A held generator is an INSERT OVERRIDE in the owner
+      table (inv. 38: the job's, on a track that stays the pump's), so by
+      inv. 43 `applyReposition()`, the transport application and an excused
+      catch-up skip it as they skip the join's tracks (`rechaseHeld()` until
+      QBX-500); `decidePreRoll()`'s restart rerun (inv. 24/25) concerns the
+      chains around it and is unchanged.
       THE FADE-OUT. When the job is posted the pump renders the old run's
       continuation at `want` for `min(fadeFrames, block)` frames at the OLD
       lag (`twPluginSlotProcessor::renderLiveFadeOut()`, plugins inv. 76),
@@ -1586,7 +1598,8 @@ Invariants:
       `isGenerator()` - the slot's lock - of every insert before it asked
       whether the join held it, so a republish adopted while a job ran
       parked the pump behind the worker's whole render; it now asks the
-      lock-free questions first (`joinHolds()`).
+      lock-free questions first (`joinHolds()`; since QBX-500 the owner
+      table, `mayRender()` on the insert, inv. 43).
       NEVER TWO RENDERERS: from the post to the release the pump renders
       none of the held generators; a DISARM of the track holding one while
       the worker runs cancels the job and DEFERS the tail's hand-off (inv.
@@ -1911,10 +1924,11 @@ Invariants:
       `live_disarm_mid_rechase` on main, Back (the rest of the lane) dark
       37889 frames and Fold's sine missing 50058, against 13313 and 36746 -
       37770 with the fix. The scan asks the lock-free questions first:
-      live-owned, not held by the job (`joinHolds()`: a re-chased generator
-      or any processor of the job's tracks), rendered by this pump before.
-      Rule: the pump never calls a locking slot method on a processor the
-      join worker holds.
+      the pump's by the owner table (`mayRender()` on the insert since
+      QBX-500, inv. 43; `joinHolds()` before it: a re-chased generator's
+      override or any processor of the job's tracks), live-owned, rendered
+      by this pump before. Rule: the pump never calls a locking slot method
+      on a processor the join worker holds (inv. 40, held from M2).
     Counted: `tailDeferrals()`; `assert-frozen-lane`'s APPENDED
     `tailDeferrals=` (`minTailDeferrals`).
     Gates: `playback_test` "QBX-486" (QBX-482's fixture with three virtual
@@ -1999,7 +2013,11 @@ Invariants:
       `tailDeferrals()` stays 0) and gives the tail the job, the parts, and,
       when the hand-off is at the job's `want`, the pump's fade-out of those
       generators (inv. 33's, rendered at the post). From then on the pump
-      plays none of those parts and waits for none of them (`joinPumpOwns()`).
+      plays none of those parts and waits for none of them: the wait at the
+      job's first block asks the owner table whether a track the pump
+      renders, or an override on one, is still the job's
+      (`jobPartOnPump_()`; `joinPumpOwns()` read the job's own `rootOwner_`
+      / `rechaseOwner_` until QBX-500).
       ALSO NOT CANCELLED: (a) AN ARRIVAL THAT LEAVES THE PLAN WITHOUT A TAIL
       (a child of a member that stays, so the freeze path owns it again) is
       DROPPED from the job (`twLiveJoin::dropTrack()`): the job no longer
@@ -2321,7 +2339,8 @@ Invariants:
     re-freeze time (the model's is fixed); device inputs, frozen inputs,
     pages and spans; Windows and macOS.
 38. EVERY TRACK OF THE LIVE LANE HAS ONE OWNER (QBX-499, plan 61 O1, M1) -
-    MAINTAINED, NOT YET AUTHORITATIVE. The owner is the freeze path, the
+    MAINTAINED BY THE PUMP, AND SINCE M2 (QBX-500, inv. 43) THE PUMP'S ONE
+    OWNERSHIP READ. The owner is the freeze path, the
     pump, or one worker job (the join or the hand-back tail), and it owns
     the track's processors, delay lines, held frozen pages and scratch; one
     insert may carry an OVERRIDE: a staying generator the join re-chases
@@ -2342,19 +2361,23 @@ Invariants:
     `pumpRelease()` (T1: the Dekker pair stays the authority); the
     monitor's claim and take-back where the pump reads the tail's state.
     The claim holds (`seekHold_`, `wrapHold_`) are not ownership and stay
-    out. `mayRender(track, insert, who)` answers from the table; nothing
-    consults it yet: THE MASKS STILL DECIDE (`masked()`, `jm()`,
-    `rechaseHeld()`), and M2 makes the table the pump's one ownership read.
+    out. `mayRender(track, insert, who)` answers from the table, and since
+    M2 every ownership decision the pump makes asks it (inv. 43); in M1
+    the masks still decided (`masked()`, `jm()`, `rechaseHeld()`).
     THE SHADOW CHECK: every `renderOneBlock()` ends by comparing the table
-    with the masks for every track and insert of the held plan
-    (`shadowCheck_()`); a disagreement is counted per pump
+    with the MEMBERSHIP the jobs were built from - the tail's members
+    (`isTailMember()`), the join's tracks (`isJobMember()`) and processors,
+    its re-chases - for every track and insert of the held plan
+    (`shadowCheck_()`; it stays in every build, the author's decision); a disagreement is counted per pump
     (`ownerShadowDisagreements()`) and process-wide, and the sweep (every
     cell), `playback_test` (every case) and the qxa runner (every case, so
     every `live_*` case) fail on a non-zero total. `SLiveMonitor::describe()`
     appends `owners=pump:/join:/tail:/freeze:/overrides:`, `transfers=` and
     `ownerShadow=`. A diagnostic beside it, `ownerPredicateConflicts()`,
-    counts checks at which the masks' own predicates disagree (a processor
-    `joinHolds()` names on a track the pump renders). Sabotaged: the tail
+    counts checks at which membership and the table disagree in a way the
+    check itself tolerates (a processor of the live job,
+    `isJobProcessor_()`, on a track the table gives the pump: a job
+    cancelled at an adoption, whose worker may still be inside a block). Sabotaged: the tail
     hand-off's mirror skipped, the same mirror one wake late, the
     take-back's mirror skipped - each gives disagreements in the cells that
     reach it. NOT COVERED: a main-thread edge between two of the pump's
@@ -2366,19 +2389,32 @@ Invariants:
     M5-M7; not M3 or M4b, which change behaviour by design). Every
     sample-comparing gate and every pinned sweep cell (inv. 37) is unchanged
     by it. M1 (QBX-499) holds it: the table and its check only read the
-    masks, and the sweep matches `live_sweep_baseline.inc` unchanged.
+    masks, and the sweep matches `live_sweep_baseline.inc` unchanged. M2
+    (QBX-500) holds it: before the masks' reads were removed, a build ran
+    every converted site with the old mask expression beside the new
+    `mayRender()` read and aborted on any difference; the sweep (134 cells),
+    `playback_test` and the live qxa cases ran on it with none, and the
+    sweep matches its baseline unchanged (62 pass, 72 failing as pinned).
 40. THE PUMP NEVER BLOCKS ON A PLUGIN RESOURCE IT DOES NOT OWN (plan 61 O8,
-    the author-backed `pump-never-blocks-on-plugin`, §3.6) - COUNTED IN M1,
-    HELD FROM M2. No pump call takes a slot mutex on a processor the pump
-    does not own. The seam: every blocking take of `twPluginSlotProcessor`'s
+    the author-backed `pump-never-blocks-on-plugin`, §3.6) - HOLDS (counted
+    in M1; gated from M2, QBX-500). No pump call takes a slot mutex on a
+    processor the pump does not own, because every such call sits behind
+    the pump's one ownership read (inv. 43). The seam: every blocking take of `twPluginSlotProcessor`'s
     mutex reports a locking `twSlotCall` (`isLock()`: `IsGenerator`,
     `ChannelCount`, `Forget`, `Transport`, or `Lock` for the rest) before it
     locks, tagged with M0's role; the sweep joins the pump-role calls against
     the owner table at the moment of the call (`ownerOfForTest()`) and
-    reports P5 per cell (`owners: ... P5 pumpBlock=`), not pinned. The
-    try-lock of the latency poll never blocks and is not reported.
-    Main-thread holders of a pump-owned slot's mutex are outside it
-    (QBX-496). MEASURED (QBX-499): see the PR / the sweep's summary line.
+    reports P5 per cell (`owners: ... P5 pumpBlock=`), and a cell whose P5
+    is not 0 FAILS (M2). The try-lock of the latency poll never blocks and
+    is not reported. Main-thread holders of a pump-owned slot's mutex are
+    outside it (QBX-496). MEASURED: 0 in every cell (134) at M1 and at M2.
+    NOT COVERED: a job cancelled at an adoption leaves its tracks the
+    pump's in the table while its worker may still be inside a block
+    (`ownerPredicateConflicts()` counts the state; no gate reaches it: 0 in
+    every cell and case), so a pump render there would wait for the
+    worker's lock - as it did before M2; the adoption's moved-mapping scan
+    keeps main's lock-free skip of such a processor (inv. 43). Plan 61 M3
+    decides the state.
 41. EVERY MISSED FRAME IS COUNTED ONCE (plan 61 O9; M0 measures, M1 on). An
     arrival's deadline is `want`, a re-chase's the end of inv. 33's bound, a
     tail's the pump's read position; waiting before the deadline is not a
@@ -2403,6 +2439,55 @@ Invariants:
     cell charges the pump. The owner table's criticality class (inv. 38)
     names the class of each party. M1 states it; the sweep's P2 (a staying
     track never goes without outside the pump's class) is its gate today.
+43. OWNERSHIP DECIDES: ONE CHECK ON THE PUMP (QBX-500, plan 61 O2, M2). On
+    the pump, a render, a reposition (a timeline zeroed, a chase, a forget),
+    a pre-roll, a carry (delay lines, frozen offsets), a catch-up or a
+    transport application of a track or an insert happens only when the
+    owner table says the pump may: `mayRender(track, insert)` (inv. 38), one
+    load per track plus the short override list. Ownership is the lock:
+    a party that does not own a processor never takes its slot mutex
+    (inv. 40). A worker renders only its job's members (fixed for the job)
+    and never reads the table. The rule's one exception is the carry at a
+    hand-off plan: a departing member's lines and frozen offsets are carried
+    while its tail is still Pending, so the worker continues them
+    (`carries_()`, inv. 22). One read sits beside it: the adoption's
+    moved-mapping scan (inv. 33) also skips a processor of a job cancelled
+    AT that adoption (`joinCancelled_` and `isJobProcessor_()`), the state
+    inv. 40 leaves NOT COVERED, exactly as main's lock-free pre-check did
+    there. MEMBERSHIP stays plan data under its own names
+    - `twLivePlan::isTailMember()` (the tail's tracks), the pump's
+    `isJobMember()` (the join's) - and is read only for what it is: which
+    block stands in for a job's tracks (the tail's at `tailParent`, the
+    flux, a masked output; the join's), which lines come back at a
+    hand-back, how a running job maps onto a newly adopted plan (before the
+    table is remapped onto it), the kept-mapping map, the tail worker's own
+    choice of what to render, and the shadow check that derives the table
+    from it (inv. 38). REMOVED: `rechaseHeld()`, `joinHolds()` and
+    `joinPumpOwns()` (the wait at a job's first block asks the table,
+    `jobPartOnPump_()`), and every `masked()` / `jm()` test on the pump's
+    render, reposition, pre-roll, carry, catch-up and transport paths. NOT
+    TOUCHED: the claim holds (`seekHold_`, `wrapHold_`: holds against the
+    monitor's claim, not ownership) and the Dekker pair of `pumpTake()`
+    (T1: the authority of the Job -> Pump edge at a seek; the table mirrors
+    it). Gated by `tools/check_live_ownership.py` (in `ci/gates.sh`): the
+    removed predicates may not reappear in the live lane's code, and the
+    pump's membership reads are counted against a pin, so a new one is a
+    decision (ownership: `mayRender()`; membership: raise the pin). The
+    carry's rule is gated directly: `playback_test` "QBX-500 (1b)" (QBX-454's
+    fixture, keyed tracks) republishes the same tail plan while the tail
+    runs and asserts the departing member's new-plan alignment line is NOT
+    carried (history 0) while the hand-off plan's is (17408) and the staying
+    member's is. The stepped sweep cannot see that rule: `workerOwnsLine()`
+    copies a worker's line, so a wrong carry lands in a line the pump never
+    reads; the hazard is a read racing the worker's write. Kept
+    bit-identical (inv. 39). SABOTAGED (each arm from its own saved bytes,
+    rebuilt, restored, rebuilt, the marker grepped): (a) `mayRender()` true
+    for the join's tracks - 89 sweep failures (P1, P5), `playback_test`
+    crashes; (b) the seek path skips `pumpTake()` - 7 sweep failures (the
+    in-block seek and wrap cells), `live_handback_seek_restart` fails 3 of
+    3; (c) the carry ignores ownership (`carries_()` always true) - "QBX-500
+    (1b)" fails, the sweep does not; (c) with the copy/swap judgement
+    ignored too - 21 sweep cells, QBX-493 (R) and QBX-511 (NC) fail.
 
 How to test: manual GUI playback (scripted toggle-playback segfaults under
 the runner — pre-existing, see the headless-testing notes); the render path

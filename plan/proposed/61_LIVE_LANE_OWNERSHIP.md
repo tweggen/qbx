@@ -1316,6 +1316,39 @@ job merge.)
   children. It does not (F1). The placement stands on the reasons above,
   and the milestone is larger than first estimated.)*
 
+**Corrections from the build of M2 (QBX-500, 2026-12-29).**
+
+- **The carry is not a plain `mayRender()`.** At a hand-off plan the tail is
+  still Pending and its members are already Tail in the table, yet their
+  lines and frozen offsets must be carried (the worker continues them, inv.
+  22). O2's carry is therefore "the pump's own, or a member of a tail that
+  does not run yet" (`carries_()`), stated in inv. 43 as the rule's one
+  exception.
+- **Not every `masked()` read was ownership.** Besides the membership reads
+  §3.1 names, these stay membership (`isTailMember()` / `isJobMember()`):
+  the kept-mapping map (`adoptedMap_`: a job's tracks belong in it, a
+  departing member's never), the flux and a masked output (which block
+  stands in), `workerOwnsLine()` (it judges a SOURCE plan the table does not
+  index), the tail's restart on the pump (the tail's own members),
+  `adoptJoin()`'s mapping (it runs before the table is remapped onto the new
+  plan), and the hand-back's line carry and post-fade. The gate pins their
+  count rather than forbidding them (`tools/check_live_ownership.py`).
+- **`joinPumpOwns()` had no "pump half" to keep apart**: the only caller was
+  the pump's wait at a job's first block. It is replaced whole by a table
+  read (`jobPartOnPump_()`); `rootOwner_` / `rechaseOwner_` stay the job's
+  own bookkeeping for the tail's hand-over.
+- **Bit-identity was checked site by site**: a build ran every converted
+  read beside its old mask expression and aborted on a difference; the
+  sweep, `playback_test` and the live qxa cases ran on it with none.
+- **A state the masks already got wrong**: a job cancelled AT an adoption
+  (`adoptJoin()`'s `!ok`) leaves its tracks unmasked, so the table says Pump
+  for them while the worker may still be inside a block (M1's
+  `ownerPredicateConflicts()` counts it; 0 in every cell and case). M2 keeps
+  that behaviour (O5), including the one place main guarded it: the
+  adoption's moved-mapping scan still skips such a processor without its
+  lock (`joinCancelled_ && isJobProcessor_()`). M3's take-over of a
+  cancelled job's tracks (§3.5) is where the state is decided.
+
 ---
 
 ## 9. Questions (all answered by the author, 2026-12-28)

@@ -10907,6 +10907,12 @@ int main(int argc, char **argv)
             int         cycleLen   = 0;    // the cycle's length in blocks (0: 400)
             int         cycleOffAt = 0;
             bool        reclaim    = false;
+            // QBX-500 (plan 61 M2, T3): keyed tracks, so each carries an
+            // alignment line from plan to plan, and `republishAfter` blocks
+            // after the hand-off the same tail plan is republished (p3, a
+            // fader move) while the tail runs (0: never).
+            bool        keyed      = false;
+            int         republishAfter = 0;
         };
         struct Out {
             std::vector<float> rec;
@@ -10934,6 +10940,11 @@ int main(int argc, char **argv)
                           writtenAtSeek = 0, writtenAfter = 0, released = 0, capFramesSeen = 0;
             int           stayResets = -1, dResetsInPump = -1;
             bool          complete = false, cancelled = false, capEnd = false;
+            // QBX-500: the alignment lines' carried history (`history`) at
+            // the hand-off plan (Dep, its tail still Pending) and at the
+            // republish under the running tail (Dep, Stay); -1 = not seen.
+            std::int64_t  depLineHandoff = -1, depLineRepublish = -1, stayLineRepublish = -1;
+            bool          republishedRunning = false;
         };
 
         auto run = [&](const Opt &o) {
@@ -11056,6 +11067,9 @@ int main(int argc, char **argv)
                 for (int i = 0; i < (int)plan->tracks.size(); ++i) sum.liveChildren.push_back(i);
                 plan->tracks.push_back(std::move(sum));
                 plan->outputTrack = (int)plan->tracks.size() - 1;
+                if (o.keyed)   // QBX-500: Stay 4540, Dep 4541, the sum 4542
+                    for (std::size_t i = 0; i < plan->tracks.size(); ++i)
+                        plan->tracks[i].key = 4540 + (std::uint64_t)( i == 0 ? 0 : withDep ? i : i + 1 );
                 if (lat) plan->computeLatency(false);
                 if (withDep && withTail) {
                     plan->fluxTracks = { 1 };
@@ -11118,6 +11132,8 @@ int main(int argc, char **argv)
             while (sim.played < out.disarmAt + (std::int64_t)o.afterBlocks * BLOCK && guard < 200000) {
                 pumpStep();
                 if (tail && out.handoffAt < 0 && tail->state() != twLiveTail::State::Pending) {
+                    if (const twLivePlan::DelayLine *l = p2->findDelayLine(1, -1))
+                        out.depLineHandoff = (std::int64_t)l->history;
                     out.handoffAt = tail->startPos();
                     sim.charge = false;
                     pump.stepTailWorkerForTest(o.workerFirst);
@@ -11126,6 +11142,19 @@ int main(int argc, char **argv)
                     sim.charge = false;
                     pump.stepTailWorkerForTest(o.workerStep);
                     sim.charge = true;
+                }
+                // QBX-500 (T3): the same tail plan republished while the
+                // tail RUNS: the departing member's line is the worker's (in
+                // the hand-off plan) and must not be carried into p3.
+                if (o.republishAfter > 0 && tail && out.handoffAt >= 0 && out.depLineRepublish < 0 &&
+                    sim.played >= out.disarmAt + (std::int64_t)o.republishAfter * BLOCK) {
+                    out.republishedRunning = tail->state() == twLiveTail::State::Running;
+                    pump.setPlan(p3);
+                    pumpStep();
+                    const twLivePlan::DelayLine *dl = p3->findDelayLine(1, -1);
+                    const twLivePlan::DelayLine *sl = p3->findDelayLine(0, -1);
+                    out.depLineRepublish  = dl ? (std::int64_t)dl->history : -2;
+                    out.stayLineRepublish = sl ? (std::int64_t)sl->history : -2;
                 }
                 // (4) a seek forward into the buffer's range; QBX-481: or the
                 // clock moving back (a loop wrap), or either after the release.
@@ -11315,6 +11344,31 @@ int main(int argc, char **argv)
                   "QBX-454 (1): ...and plays the worker's buffer in its place, with no run-out");
             CHECK(r.pumpFramesOnD > 0,
                   "QBX-454 (1): (the reference's pump does render it - the counter counts)");
+        }
+        // (1b) QBX-500 (plan 61 M2, T3, inv. 43): THE CARRY ASKS WHO OWNS THE
+        // TRACK. A republish of the same tail plan while the tail runs (a
+        // fader move) carries the staying member's alignment line and NOT
+        // the departing one's: that line is the tail worker's, in the plan it
+        // was handed off with. The hand-off plan itself (the tail still
+        // Pending) DOES carry the departing line, so the worker continues it.
+        {
+            Opt k; k.keyed = true; k.republishAfter = 12; k.afterBlocks = 40;
+            k.workerFirst = 4; k.workerStep = 1;   // the worker a few blocks ahead: still Running
+            const Out t = run(k);
+            show("(1b) keyed, republished under the running tail", t);
+            printf("  (1b) Dep's line history: at the hand-off plan %lld, at the republish %lld; "
+                   "Stay's at the republish %lld (running=%d)\n",
+                   (long long)t.depLineHandoff, (long long)t.depLineRepublish,
+                   (long long)t.stayLineRepublish, (int)t.republishedRunning);
+            CHECK(t.handoffs == 1 && t.republishedRunning && t.stayLineRepublish > 0,
+                  "QBX-500 (1b): the republish lands while the tail runs, and the staying "
+                  "member's line is carried into it (the probe sees a carry)");
+            CHECK(t.depLineHandoff > 0,
+                  "QBX-500 (1b): the hand-off plan carries the departing member's line (the tail "
+                  "still Pending: the worker continues it)");
+            CHECK(t.depLineRepublish == 0,
+                  "QBX-500 (1b): a republish under the RUNNING tail carries nothing into the "
+                  "departing member's line - it is the worker's (inv. 43, T3)");
         }
         // (2) the buffer capped short: its end fades to the staying member alone.
         {

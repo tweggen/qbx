@@ -127,7 +127,7 @@ void renderLiveTrack( twLiveRenderState &rs, const twLivePlan &plan, int index,
     // that sums the departing members (plan.tailParent) - the same unity sum,
     // the same channel clamp, so the output is what it would have been.
     for( int child : t.liveChildren ) {
-        if( rs.pump && plan.masked( child ) ) continue;
+        if( rs.pump && plan.isTailMember( child ) ) continue;
         // QBX-460: a child the join worker renders is not the pump's; while it
         // waits it is silence, once the worker caught up its buffered block.
         // QBX-488: on the TAIL WORKER too, for a departing arrival whose
