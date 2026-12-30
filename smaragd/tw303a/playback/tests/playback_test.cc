@@ -834,6 +834,571 @@ private:
     std::size_t               peak_    = 0;
 };
 
+// QBX-501 (plan 61 M3, §3.5; playback inv. 29 as amended): A SECOND ARRIVAL
+// JOINS THE RUNNING JOIN. A deterministic harness on the QBX-460 model: the
+// pump, its join worker (stepJoinWorkerForTest(), its own virtual clock) and
+// the device on one thread, the instruments charging their cost to whoever
+// renders them. Four tracks under one output, each at its own level on the
+// left channel, so the last sample of every device block says who sounds:
+// Stay 0.5 (light, always there), A 0.125, B 0.0625, C 0.03125.
+//
+// The cases, by `mode`:
+//   0 JOINED: A (heavy, slow to catch up) arms, then B (20x) while A's job
+//     runs - B is a member of the running job, heard before A is handed back
+//     (the queued design, sabotage (b), hears it after);
+//   2 COMBINED: B's member waits unclaimed in the slot when C arrives (the
+//     worker held between the two adoptions) - one member is built for both;
+//   3 OWN MEMBER: C arrives once B was claimed - a member of its own;
+//   4 CANCEL, SLOT FULL: a seek while B waits in the slot - it is taken back
+//     and freed, none leaked;
+//   5 DISARM A CLAIMED MEMBER'S TRACK: B departs under a tail while its
+//     member runs - the tail takes that member's part, A goes on;
+//   8 ...AND OF A PENDING ONE: B departs while its member still waits in the
+//     slot - the tail waits for it as for a running one (handed over at
+//     once, the worker would claim and render B beside the tail);
+//   6 AFTER COMPLETE: B arrives while A's member is Complete and not handed
+//     back (the worker let the job go) - re-posted, claimed and heard;
+//   7 TAKE-OVER: inside A's chase (the worker inside its block, A's lock
+//     held) a seek cancels A and B arrives, the pump's wake on a SECOND
+//     thread - a new job takes A over with B; the wake is never blocked, the
+//     pump renders, chases and asks none of A, and A is reset exactly once,
+//     by the worker.
+static void runQbx501(tw303aEnvironment &env)
+{
+    printf("\n=== QBX-501: a second live arrival joins the running join ===\n");
+    const length_t BLOCK = 1024;
+    const int      rate  = (int)env.getSRate();
+
+    struct Sim {
+        twEngineClock &clock;
+        twLiveMixRing &ring;
+        length_t       B;
+        double         t = 0.0, tw = 0.0, tt = 0.0;
+        bool           inWorker = false, inTail = false;
+        std::int64_t   played = 0, from = -1;
+        twLiveMixReader rd;
+        twLiveMixState  st;
+        std::vector<float> o0, o1;
+        std::int64_t   first[3] = { -1, -1, -1 };   // A, B, C first heard
+        std::int64_t   stayDark = 0;
+        std::vector<int> heard;                     // per block from `from`: the bits (-1 = a seam)
+        Sim(twEngineClock &c, twLiveMixRing &r, length_t b)
+            : clock(c), ring(r), B(b), o0((std::size_t)b), o1((std::size_t)b) {}
+        void start(std::int64_t nf)
+        {
+            played = nf;
+            t = tw = tt = (double)( nf - B );
+            clock.stamp(nf - B, nf, 0);
+        }
+        void pull(std::int64_t p)
+        {
+            std::fill(o0.begin(), o0.end(), 0.0f);
+            std::fill(o1.begin(), o1.end(), 0.0f);
+            float *outs[2] = { o0.data(), o1.data() };
+            twLiveMixGate g; g.wantPos = p; g.haveRoot = true;
+            twLiveStreamStats stats;
+            twlive::mixStream(outs, 2, (std::size_t)B, p, g, ring, rd, st, stats);
+            if (from < 0 || p < from) return;
+            const float v = o0[(std::size_t)B - 1];
+            if (v < 0.49f) { stayDark += B; heard.push_back(-1); return; }
+            const double x = ( (double)v - 0.5 ) / 0.03125;
+            const long   k = std::lround(x);
+            if (std::fabs(x - (double)k) > 0.1 || k < 0 || k > 7) { heard.push_back(-1); return; }
+            heard.push_back((int)k);
+            for (int b = 0; b < 3; ++b)
+                if (( k & ( 4 >> b ) ) && first[b] < 0) first[b] = p;
+        }
+        void advance(double dt)
+        {
+            t += dt;
+            while (t >= (double)played) {
+                pull(played);
+                clock.stamp(played, played + B, 0);
+                played += B;
+            }
+        }
+        void idle() { advance((double)played - t); }
+    };
+
+    // A generator at its own level (both channels), charging its cost to
+    // whoever renders it, counting resets and renders by side.
+    struct Gen : CountingGen {
+        Sim *sim = nullptr;
+        double level = 0.5, speed = 0.0;
+        LiveGraphPump **pump = nullptr;
+        const twPluginSlotProcessor *slot = nullptr;
+        std::function<void()> hook;            // called once, on the worker
+        std::atomic<int> resetsW{ 0 }, resetsP{ 0 }, resetsT{ 0 };
+        std::atomic<std::int64_t> pumpRenders{ 0 }, pumpWhileJoined{ 0 };
+        void reset() override
+        {
+            if (sim && sim->inWorker) ++resetsW;
+            else if (sim && sim->inTail) ++resetsT;
+            else ++resetsP;
+            CountingGen::reset();
+        }
+        using CountingGen::process;
+        void process(const float *const *in, float *const *const *ob, std::uint32_t n,
+                     const audio::twEventList &ev, audio::twEventOut &eo,
+                     const audio::twProcessContext &ctx) override
+        {
+            if (sim && sim->inWorker && hook) { auto h = std::move(hook); hook = nullptr; h(); }
+            CountingGen::process(in, ob, n, ev, eo, ctx);
+            float *const *out = ob ? ob[0] : nullptr;
+            if (out)
+                for (int c = 0; c < 2; ++c)
+                    if (out[c]) for (std::uint32_t i = 0; i < n; ++i) out[c][i] *= (float)( level / 0.5 );
+            if (sim && !sim->inWorker && !sim->inTail) {
+                ++pumpRenders;
+                if (pump && *pump && slot && (*pump)->isJobProcessorForTest(slot)) ++pumpWhileJoined;
+            }
+            if (sim && speed > 0.0) {
+                if (sim->inWorker)    sim->tw += (double)n / speed;
+                else if (sim->inTail) sim->tt += (double)n / speed;
+                else                  sim->advance((double)n / speed);
+            }
+        }
+    };
+
+    struct Outcome {
+        std::uint64_t handIns = 0, combines = 0, takeOvers = 0, jobs = 0, claims = 0, maxLag = 0,
+                      earlyReads = 0, startForgets = 0, joins = 0, cancels = 0, tailJoins = 0,
+                      misses = 0, handBacks = 0, lateHandOvers = 0;
+        std::int64_t  first[3] = { -1, -1, -1 }, aBack = -1, stayDark = 0, armB = -1;
+        int           resetsP[3] = { 0, 0, 0 }, resetsW[3] = { 0, 0, 0 }, aResetsAfter = -1;
+        std::int64_t  pumpRendersAfter[3] = { 0, 0, 0 }, pumpWhileJoined[3] = { 0, 0, 0 };
+        int           wakeBlocked = -1, pumpLocksOnA = 0, maxMembers = 0;
+        long          joinsLeft = -1, jobsLeft = -1;
+        std::int64_t  heardAAfterTakeOver = -1;
+        bool          lostAfterHeard[3] = { false, false, false };
+    };
+
+    // The observer for (i): a blocking take of A's lock by the pump role.
+    struct Obs {
+        const twPluginSlotProcessor *a = nullptr;
+        LiveGraphPump *pump = nullptr;
+        std::atomic<int> locks{ 0 };
+        std::atomic<bool> on{ false };
+    };
+    static Obs obs;
+    auto obsFn = [](const audio::twSlotCall &c, void *ctx) {
+        Obs *o = static_cast<Obs *>(ctx);
+        if (!o->on || c.proc != o->a || !audio::twSlotCall::isLock(c.method)) return;
+        if (c.role != audio::twLiveRole::Pump || !o->pump) return;
+        // Judged against the pump's owner table at the call (the sweep's
+        // P5): a lock of A while the pump does not own it.
+        twLiveOwnerEntry e;
+        if (o->pump->ownerOfForTest(c.proc, e) && e.owner != twLiveOwner::Pump) ++o->locks;
+    };
+
+    auto run = [&](int mode) {
+        Outcome o;
+        if (getenv("Q501MODE") && atoi(getenv("Q501MODE")) != mode) return o;
+        const long j0 = twLiveJoin::instancesForTest(), jj0 = twLiveJoinJob::instancesForTest();
+        {
+            twEngineClock clock;
+            twLiveMixRing ring;
+            Sim sim(clock, ring, BLOCK);
+            LiveGraphPump *pumpp = nullptr;
+            auto make = [&](double level, double speed, Gen **raw, int key) {
+                Gen **slotOut = new Gen *(nullptr);
+                Sim *simp = &sim;
+                LiveGraphPump **pp = &pumpp;
+                auto proc = std::make_shared<twPluginSlotProcessor>(
+                    env,
+                    [slotOut, simp, level, speed, pp]() -> std::unique_ptr<twPlugin> {
+                        Gen *g = new Gen();
+                        g->sim = simp; g->level = level; g->speed = speed; g->pump = pp;
+                        *slotOut = g;
+                        return std::unique_ptr<twPlugin>(g);
+                    },
+                    twPluginIoLayout{ 0, 2 });
+                proc->setChannelCount(2);
+                *raw = *slotOut;
+                delete slotOut;
+                if (*raw) (*raw)->slot = proc.get();
+                proc->setEventSource(std::make_shared<OneNoteSource>(0, 100000000, 60 + key, key + 1));
+                proc->setLiveOwned(true);
+                return proc;
+            };
+            Gen *gS = nullptr, *gA = nullptr, *gB = nullptr, *gC = nullptr;
+            // A: heavy and slow to catch up (2x: a 2 s chase, 2 s behind, 4 s
+            // to be handed back); B and C: 20x (a 0.2 s chase). (6): A light.
+            // (7): the member taking A over renders A and B in one step,
+            // so A is lighter there (4x), or the member gives up its bound.
+            const double aSpeed = mode == 6 ? 1000.0 : mode == 7 ? 4.0 : 2.0;
+            auto pS = make(0.5, 0.0, &gS, 0);
+            auto pA = make(0.125, aSpeed, &gA, 1);
+            auto pB = make(0.0625, 20.0, &gB, 2);
+            auto pC = make(0.03125, 20.0, &gC, 3);
+            Gen *gens[3] = { gA, gB, gC };
+            auto track = [&](const std::shared_ptr<twPluginSlotProcessor> &p, const char *name, std::uint64_t key) {
+                twLiveTrackPlan f;
+                f.name = name; f.channels = 2; f.key = key;
+                f.inserts.push_back(p); f.insertLin.push_back(0);
+                return f;
+            };
+            auto makePlan = [&](bool a, bool b, bool c, int tailOf) {
+                auto plan = std::make_shared<twLivePlan>();
+                plan->blockFrames = BLOCK;
+                plan->sampleRate  = rate;
+                plan->transport.playing = true;
+                plan->tracks.push_back(track(pS, "stay", 0x5010));
+                if (a) plan->tracks.push_back(track(pA, "a", 0x5011));
+                if (b) plan->tracks.push_back(track(pB, "b", 0x5012));
+                if (c) plan->tracks.push_back(track(pC, "c", 0x5013));
+                twLiveTrackPlan out;
+                out.name = "out"; out.channels = 2; out.key = 0x501f;
+                const int outIndex = (int)plan->tracks.size();
+                for (int i = 0; i < outIndex; ++i) {
+                    plan->tracks[(std::size_t)i].parent = outIndex;
+                    out.liveChildren.push_back(i);
+                }
+                plan->tracks.push_back(std::move(out));
+                plan->outputTrack = outIndex;
+                if (tailOf >= 0) {
+                    plan->fluxTracks = { tailOf };
+                    plan->fluxTag    = 11;
+                    plan->tailTracks = { tailOf };
+                }
+                return plan;
+            };
+            auto p0  = makePlan(false, false, false, -1);
+            auto pa  = makePlan(true, false, false, -1);
+            auto pab = makePlan(true, true, false, -1);
+            auto pabc = makePlan(true, true, true, -1);
+            auto pabD = makePlan(true, true, false, 2);   // B departs
+            if (!p0->finalize() || !pa->finalize(p0.get()) || !pab->finalize(pa.get()) ||
+                !pabc->finalize(pab.get()) || !pabD->finalize(pab.get()))
+                return o;
+            auto tail = std::make_shared<twLiveTail>(2, (length_t)rate * 4, 120, false, (length_t)rate);
+            pabD->tail = tail;
+            ring.reset(2, (std::uint32_t)BLOCK, pabc->requiredRingDepth());
+            LiveGraphPump pump(ring, clock);
+            pump.setJoinStepForTest(true);
+            pumpp = &pump;
+            std::thread wakeThread;
+            int guard = 0;
+            bool holdWorker = false;
+            auto runJoin = [&] {
+                bool did = false;
+                while (!holdWorker && sim.tw <= sim.t && guard < 4000000) {
+                    sim.inWorker = true;
+                    int n = 0;
+                    {
+                        audio::twLiveRoleScope role(audio::twLiveRole::Join);
+                        n = pump.stepJoinWorkerForTest(1);
+                    }
+                    sim.inWorker = false;
+                    if (wakeThread.joinable()) wakeThread.join();   // a blocked wake
+                    ++guard;
+                    if (n == 0) { sim.tw = sim.t; break; }
+                    did = true;
+                }
+                return did;
+            };
+            auto runTail = [&] {
+                bool did = false;
+                while (sim.tt <= sim.t && guard < 4000000) {
+                    sim.inTail = true;
+                    int n = 0;
+                    {
+                        audio::twLiveRoleScope role(audio::twLiveRole::Tail);
+                        n = pump.stepTailWorkerForTest(1);
+                    }
+                    sim.inTail = false;
+                    ++guard;
+                    if (n == 0) { sim.tt = sim.t; break; }
+                    sim.tt += (double)BLOCK / 50.0;
+                    did = true;
+                }
+                return did;
+            };
+            auto pumpOnce = [&] {
+                audio::twLiveRoleScope role(audio::twLiveRole::Pump);
+                return pump.renderOneBlock();
+            };
+            auto step = [&] {
+                ++guard;
+                const bool r = pumpOnce();
+                o.maxMembers = std::max(o.maxMembers, pump.joinMembersForTest());
+                if (r) { runJoin(); runTail(); return; }
+                if (runJoin() | runTail()) return;
+                sim.idle();
+                runJoin();
+                runTail();
+            };
+            auto seek = [&] {
+                const std::int64_t to = sim.played + 2 * rate;
+                sim.played = to;
+                sim.t      = (double)( to - BLOCK );
+                if (sim.tw < sim.t) sim.tw = sim.t;
+                if (sim.tt < sim.t) sim.tt = sim.t;
+                clock.stamp(to - BLOCK, to, 0);
+                pump.requestReposition();
+            };
+            const std::int64_t nf = 480000;
+            std::int64_t takeOverAt = -1;
+            std::thread th([&] {
+                sim.start(nf);
+                pump.setPlan(p0);
+                while (sim.played < nf + 8 * BLOCK && guard < 100000) step();
+                const std::int64_t armA = sim.played;
+                sim.from = armA;
+                pump.resetStats();
+                if (mode == 7) {
+                    // Inside A's chase on the worker: the seek and B's arm,
+                    // the pump's wake on a second thread.
+                    obs.a = pA.get();
+                    obs.pump = &pump;
+                    gA->hook = [&] {
+                        auto donep = std::make_shared<std::atomic<bool> >(false);
+                        std::atomic<bool> &done = *donep;
+                        wakeThread = std::thread([&, donep] {
+                            std::atomic<bool> &done = *donep;
+                            seek();
+                            (void)pumpOnce();          // cancels A: the worker is inside it
+                            obs.on = true;
+                            pump.setPlan(pab, /*keptReposition=*/true);
+                            o.armB = sim.played;
+                            (void)pumpOnce();          // B arrives: the take-over
+                            takeOverAt = sim.played;
+                            done.store(true);
+                        });
+                        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+                        while (!done.load() && std::chrono::steady_clock::now() < until)
+                            std::this_thread::sleep_for(std::chrono::microseconds(100));
+                        o.wakeBlocked = done.load() ? 0 : 1;
+                        if (done.load()) wakeThread.join();
+                    };
+                }
+                pump.setPlan(pa, /*keptReposition=*/true);
+                bool armedB = false, armedC = false, disarmed = false, cancelled = false;
+                const std::int64_t len = 9 * (std::int64_t)rate;
+                while (sim.played < armA + len && guard < 4000000) {
+                    const std::int64_t at = sim.played - armA;
+                    if (mode != 7 && mode != 6 && !armedB && at >= rate / 4) {
+                        armedB = true;
+                        o.armB = sim.played;
+                        pump.setPlan(pab, true);
+                        if (mode == 2 || mode == 4) {
+                            // B's member waits in the slot: the worker held.
+                            holdWorker = true;
+                            (void)pumpOnce();
+                            if (mode == 2) {
+                                armedC = true;
+                                pump.setPlan(pabc, true);
+                                (void)pumpOnce();
+                            } else {
+                                cancelled = true;
+                                seek();
+                                (void)pumpOnce();
+                            }
+                            holdWorker = false;
+                        }
+                        continue;
+                    }
+                    if (mode == 6 && !armedB && pump.joinActiveForTest() && pump.joinStateForTest() == 2) {
+                        armedB = true;
+                        o.armB = sim.played;
+                        pump.setPlan(pab, true);
+                    }
+                    if (mode == 3 && armedB && !armedC && pump.joinClaimsForTest() >= 2) {
+                        armedC = true;
+                        pump.setPlan(pabc, true);
+                    }
+                    if (( mode == 5 || mode == 8 ) && armedB && !disarmed &&
+                        ( mode == 8 || pump.joinClaimsForTest() >= 2 ) && pump.joinMembersForTest() >= 2) {
+                        disarmed = true;
+                        pump.setPlan(pabD);
+                    }
+                    step();
+                    if (o.aBack < 0 && gA && gA->pumpRenders.load() > 0 && pump.joinHandBacks() > 0)
+                        o.aBack = sim.played;
+                }
+                (void)cancelled;
+                o.handIns     = pump.joinHandIns();
+                o.combines    = pump.joinCombines();
+                o.takeOvers   = pump.joinTakeOvers();
+                o.jobs        = pump.joinJobs();
+                o.claims      = pump.joinClaimsForTest();
+                o.maxLag      = pump.joinMaxClaimLagSteps();
+                o.earlyReads  = pump.joinEarlyReadsForTest();
+                o.startForgets = pump.joinStartForgetsForTest();
+                o.joins       = pump.joins();
+                o.cancels     = pump.joinCancels();
+                o.tailJoins   = pump.tailJoins();
+                o.misses      = pump.chaseMisses();
+                o.handBacks   = pump.joinHandBacks();
+                o.lateHandOvers = tail->joinLateHandOvers();
+                o.stayDark    = sim.stayDark;
+                for (int b = 0; b < 3; ++b) {
+                    o.first[b] = sim.first[b];
+                    o.resetsP[b] = gens[b] ? gens[b]->resetsP.load() : -1;
+                    o.resetsW[b] = gens[b] ? gens[b]->resetsW.load() : -1;
+                    o.pumpWhileJoined[b] = gens[b] ? gens[b]->pumpWhileJoined.load() : -1;
+                }
+                // Heard, then lost again (a member dropped or a hole).
+                for (int b = 0; b < 3; ++b) {
+                    bool seen = false;
+                    for (int k : sim.heard) {
+                        if (k < 0) continue;
+                        if (k & ( 4 >> b )) seen = true;
+                        else if (seen) o.lostAfterHeard[b] = true;
+                    }
+                }
+            });
+            th.join();
+            if (wakeThread.joinable()) wakeThread.join();
+            o.pumpLocksOnA = obs.locks.load();
+            obs.on = false; obs.locks = 0; obs.a = nullptr; obs.pump = nullptr;
+            if (mode == 7 && gA) o.aResetsAfter = gA->resetsW.load() + gA->resetsP.load();
+            (void)takeOverAt;
+            pumpp = nullptr;
+        }
+        o.joinsLeft = twLiveJoin::instancesForTest() - j0;
+        o.jobsLeft  = twLiveJoinJob::instancesForTest() - jj0;
+        return o;
+    };
+    twPluginSlotProcessor::setObserverForTest(+obsFn, &obs);
+    auto show = [&](const char *tag, const Outcome &o) {
+        printf("  %s: handIns=%llu combines=%llu takeOvers=%llu jobs=%llu claims=%llu maxClaimLag=%llu "
+               "earlyReads=%llu startForgets=%llu joins=%llu cancels=%llu tailJoins=%llu misses=%llu "
+               "handBacks=%llu late=%llu stayDark=%lld armB=%lld firstA=%lld firstB=%lld firstC=%lld aBack=%lld "
+               "resetsP=%d/%d/%d resetsW=%d/%d/%d pumpWhileJoined=%lld/%lld/%lld wakeBlocked=%d "
+               "pumpLocksOnA=%d maxMembers=%d lost=%d/%d/%d left=%ld/%ld\n", tag,
+               (unsigned long long)o.handIns, (unsigned long long)o.combines,
+               (unsigned long long)o.takeOvers, (unsigned long long)o.jobs,
+               (unsigned long long)o.claims, (unsigned long long)o.maxLag,
+               (unsigned long long)o.earlyReads, (unsigned long long)o.startForgets,
+               (unsigned long long)o.joins, (unsigned long long)o.cancels,
+               (unsigned long long)o.tailJoins, (unsigned long long)o.misses,
+               (unsigned long long)o.handBacks, (unsigned long long)o.lateHandOvers, (long long)o.stayDark, (long long)o.armB,
+               (long long)o.first[0], (long long)o.first[1], (long long)o.first[2],
+               (long long)o.aBack, o.resetsP[0], o.resetsP[1], o.resetsP[2], o.resetsW[0],
+               o.resetsW[1], o.resetsW[2], (long long)o.pumpWhileJoined[0],
+               (long long)o.pumpWhileJoined[1], (long long)o.pumpWhileJoined[2], o.wakeBlocked,
+               o.pumpLocksOnA, o.maxMembers, (int)o.lostAfterHeard[0], (int)o.lostAfterHeard[1],
+               (int)o.lostAfterHeard[2], o.joinsLeft, o.jobsLeft);
+    };
+    auto common = [&](const char *what, const Outcome &o, int heardMask) {
+        char m[320];
+        bool heard = true;
+        for (int b = 0; b < 3; ++b)
+            if (( heardMask & ( 4 >> b ) ) && ( o.first[b] < 0 || o.lostAfterHeard[b] )) heard = false;
+        snprintf(m, sizeof m, "QBX-501 %s: every arrival is heard and stays heard", what);
+        CHECK(heard, m);
+        snprintf(m, sizeof m, "QBX-501 %s: no arrival is chased (reset) on the pump", what);
+        CHECK(o.resetsP[0] == 0 && o.resetsP[1] == 0 && o.resetsP[2] == 0, m);
+        snprintf(m, sizeof m, "QBX-501 %s: every member is CLAIMED by the worker through the slot "
+                 "(claims = hand-ins + jobs), within one step of its hand-in (claim lag %llu <= 1)",
+                 what, (unsigned long long)o.maxLag);
+        CHECK(o.claims == o.handIns + o.jobs && o.maxLag <= 1, m);
+        snprintf(m, sizeof m, "QBX-501 %s: no member's buffer is read before THAT member is Complete",
+                 what);
+        CHECK(o.earlyReads == 0, m);
+        snprintf(m, sizeof m, "QBX-501 %s: the pump renders no processor a member holds", what);
+        CHECK(o.pumpWhileJoined[0] == 0 && o.pumpWhileJoined[1] == 0 && o.pumpWhileJoined[2] == 0, m);
+        snprintf(m, sizeof m, "QBX-501 %s: every member and job is freed (none leaked)", what);
+        CHECK(o.joinsLeft == 0 && o.jobsLeft == 0, m);
+    };
+
+    {
+        const Outcome o = run(0);
+        show("(0) joined", o);
+        common("(0)", o, 4 | 2);
+        CHECK(o.handIns == 1 && o.jobs == 1 && o.maxMembers >= 2,
+              "QBX-501 (0): the second arrival is HANDED IN to the running job (one job, two members)");
+        CHECK(o.first[1] >= 0 && o.aBack > 0 && o.first[1] < o.aBack,
+              "QBX-501 (0): the second arrival is heard BEFORE the first one is handed back "
+              "(joined, not queued behind it)");
+        CHECK(o.stayDark == 0 && o.misses == 0,
+              "QBX-501 (0): the staying track is never dark, and the pump misses no chase");
+    }
+    {
+        const Outcome o = run(2);
+        show("(2) combined", o);
+        common("(2)", o, 4 | 2 | 1);
+        CHECK(o.combines == 1 && o.maxMembers == 2,
+              "QBX-501 (2): a third arrival while the second waits UNCLAIMED is combined with it "
+              "into one member");
+        CHECK(o.first[1] < o.aBack && o.first[2] < o.aBack && o.stayDark == 0,
+              "QBX-501 (2): ...and both are heard before the first is handed back; Stay never dark");
+    }
+    {
+        const Outcome o = run(3);
+        show("(3) own member", o);
+        common("(3)", o, 4 | 2 | 1);
+        CHECK(o.combines == 0 && o.handIns == 2 && o.maxMembers >= 2,
+              "QBX-501 (3): a third arrival after the second was CLAIMED is a member of its own");
+        CHECK(o.first[2] < o.aBack && o.stayDark == 0,
+              "QBX-501 (3): ...heard before the first is handed back; Stay never dark");
+    }
+    {
+        const Outcome o = run(4);
+        show("(4) cancel, slot full", o);
+        CHECK(o.joinsLeft == 0 && o.jobsLeft == 0 && o.claims == 1,
+              "QBX-501 (4): a cancel with the slot full takes the unclaimed member back and frees "
+              "it (never claimed, none leaked)");
+        CHECK(o.first[0] >= 0 && o.first[1] >= 0,
+              "QBX-501 (4): ...and both tracks sound again after the seek");
+    }
+    {
+        const Outcome o = run(5);
+        show("(5) disarm a claimed member's track", o);
+        CHECK(o.tailJoins == 1 && o.cancels == 0 && o.handIns == 1 && o.lateHandOvers == 0,
+              "QBX-501 (5): a departing track of a CLAIMED member is taken by the tail from that "
+              "member (by member and entry); no member is cancelled");
+        CHECK(o.first[0] >= 0 && !o.lostAfterHeard[0] && o.stayDark == 0 && o.resetsP[0] == 0,
+              "QBX-501 (5): ...the first arrival goes on and is heard; Stay never dark");
+        CHECK(o.pumpWhileJoined[1] == 0 && o.resetsP[1] == 0,
+              "QBX-501 (5): ...and the pump never renders the departing member's processor");
+    }
+    {
+        // (8) the same disarm while B's member is still PENDING (in the
+        // slot, the worker inside A's chase): the tail waits for it as for a
+        // running one - handed over at once, the worker would claim and
+        // render B beside the tail.
+        const Outcome o = run(8);
+        show("(8) disarm a pending member's track", o);
+        CHECK(o.tailJoins == 1 && o.cancels == 0 && o.lateHandOvers == 0,
+              "QBX-501 (8): a departing track of a PENDING member is taken by the tail from that "
+              "member and played from its buffer: never handed over before the member runs");
+        CHECK(o.first[0] >= 0 && !o.lostAfterHeard[0] && o.stayDark == 0 && o.resetsP[0] == 0 &&
+              o.resetsP[1] == 0,
+              "QBX-501 (8): ...the first arrival goes on and is heard; Stay never dark; the pump "
+              "chases neither");
+    }
+    {
+        const Outcome o = run(6);
+        show("(6) hand-in after Complete", o);
+        common("(6)", o, 4 | 2);
+        CHECK(o.armB >= 0 && o.handIns == 1 && o.jobs == 1 && o.claims == 2,
+              "QBX-501 (6): an arrival while the job is Complete and not handed back is handed in, "
+              "the job RE-POSTED, and the member claimed");
+    }
+    {
+        const Outcome o = run(7);
+        show("(7) take-over", o);
+        common("(7)", o, 4 | 2);
+        CHECK(o.wakeBlocked == 0 && o.pumpLocksOnA == 0,
+              "QBX-501 (7): the pump's wake is never blocked during the take-over, and it asks no "
+              "lock of the taken-over processor (no isGenerator(), channelCount(), "
+              "forgetContinuity(), fade-out render)");
+        CHECK(o.takeOvers >= 1 && o.jobs == 2 && o.handIns == 0,
+              "QBX-501 (7): the arrival while the cancelled member's worker is inside its last "
+              "block is a NEW job that takes the cancelled member's track over");
+        CHECK(o.startForgets == 1 && o.aResetsAfter == 2 && o.resetsP[0] == 0,
+              "QBX-501 (7): the taken-over processor is forgotten by the worker at the new "
+              "member's first step and reset there exactly once (its first chase, then that one), "
+              "never on the pump");
+        CHECK(o.stayDark <= 2 * (std::int64_t)BLOCK && o.pumpWhileJoined[0] == 0,
+              "QBX-501 (7): the pump renders none of it while a member holds it, and Stay is "
+              "dark at most the seek's own blocks");
+    }
+    twPluginSlotProcessor::setObserverForTest(nullptr, nullptr);
+}
+
 // QBX-498 (plan 61 M0): the live-lane interleaving sweep, live_sweep.cc.
 int runLiveSweep(int argc, char **argv);
 
@@ -845,6 +1410,13 @@ int main(int argc, char **argv)
         return runLiveSweep(argc, argv);
 
     tw303aEnvironment env;
+    // `playback_test --qbx501` runs only QBX-501's cases (a quicker loop).
+    if (argc > 1 && std::string(argv[1]) == "--qbx501") {
+        if (getenv("Q501LOG")) { ::tw::TwLog::instance().setMinLevel(::tw::LogLevel::Debug); ::tw::TwLog::instance().setConsole(true); }
+        runQbx501(env);
+        printf(failures ? "\n%d FAILURE(S)\n" : "\nall playback tests passed\n", failures);
+        return failures ? 1 : 0;
+    }
 
     // ------------------------------------------------------------------
     // Engine-level: edit mid-playback must degrade to STALE audio, not
@@ -11728,6 +12300,9 @@ int main(int argc, char **argv)
                   "QBX-454 (5): the worker's tail completed and played without a run-out");
         }
     }
+
+    // QBX-501 (plan 61 M3): a second live arrival joins the running join.
+    runQbx501(env);
 
     // QBX-499 (plan 61 M1, playback inv. 38): over EVERY case above, the
     // pumps' owner tables agreed with the masks at the end of every wake, and

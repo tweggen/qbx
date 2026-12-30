@@ -1192,8 +1192,9 @@ Invariants:
       output nor the tail's, and every live child of it is the join's too: the
       worker renders whole subtrees and no track is summed from both threads'
       scratch. A ROOT (its parent the pump's) is taken only with a live-owned
-      generator under it; the rest stay on the pump's path. One join at a
-      time. The join's tracks (`rs_.joinMask`, read as membership through
+      generator under it; the rest stay on the pump's path. (QBX-501, plan 61
+      M3: not one join at a time any more - see A SECOND ARRIVAL below.)
+      The join's tracks (`rs_.joinMask`, read as membership through
       `isJobMember()`) are the JOB's in the owner table from the post to the
       release (inv. 38), so by inv. 43's one rule the pump renders,
       repositions, pre-rolls, carries and applies the transport to none of
@@ -1219,7 +1220,9 @@ Invariants:
       as the tail does: a light arrival's worker is done within that slack and
       the block at `want` plays it from the buffer - the samples the pump
       would have rendered, no fade, the arm seam's rules (QBX-444) as before.
-      The buffer is read only once the job is Complete (never while written).
+      A member's buffer is read only once THAT MEMBER is Complete (never
+      while written; QBX-501: per member, `joinEarlyReadsForTest()` 0 in
+      every case - another member's state decides nothing).
       A root first heard past `want` FADES IN over `fadeFrames`
       (`joinFadeIns()`), never a cut. At the worker's frontier the pump HANDS
       BACK: the delay lines carried from the plan the worker rendered when a
@@ -1270,8 +1273,9 @@ Invariants:
       parent from the hand-back on, faded in over fadeFrames. NOT COVERED:
       an arriving root's alignDelay or frozen read offsets moving during the
       job (the worker renders the job plan's until the hand-back, which
-      carries the delay lines; no gate measured a step from either); a
-      second arrival while the job runs is chased on the pump (QBX-494). An
+      carries the delay lines; no gate measured a step from either). (A
+      second arrival while the job runs was chased on the pump, QBX-494:
+      COVERED by QBX-501, see A SECOND ARRIVAL below.) An
       alignment line growing from none was a hole (QBX-493, fixed: every
       live track's line keeps 4 s of history, shell inv. 98 item 4 as
       amended; the arriving root's is the job plan's, carried at the
@@ -1285,6 +1289,73 @@ Invariants:
       arm's re-freeze window refused the whole lane, inv. 37's R1); a second arrival while the job runs -
       `arriving.posted.arm`, `arriving.inblock.arm` pass (the RT's arm seam
       crossfades it: `pump.steady.arm` passes).
+      A SECOND ARRIVAL JOINS THE RUNNING JOIN (QBX-501, plan 61 M3, §3.5;
+      the author's A6 option (ii) for a cancelled member's tracks). The join
+      worker's job (`twLiveJoinJob`, twlivejoin.h) holds up to 16 MEMBERS,
+      each a `twLiveJoin` with its own state (Pending -> Running -> Complete
+      or Cancelled), buffer, frontier, owner-table job id and hand-back. An
+      arrival (or a re-chase, inv. 33) on a kept adoption while a job runs
+      is a NEW MEMBER, built on the pump with the processor facts it needs
+      read before (`twLiveJoin::Known`: a carried track is asked nothing
+      under the worker's lock) and HANDED IN through the job's one slot
+      (`handIn()`, a CAS; the job re-posted, so a worker that let a Complete
+      job go takes it again); the worker CLAIMS it before its next step
+      (Pending -> Running; `joinMaxClaimLagSteps()` <= 1). A third arrival
+      while the second still waits UNCLAIMED in the slot is COMBINED with it
+      into one member (the slot reclaimed, its tracks carried; `joinCombines()`).
+      The worker steps the members round-robin, re-chases before arrivals
+      (a staying generator's gap is the audible one), skipping a member that
+      has nothing to do. Each member is played and HANDED BACK at its own
+      frontier, the others going on; a tail takes a departing track's part
+      from the one member that renders it (by member and entry; a Pending
+      member is waited for as a running one). A CANCELLED member (a seek, an
+      adoption that no longer holds its tracks) is explicit: its tracks
+      stay masked and the JOB's in the owner table (`maskCancelled_()`)
+      until its worker lets go - no longer handed to the pump while the
+      worker may be inside a block (M2's unmasked state, gone with the
+      moved-mapping scan's `isJobProcessor_()` skip). An arrival in that
+      window TAKES OVER the cancelled member's tracks (`joinTakeOvers()`):
+      a new job (the old one's worker may be inside its last block) whose
+      member carries them, each processor FORGOTTEN BY THE WORKER at the
+      member's first step (`twLiveJoin::startForgets()`), never by the pump,
+      which asks those processors nothing. A cancel with the slot full takes
+      the Pending member back (`reclaim()`) and frees it. Counted:
+      `joinHandIns()`, `joinCombines()`, `joinTakeOvers()`, `joinJobs()`,
+      `joinMaxClaimLagSteps()`; `assert-frozen-lane`'s APPENDED
+      `joinHandIns=` `joinCombines=` `joinTakeOvers=`
+      `joinMaxClaimLagSteps=` (`minJoinHandIns`, `minJoinTakeOvers`,
+      `maxJoinClaimLagSteps`).
+      MEASURED (playback_test "QBX-501", the QBX-460 virtual clock; A 2x
+      slow, B 20x): main chased B on the pump (one join at a time); here B
+      is a member of A's job, heard 10240 frames BEFORE A's hand-back, the
+      staying track never dark, no chase miss. The sweep's cancelled cells
+      (`arriving.cancelled.{arm,laggrow,lagshrink}`,
+      `rechased.cancelled.{arm,laggrow,lagshrink,shrinkgrow}`): P4 5802 /
+      5682 -> 0 - the take-over chases the cancelled member's tracks on the
+      worker instead of releasing them to the pump (O9 pump=0 there).
+      Gates: `playback_test` "QBX-501" (0) joined, heard before the first
+      arrival's hand-back; (2) combined in the slot; (3) a member of its own
+      once the second was claimed; (4) a cancel with the slot full, none
+      leaked; (5) a disarm of a claimed member's track: the tail takes that
+      member's part, none cancelled; (8) the same while the member is
+      Pending, never handed over early; (6) a hand-in after Complete
+      (re-posted, claimed); (7) the take-over inside the cancelled member's
+      last block, the pump's wake on another thread: never blocked, no lock
+      of the taken processor by the pump, one reset, by the worker; in every
+      case each member claimed through the slot, no buffer read early, no
+      member or job leaked. `playback_test --sweep`'s P6 (every
+      arriving/rechased `.arm` cell: the arm's track first rendered by the
+      join worker, never chased by the pump). `live_arrival_top_second_arm`
+      (Top armed inside Fold's job, its chase slow too: one hand-in, claimed
+      within a step, no chase miss).
+      NOT COVERED: an arrival when the job holds 16 members stays on the
+      pump (`full()`); a member whose combine source is half parted
+      (some of its parts a tail's) is not combined; one member at a time
+      attaches to a tail (another member's departing part is dropped to the
+      pump's rules, inv. 36 (c)'s form); a cancelled member's processor
+      that lands on the plan's output track is not masked; a combined
+      member renders all its tracks in one step, so a heavy member can give
+      up its bound where two separate members would not.
       NO WORKER, NO JOIN: a synchronous harness that drives
       `renderOneBlock()` without `setJoinStepForTest()` keeps the pump's path
       (QBX-443 / QBX-453's gates run there unchanged).
@@ -1324,10 +1395,11 @@ Invariants:
     (Correction 2026-12-22: the author decided it, and a re-chased GENERATOR
     now runs on this worker too - inv. 33);
     a FIRST arm (a fresh pump, not a kept reposition: QBX-453 (2)) chases in
-    its block as before; an arrival while a join is in flight is chased on
-    the pump; an arriving track with a device input stays on the pump's path;
-    a cancelled join's tracks start over on the pump (a synchronous chase,
-    as every processor's at the seek that cancelled it).
+    its block as before; an arriving track with a device input stays on the
+    pump's path; a cancelled join's tracks start over on the pump (a
+    synchronous chase, as every processor's at the seek that cancelled it)
+    when no arrival takes them over. (An arrival while a join is in flight
+    was chased on the pump: covered by QBX-501, above.)
     SWEPT (QBX-498, inv. 37): an arrival while a join is in flight -
     `arriving.posted.arm` passes; a cancelled join - `arriving.cancelled.*`
     (P2=1000 P3=1 since QBX-521 fixed inv. 37's R1: D3, as in) `rechased.cancelled.*`
@@ -1541,7 +1613,8 @@ Invariants:
       track: the worker renders it alone (no input; a generator never reads
       one - the host adds the pass-through) at its NEW lag into a circular
       buffer of its own (`twLiveJoin::Rechase`, `copyRechase()`), in the same
-      job as any arrival of the same republish (one join at a time). The pump
+      job as any arrival of the same republish (QBX-501: a member of its own
+      when a job already runs - inv. 29's A SECOND ARRIVAL). The pump
       keeps rendering its track - its input, its children, its frozen
       inputs, its effects - and at that insert substitutes the pass-through
       plus the buffered block (`twLiveRenderState::subst`,
@@ -1676,7 +1749,9 @@ Invariants:
     without its generator's; an effect whose chain pre-roll restarts is inv.
     24's, on the pump); a re-chase while a join is already in flight (one
     join at a time: it is chased on the pump, QBX-443's early chase, as an
-    arrival in flight is); a first arm on a fresh pump; the disarm-during-a-
+    arrival in flight is) (Correction 2026-12-30, QBX-501: covered now - it
+    is a member of the running job, inv. 29's A SECOND ARRIVAL; the sweep's
+    `rechased.*.arm` cells and P6); a first arm on a fresh pump; the disarm-during-a-
     re-chase deferral is not exercised by any gate (no case disarms the
     re-chased track while its chase runs); Windows and macOS.
     (Correction 2026-12-22, QBX-486: the deferral is gated now - inv. 35,
@@ -2377,7 +2452,9 @@ Invariants:
     counts checks at which membership and the table disagree in a way the
     check itself tolerates (a processor of the live job,
     `isJobProcessor_()`, on a track the table gives the pump: a job
-    cancelled at an adoption, whose worker may still be inside a block). Sabotaged: the tail
+    cancelled at an adoption, whose worker may still be inside a block;
+    QBX-501: that state is gone - a cancelled member's tracks stay masked
+    and the job's, inv. 29 - so the counter stays as a witness, 0). Sabotaged: the tail
     hand-off's mirror skipped, the same mirror one wake late, the
     take-back's mirror skipped - each gives disagreements in the cells that
     reach it. NOT COVERED: a main-thread edge between two of the pump's
@@ -2414,7 +2491,14 @@ Invariants:
     every cell and case), so a pump render there would wait for the
     worker's lock - as it did before M2; the adoption's moved-mapping scan
     keeps main's lock-free skip of such a processor (inv. 43). Plan 61 M3
-    decides the state.
+    decides the state. (Correction 2026-12-30, QBX-501, plan 61 M3: covered now. A
+    member cancelled at an adoption keeps its tracks masked and the JOB's in
+    the table until its worker lets go (`maskCancelled_()`, inv. 29), or a
+    new member takes them over and the worker forgets them; the skip is
+    gone. Gated: `playback_test` "QBX-501" (7), the pump's wake on another
+    thread while the worker is inside the cancelled member's block: never
+    blocked, no pump lock of the taken processor; the sweep's P5 in the
+    `*.cancelled.*` cells, 0.)
 41. EVERY MISSED FRAME IS COUNTED ONCE (plan 61 O9; M0 measures, M1 on). An
     arrival's deadline is `want`, a re-chase's the end of inv. 33's bound, a
     tail's the pump's read position; waiting before the deadline is not a
@@ -2450,11 +2534,12 @@ Invariants:
     and never reads the table. The rule's one exception is the carry at a
     hand-off plan: a departing member's lines and frozen offsets are carried
     while its tail is still Pending, so the worker continues them
-    (`carries_()`, inv. 22). One read sits beside it: the adoption's
-    moved-mapping scan (inv. 33) also skips a processor of a job cancelled
-    AT that adoption (`joinCancelled_` and `isJobProcessor_()`), the state
-    inv. 40 leaves NOT COVERED, exactly as main's lock-free pre-check did
-    there. MEMBERSHIP stays plan data under its own names
+    (`carries_()`, inv. 22). (The read beside it - the adoption's
+    moved-mapping scan's skip of a processor of a job cancelled AT that
+    adoption, `joinCancelled_` and `isJobProcessor_()` - is gone with
+    QBX-501: a cancelled member's tracks are masked and the job's in the
+    table until its worker lets go, inv. 29, so the one rule decides
+    there too.) MEMBERSHIP stays plan data under its own names
     - `twLivePlan::isTailMember()` (the tail's tracks), the pump's
     `isJobMember()` (the join's) - and is read only for what it is: which
     block stands in for a job's tracks (the tail's at `tailParent`, the

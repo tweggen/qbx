@@ -328,14 +328,37 @@ public:
     int  stepJoinWorkerForTest( int blocks ) { return joinWorker_.stepForTest( blocks ); }
     // A join is posted and its tracks are not the pump's yet. Pump thread
     // (or the harness driving it).
-    bool joinActiveForTest() const { return join_ && !joinDone_; }
+    bool joinActiveForTest() const { return joinLive_(); }
     // QBX-498 (plan 61 M0, the sweep's oracle P1): `p` is a processor of the
     // live join job (isJobProcessor_(): membership, independent of the owner
     // table the pump decides by), and the posted job's state
     // (twLiveJoin::State as an int; 0 = no job). Read-only. Pump thread (or
     // the harness driving it), while no wake runs.
     bool isJobProcessorForTest( const audio::twPluginSlotProcessor *p ) const { return isJobProcessor_( p ); }
-    int  joinStateForTest() const { return join_ ? (int)join_->state() : 0; }
+    // QBX-501: with several members, 1 while any member the pump holds is
+    // Pending or Running, 3 when every one is cancelled, else 2 (Complete);
+    // 0 = none.
+    int  joinStateForTest() const;
+    // QBX-501 (plan 61 M3, playback inv. 29): A SECOND ARRIVAL JOINS THE
+    // RUNNING JOIN. Members handed in to a running job (joinHandIns()), of
+    // them the ones that took an unclaimed member back and were built as one
+    // with it (joinCombines()), the tracks a member took over from a
+    // cancelled one whose worker was still inside a block (joinTakeOvers()),
+    // the jobs posted (joinJobs()), and the most steps the worker began
+    // between a hand-in and its claim (joinMaxClaimLagSteps(): the response
+    // bound's first term, at most 1). TEST: the members the pump holds, the
+    // claims the worker made, and the reads of a member's buffer while that
+    // member was still running and not reopened (a defect: 0).
+    std::uint64_t joinHandIns() const   { return joinHandIns_.load( std::memory_order_relaxed ); }
+    std::uint64_t joinCombines() const  { return joinCombines_.load( std::memory_order_relaxed ); }
+    std::uint64_t joinTakeOvers() const { return joinTakeOvers_.load( std::memory_order_relaxed ); }
+    std::uint64_t joinJobs() const      { return joinJobs_.load( std::memory_order_relaxed ); }
+    std::uint64_t joinMaxClaimLagSteps() const;
+    std::uint64_t joinClaimsForTest() const;
+    std::uint64_t joinEarlyReadsForTest() const { return joinEarlyReads_.load( std::memory_order_relaxed ); }
+    int           joinMembersForTest() const;
+    // The worker-side forgets of taken-over processors (twLiveJoin::startForgets()).
+    std::uint64_t joinStartForgetsForTest() const;
 
     // --- QBX-482 (playback inv. 33): A STAYING TRACK'S RE-CHASE ON THE JOIN
     // WORKER. Staying generators whose mapping changed on a kept run (their
@@ -559,18 +582,30 @@ private:
     // isJobProcessor_() (a processor of the live job, an arrival's insert or
     // a re-chased generator), read only by the shadow check and the sweep's
     // oracle - never to decide what the pump renders. Pump thread only.
+    //
+    // QBX-501 (plan 61 M3): the job is MEMBERS (jm_), each a twLiveJoin with
+    // its own plan, buffers, owner id and pump-side state; every function
+    // below works on one member (`i`) or on each. isJobMember(i) is a
+    // track of ANY member; joinOf_ says which.
     bool decideJoin( const twLivePlan &plan, offset_t want );
     void adoptJoin();
+    void adoptMember_( std::size_t i, int &tailClaimer, bool tailFree );
+    void maskCancelled_( std::size_t i );
     void joinBlockAt( const twLivePlan &plan, offset_t pos, length_t block );
+    void memberBlockAt_( std::size_t i, const twLivePlan &plan, offset_t pos, length_t block );
     void cancelJoin( const twLivePlan &plan, const char *why );
-    void releaseJoin( const twLivePlan &plan, bool forget );
+    void cancelMember_( std::size_t i, const char *why );
+    void releaseJoin( std::size_t i, const twLivePlan &plan, bool forget );
     bool isJobMember( int i ) const
     { return i >= 0 && (std::size_t)i < rs_.joinMask.size() && rs_.joinMask[(std::size_t)i] != 0; }
     bool isJobProcessor_( const audio::twPluginSlotProcessor *p ) const;
-    // ...and `p` is one of the live job's re-chased generators (membership:
+    // ...and `p` is one of a live member's re-chased generators (membership:
     // the table's overrides are mirrored from it).
-    bool isJobRechase_( const audio::twPluginSlotProcessor *p ) const
-    { return join_ && !joinDone_ && join_->holdsRechase( p ); }
+    bool isJobRechase_( const audio::twPluginSlotProcessor *p ) const { return rechaseMemberOf_( p ) >= 0; }
+    int  rechaseMemberOf_( const audio::twPluginSlotProcessor *p ) const;
+    int  procMemberOf_( const audio::twPluginSlotProcessor *p ) const;
+    bool joinLive_() const;
+    bool memberTaken_( std::size_t i, const audio::twPluginSlotProcessor *p ) const;
     // carryLatencyState()'s rule (inv. 43, T3): the pump carries a track's
     // delay lines and frozen offsets into the held plan when the track is its
     // own (mayRender()), and - at the hand-off plan, the tail not running
@@ -667,50 +702,80 @@ private:
     // fade-in still owed after the hand-back (fadeFrames = none). joinTmp_:
     // decideJoin()'s per-track scratch. All allocated on adoption or in the
     // call that adopts the kept plan.
-    std::shared_ptr<twLiveJoin>       join_;
-    std::shared_ptr<const twLivePlan> joinPlan_;
-    bool                              joinDone_      = true;
-    bool                              joinCancelled_ = false;
-    bool                              joinFade_      = false;   // a late join: fade in
-    offset_t                          joinFirst_     = -1;      // first sound, -1 = not yet
+    // QBX-501 (plan 61 M3): ONE MEMBER of the job - the twLiveJoin and the
+    // plan it renders, whether it is handed back (done) or cancelled, its
+    // late fade-in and first sound; per root (the member's order) its
+    // held-plan index, a planar block scratch (widest root x block) and the
+    // frames of its fade-in done. QBX-482: per re-chase entry a planar block
+    // scratch (widest x block) the pump plays from, the run's continuation at
+    // the old lag for the fade-out at `want` (widest x rechaseFadeN,
+    // rendered when the member is built; rechaseFadeOk 0 = none), and its
+    // fade-in done; whether the fade-out has been played and whether the
+    // re-chases have been heard yet. QBX-488: per re-chase entry / per root:
+    // 1 = the hand-back TAIL plays it, 2 = dropped; the tail plan's track
+    // (and slot) of each tail entry, and the tail that took them (held, so
+    // no later tail can reuse its address while the member lives). Its owner
+    // id (the table's Join entries), where its re-chase entries start in
+    // rs_.subst, and what a newer member TOOK OVER from it (its release
+    // skips those). All allocated in the call that builds the member or at
+    // an adoption.
+    struct JoinMember {
+        std::shared_ptr<twLiveJoin>       join;
+        std::shared_ptr<const twLivePlan> plan;
+        bool                              done      = true;
+        bool                              cancelled = false;
+        bool                              fade      = false;   // a late join: fade in
+        offset_t                          first     = -1;      // first sound, -1 = not yet
+        std::vector<int>                  rootsHeld;
+        std::vector<float>                scratch;
+        std::vector<std::uint32_t>        rootFade;
+        std::vector<float>                rechaseScratch;
+        std::vector<float>                rechaseFadeOut;
+        std::vector<char>                 rechaseFadeOk;
+        std::vector<std::uint32_t>        rechaseRamp;
+        std::size_t                       rechaseWidest = 1;
+        length_t                          rechaseFadeN  = 0;
+        bool                              rechaseFadedOut = false;
+        bool                              rechaseHeard    = false;
+        std::vector<char>                 rechaseOwner;
+        std::vector<int>                  rechaseTailTrack;
+        std::vector<int>                  rechaseTailSlot;
+        std::vector<char>                 rootOwner;
+        std::vector<int>                  rootTailTrack;
+        std::shared_ptr<twLiveTail>       tailJoinOf;
+        bool                              hadNewKids = false;
+        std::uint16_t                     job        = 0;
+        std::size_t                       substBase  = 0;
+        std::vector<const audio::twPluginSlotProcessor *> taken;
+        std::vector<char>                 rechTaken;
+        bool live() const { return join && !done; }
+    };
+    static constexpr std::size_t kJoinMembers = twLiveJoinJob::kMaxMembers;
+    std::array<JoinMember, kJoinMembers> jm_;
+    // The job posted to the join worker (its members are jm_'s that are not
+    // cancelled), and per held-plan track the member that masks it (-1) and
+    // the member's plan track it is (-1 = none); per held-plan track the
+    // fade-in still owed after a hand-back (fadeFrames = none); joinTmp_:
+    // decideJoin()'s per-track scratch.
+    std::shared_ptr<twLiveJoinJob>    jjob_;
+    std::vector<int>                  joinOf_;
     std::vector<int>                  joinMapHeld_;
-    std::vector<int>                  joinRootsHeld_;
-    std::vector<float>                joinScratch_;
     std::size_t                       joinScratchStride_ = 0;
-    std::vector<std::uint32_t>        joinRootFade_;
     std::vector<std::uint32_t>        joinPostFade_;
     std::vector<char>                 joinTmp_;
-    // QBX-482: per re-chase entry of the job (its order), a planar block
-    // scratch (widest x block) the pump plays from, the run's continuation
-    // at the old lag for the fade-out at `want` (widest x rechaseFadeN_,
-    // rendered when the job is posted; rechaseFadeOk_ 0 = none), and its
-    // fade-in done; whether the fade-out has been played and whether the
-    // re-chases have been heard yet. Allocated in the call that posts.
-    std::vector<float>                rechaseScratch_;
-    std::vector<float>                rechaseFadeOut_;
-    std::vector<char>                 rechaseFadeOk_;
-    std::vector<std::uint32_t>        rechaseRamp_;
-    std::size_t                       rechaseWidest_ = 1;
-    length_t                          rechaseFadeN_  = 0;
-    bool                              rechaseFadedOut_ = false;
-    bool                              rechaseHeard_    = false;
     bool                              joinStepForTest_ = false;
     twLiveTailWorker                  joinWorker_;
-    // QBX-488: per re-chase entry / per root of the job: 1 = the hand-back
-    // TAIL plays it (its track departed while the job ran), 2 = dropped (an
-    // arrival that left the plan without a tail; a re-chased generator no
-    // longer in the plan); with the tail plan's track (and slot) of each
-    // tail entry, and the tail that took them. Sized in the call that posts.
-    std::vector<char>                 rechaseOwner_;
-    std::vector<int>                  rechaseTailTrack_;
-    std::vector<int>                  rechaseTailSlot_;
-    std::vector<char>                 rootOwner_;
-    std::vector<int>                  rootTailTrack_;
-    // (held, so no later tail can reuse its address while the job lives)
-    std::shared_ptr<twLiveTail>       tailJoinOf_;
-    // ...whether the pump plays a part of the job (else it waits for none of
-    // it). QBX-500: asked of the owner table (jobPartOnPump_()).
-    bool jobPartOnPump_() const;
+    std::atomic<std::uint64_t> joinHandIns_{ 0 };     // QBX-501
+    std::atomic<std::uint64_t> joinCombines_{ 0 };
+    std::atomic<std::uint64_t> joinTakeOvers_{ 0 };
+    std::atomic<std::uint64_t> joinJobs_{ 0 };
+    std::atomic<std::uint64_t> joinEarlyReads_{ 0 };
+    std::atomic<std::uint64_t> joinClaimLagDone_{ 0 };
+    std::atomic<std::uint64_t> joinClaimsDone_{ 0 };
+    std::atomic<std::uint64_t> joinStartForgetsDone_{ 0 };
+    // ...whether the pump plays a part of member `i` (else it waits for none
+    // of it). QBX-500: asked of the owner table (jobPartOnPump_()).
+    bool jobPartOnPump_( std::size_t i ) const;
     std::atomic<std::uint64_t> tailJoins_{ 0 };
     std::atomic<std::uint64_t> joinRetargets_{ 0 };
     std::atomic<std::uint64_t> joinDrops_{ 0 };
@@ -724,13 +789,12 @@ private:
     std::atomic<std::uint64_t> joinNewChildren_{ 0 };
     struct ArrMove { int a; std::uint32_t lag; };
     std::vector<ArrMove>       arrMoves_;                // adoptJoin()'s scratch
-    bool                       joinHadNewKids_ = false;
     std::atomic<std::uint64_t> joinReopens_{ 0 };
     std::atomic<std::uint64_t> joinReopenSilent_{ 0 };
     std::atomic<std::uint64_t> joinRegrowsDone_{ 0 };   // folded from finished jobs
     std::atomic<std::uint64_t> joinHeldDone_{ 0 };
     std::atomic<std::uint64_t> joinMissingDone_{ 0 };
-    void foldJoinStats_();
+    void foldJoinStats_( std::size_t i );
 
 
     offset_t      nextPos_   = 0;
@@ -841,9 +905,9 @@ private:
     void transfer_( std::size_t ti, twLiveOwnerEntry to, twLiveEdge e );
     void ownersAdopt_( bool tailChanged );
     void observeTail_();
-    void ownersPostJoin_( const std::vector<char> &m,
+    void ownersPostJoin_( std::size_t i, const std::vector<char> &m,
                           const std::vector<twLiveJoin::Rechase> &rech );
-    void ownersReleaseJoin_();
+    void ownersReleaseJoin_( std::size_t i );
     void ownersTakeTail_();
     void ownersGiveTail_();
     twLiveOwnerEntry maskView_( std::size_t ti ) const;
@@ -851,7 +915,7 @@ private:
     twLiveOwnerEntry tableInsert_( std::size_t ti, const audio::twPluginSlotProcessor *p ) const;
     void shadowCheck_();
     twLiveOwnerTable              owners_;
-    std::uint16_t                 joinJob_ = 0, tailJob_ = 0;   // the current jobs' ids
+    std::uint16_t                 tailJob_ = 0;   // the current tail's id (a member's: JoinMember::job)
     std::uint16_t                 jobSeq_  = 0;
     const twLiveTail             *tailSeenOf_ = nullptr;
     int                           tailSeen_   = -1;   // twLiveTail::State seen, -1 = no tail

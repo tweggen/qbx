@@ -3365,6 +3365,26 @@ std::uint64_t SLiveMonitor::pumpJoinNewChildren() const
     return pump_ ? pump_->joinNewChildren() : 0;
 }
 
+std::uint64_t SLiveMonitor::pumpJoinHandIns() const
+{
+    return pump_ ? pump_->joinHandIns() : 0;
+}
+
+std::uint64_t SLiveMonitor::pumpJoinCombines() const
+{
+    return pump_ ? pump_->joinCombines() : 0;
+}
+
+std::uint64_t SLiveMonitor::pumpJoinTakeOvers() const
+{
+    return pump_ ? pump_->joinTakeOvers() : 0;
+}
+
+std::uint64_t SLiveMonitor::pumpJoinMaxClaimLagSteps() const
+{
+    return pump_ ? pump_->joinMaxClaimLagSteps() : 0;
+}
+
 std::uint64_t SLiveMonitor::pumpAlignGrows() const
 {
     return pump_ ? pump_->alignGrows() : 0;

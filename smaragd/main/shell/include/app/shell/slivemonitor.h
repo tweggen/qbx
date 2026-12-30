@@ -424,6 +424,17 @@ public:
     /// pump. Cumulative.
     std::uint64_t pumpJoinArrivalMoves() const;
     std::uint64_t pumpJoinNewChildren() const;
+    /// QBX-501 (plan 61 M3, playback inv. 29 as amended): arrivals handed in
+    /// to the running job as members (LiveGraphPump::joinHandIns()), those
+    /// combined with a member still waiting in the slot (joinCombines()),
+    /// cancelled members' tracks taken over by a new member
+    /// (joinTakeOvers()), and the most worker steps a member waited in the
+    /// slot before its claim (joinMaxClaimLagSteps(), a maximum); 0
+    /// without a pump. Cumulative.
+    std::uint64_t pumpJoinHandIns() const;
+    std::uint64_t pumpJoinCombines() const;
+    std::uint64_t pumpJoinTakeOvers() const;
+    std::uint64_t pumpJoinMaxClaimLagSteps() const;
     /// QBX-493 (shell inv. 98 item 4 as amended): alignment lines of a track
     /// live before whose delay grew at a plan adoption
     /// (LiveGraphPump::alignGrows()), and of those the ones whose new tap

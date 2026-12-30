@@ -6207,6 +6207,11 @@ while a join is in flight and an arriving track with an audio input stay on
 the pump's path; Windows and macOS.
 (Correction 2026-12-22: the RE-CHASE is no longer the pump's - AMENDED BY
 QBX-482 below.)
+(Correction 2026-12-30, QBX-501, plan 61 M3: nor is an arrival while a join
+is in flight - it JOINS the running job as a member of its own, playback
+inv. 29's A SECOND ARRIVAL; gated by `live_arrival_top_second_arm`, a second
+slow chase inside the job: `joinHandIns>=1 joinMaxClaimLagSteps<=1
+chaseMisses=0`.)
 
 AMENDED BY QBX-482 (2026-12-22): **A STAYING TRACK'S RE-CHASE DOES NOT
 INTERRUPT THE LANE EITHER.** A staying live generator whose lag moved on a

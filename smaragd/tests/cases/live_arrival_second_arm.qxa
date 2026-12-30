@@ -27,9 +27,11 @@
   back with a hard step (0.74). With QBX-492: joinCancels=0, no chase
   miss, Stay's only hole the alignment line's (below), Later silent from
   Late's arm (it was Fold's frozen child) until the hand-back (26505 to
-  27529 frames), then faded in, no step. A second arrival while a join
-  runs is still chased on the pump (inv. 29's standing limit, QBX-494): a
-  slow chase there would silence Stay for it.
+  27529 frames), then faded in, no step. Later is a NEW CHILD under an
+  arriving folder, so it stays the pump's (QBX-492's rule, kept by plan
+  61 M3): a slow chase there would silence Stay for it. A second arrival
+  elsewhere joins the running job since QBX-501 (inv. 29 as amended,
+  live_arrival_top_second_arm).
 
   QBX-493 (shell inv. 98 item 4 as amended): Stay's alignment line grows
   0 to 4800 at Late's arm and 4800 to 9600 at Later's; on main e866623b a

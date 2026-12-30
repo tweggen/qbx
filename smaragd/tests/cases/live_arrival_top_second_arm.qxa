@@ -16,6 +16,14 @@
   Stay's own first grow, 0 to 4800 at Late's arm, is the same rule: Stay
   was the plan's output alone before (no line on main).
 
+  QBX-501 (plan 61 M3, playback inv. 29 as amended): TOP IS THE SECOND
+  ARRIVAL, armed while Fold's job runs: it JOINS the running job as a
+  member of its own (handed in through the job's slot, claimed by the
+  worker within a step) and its chase, slow too (count 3: the third sleep
+  is Top's), is the worker's. On main the second arrival was chased on the
+  pump (one join at a time): that 250 ms sleep on the pump's thread missed
+  the live lane's blocks (chaseMisses). Here no block is missed.
+
   Every live track's alignment line keeps 4 s of history at all times (at
   delay 0 too), so each grow reads real history at once and crossfades
   from the old tap (the undelayed signal at 0): no silent run on either
@@ -70,7 +78,7 @@
     <wait-ms ms="300"/>
     <assert-live-plan contains=" backingDelay=0 "/>
     <wait-playhead position="216000" timeoutMs="30000"/>
-    <inject-slow-chase ms="250" count="2"/>
+    <inject-slow-chase ms="250" count="3"/>
     <arm-track trackPath="0,1" armed="1"/>
     <wait-ms ms="380"/>
     <arm-track trackPath="1" armed="1"/>
@@ -80,6 +88,10 @@
          hand-back), none past the history its line held. -->
     <assert-frozen-lane minJoins="1" maxJoinCancels="0" maxJoinLate="0"
                         minAlignGrows="3" maxAlignHoles="0"/>
+    <!-- QBX-501: Top joined the running job (one hand-in, claimed within a
+         worker step) and the pump missed no block for any chase. -->
+    <assert-frozen-lane minJoinHandIns="1" maxJoinClaimLagSteps="1"
+                        maxChaseMisses="0"/>
     <inject-slow-chase ms="0" count="0"/>
     <wait-playhead position="456000" timeoutMs="30000"/>
     <toggle-playback play="0"/>

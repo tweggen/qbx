@@ -267,7 +267,10 @@ bool twLiveTail::joinBlock( const twLivePlan &plan, offset_t pos, length_t n )
         joinHandOver( plan, pos, /*late=*/true );
         return true;
     }
-    const bool running = st == twLiveJoin::State::Running;
+    // QBX-501: a member still Pending (handed in, the worker not at its
+    // claim yet) is running too: handed over here, the worker would claim
+    // and render it with the tail - two renderers.
+    const bool running = st == twLiveJoin::State::Running || st == twLiveJoin::State::Pending;
     const offset_t W = j.written();
     // THE JOB'S BUFFER, final below its frontier - while the job still runs
     // too, so the departing part comes in as early as for the pump.

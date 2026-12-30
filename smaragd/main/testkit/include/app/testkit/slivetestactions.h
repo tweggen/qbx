@@ -116,6 +116,7 @@ private:
     qint64 maxJoinCancels_ = -1, minJoinGrows_ = -1;   // QBX-490
     qint64 minJoinArrivalMoves_ = -1, minJoinNewChildren_ = -1;   // QBX-492
     qint64 minAlignGrows_ = -1, maxAlignHoles_ = -1;               // QBX-493
+    qint64 minJoinHandIns_ = -1, minJoinTakeOvers_ = -1, maxJoinClaimLagSteps_ = -1;   // QBX-501
     qint64 maxPumpRepositions_ = -1;
     qint64 minPreRollTracks_   = -1;   // QBX-442
 };

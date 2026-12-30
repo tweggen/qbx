@@ -513,6 +513,11 @@ struct Result {
     std::uint64_t shadow = 0, transfers = 0, idDups = 0, conflicts = 0;
     int           pumpBlock = 0, pumpBlockGone = 0, pumpLocks = 0;
     std::string   pumpBlockFirst;
+    // QBX-501 (plan 61 M3, P6): the second arrival (kid, the arm event's
+    // track): the role of its first run advance (its reposition: reset +
+    // chase) and the pump's early chases of it. Not pinned: where a job
+    // runs at the event, the join worker must make it and the pump none.
+    int           kidFirstRole = 0, kidPumpChases = 0;
     TrackAcc    acc[kCh];
     const char *role[kCh] = { "-", "-", "-", "-" };
     std::uint64_t pumpMissFrames = 0;
@@ -635,6 +640,10 @@ private:
     std::string         p1First_;
     // QBX-499: P5, counted in the observer (the pump's own thread).
     std::atomic<int>    pumpBlock_{ 0 }, pumpBlockGone_{ 0 }, pumpLocks_{ 0 };
+    // QBX-501 (plan 61 M3): who made the second arrival's (kid's) first run
+    // advance in the window - its chase (twLiveRole as an int, 0 = none) -
+    // and the pump's early chases of it.
+    std::atomic<int>    kidFirstRole_{ 0 }, kidPumpChases_{ 0 };
     std::string         pumpBlockFirst_;
     // the cell's progress
     std::int64_t t0_ = 0;
@@ -1362,6 +1371,16 @@ void Rig::observeCb( const twSlotCall &c, void *ctx )
         }
         return;
     }
+    if( r->window_ && ( c.method == twSlotCall::Chase || c.method == twSlotCall::Render ||
+                        c.method == twSlotCall::CatchUp ) ) {
+        const int pi = r->procIndex( c.proc );
+        if( pi >= 0 && r->procs_[(std::size_t)pi].chan == cKid ) {
+            int none = 0;
+            r->kidFirstRole_.compare_exchange_strong( none, (int)c.role );
+            if( c.method == twSlotCall::Chase && c.role == twLiveRole::Pump )
+                r->kidPumpChases_.fetch_add( 1 );
+        }
+    }
     std::lock_guard<std::mutex> lk( r->logM_ );
     r->log_.push_back( { c, t_step, LiveGraphPump::inTailRestartForTest() } );
 }
@@ -1505,6 +1524,8 @@ Result Rig::oracle()
     r.idDups         = pump_->ownerIdentityDuplicates();
     r.conflicts      = pump_->ownerPredicateConflicts();
     r.pumpBlock      = pumpBlock_.load();
+    r.kidFirstRole   = kidFirstRole_.load();
+    r.kidPumpChases  = kidPumpChases_.load();
     r.pumpBlockGone  = pumpBlockGone_.load();
     r.pumpLocks      = pumpLocks_.load();
     r.pumpBlockFirst = pumpBlockFirst_;
@@ -1727,6 +1748,18 @@ int runLiveSweep( int argc, char **argv )
                 if( r.pumpBlock != 0 ) {
                     printf( "FAIL %s: P5 the pump blocked on %d slot lock(s) it does not own (%s)\n",
                             spec.id().c_str(), r.pumpBlock, r.pumpBlockFirst.c_str() );
+                    ++failures;
+                }
+                // QBX-501 (plan 61 M3, P6; inv. 29): A SECOND ARRIVAL JOINS
+                // THE RUNNING JOIN. Where a job runs at the arm (the
+                // arriving and re-chased contexts, every phase - a cancelled
+                // job's tracks are taken over), the arm's track is chased by
+                // the join worker, never by the pump - held, not pinned.
+                if( spec.ev == kArm && ( spec.ctx == kArriving || spec.ctx == kRechased ) &&
+                    r.reached && ( r.kidPumpChases != 0 || r.kidFirstRole != (int)twLiveRole::Join ) ) {
+                    printf( "FAIL %s: P6 the second arrival's first render was by role %d (2 = the "
+                            "join worker), early chases by the pump %d\n", spec.id().c_str(),
+                            r.kidFirstRole, r.kidPumpChases );
                     ++failures;
                 }
                 if( r.observerSilent ) {

@@ -11,6 +11,16 @@
 
 namespace {
 constexpr offset_t kNoRamp = std::numeric_limits<offset_t>::min();
+std::atomic<long> g_joins{ 0 };      // QBX-501: live members (the leak gate)
+std::atomic<long> g_jobs{ 0 };       // QBX-501: live jobs
+
+const twLiveJoin::Known *findKnown( const std::vector<twLiveJoin::Known> *k,
+                                    const audio::twPluginSlotProcessor *p )
+{
+    if( !k ) return nullptr;
+    for( const twLiveJoin::Known &e : *k ) if( e.proc == p ) return &e;
+    return nullptr;
+}
 }
 
 twLiveJoin::twLiveJoin( const twLivePlan &plan, const std::vector<char> &mask, std::vector<int> roots,
@@ -19,7 +29,9 @@ twLiveJoin::twLiveJoin( const twLivePlan &plan, const std::vector<char> &mask, s
                         std::atomic<std::uint64_t> *preRollTracks,
                         std::atomic<std::uint64_t> *preRollFrames,
                         std::atomic<std::uint64_t> *preRollReruns,
-                        std::vector<Rechase> rechase )
+                        std::vector<Rechase> rechase, bool pending,
+                        const std::vector<Known> *known,
+                        std::vector<audio::twPluginSlotProcessor *> forget )
     : mask_( mask ),
       roots_( std::move( roots ) ),
       from_( from < want ? from : want ),
@@ -31,6 +43,9 @@ twLiveJoin::twLiveJoin( const twLivePlan &plan, const std::vector<char> &mask, s
       preRolls_( preRolls ), preRollTracks_( preRollTracks ), preRollFrames_( preRollFrames ),
       preRollReruns_( preRollReruns )
 {
+    g_joins.fetch_add( 1, std::memory_order_relaxed );
+    if( pending ) state_.store( (int)State::Pending, std::memory_order_relaxed );
+    forget_ = std::move( forget );
     // Allocated HERE, on the pump, in the call that adopts the kept plan
     // (the tail's handOff() allocates the same way): the window the pump
     // reads once the worker has caught up is the margin plus a few blocks.
@@ -56,13 +71,17 @@ twLiveJoin::twLiveJoin( const twLivePlan &plan, const std::vector<char> &mask, s
         const twLiveTrackPlan &t = plan.tracks[ti];
         for( std::size_t k = 0; k < t.inserts.size(); ++k ) {
             const std::shared_ptr<audio::twPluginSlotProcessor> &sp = t.inserts[k];
-            if( !sp || !sp->isGenerator() || !sp->liveOwned() ) continue;
+            if( !sp ) continue;
+            // QBX-501: a processor the pump knows (a take-over) is not asked.
+            const Known *kn = findKnown( known, sp.get() );
+            if( kn ? !kn->gen : ( !sp->isGenerator() || !sp->liveOwned() ) ) continue;
             Arrival a;
             a.proc     = sp.get();
             a.mproc    = sp.get();
             a.track    = (int)ti;
             a.slot     = (int)k;
             a.channels = std::max<idx_t>( t.channels, 1 );
+            a.pch      = kn && kn->ch > 0 ? kn->ch : std::max<idx_t>( sp->channelCount(), 1 );
             arr_.push_back( a );
         }
     }
@@ -71,11 +90,12 @@ twLiveJoin::twLiveJoin( const twLivePlan &plan, const std::vector<char> &mask, s
         if( r.channels < 1 ) r.channels = 1;
         rbuf_.emplace_back( (std::size_t)r.channels * (std::size_t)cap_, 0.0f );
         widest = std::max<std::size_t>( widest, (std::size_t)r.channels );
-        if( r.proc ) widest = std::max<std::size_t>( widest, (std::size_t)std::max<idx_t>( r.proc->channelCount(), 1 ) );
+        if( r.proc && r.procCh <= 0 ) r.procCh = std::max<idx_t>( r.proc->channelCount(), 1 );
+        if( r.proc ) widest = std::max<std::size_t>( widest, (std::size_t)std::max<idx_t>( r.procCh, 1 ) );
     }
     for( const Arrival &a : arr_ ) {
         widest = std::max<std::size_t>( widest, (std::size_t)a.channels );
-        widest = std::max<std::size_t>( widest, (std::size_t)std::max<idx_t>( a.mproc->channelCount(), 1 ) );
+        widest = std::max<std::size_t>( widest, (std::size_t)std::max<idx_t>( a.pch, 1 ) );
     }
     const std::size_t G = rechase_.size() + arr_.size();
     if( G > 0 ) {
@@ -149,13 +169,36 @@ twLiveJoin::twLiveJoin( const twLivePlan &plan, const std::vector<char> &mask, s
     pumpAt_.store( want_, std::memory_order_release );
 }
 
-twLiveJoin::~twLiveJoin() = default;
+twLiveJoin::~twLiveJoin() { g_joins.fetch_sub( 1, std::memory_order_relaxed ); }
+
+long twLiveJoin::instancesForTest() { return g_joins.load( std::memory_order_relaxed ); }
 
 void twLiveJoin::cancel()
 {
     int s = state_.load( std::memory_order_acquire );
-    while( s == (int)State::Running &&
+    while( ( s == (int)State::Running || s == (int)State::Pending ) &&
            !state_.compare_exchange_weak( s, (int)State::Cancelled, std::memory_order_seq_cst ) ) {}
+}
+
+bool twLiveJoin::claim()
+{
+    int expect = (int)State::Pending;
+    if( state_.compare_exchange_strong( expect, (int)State::Running, std::memory_order_seq_cst ) )
+        return true;
+    return expect == (int)State::Running;
+}
+
+void twLiveJoin::knownProcs( std::vector<Known> &out ) const
+{
+    out.clear();
+    for( const audio::twPluginSlotProcessor *p : procs_ ) {
+        Known k;
+        k.proc = p;
+        const int a = arrivalIndex( p );
+        k.gen = a >= 0;
+        k.ch  = a >= 0 ? arr_[(std::size_t)a].pch : 0;
+        out.push_back( k );
+    }
 }
 
 void twLiveJoin::dropRechase( std::size_t e )
@@ -424,6 +467,18 @@ bool twLiveJoin::renderStep_( const twLivePlan &plan, bool &nap )
     busy_.store( true, std::memory_order_seq_cst );
     struct Idle { std::atomic<bool> &b; ~Idle() { b.store( false, std::memory_order_seq_cst ); } } idle{ busy_ };
     if( state() != State::Running ) return false;
+    // QBX-501 (plan 61 §3.5, A6 (ii)): A TAKE-OVER's forget, here on the
+    // worker - the member it took the tracks from may have been inside a
+    // block of them when the pump built this one, and that block ran on this
+    // same thread, so it is over now. Their next render is their reposition.
+    if( !started_ ) {
+        started_ = true;
+        for( audio::twPluginSlotProcessor *p : forget_ )
+            if( p ) {
+                p->forgetContinuity();
+                startForgets_.fetch_add( 1, std::memory_order_relaxed );
+            }
+    }
 
     const length_t B   = block_;
     const bool     pre = pos_ < want_;
@@ -646,4 +701,142 @@ bool twLiveJoin::renderStep_( const twLivePlan &plan, bool &nap )
         return false;
     }
     return true;
+}
+
+// ============================================================================
+// QBX-501: THE JOIN JOB.
+
+twLiveJoinJob::twLiveJoinJob()
+{
+    g_jobs.fetch_add( 1, std::memory_order_relaxed );
+    for( std::size_t i = 0; i < kMaxMembers; ++i ) memAt_[i].store( nullptr, std::memory_order_relaxed );
+}
+
+twLiveJoinJob::~twLiveJoinJob()
+{
+    delete slot_.exchange( nullptr, std::memory_order_acq_rel );
+    g_jobs.fetch_sub( 1, std::memory_order_relaxed );
+}
+
+long twLiveJoinJob::instancesForTest() { return g_jobs.load( std::memory_order_relaxed ); }
+
+bool twLiveJoinJob::handIn( std::shared_ptr<twLiveJoin> m, std::shared_ptr<const twLivePlan> plan )
+{
+    if( !m || !plan || slotFull() ) return false;
+    if( handed_.load( std::memory_order_relaxed ) >= kMaxMembers ) return false;
+    HandIn *h  = new HandIn;
+    h->member  = std::move( m );
+    h->plan    = std::move( plan );
+    h->stepsAt = steps_.load( std::memory_order_acquire );
+    HandIn *expect = nullptr;
+    if( !slot_.compare_exchange_strong( expect, h, std::memory_order_acq_rel ) ) {
+        delete h;
+        return false;
+    }
+    handed_.fetch_add( 1, std::memory_order_relaxed );
+    return true;
+}
+
+std::unique_ptr<twLiveJoinJob::HandIn> twLiveJoinJob::reclaim()
+{
+    HandIn *h = slot_.exchange( nullptr, std::memory_order_acq_rel );
+    if( h ) handed_.fetch_sub( 1, std::memory_order_relaxed );
+    return std::unique_ptr<HandIn>( h );
+}
+
+bool twLiveJoinJob::allFinished() const
+{
+    if( slotFull() ) return false;
+    const std::size_t n = members();
+    for( std::size_t i = 0; i < n; ++i ) {
+        const twLiveJoin *m = memAt_[i].load( std::memory_order_acquire );
+        if( m && !m->finished() ) return false;
+    }
+    return true;
+}
+
+bool twLiveJoinJob::workerActive() const
+{
+    if( slotFull() ) return true;
+    const std::size_t n = members();
+    for( std::size_t i = 0; i < n; ++i ) {
+        const twLiveJoin *m = memAt_[i].load( std::memory_order_acquire );
+        if( m && m->state() == twLiveJoin::State::Running ) return true;
+    }
+    return false;
+}
+
+void twLiveJoinJob::workerCancel()
+{
+    std::unique_ptr<HandIn> h = reclaim();
+    if( h && h->member ) h->member->cancel();
+    const std::size_t n = members();
+    for( std::size_t i = 0; i < n; ++i )
+        if( twLiveJoin *m = memAt_[i].load( std::memory_order_acquire ) ) m->cancel();
+}
+
+std::uint64_t twLiveJoinJob::workerProgress() const
+{
+    std::uint64_t p = claims();
+    const std::size_t n = members();
+    for( std::size_t i = 0; i < n; ++i )
+        if( const twLiveJoin *m = memAt_[i].load( std::memory_order_acquire ) ) p += m->framesRendered();
+    return p;
+}
+
+// WORKER: at a step boundary, take the member waiting in the slot.
+void twLiveJoinJob::claim_()
+{
+    if( !slotFull() ) return;
+    std::unique_ptr<HandIn> h( slot_.exchange( nullptr, std::memory_order_acq_rel ) );
+    if( !h ) return;
+    const std::size_t n = n_.load( std::memory_order_relaxed );
+    if( n >= kMaxMembers || !h->member || !h->member->claim() ) return;   // cancelled first: dropped
+    const std::uint64_t lag = steps_.load( std::memory_order_relaxed ) - h->stepsAt;
+    std::uint64_t mx = maxLag_.load( std::memory_order_relaxed );
+    while( lag > mx && !maxLag_.compare_exchange_weak( mx, lag, std::memory_order_relaxed ) ) {}
+    lagSum_.fetch_add( lag, std::memory_order_relaxed );
+    mem_[n]  = std::move( h->member );
+    plan_[n] = std::move( h->plan );
+    memAt_[n].store( mem_[n].get(), std::memory_order_release );
+    n_.store( n + 1, std::memory_order_release );
+    claims_.fetch_add( 1, std::memory_order_relaxed );
+}
+
+bool twLiveJoinJob::workerStep( const twLivePlan & )
+{
+    claim_();
+    const std::size_t n = n_.load( std::memory_order_relaxed );
+    bool any = false, napped = false;
+    // Class 0: members with re-chases (staying generators); class 1: arrivals.
+    for( int cls = 0; cls < 2; ++cls ) {
+        std::size_t cand = 0;
+        for( std::size_t i = 0; i < n; ++i )
+            if( mem_[i] && mem_[i]->state() == twLiveJoin::State::Running &&
+                ( mem_[i]->rechases().empty() ? 1 : 0 ) == cls )
+                ++cand;
+        if( cand == 0 ) continue;
+        any = true;
+        for( std::size_t k = 0; k < n; ++k ) {
+            const std::size_t i = ( rr_[cls] + 1 + k ) % n;
+            twLiveJoin *m = mem_[i].get();
+            if( !m || m->state() != twLiveJoin::State::Running ||
+                ( m->rechases().empty() ? 1 : 0 ) != cls )
+                continue;
+            bool nap = false;
+            (void)m->stepOnce( *plan_[i], nap );
+            if( nap ) { napped = true; continue; }
+            rr_[cls] = i;
+            steps_.fetch_add( 1, std::memory_order_acq_rel );
+            return true;
+        }
+    }
+    if( napped ) {
+        // Every running member only waits ahead of the pump: a short nap,
+        // outside every busy window (as twLiveJoin::workerStep()'s).
+        std::this_thread::sleep_for( std::chrono::microseconds( 200 ) );
+        return true;
+    }
+    (void)any;
+    return slotFull();
 }
