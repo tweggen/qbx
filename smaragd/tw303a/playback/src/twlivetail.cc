@@ -686,7 +686,7 @@ bool twLiveTail::renderBlockImpl( const twLivePlan &plan )
         }
         for( std::size_t i = 0; i < plan.delayLineCount(); ++i ) {
             twLivePlan::DelayLine *l = plan.delayLine( i );
-            if( l && plan.isTailMember( l->track ) ) l->timeline = 0;
+            if( l && plan.isTailMember( l->track ) ) l->leaveTimeline();
         }
         rs_.posMoves.clear();
         if( plan.sampleRate > 0 )
@@ -720,7 +720,7 @@ bool twLiveTail::renderBlockImpl( const twLivePlan &plan )
                 }
                 for( std::size_t i = 0; i < plan.delayLineCount(); ++i ) {
                     twLivePlan::DelayLine *l = plan.delayLine( i );
-                    if( l && l->slot >= 0 && plan.isTailMember( l->track ) ) l->timeline = 0;
+                    if( l && l->slot >= 0 && plan.isTailMember( l->track ) ) l->leaveTimeline();
                 }
                 prePos_       = preFrom_;
                 preRestarts0_ = audio::twPluginSlotProcessor::restartsHonoured();

@@ -660,7 +660,7 @@ bool twLiveJoin::renderStep_( const twLivePlan &plan, bool &nap )
                 twLivePlan::DelayLine *l = plan.delayLine( i );
                 if( l && l->slot >= 0 && l->track >= 0 && (std::size_t)l->track < mask_.size() &&
                     mask_[(std::size_t)l->track] )
-                    l->timeline = 0;
+                    l->leaveTimeline();
             }
             pos_       = from_;
             restarts0_ = audio::twPluginSlotProcessor::restartsHonoured();

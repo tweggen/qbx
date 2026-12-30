@@ -35,40 +35,19 @@ namespace {
 // line, read back as the insert's INPUT HISTORY. The line is fed the insert's
 // input after every render, so before the render of the block at P its newest
 // frames are [P - n, P). Only what belongs to the current timeline is offered
-// (DelayLine::timeline). Lives on the stack for one render() call.
+// (the record's `timeline`). Lives on the stack for one render() call.
+// QBX-502 (plan 61 M4): the bypass line is the INSERT INPUT's record, and this
+// is a stream read of it (twLiveOutputRecord::readBack()).
 class BypassLineHistory final : public audio::twLiveInputHistory {
 public:
-    explicit BypassLineHistory( const twLivePlan::DelayLine &l ) : l_( l ) {}
-    length_t frames() const override
-    {
-        if( !l_.buf || l_.cap == 0 ) return 0;
-        return (length_t)std::min<std::uint64_t>( l_.timeline, (std::uint64_t)l_.cap );
-    }
+    explicit BypassLineHistory( const twLiveOutputRecord &r ) : r_( r ) {}
+    length_t frames() const override { return r_.timelineFrames(); }
     void read( sample_t *const *dst, idx_t channels, length_t back, length_t n ) const override
     {
-        const std::size_t cap = l_.cap;
-        for( idx_t c = 0; c < channels; ++c ) {
-            sample_t *d = dst[c];
-            if( !d ) continue;
-            if( c >= l_.channels || !l_.buf || cap == 0 || back <= 0 ||
-                (std::size_t)back > cap ) {
-                std::fill( d, d + n, 0.0f );
-                continue;
-            }
-            const float *ring = l_.buf + (std::size_t)c * cap;
-            // QBX-493: a frame older than what the line holds is silence and
-            // its ring memory is not read (a pooled ring is not zero-filled).
-            const std::uint64_t held = std::min<std::uint64_t>( l_.timeline, (std::uint64_t)cap );
-            std::size_t r = ( l_.write + cap - (std::size_t)back ) % cap;
-            for( length_t i = 0; i < n; ++i ) {
-                const std::uint64_t age = (std::uint64_t)( back - i );
-                d[i] = age <= held ? ring[r] : 0.0f;
-                if( ++r == cap ) r = 0;
-            }
-        }
+        r_.readBack( dst, channels, back, n );
     }
 private:
-    const twLivePlan::DelayLine &l_;
+    const twLiveOutputRecord &r_;
 };
 
 }  // namespace

@@ -10,6 +10,8 @@
 // Only for twLiveMixRingDefaultDepth, so requiredRingDepth() can name the same
 // number openLive() sizes the ring with.
 #include "tw/playback/twlivering.h"
+// QBX-502 (plan 61 M4): the record type the delay lines are.
+#include "tw/playback/twliverecord.h"
 
 #include <string>
 #include <vector>
@@ -18,39 +20,6 @@ class twComponent;
 class twMixer;
 class twRewire;
 class twLiveTail;
-
-// QBX-493: THE DELAY RINGS' POOL. Every live delay line's ring (alignment and
-// bypass) is ONE heap buffer with exactly ONE owner at any time: the
-// DelayLine that holds its Ring. A Ring is taken here by finalize() on the
-// main thread - reused from the pool when one of the size is free, else
-// allocated UNINITIALISED (a line never reads a frame it was not written,
-// twLivePlan::runDelayLine) - and given back by its deleter when its plan is
-// destroyed, which is never on the pump (it retires plans to the main
-// thread, LiveGraphPump::drainRetired()). The pump moves Rings between plans
-// at adoption (carryDelayLine, CarryMode::Swap): O(1), nothing copied,
-// nothing allocated, nothing freed. The pool keeps at most kMaxPooledFloats;
-// a Ring given back past that, or while another thread holds the pool, is
-// freed.
-class twLiveRingPool {
-public:
-    struct Give {
-        std::size_t floats = 0;
-        void operator()( float *p ) const;
-    };
-    using Ring = std::unique_ptr<float[], Give>;
-
-    static constexpr std::size_t kMaxPooledFloats = (std::size_t)24 << 20;   // 96 MB
-
-    // Main thread (finalize()). Never zero-filled.
-    static Ring take( std::size_t floats );
-
-    // Process-wide counters, for the gates.
-    static std::uint64_t allocs();    // new buffers
-    static std::uint64_t reuses();    // taken from the pool
-    static std::uint64_t returns();   // given back into the pool
-    static std::uint64_t frees();     // given back and freed
-    static std::size_t   pooledFloats();
-};
 
 // THE LIVE PLAN (proposal 21 L1a, design D1).
 //
@@ -421,46 +390,31 @@ public:
     // non-positional track with a key even at alignDelay 0, holding
     // alignHistoryFrames() of history - and one per LATENT
     // insert (`slot` = its index in `inserts`) for the D13 bypass copy, which
-    // the pump otherwise passes undelayed. A line is a ring of `cap` frames
-    // per channel, written every block and read `delay` frames back.
-    struct DelayLine {
-        std::uint64_t key     = 0;    // the track's key
+    // the pump otherwise passes undelayed.
+    //
+    // QBX-502 (plan 61 M4, §3.2; playback invs. 44-46): A LINE IS A STREAM
+    // RECORD (twliverecord.h) AND ITS TAP. The alignment line (`slot` -1) is
+    // the TRACK OUTPUT's record, the bypass line (`slot` >= 0) the INSERT
+    // INPUT's record, which the live refill reads back (twLiveInputHistory).
+    // The record holds the frames the stream wrote, [floor, frontier) by
+    // stream index, in a ring of `cap` frames per channel that ONE owner
+    // holds (`ring`, QBX-493); the line writes every block at its frontier
+    // and reads it `delay` frames back through its tap, with the D12
+    // crossfade and the fade-in after a hole (twLiveStreamTap). What
+    // `history` was is held() (QBX-452: the history carried in at adoption
+    // plus every block written since, saturating at `cap` - the record keeps
+    // it ITSELF and carries it on, so a plan adopted and replaced with no
+    // block between still holds what it was handed, which the tap's `run`
+    // does not know). `timeline` (QBX-442, playback inv. 24) is how many of
+    // those frames belong to the timeline being rendered NOW, zeroed at
+    // every reposition that leaves it (a seek, a wrap, a transport edge):
+    // what a bypass line holds is the insert's own input, and frames of a
+    // timeline that no longer exists are not that input. A line is carried
+    // to the next plan BY IDENTITY - (key, slot), carrySource() - never by
+    // its place in the plan.
+    struct DelayLine : twLiveOutputRecord, twLiveStreamTap {
         int           track   = -1;
         int           slot    = -1;   // -1 = the track's alignment line
-        idx_t         channels = 1;
-        std::uint32_t delay   = 0;
-        std::size_t   cap     = 0;    // frames per channel
-        std::size_t   write   = 0;    // next write index
-        // The crossfade from a tap the previous plan used (D12): the first
-        // `fadeLen` frames blend the old tap into the new one.
-        std::uint32_t fadeFromDelay = 0;
-        std::uint32_t fadeLen  = 0;
-        std::uint32_t fadeDone = 0;
-        // Frames run since adoption, and the first one whose tap reads a frame
-        // that was really written (a line with no history reads silence until
-        // then, and fades in over `fadeLen` from there, so a delay inserted
-        // into a running stream is a short hole, never a click).
-        std::uint64_t run       = 0;
-        std::uint64_t validFrom = 0;
-        // QBX-452: how many of the ring's newest frames were really written
-        // into the stream - the history carried in at adoption plus every
-        // block written since, saturating at `cap`. The line keeps it ITSELF
-        // and carries it on: a plan adopted and replaced with no block
-        // between (the pump adopts at the top of renderOneBlock and may then
-        // idle) still holds what it was handed, which `run` does not know.
-        std::uint64_t history   = 0;
-        // QBX-442 (playback inv. 24): how many of those newest frames belong
-        // to the timeline being rendered NOW - `history`, but zeroed at every
-        // reposition that leaves the timeline (a seek, a wrap, a transport
-        // edge), carried like it. What a bypass line holds is the insert's
-        // own input, which the live refill reads back (twLiveInputHistory);
-        // frames of a timeline that no longer exists are not that input.
-        std::uint64_t timeline  = 0;
-        float        *buf     = nullptr;   // planar, channels * cap
-        // QBX-493: the buffer `buf` points into, when the line owns it (every
-        // line finalize() makes; null for a line over borrowed storage, as
-        // the unit tests build). Its ONE owner; moved, never shared.
-        twLiveRingPool::Ring ring;
     };
     std::size_t delayLineCount() const { return scratch_.lines.size(); }
     DelayLine  *delayLine( std::size_t i ) const
@@ -468,16 +422,24 @@ public:
     // The line on track `track`'s output (slot -1) or after its insert `slot`,
     // or null when there is none.
     DelayLine  *findDelayLine( int track, int slot ) const;
+    // QBX-502 (plan 61 M4): the line of `prev` a line of identity (key,
+    // slot) continues, or null (key 0, no previous plan, or the identity is
+    // new). Carry is BY IDENTITY, never by the line's (or its track's) index
+    // in either plan.
+    static DelayLine *carrySource( const twLivePlan *prev, std::uint64_t key, int slot );
 
     // Push `frames` frames of `io` (planar, `stride` apart) through `line`,
     // in place: written first, then read `delay` back (so a delay shorter than
     // the block reads what was just written). Pump thread; no allocation.
+    // QBX-502: the record's stream step (twLiveOutputRecord::streamStep()).
     static void runDelayLine( DelayLine &line, float *const *io, idx_t channels,
                               length_t frames );
     // Carry `from`'s history into `to` (the newest frames, as many as fit) and
     // arm the crossfade when the tap moved. Pump thread, at plan adoption.
-    // The history `to` can read is `from->history` (QBX-452), never the
-    // frames `from` ran since its own adoption.
+    // The history `to` can read is what `from` holds (`held()`, QBX-452),
+    // never the frames `from` ran since its own adoption. QBX-502: `to`
+    // continues `from`'s stream - it takes the frames with their stream
+    // indices (`frontier`, `floor`) and their `timeline` count.
     // `from` null: the stream ran undelayed before (no line), so tap 0 is the
     // old tap and the new line has no history to read. QBX-493: every keyed,
     // non-positional track has its alignment line (finalize()), so for a
@@ -491,7 +453,7 @@ public:
     static unsigned carryDelayLine( const DelayLine *from, DelayLine &to,
                                     std::uint32_t fadeFrames );
     // QBX-493: CarryMode::Swap MOVES `from`'s ring into `to` (and `to`'s
-    // fresh one into `from`, which then holds nothing: history 0) when both
+    // fresh one into `from`, which then holds nothing: held() 0) when both
     // own a ring of the same capacity and width - O(1), no frame copied. It
     // is for the pump's own lines only: a line the join or tail worker owns
     // is never swapped, and a job's line only once the worker has let go

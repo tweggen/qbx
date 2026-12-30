@@ -338,7 +338,7 @@ void LiveGraphPump::applyReposition( const twLivePlan &plan, offset_t want,
         for( std::size_t i = 0; i < plan.delayLineCount(); ++i ) {
             twLivePlan::DelayLine *l = plan.delayLine( i );
             if( l && mayRender( l->track, nullptr ) )
-                l->timeline = 0;
+                l->leaveTimeline();
         }
     const offset_t preK = decidePreRoll( plan, keepRun, want );
     bool chased = false;
@@ -533,7 +533,7 @@ void LiveGraphPump::runPreRoll( const twLivePlan &plan, offset_t from, offset_t 
             twLivePlan::DelayLine *l = plan.delayLine( i );
             if( l && l->slot >= 0 && l->track >= 0 && (std::size_t)l->track < preMask_.size() &&
                 preMask_[(std::size_t)l->track] )
-                l->timeline = 0;
+                l->leaveTimeline();
         }
     }
     preRolls_.fetch_add( 1, std::memory_order_relaxed );
@@ -1462,12 +1462,9 @@ void LiveGraphPump::carryLatencyState( const twLivePlan *prev, const twLivePlan 
         twLivePlan::DelayLine *to = next.delayLine( i );
         if( !to ) continue;
         if( !carries_( next, to->track, skipMasked ) ) continue;
-        twLivePlan::DelayLine *from = nullptr;
-        if( prev && to->key != 0 )
-            for( std::size_t j = 0; j < prev->delayLineCount() && !from; ++j ) {
-                twLivePlan::DelayLine *l = prev->delayLine( j );
-                if( l && l->key == to->key && l->slot == to->slot ) from = l;
-            }
+        // QBX-502 (plan 61 M4): the record of the same identity (key, slot)
+        // in the plan before - never the line at the same index.
+        twLivePlan::DelayLine *from = twLivePlan::carrySource( prev, to->key, to->slot );
         // QBX-493: THE RING MOVES (O(1)) when the line is the pump's on both
         // sides. QBX-511: whose line it is, is judged on the SOURCE - the
         // plan it comes from - not by the new plan's masks: a job's part a
