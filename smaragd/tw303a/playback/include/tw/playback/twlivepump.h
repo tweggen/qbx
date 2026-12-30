@@ -326,6 +326,9 @@ public:
     // runs up to `blocks` blocks of the posted join on the calling thread.
     void setJoinStepForTest( bool on ) { joinStepForTest_ = on; }
     int  stepJoinWorkerForTest( int blocks ) { return joinWorker_.stepForTest( blocks ); }
+    // QBX-501: the join worker's let-go step (twLiveTailWorker::
+    // idleStepForTest()); true while it still holds a job.
+    bool idleJoinWorkerForTest() { return joinWorker_.idleStepForTest(); }
     // A join is posted and its tracks are not the pump's yet. Pump thread
     // (or the harness driving it).
     bool joinActiveForTest() const { return joinLive_(); }

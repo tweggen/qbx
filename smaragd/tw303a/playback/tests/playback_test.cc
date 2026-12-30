@@ -971,6 +971,8 @@ static void runQbx501(tw303aEnvironment &env)
         long          joinsLeft = -1, jobsLeft = -1;
         std::int64_t  heardAAfterTakeOver = -1;
         bool          lostAfterHeard[3] = { false, false, false };
+        bool          letGo = false;
+        int           claimsAtDisarm = -1;
     };
 
     // The observer for (i): a blocking take of A's lock by the pump role.
@@ -1181,6 +1183,17 @@ static void runQbx501(tw303aEnvironment &env)
                         armedB = true;
                         o.armB = sim.played;
                         pump.setPlan(pab, true);
+                        if (mode == 8) {
+                            // B's member stays PENDING in the slot (the
+                            // worker held) while B departs under a tail.
+                            holdWorker = true;
+                            (void)pumpOnce();
+                            disarmed = true;
+                            pump.setPlan(pabD);
+                            for (int q = 0; q < 3; ++q) (void)pumpOnce();
+                            o.claimsAtDisarm = (int)pump.joinClaimsForTest();
+                            holdWorker = false;
+                        }
                         if (mode == 2 || mode == 4) {
                             // B's member waits in the slot: the worker held.
                             holdWorker = true;
@@ -1199,6 +1212,9 @@ static void runQbx501(tw303aEnvironment &env)
                         continue;
                     }
                     if (mode == 6 && !armedB && pump.joinActiveForTest() && pump.joinStateForTest() == 2) {
+                        // The worker lets the Complete job go first (the
+                        // threaded loop's step; the stepped one stops short).
+                        o.letGo = !pump.idleJoinWorkerForTest();
                         armedB = true;
                         o.armB = sim.played;
                         pump.setPlan(pab, true);
@@ -1207,8 +1223,8 @@ static void runQbx501(tw303aEnvironment &env)
                         armedC = true;
                         pump.setPlan(pabc, true);
                     }
-                    if (( mode == 5 || mode == 8 ) && armedB && !disarmed &&
-                        ( mode == 8 || pump.joinClaimsForTest() >= 2 ) && pump.joinMembersForTest() >= 2) {
+                    if (mode == 5 && armedB && !disarmed && pump.joinClaimsForTest() >= 2 &&
+                        pump.joinMembersForTest() >= 2) {
                         disarmed = true;
                         pump.setPlan(pabD);
                     }
@@ -1361,6 +1377,9 @@ static void runQbx501(tw303aEnvironment &env)
         // render B beside the tail.
         const Outcome o = run(8);
         show("(8) disarm a pending member's track", o);
+        CHECK(o.claimsAtDisarm == 1,
+              "QBX-501 (8): the departing track's member was still PENDING (unclaimed) through the "
+              "disarm's adoption and the tail's hand-off");
         CHECK(o.tailJoins == 1 && o.cancels == 0 && o.lateHandOvers == 0,
               "QBX-501 (8): a departing track of a PENDING member is taken by the tail from that "
               "member and played from its buffer: never handed over before the member runs");
@@ -1373,6 +1392,8 @@ static void runQbx501(tw303aEnvironment &env)
         const Outcome o = run(6);
         show("(6) hand-in after Complete", o);
         common("(6)", o, 4 | 2);
+        CHECK(o.letGo,
+              "QBX-501 (6): the worker had let the Complete job go before the arrival");
         CHECK(o.armB >= 0 && o.handIns == 1 && o.jobs == 1 && o.claims == 2,
               "QBX-501 (6): an arrival while the job is Complete and not handed back is handed in, "
               "the job RE-POSTED, and the member claimed");

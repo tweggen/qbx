@@ -1348,6 +1348,50 @@ job merge.)
   adoption's moved-mapping scan still skips such a processor without its
   lock (`joinCancelled_ && isJobProcessor_()`). M3's take-over of a
   cancelled job's tracks (§3.5) is where the state is decided.
+  (Correction 2026-12-30, QBX-501: decided - see M3's corrections below.)
+
+**Corrections from the build of M3 (QBX-501, 2026-12-30).**
+
+- **The state set is four, not six.** A member is Pending (handed in, not
+  claimed), Running, Complete or Cancelled; "HandedBack" and "Dropped" are
+  the pump's bookkeeping (`JoinMember::done`, a part's owner) rather than
+  states the worker reads.
+- **The cancelled-at-adoption state is explicit.** A cancelled member's
+  tracks stay masked and the job's in the table until its worker lets go
+  (`maskCancelled_()`); the moved-mapping scan's `isJobProcessor_()` skip is
+  gone (the checker's pin 3 -> 2). Option (ii) is what was built: an arrival
+  in the window takes the tracks over in a NEW job (the old one's worker
+  may be inside its last block) and the worker forgets them at the new
+  member's first step.
+- **The pump must not ask a member's processor anything, not even while
+  choosing candidates.** The first build's candidate scan asked
+  `isGenerator()` of a member's re-chased generator before seeing it was
+  not the pump's (the sweep's P5, "method 6 owned by join", in the
+  `rechased.*` cells); it now checks `mayRender()` first, and a carried
+  member's facts come from `twLiveJoin::Known`, read when that member was
+  built.
+- **The tail must wait for a Pending member as for a running one.** The
+  first build's `twLiveTail` treated anything but Running as finished and
+  handed a departing track over at once (`LATE`), while the worker would
+  later claim the member and render the same processor: found by the unit
+  gate's (8), not by the sweep (whose `departing.*` cells never disarm a
+  member still in the slot).
+- **The sweep moved beyond the arm x Job-arriving cells.** The pinned arm
+  cells (`arriving.*.arm`, `rechased.*.arm`) were already passing on M2, so
+  none of them flips; instead seven CANCELLED cells move, P4 5802 / 5682 ->
+  0: `arriving.cancelled.{arm,laggrow,lagshrink}`,
+  `rechased.cancelled.{arm,laggrow,lagshrink,shrinkgrow}` - the take-over
+  (and the explicit cancelled state) keeps the cancelled member's tracks off
+  the pump. What the arm cells could not show (on M2 the second arrival was
+  chased on the pump without a miss in the stepped sweep) is now held
+  directly: P6, the arm's track first rendered by the join worker.
+- **The qxa extended is `live_arrival_top_second_arm`, not
+  `live_arrival_second_arm`**: the latter's second arrival is a new child
+  under an arriving folder, which stays the pump's (QBX-492's rule, kept by
+  this milestone).
+- **A combined member renders all its tracks in one step**, so a heavy
+  combined member can give up its bound where two members would not (inv.
+  29 NOT COVERED).
 
 ---
 

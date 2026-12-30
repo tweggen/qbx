@@ -880,6 +880,14 @@ bool twLiveTailWorker::step()
     return more;
 }
 
+bool twLiveTailWorker::idleStepForTest()
+{
+    twRtThreadGuard::markLiveThread();
+    (void)step();
+    std::lock_guard<std::mutex> lk( m_ );
+    return (bool)job_;
+}
+
 int twLiveTailWorker::stepForTest( int blocks )
 {
     twRtThreadGuard::markLiveThread();

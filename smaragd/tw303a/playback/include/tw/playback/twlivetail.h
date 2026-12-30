@@ -562,6 +562,10 @@ public:
     // For a deterministic harness that drives the pump with renderOneBlock()
     // and no threads. Returns the blocks rendered.
     int stepForTest( int blocks );
+    // TEST SEAM (QBX-501): one step() whatever the job's state - the
+    // threaded loop's step that lets a finished job go (stepForTest() stops
+    // before it). True while the worker still holds a job afterwards.
+    bool idleStepForTest();
 
     // Blocks rendered over the worker's life (all jobs), for a gate.
     std::uint64_t blocksRendered() const { return blocks_.load( std::memory_order_relaxed ); }
