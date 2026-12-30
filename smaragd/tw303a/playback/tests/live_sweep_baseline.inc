@@ -67,7 +67,7 @@
 //     worker chases them. Re-pinned, P4 -> 0 (the pump class misses gone,
 //     O9 pump=0): arriving.cancelled.{arm,laggrow,lagshrink},
 //     rechased.cancelled.{arm,laggrow,lagshrink,shrinkgrow}. D3's P2=1000
-//     P3=1 stays. Every other cell is unchanged. 134 cells, 61 pass, 73 fail.
+//     P3=1 stays, so the counts do not move: 134 cells, 62 pass, 72 fail.
 //     New, held and not pinned (P6): in every arriving/rechased .arm cell
 //     the arm's track is chased by the join worker, never by the pump.
     { "pump.steady.arm", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
