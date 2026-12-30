@@ -99,7 +99,10 @@ twLiveJoin::twLiveJoin( const twLivePlan &plan, const std::vector<char> &mask, s
     }
     const std::size_t G = rechase_.size() + arr_.size();
     if( G > 0 ) {
-        rscratch_.assign( widest * (std::size_t)block_, 0.0f );
+        // QBX-503: wide enough for a shrink's skipped range in the slot's own
+        // chunks (bringForward_()'s `piece`), and for a block.
+        rstride_ = std::max<length_t>( block_, audio::twPluginSlotProcessor::kChunkFrames );
+        rscratch_.assign( widest * (std::size_t)rstride_, 0.0f );
         rptrs_.assign( widest, nullptr );
         // QBX-490: each generator's HISTORY (its output by material
         // position) and the seam's scratch - here, with the rest of the job.
@@ -265,15 +268,20 @@ bool twLiveJoin::reopen()
 // QBX-490: render re-chase `e`'s generator forward, from where its run is,
 // to material `to` (exclusive), into its history. Each call continues the
 // slot's run (startPos - lag is exactly where it ended), so the slot never
-// sees a reposition here - but at the first one, its chase.
-void twLiveJoin::bringForward_( std::size_t e, const twLivePlan &plan, offset_t to, std::uint32_t lag )
+// sees a reposition here - but at the first one, its chase. At most `piece`
+// frames per render (0: a block). QBX-503: a shrink's skipped range is
+// rendered in the slot's own chunks (kChunkFrames), the calls the live
+// catch-up it replaces made.
+void twLiveJoin::bringForward_( std::size_t e, const twLivePlan &plan, offset_t to, std::uint32_t lag,
+                                length_t piece )
 {
     audio::twPluginSlotProcessor *proc = genProc_( e );
     const idx_t gch = genCh_( e );
-    const std::size_t B   = (std::size_t)block_;
+    const std::size_t B   = (std::size_t)rstride_;
     const std::size_t cap = (std::size_t)histCap_;
+    const offset_t    P   = (offset_t)std::min<length_t>( piece > 0 ? piece : block_, rstride_ );
     while( mat_[e] < to ) {
-        const length_t k = (length_t)std::min<offset_t>( (offset_t)B, to - mat_[e] );
+        const length_t k = (length_t)std::min<offset_t>( P, to - mat_[e] );
         const std::size_t ch = rptrs_.size();
         for( std::size_t c = 0; c < ch; ++c ) rptrs_[c] = rscratch_.data() + c * B;
         std::fill( rscratch_.begin(), rscratch_.end(), 0.0f );
@@ -346,9 +354,8 @@ bool twLiveJoin::heldBlock_( std::size_t e, const twLivePlan &plan, length_t n, 
     } else if( lag != glagDone_[e] ) {
         // QBX-488: A RETARGET that SHRANK the lag (D moved back): the
         // material moves FORWARD by the difference, rendered through
-        // below (the live catch-up, output discarded - plugins inv.
-        // 45a's mechanism, past its bound, as the pump's excused
-        // catch-up), not reset and chased again.
+        // below, not reset and chased again. QBX-503 (plan 61 A5): with
+        // its output KEPT in the history, so a later grow replays it.
         // QBX-490: one that GREW it (another member's latent arm):
         // the material moves BACK by the difference. No reset, no
         // second chase: the generator holds its run while the block
@@ -369,9 +376,25 @@ bool twLiveJoin::heldBlock_( std::size_t e, const twLivePlan &plan, length_t n, 
         glagDone_[e] = lag;
     }
     if( need0 > mat_[e] ) {
-        if( !proc->catchUpLive( pos_, plan.sampleRate, lag, (length_t)( need0 - mat_[e] ) ) )
-            histFrom_[e] = need0;   // the slot's own rule repositions it at the block
-        mat_[e] = need0;
+        // QBX-503 (plan 61 A5, `rechase-shrink-skipped-material-kept`): A
+        // SHRINK'S SKIPPED RANGE KEEPS ITS MATERIAL. Within the live
+        // catch-up's bound (catchUpLive()'s own test: the slot's run ends
+        // where the job says, and the gap is forward and no longer than
+        // it) the generator is BROUGHT FORWARD through the range, its output
+        // written into the history at its material position - in the
+        // slot's own chunks, the calls the catch-up made, so its run after
+        // the range is the catch-up's. Until QBX-503 the catch-up DISCARDED
+        // it and the history kept, at those ring indices, the frames of one
+        // ring length earlier (or zeros): a later grow played them as
+        // history. Beyond the bound (the slot declines), as before: the
+        // history starts again at need0 (below it is MISSING: silence and a
+        // fade-in) and the slot's own rule repositions it at the block.
+        if( proc->catchUpLiveAccepts( pos_, plan.sampleRate, lag, (length_t)( need0 - mat_[e] ) ) ) {
+            bringForward_( e, plan, need0, lag, audio::twPluginSlotProcessor::kChunkFrames );
+        } else {
+            histFrom_[e] = need0;
+            mat_[e]      = need0;
+        }
     }
     const offset_t matBefore = mat_[e];
     // The seam's old run reads ahead of the new one.

@@ -329,6 +329,13 @@ public:
     // otherwise; render()'s own rule then decides at the block.
     bool catchUpLive( offset_t startPos, int sampleRate, std::uint32_t lag,
                       length_t maxGap );
+    // QBX-503 (playback inv. 36 (b) as amended): would catchUpLive() with
+    // these arguments catch up? The same test - its gap bound and every
+    // reason it declines - and NOTHING done: the join worker asks it before
+    // it renders a shrink's skipped range with its output KEPT (into the
+    // generator's history) instead of discarded.
+    bool catchUpLiveAccepts( offset_t startPos, int sampleRate, std::uint32_t lag,
+                             length_t maxGap );
 
     // TEST SEAMS for a SLOW CHASE (QBX-443). Both act at the one place a
     // live-owned generator's reposition chase ends on the pump thread - in
@@ -762,6 +769,8 @@ private:
     // A live-owned generator's catch-up over [lastEnd_, mat), output
     // discarded (inv. 45a); render() and catchUpLive() share it (QBX-453).
     void  catchUpGenerator_nolock( offset_t mat, int sampleRate );
+    bool  catchUpLiveAccepts_nolock( offset_t startPos, int sampleRate, std::uint32_t lag,
+                                     length_t maxGap ) const;
 
     // Fill autoEvents_ with this chunk's ParamValue events, times relative to
     // the chunk: the value AT the chunk start ("chase" — pages render out of

@@ -583,7 +583,8 @@ struct twLiveOutputRecord {
   before: material from one ring length earlier, or zeros. A later grow that
   reads back into that range plays those frames as history
   (`readHistory_()`, `twlivejoin.cc:255-280`: only `m < floor || m >= mat_`
-  counts as missing). Confirmed from the code by two reviews; not yet run.
+  counts as missing). Confirmed from the code by two reviews; not yet run
+  (run and fixed by M4b, QBX-503: see the corrections after §8's table).
   The fix (A5, the author's answer to Q7) keeps the material: the job brings
   the generator through the skipped range with `bringForward_()`, which
   already renders forward in blocks and writes the history
@@ -1419,6 +1420,46 @@ job merge.)
   23 `aligngrow`/`alignshrink` sweep cells and the equality test fail.
 - **No forward references to flip**: `git grep -E "until M4|\(M4\)|M4's"`
   finds none that names this plan's M4.
+
+**Corrections from the build of M4b (QBX-503, 2026-12-30).**
+
+- **The stale read, run on main (ba9c7477).** The pinned cell is
+  `rechased.complete.shrinkgrow` (P3=2 P4=1): its heavy track had 2400 more
+  absent frames than `rechased.complete.lagshrink` (miss 12521 against
+  10121), exactly the shrink's S, with a step into and out of that hole. The
+  job was younger than the 1 s history, so the grow replayed ring indices
+  never written (zeros). The new `playback_test` case "QBX-503" showed both
+  forms on main against a reference render: (A) the 2400 replayed frames
+  silent, and (A2), shrinking 60 blocks after the chase, the material of one
+  ring length earlier; `missingFrames()` 0 in both (the hole was not even
+  counted). With the fix the cell reads P3=0 P4=1 (P4=1 is the shrink's own
+  seam, D5, as in `.lagshrink`), re-pinned; no other cell of the 134 moved.
+- **"`catchUpLive()`'s gap bound" is its whole acceptance test.** The join
+  passes `maxGap` = the skip itself (`need0 - mat_`), so the bound decides
+  nothing by size there: the catch-up declines only when the slot's run is
+  not where the job says (forgotten continuity, not live-owned, another
+  rate, off a live thread). As built, `catchUpLiveAccepts()` is that one test
+  with nothing done; within it the skip is brought forward, beyond it
+  today's `histFrom_ = need0`. Arm (c) is therefore "bring forward even when
+  the slot declines": the unit case's (C) (the run forgotten just before the
+  shrink) then repositions the generator at the OLD material and renders
+  through, and its missing count drops from 3104 to 0 - it fails there.
+  A size bound (say the 1 s history) was not added: the render through
+  costs what the catch-up cost, and a skip longer than the history still
+  leaves a contiguous history of real material.
+- **The skipped range is rendered in the slot's own chunks** (`kChunkFrames`,
+  4096), not in blocks: the calls are then exactly the catch-up's
+  (`runGenerator_nolock()` chunks the gap the same way), so the generator's
+  run after the shrink is today's for ANY plugin. Measured with a generator
+  whose state counts its `process()` calls: identical to the catch-up path
+  frame for frame (case (B)); in blocks (1024, 1024, 352) it differed on every
+  frame after the shrink (0.006 there). One difference remains by
+  construction: `render()` collects the live event source for the skipped
+  range's calls, which the catch-up never did, so a live event mapped
+  before the shrink's block lands in the skipped range, not at the block's
+  first frame (no gate; the window is one block per shrink).
+- **No forward references to flip**: `git grep -E "until M4b|\(M4b\)|M4b's"`
+  finds only this plan's own milestone prose.
 
 ---
 

@@ -2137,7 +2137,15 @@ Invariants:
       block the worker renders the generator's material forward by the
       difference (`catchUpLive()`, output discarded, the excused catch-up's
       mechanism), and a generator not chased yet simply chases at the new
-      lag. No second chase. A lag that GROWS still cancels (the material
+      lag. (Correction 2026-12-30, QBX-503, plan 61 A5
+      `rechase-shrink-skipped-material-kept`: the output is KEPT - within
+      `catchUpLive()`'s bound, whose test `catchUpLiveAccepts()` now asks,
+      the worker brings the generator through the skipped range in the
+      slot's own chunks with its output written into the history, so a
+      shrink then a grow back past it replays the real material, where it
+      had replayed ring frames never written for that material; beyond the
+      bound the history starts again at the new material and the replay
+      below it is missing, as before.) No second chase. A lag that GROWS still cancels (the material
       would have to go back). This is the product's first disarm plan:
       the latent arrival that moved D leaves, so D moves back.
       (Amended 2026-12-27, QBX-490: (b) for a lag that GROWS, below; (c) a
@@ -2377,7 +2385,8 @@ Invariants:
     SWEPT (QBX-498, inv. 37): the shrink's seam - `rechased.complete.lagshrink`
     P4=1 (one hard jump); shrink then grow back - `rechased.posted.shrinkgrow`
     and `rechased.inblock.shrinkgrow` pass, `rechased.complete.shrinkgrow`
-    P3=2 P4=1, `rechased.reopened.shrinkgrow` P4=1,
+    P3=2 P4=1 (P3=0 since QBX-503: the grow replayed 2400 frames the
+    history never held; inv. 36 (b)), `rechased.reopened.shrinkgrow` P4=1,
     `rechased.cancelled.shrinkgrow` P2=1000 P3=1 P4=5802 (the cancel and seek
     families).
 

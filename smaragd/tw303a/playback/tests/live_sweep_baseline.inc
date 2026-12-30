@@ -70,6 +70,17 @@
 //     P3=1 stays, so the counts do not move: 134 cells, 62 pass, 72 fail.
 //     New, held and not pinned (P6): in every arriving/rechased .arm cell
 //     the arm's track is chased by the join worker, never by the pump.
+//  QBX-503 (plan 61 M4b, A5; playback inv. 36 (b) as amended): A SHRINK'S
+//     SKIPPED RANGE KEEPS ITS MATERIAL. rechased.complete.shrinkgrow's
+//     grow replayed the 2400 frames the shrink had skipped from history
+//     ring indices never written (zeros: the job was younger than the 1 s
+//     history; older, the material of one ring length earlier): the heavy
+//     track's 2400 extra absent frames (miss 12521, against 10121 in
+//     rechased.complete.lagshrink) and the two steps into and out of that
+//     hole, P3=2. The worker now brings the generator through the range
+//     with its output written into the history. Re-pinned, P3 -> 0; its
+//     P4=1 is the shrink's own seam (D5), as in .lagshrink. No other cell
+//     moved: 134 cells, 62 pass, 72 fail.
     { "pump.steady.arm", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
     { "pump.steady.disarm", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
     { "pump.steady.laggrow", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
@@ -161,7 +172,7 @@
     { "rechased.cancelled.wrap", "P1=0 P2=1000/0/0 P3=1 P4=5802 lock=0 to=0" },
     { "rechased.posted.shrinkgrow", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
     { "rechased.inblock.shrinkgrow", "P1=0 P2=0/0/0 P3=0 P4=0 lock=0 to=0" },
-    { "rechased.complete.shrinkgrow", "P1=0 P2=0/0/0 P3=2 P4=1 lock=0 to=0" },
+    { "rechased.complete.shrinkgrow", "P1=0 P2=0/0/0 P3=0 P4=1 lock=0 to=0" },   // QBX-503
     { "rechased.reopened.shrinkgrow", "P1=0 P2=0/0/0 P3=0 P4=1 lock=0 to=0" },
     { "rechased.cancelled.shrinkgrow", "P1=0 P2=1000/0/0 P3=1 P4=0 lock=0 to=0" },
     { "departing.posted.arm", "P1=0 P2=0/0/0 P3=1 P4=0 lock=0 to=0" },
